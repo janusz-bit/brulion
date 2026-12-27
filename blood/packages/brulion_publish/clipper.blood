@@ -1,0 +1,715 @@
+namespace brulion_publish
+
+// =============================================================================
+// Control-Character Filtering & Text Cleaning (brulion-clipper/src/request.rs)
+// =============================================================================
+
+/// Returns `true` if Unicode codepoint `cp` is a dropped control character,
+/// C1 control, bidi override/isolate, BOM, or private-use picture token marker.
+priv fn is_dropped_clip_codepoint(cp: u32) -> bool {
+    (cp < 32u32 && cp != 9u32 && cp != 10u32 && cp != 13u32)
+        || (cp >= 127u32 && cp <= 159u32)
+        || (cp >= 8234u32 && cp <= 8238u32)   // U+202A..=U+202E bidi overrides
+        || (cp >= 8294u32 && cp <= 8297u32)   // U+2066..=U+2069 bidi isolates
+        || cp == 65279u32                     // U+FEFF BOM
+        || cp == 65534u32                     // U+FFFE
+        || cp == 65535u32                     // U+FFFF
+        || cp == 57520u32                     // U+E0B0 TOKEN_OPEN
+        || cp == 57521u32                     // U+E0B1 TOKEN_CLOSE
+}
+
+/// Removes disallowed control characters, bidi overrides, and private-use token chars from `text`.
+/// Preserves tabs (`\t`) and line breaks (`\n`, `\r`).
+pub fn strip_clip_controls(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    for cp in text.chars() {
+        if !is_dropped_clip_codepoint(cp) {
+            brulion_vault.push_codepoint(mut out, cp)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Cleans untrusted text into a single line: drops control/bidi chars, collapses ASCII
+/// whitespace into single spaces, trims, and clamps cleanly at `max_bytes` UTF-8 boundary.
+pub fn clean_clip_line(text: str, max_bytes: u64) -> str {
+    let stripped = strip_clip_controls(text)
+    let out = std.bytes.Bytes.with_capacity(stripped.len())
+    let in_blank = false
+    let b: [u8] = stripped
+    for i in 0..b.len() {
+        let ch = b[i]
+        if is_ascii_ws_byte(ch) {
+            if !in_blank {
+                out.push_byte(32u8)
+                in_blank = true
+            }
+        } else {
+            out.push_byte(ch)
+            in_blank = false
+        }
+    }
+    let trimmed = (out.to_str() ?? "").trim()
+    if trimmed.len() <= max_bytes {
+        return trimmed
+    }
+    let cut = trimmed.floor_char_boundary(max_bytes)
+    slice_bytes_str(trimmed, 0u64, cut).trim()
+}
+
+/// Cleans, deduplicates (case-insensitively), and bounds clip tags (`<= 32` tags, `<= 64` bytes).
+pub fn clean_clip_tags(raw_tags: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen = Set.new<str>()
+    for raw in raw_tags {
+        if out.len() >= CLIP_MAX_TAGS {
+            break
+        }
+        let tag = clean_clip_line(raw, CLIP_MAX_TAG_CHARS * 4u64)
+        while tag.starts_with("#") {
+            tag = slice_bytes_str(tag, 1u64, tag.len()).trim()
+        }
+        if tag.len() >= 4u64 && tag.starts_with("[[") && tag.ends_with("]]") {
+            tag = slice_bytes_str(tag, 2u64, tag.len() - 2u64).trim()
+        }
+        // Strip characters that would break tag syntax (`[`, `]`, `,`).
+        let clean_buf = std.bytes.Bytes.with_capacity(tag.len())
+        let tb: [u8] = tag
+        for i in 0..tb.len() {
+            let ch = tb[i]
+            if ch != 91u8 && ch != 93u8 && ch != 44u8 {
+                clean_buf.push_byte(ch)
+            }
+        }
+        let clean = (clean_buf.to_str() ?? "").trim()
+        let bounded = if clean.len() > CLIP_MAX_TAG_CHARS {
+            let cut = clean.floor_char_boundary(CLIP_MAX_TAG_CHARS)
+            slice_bytes_str(clean, 0u64, cut).trim()
+        } else {
+            clean
+        }
+        if bounded.is_empty() {
+            continue
+        }
+        let folded = brulion_vault.fold_case(bounded)
+        if !seen.contains(folded) {
+            let _ = seen.insert(folded)
+            out.push(bounded)
+        }
+    }
+    out
+}
+
+// =============================================================================
+// Strict Clipped URL Sanitization
+// =============================================================================
+
+/// Strictly validates and sanitizes a clipped web URL:
+/// - Must be `http://` or `https://` (rejects `javascript:`, `vbscript:`, `data:`, `file:`, `ftp:`, etc.).
+/// - Rejects embedded credentials (`user:pass@host` or `user@host`).
+/// - Rejects control characters, bidi overrides, spaces/tabs/newlines, and lengths `> 8192` bytes.
+/// - Requires a valid non-empty host (and valid numeric port if specified).
+pub fn sanitize_clip_url(raw_url: str) -> SanitizedClipUrl fails { ClipperError } {
+    // Reject embedded control chars / bidi overrides BEFORE trimming so smuggling fails closed.
+    for cp in raw_url.chars() {
+        if cp < 32u32 || cp == 127u32 || (cp >= 128u32 && cp <= 159u32) || is_dropped_clip_codepoint(cp) {
+            fail .ControlCharsInUrl
+        }
+    }
+    let trimmed = raw_url.trim()
+    if trimmed.is_empty() {
+        fail .InvalidUrl("URL is empty")
+    }
+    if trimmed.len() > CLIP_MAX_URL_BYTES {
+        fail .UrlTooLong
+    }
+    // Reject any embedded whitespace inside the URL.
+    let b: [u8] = trimmed
+    for i in 0..b.len() {
+        if is_ascii_ws_byte(b[i]) {
+            fail .ControlCharsInUrl
+        }
+    }
+
+    let scheme = if starts_with_ascii_ci(trimmed, "https://") {
+        "https"
+    } else if starts_with_ascii_ci(trimmed, "http://") {
+        "http"
+    } else {
+        fail .InvalidUrl("Only http:// and https:// clipped URLs are permitted")
+    }
+
+    // Reject HTML/Markdown delimiter characters (`<`, `>`, `"`, `'`, `\`) inside the URL.
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 60u8 || ch == 62u8 || ch == 34u8 || ch == 39u8 || ch == 92u8 {
+            fail .InvalidUrl("Disallowed delimiter character in URL")
+        }
+    }
+
+    let scheme_prefix_len = scheme.len() + 3u64
+    let rest = slice_bytes_str(trimmed, scheme_prefix_len, trimmed.len())
+    if rest.is_empty() {
+        fail .InvalidUrl("Missing URL host")
+    }
+
+    // Split authority from path/query/fragment.
+    let auth_end = rest.len()
+    let rb: [u8] = rest
+    for i in 0..rb.len() {
+        if rb[i] == 47u8 || rb[i] == 63u8 || rb[i] == 35u8 {
+            auth_end = i
+            break
+        }
+    }
+    let authority = slice_bytes_str(rest, 0u64, auth_end)
+    if authority.is_empty() {
+        fail .InvalidUrl("Empty URL authority")
+    }
+    if authority.contains("@") {
+        fail .CredentialsInUrl
+    }
+
+    let host = extract_valid_host(authority)?
+    let host_lower = to_ascii_lower(host)
+    let domain = if host_lower.starts_with("www.") && host_lower.len() > 4u64 {
+        slice_bytes_str(host_lower, 4u64, host_lower.len())
+    } else {
+        host_lower.clone()
+    }
+
+    let normalized_url = "${scheme}://${rest}"
+    SanitizedClipUrl {
+        url: normalized_url
+        scheme
+        host: host_lower
+        domain
+    }
+}
+
+priv fn extract_valid_host(authority: str) -> str fails { ClipperError } {
+    if authority.starts_with("[") {
+        // Bracketed IPv6 literal `[::1]` or `[2001:db8::1]:8443`
+        let close_br = match (try authority.find("]")) {
+            .Ok(pos) => pos
+            .Err(_) => fail .InvalidUrl("Unclosed IPv6 bracket in URL authority")
+        }
+        let inner = slice_bytes_str(authority, 1u64, close_br)
+        if inner.is_empty() {
+            fail .InvalidUrl("Empty IPv6 host")
+        }
+        let after = slice_bytes_str(authority, close_br + 1u64, authority.len())
+        if !after.is_empty() {
+            if !after.starts_with(":") {
+                fail .InvalidUrl("Unexpected characters after IPv6 literal")
+            }
+            let port_s = slice_bytes_str(after, 1u64, after.len())
+            validate_port_str(port_s)?
+        }
+        return "[${inner}]"
+    }
+
+    let host_part = authority.clone()
+    if (try authority.find(":")) is .Ok(colon) {
+        host_part = slice_bytes_str(authority, 0u64, colon)
+        let port_s = slice_bytes_str(authority, colon + 1u64, authority.len())
+        if port_s.contains(":") {
+            fail .InvalidUrl("Multiple colons in non-bracketed host")
+        }
+        validate_port_str(port_s)?
+    }
+
+    if host_part.is_empty() || host_part.starts_with(".") || host_part.contains("..") {
+        fail .InvalidUrl("Malformed URL host")
+    }
+    let hb: [u8] = host_part
+    for i in 0..hb.len() {
+        let ch = hb[i]
+        let ok = (ch >= 48u8 && ch <= 57u8)
+            || (ch >= 65u8 && ch <= 90u8)
+            || (ch >= 97u8 && ch <= 122u8)
+            || ch == 45u8
+            || ch == 46u8
+            || ch == 95u8
+        if !ok {
+            fail .InvalidUrl("Invalid character in URL host")
+        }
+    }
+    host_part
+}
+
+priv fn validate_port_str(port_s: str) -> () fails { ClipperError } {
+    if parse_ascii_u64(port_s) is .Some(p) {
+        if p >= 1u64 && p <= 65535u64 {
+            return
+        }
+    }
+    fail .InvalidUrl("Invalid TCP port in URL")
+}
+
+// =============================================================================
+// HTML -> Readable Markdown (Reuses `brulion_editor.paste_html_to_markdown`)
+// =============================================================================
+
+/// Extracts readable, XSS-sanitized Markdown from clipped web HTML by delegating
+/// HTML parsing & dangerous-tag/event-handler stripping to `brulion_editor.paste_html_to_markdown`.
+pub fn extract_clipped_markdown(raw_html: str) -> ClippedMarkdown {
+    let cleaned_html = strip_clip_controls(raw_html)
+    let res = brulion_editor.paste_html_to_markdown(cleaned_html)
+    ClippedMarkdown {
+        markdown: res.markdown
+        stripped_unsafe: res.stripped_unsafe
+        had_structure: res.had_structure
+    }
+}
+
+// =============================================================================
+// Localized Clip Templates (EN / PL / DE) & Safe Single-Pass YAML Formatter
+// =============================================================================
+
+/// Formats a scalar string safely for YAML frontmatter (prevents YAML/newline injection).
+pub fn format_yaml_scalar(raw: str) -> str {
+    let line = clean_clip_line(raw, CLIP_MAX_META_CHARS)
+    if line.is_empty() {
+        return "\"\""
+    }
+    let needs_quotes = false
+    let lo = to_ascii_lower(line)
+    if lo == "true"
+        || lo == "false"
+        || lo == "yes"
+        || lo == "no"
+        || lo == "on"
+        || lo == "off"
+        || lo == "null"
+        || lo == "~"
+    {
+        needs_quotes = true
+    }
+    let b: [u8] = line
+    let first = b[0u64]
+    if first == 45u8
+        || first == 63u8
+        || first == 58u8
+        || first == 44u8
+        || first == 91u8
+        || first == 93u8
+        || first == 123u8
+        || first == 125u8
+        || first == 35u8
+        || first == 38u8
+        || first == 42u8
+        || first == 33u8
+        || first == 124u8
+        || first == 62u8
+        || first == 39u8
+        || first == 34u8
+        || first == 37u8
+        || first == 64u8
+        || first == 96u8
+    {
+        needs_quotes = true
+    }
+    if line.contains(": ") || line.ends_with(":") || line.contains(" #") || line.contains("\"") || line.contains("\\") {
+        needs_quotes = true
+    }
+    if !needs_quotes {
+        return line
+    }
+    let out = std.bytes.Bytes.with_capacity(line.len() + 8u64)
+    out.push_byte(34u8)
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 34u8 {
+            out.push_str("\\\"")
+        } else if ch == 92u8 {
+            out.push_str("\\\\")
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    out.push_byte(34u8)
+    out.to_str() ?? "\"\""
+}
+
+/// Returns the built-in localized clip template for `(template_id, locale)` in EN, PL, or DE.
+pub fn builtin_clip_template(template_id: str, locale: ClipLocale) -> str {
+    let id = to_ascii_lower(template_id.trim())
+    if id == "obsidian" {
+        return "---\ntitle: {{title_yaml}}\nsource: {{url_yaml}}\nauthor: {{author_yaml}}\npublished: {{published_yaml}}\ncreated: {{date}}\ndescription: {{description_yaml}}\ntags: [clippings{{tags_yaml_tail}}]\n---\n\n{{content}}\n"
+    }
+    if id == "joplin" {
+        return "---\ntitle: {{title_yaml}}\nsource: {{url_yaml}}\nauthor: {{author_yaml}}\ncreated: {{date}} {{time}}\ntags: [{{tags_yaml}}]\n---\n\n{{content}}\n"
+    }
+    if id == "link" {
+        return match locale {
+            .En => "[{{title}}]({{url}}) {{tags}}\n{{selection:quote}}\n"
+            .Pl => "[{{title}}]({{url}}) {{tags}} — *zapisano {{date}}*\n{{selection:quote}}\n"
+            .De => "[{{title}}]({{url}}) {{tags}} — *gespeichert {{date}}*\n{{selection:quote}}\n"
+        }
+    }
+    // Default "brulion" template localized in EN / PL / DE.
+    match locale {
+        .En => "---\ntitle: {{title_yaml}}\nsource: {{url_yaml}}\nauthor: {{author_yaml}}\npublished: {{published_yaml}}\nclipped: {{date}} {{time}}\nlanguage: en\ntags: [{{tags_yaml}}]\n---\n\n# {{title}}\n\n> Source: [{{site}}]({{url}})\n\n{{content}}\n"
+        .Pl => "---\ntitle: {{title_yaml}}\nsource: {{url_yaml}}\nauthor: {{author_yaml}}\npublished: {{published_yaml}}\nclipped: {{date}} {{time}}\nlanguage: pl\ntags: [{{tags_yaml}}]\n---\n\n# {{title}}\n\n> Źródło: [{{site}}]({{url}})\n\n{{content}}\n"
+        .De => "---\ntitle: {{title_yaml}}\nsource: {{url_yaml}}\nauthor: {{author_yaml}}\npublished: {{published_yaml}}\nclipped: {{date}} {{time}}\nlanguage: de\ntags: [{{tags_yaml}}]\n---\n\n# {{title}}\n\n> Quelle: [{{site}}]({{url}})\n\n{{content}}\n"
+    }
+}
+
+priv fn format_blockquote(md: str) -> str {
+    let trimmed = md.trim()
+    if trimmed.is_empty() {
+        return ""
+    }
+    let lines = split_lines_lf(trimmed)
+    let out: Vec<str> = []
+    for line in lines {
+        if line.trim().is_empty() {
+            out.push(">")
+        } else {
+            out.push("> ${line}")
+        }
+    }
+    std.text.join(out, "\n")
+}
+
+priv fn format_inline_tags(tags: [str]) -> str {
+    let parts: Vec<str> = []
+    for t in tags {
+        if t.contains(" ") {
+            parts.push("#[[${t}]]")
+        } else {
+            parts.push("#${t}")
+        }
+    }
+    std.text.join(parts, " ")
+}
+
+priv fn format_yaml_tag_list(tags: [str]) -> str {
+    let parts: Vec<str> = []
+    for t in tags {
+        parts.push(format_yaml_scalar(t))
+    }
+    std.text.join(parts, ", ")
+}
+
+/// Formats a complete clipped Markdown note with sanitized URL, extracted Markdown,
+/// safe YAML frontmatter, and localized EN/PL/DE template expansion (single-pass:
+/// untrusted web content is NEVER re-evaluated as template syntax).
+pub fn format_clip_note(input: ClipInput) -> FormattedClipNote fails { ClipperError } {
+    let clean_url = sanitize_clip_url(input.url)?
+    let title = clean_clip_line(input.title, CLIP_MAX_TITLE_CHARS)
+    if title.is_empty() {
+        title = clean_url.domain.clone()
+    }
+    let author = clean_clip_line(input.author, CLIP_MAX_META_CHARS)
+    let site = clean_clip_line(input.site, CLIP_MAX_META_CHARS)
+    if site.is_empty() {
+        site = clean_url.domain.clone()
+    }
+    let published = clean_clip_line(input.published, 100u64)
+    let description = clean_clip_line(input.description, CLIP_MAX_META_CHARS)
+    let tags = clean_clip_tags(input.tags)
+    let date_s = clean_clip_line(input.clipped_date, 32u64)
+    let time_s = clean_clip_line(input.clipped_time, 16u64)
+
+    let extracted_html = extract_clipped_markdown(input.html)
+    let extracted_sel = if !input.selection_html.trim().is_empty() {
+        extract_clipped_markdown(input.selection_html)
+    } else {
+        ClippedMarkdown {
+            markdown: strip_clip_controls(input.selection_text).trim()
+            stripped_unsafe: 0u64
+            had_structure: false
+        }
+    }
+    let stripped_total = extracted_html.stripped_unsafe + extracted_sel.stripped_unsafe
+
+    let body_md = match input.kind {
+        .Selection => extracted_sel.markdown.clone()
+        .Bookmark => {
+            if !extracted_sel.markdown.is_empty() {
+                format_blockquote(extracted_sel.markdown)
+            } else if !description.is_empty() {
+                description.clone()
+            } else {
+                "[${title}](${clean_url.url})"
+            }
+        }
+        .Link => "[${title}](${clean_url.url})"
+        .Article => extracted_html.markdown.clone()
+        .Page => extracted_html.markdown.clone()
+    }
+
+    let tpl = if !input.custom_template.trim().is_empty() {
+        strip_clip_controls(input.custom_template)
+    } else {
+        builtin_clip_template(input.template_id, input.locale)
+    }
+
+    let tags_yaml = format_yaml_tag_list(tags.view_of())
+    let tags_yaml_tail = if tags_yaml.is_empty() { "" } else { ", ${tags_yaml}" }
+    let tags_inline = format_inline_tags(tags.view_of())
+    let sel_quote = format_blockquote(extracted_sel.markdown)
+
+    // Single-pass scanner over `tpl` so `{{...}}` inside web content is NEVER expanded!
+    let out = std.text.Builder.with_capacity(tpl.len() + body_md.len() + 256u64)
+    let pos = 0u64
+    let n = tpl.len()
+    while pos < n {
+        if (try tpl.find_from("{{", pos)) is .Ok(open_at) {
+            out.push_str(slice_bytes_str(tpl, pos, open_at))
+            if (try tpl.find_from("}}", open_at + 2u64)) is .Ok(close_at) {
+                let key = to_ascii_lower(slice_bytes_str(tpl, open_at + 2u64, close_at).trim())
+                if key == "title" {
+                    out.push_str(title)
+                } else if key == "title_yaml" {
+                    out.push_str(format_yaml_scalar(title))
+                } else if key == "url" {
+                    out.push_str(clean_url.url)
+                } else if key == "url_yaml" {
+                    out.push_str(format_yaml_scalar(clean_url.url))
+                } else if key == "domain" {
+                    out.push_str(clean_url.domain)
+                } else if key == "site" {
+                    out.push_str(site)
+                } else if key == "author" {
+                    out.push_str(author)
+                } else if key == "author_yaml" {
+                    out.push_str(format_yaml_scalar(author))
+                } else if key == "published" {
+                    out.push_str(published)
+                } else if key == "published_yaml" {
+                    out.push_str(format_yaml_scalar(published))
+                } else if key == "description" {
+                    out.push_str(description)
+                } else if key == "description_yaml" {
+                    out.push_str(format_yaml_scalar(description))
+                } else if key == "date" {
+                    out.push_str(date_s)
+                } else if key == "time" {
+                    out.push_str(time_s)
+                } else if key == "tags" {
+                    out.push_str(tags_inline)
+                } else if key == "tags_yaml" {
+                    out.push_str(tags_yaml)
+                } else if key == "tags_yaml_tail" {
+                    out.push_str(tags_yaml_tail)
+                } else if key == "content" {
+                    out.push_str(body_md)
+                } else if key == "selection" {
+                    out.push_str(extracted_sel.markdown)
+                } else if key == "selection:quote" {
+                    out.push_str(sel_quote)
+                } else {
+                    // Unknown placeholder preserved verbatim.
+                    out.push_str(slice_bytes_str(tpl, open_at, close_at + 2u64))
+                }
+                pos = close_at + 2u64
+            } else {
+                out.push_str(slice_bytes_str(tpl, open_at, n))
+                pos = n
+            }
+        } else {
+            out.push_str(slice_bytes_str(tpl, pos, n))
+            pos = n
+        }
+    }
+
+    FormattedClipNote {
+        suggested_title: title
+        url: clean_url.url
+        domain: clean_url.domain
+        tags
+        markdown: out.finish()
+        stripped_unsafe: stripped_total
+    }
+}
+
+// =============================================================================
+// Chrome/Firefox Native Messaging 4-Byte Little-Endian JSON Framing
+// =============================================================================
+
+/// Reads a 4-byte little-endian unsigned 32-bit frame length from `bytes[offset..offset+4]`.
+pub fn read_u32_le(bytes: [u8], offset: u64) -> Option<u64> {
+    if offset + 4u64 > bytes.len() {
+        return .None
+    }
+    let b0 = bytes[offset].to_u64()
+    let b1 = bytes[offset + 1u64].to_u64() << 8u64
+    let b2 = bytes[offset + 2u64].to_u64() << 16u64
+    let b3 = bytes[offset + 3u64].to_u64() << 24u64
+    .Some(b0 | b1 | b2 | b3)
+}
+
+/// Encodes a JSON object string into a Chrome/Firefox Native Messaging frame:
+/// 4-byte little-endian `u32` byte length followed by UTF-8 JSON bytes.
+/// Enforces strict `<= 1 MiB` (`NATIVE_MSG_MAX_BYTES = 1_048_576`) limit and JSON object validation.
+pub fn encode_native_message(json_payload: str) -> Vec<u8> fails { ClipperError } {
+    if json_payload.len() > NATIVE_MSG_MAX_BYTES {
+        fail .FrameTooLarge(json_payload.len())
+    }
+    let parsed = try std.json.Value.parse(json_payload)
+    match parsed {
+        .Ok(val) => {
+            if !val.is_object() {
+                fail .NotJsonObject
+            }
+        }
+        .Err(_) => fail .InvalidJson("Native Messaging payload is not valid JSON")
+    }
+    let payload_bytes: [u8] = json_payload
+    let out = std.bytes.Bytes.with_capacity(4u64 + payload_bytes.len())
+    out.push_u32_le(payload_bytes.len().to_u32())
+    out.push_bytes(payload_bytes)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Decodes a single complete Chrome/Firefox Native Messaging frame (`[4-byte LE len][JSON]`).
+/// Strictly enforces `<= 1 MiB` (`NATIVE_MSG_MAX_BYTES`) BEFORE decoding payload bytes,
+/// rejects truncated frames, trailing bytes, invalid UTF-8, invalid JSON, and non-object JSON.
+pub fn decode_native_message(frame: [u8]) -> str fails { ClipperError } {
+    let .Some(declared_len) = read_u32_le(frame, 0u64) else {
+        fail .FrameTruncated
+    }
+    if declared_len > NATIVE_MSG_MAX_BYTES {
+        fail .FrameTooLarge(declared_len)
+    }
+    if declared_len == 0u64 {
+        fail .InvalidJson("Empty Native Messaging JSON frame")
+    }
+    let expected_total = 4u64 + declared_len
+    if frame.len() < expected_total {
+        fail .FrameTruncated
+    }
+    if frame.len() > expected_total {
+        fail .TrailingBytes
+    }
+    let payload_str = std.text.from_utf8_slice(frame[4..expected_total]) catch {
+        _ => fail .InvalidUtf8
+    }
+    let parsed = try std.json.Value.parse(payload_str)
+    match parsed {
+        .Ok(val) => {
+            if !val.is_object() {
+                fail .NotJsonObject
+            }
+        }
+        .Err(_) => fail .InvalidJson("Native Messaging frame payload is not valid JSON")
+    }
+    payload_str
+}
+
+/// Creates a streaming Native Messaging frame decoder capped at `min(max_bytes, NATIVE_MSG_MAX_BYTES)`.
+pub fn NativeFrameDecoder.new(max_bytes: u64) -> NativeFrameDecoder {
+    let capped = if max_bytes == 0u64 || max_bytes > NATIVE_MSG_MAX_BYTES {
+        NATIVE_MSG_MAX_BYTES
+    } else {
+        max_bytes
+    }
+    NativeFrameDecoder {
+        buffer: []
+        offset: 0u64
+        max_bytes: capped
+        broken: false
+    }
+}
+
+/// Feeds an arbitrary chunk of bytes into the streaming decoder (ignored once broken).
+pub fn NativeFrameDecoder.feed(mut dec: NativeFrameDecoder, chunk: [u8]) {
+    if dec.broken || chunk.is_empty() {
+        return
+    }
+    if dec.offset > 0u64 && dec.offset == dec.buffer.len() {
+        dec.buffer.clear()
+        dec.offset = 0u64
+    }
+    for i in 0..chunk.len() {
+        dec.buffer.push(chunk[i])
+    }
+}
+
+/// Extracts the next complete frame from the buffer, or `.None` if more bytes are needed.
+/// If a frame header announces `> max_bytes`, latches `broken = true`, clears the buffer
+/// immediately without waiting for payload bytes, and returns `.TooLarge`.
+pub fn NativeFrameDecoder.next_frame(mut dec: NativeFrameDecoder) -> Option<NativeFrame> {
+    if dec.broken {
+        return .None
+    }
+    let available = dec.buffer.len() - dec.offset
+    if available < 4u64 {
+        return .None
+    }
+    let .Some(declared_len) = read_u32_le(dec.buffer.view_of(), dec.offset) else {
+        return .None
+    }
+    if declared_len > dec.max_bytes {
+        dec.broken = true
+        dec.buffer.clear()
+        dec.offset = 0u64
+        return .Some(NativeFrame {
+            status: .TooLarge
+            declared_len
+            payload_json: ""
+        })
+    }
+    if available - 4u64 < declared_len {
+        return .None
+    }
+    let start = dec.offset + 4u64
+    let end = start + declared_len
+    let slice = dec.buffer.view_of()[start..end]
+    dec.offset = end
+
+    let payload_res = try std.text.from_utf8_slice(slice)
+    let payload_str = match payload_res {
+        .Ok(s) => s
+        .Err(_) => {
+            return .Some(NativeFrame {
+                status: .InvalidUtf8
+                declared_len
+                payload_json: ""
+            })
+        }
+    }
+    if declared_len == 0u64 {
+        return .Some(NativeFrame {
+            status: .InvalidJson
+            declared_len
+            payload_json: ""
+        })
+    }
+    match (try std.json.Value.parse(payload_str)) {
+        .Ok(val) => {
+            if val.is_object() {
+                .Some(NativeFrame {
+                    status: .Ok
+                    declared_len
+                    payload_json: payload_str
+                })
+            } else {
+                .Some(NativeFrame {
+                    status: .NotObject
+                    declared_len
+                    payload_json: ""
+                })
+            }
+        }
+        .Err(_) => {
+            .Some(NativeFrame {
+                status: .InvalidJson
+                declared_len
+                payload_json: ""
+            })
+        }
+    }
+}
+
+/// Checks for incomplete trailing frame bytes at EOF.
+pub fn NativeFrameDecoder.finish(dec: NativeFrameDecoder) -> NativeFrameStatus {
+    if !dec.broken && dec.buffer.len() > dec.offset {
+        .Truncated
+    } else {
+        .Ok
+    }
+}

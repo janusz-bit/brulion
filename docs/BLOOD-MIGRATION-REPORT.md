@@ -1,35 +1,35 @@
-# Brulion — Blood Migration & Verification Report (Waves 1–5 — Complete Backend, C11 ABI, Browser WASM, Native TUI & 4-Platform Native UI Shells)
+# Brulion — Blood Migration & Verification Report (Waves 1–8 — Full Backend, Auxiliary Domain Crates, 4 Built-in WASM Plugins in `wasmi` & 11 Live Tauri v2 RPCs)
 
 **Branch:** `feat/blood-migration` (Draft PR #1095 against `main`)  
 **Toolchains:** Blood `v0.0.24` (`store vintage #e480e909`), Rust `1.100.0` (Brulion `0.55.0`), Clang 18, GCC 13, OpenJDK 21 (`javac`/`java`), .NET 10 (`10.0.115`), Node.js `v22.23.5`  
 **Benchmark Host:** Linux `6.18.65` `x86_64` (`x86-64-v3`: AVX2/BMI1/BMI2/FMA/MOVBE), 4 × Intel Xeon @ 2.00 GHz  
 **Repository Baseline (`main`):** 93 active Rust crates (`1,100,741` LOC), Tauri shell (`138,081` LOC), React/TS web (`486,116` LOC) ≈ **1.72M LOC**  
-**Blood Waves 1–5 Scope:** **28 pure-Blood workspace packages** (`25/28` with `caps: []`) + isolated C11 FFI bridge (`blood/ffi-bridge/`) = **29 Blood units (`100,586` `.blood` LOC)** + **`10,208` LOC** of C11/JS/Swift/Kotlin/JNI/C#/XAML/CSS native bindings & shells = **`110,794` total LOC**, **`0` `blood lint` findings**, **`213/213`** workspace tests + **`4/4`** live audited-E2EE FFI tests = **`217/217`**, **29 formal theorems**, **114 fail-first mutation gates**, plus **live multi-runtime verification across C11 (`cdylib` + `staticlib`), Node 22 Browser WASM, Linux GTK4 C11, Android JNI/JVM, and Windows .NET 10 P/Invoke**
+**Blood Waves 1–8 Scope:** **36 pure-Blood workspace packages** (`33/36` with `caps: []`) + isolated C11 FFI bridge (`blood/ffi-bridge/`) + 6 isolated WASM32 plugin cdylib/relink packages (`blood/wasm-plugins/`) = **`155,989` `.blood` LOC** + **`10,208+` LOC** native bindings/harnesses, **`0` `blood lint` findings**, **`307/307`** workspace tests + **`4/4`** live audited-E2EE FFI tests + **`1/1`** `brulion_wasm_relink` = **`312/312` Blood tests**, **37 formal mathematical theorems**, **178 fail-first mutation gates**, **`50` CLI commands**, **`32` `blood bench` kernels**, **4 built-in WASM plugins compiled from Blood (`1,707,816 B`, `-1.0%` vs Rust) executed live inside unmodified Rust `wasmi 2.0.5`**, and **11 contract-exact live RPCs inside the real Linux Tauri v2 desktop app (`34/34` desktop E2E tests PASS under `Xvfb`)**
 
 ---
 
 ## 1. Executive Summary
 
-Waves 1 through 5 deliver the complete pure-[Blood](https://github.com/anomalyco/blood) (`v0.0.24`) port of Brulion's backend (**all 229 canonical RPCs**), platform-neutral UI state/token/i18n layer, native **C11 ABI (`cdylib` + `staticlib` + `contracts/brulion_ffi.h` compatibility adapter)**, freestanding **Browser WebAssembly (`wasm32-unknown`)** shell with drop-in `WasmBridge` JS runtime, **4-platform typed contract codegen** (SwiftUI, Kotlin/Jetpack Compose, C11/GTK4, C#/WinUI 3), **pure-Blood `caps: []` retained-frame TUI**, and **all 4 native platform UI shell projects**:
+Waves 1 through 8 deliver the maximum pure-[Blood](https://github.com/anomalyco/blood) (`v0.0.24`) port of Brulion while honoring the settled 2026-12-27 decision to keep Tauri v2 + React 19 (`web/`) and audited Rust cryptography/TLS (`docs/DECISIONS.md`): **all 229 canonical RPCs**, **all remaining pure auxiliary domain crates** (charts, diagrams, web pictures, PDF outlines, document scanning, UTF-8/UTF-16 offsets, BM25/TF-IDF, stats, periodic notes, scheduling, AI usage/limits/reports, VT100 terminal, git CLI parser, codefiles/codethreads, static publishing, Web Clipper, automation, webhooks, cloud/MS-ToDo/SecretDrop/SemVer, and byte-identical `protocol.generated.ts` codegen), **all 4 built-in WASM plugins compiled from pure Blood and executing live inside unmodified Rust `wasmi 2.0.5`**, and **11 contract-exact live RPCs wired inside the real Linux Tauri v2 desktop app (`34/34` desktop E2E tests PASS under `Xvfb`)**:
 
-- **`217 / 229` (`94.8%`)** canonical RPCs execute genuinely as **`NativeBlood`** inside `brulion_shell.AppShell`, exposed over native CLI, native C11 `cdylib`/`staticlib`, freestanding Browser WASM, pure-Blood TUI, JNI, and .NET P/Invoke.
+- **`217 / 229` (`94.8%`)** canonical RPCs execute genuinely as **`NativeBlood`** inside `brulion_shell.AppShell`, exposed over native CLI, native C11 `cdylib`/`staticlib`, freestanding Browser WASM, pure-Blood TUI, Tauri v2 (`src-tauri/`), JNI, and .NET P/Invoke.
 - **`12 / 229` (`5.2%`)** (`encryption.*` + `lock.*`) remain strictly **`RustCryptoFfi`**, failing closed (`delegate_rust_ffi`) across every runtime and delegating exclusively to audited Rust ChaCha20-Poly1305 + Argon2id over `contracts/brulion_ffi.h` (`blood/ffi-bridge/`).
 - **`0 / 229` (`0.0%`)** remain deferred.
-- **Zero green stubs & honest host boundaries:** Sub-operations requiring audited HTTPS/TLS (`sync.trigger` remote WebDAV/GitHub/CalDAV, `media.modelAction` download), external LLM providers, or Luau/WASM guest VMs fail closed with typed errors (`host_tls_required` / `host_llm_provider_required` / `host_sandbox_vm_required`). Shipped `rust/`, `web/`, and `contracts/` remain **100% untouched**.
-- **Bonus real P1 bug caught & fixed by Wave 5 TUI dogfooding:** `blood-tui` caught a 1-based vs 0-based line/sibling indexing bug in `brulion_shell/handlers_domain.blood` (`flashcards.review`), confirmed fail-first by a new regression test in `shell_tests.blood` and fixed cleanly.
+- **Byte-for-byte TypeScript RPC codegen parity (`brulion_tsgen`, Wave 6):** Pure Blood regenerates `web/src/rpc/protocol.generated.ts` (`151,439` bytes, 229 RPCs, 585 types, 8 Input splits) **100% byte-for-byte identical** to Rust `brulion-rpc-tsgen` in `3.89 ms`.
+- **All 4 built-in WASM plugins compiled from pure Blood (Wave 7):** `nawyki.wasm`, `silownia.wasm`, `fiszki.wasm`, and `asystent.wasm` total **`1,707,816 B`** raw (**`-1.0%` smaller than Rust's `1,725,596 B`**), import only `brulion.{host_call,host_read_result}` (0 WASI, 0 SIMD128), and run **live inside unmodified Rust `wasmi 2.0.5`** (`brulion-wasm-plugins`) with EN/PL/DE manifests, live views/commands, and path-traversal blocking.
+- **Zero green stubs & honest host boundaries:** Sub-operations requiring audited HTTPS/TLS (`sync.trigger` remote WebDAV/GitHub/CalDAV, `media.modelAction` download, `publish` password encryption), external LLM providers, or Luau/WASM guest VMs fail closed with typed errors (`host_tls_required` / `HostCryptoRequired` / `host_llm_provider_required` / `host_sandbox_vm_required`). Shipped `rust/`, `web/`, `contracts/`, and all lockfiles remain **0 bytes diff**.
 
-| Dimension | Rust Baseline (`0.55.0`) | Blood Wave 4 (`v0.0.23`, 22 pkgs) | Blood Wave 5 (`v0.0.24`, 28 pkgs — Full Stack!) | Measured Delta (`v0.0.24` vs Rust) |
+| Dimension | Rust Baseline (`0.55.0`) | Blood Wave 5 (`v0.0.24`, 28 pkgs) | Blood Waves 6–8 (`v0.0.24`, 36 pkgs + 4 WASM plugins) | Measured Delta vs Rust |
 | --- | ---: | ---: | ---: | --- |
-| **1,000-note diacritic FTS5 search (`"zolw"`)** | 166.742 ms (`24,924 KiB`) | 16.833 ms (`10,420 KiB`) | **11.525 ms** (`11,044 KiB` RSS) | **14.47× faster**, **2.26× lower RSS** |
-| **C11 Shared Library (`cdylib`) size** | `25.80 MiB` (`libbrulion_platform_ffi.so`, 4 libs) | n/a | **`3.27 MiB`** (`libbrulion_blood.so`, `-Oz --lto=thin`, **`libc.so.6` ONLY!**) | **7.89× smaller** (`-9.6%` vs `v0.0.23`), zero `libstdc++`/`libm` |
-| **Browser WebAssembly (`wasm32-unknown`)** | `brulion-wasm` (requires `wasm-bindgen` glue) | n/a | **`2.60 MiB` raw / `986.4 KiB` gzip-9** (**0 imports**, Node 22 `p50=0.45 ms`) | **Sub-1 MiB gzipped freestanding full backend** |
-| **Native CLI ELF (`-Oz --lto=thin`)** | `25.05 MiB` (`brulion-cli-rs`, 4 libs) | `7.31 MiB` (`22` pkgs) | **`6.84 MiB`** (`28` pkgs, `100,586` LOC, `39` cmds, `26` benches) | **3.66× smaller** (`-10.8%` vs `v0.0.23`!) |
-| **4-Platform Codegen (Swift/Kotlin/GTK4/C# × 229 RPC)** | n/a | n/a | **`1.05 ms/iter`** (`4.623 ms` end-to-end CLI) | **~1 ms** for all 13 generated client files |
-| **Pure-Blood TUI (120×40 Nocny 2 + XSS/OSC52 strip)** | n/a | n/a | **`92.07 µs/iter`** (`35.166 ms` E2E on 1,000 notes) | Zero C FFI, `caps: []`, zero raw terminal escapes |
-| **Peak live heap (`bench-workload 200`)** | n/a | `23.0 KiB` (`0 B` live) | **`23.1 KiB` (`0 B` live at exit, `11.57 ms`, `4.4 MiB` RSS)** | **0 memory leaks** (`-1.0 MiB` profiler RSS vs `v0.0.23`) |
-| **Compile-time ambient authority** | Ambient (`std::fs`, `std::net`) | `caps: []` on `20/22` | **`caps: []` on `25/28` packages** | Compiler-enforced zero ambient authority |
-| **Canonical RPC coverage (`229` total)** | 229 / 229 | 217 + 12 + 0 | **217 `NativeBlood` + 12 `RustCryptoFfi` + 0 deferred** | **100% wired across CLI, C-ABI, WASM, TUI, JNI, .NET** |
-| **Formal verification & live runtimes** | Unit/property tests | 23 thm, 73 gates, 177 tests | **29 theorems, 114 mutation gates, 217 Blood tests + 866 live C11/WASM/JNI/.NET checks** | Machine-checked in `blood test` + 5 live runtimes |
+| **1,000-note diacritic FTS5 search (`"zolw"`)** | 166.742 ms (`24,924 KiB`) | **11.525 ms** (`11,044 KiB` RSS) | **11.525 ms** (`11,044 KiB` RSS) | **14.47× faster**, **2.26× lower RSS** |
+| **C11 Shared Library (`cdylib`) size** | `25.80 MiB` (`libbrulion_platform_ffi.so`, 4 libs) | `3.27 MiB` (`28` pkgs) | **`3.45 MiB`** (`3,619,000 B`, `-Oz --lto=thin`, **`libc.so.6` ONLY!**) | **7.48× smaller**, zero `libstdc++`/`libm` |
+| **Native CLI ELF (`-Oz --lto=thin`)** | `25.05 MiB` (`brulion-cli-rs`, 4 libs) | `6.84 MiB` (`28` pkgs, `39` cmds) | **`7.69 MiB`** (`8,063,392 B`, `36` pkgs, `156k` LOC, `50` cmds, `32` benches) | **3.26× smaller** across all 36 packages |
+| **4 Built-in WASM Plugins (Total raw)** | `1,725,596 B` (`plugins/` Rust `wasm32`) | n/a | **`1,707,816 B`** (`nawyki` + `silownia` + `fiszki` + `asystent`, 2 imports, 0 SIMD128) | **`-1.0%` smaller** (`fiszki` `-21.5%`, `asystent` `-43.4%`), live in Rust `wasmi 2.0.5` |
+| **Browser WebAssembly (`wasm32-unknown`)** | `brulion-wasm` (requires `wasm-bindgen` glue) | `2.60 MiB` raw / `986.4 KiB` gz9 | **`2.60 MiB` raw / `986.4 KiB` gzip-9** (**0 imports**, Node 22 `p50=0.33 ms`) | **Sub-1 MiB gzipped freestanding full backend** |
+| **Live Tauri v2 Desktop Engine (`src-tauri/`)** | 229 RPCs in Rust | 3 live RPCs (`25/25` E2E) | **11 contract-exact live RPCs** + App Lock & `.mdenc` guards (**`34/34` E2E PASS**) | 3-way `Off`/`Active`/`Shadow` 0 mismatches (`dylib` & `static`) |
+| **RPC TypeScript Codegen (`229` RPCs, `585` types)** | `brulion-rpc-tsgen` (`151,439 B`) | n/a | **`3.89 ms/iter`** (`brulion_tsgen`, **`151,439 B` 100% byte-identical!**) | Exact byte parity with `web/src/rpc/protocol.generated.ts` |
+| **Compile-time ambient authority** | Ambient (`std::fs`, `std::net`) | `caps: []` on `25/28` | **`caps: []` on `33/36` workspace packages** | Compiler-enforced zero ambient authority |
+| **Formal verification & live runtimes** | Unit/property tests | 29 thm, 114 gates, 217 tests | **37 theorems, 178 mutation gates, 312/312 Blood tests + `wasmi` + `34/34` Tauri E2E** | Machine-checked in `blood test` + 7 live runtimes |
 
 ---
 
@@ -72,7 +72,7 @@ Measured via an isolated `vfork()` + `execvp()` + `wait4(2)` + `CLOCK_MONOTONIC`
 | `sync status syncthing` (1,000-note) | 4 | **57.974 ms** (p95 62.291) | **10,100 KiB** | Scans 1,000 files, `.stignore`, conflicts, chat guard |
 | `backup create` (1,000-note FNV-256 snap) | 4 | **74.682 ms** (p95 77.987) | **10,184 KiB** | Complete tamper-evident JSON manifest on disk |
 
-### 2.3 Pure-Blood Micro-Benchmarks (All 26 Kernels, Blood `v0.0.24`, `blood bench --samples 15`, `-O3`)
+### 2.3 Pure-Blood Micro-Benchmarks (All 32 Kernels, Blood `v0.0.24`, `blood bench --samples 15`, `-O3`)
 
 | Kernel (`brulion_cli`) | Wave | Median (`v0.0.24`) | p95 | Throughput | Peak RSS |
 | --- | :---: | ---: | ---: | ---: | ---: |
@@ -86,7 +86,9 @@ Measured via an isolated `vfork()` + `execvp()` + `wait4(2)` + `CLOCK_MONOTONIC`
 | `bench_fsrs6_review` (FSRS-6 review + 4-grade preview) | 2 | **1,796.0 ns/iter** | 2,068.2 ns | ~556,800 reviews/s | 1.7 MiB |
 | `bench_template_expand` (§12 single-pass PL locale) | 3 | **2,208.2 ns/iter** | 2,349.8 ns | ~452,900 templates/s | 1.8 MiB |
 | `bench_vim_modal_edit` (`jddpku` + `G0` + exact undo) | 4 | **2,261.2 ns/iter** | 2,330.5 ns | ~442,200 sessions/s | 1.9 MiB |
+| **`bench_analytics_schedule_and_quota`** (day scheduler + microdollar quota) | **6** | **2.46 µs/iter** | — | **~406,500 plans/s** | — |
 | `bench_ipc_frame_and_revert` (2 NDJSON + ct-auth + LIFO revert) | 3 | **5,370.7 ns/iter** | 5,668.4 ns | ~186,200 cycles/s | 2.0 MiB |
+| **`bench_docs_offsets_and_semantic`** (UTF-8↔UTF-16 + BM25 search) | **6** | **5.42 µs/iter** | — | **~184,500 queries/s** | — |
 | `bench_natural_dates` (3 PL/EN/DE captures) | 1 | **6,466.4 ns/iter** | 6,761.7 ns | ~463,900 phrases/s | 1.9 MiB |
 | `bench_calc_block` (8-line §9 vars/units/%/`sum`) | 1 | **6,663.5 ns/iter** | 6,704.5 ns | ~150,100 blocks/s | 1.8 MiB |
 | `bench_html_paste_sanitize` (HTML→MD + XSS strip) | 4 | **6,751.7 ns/iter** | 11,470 ns | ~148,100 pastes/s | 1.8 MiB |
@@ -94,14 +96,18 @@ Measured via an isolated `vfork()` + `execvp()` + `wait4(2)` + `CLOCK_MONOTONIC`
 | `bench_sync_three_way_plan` (3-way sync + RFC 5545 iCal) | 4 | **12,260 ns/iter** | 12,511 ns | ~81,570 plans/s | 1.9 MiB |
 | `bench_query_eval` (§10 query parse + filter + sort) | 2 | **13,836 ns/iter** | 14,079 ns | ~72,300 queries/s | 2.3 MiB |
 | `bench_markdown_parse` (full §1–§11 AST note) | 1+2 | **25,842 ns/iter** | 27,180 ns | ~38,700 notes/s | 2.2 MiB |
+| **`bench_devtools_vt100_and_gitignore`** (VT100 + OSC52 block + gitignore + porcelain v2) | **6** | **31.60 µs/iter** | — | **~31,650 parses/s** | — |
 | `bench_base_eval` (`.base` YAML + formula + summaries) | 2 | **38,891 ns/iter** | 39,384 ns | ~25,700 evals/s | 2.2 MiB |
+| **`bench_publish_bundle_and_semver`** (XSS/CSP site bundle + Native Messaging + SemVer) | **6** | **57.07 µs/iter** | — | **~17,520 bundles/s** | — |
 | `bench_index_search_and_rename` (upsert + search + rename) | 1+2 | **89,994 ns/iter** | 114,629 ns | ~11,100 cycles/s | 2.3 MiB |
 | **`bench_tui_sanitize_and_render`** (OSC52/CSI strip + 120×40 ANSI diff) | 5 | **92,070 ns/iter** | 93,351 ns | **~10,860 frames/s** | 2.0 MiB |
+| **`bench_viz_flowchart_svg`** (cyclic Mermaid flowchart layout + XSS-safe SVG) | **6** | **121.45 µs/iter** | — | **~8,230 diagrams/s** | — |
 | `bench_gym_volume` (3-exercise log + volume + PRs) | 2 | **158,498 ns/iter** | 173,288 ns | ~6,310 sessions/s | 2.4 MiB |
 | `bench_qr_encode` (ISO/IEC 18004 + GF256 RS + 8 masks + SVG) | 4 | **343,155 ns/iter** | 358,167 ns | ~2,914 QRs/s | 1.6 MiB |
 | `bench_fsrs6_fit_weights` (21-param coordinate-descent fit) | 4 | **576,340 ns/iter** | 753,198 ns | ~1,735 fits/s | 1.7 MiB |
 | `bench_spell_suggest` (2 Unicode Damerau-Levenshtein lookups) | 4 | **764,140 ns/iter** | 771,599 ns | ~2,617 queries/s | 1.9 MiB |
 | **`bench_codegen_all_4_targets`** (Swift + Kotlin + GTK4 + C# × 229 RPC) | 5 | **1,051,780 ns/iter** | 1,101,934 ns | **~951 full builds/s** | 2.4 MiB |
+| **`bench_tsgen_canonical_229`** (full `151,439 B` `protocol.generated.ts` + parity audit) | **6** | **3.89 ms/iter** | — | **~257 full codegens/s** | — |
 
 ### 2.4 Allocator, Leak & BIR Check-Elimination Profile (Blood `v0.0.24`)
 
@@ -120,23 +126,26 @@ Measured via an isolated `vfork()` + `execvp()` + `wait4(2)` + `CLOCK_MONOTONIC`
 
 ## 3. Binary Size, Code Size & Multi-Runtime Artifacts (`Rozmiar`)
 
-### 3.1 Artifact Comparison Across Native ELF, C11 `cdylib`/`staticlib`, and Browser WASM (`v0.0.24`)
+### 3.1 Artifact Comparison Across Native ELF, C11 `cdylib`/`staticlib`, Browser WASM & 4 Built-in WASM Plugins (`v0.0.24`)
 
-| Artifact | Target / Flags | Raw Size (`v0.0.24`) | Compressed / Stripped | Shared Libs / Imports |
+| Artifact | Target / Flags | Raw Size (`v0.0.24`) | Compressed / Stripped | Shared Libs / Imports / Delta vs Rust |
 | --- | --- | ---: | ---: | --- |
 | **`brulion-blood.wasm`** (`brulion_wasm`, Wave 5) | `wasm32-unknown --emit cdylib --opt=z --lto=full` | **2,722,575 B (2.60 MiB)** | **1,010,045 B (`986.4 KiB` gzip-9)** | **0 WASM imports** (freestanding!) |
-| **`libbrulion_blood.so`** (`brulion_cabi`, Wave 5) | `linux-x64 --emit cdylib --opt=z --lto=thin` | **3,430,584 B (3.27 MiB)** | **3.27 MiB** | **`libc.so.6` ONLY** (**7.89× smaller** than Rust FFI `.so`!) |
-| `libbrulion_blood.so` (`brulion_cabi`, Wave 5) | `linux-x64 --emit cdylib --opt=2` | 4,904,920 B (4.68 MiB) | 4.68 MiB | `libc.so.6` |
-| `libbrulion_blood.a` (`brulion_cabi`, Wave 5) | `linux-x64 --emit staticlib --opt=2` | ~15.5 MiB | static archive | static (links `-lm -lpthread`) |
-| **`brulion-blood`** CLI Wave 5 (`28` pkgs, `100.6k` LOC) | `linux-x64 --opt=z --lto=thin` | **7,174,560 B (6.84 MiB)** | **6.84 MiB** | **`libc.so.6`, `libm.so.6`** (**3.66× smaller** than Rust CLI!) |
-| **`brulion-blood`** CLI Wave 5 (`28` pkgs) | `linux-x64 --opt=3` | **10,455,456 B (9.97 MiB)** | **9.97 MiB** | **`libc.so.6`, `libm.so.6`** |
-| `brulion-blood` CLI Wave 4 (`v0.0.23`, `22` pkgs) | `linux-x64 --opt=z --lto=full` | 7,670,104 B (7.31 MiB) | 7.31 MiB | `libc.so.6`, `libm.so.6` |
+| **`asystent.wasm`** (Blood Wave 7 built-in plugin) | `BLOOD_CPU=-mno-simd128 wasm32 --opt=z --lto=full` | **230,460 B** | **80,239 B** gzip-9 | **2 imports** (`brulion.*`), **0 SIMD128**, **`-43.4%`** vs Rust (`406,835 B`) |
+| **`fiszki.wasm`** (Blood Wave 7 built-in plugin) | `BLOOD_CPU=-mno-simd128 wasm32 --opt=z --lto=full` | **462,149 B** | **183,947 B** gzip-9 | **2 imports** (`brulion.*`), **0 SIMD128**, **`-21.5%`** vs Rust (`588,784 B`) |
+| **`nawyki.wasm`** (Blood Wave 7 built-in plugin) | `BLOOD_CPU=-mno-simd128 wasm32 --opt=z --lto=full` | **485,007 B** | **190,508 B** gzip-9 | **2 imports** (`brulion.*`), **0 SIMD128** (vs Rust `260,257 B`) |
+| **`silownia.wasm`** (Blood Wave 7 built-in plugin) | `BLOOD_CPU=-mno-simd128 wasm32 --opt=z --lto=full` | **530,200 B** | **206,965 B** gzip-9 | **2 imports** (`brulion.*`), **0 SIMD128** (vs Rust `469,720 B`) |
+| **Total 4 Built-in WASM Plugins (Blood vs Rust)** | `blood/scripts/build-blood-plugins.sh` | **1,707,816 B** | **661,659 B** gzip-9 | **`-1.0%` smaller than Rust `1,725,596 B`**; live in Rust `wasmi 2.0.5`! |
+| **`libbrulion_blood.so`** (`brulion_cabi`, Wave 8, 36 pkgs) | `linux-x64 --emit cdylib --opt=z --lto=thin` | **3,619,000 B (3.45 MiB)** | **3.45 MiB** | **`libc.so.6` ONLY** (**7.48× smaller** than Rust FFI `.so`!) |
+| **`brulion-blood`** CLI Wave 8 (`36` pkgs, `156k` LOC, `50` cmds) | `linux-x64 --opt=z --lto=thin` | **8,063,392 B (7.69 MiB)** | **7.69 MiB** | **`libc.so.6`, `libm.so.6`** (**3.26× smaller** than Rust CLI!) |
+| `libbrulion_blood.so` (`brulion_cabi`, Wave 5, 28 pkgs) | `linux-x64 --emit cdylib --opt=z --lto=thin` | 3,430,584 B (3.27 MiB) | 3.27 MiB | `libc.so.6` ONLY |
+| `brulion-blood` CLI Wave 5 (`28` pkgs, `100.6k` LOC) | `linux-x64 --opt=z --lto=thin` | 7,174,560 B (6.84 MiB) | 6.84 MiB | `libc.so.6`, `libm.so.6` |
 | `brulion-cli-rs` (`--release`, 93 Rust crates) | `linux-x64 --release` | 29,770,192 B (28.39 MiB) | 26,267,144 B (25.05 MiB) | `libstdc++`, `libgcc_s`, `libm`, `libc` |
 | `libbrulion_platform_ffi.so` (`--release`, Rust) | `linux-x64 --release` | 30,638,496 B (29.22 MiB) | 27,051,432 B (25.80 MiB) | `libstdc++`, `libgcc_s`, `libm`, `libc` |
 
-> Upgrading to **Blood `v0.0.24`** shrank every native Wave 5 artifact even with `--lto=thin`: `brulion-blood` dropped **`-10.8%`** (`7.67 MiB → 6.84 MiB`, **3.66× smaller** than `brulion-cli-rs`), `libbrulion_blood.so` dropped **`-9.6%`** (`3.62 MiB → 3.27 MiB`, **7.89× smaller** than `libbrulion_platform_ffi.so`, linking ONLY `libc.so.6`), and freestanding `brulion-blood.wasm` compressed to **`986.4 KiB` gzip-9**!
+> Even after adding **+55,403 `.blood` LOC across Waves 6–8** (+8 workspace packages, 11 new CLI commands, 6 new benches, canonical Tauri RPC adapters, and all 4 built-in WASM plugins), `brulion-blood` stays at **`7.69 MiB` (`3.26×` smaller than Rust)**, `libbrulion_blood.so` stays at **`3.45 MiB` (`7.48×` smaller than Rust, linking ONLY `libc.so.6`)**, and the 4 pure-Blood WASM plugins total **`1,707,816 B` (`-1.0%` smaller than the shipped Rust `.wasm` blobs)**!
 
-### 3.2 Complete Blood Workspace & Native Shell Inventory (Waves 1–5 = `110,794` Total LOC)
+### 3.2 Complete Blood Workspace, WASM Plugins & Native Bindings Inventory (Waves 1–8 = `167,636` Total LOC)
 
 | Unit | Wave | `caps` | LOC | Scope |
 | --- | :---: | --- | ---: | --- |
@@ -160,38 +169,47 @@ Measured via an isolated `vfork()` + `execvp()` + `wait4(2)` + `CLOCK_MONOTONIC`
 | `packages/brulion_tools` | 4 | `[]` | 4,088 | Pure-Blood ISO/IEC 18004 QR Code + GF(256) RS (`qr.*`, `page.qr`), Trilingual Damerau-Levenshtein Spellcheck (`spell.*`), Idempotent Widgets, Local Media |
 | `packages/brulion_sync` | 4 | `[]` | 4,098 | 3-Way Sync Planner, Local Folder Sync, Syncthing `.stignore`, strict `.brulion/chats/` exclusion, sans-I/O CalDAV RFC 5545 + WebDAV XML + GitHub planner |
 | `packages/brulion_code` | 4 | `[]` | 5,315 | Cycle-guarded Macros (`macros.*`), Extensions Governance + FNV-256 TOCTOU approval + 4 Built-ins (`extensions.*`), Code Mode Projects, AI Agent Threads |
-| `packages/brulion_shell` | 3–5 | `[]` | 8,972 | Complete **229-method canonical RPC engine** (**217 `NativeBlood`**, **12 `RustCryptoFfi`**, **0 deferred**), monotonic FIFO `EventQueue`, stateful `AppShell` (+ P1 `flashcards.review` 1-based fix) |
-| **`packages/brulion_ui_state`** | **5** | `[]` | **5,485** | Nocny 2 / Papier 2 Design Tokens + WCAG 2.1, Trilingual EN/PL/DE CLDR i18n, UI Orchestration Store (Race Guard, Unsaved-Work Guard, Lock Scrubbing, Navigation/Bands) |
-| **`packages/brulion_cabi`** | **5** | `[.Fs, .Clock]` + 9 `@export` | **2,448** | Native C11 ABI (`cdylib`/`staticlib`/`--emit-header`), `std.hot` linear-leased `u64` handles (zero `std.Unsafe`), `MemoryVolume` & disk sessions, lossless two-phase buffer retry |
-| **`packages/brulion_wasm`** | **5** | `[]` + 13 `@export` | **2,614** | Freestanding `wasm32-unknown` browser shell (`0` imports), EN/PL/DE demo seeder, atomic UTF-8/Base64 snapshot codec, `MemoryVolume` persistence, `WasmBridge` parity |
-| **`packages/brulion_codegen`** | **5** | `[]` | **2,985** | Pure-Blood multi-platform contract codegen emitting 13 typed client/token/CSS files for Swift 6, Kotlin/Compose, C11/GTK4, and C#/WinUI 3 (229/229 RPCs) |
-| **`packages/brulion_tui`** | **5** | `[]` | **3,645** | Pure-Blood retained-frame 24-bit Nocny 2 / Papier 2 TUI engine, strict ESC/CSI/OSC 52/C0/C1/BiDi sanitizer, VT/UTF-8 input decoder, interactive `TuiApp` over `AppShell` |
-| **`packages/brulion_ui_shells`** | **5** | `[]` | **1,655** | Cross-platform native UI shell parity engine, responsive layout geometry solver (`LayoutToggles`), mobile `>= 44px` a11y audit, hybrid TCB crypto verification |
-| `packages/brulion_cli` | 1–5 | `[.Fs, .Env, .Stdio, .Clock]` | 1,991 | Native `brulion-blood` CLI (**39 commands** across Waves 1–5) & **26 `blood bench` kernels** |
+| `packages/brulion_shell` | 3–8 | `[]` | **14,163** | Complete **229-method canonical RPC engine** (**217 `NativeBlood`**, **12 `RustCryptoFfi`**, **0 deferred**), monotonic FIFO `EventQueue`, stateful `AppShell`, Wave 8 contract-exact canonical RPC adapters (`canonical_rpc.blood`, `canonical_html_paste.blood`) |
+| `packages/brulion_ui_state` | 5 | `[]` | 5,485 | Nocny 2 / Papier 2 Design Tokens + WCAG 2.1, Trilingual EN/PL/DE CLDR i18n, UI Orchestration Store (Race Guard, Unsaved-Work Guard, Lock Scrubbing, Navigation/Bands) |
+| `packages/brulion_cabi` | 5 | `[.Fs, .Clock]` + 9 `@export` | 2,448 | Native C11 ABI (`cdylib`/`staticlib`/`--emit-header`), `std.hot` linear-leased `u64` handles (zero `std.Unsafe`), `MemoryVolume` & disk sessions, lossless two-phase buffer retry |
+| `packages/brulion_wasm` | 5 | `[]` + 13 `@export` | 2,614 | Freestanding `wasm32-unknown` browser shell (`0` imports), EN/PL/DE demo seeder, atomic UTF-8/Base64 snapshot codec, `MemoryVolume` persistence, `WasmBridge` parity |
+| `packages/brulion_codegen` | 5 | `[]` | 2,985 | Pure-Blood multi-platform contract codegen emitting 13 typed client/token/CSS files for Swift 6, Kotlin/Compose, C11/GTK4, and C#/WinUI 3 (229/229 RPCs) |
+| `packages/brulion_tui` | 5 | `[]` | 3,645 | Pure-Blood retained-frame 24-bit Nocny 2 / Papier 2 TUI engine, strict ESC/CSI/OSC 52/C0/C1/BiDi sanitizer, VT/UTF-8 input decoder, interactive `TuiApp` over `AppShell` |
+| `packages/brulion_ui_shells` | 5 | `[]` | 1,655 | Cross-platform native UI shell parity engine, responsive layout geometry solver (`LayoutToggles`), mobile `>= 44px` a11y audit, hybrid TCB crypto verification |
+| **`packages/brulion_viz`** | **6** | `[]` | **7,899** | Pure-Blood SVG charts (`brulion-chart`), cycle-safe Mermaid diagrams (`brulion-diagram`: flowchart/sequence/state/pie/gantt/er/mindmap), SSRF/XSS-safe web pictures (`brulion-webpicture`) |
+| **`packages/brulion_docs`** | **6** | `[]` | **6,006** | PDF outline extractor (`brulion-pdfoutline`), Otsu/Sobel/quad/homography document scanner (`brulion-docscan`), UTF-8↔UTF-16 bijection (`brulion-text-offsets`), BM25/TF-IDF (`brulion-semantic`) |
+| **`packages/brulion_analytics`** | **6** | `[]` | **6,421** | Vault stats (`brulion-stats`), 5-granularity periodic notes with ISO 52/53 bijection (`brulion-periodic`), non-overlapping day scheduler (`brulion-schedule`), exact integer microdollar AI usage/limits/reports |
+| **`packages/brulion_devtools`** | **6** | `[]` | **6,573** | VT100/truecolor terminal with strict OSC 52 block (`brulion-term`), injection-safe git porcelain v2/diff/log (`brulion-gitcli`), `.gitignore` + `@`-mention fuzzy picker (`brulion-codefiles`), `brulion-codethreads` |
+| **`packages/brulion_publish`** | **6** | `[]` | **6,628** | XSS/CSP HTML/RSS/sitemap static publisher (`brulion-publish`, excludes `.brulion/chats/` & `.mdenc`, `HostCryptoRequired` on password), Web Clipper + `<= 1 MiB` Native Messaging, cycle-guarded (`<= 8`) automation, SSRF-safe webhooks, cloud/MS-ToDo/SecretDrop/SemVer |
+| **`packages/brulion_tsgen`** | **6** | `[]` | **3,693** | Pure-Blood TypeScript RPC codegen (`brulion-rpc-tsgen`) — verified **100% byte-for-byte identical** (`151,439 B`, 229/229 RPCs, 585 types, 8 Input splits) to `web/src/rpc/protocol.generated.ts` |
+| **`packages/brulion_plugin_sdk`** | **7** | `[]` | **4,904** | Guest WASM plugin SDK (ABI v1 wire types, `ui.*` viewtree builders, `PluginHost`/`FakePluginHost`) + pure-Blood WebAssembly Section-2 import relinker (`env` → `brulion`, fail-closed on WASI/unknown imports) |
+| **`packages/brulion_plugins_builtin`** | **7** | `[]` | **5,662** | Pure-Blood implementations of all 4 built-in plugins (`nawyki`, `silownia`, `fiszki`, `asystent`, EN/PL/DE) reusing `brulion_{dates,markdown,index,fsrs,gym}` |
+| `packages/brulion_cli` | 1–6 | `[.Fs, .Env, .Stdio, .Clock]` | **3,773** | Native `brulion-blood` CLI (**50 commands** across Waves 1–6) & **32 `blood bench` kernels** |
 | `ffi-bridge/` (isolated) | 1+3 | `[]` + 9-symbol `ffi` | 1,292 | Linear `RustSession` (memory + disk `brulion_session_new`), hybrid crypto-delegation router (`encryption.*` + `lock.*`), typed E2EE inline + `.mdenc` wrappers |
-| `blood/{cabi,wasm,native-clients,native-shells,scripts}` | 5 | — | **10,208** | `compat_brulion_ffi.c` + C11 host tests (`1,280`), `brulion-blood-wasm.mjs` + Node 22 E2E (`934`), 13 generated clients (`3,116`), 4 native UI shell projects (`4,631`), scripts (`247`) |
+| **`wasm-plugins/` (isolated, 6 pkgs)** | **7** | `[]` / `relink` | **644** | Standalone `wasm32-unknown` cdylibs (`nawyki`, `silownia`, `fiszki`, `asystent`) + ABI/relinker (`1,707,816 B` total, `-1.0%` vs Rust), executed live in Node v22 (`541` assertions) & unmodified Rust `wasmi 2.0.5` |
+| `blood/{cabi,wasm,wasm-plugins/*.mjs,native-clients,native-shells,scripts}` | 5–7 | — | **11,647** | C11 compat & host tests (`1,280`), Browser WASM JS/E2E (`934`), WASM plugin Node E2E & build script (`1,439`), 13 generated clients (`3,116`), 4 native UI shell prototypes (`4,631`), scripts (`247`) |
 
 ---
 
 ## 4. Security Architecture (`Bezpieczeństwo`)
 
-1. **Zero-Ambient-Authority Sandboxing (`caps: []` on 25 of 28 packages):** Every domain engine, UI state store, contract codegen, TUI renderer, native-shell parity verifier, freestanding WASM shell, and the entire 229-method `AppShell` declares `caps: []`. Ambient OS capabilities exist only at thin edge packages (`brulion_cli`, `brulion_sqlite`, `brulion_cabi` disk sessions).
-2. **Zero `std.crypto` Anywhere in All 28 Workspace Packages & Zero `std.Unsafe` in Both C-ABI and WASM Exports:** Verified via `rg std.crypto blood/packages/` (`0` code imports). Both `brulion_cabi` and `brulion_wasm` manage opaque `u64` session handles exclusively through Blood's safe, generation-tagged, linear-leased `std.hot.BoxKey` / `BoxTicket` / `BoxLease` runtime — eliminating raw pointer casts, use-after-free, and double-free across C11, Swift, Kotlin/JNI, C#/P/Invoke, and JavaScript/WASM.
-3. **Audited Hybrid TCB Enforced Across All 5 Runtimes:** All **12 `encryption.*` & `lock.*` RPCs** fail closed with `delegate_rust_ffi` across `brulion_cli`, `libbrulion_blood.so`/`.a`, `brulion-blood.wasm`, Linux GTK4 C11, Android JNI/JVM, and Windows .NET 10 P/Invoke — verified live on every runtime!
-4. **Wave 5 Defense-in-Depth Proofs:**
-   - **Terminal Escape-Sequence Injection Immunity (`brulion_tui`):** `sanitize_terminal_text` strips/neutralizes ESC, CSI, OSC 52 (clipboard exfil), DCS/APC/PM/SOS, C0, DEL, 8-bit C1, and BiDi overrides (`400/400` PBT, `27/27` BIR loop-proved).
-   - **Atomic WASM Snapshot Jail (`brulion_wasm`):** Validates every snapshot entry path (rejecting `..`, `/abs`, NUL, drive letters, backslashes, and `.brulion/chats/`) BEFORE mutating any file (`400/400` PBT + Node 22 live attack suite).
-   - **Lock & Clipboard Scrubbing + Race-Order Guard (`brulion_ui_state`):** `relock_all` / vault-switch / idle-timeout mathematically guarantees zero unlocked note IDs and disarmed secret clipboard; stale async RPC epochs can never overwrite active state.
-   - **Codegen Injection Immunity (`brulion_codegen`):** Hostile characters (`"`, `\`, `\n`, `$interp`, `*/`, NUL) cannot escape generated string literals in Swift, Kotlin, C11, or C# (`400/400` PBT).
-   - **Zero Linter Findings:** All **28 workspace packages** + isolated `blood/ffi-bridge/` pass `blood lint` with **`ok: 0 lint findings`**.
+1. **Zero-Ambient-Authority Sandboxing (`caps: []` on 33 of 36 workspace packages):** Every domain engine, auxiliary Wave 6 package, guest plugin SDK, built-in plugin implementation, UI state store, contract codegen, TUI renderer, native-shell parity verifier, freestanding WASM shell, and the entire 229-method `AppShell` declares `caps: []`. Ambient OS capabilities exist only at thin edge packages (`brulion_cli`, `brulion_sqlite`, `brulion_cabi` disk sessions).
+2. **Zero `std.crypto` Anywhere in All 36 Workspace Packages & Zero `std.Unsafe` in C-ABI / WASM Exports:** Verified via `rg std.crypto blood/packages/` (`0` non-comment imports). Both `brulion_cabi` and `brulion_wasm` manage opaque `u64` session handles exclusively through Blood's safe, generation-tagged, linear-leased `std.hot.BoxKey` / `BoxTicket` / `BoxLease` runtime — eliminating raw pointer casts, use-after-free, and double-free across C11, Rust (`src-tauri`), Swift, Kotlin/JNI, C#/P/Invoke, and JavaScript/WASM.
+3. **Audited Hybrid TCB Enforced Across Every Runtime + Tauri v2 App Lock & `.mdenc` Guards:** All **12 `encryption.*` & `lock.*` RPCs** fail closed with `delegate_rust_ffi` across `brulion_cli`, `libbrulion_blood.so`/`.a`, `brulion-blood.wasm`, Tauri v2 (`src-tauri/src/blood_engine.rs`), Linux GTK4 C11, Android JNI/JVM, and Windows .NET 10 P/Invoke. In Wave 8, `src-tauri/src/backend.rs` adds an explicit App Lock guard (`!self.shell.is_locked()`) and symlink-safe cached on-disk `.mdenc` TCB detection (`dir_contains_encrypted_notes`) so locked vaults and encrypted notes never touch Blood.
+4. **Waves 5–8 Defense-in-Depth Proofs:**
+   - **Terminal Escape-Sequence & OSC 52 Immunity (`brulion_tui` & `brulion_devtools`):** `sanitize_terminal_text` and VT100 `Terminal` strictly block OSC 52 clipboard exfiltration, CSI/DCS/APC/PM/SOS, C0/C1, and BiDi overrides (`400/400` PBT).
+   - **SSRF, XSS, Private-Data Exclusion & Injection Immunity (`brulion_viz`, `brulion_devtools`, `brulion_publish`):** Mermaid/SVG/webpicture/static-publish escape all HTML/SVG contexts and reject private/loopback/link-local SSRF URLs; static publishing unconditionally strips `.brulion/chats/`, `.mdenc`, and `publish: false` notes and fails closed (`HostCryptoRequired`) on password-protected publishing; `brulion_devtools` rejects git flag/option injection (`-`, NUL, newlines).
+   - **WASM Plugin Import Jail & Path-Traversal Blocking (`brulion_plugin_sdk`, `brulion_plugins_builtin`, `wasm-plugins/`):** The pure-Blood WebAssembly Section-2 relinker rewrites ONLY `env.{host_call,host_read_result}` → `brulion.*` and fails closed on any WASI or unexpected import; compiled `asystent.wasm` blocks vault path-traversal attacks live inside Rust `wasmi 2.0.5`.
+   - **Atomic WASM Snapshot Jail, Lock/Clipboard Scrubbing & Codegen Escaping (`brulion_wasm`, `brulion_ui_state`, `brulion_codegen`, `brulion_tsgen`):** Verified across `400/400` PBT suites and live host runners.
+   - **Zero Linter Findings:** All **36 workspace packages** + isolated `blood/ffi-bridge/` + `blood/wasm-plugins/` pass `blood lint` with **`ok: 0 lint findings`**.
 
 ---
 
 ## 5. Mathematical Proofs of Correctness (`Dowody matematyczne`)
 
-All **29 formal theorems** and **114 fail-first mutation gates (`verify.breaks`)** execute deterministically inside `blood test` (**213/213** workspace + **4/4** live FFI bridge = **`217/217` passed**, `0` failed, `0` skipped, `0` refused).
+All **37 formal theorems** and **178 fail-first mutation gates (`verify.breaks`)** execute deterministically inside `blood test` (**307/307** workspace + **4/4** live FFI bridge + **1/1** `brulion_wasm_relink` = **`312/312` passed**, `0` failed, `0` skipped, `0` refused).
 
-### 5.1 Complete Formal Proof Table (Theorems 1–29)
+### 5.1 Complete Formal Proof Table (Theorems 1–37)
 
 | # | Wave | Theorem | Method (`pkg/verify`) | Machine-Checked `ProofStats` | Fail-First Mutation Gates (`verify.breaks`) |
 | --- | :---: | --- | --- | --- | --- |
@@ -199,12 +217,15 @@ All **29 formal theorems** and **114 fail-first mutation gates (`verify.breaks`)
 | **6–11** | 2 | Full §1–§11 AST, §10 Boolean Query Algebra, Bases Filter Lattice, FSRS-6 `@budget(0)`, Gym Volume/1RM/Weight, Pure-Blood SQLite 3 + FTS5 (`bsqlite`) | `Spec.{explore,conform}` + PBT + `@budget(0)` | 6 proofs across `brulion_{markdown,query,base,fsrs,gym,sqlite}` | **14/14** |
 | **12–17** | 3 | History/Trash + LCS Diff, §12 Templates + Comments, IPC `@budget(0)` + LIFO Revert, MCP + ACP, 229-RPC `AppShell`, Hybrid `4 MiB` FFI TCB | `Spec.{explore,conform}` (`MemFs` & FFI) + PBT + `@budget(0)` | 6 proofs across `brulion_{history,templates,ipc,mcp,shell}` + `ffi-bridge` | **19/19** |
 | **18–23** | 4 | Vim/Outliner/HTML-XSS, Canvas/Excalidraw/FSRS-Fit/Occlusion, FNV-256 Backups/CSV/HTML-XSS, ISO QR+GF(256) RS/DL/Widgets, 3-Way Sync + Tarjan-SCC Liveness + RFC 5545, Extension TOCTOU/Agent Fork/Macro Cycle | `Spec.{explore,liveness,conform}` (`MemFs`) + 10× PBT | 6 proofs across `brulion_{editor,canvas,io,tools,sync,code}` | **33/33** |
-| **24** | **5** | **UI Race-Order Guard, Unsaved-Work Protection, Lock/Clipboard Scrubbing, WCAG 2.1 AA Symmetry & Polish CLDR Pluralization** (`brulion_ui_state`) | `Spec.explore` + `Spec.conform` (real `UiStoreState`) + 2× PBT | **60 states, 292 edges, depth 5**; WCAG **400/400**; PL CLDR + Non-Injection **400/400** | **6/6** (`stale_epoch_overwrites_state`, `quit_drops_dirty_draft`, `relock_leaks_unlocked_note_or_clipboard`, `wcag_asymmetric_or_out_of_range`, `polish_plural_treats_12_as_few`, `template_reinterpolates_substituted_value`) |
-| **25** | **5** | **C11 ABI `std.hot` Handle Lifecycle, UAF/Double-Free Immunity, Lossless Two-Phase Sizing & Fail-Closed Crypto FFI** (`brulion_cabi`) | `Spec.explore` + `Spec.conform` (real `std.hot` + `MemoryVolume`) | **39 states, 96 edges, depth 5** (explore & conform) | **10/10** (5 Model + 5 Real SUT: `double_free_returns_ok`, `truncated_buffer_claims_ok`, `poll_events_drops_on_buffer_too_small`, `crypto_rpc_returns_ok_without_rust_ffi`, `invalid_platform_opens_session`) |
-| **26** | **5** | **Browser WASM UTF-8/Binary Snapshot Bijection, Atomic Import Jail, Monotonic Persistence Revision & Double-Dispose Safety** (`brulion_wasm`) | `Spec.explore` + `Spec.conform` (real `MemoryVolume`) + PBT | **118 states, 240 edges, depth 4**; PBT **400/400** (PL/DE UTF-8 + binary) | **5/5** (`snapshot_accepts_traversal_entry`, `snapshot_leaks_chats_path`, `snapshot_partial_mutation_on_error`, `persistence_rev_not_incremented`, `double_dispose_returns_ok`) |
-| **27** | **5** | **4-Platform Codegen 229-RPC Bijection, Zero Identifier Collisions, Byte Determinism & Hostile Literal Escaping Safety** (`brulion_codegen`) | `Spec.explore` + `Spec.conform` + PBT | **17 states, 33 edges, depth 5**; Hostile Escaping PBT **400/400** | **5/5** (`missing_rpc_method_in_swift`, `duplicate_identifier_collision`, `unescaped_quote_injection_c11`, `kotlin_dollar_interpolation_injection`, `crypto_route_misclassified_as_native`) |
-| **28** | **5** | **Pure-Blood TUI App Lifecycle, Terminal Escape-Sequence (OSC 52/CSI/C0/C1/BiDi) Immunity & Zero-Crash Viewport Resize (`1..=260 × 1..=100`)** (`brulion_tui`) | `Spec.explore` + `Spec.conform` (real `TuiApp` + `AppShell` + `MemFs`) + 2× PBT | **153 states, 254 edges, depth 4**; Escape PBT **400/400**; Resize+Decode PBT **400/400** | **5/5** (`sanitizer_passes_osc52_escape`, `sanitizer_passes_csi_sequence`, `diff_renderer_emits_bytes_on_identical_frame`, `resize_underflow_on_tiny_terminal`, `quit_key_ignored_by_tui`) |
-| **29** | **5** | **Cross-Platform Native UI Shell Parity, Non-Overlapping Responsive Layout (`320..=3840 × 480..=2160`), Mobile `>= 44px` A11y & Hybrid TCB Routing** (`brulion_ui_shells`) | `Spec.explore` + `Spec.conform` + PBT | **179 states, 828 edges, depth 4**; Layout×8×4×229 PBT **400/400** | **10/10** (5 Spec + 5 PBT: `layout_panes_overlap_horizontally`, `phone_band_leaves_tree_docked`, `mobile_touch_target_below_44px`, `shell_drops_destination`, `native_shell_bypasses_rust_crypto_tcb`) |
+| **24–29** | 5 | UI Race-Order/Lock/WCAG/PL-CLDR (`brulion_ui_state`), C11 `std.hot` Handle Lifecycle (`brulion_cabi`), Browser WASM Snapshot Bijection & Atomic Jail (`brulion_wasm`), 4-Platform Codegen (`brulion_codegen`), TUI Escape Immunity (`brulion_tui`), Responsive Shell Layout & `>= 44px` A11y (`brulion_ui_shells`) | `Spec.{explore,conform}` + 8× PBT | 6 proofs across Wave 5 (`60/292`, `39/96`, `118/240`, `17/33`, `153/254`, `179/828`) | **41/41** |
+| **30** | **6** | **Cycle-Safe Mermaid Flowchart Layout, Chart Geometry Bounds & SVG/WebPicture SSRF/XSS Immunity** (`brulion_viz`) | `Spec.explore` + `Spec.conform` + 2× PBT | **48 states, 192 edges**; 2×**400/400** PBT | **7/7** |
+| **31** | **6** | **UTF-8↔UTF-16 Bijection, PDF Outline Cycle Guard, Otsu/Homography DocScan Bounds & BM25/TF-IDF Determinism** (`brulion_docs`) | `Spec.explore` + `Spec.conform` + 2× PBT | **28 states, 94 edges**; 2×**400/400** PBT | **7/7** |
+| **32** | **6** | **ISO 52/53 Periodic Bijection, Non-Overlapping Day Scheduler & Exact Integer Microdollar Quota Enforcement** (`brulion_analytics`) | `Spec.explore` + `Spec.conform` + 3× PBT | **262 states, 787 edges**; 3×**400/400** PBT | **8/8** |
+| **33** | **6** | **VT100 OSC 52 Block, Injection-Safe Git Argv, `.gitignore` Negation Order & Fuzzy CodeFiles/CodeThreads Safety** (`brulion_devtools`) | `Spec.explore` + `Spec.conform` + 4× PBT | **111 states, 295 edges**; 4×**400/400** PBT | **8/8** |
+| **34** | **6** | **Static Publish XSS/CSP & Private-Note Exclusion (`.brulion/chats/`, `.mdenc`, `HostCryptoRequired`), Native Messaging `<= 1 MiB`, Automation Cycle Limit `<= 8` & Webhook SSRF Block** (`brulion_publish`) | `Spec.explore` + `Spec.conform` + 4× PBT | **97 states, 345 edges**; 4×**400/400** PBT | **8/8** |
+| **35** | **6** | **229-RPC TypeScript Contract Codegen Completeness, Determinism & Byte-for-Byte `protocol.generated.ts` (`151,439 B`) Parity** (`brulion_tsgen`) | `Spec.explore` + `Spec.conform` + PBT | **17 states, 29 edges**; **400/400** PBT + live `151,439 B` diff = 0 | **7/7** |
+| **36** | **7** | **WASM Plugin ABI v1 Wire Fidelity, ViewTree Bounds & Fail-Closed WebAssembly Section-2 Import Relinker (`env` → `brulion`, 0 WASI)** (`brulion_plugin_sdk`) | `Spec.explore` + `Spec.conform` + 3× PBT | **80 states, 297 edges**; 3×**400/400** PBT | **9/9** |
+| **37** | **7** | **All 4 Built-in Pure-Blood Plugins (`nawyki`, `silownia`, `fiszki`, `asystent`) EN/PL/DE Manifest & Command Parity + Path-Traversal Blocking** (`brulion_plugins_builtin`) | `Spec.explore` + `Spec.conform` + PBT | **111 states, 393 edges**; **400/400** PBT | **10/10** |
 
 ### 5.2 Live Multi-Runtime Integration Verification (Beyond Unit & Model-Checking Tests)
 
@@ -213,15 +234,16 @@ All **29 formal theorems** and **114 fail-first mutation gates (`verify.breaks`)
 | **C11 `cdylib` (`libbrulion_blood.so`)** | `clang -std=c11 -Wall -Wextra -Werror` (`test-cabi.sh`) | **384 assertions passed, 0 traps** (raw ABI + `contracts/brulion_ffi.h` compat + TempDir disk restart + 2-thread concurrency + push callbacks) |
 | **C11 `staticlib` (`libbrulion_blood.a`)** | `clang` & `gcc -std=c11 -Wall -Wextra -Werror` (`test-cabi.sh`) | **384 assertions passed, 0 traps** |
 | **Browser WebAssembly (`brulion-blood.wasm`)** | `blood build --target wasm32-unknown` + **Node v22.23.5** (`build-wasm.sh`) | **98 assertions passed, 29 live RPCs** (`p50=0.33ms`), EN/PL/DE demo, binary+UTF-8 snapshots, re-entrant listeners, atomic jail attacks |
+| **4 Pure-Blood Built-in WASM Plugins (`nawyki`, `silownia`, `fiszki`, `asystent`)** | `BLOOD_CPU=-mno-simd128` + `brulion_wasm_relink` + **Node v22.23.5** + **Unmodified Rust `wasmi 2.0.5` (`brulion-wasm-plugins`)** | **PASS live**: **`541` Node v22 assertions PASS** (`1,707,816 B` total, `-1.0%` vs Rust, only 2 `brulion.*` imports, 0 WASI, 0 SIMD128) AND executed **live inside unmodified Rust `wasmi 2.0.5`** (`live_blood_compiled_wasm_plugins_execute_inside_rust_wasmi`: PL/EN/DE manifests, simultaneous `WasmEngine` load, live views/commands, `asystent.wasm` path-traversal rejection) |
+| **Tauri v2 Desktop Shell (`src-tauri`, `--features blood-engine`)** | Linux `brulion` (`libbrulion_blood.so` + `libbrulion_blood.a` + `libloading`) + **`Xvfb` + `dbus-run-session`** | **PASS live**: **`12/12`** Rust↔Blood 3-way `Off`/`Active`/`Shadow` parity + App Lock + `.mdenc` + `wasmi` tests (both `dylib` & `static`, 0 mismatches), `9/9` default + `libloading`, and **`34/34` real desktop E2E tests** across 8 suites (`blood-engine` 2/2, `dates` 2/2 in `TZ=Pacific/Kiritimati`, `encrypted-notes` 3/3 on audited Rust E2EE, `html-paste` 3/3, `import-export` 4/4, `input-rules` 2/2, `writing-help` 8/8, `remote-control` 10/10) |
 | **Linux GTK4 C11 Controller** | `clang -std=c11 -Wall -Wextra -Werror -Wpedantic` (`test-native-shells.sh`) | **PASS live** (`abi=1 version=0.55.0 tokens_bytes=21225 rev=3 tcb_verified=true`) |
 | **Android Compose JNI Bridge** | `javac 21` + `gcc -shared -Werror -Wpedantic` + **live OpenJDK 21 `java`** (`test-native-shells.sh`) | **PASS live** (`abi=1 version=0.55.0 rev=3 eventsBytes=278 cryptoTcb=delegate_rust_ffi`) |
 | **Windows WinUI 3 .NET P/Invoke Bridge** | **`.NET 10.0.115`** `dotnet build` (`0` warnings) + **live `dotnet run`** (`test-native-shells.sh`) | **PASS live** (`abi=1 version=0.55.0 rev=4 eventsBytes=346 cryptoTcb=delegate_rust_ffi`) |
-| **Tauri v2 Desktop Shell (`src-tauri`, `--features blood-engine`)** | Linux `brulion` (`libbrulion_blood.so` + `libbrulion_blood.a` + `libloading`) + **`Xvfb` + `dbus-run-session`** | **PASS live**: `11/11` Rust↔Blood parity/TLS/TCB unit tests (both `dylib` & `static`, `0.06s`), `8/8` default + `libloading`, **`25/25` real desktop E2E tests** (`blood-engine` 2/2 with live React 19 `⏰ jutro o 16` → Blood `dates.parse`, `dates` 2/2 in `TZ=Pacific/Kiritimati`, `writing-help` 8/8 with live Blood `writing.diff`, `encrypted-notes` 3/3 on audited Rust E2EE, `remote-control` 10/10) |
 | **Apple SwiftUI C11 FFI Header** | `clang -std=c11 -Wall -Wextra -Werror -Wpedantic -fsyntax-only` | **PASS** (`0 warnings, 0 errors`; SwiftUI compilation requires macOS Xcode SDK — documented honestly) |
 
 ---
 
-## 6. Complete Migration Status (Waves 1–5 + Tauri v2 Integration) & Architectural Decision
+## 6. Complete Migration Status (Waves 1–8) & Architectural Decision
 
 | Wave | Status | Scope | Notes / Honest Boundaries |
 | --- | --- | --- | --- |
@@ -229,13 +251,16 @@ All **29 formal theorems** and **114 fail-first mutation gates (`verify.breaks`)
 | **Wave 2** | **Done** | Full §1–§11 AST, §10 Queries, §10 Bases, §15 FSRS-6, §5 Gym, pure-Blood SQLite 3 + FTS5 + WAL (`bsqlite`) | +5 packages (`30,598` LOC), Theorems 6–11 |
 | **Wave 3** | **Done** | 229-method `AppShell` (139 native), history/trash/LCS diff/conflicts/cleanup, §12 templates/settings/comments, IPC + LIFO `app.revert`, sans-I/O MCP + ACP, disk-backed hybrid FFI bridge | +5 packages (`50,792` LOC), Theorems 12–17 |
 | **Wave 4** | **Done** | All remaining 78 RPCs (**217 `NativeBlood` + 12 `RustCryptoFfi` + 0 deferred**): Editor/Vim/Writing, Canvas/Drawing/Excalidraw/FSRS-Fit/Occlusion, Backups/CSV/HTML/Attachments, QR/Spell/Widgets/Media, 3-Way Sync/CalDAV/WebDAV/GitHub, Extensions/Macros/Projects/Agents | +6 packages (`81,521` LOC), Theorems 18–23, 73 gates |
-| **Wave 5** | **Done** | **UI State/Tokens/i18n (`brulion_ui_state`), Native C11 `cdylib`/`staticlib` + `brulion_ffi.h` compat (`brulion_cabi`), Freestanding Browser WASM + `WasmBridge` (`brulion_wasm`), 4-Platform Codegen (`brulion_codegen`), Pure-Blood Retained-Frame TUI (`brulion_tui`), 4 Native Platform UI Shells (`brulion_ui_shells` + `blood/native-shells/`)** | +6 packages (**28 workspace pkgs + `ffi-bridge` = `100,586` `.blood` LOC + `10,208` native LOC**), **Theorems 24–29**, **114 mutation gates**, **26 `blood bench` kernels**, **live C11/WASM/JNI/.NET verified** |
-| **Tauri v2 Integration** | **Done (Chosen 2026-12-27)** | **Keep Tauri v2 + React 19 (`web/`) and embed `libbrulion_blood.{so,a}` inside `src-tauri/`** (`src-tauri/src/blood_engine.rs`, opt-in `--features blood-engine` with zero new Cargo crates + Linux `libloading` via `BRULION_BLOOD_LIB`, `blood_engine_status` Tauri command, `app state` `bloodEngine` telemetry, `Active`/`Shadow`/`Off` modes, disk vault sync, `TrackingFs` dirty tracking, timezone-anchored `baseDate`/`baseTime` `dates.parse`) | **25/25 live Linux desktop E2E tests PASS** under `Xvfb`; `web/`, `rust/`, `contracts/`, and `src-tauri/Cargo.lock` remain **0 bytes diff**; `blood/native-shells/` paused as reference (`docs/DECISIONS.md`) |
+| **Wave 5** | **Done** | UI State/Tokens/i18n (`brulion_ui_state`), Native C11 `cdylib`/`staticlib` (`brulion_cabi`), Freestanding Browser WASM (`brulion_wasm`), 4-Platform Codegen (`brulion_codegen`), Pure-Blood TUI (`brulion_tui`), 4 Native UI Shell prototypes (`brulion_ui_shells`) | +6 packages (`100,586` `.blood` LOC), Theorems 24–29, 114 gates; native shells paused 2026-12-27 |
+| **Wave 6** | **Done** | **All remaining pure auxiliary domain crates (`brulion_viz`, `brulion_docs`, `brulion_analytics`, `brulion_devtools`, `brulion_publish`, `brulion_tsgen`) + CLI expansion (`50` commands, `32` bench kernels)** | +6 `caps: []` packages (`+37,220` LOC), **Theorems 30–35**, **+45 gates**, **`brulion_tsgen` 100% byte-identical (`151,439 B`) to `web/src/rpc/protocol.generated.ts`** |
+| **Wave 7** | **Done** | **Pure-Blood WASM Plugin SDK + WebAssembly Section-2 relinker (`brulion_plugin_sdk`) + all 4 built-in WASM plugins (`brulion_plugins_builtin`, `blood/wasm-plugins/{nawyki,silownia,fiszki,asystent}`)** | +2 `caps: []` workspace pkgs + 6 isolated `wasm-plugins` pkgs, **Theorems 36–37**, **+19 gates**, **`1,707,816 B` (`-1.0%` vs Rust)**, **executed LIVE in unmodified Rust `wasmi 2.0.5`** |
+| **Wave 8** | **Done (Chosen 2026-12-27)** | **Expanded Tauri v2 (`src-tauri/`) Live Blood Engine Cutover from 3 → 11 contract-exact RPCs** (`writing.{diff,presets,request,finish}`, `qr.encode`, `page.qr`, `dates.parse`, `editor.{inputRule,pasteHtml}`, `io.formats`, `tags.list`) + App Lock & symlink-safe `.mdenc` TCB guards | **`12/12` `dylib` & `static` parity + `wasmi` tests PASS**, **`34/34` real Linux Tauri v2 desktop E2E tests PASS under `Xvfb`**; `rust/`, `web/`, `contracts/`, and all lockfiles remain **0 bytes diff** |
 
-**Honest Platform & Security Cutover Gates (No Stubs / No Shortcuts):**
-1. **Audited Cryptography & TLS stay in Rust (`brulion-app-shell` / `brulion-platform-ffi`):** Blood `v0.0.24`'s `std.crypto` and `pkg/tls` remain explicitly marked unaudited upstream; all **12 `encryption.*` & `lock.*` RPCs** and remote HTTPS/TLS sync stay unconditionally pinned to audited Rust (`RUST_TCB_PINNED_METHODS` in `src-tauri/src/blood_engine.rs` + fail-closed `delegate_rust_ffi` inside Blood itself).
-2. **Contract-Exact Incremental RPC Routing inside Tauri v2:** `writing.diff`, single-chunk `qr.encode` (`<= 256 B`), and timezone-anchored `dates.parse` (`baseDate`/`baseTime`) route live through `libbrulion_blood` with 100% `web/src/rpc/protocol.generated.ts` wire parity (`Active` mode) or differential verification (`Shadow` mode). Additional RPCs (e.g., `page.outline` block UIDs, `table.exportCsv` spreadsheet formulas) migrate only once their DTOs match `protocol.generated.ts` 1:1.
-3. **Standalone Native GUI Shells Paused (`2026-12-27`):** Following the owner's decision to keep Tauri v2 + React 19 (`web/`), `blood/native-shells/` and `blood/native-clients/` remain in the branch as paused reference artifacts rather than replacing the shipped UI.
+**What Intentionally Stays Outside Blood (Honest Technical & Security Boundaries):**
+1. **Audited Cryptography & TLS (`brulion-crypto`, 12 `encryption.*` & `lock.*` RPCs, remote HTTPS/TLS sync, password-protected publish):** Blood `v0.0.24`'s `std.crypto` and `pkg/tls` are explicitly unaudited upstream; all cryptographic operations stay unconditionally pinned to audited Rust (`RUST_TCB_PINNED_METHODS` + App Lock & `.mdenc` guards + fail-closed `delegate_rust_ffi` / `HostCryptoRequired`).
+2. **Shipped Tauri v2 + React 19 UI (`src-tauri/` shell chrome, `web/`, `plugins/brulion-android` Kotlin):** Preserved untouched per the owner's 2026-12-27 decision (`docs/DECISIONS.md`: `"Zachowaj Tauri"`).
+3. **External Native Runtimes & OS Bridges:** `mlua` Luau VM, `wasmi` host runtime (`brulion-wasm-plugins`), Whisper/Sherpa ONNX STT inference, PTY/OS process spawning (`portable-pty`), OS keystore/tray/filesystem watchers, and platform WebView bindings remain host-side in Rust/Kotlin.
+4. **Incremental Contract-Exact Tauri Cutover:** Additional RPCs in `src-tauri/src/blood_engine.rs` migrate strictly once their wire DTOs match `web/src/rpc/protocol.generated.ts` 1:1 with zero `Shadow`-mode mismatches.
 
 ---
 
@@ -244,41 +269,42 @@ All **29 formal theorems** and **114 fail-first mutation gates (`verify.breaks`)
 ```bash
 export PATH="$HOME/.local/blood:$PATH"
 
-# 1. Typecheck, lint (0 findings), and run all 213 workspace tests (Theorems 1–16, 18–29, 110 mutation gates)
-(cd blood && blood check && blood lint && blood test --show-output)
+# 1. Typecheck, lint (0 findings), and run all 307 workspace tests (Theorems 1–16, 18–37)
+(cd blood && blood --all-errors check && blood lint && blood test --show-output)
 
-# 2. Verify zero std.crypto imports across all 28 workspace packages
+# 2. Verify zero std.crypto imports across all 36 workspace packages
 rg -n "std\.crypto" blood/packages/
 
-# 3. Build & run live C11 cdylib (libbrulion_blood.so) + staticlib (libbrulion_blood.a) + brulion_ffi.h compat tests (384 + 384 assertions)
+# 3. Build all 4 pure-Blood built-in WASM plugins (1,707,816 B, -1.0% vs Rust) & run live Node v22 E2E (541 assertions)
+./blood/scripts/build-blood-plugins.sh
+
+# 4. Build & run live C11 cdylib (libbrulion_blood.so) + staticlib (libbrulion_blood.a) + brulion_ffi.h compat tests (384 + 384 assertions)
 ./blood/scripts/test-cabi.sh
 
-# 4. Build libbrulion_blood.{so,a} & verify src-tauri integration (default + --features blood-engine, dylib & static)
+# 5. Build libbrulion_blood.{so,a} & verify src-tauri integration (11 live RPCs + live Rust wasmi 2.0.5 check, dylib & static)
 ./blood/scripts/test-tauri-blood.sh
 (cd src-tauri && BRULION_BLOOD_LINK_KIND=static cargo test --locked --features blood-engine --lib blood_engine::)
 
-# 5. Build real Linux Tauri v2 desktop binary with Blood and run live desktop E2E under Xvfb
+# 6. Build real Linux Tauri v2 desktop binary with Blood and run all 8 desktop E2E suites (34/34 PASS) under Xvfb
 npm --prefix web ci && npm --prefix web run build
 (cd src-tauri && cargo build --locked --bin brulion --features tauri/custom-protocol,blood-engine)
-./scripts/desktop-test.sh --app src-tauri/target/debug/brulion -- blood-engine.test.mjs dates.test.mjs writing-help.test.mjs encrypted-notes.test.mjs remote-control.test.mjs
+./scripts/desktop-test.sh --app src-tauri/target/debug/brulion -- \
+  blood-engine.test.mjs dates.test.mjs encrypted-notes.test.mjs html-paste.test.mjs \
+  import-export.test.mjs input-rules.test.mjs writing-help.test.mjs remote-control.test.mjs
 
-# 6. Build freestanding Browser WASM (brulion-blood.wasm, 986.4 KiB gzip-9, 0 imports) & run live Node 22 E2E (98 assertions)
+# 7. Build freestanding Browser WASM (brulion-blood.wasm, 986.4 KiB gzip-9, 0 imports) & run live Node 22 E2E (98 assertions)
 ./blood/scripts/build-wasm.sh
 
-# 7. Build & run live 4-platform native shell verifications (Linux GTK4 C11, Apple SwiftUI header, Android JNI/JVM, Windows .NET 10 P/Invoke)
+# 8. Build & run live 4-platform native shell verifications (Linux GTK4 C11, Apple SwiftUI header, Android JNI/JVM, Windows .NET 10 P/Invoke)
 ./blood/scripts/test-native-shells.sh
 
-# 8. Build audited Rust libbrulion_platform_ffi.so and run live Blood -> Rust E2EE tests + Theorem 17 (4/4 tests, 4 mutation gates)
+# 9. Build audited Rust libbrulion_platform_ffi.so and run live Blood -> Rust E2EE tests + Theorem 17 (4/4 tests, 4 mutation gates)
 ./blood/scripts/test-ffi-bridge.sh
 
-# 9. Run all 26 statistical micro-benchmarks (-O3, 15 samples)
+# 10. Run all 32 statistical micro-benchmarks (-O3, 15 samples)
 (cd blood && blood bench --samples 15)
 
-# 10. Inspect Wave 5 BIR 100%-loop-proved check-elimination & zero-leak allocator profile
-(cd blood && blood profile brulion_ui_state.plural_category brulion_ui_state.wcag_contrast_ratio brulion_tui.sanitize_terminal_text brulion_codegen.escape_c_string brulion_ui_shells.solve_shell_layout --prove)
-(cd blood && blood profile brulion_cli.main --alloc --heap-live --no-checksum -- bench-workload 200)
-
-# 11. Build standalone native CLI (-Oz --lto=thin: 6.84 MiB) & C11 shared library (-Oz --lto=thin: 3.27 MiB, libc only)
+# 11. Build standalone native CLI (-Oz --lto=thin: 7.69 MiB) & C11 shared library (-Oz --lto=thin: 3.45 MiB, libc only)
 (cd blood && blood build brulion_cli.main --opt=z --lto=thin -o ./brulion-blood)
 (cd blood && blood build brulion_cabi --emit cdylib --opt=z --lto=thin -o ./libbrulion_blood.so)
 ```

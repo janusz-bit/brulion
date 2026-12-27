@@ -1,0 +1,602 @@
+namespace brulion_plugin_sdk
+
+// =============================================================================
+// Declarative `brulion.ui.*` View-Tree Builders
+// 1:1 parity with `plugins/brulion-plugin-sdk/src/ui.rs` and
+// `rust/crates/brulion-extensions/src/viewtree.rs::parse_view`.
+// =============================================================================
+
+/// Maximum container nesting depth honored by `viewtree.rs::MAX_DEPTH`.
+pub const MAX_VIEW_DEPTH: u64 = 32u64
+
+/// Validated view-tree node wrapping its canonical `brulion-extensions::viewtree` JSON AST.
+@derive(Eq, Show)
+pub struct ViewNode {
+    pub raw: std.json.Value
+}
+
+pub fn ViewNode.from_json(move raw: std.json.Value) -> ViewNode fails { PluginError } {
+    if !validate_view_node(raw) {
+        fail .InvalidArgument { message: "invalid brulion.ui ViewNode tree" }
+    }
+    ViewNode { raw: move raw }
+}
+
+pub fn ViewNode.node_type(n: ViewNode) -> str {
+    if n.raw.get_view("type") is .Some(tv) {
+        tv.as_str() ?? ""
+    } else {
+        ""
+    }
+}
+
+pub fn ViewNode.encode(n: ViewNode) -> str {
+    n.raw.encode()
+}
+
+pub fn ViewNode.into_json(move n: ViewNode) -> std.json.Value {
+    n.raw
+}
+
+/// Overwrites or sets `"type"` to `kind` on `spec` (non-object specs safely become `{"type":kind}`).
+priv fn merge_type(kind: str, spec: std.json.Value) -> std.json.Value {
+    json_obj_set(spec, "type", json_str(kind))
+}
+
+priv fn push_opt_str(mut entries: Vec<(str, std.json.Value)>, key: str, opt: Option<str>) {
+    if opt is .Some(v) {
+        entries.push((key.clone(), json_str(v)))
+    }
+}
+
+// ---- Layout Containers ------------------------------------------------------
+
+pub fn column(move children: Vec<std.json.Value>) -> std.json.Value {
+    json_object([
+        ("type", json_str("column"))
+        ("children", json_array(move children))
+    ])
+}
+
+/// Short alias for `column`, producing `{"type":"column","children":[...]}`.
+pub fn col(move children: Vec<std.json.Value>) -> std.json.Value {
+    column(move children)
+}
+
+pub fn row(move children: Vec<std.json.Value>) -> std.json.Value {
+    json_object([
+        ("type", json_str("row"))
+        ("children", json_array(move children))
+    ])
+}
+
+pub fn card(move children: Vec<std.json.Value>) -> std.json.Value {
+    json_object([
+        ("type", json_str("card"))
+        ("children", json_array(move children))
+    ])
+}
+
+pub fn grid(columns: u64, move children: Vec<std.json.Value>) -> std.json.Value {
+    json_object([
+        ("type", json_str("grid"))
+        ("columns", json_u64(columns))
+        ("children", json_array(move children))
+    ])
+}
+
+/// Top-level page view container: a `column` optionally headed by a `header` node.
+pub fn page(title: str, move children: Vec<std.json.Value>) -> std.json.Value {
+    if title.is_empty() {
+        return column(move children)
+    }
+    let out: Vec<std.json.Value> = [header(title, .None, .None)]
+    for child in move children {
+        out.push(move child)
+    }
+    column(move out)
+}
+
+/// Titled vertical section: a `column` starting with a `heading` node.
+pub fn section(title: str, move children: Vec<std.json.Value>) -> std.json.Value {
+    let out: Vec<std.json.Value> = [heading(title)]
+    for child in move children {
+        out.push(move child)
+    }
+    column(move out)
+}
+
+/// Vertical list container (renders each item sequentially as a `column`).
+pub fn list(move items: Vec<std.json.Value>) -> std.json.Value {
+    column(move items)
+}
+
+// ---- Typography, Status & Content -------------------------------------------
+
+pub fn heading(content: str) -> std.json.Value {
+    json_object([
+        ("type", json_str("heading"))
+        ("text", json_str(content))
+    ])
+}
+
+pub fn header(
+    title: str,
+    subtitle: Option<str>,
+    move action_btn: Option<std.json.Value>,
+) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("type", json_str("header"))
+        ("title", json_str(title))
+    ]
+    push_opt_str(mut entries, "text", subtitle)
+    if action_btn is .Some(btn) {
+        entries.push(("button", move btn))
+    }
+    json_object(move entries)
+}
+
+pub fn text(content: str) -> std.json.Value {
+    json_object([
+        ("type", json_str("text"))
+        ("text", json_str(content))
+        ("muted", json_bool(false))
+    ])
+}
+
+pub fn muted_text(content: str) -> std.json.Value {
+    json_object([
+        ("type", json_str("text"))
+        ("text", json_str(content))
+        ("muted", json_bool(true))
+    ])
+}
+
+/// Short alias for `muted_text`, producing `{"type":"text","text":...,"muted":true}`.
+pub fn muted(content: str) -> std.json.Value {
+    muted_text(content)
+}
+
+pub fn styled_text(
+    content: str,
+    is_muted: bool,
+    icon: Option<str>,
+    tone: Option<str>,
+) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("type", json_str("text"))
+        ("text", json_str(content))
+        ("muted", json_bool(is_muted))
+    ]
+    push_opt_str(mut entries, "icon", icon)
+    push_opt_str(mut entries, "tone", tone)
+    json_object(move entries)
+}
+
+/// Inline status badge compatible with `viewtree.rs` (`text` node carrying `tone`).
+pub fn badge(label: str, tone: Option<str>) -> std.json.Value {
+    styled_text(label, false, .None, tone)
+}
+
+/// Callout/notice banner compatible with `viewtree.rs` (`card` wrapping toned `text`).
+pub fn notice(content: str, tone: Option<str>, icon: Option<str>) -> std.json.Value {
+    card([styled_text(content, false, icon, tone)])
+}
+
+pub fn markdown(content: str, options: Option<std.json.Value>) -> std.json.Value {
+    let base = json_object([
+        ("type", json_str("markdown"))
+        ("text", json_str(content))
+    ])
+    match options {
+        .Some(opts) => merge_type("markdown", json_merge_object(base, opts))
+        .None => base
+    }
+}
+
+pub fn divider() -> std.json.Value {
+    json_object([("type", json_str("divider"))])
+}
+
+pub fn empty(title: str, content: str, icon: Option<str>) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("type", json_str("empty"))
+        ("title", json_str(title))
+        ("text", json_str(content))
+    ]
+    push_opt_str(mut entries, "icon", icon)
+    json_object(move entries)
+}
+
+/// Ergonomic alias for `empty`, producing `{"type":"empty","title":...,"text":...,"icon"?:...}`.
+pub fn empty_state(title: str, content: str, icon: Option<str>) -> std.json.Value {
+    empty(title, content, icon)
+}
+
+// ---- Navigation & Interactive Controls --------------------------------------
+
+pub fn link(target_page: str, label: Option<str>, line: Option<i64>) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("type", json_str("link"))
+        ("page", json_str(target_page))
+    ]
+    push_opt_str(mut entries, "label", label)
+    if line is .Some(ln) {
+        entries.push(("line", json_i64(ln)))
+    }
+    json_object(move entries)
+}
+
+pub fn button(
+    label: str,
+    action: str,
+    move args: std.json.Value,
+    options: Option<std.json.Value>,
+) -> std.json.Value {
+    let base = json_object([
+        ("type", json_str("button"))
+        ("label", json_str(label))
+        ("action", json_str(action))
+        ("args", move args)
+    ])
+    match options {
+        .Some(opts) => merge_type("button", json_merge_object(base, opts))
+        .None => base
+    }
+}
+
+pub fn open(
+    label: str,
+    view: str,
+    move params: std.json.Value,
+    options: Option<std.json.Value>,
+) -> std.json.Value {
+    let base = json_object([
+        ("type", json_str("open"))
+        ("label", json_str(label))
+        ("view", json_str(view))
+        ("params", move params)
+    ])
+    match options {
+        .Some(opts) => {
+            if opts.is_object() {
+                let merged = json_merge_object(base, opts)
+                let with_btn = json_obj_set(merged, "button", json_bool(true))
+                merge_type("open", with_btn)
+            } else {
+                base
+            }
+        }
+        .None => base
+    }
+}
+
+pub fn run(label: str, command: str, icon: Option<str>) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("type", json_str("run"))
+        ("label", json_str(label))
+        ("command", json_str(command))
+    ]
+    push_opt_str(mut entries, "icon", icon)
+    json_object(move entries)
+}
+
+pub fn check(
+    state: str,
+    action: str,
+    move args: std.json.Value,
+    label: Option<str>,
+    move menu_items: Option<Vec<std.json.Value>>,
+) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("type", json_str("check"))
+        ("checked", json_bool(state == "done"))
+        ("state", json_str(state))
+        ("action", json_str(action))
+        ("args", move args)
+    ]
+    push_opt_str(mut entries, "label", label)
+    if menu_items is .Some(items) {
+        entries.push(("menu", json_array(move items)))
+    }
+    json_object(move entries)
+}
+
+pub fn menu(move items: Vec<std.json.Value>, label: Option<str>) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("type", json_str("menu"))
+        ("items", json_array(move items))
+    ]
+    push_opt_str(mut entries, "label", label)
+    json_object(move entries)
+}
+
+pub fn tabs(
+    move items: Vec<std.json.Value>,
+    selected: Option<str>,
+    label: Option<str>,
+) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("type", json_str("tabs"))
+        ("items", json_array(move items))
+    ]
+    push_opt_str(mut entries, "selected", selected)
+    push_opt_str(mut entries, "label", label)
+    json_object(move entries)
+}
+
+pub fn timer_banner(stop_label: Option<str>) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("type", json_str("timer"))
+    ]
+    push_opt_str(mut entries, "stop", stop_label)
+    json_object(move entries)
+}
+
+pub fn pager(
+    title: str,
+    move previous: Option<std.json.Value>,
+    move next: Option<std.json.Value>,
+    move reset: Option<std.json.Value>,
+) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("type", json_str("pager"))
+        ("title", json_str(title))
+    ]
+    if previous is .Some(p) {
+        entries.push(("previous", move p))
+    }
+    if next is .Some(n) {
+        entries.push(("next", move n))
+    }
+    if reset is .Some(r) {
+        entries.push(("reset", move r))
+    }
+    json_object(move entries)
+}
+
+// ---- Stats, Tables, Charts, Calendars & Media -------------------------------
+
+/// Constructs one `{ "label", "value", "tone"? }` entry for `stats(...)`.
+pub fn stat_item(label: str, move value: std.json.Value, tone: Option<str>) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("label", json_str(label))
+        ("value", move value)
+    ]
+    push_opt_str(mut entries, "tone", tone)
+    json_object(move entries)
+}
+
+pub fn stats(move items: Vec<std.json.Value>) -> std.json.Value {
+    json_object([
+        ("type", json_str("stats"))
+        ("items", json_array(move items))
+    ])
+}
+
+/// Single-metric `stats` node compatible directly with `viewtree.rs::stats_node`.
+pub fn stat(label: str, value: str, tone: Option<str>) -> std.json.Value {
+    stats([stat_item(label, json_str(value), tone)])
+}
+
+pub fn month(month_iso: str, move days: std.json.Value, label: Option<str>) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("type", json_str("month"))
+        ("month", json_str(month_iso))
+        ("days", move days)
+    ]
+    push_opt_str(mut entries, "label", label)
+    json_object(move entries)
+}
+
+pub fn table(columns: [str], move rows: Vec<Vec<std.json.Value>>) -> std.json.Value {
+    let encoded_rows: Vec<std.json.Value> = []
+    for r in move rows {
+        encoded_rows.push(json_array(move r))
+    }
+    json_object([
+        ("type", json_str("table"))
+        ("columns", json_str_array(columns))
+        ("rows", json_array(move encoded_rows))
+    ])
+}
+
+pub fn chart(
+    kind: str,
+    title: str,
+    labels: [str],
+    move series: Vec<std.json.Value>,
+) -> std.json.Value {
+    json_object([
+        ("type", json_str("chart"))
+        ("kind", json_str(kind))
+        ("title", json_str(title))
+        ("labels", json_str_array(labels))
+        ("series", json_array(move series))
+    ])
+}
+
+pub fn heatmap(spec: std.json.Value) -> std.json.Value {
+    merge_type("heatmap", spec)
+}
+
+pub fn pictures(move items: Vec<std.json.Value>) -> std.json.Value {
+    json_object([
+        ("type", json_str("pictures"))
+        ("items", json_array(move items))
+    ])
+}
+
+// ---- Form & Value Controls (exact `ui.rs` `merge_type` + typed helpers) -----
+
+pub fn stepper(spec: std.json.Value) -> std.json.Value {
+    merge_type("stepper", spec)
+}
+
+pub fn input(spec: std.json.Value) -> std.json.Value {
+    merge_type("input", spec)
+}
+
+/// Typed specification for `input_field`, matching `viewtree.rs::Control::Input`.
+@derive(Eq, Show)
+pub struct InputFieldSpec {
+    pub label: str = ""
+    pub value: str = ""
+    pub placeholder: str = ""
+    pub submit: str = ""
+    pub action: str = ""
+    pub args: std.json.Value = std.json.Value.Null
+    pub multiline: bool = false
+    pub keep: bool = false
+}
+
+/// Typed `input` control matching `viewtree.rs::Control::Input`.
+pub fn input_field(spec: InputFieldSpec) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("type", json_str("input"))
+        ("label", json_str(spec.label))
+        ("value", json_str(spec.value))
+        ("placeholder", json_str(spec.placeholder))
+        ("action", json_str(spec.action))
+        ("args", spec.args.clone())
+        ("multiline", json_bool(spec.multiline))
+    ]
+    if !spec.submit.is_empty() {
+        entries.push(("submit", json_str(spec.submit)))
+    }
+    if spec.keep {
+        entries.push(("keep", json_bool(true)))
+    }
+    json_object(move entries)
+}
+
+pub fn select(spec: std.json.Value) -> std.json.Value {
+    merge_type("select", spec)
+}
+
+pub fn slider(spec: std.json.Value) -> std.json.Value {
+    merge_type("slider", spec)
+}
+
+pub fn date(spec: std.json.Value) -> std.json.Value {
+    merge_type("date", spec)
+}
+
+pub fn toggle(spec: std.json.Value) -> std.json.Value {
+    merge_type("toggle", spec)
+}
+
+/// Typed `toggle` control matching `viewtree.rs::Control::Toggle` (`"on"` boolean).
+pub fn toggle_field(
+    label: str,
+    on: bool,
+    action: str,
+    move args: std.json.Value,
+) -> std.json.Value {
+    json_object([
+        ("type", json_str("toggle"))
+        ("label", json_str(label))
+        ("on", json_bool(on))
+        ("action", json_str(action))
+        ("args", move args)
+    ])
+}
+
+pub fn progress(spec: std.json.Value) -> std.json.Value {
+    merge_type("progress", spec)
+}
+
+/// Typed `progress` control matching `viewtree.rs::Control::Progress`.
+pub fn progress_bar(
+    value: f64,
+    max: f64,
+    label: Option<str>,
+    tone: Option<str>,
+) -> std.json.Value {
+    let safe_max = if max > 0.0f64 { max } else { 1.0f64 }
+    let entries: Vec<(str, std.json.Value)> = [
+        ("type", json_str("progress"))
+        ("value", json_f64(value))
+        ("max", json_f64(safe_max))
+    ]
+    push_opt_str(mut entries, "label", label)
+    push_opt_str(mut entries, "tone", tone)
+    json_object(move entries)
+}
+
+// ---- ViewTree Structural Validator ------------------------------------------
+
+/// Returns `true` iff `kind` is one of the 32 node types parsed by `brulion-extensions::viewtree`.
+pub fn is_known_view_node_type(kind: str) -> bool {
+    kind == "column"
+        || kind == "grid"
+        || kind == "card"
+        || kind == "row"
+        || kind == "heading"
+        || kind == "empty"
+        || kind == "markdown"
+        || kind == "divider"
+        || kind == "chart"
+        || kind == "month"
+        || kind == "pictures"
+        || kind == "stats"
+        || kind == "table"
+        || kind == "heatmap"
+        || kind == "header"
+        || kind == "tabs"
+        || kind == "timer"
+        || kind == "pager"
+        || kind == "check"
+        || kind == "stepper"
+        || kind == "text"
+        || kind == "link"
+        || kind == "button"
+        || kind == "open"
+        || kind == "run"
+        || kind == "menu"
+        || kind == "input"
+        || kind == "select"
+        || kind == "slider"
+        || kind == "date"
+        || kind == "toggle"
+        || kind == "progress"
+}
+
+priv fn validate_view_node_depth(node: std.json.Value, depth: u64) -> bool {
+    if depth > MAX_VIEW_DEPTH || !node.is_object() {
+        return false
+    }
+    let .Some(tv) = node.get_view("type") else {
+        return false
+    }
+    let .Some(kind) = tv.as_str() else {
+        return false
+    }
+    if !is_known_view_node_type(kind) {
+        return false
+    }
+    if kind == "column" || kind == "row" || kind == "card" || kind == "grid" {
+        let .Some(cv) = node.get_view("children") else {
+            return false
+        }
+        match cv {
+            .List { items } => {
+                let n = std.buf.len(items)
+                for i in 0..n {
+                    if !validate_view_node_depth(std.buf.get(items, i), depth + 1u64) {
+                        return false
+                    }
+                }
+                return true
+            }
+            _ => return false
+        }
+    }
+    true
+}
+
+/// Validates that `node` and all nested container children use strictly known `viewtree.rs` types
+/// within `MAX_VIEW_DEPTH`.
+pub fn validate_view_node(node: std.json.Value) -> bool {
+    validate_view_node_depth(node, 0u64)
+}

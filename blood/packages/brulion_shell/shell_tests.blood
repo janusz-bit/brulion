@@ -1390,4 +1390,112 @@ test "regression P1: flashcards.review persists FSRS SR comment on 1-based line 
     }
 }
 
+test "Wave 8 canonical RPCs: writing, inputRule, pasteHtml, io.formats, page.qr, and tags.list parity" {
+    provide { std.sys.MemFs } {
+        let shell = AppShell.new(fixed_now())
+        assert (shell.call("vault.create", "{\"path\":\"/wave8-canon\"}")).ok
+
+        // 1. writing.presets (canonical)
+        let wp = shell.call("writing.presets", "{\"canonical\":true}")
+        assert wp.ok
+        assert wp.result_json.contains("\"id\":\"shorter\"")
+        assert wp.result_json.contains("\"id\":\"polish\"")
+        assert wp.result_json.contains("\"maxText\":20000")
+        assert wp.result_json.contains("\"maxContext\":1500")
+
+        // 2. writing.diff (canonical)
+        let wd = shell.call("writing.diff", "{\"canonical\":true,\"before\":\"Zażółć gęślą starą jaźń\",\"after\":\"Zażółć gęślą nową jaźń\"}")
+        assert wd.ok
+        assert wd.result_json.contains("\"kind\":\"same\"")
+        assert wd.result_json.contains("\"kind\":\"removed\",\"text\":\"starą\"")
+        assert wd.result_json.contains("\"kind\":\"added\",\"text\":\"nową\"")
+
+        // 3. writing.request (canonical)
+        let wr = shell.call("writing.request", "{\"canonical\":true,\"action\":\"rewrite\",\"preset\":\"shorter\",\"text\":\"To jest przykładowy tekst.\",\"page\":\"Notatka\"}")
+        assert wr.ok
+        assert wr.result_json.contains("\"problem\":\"\"")
+        assert wr.result_json.contains("\"effort\":\"low\"")
+        assert wr.result_json.contains("Make it shorter: say the same in fewer words.")
+        assert wr.result_json.contains("<text>\\nTo jest przykładowy tekst.\\n</text>")
+
+        let wr_err = shell.call("writing.request", "{\"canonical\":true,\"action\":\"rewrite\",\"text\":\"\"}")
+        assert wr_err.ok
+        assert wr_err.result_json.contains("\"problem\":\"there is no text to work on\"")
+
+        // 4. writing.finish (canonical)
+        let wf = shell.call("writing.finish", "{\"canonical\":true,\"action\":\"continue\",\"text\":\"Ala ma bardzo małego kota\",\"answer\":\"```markdown\\nOto kontynuacja:\\nbardzo małego kota, który śpi.\\n```\"}")
+        assert wf.ok
+        assert wf.result_json.contains("\"problem\":\"\"")
+        assert wf.result_json.contains("\"result\":\", który śpi.\"")
+        assert wf.result_json.contains("\"replacement\":\"Ala ma bardzo małego kota, który śpi.\"")
+
+        // 5. editor.inputRule (canonical, including surrogate pair emoji + protected code span)
+        let ir1 = shell.call("editor.inputRule", "{\"canonical\":true,\"text\":\"🚀 ->\",\"cursor\":5,\"typed\":1,\"sourceMode\":false}")
+        assert ir1.ok
+        assert ir1.result_json == "{\"matched\":true,\"from\":3,\"to\":5,\"replace\":\"→\"}"
+
+        let ir_code = shell.call("editor.inputRule", "{\"canonical\":true,\"text\":\"`a ->`\",\"cursor\":5,\"typed\":1,\"sourceMode\":false}")
+        assert ir_code.ok
+        assert ir_code.result_json.contains("\"matched\":false")
+
+        let ir_fm = shell.call("editor.inputRule", "{\"canonical\":true,\"text\":\"---\\na: b ->\\n---\",\"cursor\":11,\"typed\":1,\"sourceMode\":true}")
+        assert ir_fm.ok
+        assert ir_fm.result_json.contains("\"matched\":false")
+
+        // 6. editor.pasteHtml (canonical)
+        let ph = shell.call("editor.pasteHtml", "{\"canonical\":true,\"html\":\"<p>Hello <strong>world</strong> &amp; <mark>note</mark></p><script>alert(1)</script>\",\"text\":\"Hello world & note\"}")
+        assert ph.ok
+        assert ph.result_json.contains("\"outcome\":\"converted\"")
+        assert ph.result_json.contains("Hello **world** & ==note==")
+        assert !ph.result_json.contains("alert(1)")
+
+        let ph_own = shell.call("editor.pasteHtml", "{\"canonical\":true,\"html\":\"<meta name=\\\"generator\\\" content=\\\"Brulion\\\"><p>x</p>\",\"text\":\"x\"}")
+        assert ph_own.ok && ph_own.result_json.contains("\"outcome\":\"ownCopy\"")
+
+        let ph_md = shell.call("editor.pasteHtml", "{\"canonical\":true,\"html\":\"<p># Title</p>\",\"text\":\"# Title\"}")
+        assert ph_md.ok && ph_md.result_json.contains("\"outcome\":\"textIsMarkdown\"")
+
+        // 7. io.formats (canonical, pl/en/de)
+        let io_pl = shell.call("io.formats", "{\"canonical\":true,\"language\":\"pl\"}")
+        assert io_pl.ok
+        assert io_pl.result_json.contains("\"id\":\"obsidian\"")
+        assert io_pl.result_json.contains("\"id\":\"html\"")
+        assert io_pl.result_json.contains("Importuj notatki w formacie Obsidian")
+
+        let io_de = shell.call("io.formats", "{\"canonical\":true,\"language\":\"de\"}")
+        assert io_de.ok && io_de.result_json.contains("Notizen aus Obsidian importieren")
+
+        // 8. page.qr (canonical) & tags.list (canonical + non-canonical parent/page_ids)
+        assert (shell.call("page.create", "{\"path\":\"Notatka.md\",\"content\":\"---\\ntags: [praca, projekty/dom]\\n---\\n- Pierwszy punkt #projekty/dom\\n- Drugi punkt #projekty/dom #idea\\n\"}")).ok
+        assert (shell.call("page.create", "{\"path\":\"Druga.md\",\"content\":\"# Druga\\n- Tekst #idea\\n\"}")).ok
+
+        let pqr = shell.call("page.qr", "{\"canonical\":true,\"pageId\":\"Druga.md\"}")
+        assert pqr.ok
+        assert pqr.result_json.contains("\"pageId\":\"Druga.md\"")
+        assert pqr.result_json.contains("\"title\":\"Druga\"")
+        assert pqr.result_json.contains("\"truncated\":false")
+
+        let t_canon = shell.call("tags.list", "{\"canonical\":true}")
+        assert t_canon.ok
+        assert t_canon.result_json.contains("\"name\":\"projekty/dom\",\"count\":2,\"parent\":\"projekty\",\"pageIds\":[\"Notatka.md\"]")
+        assert t_canon.result_json.contains("\"name\":\"idea\",\"count\":2,\"pageIds\":[\"Druga.md\",\"Notatka.md\"]")
+        assert t_canon.result_json.contains("\"name\":\"praca\",\"count\":1,\"pageIds\":[\"Notatka.md\"]")
+
+        // Non-canonical tags.list keeps Vec<TagCountDto> backwards-compatible while exposing parent & sorted page_ids
+        let t_legacy = shell.call("tags.list", "{}")
+        assert t_legacy.ok
+        let dtos = std.json.decode<Vec<TagCountDto>>(t_legacy.result_json)?
+        assert dtos.len() >= 2u64
+        let saw_parent = for d in dtos {
+            if d.tag == "projekty/dom" && d.parent == .Some("projekty") && d.page_ids == ["Notatka.md"] {
+                break true
+            }
+        } else {
+            false
+        }
+        assert saw_parent
+    }
+}
+
+
 

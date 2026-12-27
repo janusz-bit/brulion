@@ -1,0 +1,13 @@
+Package {
+    name: "brulion_tsgen"
+    version: "0.55.0"
+    caps: []
+    test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "brulion_shell", source: .Path { path: "../brulion_shell" } }
+        Dep { name: "brulion_codegen", source: .Path { path: "../brulion_codegen" } }
+    ]
+    test_deps: [
+        Dep { name: "verify", source: .Blood }
+    ]
+}

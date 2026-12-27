@@ -1,0 +1,389 @@
+namespace brulion_plugins_builtin
+
+// =============================================================================
+// Brulion Built-in AI Assistant Plugin (`id: "asystent"`)
+// Pure Blood (`caps: []`) over `brulion_plugin_sdk`, `brulion_vault`,
+// and `brulion_dates`.
+// Strictly bounded tool-loop step cap (`<= 8` steps), UTF-8-safe excerpt
+// truncation, vault path jail enforcement, and fail-closed permission checks.
+// =============================================================================
+
+/// Hard upper bound on multi-step tool-calling rounds per chat turn.
+pub const ASYSTENT_MAX_STEPS: u64 = 8u64
+
+/// Default maximum UTF-8 byte length for page and tool excerpts forwarded to AI.
+pub const ASYSTENT_MAX_EXCERPT_BYTES: u64 = 2048u64
+
+/// Truncates `text` safely to at most `max_bytes` UTF-8 bytes, appending an ellipsis marker if cut.
+pub fn asystent_truncate_excerpt(text: str, max_bytes: u64) -> (str, bool) {
+    let (cut, was_cut) = truncate_utf8_bytes(text, max_bytes)
+    if was_cut {
+        ("${cut}…", true)
+    } else {
+        (cut, false)
+    }
+}
+
+// =============================================================================
+// Manifest (Trilingual PL / EN / DE)
+// =============================================================================
+
+/// Builds the canonical ABI v1 manifest for the `asystent` plugin in the active UI language.
+pub fn asystent_manifest() -> brulion_plugin_sdk.PluginManifest needs { brulion_plugin_sdk.PluginHost } {
+    let lang = resolve_ui_lang()
+    brulion_plugin_sdk.PluginManifest {
+        id: "asystent"
+        name: tr(lang, "Asystent AI", "AI assistant", "KI-Assistent")
+        description: tr(
+            lang,
+            "Asystent AI przeszukujący, czytający i zmieniający notatki za pomocą narzędzi",
+            "AI assistant that searches, reads and edits your notebook with tools",
+            "KI-Assistent, der dein Notizbuch mit Werkzeugen durchsucht, liest und bearbeitet",
+        )
+        permissions: ["ai", "app", "write"]
+        commands: [
+            brulion_plugin_sdk.ManifestCommand {
+                name: "chat"
+                label: tr(
+                    lang,
+                    "AI: tura rozmowy",
+                    "AI: a turn of a conversation",
+                    "KI: eine Runde einer Unterhaltung",
+                )
+                palette: false
+                chat: true
+            }
+        ]
+        views: []
+        hooks: []
+        macros: []
+        variables: []
+        settings: [
+            brulion_plugin_sdk.json_object([
+                ("key", brulion_plugin_sdk.json_str("fewerTools"))
+                ("kind", brulion_plugin_sdk.json_str("toggle"))
+                ("label", brulion_plugin_sdk.json_str(tr(
+                    lang,
+                    "Mniej narzędzi dla małych modeli",
+                    "Fewer tools for small models",
+                    "Weniger Werkzeuge für kleine Modelle",
+                )))
+                ("value", brulion_plugin_sdk.json_bool(false))
+                ("description", brulion_plugin_sdk.json_str(tr(
+                    lang,
+                    "Mały model na urządzeniu dostaje mniejszy zestaw narzędzi i krótsze instrukcje.",
+                    "A small on-device model gets a smaller tool set and shorter instructions.",
+                    "Ein kleines lokales Modell bekommt weniger Werkzeuge und kürzere Anweisungen.",
+                )))
+            ])
+        ]
+    }
+}
+
+// =============================================================================
+// Tool Schema Builder (`fewerTools` Toggle)
+// =============================================================================
+
+priv fn tool_spec(name: str, description: str) -> std.json.Value {
+    brulion_plugin_sdk.json_object([
+        ("name", brulion_plugin_sdk.json_str(name))
+        ("description", brulion_plugin_sdk.json_str(description))
+    ])
+}
+
+/// Returns the tool schema list exposed to the model (`fewerTools == true` trims optional tools).
+pub fn asystent_tools_for(fewer_tools: bool) -> Vec<std.json.Value> {
+    let tools: Vec<std.json.Value> = [
+        tool_spec("list_pages", "List note pages in the vault (optional tag filter)")
+        tool_spec("read_page", "Read the Markdown content of a vault page (bounded excerpt)")
+        tool_spec("search_notes", "Full-text search across notes in the vault")
+        tool_spec("list_tasks", "List Markdown tasks across the vault")
+        tool_spec("write_page", "Write Markdown content to a vault page (requires write permission)")
+    ]
+    if !fewer_tools {
+        tools.push(tool_spec("append_to_page", "Append Markdown to a vault page (requires write permission)"))
+        tools.push(tool_spec("append_to_journal", "Append Markdown to a daily journal page (requires write permission)"))
+        tools.push(tool_spec("app_state", "Read current Brulion app state"))
+    }
+    tools
+}
+
+priv fn build_system_prompt(vlang: PluginLang, today_iso: str, fewer_tools: bool) -> str {
+    if fewer_tools {
+        tr(
+            vlang,
+            "Dziś jest ${today_iso}. Jesteś asystentem AI w Brulionie. Odpowiadaj zwięźle na podstawie narzędzi.",
+            "Today is ${today_iso}. You are the AI assistant in Brulion. Answer briefly from tool results.",
+            "Heute ist ${today_iso}. Du bist der KI-Assistent in Brulion. Antworte knapp anhand der Werkzeuge.",
+        )
+    } else {
+        tr(
+            vlang,
+            "Dziś jest ${today_iso}. Jesteś asystentem AI w aplikacji do notatek Brulion: przeszukujesz, czytasz i zmieniasz notatki narzędziami. Nie zmyślaj nazw ani dat.",
+            "Today is ${today_iso}. You are the AI assistant in Brulion: search, read and edit the user's notebook with tools. Never invent names or dates.",
+            "Heute ist ${today_iso}. Du bist der KI-Assistent in Brulion: durchsuche, lies und bearbeite Notizen mit Werkzeugen. Erfinde keine Namen oder Daten.",
+        )
+    }
+}
+
+// =============================================================================
+// Tool Execution (Vault Path Jail + Excerpt Truncation + Permission Enforcement)
+// =============================================================================
+
+priv fn execute_asystent_tool(
+    tool_name: str,
+    input: std.json.Value,
+    excerpt_limit: u64,
+    mut changed_pages: Vec<str>,
+) -> str needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    if tool_name == "list_pages" || tool_name == "pages" {
+        let filter_opt: Option<std.json.Value> = match param_str(input, "tag") {
+            .Some(tag) if !tag.trim().is_empty() =>
+                .Some(brulion_plugin_sdk.json_object([("tag", brulion_plugin_sdk.json_str(tag.trim()))]))
+            _ => .None
+        }
+        let names = brulion_plugin_sdk.pages(filter_opt)?
+        let raw = brulion_plugin_sdk.json_str_array(names.view_of()).encode()
+        let (cut, _) = asystent_truncate_excerpt(raw, excerpt_limit)
+        return cut
+    }
+
+    if tool_name == "read_page" || tool_name == "read" {
+        let raw_page = param_req_str(input, "page")?
+        let safe_page = validate_vault_page_path(raw_page)?
+        let body = brulion_plugin_sdk.read(safe_page)? ?? ""
+        if body.is_empty() {
+            return "(page not found or empty: ${safe_page})"
+        }
+        let (cut, _) = asystent_truncate_excerpt(body, excerpt_limit)
+        return cut
+    }
+
+    if tool_name == "search_notes" || tool_name == "search" {
+        let query = param_str(input, "query") ?? param_req_str(input, "text")?
+        let limit_opt: Option<u64> = match param_i64(input, "limit") {
+            .Some(n) if n > 0i64 => .Some(n.to_u64())
+            _ => .Some(10u64)
+        }
+        let hits = brulion_plugin_sdk.search(query, limit_opt)?
+        let raw = brulion_plugin_sdk.json_array(move hits).encode()
+        let (cut, _) = asystent_truncate_excerpt(raw, excerpt_limit)
+        return cut
+    }
+
+    if tool_name == "list_tasks" || tool_name == "tasks" || tool_name == "query_tasks" {
+        let filter_opt: Option<std.json.Value> = if input.is_object() { .Some(input.clone()) } else { .None }
+        let items = brulion_plugin_sdk.tasks(filter_opt)?
+        let raw = brulion_plugin_sdk.json_array(move items).encode()
+        let (cut, _) = asystent_truncate_excerpt(raw, excerpt_limit)
+        return cut
+    }
+
+    if tool_name == "app_state" {
+        let st = brulion_plugin_sdk.app_state()?
+        let (cut, _) = asystent_truncate_excerpt(st.encode(), excerpt_limit)
+        return cut
+    }
+
+    if tool_name == "write_page" || tool_name == "write" {
+        let raw_page = param_req_str(input, "page")?
+        let safe_page = validate_vault_page_path(raw_page)?
+        let content = param_req_str(input, "content")?
+        let _ = brulion_plugin_sdk.write(safe_page, content)?
+        if !changed_pages.contains(safe_page) {
+            changed_pages.push(safe_page.clone())
+        }
+        return "written: ${safe_page}"
+    }
+
+    if tool_name == "append_to_page" {
+        let raw_page = param_req_str(input, "page")?
+        let safe_page = validate_vault_page_path(raw_page)?
+        let md = param_str(input, "markdown") ?? param_req_str(input, "content")?
+        brulion_plugin_sdk.append_to_page(safe_page, md)?
+        if !changed_pages.contains(safe_page) {
+            changed_pages.push(safe_page.clone())
+        }
+        return "appended: ${safe_page}"
+    }
+
+    if tool_name == "append_to_journal" {
+        let date = resolve_date_or_today(param_str(input, "date"))?
+        let iso = brulion_dates.format_date(date)
+        let jpage = validate_vault_page_path("journals/${iso}")?
+        let md = param_str(input, "markdown") ?? param_req_str(input, "content")?
+        brulion_plugin_sdk.append_to_journal(iso, md)?
+        if !changed_pages.contains(jpage) {
+            changed_pages.push(jpage)
+        }
+        return "appended to journal: ${iso}"
+    }
+
+    fail .UnknownOperation { op: tool_name.clone() }
+}
+
+// =============================================================================
+// Bounded Multi-Step Chat Orchestrator (`steps <= ASYSTENT_MAX_STEPS = 8`)
+// =============================================================================
+
+priv fn run_asystent_chat(
+    params: std.json.Value,
+) -> std.json.Value needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let lang = resolve_ui_lang()
+    let vlang = resolve_vault_lang()
+
+    // Extract conversation history or single-prompt fallback.
+    let messages: Vec<std.json.Value> = []
+    if params.get_view("messages") is .Some(mv) && mv.is_array() {
+        for item in move brulion_plugin_sdk.json_value_vec(mv.clone()) {
+            messages.push(move item)
+        }
+    } else if param_str(params, "prompt") is .Some(prompt_text) && !prompt_text.trim().is_empty() {
+        messages.push(brulion_plugin_sdk.json_object([
+            ("role", brulion_plugin_sdk.json_str("user"))
+            ("content", brulion_plugin_sdk.json_str(prompt_text.trim()))
+        ]))
+    }
+
+    if messages.is_empty() {
+        return brulion_plugin_sdk.json_str(tr(
+            lang,
+            "Z AI rozmawia się w czacie: ✨ → Nowa rozmowa.",
+            "Talk to the AI in the chat: ✨ → New conversation.",
+            "Mit der KI sprichst du im Chat: ✨ → Neue Unterhaltung.",
+        ))
+    }
+
+    let excerpt_limit = match param_i64(params, "maxExcerptBytes") {
+        .Some(n) if n >= 64i64 && n <= 32_768i64 => n.to_u64()
+        _ => ASYSTENT_MAX_EXCERPT_BYTES
+    }
+
+    // Validate optional context `page` strictly against vault jail before reading.
+    let context_cut = false
+    if param_str(params, "page") is .Some(raw_page) && !raw_page.trim().is_empty() {
+        let safe_page = validate_vault_page_path(raw_page)?
+        if brulion_plugin_sdk.read(safe_page)? is .Some(body) && !body.is_empty() {
+            let (excerpt, was_cut) = asystent_truncate_excerpt(body, excerpt_limit)
+            context_cut = was_cut
+            let prefix = "[[${safe_page}]]:\n${excerpt}\n\n"
+            let first = messages[0u64].clone()
+            let prev_c = param_str_or(first, "content", "")
+            messages[0u64] = brulion_plugin_sdk.json_obj_set(first, "content", brulion_plugin_sdk.json_str("${prefix}${prev_c}"))
+        }
+    }
+
+    let today_iso = brulion_plugin_sdk.today()?
+    let fewer_setting = brulion_plugin_sdk.setting("fewerTools") ?? brulion_plugin_sdk.json_bool(false)
+    let fewer_tools = fewer_setting.as_bool() ?? false
+    let system_prompt = build_system_prompt(vlang, today_iso, fewer_tools)
+
+    // Optional lightweight direct completion mode (`mode: "complete"`) using `ai_complete`.
+    if param_str(params, "mode") == .Some("complete") {
+        let user_prompt = param_str_or(messages[messages.len() - 1u64], "content", "")
+        let text = brulion_plugin_sdk.ai_complete(user_prompt, .Some(system_prompt))?
+        return brulion_plugin_sdk.json_object([
+            ("reply", brulion_plugin_sdk.json_str(text))
+            ("steps", brulion_plugin_sdk.json_u64(1u64))
+            ("toolCallsExecuted", brulion_plugin_sdk.json_u64(0u64))
+            ("changedPages", brulion_plugin_sdk.json_str_array([]))
+            ("fewerTools", brulion_plugin_sdk.json_bool(fewer_tools))
+            ("contextTruncated", brulion_plugin_sdk.json_bool(context_cut))
+            ("capped", brulion_plugin_sdk.json_bool(false))
+        ])
+    }
+
+    let tools = asystent_tools_for(fewer_tools)
+    let changed_pages: Vec<str> = []
+    let steps_used = 0u64
+    let tool_calls_executed = 0u64
+    let final_reply = ""
+    let capped = false
+
+    for step_idx in 0u64..ASYSTENT_MAX_STEPS {
+        steps_used = step_idx + 1u64
+        brulion_plugin_sdk.status(tr(
+            lang,
+            "Asystent AI: krok ${steps_used}/${ASYSTENT_MAX_STEPS}…",
+            "AI assistant: step ${steps_used}/${ASYSTENT_MAX_STEPS}…",
+            "KI-Assistent: Schritt ${steps_used}/${ASYSTENT_MAX_STEPS}…",
+        ))?
+
+        let req_payload = brulion_plugin_sdk.json_object([
+            ("system", brulion_plugin_sdk.json_str(system_prompt))
+            ("messages", brulion_plugin_sdk.json_array(messages.clone()))
+            ("tools", brulion_plugin_sdk.json_array(tools.clone()))
+            ("maxTokens", brulion_plugin_sdk.json_i64(4096i64))
+        ])
+        let ai_reply = brulion_plugin_sdk.ai(req_payload)?
+
+        let tool_calls: Vec<std.json.Value> = if ai_reply.raw.get_view("toolCalls") is .Some(tc) && tc.is_array() {
+            brulion_plugin_sdk.json_value_vec(tc.clone())
+        } else {
+            []
+        }
+
+        if tool_calls.is_empty() {
+            final_reply = ai_reply.text.clone()
+            break
+        }
+
+        messages.push(brulion_plugin_sdk.json_object([
+            ("role", brulion_plugin_sdk.json_str("assistant"))
+            ("content", brulion_plugin_sdk.json_str(ai_reply.text))
+        ]))
+
+        let tool_results: Vec<std.json.Value> = []
+        for call in move tool_calls {
+            let tname = param_req_str(call, "name")?
+            let tinput: std.json.Value = call.get("input") ?? brulion_plugin_sdk.json_empty_object()
+            let call_id = param_str_or(call, "id", "call_${steps_used}_${tool_calls_executed}")
+            let result_text = execute_asystent_tool(tname, tinput, excerpt_limit, mut changed_pages)?
+            tool_calls_executed = tool_calls_executed + 1u64
+            tool_results.push(brulion_plugin_sdk.json_object([
+                ("id", brulion_plugin_sdk.json_str(call_id))
+                ("name", brulion_plugin_sdk.json_str(tname))
+                ("content", brulion_plugin_sdk.json_str(result_text))
+            ]))
+        }
+
+        messages.push(brulion_plugin_sdk.json_object([
+            ("role", brulion_plugin_sdk.json_str("tool"))
+            ("results", brulion_plugin_sdk.json_array(move tool_results))
+        ]))
+
+        if steps_used == ASYSTENT_MAX_STEPS {
+            capped = true
+            final_reply = tr(
+                lang,
+                "_(AI nie skończyło po ${ASYSTENT_MAX_STEPS} krokach. Napisz, co dalej.)_",
+                "_(The AI did not finish in ${ASYSTENT_MAX_STEPS} steps. Say how to go on.)_",
+                "_(Die KI hat nach ${ASYSTENT_MAX_STEPS} Schritten nicht abgeschlossen. Sag, wie es weitergehen soll.)_",
+            )
+        }
+    }
+
+    brulion_plugin_sdk.json_object([
+        ("reply", brulion_plugin_sdk.json_str(final_reply))
+        ("steps", brulion_plugin_sdk.json_u64(steps_used))
+        ("toolCallsExecuted", brulion_plugin_sdk.json_u64(tool_calls_executed))
+        ("changedPages", brulion_plugin_sdk.json_str_array(changed_pages.view_of()))
+        ("fewerTools", brulion_plugin_sdk.json_bool(fewer_tools))
+        ("contextTruncated", brulion_plugin_sdk.json_bool(context_cut))
+        ("capped", brulion_plugin_sdk.json_bool(capped))
+    ])
+}
+
+// =============================================================================
+// Call Dispatcher (`asystent_call`)
+// =============================================================================
+
+/// Executes a typed `CallRequest` for the `asystent` built-in plugin.
+pub fn asystent_call(
+    req: brulion_plugin_sdk.CallRequest,
+) -> std.json.Value needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    if req.kind == "command" && req.name == "chat" {
+        return run_asystent_chat(req.params)?
+    }
+    fail .UnknownCall { kind: req.kind.clone(), name: req.name.clone(), action: req.action.clone() }
+}

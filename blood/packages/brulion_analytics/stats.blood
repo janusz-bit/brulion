@@ -1,0 +1,1264 @@
+namespace brulion_analytics
+
+/// Reading speed used by `reading_minutes`: 200 words per minute (matches `brulion-stats`).
+pub const WORDS_PER_MINUTE: u64 = 200u64
+
+/// Word, character, and reading-time counts of a note or text selection (`brulion-stats`).
+@derive(Copy, Eq, Show, std.Json)
+pub struct TextStats {
+    pub words: u64
+    pub characters: u64
+    pub characters_no_spaces: u64
+    pub reading_minutes: u64
+}
+
+/// Counting mode: `page: true` skips leading YAML frontmatter; `page: false` treats `---` as a rule.
+@derive(Copy, Eq, Show, std.Json)
+pub struct CountOptions {
+    pub page: bool
+}
+
+/// Default `CountOptions` for a whole Markdown note (`page: true`).
+pub fn CountOptions.whole_page() -> CountOptions {
+    CountOptions { page: true }
+}
+
+/// `CountOptions` for a selection or single block (`page: false`).
+pub fn CountOptions.selection() -> CountOptions {
+    CountOptions { page: false }
+}
+
+/// Daily writing activity entry for the vault heatmap.
+@derive(Copy, Eq, Show, std.Json)
+pub struct DayActivity {
+    pub date: brulion_dates.Date
+    pub words: u64
+    pub characters: u64
+    pub notes: u64
+    pub tasks_done: u64
+    /// Intensity bucket `0..=4` (0 = inactive, 4 = heavy writing day).
+    pub level: u8
+}
+
+/// Journal writing streak metrics computed over consecutive calendar days.
+@derive(Copy, Eq, Show, std.Json)
+pub struct WritingStreak {
+    pub current_streak: u64
+    pub longest_streak: u64
+    pub total_active_days: u64
+    pub last_active_date: Option<brulion_dates.Date>
+}
+
+/// Tag frequency row sorted by descending count then tag name.
+@derive(Eq, Show, std.Json)
+pub struct TagCount {
+    pub tag: str
+    pub count: u64
+}
+
+/// Page connectivity rank for most-linked / graph hub insights.
+@derive(Eq, Show, std.Json)
+pub struct PageLinkRank {
+    pub path: str
+    pub title: str
+    pub inbound_links: u64
+    pub outbound_links: u64
+}
+
+/// Aggregated analytics across an entire `brulion_index.VaultIndex`.
+@derive(Eq, Show, std.Json)
+pub struct VaultStats {
+    pub total_notes: u64
+    pub journal_notes: u64
+    pub total_words: u64
+    pub total_characters: u64
+    pub total_characters_no_spaces: u64
+    pub total_reading_minutes: u64
+    pub tasks_total: u64
+    pub tasks_done: u64
+    pub tasks_open: u64
+    pub tasks_cancelled: u64
+    pub total_links: u64
+    pub unique_tags: u64
+    pub streak: WritingStreak
+    pub heatmap: Vec<DayActivity>
+    pub top_tags: Vec<TagCount>
+    pub orphan_pages: Vec<str>
+    pub most_linked_pages: Vec<PageLinkRank>
+}
+
+/// Minutes to read `words` at `WORDS_PER_MINUTE` (200 wpm), rounded to nearest minute,
+/// at least 1 for any non-empty text and 0 for 0 words (exact `brulion-stats` formula).
+pub fn reading_minutes(words: u64) -> u64 {
+    if words == 0u64 {
+        return 0u64
+    }
+    let rounded = (words + WORDS_PER_MINUTE / 2u64) / WORDS_PER_MINUTE
+    std.num.max(rounded, 1u64)
+}
+
+/// Formats reading time in Polish, English, or German.
+pub fn format_reading_time(minutes: u64, locale: UiLocale) -> str {
+    match locale {
+        .Polish => "${minutes} min czytania"
+        .English => "${minutes} min read"
+        .German => "${minutes} Min. Lesezeit"
+    }
+}
+
+/// Maps daily written words to a `0..=4` activity heatmap intensity bucket.
+pub fn heatmap_bucket(words: u64) -> u8 {
+    if words == 0u64 {
+        0u8
+    } else if words <= 100u64 {
+        1u8
+    } else if words <= 300u64 {
+        2u8
+    } else if words <= 700u64 {
+        3u8
+    } else {
+        4u8
+    }
+}
+
+priv fn is_ascii_blank(ch: u8) -> bool {
+    ch == 32u8 || ch == 9u8
+}
+
+priv fn is_decimal_digit_cp(cp: u32) -> bool {
+    cp >= 48u32 && cp <= 57u32
+}
+
+priv fn is_grouping_space_cp(cp: u32) -> bool {
+    cp == 0x00A0u32 || cp == 0x202Fu32 || cp == 0x2007u32 || cp == 0x2009u32
+}
+
+priv fn is_whitespace_cp(cp: u32) -> bool {
+    cp == 32u32
+        || cp == 9u32
+        || cp == 10u32
+        || cp == 11u32
+        || cp == 12u32
+        || cp == 13u32
+        || cp == 0x0085u32
+        || cp == 0x00A0u32
+        || cp == 0x1680u32
+        || (cp >= 0x2000u32 && cp <= 0x200Au32)
+        || cp == 0x2028u32
+        || cp == 0x2029u32
+        || cp == 0x202Fu32
+        || cp == 0x205Fu32
+        || cp == 0x3000u32
+}
+
+priv fn is_word_space_cp(cp: u32) -> bool {
+    is_whitespace_cp(cp) || cp == 0x200Bu32
+}
+
+/// Unicode-aware letter or decimal digit check (ASCII, Latin-1, Latin Extended-A/B for Polish/German/European,
+/// Greek, Cyrillic, Hebrew, Arabic, Devanagari, Hiragana/Katakana/CJK/Hangul).
+priv fn is_letter_or_number_cp(cp: u32) -> bool {
+    if (cp >= 48u32 && cp <= 57u32) || (cp >= 65u32 && cp <= 90u32) || (cp >= 97u32 && cp <= 122u32) {
+        return true
+    }
+    if cp < 128u32 {
+        return false
+    }
+    (cp >= 0x00C0u32 && cp <= 0x00D6u32)
+        || (cp >= 0x00D8u32 && cp <= 0x00F6u32)
+        || (cp >= 0x00F8u32 && cp <= 0x024Fu32)
+        || (cp >= 0x0370u32 && cp <= 0x052Fu32)
+        || (cp >= 0x0590u32 && cp <= 0x06FFu32)
+        || (cp >= 0x0900u32 && cp <= 0x097Fu32)
+        || (cp >= 0x1E00u32 && cp <= 0x1FFFu32)
+        || (cp >= 0x3040u32 && cp <= 0x30FFu32)
+        || (cp >= 0x4E00u32 && cp <= 0x9FFFu32)
+        || (cp >= 0xAC00u32 && cp <= 0xD7AFu32)
+}
+
+/// Counts words in plain text per `brulion-stats` rules:
+/// a word is a run between whitespace containing at least one letter or digit;
+/// NBSP / thin spaces between digits group thousands rather than splitting words.
+pub fn count_words(text: str) -> u64 {
+    let cps: Vec<u32> = []
+    for c: u32 in text.chars() {
+        cps.push(c)
+    }
+    let words = 0u64
+    let counted = false
+    let n = cps.len()
+    for i in 0..n {
+        let c = cps[i]
+        let sep = is_word_space_cp(c)
+        if sep
+            && is_grouping_space_cp(c)
+            && i > 0u64
+            && is_decimal_digit_cp(cps[i - 1u64])
+            && i + 1u64 < n
+            && cps[i + 1u64] <= 0xFFFFu32
+            && is_decimal_digit_cp(cps[i + 1u64])
+        {
+            sep = false
+        }
+        if sep {
+            counted = false
+        } else if !counted && is_letter_or_number_cp(c) {
+            words = words + 1u64
+            counted = true
+        }
+    }
+    words
+}
+
+/// Plain-text statistics without Markdown stripping (line breaks are not counted as characters).
+pub fn count_plain_text(text: str) -> TextStats {
+    let words = count_words(text)
+    let characters = 0u64
+    let characters_no_spaces = 0u64
+    for c in text.chars() {
+        if c == 10u32 || c == 13u32 {
+            continue
+        }
+        characters = characters + 1u64
+        if !(c <= 0xFFFFu32 && is_whitespace_cp(c)) {
+            characters_no_spaces = characters_no_spaces + 1u64
+        }
+    }
+    TextStats {
+        words
+        characters
+        characters_no_spaces
+        reading_minutes: reading_minutes(words)
+    }
+}
+
+priv fn trim_left_blanks(s: str) -> str {
+    let b: [u8] = s
+    let i = 0u64
+    while i < b.len() && is_ascii_blank(b[i]) {
+        i = i + 1u64
+    }
+    slice_bytes(s, i, b.len())
+}
+
+/// Strips leading indentation and blockquote `> ` markers (`> > text` -> `text`).
+priv fn strip_quote_containers(line: str) -> str {
+    let cur = line.clone()
+    loop {
+        cur = trim_left_blanks(cur)
+        let b: [u8] = cur
+        if b.len() == 0u64 || b[0u64] != 62u8 {
+            return cur
+        }
+        let next_start = if b.len() >= 2u64 && b[1u64] == 32u8 { 2u64 } else { 1u64 }
+        cur = slice_bytes(cur, next_start, b.len())
+    }
+}
+
+/// Returns byte length of a Markdown list marker (`- `, `* `, `+ `, `1. `, `12) `) plus trailing blanks, or `0`.
+priv fn list_marker_len(s: str) -> u64 {
+    let b: [u8] = s
+    let n = b.len()
+    if n == 0u64 {
+        return 0u64
+    }
+    let i = 0u64
+    if b[0u64] == 45u8 || b[0u64] == 42u8 || b[0u64] == 43u8 {
+        i = 1u64
+    } else {
+        while i < n && i < 9u64 && b[i] >= 48u8 && b[i] <= 57u8 {
+            i = i + 1u64
+        }
+        if i == 0u64 || i >= n || (b[i] != 46u8 && b[i] != 41u8) {
+            return 0u64
+        }
+        i = i + 1u64
+    }
+    if i < n && !is_ascii_blank(b[i]) {
+        return 0u64
+    }
+    while i < n && is_ascii_blank(b[i]) {
+        i = i + 1u64
+    }
+    i
+}
+
+/// Returns `(fence_byte, fence_len)` if `s` opens a fenced code block (3+ backticks or tildes).
+priv fn detect_fence_open(s: str) -> Option<(u8, u64)> {
+    let b: [u8] = s
+    let n = b.len()
+    if n < 3u64 {
+        return .None
+    }
+    let ch = b[0u64]
+    if ch != 96u8 && ch != 126u8 {
+        return .None
+    }
+    let run = 0u64
+    while run < n && b[run] == ch {
+        run = run + 1u64
+    }
+    if run < 3u64 {
+        return .None
+    }
+    if ch == 96u8 {
+        for i in run..n {
+            if b[i] == 96u8 {
+                return .None
+            }
+        }
+    }
+    .Some((ch, run))
+}
+
+/// Returns `true` if `s` closes an open code fence `(fence_ch, fence_len)`.
+priv fn is_fence_close(s: str, fence_ch: u8, fence_len: u64) -> bool {
+    let b: [u8] = s
+    let n = b.len()
+    let run = 0u64
+    while run < n && b[run] == fence_ch {
+        run = run + 1u64
+    }
+    if run < fence_len {
+        return false
+    }
+    for i in run..n {
+        if !is_ascii_blank(b[i]) {
+            return false
+        }
+    }
+    true
+}
+
+/// Detects thematic break lines (`---`, `***`, `___` with optional blanks).
+priv fn is_thematic_rule(s: str) -> bool {
+    let b: [u8] = s
+    if b.len() < 3u64 {
+        return false
+    }
+    let first = b[0u64]
+    if first != 45u8 && first != 42u8 && first != 95u8 {
+        return false
+    }
+    let count = 1u64
+    for i in 1..b.len() {
+        let ch = b[i]
+        if ch == first {
+            count = count + 1u64
+        } else if !is_ascii_blank(ch) {
+            return false
+        }
+    }
+    count >= 3u64
+}
+
+/// Detects GFM table delimiter rows (`| --- | :---: | ---: |`).
+priv fn is_table_separator(s: str) -> bool {
+    let b: [u8] = s
+    if b.len() == 0u64 {
+        return false
+    }
+    let has_pipe = false
+    let has_dash = false
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 124u8 {
+            has_pipe = true
+        } else if ch == 45u8 {
+            has_dash = true
+        } else if ch != 58u8 && !is_ascii_blank(ch) {
+            return false
+        }
+    }
+    has_pipe && has_dash
+}
+
+/// Detects setext heading underlines (`===`).
+priv fn is_setext_underline(s: str) -> bool {
+    let b: [u8] = s
+    if b.len() == 0u64 {
+        return false
+    }
+    let has_eq = false
+    for i in 0..b.len() {
+        if b[i] == 61u8 {
+            has_eq = true
+        } else if !is_ascii_blank(b[i]) {
+            return false
+        }
+    }
+    has_eq
+}
+
+/// Strips `%% ... %%` and `<!-- ... -->` comments across lines, returning `(cleaned, new_in_pct, new_in_html)`.
+priv fn strip_line_comments(line: str, in_pct: bool, in_html: bool) -> (str, bool, bool) {
+    let b: [u8] = line
+    let n = b.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    let cur_pct = in_pct
+    let cur_html = in_html
+    let i = 0u64
+    while i < n {
+        if cur_pct {
+            if i + 1u64 < n && b[i] == 37u8 && b[i + 1u64] == 37u8 {
+                cur_pct = false
+                i = i + 2u64
+            } else {
+                i = i + 1u64
+            }
+        } else if cur_html {
+            if i + 2u64 < n && b[i] == 45u8 && b[i + 1u64] == 45u8 && b[i + 2u64] == 62u8 {
+                cur_html = false
+                i = i + 3u64
+            } else {
+                i = i + 1u64
+            }
+        } else if i + 1u64 < n && b[i] == 37u8 && b[i + 1u64] == 37u8 {
+            cur_pct = true
+            i = i + 2u64
+        } else if i + 3u64 < n && b[i] == 60u8 && b[i + 1u64] == 33u8 && b[i + 2u64] == 45u8 && b[i + 3u64] == 45u8 {
+            cur_html = true
+            i = i + 4u64
+        } else {
+            out.push_byte(b[i])
+            i = i + 1u64
+        }
+    }
+    (out.to_str() ?? "", cur_pct, cur_html)
+}
+
+/// Joins table row cells with single spaces, keeping escaped `\|` as literal `|`.
+priv fn extract_table_cells(row: str) -> str {
+    let b: [u8] = row
+    let n = b.len()
+    let out = std.text.Builder.with_capacity(n)
+    let cell = std.bytes.Bytes.with_capacity(n)
+    let has_out = false
+    let i = 0u64
+    while i < n {
+        if b[i] == 92u8 && i + 1u64 < n && b[i + 1u64] == 124u8 {
+            cell.push_byte(124u8)
+            i = i + 2u64
+        } else if b[i] == 124u8 {
+            let t = (cell.to_str() ?? "").trim()
+            if !t.is_empty() {
+                if has_out {
+                    out.push_byte(32u8)
+                }
+                out.push_str(t)
+                has_out = true
+            }
+            cell = std.bytes.Bytes.new()
+            i = i + 1u64
+        } else {
+            cell.push_byte(b[i])
+            i = i + 1u64
+        }
+    }
+    let tail = (cell.to_str() ?? "").trim()
+    if !tail.is_empty() {
+        if has_out {
+            out.push_byte(32u8)
+        }
+        out.push_str(tail)
+    }
+    out.finish()
+}
+
+/// Checks for Logseq/Brulion block property lines (`key:: value`).
+priv fn is_property_line(s: str) -> bool {
+    let b: [u8] = s
+    let n = b.len()
+    if n < 3u64 {
+        return false
+    }
+    let i = 0u64
+    while i < n {
+        let ch = b[i]
+        if ch == 58u8 && i + 1u64 < n && b[i + 1u64] == 58u8 {
+            return i > 0u64
+        }
+        let ok = (ch >= 65u8 && ch <= 90u8)
+            || (ch >= 97u8 && ch <= 122u8)
+            || (ch >= 48u8 && ch <= 57u8)
+            || ch == 45u8
+            || ch == 95u8
+        if !ok {
+            return false
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+/// Checks for standalone block ID lines (`^my-block-id`).
+priv fn is_standalone_block_id(s: str) -> bool {
+    let t = s.trim()
+    let b: [u8] = t
+    if b.len() < 2u64 || b[0u64] != 94u8 {
+        return false
+    }
+    for i in 1..b.len() {
+        let ch = b[i]
+        let ok = (ch >= 65u8 && ch <= 90u8)
+            || (ch >= 97u8 && ch <= 122u8)
+            || (ch >= 48u8 && ch <= 57u8)
+            || ch == 45u8
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+priv fn strip_callout_prefix(s: str) -> str {
+    let b: [u8] = s
+    let n = b.len()
+    if n < 4u64 || b[0u64] != 91u8 || b[1u64] != 33u8 {
+        return s.clone()
+    }
+    let i = 2u64
+    while i < n && b[i] != 93u8 {
+        let ch = b[i]
+        let ok = (ch >= 65u8 && ch <= 90u8)
+            || (ch >= 97u8 && ch <= 122u8)
+            || (ch >= 48u8 && ch <= 57u8)
+            || ch == 45u8
+            || ch == 95u8
+        if !ok {
+            return s.clone()
+        }
+        i = i + 1u64
+    }
+    if i == 2u64 || i >= n || b[i] != 93u8 {
+        return s.clone()
+    }
+    i = i + 1u64
+    if i < n && (b[i] == 43u8 || b[i] == 45u8) {
+        i = i + 1u64
+    }
+    while i < n && is_ascii_blank(b[i]) {
+        i = i + 1u64
+    }
+    slice_bytes(s, i, n)
+}
+
+priv fn strip_checkbox_prefix(s: str) -> str {
+    let b: [u8] = s
+    let n = b.len()
+    if n >= 3u64 && b[0u64] == 91u8 && b[1u64] != 93u8 && b[2u64] == 93u8 {
+        if n == 3u64 {
+            return ""
+        }
+        if is_ascii_blank(b[3u64]) {
+            let i = 3u64
+            while i < n && is_ascii_blank(b[i]) {
+                i = i + 1u64
+            }
+            return slice_bytes(s, i, n)
+        }
+    }
+    s.clone()
+}
+
+priv fn strip_task_keyword_prefix(s: str) -> str {
+    let keywords = ["TODO", "LATER", "NOW", "DOING", "DONE", "WAITING", "CANCELED", "CANCELLED"]
+    let b: [u8] = s
+    let n = b.len()
+    for kw in keywords {
+        if s.starts_with(kw) {
+            let klen = kw.len()
+            if n == klen {
+                return ""
+            }
+            if is_ascii_blank(b[klen]) {
+                let i = klen
+                while i < n && is_ascii_blank(b[i]) {
+                    i = i + 1u64
+                }
+                return slice_bytes(s, i, n)
+            }
+        }
+    }
+    s.clone()
+}
+
+priv fn strip_heading_prefix(s: str) -> str {
+    let b: [u8] = s
+    let n = b.len()
+    let hashes = 0u64
+    while hashes < n && hashes < 6u64 && b[hashes] == 35u8 {
+        hashes = hashes + 1u64
+    }
+    if hashes == 0u64 {
+        return s.clone()
+    }
+    if hashes == n {
+        return ""
+    }
+    if is_ascii_blank(b[hashes]) {
+        let i = hashes
+        while i < n && is_ascii_blank(b[i]) {
+            i = i + 1u64
+        }
+        return slice_bytes(s, i, n)
+    }
+    s.clone()
+}
+
+/// Strips block-level Markdown syntax from a single visible line outside code/math blocks.
+priv fn strip_block_line(line: str) -> str {
+    let s = strip_quote_containers(line)
+    if s.is_empty() || is_thematic_rule(s) || is_table_separator(s) || is_setext_underline(s) {
+        return ""
+    }
+    if s.starts_with("|") {
+        return extract_table_cells(s)
+    }
+    s = strip_callout_prefix(s)
+    let marker = list_marker_len(s)
+    let is_list = marker > 0u64
+    if is_list {
+        s = slice_bytes(s, marker, s.len())
+    }
+    if is_property_line(s) || is_standalone_block_id(s) {
+        return ""
+    }
+    if is_list {
+        s = strip_checkbox_prefix(s)
+        s = strip_task_keyword_prefix(s)
+    }
+    strip_heading_prefix(s)
+}
+
+/// Strips inline Markdown markup, embeds, block refs, footnote refs, HTML tags, task tokens,
+/// and backslash escapes from a single text line.
+priv fn strip_inline_line(line: str) -> str {
+    // Strip Brulion task metadata markers (`📅 2026-10-15`, `⏰ 2026-10-15 09:00`, `🔁 every week`, etc.)
+    let cleaned = strip_brulion_tokens(line)
+    let b: [u8] = cleaned
+    let n = b.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    let i = 0u64
+    while i < n {
+        let ch = b[i]
+        // Backslash escape of ASCII punctuation
+        if ch == 92u8 && i + 1u64 < n {
+            let nxt = b[i + 1u64]
+            let is_punct = (nxt >= 33u8 && nxt <= 47u8)
+                || (nxt >= 58u8 && nxt <= 64u8)
+                || (nxt >= 91u8 && nxt <= 96u8)
+                || (nxt >= 123u8 && nxt <= 126u8)
+            if is_punct {
+                out.push_byte(nxt)
+                i = i + 2u64
+                continue
+            }
+        }
+        // Embeds: ![[...]] or ![alt](url)
+        if ch == 33u8 && i + 1u64 < n && b[i + 1u64] == 91u8 {
+            if i + 2u64 < n && b[i + 2u64] == 91u8 {
+                let close = find_pair_bytes(b, 93u8, 93u8, i + 3u64)
+                if close < n {
+                    i = close + 2u64
+                    continue
+                }
+            } else {
+                let rb = find_single_byte(b, 93u8, i + 2u64)
+                if rb + 1u64 < n && b[rb + 1u64] == 40u8 {
+                    let rp = find_single_byte(b, 41u8, rb + 2u64)
+                    if rp < n {
+                        i = rp + 1u64
+                        continue
+                    }
+                }
+            }
+        }
+        // Block references: ((block-id))
+        if ch == 40u8 && i + 1u64 < n && b[i + 1u64] == 40u8 {
+            let close = find_pair_bytes(b, 41u8, 41u8, i + 2u64)
+            if close < n {
+                i = close + 2u64
+                continue
+            }
+        }
+        // Footnote marks: [^id] or [^id]:
+        if ch == 91u8 && i + 1u64 < n && b[i + 1u64] == 94u8 {
+            let rb = find_single_byte(b, 93u8, i + 2u64)
+            if rb < n {
+                i = rb + 1u64
+                if i < n && b[i] == 58u8 {
+                    i = i + 1u64
+                }
+                continue
+            }
+        }
+        // Wikilinks: [[Target|Alias]] -> Alias, [[Target]] -> Target
+        if ch == 91u8 && i + 1u64 < n && b[i + 1u64] == 91u8 {
+            let close = find_pair_bytes(b, 93u8, 93u8, i + 2u64)
+            if close < n {
+                let inner = slice_bytes(cleaned, i + 2u64, close)
+                let pipe = find_single_byte(inner, 124u8, 0u64)
+                let label = if pipe < inner.len() {
+                    slice_bytes(inner, pipe + 1u64, inner.len())
+                } else {
+                    inner
+                }
+                out.push_str(label)
+                i = close + 2u64
+                continue
+            }
+        }
+        // Markdown links: [Label](url) -> Label
+        if ch == 91u8 {
+            let rb = find_single_byte(b, 93u8, i + 1u64)
+            if rb < n && rb + 1u64 < n && b[rb + 1u64] == 40u8 {
+                let rp = find_single_byte(b, 41u8, rb + 2u64)
+                if rp < n {
+                    let label = slice_bytes(cleaned, i + 1u64, rb)
+                    out.push_str(label)
+                    i = rp + 1u64
+                    continue
+                }
+            }
+        }
+        // Autolinks <https://...> or HTML tags <tag ...> / </tag>
+        if ch == 60u8 {
+            let gt = find_single_byte(b, 62u8, i + 1u64)
+            if gt < n {
+                let inside = slice_bytes(cleaned, i + 1u64, gt)
+                if inside.contains("://") || inside.starts_with("www.") || inside.starts_with("mailto:") {
+                    out.push_str(inside)
+                    i = gt + 1u64
+                    continue
+                }
+                let ib: [u8] = inside
+                if ib.len() > 0u64 {
+                    let first = if ib[0u64] == 47u8 && ib.len() > 1u64 { ib[1u64] } else { ib[0u64] }
+                    if (first >= 65u8 && first <= 90u8) || (first >= 97u8 && first <= 122u8) {
+                        i = gt + 1u64
+                        continue
+                    }
+                }
+            }
+        }
+        // Inline formatting markers: **, __, ~~, ==, *, `
+        if (ch == 42u8 || ch == 126u8 || ch == 61u8) && i + 1u64 < n && b[i + 1u64] == ch {
+            i = i + 2u64
+            continue
+        }
+        if ch == 42u8 || ch == 96u8 {
+            i = i + 1u64
+            continue
+        }
+        if ch == 95u8 {
+            let prev_alnum = i > 0u64 && is_ascii_alnum(b[i - 1u64])
+            let next_alnum = i + 1u64 < n && is_ascii_alnum(b[i + 1u64])
+            if !(prev_alnum && next_alnum) {
+                i = i + 1u64
+                continue
+            }
+        }
+        out.push_byte(ch)
+        i = i + 1u64
+    }
+    out.to_str() ?? ""
+}
+
+priv fn is_ascii_alnum(ch: u8) -> bool {
+    (ch >= 48u8 && ch <= 57u8) || (ch >= 65u8 && ch <= 90u8) || (ch >= 97u8 && ch <= 122u8)
+}
+
+priv fn find_single_byte(b: [u8], needle: u8, start: u64) -> u64 {
+    let i = start
+    while i < b.len() {
+        if b[i] == needle {
+            return i
+        }
+        i = i + 1u64
+    }
+    b.len()
+}
+
+priv fn find_pair_bytes(b: [u8], a: u8, c: u8, start: u64) -> u64 {
+    let i = start
+    while i + 1u64 < b.len() {
+        if b[i] == a && b[i + 1u64] == c {
+            return i
+        }
+        i = i + 1u64
+    }
+    b.len()
+}
+
+/// Strips Brulion task/reminder/priority emoji tokens (`📅 YYYY-MM-DD`, `⏰ ...`, `🔁 ...`, `[#A]`).
+priv fn strip_brulion_tokens(line: str) -> str {
+    let words = split_ascii_words(line)
+    let out = std.text.Builder.with_capacity(line.len())
+    let n = words.len()
+    let i = 0u64
+    let wrote = false
+    while i < n {
+        let w = words[i]
+        let is_date_emoji = w == "📅" || w == "⏳" || w == "🛫" || w == "✅" || w == "❌" || w == "➕"
+        if is_date_emoji {
+            i = i + 1u64
+            if i < n && (try brulion_dates.parse_iso_date(words[i])) is .Ok(_) {
+                i = i + 1u64
+            }
+            continue
+        }
+        if w == "⏰" || w == "⏰!" {
+            i = i + 1u64
+            if i < n && (try brulion_dates.parse_iso_date(words[i])) is .Ok(_) {
+                i = i + 1u64
+                if i < n && (try brulion_dates.parse_time(words[i])) is .Ok(_) {
+                    i = i + 1u64
+                }
+            }
+            continue
+        }
+        if w == "🔁" {
+            // Skip recurrence token and following "every ..." words
+            i = i + 1u64
+            if i < n {
+                let first = brulion_vault.fold_case(words[i])
+                if first == "every" || first == "co" || first == "alle" || first == "codziennie" || first == "daily" || first == "weekly" || first == "monthly" {
+                    i = i + 1u64
+                    while i < n && !words[i].starts_with("#") && words[i] != "📅" && words[i] != "⏰" {
+                        let fw = brulion_vault.fold_case(words[i])
+                        let rec_word = fw == "day" || fw == "days" || fw == "week" || fw == "weeks"
+                            || fw == "month" || fw == "months" || fw == "year" || fw == "years"
+                            || fw == "weekday" || fw == "when" || fw == "done" || fw == "dni"
+                            || fw == "dzień" || fw == "tydzień" || fw == "miesiąc" || parse_strict_u64(fw).is_some()
+                        if rec_word {
+                            i = i + 1u64
+                        } else {
+                            break
+                        }
+                    }
+                }
+            }
+            continue
+        }
+        if w == "🔺" || w == "⏫" || w == "🔼" || w == "🔽" || w == "⏬" || w == "[#A]" || w == "[#B]" || w == "[#C]" {
+            i = i + 1u64
+            continue
+        }
+        // Trailing inline block id (`^abc-123`)
+        if i + 1u64 == n && is_standalone_block_id(w) {
+            i = i + 1u64
+            continue
+        }
+        if wrote {
+            out.push_byte(32u8)
+        }
+        out.push_str(w)
+        wrote = true
+        i = i + 1u64
+    }
+    out.finish()
+}
+
+/// Extracts the reader-visible text of Markdown `markdown` (`brulion-stats.readable_text`).
+pub fn readable_text(markdown: str, options: CountOptions) -> str {
+    let b: [u8] = markdown
+    let start_offset = if b.len() >= 3u64 && b[0u64] == 0xEFu8 && b[1u64] == 0xBBu8 && b[2u64] == 0xBFu8 {
+        3u64
+    } else {
+        0u64
+    }
+    let body_src = if start_offset > 0u64 { slice_bytes(markdown, start_offset, b.len()) } else { markdown.clone() }
+    let raw_lines: Vec<str> = []
+    for ln in body_src.split("\n") {
+        let lb: [u8] = ln
+        if lb.len() > 0u64 && lb[lb.len() - 1u64] == 13u8 {
+            raw_lines.push(slice_bytes(ln, 0u64, lb.len() - 1u64))
+        } else {
+            raw_lines.push(ln.clone())
+        }
+    }
+
+    // Skip leading YAML frontmatter when counting a whole page.
+    let line_idx = 0u64
+    if options.page && raw_lines.len() >= 2u64 && raw_lines[0u64].trim() == "---" {
+        let found_end = 0u64
+        for j in 1..raw_lines.len() {
+            let jt = raw_lines[j].trim()
+            if jt == "---" || jt == "..." {
+                found_end = j + 1u64
+                break
+            }
+        }
+        if found_end > 0u64 {
+            line_idx = found_end
+        }
+    }
+
+    let out = std.text.Builder.with_capacity(markdown.len())
+    let has_line = false
+    let in_fence = false
+    let fence_ch = 0u8
+    let fence_len = 0u64
+    let in_math = false
+    let in_pct = false
+    let in_html = false
+
+    while line_idx < raw_lines.len() {
+        let raw = raw_lines[line_idx]
+        line_idx = line_idx + 1u64
+        let inner = strip_quote_containers(raw)
+
+        if in_fence {
+            if is_fence_close(inner, fence_ch, fence_len) {
+                in_fence = false
+            }
+            continue
+        }
+        if in_math {
+            if inner.trim() == "$$" {
+                in_math = false
+            }
+            continue
+        }
+
+        let comment_res = strip_line_comments(raw, in_pct, in_html)
+        let visible = comment_res.0
+        in_pct = comment_res.1
+        in_html = comment_res.2
+
+        let body = strip_quote_containers(visible)
+        let lm = list_marker_len(body)
+        if lm > 0u64 {
+            body = slice_bytes(body, lm, body.len())
+        }
+        if detect_fence_open(body) is .Some(f) {
+            in_fence = true
+            fence_ch = f.0
+            fence_len = f.1
+            continue
+        }
+        let trimmed = body.trim()
+        if trimmed == "$$" {
+            in_math = true
+            continue
+        }
+        if trimmed.len() >= 4u64 && trimmed.starts_with("$$") && trimmed.ends_with("$$") {
+            continue
+        }
+
+        let block_clean = strip_block_line(visible)
+        if block_clean.trim().is_empty() {
+            continue
+        }
+        let inline_clean = simplify_ws(strip_inline_line(block_clean))
+        if inline_clean.is_empty() {
+            continue
+        }
+        if has_line {
+            out.push_byte(10u8)
+        }
+        out.push_str(inline_clean)
+        has_line = true
+    }
+    out.finish()
+}
+
+/// Counts words, characters, and reading time of a Markdown note or selection (`brulion-stats`).
+pub fn count_markdown(markdown: str, options: CountOptions) -> TextStats {
+    count_plain_text(readable_text(markdown, options))
+}
+
+/// Computes current and longest consecutive-day writing streaks from an arbitrary (unsorted, possibly duplicate)
+/// list of active calendar dates relative to `today`.
+///
+/// Monotonicity invariant: adding any valid date `d` to `active_dates` never decreases
+/// `total_active_days`, `longest_streak`, or `current_streak`, and `current_streak <= longest_streak <= total_active_days`.
+pub fn compute_writing_streak(active_dates: [brulion_dates.Date], today: brulion_dates.Date) -> WritingStreak {
+    let seen = Set.new<i64>()
+    let epochs: Vec<i64> = []
+    for d in active_dates {
+        if !brulion_dates.is_valid_date(d.year, d.month, d.day) {
+            continue
+        }
+        let ep = brulion_dates.date_to_epoch_days(d)
+        if seen.insert(ep) {
+            epochs.push(ep)
+        }
+    }
+    if epochs.is_empty() {
+        return WritingStreak {
+            current_streak: 0u64
+            longest_streak: 0u64
+            total_active_days: 0u64
+            last_active_date: .None
+        }
+    }
+    epochs.sort()
+    let longest = 0u64
+    let run = 0u64
+    let prev = epochs[0u64] - 2i64
+    for ep in epochs {
+        if ep == prev + 1i64 {
+            run = run + 1u64
+        } else {
+            run = 1u64
+        }
+        if run > longest {
+            longest = run
+        }
+        prev = ep
+    }
+
+    let today_ep = brulion_dates.date_to_epoch_days(today)
+    let current = 0u64
+    let probe = today_ep
+    while seen.contains(probe) {
+        current = current + 1u64
+        probe = probe - 1i64
+    }
+
+    let last_ep = epochs[epochs.len() - 1u64]
+    let last_up_to_today: Option<i64> = .None
+    for ep in epochs {
+        if ep <= today_ep {
+            last_up_to_today = .Some(ep)
+        }
+    }
+    let last_date: Option<brulion_dates.Date> = match last_up_to_today {
+        .Some(ep) => .Some(brulion_dates.epoch_days_to_date(ep))
+        .None => .Some(brulion_dates.epoch_days_to_date(last_ep))
+    }
+
+    WritingStreak {
+        current_streak: current
+        longest_streak: longest
+        total_active_days: epochs.len()
+        last_active_date: last_date
+    }
+}
+
+/// Builds a dense chronological daily activity heatmap covering `[start, end]` inclusive.
+pub fn build_activity_heatmap(
+    daily_map: Map<i64, DayActivity>,
+    start: brulion_dates.Date,
+    end: brulion_dates.Date,
+) -> Vec<DayActivity> {
+    let start_ep = brulion_dates.date_to_epoch_days(start)
+    let end_ep = brulion_dates.date_to_epoch_days(end)
+    if start_ep > end_ep {
+        return []
+    }
+    let out: Vec<DayActivity> = []
+    let cur = start_ep
+    while cur <= end_ep {
+        let entry = match daily_map.get_view(cur) {
+            .Some(act) => DayActivity {
+                date: act.date
+                words: act.words
+                characters: act.characters
+                notes: act.notes
+                tasks_done: act.tasks_done
+                level: heatmap_bucket(act.words)
+            }
+            .None => DayActivity {
+                date: brulion_dates.epoch_days_to_date(cur)
+                words: 0u64
+                characters: 0u64
+                notes: 0u64
+                tasks_done: 0u64
+                level: 0u8
+            }
+        }
+        out.push(entry)
+        cur = cur + 1i64
+    }
+    out
+}
+
+/// Computes comprehensive vault statistics (writing counts, tasks, tags, links, orphans, hubs,
+/// journal writing streak, and daily activity heatmap) over a `brulion_index.VaultIndex`.
+pub fn compute_vault_stats(
+    idx: brulion_index.VaultIndex,
+    today: brulion_dates.Date,
+    heatmap_days: u64,
+    top_limit: u64,
+) -> VaultStats {
+    let total_notes = 0u64
+    let journal_notes = 0u64
+    let total_words = 0u64
+    let total_characters = 0u64
+    let total_characters_no_spaces = 0u64
+    let tasks_total = 0u64
+    let tasks_done = 0u64
+    let tasks_open = 0u64
+    let tasks_cancelled = 0u64
+    let total_links = 0u64
+
+    let tag_counts = Map.new<str, u64>()
+    let daily_map = Map.new<i64, DayActivity>()
+    let active_journal_dates: Vec<brulion_dates.Date> = []
+    let orphan_pages: Vec<str> = []
+    let link_ranks: Vec<PageLinkRank> = []
+
+    let opts = CountOptions.whole_page()
+    for k in idx.pages.keys_view() {
+        if idx.pages.get_view(k) is .Some(p) {
+            total_notes = total_notes + 1u64
+            let ts = count_markdown(p.content, opts)
+            total_words = total_words + ts.words
+            total_characters = total_characters + ts.characters
+            total_characters_no_spaces = total_characters_no_spaces + ts.characters_no_spaces
+
+            let page_done = 0u64
+            if !p.parsed.tasks_ignored {
+                for t in p.parsed.tasks {
+                    tasks_total = tasks_total + 1u64
+                    match t.status {
+                        .Done => {
+                            tasks_done = tasks_done + 1u64
+                            page_done = page_done + 1u64
+                        }
+                        .Cancelled => {
+                            tasks_cancelled = tasks_cancelled + 1u64
+                        }
+                        .Todo | .Doing | .Deferred => {
+                            tasks_open = tasks_open + 1u64
+                        }
+                    }
+                }
+            }
+
+            // Aggregate case-folded tags
+            for tg in p.parsed.tags {
+                let norm_tag = brulion_vault.fold_case(tg.trim())
+                if !norm_tag.is_empty() {
+                    let prev_cnt = match tag_counts.get_view(norm_tag) {
+                        .Some(c) => c + 0u64
+                        .None => 0u64
+                    }
+                    tag_counts.insert(move norm_tag, prev_cnt + 1u64)
+                }
+            }
+
+            // Link graph: forward links & backlinks
+            let fwd = idx.forward_links(p.path)
+            let bwd = idx.backlinks(p.path)
+            let out_cnt = fwd.len()
+            let in_cnt = bwd.len()
+            total_links = total_links + p.parsed.links.len()
+            if in_cnt == 0u64 && out_cnt == 0u64 {
+                orphan_pages.push(p.path.clone())
+            }
+            link_ranks.push(PageLinkRank {
+                path: p.path.clone()
+                title: p.title.clone()
+                inbound_links: in_cnt
+                outbound_links: out_cnt
+            })
+
+            // Journal detection via ISO date title (`YYYY-MM-DD`)
+            let jdate = try brulion_dates.parse_iso_date(p.title)
+            if jdate is .Ok(d) {
+                journal_notes = journal_notes + 1u64
+                if ts.words > 0u64 || page_done > 0u64 {
+                    active_journal_dates.push(d)
+                }
+                let ep = brulion_dates.date_to_epoch_days(d)
+                let cur = match daily_map.get_view(ep) {
+                    .Some(existing) => DayActivity {
+                        date: d
+                        words: existing.words + ts.words
+                        characters: existing.characters + ts.characters
+                        notes: existing.notes + 1u64
+                        tasks_done: existing.tasks_done + page_done
+                        level: 0u8
+                    }
+                    .None => DayActivity {
+                        date: d
+                        words: ts.words
+                        characters: ts.characters
+                        notes: 1u64
+                        tasks_done: page_done
+                        level: 0u8
+                    }
+                }
+                daily_map.insert(ep, cur)
+            }
+        }
+    }
+
+    let all_tags: Vec<TagCount> = []
+    for tk in tag_counts.keys_view() {
+        if tag_counts.get_view(tk) is .Some(cnt) {
+            all_tags.push(TagCount { tag: tk.clone(), count: cnt + 0u64 })
+        }
+    }
+    all_tags.sort_by { (a: TagCount, b: TagCount) -> Ordering =>
+        if a.count > b.count {
+            .Less
+        } else if a.count < b.count {
+            .Greater
+        } else {
+            a.tag.cmp(b.tag)
+        }
+    }
+    let unique_tags = all_tags.len()
+    let top_tags: Vec<TagCount> = []
+    let tag_cap = if top_limit == 0u64 { all_tags.len() } else { std.num.min(top_limit, all_tags.len()) }
+    for i in 0..tag_cap {
+        top_tags.push(all_tags[i].clone())
+    }
+
+    orphan_pages.sort()
+
+    link_ranks.sort_by { (a: PageLinkRank, b: PageLinkRank) -> Ordering =>
+        if a.inbound_links > b.inbound_links {
+            .Less
+        } else if a.inbound_links < b.inbound_links {
+            .Greater
+        } else if a.outbound_links > b.outbound_links {
+            .Less
+        } else if a.outbound_links < b.outbound_links {
+            .Greater
+        } else {
+            a.path.cmp(b.path)
+        }
+    }
+    let most_linked_pages: Vec<PageLinkRank> = []
+    let link_cap = if top_limit == 0u64 { link_ranks.len() } else { std.num.min(top_limit, link_ranks.len()) }
+    for i in 0..link_cap {
+        if link_ranks[i].inbound_links > 0u64 || link_ranks[i].outbound_links > 0u64 {
+            most_linked_pages.push(link_ranks[i].clone())
+        }
+    }
+
+    let streak = compute_writing_streak(active_journal_dates.view_of(), today)
+    let heatmap: Vec<DayActivity> = if heatmap_days == 0u64 {
+        []
+    } else {
+        let back = (heatmap_days - 1u64).to_i64()
+        let start = brulion_dates.add_days(today, -back)
+        build_activity_heatmap(daily_map, start, today)
+    }
+
+    VaultStats {
+        total_notes
+        journal_notes
+        total_words
+        total_characters
+        total_characters_no_spaces
+        total_reading_minutes: reading_minutes(total_words)
+        tasks_total
+        tasks_done
+        tasks_open
+        tasks_cancelled
+        total_links
+        unique_tags
+        streak
+        heatmap
+        top_tags
+        orphan_pages
+        most_linked_pages
+    }
+}

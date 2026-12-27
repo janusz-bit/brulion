@@ -22,8 +22,11 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use brulion_app_shell::{
-    DatesParseParams, DatesParseResult, PageQrResult, PlatformKind, QrEncodeParams, QrPartDto,
-    RpcError, UiLanguage, WritingDiffChangeDto, WritingDiffParams, WritingDiffResult,
+    DatesParseParams, DatesParseResult, EditorInputRuleParams, EditorInputRuleResult,
+    EditorPasteHtmlParams, EditorPasteHtmlResult, IoFormatsResult, PageQrParams, PageQrResult,
+    PlatformKind, QrEncodeParams, QrPartDto, RpcError, TagsListResult, UiLanguage,
+    WritingDiffChangeDto, WritingDiffParams, WritingDiffResult, WritingFinishResult,
+    WritingPresetsResult, WritingRequestResult, WritingRunParams,
 };
 use brulion_dates::{Date, DateSpec, Time, UiLocale, format_human, iso_date};
 use serde::{Deserialize, Serialize};
@@ -43,8 +46,8 @@ const STATUS_BUFFER_TOO_SMALL: u32 = 6;
 /// Upper safety cap on a single Blood C-ABI output payload (64 MiB).
 const MAX_CABI_PAYLOAD_BYTES: usize = 64 * 1024 * 1024;
 
-/// Maximum UTF-8 byte length for single-chunk `qr.encode` routing to Blood's ISO 18004 encoder.
-/// Larger payloads use Rust's multi-part QR chunk splitter transparently.
+/// Maximum UTF-8 byte length for single-chunk `qr.encode` / `page.qr` routing to Blood's ISO 18004
+/// encoder. Larger payloads use Rust's multi-part QR chunk splitter transparently.
 const BLOOD_QR_SINGLE_CHUNK_MAX_BYTES: usize = 256;
 
 /// Audited Rust TCB methods that MUST NEVER be routed to Blood under any mode.
@@ -68,7 +71,19 @@ pub const RUST_TCB_PINNED_METHODS: [&str; 12] = [
 
 /// Contract-exact RPCs currently routed through `libbrulion_blood` in `Active` mode (and
 /// differentially verified against Rust `brulion-app-shell` in `Shadow` mode).
-pub const BLOOD_ROUTED_METHODS: [&str; 3] = ["writing.diff", "qr.encode", "dates.parse"];
+pub const BLOOD_ROUTED_METHODS: [&str; 11] = [
+    "writing.diff",
+    "qr.encode",
+    "dates.parse",
+    "writing.presets",
+    "writing.request",
+    "writing.finish",
+    "editor.inputRule",
+    "editor.pasteHtml",
+    "io.formats",
+    "page.qr",
+    "tags.list",
+];
 
 /// Returns `true` if `method` belongs to the audited Rust E2EE/app-lock TCB and must never be
 /// dispatched to Blood.
@@ -872,20 +887,28 @@ pub struct BloodEngine {
     synced_vault_path: Option<String>,
     synced_page_count: u64,
     vault_dirty: bool,
+    cached_has_encrypted_notes: Option<bool>,
     routed_calls: u64,
     shadow_checks: u64,
     shadow_mismatches: u64,
 }
 
-/// Local context passed by [`AppBackend`] when routing time/locale-sensitive RPCs.
+/// Local context passed by [`AppBackend`] when routing time/locale/vault-sensitive RPCs.
 #[derive(Debug, Clone)]
 pub struct BloodDispatchContext {
     pub now_date: Date,
     pub now_time: Time,
     pub language: UiLanguage,
+    pub active_vault_path: Option<String>,
+    pub vault_has_encrypted_notes: bool,
 }
 
 impl BloodEngine {
+    /// Returns `true` if `method` is in [`BLOOD_ROUTED_METHODS`] and not pinned to audited Rust.
+    #[must_use]
+    pub fn is_routed_method(method: &str) -> bool {
+        !is_rust_tcb_pinned(method) && BLOOD_ROUTED_METHODS.contains(&method)
+    }
     /// Initializes `BloodEngine` for `platform`, loading `libbrulion_blood` when linked via
     /// `--features blood-engine` or configured at runtime via `BRULION_BLOOD_LIB`.
     pub fn init(config_dir: &str, data_dir: &str, platform: PlatformKind) -> Self {
@@ -905,6 +928,7 @@ impl BloodEngine {
                     synced_vault_path: None,
                     synced_page_count: 0,
                     vault_dirty: false,
+                    cached_has_encrypted_notes: None,
                     routed_calls: 0,
                     shadow_checks: 0,
                     shadow_mismatches: 0,
@@ -930,6 +954,7 @@ impl BloodEngine {
             synced_vault_path: None,
             synced_page_count: 0,
             vault_dirty: false,
+            cached_has_encrypted_notes: None,
             routed_calls: 0,
             shadow_checks: 0,
             shadow_mismatches: 0,
@@ -945,6 +970,7 @@ impl BloodEngine {
             synced_vault_path: None,
             synced_page_count: 0,
             vault_dirty: false,
+            cached_has_encrypted_notes: None,
             routed_calls: 0,
             shadow_checks: 0,
             shadow_mismatches: 0,
@@ -983,6 +1009,7 @@ impl BloodEngine {
                 if !self.vault_dirty && self.synced_vault_path.as_deref() == Some(path) {
                     return;
                 }
+                self.cached_has_encrypted_notes = None;
                 let params = json!({ "path": path }).to_string();
                 match session.rpc_call("vault.open", &params) {
                     Ok(val) => {
@@ -1000,6 +1027,7 @@ impl BloodEngine {
                 }
             }
             _ => {
+                self.cached_has_encrypted_notes = None;
                 if self.synced_vault_path.is_some() {
                     let _ = session.rpc_call("vault.close", "{}");
                     let _ = session.poll_events();
@@ -1014,6 +1042,7 @@ impl BloodEngine {
     /// Marks the Blood disk session's vault index as dirty after disk mutations or external FS
     /// watcher edits so it re-indexes lazily on the next sync.
     pub fn mark_vault_dirty(&mut self) {
+        self.cached_has_encrypted_notes = None;
         if self.synced_vault_path.is_some() {
             self.vault_dirty = true;
         }
@@ -1060,6 +1089,22 @@ impl BloodEngine {
         }
     }
 
+    /// Ensures the Blood disk session has `ctx.active_vault_path` open and freshly indexed.
+    ///
+    /// Lazily reloads when `self.vault_dirty` is set or the active vault path changed.
+    fn ensure_vault_synced(&mut self, ctx: &BloodDispatchContext) -> bool {
+        let Some(active) = ctx.active_vault_path.as_deref() else {
+            return false;
+        };
+        if active.trim().is_empty() {
+            return false;
+        }
+        if self.vault_dirty || self.synced_vault_path.as_deref() != Some(active) {
+            self.sync_vault_path(Some(active));
+        }
+        self.synced_vault_path.as_deref() == Some(active)
+    }
+
     /// Dispatches `method` directly through `libbrulion_blood` when in [`BloodEngineMode::Active`]
     /// and `method` is a verified contract-exact routed RPC.
     ///
@@ -1074,6 +1119,9 @@ impl BloodEngine {
         ctx: &BloodDispatchContext,
     ) -> Option<Result<Value, RpcError>> {
         if self.mode != BloodEngineMode::Active || is_rust_tcb_pinned(method) {
+            return None;
+        }
+        if !self.prepare_vault_for_method(method, params, ctx) {
             return None;
         }
         let session = self.session.as_mut()?;
@@ -1094,6 +1142,9 @@ impl BloodEngine {
         if self.mode != BloodEngineMode::Shadow || is_rust_tcb_pinned(method) {
             return;
         }
+        if !self.prepare_vault_for_method(method, params, ctx) {
+            return;
+        }
         let Some(session) = self.session.as_mut() else {
             return;
         };
@@ -1111,6 +1162,64 @@ impl BloodEngine {
             log::warn!(
                 "blood-engine shadow mismatch on `{method}`: blood={blood_result:?}, rust={rust_result:?}"
             );
+        }
+    }
+
+    /// Pre-checks vault/TCB eligibility and lazily re-syncs Blood's disk vault when needed.
+    fn prepare_vault_for_method(
+        &mut self,
+        method: &str,
+        params: &Value,
+        ctx: &BloodDispatchContext,
+    ) -> bool {
+        match method {
+            "tags.list" => {
+                // Keep vaults containing encrypted `.mdenc` notes (locked or unlocked) in Rust's
+                // TCB so encrypted-note tags are never missed or processed outside Rust.
+                if ctx.vault_has_encrypted_notes {
+                    return false;
+                }
+                let Some(active) = ctx.active_vault_path.as_deref() else {
+                    return false;
+                };
+                if active.trim().is_empty() {
+                    return false;
+                }
+                if self.vault_dirty || self.synced_vault_path.as_deref() != Some(active) {
+                    self.cached_has_encrypted_notes = None;
+                }
+                let has_mdenc = *self
+                    .cached_has_encrypted_notes
+                    .get_or_insert_with(|| dir_contains_encrypted_notes(active));
+                if has_mdenc {
+                    return false;
+                }
+                let synced = self.ensure_vault_synced(ctx);
+                self.cached_has_encrypted_notes = Some(false);
+                synced
+            }
+            "page.qr" => {
+                // Skip syncing if the request will fall through to Rust (encrypted `.mdenc`,
+                // single-block QR, plain-text mode, or malformed params handled directly).
+                if let Ok(parsed) = serde_json::from_value::<PageQrParams>(params.clone()) {
+                    let norm = brulion_util::paths::normalize(parsed.page_id.trim());
+                    if norm.is_empty()
+                        || is_encrypted_note_path(&norm)
+                        || parsed.block_index.is_some()
+                        || parsed
+                            .format
+                            .as_deref()
+                            .is_some_and(|f| f.eq_ignore_ascii_case("plain"))
+                    {
+                        return false;
+                    }
+                    self.ensure_vault_synced(ctx)
+                } else {
+                    // Let Rust return the exact canonical invalid_params error.
+                    false
+                }
+            }
+            _ => true,
         }
     }
 
@@ -1139,12 +1248,13 @@ impl BloodEngine {
 
 /// Compares Blood vs Rust outputs in `Shadow` mode.
 ///
-/// For `writing.diff` and `dates.parse`, requires exact JSON equality. For `qr.encode`, verifies
-/// identical metadata (`pageId`, `title`, `truncated`, `parts.len()`, `index`, `total`) and valid
-/// square binary QR matrices (mask selection between encoders can validly differ while encoding
-/// the same ISO 18004 payload).
+/// For `writing.*`, `dates.parse`, `editor.inputRule`, `editor.pasteHtml`, `io.formats`, and
+/// `tags.list`, requires exact JSON equality. For `qr.encode` and `page.qr`, verifies identical
+/// metadata (`pageId`, `title`, `truncated`, `parts.len()`, `index`, `total`) and valid square
+/// binary QR matrices (mask selection between encoders can validly differ while encoding the same
+/// ISO 18004 payload).
 fn shadow_values_equivalent(method: &str, blood: &Value, rust: &Value) -> bool {
-    if method != "qr.encode" {
+    if !matches!(method, "qr.encode" | "page.qr") {
         return blood == rust;
     }
     let same_meta = blood.get("pageId") == rust.get("pageId")
@@ -1179,8 +1289,77 @@ fn shadow_values_equivalent(method: &str, blood: &Value, rust: &Value) -> bool {
     })
 }
 
-/// Dispatches verified contract-exact RPCs to `libbrulion_blood` and adapts their responses into
-/// the exact `web/src/rpc/protocol.generated.ts` wire format.
+fn is_encrypted_note_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() >= 6 && bytes[bytes.len() - 6..].eq_ignore_ascii_case(b".mdenc")
+}
+
+/// Returns `true` if the vault directory contains any `.mdenc` encrypted note outside hidden
+/// metadata folders (`.brulion`, `.trash`, `.git`, etc.) without following symlinks.
+fn dir_contains_encrypted_notes(root: &str) -> bool {
+    let root_path = std::path::Path::new(root);
+    if !root_path.is_dir() {
+        return false;
+    }
+    walkdir::WalkDir::new(root_path)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            if entry.file_type().is_dir() {
+                let name = entry.file_name().to_string_lossy();
+                !name.starts_with('.') && !name.eq_ignore_ascii_case("node_modules")
+            } else {
+                true
+            }
+        })
+        .flatten()
+        .any(|entry| {
+            entry.file_type().is_file()
+                && entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(is_encrypted_note_path)
+        })
+}
+
+fn contains_ascii_ci(haystack: &str, needle: &[u8]) -> bool {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return false;
+    }
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|w| w.eq_ignore_ascii_case(needle))
+}
+
+/// Returns `true` when pasted HTML contains MathML/KaTeX/MathJax markup or merged table cells
+/// (`colspan`/`rowspan`) that are handled by Rust's specialized HTML-to-Markdown pass.
+fn html_needs_rust_paste_fallthrough(html: &str) -> bool {
+    // Payloads above Rust's 4 MiB paste cap short-circuit to `tooLarge` in Blood without scanning.
+    const MAX_PASTE_HTML_BYTES: usize = 4 * 1024 * 1024;
+    if html.len() > MAX_PASTE_HTML_BYTES {
+        return false;
+    }
+    contains_ascii_ci(html, b"<math")
+        || contains_ascii_ci(html, b"katex")
+        || contains_ascii_ci(html, b"mathjax")
+        || contains_ascii_ci(html, b"colspan")
+        || contains_ascii_ci(html, b"rowspan")
+}
+
+fn ui_language_code(lang: UiLanguage) -> &'static str {
+    match lang {
+        UiLanguage::Pl => "pl",
+        UiLanguage::En => "en",
+        UiLanguage::De => "de",
+    }
+}
+
+/// Dispatches verified contract-exact RPCs to `libbrulion_blood` and returns values strictly
+/// validated against `web/src/rpc/protocol.generated.ts` Rust schema types.
 fn dispatch_contract_exact(
     session: &mut BloodSession,
     method: &str,
@@ -1191,6 +1370,14 @@ fn dispatch_contract_exact(
         "writing.diff" => Some(dispatch_writing_diff(session, params)),
         "qr.encode" => dispatch_qr_encode(session, params),
         "dates.parse" => dispatch_dates_parse(session, params, ctx),
+        "writing.presets" => Some(dispatch_writing_presets(session)),
+        "writing.request" => Some(dispatch_writing_request(session, params)),
+        "writing.finish" => Some(dispatch_writing_finish(session, params)),
+        "editor.inputRule" => Some(dispatch_editor_input_rule(session, params)),
+        "editor.pasteHtml" => dispatch_editor_paste_html(session, params),
+        "io.formats" => Some(dispatch_io_formats(session, ctx)),
+        "page.qr" => dispatch_page_qr(session, params),
+        "tags.list" => dispatch_tags_list(session, ctx),
         _ => None,
     }
 }
@@ -1199,15 +1386,219 @@ fn dispatch_writing_diff(session: &mut BloodSession, params: &Value) -> Result<V
     let parsed: WritingDiffParams = serde_json::from_value(params.clone())
         .map_err(|e| RpcError::invalid_params(format!("Invalid params for `writing.diff`: {e}")))?;
     let blood_params = json!({
-        "original": parsed.before,
-        "revised": parsed.after,
+        "canonical": true,
+        "before": parsed.before,
+        "after": parsed.after,
     })
     .to_string();
     let raw = session
         .rpc_call("writing.diff", &blood_params)
         .map_err(ffi_err_to_rpc)?;
-    let result = adapt_blood_writing_diff(&raw)?;
-    serde_json::to_value(result).map_err(|e| RpcError::internal(e.to_string()))
+    let validated: WritingDiffResult = serde_json::from_value(raw)
+        .map_err(|e| RpcError::internal(format!("Invalid Blood `writing.diff` reply: {e}")))?;
+    serde_json::to_value(validated).map_err(|e| RpcError::internal(e.to_string()))
+}
+
+fn dispatch_writing_presets(session: &mut BloodSession) -> Result<Value, RpcError> {
+    let raw = session
+        .rpc_call("writing.presets", r#"{"canonical":true}"#)
+        .map_err(ffi_err_to_rpc)?;
+    let validated: WritingPresetsResult = serde_json::from_value(raw)
+        .map_err(|e| RpcError::internal(format!("Invalid Blood `writing.presets` reply: {e}")))?;
+    serde_json::to_value(validated).map_err(|e| RpcError::internal(e.to_string()))
+}
+
+fn dispatch_writing_request(session: &mut BloodSession, params: &Value) -> Result<Value, RpcError> {
+    let parsed: WritingRunParams = serde_json::from_value(params.clone()).map_err(|e| {
+        RpcError::invalid_params(format!("Invalid params for `writing.request`: {e}"))
+    })?;
+    let blood_params = json!({
+        "canonical": true,
+        "action": parsed.action,
+        "preset": parsed.preset,
+        "targetLanguage": parsed.target_language,
+        "instruction": parsed.instruction,
+        "text": parsed.text,
+        "before": parsed.before,
+        "after": parsed.after,
+        "page": parsed.page,
+        "inline": parsed.inline,
+    })
+    .to_string();
+    let raw = session
+        .rpc_call("writing.request", &blood_params)
+        .map_err(ffi_err_to_rpc)?;
+    let validated: WritingRequestResult = serde_json::from_value(raw)
+        .map_err(|e| RpcError::internal(format!("Invalid Blood `writing.request` reply: {e}")))?;
+    serde_json::to_value(validated).map_err(|e| RpcError::internal(e.to_string()))
+}
+
+fn dispatch_writing_finish(session: &mut BloodSession, params: &Value) -> Result<Value, RpcError> {
+    let parsed: WritingRunParams = serde_json::from_value(params.clone()).map_err(|e| {
+        RpcError::invalid_params(format!("Invalid params for `writing.finish`: {e}"))
+    })?;
+    let blood_params = json!({
+        "canonical": true,
+        "action": parsed.action,
+        "preset": parsed.preset,
+        "targetLanguage": parsed.target_language,
+        "instruction": parsed.instruction,
+        "text": parsed.text,
+        "before": parsed.before,
+        "after": parsed.after,
+        "page": parsed.page,
+        "inline": parsed.inline,
+        "answer": parsed.answer,
+    })
+    .to_string();
+    let raw = session
+        .rpc_call("writing.finish", &blood_params)
+        .map_err(ffi_err_to_rpc)?;
+    let validated: WritingFinishResult = serde_json::from_value(raw)
+        .map_err(|e| RpcError::internal(format!("Invalid Blood `writing.finish` reply: {e}")))?;
+    serde_json::to_value(validated).map_err(|e| RpcError::internal(e.to_string()))
+}
+
+fn dispatch_editor_input_rule(
+    session: &mut BloodSession,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let parsed: EditorInputRuleParams = serde_json::from_value(params.clone()).map_err(|e| {
+        RpcError::invalid_params(format!("Invalid params for `editor.inputRule`: {e}"))
+    })?;
+    let blood_params = json!({
+        "canonical": true,
+        "text": parsed.text,
+        "cursor": parsed.cursor,
+        "typed": parsed.typed.unwrap_or(1),
+        "sourceMode": parsed.source_mode.unwrap_or(false),
+    })
+    .to_string();
+    let raw = session
+        .rpc_call("editor.inputRule", &blood_params)
+        .map_err(ffi_err_to_rpc)?;
+    let validated: EditorInputRuleResult = serde_json::from_value(raw)
+        .map_err(|e| RpcError::internal(format!("Invalid Blood `editor.inputRule` reply: {e}")))?;
+    serde_json::to_value(validated).map_err(|e| RpcError::internal(e.to_string()))
+}
+
+fn dispatch_editor_paste_html(
+    session: &mut BloodSession,
+    params: &Value,
+) -> Option<Result<Value, RpcError>> {
+    let parsed: EditorPasteHtmlParams = match serde_json::from_value(params.clone()) {
+        Ok(p) => p,
+        Err(e) => {
+            return Some(Err(RpcError::invalid_params(format!(
+                "Invalid params for `editor.pasteHtml`: {e}"
+            ))));
+        }
+    };
+    if html_needs_rust_paste_fallthrough(&parsed.html) {
+        return None;
+    }
+    let blood_params = json!({
+        "canonical": true,
+        "html": parsed.html,
+        "text": parsed.text,
+    })
+    .to_string();
+    let raw = match session.rpc_call("editor.pasteHtml", &blood_params) {
+        Ok(v) => v,
+        Err(e) => return Some(Err(ffi_err_to_rpc(e))),
+    };
+    let validated: EditorPasteHtmlResult = match serde_json::from_value(raw) {
+        Ok(v) => v,
+        Err(e) => {
+            return Some(Err(RpcError::internal(format!(
+                "Invalid Blood `editor.pasteHtml` reply: {e}"
+            ))));
+        }
+    };
+    Some(serde_json::to_value(validated).map_err(|e| RpcError::internal(e.to_string())))
+}
+
+fn dispatch_io_formats(
+    session: &mut BloodSession,
+    ctx: &BloodDispatchContext,
+) -> Result<Value, RpcError> {
+    let blood_params = json!({
+        "canonical": true,
+        "language": ui_language_code(ctx.language),
+    })
+    .to_string();
+    let raw = session
+        .rpc_call("io.formats", &blood_params)
+        .map_err(ffi_err_to_rpc)?;
+    let validated: IoFormatsResult = serde_json::from_value(raw)
+        .map_err(|e| RpcError::internal(format!("Invalid Blood `io.formats` reply: {e}")))?;
+    serde_json::to_value(validated).map_err(|e| RpcError::internal(e.to_string()))
+}
+
+fn dispatch_page_qr(session: &mut BloodSession, params: &Value) -> Option<Result<Value, RpcError>> {
+    let parsed: PageQrParams = serde_json::from_value(params.clone()).ok()?;
+    let norm = brulion_util::paths::normalize(parsed.page_id.trim());
+    if norm.is_empty()
+        || is_encrypted_note_path(&norm)
+        || parsed.block_index.is_some()
+        || parsed
+            .format
+            .as_deref()
+            .is_some_and(|f| f.eq_ignore_ascii_case("plain"))
+    {
+        return None;
+    }
+    let blood_params = json!({
+        "canonical": true,
+        "pageId": norm,
+    })
+    .to_string();
+    let raw = match session.rpc_call("page.qr", &blood_params) {
+        Ok(v) => v,
+        Err(BloodFfiError::Rpc { ref code, .. })
+            if matches!(
+                code.as_str(),
+                "payload_too_large" | "delegate_rust_tcb" | "not_found" | "vault_not_open"
+            ) =>
+        {
+            // Multi-chunk QR (> 256 B), encrypted notes, or missing/case-aliased files fall
+            // through cleanly to Rust's authoritative vault & multi-part QR splitter.
+            return None;
+        }
+        Err(e) => return Some(Err(ffi_err_to_rpc(e))),
+    };
+    let validated: PageQrResult = match serde_json::from_value(raw) {
+        Ok(v) => v,
+        Err(e) => {
+            return Some(Err(RpcError::internal(format!(
+                "Invalid Blood `page.qr` reply: {e}"
+            ))));
+        }
+    };
+    Some(serde_json::to_value(validated).map_err(|e| RpcError::internal(e.to_string())))
+}
+
+fn dispatch_tags_list(
+    session: &mut BloodSession,
+    ctx: &BloodDispatchContext,
+) -> Option<Result<Value, RpcError>> {
+    if ctx.vault_has_encrypted_notes || ctx.active_vault_path.is_none() {
+        return None;
+    }
+    let raw = match session.rpc_call("tags.list", r#"{"canonical":true}"#) {
+        Ok(v) => v,
+        Err(BloodFfiError::Rpc { ref code, .. }) if code == "vault_closed" => return None,
+        Err(e) => return Some(Err(ffi_err_to_rpc(e))),
+    };
+    let validated: TagsListResult = match serde_json::from_value(raw) {
+        Ok(v) => v,
+        Err(e) => {
+            return Some(Err(RpcError::internal(format!(
+                "Invalid Blood `tags.list` reply: {e}"
+            ))));
+        }
+    };
+    Some(serde_json::to_value(validated).map_err(|e| RpcError::internal(e.to_string())))
 }
 
 /// Adapts Blood's `brulion_editor.WritingDiffResult` (`spans: [{ kind, text }]`) to the exact
@@ -1510,9 +1901,39 @@ mod tests {
                 "TCB method `{method}` must never appear in BLOOD_ROUTED_METHODS"
             );
         }
-        assert!(!is_rust_tcb_pinned("writing.diff"));
-        assert!(!is_rust_tcb_pinned("qr.encode"));
-        assert!(!is_rust_tcb_pinned("dates.parse"));
+        assert_eq!(BLOOD_ROUTED_METHODS.len(), 11);
+        for routed in BLOOD_ROUTED_METHODS {
+            assert!(
+                !is_rust_tcb_pinned(routed),
+                "Routed method `{routed}` must not overlap RUST_TCB_PINNED_METHODS"
+            );
+            assert!(BloodEngine::is_routed_method(routed));
+        }
+    }
+
+    #[test]
+    fn html_paste_fallthrough_predicate_catches_math_and_merged_cells() {
+        assert!(!html_needs_rust_paste_fallthrough(
+            "<p>Hello <strong>world</strong></p>"
+        ));
+        assert!(html_needs_rust_paste_fallthrough(
+            "<p><math><mi>x</mi></math></p>"
+        ));
+        assert!(html_needs_rust_paste_fallthrough(
+            "<span class=\"KaTeX\">x</span>"
+        ));
+        assert!(html_needs_rust_paste_fallthrough(
+            "<span class=\"MathJax\">x</span>"
+        ));
+        assert!(html_needs_rust_paste_fallthrough(
+            "<table><tr><td COLSPAN=\"2\">a</td></tr></table>"
+        ));
+        assert!(html_needs_rust_paste_fallthrough(
+            "<table><tr><td rowspan=\"2\">a</td></tr></table>"
+        ));
+        // Huge payloads > 4 MiB short-circuit to `tooLarge` in Blood without scanning.
+        let huge = format!("<math>{}</math>", "a".repeat(4 * 1024 * 1024 + 16));
+        assert!(!html_needs_rust_paste_fallthrough(&huge));
     }
 
     #[test]
@@ -1597,11 +2018,14 @@ mod tests {
         assert_eq!(status.mode, BloodEngineMode::Off);
         assert_eq!(status.link_mode, BloodLinkMode::Unavailable);
         assert_eq!(status.rust_tcb_pinned_methods.len(), 12);
+        assert_eq!(status.routed_methods.len(), 11);
 
         let ctx = BloodDispatchContext {
             now_date: Date::new(2026, 12, 27).unwrap(),
             now_time: Time::new(10, 0, 0, 0).unwrap(),
             language: UiLanguage::Pl,
+            active_vault_path: None,
+            vault_has_encrypted_notes: false,
         };
         assert!(
             engine
@@ -1622,6 +2046,84 @@ mod tests {
     mod live_blood_tests {
         use super::*;
 
+        fn assert_three_way_parity(
+            rust_only: &mut AppBackend,
+            blood_active: &mut AppBackend,
+            shadow: &mut AppBackend,
+            method: &str,
+            params: Value,
+            expect_routed: bool,
+            label: &str,
+        ) {
+            let before_routed = blood_active.blood_engine_status().routed_calls;
+            let before_shadow_checks = shadow.blood_engine_status().shadow_checks;
+
+            let rust_res = rust_only.dispatch(method, params.clone());
+            let blood_res = blood_active.dispatch(method, params.clone());
+            let shadow_res = shadow.dispatch(method, params);
+
+            let after_active = blood_active.blood_engine_status();
+            let after_shadow = shadow.blood_engine_status();
+
+            assert_eq!(
+                after_active.last_trap_code, 0,
+                "[{label}] Blood active trap on `{method}`"
+            );
+            assert_eq!(
+                after_shadow.last_trap_code, 0,
+                "[{label}] Blood shadow trap on `{method}`"
+            );
+            assert_eq!(
+                after_shadow.shadow_mismatches, 0,
+                "[{label}] Blood shadow mismatch on `{method}`: blood={blood_res:?}, rust={rust_res:?}"
+            );
+
+            if expect_routed {
+                assert_eq!(
+                    after_active.routed_calls,
+                    before_routed + 1,
+                    "[{label}] expected `{method}` to route through Blood"
+                );
+                assert_eq!(
+                    after_shadow.shadow_checks,
+                    before_shadow_checks + 1,
+                    "[{label}] expected `{method}` to execute shadow check"
+                );
+            } else {
+                assert_eq!(
+                    after_active.routed_calls, before_routed,
+                    "[{label}] expected `{method}` to fall through to Rust"
+                );
+                assert_eq!(
+                    after_shadow.shadow_checks, before_shadow_checks,
+                    "[{label}] expected `{method}` shadow to skip fallthrough"
+                );
+            }
+
+            match (&blood_res, &rust_res, &shadow_res) {
+                (Ok(b), Ok(r), Ok(s)) => {
+                    assert_eq!(
+                        s, r,
+                        "[{label}] shadow must return authoritative Rust value"
+                    );
+                    assert!(
+                        shadow_values_equivalent(method, b, r),
+                        "[{label}] Blood vs Rust mismatch on `{method}`:\n  blood = {b}\n  rust  = {r}"
+                    );
+                }
+                (Err(be), Err(re), Err(se)) => {
+                    assert_eq!(
+                        be.code, re.code,
+                        "[{label}] error code mismatch on `{method}`"
+                    );
+                    assert_eq!(se.code, re.code, "[{label}] shadow error code mismatch");
+                }
+                _ => panic!(
+                    "[{label}] Ok/Err mismatch on `{method}`: blood={blood_res:?}, rust={rust_res:?}, shadow={shadow_res:?}"
+                ),
+            }
+        }
+
         #[test]
         fn live_blood_dates_parse_honors_local_base_date_and_time() {
             let session = BloodSession::new_memory(PlatformKind::Linux)
@@ -1631,6 +2133,8 @@ mod tests {
                 now_date: Date::new(2031, 3, 14).unwrap(),
                 now_time: Time::new(10, 30, 0, 0).unwrap(),
                 language: UiLanguage::Pl,
+                active_vault_path: None,
+                vault_has_encrypted_notes: false,
             };
 
             let tomorrow = engine
@@ -1711,13 +2215,14 @@ mod tests {
                         .rpc_call(
                             "writing.diff",
                             &json!({
-                                "original": format!("hello thread {i}"),
-                                "revised": format!("hello blood thread {i}")
+                                "canonical": true,
+                                "before": format!("hello thread {i}"),
+                                "after": format!("hello blood thread {i}")
                             })
                             .to_string(),
                         )
                         .expect("writing.diff on worker thread");
-                    assert_eq!(res.get("changed").and_then(Value::as_bool), Some(true));
+                    assert!(res.get("changes").and_then(Value::as_array).is_some());
                     assert_eq!(sess.last_trap_code(), 0);
                 }));
             }
@@ -1727,120 +2232,646 @@ mod tests {
         }
 
         #[test]
-        fn live_blood_vs_rust_differential_parity_on_routed_rpcs() {
+        fn live_blood_vs_rust_differential_parity_on_all_11_routed_rpcs() {
             let tmp = tempfile::tempdir().expect("tempdir");
             let vault_dir = tmp.path().join("Notatnik");
-            std::fs::create_dir_all(&vault_dir).expect("vault dir");
+            std::fs::create_dir_all(vault_dir.join("Projekty")).expect("vault dir");
             std::fs::write(
-                vault_dir.join("Test.md"),
-                "# Witaj\n\n- Notatka po polsku zażółć gęślą jaźń\n",
+                vault_dir.join("Krotka.md"),
+                "# Witaj\n\n- Notatka po polsku zażółć gęślą jaźń #start #projekty/dom\n",
             )
-            .expect("write note");
+            .expect("write Krotka.md");
+            std::fs::write(
+                vault_dir.join("Projekty/Dom.md"),
+                "---\ntags: [praca, projekty/dom]\n---\nstatus:: active\n\n- Kupić farbę #projekty/dom #dom/remont\n- Pomalować ścianę #projekty/dom `#ignorowany`\n- Sprawdzić link https://example.com/#kotwica oraz $x #math$\n",
+            )
+            .expect("write Projekty/Dom.md");
+            std::fs::write(
+                vault_dir.join("Dluga.md"),
+                format!("# Długa notatka\n\n{}\n", "Zażółć gęślą jaźń. ".repeat(30)),
+            )
+            .expect("write Dluga.md");
 
-            // Authoritative Rust backend (Blood disabled) vs Blood-active backend.
+            let open_params = json!({ "path": vault_dir.to_string_lossy() });
+
             let mut rust_only = AppBackend::new();
             rust_only.set_blood_engine_mode(BloodEngineMode::Off);
             rust_only
-                .dispatch("vault.open", json!({ "path": vault_dir.to_string_lossy() }))
+                .dispatch("vault.open", open_params.clone())
                 .expect("rust vault.open");
 
             let mut blood_active = AppBackend::new();
             blood_active.set_blood_engine_mode(BloodEngineMode::Active);
             blood_active
-                .dispatch("vault.open", json!({ "path": vault_dir.to_string_lossy() }))
+                .dispatch("vault.open", open_params.clone())
                 .expect("blood vault.open");
+
+            let mut shadow = AppBackend::new();
+            shadow.set_blood_engine_mode(BloodEngineMode::Shadow);
+            shadow
+                .dispatch("vault.open", open_params)
+                .expect("shadow vault.open");
 
             let status_before = blood_active.blood_engine_status();
             assert!(status_before.available);
             assert!(status_before.active_vault_synced);
-            assert_eq!(status_before.synced_page_count, 1);
+            assert_eq!(status_before.synced_page_count, 3);
             assert_eq!(status_before.routed_calls, 0);
 
-            // 1. `writing.diff` — exact parity on Polish UTF-8 text.
-            let diff_params = json!({
-                "before": "Zażółć gęślą starą jaźń",
-                "after": "Zażółć gęślą nową jaźń"
-            });
-            let rust_diff = rust_only
-                .dispatch("writing.diff", diff_params.clone())
-                .expect("rust writing.diff");
-            let blood_diff = blood_active
-                .dispatch("writing.diff", diff_params)
-                .expect("blood writing.diff");
-            assert_eq!(
-                blood_diff, rust_diff,
-                "writing.diff must match Rust exactly"
+            // 1. `writing.diff` (Polish UTF-8, punctuation, whitespace coalescing, unchanged)
+            for (lbl, params) in [
+                (
+                    "diff_pl",
+                    json!({ "before": "Zażółć gęślą starą jaźń", "after": "Zażółć gęślą nową jaźń" }),
+                ),
+                (
+                    "diff_punct_ws",
+                    json!({ "before": "Hello,   world!", "after": "Hello world?" }),
+                ),
+                (
+                    "diff_same",
+                    json!({ "before": "Identical", "after": "Identical" }),
+                ),
+                (
+                    "diff_empty",
+                    json!({ "before": "", "after": "Dodano tekst" }),
+                ),
+            ] {
+                assert_three_way_parity(
+                    &mut rust_only,
+                    &mut blood_active,
+                    &mut shadow,
+                    "writing.diff",
+                    params,
+                    true,
+                    lbl,
+                );
+            }
+
+            // 2. `qr.encode` (routed <= 256 B, fallthrough > 256 B)
+            assert_three_way_parity(
+                &mut rust_only,
+                &mut blood_active,
+                &mut shadow,
+                "qr.encode",
+                json!({ "text": "https://brulion.app/notatka/zażółć", "title": "Notatka" }),
+                true,
+                "qr_encode_short",
+            );
+            assert_three_way_parity(
+                &mut rust_only,
+                &mut blood_active,
+                &mut shadow,
+                "qr.encode",
+                json!({ "text": "a".repeat(320), "title": "Multi" }),
+                false,
+                "qr_encode_multichunk_fallthrough",
             );
 
-            // 2. `qr.encode` — valid ISO 18004 binary matrix matching canonical PageQrResult schema.
-            let qr_params = json!({
-                "text": "https://brulion.app/notatka/zażółć",
-                "title": "Notatka"
-            });
-            let rust_qr = rust_only
-                .dispatch("qr.encode", qr_params.clone())
-                .expect("rust qr.encode");
-            let blood_qr = blood_active
-                .dispatch("qr.encode", qr_params)
-                .expect("blood qr.encode");
+            // 3. `dates.parse` (explicit ISO + natural + empty)
+            for (lbl, params, routed) in [
+                (
+                    "dates_iso_pl",
+                    json!({ "phrase": "2026-12-28 14:30", "locale": "pl" }),
+                    true,
+                ),
+                (
+                    "dates_iso_de",
+                    json!({ "phrase": "2026-12-30 09:15", "locale": "de" }),
+                    true,
+                ),
+                ("dates_empty", json!({ "phrase": "   " }), true),
+                (
+                    "dates_unmatched_fallthrough",
+                    json!({ "phrase": "not a real date phrase xyz" }),
+                    false,
+                ),
+            ] {
+                assert_three_way_parity(
+                    &mut rust_only,
+                    &mut blood_active,
+                    &mut shadow,
+                    "dates.parse",
+                    params,
+                    routed,
+                    lbl,
+                );
+            }
+
+            // 4. `writing.presets`
+            assert_three_way_parity(
+                &mut rust_only,
+                &mut blood_active,
+                &mut shadow,
+                "writing.presets",
+                json!({}),
+                true,
+                "writing_presets",
+            );
+
+            // 5. `writing.request` (rewrite/preset/translate/continue/summarize/inline/problems)
+            for (lbl, params) in [
+                (
+                    "wreq_rewrite_shorter",
+                    json!({
+                        "action": "rewrite",
+                        "preset": "shorter",
+                        "text": "To jest bardzo długie zdanie po polsku.",
+                        "before": "Poprzedni akapit.",
+                        "after": "Kolejny akapit.",
+                        "page": "Notatka",
+                        "inline": false
+                    }),
+                ),
+                (
+                    "wreq_translate_custom",
+                    json!({
+                        "action": "rewrite",
+                        "preset": "translate",
+                        "targetLanguage": "  German\n(formal) ",
+                        "instruction": "Keep technical terms.",
+                        "text": "Zażółć gęślą jaźń",
+                        "inline": true
+                    }),
+                ),
+                (
+                    "wreq_continue_multiline",
+                    json!({
+                        "action": "continue",
+                        "instruction": "Dopisz punkt.",
+                        "text": "- Punkt 1\n- Punkt 2",
+                        "before": "Nie powinno być w before",
+                        "after": "Koniec listy.",
+                        "inline": true
+                    }),
+                ),
+                (
+                    "wreq_summarize",
+                    json!({
+                        "action": "summarize",
+                        "text": "Pierwsze zdanie. Drugie zdanie. Trzecie zdanie. Czwarte zdanie.",
+                        "page": "Raport"
+                    }),
+                ),
+                (
+                    "wreq_problem_empty",
+                    json!({ "action": "rewrite", "preset": "clearer", "text": "   " }),
+                ),
+                (
+                    "wreq_problem_no_instruction",
+                    json!({ "action": "rewrite", "text": "Tekst bez instrukcji" }),
+                ),
+                (
+                    "wreq_problem_too_long",
+                    json!({
+                        "action": "rewrite",
+                        "preset": "shorter",
+                        "text": "ą".repeat(20_005)
+                    }),
+                ),
+            ] {
+                assert_three_way_parity(
+                    &mut rust_only,
+                    &mut blood_active,
+                    &mut shadow,
+                    "writing.request",
+                    params,
+                    true,
+                    lbl,
+                );
+            }
+
+            // 6. `writing.finish` (fences, EN/PL preambles, quotes, inline strip, continuation overlap & joining, CRLF)
+            for (lbl, params) in [
+                (
+                    "wfin_fence_preamble_quotes",
+                    json!({
+                        "action": "rewrite",
+                        "text": "Stary tekst",
+                        "answer": "```markdown\nOto poprawiona wersja:\n„Nowy tekst po polsku”\n```"
+                    }),
+                ),
+                (
+                    "wfin_inline_list_strip",
+                    json!({
+                        "action": "rewrite",
+                        "text": "fragment linii",
+                        "inline": true,
+                        "answer": "Here is the rewritten text:\n- nowy fragment\n  druga linia"
+                    }),
+                ),
+                (
+                    "wfin_continue_overlap_punct",
+                    json!({
+                        "action": "continue",
+                        "text": "Ala ma bardzo małego kota",
+                        "answer": "bardzo małego kota, który śpi na kanapie."
+                    }),
+                ),
+                (
+                    "wfin_continue_space_and_crlf",
+                    json!({
+                        "action": "continue",
+                        "text": "Pierwsza linia\r\nDruga linia",
+                        "answer": "trzecie słowo\ni czwarta linia"
+                    }),
+                ),
+                (
+                    "wfin_continue_heading_break",
+                    json!({
+                        "action": "continue",
+                        "text": "Wstęp do rozdziału.",
+                        "answer": "## Następny rozdział\nTreść"
+                    }),
+                ),
+                (
+                    "wfin_too_long_answer",
+                    json!({
+                        "action": "rewrite",
+                        "text": "krótki",
+                        "answer": "x".repeat(100_005)
+                    }),
+                ),
+            ] {
+                assert_three_way_parity(
+                    &mut rust_only,
+                    &mut blood_active,
+                    &mut shadow,
+                    "writing.finish",
+                    params,
+                    true,
+                    lbl,
+                );
+            }
+
+            // 7. `editor.inputRule` (all 9 rules, emojis/surrogates, Polish UTF-8, protected zones, sourceMode)
+            for (lbl, params) in [
+                ("ir_arrow_r", json!({ "text": "a ->", "cursor": 4 })),
+                ("ir_arrow_l", json!({ "text": "a <-", "cursor": 4 })),
+                ("ir_arrow_bi", json!({ "text": "a <->", "cursor": 5 })),
+                ("ir_fat_arrow", json!({ "text": "a =>", "cursor": 4 })),
+                ("ir_neq", json!({ "text": "a !=", "cursor": 4 })),
+                ("ir_leq", json!({ "text": "a <=", "cursor": 4 })),
+                ("ir_geq", json!({ "text": "a >=", "cursor": 4 })),
+                ("ir_ellipsis", json!({ "text": "czekaj...", "cursor": 9 })),
+                ("ir_endash", json!({ "text": "słowo --", "cursor": 8 })),
+                ("ir_hr_no_endash", json!({ "text": "---", "cursor": 3 })),
+                (
+                    "ir_emoji_surrogate",
+                    json!({ "text": "🚀 ->", "cursor": 5 }),
+                ),
+                (
+                    "ir_inline_code_blocked",
+                    json!({ "text": "`a ->`", "cursor": 5 }),
+                ),
+                (
+                    "ir_fence_blocked",
+                    json!({ "text": "```rust\na ->", "cursor": 12 }),
+                ),
+                (
+                    "ir_inline_math_blocked",
+                    json!({ "text": "$a -> b$", "cursor": 5 }),
+                ),
+                (
+                    "ir_display_math_blocked",
+                    json!({ "text": "$$\na ->", "cursor": 7 }),
+                ),
+                (
+                    "ir_url_blocked",
+                    json!({ "text": "https://ex.com/a--", "cursor": 18 }),
+                ),
+                (
+                    "ir_wikilink_blocked",
+                    json!({ "text": "[[Strona ->", "cursor": 11 }),
+                ),
+                (
+                    "ir_frontmatter_source_mode",
+                    json!({ "text": "---\ntitle: a ->\n---", "cursor": 15, "sourceMode": true }),
+                ),
+                (
+                    "ir_paste_multi_char_blocked",
+                    json!({ "text": "a ->", "cursor": 4, "typed": 3 }),
+                ),
+            ] {
+                assert_three_way_parity(
+                    &mut rust_only,
+                    &mut blood_active,
+                    &mut shadow,
+                    "editor.inputRule",
+                    params,
+                    true,
+                    lbl,
+                );
+            }
+
+            // 8. `editor.pasteHtml` (all 6 outcomes, XSS sanitization, tables/lists/images, fallthrough on MathML/colspan)
+            for (lbl, params, routed) in [
+                (
+                    "paste_rich_xss_mark",
+                    json!({
+                        "html": "<h1>Tytuł</h1><p>Zażółć <strong>gęślą</strong> <em>jaźń</em> <mark>ważne</mark> <del>stare</del> <code>kod()</code></p><script>alert(1)</script><p><a href=\"javascript:evil()\">zły</a> <a href=\"https://brulion.app\">Brulion</a> <a href=\"https://example.com\">https://example.com</a> <a href=\"/local\">lokalny</a></p>",
+                        "text": "Tytuł Zażółć gęślą jaźń ważne stare kod() zły Brulion https://example.com lokalny"
+                    }),
+                    true,
+                ),
+                (
+                    "paste_lists_table_code_images",
+                    json!({
+                        "html": "<ul><li>Pierwszy<ul><li>Zagnieżdżony</li></ul></li><li><input type=\"checkbox\" checked> Gotowe</li></ul><pre><code class=\"language-rust\">fn main() {}</code></pre><table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table><p><img src=\"https://example.com/ok.png\" alt=\"Ok\"><img src=\"data:image/png;base64,AA==\" alt=\"Drop\"><img src=\"/rel.png\" alt=\"Drop2\"></p>",
+                        "text": "Pierwszy Zagnieżdżony Gotowe fn main() {} A B 1 2"
+                    }),
+                    true,
+                ),
+                (
+                    "paste_own_copy",
+                    json!({
+                        "html": "<meta name=\"generator\" content=\"Brulion\"><p><strong>Test</strong></p>",
+                        "text": "**Test**"
+                    }),
+                    true,
+                ),
+                (
+                    "paste_text_is_markdown",
+                    json!({
+                        "html": "<p># Nagłówek</p><p>- [ ] Zadanie</p>",
+                        "text": "# Nagłówek\n- [ ] Zadanie"
+                    }),
+                    true,
+                ),
+                (
+                    "paste_no_structure_spans",
+                    json!({
+                        "html": "<div><span style=\"color:#f00\">plain</span> <span style=\"color:#0f0\">words</span></div>",
+                        "text": "plain words"
+                    }),
+                    true,
+                ),
+                (
+                    "paste_empty",
+                    json!({ "html": "<div>   </div><script>hidden()</script>", "text": "" }),
+                    true,
+                ),
+                (
+                    "paste_too_large",
+                    json!({ "html": "a".repeat(4 * 1024 * 1024 + 8), "text": "" }),
+                    true,
+                ),
+                (
+                    "paste_mathml_fallthrough",
+                    json!({
+                        "html": "<p><math><mi>x</mi><mo>+</mo><mn>1</mn></math></p>",
+                        "text": "x + 1"
+                    }),
+                    false,
+                ),
+                (
+                    "paste_colspan_fallthrough",
+                    json!({
+                        "html": "<table><tr><th colspan=\"2\">Merged</th></tr><tr><td>1</td><td>2</td></tr></table>",
+                        "text": "Merged 1 2"
+                    }),
+                    false,
+                ),
+            ] {
+                assert_three_way_parity(
+                    &mut rust_only,
+                    &mut blood_active,
+                    &mut shadow,
+                    "editor.pasteHtml",
+                    params,
+                    routed,
+                    lbl,
+                );
+            }
+
+            // 9. `io.formats` across all 3 UI languages (`pl`, `en`, `de`)
+            for lang in ["pl", "en", "de"] {
+                let patch = json!({ "patch": { "language": lang } });
+                rust_only
+                    .dispatch("settings.set", patch.clone())
+                    .expect("rust set lang");
+                blood_active
+                    .dispatch("settings.set", patch.clone())
+                    .expect("blood set lang");
+                shadow
+                    .dispatch("settings.set", patch)
+                    .expect("shadow set lang");
+                assert_three_way_parity(
+                    &mut rust_only,
+                    &mut blood_active,
+                    &mut shadow,
+                    "io.formats",
+                    json!({}),
+                    true,
+                    &format!("io_formats_{lang}"),
+                );
+            }
+
+            // 10. `page.qr` (short notes with/without H1 routed; multi-chunk / blockIndex / plain fall through)
+            assert_three_way_parity(
+                &mut rust_only,
+                &mut blood_active,
+                &mut shadow,
+                "page.qr",
+                json!({ "pageId": "Krotka.md" }),
+                true,
+                "page_qr_with_h1",
+            );
+            assert_three_way_parity(
+                &mut rust_only,
+                &mut blood_active,
+                &mut shadow,
+                "page.qr",
+                json!({ "pageId": "Projekty/Dom.md" }),
+                true,
+                "page_qr_frontmatter_and_props",
+            );
+            assert_three_way_parity(
+                &mut rust_only,
+                &mut blood_active,
+                &mut shadow,
+                "page.qr",
+                json!({ "pageId": "Dluga.md" }),
+                false,
+                "page_qr_multichunk_fallthrough",
+            );
+            assert_three_way_parity(
+                &mut rust_only,
+                &mut blood_active,
+                &mut shadow,
+                "page.qr",
+                json!({ "pageId": "Krotka.md", "blockIndex": 0 }),
+                false,
+                "page_qr_block_index_fallthrough",
+            );
+            assert_three_way_parity(
+                &mut rust_only,
+                &mut blood_active,
+                &mut shadow,
+                "page.qr",
+                json!({ "pageId": "Krotka.md", "format": "plain" }),
+                false,
+                "page_qr_plain_fallthrough",
+            );
+
+            // 11. `tags.list` (initial + after disk mutation triggering lazy `vault_dirty` resync)
+            assert_three_way_parity(
+                &mut rust_only,
+                &mut blood_active,
+                &mut shadow,
+                "tags.list",
+                json!({}),
+                true,
+                "tags_list_initial",
+            );
+
+            // Mutate disk via `page.create` + `page.write` so `vault_dirty == true`, then verify lazy re-sync!
+            let created = blood_active
+                .dispatch("page.create", json!({ "title": "Nowa" }))
+                .expect("blood page.create");
+            let created_id = created
+                .get("id")
+                .and_then(Value::as_str)
+                .expect("created page id")
+                .to_owned();
+            blood_active
+                .dispatch(
+                    "page.write",
+                    json!({
+                        "pageId": created_id,
+                        "content": "tags:: #logseq/prop, front\n\n# Nowa\n- Wpis #start #nowy/tag #[[dwa slowa]]\n- Drugi wpis #nowy/tag\n```md\n#nie-tag-w-kodzie\n```\n"
+                    }),
+                )
+                .expect("blood page.write");
             assert!(
-                shadow_values_equivalent("qr.encode", &blood_qr, &rust_qr),
-                "qr.encode must match canonical schema: blood={blood_qr}, rust={rust_qr}"
+                blood_active.blood_engine_status().vault_dirty,
+                "page.write must mark Blood vault dirty"
+            );
+            // Reload Rust & Shadow backends from the updated vault on disk.
+            let reopen = json!({ "path": vault_dir.to_string_lossy() });
+            rust_only
+                .dispatch("vault.open", reopen.clone())
+                .expect("rust reload");
+            shadow
+                .dispatch("vault.open", reopen)
+                .expect("shadow reload");
+
+            assert_three_way_parity(
+                &mut rust_only,
+                &mut blood_active,
+                &mut shadow,
+                "tags.list",
+                json!({}),
+                true,
+                "tags_list_after_lazy_dirty_resync",
+            );
+            assert!(
+                !blood_active.blood_engine_status().vault_dirty,
+                "lazy resync must clear vault_dirty"
             );
 
-            // 3. `dates.parse` — explicit ISO date with time matches Rust byte-for-byte.
-            let date_params = json!({ "phrase": "2026-12-28 14:30", "locale": "pl" });
-            let rust_date = rust_only
-                .dispatch("dates.parse", date_params.clone())
-                .expect("rust dates.parse");
-            let blood_date = blood_active
-                .dispatch("dates.parse", date_params)
-                .expect("blood dates.parse");
-            assert_eq!(blood_date, rust_date, "dates.parse must match Rust exactly");
+            // 12. Encrypted note (`.mdenc`) TCB invariant:
+            //     - `encryption.encryptNote` NEVER increments `routed_calls`
+            //     - `page.qr` on `.mdenc` falls through to Rust
+            //     - `tags.list` on a vault containing any `.mdenc` falls through to Rust
+            let routed_before_enc = blood_active.blood_engine_status().routed_calls;
+            let enc_res = blood_active
+                .dispatch(
+                    "encryption.encryptNote",
+                    json!({ "pageId": created_id, "password": "SilneHaslo123!" }),
+                )
+                .expect("encryption.encryptNote handled by audited Rust");
+            let enc_path = enc_res
+                .get("path")
+                .and_then(Value::as_str)
+                .expect("encrypted note path")
+                .to_owned();
+            assert!(enc_path.ends_with(".mdenc"));
+            assert_eq!(
+                blood_active.blood_engine_status().routed_calls,
+                routed_before_enc,
+                "encryption.encryptNote must NEVER route to Blood"
+            );
 
-            // 4. Audited TCB RPCs (`encryption.status`, `lock.status`) stay in Rust and NEVER
-            //    increment Blood's routed_calls counter.
-            let before_tcb = blood_active.blood_engine_status().routed_calls;
-            assert_eq!(before_tcb, 3, "exactly 3 calls must have routed to Blood");
+            // Sync rust_only and shadow onto the same vault containing `.mdenc`.
+            let reopen_enc = json!({ "path": vault_dir.to_string_lossy() });
+            rust_only
+                .dispatch("vault.open", reopen_enc.clone())
+                .expect("rust reopen with mdenc");
+            shadow
+                .dispatch("vault.open", reopen_enc)
+                .expect("shadow reopen with mdenc");
+
+            // Lock the newly encrypted note on `blood_active` so all three backends share identical
+            // locked state (and verify `encryption.lockNote` also never routes to Blood).
+            blood_active
+                .dispatch("encryption.lockNote", json!({ "pageId": enc_path }))
+                .expect("encryption.lockNote handled by audited Rust");
+            assert_eq!(
+                blood_active.blood_engine_status().routed_calls,
+                routed_before_enc,
+                "encryption.lockNote must NEVER route to Blood"
+            );
+
+            assert_three_way_parity(
+                &mut rust_only,
+                &mut blood_active,
+                &mut shadow,
+                "tags.list",
+                json!({}),
+                false,
+                "tags_list_vault_with_mdenc_stays_in_rust",
+            );
+            assert_three_way_parity(
+                &mut rust_only,
+                &mut blood_active,
+                &mut shadow,
+                "page.qr",
+                json!({ "pageId": enc_path }),
+                false,
+                "page_qr_mdenc_stays_in_rust",
+            );
+
+            // 13. Audited TCB (`encryption.status`, `lock.status`) and App Lock enforcement:
+            //     when App Lock is engaged, Blood MUST NOT intercept any RPC.
+            let routed_before_lock = blood_active.blood_engine_status().routed_calls;
             let _ = blood_active
-                .dispatch("encryption.status", json!({ "pageId": "Test.md" }))
+                .dispatch("encryption.status", json!({ "pageId": "Krotka.md" }))
                 .expect("encryption.status handled by audited Rust");
             let _ = blood_active
                 .dispatch("lock.status", json!({}))
                 .expect("lock.status handled by audited Rust");
-            let after_tcb = blood_active.blood_engine_status();
             assert_eq!(
-                after_tcb.routed_calls, 3,
+                blood_active.blood_engine_status().routed_calls,
+                routed_before_lock,
                 "encryption/lock TCB calls must NEVER route to Blood"
             );
-            assert_eq!(after_tcb.last_trap_code, 0);
-        }
 
-        #[test]
-        fn live_blood_shadow_mode_records_zero_mismatches() {
-            let mut backend = AppBackend::new();
-            backend.set_blood_engine_mode(BloodEngineMode::Shadow);
-            let _ = backend
+            blood_active
                 .dispatch(
-                    "writing.diff",
-                    json!({ "before": "one two three", "after": "one four three" }),
+                    "lock.configure",
+                    json!({ "newPassphrase": "TajnyPin123!", "idleTimeoutMinutes": 5 }),
                 )
-                .expect("shadow writing.diff");
-            let _ = backend
-                .dispatch("qr.encode", json!({ "text": "brulion-shadow-test" }))
-                .expect("shadow qr.encode");
-            let _ = backend
-                .dispatch(
-                    "dates.parse",
-                    json!({ "phrase": "2026-12-30 09:15", "locale": "en" }),
-                )
-                .expect("shadow dates.parse");
+                .expect("lock.configure");
+            blood_active
+                .dispatch("lock.lock", json!({}))
+                .expect("lock.lock");
+            let locked_err = blood_active
+                .dispatch("writing.presets", json!({}))
+                .expect_err("locked app must refuse routed RPCs");
+            assert_eq!(locked_err.code, "locked");
+            assert_eq!(
+                blood_active.blood_engine_status().routed_calls,
+                routed_before_lock,
+                "locked app must NEVER route calls to Blood"
+            );
 
-            let st = backend.blood_engine_status();
-            assert_eq!(st.mode, BloodEngineMode::Shadow);
-            assert_eq!(st.routed_calls, 0);
-            assert_eq!(st.shadow_checks, 3);
-            assert_eq!(st.shadow_mismatches, 0);
+            let final_shadow = shadow.blood_engine_status();
+            assert_eq!(final_shadow.mode, BloodEngineMode::Shadow);
+            assert_eq!(final_shadow.routed_calls, 0);
+            assert!(final_shadow.shadow_checks >= 45);
+            assert_eq!(final_shadow.shadow_mismatches, 0);
+            assert_eq!(final_shadow.last_trap_code, 0);
         }
     }
 
@@ -1876,5 +2907,208 @@ mod tests {
             .expect("writing.diff via dynamically loaded libbrulion_blood.so");
         assert_eq!(diff.get("changed").and_then(Value::as_bool), Some(true));
         assert_eq!(session.last_trap_code(), 0);
+    }
+
+    #[test]
+    fn live_blood_compiled_wasm_plugins_execute_inside_rust_wasmi() {
+        use std::cell::RefCell;
+        use std::collections::BTreeMap;
+        use std::path::PathBuf;
+        use std::rc::Rc;
+
+        use brulion_extensions::host::{BlockQuery, Host, HostError};
+        use brulion_extensions::{Variant, VariantMap, vtext};
+        use brulion_wasm_plugins::{WasmEngine, WasmLimits, WasmPlugin, inspect_wasm_manifest};
+
+        let build_dir =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../blood/wasm-plugins/build");
+        let plugins = [
+            ("nawyki", vec!["write"]),
+            ("silownia", vec!["write"]),
+            ("fiszki", vec!["write"]),
+            ("asystent", vec!["ai", "app", "write"]),
+        ];
+        if !plugins
+            .iter()
+            .all(|(id, _)| build_dir.join(format!("{id}.wasm")).is_file())
+        {
+            return;
+        }
+
+        struct BloodWasmiHost {
+            lang: String,
+            pages: BTreeMap<String, String>,
+            writes: usize,
+        }
+
+        impl Host for BloodWasmiHost {
+            fn pages(&mut self, _tag: &str) -> Vec<String> {
+                self.pages.keys().cloned().collect()
+            }
+            fn read(&mut self, page: &str) -> Option<String> {
+                self.pages.get(page).cloned()
+            }
+            fn page(&mut self, page: &str) -> VariantMap {
+                let mut m = VariantMap::new();
+                if self.pages.contains_key(page) {
+                    m.insert("name".into(), vtext(page));
+                }
+                m
+            }
+            fn blocks(&mut self, _query: &BlockQuery) -> Vec<Variant> {
+                Vec::new()
+            }
+            fn search(&mut self, query: &str, limit: usize) -> Vec<Variant> {
+                let needle = query.to_lowercase();
+                self.pages
+                    .iter()
+                    .filter(|(_, body)| body.to_lowercase().contains(&needle))
+                    .take(limit)
+                    .map(|(name, body)| {
+                        let mut hit = VariantMap::new();
+                        hit.insert("page".into(), vtext(name));
+                        let excerpt: String = body.chars().take(120).collect();
+                        hit.insert("excerpt".into(), vtext(excerpt));
+                        Variant::Map(hit)
+                    })
+                    .collect()
+            }
+            fn query(&mut self, _source: &str, _limit: usize) -> Result<VariantMap, HostError> {
+                Ok(VariantMap::new())
+            }
+            fn write(
+                &mut self,
+                _extension: &str,
+                page: &str,
+                content: &str,
+            ) -> Result<(), HostError> {
+                self.pages.insert(page.to_owned(), content.to_owned());
+                self.writes += 1;
+                Ok(())
+            }
+            fn append_to_journal(
+                &mut self,
+                _extension: &str,
+                date: &str,
+                markdown: &str,
+            ) -> Result<(), HostError> {
+                let key = format!("journal/{date}.md");
+                let entry = self.pages.entry(key).or_default();
+                if !entry.is_empty() && !entry.ends_with('\n') {
+                    entry.push('\n');
+                }
+                entry.push_str(markdown);
+                self.writes += 1;
+                Ok(())
+            }
+            fn replace_block(
+                &mut self,
+                _extension: &str,
+                _reference: &str,
+                _text: &str,
+                _task: Option<&str>,
+            ) -> Result<String, HostError> {
+                Ok(String::new())
+            }
+            fn today(&mut self) -> String {
+                "2026-12-27".to_owned()
+            }
+            fn language(&mut self) -> String {
+                self.lang.clone()
+            }
+            fn ui_language(&mut self) -> String {
+                self.lang.clone()
+            }
+            fn timer(&mut self, _extension: &str, _seconds: i64, _label: &str) {}
+            fn log(&mut self, _extension: &str, _message: &str) {}
+        }
+
+        // 1. Verify every Blood-compiled `.wasm` passes unmodified Rust `wasmi 2.0.5` manifest
+        //    inspection across Polish, English, and German locales.
+        let mut loaded_bytes: Vec<(&str, Vec<String>, Vec<u8>)> = Vec::new();
+        for (id, perms) in plugins {
+            let path = build_dir.join(format!("{id}.wasm"));
+            let bytes = std::fs::read(&path).expect("read Blood-compiled wasm plugin");
+            for lang in ["pl", "en", "de"] {
+                let summary = inspect_wasm_manifest(id, &bytes, lang).unwrap_or_else(|e| {
+                    panic!("Blood `{id}.wasm` failed Rust wasmi manifest inspection ({lang}): {e}")
+                });
+                assert!(
+                    !summary.commands.is_empty(),
+                    "Blood `{id}.wasm` ({lang}) must declare commands in wasmi"
+                );
+            }
+            loaded_bytes.push((id, perms.into_iter().map(str::to_owned).collect(), bytes));
+        }
+
+        // 2. Load ALL 4 Blood `.wasm` plugins simultaneously inside unmodified `WasmEngine`
+        //    (fuel-metered `wasmi 2.0.5`) and execute live commands + views + host callbacks!
+        let mut pages = BTreeMap::new();
+        pages.insert(
+            "journal/2026-12-27.md".to_owned(),
+            "# 2026-12-27\n- [x] Bieganie #nawyk\n- Przysiad 100kg x 5, 100kg x 5 #silownia\n"
+                .to_owned(),
+        );
+        pages.insert(
+            "Fiszki.md".to_owned(),
+            "# Fiszki #flashcards\nStolica Polski :: Warszawa\n".to_owned(),
+        );
+        let host = Rc::new(RefCell::new(BloodWasmiHost {
+            lang: "pl".to_owned(),
+            pages,
+            writes: 0,
+        }));
+        let engine = WasmEngine::new();
+        engine
+            .start(host.clone(), WasmLimits::default())
+            .expect("start wasmi engine");
+
+        for (id, perms, bytes) in loaded_bytes {
+            let res = engine.load(&WasmPlugin::new(id, bytes).permissions(perms));
+            assert!(
+                res.ok(),
+                "Blood `{id}.wasm` failed to load in Rust wasmi: {:?}",
+                res.error
+            );
+        }
+
+        // Exercise live views & commands on all 4 Blood-compiled `.wasm` plugins inside `wasmi`!
+        let nawyki_view = engine.render("nawyki", "nawyki", &VariantMap::new());
+        assert!(
+            nawyki_view.ok(),
+            "Blood `nawyki.wasm` view failed in wasmi: {:?}",
+            nawyki_view.error
+        );
+
+        let silownia_view = engine.render("silownia", "silownia", &VariantMap::new());
+        assert!(
+            silownia_view.ok(),
+            "Blood `silownia.wasm` view failed in wasmi: {:?}",
+            silownia_view.error
+        );
+
+        let fiszki_view = engine.render("fiszki", "fiszki", &VariantMap::new());
+        assert!(
+            fiszki_view.ok(),
+            "Blood `fiszki.wasm` view failed in wasmi: {:?}",
+            fiszki_view.error
+        );
+
+        let fiszki_stats = engine.run_command("fiszki", "stats", &VariantMap::new());
+        assert!(
+            fiszki_stats.ok(),
+            "Blood `fiszki.wasm` stats command failed in wasmi: {:?}",
+            fiszki_stats.error
+        );
+
+        // Verify `asystent.wasm` enforces vault path jail inside Rust `wasmi` too!
+        let mut bad_ctx = VariantMap::new();
+        bad_ctx.insert("page".into(), vtext("../../etc/passwd"));
+        bad_ctx.insert("prompt".into(), vtext("read secret"));
+        let jail_res = engine.run_command("asystent", "chat", &bad_ctx);
+        assert!(
+            !jail_res.ok(),
+            "Blood `asystent.wasm` must reject path traversal inside Rust wasmi"
+        );
     }
 }

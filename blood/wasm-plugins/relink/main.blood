@@ -1,0 +1,94 @@
+namespace brulion_wasm_relink
+
+// =============================================================================
+// Pure-Blood WebAssembly Section-2 Import Relinker CLI (`brulion-wasm-relink`)
+//
+// Reads a compiled WebAssembly binary `<in.wasm>`, runs
+// `brulion_plugin_sdk.relink_brulion_wasm_imports` to rewrite Section 2
+// `env.{host_call,host_read_result}` -> `brulion.{host_call,host_read_result}`
+// while failing closed on ANY WASI or disallowed import, re-audits the output
+// via `brulion_plugin_sdk.inspect_wasm_imports`, and writes `<out.wasm>`
+// atomically.
+// =============================================================================
+
+/// Maximum `.wasm` binary size accepted by the relinker (64 MiB).
+pub const MAX_WASM_FILE_BYTES: u64 = 67_108_864u64
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run_relink_cli(std.os.args())
+    }
+}
+
+priv fn format_relink_error(err: brulion_plugin_sdk.WasmRelinkError) -> str {
+    match err {
+        .TruncatedHeader { actual } => "truncated WebAssembly header (${actual} bytes, need >= 8)"
+        .BadMagic => "invalid WebAssembly magic bytes (expected \\0asm)"
+        .UnsupportedVersion { version } => "unsupported WebAssembly binary version: ${version}"
+        .UnexpectedEof { offset } => "unexpected EOF while parsing WASM at byte offset ${offset}"
+        .Leb128Overflow { offset } => "ULEB128 u32 overflow at byte offset ${offset}"
+        .UnknownSectionId { id, offset } => "unknown WASM section id ${id} at byte offset ${offset}"
+        .DuplicateImportSection { offset } => "duplicate WASM Section 2 (Import) at byte offset ${offset}"
+        .SectionOutOfBounds { id, declared_size, remaining } =>
+            "WASM section ${id} declared ${declared_size} bytes with only ${remaining} remaining"
+        .TrailingSectionBytes { id, trailing } =>
+            "WASM section ${id} has ${trailing} trailing unparsed bytes"
+        .InvalidUtf8 { offset } => "invalid UTF-8 name in WASM Section 2 at byte offset ${offset}"
+        .InvalidImportDesc { kind, offset } =>
+            "invalid WASM import descriptor kind ${kind} at byte offset ${offset}"
+        .DisallowedImport { module, name } =>
+            "disallowed WASM import `${module}.${name}` (only Func imports `brulion.host_call` and `brulion.host_read_result` are permitted)"
+    }
+}
+
+pub fn run_relink_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if args.len() != 2u64 {
+        std.sys.Stdio.eprintln("usage: brulion-wasm-relink <in.wasm> <out.wasm>")
+        return 2u8
+    }
+    let in_path = args[0u64]
+    let out_path = args[1u64]
+
+    let raw = std.sys.Fs.read_regular_bounded(in_path, MAX_WASM_FILE_BYTES) catch {
+        err => {
+            std.sys.Stdio.eprintln("brulion-wasm-relink: failed to read `${in_path}`: ${err}")
+            return 1u8
+        }
+    }
+
+    let relinked = brulion_plugin_sdk.relink_brulion_wasm_imports(raw.view_of()) catch {
+        err => {
+            std.sys.Stdio.eprintln("brulion-wasm-relink: rejected `${in_path}`: ${format_relink_error(err)}")
+            return 3u8
+        }
+    }
+
+    // Fail-closed post-relink audit: verify every resulting Section-2 import is canonical `brulion.*`.
+    let audited = brulion_plugin_sdk.inspect_wasm_imports(relinked.view_of()) catch {
+        err => {
+            std.sys.Stdio.eprintln("brulion-wasm-relink: post-relink audit failed: ${format_relink_error(err)}")
+            return 4u8
+        }
+    }
+    for imp in audited {
+        let is_func = imp.desc is .Func { .. }
+        let ok_mod = imp.module == brulion_plugin_sdk.HOST_MODULE
+        let ok_name = imp.name == brulion_plugin_sdk.HOST_CALL_FN
+            || imp.name == brulion_plugin_sdk.HOST_READ_RESULT_FN
+        if !(is_func && ok_mod && ok_name) {
+            std.sys.Stdio.eprintln(
+                "brulion-wasm-relink: post-relink audit found disallowed import `${imp.module}.${imp.name}`"
+            )
+            return 4u8
+        }
+    }
+
+    std.sys.Fs.write_atomic(out_path, relinked.view_of()) catch {
+        err => {
+            std.sys.Stdio.eprintln("brulion-wasm-relink: failed to write `${out_path}`: ${err}")
+            return 1u8
+        }
+    }
+
+    0u8
+}

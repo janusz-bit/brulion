@@ -1,0 +1,1405 @@
+namespace brulion_docs
+
+// =============================================================================
+// Pure-Blood Document Scanner Pixel & Geometry Pipeline (`rust/crates/brulion-docscan`)
+//
+// Pipeline:
+//   - Bounds-checked `GrayImage` and `RgbaImage` raster buffers
+//   - RGBA <-> Gray luma (`(11*R + 16*G + 5*B) / 32`)
+//   - Histogram & Otsu thresholding
+//   - 3x3 Sobel gradient magnitude & 3x3 box blur & area-average downscaling
+//   - Convex hull + rotating-calipers quadrilateral document corner detector
+//     with total-least-squares edge refinement and canonical TL/TR/BR/BL ordering
+//   - 8x8 Gaussian-elimination projective homography & bilinear perspective warp
+//   - Illumination evening (`paper_light`), contrast stretch, and B&W document look
+// =============================================================================
+
+priv fn validate_image_dims(width: u64, height: u64) -> u64 fails { DocsError } {
+    if width == 0u64 || height == 0u64 {
+        fail .InvalidDimensions("image width and height must be positive")
+    }
+    if width > MAX_IMAGE_DIM || height > MAX_IMAGE_DIM {
+        fail .LimitExceeded("image dimension exceeds MAX_IMAGE_DIM")
+    }
+    let count = width * height
+    if count > MAX_IMAGE_PIXELS {
+        fail .LimitExceeded("image pixel count exceeds MAX_IMAGE_PIXELS")
+    }
+    count
+}
+
+// =============================================================================
+// 1. Bounds-Checked Raster Buffers (`GrayImage`, `RgbaImage`)
+// =============================================================================
+
+/// Creates a `width x height` grayscale image filled with `fill`.
+pub fn GrayImage.filled(width: u64, height: u64, fill: u8) -> GrayImage fails { DocsError } {
+    let count = validate_image_dims(width, height)?
+    GrayImage {
+        width
+        height
+        pixels: Vec.filled(count, fill)
+    }
+}
+
+/// Validates and wraps a raw grayscale buffer of exact length `width * height`.
+pub fn GrayImage.from_pixels(width: u64, height: u64, move pixels: Vec<u8>) -> GrayImage fails { DocsError } {
+    let count = validate_image_dims(width, height)?
+    if pixels.len() != count {
+        fail .BufferSizeMismatch("grayscale pixel buffer length does not match width * height")
+    }
+    GrayImage { width, height, pixels }
+}
+
+/// Returns `true` iff dimensions are non-zero, within limits, and `pixels.len() == width * height`.
+pub fn GrayImage.is_valid(img: GrayImage) -> bool {
+    img.width > 0u64
+        && img.height > 0u64
+        && img.width <= MAX_IMAGE_DIM
+        && img.height <= MAX_IMAGE_DIM
+        && img.width * img.height <= MAX_IMAGE_PIXELS
+        && img.pixels.len() == img.width * img.height
+}
+
+/// Bounds-checked grayscale pixel lookup.
+pub fn GrayImage.get_pixel(img: GrayImage, x: u64, y: u64) -> Option<u8> {
+    if !img.is_valid() || x >= img.width || y >= img.height {
+        return .None
+    }
+    .Some(img.pixels[y * img.width + x])
+}
+
+priv fn gray_at_clamped(img: GrayImage, x: i64, y: i64) -> u8 {
+    let cx = std.num.clamp(x, 0i64, img.width.to_i64() - 1i64).to_u64()
+    let cy = std.num.clamp(y, 0i64, img.height.to_i64() - 1i64).to_u64()
+    img.pixels[cy * img.width + cx]
+}
+
+/// Creates a `width x height` RGBA image filled with `(r, g, b, a)`.
+pub fn RgbaImage.filled(width: u64, height: u64, r: u8, g: u8, b: u8, a: u8) -> RgbaImage fails { DocsError } {
+    let count = validate_image_dims(width, height)?
+    let total = count * 4u64
+    let pixels: Vec<u8> = Vec.with_capacity(total)
+    for _i in 0..count {
+        pixels.push(r)
+        pixels.push(g)
+        pixels.push(b)
+        pixels.push(a)
+    }
+    RgbaImage { width, height, pixels }
+}
+
+/// Validates and wraps a raw RGBA buffer of exact length `width * height * 4`.
+pub fn RgbaImage.from_pixels(width: u64, height: u64, move pixels: Vec<u8>) -> RgbaImage fails { DocsError } {
+    let count = validate_image_dims(width, height)?
+    if pixels.len() != count * 4u64 {
+        fail .BufferSizeMismatch("RGBA pixel buffer length does not match width * height * 4")
+    }
+    RgbaImage { width, height, pixels }
+}
+
+/// Returns `true` iff dimensions are valid and `pixels.len() == width * height * 4`.
+pub fn RgbaImage.is_valid(img: RgbaImage) -> bool {
+    img.width > 0u64
+        && img.height > 0u64
+        && img.width <= MAX_IMAGE_DIM
+        && img.height <= MAX_IMAGE_DIM
+        && img.width * img.height <= MAX_IMAGE_PIXELS
+        && img.pixels.len() == img.width * img.height * 4u64
+}
+
+/// Bounds-checked RGBA pixel lookup.
+pub fn RgbaImage.get_rgba(img: RgbaImage, x: u64, y: u64) -> Option<(u8, u8, u8, u8)> {
+    if !img.is_valid() || x >= img.width || y >= img.height {
+        return .None
+    }
+    let idx = (y * img.width + x) * 4u64
+    .Some((img.pixels[idx], img.pixels[idx + 1u64], img.pixels[idx + 2u64], img.pixels[idx + 3u64]))
+}
+
+// =============================================================================
+// 2. Color / Luma Conversion, Histogram, Otsu, Sobel, Blur, Shrink
+// =============================================================================
+
+/// Exact Brulion / `qGray` luminance formula: `(11*R + 16*G + 5*B) / 32`.
+pub fn luma_rgb(r: u8, g: u8, b: u8) -> u8 {
+    ((r.to_u64() * 11u64 + g.to_u64() * 16u64 + b.to_u64() * 5u64) / 32u64).to_u8()
+}
+
+/// Converts an RGBA image to 8-bit grayscale via `luma_rgb`.
+pub fn rgba_to_gray(img: RgbaImage) -> GrayImage fails { DocsError } {
+    if !img.is_valid() {
+        fail .BufferSizeMismatch("invalid RGBA image buffer")
+    }
+    let count = img.width * img.height
+    let pixels: Vec<u8> = Vec.with_capacity(count)
+    for i in 0..count {
+        let base = i * 4u64
+        pixels.push(luma_rgb(img.pixels[base], img.pixels[base + 1u64], img.pixels[base + 2u64]))
+    }
+    GrayImage {
+        width: img.width
+        height: img.height
+        pixels
+    }
+}
+
+/// Converts an 8-bit grayscale image to opaque RGBA (`A = 255`).
+pub fn gray_to_rgba(img: GrayImage) -> RgbaImage fails { DocsError } {
+    if !img.is_valid() {
+        fail .BufferSizeMismatch("invalid grayscale image buffer")
+    }
+    let count = img.width * img.height
+    let pixels: Vec<u8> = Vec.with_capacity(count * 4u64)
+    for i in 0..count {
+        let v = img.pixels[i]
+        pixels.push(v)
+        pixels.push(v)
+        pixels.push(v)
+        pixels.push(255u8)
+    }
+    RgbaImage {
+        width: img.width
+        height: img.height
+        pixels
+    }
+}
+
+/// Computes a 256-bin intensity histogram of a grayscale image.
+pub fn histogram_gray(img: GrayImage) -> Vec<u64> {
+    let hist: Vec<u64> = Vec.filled(256u64, 0u64)
+    if !img.is_valid() {
+        return hist
+    }
+    for i in 0..img.pixels.len() {
+        let bin = img.pixels[i].to_u64()
+        hist[bin] = hist[bin] + 1u64
+    }
+    hist
+}
+
+/// Otsu's threshold of a 256-bin histogram: value maximizing between-class variance (`0` if empty).
+pub fn otsu_threshold(histogram: [u64]) -> u8 {
+    if histogram.len() < 256u64 {
+        return 0u8
+    }
+    let total = 0.0
+    let sum = 0.0
+    for v in 0..256u64 {
+        let c = histogram[v].to_f64()
+        total = total + c
+        sum = sum + v.to_f64() * c
+    }
+    if total <= 0.0 {
+        return 0u8
+    }
+    let below = 0.0
+    let sum_below = 0.0
+    let best = -1.0
+    let threshold = 0u64
+    for t in 0..256u64 {
+        let c = histogram[t].to_f64()
+        below = below + c
+        sum_below = sum_below + t.to_f64() * c
+        let above = total - below
+        if below == 0.0 || above == 0.0 {
+            continue
+        }
+        let mean_below = sum_below / below
+        let mean_above = (sum - sum_below) / above
+        let diff = mean_below - mean_above
+        let between = below * above * diff * diff
+        if between > best {
+            best = between
+            threshold = t
+        }
+    }
+    threshold.to_u8()
+}
+
+/// Computes the 3x3 Sobel gradient magnitude (`sqrt(Gx^2 + Gy^2)`, clamped to `0..=255`).
+pub fn sobel_gradient(img: GrayImage) -> GrayImage fails { DocsError } {
+    if !img.is_valid() {
+        fail .BufferSizeMismatch("invalid grayscale image for Sobel gradient")
+    }
+    let w = img.width
+    let h = img.height
+    let out: Vec<u8> = Vec.with_capacity(w * h)
+    for y in 0..h {
+        let yi = y.to_i64()
+        for x in 0..w {
+            let xi = x.to_i64()
+            let tl = gray_at_clamped(img, xi - 1i64, yi - 1i64).to_i64()
+            let tc = gray_at_clamped(img, xi, yi - 1i64).to_i64()
+            let tr = gray_at_clamped(img, xi + 1i64, yi - 1i64).to_i64()
+            let ml = gray_at_clamped(img, xi - 1i64, yi).to_i64()
+            let mr = gray_at_clamped(img, xi + 1i64, yi).to_i64()
+            let bl = gray_at_clamped(img, xi - 1i64, yi + 1i64).to_i64()
+            let bc = gray_at_clamped(img, xi, yi + 1i64).to_i64()
+            let br = gray_at_clamped(img, xi + 1i64, yi + 1i64).to_i64()
+            let gx = (-tl + tr - 2i64 * ml + 2i64 * mr - bl + br).to_f64()
+            let gy = (-tl - 2i64 * tc - tr + bl + 2i64 * bc + br).to_f64()
+            let mag = std.f64.round(std.f64.sqrt(gx * gx + gy * gy))
+            let clamped = std.f64.clamp(mag, 0.0, 255.0).to_u8()
+            out.push(clamped)
+        }
+    }
+    GrayImage { width: w, height: h, pixels: out }
+}
+
+/// Applies a 3x3 box blur with clamped borders.
+pub fn blur_gray_3x3(img: GrayImage) -> GrayImage fails { DocsError } {
+    if !img.is_valid() {
+        fail .BufferSizeMismatch("invalid grayscale image for blur")
+    }
+    let w = img.width
+    let h = img.height
+    let out: Vec<u8> = Vec.with_capacity(w * h)
+    for y in 0..h {
+        let yi = y.to_i64()
+        for x in 0..w {
+            let xi = x.to_i64()
+            let sum = 0u64
+            let dy = -1i64
+            while dy <= 1i64 {
+                let dx = -1i64
+                while dx <= 1i64 {
+                    sum = sum + gray_at_clamped(img, xi + dx, yi + dy).to_u64()
+                    dx = dx + 1i64
+                }
+                dy = dy + 1i64
+            }
+            out.push((sum / 9u64).to_u8())
+        }
+    }
+    GrayImage { width: w, height: h, pixels: out }
+}
+
+/// Area-average downscales `img` so its longer side is at most `max_side` (>= 1).
+pub fn shrink_gray(img: GrayImage, max_side: u64) -> GrayImage fails { DocsError } {
+    if !img.is_valid() {
+        fail .BufferSizeMismatch("invalid grayscale image for shrink")
+    }
+    let cap = std.num.max(max_side, 1u64)
+    let longer = std.num.max(img.width, img.height)
+    if longer <= cap {
+        return img.clone()
+    }
+    let scale = longer.to_f64() / cap.to_f64()
+    let nw = std.num.clamp(std.f64.round(img.width.to_f64() / scale).to_u64(), 1u64, cap)
+    let nh = std.num.clamp(std.f64.round(img.height.to_f64() / scale).to_u64(), 1u64, cap)
+    let out: Vec<u8> = Vec.with_capacity(nw * nh)
+    for y in 0..nh {
+        let y0 = y * img.height / nh
+        let y1 = std.num.max(y0 + 1u64, std.num.min((y + 1u64) * img.height / nh, img.height))
+        for x in 0..nw {
+            let x0 = x * img.width / nw
+            let x1 = std.num.max(x0 + 1u64, std.num.min((x + 1u64) * img.width / nw, img.width))
+            let sum = 0u64
+            let sy = y0
+            while sy < y1 {
+                let sx = x0
+                while sx < x1 {
+                    sum = sum + img.pixels[sy * img.width + sx].to_u64()
+                    sx = sx + 1u64
+                }
+                sy = sy + 1u64
+            }
+            let cells = (y1 - y0) * (x1 - x0)
+            out.push((sum / cells).to_u8())
+        }
+    }
+    GrayImage { width: nw, height: nh, pixels: out }
+}
+
+// =============================================================================
+// 3. Geometry, Canonical Corner Ordering, Convexity & Projective Homography
+// =============================================================================
+
+priv fn pt_sub(a: Point2D, b: Point2D) -> Point2D {
+    Point2D { x: a.x - b.x, y: a.y - b.y }
+}
+
+priv fn pt_add(a: Point2D, b: Point2D) -> Point2D {
+    Point2D { x: a.x + b.x, y: a.y + b.y }
+}
+
+priv fn pt_scale(a: Point2D, s: f64) -> Point2D {
+    Point2D { x: a.x * s, y: a.y * s }
+}
+
+priv fn pt_dot(a: Point2D, b: Point2D) -> f64 {
+    a.x * b.x + a.y * b.y
+}
+
+priv fn pt_len(a: Point2D) -> f64 {
+    std.f64.hypot(a.x, a.y)
+}
+
+priv fn pt_is_finite(p: Point2D) -> bool {
+    p.x.is_finite() && p.y.is_finite()
+}
+
+priv fn cross_2d(o: Point2D, a: Point2D, b: Point2D) -> f64 {
+    (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+}
+
+priv fn turn_2d(a: Point2D, b: Point2D, c: Point2D) -> f64 {
+    let u = pt_sub(b, a)
+    let v = pt_sub(c, b)
+    u.x * v.y - u.y * v.x
+}
+
+priv fn quad_at(q: Quad, idx: u64) -> Point2D {
+    let k = idx % 4u64
+    if k == 0u64 { q.tl }
+    else if k == 1u64 { q.tr }
+    else if k == 2u64 { q.br }
+    else { q.bl }
+}
+
+/// Orders four arbitrary corners canonically into clockwise TL, TR, BR, BL
+/// (around their centroid in y-down screen coordinates, starting at minimum `x + y`).
+pub fn order_corners(q: Quad) -> Quad {
+    let pts: Vec<Point2D> = [q.tl, q.tr, q.br, q.bl]
+    let cx = (q.tl.x + q.tr.x + q.br.x + q.bl.x) / 4.0
+    let cy = (q.tl.y + q.tr.y + q.br.y + q.bl.y) / 4.0
+
+    // Deterministic insertion sort by atan2(y - cy, x - cx), tie-break by x then y
+    let i = 1u64
+    while i < 4u64 {
+        let key = pts[i]
+        let key_ang = std.f64.atan2(key.y - cy, key.x - cx)
+        let j = i
+        while j > 0u64 {
+            let prev = pts[j - 1u64]
+            let prev_ang = std.f64.atan2(prev.y - cy, prev.x - cx)
+            let greater = prev_ang > key_ang
+                || (prev_ang == key_ang && (prev.x > key.x || (prev.x == key.x && prev.y > key.y)))
+            if greater {
+                pts[j] = prev
+                j = j - 1u64
+            } else {
+                break
+            }
+        }
+        pts[j] = key
+        i = i + 1u64
+    }
+
+    // Rotate so the corner nearest top-left (minimum x + y, tie-break y then x) is TL
+    let first = 0u64
+    let best_sum = pts[0u64].x + pts[0u64].y
+    for k in 1..4u64 {
+        let s = pts[k].x + pts[k].y
+        let better = s < best_sum
+            || (s == best_sum && (pts[k].y < pts[first].y || (pts[k].y == pts[first].y && pts[k].x < pts[first].x)))
+        if better {
+            first = k
+            best_sum = s
+        }
+    }
+    Quad {
+        tl: pts[first % 4u64]
+        tr: pts[(first + 1u64) % 4u64]
+        br: pts[(first + 2u64) % 4u64]
+        bl: pts[(first + 3u64) % 4u64]
+    }
+}
+
+/// Returns `true` iff `q` has finite coordinates, is strictly convex, and is non-degenerate.
+pub fn is_convex(q: Quad) -> bool {
+    if !pt_is_finite(q.tl) || !pt_is_finite(q.tr) || !pt_is_finite(q.br) || !pt_is_finite(q.bl) {
+        return false
+    }
+    let cw = 0u64
+    let ccw = 0u64
+    for i in 0..4u64 {
+        let t = turn_2d(quad_at(q, i), quad_at(q, i + 1u64), quad_at(q, i + 2u64))
+        if t > 1e-9 {
+            cw = cw + 1u64
+        } else if t < -1e-9 {
+            ccw = ccw + 1u64
+        }
+    }
+    cw == 4u64 || ccw == 4u64
+}
+
+/// Returns the polygon area of `q` using the shoelace formula (`0.0` if degenerate/non-finite).
+pub fn quad_area(q: Quad) -> f64 {
+    if !pt_is_finite(q.tl) || !pt_is_finite(q.tr) || !pt_is_finite(q.br) || !pt_is_finite(q.bl) {
+        return 0.0
+    }
+    let sum = 0.0
+    for i in 0..4u64 {
+        let a = quad_at(q, i)
+        let b = quad_at(q, i + 1u64)
+        sum = sum + (a.x * b.y - b.x * a.y)
+    }
+    std.f64.abs(sum) / 2.0
+}
+
+/// Full image rectangle inset by fraction `inset` clamped to `[0.0, 0.45]`.
+pub fn full_quad(width: f64, height: f64, inset: f64) -> Quad {
+    let f = std.f64.clamp(inset, 0.0, 0.45)
+    let dx = width * f
+    let dy = height * f
+    Quad {
+        tl: Point2D { x: dx, y: dy }
+        tr: Point2D { x: width - dx, y: dy }
+        br: Point2D { x: width - dx, y: height - dy }
+        bl: Point2D { x: dx, y: height - dy }
+    }
+}
+
+/// Clamps every corner of `q` into `[0.0, width] x [0.0, height]`.
+pub fn clamp_quad(q: Quad, width: f64, height: f64) -> Quad {
+    let w = std.f64.max(width, 0.0)
+    let h = std.f64.max(height, 0.0)
+    Quad {
+        tl: Point2D { x: std.f64.clamp(q.tl.x, 0.0, w), y: std.f64.clamp(q.tl.y, 0.0, h) }
+        tr: Point2D { x: std.f64.clamp(q.tr.x, 0.0, w), y: std.f64.clamp(q.tr.y, 0.0, h) }
+        br: Point2D { x: std.f64.clamp(q.br.x, 0.0, w), y: std.f64.clamp(q.br.y, 0.0, h) }
+        bl: Point2D { x: std.f64.clamp(q.bl.x, 0.0, w), y: std.f64.clamp(q.bl.y, 0.0, h) }
+    }
+}
+
+/// Computes the straightened output pixel dimensions for `q`, capped at `max_side`.
+/// Returns `0 x 0` for non-convex quads or `max_side == 0`.
+pub fn straightened_size(q: Quad, max_side: u64) -> Size2D {
+    if !is_convex(q) || max_side == 0u64 {
+        return Size2D { width: 0u64, height: 0u64 }
+    }
+    let cap = std.num.min(max_side, MAX_IMAGE_DIM)
+    let w = std.f64.max(pt_len(pt_sub(q.tr, q.tl)), pt_len(pt_sub(q.br, q.bl)))
+    let h = std.f64.max(pt_len(pt_sub(q.bl, q.tl)), pt_len(pt_sub(q.br, q.tr)))
+    let longest = std.f64.max(w, h)
+    if !longest.is_finite() || longest <= 0.0 {
+        return Size2D { width: 0u64, height: 0u64 }
+    }
+    let scale = std.f64.min(1.0, cap.to_f64() / longest)
+    let out_w = std.num.clamp(std.f64.round(w * scale).to_u64(), 1u64, cap)
+    let out_h = std.num.clamp(std.f64.round(h * scale).to_u64(), 1u64, cap)
+    Size2D { width: out_w, height: out_h }
+}
+
+priv fn quad_degenerate(q: Quad) -> bool {
+    if !pt_is_finite(q.tl) || !pt_is_finite(q.tr) || !pt_is_finite(q.br) || !pt_is_finite(q.bl) {
+        return true
+    }
+    for skip in 0..4u64 {
+        let t = turn_2d(quad_at(q, skip + 1u64), quad_at(q, skip + 2u64), quad_at(q, skip + 3u64))
+        if std.f64.abs(t) < 1e-9 {
+            return true
+        }
+    }
+    false
+}
+
+/// Solves an 8x8 linear system `a * x = b` stored row-major as `8 x 9` by Gaussian elimination
+/// with partial pivoting. Returns `.None` if singular.
+priv fn solve_8x8(mut a: Vec<f64>) -> Option<Vec<f64>> {
+    let n = 8u64
+    let cols = 9u64
+    for col in 0..n {
+        let pivot = col
+        let best = std.f64.abs(a[col * cols + col])
+        let r = col + 1u64
+        while r < n {
+            let cand = std.f64.abs(a[r * cols + col])
+            if cand > best {
+                best = cand
+                pivot = r
+            }
+            r = r + 1u64
+        }
+        if !best.is_finite() || best < 1e-12 {
+            return .None
+        }
+        if pivot != col {
+            for c in 0..cols {
+                let tmp = a[col * cols + c]
+                a[col * cols + c] = a[pivot * cols + c]
+                a[pivot * cols + c] = tmp
+            }
+        }
+        let piv_val = a[col * cols + col]
+        let rr = col + 1u64
+        while rr < n {
+            let factor = a[rr * cols + col] / piv_val
+            let c = col
+            while c < cols {
+                a[rr * cols + c] = a[rr * cols + c] - factor * a[col * cols + c]
+                c = c + 1u64
+            }
+            rr = rr + 1u64
+        }
+    }
+    let x: Vec<f64> = Vec.filled(n, 0.0)
+    let r = n
+    while r > 0u64 {
+        r = r - 1u64
+        let sum = a[r * cols + n]
+        let c = r + 1u64
+        while c < n {
+            sum = sum - a[r * cols + c] * x[c]
+            c = c + 1u64
+        }
+        let val = sum / a[r * cols + r]
+        if !val.is_finite() {
+            return .None
+        }
+        x[r] = val
+    }
+    .Some(x)
+}
+
+/// Computes the projective homography mapping each corner of `from` onto the matching corner of `to`.
+/// Returns `.None` if either quad is degenerate (collinear corners or duplicates).
+pub fn compute_homography(from: Quad, to: Quad) -> Option<Homography> {
+    if quad_degenerate(from) || quad_degenerate(to) {
+        return .None
+    }
+    let a: Vec<f64> = Vec.filled(72u64, 0.0)
+    for i in 0..4u64 {
+        let p = quad_at(from, i)
+        let q = quad_at(to, i)
+        let r0 = (2u64 * i) * 9u64
+        a[r0] = p.x
+        a[r0 + 1u64] = p.y
+        a[r0 + 2u64] = 1.0
+        a[r0 + 6u64] = -p.x * q.x
+        a[r0 + 7u64] = -p.y * q.x
+        a[r0 + 8u64] = q.x
+
+        let r1 = (2u64 * i + 1u64) * 9u64
+        a[r1 + 3u64] = p.x
+        a[r1 + 4u64] = p.y
+        a[r1 + 5u64] = 1.0
+        a[r1 + 6u64] = -p.x * q.y
+        a[r1 + 7u64] = -p.y * q.y
+        a[r1 + 8u64] = q.y
+    }
+    let h = match solve_8x8(mut a) {
+        .Some(v) => v
+        .None => return .None
+    }
+    .Some(Homography {
+        m0: h[0u64]
+        m1: h[1u64]
+        m2: h[2u64]
+        m3: h[3u64]
+        m4: h[4u64]
+        m5: h[5u64]
+        m6: h[6u64]
+        m7: h[7u64]
+        m8: 1.0
+    })
+}
+
+/// Maps a 2D point through projective homography `h`.
+pub fn Homography.map(h: Homography, p: Point2D) -> Point2D {
+    let w = h.m6 * p.x + h.m7 * p.y + h.m8
+    if std.f64.abs(w) < 1e-15 {
+        return Point2D { x: 0.0, y: 0.0 }
+    }
+    Point2D {
+        x: (h.m0 * p.x + h.m1 * p.y + h.m2) / w
+        y: (h.m3 * p.x + h.m4 * p.y + h.m5) / w
+    }
+}
+
+/// Computes the inverse projective homography (`adjugate / det`), or `.None` if singular.
+pub fn Homography.inverted(h: Homography) -> Option<Homography> {
+    let c0 = h.m4 * h.m8 - h.m5 * h.m7
+    let c1 = h.m5 * h.m6 - h.m3 * h.m8
+    let c2 = h.m3 * h.m7 - h.m4 * h.m6
+    let det = h.m0 * c0 + h.m1 * c1 + h.m2 * c2
+    if !det.is_finite() || std.f64.abs(det) < 1e-15 {
+        return .None
+    }
+    .Some(Homography {
+        m0: c0 / det
+        m1: (h.m2 * h.m7 - h.m1 * h.m8) / det
+        m2: (h.m1 * h.m5 - h.m2 * h.m4) / det
+        m3: c1 / det
+        m4: (h.m0 * h.m8 - h.m2 * h.m6) / det
+        m5: (h.m2 * h.m3 - h.m0 * h.m5) / det
+        m6: c2 / det
+        m7: (h.m1 * h.m6 - h.m0 * h.m7) / det
+        m8: (h.m0 * h.m4 - h.m1 * h.m3) / det
+    })
+}
+
+// =============================================================================
+// 4. Document Corner Detection (`detect_document`)
+// =============================================================================
+
+priv fn edge_median_gray(img: GrayImage) -> i64 {
+    let counts: Vec<u64> = Vec.filled(256u64, 0u64)
+    let total = 0u64
+    let w = img.width
+    let h = img.height
+    for y in 0..h {
+        for x in 0..w {
+            if x < 2u64 || y < 2u64 || x + 2u64 >= w || y + 2u64 >= h {
+                let v = img.pixels[y * w + x].to_u64()
+                counts[v] = counts[v] + 1u64
+                total = total + 1u64
+            }
+        }
+    }
+    if total == 0u64 {
+        return 0i64
+    }
+    let mid = total / 2u64
+    let seen = 0u64
+    for v in 0..256u64 {
+        seen = seen + counts[v]
+        if seen > mid {
+            return v.to_i64()
+        }
+    }
+    255i64
+}
+
+priv fn flood_mask(mask: [u8], target: u8, w: u64, h: u64, seeds: [u64], mut seen: Vec<u8>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..seeds.len() {
+        let s = seeds[i]
+        if s < mask.len() && mask[s] == target && seen[s] == 0u8 {
+            seen[s] = 1u8
+            out.push(s)
+        }
+    }
+    let q = 0u64
+    while q < out.len() {
+        let idx = out[q]
+        let x = idx % w
+        let y = idx / w
+        if x > 0u64 {
+            let ni = idx - 1u64
+            if mask[ni] == target && seen[ni] == 0u8 {
+                seen[ni] = 1u8
+                out.push(ni)
+            }
+        }
+        if x + 1u64 < w {
+            let ni = idx + 1u64
+            if mask[ni] == target && seen[ni] == 0u8 {
+                seen[ni] = 1u8
+                out.push(ni)
+            }
+        }
+        if y > 0u64 {
+            let ni = idx - w
+            if mask[ni] == target && seen[ni] == 0u8 {
+                seen[ni] = 1u8
+                out.push(ni)
+            }
+        }
+        if y + 1u64 < h {
+            let ni = idx + w
+            if mask[ni] == target && seen[ni] == 0u8 {
+                seen[ni] = 1u8
+                out.push(ni)
+            }
+        }
+        q = q + 1u64
+    }
+    out
+}
+
+priv fn fill_interior_holes(mask: [u8], w: u64, h: u64) -> Vec<u8> {
+    let seeds: Vec<u64> = Vec.with_capacity((w + h) * 2u64)
+    for x in 0..w {
+        seeds.push(x)
+        seeds.push((h - 1u64) * w + x)
+    }
+    for y in 0..h {
+        seeds.push(y * w)
+        seeds.push(y * w + (w - 1u64))
+    }
+    let reached: Vec<u8> = Vec.filled(mask.len(), 0u8)
+    let _ = flood_mask(mask, 0u8, w, h, seeds.view_of(), mut reached)
+    let out: Vec<u8> = Vec.with_capacity(mask.len())
+    for i in 0..reached.len() {
+        out.push(if reached[i] == 0u8 { 1u8 } else { 0u8 })
+    }
+    out
+}
+
+priv fn largest_component(mask: [u8], w: u64, h: u64) -> Vec<u64> {
+    let seen: Vec<u8> = Vec.filled(mask.len(), 0u8)
+    let best: Vec<u64> = []
+    for i in 0..mask.len() {
+        if mask[i] == 0u8 || seen[i] != 0u8 {
+            continue
+        }
+        let seeds: Vec<u64> = [i]
+        let comp = flood_mask(mask, 1u8, w, h, seeds.view_of(), mut seen)
+        if comp.len() > best.len() {
+            best = move comp
+        }
+    }
+    best
+}
+
+@derive(Copy, Eq, Show)
+struct PixelCoord {
+    x: u64
+    y: u64
+}
+
+priv fn component_boundary(comp: [u64], in_comp: [u8], w: u64, h: u64) -> (Vec<PixelCoord>, u64) {
+    let out: Vec<PixelCoord> = []
+    let on_edge = 0u64
+    for i in 0..comp.len() {
+        let idx = comp[i]
+        let x = idx % w
+        let y = idx / w
+        let is_img_edge = x == 0u64 || y == 0u64 || x + 1u64 == w || y + 1u64 == h
+        if is_img_edge {
+            on_edge = on_edge + 1u64
+            out.push(PixelCoord { x, y })
+        } else if in_comp[idx - 1u64] == 0u8
+            || in_comp[idx + 1u64] == 0u8
+            || in_comp[idx - w] == 0u8
+            || in_comp[idx + w] == 0u8
+        {
+            out.push(PixelCoord { x, y })
+        }
+    }
+    (out, on_edge)
+}
+
+priv fn convex_hull_of_pixels(pixels: [PixelCoord]) -> Vec<Point2D> {
+    let raw: Vec<Point2D> = Vec.with_capacity(pixels.len() * 4u64)
+    for i in 0..pixels.len() {
+        let px = pixels[i].x.to_f64()
+        let py = pixels[i].y.to_f64()
+        raw.push(Point2D { x: px, y: py })
+        raw.push(Point2D { x: px + 1.0, y: py })
+        raw.push(Point2D { x: px, y: py + 1.0 })
+        raw.push(Point2D { x: px + 1.0, y: py + 1.0 })
+    }
+    if raw.is_empty() {
+        return []
+    }
+    raw.sort_by(|a: Point2D, b: Point2D| {
+        if a.x < b.x {
+            std.Ordering.Less
+        } else if a.x > b.x {
+            std.Ordering.Greater
+        } else if a.y < b.y {
+            std.Ordering.Less
+        } else if a.y > b.y {
+            std.Ordering.Greater
+        } else {
+            std.Ordering.Equal
+        }
+    })
+    let pts: Vec<Point2D> = Vec.with_capacity(raw.len())
+    pts.push(raw[0u64])
+    for i in 1..raw.len() {
+        let cur = raw[i]
+        let prev = pts[pts.len() - 1u64]
+        if cur.x != prev.x || cur.y != prev.y {
+            pts.push(cur)
+        }
+    }
+    if pts.len() < 3u64 {
+        return pts
+    }
+    let hull: Vec<Point2D> = []
+    for i in 0..pts.len() {
+        let p = pts[i]
+        while hull.len() >= 2u64
+            && cross_2d(hull[hull.len() - 2u64], hull[hull.len() - 1u64], p) <= 0.0
+        {
+            hull.truncate(hull.len() - 1u64)
+        }
+        hull.push(p)
+    }
+    let lower_len = hull.len() + 1u64
+    let i = pts.len() - 1u64
+    while i > 0u64 {
+        i = i - 1u64
+        let p = pts[i]
+        while hull.len() >= lower_len
+            && cross_2d(hull[hull.len() - 2u64], hull[hull.len() - 1u64], p) <= 0.0
+        {
+            hull.truncate(hull.len() - 1u64)
+        }
+        hull.push(p)
+    }
+    if !hull.is_empty() {
+        hull.truncate(hull.len() - 1u64)
+    }
+    hull
+}
+
+priv fn triangle_area(a: Point2D, b: Point2D, c: Point2D) -> f64 {
+    std.f64.abs(cross_2d(a, b, c)) / 2.0
+}
+
+priv fn largest_quad_on_hull(hull: [Point2D]) -> Quad {
+    let n = hull.len()
+    let best = -1.0
+    let zero = Point2D { x: 0.0, y: 0.0 }
+    let out = Quad { tl: zero, tr: zero, br: zero, bl: zero }
+    for i in 0..n {
+        let j = i + 1u64
+        let l = i + 3u64
+        let k = i + 2u64
+        while k + 2u64 <= i + n {
+            while j + 1u64 < k
+                && triangle_area(hull[i % n], hull[(j + 1u64) % n], hull[k % n])
+                    >= triangle_area(hull[i % n], hull[j % n], hull[k % n])
+            {
+                j = j + 1u64
+            }
+            if l < k + 1u64 {
+                l = k + 1u64
+            }
+            while l + 1u64 < i + n
+                && triangle_area(hull[k % n], hull[(l + 1u64) % n], hull[i % n])
+                    >= triangle_area(hull[k % n], hull[l % n], hull[i % n])
+            {
+                l = l + 1u64
+            }
+            let a = triangle_area(hull[i % n], hull[j % n], hull[k % n])
+                + triangle_area(hull[k % n], hull[l % n], hull[i % n])
+            if a > best {
+                best = a
+                out = Quad {
+                    tl: hull[i % n]
+                    tr: hull[j % n]
+                    br: hull[k % n]
+                    bl: hull[l % n]
+                }
+            }
+            k = k + 1u64
+        }
+    }
+    out
+}
+
+@derive(Copy, Eq, Show)
+struct Line2D {
+    point: Point2D
+    direction: Point2D
+}
+
+priv fn meet_lines(a: Line2D, b: Line2D) -> Option<Point2D> {
+    let det = a.direction.x * b.direction.y - a.direction.y * b.direction.x
+    if std.f64.abs(det) < 1e-6 {
+        return .None
+    }
+    let d = pt_sub(b.point, a.point)
+    let t = (d.x * b.direction.y - d.y * b.direction.x) / det
+    .Some(pt_add(a.point, pt_scale(a.direction, t)))
+}
+
+priv fn fit_tls_line(points: [Point2D]) -> Line2D {
+    let inv_n = 1.0 / points.len().to_f64()
+    let cx = 0.0
+    let cy = 0.0
+    for i in 0..points.len() {
+        cx = cx + points[i].x * inv_n
+        cy = cy + points[i].y * inv_n
+    }
+    let sxx = 0.0
+    let sxy = 0.0
+    let syy = 0.0
+    for i in 0..points.len() {
+        let dx = points[i].x - cx
+        let dy = points[i].y - cy
+        sxx = sxx + dx * dx
+        sxy = sxy + dx * dy
+        syy = syy + dy * dy
+    }
+    let angle = std.f64.atan2(2.0 * sxy, sxx - syy) / 2.0
+    Line2D {
+        point: Point2D { x: cx, y: cy }
+        direction: Point2D { x: std.f64.cos(angle), y: std.f64.sin(angle) }
+    }
+}
+
+priv fn refine_side(a: Point2D, b: Point2D, centre: Point2D, edge: [PixelCoord]) -> Line2D {
+    let along = pt_sub(b, a)
+    let len = pt_len(along)
+    if len < 1e-6 {
+        return Line2D { point: a, direction: Point2D { x: 1.0, y: 0.0 } }
+    }
+    let u = pt_scale(along, 1.0 / len)
+    let normal = Point2D { x: -u.y, y: u.x }
+    if pt_dot(normal, pt_sub(a, centre)) < 0.0 {
+        normal = Point2D { x: -normal.x, y: -normal.y }
+    }
+    let near: Vec<Point2D> = []
+    for i in 0..edge.len() {
+        let q = Point2D {
+            x: edge[i].x.to_f64() + 0.5 - a.x
+            y: edge[i].y.to_f64() + 0.5 - a.y
+        }
+        let t = pt_dot(q, u) / len
+        let d = std.f64.abs(pt_dot(q, normal))
+        if t > 0.1 && t < 0.9 && d < 2.5 {
+            near.push(pt_add(pt_add(a, q), pt_scale(normal, 0.5)))
+        }
+    }
+    if near.len() < 8u64 {
+        return Line2D { point: a, direction: u }
+    }
+    fit_tls_line(near.view_of())
+}
+
+priv fn refine_quad(q: Quad, edge: [PixelCoord]) -> Quad {
+    let centre = Point2D {
+        x: (q.tl.x + q.tr.x + q.br.x + q.bl.x) / 4.0
+        y: (q.tl.y + q.tr.y + q.br.y + q.bl.y) / 4.0
+    }
+    let s0 = refine_side(q.tl, q.tr, centre, edge)
+    let s1 = refine_side(q.tr, q.br, centre, edge)
+    let s2 = refine_side(q.br, q.bl, centre, edge)
+    let s3 = refine_side(q.bl, q.tl, centre, edge)
+    let c0 = if meet_lines(s3, s0) is .Some(p) && pt_len(pt_sub(p, q.tl)) <= 3.0 { p } else { q.tl }
+    let c1 = if meet_lines(s0, s1) is .Some(p) && pt_len(pt_sub(p, q.tr)) <= 3.0 { p } else { q.tr }
+    let c2 = if meet_lines(s1, s2) is .Some(p) && pt_len(pt_sub(p, q.br)) <= 3.0 { p } else { q.br }
+    let c3 = if meet_lines(s2, s3) is .Some(p) && pt_len(pt_sub(p, q.bl)) <= 3.0 { p } else { q.bl }
+    Quad { tl: c0, tr: c1, br: c2, bl: c3 }
+}
+
+/// Detects the photographed document's four corners in canonical TL/TR/BR/BL order,
+/// or returns `.None` if no valid document quadrilateral is present.
+pub fn detect_document(photo: GrayImage) -> Option<Quad> {
+    if !photo.is_valid() || std.num.min(photo.width, photo.height) < DOCSCAN_MIN_SIDE {
+        return .None
+    }
+    let shrunk_img = match try shrink_gray(photo, DOCSCAN_WORK_SIDE) {
+        .Ok(v) => v
+        .Err(_) => return .None
+    }
+    let blur1 = match try blur_gray_3x3(shrunk_img) {
+        .Ok(v) => v
+        .Err(_) => return .None
+    }
+    let work = match try blur_gray_3x3(blur1) {
+        .Ok(v) => v
+        .Err(_) => return .None
+    }
+    let w = work.width
+    let h = work.height
+    let bg = edge_median_gray(work)
+    let hist: Vec<u64> = Vec.filled(256u64, 0u64)
+    let diffs: Vec<u8> = Vec.with_capacity(work.pixels.len())
+    for i in 0..work.pixels.len() {
+        let delta = work.pixels[i].to_i64() - bg
+        let abs_d = std.num.max(delta, -delta).to_u64()
+        hist[abs_d] = hist[abs_d] + 1u64
+        diffs.push(abs_d.to_u8())
+    }
+    let thresh = std.num.max(otsu_threshold(hist.view_of()).to_u64(), DOCSCAN_MIN_CONTRAST)
+    let raw_mask: Vec<u8> = Vec.with_capacity(diffs.len())
+    let any_fg = false
+    for i in 0..diffs.len() {
+        if diffs[i].to_u64() > thresh {
+            raw_mask.push(1u8)
+            any_fg = true
+        } else {
+            raw_mask.push(0u8)
+        }
+    }
+    if !any_fg {
+        return .None
+    }
+    let filled = fill_interior_holes(raw_mask.view_of(), w, h)
+    let comp = largest_component(filled.view_of(), w, h)
+    if comp.len() < (w * h) / 10u64 {
+        return .None
+    }
+    let in_comp: Vec<u8> = Vec.filled(filled.len(), 0u8)
+    for i in 0..comp.len() {
+        in_comp[comp[i]] = 1u8
+    }
+    let (edge, on_img_edge) = component_boundary(comp.view_of(), in_comp.view_of(), w, h)
+    let hull = convex_hull_of_pixels(edge.view_of())
+    if on_img_edge > (w + h) / 2u64 || hull.len() < 4u64 {
+        return .None
+    }
+    let quad = largest_quad_on_hull(hull.view_of())
+    if !is_convex(quad) || quad_area(quad) < 0.85 * comp.len().to_f64() {
+        return .None
+    }
+    let refined_q = order_corners(refine_quad(quad, edge.view_of()))
+    let sx = photo.width.to_f64() / w.to_f64()
+    let sy = photo.height.to_f64() / h.to_f64()
+    let scaled = Quad {
+        tl: Point2D { x: refined_q.tl.x * sx, y: refined_q.tl.y * sy }
+        tr: Point2D { x: refined_q.tr.x * sx, y: refined_q.tr.y * sy }
+        br: Point2D { x: refined_q.br.x * sx, y: refined_q.br.y * sy }
+        bl: Point2D { x: refined_q.bl.x * sx, y: refined_q.bl.y * sy }
+    }
+    .Some(order_corners(clamp_quad(scaled, photo.width.to_f64(), photo.height.to_f64())))
+}
+
+/// Convenience document corner detector over an RGBA buffer.
+pub fn detect_document_rgba(photo: RgbaImage) -> Option<Quad> {
+    let gray = match try rgba_to_gray(photo) {
+        .Ok(g) => g
+        .Err(_) => return .None
+    }
+    detect_document(gray)
+}
+
+// =============================================================================
+// 5. Bilinear Perspective Warp & Document Enhancement
+// =============================================================================
+
+@derive(Copy, Eq, Show)
+struct BilinearTap {
+    x0: u64
+    x1: u64
+    y0: u64
+    y1: u64
+    fx: f64
+    fy: f64
+}
+
+priv fn bilinear_tap(w: u64, h: u64, x: f64, y: f64) -> BilinearTap {
+    let max_x = (w - 1u64).to_f64()
+    let max_y = (h - 1u64).to_f64()
+    let sx = if x.is_finite() { std.f64.clamp(x - 0.5, 0.0, max_x) } else { 0.0 }
+    let sy = if y.is_finite() { std.f64.clamp(y - 0.5, 0.0, max_y) } else { 0.0 }
+    let x0 = std.f64.floor(sx).to_u64()
+    let y0 = std.f64.floor(sy).to_u64()
+    BilinearTap {
+        x0
+        x1: std.num.min(x0 + 1u64, w - 1u64)
+        y0
+        y1: std.num.min(y0 + 1u64, h - 1u64)
+        fx: sx - x0.to_f64()
+        fy: sy - y0.to_f64()
+    }
+}
+
+priv fn mix_bilinear(a: f64, b: f64, c: f64, d: f64, tap: BilinearTap) -> f64 {
+    (a * (1.0 - tap.fx) + b * tap.fx) * (1.0 - tap.fy)
+        + (c * (1.0 - tap.fx) + d * tap.fx) * tap.fy
+}
+
+/// Bilinearly samples a grayscale image at pixel coordinates `(x, y)` (clamped at borders).
+pub fn sample_gray_bilinear(img: GrayImage, x: f64, y: f64) -> f64 {
+    if !img.is_valid() {
+        return 0.0
+    }
+    let tap = bilinear_tap(img.width, img.height, x, y)
+    let w = img.width
+    let a = img.pixels[tap.y0 * w + tap.x0].to_f64()
+    let b = img.pixels[tap.y0 * w + tap.x1].to_f64()
+    let c = img.pixels[tap.y1 * w + tap.x0].to_f64()
+    let d = img.pixels[tap.y1 * w + tap.x1].to_f64()
+    mix_bilinear(a, b, c, d, tap)
+}
+
+/// Bilinearly samples an RGBA image per channel at `(x, y)` (clamped at borders).
+pub fn sample_rgba_bilinear(img: RgbaImage, x: f64, y: f64) -> (u8, u8, u8, u8) {
+    if !img.is_valid() {
+        return (0u8, 0u8, 0u8, 255u8)
+    }
+    let tap = bilinear_tap(img.width, img.height, x, y)
+    let w = img.width
+    let i00 = (tap.y0 * w + tap.x0) * 4u64
+    let i10 = (tap.y0 * w + tap.x1) * 4u64
+    let i01 = (tap.y1 * w + tap.x0) * 4u64
+    let i11 = (tap.y1 * w + tap.x1) * 4u64
+
+    let r = std.f64.clamp(
+        std.f64.round(mix_bilinear(img.pixels[i00].to_f64(), img.pixels[i10].to_f64(), img.pixels[i01].to_f64(), img.pixels[i11].to_f64(), tap))
+        0.0
+        255.0
+    ).to_u8()
+    let g = std.f64.clamp(
+        std.f64.round(mix_bilinear(img.pixels[i00 + 1u64].to_f64(), img.pixels[i10 + 1u64].to_f64(), img.pixels[i01 + 1u64].to_f64(), img.pixels[i11 + 1u64].to_f64(), tap))
+        0.0
+        255.0
+    ).to_u8()
+    let b = std.f64.clamp(
+        std.f64.round(mix_bilinear(img.pixels[i00 + 2u64].to_f64(), img.pixels[i10 + 2u64].to_f64(), img.pixels[i01 + 2u64].to_f64(), img.pixels[i11 + 2u64].to_f64(), tap))
+        0.0
+        255.0
+    ).to_u8()
+    let a = std.f64.clamp(
+        std.f64.round(mix_bilinear(img.pixels[i00 + 3u64].to_f64(), img.pixels[i10 + 3u64].to_f64(), img.pixels[i01 + 3u64].to_f64(), img.pixels[i11 + 3u64].to_f64(), tap))
+        0.0
+        255.0
+    ).to_u8()
+    (r, g, b, a)
+}
+
+/// Straightens (perspective-warps) a grayscale document within `corners` into a rectangle
+/// bounded by `max_side` on its longer side.
+pub fn straighten_gray(photo: GrayImage, corners: Quad, max_side: u64) -> GrayImage fails { DocsError } {
+    if !photo.is_valid() {
+        fail .BufferSizeMismatch("invalid grayscale source photo")
+    }
+    if max_side == 0u64 || max_side > MAX_IMAGE_DIM {
+        fail .InvalidParameter("max_side must be in 1..=MAX_IMAGE_DIM")
+    }
+    let ordered = order_corners(corners)
+    let size = straightened_size(ordered, max_side)
+    if size.width == 0u64 || size.height == 0u64 {
+        fail .DegenerateQuad("document corners must form a non-degenerate convex quadrilateral")
+    }
+    let dst_rect = full_quad(size.width.to_f64(), size.height.to_f64(), 0.0)
+    let to_photo = match compute_homography(dst_rect, ordered) {
+        .Some(h) => h
+        .None => fail .DegenerateQuad("homography system is singular")
+    }
+    let pixels: Vec<u8> = Vec.with_capacity(size.width * size.height)
+    for y in 0..size.height {
+        let yf = y.to_f64() + 0.5
+        for x in 0..size.width {
+            let p = to_photo.map(Point2D { x: x.to_f64() + 0.5, y: yf })
+            let v = std.f64.clamp(std.f64.round(sample_gray_bilinear(photo, p.x, p.y)), 0.0, 255.0).to_u8()
+            pixels.push(v)
+        }
+    }
+    GrayImage {
+        width: size.width
+        height: size.height
+        pixels
+    }
+}
+
+/// Straightens (perspective-warps) an RGBA document within `corners` into a rectangle
+/// bounded by `max_side` on its longer side.
+pub fn straighten_rgba(photo: RgbaImage, corners: Quad, max_side: u64) -> RgbaImage fails { DocsError } {
+    if !photo.is_valid() {
+        fail .BufferSizeMismatch("invalid RGBA source photo")
+    }
+    if max_side == 0u64 || max_side > MAX_IMAGE_DIM {
+        fail .InvalidParameter("max_side must be in 1..=MAX_IMAGE_DIM")
+    }
+    let ordered = order_corners(corners)
+    let size = straightened_size(ordered, max_side)
+    if size.width == 0u64 || size.height == 0u64 {
+        fail .DegenerateQuad("document corners must form a non-degenerate convex quadrilateral")
+    }
+    let dst_rect = full_quad(size.width.to_f64(), size.height.to_f64(), 0.0)
+    let to_photo = match compute_homography(dst_rect, ordered) {
+        .Some(h) => h
+        .None => fail .DegenerateQuad("homography system is singular")
+    }
+    let pixels: Vec<u8> = Vec.with_capacity(size.width * size.height * 4u64)
+    for y in 0..size.height {
+        let yf = y.to_f64() + 0.5
+        for x in 0..size.width {
+            let p = to_photo.map(Point2D { x: x.to_f64() + 0.5, y: yf })
+            let (r, g, b, a) = sample_rgba_bilinear(photo, p.x, p.y)
+            pixels.push(r)
+            pixels.push(g)
+            pixels.push(b)
+            pixels.push(a)
+        }
+    }
+    RgbaImage {
+        width: size.width
+        height: size.height
+        pixels
+    }
+}
+
+/// Estimates uneven background illumination over `page` by block-wise max + smoothing.
+pub fn paper_light(page: GrayImage) -> GrayImage fails { DocsError } {
+    if !page.is_valid() {
+        fail .BufferSizeMismatch("invalid grayscale page for paper_light")
+    }
+    let longer = std.num.max(page.width, page.height)
+    let block = std.num.max(4u64, longer / 40u64)
+    let bw = (page.width + block - 1u64) / block
+    let bh = (page.height + block - 1u64) / block
+    let blocks = GrayImage.filled(bw, bh, 0u8)?
+    for y in 0..page.height {
+        let by = y / block
+        for x in 0..page.width {
+            let bx = x / block
+            let v = page.pixels[y * page.width + x]
+            let bi = by * bw + bx
+            if v > blocks.pixels[bi] {
+                blocks.pixels[bi] = v
+            }
+        }
+    }
+    let b1 = blur_gray_3x3(blocks)?
+    let smooth = blur_gray_3x3(b1)?
+    let out: Vec<u8> = Vec.with_capacity(page.width * page.height)
+    let bf = block.to_f64()
+    for y in 0..page.height {
+        let sy = (y.to_f64() + 0.5) / bf
+        for x in 0..page.width {
+            let sx = (x.to_f64() + 0.5) / bf
+            let v = std.f64.clamp(std.f64.round(sample_gray_bilinear(smooth, sx, sy)), 0.0, 255.0).to_u8()
+            out.push(v)
+        }
+    }
+    GrayImage { width: page.width, height: page.height, pixels: out }
+}
+
+priv fn smooth_hist_5(hist: [u64], v: u64) -> u64 {
+    let lo = if v >= 2u64 { v - 2u64 } else { 0u64 }
+    let hi = std.num.min(v + 3u64, 256u64)
+    let sum = 0u64
+    let i = lo
+    while i < hi {
+        sum = sum + hist[i]
+        i = i + 1u64
+    }
+    sum
+}
+
+priv fn doc_black_point(hist: [u64]) -> u64 {
+    let pixels = 0u64
+    for i in 0..256u64 {
+        pixels = pixels + hist[i]
+    }
+    if pixels == 0u64 {
+        return 0u64
+    }
+    let paper = 255u64
+    let paper_cnt = 0u64
+    let v = 128u64
+    while v < 256u64 {
+        let c = smooth_hist_5(hist, v)
+        if c >= paper_cnt {
+            paper_cnt = c
+            paper = v
+        }
+        v = v + 1u64
+    }
+    let grain = 0u64
+    let j = paper
+    while j > 0u64 {
+        j = j - 1u64
+        if smooth_hist_5(hist, j) * 20u64 < paper_cnt {
+            grain = paper - j
+            break
+        }
+    }
+    let margin = std.num.max(grain * 5u64 / 2u64, 12u64)
+    let ceiling = if paper > margin { paper - margin } else { 0u64 }
+    let ink = 0u64
+    for i in 0..(ceiling + 1u64) {
+        ink = ink + hist[i]
+    }
+    let share = 0u64
+    let most = 0u64
+    if ink > pixels / 100u64 {
+        share = std.num.min(pixels / 100u64, ink / 2u64)
+        most = ceiling
+    } else if ink > pixels / 2000u64 {
+        let sub = grain + 200u64
+        let cap = if paper > sub { ((paper - sub) * 255u64) / 55u64 } else { 0u64 }
+        share = ink / 2u64
+        most = std.num.min(ceiling, cap)
+    } else {
+        return 0u64
+    }
+    let seen = 0u64
+    let darkest = 0u64
+    for i in 0..256u64 {
+        seen = seen + hist[i]
+        if seen > share {
+            darkest = i
+            break
+        }
+    }
+    std.num.min(darkest, most)
+}
+
+/// Evens out lighting against `paper_light` and stretches ink black point to 0.
+pub fn even_out_light(page: GrayImage) -> GrayImage fails { DocsError } {
+    if !page.is_valid() {
+        fail .BufferSizeMismatch("invalid grayscale page for even_out_light")
+    }
+    let light = paper_light(page)?
+    let n = page.pixels.len()
+    let norm: Vec<u8> = Vec.with_capacity(n)
+    let hist: Vec<u64> = Vec.filled(256u64, 0u64)
+    for i in 0..n {
+        let denom = std.num.max(light.pixels[i].to_u64(), 1u64)
+        let v = std.num.min(255u64, page.pixels[i].to_u64() * 255u64 / denom)
+        norm.push(v.to_u8())
+        hist[v] = hist[v] + 1u64
+    }
+    let dark = doc_black_point(hist.view_of()).to_i64()
+    let span = std.num.max(255i64 - dark, 1i64)
+    for i in 0..n {
+        let scaled = ((norm[i].to_i64() - dark) * 255i64) / span
+        norm[i] = std.num.clamp(scaled, 0i64, 255i64).to_u8()
+    }
+    GrayImage { width: page.width, height: page.height, pixels: norm }
+}
+
+/// Linear min-max contrast stretch over a grayscale image to `[0, 255]`.
+pub fn contrast_stretch_gray(page: GrayImage) -> GrayImage fails { DocsError } {
+    if !page.is_valid() {
+        fail .BufferSizeMismatch("invalid grayscale page for contrast stretch")
+    }
+    let lo = 255u64
+    let hi = 0u64
+    for i in 0..page.pixels.len() {
+        let v = page.pixels[i].to_u64()
+        if v < lo { lo = v }
+        if v > hi { hi = v }
+    }
+    if hi <= lo {
+        return page.clone()
+    }
+    let span = hi - lo
+    let out: Vec<u8> = Vec.with_capacity(page.pixels.len())
+    for i in 0..page.pixels.len() {
+        let v = page.pixels[i].to_u64()
+        out.push(((v - lo) * 255u64 / span).to_u8())
+    }
+    GrayImage { width: page.width, height: page.height, pixels: out }
+}
+
+/// Clamped Otsu ink threshold (`[100, 190]`) matching `brulion-docscan/src/straighten.rs`.
+pub fn ink_threshold(even: GrayImage) -> u8 {
+    let hist = histogram_gray(even)
+    let raw = otsu_threshold(hist.view_of())
+    std.num.clamp(raw, 100u8, 190u8)
+}
+
+/// Produces a crisp black-and-white (`0` ink / `255` paper) enhanced grayscale document.
+pub fn enhance_document_bw(page: GrayImage) -> GrayImage fails { DocsError } {
+    let even = even_out_light(page)?
+    let thresh = ink_threshold(even)
+    let out: Vec<u8> = Vec.with_capacity(even.pixels.len())
+    for i in 0..even.pixels.len() {
+        out.push(if even.pixels[i] > thresh { 255u8 } else { 0u8 })
+    }
+    GrayImage { width: even.width, height: even.height, pixels: out }
+}
+
+/// Applies the requested `ScanLook` (`Original`, `Document`, or `BlackWhite`) to an RGBA page.
+pub fn apply_scan_look(page: RgbaImage, look: ScanLook) -> RgbaImage fails { DocsError } {
+    if !page.is_valid() {
+        fail .BufferSizeMismatch("invalid RGBA page for apply_scan_look")
+    }
+    match look {
+        .Original => page.clone()
+        .Document => {
+            let gray = rgba_to_gray(page)?
+            let even = even_out_light(gray)?
+            gray_to_rgba(even)?
+        }
+        .BlackWhite => {
+            let gray = rgba_to_gray(page)?
+            let bw = enhance_document_bw(gray)?
+            gray_to_rgba(bw)?
+        }
+    }
+}

@@ -1,0 +1,1075 @@
+namespace brulion_devtools
+
+// =============================================================================
+// Pure-Blood Code Files Engine (`caps: []`)
+// Port of `rust/crates/brulion-codefiles`:
+//   - Full `.gitignore` glob matcher (`*`, `?`, `[...]`, `**`, `!negation`,
+//     dir-only `/`, rooted `/`, ancestor-dir exclusion)
+//   - Deterministic project tree builder with gitignore filtering
+//   - Fuzzy `@`-mention file picker with fzf-style DP subsequence scoring
+//     & Polish/Latin diacritic folding (`"zolw"` -> `"Żółw.md"`)
+//   - Bounded line/context code search (whole-word, case sensitivity, clipping)
+// =============================================================================
+
+pub const FUZZY_MAX_QUERY_LEN: u64 = 64u64
+pub const FUZZY_MAX_PATH_LEN: u64 = 512u64
+
+priv const SCORE_MATCH: i64 = 16i64
+priv const GAP_START: i64 = -3i64
+priv const GAP_EXTENSION: i64 = -1i64
+priv const BONUS_SEPARATOR: i64 = 10i64
+priv const BONUS_BOUNDARY: i64 = 8i64
+priv const BONUS_CAMEL: i64 = 7i64
+priv const BONUS_CONSECUTIVE: i64 = 4i64
+priv const FIRST_CHAR_MULT: i64 = 2i64
+priv const BONUS_CASE: i64 = 2i64
+priv const NAME_BONUS: i64 = 48i64
+priv const NAME_PREFIX_BONUS: i64 = 32i64
+priv const NAME_EXACT_BONUS: i64 = 64i64
+priv const SCORE_BASE: i64 = 1000i64
+priv const NEG_INF: i64 = -1000000i64
+
+// =============================================================================
+// 1. `.gitignore` Glob Matcher
+// =============================================================================
+
+priv fn str_to_codepoints(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for cp: u32 in s.chars() {
+        out.push(cp)
+    }
+    out
+}
+
+priv fn trim_unescaped_trailing_spaces(line: str) -> str {
+    let bytes = std.bytes.of_str(line)
+    let end = bytes.len()
+    while end > 0u64 && bytes[end - 1u64] == 32u8 {
+        // Count preceding backslashes to see if this space is escaped.
+        let bs = 0u64
+        let k = end - 1u64
+        while k > 0u64 && bytes[k - 1u64] == 92u8 {
+            bs += 1u64
+            k -= 1u64
+        }
+        if bs % 2u64 == 1u64 {
+            break
+        }
+        end -= 1u64
+    }
+    let out = std.bytes.Bytes.with_capacity(end)
+    let i = 0u64
+    while i < end {
+        // Unescape trailing `\ ` space escapes while preserving glob escapes.
+        if bytes[i] == 92u8 && i + 1u64 < end && bytes[i + 1u64] == 32u8 {
+            out.push_byte(32u8)
+            i += 2u64
+        } else {
+            out.push_byte(bytes[i])
+            i += 1u64
+        }
+    }
+    out.to_str() ?? line.clone()
+}
+
+/// Parses a `.gitignore` file into an ordered `GitignoreMatcher`.
+pub fn parse_gitignore(content: str) -> GitignoreMatcher {
+    let rules: Vec<GitignoreRule> = []
+    for raw_line in content.split("\n") {
+        let no_cr = if raw_line.ends_with("\r") {
+            raw_line[0u64..(raw_line.len() - 1u64)].clone()
+        } else {
+            raw_line.clone()
+        }
+        let line = trim_unescaped_trailing_spaces(no_cr)
+        if line.is_empty() {
+            continue
+        }
+        // Comments start with unescaped `#`.
+        if line.starts_with("#") {
+            continue
+        }
+
+        let negated = false
+        let pat = line.clone()
+        if pat.starts_with("\\#") || pat.starts_with("\\!") {
+            pat = pat[1u64..pat.len()].clone()
+        } else if pat.starts_with("!") {
+            negated = true
+            pat = pat[1u64..pat.len()].clone()
+        }
+
+        if pat.is_empty() {
+            continue
+        }
+
+        let dir_only = false
+        if pat.ends_with("/") {
+            dir_only = true
+            while pat.ends_with("/") {
+                pat = pat[0u64..(pat.len() - 1u64)].clone()
+            }
+        }
+        if pat.is_empty() {
+            continue
+        }
+
+        let rooted = pat.starts_with("/")
+        if rooted {
+            while pat.starts_with("/") {
+                pat = pat[1u64..pat.len()].clone()
+            }
+        }
+        if pat.contains("/") {
+            rooted = true
+        }
+        if pat.is_empty() {
+            continue
+        }
+
+        rules.push(GitignoreRule {
+            raw: line
+            pattern: pat
+            negated
+            dir_only
+            rooted
+        })
+    }
+    GitignoreMatcher { rules }
+}
+
+/// Matches a single path segment against a glob pattern (`*`, `?`, `[a-z]`/`[!a-z]`, `\x` escape).
+/// Polynomial-time O(P * T) DP with zero backtracking blowup.
+pub fn glob_match_segment(pattern: str, text: str) -> bool {
+    let p = str_to_codepoints(pattern)
+    let t = str_to_codepoints(text)
+    let pn = p.len()
+    let tn = t.len()
+
+    // Tokenize pattern into match atoms so `[...]` and `\x` work cleanly.
+    // Atom kind: 0 = literal(val), 1 = any1 ('?'), 2 = star ('*'), 3 = class(start..end in p)
+    let atom_kind: Vec<u8> = []
+    let atom_a: Vec<u64> = []
+    let atom_b: Vec<u64> = []
+    let i = 0u64
+    while i < pn {
+        let cp = p[i]
+        if cp == 42u32 {
+            // Collapse consecutive `*` (including inline `**`) into one star atom.
+            while i < pn && p[i] == 42u32 {
+                i += 1u64
+            }
+            atom_kind.push(2u8)
+            atom_a.push(0u64)
+            atom_b.push(0u64)
+        } else if cp == 63u32 {
+            atom_kind.push(1u8)
+            atom_a.push(0u64)
+            atom_b.push(0u64)
+            i += 1u64
+        } else if cp == 92u32 && i + 1u64 < pn {
+            atom_kind.push(0u8)
+            atom_a.push(p[i + 1u64].to_u64())
+            atom_b.push(0u64)
+            i += 2u64
+        } else if cp == 91u32 {
+            // Character class `[...]`
+            let close = pn
+            let j = i + 1u64
+            if j < pn && (p[j] == 33u32 || p[j] == 94u32) {
+                j += 1u64
+            }
+            if j < pn && p[j] == 93u32 {
+                j += 1u64
+            }
+            while j < pn {
+                if p[j] == 93u32 {
+                    close = j
+                    break
+                }
+                j += 1u64
+            }
+            if close < pn {
+                atom_kind.push(3u8)
+                atom_a.push(i + 1u64)
+                atom_b.push(close)
+                i = close + 1u64
+            } else {
+                atom_kind.push(0u8)
+                atom_a.push(cp.to_u64())
+                atom_b.push(0u64)
+                i += 1u64
+            }
+        } else {
+            atom_kind.push(0u8)
+            atom_a.push(cp.to_u64())
+            atom_b.push(0u64)
+            i += 1u64
+        }
+    }
+
+    let m = atom_kind.len()
+    let prev: Vec<bool> = Vec.with_capacity(tn + 1u64)
+    for _ in 0u64..(tn + 1u64) {
+        prev.push(false)
+    }
+    prev[0u64] = true
+
+    for ai in 0u64..m {
+        let kind = atom_kind[ai]
+        let cur: Vec<bool> = Vec.with_capacity(tn + 1u64)
+        for _ in 0u64..(tn + 1u64) {
+            cur.push(false)
+        }
+        if kind == 2u8 {
+            // '*' matches 0 or more characters
+            let seen = false
+            for ti in 0u64..(tn + 1u64) {
+                if prev[ti] {
+                    seen = true
+                }
+                cur[ti] = seen
+            }
+        } else {
+            for ti in 0u64..tn {
+                if !prev[ti] {
+                    continue
+                }
+                let ch = t[ti]
+                let matched = if kind == 1u8 {
+                    true
+                } else if kind == 0u8 {
+                    ch.to_u64() == atom_a[ai]
+                } else {
+                    match_char_class(p.view_of(), atom_a[ai], atom_b[ai], ch)
+                }
+                if matched {
+                    cur[ti + 1u64] = true
+                }
+            }
+        }
+        prev = move cur
+    }
+    prev[tn]
+}
+
+priv fn match_char_class(p: [u32], start: u64, end: u64, ch: u32) -> bool {
+    if start >= end {
+        return false
+    }
+    let idx = start
+    let neg = false
+    if p[idx] == 33u32 || p[idx] == 94u32 {
+        neg = true
+        idx += 1u64
+    }
+    let hit = false
+    while idx < end {
+        let lo = p[idx]
+        if idx + 2u64 < end && p[idx + 1u64] == 45u32 {
+            let hi = p[idx + 2u64]
+            if ch >= lo && ch <= hi {
+                hit = true
+            }
+            idx += 3u64
+        } else {
+            if ch == lo {
+                hit = true
+            }
+            idx += 1u64
+        }
+    }
+    if neg { !hit } else { hit }
+}
+
+/// Matches a full relative path against a multi-segment glob pattern supporting `**`
+/// (`**/foo`, `a/**/b`, `docs/**`, `**`).
+pub fn glob_match_path(pattern: str, rel_path: str) -> bool {
+    let p_segs = pattern.split("/")
+    let t_segs = rel_path.split("/")
+    let pn = p_segs.len()
+    let tn = t_segs.len()
+
+    let prev: Vec<bool> = Vec.with_capacity(tn + 1u64)
+    for _ in 0u64..(tn + 1u64) {
+        prev.push(false)
+    }
+    prev[0u64] = true
+
+    for pi in 0u64..pn {
+        let p_seg = p_segs[pi]
+        let cur: Vec<bool> = Vec.with_capacity(tn + 1u64)
+        for _ in 0u64..(tn + 1u64) {
+            cur.push(false)
+        }
+        if p_seg == "**" {
+            let seen = false
+            for ti in 0u64..(tn + 1u64) {
+                if prev[ti] {
+                    seen = true
+                }
+                cur[ti] = seen
+            }
+        } else {
+            for ti in 0u64..tn {
+                if prev[ti] && glob_match_segment(p_seg, t_segs[ti]) {
+                    cur[ti + 1u64] = true
+                }
+            }
+        }
+        prev = move cur
+    }
+    prev[tn]
+}
+
+priv fn rule_matches_target(rule: GitignoreRule, clean_path: str, is_dir: bool) -> bool {
+    if rule.dir_only && !is_dir {
+        return false
+    }
+    if rule.rooted {
+        glob_match_path(rule.pattern, clean_path)
+    } else {
+        // Non-rooted rule matches basename at any depth (or full single segment).
+        let base = basename_of(clean_path)
+        glob_match_segment(rule.pattern, base)
+    }
+}
+
+priv fn eval_gitignore_direct(m: GitignoreMatcher, clean_path: str, is_dir: bool) -> bool {
+    let ignored = false
+    for rule in m.rules {
+        if rule_matches_target(rule, clean_path, is_dir) {
+            ignored = !rule.negated
+        }
+    }
+    ignored
+}
+
+/// Evaluates whether `rel_path` (with `is_dir`) is ignored by `m`.
+/// Enforces Git's ancestor-directory invariant: if any parent directory is ignored,
+/// files/subdirectories inside it remain ignored even if a later `!` rule targets them.
+pub fn GitignoreMatcher.is_ignored(m: GitignoreMatcher, rel_path: str, is_dir: bool) -> bool {
+    let clean = clean_project_path(rel_path)
+    if clean.is_empty() {
+        return false
+    }
+    // Check every parent directory from root downward.
+    let segs = clean.split("/")
+    if segs.len() > 1u64 {
+        let prefix = ""
+        for i in 0u64..(segs.len() - 1u64) {
+            prefix = if i == 0u64 { segs[i].clone() } else { "${prefix}/${segs[i]}" }
+            if eval_gitignore_direct(m, prefix, true) {
+                return true
+            }
+        }
+    }
+    eval_gitignore_direct(m, clean, is_dir)
+}
+
+// =============================================================================
+// 2. Project Path Cleaning & Tree Builder
+// =============================================================================
+
+priv fn basename_of(path: str) -> str {
+    let last_slash = path.len()
+    for i in 0u64..path.len() {
+        if path.byte(i) == 47u8 {
+            last_slash = i
+        }
+    }
+    if last_slash < path.len() {
+        path[(last_slash + 1u64)..path.len()].clone()
+    } else {
+        path.clone()
+    }
+}
+
+priv fn parent_of(path: str) -> str {
+    let last_slash = path.len()
+    for i in 0u64..path.len() {
+        if path.byte(i) == 47u8 {
+            last_slash = i
+        }
+    }
+    if last_slash < path.len() {
+        path[0u64..last_slash].clone()
+    } else {
+        ""
+    }
+}
+
+priv fn path_depth(path: str) -> u64 {
+    let count = 0u64
+    for i in 0u64..path.len() {
+        if path.byte(i) == 47u8 {
+            count += 1u64
+        }
+    }
+    count
+}
+
+/// Normalizes a project-relative path (`\` -> `/`, strips `./` and trailing `/`),
+/// returning `""` for invalid/unsafe paths (empty, absolute, drive letter, `.`/`..`, NUL/CR/LF).
+pub fn clean_project_path(raw: str) -> str {
+    let p = raw.replace("\\", "/")
+    while p.starts_with("./") {
+        p = p[2u64..p.len()].clone()
+    }
+    while p.ends_with("/") {
+        p = p[0u64..(p.len() - 1u64)].clone()
+    }
+    if p.is_empty() || p.starts_with("/") {
+        return ""
+    }
+    if p.len() >= 2u64 && p.byte(1u64) == 58u8 {
+        let first = p.byte(0u64)
+        if (first >= 65u8 && first <= 90u8) || (first >= 97u8 && first <= 122u8) {
+            return ""
+        }
+    }
+    for cp in p.chars() {
+        if cp == 0u32 || cp == 10u32 || cp == 13u32 {
+            return ""
+        }
+    }
+    for seg in p.split("/") {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return ""
+        }
+    }
+    p
+}
+
+/// Builds a deterministic, sorted project tree (derived directories + files)
+/// filtered by `gitignore` when `include_ignored` is `false`.
+pub fn build_project_tree(
+    files: [str]
+    gitignore: GitignoreMatcher
+    include_ignored: bool
+) -> Vec<ProjectTreeEntry> {
+    let file_set: Set<str> = Set.new()
+    let dir_set: Set<str> = Set.new()
+
+    for raw in files {
+        let clean = clean_project_path(raw)
+        if clean.is_empty() {
+            continue
+        }
+        let segs = clean.split("/")
+        if segs.len() > 1u64 {
+            let acc = ""
+            for i in 0u64..(segs.len() - 1u64) {
+                acc = if i == 0u64 { segs[i].clone() } else { "${acc}/${segs[i]}" }
+                let _ = dir_set.insert(acc.clone())
+            }
+        }
+        let _ = file_set.insert(move clean)
+    }
+
+    let entries: Vec<ProjectTreeEntry> = []
+    for d in dir_set.items_view() {
+        let ign = gitignore.is_ignored(d, true)
+        if !ign || include_ignored {
+            entries.push(ProjectTreeEntry {
+                path: d.clone()
+                name: basename_of(d)
+                parent: parent_of(d)
+                depth: path_depth(d)
+                kind: .Dir
+                ignored: ign
+            })
+        }
+    }
+    for f in file_set.items_view() {
+        if dir_set.contains(f) {
+            continue
+        }
+        let ign = gitignore.is_ignored(f, false)
+        if !ign || include_ignored {
+            entries.push(ProjectTreeEntry {
+                path: f.clone()
+                name: basename_of(f)
+                parent: parent_of(f)
+                depth: path_depth(f)
+                kind: .File
+                ignored: ign
+            })
+        }
+    }
+
+    entries.sort_by { (a: ProjectTreeEntry, b: ProjectTreeEntry) -> Ordering =>
+        a.path.cmp(b.path)
+    }
+    entries
+}
+
+// =============================================================================
+// 3. Fuzzy `@`-Mention File Picker (port of `brulion-codefiles/src/fuzzy.rs`)
+// =============================================================================
+
+@derive(Copy, Eq, Hash, Show)
+priv enum FuzzyCharClass {
+    Separator
+    Delimiter
+    Lower
+    Upper
+    Digit
+    Letter
+    Other
+}
+
+priv fn fold_codepoint(cp: u32) -> u32 {
+    if cp >= 65u32 && cp <= 90u32 {
+        return cp + 32u32
+    }
+    match cp {
+        0x0104u32 | 0x0105u32 | 0x00C4u32 | 0x00E4u32 | 0x00C0u32 | 0x00C1u32 | 0x00E0u32 | 0x00E1u32 => 97u32 // a
+        0x0106u32 | 0x0107u32 | 0x00C7u32 | 0x00E7u32 => 99u32 // c
+        0x0118u32 | 0x0119u32 | 0x00C8u32 | 0x00C9u32 | 0x00E8u32 | 0x00E9u32 => 101u32 // e
+        0x0141u32 | 0x0142u32 => 108u32 // l
+        0x0143u32 | 0x0144u32 | 0x00D1u32 | 0x00F1u32 => 110u32 // n
+        0x00D3u32 | 0x00F3u32 | 0x00D6u32 | 0x00F6u32 => 111u32 // o
+        0x015Au32 | 0x015Bu32 => 115u32 // s
+        0x00DCu32 | 0x00FCu32 => 117u32 // u
+        0x0179u32 | 0x017Au32 | 0x017Bu32 | 0x017Cu32 => 122u32 // z
+        _ => cp
+    }
+}
+
+priv fn is_upper_cp(cp: u32) -> bool {
+    if cp >= 65u32 && cp <= 90u32 {
+        return true
+    }
+    cp == 0x0104u32
+        || cp == 0x0106u32
+        || cp == 0x0118u32
+        || cp == 0x0141u32
+        || cp == 0x0143u32
+        || cp == 0x00D3u32
+        || cp == 0x015Au32
+        || cp == 0x0179u32
+        || cp == 0x017Bu32
+        || cp == 0x00C4u32
+        || cp == 0x00D6u32
+        || cp == 0x00DCu32
+}
+
+priv fn is_lower_cp(cp: u32) -> bool {
+    if cp >= 97u32 && cp <= 122u32 {
+        return true
+    }
+    cp == 0x0105u32
+        || cp == 0x0107u32
+        || cp == 0x0119u32
+        || cp == 0x0142u32
+        || cp == 0x0144u32
+        || cp == 0x00F3u32
+        || cp == 0x015Bu32
+        || cp == 0x017Au32
+        || cp == 0x017Cu32
+        || cp == 0x00E4u32
+        || cp == 0x00F6u32
+        || cp == 0x00FCu32
+        || cp == 0x00DFu32
+}
+
+priv fn classify_cp(cp: u32) -> FuzzyCharClass {
+    if cp == 47u32 || cp == 92u32 {
+        return .Separator
+    }
+    if is_lower_cp(cp) {
+        .Lower
+    } else if is_upper_cp(cp) {
+        .Upper
+    } else if cp >= 48u32 && cp <= 57u32 {
+        .Digit
+    } else if cp == 95u32 || cp == 45u32 || cp == 46u32 || cp == 32u32 || cp == 58u32 {
+        .Delimiter
+    } else if cp >= 0x80u32 {
+        .Letter
+    } else {
+        .Other
+    }
+}
+
+priv fn is_word_class(cls: FuzzyCharClass) -> bool {
+    match cls {
+        .Lower | .Upper | .Digit | .Letter => true
+        _ => false
+    }
+}
+
+priv fn boundary_bonus(prev: FuzzyCharClass, cur: FuzzyCharClass) -> i64 {
+    if !is_word_class(cur) {
+        return 0i64
+    }
+    match prev {
+        .Separator => BONUS_SEPARATOR
+        .Delimiter | .Other => BONUS_BOUNDARY
+        .Lower => if cur == .Upper || cur == .Digit { BONUS_CAMEL } else { 0i64 }
+        .Upper | .Letter => if cur == .Digit { BONUS_CAMEL } else { 0i64 }
+        .Digit => if cur != .Digit { BONUS_CAMEL } else { 0i64 }
+    }
+}
+
+priv fn find_subseq_window(q: [u32], path: [u32], start: u64) -> Option<(u64, u64)> {
+    let n = path.len()
+    let m = q.len()
+    let qi = 0u64
+    let first = n
+    let j = start
+    while j < n && qi < m {
+        if fold_codepoint(path[j]) == q[qi] {
+            if qi == 0u64 {
+                first = j
+            }
+            qi += 1u64
+        }
+        j += 1u64
+    }
+    if qi < m || first >= n {
+        return .None
+    }
+    let last = n - 1u64
+    while last > first && fold_codepoint(path[last]) != q[m - 1u64] {
+        last -= 1u64
+    }
+    .Some((first, last))
+}
+
+priv fn score_dp_window(
+    q_folded: [u32]
+    q_typed: [u32]
+    path: [u32]
+    lo: u64
+    hi: u64
+) -> Option<(i64, Vec<u64>)> {
+    let m = q_folded.len()
+    let w = hi - lo + 1u64
+    if w < m {
+        return .None
+    }
+    let total = m * w
+    let score: Vec<i64> = Vec.with_capacity(total)
+    let from: Vec<i64> = Vec.with_capacity(total)
+    for _ in 0u64..total {
+        score.push(NEG_INF)
+        from.push(-1i64)
+    }
+    let bonus: Vec<i64> = Vec.with_capacity(w)
+    let folded: Vec<u32> = Vec.with_capacity(w)
+    let prev_cls = if lo > 0u64 { classify_cp(path[lo - 1u64]) } else { FuzzyCharClass.Separator }
+    for j in 0u64..w {
+        let c = path[lo + j]
+        let cls = classify_cp(c)
+        bonus.push(boundary_bonus(prev_cls, cls))
+        folded.push(fold_codepoint(c))
+        prev_cls = cls
+    }
+
+    for i in 0u64..m {
+        let want = q_folded[i]
+        let typed = q_typed[i]
+        let case_typed = is_upper_cp(typed)
+        let carry = NEG_INF
+        let carry_from = -1i64
+        let end = w - (m - 1u64 - i)
+        for j in i..end {
+            if i > 0u64 && j >= 2u64 {
+                let prev_sc = score[(i - 1u64) * w + (j - 2u64)]
+                let opened = if prev_sc == NEG_INF { NEG_INF } else { prev_sc + GAP_START }
+                let extended = if carry == NEG_INF { NEG_INF } else { carry + GAP_EXTENSION }
+                if opened >= extended && opened != NEG_INF {
+                    carry = opened
+                    carry_from = (j - 2u64).to_i64()
+                } else {
+                    carry = extended
+                }
+            }
+            if folded[j] != want {
+                continue
+            }
+            let b = bonus[j]
+            let case_b = if case_typed && path[lo + j] == typed { BONUS_CASE } else { 0i64 }
+            if i == 0u64 {
+                score[j] = SCORE_MATCH + b * FIRST_CHAR_MULT + case_b
+                continue
+            }
+            let cand = NEG_INF
+            let best_k = -1i64
+            if j >= 1u64 {
+                let consec = score[(i - 1u64) * w + (j - 1u64)]
+                if consec != NEG_INF {
+                    cand = consec + BONUS_CONSECUTIVE
+                    best_k = (j - 1u64).to_i64()
+                }
+            }
+            if carry != NEG_INF && carry > cand {
+                cand = carry
+                best_k = carry_from
+            }
+            if cand == NEG_INF {
+                continue
+            }
+            score[i * w + j] = cand + SCORE_MATCH + b + case_b
+            from[i * w + j] = best_k
+        }
+    }
+
+    let top = NEG_INF
+    let top_j = w
+    for j in (m - 1u64)..w {
+        let sc = score[(m - 1u64) * w + j]
+        if sc > top {
+            top = sc
+            top_j = j
+        }
+    }
+    if top_j >= w {
+        return .None
+    }
+
+    let rev_pos: Vec<u64> = Vec.with_capacity(m)
+    let cur_j = top_j.to_i64()
+    let k = m
+    while k > 0u64 {
+        let idx = k - 1u64
+        if cur_j < 0i64 {
+            break
+        }
+        rev_pos.push(lo + cur_j.to_u64())
+        cur_j = from[idx * w + cur_j.to_u64()]
+        k -= 1u64
+    }
+    let positions: Vec<u64> = Vec.with_capacity(rev_pos.len())
+    let p_len = rev_pos.len()
+    while p_len > 0u64 {
+        positions.push(rev_pos[p_len - 1u64])
+        p_len -= 1u64
+    }
+    .Some((top, move positions))
+}
+
+priv fn cp_slice_equals_folded(slice: [u32], q_folded: [u32]) -> bool {
+    if slice.len() != q_folded.len() {
+        return false
+    }
+    for i in 0u64..slice.len() {
+        if fold_codepoint(slice[i]) != q_folded[i] {
+            return false
+        }
+    }
+    true
+}
+
+/// Scores a single path against a fuzzy `@`-mention query. Returns `None` when not a subsequence.
+pub fn fuzzy_match_file(path: str, raw_query: str) -> Option<FuzzyFileHit> {
+    let q_str = raw_query.trim()
+    if q_str.starts_with("@") {
+        q_str = q_str[1u64..q_str.len()].trim()
+    }
+    let q_typed: Vec<u32> = []
+    let q_folded: Vec<u32> = []
+    let has_slash = false
+    for cp: u32 in q_str.chars() {
+        if cp == 32u32 || cp == 9u32 {
+            continue
+        }
+        if cp == 47u32 {
+            has_slash = true
+        }
+        q_typed.push(cp)
+        q_folded.push(fold_codepoint(cp))
+    }
+    let name = basename_of(path)
+    if q_folded.is_empty() {
+        return .Some(FuzzyFileHit {
+            path: path.clone()
+            name
+            score: 1i64
+            in_name: false
+            positions: []
+        })
+    }
+
+    let p_cps = str_to_codepoints(path)
+    let n = p_cps.len()
+    let m = q_folded.len()
+    if m > FUZZY_MAX_QUERY_LEN || n > FUZZY_MAX_PATH_LEN || m > n {
+        return .None
+    }
+
+    let .Some((lo, hi)) = find_subseq_window(q_folded.view_of(), p_cps.view_of(), 0u64) else {
+        return .None
+    }
+
+    // Find basename start index in codepoints.
+    let name_start = 0u64
+    for i in 0u64..n {
+        if p_cps[i] == 47u32 {
+            name_start = i + 1u64
+        }
+    }
+
+    let in_name = false
+    let extra = 0i64
+    let best_res: Option<(i64, Vec<u64>)> = .None
+
+    if !has_slash && name_start < n {
+        if find_subseq_window(q_folded.view_of(), p_cps.view_of(), name_start) is .Some((n_lo, n_hi)) {
+            best_res = score_dp_window(q_folded.view_of(), q_typed.view_of(), p_cps.view_of(), n_lo, n_hi)
+            if best_res.is_some() {
+                in_name = true
+                extra = NAME_BONUS
+                let name_slice = p_cps.view_of()[name_start..n]
+                // Stem before last '.'
+                let dot = name_slice.len()
+                for i in 1u64..name_slice.len() {
+                    if name_slice[i] == 46u32 {
+                        dot = i
+                    }
+                }
+                let stem_slice = name_slice[0u64..dot]
+                if cp_slice_equals_folded(name_slice, q_folded.view_of())
+                    || cp_slice_equals_folded(stem_slice, q_folded.view_of())
+                {
+                    extra += NAME_EXACT_BONUS
+                } else if name_slice.len() >= m
+                    && cp_slice_equals_folded(name_slice[0u64..m], q_folded.view_of())
+                {
+                    extra += NAME_PREFIX_BONUS
+                }
+            }
+        }
+    }
+
+    if best_res.is_none() {
+        best_res = score_dp_window(q_folded.view_of(), q_typed.view_of(), p_cps.view_of(), lo, hi)
+    }
+
+    let .Some((raw_score, positions)) = best_res else {
+        return .None
+    }
+    let final_raw = SCORE_BASE + raw_score + extra - (n / 16u64).to_i64()
+    let final_score = if final_raw < 1i64 { 1i64 } else { final_raw }
+    .Some(FuzzyFileHit {
+        path: path.clone()
+        name
+        score: final_score
+        in_name
+        positions
+    })
+}
+
+/// Fuzzy `@`-mention file picker over `paths`, ranked best-first (up to `limit`).
+pub fn fuzzy_pick_files(paths: [str], raw_query: str, limit: u64) -> Vec<FuzzyFileHit> {
+    if limit == 0u64 {
+        return []
+    }
+    let q_trim = raw_query.trim()
+    let stripped = if q_trim.starts_with("@") { q_trim[1u64..q_trim.len()].trim() } else { q_trim }
+
+    let hits: Vec<FuzzyFileHit> = []
+    for raw_p in paths {
+        let clean = clean_project_path(raw_p)
+        if clean.is_empty() {
+            continue
+        }
+        if fuzzy_match_file(clean, raw_query) is .Some(h) {
+            hits.push(move h)
+        }
+    }
+
+    if stripped.is_empty() {
+        hits.sort_by { (a: FuzzyFileHit, b: FuzzyFileHit) -> Ordering =>
+            match path_depth(a.path).cmp(path_depth(b.path)) {
+                .Equal => a.path.cmp(b.path)
+                ord => ord
+            }
+        }
+    } else {
+        hits.sort_by { (a: FuzzyFileHit, b: FuzzyFileHit) -> Ordering =>
+            match b.score.cmp(a.score) {
+                .Equal => match a.path.len().cmp(b.path.len()) {
+                    .Equal => a.path.cmp(b.path)
+                    ord => ord
+                }
+                ord => ord
+            }
+        }
+    }
+
+    let out: Vec<FuzzyFileHit> = []
+    let cap = if limit < hits.len() { limit } else { hits.len() }
+    for i in 0u64..cap {
+        out.push(hits[i].clone())
+    }
+    out
+}
+
+// =============================================================================
+// 4. Bounded Line & Context Code Search
+// =============================================================================
+
+priv fn looks_binary_text(content: str) -> bool {
+    let bytes = std.bytes.of_str(content)
+    let lim = if bytes.len() < 8000u64 { bytes.len() } else { 8000u64 }
+    for i in 0u64..lim {
+        if bytes[i] == 0u8 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn is_word_byte(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8)
+        || (b >= 65u8 && b <= 90u8)
+        || (b >= 97u8 && b <= 122u8)
+        || b == 95u8
+        || b >= 0x80u8
+}
+
+priv fn check_whole_word(line: str, start: u64, end: u64) -> bool {
+    if start > 0u64 && is_word_byte(line.byte(start - 1u64)) {
+        return false
+    }
+    if end < line.len() && is_word_byte(line.byte(end)) {
+        return false
+    }
+    true
+}
+
+priv fn clip_line_around(line: str, match_col: u64, match_end: u64, max_len: u64) -> (str, u64, u64) {
+    let eff_max = if max_len < 16u64 { 16u64 } else { max_len }
+    if line.len() <= eff_max {
+        return (line.clone(), match_col, match_end)
+    }
+    let quarter = eff_max / 4u64
+    let raw_from = if match_col > quarter { match_col - quarter } else { 0u64 }
+    let raw_to = if raw_from + eff_max < line.len() { raw_from + eff_max } else { line.len() }
+    let from_b = line.floor_char_boundary(raw_from)
+    let to_b = line.floor_char_boundary(raw_to)
+    let prefix = if from_b > 0u64 { "…" } else { "" }
+    let suffix = if to_b < line.len() { "…" } else { "" }
+    let mid = line[from_b..to_b]
+    let out = "${prefix}${mid}${suffix}"
+    let adj_col = if match_col >= from_b { match_col - from_b + prefix.len() } else { prefix.len() }
+    let clamped_end = if match_end > to_b { to_b } else { match_end }
+    let adj_end = if clamped_end >= from_b { clamped_end - from_b + prefix.len() } else { adj_col }
+    (move out, adj_col, adj_end)
+}
+
+priv fn clip_context_line(line: str, max_len: u64) -> str {
+    let eff_max = if max_len < 16u64 { 16u64 } else { max_len }
+    if line.len() <= eff_max {
+        return line.clone()
+    }
+    let to_b = line.floor_char_boundary(eff_max)
+    "${line[0u64..to_b]}…"
+}
+
+/// Runs a pure bounded literal search with optional case-sensitivity, whole-word
+/// matching, line clipping, and before/after context lines over `files`.
+pub fn search_project_files(
+    files: [ProjectFile]
+    options: CodeSearchOptions
+) -> Vec<CodeSearchMatch> fails { DevToolsError } {
+    if options.pattern.is_empty() {
+        fail .EmptyPattern
+    }
+    let needle = if options.case_sensitive {
+        options.pattern.clone()
+    } else {
+        brulion_vault.fold_case(options.pattern)
+    }
+    let results: Vec<CodeSearchMatch> = []
+    if options.max_matches == 0u64 || options.max_per_file == 0u64 {
+        return results
+    }
+
+    for pf in files {
+        if results.len() >= options.max_matches {
+            break
+        }
+        let clean_path = clean_project_path(pf.path)
+        if clean_path.is_empty() || looks_binary_text(pf.content) {
+            continue
+        }
+        let raw_lines = pf.content.split("\n")
+        let clean_lines: Vec<str> = Vec.with_capacity(raw_lines.len())
+        for rl in raw_lines {
+            if rl.ends_with("\r") {
+                clean_lines.push(rl[0u64..(rl.len() - 1u64)].clone())
+            } else {
+                clean_lines.push(rl.clone())
+            }
+        }
+        let file_hits = 0u64
+        let total_lines = clean_lines.len()
+
+        for li in 0u64..total_lines {
+            if results.len() >= options.max_matches || file_hits >= options.max_per_file {
+                break
+            }
+            let line = clean_lines[li]
+            let hay = if options.case_sensitive { line.clone() } else { brulion_vault.fold_case(line) }
+
+            let search_from = 0u64
+            let found_col: Option<u64> = .None
+            while search_from <= hay.len() {
+                match try hay.find_from(needle, search_from) {
+                    .Ok(pos) => {
+                        let end_pos = pos + needle.len()
+                        if !options.whole_word || check_whole_word(hay, pos, end_pos) {
+                            found_col = .Some(pos)
+                            break
+                        }
+                        if pos + 1u64 > hay.len() {
+                            break
+                        }
+                        search_from = pos + 1u64
+                    }
+                    .Err(_) => break
+                }
+            }
+
+            if found_col is .Some(col) {
+                let end_col = if col + needle.len() <= line.len() { col + needle.len() } else { line.len() }
+                let (clipped_text, adj_col, adj_end) = clip_line_around(line, col, end_col, options.max_line_len)
+
+                let before_ctx: Vec<str> = []
+                if options.context_lines > 0u64 && li > 0u64 {
+                    let b_start = if li > options.context_lines { li - options.context_lines } else { 0u64 }
+                    for bi in b_start..li {
+                        before_ctx.push(clip_context_line(clean_lines[bi], options.max_line_len))
+                    }
+                }
+                let after_ctx: Vec<str> = []
+                if options.context_lines > 0u64 && li + 1u64 < total_lines {
+                    let a_end = if li + 1u64 + options.context_lines < total_lines {
+                        li + 1u64 + options.context_lines
+                    } else {
+                        total_lines
+                    }
+                    for ai in (li + 1u64)..a_end {
+                        after_ctx.push(clip_context_line(clean_lines[ai], options.max_line_len))
+                    }
+                }
+
+                results.push(CodeSearchMatch {
+                    path: clean_path.clone()
+                    line: li + 1u64
+                    column: adj_col
+                    end_column: adj_end
+                    text: clipped_text
+                    before_context: before_ctx
+                    after_context: after_ctx
+                })
+                file_hits += 1u64
+            }
+        }
+    }
+    results
+}

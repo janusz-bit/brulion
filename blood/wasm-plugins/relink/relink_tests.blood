@@ -1,0 +1,55 @@
+namespace brulion_wasm_relink
+
+test "relink CLI rewrites env host imports to brulion and rejects WASI imports" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let imports: Vec<brulion_plugin_sdk.WasmImportEntry> = [
+            brulion_plugin_sdk.WasmImportEntry {
+                module: "env"
+                name: "host_call"
+                desc: .Func { type_idx: 0u32 }
+            }
+            brulion_plugin_sdk.WasmImportEntry {
+                module: "env"
+                name: "host_read_result"
+                desc: .Func { type_idx: 1u32 }
+            }
+        ]
+        let wasm = brulion_plugin_sdk.encode_wasm_module([
+            brulion_plugin_sdk.WasmSection {
+                id: brulion_plugin_sdk.WASM_SECTION_IMPORT
+                payload: brulion_plugin_sdk.encode_import_section_payload(imports.view_of())
+            }
+        ])
+        std.sys.Fs.write_atomic("/in.wasm", wasm.view_of())?
+        let rc = run_relink_cli(["/in.wasm", "/out.wasm"])
+        assert rc == 0u8
+        let out_bytes = std.sys.Fs.read_regular_bounded("/out.wasm", MAX_WASM_FILE_BYTES)?
+        let audited = brulion_plugin_sdk.inspect_wasm_imports(out_bytes.view_of())?
+        assert audited.len() == 2u64
+        assert audited[0u64].module == "brulion"
+        assert audited[0u64].name == "host_call"
+        assert audited[1u64].module == "brulion"
+        assert audited[1u64].name == "host_read_result"
+
+        // WASI import must fail closed with exit code 3
+        let bad_imports: Vec<brulion_plugin_sdk.WasmImportEntry> = [
+            brulion_plugin_sdk.WasmImportEntry {
+                module: "wasi_snapshot_preview1"
+                name: "fd_write"
+                desc: .Func { type_idx: 0u32 }
+            }
+        ]
+        let bad_wasm = brulion_plugin_sdk.encode_wasm_module([
+            brulion_plugin_sdk.WasmSection {
+                id: brulion_plugin_sdk.WASM_SECTION_IMPORT
+                payload: brulion_plugin_sdk.encode_import_section_payload(bad_imports.view_of())
+            }
+        ])
+        std.sys.Fs.write_atomic("/bad.wasm", bad_wasm.view_of())?
+        let rc_bad = run_relink_cli(["/bad.wasm", "/bad_out.wasm"])
+        assert rc_bad == 3u8
+
+        // Missing arguments must return exit code 2
+        assert run_relink_cli([]) == 2u8
+    }
+}

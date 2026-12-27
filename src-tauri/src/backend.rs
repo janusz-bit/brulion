@@ -669,10 +669,18 @@ impl AppBackend {
     fn blood_dispatch_context(&self) -> BloodDispatchContext {
         let now = SystemHostClock::new().now_local();
         let language = self.shell.settings_snapshot().language;
+        let vault_has_encrypted_notes = self.shell.active_index().is_some_and(|idx| {
+            idx.paths().iter().any(|p| {
+                let bytes = p.as_bytes();
+                bytes.len() >= 6 && bytes[bytes.len() - 6..].eq_ignore_ascii_case(b".mdenc")
+            })
+        });
         BloodDispatchContext {
             now_date: now.date(),
             now_time: now.time(),
             language,
+            active_vault_path: self.active_vault_path.clone(),
+            vault_has_encrypted_notes,
         }
     }
 
@@ -1187,6 +1195,8 @@ impl AppBackend {
 
         let blood_ctx = if self.blood_engine.is_available()
             && self.blood_engine.mode() != BloodEngineMode::Off
+            && !self.shell.is_locked()
+            && BloodEngine::is_routed_method(method)
         {
             Some(self.blood_dispatch_context())
         } else {
@@ -1203,13 +1213,12 @@ impl AppBackend {
                 watcher: WatcherTransition::default(),
             };
         }
-        let blood_shadow_params = if self.blood_engine.is_available()
-            && self.blood_engine.mode() == BloodEngineMode::Shadow
-        {
-            Some(params.clone())
-        } else {
-            None
-        };
+        let blood_shadow_params =
+            if blood_ctx.is_some() && self.blood_engine.mode() == BloodEngineMode::Shadow {
+                Some(params.clone())
+            } else {
+                None
+            };
 
         let mut result = self.shell.handle_rpc(method, params);
         if let (Some(ctx), Some(p_snap)) = (blood_ctx.as_ref(), blood_shadow_params.as_ref()) {
@@ -1246,6 +1255,9 @@ impl AppBackend {
                         | "vault.openDocs"
                 )
             {
+                if matches!(method, "vault.open" | "vault.create" | "vault.openDocs") {
+                    self.blood_engine.mark_vault_dirty();
+                }
                 self.blood_engine.sync_vault_path(curr_root.as_deref());
             }
             if watcher.start.is_some() || watcher.stop.is_some() {
@@ -1309,6 +1321,7 @@ impl AppBackend {
         match self.shell.apply_external_changes(&changes) {
             Ok(ExternalChangesApplied::Ignored) => {}
             Ok(ExternalChangesApplied::Incremental | ExternalChangesApplied::Reloaded(_)) => {
+                self.blood_engine.mark_vault_dirty();
                 self.queue_refresh_events();
             }
             Err(e) => log::warn!("cannot follow what an extension wrote ({root}): {e}"),

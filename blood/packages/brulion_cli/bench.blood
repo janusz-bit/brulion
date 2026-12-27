@@ -560,3 +560,241 @@ pub fn bench_i18n_polish_plural(mut b: std.perf.Bencher) -> u64 {
     acc
 }
 
+pub fn bench_viz_flowchart_svg(mut b: std.perf.Bencher) -> u64 {
+    let cyc_src = "flowchart TD\n  A[Pobierz <script>dane</script>] --> B{Poprawne?}\n  B -->|Nie| A\n  B -->|Ponów| B\n  B -->|Tak| C[(Zapisz)]\n  C -.-> A\n"
+    let acc = 0u64
+    while b.step() {
+        let lay_n = match (try brulion_viz.parse_flowchart(cyc_src)) {
+            .Ok(g) => {
+                let lay = brulion_viz.layout_flowchart(g)
+                lay.nodes.len() + lay.edges.len() + lay.reversed_edge_count
+            }
+            .Err(_) => 0u64
+        }
+        let svg_n = match (try brulion_viz.render_diagram_svg(cyc_src, .Nocny2)) {
+            .Ok(svg) => svg.len() + (if brulion_viz.svg_is_xss_safe(svg) { 1u64 } else { 0u64 })
+            .Err(_) => 0u64
+        }
+        acc = acc.wrapping_add(lay_n + svg_n)
+    }
+    acc
+}
+
+pub fn bench_docs_offsets_and_semantic(mut b: std.perf.Bencher) -> u64 {
+    let sample_text = "Zażółć 🙂 gęślą Straße 👩‍💻 jaźń\nDruga linia 🚀 projekt"
+    let sem = brulion_docs.SemanticIndex.new()
+    sem.upsert("Projekty/Ogrod.md", "Ogród", "# Ogród\nSadzenie nasion i pielęgnacja żółwia błotnego.\n")
+    sem.upsert("Notatki/Rust.md", "Rust", "# Rust\nKompilator pamięciowo bezpieczny bez odśmiecacza.\n")
+    sem.upsert("Reise/Berlin.md", "Berlin", "# Straße\nBahnhof und Kaffee am Morgen in Berlin.\n")
+    let acc = 0u64
+    while b.step() {
+        let om = brulion_docs.OffsetMap.new(sample_text)
+        let u8_pos = om.utf8(9u64)
+        let u16_pos = om.utf16(u8_pos)
+        let ch_pos = om.char_from_utf8(u8_pos)
+        let hits = sem.search("zolwia ogrod nasion", 5u64, .Bm25)
+        acc = acc.wrapping_add(u8_pos + u16_pos + ch_pos + hits.len())
+    }
+    acc
+}
+
+pub fn bench_analytics_schedule_and_quota(mut b: std.perf.Bencher) -> u64 {
+    let date = brulion_dates.Date { year: 2026i64, month: 10u8, day: 14u8 }
+    let cfg = brulion_analytics.WorkHoursConfig.default_config()
+    let events: Vec<brulion_analytics.FixedEvent> = [
+        brulion_analytics.FixedEvent { id: "ev-1", title: "Standup", start_min: 570u64, end_min: 600u64 }
+        brulion_analytics.FixedEvent { id: "ev-2", title: "Sync", start_min: 780u64, end_min: 825u64 }
+    ]
+    let tasks: Vec<brulion_analytics.TaskToSchedule> = [
+        brulion_analytics.TaskToSchedule {
+            id: "t-1"
+            title: "Code review"
+            priority: .Highest
+            duration_min: 45u64
+            deadline_min: .Some(720u64)
+            preferred_start_min: .None
+        }
+        brulion_analytics.TaskToSchedule {
+            id: "t-2"
+            title: "Write Wave 6 CLI"
+            priority: .High
+            duration_min: 90u64
+            deadline_min: .Some(960u64)
+            preferred_start_min: .Some(600u64)
+        }
+        brulion_analytics.TaskToSchedule {
+            id: "t-3"
+            title: "Update docs"
+            priority: .Medium
+            duration_min: 30u64
+            deadline_min: .None
+            preferred_start_min: .None
+        }
+    ]
+    let now_ms = brulion_dates.date_to_epoch_days(date) * 86_400_000i64 + 37_800_000i64
+    let ledger = brulion_analytics.UsageLedger.new()
+    let prior_tokens = brulion_analytics.TokenCounts {
+        input: 20_000u64
+        output: 4_000u64
+        cache_write_5m: 0u64
+        cache_write_1h: 0u64
+        cache_read: 50_000u64
+        reasoning: 0u64
+        requests: 1u64
+    }
+    let _ = ledger.record(brulion_analytics.UsageEvent {
+        id: "prior-1"
+        timestamp_ms: now_ms - 600_000i64
+        date
+        provider: .Claude
+        model: "claude-sonnet-4-5"
+        project: "brulion"
+        flags: 0u8
+        tokens: prior_tokens
+        logged_cost_micros: 0u64
+    })
+    let prop_tokens = brulion_analytics.TokenCounts {
+        input: 12_000u64
+        output: 3_500u64
+        cache_write_5m: 0u64
+        cache_write_1h: 0u64
+        cache_read: 40_000u64
+        reasoning: 0u64
+        requests: 1u64
+    }
+    let proposed = brulion_analytics.UsageEvent {
+        id: "prop-1"
+        timestamp_ms: now_ms
+        date
+        provider: .Claude
+        model: "claude-sonnet-4-5"
+        project: "brulion"
+        flags: 0u8
+        tokens: prop_tokens
+        logged_cost_micros: 0u64
+    }
+    let rules: Vec<brulion_analytics.QuotaRule> = [
+        brulion_analytics.QuotaRule {
+            id: "daily-claude"
+            provider: .Claude
+            kind: .Daily
+            model_filter: ""
+            window_minutes: 0u64
+            max_tokens: 0u64
+            max_requests: 0u64
+            max_cost_micros: 5_000_000u64
+            warn_bps: 8000u64
+            hard_block: true
+        }
+    ]
+    let acc = 0u64
+    while b.step() {
+        let sched_n = match (try brulion_analytics.plan_day_schedule(date, events.view_of(), tasks.view_of(), cfg)) {
+            .Ok(s) => s.blocks.len() + s.scheduled_task_minutes + (if brulion_analytics.has_scheduled_overlaps(s) { 0u64 } else { 1u64 })
+            .Err(_) => 0u64
+        }
+        let dec = brulion_analytics.evaluate_quota(ledger, rules.view_of(), proposed, now_ms, .None)
+        let cost = match brulion_analytics.price_of("claude-sonnet-4-5") {
+            .Some(p) => brulion_analytics.cost_micros_of(prop_tokens, p, 0u8)
+            .None => 0u64
+        }
+        acc = acc.wrapping_add(sched_n + dec.highest_utilization_bps + cost)
+    }
+    acc
+}
+
+pub fn bench_devtools_vt100_and_gitignore(mut b: std.perf.Bencher) -> u64 {
+    let ansi_stream = "\x1b[1;32mZażółć gęślą\x1b[0m\x1b]52;c;cHduZWQ=\x07\r\n\x1b[38;2;255;122;102mBrulion\x1b[0m"
+    let gi_src = "target/\n*.log\n!important.log\nbuild/**\n.brulion/chats/\n"
+    let status_v2 = """
+# branch.oid 0123456789abcdef0123456789abcdef01234567
+# branch.head main
+# branch.upstream origin/main
+# branch.ab +2 -0
+1 M. N... 100644 100644 100644 aaaaaaa bbbbbbb src/main.blood
+2 R. N... 100644 100644 100644 aaaaaaa bbbbbbb R100 src/new.blood	src/old.blood
+? notes/żółw.md
+! target/debug.out
+"""
+    let acc = 0u64
+    while b.step() {
+        let term = brulion_devtools.Terminal.new(80u64, 10u64, 16u64)
+        term.feed(ansi_stream)
+        let snap = term.snapshot()
+        let gi = brulion_devtools.parse_gitignore(gi_src)
+        let ig1 = if gi.is_ignored("target/debug/app", false) { 1u64 } else { 0u64 }
+        let ig2 = if gi.is_ignored("important.log", false) { 0u64 } else { 1u64 }
+        let st = brulion_devtools.parse_git_status(status_v2)
+        acc = acc.wrapping_add(snap.plain_text.len() + snap.osc52_blocked_count + ig1 + ig2 + st.entries.len())
+    }
+    acc
+}
+
+pub fn bench_publish_bundle_and_semver(mut b: std.perf.Bencher) -> u64 {
+    let notes: Vec<brulion_publish.PublishNoteInput> = [
+        brulion_publish.PublishNoteInput {
+            rel_path: "Projekty/Plan.md"
+            content: "# Plan\n\nZobacz [[Notatki/Dom]] <script>alert(1)</script> %%🔐sekret🔐%%\n"
+            updated_at: "2026-12-27"
+        }
+        brulion_publish.PublishNoteInput {
+            rel_path: "Notatki/Dom.md"
+            content: "# Dom\n\nPowrót do [[Plan]].\n"
+            updated_at: "2026-12-26"
+        }
+        brulion_publish.PublishNoteInput {
+            rel_path: "Tajne/Hasla.md"
+            content: "---\npublish: false\n---\n\nPRIVATE_TOKEN\n"
+            updated_at: "2026-12-26"
+        }
+    ]
+    let opts = brulion_publish.PublishOptions {
+        site_title: "Brulion Bench"
+        base_url: "https://notes.brulion.app"
+        theme: .Nocny2
+        ..brulion_publish.PublishOptions {}
+    }
+    let nm_json = "{\"action\":\"clip\",\"title\":\"Plan główny\",\"url\":\"https://example.com\"}"
+    let acc = 0u64
+    while b.step() {
+        let pub_n = match (try brulion_publish.build_static_site(notes, opts)) {
+            .Ok(bundle) => bundle.files.len() + bundle.fragments_removed + bundle.left_out.len()
+            .Err(_) => 0u64
+        }
+        let nm_n = match (try brulion_publish.encode_native_message(nm_json)) {
+            .Ok(frame) => match (try brulion_publish.decode_native_message(frame.view_of())) {
+                .Ok(decoded) => decoded.len()
+                .Err(_) => 0u64
+            }
+            .Err(_) => 0u64
+        }
+        let sv_n = match (try brulion_publish.parse_semver("0.55.0")) {
+            .Ok(v_new) => match (try brulion_publish.parse_semver("0.55.0-beta.2")) {
+                .Ok(v_old) => if brulion_publish.compare_semver(v_new, v_old) == .Greater { 1u64 } else { 0u64 }
+                .Err(_) => 0u64
+            }
+            .Err(_) => 0u64
+        }
+        acc = acc.wrapping_add(pub_n + nm_n + sv_n)
+    }
+    acc
+}
+
+pub fn bench_tsgen_canonical_229(mut b: std.perf.Bencher) -> u64 {
+    let opts = brulion_tsgen.EmitOptions.standard()
+    let acc = 0u64
+    while b.step() {
+        let ir = brulion_tsgen.build_canonical_shell_contract_ir()
+        let ts_n = match (try brulion_tsgen.generate_ts_bundle(ir, opts)) {
+            .Ok(bundle) => {
+                let rep = brulion_tsgen.audit_emitted_parity(bundle.typescript, ir)
+                bundle.typescript.len() + rep.emitted_method_names_count + (if rep.passed { 1u64 } else { 0u64 })
+            }
+            .Err(_) => 0u64
+        }
+        acc = acc.wrapping_add(ts_n)
+    }
+    acc
+}
+
+

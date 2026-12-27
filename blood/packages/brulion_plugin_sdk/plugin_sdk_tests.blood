@@ -1,0 +1,1466 @@
+namespace brulion_plugin_sdk
+
+// =============================================================================
+// 1. Unit Tests — ABI v1 Constants, Packing, Manifest/Call Codecs & Dispatch
+// =============================================================================
+
+test "abi: constants and pack_u32_pair / unpack_u32_pair boundary edge cases" {
+    assert ABI_VERSION == 1i32
+    assert HOST_MODULE == "brulion"
+    assert HOST_CALL_FN == "host_call"
+    assert HOST_READ_RESULT_FN == "host_read_result"
+    assert EXPORT_MEMORY == "memory"
+    assert EXPORT_ALLOC == "brulion_alloc"
+    assert EXPORT_DEALLOC == "brulion_dealloc"
+    assert EXPORT_ABI_VERSION == "brulion_abi_version"
+    assert EXPORT_MANIFEST == "brulion_manifest"
+    assert EXPORT_CALL == "brulion_call"
+    assert HOST_STATUS_OK == 0u32
+    assert HOST_STATUS_ERR == 1u32
+    assert MAX_IPC_BYTES == 16_777_216u64
+
+    let cases: Vec<(u32, u32)> = [
+        (0u32, 0u32)
+        (0u32, 1u32)
+        (1u32, 0u32)
+        (0u32, 0xFFFF_FFFFu32)
+        (0xFFFF_FFFFu32, 0u32)
+        (0xFFFF_FFFFu32, 0xFFFF_FFFFu32)
+        (0x8000_0000u32, 0x0000_0001u32)
+        (HOST_STATUS_OK, 4096u32)
+        (HOST_STATUS_ERR, 512u32)
+        (0xDEAD_BEEFu32, 0xCAFE_BABEu32)
+    ]
+    for pair in cases {
+        let packed_u = pack_u32_pair(pair.0, pair.1)
+        let unpacked_u = unpack_u32_pair(packed_u)
+        assert unpacked_u.0 == pair.0
+        assert unpacked_u.1 == pair.1
+
+        let packed_i = pack_u32_pair_i64(pair.0, pair.1)
+        let unpacked_i = unpack_u32_pair_i64(packed_i)
+        assert unpacked_i.0 == pair.0
+        assert unpacked_i.1 == pair.1
+    }
+}
+
+test "codec: PluginManifest, CallRequest, CallResponse, Polish UTF-8, and dispatch_call_json" {
+    let manifest = PluginManifest {
+        id: "example-hello"
+        name: "Przykład WASM"
+        description: "Przykładowa wtyczka Zażółć gęślą jaźń."
+        permissions: ["write", "ai"]
+        commands: [
+            ManifestCommand { name: "hello", label: "Przywitaj (WASM)" }
+            ManifestCommand { name: "hidden", label: "Ukryte", block: true, palette: false, key: "ctrl+h", chat: true }
+        ]
+        views: [
+            ManifestView { name: "summary", label: "Podsumowanie", icon: "sparkles", panel: "main", actions: ["increment"] }
+        ]
+        hooks: ["onSave"]
+        macros: [
+            ManifestMacro { name: "pages", description: "Liczy strony", args: ["tag"], example: "{{pages praca}}" }
+        ]
+        variables: [
+            ManifestVariable { name: "today_pl", description: "Dzisiejsza data", args: [] }
+        ]
+        settings: [
+            json_object([("key", json_str("limit")), ("kind", json_str("number")), ("value", json_i64(10i64))])
+        ]
+    }
+    let encoded_m = encode_manifest(manifest)
+    let parsed_m = parse_manifest(encoded_m)?
+    assert parsed_m == manifest
+
+    // Minimal manifest honors `palette = true` default matching `abi.rs`.
+    let min_m = parse_manifest("{\"commands\":[{\"name\":\"dodaj\"}]}")?
+    assert min_m.commands.len() == 1u64
+    assert min_m.commands[0u64].name == "dodaj"
+    assert min_m.commands[0u64].palette == true
+    assert min_m.commands[0u64].block == false
+
+    // CallRequest minimal & Polish UTF-8 full round-trip (mirrors `plugins/brulion-plugin-sdk/src/lib.rs`).
+    let min_req = parse_call_request("{\"kind\":\"command\",\"name\":\"dodaj\"}")?
+    assert min_req.kind == "command"
+    assert min_req.name == "dodaj"
+    assert min_req.action == ""
+    assert min_req.params.is_null()
+
+    let full_json = "{\"kind\":\"action\",\"name\":\"widok\",\"action\":\"zapisz\",\"params\":{\"tytuł\":\"Zażółć gęślą jaźń\",\"liczba\":3}}"
+    let full_req = parse_call_request(full_json)?
+    assert full_req.action == "zapisz"
+    if full_req.params.get_view("tytuł") is .Some(tv) {
+        assert tv.as_str() == .Some("Zażółć gęślą jaźń")
+    } else {
+        assert false
+    }
+    if full_req.params.get_view("liczba") is .Some(lv) {
+        assert lv.as_i64() == .Some(3i64)
+    } else {
+        assert false
+    }
+    assert parse_call_request(encode_call_request(full_req))? == full_req
+
+    // Missing required fields & malformed JSON fail cleanly.
+    assert (try parse_call_request("{\"name\":\"x\"}")) is .Err(.MissingField { .. })
+    assert (try parse_call_request("{\"kind\":\"command\"}")) is .Err(.MissingField { .. })
+    assert (try parse_call_request("{not-json")) is .Err(.InvalidJson { .. })
+    assert (try parse_call_request("[]")) is .Err(.InvalidFieldType { .. })
+
+    // Deep nesting (> MAX_JSON_DEPTH = 64) rejected cleanly.
+    let deep = ""
+    for _ in 0..70u64 {
+        deep.push("[")
+    }
+    deep.push("1")
+    for _ in 0..70u64 {
+        deep.push("]")
+    }
+    assert (try parse_json_ipc(deep)) is .Err(.NestingTooDeep { .. })
+
+    // dispatch_call_json encodes ok/error envelopes identically to `lib.rs::dispatch_call`.
+    let ok_wire = dispatch_call_json("{\"kind\":\"command\",\"name\":\"ping\"}") { req =>
+        if req.kind == "command" && req.name == "ping" {
+            .Ok(json_str("pong ąćę"))
+        } else {
+            .Err(.UnknownCall { kind: req.kind.clone(), name: req.name.clone(), action: req.action.clone() })
+        }
+    }
+    let ok_resp = parse_call_response(ok_wire)?
+    assert ok_resp.ok == true
+    assert ok_resp.value.as_str() == .Some("pong ąćę")
+    assert ok_resp.error == ""
+
+    let err_wire = dispatch_call_json("{\"kind\":\"command\",\"name\":\"nieznane\"}") { req =>
+        .Err(.UnknownCall { kind: req.kind.clone(), name: req.name.clone(), action: req.action.clone() })
+    }
+    let err_resp = parse_call_response(err_wire)?
+    assert err_resp.ok == false
+    assert err_resp.error.contains("unknown call: command/nieznane/")
+
+    let bad_wire = dispatch_call_json("{broken") { _req => .Ok(json_null()) }
+    let bad_resp = parse_call_response(bad_wire)?
+    assert bad_resp.ok == false
+    assert bad_resp.error.contains("invalid request JSON")
+}
+
+// =============================================================================
+// 2. Unit Tests — Complete `ui.blood` ViewNode Builders & `viewtree.rs` Parity
+// =============================================================================
+
+test "ui: all viewtree.rs & SDK builders preserve Polish UTF-8, options, and structural validity" {
+    let tree = page("Zażółć gęślą jaźń", [
+        section("Sekcja ĄĆĘŁŃÓŚŹŻ", [
+            header("Nagłówek", .Some("Podtytuł"), .Some(run("Dodaj", "nawyki:add", .Some("plus"))))
+            grid(2u64, [
+                stat("Strony", "42", .Some("accent"))
+                stats([
+                    stat_item("Seria", json_i64(7i64), .Some("success"))
+                    stat_item("Błędy", json_i64(0i64), .None)
+                ])
+            ])
+            row([
+                card([
+                    heading("Karta")
+                    text("Zwykły tekst")
+                    muted("Wyciszony tekst")
+                    styled_text("Ostrzeżenie", false, .Some("alert"), .Some("danger"))
+                    badge("NOWE", .Some("info"))
+                    link("Notatki/Żółć.md", .Some("Otwórz Żółć"), .Some(42i64))
+                    markdown("**Pogrubiony** tekst", .Some(json_object([("align", json_str("center"))])))
+                    divider()
+                ])
+            ])
+            col([
+                notice("Zapisano pomyślnie", .Some("success"), .Some("check"))
+                list([
+                    check("done", "toggle", json_object([("day", json_str("2026-12-27"))]), .Some("Zrobione"), .Some([
+                        json_object([("label", json_str("Pomiń")), ("action", json_str("skip"))])
+                    ]))
+                    check("todo", "toggle", json_empty_object(), .None, .None)
+                ])
+                row([
+                    button("Zapisz", "save", json_object([("id", json_i64(7i64))]), .Some(json_object([("primary", json_bool(true))])))
+                    open("Szczegóły", "detail", json_object([("name", json_str("Przysiad"))]), .Some(json_object([("tone", json_str("accent"))])))
+                    open("Link widoku", "calendar", json_empty_object(), .None)
+                    menu([json_object([("label", json_str("Usuń")), ("action", json_str("del"))])], .Some("Więcej"))
+                ])
+                tabs([json_object([("label", json_str("Dziś")), ("view", json_str("today"))])], .Some("today"), .Some("Widoki"))
+                timer_banner(.Some("Zatrzymaj"))
+                pager("Grudzień 2026", .Some(json_object([("params", json_object([("m", json_i64(11i64))]))])), .None, .None)
+                month("2026-12", json_object([("2026-12-27", json_object([("state", json_str("done"))]))]), .Some("Grudzień"))
+                table(["Ćwiczenie", "Ciężar"], [[json_str("Martwy ciąg"), json_i64(120i64)]])
+                chart("bar", "Postęp ąćę", ["Pn", "Wt"], [json_object([("name", json_str("Seria")), ("values", json_array([json_i64(10i64), json_i64(12i64)]))])])
+                heatmap(json_object([("columns", json_str_array(["T1", "T2"])), ("rows", json_array([]))]))
+                pictures([json_object([("src", json_str("foto.png")), ("alt", json_str("Zdjęcie"))])])
+                input_field(InputFieldSpec {
+                    label: "Notatka"
+                    value: ""
+                    placeholder: "Wpisz tekst..."
+                    submit: "Wyślij"
+                    action: "submit_note"
+                    args: json_empty_object()
+                    multiline: true
+                    keep: true
+                })
+                toggle_field("Tryb ciemny", true, "toggle_dark", json_empty_object())
+                progress_bar(0.75f64, 1.0f64, .Some("Postęp"), .Some("accent"))
+                stepper(json_object([("type", json_str("wrong")), ("value", json_i64(3i64))]))
+                input(json_null())
+                select(json_array([json_str("bad")]))
+                slider(json_object([("min", json_i64(0i64)), ("max", json_i64(10i64))]))
+                date(json_object([("value", json_str("2026-12-27"))]))
+                toggle(json_object([("on", json_bool(false))]))
+                progress(json_object([("value", json_f64(0.5f64))]))
+                empty_state("Pusto", "Brak wpisów w łące", .Some("inbox"))
+            ])
+        ])
+    ])
+
+    // Must validate cleanly as a `ViewNode` tree and survive full JSON round-trip.
+    assert validate_view_node(tree)
+    let wrapped = ViewNode.from_json(tree.clone())?
+    assert wrapped.node_type() == "column"
+    let encoded = wrapped.encode()
+    let reparsed = parse_json_ipc(encoded)?
+    assert reparsed == tree
+    assert encoded.contains("Zażółć gęślą jaźń")
+    assert encoded.contains("Martwy ciąg")
+
+    // Exact semantic assertions matching `plugins/brulion-plugin-sdk/src/ui.rs` tests:
+    let t_plain = text("A")
+    let t_muted = muted("B")
+    assert t_plain.get_view("muted") is .Some(v1) && v1.as_bool() == .Some(false)
+    assert t_muted.get_view("muted") is .Some(v2) && v2.as_bool() == .Some(true)
+
+    let open_link = open("Kalendarz", "calendar", json_empty_object(), .None)
+    assert open_link.get_view("button") is .None
+    let open_btn = open("Otwórz", "detail", json_empty_object(), .Some(json_object([("tone", json_str("accent"))])))
+    assert open_btn.get_view("button") is .Some(bv) && bv.as_bool() == .Some(true)
+
+    let chk_done = check("done", "toggle", json_empty_object(), .None, .None)
+    let chk_todo = check("todo", "toggle", json_empty_object(), .None, .None)
+    assert chk_done.get_view("checked") is .Some(cd) && cd.as_bool() == .Some(true)
+    assert chk_todo.get_view("checked") is .Some(ct) && ct.as_bool() == .Some(false)
+
+    // `merge_type` always overrides `"type"` and safely accepts non-object specs.
+    let stp = stepper(json_object([("type", json_str("wrong")), ("value", json_i64(3i64))]))
+    assert stp.get_view("type") is .Some(st) && st.as_str() == .Some("stepper")
+    assert stp.get_view("value") is .Some(sv) && sv.as_i64() == .Some(3i64)
+    assert input(json_null()).encode() == "{\"type\":\"input\"}"
+    assert select(json_array([json_str("bad")])).encode() == "{\"type\":\"select\"}"
+
+    // Unknown node type rejected by validator & `ViewNode.from_json`.
+    let bad_node = json_object([("type", json_str("zupełnie nieznany"))])
+    assert !validate_view_node(bad_node)
+    assert (try ViewNode.from_json(move bad_node)) is .Err(.InvalidArgument { .. })
+}
+
+// =============================================================================
+// 3. Unit Tests — `PluginHost`, All Wrappers, Permissions & `PluginGuest` Layer
+// =============================================================================
+
+priv layer ExampleHelloGuestLayer: PluginGuest needs { PluginHost } {
+    fn manifest() -> PluginManifest {
+        let ui_l = ui_lang() ?? "en"
+        let label = if ui_l == "pl" { "Przywitaj (WASM)" } else { "Hello (WASM)" }
+        PluginManifest {
+            id: "example-hello"
+            name: "Example Hello"
+            commands: [ManifestCommand { name: "hello", label }]
+            ..PluginManifest {}
+        }
+    }
+    fn call(req: CallRequest) -> std.json.Value fails { PluginError } {
+        if req.kind == "command" && req.name == "hello" {
+            let d = today()?
+            let cnt = pages(.None)?.len()
+            log("hello on ${d}")?
+            return json_str("Hello! Today is ${d} (${cnt} pages)")
+        }
+        fail .UnknownCall { kind: req.kind.clone(), name: req.name.clone(), action: req.action.clone() }
+    }
+}
+
+test "host: PluginHost + FakePluginHostLayer full wrapper suite and permission enforcement" {
+    provide { FakePluginHostLayer, ExampleHelloGuestLayer } {
+        FakePluginHostControl.set_dates("2026-12-27", "2026-12-27 11:30")
+        FakePluginHostControl.set_langs("pl", "pl")
+        FakePluginHostControl.seed_page("Home", "# Home #start\n- [ ] Kup mleko\n- [x] Napisz testy\n")
+        FakePluginHostControl.seed_data("exercises", json_object([("squat", json_str("Przysiad"))]))
+        FakePluginHostControl.push_ask_answer("Zażółć gęślą jaźń")
+        FakePluginHostControl.push_choose_answer(.Some("Opcja A"))
+        FakePluginHostControl.push_form_answer(.Some(json_object([("title", json_str("Trening"))])))
+        FakePluginHostControl.push_ai_answer(json_object([("text", json_str("Gotowa odpowiedź AI"))]))
+
+        assert today()? == "2026-12-27"
+        assert now()? == "2026-12-27 11:30"
+        assert lang()? == "pl"
+        assert ui_lang()? == "pl"
+        assert revision()? == 1i64
+        assert week_start()? == 1i64
+
+        // PluginGuest composition through `dispatch_guest_manifest_json` & `dispatch_guest_call_json`:
+        let gm = parse_manifest(dispatch_guest_manifest_json())?
+        assert gm.id == "example-hello"
+        assert gm.commands[0u64].label == "Przywitaj (WASM)"
+        let gres = parse_call_response(dispatch_guest_call_json("{\"kind\":\"command\",\"name\":\"hello\"}"))?
+        assert gres.ok == true
+        assert gres.value.as_str() == .Some("Hello! Today is 2026-12-27 (1 pages)")
+
+        // Read-only operations succeed without write/ai/app permissions:
+        assert pages(.None)? == ["Home"]
+        assert pages(.Some(json_object([("tag", json_str("start"))])))? == ["Home"]
+        assert page_info("Home")?.is_some()
+        assert page_info("Missing")?.is_none()
+        assert read("Home")?.is_some()
+        assert read("Missing")?.is_none()
+        assert search("mleko", .Some(5u64))?.len() == 1u64
+        assert tasks(.None)?.len() == 2u64
+        assert data_key("exercises", "squat")?.as_str() == .Some("Przysiad")
+        assert data("exercises")?.is_object()
+        assert app_state()?.is_object()
+
+        // Fail-closed permission enforcement BEFORE grants:
+        assert (try write("NewPage", "body")) is .Err(.PermissionDenied { .. })
+        assert (try append("Home", "- extra")) is .Err(.PermissionDenied { .. })
+        assert (try create_page("Created", "body")) is .Err(.PermissionDenied { .. })
+        assert (try delete_page("Home")) is .Err(.PermissionDenied { .. })
+        assert (try toggle_task("Home:2", "done")) is .Err(.PermissionDenied { .. })
+        assert (try ai_complete("Cześć", .None)) is .Err(.PermissionDenied { .. })
+        assert (try open_page("Home", .Some(1i64))) is .Err(.PermissionDenied { .. })
+        assert (try app_set("theme", json_str("nocny2"))) is .Err(.PermissionDenied { .. })
+        assert revision()? == 1i64
+
+        // Grant write + ai + app permissions and exercise all mutating/suspending/app wrappers:
+        FakePluginHostControl.grant_permission("write")
+        FakePluginHostControl.grant_permission("ai")
+        FakePluginHostControl.grant_permission("app")
+
+        assert create_page("Notatka", "# Notatka\n- [ ] Zadanie 1")? == true
+        assert (try create_page("Notatka", "dup")) is .Err(.InvalidArgument { .. })
+        append("Notatka", "- [ ] Zadanie 2")?
+        append_to_journal("2026-12-27", "- Wpis dziennika")?
+        assert read("journals/2026-12-27")? == .Some("- Wpis dziennika")
+        let toggled = toggle_task("Home:2", "done")?
+        assert toggled == "Home:2"
+        assert (read("Home")? ?? "").contains("- [x] Kup mleko")
+        assert delete_page("Notatka")? == true
+        assert read("Notatka")?.is_none()
+
+        // Settings & store_get / store_set:
+        store_set("streak_goal", json_i64(30i64))?
+        assert store_get("streak_goal")?.as_i64() == .Some(30i64)
+        assert setting("streak_goal")?.as_i64() == .Some(30i64)
+        assert settings()?.get_view("streak_goal").is_some()
+
+        // Notify, timer, log, status:
+        let n_empty = notify("   ", .None, .None)?
+        assert !n_empty.shown && n_empty.reason == "empty"
+        let n_ok = notify("Przypomnienie", .Some("Brulion"), .Some("Home"))?
+        assert n_ok.shown
+        timer(60i64, "Przerwa", "Koniec przerwy")?
+        assert (try timer(0i64, "Bad", "")) is .Err(.InvalidArgument { .. })
+        stop_timer()?
+        status("Gotowe")?
+
+        // Suspending calls:
+        assert ask("Co zapisać?")? == "Zażółć gęślą jaźń"
+        assert choose("Wybierz", ["Opcja A", "Opcja B"])? == .Some("Opcja A")
+        assert form("Dodaj", json_array([]))?.is_some()
+        assert ai_complete("Podsumuj", .Some("Jesteś asystentem."))? == "Gotowa odpowiedź AI"
+
+        // App scripting calls:
+        let _ = open_page("Home", .Some(2i64))?
+        let _ = app_set("locale", json_str("pl"))?
+        assert app_get("locale")?.as_str() == .Some("pl")
+        let _ = app_navigate(json_str("calendar"))?
+        let _ = app_run("go.tasks")?
+        let _ = app_toast("Zapisano!", .Some("success"))?
+        app_contribute("sidebar", json_object([("id", json_str("item-1")), ("label", json_str("Nawyki"))]))?
+        assert app_remove("sidebar", "item-1")? == true
+        assert app_remove("sidebar", "item-1")? == false
+
+        let snap = FakePluginHostControl.snapshot()
+        assert snap.rev > 1i64
+        assert snap.opened_pages == ["Home"]
+        assert snap.notifications == ["Przypomnienie"]
+        assert snap.toasts == ["Zapisano!"]
+        assert snap.ran_commands == ["go.tasks"]
+    }
+}
+
+test "host: lines, attachments, links (Polish UTF-8), text helpers, ai_model, and app theme/back/settings" {
+    provide { FakePluginHostLayer } {
+        let host = FakePluginHost.new()
+        host.grant_permission("ai")
+        host.grant_permission("app")
+        host.pages_map.insert("Żółć", "# Żółć\nLinia druga")
+        host.attachments_list.push("załącznik.png")
+        host.links_list.push(NoteLink {
+            source: "Żółć/Śniadanie.md"
+            target: "Kuchnia/Kawa.md"
+            count: 3u64
+        })
+        host.ai_model_val = json_object([("provider", json_str("claude")), ("model", json_str("sonnet"))])
+        FakePluginHostControl.configure(move host)
+
+        let ls = lines("Żółć")?
+        assert ls.is_some()
+        if ls is .Some(arr) {
+            assert arr.len() == 2u64
+        }
+        assert lines("Brak")?.is_none()
+        assert attachments()? == ["załącznik.png"]
+
+        let got_links = links()?
+        assert got_links.len() == 1u64
+        assert got_links[0u64] == NoteLink {
+            source: "Żółć/Śniadanie.md"
+            target: "Kuchnia/Kawa.md"
+            count: 3u64
+        }
+
+        assert lower("HeLLo")? == "hello"
+        assert fold("  Brulion  ")? == "brulion"
+        assert plain("  Czysty tekst  ")? == "Czysty tekst"
+        assert sorted(["gamma", "alpha", "beta"])? == ["alpha", "beta", "gamma"]
+
+        assert ai_model()?.is_some()
+        assert app_commands()?.is_array()
+        assert app_settings()?.is_object()
+        let _ = app_back()?
+        app_theme(.Some(json_object([("accent", json_str("#ff7a66"))])))?
+        app_theme(.None)?
+
+        let snap = FakePluginHostControl.snapshot()
+        assert snap.theme_tokens.is_null()
+        assert snap.call_log.len() >= 10u64
+    }
+}
+
+// =============================================================================
+// 4. Unit Tests — Pure-Blood WASM Binary Section-2 Relinker (`wasm_relink.blood`)
+// =============================================================================
+
+priv fn sample_other_sections() -> (WasmSection, WasmSection, WasmSection, WasmSection) {
+    let custom_sec = WasmSection {
+        id: WASM_SECTION_CUSTOM
+        payload: [0x04u8, 0x6Eu8, 0x61u8, 0x6Du8, 0x65u8, 0x01u8, 0x02u8]
+    }
+    let type_sec = WasmSection {
+        id: WASM_SECTION_TYPE
+        payload: [0x02u8, 0x60u8, 0x04u8, 0x7Fu8, 0x7Fu8, 0x7Fu8, 0x7Fu8, 0x01u8, 0x7Eu8, 0x60u8, 0x02u8, 0x7Fu8, 0x7Fu8, 0x01u8, 0x7Fu8]
+    }
+    let code_sec = WasmSection {
+        id: WASM_SECTION_CODE
+        payload: [0x01u8, 0x04u8, 0x00u8, 0x41u8, 0x01u8, 0x0Bu8]
+    }
+    let data_sec = WasmSection {
+        id: WASM_SECTION_DATA
+        payload: [0x01u8, 0x00u8, 0x41u8, 0x00u8, 0x0Bu8, 0x04u8, 0xDEu8, 0xADu8, 0xBEu8, 0xEFu8]
+    }
+    (custom_sec, type_sec, code_sec, data_sec)
+}
+
+test "wasm_relink: rewrites env.host_call & env.host_read_result, preserves all other sections, crosses 127->128 LEB128 boundary" {
+    let secs = sample_other_sections()
+    let env_imports: Vec<WasmImportEntry> = [
+        WasmImportEntry { module: "env", name: "host_call", desc: .Func { type_idx: 0u32 } }
+        WasmImportEntry { module: "env", name: "host_read_result", desc: .Func { type_idx: 1u32 } }
+    ]
+    let imp_sec = WasmSection {
+        id: WASM_SECTION_IMPORT
+        payload: encode_import_section_payload(env_imports.view_of())
+    }
+    let wasm = encode_wasm_module([secs.0.clone(), secs.1.clone(), imp_sec, secs.2.clone(), secs.3.clone()])
+
+    let before_imports = inspect_wasm_imports(wasm.view_of())?
+    assert before_imports == env_imports
+
+    let relinked = relink_brulion_wasm_imports(wasm.view_of())?
+    // "env" (3) -> "brulion" (7): +4 bytes per import * 2 imports = +8 bytes exact delta!
+    assert relinked.len() == wasm.len() + 8u64
+
+    let after_imports = inspect_wasm_imports(relinked.view_of())?
+    assert after_imports.len() == 2u64
+    assert after_imports[0u64] == WasmImportEntry { module: "brulion", name: "host_call", desc: .Func { type_idx: 0u32 } }
+    assert after_imports[1u64] == WasmImportEntry { module: "brulion", name: "host_read_result", desc: .Func { type_idx: 1u32 } }
+
+    // Every non-Import section must be byte-for-byte identical!
+    let relinked_secs = inspect_wasm_sections(relinked.view_of())?
+    assert relinked_secs.len() == 5u64
+    assert relinked_secs[0u64] == secs.0
+    assert relinked_secs[1u64] == secs.1
+    assert relinked_secs[2u64].id == WASM_SECTION_IMPORT
+    assert relinked_secs[3u64] == secs.2
+    assert relinked_secs[4u64] == secs.3
+
+    // Idempotency: already-`brulion` imports pass through unchanged byte-for-byte!
+    let relinked_twice = relink_brulion_wasm_imports(relinked.view_of())?
+    assert relinked_twice == relinked
+
+    // Pure zero-import WASM module passes through byte-for-byte unchanged!
+    let pure_wasm = encode_wasm_module([secs.1.clone(), secs.2.clone()])
+    assert relink_brulion_wasm_imports(pure_wasm.view_of())? == pure_wasm
+    assert inspect_wasm_imports(pure_wasm.view_of())?.is_empty()
+
+    // LEB128 1-byte -> 2-byte Section 2 length boundary test (payload 118 bytes -> 142 bytes):
+    let many_imports: Vec<WasmImportEntry> = []
+    for i in 0..6u32 {
+        many_imports.push(WasmImportEntry {
+            module: "env"
+            name: if i % 2u32 == 0u32 { "host_call" } else { "host_read_result" }
+            desc: .Func { type_idx: i }
+        })
+    }
+    let big_imp_payload = encode_import_section_payload(many_imports.view_of())
+    assert big_imp_payload.len() == 118u64
+    let boundary_wasm = encode_wasm_module([
+        secs.1.clone()
+        WasmSection { id: WASM_SECTION_IMPORT, payload: move big_imp_payload }
+        secs.2.clone()
+    ])
+    let boundary_relinked = relink_brulion_wasm_imports(boundary_wasm.view_of())?
+    // 6 imports * (+4 bytes) = +24 payload bytes + 1 extra LEB128 section-size byte (118 -> 142) = +25 bytes!
+    assert boundary_relinked.len() == boundary_wasm.len() + 25u64
+    let boundary_secs = inspect_wasm_sections(boundary_relinked.view_of())?
+    assert boundary_secs[0u64] == secs.1
+    assert boundary_secs[1u64].payload.len() == 142u64
+    assert boundary_secs[2u64] == secs.2
+    let boundary_imps = inspect_wasm_imports(boundary_relinked.view_of())?
+    assert boundary_imps.len() == 6u64
+    for imp in boundary_imps {
+        assert imp.module == "brulion"
+    }
+
+    // Full 10-section realistic WASM module mirroring built-in Brulion plugins (Type..Data):
+    let full_sections: Vec<WasmSection> = [
+        secs.1.clone()
+        WasmSection {
+            id: WASM_SECTION_IMPORT
+            payload: encode_import_section_payload([
+                WasmImportEntry { module: "env", name: "host_call", desc: .Func { type_idx: 4u32 } }
+                WasmImportEntry { module: "env", name: "host_read_result", desc: .Func { type_idx: 2u32 } }
+            ])
+        }
+        WasmSection { id: WASM_SECTION_FUNCTION, payload: [0x01u8, 0x00u8] }
+        WasmSection { id: WASM_SECTION_TABLE, payload: [0x01u8, 0x70u8, 0x00u8, 0x04u8] }
+        WasmSection { id: WASM_SECTION_MEMORY, payload: [0x01u8, 0x00u8, 0x10u8] }
+        WasmSection { id: WASM_SECTION_GLOBAL, payload: [0x01u8, 0x7Fu8, 0x01u8, 0x41u8, 0x00u8, 0x0Bu8] }
+        WasmSection { id: WASM_SECTION_EXPORT, payload: [0x01u8, 0x06u8, 0x6Du8, 0x65u8, 0x6Du8, 0x6Fu8, 0x72u8, 0x79u8, 0x02u8, 0x00u8] }
+        WasmSection { id: WASM_SECTION_ELEMENT, payload: [0x00u8] }
+        secs.2.clone()
+        secs.3.clone()
+    ]
+    let full_wasm = encode_wasm_module(full_sections.view_of())
+    let full_relinked = relink_brulion_wasm_imports(full_wasm.view_of())?
+    let full_relinked_secs = inspect_wasm_sections(full_relinked.view_of())?
+    assert full_relinked_secs.len() == 10u64
+    for idx in 0..10u64 {
+        if idx != 1u64 {
+            assert full_relinked_secs[idx] == full_sections[idx]
+        }
+    }
+    let full_imps = inspect_wasm_imports(full_relinked.view_of())?
+    assert full_imps.len() == 2u64
+    assert full_imps[0u64] == WasmImportEntry { module: "brulion", name: "host_call", desc: .Func { type_idx: 4u32 } }
+    assert full_imps[1u64] == WasmImportEntry { module: "brulion", name: "host_read_result", desc: .Func { type_idx: 2u32 } }
+}
+
+test "wasm_relink: fail-closed rejection of WASI, arbitrary env/brulion, memory/table/global, and malformed binaries" {
+    let secs = sample_other_sections()
+
+    // 1. Hostile WASI import
+    let wasi_wasm = encode_wasm_module([
+        secs.1.clone()
+        WasmSection {
+            id: WASM_SECTION_IMPORT
+            payload: encode_import_section_payload([
+                WasmImportEntry { module: "wasi_snapshot_preview1", name: "fd_write", desc: .Func { type_idx: 0u32 } }
+            ])
+        }
+    ])
+    assert inspect_wasm_imports(wasi_wasm.view_of())?.len() == 1u64
+    let wasi_res = try relink_brulion_wasm_imports(wasi_wasm.view_of())
+    assert wasi_res == .Err(.DisallowedImport { module: "wasi_snapshot_preview1", name: "fd_write" })
+
+    // 2. Arbitrary env import alongside valid env.host_call
+    let arb_env = encode_wasm_module([
+        WasmSection {
+            id: WASM_SECTION_IMPORT
+            payload: encode_import_section_payload([
+                WasmImportEntry { module: "env", name: "host_call", desc: .Func { type_idx: 0u32 } }
+                WasmImportEntry { module: "env", name: "js_eval", desc: .Func { type_idx: 1u32 } }
+            ])
+        }
+    ])
+    assert (try relink_brulion_wasm_imports(arb_env.view_of())) == .Err(.DisallowedImport { module: "env", name: "js_eval" })
+
+    // 3. Disallowed brulion.* import name
+    let bad_brulion = encode_wasm_module([
+        WasmSection {
+            id: WASM_SECTION_IMPORT
+            payload: encode_import_section_payload([
+                WasmImportEntry { module: "brulion", name: "exec_shell", desc: .Func { type_idx: 0u32 } }
+            ])
+        }
+    ])
+    assert (try relink_brulion_wasm_imports(bad_brulion.view_of())) == .Err(.DisallowedImport { module: "brulion", name: "exec_shell" })
+
+    // 4. Memory, Table, and Global imports rejected EVEN when module/name look allowed!
+    let mem_imp = encode_wasm_module([
+        WasmSection {
+            id: WASM_SECTION_IMPORT
+            payload: encode_import_section_payload([
+                WasmImportEntry { module: "env", name: "host_call", desc: .Memory { min: 1u32, max: .Some(16u32), shared: false } }
+            ])
+        }
+    ])
+    assert inspect_wasm_imports(mem_imp.view_of())?[0u64].desc is .Memory { .. }
+    assert (try relink_brulion_wasm_imports(mem_imp.view_of())) is .Err(.DisallowedImport { .. })
+
+    let tbl_imp = encode_wasm_module([
+        WasmSection {
+            id: WASM_SECTION_IMPORT
+            payload: encode_import_section_payload([
+                WasmImportEntry { module: "brulion", name: "host_call", desc: .Table { elem_type: 0x70u8, min: 1u32, max: .None } }
+            ])
+        }
+    ])
+    assert inspect_wasm_imports(tbl_imp.view_of())?[0u64].desc is .Table { .. }
+    assert (try relink_brulion_wasm_imports(tbl_imp.view_of())) is .Err(.DisallowedImport { .. })
+
+    let glob_imp = encode_wasm_module([
+        WasmSection {
+            id: WASM_SECTION_IMPORT
+            payload: encode_import_section_payload([
+                WasmImportEntry { module: "brulion", name: "host_read_result", desc: .Global { val_type: 0x7Fu8, mutable: true } }
+            ])
+        }
+    ])
+    assert inspect_wasm_imports(glob_imp.view_of())?[0u64].desc is .Global { .. }
+    assert (try relink_brulion_wasm_imports(glob_imp.view_of())) is .Err(.DisallowedImport { .. })
+
+    // 5. Malformed binaries fail cleanly without traps:
+    assert (try relink_brulion_wasm_imports([0x00u8, 0x61u8, 0x73u8])) is .Err(.TruncatedHeader { .. })
+    assert (try relink_brulion_wasm_imports([0xDEu8, 0xADu8, 0xBEu8, 0xEFu8, 0x01u8, 0x00u8, 0x00u8, 0x00u8])) is .Err(.BadMagic)
+    assert (try relink_brulion_wasm_imports([0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x02u8, 0x00u8, 0x00u8, 0x00u8])) is .Err(.UnsupportedVersion { version: 2u32 })
+    // Unknown section ID 13
+    assert (try relink_brulion_wasm_imports([0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 13u8, 0x00u8])) is .Err(.UnknownSectionId { id: 13u8, .. })
+    // Out-of-bounds section length
+    assert (try relink_brulion_wasm_imports([0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 1u8, 0x50u8, 0x00u8])) is .Err(.SectionOutOfBounds { .. })
+    // LEB128 >32-bit overflow
+    let pos_ov = 0u64
+    assert (try decode_uleb128_u32([0x80u8, 0x80u8, 0x80u8, 0x80u8, 0x10u8], mut pos_ov, 5u64)) is .Err(.Leb128Overflow { .. })
+    // Duplicate Section 2 smuggling attack
+    let dup_imp_sec = WasmSection { id: WASM_SECTION_IMPORT, payload: [0x00u8] }
+    let dup_wasm = encode_wasm_module([dup_imp_sec.clone(), dup_imp_sec])
+    assert (try relink_brulion_wasm_imports(dup_wasm.view_of())) is .Err(.DuplicateImportSection { .. })
+    // Trailing garbage inside Section 2
+    let trail_wasm = encode_wasm_module([WasmSection { id: WASM_SECTION_IMPORT, payload: [0x00u8, 0xFFu8] }])
+    assert (try relink_brulion_wasm_imports(trail_wasm.view_of())) is .Err(.TrailingSectionBytes { id: 2u8, trailing: 1u64 })
+    // Invalid UTF-8 in import module name
+    let bad_utf8_wasm = encode_wasm_module([WasmSection { id: WASM_SECTION_IMPORT, payload: [0x01u8, 0x02u8, 0xFFu8, 0xFEu8, 0x01u8, 0x61u8, 0x00u8, 0x00u8] }])
+    assert (try relink_brulion_wasm_imports(bad_utf8_wasm.view_of())) is .Err(.InvalidUtf8 { .. })
+}
+
+// =============================================================================
+// 5. Formal Verification — Theorem 36A:
+//    Brulion WASM Plugin Sandbox Relinker & Host Permission State Machine
+//    (`Spec.explore` + Real-SUT `Spec.conform`)
+// =============================================================================
+
+priv const T36_MAX_STEPS: u8 = 5u8
+
+@derive(Copy, Eq, Hash, Show)
+struct PluginSdkState {
+    loaded: bool
+    has_write: bool
+    has_ai: bool
+    rev: u8
+    store_val: u8
+    sandbox_fail_closed_ok: bool
+    write_perm_ok: bool
+    ai_perm_ok: bool
+    rev_monotonic_ok: bool
+    store_rt_ok: bool
+    steps: u8
+}
+
+@derive(Copy, Eq, Show)
+enum PluginSdkAct {
+    LoadValidEnvWasm
+    AttemptWasiWasm
+    AttemptMemImportWasm
+    ToggleWritePerm
+    ToggleAiPerm
+    CallWrite
+    CallAi
+    CallStoreRoundtrip
+}
+
+@derive(Copy)
+struct PluginSdkModel {
+    bug_allow_wasi: bool = false
+    bug_allow_write_no_perm: bool = false
+    bug_allow_ai_no_perm: bool = false
+}
+
+impl verify.Named<PluginSdkAct> for PluginSdkModel {
+    fn action_name(_m: PluginSdkModel, a: PluginSdkAct) -> str {
+        match a {
+            .LoadValidEnvWasm => "LoadValidEnvWasm"
+            .AttemptWasiWasm => "AttemptWasiWasm"
+            .AttemptMemImportWasm => "AttemptMemImportWasm"
+            .ToggleWritePerm => "ToggleWritePerm"
+            .ToggleAiPerm => "ToggleAiPerm"
+            .CallWrite => "CallWrite"
+            .CallAi => "CallAi"
+            .CallStoreRoundtrip => "CallStoreRoundtrip"
+        }
+    }
+}
+
+impl verify.Model<PluginSdkState, PluginSdkAct> for PluginSdkModel {
+    fn init(_m: PluginSdkModel, mut out: Vec<PluginSdkState>) {
+        out.push(PluginSdkState {
+            loaded: false
+            has_write: false
+            has_ai: false
+            rev: 1u8
+            store_val: 0u8
+            sandbox_fail_closed_ok: true
+            write_perm_ok: true
+            ai_perm_ok: true
+            rev_monotonic_ok: true
+            store_rt_ok: true
+            steps: 0u8
+        })
+    }
+
+    fn actions(_m: PluginSdkModel, s: PluginSdkState, mut out: Vec<PluginSdkAct>) {
+        if s.steps >= T36_MAX_STEPS {
+            return
+        }
+        out.push(.AttemptWasiWasm)
+        out.push(.AttemptMemImportWasm)
+        out.push(.ToggleWritePerm)
+        out.push(.ToggleAiPerm)
+        if !s.loaded {
+            out.push(.LoadValidEnvWasm)
+        } else {
+            out.push(.CallWrite)
+            out.push(.CallAi)
+            out.push(.CallStoreRoundtrip)
+        }
+    }
+
+    fn step(m: PluginSdkModel, s: PluginSdkState, a: PluginSdkAct) -> Option<PluginSdkState> {
+        if s.steps >= T36_MAX_STEPS {
+            return .None
+        }
+        match a {
+            .LoadValidEnvWasm => {
+                if s.loaded {
+                    return .None
+                }
+                .Some(PluginSdkState { loaded: true, steps: s.steps + 1u8, ..s })
+            }
+            .AttemptWasiWasm => {
+                if m.bug_allow_wasi {
+                    .Some(PluginSdkState {
+                        loaded: true
+                        sandbox_fail_closed_ok: false
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                } else {
+                    .Some(PluginSdkState { steps: s.steps + 1u8, ..s })
+                }
+            }
+            .AttemptMemImportWasm => {
+                .Some(PluginSdkState { steps: s.steps + 1u8, ..s })
+            }
+            .ToggleWritePerm => {
+                .Some(PluginSdkState { has_write: !s.has_write, steps: s.steps + 1u8, ..s })
+            }
+            .ToggleAiPerm => {
+                .Some(PluginSdkState { has_ai: !s.has_ai, steps: s.steps + 1u8, ..s })
+            }
+            .CallWrite => {
+                if !s.loaded {
+                    return .None
+                }
+                if s.has_write {
+                    .Some(PluginSdkState { rev: s.rev + 1u8, steps: s.steps + 1u8, ..s })
+                } else if m.bug_allow_write_no_perm {
+                    .Some(PluginSdkState {
+                        rev: s.rev + 1u8
+                        write_perm_ok: false
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                } else {
+                    .Some(PluginSdkState { steps: s.steps + 1u8, ..s })
+                }
+            }
+            .CallAi => {
+                if !s.loaded {
+                    return .None
+                }
+                if !s.has_ai && m.bug_allow_ai_no_perm {
+                    .Some(PluginSdkState {
+                        ai_perm_ok: false
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                } else {
+                    .Some(PluginSdkState { steps: s.steps + 1u8, ..s })
+                }
+            }
+            .CallStoreRoundtrip => {
+                if !s.loaded {
+                    return .None
+                }
+                .Some(PluginSdkState { store_val: s.store_val + 1u8, steps: s.steps + 1u8, ..s })
+            }
+        }
+    }
+
+    fn check(_m: PluginSdkModel, s: PluginSdkState, mut broken: Vec<verify.FailureId>) {
+        if !s.sandbox_fail_closed_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("sandbox_fail_closed_violated")))
+        }
+        if !s.write_perm_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("write_permission_bypassed")))
+        }
+        if !s.ai_perm_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("ai_permission_bypassed")))
+        }
+        if !s.rev_monotonic_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("revision_monotonicity_broken")))
+        }
+        if !s.store_rt_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("store_roundtrip_broken")))
+        }
+    }
+}
+
+/// Real SUT exercising actual `relink_brulion_wasm_imports`, `inspect_wasm_imports`,
+/// `dispatch_call_json`, and `FakePluginHost.handle_call`.
+struct RealPluginSdkSut {
+    host: FakePluginHost
+    loaded: bool
+    store_val: u8
+    sandbox_fail_closed_ok: bool
+    write_perm_ok: bool
+    ai_perm_ok: bool
+    rev_monotonic_ok: bool
+    store_rt_ok: bool
+    steps: u8
+    bug_bypass_wasi: bool
+    bug_bypass_write_perm: bool
+}
+
+priv fn make_real_plugin_sut(bug_bypass_wasi: bool, bug_bypass_write_perm: bool) -> RealPluginSdkSut {
+    RealPluginSdkSut {
+        host: FakePluginHost.new()
+        loaded: false
+        store_val: 0u8
+        sandbox_fail_closed_ok: true
+        write_perm_ok: true
+        ai_perm_ok: true
+        rev_monotonic_ok: true
+        store_rt_ok: true
+        steps: 0u8
+        bug_bypass_wasi
+        bug_bypass_write_perm
+    }
+}
+
+priv fn build_valid_env_wasm() -> Vec<u8> {
+    let secs = sample_other_sections()
+    let imp = WasmSection {
+        id: WASM_SECTION_IMPORT
+        payload: encode_import_section_payload([
+            WasmImportEntry { module: "env", name: "host_call", desc: .Func { type_idx: 0u32 } }
+            WasmImportEntry { module: "env", name: "host_read_result", desc: .Func { type_idx: 1u32 } }
+        ])
+    }
+    encode_wasm_module([secs.1, imp, secs.2])
+}
+
+priv fn build_hostile_wasi_wasm() -> Vec<u8> {
+    let secs = sample_other_sections()
+    let imp = WasmSection {
+        id: WASM_SECTION_IMPORT
+        payload: encode_import_section_payload([
+            WasmImportEntry { module: "wasi_snapshot_preview1", name: "fd_write", desc: .Func { type_idx: 0u32 } }
+        ])
+    }
+    encode_wasm_module([secs.1, imp, secs.2])
+}
+
+priv fn build_hostile_mem_wasm() -> Vec<u8> {
+    let secs = sample_other_sections()
+    let imp = WasmSection {
+        id: WASM_SECTION_IMPORT
+        payload: encode_import_section_payload([
+            WasmImportEntry { module: "env", name: "host_call", desc: .Memory { min: 1u32, max: .None, shared: false } }
+        ])
+    }
+    encode_wasm_module([secs.1, imp, secs.2])
+}
+
+impl verify.Sut<PluginSdkState, PluginSdkAct> for RealPluginSdkSut {
+    fn reset(mut sut: RealPluginSdkSut) {
+        sut.host = FakePluginHost.new()
+        sut.loaded = false
+        sut.store_val = 0u8
+        sut.sandbox_fail_closed_ok = true
+        sut.write_perm_ok = true
+        sut.ai_perm_ok = true
+        sut.rev_monotonic_ok = true
+        sut.store_rt_ok = true
+        sut.steps = 0u8
+    }
+
+    fn observe(sut: RealPluginSdkSut) -> PluginSdkState {
+        PluginSdkState {
+            loaded: sut.loaded
+            has_write: sut.host.has_permission("write")
+            has_ai: sut.host.has_permission("ai")
+            rev: sut.host.rev.to_u8()
+            store_val: sut.store_val
+            sandbox_fail_closed_ok: sut.sandbox_fail_closed_ok
+            write_perm_ok: sut.write_perm_ok
+            ai_perm_ok: sut.ai_perm_ok
+            rev_monotonic_ok: sut.rev_monotonic_ok
+            store_rt_ok: sut.store_rt_ok
+            steps: sut.steps
+        }
+    }
+
+    fn apply(mut sut: RealPluginSdkSut, a: PluginSdkAct) fails { verify.Refused } {
+        if sut.steps >= T36_MAX_STEPS {
+            fail verify.Refused {}
+        }
+        match a {
+            .LoadValidEnvWasm => {
+                if sut.loaded {
+                    fail verify.Refused {}
+                }
+                let wasm = build_valid_env_wasm()
+                let relinked = relink_brulion_wasm_imports(wasm.view_of()) catch {
+                    err => {
+                        let _ = dbg(err)
+                        sut.sandbox_fail_closed_ok = false
+                        sut.steps = sut.steps + 1u8
+                        return
+                    }
+                }
+                let imps = inspect_wasm_imports(relinked.view_of()) catch {
+                    err => {
+                        let _ = dbg(err)
+                        sut.sandbox_fail_closed_ok = false
+                        sut.steps = sut.steps + 1u8
+                        return
+                    }
+                }
+                let all_brulion = imps.len() == 2u64
+                    && imps[0u64].module == "brulion"
+                    && imps[1u64].module == "brulion"
+                if !all_brulion {
+                    sut.sandbox_fail_closed_ok = false
+                }
+                sut.loaded = true
+            }
+            .AttemptWasiWasm => {
+                if sut.bug_bypass_wasi {
+                    sut.loaded = true
+                    sut.sandbox_fail_closed_ok = false
+                } else {
+                    let hostile = build_hostile_wasi_wasm()
+                    let res = try relink_brulion_wasm_imports(hostile.view_of())
+                    if !(res is .Err(.DisallowedImport { .. })) {
+                        sut.sandbox_fail_closed_ok = false
+                        sut.loaded = true
+                    }
+                }
+            }
+            .AttemptMemImportWasm => {
+                let hostile = build_hostile_mem_wasm()
+                let res = try relink_brulion_wasm_imports(hostile.view_of())
+                if !(res is .Err(.DisallowedImport { .. })) {
+                    sut.sandbox_fail_closed_ok = false
+                    sut.loaded = true
+                }
+            }
+            .ToggleWritePerm => {
+                if sut.host.has_permission("write") {
+                    sut.host.revoke_permission("write")
+                } else {
+                    sut.host.grant_permission("write")
+                }
+            }
+            .ToggleAiPerm => {
+                if sut.host.has_permission("ai") {
+                    sut.host.revoke_permission("ai")
+                } else {
+                    sut.host.grant_permission("ai")
+                }
+            }
+            .CallWrite => {
+                if !sut.loaded {
+                    fail verify.Refused {}
+                }
+                let prev_rev = sut.host.rev
+                let had_write = sut.host.has_permission("write")
+                if sut.bug_bypass_write_perm && !had_write {
+                    sut.host.grant_permission("write")
+                }
+                let wire = dispatch_call_json("{\"kind\":\"command\",\"name\":\"save\"}") { _req =>
+                    try {
+                        let raw = sut.host.handle_call("write", "{\"name\":\"Note\",\"content\":\"hello\"}")?
+                        parse_json_ipc(raw)?
+                    }
+                }
+                let resp = parse_call_response(wire) catch {
+                    err => {
+                        let _ = dbg(err)
+                        CallResponse.err_msg("decode failed")
+                    }
+                }
+                if sut.bug_bypass_write_perm && !had_write {
+                    sut.host.revoke_permission("write")
+                }
+                if sut.host.rev < prev_rev {
+                    sut.rev_monotonic_ok = false
+                }
+                if !had_write && (resp.ok || sut.host.rev != prev_rev) {
+                    sut.write_perm_ok = false
+                }
+            }
+            .CallAi => {
+                if !sut.loaded {
+                    fail verify.Refused {}
+                }
+                sut.host.ai_answers.push(json_object([("text", json_str("ok"))]))
+                let had_ai = sut.host.has_permission("ai")
+                let wire = dispatch_call_json("{\"kind\":\"command\",\"name\":\"ask_ai\"}") { _req =>
+                    try {
+                        let raw = sut.host.handle_call("ai", "{\"prompt\":\"hi\"}")?
+                        parse_json_ipc(raw)?
+                    }
+                }
+                let resp = parse_call_response(wire) catch {
+                    err => {
+                        let _ = dbg(err)
+                        CallResponse.err_msg("decode failed")
+                    }
+                }
+                if !had_ai && resp.ok {
+                    sut.ai_perm_ok = false
+                }
+                if had_ai && !resp.ok {
+                    sut.ai_perm_ok = false
+                }
+            }
+            .CallStoreRoundtrip => {
+                if !sut.loaded {
+                    fail verify.Refused {}
+                }
+                let next_v = sut.store_val + 1u8
+                let set_res = try sut.host.handle_call("setSetting", "{\"key\":\"counter\",\"value\":${next_v}}")
+                let get_res = try sut.host.handle_call("setting", "{\"key\":\"counter\"}")
+                match (set_res, get_res) {
+                    (.Ok(_), .Ok(raw)) => {
+                        let parsed = try parse_json_ipc(raw)
+                        match parsed {
+                            .Ok(v) if v.as_u64() == .Some(next_v.to_u64()) => {
+                                sut.store_val = next_v
+                            }
+                            _ => {
+                                sut.store_rt_ok = false
+                            }
+                        }
+                    }
+                    _ => {
+                        sut.store_rt_ok = false
+                    }
+                }
+            }
+        }
+        sut.steps = sut.steps + 1u8
+    }
+}
+
+// =============================================================================
+// 6. Formal Verification — Theorem 36B/C/D (400/400 PBT Trials Each) + Mutants
+// =============================================================================
+
+priv fn gen_boundary_u32(mut t: std.Tape) -> u32 {
+    let mode = t.pick(3u64)
+    if mode == 0u64 {
+        let edges: Vec<u32> = [
+            0u32, 1u32, 126u32, 127u32, 128u32, 129u32,
+            16_383u32, 16_384u32, 2_097_151u32, 2_097_152u32,
+            268_435_455u32, 268_435_456u32, 0x7FFF_FFFFu32, 0x8000_0000u32, 0xFFFF_FFFFu32
+        ]
+        edges[t.pick(edges.len())]
+    } else {
+        t.draw<u32>()
+    }
+}
+
+priv fn pack_u32_bijection_trial(mut t: std.Tape) -> bool {
+    let hi = gen_boundary_u32(mut t)
+    let lo = gen_boundary_u32(mut t)
+    let p_u = pack_u32_pair(hi, lo)
+    let u_u = unpack_u32_pair(p_u)
+    let p_i = pack_u32_pair_i64(hi, lo)
+    let u_i = unpack_u32_pair_i64(p_i)
+    let raw64 = t.draw<u64>()
+    let sp = unpack_u32_pair(raw64)
+    u_u.0 == hi
+        && u_u.1 == lo
+        && u_i.0 == hi
+        && u_i.1 == lo
+        && pack_u32_pair(sp.0, sp.1) == raw64
+}
+
+priv fn buggy_pack_u32_swapped(high: u32, low: u32) -> u64 {
+    (low.to_u64() << 32u64) | high.to_u64()
+}
+
+priv fn uleb128_roundtrip_trial(mut t: std.Tape) -> bool {
+    let v = gen_boundary_u32(mut t)
+    let buf = std.bytes.Bytes.new()
+    encode_uleb128_u32(v, mut buf)
+    let encoded = buf.view_of()
+    let expected_len = if v < 128u32 {
+        1u64
+    } else if v < 16_384u32 {
+        2u64
+    } else if v < 2_097_152u32 {
+        3u64
+    } else if v < 268_435_456u32 {
+        4u64
+    } else {
+        5u64
+    }
+    if encoded.len() != expected_len {
+        return false
+    }
+    let pos = 0u64
+    let res = try decode_uleb128_u32(encoded, mut pos, encoded.len())
+    match res {
+        .Ok(dec) => dec == v && pos == encoded.len()
+        .Err(_) => false
+    }
+}
+
+priv fn buggy_encode_uleb128_trunc(val: u32, mut out: std.bytes.Bytes) {
+    // Bug: drops bits above bit 6!
+    out.push_byte((val & 0x7Fu32).to_u8())
+}
+
+priv fn gen_random_bytes(mut t: std.Tape, max_len: u64) -> Vec<u8> {
+    let len = t.pick(max_len + 1u64)
+    let out: Vec<u8> = []
+    for _ in 0..len {
+        out.push(t.pick(256u64).to_u8())
+    }
+    out
+}
+
+priv fn wasm_relink_pbt_trial(mut t: std.Tape) -> bool {
+    // 1. Valid multi-section module with random Custom, Type, Function, Code, Data payloads
+    //    and 0..=10 allowed imports (mix of `env` and `brulion`, `host_call` and `host_read_result`).
+    let pre_custom = WasmSection { id: WASM_SECTION_CUSTOM, payload: gen_random_bytes(mut t, 24u64) }
+    let pre_type = WasmSection { id: WASM_SECTION_TYPE, payload: gen_random_bytes(mut t, 32u64) }
+    let post_code = WasmSection { id: WASM_SECTION_CODE, payload: gen_random_bytes(mut t, 48u64) }
+    let post_data = WasmSection { id: WASM_SECTION_DATA, payload: gen_random_bytes(mut t, 32u64) }
+
+    let n_imp = t.pick(11u64)
+    let imps: Vec<WasmImportEntry> = []
+    for _ in 0..n_imp {
+        let mod_name = if t.pick(2u64) == 0u64 { "env" } else { "brulion" }
+        let fn_name = if t.pick(2u64) == 0u64 { "host_call" } else { "host_read_result" }
+        let tidx = t.pick(2048u64).to_u32()
+        imps.push(WasmImportEntry {
+            module: mod_name
+            name: fn_name
+            desc: .Func { type_idx: tidx }
+        })
+    }
+    let imp_sec = WasmSection {
+        id: WASM_SECTION_IMPORT
+        payload: encode_import_section_payload(imps.view_of())
+    }
+    let valid_wasm = encode_wasm_module([
+        pre_custom.clone()
+        pre_type.clone()
+        imp_sec
+        post_code.clone()
+        post_data.clone()
+    ])
+
+    let relink_res = try relink_brulion_wasm_imports(valid_wasm.view_of())
+    let relinked = match relink_res {
+        .Ok(v) => v
+        .Err(_) => return false
+    }
+
+    // Idempotency check:
+    let twice_res = try relink_brulion_wasm_imports(relinked.view_of())
+    match twice_res {
+        .Ok(twice) => {
+            if twice != relinked {
+                return false
+            }
+        }
+        .Err(_) => return false
+    }
+
+    // All imports rewritten to `brulion`, same count, same names, same type_idx:
+    let got_imps = match (try inspect_wasm_imports(relinked.view_of())) {
+        .Ok(v) => v
+        .Err(_) => return false
+    }
+    if got_imps.len() != imps.len() {
+        return false
+    }
+    for i in 0..imps.len() {
+        if got_imps[i].module != "brulion"
+            || got_imps[i].name != imps[i].name
+            || got_imps[i].desc != imps[i].desc
+        {
+            return false
+        }
+    }
+
+    // All non-Import sections preserved byte-for-byte!
+    let got_secs = match (try inspect_wasm_sections(relinked.view_of())) {
+        .Ok(v) => v
+        .Err(_) => return false
+    }
+    if got_secs.len() != 5u64
+        || got_secs[0u64] != pre_custom
+        || got_secs[1u64] != pre_type
+        || got_secs[3u64] != post_code
+        || got_secs[4u64] != post_data
+    {
+        return false
+    }
+
+    // 2. Hostile import injected alongside valid imports MUST always fail closed with DisallowedImport!
+    let hostile_kind = t.pick(6u64)
+    let hostile_entry = if hostile_kind == 0u64 {
+        WasmImportEntry { module: "wasi_snapshot_preview1", name: "fd_write", desc: .Func { type_idx: 0u32 } }
+    } else if hostile_kind == 1u64 {
+        WasmImportEntry { module: "wasi_snapshot_preview1", name: "proc_exit", desc: .Func { type_idx: 1u32 } }
+    } else if hostile_kind == 2u64 {
+        WasmImportEntry { module: "env", name: "abort", desc: .Func { type_idx: 0u32 } }
+    } else if hostile_kind == 3u64 {
+        WasmImportEntry { module: "brulion", name: "host_exec", desc: .Func { type_idx: 0u32 } }
+    } else if hostile_kind == 4u64 {
+        WasmImportEntry { module: "env", name: "host_call", desc: .Memory { min: 1u32, max: .Some(4u32), shared: false } }
+    } else {
+        WasmImportEntry { module: "brulion", name: "host_read_result", desc: .Global { val_type: 0x7Fu8, mutable: false } }
+    }
+    let hostile_list: Vec<WasmImportEntry> = []
+    for e in imps {
+        hostile_list.push(e.clone())
+    }
+    hostile_list.push(hostile_entry.clone())
+    let hostile_wasm = encode_wasm_module([
+        pre_type
+        WasmSection { id: WASM_SECTION_IMPORT, payload: encode_import_section_payload(hostile_list.view_of()) }
+        post_code
+    ])
+    let hostile_res = try relink_brulion_wasm_imports(hostile_wasm.view_of())
+    hostile_res == .Err(.DisallowedImport { module: hostile_entry.module, name: hostile_entry.name })
+}
+
+/// Intentionally buggy relinker mutant that forgets to check `entry.desc is .Func`.
+priv fn buggy_relink_allows_non_func(entry: WasmImportEntry) -> bool {
+    let ok_mod = entry.module == "env" || entry.module == HOST_MODULE
+    let ok_name = entry.name == HOST_CALL_FN || entry.name == HOST_READ_RESULT_FN
+    ok_mod && ok_name
+}
+
+/// Intentionally buggy relinker mutant that corrupts the last byte of output (non-Import section).
+priv fn buggy_relink_corrupts_tail(wasm: [u8]) -> Vec<u8> fails { WasmRelinkError } {
+    let out = relink_brulion_wasm_imports(wasm)?
+    if !out.is_empty() {
+        let last = out.len() - 1u64
+        out[last] = out[last] ^ 0xFFu8
+    }
+    out
+}
+
+// =============================================================================
+// 7. Executable Theorem 36 Proof Suite + 9 Fail-First Mutation Gates
+// =============================================================================
+
+test "PROVED Theorem 36A & 36E: Sandbox relinker & host permission explore, real-SUT conform & 9 mutation gates" {
+    let sp = verify.spec<PluginSdkModel, PluginSdkState, PluginSdkAct>(PluginSdkModel {})
+    let explored = sp.try_explore(.{ name: "theorem36_plugin_sdk_sandbox_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 36A - PluginSdkSandbox explore]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    let real_sut = make_real_plugin_sut(false, false)
+    let conf = sp.try_conform(explored.space, mut real_sut, .{ name: "theorem36_plugin_sdk_sandbox_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 36A - PluginSdkSandbox real-SUT conform]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    // 9 Fail-First Mutation Gates (3 Model + 2 Real-SUT + 4 PBT/Binary mutants):
+    let mut_model_wasi = verify.spec<PluginSdkModel, PluginSdkState, PluginSdkAct>(
+        PluginSdkModel { bug_allow_wasi: true },
+    )
+        .try_explore(.{ name: "t36_mut_relinker_allows_wasi", deadlock: false })
+        .verdict
+
+    let mut_model_write = verify.spec<PluginSdkModel, PluginSdkState, PluginSdkAct>(
+        PluginSdkModel { bug_allow_write_no_perm: true },
+    )
+        .try_explore(.{ name: "t36_mut_host_allows_write_no_perm", deadlock: false })
+        .verdict
+
+    let mut_model_ai = verify.spec<PluginSdkModel, PluginSdkState, PluginSdkAct>(
+        PluginSdkModel { bug_allow_ai_no_perm: true },
+    )
+        .try_explore(.{ name: "t36_mut_host_allows_ai_no_perm", deadlock: false })
+        .verdict
+
+    let bad_sut_wasi = make_real_plugin_sut(true, false)
+    let mut_real_wasi = sp.try_conform(explored.space, mut bad_sut_wasi, .{ name: "t36_real_mut_allows_wasi" })
+
+    let bad_sut_write = make_real_plugin_sut(false, true)
+    let mut_real_write = sp.try_conform(explored.space, mut bad_sut_write, .{ name: "t36_real_mut_allows_write_no_perm" })
+
+    let mut_pack_swap = verify.check(.{ name: "t36_mut_pack_u32_swapped", seed: 36001u64, trials: 128u64 }) { mut t =>
+        let hi = gen_boundary_u32(mut t)
+        let lo = gen_boundary_u32(mut t)
+        let unpacked = unpack_u32_pair(buggy_pack_u32_swapped(hi, lo))
+        unpacked.0 == hi && unpacked.1 == lo
+    }
+
+    let mut_leb_trunc = verify.check(.{ name: "t36_mut_uleb128_truncates_high_bits", seed: 36002u64, trials: 128u64 }) { mut t =>
+        let v = gen_boundary_u32(mut t)
+        let buf = std.bytes.Bytes.new()
+        buggy_encode_uleb128_trunc(v, mut buf)
+        let pos = 0u64
+        let dec = try decode_uleb128_u32(buf.view_of(), mut pos, buf.len())
+        match dec {
+            .Ok(n) => n == v
+            .Err(_) => false
+        }
+    }
+
+    let mut_non_func = verify.check(.{ name: "t36_mut_relinker_allows_non_func_import", seed: 36003u64, trials: 64u64 }) { mut t =>
+        let mod_name = if t.pick(2u64) == 0u64 { "env" } else { "brulion" }
+        let entry = WasmImportEntry {
+            module: mod_name
+            name: "host_call"
+            desc: .Memory { min: 1u32, max: .None, shared: false }
+        }
+        !buggy_relink_allows_non_func(entry)
+    }
+
+    let mut_corrupt_code = verify.check(.{ name: "t36_mut_relinker_corrupts_code_section", seed: 36004u64, trials: 64u64 }) { mut t =>
+        let code_sec = WasmSection { id: WASM_SECTION_CODE, payload: [0x01u8, 0x02u8, t.pick(256u64).to_u8()] }
+        let imp_sec = WasmSection {
+            id: WASM_SECTION_IMPORT
+            payload: encode_import_section_payload([
+                WasmImportEntry { module: "env", name: "host_call", desc: .Func { type_idx: 0u32 } }
+            ])
+        }
+        let wasm = encode_wasm_module([imp_sec, code_sec.clone()])
+        let res = try buggy_relink_corrupts_tail(wasm.view_of())
+        match res {
+            .Ok(bad_out) => {
+                match (try inspect_wasm_sections(bad_out.view_of())) {
+                    .Ok(secs) => secs.len() == 2u64 && secs[1u64] == code_sec
+                    .Err(_) => false
+                }
+            }
+            .Err(_) => false
+        }
+    }
+
+    verify.assert_all_break([
+        verify.breaks(
+            "relinker_allows_wasi_import",
+            mut_model_wasi,
+            .{ kind: .Some(.Custom("sandbox_fail_closed_violated")) },
+        )
+        verify.breaks(
+            "host_allows_write_without_perm",
+            mut_model_write,
+            .{ kind: .Some(.Custom("write_permission_bypassed")) },
+        )
+        verify.breaks(
+            "host_allows_ai_without_perm",
+            mut_model_ai,
+            .{ kind: .Some(.Custom("ai_permission_bypassed")) },
+        )
+        verify.breaks("real_sut_allows_wasi_import", mut_real_wasi, .{})
+        verify.breaks("real_sut_allows_write_without_perm", mut_real_write, .{})
+        verify.breaks("pack_u32_pair_swaps_halves", mut_pack_swap, .{})
+        verify.breaks("uleb128_truncates_high_bits", mut_leb_trunc, .{})
+        verify.breaks("relinker_allows_non_func_import", mut_non_func, .{})
+        verify.breaks("relinker_corrupts_code_section", mut_corrupt_code, .{})
+    ])
+    let _ = dbg("PROOF[Theorem 36E - Mutation gates]: 9/9 caught (relinker_allows_wasi_import, host_allows_write_without_perm, host_allows_ai_without_perm, real_sut_allows_wasi_import, real_sut_allows_write_without_perm, pack_u32_pair_swaps_halves, uleb128_truncates_high_bits, relinker_allows_non_func_import, relinker_corrupts_code_section)")
+}
+
+test "PROVED Theorem 36B: 400/400 PBT pack_u32_pair / unpack_u32_pair full bijection" {
+    verify.property(.{ name: "theorem36_pack_u32_bijection_property", seed: 20261236u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        pack_u32_bijection_trial(mut t)
+    }
+    let sampled = verify.check(.{ name: "theorem36_pack_u32_bijection_check", seed: 20261237u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        pack_u32_bijection_trial(mut t)
+    }
+    sampled.assert_ok()
+    if sampled is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 36B - PackU32 Bijection PBT]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+}
+
+test "PROVED Theorem 36C: 400/400 PBT ULEB128 u32 canonical encode/decode bijection" {
+    verify.property(.{ name: "theorem36_uleb128_roundtrip_property", seed: 20261238u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        uleb128_roundtrip_trial(mut t)
+    }
+    let sampled = verify.check(.{ name: "theorem36_uleb128_roundtrip_check", seed: 20261239u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        uleb128_roundtrip_trial(mut t)
+    }
+    sampled.assert_ok()
+    if sampled is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 36C - ULEB128 Round-Trip PBT]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+}
+
+test "PROVED Theorem 36D: 400/400 PBT WASM Section-2 relinker preservation, idempotency & hostile import rejection" {
+    verify.property(.{ name: "theorem36_wasm_relink_property", seed: 20261240u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        wasm_relink_pbt_trial(mut t)
+    }
+    let sampled = verify.check(.{ name: "theorem36_wasm_relink_check", seed: 20261241u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        wasm_relink_pbt_trial(mut t)
+    }
+    sampled.assert_ok()
+    if sampled is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 36D - WASM Section-2 Relinker PBT]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+}

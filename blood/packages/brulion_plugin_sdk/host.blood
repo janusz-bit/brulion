@@ -1,0 +1,1584 @@
+namespace brulion_plugin_sdk
+
+// =============================================================================
+// Pure-Blood `PluginHost` Service + Ergonomic `brulion.*` / `brulion.app.*` API
+// 1:1 parity with `plugins/brulion-plugin-sdk/src/brulion.rs` and
+// `rust/crates/brulion-wasm-plugins/src/host_dispatch.rs`.
+// =============================================================================
+
+/// Pure-Blood host bridge service (`caps: []`).
+/// Native tests provide `FakePluginHostLayer`; WASM guests bind `brulion.host_call`.
+pub service PluginHost {
+    fn call(op: str, args_json: str) -> str fails { PluginError };
+}
+
+/// Pure-Blood plugin guest service: a plugin layer implements `PluginGuest` and may declare
+/// `needs { PluginHost }` to call notebook/app host operations.
+pub service PluginGuest {
+    fn manifest() -> PluginManifest;
+    fn call(req: CallRequest) -> std.json.Value fails { PluginError };
+}
+
+/// Encodes the active `PluginGuest` manifest into canonical ABI v1 JSON.
+pub fn dispatch_guest_manifest_json() -> str needs { PluginGuest } {
+    encode_manifest(PluginGuest.manifest())
+}
+
+/// Parses `raw_req`, invokes `PluginGuest.call`, and encodes the canonical ABI v1 `CallResponse`.
+pub fn dispatch_guest_call_json(raw_req: str) -> str needs { PluginGuest } {
+    let resp = try {
+        let req = parse_call_request(raw_req)?
+        let val = PluginGuest.call(req)?
+        CallResponse.ok_value(move val)
+    } catch {
+        err => CallResponse.err_msg(err.message())
+    }
+    encode_call_response(resp)
+}
+
+/// Low-level typed JSON host invocation over `PluginHost`.
+pub fn call_host(op: str, args: std.json.Value) -> std.json.Value needs { PluginHost } fails { PluginError } {
+    let args_json = args.encode()
+    if args_json.len() > MAX_IPC_BYTES {
+        fail .PayloadTooLarge { size: args_json.len(), limit: MAX_IPC_BYTES }
+    }
+    let raw = PluginHost.call(op, args_json)?
+    if raw.is_empty() {
+        return std.json.Value.Null
+    }
+    parse_json_ipc(raw)?
+}
+
+/// Notification delivery result returned by `notify(...)`.
+@derive(Eq, Show)
+pub struct NotifyResult {
+    pub shown: bool
+    pub reason: str
+}
+
+/// AI completion reply returned by `ai(...)`.
+@derive(Eq, Show)
+pub struct AiReply {
+    pub text: str
+    pub raw: std.json.Value
+}
+
+// ---- Reading ----------------------------------------------------------------
+
+pub fn pages(filter: Option<std.json.Value>) -> Vec<str> needs { PluginHost } fails { PluginError } {
+    let args = filter ?? json_empty_object()
+    json_str_vec(call_host("pages", args)?)
+}
+
+pub fn page_info(name: str) -> Option<std.json.Value> needs { PluginHost } fails { PluginError } {
+    let v = call_host("page", json_object([("name", json_str(name))]))?
+    if v.is_null() { .None } else { .Some(move v) }
+}
+
+pub fn read(name: str) -> Option<str> needs { PluginHost } fails { PluginError } {
+    json_opt_str_result(call_host("read", json_object([("name", json_str(name))]))?)
+}
+
+pub fn blocks(query: std.json.Value) -> Vec<std.json.Value> needs { PluginHost } fails { PluginError } {
+    json_value_vec(call_host("blocks", query)?)
+}
+
+pub fn search(text: str, limit: Option<u64>) -> Vec<std.json.Value> needs { PluginHost } fails { PluginError } {
+    let entries: Vec<(str, std.json.Value)> = [("text", json_str(text))]
+    if limit is .Some(lim) {
+        entries.push(("limit", json_u64(lim)))
+    }
+    json_value_vec(call_host("search", json_object(move entries))?)
+}
+
+pub fn query(
+    source: str,
+    limit: Option<u64>,
+    offset: Option<u64>,
+) -> std.json.Value needs { PluginHost } fails { PluginError } {
+    let entries: Vec<(str, std.json.Value)> = [("source", json_str(source))]
+    if limit is .Some(lim) {
+        entries.push(("limit", json_u64(lim)))
+    }
+    if offset is .Some(off) {
+        entries.push(("offset", json_u64(off)))
+    }
+    call_host("query", json_object(move entries))?
+}
+
+pub fn lines(name: str) -> Option<Vec<std.json.Value>> needs { PluginHost } fails { PluginError } {
+    let v = call_host("lines", json_object([("name", json_str(name))]))?
+    if v.is_null() { .None } else { .Some(json_value_vec(v)) }
+}
+
+pub fn attachments() -> Vec<str> needs { PluginHost } fails { PluginError } {
+    json_str_vec(call_host("attachments", json_empty_object())?)
+}
+
+pub fn links() -> Vec<NoteLink> needs { PluginHost } fails { PluginError } {
+    let raw = call_host("links", json_empty_object())?
+    let items = json_value_vec(raw)
+    let out: Vec<NoteLink> = []
+    for item in move items {
+        if !item.is_object() {
+            fail .InvalidFieldType { field: "links[]", expected: "an object" }
+        }
+        let .Some(sv) = item.get_view("source") else {
+            fail .MissingField { field: "source" }
+        }
+        let .Some(source) = sv.as_str() else {
+            fail .InvalidFieldType { field: "source", expected: "a string" }
+        }
+        let .Some(tv) = item.get_view("target") else {
+            fail .MissingField { field: "target" }
+        }
+        let .Some(target) = tv.as_str() else {
+            fail .InvalidFieldType { field: "target", expected: "a string" }
+        }
+        let .Some(cv) = item.get_view("count") else {
+            fail .MissingField { field: "count" }
+        }
+        let .Some(count) = cv.as_u64() else {
+            fail .InvalidFieldType { field: "count", expected: "a non-negative integer" }
+        }
+        out.push(NoteLink { source, target, count })
+    }
+    out
+}
+
+pub fn revision() -> i64 needs { PluginHost } fails { PluginError } {
+    call_host("revision", json_empty_object())?.as_i64() ?? 0i64
+}
+
+pub fn check_extension(name: str, content: str) -> std.json.Value needs { PluginHost } fails { PluginError } {
+    call_host("checkExtension", json_object([
+        ("name", json_str(name))
+        ("text", json_str(content))
+    ]))?
+}
+
+pub fn data(name: str) -> std.json.Value needs { PluginHost } fails { PluginError } {
+    call_host("data", json_object([("name", json_str(name))]))?
+}
+
+pub fn data_key(name: str, key: str) -> std.json.Value needs { PluginHost } fails { PluginError } {
+    call_host("data", json_object([
+        ("name", json_str(name))
+        ("key", json_str(key))
+    ]))?
+}
+
+/// Queries task blocks across the notebook using the canonical `"blocks"` host operation.
+pub fn tasks(filter: Option<std.json.Value>) -> Vec<std.json.Value> needs { PluginHost } fails { PluginError } {
+    let all_blocks = blocks(filter ?? json_empty_object())?
+    let out: Vec<std.json.Value> = []
+    for blk in move all_blocks {
+        if blk.get_view("task") is .Some(tv) {
+            if tv.as_str() is .Some(st) && !st.is_empty() {
+                out.push(move blk)
+            }
+        }
+    }
+    out
+}
+
+// ---- Writing ----------------------------------------------------------------
+
+pub fn write(name: str, content: str) -> bool needs { PluginHost } fails { PluginError } {
+    call_host("write", json_object([
+        ("name", json_str(name))
+        ("content", json_str(content))
+    ]))?.as_bool() ?? true
+}
+
+pub fn append_to_journal(date_iso: str, markdown_text: str) needs { PluginHost } fails { PluginError } {
+    let _ = call_host("appendToJournal", json_object([
+        ("date", json_str(date_iso))
+        ("markdown", json_str(markdown_text))
+    ]))?
+}
+
+pub fn append_to_page(name: str, markdown_text: str) needs { PluginHost } fails { PluginError } {
+    let _ = call_host("appendToPage", json_object([
+        ("name", json_str(name))
+        ("markdown", json_str(markdown_text))
+    ]))?
+}
+
+/// Ergonomic alias for `append_to_page`.
+pub fn append(name: str, markdown_text: str) needs { PluginHost } fails { PluginError } {
+    append_to_page(name, markdown_text)?
+}
+
+/// Creates a new page strictly if it does not already exist (composes canonical `read` + `write`).
+pub fn create_page(name: str, content: str) -> bool needs { PluginHost } fails { PluginError } {
+    if read(name)? is .Some(_) {
+        fail .InvalidArgument { message: "page already exists: ${name}" }
+    }
+    write(name, content)?
+}
+
+/// Deletes a page by name via `"deletePage"`.
+pub fn delete_page(name: str) -> bool needs { PluginHost } fails { PluginError } {
+    call_host("deletePage", json_object([("name", json_str(name))]))?.as_bool() ?? false
+}
+
+pub fn replace_block(
+    reference: str,
+    content: str,
+    task: Option<str>,
+) -> str needs { PluginHost } fails { PluginError } {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("ref", json_str(reference))
+        ("text", json_str(content))
+    ]
+    if task is .Some(t) {
+        entries.push(("task", json_str(t)))
+    }
+    json_str_result(call_host("replaceBlock", json_object(move entries))?)
+}
+
+pub fn insert_block(
+    reference: str,
+    markdown_text: str,
+    placement: Option<str>,
+) -> str needs { PluginHost } fails { PluginError } {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("ref", json_str(reference))
+        ("markdown", json_str(markdown_text))
+    ]
+    if placement is .Some(w) {
+        entries.push(("where", json_str(w)))
+    }
+    json_str_result(call_host("insertBlock", json_object(move entries))?)
+}
+
+pub fn remove_block(reference: str) needs { PluginHost } fails { PluginError } {
+    let _ = call_host("removeBlock", json_object([("ref", json_str(reference))]))?
+}
+
+pub fn set_task(reference: str, status_str: str) -> str needs { PluginHost } fails { PluginError } {
+    json_str_result(call_host("setTask", json_object([
+        ("ref", json_str(reference))
+        ("status", json_str(status_str))
+    ]))?)
+}
+
+/// Updates or toggles a task block's status via canonical `"setTask"`.
+pub fn toggle_task(reference: str, status_str: str) -> str needs { PluginHost } fails { PluginError } {
+    set_task(reference, status_str)?
+}
+
+pub fn set_property(
+    reference: str,
+    key: str,
+    value: Option<str>,
+) -> str needs { PluginHost } fails { PluginError } {
+    let val = match value {
+        .Some(s) => json_str(s)
+        .None => json_null()
+    }
+    json_str_result(call_host("setProperty", json_object([
+        ("ref", json_str(reference))
+        ("key", json_str(key))
+        ("value", move val)
+    ]))?)
+}
+
+pub fn set_properties(
+    reference: str,
+    props: [(str, Option<str>)],
+) -> str needs { PluginHost } fails { PluginError } {
+    let arr: Vec<std.json.Value> = []
+    for p in props {
+        let v = match p.1 {
+            .Some(s) => json_str(s)
+            .None => json_null()
+        }
+        arr.push(json_array([json_str(p.0), move v]))
+    }
+    json_str_result(call_host("setProperties", json_object([
+        ("ref", json_str(reference))
+        ("props", json_array(move arr))
+    ]))?)
+}
+
+pub fn replace_line(reference: str, content: str) -> str needs { PluginHost } fails { PluginError } {
+    json_str_result(call_host("replaceLine", json_object([
+        ("ref", json_str(reference))
+        ("text", json_str(content))
+    ]))?)
+}
+
+pub fn insert_line(
+    reference: str,
+    content: str,
+    placement: Option<str>,
+) -> str needs { PluginHost } fails { PluginError } {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("ref", json_str(reference))
+        ("text", json_str(content))
+    ]
+    if placement is .Some(w) {
+        entries.push(("where", json_str(w)))
+    }
+    json_str_result(call_host("insertLine", json_object(move entries))?)
+}
+
+pub fn remove_line(reference: str) needs { PluginHost } fails { PluginError } {
+    let _ = call_host("removeLine", json_object([("ref", json_str(reference))]))?
+}
+
+// ---- Dates, Text, Helpers, Settings & Timers --------------------------------
+
+pub fn today() -> str needs { PluginHost } fails { PluginError } {
+    json_str_result(call_host("today", json_empty_object())?)
+}
+
+pub fn now() -> str needs { PluginHost } fails { PluginError } {
+    json_str_result(call_host("now", json_empty_object())?)
+}
+
+pub fn days_between(a: str, b: str) -> i64 needs { PluginHost } fails { PluginError } {
+    call_host("daysBetween", json_object([
+        ("a", json_str(a))
+        ("b", json_str(b))
+    ]))?.as_i64() ?? 0i64
+}
+
+pub fn add_days(date_iso: str, n: i64) -> str needs { PluginHost } fails { PluginError } {
+    json_str_result(call_host("addDays", json_object([
+        ("date", json_str(date_iso))
+        ("n", json_i64(n))
+    ]))?)
+}
+
+pub fn add_months(date_iso: str, n: i64) -> str needs { PluginHost } fails { PluginError } {
+    json_str_result(call_host("addMonths", json_object([
+        ("date", json_str(date_iso))
+        ("n", json_i64(n))
+    ]))?)
+}
+
+pub fn weekday(date_iso: str) -> i64 needs { PluginHost } fails { PluginError } {
+    call_host("weekday", json_object([("date", json_str(date_iso))]))?.as_i64() ?? 1i64
+}
+
+pub fn week_start() -> i64 needs { PluginHost } fails { PluginError } {
+    call_host("weekStart", json_empty_object())?.as_i64() ?? 1i64
+}
+
+pub fn weekday_name(n: i64, form: Option<str>) -> str needs { PluginHost } fails { PluginError } {
+    json_str_result(call_host("weekdayName", json_object([
+        ("n", json_i64(n))
+        ("form", json_str(form ?? "full"))
+    ]))?)
+}
+
+pub fn month_name(n: i64, form: Option<str>) -> str needs { PluginHost } fails { PluginError } {
+    json_str_result(call_host("monthName", json_object([
+        ("n", json_i64(n))
+        ("form", json_str(form ?? "full"))
+    ]))?)
+}
+
+pub fn sorted(items: [str]) -> Vec<str> needs { PluginHost } fails { PluginError } {
+    json_str_vec(call_host("sorted", json_object([("list", json_str_array(items))]))?)
+}
+
+pub fn fold(content: str) -> str needs { PluginHost } fails { PluginError } {
+    json_str_result(call_host("fold", json_object([("text", json_str(content))]))?)
+}
+
+pub fn lower(content: str) -> str needs { PluginHost } fails { PluginError } {
+    json_str_result(call_host("lower", json_object([("text", json_str(content))]))?)
+}
+
+pub fn plain(content: str) -> str needs { PluginHost } fails { PluginError } {
+    json_str_result(call_host("plain", json_object([("text", json_str(content))]))?)
+}
+
+pub fn format_number(value: f64, decimals: Option<i64>) -> str needs { PluginHost } fails { PluginError } {
+    let entries: Vec<(str, std.json.Value)> = [("value", json_f64(value))]
+    if decimals is .Some(d) {
+        entries.push(("decimals", json_i64(d)))
+    }
+    json_str_result(call_host("formatNumber", json_object(move entries))?)
+}
+
+pub fn parse_recurrence(content: str) -> Option<std.json.Value> needs { PluginHost } fails { PluginError } {
+    let v = call_host("parseRecurrence", json_object([("text", json_str(content))]))?
+    if v.is_null() { .None } else { .Some(move v) }
+}
+
+pub fn parse_weekdays(content: str) -> Option<Vec<i64>> needs { PluginHost } fails { PluginError } {
+    let v = call_host("parseWeekdays", json_object([("text", json_str(content))]))?
+    if v.is_null() {
+        return .None
+    }
+    let out: Vec<i64> = []
+    for item in json_value_vec(v) {
+        if item.as_i64() is .Some(d) {
+            out.push(d)
+        }
+    }
+    .Some(move out)
+}
+
+pub fn format_recurrence(
+    rule: std.json.Value,
+    target_lang: Option<str>,
+) -> str needs { PluginHost } fails { PluginError } {
+    let entries: Vec<(str, std.json.Value)> = [("rule", rule.clone())]
+    if target_lang is .Some(l) {
+        entries.push(("lang", json_str(l)))
+    }
+    json_str_result(call_host("formatRecurrence", json_object(move entries))?)
+}
+
+pub fn to_utc(datetime: str) -> str needs { PluginHost } fails { PluginError } {
+    json_str_result(call_host("toUtc", json_object([("datetime", json_str(datetime))]))?)
+}
+
+pub fn from_utc(iso: str) -> Option<str> needs { PluginHost } fails { PluginError } {
+    json_opt_str_result(call_host("fromUtc", json_object([("iso", json_str(iso))]))?)
+}
+
+pub fn lang() -> str needs { PluginHost } fails { PluginError } {
+    json_str_result(call_host("lang", json_empty_object())?)
+}
+
+pub fn ui_lang() -> str needs { PluginHost } fails { PluginError } {
+    json_str_result(call_host("uiLang", json_empty_object())?)
+}
+
+pub fn log(content: str) needs { PluginHost } fails { PluginError } {
+    let _ = call_host("log", json_object([("text", json_str(content))]))?
+}
+
+pub fn status(content: str) needs { PluginHost } fails { PluginError } {
+    let _ = call_host("status", json_object([("text", json_str(content))]))?
+}
+
+pub fn timer(seconds: i64, label: str, message: str) needs { PluginHost } fails { PluginError } {
+    let _ = call_host("timer", json_object([
+        ("seconds", json_i64(seconds))
+        ("label", json_str(label))
+        ("message", json_str(message))
+    ]))?
+}
+
+pub fn stop_timer() needs { PluginHost } fails { PluginError } {
+    let _ = call_host("stopTimer", json_empty_object())?
+}
+
+pub fn notify(
+    content: str,
+    title: Option<str>,
+    target_page: Option<str>,
+) -> NotifyResult needs { PluginHost } fails { PluginError } {
+    let v = call_host("notify", json_object([
+        ("text", json_str(content))
+        ("title", json_str(title ?? ""))
+        ("page", json_str(target_page ?? ""))
+    ]))?
+    let shown = if v.get_view("shown") is .Some(sv) { sv.as_bool() ?? false } else { false }
+    let reason = if v.get_view("reason") is .Some(rv) { rv.as_str() ?? "" } else { "" }
+    NotifyResult { shown, reason }
+}
+
+pub fn setting(key: str) -> std.json.Value needs { PluginHost } fails { PluginError } {
+    call_host("setting", json_object([("key", json_str(key))]))?
+}
+
+pub fn settings() -> std.json.Value needs { PluginHost } fails { PluginError } {
+    call_host("settings", json_empty_object())?
+}
+
+pub fn set_setting(key: str, value: std.json.Value) needs { PluginHost } fails { PluginError } {
+    let _ = call_host("setSetting", json_object([
+        ("key", json_str(key))
+        ("value", value.clone())
+    ]))?
+}
+
+/// Reads a persisted per-plugin key via Brulion's `"setting"` store.
+pub fn store_get(key: str) -> std.json.Value needs { PluginHost } fails { PluginError } {
+    setting(key)?
+}
+
+/// Writes a persisted per-plugin key via Brulion's `"setSetting"` store.
+pub fn store_set(key: str, value: std.json.Value) needs { PluginHost } fails { PluginError } {
+    set_setting(key, value)?
+}
+
+pub fn ai_model() -> Option<std.json.Value> needs { PluginHost } fails { PluginError } {
+    let v = call_host("aiModel", json_empty_object())?
+    if v.is_null() { .None } else { .Some(move v) }
+}
+
+// ---- Suspending Calls (`ask`, `choose`, `form`, `ai`) -----------------------
+
+pub fn ask(prompt: str) -> str needs { PluginHost } fails { PluginError } {
+    json_str_result(call_host("ask", json_object([("prompt", json_str(prompt))]))?)
+}
+
+pub fn choose(prompt: str, options: [str]) -> Option<str> needs { PluginHost } fails { PluginError } {
+    json_opt_str_result(call_host("choose", json_object([
+        ("prompt", json_str(prompt))
+        ("options", json_str_array(options))
+    ]))?)
+}
+
+pub fn form(title: str, fields: std.json.Value) -> Option<std.json.Value> needs { PluginHost } fails { PluginError } {
+    let v = call_host("form", json_object([
+        ("title", json_str(title))
+        ("fields", fields.clone())
+    ]))?
+    if v.is_null() { .None } else { .Some(move v) }
+}
+
+pub fn ai(request: std.json.Value) -> AiReply needs { PluginHost } fails { PluginError } {
+    let reply = call_host("ai", request)?
+    if reply.get_view("error") is .Some(ev) {
+        if ev.as_str() is .Some(err_msg) && !err_msg.is_empty() {
+            fail .HostError { op: "ai", message: err_msg }
+        }
+    }
+    let reply_text = if reply.get_view("text") is .Some(tv) { tv.as_str() ?? "" } else { "" }
+    AiReply { text: reply_text, raw: reply }
+}
+
+/// Ergonomic prompt wrapper around canonical `"ai"` host operation.
+pub fn ai_complete(prompt: str, system: Option<str>) -> str needs { PluginHost } fails { PluginError } {
+    let entries: Vec<(str, std.json.Value)> = [("prompt", json_str(prompt))]
+    if system is .Some(sys) {
+        entries.push(("system", json_str(sys)))
+    }
+    let reply = ai(json_object(move entries))?
+    reply.text
+}
+
+// ---- App Scripting (`brulion.app.*`) ----------------------------------------
+
+pub fn app_state() -> std.json.Value needs { PluginHost } fails { PluginError } {
+    call_host("app.state", json_empty_object())?
+}
+
+pub fn app_commands() -> std.json.Value needs { PluginHost } fails { PluginError } {
+    call_host("app.commands", json_empty_object())?
+}
+
+pub fn app_settings() -> std.json.Value needs { PluginHost } fails { PluginError } {
+    call_host("app.settings", json_empty_object())?
+}
+
+pub fn app_get(key: str) -> std.json.Value needs { PluginHost } fails { PluginError } {
+    call_host("app.get", json_object([("key", json_str(key))]))?
+}
+
+pub fn app_set(key: str, value: std.json.Value) -> std.json.Value needs { PluginHost } fails { PluginError } {
+    call_host("app.set", json_object([
+        ("key", json_str(key))
+        ("value", value.clone())
+    ]))?
+}
+
+pub fn app_navigate(route: std.json.Value) -> std.json.Value needs { PluginHost } fails { PluginError } {
+    call_host("app.navigate", json_object([("route", route.clone())]))?
+}
+
+pub fn app_open(target_page: str, line: Option<i64>) -> std.json.Value needs { PluginHost } fails { PluginError } {
+    let entries: Vec<(str, std.json.Value)> = [("page", json_str(target_page))]
+    if line is .Some(ln) {
+        entries.push(("line", json_i64(ln)))
+    }
+    call_host("app.open", json_object(move entries))?
+}
+
+/// Ergonomic alias for `app_open` (`"app.open"`).
+pub fn open_page(target_page: str, line: Option<i64>) -> std.json.Value needs { PluginHost } fails { PluginError } {
+    app_open(target_page, line)?
+}
+
+pub fn app_back() -> std.json.Value needs { PluginHost } fails { PluginError } {
+    call_host("app.back", json_empty_object())?
+}
+
+pub fn app_run(command_id: str) -> std.json.Value needs { PluginHost } fails { PluginError } {
+    call_host("app.run", json_object([("id", json_str(command_id))]))?
+}
+
+pub fn app_toast(message: str, tone: Option<str>) -> std.json.Value needs { PluginHost } fails { PluginError } {
+    let entries: Vec<(str, std.json.Value)> = [("text", json_str(message))]
+    if tone is .Some(t) {
+        entries.push(("tone", json_str(t)))
+    }
+    call_host("app.toast", json_object(move entries))?
+}
+
+pub fn app_theme(tokens: Option<std.json.Value>) needs { PluginHost } fails { PluginError } {
+    let tok = match tokens {
+        .Some(v) => v.clone()
+        .None => json_null()
+    }
+    let _ = call_host("app.theme", json_object([("tokens", move tok)]))?
+}
+
+pub fn app_contribute(slot: str, item: std.json.Value) needs { PluginHost } fails { PluginError } {
+    let _ = call_host("app.contribute", json_object([
+        ("slot", json_str(slot))
+        ("item", item.clone())
+    ]))?
+}
+
+pub fn app_remove(slot: str, id: str) -> bool needs { PluginHost } fails { PluginError } {
+    call_host("app.remove", json_object([
+        ("slot", json_str(slot))
+        ("id", json_str(id))
+    ]))?.as_bool() ?? false
+}
+
+// =============================================================================
+// Deterministic In-Memory `FakePluginHost` & `FakePluginHostLayer` (`caps: []`)
+// =============================================================================
+
+/// Complete deterministic in-memory Brulion host state for native unit & model testing.
+@derive(Eq, Show)
+pub struct FakePluginHost {
+    pub today_date: str = "2026-12-27"
+    pub now_iso: str = "2026-12-27 10:00"
+    pub vault_lang: str = "en"
+    pub ui_language: str = "en"
+    pub rev: i64 = 1i64
+    pub week_start_day: i64 = 1i64
+    pub permissions: Vec<str> = []
+    pub pages_map: Map<str, str> = Map.new<str, str>()
+    pub data_map: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+    pub settings_map: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+    pub app_settings_map: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+    pub attachments_list: Vec<str> = []
+    pub links_list: Vec<NoteLink> = []
+    pub app_state_val: std.json.Value = std.json.Value.Null
+    pub app_commands_val: std.json.Value = std.json.Value.Null
+    pub ai_model_val: std.json.Value = std.json.Value.Null
+    pub ask_answers: Vec<str> = []
+    pub choose_answers: Vec<Option<str>> = []
+    pub form_answers: Vec<Option<std.json.Value>> = []
+    pub ai_answers: Vec<std.json.Value> = []
+    pub logs: Vec<str> = []
+    pub statuses: Vec<str> = []
+    pub notifications: Vec<str> = []
+    pub opened_pages: Vec<str> = []
+    pub navigated_routes: Vec<str> = []
+    pub ran_commands: Vec<str> = []
+    pub toasts: Vec<str> = []
+    pub call_log: Vec<str> = []
+    pub active_timer: Option<str> = .None
+    pub theme_tokens: std.json.Value = std.json.Value.Null
+    pub contributions: Map<str, Vec<std.json.Value>> = Map.new<str, Vec<std.json.Value>>()
+}
+
+pub fn FakePluginHost.new() -> FakePluginHost {
+    FakePluginHost {
+        app_state_val: json_object([
+            ("view", json_str("journal"))
+            ("theme", json_str("nocny2"))
+        ])
+        app_commands_val: json_array([])
+        ..FakePluginHost {}
+    }
+}
+
+pub fn FakePluginHost.has_permission(h: FakePluginHost, perm: str) -> bool {
+    h.permissions.contains(perm)
+}
+
+pub fn FakePluginHost.grant_permission(mut h: FakePluginHost, perm: str) {
+    if !h.permissions.contains(perm) {
+        h.permissions.push(perm.clone())
+    }
+}
+
+pub fn FakePluginHost.revoke_permission(mut h: FakePluginHost, perm: str) {
+    let kept: Vec<str> = []
+    for p in h.permissions {
+        if p != perm {
+            kept.push(p.clone())
+        }
+    }
+    h.permissions = move kept
+}
+
+priv fn fake_require_perm(h: FakePluginHost, perm: str, op: str) fails { PluginError } {
+    if !h.has_permission(perm) {
+        fail .PermissionDenied { permission: perm.clone(), op: op.clone() }
+    }
+}
+
+priv fn fake_req_str(args: std.json.Value, key: str) -> str fails { PluginError } {
+    let .Some(v) = args.get_view(key) else {
+        fail .MissingField { field: key.clone() }
+    }
+    match v.as_str() {
+        .Some(s) => s
+        .None => fail .InvalidFieldType { field: key.clone(), expected: "a string" }
+    }
+}
+
+priv fn fake_opt_str(args: std.json.Value, key: str) -> Option<str> {
+    if args.get_view(key) is .Some(v) {
+        v.as_str()
+    } else {
+        .None
+    }
+}
+
+priv fn ascii_lower_str(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let n = s.len()
+    for i in 0..n {
+        let b = s.byte(i)
+        if b >= 65u8 && b <= 90u8 {
+            out.push_byte(b + 32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+priv fn own_str_view(v: view str) -> str {
+    let out = ""
+    out.push(v)
+    out
+}
+
+priv fn parse_task_prefix(trimmed: str) -> Option<(str, str)> {
+    if trimmed.starts_with("- [ ] ") {
+        let rest: view str = trimmed[6..trimmed.len()]
+        .Some(("open", own_str_view(rest)))
+    } else if trimmed.starts_with("- [x] ") || trimmed.starts_with("- [X] ") {
+        let rest: view str = trimmed[6..trimmed.len()]
+        .Some(("done", own_str_view(rest)))
+    } else if trimmed.starts_with("- [-] ") {
+        let rest: view str = trimmed[6..trimmed.len()]
+        .Some(("cancelled", own_str_view(rest)))
+    } else {
+        .None
+    }
+}
+
+priv fn replace_task_status_on_line(line: str, status_str: str) -> str fails { PluginError } {
+    let marker = if status_str == "done" {
+        "[x]"
+    } else if status_str == "open" || status_str == "todo" {
+        "[ ]"
+    } else if status_str == "cancelled" || status_str == "skipped" {
+        "[-]"
+    } else {
+        fail .InvalidArgument { message: "unknown task status: ${status_str}" }
+    }
+    if line.contains("- [ ] ") {
+        line.replace("- [ ] ", "- ${marker} ")
+    } else if line.contains("- [x] ") {
+        line.replace("- [x] ", "- ${marker} ")
+    } else if line.contains("- [X] ") {
+        line.replace("- [X] ", "- ${marker} ")
+    } else if line.contains("- [-] ") {
+        line.replace("- [-] ", "- ${marker} ")
+    } else {
+        fail .InvalidArgument { message: "referenced line is not a markdown task" }
+    }
+}
+
+priv fn parse_line_ref(reference: str) -> (str, u64) fails { PluginError } {
+    let sep = reference.find(":") catch {
+        NotFound { .. } => fail .InvalidArgument { message: "invalid block ref (expected page:line): ${reference}" }
+    }
+    let page_view: view str = reference[0..sep]
+    let line_view: view str = reference[(sep + 1u64)..reference.len()]
+    let line_no = std.num.parse_u64(line_view) catch {
+        Malformed { .. } | std.Overflow { .. } =>
+            fail .InvalidArgument { message: "invalid line number in ref: ${reference}" }
+    }
+    if page_view.is_empty() || line_no == 0u64 {
+        fail .InvalidArgument { message: "invalid block ref: ${reference}" }
+    }
+    (own_str_view(page_view), line_no)
+}
+
+priv fn fake_pop_front_str(mut q: Vec<str>) -> Option<str> {
+    if q.is_empty() {
+        return .None
+    }
+    let first = q[0u64].clone()
+    let rest: Vec<str> = []
+    let n = q.len()
+    for i in 1..n {
+        rest.push(q[i].clone())
+    }
+    q = move rest
+    .Some(move first)
+}
+
+priv fn fake_pop_front_opt_str(mut q: Vec<Option<str>>) -> Option<str> {
+    if q.is_empty() {
+        return .None
+    }
+    let first = q[0u64].clone()
+    let rest: Vec<Option<str>> = []
+    let n = q.len()
+    for i in 1..n {
+        rest.push(q[i].clone())
+    }
+    q = move rest
+    first
+}
+
+priv fn fake_pop_front_opt_val(mut q: Vec<Option<std.json.Value>>) -> Option<std.json.Value> {
+    if q.is_empty() {
+        return .None
+    }
+    let first = q[0u64].clone()
+    let rest: Vec<Option<std.json.Value>> = []
+    let n = q.len()
+    for i in 1..n {
+        rest.push(q[i].clone())
+    }
+    q = move rest
+    first
+}
+
+priv fn fake_pop_front_val(mut q: Vec<std.json.Value>) -> Option<std.json.Value> {
+    if q.is_empty() {
+        return .None
+    }
+    let first = q[0u64].clone()
+    let rest: Vec<std.json.Value> = []
+    let n = q.len()
+    for i in 1..n {
+        rest.push(q[i].clone())
+    }
+    q = move rest
+    .Some(move first)
+}
+
+/// Dispatches an ABI v1 host operation against `FakePluginHost`, returning encoded JSON text.
+pub fn FakePluginHost.handle_call(
+    mut h: FakePluginHost,
+    op: str,
+    args_json: str,
+) -> str fails { PluginError } {
+    let args = if args_json.is_empty() {
+        json_empty_object()
+    } else {
+        parse_json_ipc(args_json)?
+    }
+    h.call_log.push(op.clone())
+
+    if op == "today" {
+        return json_str(h.today_date).encode()
+    }
+    if op == "now" {
+        return json_str(h.now_iso).encode()
+    }
+    if op == "lang" {
+        return json_str(h.vault_lang).encode()
+    }
+    if op == "uiLang" {
+        return json_str(h.ui_language).encode()
+    }
+    if op == "revision" {
+        return json_i64(h.rev).encode()
+    }
+    if op == "weekStart" {
+        return json_i64(h.week_start_day).encode()
+    }
+    if op == "pages" {
+        let tag_filter = fake_opt_str(args, "tag") ?? ""
+        let needle = if tag_filter.is_empty() {
+            ""
+        } else if tag_filter.starts_with("#") {
+            tag_filter
+        } else {
+            "#${tag_filter}"
+        }
+        let names: Vec<str> = []
+        for k in h.pages_map.keys_view() {
+            if needle.is_empty() {
+                names.push(k.clone())
+            } else if h.pages_map.get_view(k) is .Some(body) && body.contains(needle) {
+                names.push(k.clone())
+            }
+        }
+        names.sort()
+        return json_str_array(names.view_of()).encode()
+    }
+    if op == "page" {
+        let name = fake_req_str(args, "name")?
+        if h.pages_map.contains(name) {
+            return json_object([
+                ("name", json_str(name))
+                ("path", json_str("${name}.md"))
+            ]).encode()
+        }
+        return json_null().encode()
+    }
+    if op == "read" {
+        let name = fake_req_str(args, "name")?
+        return match h.pages_map.get_view(name) {
+            .Some(body) => json_str(own_str_view(body)).encode()
+            .None => json_null().encode()
+        }
+    }
+    if op == "write" {
+        fake_require_perm(h, "write", "write")?
+        let name = fake_req_str(args, "name")?
+        let content = fake_req_str(args, "content")?
+        h.pages_map.insert(move name, move content)
+        h.rev = h.rev + 1i64
+        return json_bool(true).encode()
+    }
+    if op == "appendToPage" {
+        fake_require_perm(h, "write", "appendToPage")?
+        let name = fake_req_str(args, "name")?
+        let md = fake_req_str(args, "markdown")?
+        let existing = match h.pages_map.get_view(name) {
+            .Some(prev) => own_str_view(prev)
+            .None => ""
+        }
+        let next = if existing.is_empty() {
+            md
+        } else {
+            "${existing}\n${md}"
+        }
+        h.pages_map.insert(move name, move next)
+        h.rev = h.rev + 1i64
+        return json_null().encode()
+    }
+    if op == "appendToJournal" {
+        fake_require_perm(h, "write", "appendToJournal")?
+        let date_iso = fake_req_str(args, "date")?
+        let md = fake_req_str(args, "markdown")?
+        let jname = "journals/${date_iso}"
+        let existing = match h.pages_map.get_view(jname) {
+            .Some(prev) => own_str_view(prev)
+            .None => ""
+        }
+        let next = if existing.is_empty() {
+            md
+        } else {
+            "${existing}\n${md}"
+        }
+        h.pages_map.insert(move jname, move next)
+        h.rev = h.rev + 1i64
+        return json_null().encode()
+    }
+    if op == "deletePage" {
+        fake_require_perm(h, "write", "deletePage")?
+        let name = fake_req_str(args, "name")?
+        let removed = h.pages_map.remove(name)
+        if removed.is_some() {
+            h.rev = h.rev + 1i64
+            return json_bool(true).encode()
+        }
+        return json_bool(false).encode()
+    }
+    if op == "search" {
+        let q = fake_req_str(args, "text")?
+        let q_low = ascii_lower_str(q)
+        let limit = if args.get_view("limit") is .Some(lv) { lv.as_u64() ?? 20u64 } else { 20u64 }
+        let hits: Vec<std.json.Value> = []
+        let keys: Vec<str> = []
+        for k in h.pages_map.keys_view() {
+            keys.push(k.clone())
+        }
+        keys.sort()
+        for name in keys {
+            if hits.len() >= limit {
+                break
+            }
+            if h.pages_map.get_view(name) is .Some(body) {
+                for line in body.lines() {
+                    if hits.len() >= limit {
+                        break
+                    }
+                    if ascii_lower_str(line).contains(q_low) {
+                        hits.push(json_object([
+                            ("page", json_str(name))
+                            ("snippet", json_str(line))
+                        ]))
+                    }
+                }
+            }
+        }
+        return json_array(move hits).encode()
+    }
+    if op == "blocks" {
+        let page_filter = fake_opt_str(args, "page") ?? ""
+        let tag_filter = fake_opt_str(args, "tag") ?? ""
+        let tag_needle = if tag_filter.is_empty() {
+            ""
+        } else if tag_filter.starts_with("#") {
+            tag_filter
+        } else {
+            "#${tag_filter}"
+        }
+        let keys: Vec<str> = []
+        for k in h.pages_map.keys_view() {
+            if page_filter.is_empty() || k == page_filter {
+                keys.push(k.clone())
+            }
+        }
+        keys.sort()
+        let out: Vec<std.json.Value> = []
+        for pname in keys {
+            if h.pages_map.get_view(pname) is .Some(body) {
+                let idx = 0u64
+                for line in body.lines() {
+                    idx = idx + 1u64
+                    let tr = line.trim()
+                    if tr.is_empty() {
+                        continue
+                    }
+                    if !tag_needle.is_empty() && !tr.contains(tag_needle) {
+                        continue
+                    }
+                    if parse_task_prefix(tr) is .Some(parsed_task) {
+                        out.push(json_object([
+                            ("ref", json_str("${pname}:${idx}"))
+                            ("page", json_str(pname))
+                            ("line", json_u64(idx))
+                            ("task", json_str(parsed_task.0))
+                            ("text", json_str(parsed_task.1))
+                        ]))
+                    } else if tr.starts_with("- ") {
+                        let rest: view str = tr[2..tr.len()]
+                        out.push(json_object([
+                            ("ref", json_str("${pname}:${idx}"))
+                            ("page", json_str(pname))
+                            ("line", json_u64(idx))
+                            ("text", json_str(own_str_view(rest)))
+                        ]))
+                    }
+                }
+            }
+        }
+        return json_array(move out).encode()
+    }
+    if op == "setTask" {
+        fake_require_perm(h, "write", "setTask")?
+        let reference = fake_req_str(args, "ref")?
+        let status_str = fake_req_str(args, "status")?
+        let parsed = parse_line_ref(reference)?
+        let pname = parsed.0
+        let line_no = parsed.1
+        let .Some(body_view) = h.pages_map.get_view(pname) else {
+            fail .NotFound { target: pname }
+        }
+        let all_lines = body_view.lines()
+        if line_no > all_lines.len() {
+            fail .NotFound { target: reference }
+        }
+        let updated: Vec<str> = []
+        let n = all_lines.len()
+        for i in 0..n {
+            if i + 1u64 == line_no {
+                updated.push(replace_task_status_on_line(all_lines[i], status_str)?)
+            } else {
+                updated.push(all_lines[i].clone())
+            }
+        }
+        h.pages_map.insert(move pname, std.text.join(updated, "\n"))
+        h.rev = h.rev + 1i64
+        return json_str(reference).encode()
+    }
+    if op == "lines" {
+        let name = fake_req_str(args, "name")?
+        let .Some(body) = h.pages_map.get_view(name) else {
+            return json_null().encode()
+        }
+        let out: Vec<std.json.Value> = []
+        let idx = 0u64
+        for line in body.lines() {
+            idx = idx + 1u64
+            out.push(json_object([
+                ("line", json_u64(idx))
+                ("text", json_str(line))
+            ]))
+        }
+        return json_array(move out).encode()
+    }
+    if op == "attachments" {
+        return json_str_array(h.attachments_list.view_of()).encode()
+    }
+    if op == "links" {
+        let arr: Vec<std.json.Value> = []
+        for lnk in h.links_list {
+            arr.push(json_object([
+                ("source", json_str(lnk.source))
+                ("target", json_str(lnk.target))
+                ("count", json_u64(lnk.count))
+            ]))
+        }
+        return json_array(move arr).encode()
+    }
+    if op == "data" {
+        let name = fake_req_str(args, "name")?
+        let .Some(stored) = h.data_map.get_view(name) else {
+            return json_null().encode()
+        }
+        if fake_opt_str(args, "key") is .Some(k) {
+            if stored.get_view(k) is .Some(v) {
+                return v.encode()
+            }
+            return json_null().encode()
+        }
+        return stored.encode()
+    }
+    if op == "setting" {
+        let key = fake_req_str(args, "key")?
+        return match h.settings_map.get_view(key) {
+            .Some(v) => v.encode()
+            .None => json_null().encode()
+        }
+    }
+    if op == "settings" {
+        let entries: Vec<(str, std.json.Value)> = []
+        for k in h.settings_map.keys_view() {
+            if h.settings_map.get_cloned(k) is .Some(v) {
+                entries.push((k.clone(), move v))
+            }
+        }
+        return json_object(move entries).encode()
+    }
+    if op == "setSetting" {
+        let key = fake_req_str(args, "key")?
+        if key.is_empty() || key.len() > 64u64 {
+            fail .InvalidArgument { message: "setting key must be 1..=64 chars" }
+        }
+        let val: std.json.Value = args.get("value") ?? json_null()
+        if val.is_null() {
+            let _ = h.settings_map.remove(key)
+        } else {
+            h.settings_map.insert(move key, move val)
+        }
+        return json_null().encode()
+    }
+    if op == "log" {
+        let msg = fake_opt_str(args, "text") ?? ""
+        h.logs.push(move msg)
+        return json_null().encode()
+    }
+    if op == "status" {
+        let msg = fake_opt_str(args, "text") ?? ""
+        h.statuses.push(move msg)
+        return json_null().encode()
+    }
+    if op == "timer" {
+        let .Some(sv) = args.get_view("seconds") else {
+            fail .MissingField { field: "seconds" }
+        }
+        let .Some(secs) = sv.as_i64() else {
+            fail .InvalidFieldType { field: "seconds", expected: "an integer" }
+        }
+        if secs < 1i64 || secs > 86_400i64 {
+            fail .InvalidArgument { message: "timer seconds must be between 1 and 86400" }
+        }
+        let lbl = fake_opt_str(args, "label") ?? ""
+        h.active_timer = .Some(move lbl)
+        return json_null().encode()
+    }
+    if op == "stopTimer" {
+        h.active_timer = .None
+        return json_null().encode()
+    }
+    if op == "notify" {
+        let body = (fake_opt_str(args, "text") ?? "").trim()
+        if body.is_empty() {
+            return json_object([
+                ("shown", json_bool(false))
+                ("reason", json_str("empty"))
+            ]).encode()
+        }
+        h.notifications.push(move body)
+        return json_object([
+            ("shown", json_bool(true))
+            ("reason", json_str(""))
+        ]).encode()
+    }
+    if op == "ask" {
+        let _ = fake_req_str(args, "prompt")?
+        let ans = fake_pop_front_str(mut h.ask_answers) ?? ""
+        return json_str(ans).encode()
+    }
+    if op == "choose" {
+        let _ = fake_req_str(args, "prompt")?
+        let .Some(ov) = args.get_view("options") else {
+            fail .MissingField { field: "options" }
+        }
+        if !ov.is_array() {
+            fail .InvalidFieldType { field: "options", expected: "an array of strings" }
+        }
+        return match fake_pop_front_opt_str(mut h.choose_answers) {
+            .Some(choice) => json_str(choice).encode()
+            .None => json_null().encode()
+        }
+    }
+    if op == "form" {
+        let _ = fake_req_str(args, "title")?
+        let .Some(fv) = args.get_view("fields") else {
+            fail .MissingField { field: "fields" }
+        }
+        if !fv.is_array() {
+            fail .InvalidFieldType { field: "fields", expected: "an array" }
+        }
+        return match fake_pop_front_opt_val(mut h.form_answers) {
+            .Some(ans) => ans.encode()
+            .None => json_null().encode()
+        }
+    }
+    if op == "aiModel" {
+        fake_require_perm(h, "ai", "aiModel")?
+        return h.ai_model_val.encode()
+    }
+    if op == "ai" {
+        fake_require_perm(h, "ai", "ai")?
+        return match fake_pop_front_val(mut h.ai_answers) {
+            .Some(reply) => reply.encode()
+            .None => json_object([("error", json_str("no AI response queued"))]).encode()
+        }
+    }
+    if op == "app.state" {
+        return h.app_state_val.encode()
+    }
+    if op == "app.commands" {
+        return h.app_commands_val.encode()
+    }
+    if op == "app.settings" {
+        let entries: Vec<(str, std.json.Value)> = []
+        for k in h.app_settings_map.keys_view() {
+            if h.app_settings_map.get_cloned(k) is .Some(v) {
+                entries.push((k.clone(), move v))
+            }
+        }
+        return json_object(move entries).encode()
+    }
+    if op == "app.get" {
+        let key = fake_req_str(args, "key")?
+        return match h.app_settings_map.get_view(key) {
+            .Some(v) => v.encode()
+            .None => json_null().encode()
+        }
+    }
+    if op == "app.set" {
+        fake_require_perm(h, "app", "app.set")?
+        let key = fake_req_str(args, "key")?
+        let val: std.json.Value = args.get("value") ?? json_null()
+        h.app_settings_map.insert(move key, move val)
+        return json_bool(true).encode()
+    }
+    if op == "app.open" {
+        fake_require_perm(h, "app", "app.open")?
+        let target_page = fake_req_str(args, "page")?.trim()
+        if target_page.is_empty() {
+            fail .InvalidArgument { message: "the page's name is empty" }
+        }
+        if args.get_view("line") is .Some(lv) && !lv.is_null() {
+            let ln = lv.as_i64() ?? 0i64
+            if ln < 1i64 {
+                fail .InvalidArgument { message: "`line` is a line of the page, counted from 1" }
+            }
+        }
+        h.opened_pages.push(target_page.clone())
+        return json_object([
+            ("ok", json_bool(true))
+            ("page", json_str(target_page))
+        ]).encode()
+    }
+    if op == "app.navigate" {
+        fake_require_perm(h, "app", "app.navigate")?
+        let .Some(rv) = args.get_view("route") else {
+            fail .MissingField { field: "route" }
+        }
+        if !rv.is_str() && !rv.is_object() {
+            fail .InvalidFieldType { field: "route", expected: "a string or object" }
+        }
+        h.navigated_routes.push(rv.encode())
+        return json_object([("ok", json_bool(true))]).encode()
+    }
+    if op == "app.back" {
+        fake_require_perm(h, "app", "app.back")?
+        return json_object([("ok", json_bool(true))]).encode()
+    }
+    if op == "app.run" {
+        fake_require_perm(h, "app", "app.run")?
+        let id = fake_req_str(args, "id")?
+        h.ran_commands.push(move id)
+        return json_object([("ok", json_bool(true))]).encode()
+    }
+    if op == "app.toast" {
+        fake_require_perm(h, "app", "app.toast")?
+        let msg = fake_req_str(args, "text")?.trim()
+        if msg.is_empty() {
+            fail .InvalidArgument { message: "toast text is empty" }
+        }
+        h.toasts.push(move msg)
+        return json_object([("ok", json_bool(true))]).encode()
+    }
+    if op == "app.theme" {
+        fake_require_perm(h, "app", "app.theme")?
+        h.theme_tokens = args.get("tokens") ?? json_null()
+        return json_null().encode()
+    }
+    if op == "app.contribute" {
+        fake_require_perm(h, "app", "app.contribute")?
+        let slot = fake_req_str(args, "slot")?
+        let item: std.json.Value = args.get("item") ?? json_empty_object()
+        let items: Vec<std.json.Value> = h.contributions.get_cloned(slot) ?? []
+        items.push(move item)
+        h.contributions.insert(move slot, move items)
+        return json_null().encode()
+    }
+    if op == "app.remove" {
+        fake_require_perm(h, "app", "app.remove")?
+        let slot = fake_req_str(args, "slot")?
+        let id = fake_req_str(args, "id")?
+        let .Some(prev) = h.contributions.get_cloned(slot) else {
+            return json_bool(false).encode()
+        }
+        let kept: Vec<std.json.Value> = []
+        let removed = false
+        for it in move prev {
+            let it_id = if it.get_view("id") is .Some(iv) { iv.as_str() ?? "" } else { "" }
+            if it_id == id {
+                removed = true
+            } else {
+                kept.push(move it)
+            }
+        }
+        h.contributions.insert(move slot, move kept)
+        return json_bool(removed).encode()
+    }
+    if op == "lower" {
+        let s = fake_req_str(args, "text")?
+        return json_str(ascii_lower_str(s)).encode()
+    }
+    if op == "fold" {
+        let s = fake_req_str(args, "text")?
+        return json_str(ascii_lower_str(s.trim())).encode()
+    }
+    if op == "plain" {
+        let s = fake_req_str(args, "text")?
+        return json_str(s.trim()).encode()
+    }
+    if op == "sorted" {
+        let .Some(lv) = args.get_view("list") else {
+            fail .MissingField { field: "list" }
+        }
+        let items = json_str_vec(lv.clone())
+        items.sort()
+        return json_str_array(items.view_of()).encode()
+    }
+
+    fail .UnknownOperation { op: op.clone() }
+}
+
+/// Companion control service for configuring and inspecting `FakePluginHostLayer` inside tests.
+pub service FakePluginHostControl {
+    fn configure(move host: FakePluginHost);
+    fn snapshot() -> FakePluginHost;
+    fn seed_page(name: str, content: str);
+    fn seed_setting(key: str, value: std.json.Value);
+    fn seed_data(name: str, value: std.json.Value);
+    fn grant_permission(perm: str);
+    fn revoke_permission(perm: str);
+    fn push_ask_answer(answer: str);
+    fn push_choose_answer(answer: Option<str>);
+    fn push_form_answer(answer: Option<std.json.Value>);
+    fn push_ai_answer(answer: std.json.Value);
+    fn set_dates(today_val: str, now_val: str);
+    fn set_langs(vault_lang_val: str, ui_lang_val: str);
+}
+
+priv fn fake_layer_call(
+    state: view std.sync.Shared<std.sync.Mutex<FakePluginHost>>,
+    op: str,
+    args_json: str,
+) -> str fails { PluginError } {
+    std.sync.Shared.with_mutex(state) { mut h =>
+        h.handle_call(op, args_json)?
+    }
+}
+
+priv fn fake_layer_configure(
+    state: view std.sync.Shared<std.sync.Mutex<FakePluginHost>>,
+    move next: FakePluginHost,
+) {
+    std.sync.Shared.with_mutex(state) { mut h =>
+        h = move next
+    }
+}
+
+priv fn fake_layer_snapshot(
+    state: view std.sync.Shared<std.sync.Mutex<FakePluginHost>>,
+) -> FakePluginHost {
+    std.sync.Shared.with_mutex(state) { mut h =>
+        h.clone()
+    }
+}
+
+priv fn fake_layer_seed_page(
+    state: view std.sync.Shared<std.sync.Mutex<FakePluginHost>>,
+    name: str,
+    content: str,
+) {
+    std.sync.Shared.with_mutex(state) { mut h =>
+        h.pages_map.insert(name.clone(), content.clone())
+    }
+}
+
+priv fn fake_layer_seed_setting(
+    state: view std.sync.Shared<std.sync.Mutex<FakePluginHost>>,
+    key: str,
+    value: std.json.Value,
+) {
+    std.sync.Shared.with_mutex(state) { mut h =>
+        h.settings_map.insert(key.clone(), value.clone())
+    }
+}
+
+priv fn fake_layer_seed_data(
+    state: view std.sync.Shared<std.sync.Mutex<FakePluginHost>>,
+    name: str,
+    value: std.json.Value,
+) {
+    std.sync.Shared.with_mutex(state) { mut h =>
+        h.data_map.insert(name.clone(), value.clone())
+    }
+}
+
+priv fn fake_layer_grant(
+    state: view std.sync.Shared<std.sync.Mutex<FakePluginHost>>,
+    perm: str,
+) {
+    std.sync.Shared.with_mutex(state) { mut h =>
+        h.grant_permission(perm)
+    }
+}
+
+priv fn fake_layer_revoke(
+    state: view std.sync.Shared<std.sync.Mutex<FakePluginHost>>,
+    perm: str,
+) {
+    std.sync.Shared.with_mutex(state) { mut h =>
+        h.revoke_permission(perm)
+    }
+}
+
+priv fn fake_layer_push_ask(
+    state: view std.sync.Shared<std.sync.Mutex<FakePluginHost>>,
+    answer: str,
+) {
+    std.sync.Shared.with_mutex(state) { mut h =>
+        h.ask_answers.push(answer.clone())
+    }
+}
+
+priv fn fake_layer_push_choose(
+    state: view std.sync.Shared<std.sync.Mutex<FakePluginHost>>,
+    answer: Option<str>,
+) {
+    std.sync.Shared.with_mutex(state) { mut h =>
+        h.choose_answers.push(answer.clone())
+    }
+}
+
+priv fn fake_layer_push_form(
+    state: view std.sync.Shared<std.sync.Mutex<FakePluginHost>>,
+    answer: Option<std.json.Value>,
+) {
+    std.sync.Shared.with_mutex(state) { mut h =>
+        h.form_answers.push(answer.clone())
+    }
+}
+
+priv fn fake_layer_push_ai(
+    state: view std.sync.Shared<std.sync.Mutex<FakePluginHost>>,
+    answer: std.json.Value,
+) {
+    std.sync.Shared.with_mutex(state) { mut h =>
+        h.ai_answers.push(answer.clone())
+    }
+}
+
+priv fn fake_layer_set_dates(
+    state: view std.sync.Shared<std.sync.Mutex<FakePluginHost>>,
+    today_val: str,
+    now_val: str,
+) {
+    std.sync.Shared.with_mutex(state) { mut h =>
+        h.today_date = today_val.clone()
+        h.now_iso = now_val.clone()
+    }
+}
+
+priv fn fake_layer_set_langs(
+    state: view std.sync.Shared<std.sync.Mutex<FakePluginHost>>,
+    vault_lang_val: str,
+    ui_lang_val: str,
+) {
+    std.sync.Shared.with_mutex(state) { mut h =>
+        h.vault_lang = vault_lang_val.clone()
+        h.ui_language = ui_lang_val.clone()
+    }
+}
+
+/// Stateful pure-Blood layer (`caps: []`) backing `PluginHost` and `FakePluginHostControl`.
+pub layer FakePluginHostLayer: PluginHost, FakePluginHostControl {
+    let state: std.sync.Shared<std.sync.Mutex<FakePluginHost>> =
+        std.sync.Shared.new_mutex<FakePluginHost>(FakePluginHost.new())
+    fn call(op: str, args_json: str) -> str fails { PluginError } {
+        fake_layer_call(state, op, args_json)?
+    }
+    fn configure(move host: FakePluginHost) {
+        fake_layer_configure(state, move host)
+    }
+    fn snapshot() -> FakePluginHost {
+        fake_layer_snapshot(state)
+    }
+    fn seed_page(name: str, content: str) {
+        fake_layer_seed_page(state, name, content)
+    }
+    fn seed_setting(key: str, value: std.json.Value) {
+        fake_layer_seed_setting(state, key, value)
+    }
+    fn seed_data(name: str, value: std.json.Value) {
+        fake_layer_seed_data(state, name, value)
+    }
+    fn grant_permission(perm: str) {
+        fake_layer_grant(state, perm)
+    }
+    fn revoke_permission(perm: str) {
+        fake_layer_revoke(state, perm)
+    }
+    fn push_ask_answer(answer: str) {
+        fake_layer_push_ask(state, answer)
+    }
+    fn push_choose_answer(answer: Option<str>) {
+        fake_layer_push_choose(state, answer)
+    }
+    fn push_form_answer(answer: Option<std.json.Value>) {
+        fake_layer_push_form(state, answer)
+    }
+    fn push_ai_answer(answer: std.json.Value) {
+        fake_layer_push_ai(state, answer)
+    }
+    fn set_dates(today_val: str, now_val: str) {
+        fake_layer_set_dates(state, today_val, now_val)
+    }
+    fn set_langs(vault_lang_val: str, ui_lang_val: str) {
+        fake_layer_set_langs(state, vault_lang_val, ui_lang_val)
+    }
+}

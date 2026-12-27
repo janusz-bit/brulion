@@ -1,0 +1,1190 @@
+namespace brulion_cli
+
+/// Structured JSON payload for formatted periodic notes (`periodic` CLI command).
+@derive(Eq, Show, std.Json)
+pub struct PeriodicEntryPayload {
+    pub id: str
+    pub kind: str
+    pub label: str
+    pub note_path: str
+    pub start_date: str
+    pub end_date: str
+    pub day_count: u64
+    pub locale: str
+}
+
+/// Optional inline JSON request for the non-overlapping day scheduler (`schedule` CLI command).
+@derive(Eq, Show, std.Json)
+pub struct ScheduleJsonInput {
+    pub date: str = ""
+    pub events: Vec<brulion_analytics.FixedEvent> = []
+    pub tasks: Vec<brulion_analytics.TaskToSchedule> = []
+    pub work_start_min: u64 = 540u64
+    pub work_end_min: u64 = 1020u64
+    pub break_buffer_min: u64 = 10u64
+    pub min_slot_min: u64 = 15u64
+    pub enforce_deadline: bool = true
+    pub format: str = "json"
+}
+
+/// Exact integer microdollar cost & quota verdict payload (`ai-usage` CLI command).
+@derive(Eq, Show, std.Json)
+pub struct AiUsagePayload {
+    pub model: str
+    pub normalized_model: str
+    pub provider: str
+    pub cost_known: bool
+    pub cost_micros: u64
+    pub cost_usd: str
+    pub cost_exact_usd: str
+    pub total_tokens: u64
+    pub verdict: brulion_analytics.QuotaVerdict
+    pub blocking_rule_id: str
+    pub utilization_bps: u64
+    pub utilization_pct: str
+}
+
+/// Summary JSON written when `publish` writes a static site bundle to an output directory.
+@derive(Eq, Show, std.Json)
+pub struct PublishSummaryPayload {
+    pub out_dir: str
+    pub site_title: str
+    pub base_url: str
+    pub csp_header: str
+    pub file_count: u64
+    pub published_pages: Vec<str>
+    pub left_out_count: u64
+    pub fragments_removed: u64
+    pub total_bytes: u64
+}
+
+/// Summary JSON written when `tsgen --out <file>` writes generated TypeScript to disk.
+@derive(Eq, Show, std.Json)
+pub struct TsgenSummaryPayload {
+    pub out_path: str
+    pub method_count: u64
+    pub type_count: u64
+    pub bytes: u64
+}
+
+/// Indexes all Markdown notes in a vault into an offline `SemanticIndex` (`brulion_docs`).
+pub fn load_semantic_index(root: str) -> brulion_docs.SemanticIndex needs { std.sys.Fs } fails { brulion_vault.JailError, std.sys.IoError, std.Malformed } {
+    let files = brulion_vault.list_markdown_files(root)?
+    let sem = brulion_docs.SemanticIndex.new()
+    for rel in move files {
+        let content = brulion_vault.read_note(root, rel)?
+        let title = brulion_vault.page_title_from_rel(rel)
+        sem.upsert(rel, title, content)
+    }
+    sem
+}
+
+/// Formats a single `PeriodId` into a localized JSON-serializable payload.
+pub fn build_periodic_payload(
+    p: brulion_analytics.PeriodId,
+    locale: brulion_analytics.UiLocale,
+) -> PeriodicEntryPayload fails { brulion_analytics.AnalyticsError } {
+    let settings = brulion_analytics.PeriodicSettings.default_settings()
+    let start_d = brulion_analytics.period_start_date(p)?
+    let end_d = brulion_analytics.period_end_date(p)?
+    let days = brulion_analytics.period_day_count(p)?
+    let path = brulion_analytics.period_note_path(p, settings)?
+    PeriodicEntryPayload {
+        id: brulion_analytics.format_period_id(p)
+        kind: brulion_analytics.period_kind_name(p.kind)
+        label: brulion_analytics.period_label(p, locale)
+        note_path: path
+        start_date: brulion_dates.format_date(start_d)
+        end_date: brulion_dates.format_date(end_d)
+        day_count: days
+        locale: brulion_analytics.locale_code(locale)
+    }
+}
+
+/// Parses a visualization theme argument (`nocny2` / `papier2`).
+pub fn parse_viz_theme(raw: str) -> Option<brulion_viz.VizTheme> {
+    let lo = brulion_vault.fold_case(raw.trim())
+    if lo == "nocny2" || lo == "nocny" || lo == "dark" {
+        .Some(.Nocny2)
+    } else if lo == "papier2" || lo == "papier" || lo == "light" {
+        .Some(.Papier2)
+    } else {
+        .None
+    }
+}
+
+/// Parses a static publisher theme argument (`nocny2` / `papier2` / `auto`).
+pub fn parse_publish_theme(raw: str) -> Option<brulion_publish.PublishTheme> {
+    let lo = brulion_vault.fold_case(raw.trim())
+    if lo == "nocny2" || lo == "nocny" || lo == "dark" {
+        .Some(.Nocny2)
+    } else if lo == "papier2" || lo == "papier" || lo == "light" {
+        .Some(.Papier2)
+    } else if lo == "auto" {
+        .Some(.Auto)
+    } else {
+        .None
+    }
+}
+
+/// Dispatches all 11 Wave 6 CLI subcommands; returns `.None` if `cmd` is not a Wave 6 command.
+priv fn dispatch_wave6_cmd(
+    cmd: str,
+    vault: str,
+    now: brulion_dates.DateTime,
+    read_only: bool,
+    pos: Vec<str>,
+) -> Option<u8> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if cmd == "chart" {
+        return .Some(cmd_chart(vault, pos)?)
+    }
+    if cmd == "diagram" {
+        return .Some(cmd_diagram(vault, pos)?)
+    }
+    if cmd == "pdf-outline" {
+        return .Some(cmd_pdf_outline(vault, pos)?)
+    }
+    if cmd == "semantic" {
+        return .Some(cmd_semantic(vault, pos)?)
+    }
+    if cmd == "periodic" {
+        return .Some(cmd_periodic(now, pos)?)
+    }
+    if cmd == "schedule" {
+        return .Some(cmd_schedule(vault, now, pos)?)
+    }
+    if cmd == "ai-usage" {
+        return .Some(cmd_ai_usage(now, pos)?)
+    }
+    if cmd == "term" {
+        return .Some(cmd_term(pos)?)
+    }
+    if cmd == "git-status" {
+        return .Some(cmd_git_status(pos)?)
+    }
+    if cmd == "publish" {
+        return .Some(cmd_publish(vault, now, read_only, pos)?)
+    }
+    if cmd == "tsgen" {
+        return .Some(cmd_tsgen(read_only, pos)?)
+    }
+    .None
+}
+
+priv struct SpecSourceReq {
+    vault: str
+    spec_arg: str
+    strict_exts: Vec<str>
+}
+
+priv fn has_matching_ext(lo: str, exts: [str]) -> bool {
+    for ext in exts {
+        if !ext.is_empty() && lo.ends_with(ext) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn read_spec_or_inline(req: SpecSourceReq) -> (str, u8) needs { std.sys.Fs, std.sys.Stdio } {
+    if req.spec_arg.contains("\n") {
+        return (req.spec_arg.clone(), 0u8)
+    }
+    let lo = brulion_vault.fold_case(req.spec_arg)
+    let is_file_ext = has_matching_ext(lo, req.strict_exts.view_of())
+
+    if !req.vault.is_empty() && !req.spec_arg.starts_with("/") {
+        let resolved = try brulion_vault.resolve_in_vault(req.vault, req.spec_arg)
+        match resolved {
+            .Ok(full) => {
+                let exists = match (try std.sys.Fs.exists(full)) {
+                    .Ok(b) => b
+                    .Err(_) => false
+                }
+                if exists {
+                    let txt = std.sys.Fs.read_text(full) catch {
+                        std.sys.IoError { .. } => {
+                            std.sys.Stdio.eprintln("brulion-blood: failed to read spec file '${req.spec_arg}'")
+                            return ("", 3u8)
+                        }
+                        std.Malformed { .. } => {
+                            std.sys.Stdio.eprintln("brulion-blood: malformed UTF-8 in spec file '${req.spec_arg}'")
+                            return ("", 1u8)
+                        }
+                    }
+                    return (txt, 0u8)
+                }
+                if is_file_ext {
+                    std.sys.Stdio.eprintln("brulion-blood: spec file not found '${req.spec_arg}'")
+                    return ("", 3u8)
+                }
+            }
+            .Err(_) => {
+                if is_file_ext || req.spec_arg.contains("..") {
+                    std.sys.Stdio.eprintln("brulion-blood: spec path rejected by vault jail")
+                    return ("", 7u8)
+                }
+            }
+        }
+    }
+
+    let direct_exists = match (try std.sys.Fs.exists(req.spec_arg)) {
+        .Ok(b) => b
+        .Err(_) => false
+    }
+    if direct_exists {
+        let txt = std.sys.Fs.read_text(req.spec_arg) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: failed to read spec file '${req.spec_arg}'")
+                return ("", 3u8)
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: malformed UTF-8 in spec file '${req.spec_arg}'")
+                return ("", 1u8)
+            }
+        }
+        return (txt, 0u8)
+    }
+
+    if is_file_ext {
+        std.sys.Stdio.eprintln("brulion-blood: spec file not found '${req.spec_arg}'")
+        return ("", 3u8)
+    }
+    (req.spec_arg.clone(), 0u8)
+}
+
+priv fn write_output(s: str) -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if s.ends_with("\n") {
+        let buf = std.bytes.Bytes.with_capacity(s.len())
+        buf.push_str(s)
+        std.sys.Stdio.write_out(buf.view_of())?
+    } else {
+        write_line(s)?
+    }
+}
+
+priv fn cmd_chart(vault: str, pos: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if pos.len() < 2u64 {
+        std.sys.Stdio.eprintln("usage: brulion-blood [--vault <dir>] chart <spec-or-file> [nocny2|papier2]")
+        return 2u8
+    }
+    let theme = if pos.len() >= 3u64 {
+        match parse_viz_theme(pos[2u64]) {
+            .Some(t) => t
+            .None => {
+                std.sys.Stdio.eprintln("brulion-blood: unknown chart theme '${pos[2u64]}' (expected nocny2 or papier2)")
+                return 2u8
+            }
+        }
+    } else {
+        brulion_viz.VizTheme.Nocny2
+    }
+    let loaded = read_spec_or_inline(SpecSourceReq {
+        vault: vault.clone()
+        spec_arg: pos[1u64].clone()
+        strict_exts: [".chart", ".txt"]
+    })
+    if loaded.1 != 0u8 {
+        return loaded.1
+    }
+    let svg = match (try brulion_viz.render_chart_svg(loaded.0, theme)) {
+        .Ok(s) => s
+        .Err(e) => {
+            std.sys.Stdio.eprintln("brulion-blood: chart error: ${std.text.show(e)}")
+            return 6u8
+        }
+    }
+    write_output(svg)?
+    0u8
+}
+
+priv fn cmd_diagram(vault: str, pos: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if pos.len() < 2u64 {
+        std.sys.Stdio.eprintln("usage: brulion-blood [--vault <dir>] diagram <spec-or-file> [nocny2|papier2]")
+        return 2u8
+    }
+    let theme = if pos.len() >= 3u64 {
+        match parse_viz_theme(pos[2u64]) {
+            .Some(t) => t
+            .None => {
+                std.sys.Stdio.eprintln("brulion-blood: unknown diagram theme '${pos[2u64]}' (expected nocny2 or papier2)")
+                return 2u8
+            }
+        }
+    } else {
+        brulion_viz.VizTheme.Nocny2
+    }
+    let loaded = read_spec_or_inline(SpecSourceReq {
+        vault: vault.clone()
+        spec_arg: pos[1u64].clone()
+        strict_exts: [".mmd", ".mermaid"]
+    })
+    if loaded.1 != 0u8 {
+        return loaded.1
+    }
+    let svg = match (try brulion_viz.render_diagram_svg(loaded.0, theme)) {
+        .Ok(s) => s
+        .Err(e) => {
+            std.sys.Stdio.eprintln("brulion-blood: diagram error: ${std.text.show(e)}")
+            return 6u8
+        }
+    }
+    write_output(svg)?
+    0u8
+}
+
+priv fn cmd_pdf_outline(vault: str, pos: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if pos.len() < 2u64 {
+        std.sys.Stdio.eprintln("usage: brulion-blood [--vault <dir>] pdf-outline <pdf-path>")
+        return 2u8
+    }
+    let pdf_arg = pos[1u64]
+    let path = if !vault.is_empty() && !pdf_arg.starts_with("/") {
+        brulion_vault.resolve_in_vault(vault, pdf_arg) catch {
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => {
+                std.sys.Stdio.eprintln("brulion-blood: pdf path rejected by vault jail")
+                return 7u8
+            }
+        }
+    } else {
+        pdf_arg.clone()
+    }
+    let raw = std.sys.Fs.read(path) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("brulion-blood: pdf file not found '${pdf_arg}'")
+            return 3u8
+        }
+    }
+    let entries = brulion_docs.read_pdf_outline(raw.view_of())
+    write_line(std.json.encode(entries))?
+    0u8
+}
+
+priv fn parse_u64_opt(s: str) -> Option<u64> {
+    let v: Option<u64> = try std.num.parse_u64(s)
+    v
+}
+
+priv fn cmd_semantic(vault: str, pos: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if vault.is_empty() || pos.len() < 2u64 {
+        std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> semantic <query> [bm25|tfidf] [limit]")
+        return 2u8
+    }
+    let mode = if pos.len() >= 3u64 {
+        let m = brulion_vault.fold_case(pos[2u64].trim())
+        if m == "bm25" {
+            brulion_docs.SemanticModelKind.Bm25
+        } else if m == "tfidf" || m == "tf-idf" {
+            brulion_docs.SemanticModelKind.TfIdf
+        } else {
+            std.sys.Stdio.eprintln("brulion-blood: unknown semantic mode '${pos[2u64]}' (expected bm25 or tfidf)")
+            return 2u8
+        }
+    } else {
+        brulion_docs.SemanticModelKind.Bm25
+    }
+    let limit = if pos.len() >= 4u64 {
+        match parse_u64_opt(pos[3u64]) {
+            .Some(v) => v
+            .None => {
+                std.sys.Stdio.eprintln("brulion-blood: invalid semantic limit '${pos[3u64]}'")
+                return 2u8
+            }
+        }
+    } else {
+        10u64
+    }
+    let sem = load_semantic_index(vault) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("brulion-blood: failed to scan vault for semantic search")
+            return 1u8
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("brulion-blood: malformed UTF-8 in vault note")
+            return 1u8
+        }
+        brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => {
+            std.sys.Stdio.eprintln("brulion-blood: vault path rejected by jail")
+            return 7u8
+        }
+    }
+    let hits = sem.search(pos[1u64], limit, mode)
+    write_line(std.json.encode(hits))?
+    0u8
+}
+
+priv fn is_locale_token(raw: str) -> bool {
+    let lo = brulion_vault.fold_case(raw.trim())
+    lo == "pl" || lo == "en" || lo == "de" || lo == "polish" || lo == "polski" || lo == "english" || lo == "german" || lo == "deutsch"
+}
+
+priv fn cmd_periodic(now: brulion_dates.DateTime, pos: Vec<str>) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if pos.len() < 2u64 {
+        std.sys.Stdio.eprintln("usage: brulion-blood [--now \"YYYY-MM-DD HH:MM\"] periodic <format <kind|id> [date|id] [pl|en|de]|range <kind> <from> <to> [pl|en|de]|<kind|id> [pl|en|de]>")
+        return 2u8
+    }
+    let sub = pos[1u64]
+    if sub == "range" {
+        if pos.len() < 5u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood periodic range <daily|weekly|monthly|quarterly|yearly> <from-YYYY-MM-DD> <to-YYYY-MM-DD> [pl|en|de]")
+            return 2u8
+        }
+        let kind = match brulion_analytics.parse_period_kind_name(pos[2u64]) {
+            .Some(k) => k
+            .None => {
+                std.sys.Stdio.eprintln("brulion-blood: unknown period kind '${pos[2u64]}'")
+                return 2u8
+            }
+        }
+        let from_d = match (try brulion_dates.parse_iso_date(pos[3u64])) {
+            .Ok(d) => d
+            .Err(_) => {
+                std.sys.Stdio.eprintln("brulion-blood: invalid start date '${pos[3u64]}'")
+                return 2u8
+            }
+        }
+        let to_d = match (try brulion_dates.parse_iso_date(pos[4u64])) {
+            .Ok(d) => d
+            .Err(_) => {
+                std.sys.Stdio.eprintln("brulion-blood: invalid end date '${pos[4u64]}'")
+                return 2u8
+            }
+        }
+        let locale = if pos.len() >= 6u64 {
+            brulion_analytics.parse_locale(pos[5u64])
+        } else {
+            brulion_analytics.UiLocale.English
+        }
+        let periods = match (try brulion_analytics.list_periods_in_range(kind, from_d, to_d)) {
+            .Ok(v) => v
+            .Err(e) => {
+                std.sys.Stdio.eprintln("brulion-blood: periodic range error: ${std.text.show(e)}")
+                return 6u8
+            }
+        }
+        let out: Vec<PeriodicEntryPayload> = Vec.with_capacity(periods.len())
+        for p in move periods {
+            let item = match (try build_periodic_payload(p, locale)) {
+                .Ok(v) => v
+                .Err(e) => {
+                    std.sys.Stdio.eprintln("brulion-blood: periodic format error: ${std.text.show(e)}")
+                    return 6u8
+                }
+            }
+            out.push(move item)
+        }
+        write_line(std.json.encode(out))?
+        return 0u8
+    }
+
+    if sub == "format" {
+        if pos.len() < 3u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood [--now \"YYYY-MM-DD HH:MM\"] periodic format <kind|period-id> [date|period-id] [pl|en|de]")
+            return 2u8
+        }
+        let target = pos[2u64]
+        let locale_raw = "en"
+        let pid_res: Result<brulion_analytics.PeriodId, brulion_analytics.AnalyticsError> = match brulion_analytics.parse_period_kind_name(target) {
+            .Some(kind) => {
+                if pos.len() >= 4u64 {
+                    if pos.len() == 4u64 && is_locale_token(pos[3u64]) {
+                        locale_raw = pos[3u64].clone()
+                        try brulion_analytics.period_from_date(kind, now.date)
+                    } else {
+                        if pos.len() >= 5u64 {
+                            locale_raw = pos[4u64].clone()
+                        }
+                        match (try brulion_dates.parse_iso_date(pos[3u64])) {
+                            .Ok(d) => try brulion_analytics.period_from_date(kind, d)
+                            .Err(_) => try brulion_analytics.parse_period_id(pos[3u64])
+                        }
+                    }
+                } else {
+                    try brulion_analytics.period_from_date(kind, now.date)
+                }
+            }
+            .None => {
+                if pos.len() >= 4u64 {
+                    locale_raw = pos[3u64].clone()
+                }
+                try brulion_analytics.parse_period_id(target)
+            }
+        }
+        let pid = match pid_res {
+            .Ok(v) => v
+            .Err(e) => {
+                std.sys.Stdio.eprintln("brulion-blood: invalid periodic spec: ${std.text.show(e)}")
+                return 6u8
+            }
+        }
+        let payload = match (try build_periodic_payload(pid, brulion_analytics.parse_locale(locale_raw))) {
+            .Ok(v) => v
+            .Err(e) => {
+                std.sys.Stdio.eprintln("brulion-blood: periodic format error: ${std.text.show(e)}")
+                return 6u8
+            }
+        }
+        write_line(std.json.encode(payload))?
+        return 0u8
+    }
+
+    // Shorthand: `periodic <kind|period-id> [pl|en|de]`
+    let locale = if pos.len() >= 3u64 {
+        brulion_analytics.parse_locale(pos[2u64])
+    } else {
+        brulion_analytics.UiLocale.English
+    }
+    let short_pid = match brulion_analytics.parse_period_kind_name(sub) {
+        .Some(kind) => try brulion_analytics.period_from_date(kind, now.date)
+        .None => try brulion_analytics.parse_period_id(sub)
+    }
+    let pid = match short_pid {
+        .Ok(v) => v
+        .Err(_) => {
+            std.sys.Stdio.eprintln("brulion-blood: unknown periodic subcommand or id '${sub}'")
+            return 2u8
+        }
+    }
+    let payload = match (try build_periodic_payload(pid, locale)) {
+        .Ok(v) => v
+        .Err(e) => {
+            std.sys.Stdio.eprintln("brulion-blood: periodic format error: ${std.text.show(e)}")
+            return 6u8
+        }
+    }
+    write_line(std.json.encode(payload))?
+    0u8
+}
+
+priv fn emit_day_schedule(sched: brulion_analytics.DaySchedule, fmt_raw: str) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let fmt = brulion_vault.fold_case(fmt_raw.trim())
+    if fmt.is_empty() || fmt == "json" {
+        write_line(std.json.encode(sched))?
+        return 0u8
+    }
+    if is_locale_token(fmt) {
+        write_output(brulion_analytics.render_day_schedule_markdown(sched, brulion_analytics.parse_locale(fmt)))?
+        return 0u8
+    }
+    std.sys.Stdio.eprintln("brulion-blood: unknown schedule format '${fmt_raw}' (expected json, pl, en, or de)")
+    2u8
+}
+
+priv fn cmd_schedule(vault: str, now: brulion_dates.DateTime, pos: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    // Mode A: inline JSON schedule request (`schedule '{...}' [json|pl|en|de]`)
+    if pos.len() >= 2u64 && pos[1u64].trim().starts_with("{") {
+        let spec = std.json.decode<ScheduleJsonInput>(pos[1u64]) catch {
+            std.json.Bad { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: invalid schedule JSON specification")
+                return 6u8
+            }
+        }
+        let target_date = if !spec.date.is_empty() {
+            match (try brulion_dates.parse_iso_date(spec.date)) {
+                .Ok(d) => d
+                .Err(_) => {
+                    std.sys.Stdio.eprintln("brulion-blood: invalid schedule date '${spec.date}'")
+                    return 6u8
+                }
+            }
+        } else {
+            now.date
+        }
+        let cfg = brulion_analytics.WorkHoursConfig {
+            work_start_min: spec.work_start_min
+            work_end_min: spec.work_end_min
+            break_buffer_min: spec.break_buffer_min
+            min_slot_min: spec.min_slot_min
+            enforce_deadline: spec.enforce_deadline
+        }
+        let sched = match (try brulion_analytics.plan_day_schedule(target_date, spec.events.view_of(), spec.tasks.view_of(), cfg)) {
+            .Ok(s) => s
+            .Err(e) => {
+                std.sys.Stdio.eprintln("brulion-blood: schedule error: ${std.text.show(e)}")
+                return 6u8
+            }
+        }
+        let fmt = if pos.len() >= 3u64 { pos[2u64].clone() } else { spec.format.clone() }
+        return emit_day_schedule(sched, fmt)?
+    }
+
+    // Mode B: schedule open tasks due on date from `--vault <dir>`
+    if vault.is_empty() {
+        std.sys.Stdio.eprintln("usage: brulion-blood [--vault <dir>] [--now \"YYYY-MM-DD HH:MM\"] schedule [<json-spec>|[YYYY-MM-DD] [json|pl|en|de] [duration-min]]")
+        return 2u8
+    }
+    let target_date = now.date
+    let fmt = "json"
+    let dur_min = 30u64
+    let arg_idx = 1u64
+    if pos.len() >= 2u64 {
+        if (try brulion_dates.parse_iso_date(pos[1u64])) is .Ok(d) {
+            target_date = d
+            arg_idx = 2u64
+        }
+    }
+    if arg_idx < pos.len() {
+        fmt = pos[arg_idx].clone()
+        arg_idx = arg_idx + 1u64
+    }
+    if arg_idx < pos.len() {
+        dur_min = match parse_u64_opt(pos[arg_idx]) {
+            .Some(v) => v
+            .None => {
+                std.sys.Stdio.eprintln("brulion-blood: invalid duration minutes '${pos[arg_idx]}'")
+                return 2u8
+            }
+        }
+    }
+
+    let idx = load_vault_index(vault) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("brulion-blood: failed to index vault")
+            return 1u8
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("brulion-blood: malformed UTF-8 in vault")
+            return 1u8
+        }
+        brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => {
+            std.sys.Stdio.eprintln("brulion-blood: vault path rejected by jail")
+            return 7u8
+        }
+    }
+    let tasks = brulion_analytics.tasks_from_vault_for_date(idx, target_date, dur_min)
+    let empty_events: Vec<brulion_analytics.FixedEvent> = []
+    let sched = match (try brulion_analytics.plan_day_schedule(
+        target_date,
+        empty_events.view_of(),
+        tasks.view_of(),
+        brulion_analytics.WorkHoursConfig.default_config(),
+    )) {
+        .Ok(s) => s
+        .Err(e) => {
+            std.sys.Stdio.eprintln("brulion-blood: schedule error: ${std.text.show(e)}")
+            return 6u8
+        }
+    }
+    emit_day_schedule(sched, fmt)?
+}
+
+priv fn datetime_to_epoch_ms(dt: brulion_dates.DateTime) -> i64 {
+    let days = brulion_dates.date_to_epoch_days(dt.date)
+    let time_ms = match dt.time {
+        .Some(t) => (t.hour.to_i64() * 3600i64 + t.minute.to_i64() * 60i64) * 1000i64
+        .None => 0i64
+    }
+    days * 86_400_000i64 + time_ms
+}
+
+priv fn cmd_ai_usage(now: brulion_dates.DateTime, pos: Vec<str>) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if pos.len() < 4u64 {
+        std.sys.Stdio.eprintln("usage: brulion-blood [--now \"YYYY-MM-DD HH:MM\"] ai-usage <model> <input-tokens> <output-tokens> [cache-read-tokens] [max-cost-micros]")
+        return 2u8
+    }
+    let model = pos[1u64]
+    let input_toks = match parse_u64_opt(pos[2u64]) {
+        .Some(v) => v
+        .None => {
+            std.sys.Stdio.eprintln("brulion-blood: invalid input token count '${pos[2u64]}'")
+            return 2u8
+        }
+    }
+    let output_toks = match parse_u64_opt(pos[3u64]) {
+        .Some(v) => v
+        .None => {
+            std.sys.Stdio.eprintln("brulion-blood: invalid output token count '${pos[3u64]}'")
+            return 2u8
+        }
+    }
+    let cache_read_toks = if pos.len() >= 5u64 {
+        match parse_u64_opt(pos[4u64]) {
+            .Some(v) => v
+            .None => {
+                std.sys.Stdio.eprintln("brulion-blood: invalid cache-read token count '${pos[4u64]}'")
+                return 2u8
+            }
+        }
+    } else {
+        0u64
+    }
+    let max_cost_micros = if pos.len() >= 6u64 {
+        match parse_u64_opt(pos[5u64]) {
+            .Some(v) => v
+            .None => {
+                std.sys.Stdio.eprintln("brulion-blood: invalid max-cost-micros '${pos[5u64]}'")
+                return 2u8
+            }
+        }
+    } else {
+        0u64
+    }
+
+    let tokens = brulion_analytics.TokenCounts {
+        input: input_toks
+        output: output_toks
+        cache_write_5m: 0u64
+        cache_write_1h: 0u64
+        cache_read: cache_read_toks
+        reasoning: 0u64
+        requests: 1u64
+    }
+    let provider = brulion_analytics.detect_provider(model)
+    let norm = brulion_analytics.normalized_model(model)
+    let price_opt = brulion_analytics.price_of(model)
+    let cost_known = price_opt.is_some()
+    let cost_micros = match price_opt {
+        .Some(p) => brulion_analytics.cost_micros_of(tokens, p, 0u8)
+        .None => 0u64
+    }
+
+    let now_ms = datetime_to_epoch_ms(now)
+    let ev = brulion_analytics.UsageEvent {
+        id: "cli-check"
+        timestamp_ms: now_ms
+        date: now.date
+        provider
+        model: model.clone()
+        project: ""
+        flags: 0u8
+        tokens
+        logged_cost_micros: 0u64
+    }
+    let ledger = brulion_analytics.UsageLedger.new()
+    let rules: Vec<brulion_analytics.QuotaRule> = []
+    if max_cost_micros > 0u64 {
+        rules.push(brulion_analytics.QuotaRule {
+            id: "daily-budget"
+            provider
+            kind: .Daily
+            model_filter: ""
+            window_minutes: 0u64
+            max_tokens: 0u64
+            max_requests: 0u64
+            max_cost_micros
+            warn_bps: 8000u64
+            hard_block: true
+        })
+    }
+    let decision = brulion_analytics.evaluate_quota(ledger, rules.view_of(), ev, now_ms, .None)
+
+    let payload = AiUsagePayload {
+        model: model.clone()
+        normalized_model: norm
+        provider: brulion_analytics.provider_name(provider)
+        cost_known
+        cost_micros
+        cost_usd: brulion_analytics.format_microdollars_usd(cost_micros)
+        cost_exact_usd: brulion_analytics.format_microdollars_exact(cost_micros)
+        total_tokens: tokens.total_tokens()
+        verdict: decision.verdict
+        blocking_rule_id: decision.blocking_rule_id
+        utilization_bps: decision.highest_utilization_bps
+        utilization_pct: brulion_analytics.format_bps_percent(decision.highest_utilization_bps)
+    }
+    write_line(std.json.encode(payload))?
+    0u8
+}
+
+priv fn cmd_term(pos: Vec<str>) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if pos.len() < 2u64 {
+        std.sys.Stdio.eprintln("usage: brulion-blood term <ansi-input|--stdin> [cols] [rows] [json|plain]")
+        return 2u8
+    }
+    let cols = if pos.len() >= 3u64 {
+        match parse_u64_opt(pos[2u64]) {
+            .Some(v) => v
+            .None => {
+                std.sys.Stdio.eprintln("brulion-blood: invalid cols '${pos[2u64]}'")
+                return 2u8
+            }
+        }
+    } else {
+        80u64
+    }
+    let rows = if pos.len() >= 4u64 {
+        match parse_u64_opt(pos[3u64]) {
+            .Some(v) => v
+            .None => {
+                std.sys.Stdio.eprintln("brulion-blood: invalid rows '${pos[3u64]}'")
+                return 2u8
+            }
+        }
+    } else {
+        24u64
+    }
+    let fmt = if pos.len() >= 5u64 { brulion_vault.fold_case(pos[4u64].trim()) } else { "json" }
+    if fmt != "json" && fmt != "plain" {
+        std.sys.Stdio.eprintln("brulion-blood: unknown term format '${pos[4u64]}' (expected json or plain)")
+        return 2u8
+    }
+
+    let term = brulion_devtools.Terminal.new(cols, rows, 64u64)
+    if pos[1u64] == "--stdin" {
+        let raw = std.sys.Stdio.read_all_bytes(4_194_304u64)?
+        term.feed_bytes(raw.view_of())
+    } else {
+        term.feed(pos[1u64])
+    }
+    let snap = term.snapshot()
+    if fmt == "plain" {
+        write_line(snap.plain_text)?
+    } else {
+        write_line(std.json.encode(snap))?
+    }
+    0u8
+}
+
+priv fn cmd_git_status(pos: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if pos.len() < 2u64 || pos[1u64] == "-" {
+        let raw = std.sys.Stdio.read_all_bytes(4_194_304u64)?
+        let st = brulion_devtools.parse_git_status_bytes(raw.view_of())
+        write_line(std.json.encode(st))?
+        return 0u8
+    }
+    let arg = pos[1u64]
+    let is_file = !arg.contains("\n") && match (try std.sys.Fs.exists(arg)) {
+        .Ok(b) => b
+        .Err(_) => false
+    }
+    let st = if is_file {
+        let raw = std.sys.Fs.read(arg) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: failed to read git status file '${arg}'")
+                return 3u8
+            }
+        }
+        brulion_devtools.parse_git_status_bytes(raw.view_of())
+    } else {
+        brulion_devtools.parse_git_status(arg)
+    }
+    write_line(std.json.encode(st))?
+    0u8
+}
+
+priv fn strip_trailing_slash(path: str) -> str {
+    let b: [u8] = path
+    let end = b.len()
+    while end > 1u64 && b[end - 1u64] == 47u8 {
+        end = end - 1u64
+    }
+    brulion_publish.slice_bytes_str(path, 0u64, end)
+}
+
+priv fn parent_dir_of(path: str) -> str {
+    let b: [u8] = path
+    let i = b.len()
+    while i > 0u64 {
+        i = i - 1u64
+        if b[i] == 47u8 {
+            if i == 0u64 {
+                return "/"
+            }
+            return brulion_publish.slice_bytes_str(path, 0u64, i)
+        }
+    }
+    ""
+}
+
+priv fn cmd_publish(
+    vault: str,
+    now: brulion_dates.DateTime,
+    read_only: bool,
+    pos: Vec<str>,
+) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if vault.is_empty() {
+        std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> publish [--out <dir>] [--title <title>] [--base-url <url>] [--theme <nocny2|papier2|auto>] [--only-marked] [--nojekyll] [--protect-password]")
+        return 2u8
+    }
+
+    let out_dir = ""
+    let site_title = "Brulion"
+    let base_url = "https://example.invalid"
+    let theme = brulion_publish.PublishTheme.Auto
+    let only_marked = false
+    let nojekyll = false
+    let protect_with_password = false
+
+    let i = 1u64
+    while i < pos.len() {
+        let a = pos[i]
+        if a == "--out" && i + 1u64 < pos.len() {
+            out_dir = pos[i + 1u64].clone()
+            i = i + 2u64
+            continue
+        }
+        if a == "--title" && i + 1u64 < pos.len() {
+            site_title = pos[i + 1u64].clone()
+            i = i + 2u64
+            continue
+        }
+        if a == "--base-url" && i + 1u64 < pos.len() {
+            base_url = pos[i + 1u64].clone()
+            i = i + 2u64
+            continue
+        }
+        if a == "--theme" && i + 1u64 < pos.len() {
+            theme = match parse_publish_theme(pos[i + 1u64]) {
+                .Some(t) => t
+                .None => {
+                    std.sys.Stdio.eprintln("brulion-blood: unknown publish theme '${pos[i + 1u64]}' (expected nocny2, papier2, or auto)")
+                    return 2u8
+                }
+            }
+            i = i + 2u64
+            continue
+        }
+        if a == "--only-marked" {
+            only_marked = true
+            i = i + 1u64
+            continue
+        }
+        if a == "--nojekyll" {
+            nojekyll = true
+            i = i + 1u64
+            continue
+        }
+        if a == "--protect-password" || a == "--password" {
+            protect_with_password = true
+            i = i + 1u64
+            continue
+        }
+        if !a.starts_with("--") && out_dir.is_empty() {
+            out_dir = a.clone()
+            i = i + 1u64
+            continue
+        }
+        std.sys.Stdio.eprintln("brulion-blood: unknown publish option '${a}'")
+        return 2u8
+    }
+
+    let opts = brulion_publish.PublishOptions {
+        site_title
+        base_url
+        theme
+        only_marked
+        nojekyll
+        protect_with_password
+        ..brulion_publish.PublishOptions {}
+    }
+
+    let files = brulion_vault.list_markdown_files(vault) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("brulion-blood: failed to list vault files")
+            return 1u8
+        }
+        brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => {
+            std.sys.Stdio.eprintln("brulion-blood: vault path rejected by jail")
+            return 7u8
+        }
+    }
+
+    let date_str = brulion_dates.format_date(now.date)
+    let notes: Vec<brulion_publish.PublishNoteInput> = Vec.with_capacity(files.len())
+    for rel in move files {
+        let content = brulion_vault.read_note(vault, rel) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: failed to read note '${rel}'")
+                return 1u8
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: malformed UTF-8 in note '${rel}'")
+                return 1u8
+            }
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => {
+                std.sys.Stdio.eprintln("brulion-blood: note path rejected by jail")
+                return 7u8
+            }
+        }
+        notes.push(brulion_publish.PublishNoteInput {
+            rel_path: move rel
+            content: move content
+            updated_at: date_str.clone()
+        })
+    }
+
+    let bundle = match (try brulion_publish.build_static_site(notes, opts)) {
+        .Ok(b) => b
+        .Err(brulion_publish.PublishError.HostCryptoRequired(msg)) => {
+            std.sys.Stdio.eprintln("brulion-blood: HostCryptoRequired: ${msg}")
+            return 7u8
+        }
+        .Err(brulion_publish.PublishError.InvalidBaseUrl(msg)) => {
+            std.sys.Stdio.eprintln("brulion-blood: invalid publish base URL: ${msg}")
+            return 2u8
+        }
+        .Err(brulion_publish.PublishError.InvalidInput(msg)) => {
+            std.sys.Stdio.eprintln("brulion-blood: invalid publish input: ${msg}")
+            return 2u8
+        }
+    }
+
+    if !out_dir.is_empty() {
+        if read_only {
+            std.sys.Stdio.eprintln("brulion-blood: refused writing published site in --read-only mode")
+            return 7u8
+        }
+        let clean_out = strip_trailing_slash(out_dir)
+        std.sys.Fs.make_dir_all(clean_out)?
+        let file_count = bundle.files.len()
+        for f in bundle.files {
+            if f.path.starts_with("/") || f.path.contains("..") {
+                std.sys.Stdio.eprintln("brulion-blood: refused unsafe published file path '${f.path}'")
+                return 7u8
+            }
+            let dst = "${clean_out}/${f.path}"
+            let parent = parent_dir_of(dst)
+            if !parent.is_empty() {
+                std.sys.Fs.make_dir_all(parent)?
+            }
+            std.sys.write_text(dst, f.content)?
+        }
+        let summary = PublishSummaryPayload {
+            out_dir: clean_out
+            site_title: bundle.site_title
+            base_url: bundle.base_url
+            csp_header: bundle.csp_header
+            file_count
+            published_pages: bundle.published_pages
+            left_out_count: bundle.left_out.len()
+            fragments_removed: bundle.fragments_removed
+            total_bytes: bundle.total_bytes
+        }
+        write_line(std.json.encode(summary))?
+        return 0u8
+    }
+
+    write_line(std.json.encode(bundle))?
+    0u8
+}
+
+priv fn cmd_tsgen(read_only: bool, pos: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let contract_path = ""
+    let shipped_path = ""
+    let out_path = ""
+    let use_canonical = false
+    let use_compat = false
+    let do_audit = false
+
+    let i = 1u64
+    while i < pos.len() {
+        let a = pos[i]
+        if a == "--canonical" {
+            use_canonical = true
+            i = i + 1u64
+            continue
+        }
+        if a == "--compat" {
+            use_compat = true
+            i = i + 1u64
+            continue
+        }
+        if a == "--audit" {
+            do_audit = true
+            if i + 1u64 < pos.len() && !pos[i + 1u64].starts_with("--") {
+                shipped_path = pos[i + 1u64].clone()
+                i = i + 2u64
+            } else {
+                i = i + 1u64
+            }
+            continue
+        }
+        if a == "--out" && i + 1u64 < pos.len() {
+            out_path = pos[i + 1u64].clone()
+            i = i + 2u64
+            continue
+        }
+        if !a.starts_with("--") && contract_path.is_empty() {
+            contract_path = a.clone()
+            i = i + 1u64
+            continue
+        }
+        std.sys.Stdio.eprintln("usage: brulion-blood tsgen [contract-json-path|--canonical] [--compat] [--audit [shipped-ts-path]] [--out <ts-path>]")
+        return 2u8
+    }
+
+    let ir = if use_canonical {
+        brulion_tsgen.build_canonical_shell_contract_ir()
+    } else {
+        let resolved_path = if !contract_path.is_empty() {
+            contract_path.clone()
+        } else if (try std.sys.Fs.exists(brulion_tsgen.RPC_CONTRACT_JSON_PATH)) is .Ok(true) {
+            brulion_tsgen.RPC_CONTRACT_JSON_PATH
+        } else {
+            "../${brulion_tsgen.RPC_CONTRACT_JSON_PATH}"
+        }
+        let raw_json = std.sys.Fs.read_text(resolved_path) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: contract JSON not found '${resolved_path}'")
+                return 3u8
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: malformed UTF-8 in contract JSON")
+                return 1u8
+            }
+        }
+        match (try brulion_tsgen.parse_rpc_contract_json(raw_json)) {
+            .Ok(parsed) => parsed
+            .Err(e) => {
+                std.sys.Stdio.eprintln("brulion-blood: contract parse error: ${e.message}")
+                return 6u8
+            }
+        }
+    }
+
+    let opts = if use_compat {
+        brulion_tsgen.EmitOptions.compat_protocol_generated()
+    } else {
+        brulion_tsgen.EmitOptions.standard()
+    }
+    let bundle = match (try brulion_tsgen.generate_ts_bundle(ir, opts)) {
+        .Ok(b) => b
+        .Err(e) => {
+            std.sys.Stdio.eprintln("brulion-blood: tsgen emit error: ${e.message}")
+            return 6u8
+        }
+    }
+
+    if do_audit {
+        let rep = if !shipped_path.is_empty() {
+            let shipped_ts = std.sys.Fs.read_text(shipped_path) catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("brulion-blood: shipped protocol TS not found '${shipped_path}'")
+                    return 3u8
+                }
+                std.Malformed { .. } => {
+                    std.sys.Stdio.eprintln("brulion-blood: malformed UTF-8 in shipped protocol TS")
+                    return 1u8
+                }
+            }
+            brulion_tsgen.audit_full_parity(bundle.typescript, ir, shipped_ts)
+        } else {
+            brulion_tsgen.audit_emitted_parity(bundle.typescript, ir)
+        }
+        write_line(std.json.encode(rep))?
+        return if rep.passed { 0u8 } else { 1u8 }
+    }
+
+    if !out_path.is_empty() {
+        if read_only {
+            std.sys.Stdio.eprintln("brulion-blood: refused writing generated TypeScript in --read-only mode")
+            return 7u8
+        }
+        let parent = parent_dir_of(out_path)
+        if !parent.is_empty() {
+            std.sys.Fs.make_dir_all(parent)?
+        }
+        std.sys.write_text(out_path, bundle.typescript)?
+        let summary = TsgenSummaryPayload {
+            out_path
+            method_count: bundle.method_names.len()
+            type_count: bundle.type_names.len()
+            bytes: bundle.typescript.len()
+        }
+        write_line(std.json.encode(summary))?
+        return 0u8
+    }
+
+    write_output(bundle.typescript)?
+    0u8
+}

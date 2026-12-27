@@ -1,0 +1,710 @@
+namespace brulion_plugin_sdk
+
+// =============================================================================
+// Brulion WASM Plugin ABI v1 Constants
+// (1:1 parity with `rust/crates/brulion-wasm-plugins/src/abi.rs` & `ffi.rs`)
+// =============================================================================
+
+/// Supported WASM plugin ABI version returned by `brulion_abi_version()`.
+pub const ABI_VERSION: i32 = 1i32
+
+/// Canonical WebAssembly host import module name.
+pub const HOST_MODULE: str = "brulion"
+
+/// Canonical host import function: `host_call(op_ptr, op_len, args_ptr, args_len) -> i64`.
+pub const HOST_CALL_FN: str = "host_call"
+
+/// Canonical host import function: `host_read_result(dst_ptr, dst_len) -> i32`.
+pub const HOST_READ_RESULT_FN: str = "host_read_result"
+
+/// Required guest export names under ABI v1.
+pub const EXPORT_MEMORY: str = "memory"
+pub const EXPORT_ALLOC: str = "brulion_alloc"
+pub const EXPORT_DEALLOC: str = "brulion_dealloc"
+pub const EXPORT_ABI_VERSION: str = "brulion_abi_version"
+pub const EXPORT_MANIFEST: str = "brulion_manifest"
+pub const EXPORT_CALL: str = "brulion_call"
+
+/// Status code packed into the high 32 bits of `host_call` return value on success.
+pub const HOST_STATUS_OK: u32 = 0u32
+
+/// Status code packed into the high 32 bits of `host_call` return value on error.
+pub const HOST_STATUS_ERR: u32 = 1u32
+
+/// Maximum bytes transferred across the WASM boundary in a single IPC payload (16 MiB).
+pub const MAX_IPC_BYTES: u64 = 16_777_216u64
+
+/// Maximum nesting depth permitted for JSON IPC payloads.
+pub const MAX_JSON_DEPTH: u64 = 64u64
+
+// =============================================================================
+// Structured SDK & Host Error Type
+// =============================================================================
+
+@derive(Eq, Show)
+pub enum PluginError {
+    InvalidJson { message: str }
+    MissingField { field: str }
+    InvalidFieldType { field: str, expected: str }
+    PayloadTooLarge { size: u64, limit: u64 }
+    NestingTooDeep { max_depth: u64 }
+    HostError { op: str, message: str }
+    PermissionDenied { permission: str, op: str }
+    UnknownOperation { op: str }
+    UnknownCall { kind: str, name: str, action: str }
+    InvalidArgument { message: str }
+    NotFound { target: str }
+    Custom { message: str }
+}
+
+/// Formats a `PluginError` into a human-readable diagnostic string matching Rust SDK error prose.
+pub fn PluginError.message(e: PluginError) -> str {
+    match e {
+        .InvalidJson { message } => "invalid request JSON: ${message}"
+        .MissingField { field } => "missing required field `${field}`"
+        .InvalidFieldType { field, expected } => "field `${field}` must be ${expected}"
+        .PayloadTooLarge { size, limit } => "IPC payload too large: ${size} bytes (limit ${limit})"
+        .NestingTooDeep { max_depth } => "value is nested too deeply (max ${max_depth} levels)"
+        .HostError { op, message } => "brulion.${op}: ${message}"
+        .PermissionDenied { permission, op } =>
+            "brulion.${op}: permission denied: ${permission} (needs `permissions: [${permission}]`)"
+        .UnknownOperation { op } => "unknown host operation: ${op}"
+        .UnknownCall { kind, name, action } => "unknown call: ${kind}/${name}/${action}"
+        .InvalidArgument { message } => message.clone()
+        .NotFound { target } => "not found: ${target}"
+        .Custom { message } => message.clone()
+    }
+}
+
+// =============================================================================
+// ABI v1 Bit Packing: (high: u32, low: u32) <-> u64 / i64
+// =============================================================================
+
+/// Packs `(high, low)` `u32` values into a single `u64` (`(high << 32) | low`).
+pub fn pack_u32_pair(high: u32, low: u32) -> u64 {
+    (high.to_u64() << 32u64) | low.to_u64()
+}
+
+/// Unpacks a `u64` into `(high, low)` `u32` values.
+pub fn unpack_u32_pair(packed: u64) -> (u32, u32) {
+    let high = ((packed >> 32u64) & 0xFFFF_FFFFu64).to_u32()
+    let low = (packed & 0xFFFF_FFFFu64).to_u32()
+    (high, low)
+}
+
+/// Packs `(high, low)` `u32` values into a WASM ABI `i64` (two's-complement bit-equivalent).
+pub fn pack_u32_pair_i64(high: u32, low: u32) -> i64 {
+    pack_u32_pair(high, low).to_i64()
+}
+
+/// Unpacks a WASM ABI `i64` into `(high, low)` `u32` values.
+pub fn unpack_u32_pair_i64(packed: i64) -> (u32, u32) {
+    unpack_u32_pair(packed.to_u64())
+}
+
+// =============================================================================
+// Pure JSON Value Helpers (`std.json.Value` ergonomic builders & validators)
+// =============================================================================
+
+pub fn json_null() -> std.json.Value {
+    std.json.Value.Null
+}
+
+pub fn json_bool(v: bool) -> std.json.Value {
+    std.json.Value.Bool { value: v }
+}
+
+pub fn json_i64(v: i64) -> std.json.Value {
+    std.json.Value.from_i64(v)
+}
+
+pub fn json_u64(v: u64) -> std.json.Value {
+    std.json.Value.from_u64(v)
+}
+
+pub fn json_f64(v: f64) -> std.json.Value {
+    std.json.Value.from_f64(v)
+}
+
+pub fn json_str(v: str) -> std.json.Value {
+    std.json.Value.Str { value: v.clone() }
+}
+
+pub fn json_array(move items: Vec<std.json.Value>) -> std.json.Value {
+    let out: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for item in move items {
+        std.buf.push(mut out, move item)
+    }
+    std.json.Value.List { items: move out }
+}
+
+pub fn json_str_array(items: [str]) -> std.json.Value {
+    let out: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for s in items {
+        std.buf.push(mut out, std.json.Value.Str { value: s.clone() })
+    }
+    std.json.Value.List { items: move out }
+}
+
+pub fn json_empty_object() -> std.json.Value {
+    std.json.Value.Object {
+        keys: std.buf.new<str>()
+        values: std.buf.new<std.json.Value>()
+    }
+}
+
+/// Builds a JSON object from `(key, value)` pairs; duplicate keys keep the last value in place.
+pub fn json_object(move entries: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let keys: buf<str> = std.buf.new<str>()
+    let values: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for entry in move entries {
+        let k = entry.0
+        let v = entry.1
+        let found: Option<u64> = .None
+        let n = std.buf.len(keys)
+        for i in 0..n {
+            if std.buf.get(keys, i) == k {
+                found = .Some(i)
+            }
+        }
+        match found {
+            .Some(idx) => std.buf.set(mut values, idx, move v)
+            .None => {
+                std.buf.push(mut keys, move k)
+                std.buf.push(mut values, move v)
+            }
+        }
+    }
+    std.json.Value.Object { keys: move keys, values: move values }
+}
+
+/// Inserts or replaces `key` in a JSON object (non-object inputs yield a fresh single-key object).
+pub fn json_obj_set(obj: std.json.Value, key: str, move val: std.json.Value) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = []
+    match obj {
+        .Object { keys, values } => {
+            let n = std.num.min<u64>(std.buf.len(keys), std.buf.len(values))
+            for i in 0..n {
+                entries.push((std.buf.get(keys, i).clone(), std.buf.get(values, i).clone()))
+            }
+        }
+        _ => {}
+    }
+    entries.push((key.clone(), move val))
+    json_object(move entries)
+}
+
+/// Merges all fields of `overlay` (when it is a JSON object) into `base` (non-objects ignored).
+pub fn json_merge_object(base: std.json.Value, overlay: std.json.Value) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = []
+    match base {
+        .Object { keys, values } => {
+            let n = std.num.min<u64>(std.buf.len(keys), std.buf.len(values))
+            for i in 0..n {
+                entries.push((std.buf.get(keys, i).clone(), std.buf.get(values, i).clone()))
+            }
+        }
+        _ => {}
+    }
+    match overlay {
+        .Object { keys, values } => {
+            let n = std.num.min<u64>(std.buf.len(keys), std.buf.len(values))
+            for i in 0..n {
+                entries.push((std.buf.get(keys, i).clone(), std.buf.get(values, i).clone()))
+            }
+        }
+        _ => {}
+    }
+    json_object(move entries)
+}
+
+/// Computes maximum nesting depth of a `std.json.Value`, capped cleanly without stack overflow.
+pub fn json_check_depth(v: std.json.Value, depth: u64, max_depth: u64) fails { PluginError } {
+    if depth > max_depth {
+        fail .NestingTooDeep { max_depth }
+    }
+    match v {
+        .List { items } => {
+            let n = std.buf.len(items)
+            for i in 0..n {
+                json_check_depth(std.buf.get(items, i), depth + 1u64, max_depth)?
+            }
+        }
+        .Object { values, .. } => {
+            let n = std.buf.len(values)
+            for i in 0..n {
+                json_check_depth(std.buf.get(values, i), depth + 1u64, max_depth)?
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Parses UTF-8 JSON with `MAX_IPC_BYTES` and `MAX_JSON_DEPTH` enforcement.
+pub fn parse_json_ipc(raw: str) -> std.json.Value fails { PluginError } {
+    if raw.len() > MAX_IPC_BYTES {
+        fail .PayloadTooLarge { size: raw.len(), limit: MAX_IPC_BYTES }
+    }
+    let parsed = std.json.Value.parse(raw) catch {
+        std.json.Bad { .. } => fail .InvalidJson { message: "malformed JSON syntax" }
+    }
+    json_check_depth(parsed, 0u64, MAX_JSON_DEPTH)?
+    parsed
+}
+
+/// Extracts a string from `v` or returns `""` (matches `brulion.rs::str_result`).
+pub fn json_str_result(v: std.json.Value) -> str {
+    v.as_str() ?? ""
+}
+
+/// Extracts `Option<str>` from `v` (matches `brulion.rs::opt_str_result`).
+pub fn json_opt_str_result(v: std.json.Value) -> Option<str> {
+    v.as_str()
+}
+
+/// Extracts all string elements from a JSON array (matches `brulion.rs::str_vec`).
+pub fn json_str_vec(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    match v {
+        .List { items } => {
+            let n = std.buf.len(items)
+            for i in 0..n {
+                if std.buf.get(items, i).as_str() is .Some(s) {
+                    out.push(move s)
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Extracts all elements from a JSON array into a `Vec<std.json.Value>`.
+pub fn json_value_vec(v: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    match v {
+        .List { items } => {
+            let n = std.buf.len(items)
+            for i in 0..n {
+                out.push(std.buf.get(items, i).clone())
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+// =============================================================================
+// ABI v1 Manifest & Call Wire Types
+// (Exact field names & defaults matching `rust/crates/brulion-wasm-plugins/src/abi.rs`)
+// =============================================================================
+
+@derive(Eq, Show)
+pub struct ManifestCommand {
+    pub name: str
+    pub label: str = ""
+    pub block: bool = false
+    pub palette: bool = true
+    pub key: str = ""
+    pub chat: bool = false
+}
+
+@derive(Eq, Show)
+pub struct ManifestView {
+    pub name: str
+    pub label: str = ""
+    pub icon: str = ""
+    pub panel: str = ""
+    pub actions: Vec<str> = []
+}
+
+@derive(Eq, Show)
+pub struct ManifestMacro {
+    pub name: str
+    pub description: str = ""
+    pub args: Vec<str> = []
+    pub example: str = ""
+}
+
+@derive(Eq, Show)
+pub struct ManifestVariable {
+    pub name: str
+    pub description: str = ""
+    pub args: Vec<str> = []
+}
+
+@derive(Eq, Show)
+pub struct PluginManifest {
+    pub id: str = ""
+    pub name: str = ""
+    pub description: str = ""
+    pub permissions: Vec<str> = []
+    pub commands: Vec<ManifestCommand> = []
+    pub views: Vec<ManifestView> = []
+    pub hooks: Vec<str> = []
+    pub macros: Vec<ManifestMacro> = []
+    pub variables: Vec<ManifestVariable> = []
+    pub settings: Vec<std.json.Value> = []
+}
+
+/// Incoming dispatch request sent to `brulion_call`.
+@derive(Eq, Show)
+pub struct CallRequest {
+    pub kind: str
+    pub name: str
+    pub action: str = ""
+    pub params: std.json.Value = std.json.Value.Null
+}
+
+/// Outgoing dispatch response returned from `brulion_call`.
+@derive(Eq, Show)
+pub struct CallResponse {
+    pub ok: bool
+    pub value: std.json.Value = std.json.Value.Null
+    pub error: str = ""
+}
+
+pub fn CallResponse.ok_value(move value: std.json.Value) -> CallResponse {
+    CallResponse { ok: true, value: move value, error: "" }
+}
+
+pub fn CallResponse.err_msg(error: str) -> CallResponse {
+    CallResponse { ok: false, value: std.json.Value.Null, error: error.clone() }
+}
+
+/// A resolved note-to-note link returned by `links()` (matches `brulion.rs::NoteLink`).
+@derive(Eq, Show, std.Json)
+pub struct NoteLink {
+    pub source: str
+    pub target: str
+    pub count: u64
+}
+
+// =============================================================================
+// Manifest JSON Codec (`encode_manifest` / `parse_manifest`)
+// =============================================================================
+
+priv fn command_to_json(c: ManifestCommand) -> std.json.Value {
+    json_object([
+        ("name", json_str(c.name))
+        ("label", json_str(c.label))
+        ("block", json_bool(c.block))
+        ("palette", json_bool(c.palette))
+        ("key", json_str(c.key))
+        ("chat", json_bool(c.chat))
+    ])
+}
+
+priv fn view_to_json(v: ManifestView) -> std.json.Value {
+    json_object([
+        ("name", json_str(v.name))
+        ("label", json_str(v.label))
+        ("icon", json_str(v.icon))
+        ("panel", json_str(v.panel))
+        ("actions", json_str_array(v.actions.view_of()))
+    ])
+}
+
+priv fn macro_to_json(m: ManifestMacro) -> std.json.Value {
+    json_object([
+        ("name", json_str(m.name))
+        ("description", json_str(m.description))
+        ("args", json_str_array(m.args.view_of()))
+        ("example", json_str(m.example))
+    ])
+}
+
+priv fn variable_to_json(v: ManifestVariable) -> std.json.Value {
+    json_object([
+        ("name", json_str(v.name))
+        ("description", json_str(v.description))
+        ("args", json_str_array(v.args.view_of()))
+    ])
+}
+
+/// Converts a `PluginManifest` to its canonical ABI v1 JSON `Value`.
+pub fn manifest_to_json(m: PluginManifest) -> std.json.Value {
+    let cmds: Vec<std.json.Value> = []
+    for c in m.commands {
+        cmds.push(command_to_json(c))
+    }
+    let views: Vec<std.json.Value> = []
+    for v in m.views {
+        views.push(view_to_json(v))
+    }
+    let macros: Vec<std.json.Value> = []
+    for mc in m.macros {
+        macros.push(macro_to_json(mc))
+    }
+    let vars: Vec<std.json.Value> = []
+    for vr in m.variables {
+        vars.push(variable_to_json(vr))
+    }
+    let settings: Vec<std.json.Value> = []
+    for st in m.settings {
+        settings.push(st.clone())
+    }
+    json_object([
+        ("id", json_str(m.id))
+        ("name", json_str(m.name))
+        ("description", json_str(m.description))
+        ("permissions", json_str_array(m.permissions.view_of()))
+        ("commands", json_array(move cmds))
+        ("views", json_array(move views))
+        ("hooks", json_str_array(m.hooks.view_of()))
+        ("macros", json_array(move macros))
+        ("variables", json_array(move vars))
+        ("settings", json_array(move settings))
+    ])
+}
+
+/// Encodes a `PluginManifest` to canonical compact UTF-8 JSON matching `abi.rs::PluginManifest`.
+pub fn encode_manifest(manifest: PluginManifest) -> str {
+    manifest_to_json(manifest).encode()
+}
+
+priv fn req_str_field(obj: std.json.Value, field: str) -> str fails { PluginError } {
+    let .Some(v) = obj.get_view(field) else {
+        fail .MissingField { field: field.clone() }
+    }
+    match v.as_str() {
+        .Some(s) => s
+        .None => fail .InvalidFieldType { field: field.clone(), expected: "a string" }
+    }
+}
+
+priv fn opt_str_field(obj: std.json.Value, field: str, fallback: str) -> str fails { PluginError } {
+    let .Some(v) = obj.get_view(field) else {
+        return fallback.clone()
+    }
+    if v.is_null() {
+        return fallback.clone()
+    }
+    match v.as_str() {
+        .Some(s) => s
+        .None => fail .InvalidFieldType { field: field.clone(), expected: "a string" }
+    }
+}
+
+priv fn opt_bool_field(obj: std.json.Value, field: str, fallback: bool) -> bool fails { PluginError } {
+    let .Some(v) = obj.get_view(field) else {
+        return fallback
+    }
+    if v.is_null() {
+        return fallback
+    }
+    match v.as_bool() {
+        .Some(b) => b
+        .None => fail .InvalidFieldType { field: field.clone(), expected: "a boolean" }
+    }
+}
+
+priv fn opt_str_list_field(obj: std.json.Value, field: str) -> Vec<str> fails { PluginError } {
+    let .Some(v) = obj.get_view(field) else {
+        return []
+    }
+    if v.is_null() {
+        return []
+    }
+    match v {
+        .List { items } => {
+            let out: Vec<str> = []
+            let n = std.buf.len(items)
+            for i in 0..n {
+                match std.buf.get(items, i).as_str() {
+                    .Some(s) => out.push(move s)
+                    .None => fail .InvalidFieldType { field: field.clone(), expected: "an array of strings" }
+                }
+            }
+            out
+        }
+        _ => fail .InvalidFieldType { field: field.clone(), expected: "an array of strings" }
+    }
+}
+
+/// Decodes a `PluginManifest` from UTF-8 JSON with full defaults matching `abi.rs::PluginManifest`.
+pub fn parse_manifest(raw: str) -> PluginManifest fails { PluginError } {
+    let root = parse_json_ipc(raw)?
+    if !root.is_object() {
+        fail .InvalidFieldType { field: "manifest", expected: "a JSON object" }
+    }
+    let id = opt_str_field(root, "id", "")?
+    let name = opt_str_field(root, "name", "")?
+    let description = opt_str_field(root, "description", "")?
+    let permissions = opt_str_list_field(root, "permissions")?
+    let hooks = opt_str_list_field(root, "hooks")?
+
+    let commands: Vec<ManifestCommand> = []
+    if root.get_view("commands") is .Some(cv) && !cv.is_null() {
+        if !cv.is_array() {
+            fail .InvalidFieldType { field: "commands", expected: "an array" }
+        }
+        for item in json_value_vec(cv.clone()) {
+            if !item.is_object() {
+                fail .InvalidFieldType { field: "commands[]", expected: "an object" }
+            }
+            commands.push(ManifestCommand {
+                name: req_str_field(item, "name")?
+                label: opt_str_field(item, "label", "")?
+                block: opt_bool_field(item, "block", false)?
+                palette: opt_bool_field(item, "palette", true)?
+                key: opt_str_field(item, "key", "")?
+                chat: opt_bool_field(item, "chat", false)?
+            })
+        }
+    }
+
+    let views: Vec<ManifestView> = []
+    if root.get_view("views") is .Some(vv) && !vv.is_null() {
+        if !vv.is_array() {
+            fail .InvalidFieldType { field: "views", expected: "an array" }
+        }
+        for item in json_value_vec(vv.clone()) {
+            if !item.is_object() {
+                fail .InvalidFieldType { field: "views[]", expected: "an object" }
+            }
+            views.push(ManifestView {
+                name: req_str_field(item, "name")?
+                label: opt_str_field(item, "label", "")?
+                icon: opt_str_field(item, "icon", "")?
+                panel: opt_str_field(item, "panel", "")?
+                actions: opt_str_list_field(item, "actions")?
+            })
+        }
+    }
+
+    let macros: Vec<ManifestMacro> = []
+    if root.get_view("macros") is .Some(mv) && !mv.is_null() {
+        if !mv.is_array() {
+            fail .InvalidFieldType { field: "macros", expected: "an array" }
+        }
+        for item in json_value_vec(mv.clone()) {
+            if !item.is_object() {
+                fail .InvalidFieldType { field: "macros[]", expected: "an object" }
+            }
+            macros.push(ManifestMacro {
+                name: req_str_field(item, "name")?
+                description: opt_str_field(item, "description", "")?
+                args: opt_str_list_field(item, "args")?
+                example: opt_str_field(item, "example", "")?
+            })
+        }
+    }
+
+    let variables: Vec<ManifestVariable> = []
+    if root.get_view("variables") is .Some(vrv) && !vrv.is_null() {
+        if !vrv.is_array() {
+            fail .InvalidFieldType { field: "variables", expected: "an array" }
+        }
+        for item in json_value_vec(vrv.clone()) {
+            if !item.is_object() {
+                fail .InvalidFieldType { field: "variables[]", expected: "an object" }
+            }
+            variables.push(ManifestVariable {
+                name: req_str_field(item, "name")?
+                description: opt_str_field(item, "description", "")?
+                args: opt_str_list_field(item, "args")?
+            })
+        }
+    }
+
+    let settings: Vec<std.json.Value> = []
+    if root.get_view("settings") is .Some(sv) && !sv.is_null() {
+        if !sv.is_array() {
+            fail .InvalidFieldType { field: "settings", expected: "an array" }
+        }
+        settings = json_value_vec(sv.clone())
+    }
+
+    PluginManifest {
+        id
+        name
+        description
+        permissions
+        commands
+        views
+        hooks
+        macros
+        variables
+        settings
+    }
+}
+
+// =============================================================================
+// CallRequest & CallResponse JSON Codecs + Dispatcher
+// =============================================================================
+
+/// Encodes a `CallRequest` matching `abi.rs::CallRequest` (omits empty `action`).
+pub fn encode_call_request(req: CallRequest) -> str {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("kind", json_str(req.kind))
+        ("name", json_str(req.name))
+    ]
+    if !req.action.is_empty() {
+        entries.push(("action", json_str(req.action)))
+    }
+    entries.push(("params", req.params.clone()))
+    json_object(move entries).encode()
+}
+
+/// Parses a `CallRequest` from UTF-8 JSON (matches `lib.rs` & `abi.rs` defaults and checks).
+pub fn parse_call_request(raw: str) -> CallRequest fails { PluginError } {
+    let root = parse_json_ipc(raw)?
+    if !root.is_object() {
+        fail .InvalidFieldType { field: "request", expected: "a JSON object" }
+    }
+    let kind = req_str_field(root, "kind")?
+    let name = req_str_field(root, "name")?
+    let action = opt_str_field(root, "action", "")?
+    let params: std.json.Value = root.get("params") ?? std.json.Value.Null
+    CallRequest { kind, name, action, params }
+}
+
+/// Encodes a `CallResponse` matching `lib.rs::dispatch_call`:
+/// `{"ok":true,"value":...}` on success, `{"ok":false,"error":...}` on failure.
+pub fn encode_call_response(resp: CallResponse) -> str {
+    if resp.ok {
+        json_object([
+            ("ok", json_bool(true))
+            ("value", resp.value.clone())
+        ]).encode()
+    } else {
+        json_object([
+            ("ok", json_bool(false))
+            ("error", json_str(resp.error))
+        ]).encode()
+    }
+}
+
+/// Parses a `CallResponse` from UTF-8 JSON matching `abi.rs::CallResponse`.
+pub fn parse_call_response(raw: str) -> CallResponse fails { PluginError } {
+    let root = parse_json_ipc(raw)?
+    if !root.is_object() {
+        fail .InvalidFieldType { field: "response", expected: "a JSON object" }
+    }
+    let .Some(ok_val) = root.get_view("ok") else {
+        fail .MissingField { field: "ok" }
+    }
+    let .Some(ok) = ok_val.as_bool() else {
+        fail .InvalidFieldType { field: "ok", expected: "a boolean" }
+    }
+    let value: std.json.Value = root.get("value") ?? std.json.Value.Null
+    let error = opt_str_field(root, "error", "")?
+    CallResponse { ok, value, error }
+}
+
+/// Parses `raw_req`, invokes `handler`, and encodes the `CallResponse` JSON envelope.
+/// Mirrors `plugins/brulion-plugin-sdk/src/lib.rs::dispatch_call`.
+pub fn dispatch_call_json(
+    raw_req: str,
+    handler: (CallRequest) -> Result<std.json.Value, PluginError>,
+) -> str {
+    let resp = try {
+        let req = parse_call_request(raw_req)?
+        let val = handler(req)?
+        CallResponse.ok_value(move val)
+    } catch {
+        err => CallResponse.err_msg(err.message())
+    }
+    encode_call_response(resp)
+}

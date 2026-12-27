@@ -1,0 +1,1119 @@
+namespace brulion_devtools
+
+// =============================================================================
+// Pure-Blood Git CLI Output Parsers & Injection-Safe Argv Builders (`caps: []`)
+// Port of `rust/crates/brulion-gitcli`:
+//   - `git status --porcelain=v2 --branch` (both `-z` NUL and newline modes)
+//   - `git diff --unified` multi-file/single-file hunk & line-number parser
+//   - `git log` NUL-delimited (`GIT_LOG_FORMAT`) & tab/block commit parser
+//   - Strict flag-injection, traversal, NUL/control, and NTFS `.git` validators
+//   - Injection-safe argv builders (always enforces `--` separator)
+// =============================================================================
+
+/// Exact `git log --format=` template consumed by `parse_git_log_bytes`.
+pub const GIT_LOG_FORMAT: str = "tformat:%H%x00%P%x00%an%x00%ae%x00%at%x00%s%x00"
+
+// =============================================================================
+// Low-Level Byte & Number Helpers
+// =============================================================================
+
+priv fn is_ascii_hex_byte(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8) || (b >= 65u8 && b <= 70u8)
+}
+
+priv fn is_hex_bytes(field: [u8], min_len: u64, max_len: u64) -> bool {
+    if field.len() < min_len || field.len() > max_len {
+        return false
+    }
+    for b in field {
+        if !is_ascii_hex_byte(b) {
+            return false
+        }
+    }
+    true
+}
+
+/// Returns `true` if `s` is a valid 7..=64-char hexadecimal git OID / SHA.
+pub fn is_hex_oid(s: str) -> bool {
+    let bytes = std.bytes.of_str(s)
+    is_hex_bytes(bytes.view_of(), 7u64, 64u64)
+}
+
+priv fn bytes_to_str(slice: [u8]) -> str {
+    let b = std.bytes.Bytes.with_capacity(slice.len())
+    b.push_bytes(slice)
+    b.to_str() ?? decode_utf8_lossy(slice)
+}
+
+priv fn parse_octal_mode(field: [u8]) -> Option<u64> {
+    if field.is_empty() || field.len() > 6u64 {
+        return .None
+    }
+    let acc = 0u64
+    for b in field {
+        if b < 48u8 || b > 55u8 {
+            return .None
+        }
+        acc = acc * 8u64 + (b - 48u8).to_u64()
+    }
+    .Some(acc)
+}
+
+priv fn parse_nonneg_u64(s: str) -> Option<u64> {
+    let t = s.trim()
+    if t.is_empty() {
+        return .None
+    }
+    let bytes = std.bytes.of_str(t)
+    for b in bytes.view_of() {
+        if b < 48u8 || b > 57u8 {
+            return .None
+        }
+    }
+    let parsed: Option<u64> = try std.num.parse_u64(t)
+    parsed
+}
+
+priv fn split_bytes_by(data: [u8], sep: u8) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let start = 0u64
+    let n = data.len()
+    let i = 0u64
+    while i < n {
+        if data[i] == sep {
+            let chunk: Vec<u8> = Vec.with_capacity(i - start)
+            for k in start..i {
+                chunk.push(data[k])
+            }
+            out.push(move chunk)
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    if start < n {
+        let chunk: Vec<u8> = Vec.with_capacity(n - start)
+        for k in start..n {
+            chunk.push(data[k])
+        }
+        out.push(move chunk)
+    }
+    out
+}
+
+priv fn strip_trailing_cr(line: [u8]) -> Vec<u8> {
+    let end = line.len()
+    if end > 0u64 && line[end - 1u64] == 13u8 {
+        end -= 1u64
+    }
+    let out: Vec<u8> = Vec.with_capacity(end)
+    for i in 0u64..end {
+        out.push(line[i])
+    }
+    out
+}
+
+priv fn split_space_fields(line: [u8], count: u64, keep_rest: bool) -> Option<(Vec<Vec<u8>>, Vec<u8>)> {
+    let fields: Vec<Vec<u8>> = Vec.with_capacity(count)
+    let start = 0u64
+    let n = line.len()
+    for i in 0u64..count {
+        let space = n
+        for k in start..n {
+            if line[k] == 32u8 {
+                space = k
+                break
+            }
+        }
+        if space < n {
+            let f: Vec<u8> = Vec.with_capacity(space - start)
+            for k in start..space {
+                f.push(line[k])
+            }
+            fields.push(move f)
+            start = space + 1u64
+        } else if !keep_rest && i + 1u64 == count {
+            let f: Vec<u8> = Vec.with_capacity(n - start)
+            for k in start..n {
+                f.push(line[k])
+            }
+            fields.push(move f)
+            return .Some((move fields, []))
+        } else {
+            return .None
+        }
+    }
+    let rest: Vec<u8> = []
+    if keep_rest && start <= n {
+        for k in start..n {
+            rest.push(line[k])
+        }
+    }
+    .Some((move fields, move rest))
+}
+
+priv fn is_status_letter(b: u8) -> bool {
+    b == 46u8
+        || b == 77u8
+        || b == 84u8
+        || b == 65u8
+        || b == 68u8
+        || b == 82u8
+        || b == 67u8
+        || b == 85u8
+}
+
+priv fn parse_xy_into(field: [u8], mut entry: GitStatusEntry) -> bool {
+    if field.len() != 2u64 || !is_status_letter(field[0u64]) || !is_status_letter(field[1u64]) {
+        return false
+    }
+    entry.staged = bytes_to_str(field[0u64..1u64])
+    entry.unstaged = bytes_to_str(field[1u64..2u64])
+    true
+}
+
+priv fn parse_submodule_into(field: [u8], mut entry: GitStatusEntry) -> bool {
+    if field.len() != 4u64 || (field[0u64] != 78u8 && field[0u64] != 83u8) {
+        return false
+    }
+    entry.submodule = field[0u64] == 83u8
+    true
+}
+
+priv fn parse_record_common(
+    fields: [Vec<u8>]
+    mut entry: GitStatusEntry
+    m_head: u64
+    m_idx: u64
+    m_wt: u64
+    id1: u64
+    id2: Option<u64>
+) -> bool {
+    if !parse_xy_into(fields[0u64].view_of(), mut entry) {
+        return false
+    }
+    if !parse_submodule_into(fields[1u64].view_of(), mut entry) {
+        return false
+    }
+    let .Some(mh) = parse_octal_mode(fields[m_head].view_of()) else { return false }
+    let .Some(mi) = parse_octal_mode(fields[m_idx].view_of()) else { return false }
+    let .Some(mw) = parse_octal_mode(fields[m_wt].view_of()) else { return false }
+    if !is_hex_bytes(fields[id1].view_of(), 4u64, 64u64) {
+        return false
+    }
+    if id2 is .Some(i2) {
+        if !is_hex_bytes(fields[i2].view_of(), 4u64, 64u64) {
+            return false
+        }
+    }
+    entry.head_mode = mh
+    entry.index_mode = mi
+    entry.worktree_mode = mw
+    true
+}
+
+priv fn parse_status_header(line_str: str, mut status: GitStatus) {
+    if line_str.starts_with("# branch.oid ") {
+        let v = line_str[13u64..line_str.len()]
+        if v == "(initial)" {
+            status.branch.initial = true
+            status.branch.oid = ""
+        } else {
+            let vb = std.bytes.of_str(v)
+            if is_hex_bytes(vb.view_of(), 4u64, 64u64) {
+                status.branch.oid = v.clone()
+            }
+        }
+    } else if line_str.starts_with("# branch.head ") {
+        let v = line_str[14u64..line_str.len()]
+        if v == "(detached)" {
+            status.branch.detached = true
+            status.branch.head = ""
+        } else if !v.is_empty() {
+            status.branch.head = v.clone()
+        }
+    } else if line_str.starts_with("# branch.upstream ") {
+        status.branch.upstream = line_str[18u64..line_str.len()].clone()
+    } else if line_str.starts_with("# branch.ab ") {
+        let v = line_str[12u64..line_str.len()]
+        let sp_res = try v.find(" ")
+        if sp_res is .Ok(sp) {
+            if sp > 1u64 && v.starts_with("+") && sp + 2u64 < v.len() && v.byte(sp + 1u64) == 45u8 {
+                let ahead_s = v[1u64..sp]
+                let behind_s = v[(sp + 2u64)..v.len()]
+                if parse_nonneg_u64(ahead_s) is .Some(a) {
+                    if parse_nonneg_u64(behind_s) is .Some(b) {
+                        status.branch.ahead = a
+                        status.branch.behind = b
+                        status.branch.ahead_behind_known = true
+                    }
+                }
+            }
+        }
+    } else if line_str.starts_with("# stash ") {
+        let v = line_str[8u64..line_str.len()]
+        if parse_nonneg_u64(v) is .Some(n) {
+            status.stash_count = n
+        }
+    }
+}
+
+priv fn starts_status_record(t: [u8]) -> bool {
+    t.len() >= 2u64 && t[1u64] == 32u8
+}
+
+// =============================================================================
+// 1. `git status --porcelain=v2 --branch` Parser
+// =============================================================================
+
+/// Parses `git status --porcelain=v2 --branch` raw bytes (supports both `-z` NUL and newline output).
+pub fn parse_git_status_bytes(data: [u8]) -> GitStatus {
+    let status = GitStatus {
+        branch: GitBranchStatus {}
+        entries: []
+        stash_count: 0u64
+        skipped: 0u64
+    }
+    let has_nul = for b in data {
+        if b == 0u8 {
+            break true
+        }
+    } else {
+        false
+    }
+    let raw_tokens = if has_nul {
+        split_bytes_by(data, 0u8)
+    } else {
+        let lines = split_bytes_by(data, 10u8)
+        let cleaned: Vec<Vec<u8>> = Vec.with_capacity(lines.len())
+        for l in lines {
+            cleaned.push(strip_trailing_cr(l.view_of()))
+        }
+        cleaned
+    }
+
+    let i = 0u64
+    let n = raw_tokens.len()
+    while i < n {
+        let line = raw_tokens[i].view_of()
+        i += 1u64
+        if line.is_empty() {
+            continue
+        }
+        if !starts_status_record(line) {
+            status.skipped += 1u64
+            continue
+        }
+        let tag = line[0u64]
+        let body = line[2u64..line.len()]
+
+        if tag == 35u8 {
+            // '#' header
+            parse_status_header(bytes_to_str(line), mut status)
+            continue
+        }
+
+        let entry = GitStatusEntry {
+            kind: .Ordinary
+            staged: "."
+            unstaged: "."
+            path: ""
+        }
+
+        if tag == 49u8 {
+            // '1' ordinary changed entry
+            let .Some((fields, path_bytes)) = split_space_fields(body, 7u64, true) else {
+                status.skipped += 1u64
+                continue
+            }
+            if path_bytes.is_empty()
+                || !parse_record_common(fields.view_of(), mut entry, 2u64, 3u64, 4u64, 5u64, .Some(6u64))
+            {
+                status.skipped += 1u64
+                continue
+            }
+            entry.kind = .Ordinary
+            entry.path = bytes_to_str(path_bytes.view_of())
+        } else if tag == 50u8 {
+            // '2' renamed or copied entry
+            let .Some((fields, path_bytes)) = split_space_fields(body, 8u64, true) else {
+                status.skipped += 1u64
+                if has_nul && i < n && !starts_status_record(raw_tokens[i].view_of()) {
+                    i += 1u64
+                }
+                continue
+            }
+            if path_bytes.is_empty()
+                || !parse_record_common(fields.view_of(), mut entry, 2u64, 3u64, 4u64, 5u64, .Some(6u64))
+            {
+                status.skipped += 1u64
+                if has_nul && i < n && !starts_status_record(raw_tokens[i].view_of()) {
+                    i += 1u64
+                }
+                continue
+            }
+            let score_field = fields[7u64].view_of()
+            if score_field.is_empty() || (score_field[0u64] != 82u8 && score_field[0u64] != 67u8) {
+                status.skipped += 1u64
+                continue
+            }
+            let score_str = bytes_to_str(score_field[1u64..score_field.len()])
+            let score_val = parse_nonneg_u64(score_str) ?? 0u64
+            entry.score = if score_val > 100u64 { 100u64 } else { score_val }
+            entry.kind = if score_field[0u64] == 82u8 { .Renamed } else { .Copied }
+
+            if has_nul {
+                entry.path = bytes_to_str(path_bytes.view_of())
+                if i >= n {
+                    status.skipped += 1u64
+                    continue
+                }
+                entry.old_path = bytes_to_str(raw_tokens[i].view_of())
+                i += 1u64
+            } else {
+                // Line mode: `<path>\t<origPath>`
+                let pb = path_bytes.view_of()
+                let tab = pb.len()
+                for k in 0u64..pb.len() {
+                    if pb[k] == 9u8 {
+                        tab = k
+                        break
+                    }
+                }
+                if tab >= pb.len() || tab == 0u64 || tab + 1u64 >= pb.len() {
+                    status.skipped += 1u64
+                    continue
+                }
+                entry.path = bytes_to_str(pb[0u64..tab])
+                entry.old_path = bytes_to_str(pb[(tab + 1u64)..pb.len()])
+            }
+        } else if tag == 117u8 {
+            // 'u' unmerged entry
+            let .Some((fields, path_bytes)) = split_space_fields(body, 9u64, true) else {
+                status.skipped += 1u64
+                continue
+            }
+            if path_bytes.is_empty()
+                || !parse_record_common(fields.view_of(), mut entry, 2u64, 3u64, 5u64, 6u64, .None)
+            {
+                status.skipped += 1u64
+                continue
+            }
+            entry.kind = .Unmerged
+            entry.path = bytes_to_str(path_bytes.view_of())
+        } else if tag == 63u8 || tag == 33u8 {
+            // '?' untracked or '!' ignored
+            if body.is_empty() {
+                status.skipped += 1u64
+                continue
+            }
+            entry.kind = if tag == 63u8 { .Untracked } else { .Ignored }
+            let ch = if tag == 63u8 { "?" } else { "!" }
+            entry.staged = ch.clone()
+            entry.unstaged = ch
+            entry.path = bytes_to_str(body)
+        } else {
+            status.skipped += 1u64
+            continue
+        }
+
+        status.entries.push(move entry)
+    }
+
+    status
+}
+
+/// Parses `git status --porcelain=v2 --branch` UTF-8 text.
+pub fn parse_git_status(raw: str) -> GitStatus {
+    let bytes = std.bytes.of_str(raw)
+    parse_git_status_bytes(bytes.view_of())
+}
+
+/// Classifies a status entry into its normalized UI `GitChange`.
+pub fn git_change_of(entry: GitStatusEntry) -> GitChange {
+    match entry.kind {
+        .Unmerged => return .Conflicted
+        .Untracked => return .Untracked
+        .Ignored => return .Ignored
+        .Renamed => return .Renamed
+        .Copied => return .Added
+        .Ordinary => {}
+    }
+    if entry.staged == "U" || entry.unstaged == "U" {
+        .Conflicted
+    } else if entry.staged == "D" || entry.unstaged == "D" {
+        .Deleted
+    } else if entry.staged == "A" {
+        .Added
+    } else {
+        .Modified
+    }
+}
+
+/// Canonical lowercase name for a `GitChange`.
+pub fn git_change_name(c: GitChange) -> str {
+    match c {
+        .Modified => "modified"
+        .Added => "added"
+        .Deleted => "deleted"
+        .Renamed => "renamed"
+        .Untracked => "untracked"
+        .Conflicted => "conflicted"
+        .Ignored => "ignored"
+    }
+}
+
+/// Single-letter badge (`M`/`A`/`D`/`R`/`U`/`C`/`I`) for a `GitChange`.
+pub fn git_change_letter(c: GitChange) -> str {
+    match c {
+        .Modified => "M"
+        .Added => "A"
+        .Deleted => "D"
+        .Renamed => "R"
+        .Untracked => "U"
+        .Conflicted => "C"
+        .Ignored => "I"
+    }
+}
+
+// =============================================================================
+// 2. `git diff --unified` Parser
+// =============================================================================
+
+priv fn parse_hunk_range(text: str) -> Option<(u64, u64)> {
+    match try text.find(",") {
+        .Ok(comma) => {
+            let .Some(start) = parse_nonneg_u64(text[0u64..comma]) else { return .None }
+            let .Some(cnt) = parse_nonneg_u64(text[(comma + 1u64)..text.len()]) else { return .None }
+            .Some((start, cnt))
+        }
+        .Err(_) => {
+            let .Some(start) = parse_nonneg_u64(text) else { return .None }
+            .Some((start, 1u64))
+        }
+    }
+}
+
+priv fn parse_hunk_header(line: str) -> Option<DiffHunk> {
+    if !line.starts_with("@@ -") {
+        return .None
+    }
+    let close_res = try line.find_from(" @@", 4u64)
+    let .Ok(close) = close_res else {
+        return .None
+    }
+    let ranges = line[4u64..close]
+    let plus_res = try ranges.find(" +")
+    let .Ok(plus) = plus_res else {
+        return .None
+    }
+    let .Some((old_start, old_lines)) = parse_hunk_range(ranges[0u64..plus]) else {
+        return .None
+    }
+    let .Some((new_start, new_lines)) = parse_hunk_range(ranges[(plus + 2u64)..ranges.len()]) else {
+        return .None
+    }
+    let after = line[(close + 3u64)..line.len()]
+    let section = if after.starts_with(" ") { after[1u64..after.len()].clone() } else { after.clone() }
+    .Some(DiffHunk {
+        old_start
+        old_lines
+        new_start
+        new_lines
+        section
+        added_count: 0u64
+        removed_count: 0u64
+        lines: []
+    })
+}
+
+priv fn strip_diff_prefix(raw: str, prefix: str) -> str {
+    let trimmed = raw.trim()
+    if trimmed == "/dev/null" {
+        return "/dev/null"
+    }
+    if trimmed.starts_with(prefix) {
+        trimmed[prefix.len()..trimmed.len()].clone()
+    } else {
+        trimmed
+    }
+}
+
+priv fn strip_cr_str(s: str) -> str {
+    if s.ends_with("\r") {
+        s[0u64..(s.len() - 1u64)].clone()
+    } else {
+        s.clone()
+    }
+}
+
+/// Parses `git diff --unified` output into structured per-file diffs with hunks,
+/// 1-based line numbers, and added/removed counts.
+pub fn parse_git_diff(raw: str) -> Vec<FileDiff> {
+    let out: Vec<FileDiff> = []
+    if raw.is_empty() {
+        return out
+    }
+    let lines = raw.split("\n")
+    let n = lines.len()
+    if n > 0u64 && raw.ends_with("\n") {
+        n -= 1u64
+    }
+
+    let i = 0u64
+    let cur_active = false
+    let cur = FileDiff { old_path: "", new_path: "", hunks: [] }
+
+    while i < n {
+        let line = strip_cr_str(lines[i])
+        if line.starts_with("diff --git ") {
+            if cur_active {
+                out.push(cur.clone())
+            }
+            cur = FileDiff { old_path: "", new_path: "", hunks: [] }
+            cur_active = true
+            // Extract fallback a/... b/... from `diff --git a/X b/Y`
+            let rest = line[11u64..line.len()]
+            if (try rest.find(" b/")) is .Ok(sep) {
+                cur.old_path = strip_diff_prefix(rest[0u64..sep], "a/")
+                cur.new_path = strip_diff_prefix(rest[(sep + 1u64)..rest.len()], "b/")
+            }
+            i += 1u64
+            continue
+        }
+        if line.starts_with("--- ") {
+            if !cur_active {
+                cur = FileDiff { old_path: "", new_path: "", hunks: [] }
+                cur_active = true
+            }
+            cur.old_path = strip_diff_prefix(line[4u64..line.len()], "a/")
+            i += 1u64
+            continue
+        }
+        if line.starts_with("+++ ") {
+            if !cur_active {
+                cur = FileDiff { old_path: "", new_path: "", hunks: [] }
+                cur_active = true
+            }
+            cur.new_path = strip_diff_prefix(line[4u64..line.len()], "b/")
+            i += 1u64
+            continue
+        }
+        if line.starts_with("Binary files ") || line.starts_with("GIT binary patch") {
+            if !cur_active {
+                cur = FileDiff { old_path: "", new_path: "", hunks: [] }
+                cur_active = true
+            }
+            cur.binary = true
+            i += 1u64
+            continue
+        }
+        if line.starts_with("@@ ") {
+            if !cur_active {
+                cur = FileDiff { old_path: "", new_path: "", hunks: [] }
+                cur_active = true
+            }
+            let .Some(hunk) = parse_hunk_header(line) else {
+                i += 1u64
+                continue
+            }
+            i += 1u64
+            let old_left = hunk.old_lines
+            let new_left = hunk.new_lines
+            let old_no = hunk.old_start
+            let new_no = hunk.new_start
+            let fits = true
+
+            while i < n && (old_left > 0u64 || new_left > 0u64) {
+                let l = strip_cr_str(lines[i])
+                if l.starts_with("diff --git ") || l.starts_with("@@ ") {
+                    fits = false
+                    break
+                }
+                let first_b = if l.is_empty() { 32u8 } else { l.byte(0u64) }
+                let body = if l.len() > 1u64 { l[1u64..l.len()].clone() } else { "" }
+
+                if first_b == 32u8 && old_left > 0u64 && new_left > 0u64 {
+                    hunk.lines.push(DiffLine {
+                        kind: .Context
+                        old_line: .Some(old_no)
+                        new_line: .Some(new_no)
+                        text: move body
+                    })
+                    old_left -= 1u64
+                    new_left -= 1u64
+                    old_no += 1u64
+                    new_no += 1u64
+                } else if first_b == 45u8 && old_left > 0u64 {
+                    hunk.lines.push(DiffLine {
+                        kind: .Removed
+                        old_line: .Some(old_no)
+                        new_line: .None
+                        text: move body
+                    })
+                    hunk.removed_count += 1u64
+                    old_left -= 1u64
+                    old_no += 1u64
+                } else if first_b == 43u8 && new_left > 0u64 {
+                    hunk.lines.push(DiffLine {
+                        kind: .Added
+                        old_line: .None
+                        new_line: .Some(new_no)
+                        text: move body
+                    })
+                    hunk.added_count += 1u64
+                    new_left -= 1u64
+                    new_no += 1u64
+                } else if first_b == 92u8 {
+                    hunk.lines.push(DiffLine {
+                        kind: .NoNewline
+                        old_line: .None
+                        new_line: .None
+                        text: move l
+                    })
+                } else {
+                    fits = false
+                    break
+                }
+                i += 1u64
+            }
+
+            // Trailing "\ No newline at end of file"
+            while i < n {
+                let l = strip_cr_str(lines[i])
+                if l.starts_with("\\") {
+                    hunk.lines.push(DiffLine {
+                        kind: .NoNewline
+                        old_line: .None
+                        new_line: .None
+                        text: move l
+                    })
+                    i += 1u64
+                } else {
+                    break
+                }
+            }
+
+            if fits && old_left == 0u64 && new_left == 0u64 {
+                cur.added_count += hunk.added_count
+                cur.removed_count += hunk.removed_count
+                cur.hunks.push(move hunk)
+            }
+            continue
+        }
+        i += 1u64
+    }
+
+    if cur_active {
+        out.push(move cur)
+    }
+    out
+}
+
+/// Returns `true` when `content` contains standard git merge conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`).
+pub fn has_conflict_markers(content: str) -> bool {
+    let seen_open = false
+    let seen_mid = false
+    for raw_line in content.split("\n") {
+        let line = strip_cr_str(raw_line)
+        if line.starts_with("<<<<<<< ") || line == "<<<<<<<" {
+            seen_open = true
+        } else if seen_open && line == "=======" {
+            seen_mid = true
+        } else if seen_mid && (line.starts_with(">>>>>>> ") || line == ">>>>>>>") {
+            return true
+        }
+    }
+    false
+}
+
+// =============================================================================
+// 3. `git log` Parser
+// =============================================================================
+
+priv fn strip_leading_newlines(field: [u8]) -> Vec<u8> {
+    let start = 0u64
+    while start < field.len() && (field[start] == 10u8 || field[start] == 13u8) {
+        start += 1u64
+    }
+    let out: Vec<u8> = Vec.with_capacity(field.len() - start)
+    for k in start..field.len() {
+        out.push(field[k])
+    }
+    out
+}
+
+priv fn parse_parent_oids(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if raw.trim().is_empty() {
+        return out
+    }
+    for part in raw.split(" ") {
+        let p = part.trim()
+        if is_hex_oid(p) {
+            out.push(p)
+        }
+    }
+    out
+}
+
+/// Parses `git log` output produced by `GIT_LOG_FORMAT` (NUL-delimited 6-field records)
+/// or tab-separated 6-field lines (`oid\tparents\tauthor_name\tauthor_email\tauthor_time\tsubject`).
+pub fn parse_git_log_bytes(data: [u8]) -> Vec<GitCommit> {
+    let commits: Vec<GitCommit> = []
+    let has_nul = for b in data {
+        if b == 0u8 {
+            break true
+        }
+    } else {
+        false
+    }
+
+    if has_nul {
+        let tokens = split_bytes_by(data, 0u8)
+        let i = 0u64
+        while i + 5u64 < tokens.len() {
+            let oid_bytes = strip_leading_newlines(tokens[i].view_of())
+            if is_hex_bytes(oid_bytes.view_of(), 7u64, 64u64) {
+                let oid = bytes_to_str(oid_bytes.view_of())
+                let parents = parse_parent_oids(bytes_to_str(tokens[i + 1u64].view_of()))
+                let author_name = bytes_to_str(tokens[i + 2u64].view_of())
+                let author_email = bytes_to_str(tokens[i + 3u64].view_of())
+                let time_str = bytes_to_str(tokens[i + 4u64].view_of()).trim()
+                let ts_opt: Option<i64> = try std.num.parse_i64(time_str)
+                let author_time = ts_opt ?? 0i64
+                let subject = bytes_to_str(tokens[i + 5u64].view_of())
+                commits.push(GitCommit {
+                    oid
+                    parents
+                    author_name
+                    author_email
+                    author_time
+                    subject
+                })
+            }
+            i += 6u64
+        }
+        return commits
+    }
+
+    // Tab-delimited fallback (6 columns per line).
+    let text = bytes_to_str(data)
+    for raw_line in text.split("\n") {
+        let line = strip_cr_str(raw_line)
+        if line.is_empty() {
+            continue
+        }
+        let cols = line.split("\t")
+        if cols.len() >= 6u64 {
+            let oid = cols[0u64].trim()
+            if is_hex_oid(oid) {
+                let parents = parse_parent_oids(cols[1u64])
+                let author_name = cols[2u64].clone()
+                let author_email = cols[3u64].clone()
+                let ts_opt: Option<i64> = try std.num.parse_i64(cols[4u64].trim())
+                let author_time = ts_opt ?? 0i64
+                let subject = cols[5u64].clone()
+                commits.push(GitCommit {
+                    oid
+                    parents
+                    author_name
+                    author_email
+                    author_time
+                    subject
+                })
+            }
+        }
+    }
+    commits
+}
+
+/// Parses `git log` UTF-8 output.
+pub fn parse_git_log(raw: str) -> Vec<GitCommit> {
+    let bytes = std.bytes.of_str(raw)
+    parse_git_log_bytes(bytes.view_of())
+}
+
+// =============================================================================
+// 4. Security Validators & Injection-Safe Git Argv Builders
+// =============================================================================
+
+priv fn check_no_nul_or_ctrl(s: str) fails { DevToolsError } {
+    for cp in s.chars() {
+        if cp == 0u32 {
+            fail .NullByteRejected
+        }
+        if cp < 0x20u32 || cp == 0x7Fu32 {
+            fail .ControlCharRejected
+        }
+    }
+}
+
+priv fn trim_trailing_dots_and_spaces(s: str) -> str {
+    let end = s.len()
+    while end > 0u64 && (s.byte(end - 1u64) == 46u8 || s.byte(end - 1u64) == 32u8) {
+        end -= 1u64
+    }
+    s[0u64..end].clone()
+}
+
+/// Validates a git branch name matching `brulion-gitcli::is_valid_branch_name`.
+pub fn is_valid_branch_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 250u64 || name.starts_with("-") || name == "@" || name == "HEAD" {
+        return false
+    }
+    if name.starts_with("/") || name.ends_with("/") || name.ends_with(".") {
+        return false
+    }
+    if name.contains("..") || name.contains("@{") || name.contains("//") {
+        return false
+    }
+    for cp in name.chars() {
+        if cp < 0x20u32
+            || cp == 0x7Fu32
+            || cp == 32u32
+            || cp == 126u32 // '~'
+            || cp == 94u32 // '^'
+            || cp == 58u32 // ':'
+            || cp == 63u32 // '?'
+            || cp == 42u32 // '*'
+            || cp == 91u32 // '['
+            || cp == 92u32 // '\\'
+        {
+            return false
+        }
+    }
+    for part in name.split("/") {
+        if part.is_empty() || part.starts_with(".") || part.ends_with(".lock") {
+            return false
+        }
+    }
+    true
+}
+
+/// Validates a Brulion checkpoint identifier (`refs/brulion/checkpoints/<id>`).
+pub fn is_valid_checkpoint_id(id: str) -> bool {
+    if id.is_empty()
+        || id.len() > 200u64
+        || id.starts_with("-")
+        || id.starts_with("/")
+        || id.ends_with("/")
+        || id.contains("//")
+    {
+        return false
+    }
+    for cp in id.chars() {
+        let ok = (cp >= 48u32 && cp <= 57u32)
+            || (cp >= 65u32 && cp <= 90u32)
+            || (cp >= 97u32 && cp <= 122u32)
+            || cp == 95u32 // '_'
+            || cp == 45u32 // '-'
+            || cp == 47u32 // '/'
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+/// Validates a git revision/ref argument, strictly blocking flag injection (`-...`),
+/// NUL/control characters, whitespace, `:`, and `\`.
+pub fn validate_git_ref(rev: str) -> str fails { DevToolsError } {
+    if rev.is_empty() {
+        fail .InvalidRevision
+    }
+    check_no_nul_or_ctrl(rev)?
+    if rev.starts_with("-") {
+        fail .FlagInjection
+    }
+    if rev.len() > 250u64 {
+        fail .InvalidRevision
+    }
+    for cp in rev.chars() {
+        if cp <= 0x20u32 || cp == 0x7Fu32 || cp == 58u32 || cp == 92u32 {
+            fail .InvalidRevision
+        }
+    }
+    rev.clone()
+}
+
+/// Validates a worktree-relative path for git CLI commands.
+/// Rejects leading `-` (flag injection), NUL/control bytes, absolute paths, Windows drives,
+/// backslashes, `.`/`..` traversal segments, and `.git` / `GIT~1` (NTFS) segments.
+pub fn validate_git_path(path: str) -> str fails { DevToolsError } {
+    if path.is_empty() {
+        fail .InvalidArg
+    }
+    check_no_nul_or_ctrl(path)?
+    if path.starts_with("-") {
+        fail .FlagInjection
+    }
+    if path.starts_with("/") || path.contains("\\") {
+        fail .PathTraversal
+    }
+    if path.len() >= 2u64 && path.byte(1u64) == 58u8 {
+        // Windows drive prefix ("C:")
+        fail .PathTraversal
+    }
+    for part in path.split("/") {
+        if part.is_empty() || part == "." || part == ".." {
+            fail .PathTraversal
+        }
+        let cleaned = brulion_vault.fold_case(trim_trailing_dots_and_spaces(part))
+        if cleaned == ".git" || cleaned == "git~1" {
+            fail .PathTraversal
+        }
+    }
+    path.clone()
+}
+
+/// Validates a git remote URL before passing to `git clone`.
+/// Strictly rejects leading `-` (e.g. `--upload-pack=...`), NUL/control chars,
+/// whitespace, and dangerous `ext::` / `fd::` transport helpers.
+pub fn validate_git_remote_url(url: str) -> str fails { DevToolsError } {
+    if url.is_empty() {
+        fail .InvalidArg
+    }
+    check_no_nul_or_ctrl(url)?
+    if url.starts_with("-") {
+        fail .FlagInjection
+    }
+    let lo = brulion_vault.fold_case(url)
+    if lo.starts_with("ext::") || lo.starts_with("fd::") {
+        fail .FlagInjection
+    }
+    for cp in url.chars() {
+        if cp <= 0x20u32 {
+            fail .InvalidArg
+        }
+    }
+    url.clone()
+}
+
+/// Builds an injection-safe argv list for `git status --porcelain=v2 --branch -z -- <paths...>`.
+pub fn build_git_status_argv(paths: [str]) -> Vec<str> fails { DevToolsError } {
+    let argv: Vec<str> = ["status", "--porcelain=v2", "--branch", "-z", "--"]
+    for p in paths {
+        argv.push(validate_git_path(p)?)
+    }
+    argv
+}
+
+/// Builds an injection-safe argv list for `git diff --unified=3 ... -- <paths...>`.
+pub fn build_git_diff_argv(
+    base_ref: Option<str>
+    target_ref: Option<str>
+    paths: [str]
+) -> Vec<str> fails { DevToolsError } {
+    let argv: Vec<str> = ["diff", "--unified=3", "--no-ext-diff", "--no-color"]
+    if base_ref is .Some(b) {
+        argv.push(validate_git_ref(b)?)
+    }
+    if target_ref is .Some(t) {
+        argv.push(validate_git_ref(t)?)
+    }
+    argv.push("--")
+    for p in paths {
+        argv.push(validate_git_path(p)?)
+    }
+    argv
+}
+
+/// Builds an injection-safe argv list for `git log --format=<GIT_LOG_FORMAT> -n <limit> [rev] -- <paths...>`.
+pub fn build_git_log_argv(
+    rev: Option<str>
+    limit: u64
+    paths: [str]
+) -> Vec<str> fails { DevToolsError } {
+    let eff_limit = if limit == 0u64 { 50u64 } else if limit > 10000u64 { 10000u64 } else { limit }
+    let argv: Vec<str> = ["log", "--format=${GIT_LOG_FORMAT}", "-n", "${eff_limit}"]
+    if rev is .Some(r) {
+        argv.push(validate_git_ref(r)?)
+    }
+    argv.push("--")
+    for p in paths {
+        argv.push(validate_git_path(p)?)
+    }
+    argv
+}
+
+/// Builds an injection-safe argv list for `git add -- <paths...>`.
+pub fn build_git_add_argv(paths: [str]) -> Vec<str> fails { DevToolsError } {
+    if paths.is_empty() {
+        fail .InvalidArg
+    }
+    let argv: Vec<str> = ["add", "--"]
+    for p in paths {
+        argv.push(validate_git_path(p)?)
+    }
+    argv
+}
+
+/// Builds an injection-safe argv list for `git checkout <ref> -- <paths...>`.
+pub fn build_git_checkout_argv(branch_or_ref: str, paths: [str]) -> Vec<str> fails { DevToolsError } {
+    let safe_ref = validate_git_ref(branch_or_ref)?
+    let argv: Vec<str> = ["checkout", move safe_ref, "--"]
+    for p in paths {
+        argv.push(validate_git_path(p)?)
+    }
+    argv
+}
+
+/// Builds an injection-safe argv list for `git clone -- <url> <dest_dir>`.
+pub fn build_git_clone_argv(url: str, dest_dir: str) -> Vec<str> fails { DevToolsError } {
+    let safe_url = validate_git_remote_url(url)?
+    let safe_dest = validate_git_path(dest_dir)?
+    ["clone", "--", move safe_url, move safe_dest]
+}
+
+/// Builds an injection-safe argv list for `git update-ref -- refs/brulion/checkpoints/<id> <sha>`.
+pub fn build_git_checkpoint_ref_argv(checkpoint_id: str, sha: str) -> Vec<str> fails { DevToolsError } {
+    if !is_valid_checkpoint_id(checkpoint_id) {
+        fail .InvalidCheckpointId
+    }
+    if !is_hex_oid(sha) {
+        fail .InvalidRevision
+    }
+    ["update-ref", "--", "refs/brulion/checkpoints/${checkpoint_id}", sha.clone()]
+}
+
+/// Security invariant predicate for generated git argv lists:
+/// 1) Contains `--` separator;
+/// 2) Zero NUL or C0/DEL control chars in any argument;
+/// 3) Zero untrusted leading-`-` inputs appear anywhere before `--`;
+/// 4) Every argument strictly after `--` does not start with `-`.
+pub fn is_safe_git_argv(argv: [str], untrusted_inputs: [str]) -> bool {
+    if argv.is_empty() {
+        return false
+    }
+    let sep_idx = argv.len()
+    for i in 0u64..argv.len() {
+        let arg = argv[i]
+        for cp in arg.chars() {
+            if cp == 0u32 || cp < 0x20u32 || cp == 0x7Fu32 {
+                return false
+            }
+        }
+        if sep_idx == argv.len() && arg == "--" {
+            sep_idx = i
+        }
+    }
+    if sep_idx >= argv.len() {
+        return false
+    }
+    // Check nothing before `--` matches a dangerous untrusted leading-`-` input.
+    for i in 0u64..sep_idx {
+        let arg = argv[i]
+        for u in untrusted_inputs {
+            if u.starts_with("-") && arg == u {
+                return false
+            }
+        }
+    }
+    // Check nothing after `--` starts with `-` (defense-in-depth).
+    for i in (sep_idx + 1u64)..argv.len() {
+        if argv[i].starts_with("-") {
+            return false
+        }
+    }
+    true
+}

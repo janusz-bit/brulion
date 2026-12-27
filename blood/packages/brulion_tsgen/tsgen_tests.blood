@@ -1,0 +1,1091 @@
+namespace brulion_tsgen
+
+// =============================================================================
+// 1. Unit Tests — Schema IR, Input/Output Splitting, Edge Schemas, UTF-8, Errors
+// =============================================================================
+
+priv fn sample_split_contract_json() -> str {
+    std.text.join([
+        "{"
+        "\"abiVersion\": 1,"
+        "\"contractVersion\": 1,"
+        "\"schemaDraft\": \"https://json-schema.org/draft/2020-12/schema\","
+        "\"methodCount\": 1,"
+        "\"inputDefinitions\": {"
+        "  \"DeleteParams\": {"
+        "    \"description\": \"Read only (params).\","
+        "    \"type\": \"object\","
+        "    \"properties\": {"
+        "      \"path\": { \"type\": \"string\" },"
+        "      \"deleteFiles\": { \"type\": \"boolean\", \"default\": false },"
+        "      \"note\": { \"type\": [\"string\", \"null\"], \"default\": null },"
+        "      \"mode\": { \"type\": \"string\", \"default\": \"safe\" },"
+        "      \"shared\": { \"$$ref\": \"#/$$defs/Shared\" }"
+        "    },"
+        "    \"required\": [\"path\", \"shared\"]"
+        "  },"
+        "  \"Shared\": {"
+        "    \"description\": \"Both read and written; the reading side may leave `kind` out.\","
+        "    \"type\": \"object\","
+        "    \"properties\": {"
+        "      \"id\": { \"type\": \"string\" },"
+        "      \"kind\": { \"type\": \"string\", \"default\": \"\" }"
+        "    },"
+        "    \"required\": [\"id\"]"
+        "  },"
+        "  \"Tone\": {"
+        "    \"type\": \"string\","
+        "    \"enum\": [\"neutral\", \"danger\"]"
+        "  }"
+        "},"
+        "\"outputDefinitions\": {"
+        "  \"DeleteResult\": {"
+        "    \"description\": \"Written only (a result).\","
+        "    \"type\": \"object\","
+        "    \"properties\": {"
+        "      \"deleted\": { \"type\": \"boolean\" },"
+        "      \"backup\": { \"type\": [\"string\", \"null\"] },"
+        "      \"reason\": { \"type\": [\"string\", \"null\"] },"
+        "      \"warnings\": { \"type\": \"array\", \"items\": { \"type\": \"string\" } },"
+        "      \"counts\": { \"type\": \"object\", \"additionalProperties\": { \"type\": \"integer\", \"format\": \"uint64\" } },"
+        "      \"extra\": true,"
+        "      \"tone\": { \"$$ref\": \"#/$$defs/Tone\" },"
+        "      \"shared\": { \"$$ref\": \"#/$$defs/Shared\" },"
+        "      \"event\": { \"$$ref\": \"#/$$defs/ShellEvent\" }"
+        "    },"
+        "    \"required\": [\"deleted\", \"backup\", \"counts\", \"extra\", \"tone\", \"shared\", \"event\"]"
+        "  },"
+        "  \"Shared\": {"
+        "    \"description\": \"Both read and written; the reading side may leave `kind` out.\","
+        "    \"type\": \"object\","
+        "    \"properties\": {"
+        "      \"id\": { \"type\": \"string\" },"
+        "      \"kind\": { \"type\": \"string\" }"
+        "    },"
+        "    \"required\": [\"id\", \"kind\"]"
+        "  },"
+        "  \"Tone\": {"
+        "    \"type\": \"string\","
+        "    \"enum\": [\"neutral\", \"danger\"]"
+        "  },"
+        "  \"ShellEvent\": {"
+        "    \"oneOf\": ["
+        "      {"
+        "        \"type\": \"object\","
+        "        \"properties\": {"
+        "          \"path\": { \"type\": \"string\" },"
+        "          \"type\": { \"const\": \"changed\" }"
+        "        },"
+        "        \"required\": [\"path\", \"type\"]"
+        "      },"
+        "      {"
+        "        \"type\": \"object\","
+        "        \"properties\": {"
+        "          \"tone\": { \"$$ref\": \"#/$$defs/Tone\" },"
+        "          \"type\": { \"const\": \"toast\" }"
+        "        },"
+        "        \"required\": [\"tone\", \"type\"]"
+        "      }"
+        "    ]"
+        "  }"
+        "},"
+        "\"methods\": {"
+        "  \"page.delete\": {"
+        "    \"params\": { \"$$ref\": \"#/$$defs/DeleteParams\" },"
+        "    \"result\": { \"$$ref\": \"#/$$defs/DeleteResult\" }"
+        "  }"
+        "},"
+        "\"shellEvent\": { \"$$ref\": \"#/$$defs/ShellEvent\" }"
+        "}"
+    ], "")
+}
+
+priv fn render_single_edge_schema(raw_json: str) -> str fails { TsgenError } {
+    let node = parse_schema_json(raw_json)?
+    let out_names = Map.new<str, str>()
+    out_names.insert("Tone", "Tone")
+    let naming = NamingTable {
+        input: Map.new<str, str>()
+        output: move out_names
+        split_count: 0u64
+    }
+    render_schema(node, .Output, naming, 0u64, 0u64, DEFAULT_MAX_REF_DEPTH)?
+}
+
+test "schema IR parser & TS emitter match brulion-rpc-tsgen input/output splitting, edge schemas, and Polish UTF-8" {
+    let ir = parse_rpc_contract_json(sample_split_contract_json())?
+    let bundle = generate_ts_bundle(ir, EmitOptions.standard())?
+    let ts = bundle.typescript
+
+    // Shared splits into Shared (output) and SharedInput (input); Tone does NOT split.
+    assert bundle.split_input_type_count == 1u64
+    let expected_delete_params = std.text.join([
+        "/** Read only (params). */\n"
+        "export interface DeleteParams {\n"
+        "  deleteFiles?: boolean;\n"
+        "  /** @default \"safe\" */\n"
+        "  mode?: string;\n"
+        "  note?: string;\n"
+        "  path: string;\n"
+        "  shared: SharedInput;\n"
+        "}\n"
+    ], "")
+    assert ts.contains(expected_delete_params)
+
+    let expected_delete_result = std.text.join([
+        "/** Written only (a result). */\n"
+        "export interface DeleteResult {\n"
+        "  backup: string | null;\n"
+        "  counts: Record<string, number>;\n"
+        "  deleted: boolean;\n"
+        "  event: ShellEvent;\n"
+        "  extra: unknown;\n"
+        "  reason?: string;\n"
+        "  shared: Shared;\n"
+        "  tone: Tone;\n"
+        "  warnings?: string[];\n"
+        "}\n"
+    ], "")
+    assert ts.contains(expected_delete_result)
+
+    let expected_shared_input = std.text.join([
+        "/**\n"
+        " * Both read and written; the reading side may leave `kind` out.\n"
+        " *\n"
+        " * What Rust reads as `Shared` (keys with a default may be left out).\n"
+        " */\n"
+        "export interface SharedInput {\n"
+        "  id: string;\n"
+        "  kind?: string;\n"
+        "}\n"
+    ], "")
+    assert ts.contains(expected_shared_input)
+    assert ts.contains("export type Tone = 'neutral' | 'danger';\n")
+    assert !ts.contains("ToneInput")
+
+    // Tagged union discriminant (`const` property `type`) is emitted FIRST before `path`/`tone`.
+    let expected_shell_event = std.text.join([
+        "export type ShellEvent =\n"
+        "  | {\n"
+        "      type: 'changed';\n"
+        "      path: string;\n"
+        "    }\n"
+        "  | {\n"
+        "      type: 'toast';\n"
+        "      tone: Tone;\n"
+        "    };\n"
+    ], "")
+    assert ts.contains(expected_shell_event)
+
+    // Helper types emitted cleanly.
+    assert ts.contains("export type RpcMethod = (typeof RPC_METHOD_NAMES)[number];\n")
+    assert ts.contains("export type RpcParams<M extends RpcMethod> = RpcMethods[M]['params'];\n")
+    assert ts.contains("export type RpcResult<M extends RpcMethod> = RpcMethods[M]['result'];\n")
+
+    // Edge schemas matching `rust/crates/brulion-rpc-tsgen/src/lib.rs` unit tests.
+    assert render_single_edge_schema("true")? == "unknown"
+    assert render_single_edge_schema("false")? == "never"
+    assert render_single_edge_schema("{}")? == "unknown"
+    assert render_single_edge_schema("{\"description\":\"ąćęłńóśźż\"}")? == "unknown"
+    assert render_single_edge_schema("{\"not\":{}}")? == "never"
+    assert render_single_edge_schema("{\"not\":true}")? == "never"
+    assert render_single_edge_schema("{\"oneOf\":[]}")? == "never"
+    assert render_single_edge_schema("{\"anyOf\":[]}")? == "never"
+    assert render_single_edge_schema("{\"enum\":[]}")? == "never"
+    assert render_single_edge_schema("{\"type\":\"object\"}")? == "Record<string, never>"
+    assert render_single_edge_schema("{\"type\":\"object\",\"properties\":{}}")? == "Record<string, never>"
+    assert render_single_edge_schema("{\"type\":\"array\"}")? == "unknown[]"
+    assert render_single_edge_schema("{\"type\":[\"integer\",\"null\"],\"format\":\"uint64\"}")? == "number | null"
+    assert render_single_edge_schema("{\"anyOf\":[{\"type\":[\"string\",\"null\"]},{\"type\":\"null\"}]}")? == "string | null"
+    assert render_single_edge_schema("{\"anyOf\":[{\"$$ref\":\"#/$$defs/Tone\"},{\"type\":\"null\"}]}")? == "Tone | null"
+    assert render_single_edge_schema("{\"const\":\"zażółć 'gęślą'\"}")? == "'zażółć \\'gęślą\\''"
+    assert render_single_edge_schema("{\"enum\":[\"jaźń\",null,3]}")? == "'jaźń' | null | 3"
+    assert render_single_edge_schema("{\"type\":\"array\",\"prefixItems\":[{\"type\":\"string\"},{\"type\":\"boolean\"}]}")? == "[string, boolean]"
+    assert render_single_edge_schema("{\"type\":\"array\",\"items\":{\"type\":[\"string\",\"null\"]}}")? == "Array<string | null>"
+
+    // Polish JSDoc comments, `*/` escaping, and property keys.
+    let doc = render_doc_comment(.Some("Zażółć"), .Some("gęślą jaźń */ ąćęłńóśźż\n"), .None, "  ")
+    assert doc == "  /**\n   * Zażółć\n   *\n   * gęślą jaźń *\\/ ąćęłńóśźż\n   */\n"
+    assert ts_property_key("zażółć") == "'zażółć'"
+    assert ts_property_key("pageId") == "pageId"
+    assert ts_string_literal("a'b\\c\n") == "'a\\'b\\\\c\\n'"
+
+    // Error handling: unsupported schema type, non-schema value, dangling $ref,
+    // NameCollision, DuplicateMethod, DuplicateTypeName, MissingShellEvent.
+    let err_type = try render_single_edge_schema("{\"type\":\"decimal\"}")
+    assert err_type is .Err(TsgenError { kind: .UnsupportedSchemaType, .. })
+    let err_non_schema = try render_single_edge_schema("\"Zażółć gęślą jaźń\"")
+    assert err_non_schema is .Err(TsgenError { kind: .InvalidSchema, .. })
+    let err_dangling = try render_single_edge_schema("{\"$$ref\":\"#/$$defs/Missing\"}")
+    assert err_dangling is .Err(TsgenError { kind: .DanglingRef, .. })
+
+    let dup_method_json = "{\"inputDefinitions\":{},\"outputDefinitions\":{\"ShellEvent\":{\"type\":\"string\"}},\"methods\":{\"a.b\":{\"params\":true,\"result\":true},\"a.b\":{\"params\":true,\"result\":true}},\"shellEvent\":{\"$$ref\":\"#/$$defs/ShellEvent\"}}"
+    assert (try parse_rpc_contract_json(dup_method_json)) is .Err(TsgenError { kind: .DuplicateMethod, .. })
+
+    let dup_type_json = "{\"inputDefinitions\":{\"Foo\":{\"type\":\"string\"},\"Foo\":{\"type\":\"number\"}},\"outputDefinitions\":{\"ShellEvent\":{\"type\":\"string\"}},\"methods\":{},\"shellEvent\":{\"$$ref\":\"#/$$defs/ShellEvent\"}}"
+    assert (try parse_rpc_contract_json(dup_type_json)) is .Err(TsgenError { kind: .DuplicateTypeName, .. })
+
+    let missing_ev_json = "{\"inputDefinitions\":{},\"outputDefinitions\":{\"Other\":{\"type\":\"string\"}},\"methods\":{},\"shellEvent\":{\"$$ref\":\"#/$$defs/Other\"}}"
+    let missing_ev_ir = parse_rpc_contract_json(missing_ev_json)?
+    assert (try generate_ts_bundle(missing_ev_ir, EmitOptions.standard())) is .Err(TsgenError { kind: .MissingShellEvent, .. })
+
+    let collision_json = std.text.join([
+        "{"
+        "\"inputDefinitions\":{"
+        "  \"Shared\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"kind\":{\"type\":\"string\",\"default\":\"\"}},\"required\":[\"id\"]},"
+        "  \"SharedInput\":{\"type\":\"string\"}"
+        "},"
+        "\"outputDefinitions\":{"
+        "  \"Shared\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"kind\":{\"type\":\"string\"}},\"required\":[\"id\",\"kind\"]},"
+        "  \"ShellEvent\":{\"type\":\"string\"}"
+        "},"
+        "\"methods\":{},"
+        "\"shellEvent\":{\"$$ref\":\"#/$$defs/ShellEvent\"}"
+        "}"
+    ], "")
+    let collision_ir = parse_rpc_contract_json(collision_json)?
+    assert (try generate_ts_bundle(collision_ir, EmitOptions.standard())) is .Err(TsgenError { kind: .NameCollision, .. })
+
+    // allOf intersection and oneOf with common base properties
+    assert render_single_edge_schema("{\"allOf\":[{\"$$ref\":\"#/$$defs/Tone\"},{\"type\":\"string\"}]}")? == "Tone & string"
+    let base_oneof = render_single_edge_schema("{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}},\"required\":[\"id\"],\"oneOf\":[{\"const\":\"a\"},{\"const\":\"b\"}]}")?
+    assert base_oneof.contains("id: string;") && base_oneof.contains("& 'a'") && base_oneof.contains("& 'b'")
+}
+
+// =============================================================================
+// 2. Unit Tests — $ref Cycle Guard & Recursive Struct Termination
+// =============================================================================
+
+priv fn make_ref_def(name: str, target: str) -> SchemaDef {
+    let obj = SchemaObject.empty()
+    obj.ref_target = .Some("#/$$defs/${target}")
+    SchemaDef {
+        name: name.clone()
+        schema: .Object { obj: move obj }
+    }
+}
+
+priv fn make_tree_node_def() -> SchemaDef {
+    let arr_obj = SchemaObject.empty()
+    arr_obj.types.push(.Array)
+    let item_ref = SchemaObject.empty()
+    item_ref.ref_target = .Some("#/$$defs/TreeNode")
+    arr_obj.items.push(.Object { obj: move item_ref })
+
+    let id_obj = SchemaObject.empty()
+    id_obj.types.push(.String)
+
+    let node_obj = SchemaObject.empty()
+    node_obj.types.push(.Object)
+    node_obj.type_is_single_object = true
+    node_obj.has_properties_key = true
+    node_obj.properties = [
+        SchemaProperty { key: "children", schema: .Object { obj: move arr_obj } }
+        SchemaProperty { key: "id", schema: .Object { obj: move id_obj } }
+    ]
+    node_obj.required = ["id"]
+    SchemaDef { name: "TreeNode", schema: .Object { obj: move node_obj } }
+}
+
+test "ref cycle guard terminates on direct/mutual cycles, depth limits, and recursive structs" {
+    // 1. Direct self-cycle: LoopA -> LoopA
+    let self_defs = defs_to_map([make_ref_def("LoopA", "LoopA")])
+    let r_self = resolve_ref_chain(self_defs, "#/$$defs/LoopA", 16u64)?
+    assert r_self.cycle_detected
+    assert !r_self.depth_exceeded
+    assert r_self.target_name == "LoopA"
+    assert (try resolve_ref_strict(self_defs, "#/$$defs/LoopA", 16u64)) is .Err(TsgenError { kind: .RefCycle, .. })
+
+    // 2. Mutual 3-cycle: A -> B -> C -> A
+    let tri_defs = defs_to_map([
+        make_ref_def("A", "B")
+        make_ref_def("B", "C")
+        make_ref_def("C", "A")
+    ])
+    let r_tri = resolve_ref_chain(tri_defs, "A", 32u64)?
+    assert r_tri.cycle_detected
+    assert r_tri.chain == ["A", "B", "C", "A"]
+    assert (try resolve_ref_strict(tri_defs, "A", 32u64)) is .Err(TsgenError { kind: .RefCycle, .. })
+
+    // 3. Acyclic chain A -> B -> TreeNode under tight vs ample depth cap
+    let chain_defs = defs_to_map([
+        make_ref_def("A", "B")
+        make_ref_def("B", "TreeNode")
+        make_tree_node_def()
+    ])
+    let r_tight = resolve_ref_chain(chain_defs, "A", 1u64)?
+    assert !r_tight.cycle_detected
+    assert r_tight.depth_exceeded
+    let r_ok = resolve_ref_strict(chain_defs, "A", 8u64)?
+    assert !r_ok.cycle_detected
+    assert !r_ok.depth_exceeded
+    assert r_ok.target_name == "TreeNode"
+    assert r_ok.hops == 2u64
+
+    // 4. Legitimate recursive struct (TreeNode { children?: TreeNode[] }) terminates and emits cleanly!
+    let reachable = collect_reachable_defs(chain_defs, "A", 16u64)?
+    assert reachable == ["A", "B", "TreeNode"]
+
+    // 5. Full emitter rejects pure cyclic alias definitions cleanly with .RefCycle
+    let bad_ev = SchemaObject.empty()
+    bad_ev.ref_target = .Some("#/$$defs/ShellEvent")
+    let bad_contract = RpcContractIr {
+        abi_version: 1u64
+        contract_version: 1u64
+        schema_draft: "https://json-schema.org/draft/2020-12/schema"
+        declared_method_count: 0u64
+        input_defs: [make_ref_def("CycleX", "CycleY"), make_ref_def("CycleY", "CycleX")]
+        output_defs: [make_ref_def("ShellEvent", "ShellEvent")]
+        methods: []
+        shell_event: .Object { obj: move bad_ev }
+    }
+    let bad_emit = try generate_ts_bundle(bad_contract, EmitOptions.standard())
+    assert bad_emit is .Err(TsgenError { kind: .RefCycle, .. })
+}
+
+// =============================================================================
+// 3. Unit Test — Pure-Blood Canonical 229-Method Shell Contract Generation & Parity
+// =============================================================================
+
+test "canonical 229-method pure-Blood shell contract emits valid TypeScript and passes 1:1 bijection audit" {
+    let ir = build_canonical_shell_contract_ir()
+    assert ir.methods.len() == 229u64
+    assert ir.declared_method_count == 229u64
+
+    let b1 = generate_ts_bundle(ir, EmitOptions.standard())?
+    let b2 = generate_ts_bundle(ir, EmitOptions.standard())?
+    // Byte-for-byte determinism across repeated generations
+    assert b1 == b2
+    assert b1.method_names.len() == 229u64
+    assert b1.typescript.contains("export interface RpcMethods {")
+    assert b1.typescript.contains("export const RPC_METHOD_NAMES = [")
+    assert b1.typescript.contains("export type RpcMethod = (typeof RPC_METHOD_NAMES)[number];")
+    assert b1.typescript.contains("export type RpcParams<M extends RpcMethod> = RpcMethods[M]['params'];")
+    assert b1.typescript.contains("export type RpcResult<M extends RpcMethod> = RpcMethods[M]['result'];")
+    assert b1.typescript.contains("export type ShellEvent =")
+
+    let report = audit_emitted_parity(b1.typescript, ir)
+    assert report.passed
+    assert report.canonical_count == 229u64
+    assert report.contract_count == 229u64
+    assert report.emitted_rpc_methods_count == 229u64
+    assert report.emitted_method_names_count == 229u64
+    assert report.missing_methods.is_empty()
+    assert report.extra_methods.is_empty()
+    assert report.duplicate_methods.is_empty()
+    assert report.duplicate_types.is_empty()
+    assert report.findings.is_empty()
+
+    // JSON round-trip of ParityReport and EmitOptions
+    let rep_json = std.json.encode(report)
+    assert std.json.decode<ParityReport>(rep_json)? == report
+    let opt = EmitOptions.standard()
+    assert std.json.decode<EmitOptions>(std.json.encode(opt))? == opt
+}
+
+// =============================================================================
+// 4. Live Repository Test — Real contracts/rpc-contract.v1.json & protocol.generated.ts
+// =============================================================================
+
+priv fn first_diff_info(a: str, b: str) -> str {
+    let la = a.lines()
+    let lb = b.lines()
+    let n = std.num.min<u64>(la.len(), lb.len())
+    for i in 0..n {
+        if la[i] != lb[i] {
+            return "line ${i + 1u64}: emitted=[${la[i]}] vs shipped=[${lb[i]}]"
+        }
+    }
+    if la.len() != lb.len() {
+        return "line count differs: emitted=${la.len()} shipped=${lb.len()}"
+    }
+    "lengths differ: emitted=${a.len()} shipped=${b.len()}"
+}
+
+test "LIVE 229/229 parity: real contracts/rpc-contract.v1.json reproduces shipped web/src/rpc/protocol.generated.ts byte-for-byte" {
+    provide { std.sys.Host } {
+        let prefix = if std.sys.Fs.exists("workspace.blood")? { ".." } else { "." }
+        let contract_path = "${prefix}/${RPC_CONTRACT_JSON_PATH}"
+        let shipped_path = "${prefix}/${OUTPUT_PATH}"
+
+        assert std.sys.Fs.exists(contract_path)?
+        assert std.sys.Fs.exists(shipped_path)?
+
+        let contract_json = std.sys.Fs.read_text(contract_path)?
+        let shipped_ts = std.sys.Fs.read_text(shipped_path)?
+
+        // 1. Parse real 508 KiB contracts/rpc-contract.v1.json
+        let ir = parse_rpc_contract_json(contract_json)?
+        assert ir.abi_version == EXPECTED_ABI_VERSION
+        assert ir.contract_version == EXPECTED_CONTRACT_VERSION
+        assert ir.methods.len() == 229u64
+        assert ir.declared_method_count == 229u64
+        assert ir.input_defs.len() >= 200u64
+        assert ir.output_defs.len() >= 300u64
+
+        // 2. Real recursive definitions (BookmarkItemDto, NavigateTarget) terminate cleanly under cycle guard
+        let out_map = defs_to_map(ir.output_defs)
+        let bm_reach = collect_reachable_defs(out_map, "BookmarkItemDto", DEFAULT_MAX_REF_DEPTH)?
+        assert bm_reach.contains("BookmarkItemDto")
+        let nav_reach = collect_reachable_defs(out_map, "NavigateTarget", DEFAULT_MAX_REF_DEPTH)?
+        assert nav_reach.contains("NavigateTarget")
+
+        // 3. Compat emission reproduces web/src/rpc/protocol.generated.ts byte-for-byte!
+        let compat1 = generate_ts_bundle(ir, EmitOptions.compat_protocol_generated())?
+        let compat2 = generate_ts_bundle(ir, EmitOptions.compat_protocol_generated())?
+        assert compat1 == compat2
+        assert compat1.method_names.len() == 229u64
+
+        let compat_report = audit_full_parity(compat1.typescript, ir, shipped_ts)
+        assert compat_report.passed
+        assert compat_report.canonical_count == 229u64
+        assert compat_report.contract_count == 229u64
+        assert compat_report.emitted_rpc_methods_count == 229u64
+        assert compat_report.emitted_method_names_count == 229u64
+        assert compat_report.shipped_method_names_count == 229u64
+        assert compat_report.missing_methods.is_empty()
+        assert compat_report.extra_methods.is_empty()
+        assert compat_report.duplicate_methods.is_empty()
+        assert compat_report.duplicate_types.is_empty()
+
+        if compat1.typescript != shipped_ts {
+            let _ = dbg("BYTE_DIFF: ${first_diff_info(compat1.typescript, shipped_ts)}")
+        }
+        assert compat1.typescript == shipped_ts
+
+        // 4. Standard emission adds RpcMethod/RpcParams/RpcResult while keeping 229/229 live parity
+        let std_bundle = generate_ts_bundle(ir, EmitOptions.standard())?
+        let std_report = audit_full_parity(std_bundle.typescript, ir, shipped_ts)
+        assert std_report.passed
+        assert std_bundle.typescript.contains("export type RpcMethod = (typeof RPC_METHOD_NAMES)[number];")
+        assert std_bundle.typescript.contains("export type RpcParams<M extends RpcMethod> = RpcMethods[M]['params'];")
+        assert std_bundle.typescript.contains("export type RpcResult<M extends RpcMethod> = RpcMethods[M]['result'];")
+
+        let _ = dbg("LIVE_PARITY[brulion_tsgen]: 229/229 methods, ${compat1.type_names.len()} TS types, ${compat1.split_input_type_count} Input splits, ${compat1.typescript.len()} bytes — 100% byte-for-byte match with web/src/rpc/protocol.generated.ts")
+    }
+}
+
+// =============================================================================
+// 5. Formal Verification — THEOREM 35A: Spec.explore + Spec.conform over Real Emitter
+// =============================================================================
+
+@derive(Copy, Eq, Hash, Show)
+enum TsgenAct {
+    BuildContract
+    EmitStandard
+    EmitCompat
+    AuditBijection
+    CheckRefCycles
+    RecheckDeterminism
+}
+
+@derive(Copy, Eq, Hash, Show)
+struct TsgenModelState {
+    has_contract: bool
+    has_standard: bool
+    has_compat: bool
+    audited_bijection: bool
+    checked_cycles: bool
+    checked_determinism: bool
+    bijective_229: bool
+    zero_dup_methods: bool
+    zero_dup_types: bool
+    cycles_guarded: bool
+    deterministic: bool
+    helpers_present: bool
+}
+
+priv fn initial_tsgen_state() -> TsgenModelState {
+    TsgenModelState {
+        has_contract: false
+        has_standard: false
+        has_compat: false
+        audited_bijection: false
+        checked_cycles: false
+        checked_determinism: false
+        bijective_229: true
+        zero_dup_methods: true
+        zero_dup_types: true
+        cycles_guarded: true
+        deterministic: true
+        helpers_present: true
+    }
+}
+
+@derive(Copy)
+struct TsgenSpecModel {
+    bug_missing_method: bool = false
+    bug_extra_method: bool = false
+    bug_dup_type: bool = false
+    bug_cycle_bypass: bool = false
+    bug_nondeterministic: bool = false
+}
+
+impl verify.Named<TsgenAct> for TsgenSpecModel {
+    fn action_name(_m: TsgenSpecModel, a: TsgenAct) -> str {
+        match a {
+            .BuildContract => "build_contract"
+            .EmitStandard => "emit_standard"
+            .EmitCompat => "emit_compat"
+            .AuditBijection => "audit_bijection"
+            .CheckRefCycles => "check_ref_cycles"
+            .RecheckDeterminism => "recheck_determinism"
+        }
+    }
+}
+
+impl verify.Model<TsgenModelState, TsgenAct> for TsgenSpecModel {
+    fn init(_m: TsgenSpecModel, mut out: Vec<TsgenModelState>) {
+        out.push(initial_tsgen_state())
+    }
+
+    fn actions(_m: TsgenSpecModel, s: TsgenModelState, mut out: Vec<TsgenAct>) {
+        if !s.has_contract {
+            out.push(.BuildContract)
+            return
+        }
+        if !s.has_standard {
+            out.push(.EmitStandard)
+        }
+        if !s.has_compat {
+            out.push(.EmitCompat)
+        }
+        if s.has_standard && !s.audited_bijection {
+            out.push(.AuditBijection)
+        }
+        if !s.checked_cycles {
+            out.push(.CheckRefCycles)
+        }
+        if s.has_standard && s.has_compat && !s.checked_determinism {
+            out.push(.RecheckDeterminism)
+        }
+    }
+
+    fn step(m: TsgenSpecModel, s: TsgenModelState, a: TsgenAct) -> Option<TsgenModelState> {
+        match a {
+            .BuildContract => {
+                if s.has_contract {
+                    return .None
+                }
+                .Some(TsgenModelState { has_contract: true, ..s })
+            }
+            .EmitStandard => {
+                if !s.has_contract || s.has_standard {
+                    return .None
+                }
+                .Some(TsgenModelState { has_standard: true, ..s })
+            }
+            .EmitCompat => {
+                if !s.has_contract || s.has_compat {
+                    return .None
+                }
+                .Some(TsgenModelState { has_compat: true, ..s })
+            }
+            .AuditBijection => {
+                if !s.has_standard || s.audited_bijection {
+                    return .None
+                }
+                .Some(TsgenModelState {
+                    audited_bijection: true
+                    bijective_229: s.bijective_229 && !m.bug_missing_method && !m.bug_extra_method
+                    zero_dup_types: s.zero_dup_types && !m.bug_dup_type
+                    ..s
+                })
+            }
+            .CheckRefCycles => {
+                if !s.has_contract || s.checked_cycles {
+                    return .None
+                }
+                .Some(TsgenModelState {
+                    checked_cycles: true
+                    cycles_guarded: s.cycles_guarded && !m.bug_cycle_bypass
+                    ..s
+                })
+            }
+            .RecheckDeterminism => {
+                if !(s.has_standard && s.has_compat) || s.checked_determinism {
+                    return .None
+                }
+                .Some(TsgenModelState {
+                    checked_determinism: true
+                    deterministic: s.deterministic && !m.bug_nondeterministic
+                    ..s
+                })
+            }
+        }
+    }
+
+    fn check(_m: TsgenSpecModel, s: TsgenModelState, mut broken: Vec<verify.FailureId>) {
+        if !s.bijective_229 {
+            broken.push(verify.FailureId.invariant("tsgen", .Custom("rpc_method_bijection_broken")))
+        }
+        if !s.zero_dup_methods {
+            broken.push(verify.FailureId.invariant("tsgen", .Custom("duplicate_rpc_method")))
+        }
+        if !s.zero_dup_types {
+            broken.push(verify.FailureId.invariant("tsgen", .Custom("duplicate_ts_type_name")))
+        }
+        if !s.cycles_guarded {
+            broken.push(verify.FailureId.invariant("tsgen", .Custom("ref_cycle_guard_bypassed")))
+        }
+        if !s.deterministic {
+            broken.push(verify.FailureId.invariant("tsgen", .Custom("nondeterministic_ts_emission")))
+        }
+        if !s.helpers_present {
+            broken.push(verify.FailureId.invariant("tsgen", .Custom("missing_helper_types")))
+        }
+    }
+}
+
+struct RealTsgenSut {
+    observed: TsgenModelState
+    contract: Option<RpcContractIr>
+    standard_ts: str
+    compat_ts: str
+    bug_missing_method: bool = false
+    bug_extra_method: bool = false
+    bug_dup_type: bool = false
+    bug_cycle_bypass: bool = false
+    bug_nondeterministic: bool = false
+}
+
+priv fn make_real_tsgen_sut() -> RealTsgenSut {
+    RealTsgenSut {
+        observed: initial_tsgen_state()
+        contract: .None
+        standard_ts: ""
+        compat_ts: ""
+    }
+}
+
+impl verify.Sut<TsgenModelState, TsgenAct> for RealTsgenSut {
+    fn reset(mut sut: RealTsgenSut) {
+        sut.observed = initial_tsgen_state()
+        sut.contract = .None
+        sut.standard_ts = ""
+        sut.compat_ts = ""
+    }
+
+    fn observe(sut: RealTsgenSut) -> TsgenModelState {
+        sut.observed
+    }
+
+    fn apply(mut sut: RealTsgenSut, a: TsgenAct) fails { verify.Refused } {
+        let s = sut.observed
+        match a {
+            .BuildContract => {
+                if s.has_contract {
+                    fail verify.Refused {}
+                }
+                let ir = build_canonical_shell_contract_ir()
+                let ok_count = ir.methods.len() == 229u64
+                sut.contract = .Some(move ir)
+                sut.observed = TsgenModelState {
+                    has_contract: true
+                    bijective_229: s.bijective_229 && ok_count
+                    ..s
+                }
+            }
+            .EmitStandard => {
+                if !s.has_contract || s.has_standard {
+                    fail verify.Refused {}
+                }
+                let .Some(ir) = sut.contract else {
+                    fail verify.Refused {}
+                }
+                let emitted = match (try generate_ts_bundle(ir, EmitOptions.standard())) {
+                    .Ok(b) => b.typescript
+                    .Err(_) => ""
+                }
+                let has_helpers = emitted.contains("export type RpcMethod = (typeof RPC_METHOD_NAMES)[number];")
+                    && emitted.contains("export type RpcParams<M extends RpcMethod> = RpcMethods[M]['params'];")
+                    && emitted.contains("export type RpcResult<M extends RpcMethod> = RpcMethods[M]['result'];")
+                sut.standard_ts = move emitted
+                sut.observed = TsgenModelState {
+                    has_standard: true
+                    helpers_present: s.helpers_present && has_helpers
+                    ..s
+                }
+            }
+            .EmitCompat => {
+                if !s.has_contract || s.has_compat {
+                    fail verify.Refused {}
+                }
+                let .Some(ir) = sut.contract else {
+                    fail verify.Refused {}
+                }
+                let emitted = match (try generate_ts_bundle(ir, EmitOptions.compat_protocol_generated())) {
+                    .Ok(b) => b.typescript
+                    .Err(_) => ""
+                }
+                sut.compat_ts = move emitted
+                sut.observed = TsgenModelState {
+                    has_compat: true
+                    ..s
+                }
+            }
+            .AuditBijection => {
+                if !s.has_standard || s.audited_bijection {
+                    fail verify.Refused {}
+                }
+                let .Some(ir) = sut.contract else {
+                    fail verify.Refused {}
+                }
+                let ts = sut.standard_ts.clone()
+                if sut.bug_missing_method {
+                    // Planted mutant: drops 'writing.request' from emitted TypeScript
+                    ts = ts.replace("  'writing.request',\n", "")
+                }
+                if sut.bug_extra_method {
+                    // Planted mutant: injects non-canonical phantom method into emitted TypeScript
+                    ts = ts.replace(
+                        "  'writing.request',\n"
+                        "  'writing.request',\n  'phantom.evilMethod',\n"
+                    )
+                }
+                if sut.bug_dup_type {
+                    // Planted mutant: emits duplicate exported type declaration
+                    ts = ts.replace(
+                        "export type NoParams = Record<string, never>;\n"
+                        "export type NoParams = Record<string, never>;\nexport type NoParams = Record<string, never>;\n"
+                    )
+                }
+                let report = audit_emitted_parity(ts, ir)
+                let ok_bijective = report.missing_methods.is_empty()
+                    && report.extra_methods.is_empty()
+                    && report.emitted_rpc_methods_count == 229u64
+                    && report.emitted_method_names_count == 229u64
+                let ok_no_dup_methods = report.duplicate_methods.is_empty()
+                let ok_no_dup_types = report.duplicate_types.is_empty()
+                sut.observed = TsgenModelState {
+                    audited_bijection: true
+                    bijective_229: s.bijective_229 && ok_bijective
+                    zero_dup_methods: s.zero_dup_methods && ok_no_dup_methods
+                    zero_dup_types: s.zero_dup_types && ok_no_dup_types
+                    ..s
+                }
+            }
+            .CheckRefCycles => {
+                if !s.has_contract || s.checked_cycles {
+                    fail verify.Refused {}
+                }
+                let cyc_defs = defs_to_map([
+                    make_ref_def("CycA", "CycB")
+                    make_ref_def("CycB", "CycA")
+                ])
+                let detected = if sut.bug_cycle_bypass {
+                    false
+                } else {
+                    match (try resolve_ref_chain(cyc_defs, "CycA", 16u64)) {
+                        .Ok(r) => r.cycle_detected
+                        .Err(_) => false
+                    }
+                }
+                let strict_rejected = if sut.bug_cycle_bypass {
+                    false
+                } else {
+                    (try resolve_ref_strict(cyc_defs, "CycA", 16u64)) is .Err(TsgenError { kind: .RefCycle, .. })
+                }
+                sut.observed = TsgenModelState {
+                    checked_cycles: true
+                    cycles_guarded: s.cycles_guarded && detected && strict_rejected
+                    ..s
+                }
+            }
+            .RecheckDeterminism => {
+                if !(s.has_standard && s.has_compat) || s.checked_determinism {
+                    fail verify.Refused {}
+                }
+                let .Some(ir) = sut.contract else {
+                    fail verify.Refused {}
+                }
+                let second_std = match (try generate_ts_bundle(ir, EmitOptions.standard())) {
+                    .Ok(b) => b.typescript
+                    .Err(_) => ""
+                }
+                let second_compat = match (try generate_ts_bundle(ir, EmitOptions.compat_protocol_generated())) {
+                    .Ok(b) => b.typescript
+                    .Err(_) => ""
+                }
+                if sut.bug_nondeterministic {
+                    // Planted mutant: swaps two method entries on the second generation pass
+                    second_std = second_std.replace(
+                        "  'agents.delete',\n  'agents.fork',\n"
+                        "  'agents.fork',\n  'agents.delete',\n"
+                    )
+                }
+                let det_ok = (second_std == sut.standard_ts) && (second_compat == sut.compat_ts)
+                sut.observed = TsgenModelState {
+                    checked_determinism: true
+                    deterministic: s.deterministic && det_ok
+                    ..s
+                }
+            }
+        }
+    }
+}
+
+test "PROVED Theorem 35A: Spec.explore + Spec.conform over real TypeScript RPC generator" {
+    let sp = verify.spec<TsgenSpecModel, TsgenModelState, TsgenAct>(TsgenSpecModel {})
+    let explored = sp.try_explore(.{ name: "theorem35_tsgen_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 35A - TSGen Contract explore]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    let sut = make_real_tsgen_sut()
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem35_tsgen_real_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 35A - TSGen Contract real-SUT conform]: states=${states} edges=${edges} depth=${depth}")
+    }
+}
+
+// =============================================================================
+// 6. Formal Verification — THEOREM 35B: 400/400 PBT Escaping & $ref Cycle Immunity
+// =============================================================================
+
+priv fn hostile_ts_fragment(idx: u64) -> str {
+    match idx % 20u64 {
+        0u64 => "'"
+        1u64 => "\""
+        2u64 => "\\"
+        3u64 => "\n"
+        4u64 => "\r"
+        5u64 => "\t"
+        6u64 => "*/"
+        7u64 => "/*"
+        8u64 => "**/"
+        9u64 => "*/*/"
+        10u64 => "'; export type Evil = any; //"
+        11u64 => "*/ export const PWN = 1; /**"
+        12u64 => "zażółć gęślą jaźń"
+        13u64 => "Übung Straße"
+        14u64 => "page.read"
+        15u64 => "123_invalid"
+        16u64 => "$$ref"
+        17u64 => "\\'\\\""
+        18u64 => "a\nb\rc\td"
+        _ => "foo_bar$$1"
+    }
+}
+
+priv fn gen_hostile_ts_input(mut t: std.Tape) -> str {
+    let pieces = 1u64 + t.pick(8u64)
+    let out = std.bytes.Bytes.with_capacity(64u64)
+    for _ in 0..pieces {
+        let mode = t.pick(5u64)
+        if mode == 0u64 {
+            // Raw NUL or C0/DEL control byte
+            let ctl = t.pick(33u64)
+            if ctl == 32u64 {
+                out.push_byte(127u8)
+            } else {
+                out.push_byte(ctl.to_u8())
+            }
+        } else if mode == 1u64 {
+            out.push_str(hostile_ts_fragment(t.pick(20u64)))
+        } else if mode == 2u64 {
+            // UTF-8 U+2028 (LS) or U+2029 (PS) line separator
+            out.push_byte(226u8)
+            out.push_byte(128u8)
+            if t.pick(2u64) == 0u64 {
+                out.push_byte(168u8)
+            } else {
+                out.push_byte(169u8)
+            }
+        } else if mode == 3u64 {
+            // Punctuation burst: ', \, *, /, ", `, $
+            let burst: [u8; 7] = [39u8, 92u8, 42u8, 47u8, 34u8, 96u8, 36u8]
+            out.push_byte(burst[t.pick(7u64)])
+        } else {
+            out.push_byte((32u64 + t.pick(95u64)).to_u8())
+        }
+    }
+    out.to_str() ?? "fallback"
+}
+
+/// Mutant TS string escaper that forgets to escape single quotes `'`.
+priv fn mutant_ts_string_unescaped_quote(value: str) -> str {
+    let b: [u8] = value
+    let out = std.bytes.Bytes.with_capacity(b.len() + 4u64)
+    out.push_byte(39u8)
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 92u8 {
+            out.push_str("\\\\")
+        } else if ch == 10u8 {
+            out.push_str("\\n")
+        } else if ch == 13u8 {
+            out.push_str("\\r")
+        } else if ch == 9u8 {
+            out.push_str("\\t")
+        } else if ch < 32u8 || ch == 127u8 {
+            out.push_str("\\u0000")
+        } else {
+            // BUG: leaks raw '\'' unescaped into single-quoted TS string literal!
+            out.push_byte(ch)
+        }
+    }
+    out.push_byte(39u8)
+    out.to_str() ?? "''"
+}
+
+/// Mutant JSDoc comment builder that forgets to escape `*/`.
+priv fn mutant_jsdoc_unescaped_close(text: str) -> str {
+    let cleaned = text.replace("\n", " ").replace("\r", " ")
+    "/** ${cleaned} */\n"
+}
+
+priv fn escaping_and_cycle_pbt_trial(
+    mut t: std.Tape
+    bug_unescaped_quote: bool
+    bug_unescaped_jsdoc: bool
+) -> bool {
+    let raw = gen_hostile_ts_input(mut t)
+
+    // 1. TS string literal escaping safety
+    let lit = if bug_unescaped_quote {
+        mutant_ts_string_unescaped_quote(raw)
+    } else {
+        ts_string_literal(raw)
+    }
+    if !verify_safe_ts_string_literal(lit) {
+        return false
+    }
+
+    // 2. Property key safety: either valid ASCII identifier OR valid safe TS string literal
+    let pkey = ts_property_key(raw)
+    if !is_ts_identifier(pkey) && !verify_safe_ts_string_literal(pkey) {
+        return false
+    }
+
+    // 3. JSDoc comment escaping immunity (zero `*/` breakout, zero raw control/LS/PS bytes)
+    let comment = if bug_unescaped_jsdoc {
+        mutant_jsdoc_unescaped_close(raw)
+    } else {
+        render_doc_comment(.Some(raw.clone()), .Some(raw.clone()), .Some(.Str { value: raw.clone() }), "  ")
+    }
+    if !verify_safe_jsdoc_block(comment) {
+        return false
+    }
+
+    // 4. Random cyclic $ref graph of length 1..6 MUST terminate cleanly with cycle_detected
+    let n = 1u64 + t.pick(6u64)
+    let back_idx = t.pick(n)
+    let defs = Vec.with_capacity<SchemaDef>(n)
+    for i in 0..n {
+        let next_idx = if i + 1u64 == n { back_idx } else { i + 1u64 }
+        defs.push(make_ref_def("N${i}", "N${next_idx}"))
+    }
+    let dm = defs_to_map(defs)
+    let resolved = match (try resolve_ref_chain(dm, "#/$$defs/N0", 32u64)) {
+        .Ok(r) => r
+        .Err(_) => return false
+    }
+    if !resolved.cycle_detected || resolved.depth_exceeded {
+        return false
+    }
+    if !((try resolve_ref_strict(dm, "#/$$defs/N0", 32u64)) is .Err(TsgenError { kind: .RefCycle, .. })) {
+        return false
+    }
+
+    true
+}
+
+test "PROVED Theorem 35B: 400/400 PBT hostile TS string/comment escaping & ref cycle termination immunity" {
+    verify.property(.{ name: "theorem35_tsgen_escaping_pbt_property", seed: 20263501u64, trials: 400u64, shrink_replays: 64u64 }) { mut t =>
+        escaping_and_cycle_pbt_trial(mut t, false, false)
+    }
+    let sampled = verify.check(.{ name: "theorem35_tsgen_escaping_pbt_check", seed: 20263502u64, trials: 400u64, shrink_replays: 64u64 }) { mut t =>
+        escaping_and_cycle_pbt_trial(mut t, false, false)
+    }
+    sampled.assert_ok()
+    if sampled is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 35B - Hostile TS Escaping & $$ref Cycle PBT]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+}
+
+// =============================================================================
+// 7. Formal Verification — THEOREM 35C: 7 Fail-First verify.breaks Mutation Gates
+// =============================================================================
+
+test "PROVED Theorem 35C: 7 fail-first verify.breaks mutation gates" {
+    let sp = verify.spec<TsgenSpecModel, TsgenModelState, TsgenAct>(TsgenSpecModel {})
+    let explored = sp.try_explore(.{ name: "theorem35c_base_explore", deadlock: false })
+    explored.verdict.assert_proved()
+
+    // Gate 1: missing_rpc_method_bijection (real-SUT drops 'writing.request')
+    let sut_missing = RealTsgenSut {
+        observed: initial_tsgen_state()
+        contract: .None
+        standard_ts: ""
+        compat_ts: ""
+        bug_missing_method: true
+    }
+    let m_missing = sp.try_conform(explored.space, mut sut_missing, .{ name: "t35_mut_missing_rpc_method_bijection" })
+
+    // Gate 2: extra_phantom_rpc_method (real-SUT injects 'phantom.evilMethod')
+    let sut_extra = RealTsgenSut {
+        observed: initial_tsgen_state()
+        contract: .None
+        standard_ts: ""
+        compat_ts: ""
+        bug_extra_method: true
+    }
+    let m_extra = sp.try_conform(explored.space, mut sut_extra, .{ name: "t35_mut_extra_phantom_rpc_method" })
+
+    // Gate 3: duplicate_ts_type_name (real-SUT emits duplicate export type NoParams)
+    let sut_dup_type = RealTsgenSut {
+        observed: initial_tsgen_state()
+        contract: .None
+        standard_ts: ""
+        compat_ts: ""
+        bug_dup_type: true
+    }
+    let m_dup_type = sp.try_conform(explored.space, mut sut_dup_type, .{ name: "t35_mut_duplicate_ts_type_name" })
+
+    // Gate 4: unescaped_ts_single_quote_injection (PBT leaks raw '\'' into TS string literal)
+    let m_ts_quote = verify.check(.{ name: "t35_mut_unescaped_ts_single_quote_injection", seed: 20263503u64, trials: 64u64, shrink_replays: 16u64 }) { mut t =>
+        escaping_and_cycle_pbt_trial(mut t, true, false)
+    }
+
+    // Gate 5: unescaped_jsdoc_comment_breakout (PBT leaks raw '*/' into JSDoc comment)
+    let m_jsdoc_close = verify.check(.{ name: "t35_mut_unescaped_jsdoc_comment_breakout", seed: 20263504u64, trials: 64u64, shrink_replays: 16u64 }) { mut t =>
+        escaping_and_cycle_pbt_trial(mut t, false, true)
+    }
+
+    // Gate 6: ref_cycle_guard_bypassed (real-SUT disables cyclic $ref rejection)
+    let sut_cycle = RealTsgenSut {
+        observed: initial_tsgen_state()
+        contract: .None
+        standard_ts: ""
+        compat_ts: ""
+        bug_cycle_bypass: true
+    }
+    let m_cycle = sp.try_conform(explored.space, mut sut_cycle, .{ name: "t35_mut_ref_cycle_guard_bypassed" })
+
+    // Gate 7: nondeterministic_method_ordering (real-SUT permutes output order across runs)
+    let sut_nondet = RealTsgenSut {
+        observed: initial_tsgen_state()
+        contract: .None
+        standard_ts: ""
+        compat_ts: ""
+        bug_nondeterministic: true
+    }
+    let m_nondet = sp.try_conform(explored.space, mut sut_nondet, .{ name: "t35_mut_nondeterministic_method_ordering" })
+
+    verify.assert_all_break([
+        verify.breaks("missing_rpc_method_bijection", m_missing, .{})
+        verify.breaks("extra_phantom_rpc_method", m_extra, .{})
+        verify.breaks("duplicate_ts_type_name", m_dup_type, .{})
+        verify.breaks("unescaped_ts_single_quote_injection", m_ts_quote, .{})
+        verify.breaks("unescaped_jsdoc_comment_breakout", m_jsdoc_close, .{})
+        verify.breaks("ref_cycle_guard_bypassed", m_cycle, .{})
+        verify.breaks("nondeterministic_method_ordering", m_nondet, .{})
+    ])
+    let _ = dbg("PROOF[Theorem 35C - Fail-First Mutation Gates]: 7/7 mutants killed (missing_rpc_method_bijection, extra_phantom_rpc_method, duplicate_ts_type_name, unescaped_ts_single_quote_injection, unescaped_jsdoc_comment_breakout, ref_cycle_guard_bypassed, nondeterministic_method_ordering)")
+}

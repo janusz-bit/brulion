@@ -1,0 +1,492 @@
+namespace brulion_docs
+
+// =============================================================================
+// Exact UTF-8 Byte <-> UTF-16 Code Unit <-> Unicode Scalar Index Conversions
+// & LF / CRLF Line-Column Mapping (`rust/crates/brulion-text-offsets`)
+//
+// Invariant:
+//   - A non-boundary byte offset inside a multi-byte UTF-8 character or a
+//     UTF-16 offset inside a surrogate pair always snaps back to the start of
+//     its character so converted positions always cut between valid scalars.
+//   - Offsets past the end clamp to the end of the text.
+// =============================================================================
+
+/// Returns the UTF-8 byte length (1..=4) of a valid Unicode scalar value.
+pub fn utf8_len_of_scalar(cp: u32) -> u64 {
+    if cp < 0x80u32 {
+        1u64
+    } else if cp < 0x800u32 {
+        2u64
+    } else if cp < 0x10000u32 {
+        3u64
+    } else {
+        4u64
+    }
+}
+
+/// Returns the UTF-16 code unit length (1 for BMP, 2 for supplementary surrogate pairs).
+pub fn utf16_len_of_scalar(cp: u32) -> u64 {
+    if cp >= 0x10000u32 {
+        2u64
+    } else {
+        1u64
+    }
+}
+
+/// Returns the UTF-8 sequence width from a lead byte, safely falling back to 1 on continuation bytes.
+priv fn utf8_lead_len(lead: u8) -> u64 {
+    if lead < 0x80u8 {
+        1u64
+    } else if lead < 0xC0u8 {
+        1u64
+    } else if lead < 0xE0u8 {
+        2u64
+    } else if lead < 0xF0u8 {
+        3u64
+    } else {
+        4u64
+    }
+}
+
+/// Returns `true` if `byte_offset` is a valid UTF-8 character boundary in `text`
+/// (including `0` and `text.len()`).
+pub fn is_valid_char_boundary(text: str, byte_offset: u64) -> bool {
+    let b: [u8] = text
+    if byte_offset == 0u64 || byte_offset == b.len() {
+        return true
+    }
+    if byte_offset > b.len() {
+        return false
+    }
+    (b[byte_offset] & 0xC0u8) != 0x80u8
+}
+
+/// Clamps `byte_offset` to `[0, text.len()]` and rewinds onto a valid UTF-8 character boundary.
+pub fn clamp_char_boundary(text: str, byte_offset: u64) -> u64 {
+    let b: [u8] = text
+    if byte_offset >= b.len() {
+        return b.len()
+    }
+    let pos = byte_offset
+    while pos > 0u64 && (b[pos] & 0xC0u8) == 0x80u8 {
+        pos = pos - 1u64
+    }
+    pos
+}
+
+/// Returns the length of `text` in UTF-16 code units.
+pub fn utf16_len(text: str) -> u64 {
+    let b: [u8] = text
+    let n = b.len()
+    let pos = 0u64
+    let units = 0u64
+    while pos < n {
+        let step = std.num.min(utf8_lead_len(b[pos]), n - pos)
+        units = units + if step == 4u64 { 2u64 } else { 1u64 }
+        pos = pos + step
+    }
+    units
+}
+
+/// Returns the number of Unicode scalar values (`char`s) in `text`.
+pub fn char_len(text: str) -> u64 {
+    let b: [u8] = text
+    let n = b.len()
+    let pos = 0u64
+    let count = 0u64
+    while pos < n {
+        let step = std.num.min(utf8_lead_len(b[pos]), n - pos)
+        count = count + 1u64
+        pos = pos + step
+    }
+    count
+}
+
+/// Converts a UTF-16 code unit offset into a UTF-8 byte offset in `text`.
+/// A position inside a surrogate pair snaps back to the start of its character.
+pub fn utf8_offset(text: str, utf16: u64) -> u64 {
+    let b: [u8] = text
+    let n = b.len()
+    let pos = 0u64
+    let units = 0u64
+    while pos < n {
+        let step = std.num.min(utf8_lead_len(b[pos]), n - pos)
+        let next = units + if step == 4u64 { 2u64 } else { 1u64 }
+        if utf16 < next {
+            return pos
+        }
+        units = next
+        pos = pos + step
+    }
+    n
+}
+
+/// Converts a UTF-8 byte offset into a UTF-16 code unit offset in `text`.
+/// A byte position inside a multi-byte character snaps back to the start of its character.
+pub fn utf16_offset(text: str, utf8: u64) -> u64 {
+    let b: [u8] = text
+    let n = b.len()
+    let pos = 0u64
+    let units = 0u64
+    while pos < n {
+        let step = std.num.min(utf8_lead_len(b[pos]), n - pos)
+        if utf8 < pos + step {
+            return units
+        }
+        units = units + if step == 4u64 { 2u64 } else { 1u64 }
+        pos = pos + step
+    }
+    units
+}
+
+/// Converts a UTF-8 byte offset into a 0-based Unicode scalar index in `text`.
+pub fn char_index_from_utf8(text: str, utf8: u64) -> u64 {
+    let b: [u8] = text
+    let n = b.len()
+    let pos = 0u64
+    let idx = 0u64
+    while pos < n {
+        let step = std.num.min(utf8_lead_len(b[pos]), n - pos)
+        if utf8 < pos + step {
+            return idx
+        }
+        idx = idx + 1u64
+        pos = pos + step
+    }
+    idx
+}
+
+/// Converts a 0-based Unicode scalar index into a UTF-8 byte offset in `text`.
+pub fn utf8_offset_from_char(text: str, char_idx: u64) -> u64 {
+    let b: [u8] = text
+    let n = b.len()
+    let pos = 0u64
+    let idx = 0u64
+    while pos < n {
+        if idx == char_idx {
+            return pos
+        }
+        let step = std.num.min(utf8_lead_len(b[pos]), n - pos)
+        idx = idx + 1u64
+        pos = pos + step
+    }
+    n
+}
+
+/// Converts a UTF-16 code unit offset into a 0-based Unicode scalar index in `text`.
+pub fn char_index_from_utf16(text: str, utf16: u64) -> u64 {
+    let b: [u8] = text
+    let n = b.len()
+    let pos = 0u64
+    let units = 0u64
+    let idx = 0u64
+    while pos < n {
+        let step = std.num.min(utf8_lead_len(b[pos]), n - pos)
+        let next = units + if step == 4u64 { 2u64 } else { 1u64 }
+        if utf16 < next {
+            return idx
+        }
+        units = next
+        idx = idx + 1u64
+        pos = pos + step
+    }
+    idx
+}
+
+/// Converts a 0-based Unicode scalar index into a UTF-16 code unit offset in `text`.
+pub fn utf16_offset_from_char(text: str, char_idx: u64) -> u64 {
+    let b: [u8] = text
+    let n = b.len()
+    let pos = 0u64
+    let units = 0u64
+    let idx = 0u64
+    while pos < n {
+        if idx == char_idx {
+            return units
+        }
+        let step = std.num.min(utf8_lead_len(b[pos]), n - pos)
+        units = units + if step == 4u64 { 2u64 } else { 1u64 }
+        idx = idx + 1u64
+        pos = pos + step
+    }
+    units
+}
+
+// =============================================================================
+// Precomputed O(log n) OffsetMap
+// =============================================================================
+
+/// Builds a precomputed boundary index for `text` (one entry per scalar + end sentinel).
+pub fn OffsetMap.new(text: str) -> OffsetMap {
+    let b: [u8] = text
+    let n = b.len()
+    let entries: Vec<OffsetEntry> = Vec.with_capacity(n + 1u64)
+    let pos = 0u64
+    let units = 0u64
+    let idx = 0u64
+    while pos < n {
+        entries.push(OffsetEntry {
+            byte_offset: pos
+            utf16_offset: units
+            char_index: idx
+        })
+        let step = std.num.min(utf8_lead_len(b[pos]), n - pos)
+        units = units + if step == 4u64 { 2u64 } else { 1u64 }
+        idx = idx + 1u64
+        pos = pos + step
+    }
+    entries.push(OffsetEntry {
+        byte_offset: n
+        utf16_offset: units
+        char_index: idx
+    })
+    OffsetMap {
+        entries
+        byte_len: n
+        utf16_len: units
+        char_len: idx
+    }
+}
+
+/// Binary search returning the index of the last entry whose `utf16_offset <= target`.
+priv fn find_entry_by_utf16(entries: [OffsetEntry], target: u64) -> u64 {
+    let lo = 0u64
+    let hi = entries.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2u64
+        if entries[mid].utf16_offset <= target {
+            lo = mid + 1u64
+        } else {
+            hi = mid
+        }
+    }
+    if lo == 0u64 { 0u64 } else { lo - 1u64 }
+}
+
+/// Binary search returning the index of the last entry whose `byte_offset <= target`.
+priv fn find_entry_by_utf8(entries: [OffsetEntry], target: u64) -> u64 {
+    let lo = 0u64
+    let hi = entries.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2u64
+        if entries[mid].byte_offset <= target {
+            lo = mid + 1u64
+        } else {
+            hi = mid
+        }
+    }
+    if lo == 0u64 { 0u64 } else { lo - 1u64 }
+}
+
+/// Converts a UTF-16 code unit offset to its snapped UTF-8 byte offset in O(log n).
+pub fn OffsetMap.utf8(m: OffsetMap, utf16: u64) -> u64 {
+    if m.entries.is_empty() {
+        return 0u64
+    }
+    let idx = find_entry_by_utf16(m.entries.view_of(), utf16)
+    m.entries[idx].byte_offset
+}
+
+/// Converts a UTF-8 byte offset to its snapped UTF-16 code unit offset in O(log n).
+pub fn OffsetMap.utf16(m: OffsetMap, utf8: u64) -> u64 {
+    if m.entries.is_empty() {
+        return 0u64
+    }
+    let idx = find_entry_by_utf8(m.entries.view_of(), utf8)
+    m.entries[idx].utf16_offset
+}
+
+/// Converts a UTF-8 byte offset to its snapped Unicode scalar index in O(log n).
+pub fn OffsetMap.char_from_utf8(m: OffsetMap, utf8: u64) -> u64 {
+    if m.entries.is_empty() {
+        return 0u64
+    }
+    let idx = find_entry_by_utf8(m.entries.view_of(), utf8)
+    m.entries[idx].char_index
+}
+
+/// Converts a UTF-16 code unit offset to its snapped Unicode scalar index in O(log n).
+pub fn OffsetMap.char_from_utf16(m: OffsetMap, utf16: u64) -> u64 {
+    if m.entries.is_empty() {
+        return 0u64
+    }
+    let idx = find_entry_by_utf16(m.entries.view_of(), utf16)
+    m.entries[idx].char_index
+}
+
+/// Converts a Unicode scalar index to its UTF-8 byte offset in O(1).
+pub fn OffsetMap.utf8_from_char(m: OffsetMap, char_idx: u64) -> u64 {
+    if m.entries.is_empty() {
+        return 0u64
+    }
+    let clamped = std.num.min(char_idx, m.entries.len() - 1u64)
+    m.entries[clamped].byte_offset
+}
+
+/// Converts a Unicode scalar index to its UTF-16 code unit offset in O(1).
+pub fn OffsetMap.utf16_from_char(m: OffsetMap, char_idx: u64) -> u64 {
+    if m.entries.is_empty() {
+        return 0u64
+    }
+    let clamped = std.num.min(char_idx, m.entries.len() - 1u64)
+    m.entries[clamped].utf16_offset
+}
+
+/// Snaps an arbitrary byte offset back to its UTF-8 character boundary in O(log n).
+pub fn OffsetMap.clamp_utf8(m: OffsetMap, utf8: u64) -> u64 {
+    if m.entries.is_empty() {
+        return 0u64
+    }
+    let idx = find_entry_by_utf8(m.entries.view_of(), utf8)
+    m.entries[idx].byte_offset
+}
+
+// =============================================================================
+// Line / Column Mapping (LF `\n` and CRLF `\r\n`)
+// =============================================================================
+
+/// Counts the number of lines in `text` (at least 1; `\r\n` counts as one line break).
+pub fn line_count(text: str) -> u64 {
+    let b: [u8] = text
+    let n = b.len()
+    let lines = 1u64
+    let pos = 0u64
+    while pos < n {
+        if b[pos] == 13u8 && pos + 1u64 < n && b[pos + 1u64] == 10u8 {
+            lines = lines + 1u64
+            pos = pos + 2u64
+        } else if b[pos] == 10u8 {
+            lines = lines + 1u64
+            pos = pos + 1u64
+        } else {
+            pos = pos + 1u64
+        }
+    }
+    lines
+}
+
+/// Maps a UTF-8 byte offset in `text` to its 0-based `(line, col_utf8, col_utf16, col_char)`.
+/// Handles both LF (`\n`) and CRLF (`\r\n`) line breaks; an offset pointing at the `\n` inside
+/// `\r\n` or mid-UTF-8 character snaps back cleanly.
+pub fn line_col_at_utf8(text: str, byte_offset: u64) -> LineCol {
+    let b: [u8] = text
+    let n = b.len()
+    let target = clamp_char_boundary(text, byte_offset)
+    let pos = 0u64
+    let line = 0u64
+    let col_utf8 = 0u64
+    let col_utf16 = 0u64
+    let col_char = 0u64
+
+    while pos < target {
+        if b[pos] == 13u8 && pos + 1u64 < n && b[pos + 1u64] == 10u8 {
+            if target == pos + 1u64 {
+                // Inside CRLF sequence: snap to end of current line (right before `\r\n`).
+                break
+            }
+            line = line + 1u64
+            col_utf8 = 0u64
+            col_utf16 = 0u64
+            col_char = 0u64
+            pos = pos + 2u64
+        } else if b[pos] == 10u8 {
+            line = line + 1u64
+            col_utf8 = 0u64
+            col_utf16 = 0u64
+            col_char = 0u64
+            pos = pos + 1u64
+        } else {
+            let step = std.num.min(utf8_lead_len(b[pos]), n - pos)
+            col_utf8 = col_utf8 + step
+            col_utf16 = col_utf16 + if step == 4u64 { 2u64 } else { 1u64 }
+            col_char = col_char + 1u64
+            pos = pos + step
+        }
+    }
+
+    LineCol {
+        line
+        col_utf8
+        col_utf16
+        col_char
+    }
+}
+
+/// Finds the `[start, end)` byte range (excluding trailing `\r\n` or `\n`) of 0-based `target_line`.
+/// If `target_line` exceeds the last line index, returns `(text.len(), text.len())`.
+pub fn line_byte_bounds(text: str, target_line: u64) -> (u64, u64) {
+    let b: [u8] = text
+    let n = b.len()
+    let cur_line = 0u64
+    let line_start = 0u64
+    let pos = 0u64
+
+    while pos < n {
+        if b[pos] == 13u8 && pos + 1u64 < n && b[pos + 1u64] == 10u8 {
+            if cur_line == target_line {
+                return (line_start, pos)
+            }
+            cur_line = cur_line + 1u64
+            pos = pos + 2u64
+            line_start = pos
+        } else if b[pos] == 10u8 {
+            if cur_line == target_line {
+                return (line_start, pos)
+            }
+            cur_line = cur_line + 1u64
+            pos = pos + 1u64
+            line_start = pos
+        } else {
+            pos = pos + 1u64
+        }
+    }
+    if cur_line == target_line {
+        (line_start, n)
+    } else {
+        (n, n)
+    }
+}
+
+/// Converts a 0-based `(line, col_utf8)` into a valid UTF-8 byte offset in `text`.
+/// Clamps out-of-range columns to the end of `line` and snaps non-boundaries back.
+pub fn utf8_offset_from_line_col_utf8(text: str, line: u64, col_utf8: u64) -> u64 {
+    let (start, end) = line_byte_bounds(text, line)
+    let clamped_rel = std.num.min(col_utf8, end - start)
+    clamp_char_boundary(text, start + clamped_rel)
+}
+
+/// Converts a 0-based `(line, col_utf16)` into a valid UTF-8 byte offset in `text`.
+/// A UTF-16 column inside a surrogate pair snaps back to the start of its character.
+pub fn utf8_offset_from_line_col_utf16(text: str, line: u64, col_utf16: u64) -> u64 {
+    let (start, end) = line_byte_bounds(text, line)
+    let b: [u8] = text
+    let pos = start
+    let units = 0u64
+    while pos < end {
+        let step = std.num.min(utf8_lead_len(b[pos]), end - pos)
+        let next = units + if step == 4u64 { 2u64 } else { 1u64 }
+        if col_utf16 < next {
+            return pos
+        }
+        units = next
+        pos = pos + step
+    }
+    end
+}
+
+/// Converts a 0-based `(line, col_char)` into a valid UTF-8 byte offset in `text`.
+pub fn utf8_offset_from_line_col_char(text: str, line: u64, col_char: u64) -> u64 {
+    let (start, end) = line_byte_bounds(text, line)
+    let b: [u8] = text
+    let pos = start
+    let chars = 0u64
+    while pos < end {
+        if chars == col_char {
+            return pos
+        }
+        let step = std.num.min(utf8_lead_len(b[pos]), end - pos)
+        chars = chars + 1u64
+        pos = pos + step
+    }
+    end
+}

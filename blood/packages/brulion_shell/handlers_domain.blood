@@ -56,6 +56,8 @@ pub struct CalendarItemDto {
 pub struct TagCountDto {
     pub tag: str
     pub page_count: u64
+    pub parent: Option<str>
+    pub page_ids: Vec<str>
 }
 
 @derive(Eq, Show, std.Json)
@@ -1178,7 +1180,11 @@ priv fn dispatch_domain_methods(
             .Ok(r) => r
             .Err(rep) => return .Some(rep)
         }
+        if param_bool_or(params_json, "canonical", "", false) {
+            return .Some(ok_reply(method, canonical_tags_list_json(s)))
+        }
         let counts = Map.new<str, u64>()
+        let pages_by_tag = Map.new<str, Vec<str>>()
         for p in sorted_page_paths(s.index) {
             let k = brulion_vault.fold_case(p)
             if s.index.pages.get_view(k) is .Some(page) {
@@ -1188,7 +1194,10 @@ priv fn dispatch_domain_methods(
                     let norm_t = brulion_vault.fold_case(tg_s)
                     if page_seen.insert(norm_t.clone()) {
                         let cur = counts.lookup(norm_t) ?? 0u64
-                        counts.insert(move norm_t, cur + 1u64)
+                        counts.insert(norm_t.clone(), cur + 1u64)
+                        let pids = pages_by_tag.lookup(norm_t) ?? []
+                        pids.push(page.path.clone())
+                        pages_by_tag.insert(move norm_t, move pids)
                     }
                 }
             }
@@ -1196,7 +1205,14 @@ priv fn dispatch_domain_methods(
         let out: Vec<TagCountDto> = []
         for tk in counts.keys_view() {
             let cnt = counts.lookup(tk) ?? 0u64
-            out.push(TagCountDto { tag: tk.clone(), page_count: cnt })
+            let pids = pages_by_tag.lookup(tk) ?? []
+            pids.sort_by { (a: str, b: str) -> Ordering => canon_utf16_cmp(a, b) }
+            out.push(TagCountDto {
+                tag: tk.clone()
+                page_count: cnt
+                parent: extract_tag_parent(tk)
+                page_ids: move pids
+            })
         }
         out.sort_by { (a: TagCountDto, b: TagCountDto) -> Ordering =>
             if a.page_count > b.page_count {

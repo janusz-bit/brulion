@@ -1,0 +1,245 @@
+namespace brulion_docs
+
+// =============================================================================
+// Shared Types, Constants, and Domain Errors for pure-Blood `brulion_docs`
+// Covers:
+//   1. Binary PDF Outline Parser (`pdfoutline.blood`)
+//   2. Document Scanner Pixel & Geometry Pipeline (`docscan.blood`)
+//   3. UTF-8 / UTF-16 / Scalar / Line-Column Text Offsets (`offsets.blood`)
+//   4. Offline Heading-Aware Semantic Search & Fusion (`semantic.blood`)
+// Zero ambient authority (`caps: []`), zero `std.crypto`, zero `std.Unsafe`.
+// =============================================================================
+
+/// Maximum supported image side (pixels) to prevent integer overflow and DoS allocations.
+pub const MAX_IMAGE_DIM: u64 = 16384u64
+/// Maximum supported pixel count (`width * height`) in a single raster buffer.
+pub const MAX_IMAGE_PIXELS: u64 = 67108864u64
+/// Default working longer side for document corner detection (matches `brulion-docscan`).
+pub const DOCSCAN_WORK_SIDE: u64 = 320u64
+/// Minimum brightness contrast between document and background edge (0..255).
+pub const DOCSCAN_MIN_CONTRAST: u64 = 24u64
+/// Minimum photo shorter side to attempt document detection.
+pub const DOCSCAN_MIN_SIDE: u64 = 16u64
+/// Default maximum straightened page side (~300 dpi A4).
+pub const DOCSCAN_MAX_PAGE_SIDE: u64 = 3508u64
+
+/// Default semantic chunk size in words (matches `brulion-semantic`).
+pub const DEFAULT_CHUNK_WORDS: u64 = 120u64
+/// Default bounded word overlap between consecutive chunks in the same section.
+pub const DEFAULT_CHUNK_OVERLAP: u64 = 20u64
+/// Maximum number of chunks extracted from a single note.
+pub const MAX_CHUNKS_PER_NOTE: u64 = 256u64
+/// Default semantic weight in convex hybrid fusion (`brulion-semantic`).
+pub const DEFAULT_SEMANTIC_WEIGHT: f64 = 0.8
+
+/// Domain error returned by `brulion_docs` validation, raster, and parsing operations.
+@derive(Eq, Show, std.Json)
+pub enum DocsError {
+    InvalidDimensions(str)
+    BufferSizeMismatch(str)
+    DegenerateQuad(str)
+    InvalidPdf(str)
+    LimitExceeded(str)
+    InvalidParameter(str)
+}
+
+// =============================================================================
+// 1. PDF Outline Data Model (`brulion-pdfoutline`)
+// =============================================================================
+
+/// Resource and recursion limits for adversarial PDF parsing.
+@derive(Copy, Eq, Show, std.Json)
+pub struct PdfLimits {
+    pub max_items: u64 = 5000u64
+    pub max_depth: u64 = 32u64
+    pub max_objects: u64 = 100000u64
+    pub max_pages: u64 = 100000u64
+    pub max_steps: u64 = 250000u64
+}
+
+/// Returns the default safety limits for `read_pdf_outline`.
+pub fn default_pdf_limits() -> PdfLimits {
+    PdfLimits {
+        max_items: 5000u64
+        max_depth: 32u64
+        max_objects: 100000u64
+        max_pages: 100000u64
+        max_steps: 250000u64
+    }
+}
+
+/// An indirect PDF object reference (`num generation R`).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub struct PdfRef {
+    pub num: i64
+    pub generation: i64
+}
+
+/// A single entry in a PDF's table of contents (outline).
+@derive(Eq, Show, std.Json)
+pub struct PdfOutlineEntry {
+    /// Decoded title text (UTF-16BE, UTF-8, or PDFDocEncoding).
+    pub title: str
+    /// 0-based nesting depth in the outline tree.
+    pub level: u64
+    /// 1-based page number; `0` means no resolved page destination.
+    pub page: u64
+    /// Fraction of page height from top in `[0.0, 1.0]`, or `-1.0` for page top / unspecified.
+    pub top: f64
+}
+
+// =============================================================================
+// 2. Document Scanner Data Model (`brulion-docscan`)
+// =============================================================================
+
+/// 2D point in image pixel coordinates (`x` right, `y` down).
+@derive(Copy, Eq, Show, std.Json)
+pub struct Point2D {
+    pub x: f64
+    pub y: f64
+}
+
+/// Whole-pixel 2D dimensions.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub struct Size2D {
+    pub width: u64
+    pub height: u64
+}
+
+/// Four document corners in canonical clockwise order: top-left, top-right, bottom-right, bottom-left.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Quad {
+    pub tl: Point2D
+    pub tr: Point2D
+    pub br: Point2D
+    pub bl: Point2D
+}
+
+/// 3x3 projective homography matrix in row-major order (`m0..m8`, `m8 = 1.0`).
+@derive(Eq, Show, std.Json)
+pub struct Homography {
+    pub m0: f64
+    pub m1: f64
+    pub m2: f64
+    pub m3: f64
+    pub m4: f64
+    pub m5: f64
+    pub m6: f64
+    pub m7: f64
+    pub m8: f64
+}
+
+/// Grayscale 8-bit image buffer (`width * height` bytes, row-major, 0 black .. 255 white).
+@derive(Eq, Show)
+pub struct GrayImage {
+    pub width: u64
+    pub height: u64
+    pub pixels: Vec<u8>
+}
+
+/// 8-bit RGBA image buffer (`width * height * 4` bytes, row-major, `[R, G, B, A]`).
+@derive(Eq, Show)
+pub struct RgbaImage {
+    pub width: u64
+    pub height: u64
+    pub pixels: Vec<u8>
+}
+
+/// Visual enhancement preset for a straightened document page.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum ScanLook {
+    Original
+    Document
+    BlackWhite
+}
+
+// =============================================================================
+// 3. Text Offsets Data Model (`brulion-text-offsets`)
+// =============================================================================
+
+/// 0-based line and multi-unit column position within a text document.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub struct LineCol {
+    pub line: u64
+    pub col_utf8: u64
+    pub col_utf16: u64
+    pub col_char: u64
+}
+
+/// Single character-boundary mapping entry inside `OffsetMap`.
+@derive(Copy, Eq, Show, std.Json)
+pub struct OffsetEntry {
+    pub byte_offset: u64
+    pub utf16_offset: u64
+    pub char_index: u64
+}
+
+/// Precomputed O(n) boundary table enabling O(log n) UTF-8 <-> UTF-16 <-> scalar conversions.
+@derive(Eq, Show)
+pub struct OffsetMap {
+    pub entries: Vec<OffsetEntry>
+    pub byte_len: u64
+    pub utf16_len: u64
+    pub char_len: u64
+}
+
+// =============================================================================
+// 4. Semantic Search Data Model (`brulion-semantic`)
+// =============================================================================
+
+/// Term-weighting model used for sparse vector indexing and querying.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum SemanticModelKind {
+    TfIdf
+    Bm25
+}
+
+/// Heading-aware chunk of a Markdown note.
+@derive(Eq, Show, std.Json)
+pub struct MarkdownChunk {
+    pub doc_id: str
+    pub heading: str
+    pub text: str
+    pub start_line: u64
+    pub word_count: u64
+}
+
+/// Single `(term, weight)` coordinate in a sorted sparse vector.
+@derive(Eq, Show, std.Json)
+pub struct SparseTerm {
+    pub term: str
+    pub weight: f64
+}
+
+/// L2-normalized sparse vector with terms strictly sorted in ascending lexicographical order.
+@derive(Eq, Show, std.Json)
+pub struct SparseVector {
+    pub entries: Vec<SparseTerm>
+}
+
+/// Ranked semantic search result for a document (scored by its best chunk).
+@derive(Eq, Show, std.Json)
+pub struct SemanticHit {
+    pub doc_id: str
+    pub score: f64
+    pub best_line: u64
+    pub best_heading: str
+    pub excerpt: str
+}
+
+/// Document identifier with an arbitrary retrieval score (input/output for convex fusion).
+@derive(Eq, Show, std.Json)
+pub struct ScoredId {
+    pub id: str
+    pub score: f64
+}
+
+/// Combined lexical + semantic search hit from convex fusion.
+@derive(Eq, Show, std.Json)
+pub struct HybridHit {
+    pub id: str
+    pub score: f64
+    pub lexical: bool
+    pub semantic: bool
+    pub line: i64
+}

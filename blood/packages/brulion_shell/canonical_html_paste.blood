@@ -1,0 +1,2183 @@
+namespace brulion_shell
+
+// =============================================================================
+// 8. `editor.pasteHtml` (canonical 1:1 with `html_paste.rs` & `htmlmarkdown.rs`)
+// =============================================================================
+
+const CANON_MAX_PASTE_HTML_BYTES: u64 = 4194304u64
+const CANON_UNCHECKED_BOX: u32 = 0xE000u32
+const CANON_CHECKED_BOX: u32 = 0xE001u32
+const CANON_LINE_SEP: u32 = 0x2028u32
+const CANON_NBSP: u32 = 0x00A0u32
+
+// --- `is_own_html` & `looks_like_markdown` (`selection.rs`) ---
+
+priv fn canon_is_own_html(html: str) -> bool {
+    html.contains("<meta name=\"generator\" content=\"Brulion\">")
+}
+
+priv fn canon_is_md_block_line(line: str) -> bool {
+    let b: [u8] = line
+    let n = b.len()
+    let i = 0u64
+    while i < n && (b[i] == 32u8 || b[i] == 9u8) {
+        i = i + 1u64
+    }
+    if i >= n {
+        return false
+    }
+    let c = b[i]
+    // `[-*+][ \t]`
+    if (c == 45u8 || c == 42u8 || c == 43u8)
+        && i + 1u64 < n
+        && (b[i + 1u64] == 32u8 || b[i + 1u64] == 9u8)
+    {
+        return true
+    }
+    // `#{1,6}[ \t]`
+    if c == 35u8 {
+        let h = canon_run_len(b, i, 35u8)
+        if h >= 1u64 && h <= 6u64 && i + h < n && (b[i + h] == 32u8 || b[i + h] == 9u8) {
+            return true
+        }
+    }
+    // `>` or `|`
+    if c == 62u8 || c == 124u8 {
+        return true
+    }
+    // ```` ``` ```` or `~~~`
+    let rest = canon_slice(line, i, n)
+    if rest.starts_with("```") || rest.starts_with("~~~") {
+        return true
+    }
+    // `[0-9]{1,9}[.)][ \t]`
+    if canon_is_ascii_digit(c) {
+        let d0 = i
+        let j = i
+        while j < n && canon_is_ascii_digit(b[j]) {
+            j = j + 1u64
+        }
+        let d = j - d0
+        if d >= 1u64 && d <= 9u64 && j + 1u64 < n
+            && (b[j] == 46u8 || b[j] == 41u8)
+            && (b[j + 1u64] == 32u8 || b[j + 1u64] == 9u8)
+        {
+            return true
+        }
+    }
+    // `[A-Za-z0-9_-]+::`
+    let k = i
+    while k < n && (canon_is_ascii_alnum(b[k]) || b[k] == 95u8 || b[k] == 45u8) {
+        k = k + 1u64
+    }
+    k > i && k + 1u64 < n && b[k] == 58u8 && b[k + 1u64] == 58u8
+}
+
+priv fn canon_is_pcre_space_byte(c: u8) -> bool {
+    c == 9u8 || c == 10u8 || c == 11u8 || c == 12u8 || c == 13u8 || c == 32u8
+}
+
+priv fn canon_is_md_signifier_cp(cp: u32) -> bool {
+    cp == 0x1F4C5u32 // 📅
+        || cp == 0x1F4C6u32 // 📆
+        || cp == 0x1F5D3u32 // 🗓
+        || cp == 0x23F3u32 // ⏳
+        || cp == 0x231Bu32 // ⌛
+        || cp == 0x1F6EBu32 // 🛫
+        || cp == 0x2795u32 // ➕
+        || cp == 0x2705u32 // ✅
+        || cp == 0x274Cu32 // ❌
+        || cp == 0x1F501u32 // 🔁
+        || cp == 0x23F0u32 // ⏰
+        || cp == 0x1F53Au32 // 🔺
+        || cp == 0x23EBu32 // ⏫
+        || cp == 0x1F53Cu32 // 🔼
+        || cp == 0x1F53Du32 // 🔽
+        || cp == 0x23ECu32 // ⏬
+}
+
+/// Exact port of `brulion_app_editor::controller::selection::looks_like_markdown`.
+priv fn canon_looks_like_markdown(text: str) -> bool {
+    // 1. Block patterns on any line
+    let b: [u8] = text
+    let n = b.len()
+    let start = 0u64
+    let i = 0u64
+    while i <= n {
+        if i == n || b[i] == 10u8 {
+            if canon_is_md_block_line(canon_slice(text, start, i)) {
+                return true
+            }
+            start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    // 2. Inline patterns
+    if text.contains("[[")
+        || text.contains("](")
+        || text.contains("**")
+        || text.contains("__")
+        || text.contains("~~")
+        || text.contains("==")
+        || text.contains("((")
+        || text.contains("`")
+        || text.contains("$$$$")
+        || text.contains("[^")
+    {
+        return true
+    }
+    // `(^|[\t\n\x0B\x0C\r ])\^[A-Za-z0-9-]+($|\n)`
+    for k in 0..n {
+        if b[k] == 94u8 && (k == 0u64 || canon_is_pcre_space_byte(b[k - 1u64])) {
+            let j = k + 1u64
+            while j < n && (canon_is_ascii_alnum(b[j]) || b[j] == 45u8) {
+                j = j + 1u64
+            }
+            if j > k + 1u64 && (j == n || b[j] == 10u8) {
+                return true
+            }
+        }
+    }
+    // Task/date/reminder emoji signifiers
+    for cp in text.chars() {
+        if canon_is_md_signifier_cp(cp) {
+            return true
+        }
+    }
+    false
+}
+
+/// `html_paste.rs::without_escapes`: strip `\` before ASCII punctuation.
+priv fn canon_without_escapes(markdown: str) -> str {
+    let b: [u8] = markdown
+    let n = b.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    let i = 0u64
+    while i < n {
+        if b[i] == 92u8 && i + 1u64 < n && canon_is_ascii_punct(b[i + 1u64]) {
+            i = i + 1u64
+            continue
+        }
+        out.push_byte(b[i])
+        i = i + 1u64
+    }
+    out.to_str() ?? ""
+}
+
+/// `html_paste.rs::same_words`: compare whitespace-separated tokens.
+priv fn canon_same_words(a: str, b: str) -> bool {
+    canon_simplified(a) == canon_simplified(b)
+}
+
+// --- HTML entity decoding & attribute parsing ---
+
+priv fn canon_decode_html_entity(ent: str) -> Option<str> {
+    if ent == "amp" || ent == "AMP" { return .Some("&") }
+    if ent == "lt" || ent == "LT" { return .Some("<") }
+    if ent == "gt" || ent == "GT" { return .Some(">") }
+    if ent == "quot" || ent == "QUOT" { return .Some("\"") }
+    if ent == "apos" { return .Some("'") }
+    if ent == "nbsp" { return .Some("\u{00A0}") }
+    if ent == "mdash" { return .Some("—") }
+    if ent == "ndash" { return .Some("–") }
+    if ent == "hellip" { return .Some("…") }
+    if ent == "laquo" { return .Some("«") }
+    if ent == "raquo" { return .Some("»") }
+    if ent == "ldquo" { return .Some("“") }
+    if ent == "rdquo" { return .Some("”") }
+    if ent == "bdquo" { return .Some("„") }
+    if ent == "lsquo" { return .Some("‘") }
+    if ent == "rsquo" { return .Some("’") }
+    if ent == "sbquo" { return .Some("‚") }
+    if ent == "copy" || ent == "COPY" { return .Some("©") }
+    if ent == "reg" || ent == "REG" { return .Some("®") }
+    if ent == "trade" { return .Some("™") }
+    if ent == "euro" { return .Some("€") }
+    if ent == "times" { return .Some("×") }
+    if ent == "middot" { return .Some("·") }
+    if ent == "bull" { return .Some("•") }
+    if ent == "rarr" { return .Some("→") }
+    if ent == "larr" { return .Some("←") }
+    if ent == "harr" { return .Some("↔") }
+    let eb: [u8] = ent
+    if eb.len() >= 2u64 && eb[0u64] == 35u8 {
+        let cp = 0u64
+        let ok = true
+        if eb.len() >= 3u64 && (eb[1u64] == 120u8 || eb[1u64] == 88u8) {
+            for k in 2..eb.len() {
+                let ch = eb[k]
+                let d = if ch >= 48u8 && ch <= 57u8 {
+                    (ch - 48u8).to_u64()
+                } else if ch >= 97u8 && ch <= 102u8 {
+                    (ch - 97u8 + 10u8).to_u64()
+                } else if ch >= 65u8 && ch <= 70u8 {
+                    (ch - 65u8 + 10u8).to_u64()
+                } else {
+                    ok = false
+                    0u64
+                }
+                if !ok { break }
+                cp = cp * 16u64 + d
+                if cp > 0x10FFFFu64 { ok = false; break }
+            }
+        } else {
+            for k in 1..eb.len() {
+                if !canon_is_ascii_digit(eb[k]) { ok = false; break }
+                cp = cp * 10u64 + (eb[k] - 48u8).to_u64()
+                if cp > 0x10FFFFu64 { ok = false; break }
+            }
+        }
+        if ok && cp > 0u64 && cp <= 0x10FFFFu64 && !(cp >= 0xD800u64 && cp <= 0xDFFFu64) {
+            let buf = std.bytes.Bytes.with_capacity(4u64)
+            brulion_vault.push_codepoint(mut buf, cp.to_u32())
+            return .Some(buf.to_str() ?? "")
+        }
+    }
+    .None
+}
+
+priv fn canon_decode_html_entities(s: str) -> str {
+    if !s.contains("&") {
+        return s.clone()
+    }
+    let b: [u8] = s
+    let n = b.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    let i = 0u64
+    while i < n {
+        if b[i] == 38u8 {
+            let limit = if i + 16u64 < n { i + 16u64 } else { n }
+            let semi = 0u64
+            let found = false
+            let j = i + 1u64
+            while j < limit {
+                if b[j] == 59u8 {
+                    semi = j
+                    found = true
+                    break
+                }
+                if b[j] == 38u8 || b[j] == 60u8 || b[j] == 32u8 || b[j] == 10u8 || b[j] == 9u8 {
+                    break
+                }
+                j = j + 1u64
+            }
+            if found && semi > i + 1u64 {
+                let ent = canon_slice(s, i + 1u64, semi)
+                if canon_decode_html_entity(ent) is .Some(dec) {
+                    out.push_str(dec)
+                    i = semi + 1u64
+                    continue
+                }
+            }
+        }
+        out.push_byte(b[i])
+        i = i + 1u64
+    }
+    out.to_str() ?? ""
+}
+
+// --- Markdown escaping (`htmlmarkdown.rs::escape_markdown_text` + dollar escaping) ---
+
+priv fn canon_longest_char_run(s: str, target: u8) -> u64 {
+    let b: [u8] = s
+    let best = 0u64
+    let cur = 0u64
+    for i in 0..b.len() {
+        if b[i] == target {
+            cur = cur + 1u64
+            if cur > best {
+                best = cur
+            }
+        } else {
+            cur = 0u64
+        }
+    }
+    best
+}
+
+priv fn canon_code_span(text: str) -> str {
+    let run = canon_longest_char_run(text, 96u8)
+    if run == 0u64 {
+        return "`${text}`"
+    }
+    let ticks = std.bytes.Bytes.with_capacity(run + 1u64)
+    for _k in 0..(run + 1u64) {
+        ticks.push_byte(96u8)
+    }
+    let t = ticks.to_str() ?? "``"
+    "${t} ${text} ${t}"
+}
+
+priv fn canon_code_fence_for(code: str) -> str {
+    let run = canon_longest_char_run(code, 96u8) + 1u64
+    let n = if run < 3u64 { 3u64 } else { run }
+    let ticks = std.bytes.Bytes.with_capacity(n)
+    for _k in 0..n {
+        ticks.push_byte(96u8)
+    }
+    ticks.to_str() ?? "```"
+}
+
+priv fn canon_is_rule_char_run(b: [u8], target: u8) -> bool {
+    let cnt = 0u64
+    for i in 0..b.len() {
+        if b[i] == target {
+            cnt = cnt + 1u64
+        } else if b[i] != 32u8 && b[i] != 9u8 {
+            return false
+        }
+    }
+    cnt >= 3u64
+}
+
+priv fn canon_is_rule_line(s: str) -> bool {
+    let b: [u8] = s
+    let n = b.len()
+    if n < 3u64 {
+        return false
+    }
+    if canon_is_rule_char_run(b, 45u8) || canon_is_rule_char_run(b, 95u8) {
+        return true
+    }
+    // Check `\*` repeated >= 3 with optional spaces/tabs
+    let stars = 0u64
+    let i = 0u64
+    while i < n {
+        if b[i] == 92u8 && i + 1u64 < n && b[i + 1u64] == 42u8 {
+            stars = stars + 1u64
+            i = i + 2u64
+        } else if b[i] == 32u8 || b[i] == 9u8 {
+            i = i + 1u64
+        } else {
+            return false
+        }
+    }
+    stars >= 3u64
+}
+
+priv fn canon_is_checkbox_prefix(s: str) -> bool {
+    let b: [u8] = s
+    if b.len() < 3u64 || b[0u64] != 91u8 {
+        return false
+    }
+    let (cp, clen) = canon_decode_utf8_at(b, 1u64)
+    if cp == 93u32 || cp == 10u32 || cp == 13u32 || cp >= 0x10000u32 {
+        return false
+    }
+    let close = 1u64 + clen
+    if close >= b.len() || b[close] != 93u8 {
+        return false
+    }
+    let after = close + 1u64
+    if after == b.len() {
+        return true
+    }
+    let (acp, _) = canon_decode_utf8_at(b, after)
+    canon_is_unicode_ws(acp)
+}
+
+priv fn canon_escape_text_dollars(text: str) -> str {
+    let cur = text.clone()
+    for _round in 0..6u64 {
+        if !cur.contains("$$") {
+            break
+        }
+        let masked = canon_mask_inline_code(cur)
+        let spans = canon_find_math_spans(masked)
+        if spans.is_empty() {
+            break
+        }
+        let b: [u8] = cur
+        let out = std.bytes.Bytes.with_capacity(b.len() + spans.len() * 2u64)
+        let last = 0u64
+        for sp in spans {
+            if sp.from >= last {
+                out.push_bytes(b[last..sp.from])
+                out.push_byte(92u8)
+                out.push_byte(36u8)
+                if sp.display && sp.from + 1u64 < b.len() && b[sp.from + 1u64] == 36u8 {
+                    out.push_byte(92u8)
+                    out.push_byte(36u8)
+                    last = sp.from + 2u64
+                } else {
+                    last = sp.from + 1u64
+                }
+            }
+        }
+        out.push_bytes(b[last..b.len()])
+        cur = out.to_str() ?? cur
+    }
+    cur
+}
+
+priv fn canon_escape_markdown_text(text: str, line_start: bool, link_label: bool) -> str {
+    let cps: Vec<u32> = []
+    for cp: u32 in text.chars() {
+        cps.push(cp)
+    }
+    let n = cps.len()
+    let out = std.bytes.Bytes.with_capacity(text.len() + 8u64)
+    for i in 0..n {
+        let c = cps[i]
+        let has_prev = i > 0u64
+        let prev = if has_prev { cps[i - 1u64] } else { 0u32 }
+        let has_next = i + 1u64 < n
+        let next = if has_next { cps[i + 1u64] } else { 0u32 }
+        let prev_ws = has_prev && canon_is_unicode_ws(prev)
+        let next_ws = has_next && canon_is_unicode_ws(next)
+        let esc = if c == 92u32 {
+            !has_next || (next < 128u32 && canon_is_ascii_punct(next.to_u8()))
+        } else if c == 96u32 {
+            true
+        } else if c == 42u32 {
+            (has_prev && !prev_ws) || (has_next && !next_ws)
+        } else if c == 95u32 {
+            (!(has_prev && canon_is_letter_or_number(prev))
+                || !(has_next && canon_is_letter_or_number(next)))
+                && ((has_prev && !prev_ws) || (has_next && !next_ws))
+        } else if c == 91u32 {
+            link_label
+                || (has_next && (next == 91u32 || next == 94u32))
+                || (has_prev && (prev == 33u32 || prev == 91u32))
+        } else if c == 93u32 {
+            link_label
+                || (has_next && (next == 40u32 || next == 93u32))
+                || (has_prev && prev == 93u32)
+        } else if c == 60u32 {
+            has_next && (canon_is_letter_cp(next) || next == 47u32 || next == 33u32 || next == 63u32)
+        } else if c == 126u32 {
+            has_next && next == 126u32 && !(has_prev && prev == 126u32)
+        } else if c == 61u32 {
+            has_next && next == 61u32 && !(has_prev && prev == 61u32)
+        } else if c == 37u32 {
+            has_next && next == 37u32 && !(has_prev && prev == 37u32)
+        } else if c == 40u32 {
+            has_next && next == 40u32 && !(has_prev && prev == 40u32)
+        } else if c == 94u32 {
+            !has_prev || prev_ws
+        } else {
+            false
+        }
+        if esc {
+            out.push_byte(92u8)
+        }
+        brulion_vault.push_codepoint(mut out, c)
+    }
+    let res = canon_escape_text_dollars(out.to_str() ?? "")
+    if !line_start || res.is_empty() {
+        return res
+    }
+    let rb: [u8] = res
+    let (first, flen) = canon_decode_utf8_at(rb, 0u64)
+    let alone = flen >= rb.len()
+    let sec_ws = if !alone {
+        let (scp, _) = canon_decode_utf8_at(rb, flen)
+        canon_is_unicode_ws(scp)
+    } else {
+        false
+    }
+    let sec_hash = !alone && rb[flen] == 35u8
+    let bullet = (first == 45u32 || first == 43u32 || first == 42u32) && (alone || sec_ws)
+    let heading = first == 35u32 && (alone || sec_hash || sec_ws)
+    if bullet
+        || heading
+        || first == 62u32
+        || res.starts_with("~~~")
+        || canon_is_rule_line(res)
+        || canon_is_checkbox_prefix(res)
+    {
+        return "\\${res}"
+    }
+    // Ordered list marker `^[0-9]{1,9}[.)](?:\s|$)`
+    if canon_is_ascii_digit(rb[0u64]) {
+        let d = 0u64
+        while d < rb.len() && canon_is_ascii_digit(rb[d]) && d < 10u64 {
+            d = d + 1u64
+        }
+        if d >= 1u64 && d <= 9u64 && d < rb.len() && (rb[d] == 46u8 || rb[d] == 41u8) {
+            let after = d + 1u64
+            let ok_after = if after >= rb.len() {
+                true
+            } else {
+                let (acp, _) = canon_decode_utf8_at(rb, after)
+                canon_is_unicode_ws(acp)
+            }
+            if ok_after {
+                let num = canon_slice(res, 0u64, d)
+                let rest = canon_slice(res, d, rb.len())
+                return "${num}\\${rest}"
+            }
+        }
+    }
+    res
+}
+
+// --- URL validation & encoding (`htmlmarkdown.rs`) ---
+
+priv fn canon_encode_destination(href: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(href.len())
+    for cp in href.chars() {
+        if cp == 32u32 {
+            out.push_str("%20")
+        } else if cp == 40u32 {
+            out.push_str("%28")
+        } else if cp == 41u32 {
+            out.push_str("%29")
+        } else if cp == 60u32 {
+            out.push_str("%3C")
+        } else if cp == 62u32 {
+            out.push_str("%3E")
+        } else if cp == 10u32 || cp == 13u32 || cp == 9u32 {
+            // Dropped as browsers do
+        } else {
+            brulion_vault.push_codepoint(mut out, cp)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn canon_url_scheme_and_host_ok(dest: str, allow_mailto: bool) -> (bool, str) {
+    let lo = canon_to_lower(dest)
+    if lo.starts_with("http://") {
+        let rest = canon_slice(dest, 7u64, dest.len())
+        let rb: [u8] = rest
+        let host_end = 0u64
+        while host_end < rb.len() && rb[host_end] != 47u8 && rb[host_end] != 63u8 && rb[host_end] != 35u8 {
+            host_end = host_end + 1u64
+        }
+        return (host_end > 0u64, "http")
+    }
+    if lo.starts_with("https://") {
+        let rest = canon_slice(dest, 8u64, dest.len())
+        let rb: [u8] = rest
+        let host_end = 0u64
+        while host_end < rb.len() && rb[host_end] != 47u8 && rb[host_end] != 63u8 && rb[host_end] != 35u8 {
+            host_end = host_end + 1u64
+        }
+        return (host_end > 0u64, "https")
+    }
+    if allow_mailto && lo.starts_with("mailto:") {
+        return (dest.len() > 7u64, "mailto")
+    }
+    (false, "")
+}
+
+priv fn canon_paste_link_markdown(href: str, label: str) -> str {
+    let trimmed_href = canon_trim(href)
+    let dest = canon_encode_destination(trimmed_href)
+    let (ok, scheme) = canon_url_scheme_and_host_ok(dest, true)
+    if !ok {
+        return label.clone()
+    }
+    let mailto = scheme == "mailto"
+    let plain_buf = std.bytes.Bytes.with_capacity(label.len())
+    let lb: [u8] = label
+    for i in 0..lb.len() {
+        if lb[i] != 92u8 {
+            plain_buf.push_byte(lb[i])
+        }
+    }
+    let plain_label = plain_buf.to_str() ?? ""
+    if canon_trim(label).is_empty() {
+        return if mailto { "" } else { "<${dest}>" }
+    }
+    if plain_label == trimmed_href || (mailto && "mailto:${plain_label}" == trimmed_href) {
+        return "<${dest}>"
+    }
+    "[${label}](${dest})"
+}
+
+// --- Lightweight HTML DOM + TreeReader + BlockWriter (`htmlmarkdown.rs`) ---
+
+@derive(Eq, Show)
+priv struct HpAttr {
+    name: str
+    value: str
+}
+
+@derive(Copy, Eq, Show)
+priv struct HpStyle {
+    bold: bool
+    italic: bool
+    strike: bool
+    code: bool
+    highlight: bool
+}
+
+@derive(Eq, Show)
+priv struct HpRunStyle {
+    s: HpStyle
+    href: str
+}
+
+@derive(Eq, Show)
+priv struct HpRun {
+    style: HpRunStyle
+    text: str
+    image_idx: Option<u64>
+}
+
+@derive(Eq, Show)
+priv struct HpImage {
+    src: str
+    alt: str
+}
+
+@derive(Copy, Eq, Show)
+priv enum HpBlockKind {
+    Paragraph
+    Heading
+    List
+    Code
+    Table
+    Rule
+    Blank
+}
+
+@derive(Eq, Show)
+priv struct HpOutBlock {
+    kind: HpBlockKind
+    lines: Vec<str>
+    quote: u64
+    tight_top: bool
+    tight_bottom: bool
+    lang: str
+}
+
+@derive(Eq, Show)
+priv struct HpNode {
+    is_text: bool
+    name: str
+    text: str
+    attrs: Vec<HpAttr>
+    children: Vec<u64>
+}
+
+priv fn hp_is_void_tag(name: str) -> bool {
+    name == "area"
+        || name == "base"
+        || name == "br"
+        || name == "col"
+        || name == "embed"
+        || name == "hr"
+        || name == "img"
+        || name == "input"
+        || name == "link"
+        || name == "meta"
+        || name == "param"
+        || name == "source"
+        || name == "track"
+        || name == "wbr"
+}
+
+priv fn hp_is_raw_skip_tag(name: str) -> bool {
+    name == "script" || name == "style" || name == "title" || name == "textarea"
+}
+
+priv fn hp_is_dropped_tag(name: str) -> bool {
+    name == "script"
+        || name == "style"
+        || name == "noscript"
+        || name == "template"
+        || name == "iframe"
+        || name == "object"
+        || name == "embed"
+        || name == "svg"
+        || name == "math"
+        || name == "canvas"
+        || name == "video"
+        || name == "audio"
+        || name == "head"
+        || name == "title"
+        || name == "select"
+        || name == "textarea"
+        || name == "button"
+        || name == "noframes"
+        || name == "noembed"
+}
+
+priv fn hp_is_html5_section(name: str) -> bool {
+    name == "article"
+        || name == "section"
+        || name == "header"
+        || name == "footer"
+        || name == "nav"
+        || name == "aside"
+        || name == "main"
+        || name == "figure"
+        || name == "details"
+        || name == "address"
+        || name == "hgroup"
+        || name == "search"
+}
+
+priv fn hp_is_paragraph_like(name: str) -> bool {
+    name == "p"
+        || name == "div"
+        || name == "center"
+        || name == "dt"
+        || name == "dd"
+        || name == "dl"
+        || name == "body"
+        || name == "html"
+        || name == "caption"
+        || name == "form"
+        || name == "fieldset"
+        || name == "legend"
+        || hp_is_html5_section(name)
+}
+
+priv fn hp_starts_block(name: str) -> bool {
+    name == "p"
+        || name == "div"
+        || name == "ul"
+        || name == "ol"
+        || name == "li"
+        || name == "table"
+        || name == "pre"
+        || name == "h1"
+        || name == "h2"
+        || name == "h3"
+        || name == "h4"
+        || name == "h5"
+        || name == "h6"
+        || name == "hr"
+        || name == "dl"
+        || name == "dt"
+        || name == "dd"
+        || name == "menu"
+        || name == "dir"
+        || name == "center"
+        || name == "blockquote"
+        || name == "form"
+        || name == "fieldset"
+        || hp_is_html5_section(name)
+}
+
+priv fn hp_attr(attrs: [HpAttr], key: str) -> Option<str> {
+    for a in attrs {
+        if a.name == key {
+            return .Some(a.value.clone())
+        }
+    }
+    .None
+}
+
+priv fn hp_is_html_ws_byte(c: u8) -> bool {
+    c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 || c == 12u8
+}
+
+priv fn hp_is_html_ws_cp(cp: u32) -> bool {
+    cp == 32u32 || cp == 9u32 || cp == 10u32 || cp == 13u32 || cp == 12u32
+}
+
+priv fn hp_skip_raw_close(b: [u8], start: u64, tag_name: str) -> u64 {
+    let n = b.len()
+    let i = start
+    while i < n {
+        if b[i] == 60u8 && i + 2u64 + tag_name.len() <= n && b[i + 1u64] == 47u8 {
+            let cand = canon_to_lower(canon_slice_bytes(b, i + 2u64, i + 2u64 + tag_name.len()))
+            if cand == tag_name {
+                let after = i + 2u64 + tag_name.len()
+                if after == n || hp_is_html_ws_byte(b[after]) || b[after] == 62u8 || b[after] == 47u8 {
+                    let j = after
+                    while j < n && b[j] != 62u8 {
+                        j = j + 1u64
+                    }
+                    return if j < n { j + 1u64 } else { n }
+                }
+            }
+        }
+        i = i + 1u64
+    }
+    n
+}
+
+priv fn canon_slice_bytes(b: [u8], start: u64, end: u64) -> str {
+    if start >= end || start >= b.len() {
+        return ""
+    }
+    let hi = if end > b.len() { b.len() } else { end }
+    let out = std.bytes.Bytes.with_capacity(hi - start)
+    out.push_bytes(b[start..hi])
+    out.to_str() ?? ""
+}
+
+/// Parses HTML into a flat indexed node arena (root at index 0, max depth 256).
+priv fn hp_parse_dom(html: str) -> Vec<HpNode> {
+    let nodes: Vec<HpNode> = [
+        HpNode { is_text: false, name: "#root", text: "", attrs: [], children: [] }
+    ]
+    let stack: Vec<u64> = [0u64]
+    let b: [u8] = html
+    let n = b.len()
+    let i = 0u64
+
+    while i < n {
+        if b[i] == 60u8 {
+            // Comment `<!-- ... -->`
+            if i + 3u64 < n && b[i + 1u64] == 33u8 && b[i + 2u64] == 45u8 && b[i + 3u64] == 45u8 {
+                let j = i + 4u64
+                while j + 2u64 < n && !(b[j] == 45u8 && b[j + 1u64] == 45u8 && b[j + 2u64] == 62u8) {
+                    j = j + 1u64
+                }
+                i = if j + 2u64 < n { j + 3u64 } else { n }
+                continue
+            }
+            // DOCTYPE / PI `<!...>` / `<?...>`
+            if i + 1u64 < n && (b[i + 1u64] == 33u8 || b[i + 1u64] == 63u8) {
+                let j = i + 2u64
+                while j < n && b[j] != 62u8 {
+                    j = j + 1u64
+                }
+                i = if j < n { j + 1u64 } else { n }
+                continue
+            }
+            // Start or end tag
+            let p = i + 1u64
+            let is_close = false
+            if p < n && b[p] == 47u8 {
+                is_close = true
+                p = p + 1u64
+            }
+            if p < n && canon_is_ascii_alpha(b[p]) {
+                let name_start = p
+                while p < n && (canon_is_ascii_alnum(b[p]) || b[p] == 45u8 || b[p] == 58u8) {
+                    p = p + 1u64
+                }
+                let name = canon_to_lower(canon_slice_bytes(b, name_start, p))
+                let attrs: Vec<HpAttr> = []
+                let self_closing = false
+                while p < n {
+                    while p < n && hp_is_html_ws_byte(b[p]) {
+                        p = p + 1u64
+                    }
+                    if p >= n {
+                        break
+                    }
+                    if b[p] == 62u8 {
+                        p = p + 1u64
+                        break
+                    }
+                    if b[p] == 47u8 {
+                        self_closing = true
+                        p = p + 1u64
+                        continue
+                    }
+                    let an_s = p
+                    while p < n && !hp_is_html_ws_byte(b[p]) && b[p] != 61u8 && b[p] != 62u8 && b[p] != 47u8 {
+                        p = p + 1u64
+                    }
+                    let aname = canon_to_lower(canon_slice_bytes(b, an_s, p))
+                    while p < n && hp_is_html_ws_byte(b[p]) {
+                        p = p + 1u64
+                    }
+                    let aval = ""
+                    if p < n && b[p] == 61u8 {
+                        p = p + 1u64
+                        while p < n && hp_is_html_ws_byte(b[p]) {
+                            p = p + 1u64
+                        }
+                        if p < n && (b[p] == 34u8 || b[p] == 39u8) {
+                            let q = b[p]
+                            p = p + 1u64
+                            let vs = p
+                            while p < n && b[p] != q {
+                                p = p + 1u64
+                            }
+                            aval = canon_decode_html_entities(canon_slice_bytes(b, vs, p))
+                            if p < n && b[p] == q {
+                                p = p + 1u64
+                            }
+                        } else {
+                            let vs = p
+                            while p < n && !hp_is_html_ws_byte(b[p]) && b[p] != 62u8 {
+                                p = p + 1u64
+                            }
+                            aval = canon_decode_html_entities(canon_slice_bytes(b, vs, p))
+                        }
+                    }
+                    if !aname.is_empty() {
+                        attrs.push(HpAttr { name: aname, value: aval })
+                    }
+                }
+                i = p
+
+                if is_close {
+                    // Pop matching tag from stack (never pop root at index 0)
+                    let found_idx: Option<u64> = .None
+                    let si = stack.len()
+                    while si > 1u64 {
+                        si = si - 1u64
+                        if nodes[stack[si]].name == name {
+                            found_idx = .Some(si)
+                            break
+                        }
+                    }
+                    if found_idx is .Some(cut) {
+                        stack.truncate(cut)
+                    }
+                } else {
+                    if hp_is_raw_skip_tag(name) && !self_closing {
+                        i = hp_skip_raw_close(b, i, name)
+                        continue
+                    }
+                    // Implicitly close `<p>` before block element, and `<li>`/`<td>`/`<th>`/`<tr>` before sibling
+                    if name == "li" {
+                        let si = stack.len()
+                        while si > 1u64 {
+                            si = si - 1u64
+                            let sn = nodes[stack[si]].name
+                            if sn == "li" {
+                                stack.truncate(si)
+                                break
+                            }
+                            if sn == "ul" || sn == "ol" || sn == "menu" || sn == "dir" {
+                                break
+                            }
+                        }
+                    } else if name == "td" || name == "th" {
+                        let si = stack.len()
+                        while si > 1u64 {
+                            si = si - 1u64
+                            let sn = nodes[stack[si]].name
+                            if sn == "td" || sn == "th" {
+                                stack.truncate(si)
+                                break
+                            }
+                            if sn == "tr" || sn == "table" {
+                                break
+                            }
+                        }
+                    } else if name == "tr" {
+                        let si = stack.len()
+                        while si > 1u64 {
+                            si = si - 1u64
+                            let sn = nodes[stack[si]].name
+                            if sn == "tr" {
+                                stack.truncate(si)
+                                break
+                            }
+                            if sn == "table" {
+                                break
+                            }
+                        }
+                    } else if hp_starts_block(name) && stack.len() > 1u64 {
+                        let top_n = nodes[stack[stack.len() - 1u64]].name
+                        if top_n == "p" {
+                            stack.truncate(stack.len() - 1u64)
+                        }
+                    }
+
+                    let idx = nodes.len()
+                    nodes.push(HpNode {
+                        is_text: false
+                        name: name.clone()
+                        text: ""
+                        attrs: move attrs
+                        children: []
+                    })
+                    let parent = stack[stack.len() - 1u64]
+                    nodes[parent].children.push(idx)
+                    if !self_closing && !hp_is_void_tag(name) && stack.len() < 256u64 {
+                        stack.push(idx)
+                    }
+                }
+                continue
+            }
+        }
+        // Text run
+        let tstart = i
+        if b[i] == 60u8 {
+            i = i + 1u64
+        }
+        while i < n && b[i] != 60u8 {
+            i = i + 1u64
+        }
+        let raw_t = canon_decode_html_entities(canon_slice_bytes(b, tstart, i))
+        if !raw_t.is_empty() {
+            let idx = nodes.len()
+            nodes.push(HpNode {
+                is_text: true
+                name: ""
+                text: raw_t
+                attrs: []
+                children: []
+            })
+            let parent = stack[stack.len() - 1u64]
+            nodes[parent].children.push(idx)
+        }
+    }
+    nodes
+}
+
+priv fn hp_is_monospace_family(family: str) -> bool {
+    let raw = canon_to_lower(canon_trim(family))
+    let clean = std.bytes.Bytes.with_capacity(raw.len())
+    let rb: [u8] = raw
+    for i in 0..rb.len() {
+        if rb[i] != 34u8 && rb[i] != 39u8 {
+            clean.push_byte(rb[i])
+        }
+    }
+    let name = clean.to_str() ?? ""
+    name == "monospace"
+        || name == "courier"
+        || name == "courier new"
+        || name == "consolas"
+        || name == "menlo"
+        || name == "monaco"
+        || name == "source code pro"
+        || name == "dejavu sans mono"
+        || name == "liberation mono"
+        || name == "lucida console"
+        || name == "fira code"
+        || name == "fira mono"
+        || name == "jetbrains mono"
+        || name == "sf mono"
+        || name == "ubuntu mono"
+        || name == "roboto mono"
+}
+
+priv fn hp_parse_int_prefix(s: str) -> Option<i64> {
+    let t = canon_trim(s)
+    let b: [u8] = t
+    if b.is_empty() {
+        return .None
+    }
+    let neg = false
+    let i = 0u64
+    if b[0u64] == 45u8 {
+        neg = true
+        i = 1u64
+    } else if b[0u64] == 43u8 {
+        i = 1u64
+    }
+    if i >= b.len() || !canon_is_ascii_digit(b[i]) {
+        return .None
+    }
+    let acc = 0i64
+    while i < b.len() && canon_is_ascii_digit(b[i]) {
+        acc = acc * 10i64 + (b[i] - 48u8).to_u64().to_i64()
+        i = i + 1u64
+    }
+    .Some(if neg { 0i64 - acc } else { acc })
+}
+
+priv fn hp_node_style(node: HpNode, base: HpRunStyle) -> HpRunStyle {
+    let st = base.s
+    let href = base.href.clone()
+    let t = node.name
+    if t == "b" || t == "strong" || t == "th" {
+        st.bold = true
+    } else if t == "i" || t == "em" || t == "cite" || t == "dfn" || t == "var" {
+        st.italic = true
+    } else if t == "s" || t == "strike" || t == "del" {
+        st.strike = true
+    } else if t == "code" || t == "tt" || t == "kbd" || t == "samp" {
+        st.code = true
+    } else if t == "mark" {
+        st.highlight = true
+    } else if t == "a" {
+        if hp_attr(node.attrs.view_of(), "href") is .Some(h) {
+            href = h
+        }
+    }
+    // CSS inline styles (ignoring `background` and `background-color` as `pasted_html_to_markdown` does!)
+    if hp_attr(node.attrs.view_of(), "style") is .Some(css) {
+        let decls = css.split(";")
+        for decl in decls {
+            if (try decl.find(":")).ok() is .Some(colon) {
+                let prop = canon_to_lower(canon_trim(canon_slice(decl, 0u64, colon)))
+                let val = canon_to_lower(canon_trim(canon_slice(decl, colon + 1u64, decl.len())))
+                if prop == "font-weight" {
+                    let num = hp_parse_int_prefix(val) ?? 0i64
+                    st.bold = val == "bold" || val == "bolder" || num >= 600i64
+                } else if prop == "font-style" {
+                    st.italic = val == "italic" || val == "oblique"
+                } else if prop == "text-decoration" || prop == "text-decoration-line" {
+                    if val.contains("line-through") {
+                        st.strike = true
+                    }
+                } else if prop == "font-family" {
+                    let fams = val.split(",")
+                    for f in fams {
+                        if hp_is_monospace_family(f) {
+                            st.code = true
+                        }
+                    }
+                }
+            }
+        }
+    }
+    HpRunStyle { s: st, href }
+}
+
+priv fn hp_code_lang_from_attrs(attrs: [HpAttr]) -> str {
+    if hp_attr(attrs, "class") is .Some(cls) {
+        let parts = cls.split(" ")
+        for p in parts {
+            let t = canon_trim(p)
+            let lo = canon_to_lower(t)
+            let raw_l = if lo.starts_with("language-") {
+                canon_slice(t, 9u64, t.len())
+            } else if lo.starts_with("lang-") {
+                canon_slice(t, 5u64, t.len())
+            } else if lo.starts_with("highlight-source-") {
+                canon_slice(t, 17u64, t.len())
+            } else {
+                ""
+            }
+            if !raw_l.is_empty() {
+                return raw_l
+            }
+        }
+    }
+    let data_names = ["data-lang", "data-language"]
+    for dn in data_names {
+        if hp_attr(attrs, dn) is .Some(v) {
+            let tv = canon_trim(v)
+            if !tv.is_empty() && tv.len() <= 40u64 {
+                return tv
+            }
+        }
+    }
+    ""
+}
+
+priv fn hp_picture_source(attrs: [HpAttr]) -> str {
+    let src = canon_trim(hp_attr(attrs, "src") ?? "")
+    if !src.is_empty() && !(canon_starts_with_ascii_ci(src, "data:") && canon_utf16_len(src) < 512u64) {
+        return src
+    }
+    let lazy_keys = [
+        "data-src", "data-lazy-src", "data-original",
+        "data-actualsrc", "data-hi-res-src", "data-full-src"
+    ]
+    for lk in lazy_keys {
+        let v = canon_trim(hp_attr(attrs, lk) ?? "")
+        if !v.is_empty() && !canon_starts_with_ascii_ci(v, "data:") {
+            return v
+        }
+    }
+    src
+}
+
+priv fn hp_append_collapsed(mut out: str, piece: str) {
+    if piece.starts_with(" ") && out.ends_with(" ") {
+        let rest = canon_slice(piece, 1u64, piece.len())
+        out = "${out}${rest}"
+    } else {
+        out = "${out}${piece}"
+    }
+}
+
+priv fn hp_styled_piece(st: HpStyle, text: str, line_start: bool, link_label: bool) -> str {
+    let trimmed = canon_trim(text)
+    if trimmed.is_empty() {
+        return if text.is_empty() { "" } else { " " }
+    }
+    let lead = text.len() - canon_trim_start(text).len()
+    let before = if lead > 0u64 { " " } else { "" }
+    let after = if text.len() > lead + trimmed.len() { " " } else { "" }
+    if st.code {
+        let cs = canon_code_span(trimmed)
+        return "${before}${cs}${after}"
+    }
+    let open = ""
+    let close = ""
+    if st.bold {
+        open = "${open}**"
+        close = "**${close}"
+    }
+    if st.italic {
+        open = "${open}*"
+        close = "*${close}"
+    }
+    if st.strike {
+        open = "${open}~~"
+        close = "~~${close}"
+    }
+    if st.highlight {
+        open = "${open}=="
+        close = "==${close}"
+    }
+    let esc = canon_escape_markdown_text(
+        trimmed
+        line_start && before.is_empty() && open.is_empty()
+        link_label
+    )
+    "${before}${open}${esc}${close}${after}"
+}
+
+priv fn hp_replace_special_run_chars(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    for cp in text.chars() {
+        if cp == CANON_UNCHECKED_BOX {
+            out.push_str("[ ]")
+        } else if cp == CANON_CHECKED_BOX {
+            out.push_str("[x]")
+        } else if cp == CANON_NBSP {
+            out.push_byte(32u8)
+        } else {
+            brulion_vault.push_codepoint(mut out, cp)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn hp_render_runs(
+    mut runs: Vec<HpRun>
+    images: [HpImage]
+    mut dropped_images: u64
+) -> (str, Option<bool>) {
+    // Check leading checkbox private-use marker
+    let task: Option<bool> = .None
+    for ri in 0..runs.len() {
+        if runs[ri].image_idx.is_some() {
+            break
+        }
+        let rb: [u8] = runs[ri].text
+        let pos = 0u64
+        let found_non_ws = false
+        while pos < rb.len() {
+            let (cp, clen) = canon_decode_utf8_at(rb, pos)
+            if !canon_is_unicode_ws(cp) {
+                found_non_ws = true
+                if cp == CANON_UNCHECKED_BOX || cp == CANON_CHECKED_BOX {
+                    let end = pos + clen
+                    while end < rb.len() && rb[end] == 32u8 {
+                        end = end + 1u64
+                    }
+                    runs[ri].text = canon_slice(runs[ri].text, end, rb.len())
+                    task = .Some(cp == CANON_CHECKED_BOX)
+                }
+                break
+            }
+            pos = pos + clen
+        }
+        if found_non_ws {
+            break
+        }
+    }
+
+    let out = ""
+    let i = 0u64
+    while i < runs.len() {
+        let href = runs[i].style.href.clone()
+        let j = i + 1u64
+        if !href.is_empty() {
+            while j < runs.len() && runs[j].style.href == href {
+                j = j + 1u64
+            }
+        }
+        let label = ""
+        for k in i..j {
+            let run = runs[k].clone()
+            let piece = if run.image_idx is .Some(img_i) {
+                if img_i < images.len() {
+                    let img = images[img_i].clone()
+                    let dest = canon_encode_destination(canon_trim(img.src))
+                    let (ok, _) = canon_url_scheme_and_host_ok(dest, false)
+                    if !ok {
+                        dropped_images = dropped_images + 1u64
+                        ""
+                    } else {
+                        let alt = canon_escape_markdown_text(img.alt, false, true)
+                        "![${alt}](${dest})"
+                    }
+                } else {
+                    ""
+                }
+            } else {
+                let norm_txt = hp_replace_special_run_chars(run.text)
+                let segs: Vec<str> = []
+                let cur = std.bytes.Bytes.new()
+                for cp in norm_txt.chars() {
+                    if cp == CANON_LINE_SEP {
+                        segs.push(cur.to_str() ?? "")
+                        cur.clear()
+                    } else {
+                        brulion_vault.push_codepoint(mut cur, cp)
+                    }
+                }
+                segs.push(cur.to_str() ?? "")
+                let at_start = out.is_empty() && label.is_empty()
+                let rendered_segs: Vec<str> = []
+                for si in 0..segs.len() {
+                    rendered_segs.push(hp_styled_piece(
+                        run.style.s
+                        segs[si]
+                        at_start || si > 0u64
+                        !href.is_empty()
+                    ))
+                }
+                std.text.join(rendered_segs, "\n")
+            }
+            hp_append_collapsed(mut label, piece)
+        }
+        let chunk = if href.is_empty() {
+            label
+        } else {
+            canon_paste_link_markdown(href, label)
+        }
+        hp_append_collapsed(mut out, chunk)
+        i = j
+    }
+    (out, task)
+}
+
+@derive(Copy, Eq, Show)
+priv struct HpListState {
+    ordered: bool
+    next: i64
+}
+
+@derive(Copy, Eq, Show)
+priv enum HpCurKind {
+    Paragraph
+    Heading
+    Item
+}
+
+@derive(Eq, Show)
+priv struct HpCurBlock {
+    kind: HpCurKind
+    level: u64
+    quote: u64
+    tight_top: bool
+    tight_bottom: bool
+    explicit_empty: bool
+    list_idx: Option<u64>
+    checkbox: Option<bool>
+    indent: u64
+    runs: Vec<HpRun>
+    closed: bool
+    joins_text: bool
+}
+
+priv fn hp_fresh_block(kind: HpCurKind, quote: u64, margins: bool) -> HpCurBlock {
+    HpCurBlock {
+        kind
+        level: 0u64
+        quote
+        tight_top: !margins
+        tight_bottom: !margins
+        explicit_empty: false
+        list_idx: .None
+        checkbox: .None
+        indent: 0u64
+        runs: []
+        closed: false
+        joins_text: false
+    }
+}
+
+priv struct HpReader {
+    nodes: Vec<HpNode>
+    images: Vec<HpImage>
+    blocks: Vec<HpOutBlock>
+    cur: HpCurBlock
+    quote: u64
+    lists: Vec<HpListState>
+    pre: bool
+    pre_text: std.bytes.Bytes
+    in_cell: bool
+    cell_paras: Vec<Vec<HpRun>>
+    dropped_images: u64
+}
+
+priv fn hp_has_content(b: HpCurBlock) -> bool {
+    for r in b.runs {
+        if r.image_idx.is_some() || !r.text.is_empty() {
+            return true
+        }
+    }
+    false
+}
+
+priv fn hp_at_block_start_or_space(b: HpCurBlock) -> bool {
+    let i = b.runs.len()
+    while i > 0u64 {
+        i = i - 1u64
+        if b.runs[i].image_idx.is_some() {
+            return false
+        }
+        if !b.runs[i].text.is_empty() {
+            let txt = b.runs[i].text
+            if txt.ends_with(" ") {
+                return true
+            }
+            if canon_char_before(txt, txt.len()) is .Some((cp, _)) {
+                return cp == CANON_LINE_SEP
+            }
+            return false
+        }
+    }
+    true
+}
+
+priv fn hp_append_run(mut rd: HpReader, t: str, style: HpRunStyle) {
+    if t.is_empty() {
+        return
+    }
+    if !rd.cur.runs.is_empty() {
+        let last = rd.cur.runs.len() - 1u64
+        if rd.cur.runs[last].image_idx.is_none() && rd.cur.runs[last].style == style {
+            let prev = rd.cur.runs[last].text.clone()
+            rd.cur.runs[last].text = "${prev}${t}"
+            return
+        }
+    }
+    rd.cur.runs.push(HpRun { style: style.clone(), text: t.clone(), image_idx: .None })
+}
+
+priv fn hp_add_list_item(mut rd: HpReader, quote: u64, indent: str, marker: str, text: str) {
+    let lines: Vec<str> = []
+    let raw_lines = text.split("\n")
+    for k in 0..raw_lines.len() {
+        let lead = if k == 0u64 { marker } else { "  " }
+        let body = canon_trim(raw_lines[k])
+        lines.push("${indent}${lead}${body}")
+    }
+    rd.blocks.push(HpOutBlock {
+        kind: .List
+        lines
+        quote
+        tight_top: false
+        tight_bottom: false
+        lang: ""
+    })
+}
+
+priv fn hp_flush(mut rd: HpReader) {
+    let b = rd.cur.clone()
+    rd.cur = hp_fresh_block(.Paragraph, rd.quote, false)
+    let content = hp_has_content(b)
+    if !content && (!b.explicit_empty || b.kind is .Item) {
+        return
+    }
+    let number: Option<i64> = .None
+    if b.kind is .Item {
+        if b.list_idx is .Some(li) && li < rd.lists.len() && rd.lists[li].ordered {
+            number = .Some(rd.lists[li].next)
+            rd.lists[li].next = rd.lists[li].next + 1i64
+        }
+    }
+    if b.kind is .Heading {
+        for ri in 0..b.runs.len() {
+            b.runs[ri].style.s.bold = false
+        }
+    }
+    if rd.in_cell {
+        rd.cell_paras.push(move b.runs)
+        return
+    }
+    match b.kind {
+        .Heading => {
+            let (raw_h, _) = hp_render_runs(mut b.runs, rd.images.view_of(), mut rd.dropped_images)
+            let flat = canon_trim(canon_qr_one_line_title(raw_h))
+            if !flat.is_empty() {
+                let hashes = std.bytes.Bytes.with_capacity(b.level)
+                for _h in 0..b.level {
+                    hashes.push_byte(35u8)
+                }
+                let hs = hashes.to_str() ?? "#"
+                rd.blocks.push(HpOutBlock {
+                    kind: .Heading
+                    lines: ["${hs} ${flat}"]
+                    quote: b.quote
+                    tight_top: false
+                    tight_bottom: false
+                    lang: ""
+                })
+            }
+        }
+        .Item => {
+            let (text, task) = hp_render_runs(mut b.runs, rd.images.view_of(), mut rd.dropped_images)
+            let marker = match b.checkbox {
+                .Some(checked) => if checked { "- [x] " } else { "- [ ] " }
+                .None => match task {
+                    .Some(checked) => if checked { "- [x] " } else { "- [ ] " }
+                    .None => match number {
+                        .Some(num) => "${num}. "
+                        .None => "- "
+                    }
+                }
+            }
+            let ind_n = if b.indent > 16u64 {
+                15u64
+            } else if b.indent > 1u64 {
+                b.indent - 1u64
+            } else {
+                0u64
+            }
+            let tabs = std.bytes.Bytes.with_capacity(ind_n)
+            for _t in 0..ind_n {
+                tabs.push_byte(9u8)
+            }
+            hp_add_list_item(mut rd, b.quote, tabs.to_str() ?? "", marker, text)
+        }
+        .Paragraph => {
+            let (text, task) = hp_render_runs(mut b.runs, rd.images.view_of(), mut rd.dropped_images)
+            if task is .Some(checked) {
+                let mk = if checked { "- [x] " } else { "- [ ] " }
+                hp_add_list_item(mut rd, b.quote, "", mk, text)
+                return
+            }
+            if canon_trim(text).is_empty() {
+                rd.blocks.push(HpOutBlock {
+                    kind: .Blank
+                    lines: []
+                    quote: b.quote
+                    tight_top: false
+                    tight_bottom: false
+                    lang: ""
+                })
+                return
+            }
+            let plines: Vec<str> = []
+            for ln in text.split("\n") {
+                plines.push(ln.clone())
+            }
+            rd.blocks.push(HpOutBlock {
+                kind: .Paragraph
+                lines: plines
+                quote: b.quote
+                tight_top: b.tight_top
+                tight_bottom: b.tight_bottom
+                lang: ""
+            })
+        }
+    }
+}
+
+priv fn hp_reopen(mut rd: HpReader, join: bool) {
+    if !rd.cur.closed {
+        return
+    }
+    if join {
+        rd.cur.closed = false
+        return
+    }
+    hp_flush(mut rd)
+    rd.cur = hp_fresh_block(.Paragraph, rd.quote, false)
+}
+
+priv fn hp_append_text(mut rd: HpReader, raw: str, style: HpRunStyle) {
+    if rd.cur.closed {
+        let all_ws = for cp in raw.chars() {
+            if !hp_is_html_ws_cp(cp) {
+                break false
+            }
+        } else {
+            true
+        }
+        if all_ws {
+            return
+        }
+        let j = rd.cur.joins_text
+        hp_reopen(mut rd, j)
+    }
+    let t = std.bytes.Bytes.with_capacity(raw.len())
+    let prev_space = false
+    for cp in raw.chars() {
+        if !hp_is_html_ws_cp(cp) {
+            brulion_vault.push_codepoint(mut t, cp)
+            prev_space = false
+            continue
+        }
+        if prev_space {
+            continue
+        }
+        if t.len() == 0u64 && hp_at_block_start_or_space(rd.cur) {
+            continue
+        }
+        t.push_byte(32u8)
+        prev_space = true
+    }
+    hp_append_run(mut rd, t.to_str() ?? "", style)
+}
+
+priv fn hp_embed_url(raw: str) -> str {
+    let cleaned = std.bytes.Bytes.with_capacity(raw.len())
+    for cp in canon_trim(raw).chars() {
+        if cp != 9u32 && cp != 10u32 && cp != 13u32 {
+            brulion_vault.push_codepoint(mut cleaned, cp)
+        }
+    }
+    let s = cleaned.to_str() ?? ""
+    if s.starts_with("//") {
+        s = "https:${s}"
+    }
+    let (ok, _) = canon_url_scheme_and_host_ok(s, false)
+    if !ok {
+        return ""
+    }
+    s
+}
+
+priv fn hp_walk(mut rd: HpReader, idx: u64, style: HpRunStyle) {
+    let node = rd.nodes[idx].clone()
+    if node.is_text {
+        if rd.pre {
+            rd.pre_text.push_str(node.text)
+        } else {
+            hp_append_text(mut rd, node.text, style)
+        }
+        return
+    }
+    let t = node.name
+    // Embeds as links (`<iframe>`, `<video>`, `<audio>`)
+    if t == "iframe" || t == "video" || t == "audio" {
+        let src = hp_attr(node.attrs.view_of(), "src") ?? ""
+        if canon_trim(src).is_empty() && (t == "video" || t == "audio") {
+            for c in node.children {
+                if !rd.nodes[c].is_text && rd.nodes[c].name == "source" {
+                    src = hp_attr(rd.nodes[c].attrs.view_of(), "src") ?? ""
+                    if !canon_trim(src).is_empty() {
+                        break
+                    }
+                }
+            }
+        }
+        let addr = hp_embed_url(src)
+        if !addr.is_empty() {
+            hp_flush(mut rd)
+            let title = canon_simplified(hp_attr(node.attrs.view_of(), "title") ?? "")
+            let label = if !title.is_empty() { title } else { addr.clone() }
+            let link_s = HpRunStyle { s: HpStyle { bold: false, italic: false, strike: false, code: false, highlight: false }, href: addr }
+            rd.cur = hp_fresh_block(.Paragraph, rd.quote, true)
+            hp_append_run(mut rd, label, link_s)
+            hp_flush(mut rd)
+        }
+        return
+    }
+    if idx != 0u64 && hp_is_dropped_tag(t) {
+        return
+    }
+    if rd.pre {
+        if t == "br" {
+            rd.pre_text.push_byte(10u8)
+        }
+        for c in node.children {
+            hp_walk(mut rd, c, style)
+        }
+        return
+    }
+    if t == "br" {
+        let j = rd.cur.joins_text
+        hp_reopen(mut rd, j)
+        let sep = std.bytes.Bytes.with_capacity(3u64)
+        brulion_vault.push_codepoint(mut sep, CANON_LINE_SEP)
+        hp_append_run(mut rd, sep.to_str() ?? "\n", style)
+        return
+    }
+    if t == "input" {
+        let itype = canon_to_lower(hp_attr(node.attrs.view_of(), "type") ?? "")
+        if itype == "checkbox" {
+            let checked = hp_attr(node.attrs.view_of(), "checked").is_some()
+            let box_s = std.bytes.Bytes.with_capacity(4u64)
+            brulion_vault.push_codepoint(mut box_s, if checked { CANON_CHECKED_BOX } else { CANON_UNCHECKED_BOX })
+            box_s.push_byte(32u8)
+            hp_append_text(mut rd, box_s.to_str() ?? "", style)
+        }
+        return
+    }
+    if t == "img" {
+        hp_reopen(mut rd, true)
+        let img_idx = rd.images.len()
+        rd.images.push(HpImage {
+            src: hp_picture_source(node.attrs.view_of())
+            alt: canon_trim(hp_attr(node.attrs.view_of(), "alt") ?? "")
+        })
+        rd.cur.runs.push(HpRun { style: style.clone(), text: "", image_idx: .Some(img_idx) })
+        return
+    }
+    if t == "hr" {
+        hp_flush(mut rd)
+        rd.blocks.push(HpOutBlock {
+            kind: .Rule
+            lines: ["---"]
+            quote: rd.quote
+            tight_top: false
+            tight_bottom: false
+            lang: ""
+        })
+        rd.cur = hp_fresh_block(.Paragraph, rd.quote, false)
+        return
+    }
+    if t == "pre" {
+        hp_flush(mut rd)
+        let lang = hp_code_lang_from_attrs(node.attrs.view_of())
+        if lang.is_empty() {
+            for c in node.children {
+                if !rd.nodes[c].is_text && rd.nodes[c].name == "code" {
+                    lang = hp_code_lang_from_attrs(rd.nodes[c].attrs.view_of())
+                    if !lang.is_empty() {
+                        break
+                    }
+                }
+            }
+        }
+        rd.pre = true
+        rd.pre_text.clear()
+        for c in node.children {
+            hp_walk(mut rd, c, style)
+        }
+        rd.pre = false
+        let raw_pre = rd.pre_text.to_str() ?? ""
+        rd.pre_text.clear()
+        if raw_pre.starts_with("\r\n") {
+            raw_pre = canon_slice(raw_pre, 2u64, raw_pre.len())
+        } else if raw_pre.starts_with("\n") {
+            raw_pre = canon_slice(raw_pre, 1u64, raw_pre.len())
+        }
+        let norm_pre = hp_replace_special_run_chars(canon_qr_with_line_feeds(raw_pre))
+        if rd.in_cell {
+            let flat = canon_qr_one_line_title(norm_pre)
+            let cs = HpRunStyle { s: HpStyle { bold: false, italic: false, strike: false, code: true, highlight: false }, href: "" }
+            rd.cell_paras.push([HpRun { style: cs, text: flat, image_idx: .None }])
+        } else {
+            let lines: Vec<str> = []
+            for ln in norm_pre.split("\n") {
+                lines.push(ln.clone())
+            }
+            rd.blocks.push(HpOutBlock {
+                kind: .Code
+                lines
+                quote: rd.quote
+                tight_top: false
+                tight_bottom: false
+                lang
+            })
+        }
+        rd.cur = hp_fresh_block(.Paragraph, rd.quote, false)
+        return
+    }
+    if t == "table" {
+        hp_walk_table(mut rd, idx, style)
+        return
+    }
+    if t == "ul" || t == "ol" || t == "menu" || t == "dir" {
+        hp_flush(mut rd)
+        let start_n = match hp_attr(node.attrs.view_of(), "start") {
+            .Some(sv) => hp_parse_int_prefix(sv) ?? 0i64
+            .None => 1i64
+        }
+        rd.lists.push(HpListState { ordered: t == "ol", next: start_n })
+        for c in node.children {
+            hp_walk(mut rd, c, style)
+        }
+        if !rd.lists.is_empty() {
+            rd.lists.truncate(rd.lists.len() - 1u64)
+        }
+        rd.cur.closed = true
+        rd.cur.joins_text = false
+        return
+    }
+    if t == "li" {
+        hp_flush(mut rd)
+        let item = hp_fresh_block(.Item, rd.quote, false)
+        item.indent = rd.lists.len()
+        item.list_idx = if rd.lists.is_empty() { .None } else { .Some(rd.lists.len() - 1u64) }
+        let cls = hp_attr(node.attrs.view_of(), "class") ?? ""
+        if cls == "checked" || cls == "unchecked" {
+            item.checkbox = .Some(cls == "checked")
+        }
+        rd.cur = item
+        for c in node.children {
+            hp_walk(mut rd, c, style)
+        }
+        hp_flush(mut rd)
+        rd.cur.closed = true
+        rd.cur.joins_text = false
+        return
+    }
+    if t == "h1" || t == "h2" || t == "h3" || t == "h4" || t == "h5" || t == "h6" {
+        hp_flush(mut rd)
+        let lvl = if t == "h1" { 1u64 } else if t == "h2" { 2u64 } else if t == "h3" { 3u64 } else if t == "h4" { 4u64 } else if t == "h5" { 5u64 } else { 6u64 }
+        let hblk = hp_fresh_block(.Heading, rd.quote, false)
+        hblk.level = lvl
+        rd.cur = hblk
+        for c in node.children {
+            hp_walk(mut rd, c, style)
+        }
+        hp_flush(mut rd)
+        rd.cur.closed = true
+        rd.cur.joins_text = false
+        return
+    }
+    if t == "blockquote" {
+        hp_flush(mut rd)
+        let outer = rd.quote
+        rd.quote = if rd.quote < 8u64 { rd.quote + 1u64 } else { 8u64 }
+        rd.cur = hp_fresh_block(.Paragraph, rd.quote, true)
+        for c in node.children {
+            hp_walk(mut rd, c, style)
+        }
+        hp_flush(mut rd)
+        rd.quote = outer
+        rd.cur = hp_fresh_block(.Paragraph, rd.quote, false)
+        return
+    }
+    if t == "figcaption" {
+        hp_flush(mut rd)
+        rd.cur = hp_fresh_block(.Paragraph, rd.quote, true)
+        let em_s = style.clone()
+        em_s.s.italic = true
+        for c in node.children {
+            hp_walk(mut rd, c, em_s)
+        }
+        hp_flush(mut rd)
+        rd.cur.closed = true
+        rd.cur.joins_text = false
+        return
+    }
+    if t == "summary" {
+        hp_flush(mut rd)
+        rd.cur = hp_fresh_block(.Paragraph, rd.quote, true)
+        let b_s = style.clone()
+        b_s.s.bold = true
+        for c in node.children {
+            hp_walk(mut rd, c, b_s)
+        }
+        hp_flush(mut rd)
+        rd.cur.closed = true
+        rd.cur.joins_text = false
+        return
+    }
+    if idx != 0u64 && hp_is_paragraph_like(t) {
+        if rd.cur.kind is .Item && !rd.cur.closed && !hp_has_content(rd.cur) {
+            let inner = hp_node_style(node, style)
+            for c in node.children {
+                hp_walk(mut rd, c, inner)
+            }
+            return
+        }
+        let margins = t == "p"
+        let pblk = hp_fresh_block(.Paragraph, rd.quote, margins)
+        if t == "p" || t == "div" {
+            let has_blk_child = for c in node.children {
+                if !rd.nodes[c].is_text && hp_starts_block(rd.nodes[c].name) {
+                    break true
+                }
+            } else {
+                false
+            }
+            pblk.explicit_empty = !has_blk_child
+        }
+        hp_flush(mut rd)
+        rd.cur = pblk
+        let inner = hp_node_style(node, style)
+        for c in node.children {
+            hp_walk(mut rd, c, inner)
+        }
+        rd.cur.closed = true
+        rd.cur.joins_text = t == "div" || t == "center" || hp_is_html5_section(t)
+        return
+    }
+    let inner = if idx == 0u64 { style } else { hp_node_style(node, style) }
+    for c in node.children {
+        hp_walk(mut rd, c, inner)
+    }
+}
+
+priv fn hp_collect_table_rows(nodes: [HpNode], idx: u64, mut out: Vec<u64>) {
+    let node = nodes[idx].clone()
+    for c in node.children {
+        let child = nodes[c].clone()
+        if !child.is_text {
+            if child.name == "tr" {
+                out.push(c)
+            } else if child.name == "thead" || child.name == "tbody" || child.name == "tfoot" {
+                hp_collect_table_rows(nodes, c, mut out)
+            }
+        }
+    }
+}
+
+priv fn hp_walk_table(mut rd: HpReader, idx: u64, style: HpRunStyle) {
+    hp_flush(mut rd)
+    let tr_indices: Vec<u64> = []
+    hp_collect_table_rows(rd.nodes.view_of(), idx, mut tr_indices)
+    let rows_cells: Vec<Vec<Vec<Vec<HpRun>>>> = []
+    let max_cols = 0u64
+    for tr_i in tr_indices {
+        let tr_node = rd.nodes[tr_i].clone()
+        let row_vec: Vec<Vec<Vec<HpRun>>> = []
+        for c in tr_node.children {
+            let cell = rd.nodes[c].clone()
+            if cell.is_text || (cell.name != "td" && cell.name != "th") {
+                continue
+            }
+            let saved_in_cell = rd.in_cell
+            let saved_paras = rd.cell_paras.clone()
+            let saved_cur = rd.cur.clone()
+            rd.in_cell = true
+            rd.cell_paras = []
+            rd.cur = hp_fresh_block(.Paragraph, rd.quote, false)
+            let inner = hp_node_style(cell, style)
+            for k in cell.children {
+                hp_walk(mut rd, k, inner)
+            }
+            hp_flush(mut rd)
+            let paras = rd.cell_paras.clone()
+            rd.in_cell = saved_in_cell
+            rd.cell_paras = saved_paras
+            rd.cur = saved_cur
+            row_vec.push(move paras)
+        }
+        if row_vec.len() > max_cols {
+            max_cols = row_vec.len()
+        }
+        rows_cells.push(move row_vec)
+    }
+    if rows_cells.is_empty() || max_cols == 0u64 {
+        rd.cur = hp_fresh_block(.Paragraph, rd.quote, false)
+        return
+    }
+    let out_lines: Vec<str> = []
+    for r in 0..rows_cells.len() {
+        let row_b = std.text.Builder.with_capacity(64u64)
+        row_b.push_str("|")
+        for c in 0..max_cols {
+            let cell_txt = ""
+            if c < rows_cells[r].len() {
+                for pi in 0..rows_cells[r][c].len() {
+                    let runs = rows_cells[r][c][pi].clone()
+                    if r == 0u64 {
+                        for ri in 0..runs.len() {
+                            runs[ri].style.s.bold = false
+                        }
+                    }
+                    let (raw_p, _) = hp_render_runs(mut runs, rd.images.view_of(), mut rd.dropped_images)
+                    let part = canon_trim(canon_qr_one_line_title(raw_p))
+                    if !part.is_empty() {
+                        if !cell_txt.is_empty() {
+                            cell_txt = "${cell_txt} ${part}"
+                        } else {
+                            cell_txt = part
+                        }
+                    }
+                }
+            }
+            // Escape `|` as `\|`
+            let esc_b = std.bytes.Bytes.with_capacity(cell_txt.len())
+            let cb: [u8] = cell_txt
+            for ci in 0..cb.len() {
+                if cb[ci] == 124u8 {
+                    esc_b.push_str("\\|")
+                } else {
+                    esc_b.push_byte(cb[ci])
+                }
+            }
+            let safe_cell = esc_b.to_str() ?? ""
+            row_b.push_str(" ${safe_cell} |")
+        }
+        out_lines.push(row_b.finish())
+        if r == 0u64 {
+            let sep_b = std.text.Builder.with_capacity(max_cols * 6u64 + 2u64)
+            sep_b.push_str("|")
+            for _c in 0..max_cols {
+                sep_b.push_str(" --- |")
+            }
+            out_lines.push(sep_b.finish())
+        }
+    }
+    rd.blocks.push(HpOutBlock {
+        kind: .Table
+        lines: out_lines
+        quote: 0u64
+        tight_top: false
+        tight_bottom: false
+        lang: ""
+    })
+    rd.cur = hp_fresh_block(.Paragraph, rd.quote, false)
+}
+
+@derive(Eq, Show)
+priv struct HpMdLine {
+    text: str
+    is_code: bool
+}
+
+priv fn hp_repeat_char(ch: u8, count: u64) -> str {
+    let b = std.bytes.Bytes.with_capacity(count)
+    for _k in 0..count {
+        b.push_byte(ch)
+    }
+    b.to_str() ?? ""
+}
+
+priv fn hp_render_blocks(blocks: [HpOutBlock]) -> str {
+    let lines: Vec<HpMdLine> = []
+    let has_prev = false
+    let prev_kind: HpBlockKind = .Paragraph
+    let prev_quote = 0u64
+    let prev_tight_bottom = false
+    let pending_blank = false
+
+    for bi in 0..blocks.len() {
+        let b = blocks[bi].clone()
+        if b.kind is .Blank {
+            pending_blank = has_prev
+            continue
+        }
+        if has_prev {
+            let tight = !pending_blank
+                && ((prev_kind is .List && b.kind is .List)
+                    || (prev_kind is .Paragraph
+                        && b.kind is .Paragraph
+                        && prev_tight_bottom
+                        && b.tight_top
+                        && prev_quote == b.quote))
+            if !tight {
+                let sep_txt = if prev_quote > 0u64 && b.quote > 0u64 {
+                    let qm = if prev_quote < b.quote { prev_quote } else { b.quote }
+                    hp_repeat_char(62u8, qm)
+                } else {
+                    ""
+                }
+                lines.push(HpMdLine { text: sep_txt, is_code: false })
+            }
+        }
+        let prefix = if b.quote > 0u64 {
+            let qs = hp_repeat_char(62u8, b.quote)
+            "${qs} "
+        } else {
+            ""
+        }
+        let is_code = b.kind is .Code
+        let blines = b.lines.clone()
+        if is_code {
+            if blines.len() > 1u64 && blines[blines.len() - 1u64].is_empty() {
+                blines.truncate(blines.len() - 1u64)
+            }
+            let joined_code = std.text.join(blines, "\n")
+            let fence = canon_code_fence_for(joined_code)
+            let wrapped: Vec<str> = ["${fence}${b.lang}"]
+            for cl in blines {
+                wrapped.push(cl.clone())
+            }
+            wrapped.push(fence)
+            blines = wrapped
+        }
+        let cnt = blines.len()
+        for k in 0..cnt {
+            let l = blines[k]
+            let txt = if l.is_empty() && !prefix.is_empty() {
+                canon_trim(prefix)
+            } else {
+                "${prefix}${l}"
+            }
+            lines.push(HpMdLine { text: txt, is_code: is_code && k > 0u64 && k + 1u64 < cnt })
+        }
+        has_prev = true
+        prev_kind = b.kind
+        prev_quote = b.quote
+        prev_tight_bottom = b.tight_bottom
+        pending_blank = false
+    }
+
+    let out: Vec<str> = []
+    let last_blank = true
+    for li in 0..lines.len() {
+        let l = lines[li].clone()
+        if !l.is_code {
+            let lb: [u8] = l.text
+            let end = lb.len()
+            while end > 0u64 && (lb[end - 1u64] == 32u8 || lb[end - 1u64] == 9u8) {
+                end = end - 1u64
+            }
+            let t = canon_slice(l.text, 0u64, end)
+            if out.is_empty() {
+                t = canon_trim_start(t)
+            }
+            let blank = t.is_empty()
+            if blank && last_blank {
+                continue
+            }
+            last_blank = blank
+            out.push(t)
+        } else {
+            last_blank = false
+            out.push(l.text)
+        }
+    }
+    while !out.is_empty() && out[out.len() - 1u64].is_empty() {
+        out.truncate(out.len() - 1u64)
+    }
+    if out.is_empty() {
+        ""
+    } else {
+        std.text.join(out, "\n")
+    }
+}
+
+priv fn canon_pasted_html_to_markdown(html: str) -> (str, u64) {
+    // Filter out private-use markers that only we produce
+    let clean_buf = std.bytes.Bytes.with_capacity(html.len())
+    for cp in html.chars() {
+        if cp >= 0xE000u32 && cp <= 0xE003u32 {
+            continue
+        }
+        brulion_vault.push_codepoint(mut clean_buf, cp)
+    }
+    let clean_html = clean_buf.to_str() ?? ""
+    let nodes = hp_parse_dom(clean_html)
+    let rd = HpReader {
+        nodes
+        images: []
+        blocks: []
+        cur: hp_fresh_block(.Paragraph, 0u64, false)
+        quote: 0u64
+        lists: []
+        pre: false
+        pre_text: std.bytes.Bytes.with_capacity(64u64)
+        in_cell: false
+        cell_paras: []
+        dropped_images: 0u64
+    }
+    let root_style = HpRunStyle {
+        s: HpStyle { bold: false, italic: false, strike: false, code: false, highlight: false }
+        href: ""
+    }
+    hp_walk(mut rd, 0u64, root_style)
+    hp_flush(mut rd)
+    let md = hp_render_blocks(rd.blocks.view_of())
+    (md, rd.dropped_images)
+}
+
+/// Canonical `editor.pasteHtml` handler matching `rust/crates/brulion-app-shell/src/html_paste.rs`.
+priv fn canonical_paste_html_json(params_json: str) -> str {
+    let html = param_str_or(params_json, ["html", ""], "")
+    let text = param_str_or(params_json, ["text", ""], "")
+
+    if html.len() > CANON_MAX_PASTE_HTML_BYTES || text.len() > CANON_MAX_PASTE_HTML_BYTES {
+        return "{\"outcome\":\"tooLarge\",\"droppedImages\":0}"
+    }
+    if canon_is_own_html(html) {
+        return "{\"outcome\":\"ownCopy\",\"droppedImages\":0}"
+    }
+    if !canon_trim(text).is_empty() && canon_looks_like_markdown(text) {
+        return "{\"outcome\":\"textIsMarkdown\",\"droppedImages\":0}"
+    }
+
+    let (raw_md, dropped) = canon_pasted_html_to_markdown(html)
+    // Trim trailing `\n`s (exact match to `html_paste.rs` line 45)
+    let mb: [u8] = raw_md
+    let end = mb.len()
+    while end > 0u64 && mb[end - 1u64] == 10u8 {
+        end = end - 1u64
+    }
+    let md = canon_slice(raw_md, 0u64, end)
+    if canon_trim(md).is_empty() {
+        return "{\"outcome\":\"empty\",\"droppedImages\":${dropped}}"
+    }
+    if canon_same_words(canon_without_escapes(md), text) {
+        return "{\"outcome\":\"noStructure\",\"droppedImages\":${dropped}}"
+    }
+    let md_json = std.json.encode(md)
+    "{\"outcome\":\"converted\",\"markdown\":${md_json},\"droppedImages\":${dropped}}"
+}

@@ -1,0 +1,1302 @@
+namespace brulion_viz
+
+// =============================================================================
+// Shared Visualization Types, Limits, Nocny 2 / Papier 2 Theme Palettes,
+// SVG Scene IR, XML/XSS Escaping, Finite Number Formatting, and Geometry
+//
+// Zero ambient authority (`caps: []`), zero `std.crypto`, zero `std.Unsafe`.
+// =============================================================================
+
+pub const MAX_CHART_SPEC_BYTES: u64 = 10240u64
+pub const MAX_CHART_POINTS: u64 = 400u64
+pub const MAX_CHART_SERIES: u64 = 12u64
+pub const MAX_CHART_SLICES: u64 = 64u64
+pub const MAX_CHART_LABEL_LEN: u64 = 200u64
+pub const MAX_CHART_MAGNITUDE: f64 = 1.0e15
+pub const MIN_CHART_WIDTH: f64 = 200.0
+pub const MAX_CHART_WIDTH: f64 = 4000.0
+pub const MIN_CHART_HEIGHT: f64 = 160.0
+pub const MAX_CHART_HEIGHT: f64 = 4000.0
+
+pub const MAX_DIAGRAM_SOURCE_BYTES: u64 = 102400u64
+pub const MAX_DIAGRAM_NODES: u64 = 1000u64
+pub const MAX_DIAGRAM_EDGES: u64 = 3000u64
+pub const MAX_DIAGRAM_CLUSTERS: u64 = 200u64
+pub const MAX_DIAGRAM_NESTING: u64 = 16u64
+pub const MAX_DIAGRAM_PARTICIPANTS: u64 = 300u64
+pub const MAX_DIAGRAM_MESSAGES: u64 = 500u64
+pub const MAX_DIAGRAM_STATEMENTS: u64 = 2000u64
+pub const MAX_DIAGRAM_SLICES: u64 = 64u64
+pub const MAX_DIAGRAM_LABEL_LEN: u64 = 1000u64
+pub const MAX_SCENE_EXTENT: f64 = 50000.0
+
+pub const MAX_PICTURE_SPEC_BYTES: u64 = 16384u64
+pub const MAX_PICTURE_BYTES: u64 = 20971520u64
+pub const MAX_PICTURE_DIMENSION: u32 = 16384u32
+pub const MAX_PICTURE_SOURCES: u64 = 16u64
+pub const MAX_PICTURE_REDIRECTS: u32 = 5u32
+pub const PICTURE_TIMEOUT_MS: u64 = 30000u64
+
+pub const PI_F64: f64 = 3.14159265358979323846
+pub const LN10_F64: f64 = 2.30258509299404568402
+pub const SLICE_PALETTE_COUNT: u64 = 12u64
+
+/// Domain error returned by `brulion_viz` parsers, validators, solvers, and renderers.
+@derive(Eq, Show, std.Json)
+pub enum VizError {
+    Empty(str)
+    Syntax { line: u64, detail: str }
+    UnknownKey { line: u64, key: str }
+    InvalidType { line: u64, value: str }
+    InvalidValue { line: u64, detail: str }
+    InvalidSource { line: u64, detail: str }
+    SeveralSources { line: u64 }
+    UnknownDiagramType { line: u64, detail: str }
+    UnclosedBlock { line: u64 }
+    UnexpectedEnd { line: u64 }
+    NoValues(str)
+    NoPositiveValues(str)
+    TooLarge(str)
+    UnsafeUrl(str)
+    PrivateHostBlocked(str)
+    InvalidPath(str)
+    InvalidExtension(str)
+    InvalidDimension(str)
+    InvalidAspectRatio(str)
+    InvalidColor(str)
+    InvalidMedia(str)
+}
+
+// =============================================================================
+// 1. Geometry Primitives
+// =============================================================================
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct PointF {
+    pub x: f64
+    pub y: f64
+}
+
+pub fn PointF.new(x: f64, y: f64) -> PointF {
+    PointF { x, y }
+}
+
+pub fn PointF.add(p: PointF, other: PointF) -> PointF {
+    PointF { x: p.x + other.x, y: p.y + other.y }
+}
+
+pub fn PointF.sub(p: PointF, other: PointF) -> PointF {
+    PointF { x: p.x - other.x, y: p.y - other.y }
+}
+
+pub fn PointF.is_finite(p: PointF) -> bool {
+    p.x.is_finite() && p.y.is_finite()
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct SizeF {
+    pub width: f64
+    pub height: f64
+}
+
+pub fn SizeF.new(width: f64, height: f64) -> SizeF {
+    SizeF { width, height }
+}
+
+pub fn SizeF.is_finite_positive(s: SizeF) -> bool {
+    s.width.is_finite() && s.height.is_finite() && s.width > 0.0 && s.height > 0.0
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct RectF {
+    pub x: f64
+    pub y: f64
+    pub width: f64
+    pub height: f64
+}
+
+pub fn RectF.new(x: f64, y: f64, width: f64, height: f64) -> RectF {
+    RectF { x, y, width, height }
+}
+
+pub fn RectF.left(r: RectF) -> f64 {
+    r.x
+}
+
+pub fn RectF.top(r: RectF) -> f64 {
+    r.y
+}
+
+pub fn RectF.right(r: RectF) -> f64 {
+    r.x + r.width
+}
+
+pub fn RectF.bottom(r: RectF) -> f64 {
+    r.y + r.height
+}
+
+pub fn RectF.center(r: RectF) -> PointF {
+    PointF { x: r.x + r.width / 2.0, y: r.y + r.height / 2.0 }
+}
+
+pub fn RectF.is_finite(r: RectF) -> bool {
+    r.x.is_finite()
+        && r.y.is_finite()
+        && r.width.is_finite()
+        && r.height.is_finite()
+        && r.width >= 0.0
+        && r.height >= 0.0
+}
+
+/// True iff the open interiors of `r` and `other` overlap (strict non-empty overlap).
+pub fn RectF.intersects(r: RectF, other: RectF) -> bool {
+    let eps = 1e-6
+    r.x + eps < other.x + other.width
+        && other.x + eps < r.x + r.width
+        && r.y + eps < other.y + other.height
+        && other.y + eps < r.y + r.height
+}
+
+// =============================================================================
+// 2. Numeric, String, and XML/XSS Safety Helpers
+// =============================================================================
+
+pub fn ceil_f64(v: f64) -> f64 {
+    if !v.is_finite() {
+        return 0.0
+    }
+    0.0 - std.f64.floor(0.0 - v)
+}
+
+pub fn round_f64(v: f64) -> f64 {
+    if !v.is_finite() {
+        return 0.0
+    }
+    if v >= 0.0 {
+        std.f64.floor(v + 0.5)
+    } else {
+        0.0 - std.f64.floor(0.5 - v)
+    }
+}
+
+pub fn log10_f64(v: f64) -> f64 {
+    if !v.is_finite() || v <= 0.0 {
+        return 0.0
+    }
+    std.f64.ln(v) / LN10_F64
+}
+
+pub fn tan_f64(v: f64) -> f64 {
+    let c = std.f64.cos(v)
+    if std.f64.abs(c) < 1e-12 {
+        return 0.0
+    }
+    std.f64.sin(v) / c
+}
+
+/// True iff `v` is finite and within `[-MAX_CHART_MAGNITUDE, MAX_CHART_MAGNITUDE]`.
+pub fn is_valid_finite(v: f64) -> bool {
+    v.is_finite() && std.f64.abs(v) <= MAX_CHART_MAGNITUDE
+}
+
+pub fn is_ascii_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 11u8 || b == 12u8
+}
+
+pub fn slice_str(s: str, lo: u64, hi: u64) -> str {
+    let b: [u8] = s
+    if lo >= hi || lo >= b.len() {
+        return ""
+    }
+    let clamped_hi = if hi > b.len() { b.len() } else { hi }
+    let out = std.bytes.Bytes.with_capacity(clamped_hi - lo)
+    out.push_bytes(b[lo..clamped_hi])
+    out.to_str() ?? ""
+}
+
+pub fn to_ascii_lower(s: str) -> str {
+    let b: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch >= 65u8 && ch <= 90u8 {
+            out.push_byte(ch + 32u8)
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+pub fn fold_viz_key(s: str) -> str {
+    brulion_vault.fold_search(s.trim())
+}
+
+pub fn str_contains_ci(haystack: str, needle_lower: str) -> bool {
+    to_ascii_lower(haystack).contains(needle_lower)
+}
+
+/// Truncates `s` to at most `max_chars` Unicode scalar values, appending `"..."` if cut.
+pub fn cap_str(s: str, max_chars: u64) -> str {
+    if max_chars == 0u64 {
+        return ""
+    }
+    let count = 0u64
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let truncated = for cp in s.chars() {
+        if count >= max_chars {
+            break true
+        }
+        brulion_vault.push_codepoint(mut out, cp)
+        count = count + 1u64
+    } else {
+        false
+    }
+    if truncated {
+        out.push_str("...")
+    }
+    out.to_str() ?? ""
+}
+
+/// Splits text on `\n`, stripping trailing `\r` from each line.
+pub fn split_lines_lf(source: str) -> Vec<str> {
+    let parts = source.split("\n")
+    let out: Vec<str> = Vec.with_capacity(parts.len())
+    for i in 0..parts.len() {
+        let line = parts[i]
+        let b: [u8] = line
+        if b.len() > 0u64 && b[b.len() - 1u64] == 13u8 {
+            out.push(slice_str(line, 0u64, b.len() - 1u64))
+        } else {
+            out.push(line.clone())
+        }
+    }
+    out
+}
+
+/// Parses a finite `f64` from trimmed ASCII text; rejects `NaN`, `Inf`, and huge values.
+pub fn parse_f64_opt(raw: str) -> Option<f64> {
+    let t = raw.trim()
+    if t.is_empty() || t.len() > 64u64 {
+        return .None
+    }
+    let lo = to_ascii_lower(t)
+    if lo == "nan" || lo == "+nan" || lo == "-nan" || lo == "inf" || lo == "+inf" || lo == "-inf" || lo == "infinity" || lo == "+infinity" || lo == "-infinity" {
+        return .None
+    }
+    let v = try {
+        std.num.parse_f64(t)?
+    } catch {
+        std.Malformed { .. } => return .None
+    }
+    if v.is_finite() {
+        .Some(v)
+    } else {
+        .None
+    }
+}
+
+/// Parses a base-10 non-negative integer into `u32`.
+pub fn parse_u32_opt(raw: str) -> Option<u32> {
+    let t = raw.trim()
+    let b: [u8] = t
+    if b.len() == 0u64 || b.len() > 10u64 {
+        return .None
+    }
+    let acc = 0u64
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch < 48u8 || ch > 57u8 {
+            return .None
+        }
+        acc = acc * 10u64 + (ch - 48u8).to_u64()
+        if acc > 4294967295u64 {
+            return .None
+        }
+    }
+    .Some(acc.to_u32())
+}
+
+/// Formats a finite `f64` coordinate with at most 2 decimals, stripping trailing zeros, never `NaN`/`Inf`/`-0`.
+pub fn fmt_num(v: f64) -> str {
+    if !v.is_finite() {
+        return "0"
+    }
+    let clamped = std.f64.clamp(v, -1.0e12, 1.0e12)
+    let scaled_f = round_f64(clamped * 100.0)
+    let neg = scaled_f < 0.0
+    let abs_scaled = (if neg { 0.0 - scaled_f } else { scaled_f }).to_u64()
+    if abs_scaled == 0u64 {
+        return "0"
+    }
+    let whole = abs_scaled / 100u64
+    let frac = abs_scaled % 100u64
+    let out = std.text.Builder.with_capacity(24u64)
+    if neg {
+        out.push_byte(45u8)
+    }
+    out.push_u64(whole)
+    if frac != 0u64 {
+        out.push_byte(46u8)
+        if frac % 10u64 == 0u64 {
+            out.push_u64(frac / 10u64)
+        } else {
+            if frac < 10u64 {
+                out.push_byte(48u8)
+            }
+            out.push_u64(frac)
+        }
+    }
+    out.finish()
+}
+
+/// Formats a tick/axis numeric label cleanly (handles large numbers and decimals).
+pub fn fmt_axis_num(v: f64) -> str {
+    if !v.is_finite() {
+        return "0"
+    }
+    let av = std.f64.abs(v)
+    if av < 1e-11 {
+        return "0"
+    }
+    if av >= 1.0e9 {
+        let b = fmt_num(v / 1.0e9)
+        return "${b}G"
+    }
+    if av >= 1.0e6 {
+        let m = fmt_num(v / 1.0e6)
+        return "${m}M"
+    }
+    fmt_num(v)
+}
+
+/// XML-escapes text content (`&`, `<`, `>`, `"`, `'`) and strips XML-forbidden control characters
+/// (`< 0x20` except tab, plus `U+FFFE`/`U+FFFF`).
+pub fn xml_escape(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 16u64)
+    for cp in s.chars() {
+        if cp == 0xFFFEu32 || cp == 0xFFFFu32 || (cp < 0x20u32 && cp != 0x09u32) {
+            // Strip forbidden XML 1.0 control characters.
+        } else if cp == 38u32 {
+            out.push_str("&amp;")
+        } else if cp == 60u32 {
+            out.push_str("&lt;")
+        } else if cp == 62u32 {
+            out.push_str("&gt;")
+        } else if cp == 34u32 {
+            out.push_str("&quot;")
+        } else if cp == 39u32 {
+            out.push_str("&apos;")
+        } else {
+            brulion_vault.push_codepoint(mut out, cp)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// XML-escapes an attribute value (also collapses newlines/tabs to spaces).
+pub fn xml_escape_attr(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 16u64)
+    for cp in s.chars() {
+        if cp == 10u32 || cp == 13u32 || cp == 9u32 {
+            out.push_byte(32u8)
+        } else if cp == 0xFFFEu32 || cp == 0xFFFFu32 || cp < 0x20u32 {
+            // Strip forbidden control chars.
+        } else if cp == 38u32 {
+            out.push_str("&amp;")
+        } else if cp == 60u32 {
+            out.push_str("&lt;")
+        } else if cp == 62u32 {
+            out.push_str("&gt;")
+        } else if cp == 34u32 {
+            out.push_str("&quot;")
+        } else if cp == 39u32 {
+            out.push_str("&apos;")
+        } else {
+            brulion_vault.push_codepoint(mut out, cp)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Deterministic font-free width estimate for a single line of text at `font_size` px.
+pub fn approx_text_width(text: str, font_size: f64, bold: bool) -> f64 {
+    let fs = std.f64.clamp(if font_size.is_finite() { font_size } else { 13.0 }, 6.0, 120.0)
+    let scale = if bold { 1.07 } else { 1.0 }
+    let w = 0.0
+    for cp in text.chars() {
+        if cp == 32u32 {
+            w = w + fs * 0.32
+        } else if cp == 105u32 || cp == 108u32 || cp == 73u32 || cp == 46u32 || cp == 44u32 || cp == 58u32 || cp == 59u32 || cp == 33u32 || cp == 124u32 {
+            w = w + fs * 0.30
+        } else if cp == 109u32 || cp == 119u32 || cp == 77u32 || cp == 87u32 {
+            w = w + fs * 0.84
+        } else if cp >= 0x1100u32 {
+            // Wide / CJK / emoji glyph approximation.
+            w = w + fs * 0.96
+        } else if cp >= 65u32 && cp <= 90u32 {
+            w = w + fs * 0.68
+        } else {
+            w = w + fs * 0.56
+        }
+    }
+    w * scale
+}
+
+// =============================================================================
+// 3. Nocny 2 / Papier 2 Theme Integration (`brulion_ui_state`)
+// =============================================================================
+
+/// Visualization theme selection backed by `brulion_ui_state` canonical tokens.
+@derive(Eq, Show)
+pub enum VizTheme {
+    Nocny2
+    Papier2
+    Custom { dark: bool, surface: str, accent: brulion_ui_state.AccentPreset }
+}
+
+/// Resolved concrete hex palette for SVG charts, diagrams, and picture boxes.
+@derive(Eq, Show)
+pub struct VizPalette {
+    pub dark: bool
+    pub surface_name: str
+    pub bg: str
+    pub surface: str
+    pub elevated: str
+    pub fg: str
+    pub fg_muted: str
+    pub border: str
+    pub border_strong: str
+    pub accent: str
+    pub node_fill: str
+    pub node_stroke: str
+    pub node_text: str
+    pub line: str
+    pub line_text: str
+    pub label_bg: str
+    pub cluster_fill: str
+    pub cluster_stroke: str
+    pub cluster_text: str
+    pub note_fill: str
+    pub note_stroke: str
+    pub note_text: str
+    pub grid: str
+    pub slice_text: str
+    pub slice_stroke: str
+    pub slice_fills: Vec<str>
+    pub series_strokes: Vec<str>
+}
+
+priv fn lookup_palette_color(m: Map<str, str>, key: str, fallback: str) -> str {
+    let vals = m.values_view()
+    if m.index_of_str_opt(key) is .Some(idx) {
+        vals[idx].clone()
+    } else {
+        fallback.clone()
+    }
+}
+
+/// Linearly blends two `#rrggbb` colors by `t` in `[0.0, 1.0]`.
+pub fn mix_hex(a_hex: str, b_hex: str, t: f64) -> str {
+    let clamped = if t.is_finite() { std.f64.clamp(t, 0.0, 1.0) } else { 0.0 }
+    match brulion_ui_state.parse_hex_rgb(a_hex) {
+        .None => b_hex.clone()
+        .Some(a) => match brulion_ui_state.parse_hex_rgb(b_hex) {
+            .None => a_hex.clone()
+            .Some(b) => {
+                let blended = brulion_ui_state.composite_over(b, clamped, a)
+                brulion_ui_state.rgb_to_hex(blended)
+            }
+        }
+    }
+}
+
+/// Validates a user-supplied color (strict `#rgb`, `#rrggbb`, `#rrggbbaa`, or safe named accent),
+/// rejecting any CSS/XML injection (`url(...)`, quotes, `<`, `>`, `;`).
+pub fn validate_safe_color(raw: str) -> Option<str> {
+    let t = raw.trim()
+    if t.is_empty() || t.len() > 32u64 {
+        return .None
+    }
+    if brulion_ui_state.parse_hex_rgb(t) is .Some(rgb) {
+        return .Some(brulion_ui_state.rgb_to_hex(rgb))
+    }
+    let lo = to_ascii_lower(t)
+    let b: [u8] = lo
+    if b.len() == 9u64 && b[0u64] == 35u8 {
+        let all_hex = true
+        for i in 1u64..9u64 {
+            let ch = b[i]
+            let ok = (ch >= 48u8 && ch <= 57u8) || (ch >= 97u8 && ch <= 102u8)
+            if !ok {
+                all_hex = false
+            }
+        }
+        if all_hex {
+            return .Some(lo)
+        }
+        return .None
+    }
+    match lo {
+        "coral" => .Some("#ff7a66")
+        "red" => .Some("#e2574c")
+        "crimson" => .Some("#ff5d7a")
+        "blue" => .Some("#86b7ff")
+        "green" => .Some("#7fd1a8")
+        "teal" => .Some("#4ecdc4")
+        "violet" => .Some("#b9a2ff")
+        "amber" => .Some("#f2b33d")
+        "orange" => .Some("#f2a76b")
+        "gray" | "grey" => .Some("#8f95a3")
+        "white" => .Some("#ffffff")
+        "black" => .Some("#000000")
+        "none" | "transparent" => .Some("none")
+        _ => .None
+    }
+}
+
+/// Resolves a `VizTheme` directly from `brulion_ui_state` Nocny 2 / Papier 2 tokens.
+pub fn viz_palette(theme: VizTheme) -> VizPalette {
+    let resolved = match theme {
+        .Nocny2 => brulion_ui_state.nocny2_palette()
+        .Papier2 => brulion_ui_state.papier2_palette()
+        .Custom { dark, surface, accent } => {
+            let mode = if dark { brulion_ui_state.ThemeMode.Dark } else { brulion_ui_state.ThemeMode.Light }
+            brulion_ui_state.resolve_theme_palette(mode, surface, accent)
+        }
+    }
+    let dark = resolved.dark
+    let bg = lookup_palette_color(resolved.colors, "bg", if dark { "#000000" } else { "#fbfcfd" })
+    let surface = lookup_palette_color(resolved.colors, "bgSunken", if dark { "#141417" } else { "#f0f2f5" })
+    let elevated = lookup_palette_color(resolved.colors, "bgElevated", if dark { "#1c1c20" } else { "#ffffff" })
+    let fg = lookup_palette_color(resolved.colors, "fg", if dark { "#ededf0" } else { "#1f2430" })
+    let fg_muted = lookup_palette_color(resolved.colors, "fgMuted", if dark { "#a9a9b1" } else { "#4c5361" })
+    let border = lookup_palette_color(resolved.colors, "border", if dark { "#26262b" } else { "#d8dde4" })
+    let border_strong = lookup_palette_color(resolved.colors, "borderStrong", if dark { "#3a3a42" } else { "#c3c9d2" })
+    let accent = lookup_palette_color(resolved.colors, "accent", if dark { "#ff7a66" } else { "#b8461c" })
+    let amber = "#f2b33d"
+
+    let node_fill = mix_hex(elevated, accent, if dark { 0.16 } else { 0.10 })
+    let node_stroke = mix_hex(accent, fg, if dark { 0.18 } else { 0.28 })
+    let line = mix_hex(fg_muted, fg, 0.25)
+    let cluster_fill = surface.clone()
+    let cluster_stroke = mix_hex(border_strong, fg_muted, 0.20)
+    let note_fill = mix_hex(elevated, amber, if dark { 0.20 } else { 0.25 })
+    let note_stroke = if dark { mix_hex(amber, bg, 0.30) } else { mix_hex(amber, fg, 0.30) }
+    let grid = mix_hex(border, bg, 0.15)
+
+    // Nocny 2 (dark) and Papier 2 (light) 12-color categorical palettes anchored on Brulion accents.
+    let slice_fills: Vec<str> = if dark {
+        [
+            "#b85345", "#3b6e9e", "#2f7a52", "#6a5296",
+            "#8f6a1c", "#2a7676", "#9a5a26", "#8f4a6e",
+            "#66733a", "#4c566b", "#7d6a3f", "#4a6e4d"
+        ]
+    } else {
+        [
+            "#e89780", "#8fb8e6", "#8cd1a5", "#c1aee6",
+            "#f2c36b", "#7fcfcf", "#f0a970", "#e39dc4",
+            "#bfcc8e", "#aeb8cb", "#dbc590", "#9fc4a2"
+        ]
+    }
+    let series_strokes: Vec<str> = if dark {
+        [
+            "#ff7a66", "#86b7ff", "#7fd1a8", "#b9a2ff",
+            "#f2b33d", "#6fd0dc", "#f2a76b", "#ff8ea1",
+            "#c6d48c", "#a9a9b1", "#ddc78f", "#9bd8a9"
+        ]
+    } else {
+        [
+            "#b8461c", "#2a5fc0", "#1b7046", "#5f3fc9",
+            "#9a6400", "#09626e", "#b05c1c", "#c01f43",
+            "#5c6e1f", "#4c5361", "#856b26", "#2f6e49"
+        ]
+    }
+
+    VizPalette {
+        dark
+        surface_name: resolved.surface
+        bg
+        surface
+        elevated: elevated.clone()
+        fg: fg.clone()
+        fg_muted: fg_muted.clone()
+        border
+        border_strong
+        accent
+        node_fill
+        node_stroke
+        node_text: fg.clone()
+        line
+        line_text: fg.clone()
+        label_bg: elevated
+        cluster_fill
+        cluster_stroke
+        cluster_text: fg_muted
+        note_fill
+        note_stroke
+        note_text: fg
+        grid
+        slice_text: if dark { "#ededf0" } else { "#1f2430" }
+        slice_stroke: if dark { "#000000" } else { "#fbfcfd" }
+        slice_fills: move slice_fills
+        series_strokes: move series_strokes
+    }
+}
+
+pub fn palette_slice_fill(p: VizPalette, idx: u64) -> str {
+    let n = p.slice_fills.len()
+    if n == 0u64 {
+        return p.accent.clone()
+    }
+    p.slice_fills[idx % n].clone()
+}
+
+pub fn palette_series_stroke(p: VizPalette, idx: u64) -> str {
+    let n = p.series_strokes.len()
+    if n == 0u64 {
+        return p.accent.clone()
+    }
+    p.series_strokes[idx % n].clone()
+}
+
+// =============================================================================
+// 4. Shared SVG Scene IR and Safe Deterministic Serializer
+// =============================================================================
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum PathOpKind {
+    Move
+    Line
+    Cubic
+    Close
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct PathOp {
+    pub kind: PathOpKind
+    pub p: PointF
+    pub c1: PointF
+    pub c2: PointF
+}
+
+pub fn PathOp.move_to(p: PointF) -> PathOp {
+    let z = PointF { x: 0.0, y: 0.0 }
+    PathOp { kind: .Move, p, c1: z, c2: z }
+}
+
+pub fn PathOp.line_to(p: PointF) -> PathOp {
+    let z = PointF { x: 0.0, y: 0.0 }
+    PathOp { kind: .Line, p, c1: z, c2: z }
+}
+
+pub fn PathOp.cubic_to(c1: PointF, c2: PointF, p: PointF) -> PathOp {
+    PathOp { kind: .Cubic, p, c1, c2 }
+}
+
+pub fn PathOp.close() -> PathOp {
+    let z = PointF { x: 0.0, y: 0.0 }
+    PathOp { kind: .Close, p: z, c1: z, c2: z }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum StrokeDash {
+    Solid
+    Dotted
+    Dashed
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum TextAlign {
+    Left
+    Center
+    Right
+}
+
+@derive(Eq, Show)
+pub enum SceneItem {
+    Path {
+        ops: Vec<PathOp>
+        fill: str
+        stroke: str
+        stroke_width: f64
+        fill_opacity: f64
+        dash: StrokeDash
+    }
+    Rect {
+        rect: RectF
+        rx: f64
+        fill: str
+        stroke: str
+        stroke_width: f64
+        fill_opacity: f64
+    }
+    Circle {
+        cx: f64
+        cy: f64
+        r: f64
+        fill: str
+        stroke: str
+        stroke_width: f64
+    }
+    Line {
+        x1: f64
+        y1: f64
+        x2: f64
+        y2: f64
+        stroke: str
+        stroke_width: f64
+        dash: StrokeDash
+    }
+    Polygon {
+        points: Vec<PointF>
+        fill: str
+        stroke: str
+        stroke_width: f64
+    }
+    Text {
+        x: f64
+        y: f64
+        lines: Vec<str>
+        font_size: f64
+        line_height: f64
+        bold: bool
+        align: TextAlign
+        fill: str
+        bg_rect: Option<RectF>
+        bg_fill: str
+    }
+}
+
+@derive(Eq, Show)
+pub struct Scene {
+    pub width: f64
+    pub height: f64
+    pub title: str
+    pub bg: str
+    pub items: Vec<SceneItem>
+}
+
+/// Appends cubic Bezier segments approximating a circular arc from `a0` to `a1` (radians).
+pub fn append_arc(mut ops: Vec<PathOp>, c: PointF, r: f64, a0: f64, a1: f64) {
+    let span = a1 - a0
+    if !span.is_finite() || !r.is_finite() || r <= 0.0 {
+        return
+    }
+    let raw_segs = ceil_f64(std.f64.abs(span) / (PI_F64 / 2.0) - 1e-9)
+    let n = if raw_segs < 1.0 { 1u64 } else if raw_segs > 16.0 { 16u64 } else { raw_segs.to_u64() }
+    let step = span / n.to_f64()
+    let k = (4.0 / 3.0) * tan_f64(step / 4.0)
+    for i in 0..n {
+        let t0 = a0 + i.to_f64() * step
+        let t1 = t0 + step
+        let p0 = PointF { x: c.x + r * std.f64.cos(t0), y: c.y + r * std.f64.sin(t0) }
+        let p1 = PointF { x: c.x + r * std.f64.cos(t1), y: c.y + r * std.f64.sin(t1) }
+        let c1 = PointF {
+            x: p0.x - r * std.f64.sin(t0) * k
+            y: p0.y + r * std.f64.cos(t0) * k
+        }
+        let c2 = PointF {
+            x: p1.x + r * std.f64.sin(t1) * k
+            y: p1.y - r * std.f64.cos(t1) * k
+        }
+        ops.push(PathOp.cubic_to(c1, c2, p1))
+    }
+}
+
+/// Builds a closed arrowhead triangle pointing from `from` toward `tip`.
+pub fn arrow_head_points(from: PointF, tip: PointF, size: f64) -> Vec<PointF> {
+    let dx = tip.x - from.x
+    let dy = tip.y - from.y
+    let len = std.f64.sqrt(dx * dx + dy * dy)
+    if !len.is_finite() || len < 1e-6 {
+        return []
+    }
+    let ux = dx / len
+    let uy = dy / len
+    let px = 0.0 - uy
+    let py = ux
+    let base_x = tip.x - ux * size
+    let base_y = tip.y - uy * size
+    let half_w = size * 0.45
+    [
+        tip
+        PointF { x: base_x + px * half_w, y: base_y + py * half_w }
+        PointF { x: base_x - px * half_w, y: base_y - py * half_w }
+    ]
+}
+
+priv fn safe_svg_color(raw: str) -> str {
+    match validate_safe_color(raw) {
+        .Some(c) => c
+        .None => "none"
+    }
+}
+
+priv fn push_dash_attr(mut out: std.text.Builder, dash: StrokeDash) {
+    match dash {
+        .Solid => {}
+        .Dotted => out.push_str(" stroke-dasharray=\"2 3\"")
+        .Dashed => out.push_str(" stroke-dasharray=\"6 4\"")
+    }
+}
+
+priv fn push_path_data(mut out: std.text.Builder, ops: Vec<PathOp>) {
+    for i in 0..ops.len() {
+        if i > 0u64 {
+            out.push_byte(32u8)
+        }
+        let op = ops[i]
+        match op.kind {
+            .Move => {
+                out.push_byte(77u8)
+                out.push_str(fmt_num(op.p.x))
+                out.push_byte(32u8)
+                out.push_str(fmt_num(op.p.y))
+            }
+            .Line => {
+                out.push_byte(76u8)
+                out.push_str(fmt_num(op.p.x))
+                out.push_byte(32u8)
+                out.push_str(fmt_num(op.p.y))
+            }
+            .Cubic => {
+                out.push_byte(67u8)
+                out.push_str(fmt_num(op.c1.x))
+                out.push_byte(32u8)
+                out.push_str(fmt_num(op.c1.y))
+                out.push_byte(32u8)
+                out.push_str(fmt_num(op.c2.x))
+                out.push_byte(32u8)
+                out.push_str(fmt_num(op.c2.y))
+                out.push_byte(32u8)
+                out.push_str(fmt_num(op.p.x))
+                out.push_byte(32u8)
+                out.push_str(fmt_num(op.p.y))
+            }
+            .Close => out.push_byte(90u8)
+        }
+    }
+}
+
+/// Renders a `Scene` into deterministic, standalone, XML/XSS-safe SVG.
+///
+/// Safety guarantees:
+/// - Only emits `<svg>`, `<title>`, `<rect>`, `<path>`, `<circle>`, `<line>`, `<polygon>`, `<text>`.
+/// - Every color is validated via `validate_safe_color` (falls back to `"none"`).
+/// - Every coordinate is formatted via `fmt_num` (finite, no `NaN`/`Infinity`).
+/// - Every `<title>` and `<text>` node is escaped via `xml_escape`.
+/// - Zero `<script>`, `<foreignObject>`, `<iframe>`, `javascript:`, or `on*=` attributes.
+pub fn scene_to_svg(scene: Scene, theme: VizTheme) -> str {
+    let pal = viz_palette(theme)
+    let w = std.f64.clamp(if scene.width.is_finite() { ceil_f64(scene.width) } else { 320.0 }, 1.0, MAX_SCENE_EXTENT)
+    let h = std.f64.clamp(if scene.height.is_finite() { ceil_f64(scene.height) } else { 160.0 }, 1.0, MAX_SCENE_EXTENT)
+    let ws = fmt_num(w)
+    let hs = fmt_num(h)
+    let bg_color = if scene.bg.is_empty() { pal.bg.clone() } else { safe_svg_color(scene.bg) }
+    let title_text = if scene.title.is_empty() { "Brulion visualization" } else { scene.title }
+    let mode_attr = if pal.dark { "dark" } else { "light" }
+
+    let out = std.text.Builder.with_capacity(512u64 + scene.items.len() * 128u64)
+    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ")
+    out.push_str(ws)
+    out.push_byte(32u8)
+    out.push_str(hs)
+    out.push_str("\" width=\"")
+    out.push_str(ws)
+    out.push_str("\" height=\"")
+    out.push_str(hs)
+    out.push_str("\" role=\"img\" class=\"brulion-viz\" data-theme=\"")
+    out.push_str(xml_escape_attr(pal.surface_name))
+    out.push_str("\" data-mode=\"")
+    out.push_str(mode_attr)
+    out.push_str("\" font-family=\"Inter, system-ui, -apple-system, sans-serif\">\n<title>")
+    out.push_str(xml_escape(title_text))
+    out.push_str("</title>\n")
+
+    if bg_color != "none" {
+        out.push_str("<rect x=\"0\" y=\"0\" width=\"")
+        out.push_str(ws)
+        out.push_str("\" height=\"")
+        out.push_str(hs)
+        out.push_str("\" fill=\"")
+        out.push_str(bg_color)
+        out.push_str("\"/>\n")
+    }
+
+    for i in 0..scene.items.len() {
+        let item = scene.items[i]
+        match item {
+            .Path { ops, fill, stroke, stroke_width, fill_opacity, dash } => {
+                if !ops.is_empty() {
+                    let f = safe_svg_color(fill)
+                    let s = safe_svg_color(stroke)
+                    out.push_str("<path d=\"")
+                    push_path_data(mut out, ops)
+                    out.push_str("\" fill=\"")
+                    out.push_str(f)
+                    out.push_byte(34u8)
+                    if f != "none" && fill_opacity < 0.999 && fill_opacity > 0.0 {
+                        out.push_str(" fill-opacity=\"")
+                        out.push_str(fmt_num(std.f64.clamp(fill_opacity, 0.0, 1.0)))
+                        out.push_byte(34u8)
+                    }
+                    out.push_str(" stroke=\"")
+                    out.push_str(s)
+                    out.push_byte(34u8)
+                    if s != "none" {
+                        let sw = std.f64.clamp(if stroke_width.is_finite() { stroke_width } else { 1.0 }, 0.25, 24.0)
+                        out.push_str(" stroke-width=\"")
+                        out.push_str(fmt_num(sw))
+                        out.push_byte(34u8)
+                        push_dash_attr(mut out, dash)
+                        out.push_str(" stroke-linejoin=\"round\" stroke-linecap=\"round\"")
+                    }
+                    out.push_str("/>\n")
+                }
+            }
+            .Rect { rect, rx, fill, stroke, stroke_width, fill_opacity } => {
+                let f = safe_svg_color(fill)
+                let s = safe_svg_color(stroke)
+                out.push_str("<rect x=\"")
+                out.push_str(fmt_num(rect.x))
+                out.push_str("\" y=\"")
+                out.push_str(fmt_num(rect.y))
+                out.push_str("\" width=\"")
+                out.push_str(fmt_num(std.f64.max(rect.width, 0.0)))
+                out.push_str("\" height=\"")
+                out.push_str(fmt_num(std.f64.max(rect.height, 0.0)))
+                out.push_byte(34u8)
+                if rx.is_finite() && rx > 0.0 {
+                    out.push_str(" rx=\"")
+                    out.push_str(fmt_num(rx))
+                    out.push_byte(34u8)
+                }
+                out.push_str(" fill=\"")
+                out.push_str(f)
+                out.push_byte(34u8)
+                if f != "none" && fill_opacity < 0.999 && fill_opacity > 0.0 {
+                    out.push_str(" fill-opacity=\"")
+                    out.push_str(fmt_num(std.f64.clamp(fill_opacity, 0.0, 1.0)))
+                    out.push_byte(34u8)
+                }
+                out.push_str(" stroke=\"")
+                out.push_str(s)
+                out.push_byte(34u8)
+                if s != "none" {
+                    let sw = std.f64.clamp(if stroke_width.is_finite() { stroke_width } else { 1.0 }, 0.25, 24.0)
+                    out.push_str(" stroke-width=\"")
+                    out.push_str(fmt_num(sw))
+                    out.push_byte(34u8)
+                }
+                out.push_str("/>\n")
+            }
+            .Circle { cx, cy, r, fill, stroke, stroke_width } => {
+                let f = safe_svg_color(fill)
+                let s = safe_svg_color(stroke)
+                out.push_str("<circle cx=\"")
+                out.push_str(fmt_num(cx))
+                out.push_str("\" cy=\"")
+                out.push_str(fmt_num(cy))
+                out.push_str("\" r=\"")
+                out.push_str(fmt_num(std.f64.max(r, 0.0)))
+                out.push_str("\" fill=\"")
+                out.push_str(f)
+                out.push_str("\" stroke=\"")
+                out.push_str(s)
+                out.push_byte(34u8)
+                if s != "none" {
+                    let sw = std.f64.clamp(if stroke_width.is_finite() { stroke_width } else { 1.0 }, 0.25, 24.0)
+                    out.push_str(" stroke-width=\"")
+                    out.push_str(fmt_num(sw))
+                    out.push_byte(34u8)
+                }
+                out.push_str("/>\n")
+            }
+            .Line { x1, y1, x2, y2, stroke, stroke_width, dash } => {
+                let s = safe_svg_color(stroke)
+                let sw = std.f64.clamp(if stroke_width.is_finite() { stroke_width } else { 1.0 }, 0.25, 24.0)
+                out.push_str("<line x1=\"")
+                out.push_str(fmt_num(x1))
+                out.push_str("\" y1=\"")
+                out.push_str(fmt_num(y1))
+                out.push_str("\" x2=\"")
+                out.push_str(fmt_num(x2))
+                out.push_str("\" y2=\"")
+                out.push_str(fmt_num(y2))
+                out.push_str("\" stroke=\"")
+                out.push_str(s)
+                out.push_str("\" stroke-width=\"")
+                out.push_str(fmt_num(sw))
+                out.push_byte(34u8)
+                push_dash_attr(mut out, dash)
+                out.push_str(" stroke-linecap=\"round\"/>\n")
+            }
+            .Polygon { points, fill, stroke, stroke_width } => {
+                if !points.is_empty() {
+                    let f = safe_svg_color(fill)
+                    let s = safe_svg_color(stroke)
+                    out.push_str("<polygon points=\"")
+                    for j in 0..points.len() {
+                        if j > 0u64 {
+                            out.push_byte(32u8)
+                        }
+                        out.push_str(fmt_num(points[j].x))
+                        out.push_byte(44u8)
+                        out.push_str(fmt_num(points[j].y))
+                    }
+                    out.push_str("\" fill=\"")
+                    out.push_str(f)
+                    out.push_str("\" stroke=\"")
+                    out.push_str(s)
+                    out.push_byte(34u8)
+                    if s != "none" {
+                        let sw = std.f64.clamp(if stroke_width.is_finite() { stroke_width } else { 1.0 }, 0.25, 24.0)
+                        out.push_str(" stroke-width=\"")
+                        out.push_str(fmt_num(sw))
+                        out.push_byte(34u8)
+                    }
+                    out.push_str("/>\n")
+                }
+            }
+            .Text { x, y, lines, font_size, line_height, bold, align, fill, bg_rect, bg_fill } => {
+                if bg_rect is .Some(r) {
+                    let bf = safe_svg_color(bg_fill)
+                    if bf != "none" {
+                        out.push_str("<rect x=\"")
+                        out.push_str(fmt_num(r.x))
+                        out.push_str("\" y=\"")
+                        out.push_str(fmt_num(r.y))
+                        out.push_str("\" width=\"")
+                        out.push_str(fmt_num(std.f64.max(r.width, 0.0)))
+                        out.push_str("\" height=\"")
+                        out.push_str(fmt_num(std.f64.max(r.height, 0.0)))
+                        out.push_str("\" rx=\"3\" fill=\"")
+                        out.push_str(bf)
+                        out.push_str("\"/>\n")
+                    }
+                }
+                let tf = safe_svg_color(fill)
+                let anchor = match align {
+                    .Left => "start"
+                    .Center => "middle"
+                    .Right => "end"
+                }
+                let fs = std.f64.clamp(if font_size.is_finite() { font_size } else { 13.0 }, 6.0, 120.0)
+                let lh = std.f64.clamp(if line_height.is_finite() && line_height > 0.0 { line_height } else { fs * 1.3 }, 6.0, 200.0)
+                let total_h = lh * lines.len().to_f64()
+                let top_y = y - total_h / 2.0
+                for j in 0..lines.len() {
+                    let ln = lines[j]
+                    if !ln.is_empty() {
+                        out.push_str("<text x=\"")
+                        out.push_str(fmt_num(x))
+                        out.push_str("\" y=\"")
+                        out.push_str(fmt_num(top_y + (j.to_f64() + 0.5) * lh))
+                        out.push_str("\" font-size=\"")
+                        out.push_str(fmt_num(fs))
+                        out.push_str("\" text-anchor=\"")
+                        out.push_str(anchor)
+                        out.push_str("\" dominant-baseline=\"central\"")
+                        if bold {
+                            out.push_str(" font-weight=\"bold\"")
+                        }
+                        out.push_str(" fill=\"")
+                        out.push_str(tf)
+                        out.push_str("\">")
+                        out.push_str(xml_escape(ln))
+                        out.push_str("</text>\n")
+                    }
+                }
+            }
+        }
+    }
+
+    out.push_str("</svg>\n")
+    out.finish()
+}
+
+// =============================================================================
+// 5. Independent XSS / XML-Injection Static Verifier
+// =============================================================================
+
+priv fn is_allowed_svg_tag(tag_lower: str) -> bool {
+    tag_lower == "svg"
+        || tag_lower == "title"
+        || tag_lower == "rect"
+        || tag_lower == "path"
+        || tag_lower == "circle"
+        || tag_lower == "line"
+        || tag_lower == "polygon"
+        || tag_lower == "text"
+}
+
+priv fn is_allowed_picture_html_tag(tag_lower: str) -> bool {
+    tag_lower == "figure"
+        || tag_lower == "div"
+        || tag_lower == "picture"
+        || tag_lower == "source"
+        || tag_lower == "img"
+        || tag_lower == "figcaption"
+}
+
+priv fn verify_tag_attributes(tag_inner: str, attr_start: u64, is_svg: bool) -> bool {
+    let b: [u8] = tag_inner
+    let n = b.len()
+    let k = attr_start
+    while k < n {
+        while k < n && is_ascii_ws(b[k]) {
+            k = k + 1u64
+        }
+        if k >= n {
+            break
+        }
+        if b[k] == 47u8 {
+            // Self-closing `/` must be final byte of tag.
+            return k + 1u64 == n
+        }
+        // Parse attribute name up to `=`
+        let name_lo = k
+        while k < n && b[k] != 61u8 && !is_ascii_ws(b[k]) && b[k] != 47u8 {
+            k = k + 1u64
+        }
+        if k == name_lo || k >= n || b[k] != 61u8 {
+            // Reject valueless or malformed attributes.
+            return false
+        }
+        let attr_name = to_ascii_lower(slice_str(tag_inner, name_lo, k))
+        // Reject EVERY inline DOM event handler (`on*`) and link attributes (`href`, `xlink:href`).
+        if attr_name.starts_with("on") || attr_name == "href" || attr_name == "xlink:href" {
+            return false
+        }
+        k = k + 1u64
+        // Require double-quoted attribute value `"..."`
+        if k >= n || b[k] != 34u8 {
+            return false
+        }
+        k = k + 1u64
+        let val_lo = k
+        while k < n && b[k] != 34u8 {
+            let vc = b[k]
+            if vc == 60u8 || vc == 62u8 || vc == 39u8 || vc < 32u8 {
+                return false
+            }
+            k = k + 1u64
+        }
+        if k >= n || b[k] != 34u8 {
+            return false
+        }
+        let attr_val = slice_str(tag_inner, val_lo, k)
+        let val_lo_str = to_ascii_lower(attr_val)
+        k = k + 1u64
+
+        if is_svg && (attr_val.contains("NaN") || attr_val.contains("Infinity")) {
+            return false
+        }
+        // Active / URL / style / paint / media attributes must NEVER contain dangerous schemes or CSS expressions.
+        let is_inert_text_attr = !is_svg && attr_name == "alt"
+        if !is_inert_text_attr {
+            if val_lo_str.contains("javascript:")
+                || val_lo_str.contains("vbscript:")
+                || val_lo_str.contains("data:")
+                || val_lo_str.contains("expression(")
+                || val_lo_str.contains("url(")
+            {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// Independent attribute-level lexical XSS / XML safety validator for emitted SVG or picture HTML.
+/// Verifies:
+/// 1. Every `<...>` tag uses ONLY an allowlisted tag name (never `<script>`, `<foreignObject>`, `<iframe>`, etc.).
+/// 2. Every attribute is strictly double-quoted, with ZERO `on*` event handlers, ZERO `href`/`xlink:href`,
+///    ZERO unescaped `<`/`>`/`'`/control bytes, and ZERO `javascript:`/`vbscript:`/`data:`/`expression(`/`url(`
+///    in active/URL/style/paint attributes.
+/// 3. Outside tags (text nodes), ZERO raw `<`, `>`, `"`, or `'` characters exist.
+/// 4. For SVG, starts with `<svg `, ends with `</svg>\n`, and contains ZERO `NaN` or `Infinity`.
+priv fn verify_markup_xss_safe(doc: str, is_svg: bool) -> bool {
+    if is_svg {
+        if !doc.starts_with("<svg ") || !doc.ends_with("</svg>\n") {
+            return false
+        }
+    } else {
+        if !doc.starts_with("<figure ") || !doc.ends_with("</figure>\n") {
+            return false
+        }
+    }
+    let b: [u8] = doc
+    let i = 0u64
+    let n = b.len()
+    while i < n {
+        let ch = b[i]
+        if ch < 32u8 && ch != 10u8 && ch != 9u8 {
+            return false
+        }
+        if ch == 60u8 {
+            let j = i + 1u64
+            let in_q = false
+            while j < n {
+                let c = b[j]
+                if c == 34u8 {
+                    in_q = !in_q
+                } else if c == 60u8 {
+                    return false
+                } else if c == 62u8 && !in_q {
+                    break
+                }
+                j = j + 1u64
+            }
+            if j >= n || in_q {
+                return false
+            }
+            let tag_inner = slice_str(doc, i + 1u64, j)
+            let inner_b: [u8] = tag_inner
+            if inner_b.len() == 0u64 {
+                return false
+            }
+            let is_closing = inner_b[0u64] == 47u8
+            let name_start = if is_closing { 1u64 } else { 0u64 }
+            let name_end = name_start
+            while name_end < inner_b.len() && !is_ascii_ws(inner_b[name_end]) && inner_b[name_end] != 47u8 {
+                name_end = name_end + 1u64
+            }
+            let tag_name = to_ascii_lower(slice_str(tag_inner, name_start, name_end))
+            let ok_tag = if is_svg {
+                is_allowed_svg_tag(tag_name)
+            } else {
+                is_allowed_picture_html_tag(tag_name)
+            }
+            if !ok_tag {
+                return false
+            }
+            if is_closing {
+                if name_end != inner_b.len() {
+                    return false
+                }
+            } else if !verify_tag_attributes(tag_inner, name_end, is_svg) {
+                return false
+            }
+            i = j + 1u64
+        } else if ch == 62u8 || ch == 34u8 || ch == 39u8 {
+            // Raw unescaped '>', '"', or '\'' in text content!
+            return false
+        } else {
+            i = i + 1u64
+        }
+    }
+    true
+}
+
+/// Returns `true` iff `svg` is structurally well-formed, allowlist-only SVG with zero XSS vectors
+/// and zero non-finite coordinates.
+pub fn svg_is_xss_safe(svg: str) -> bool {
+    verify_markup_xss_safe(svg, true)
+}
+
+/// Returns `true` iff `html` is structurally well-formed, allowlist-only picture HTML with zero XSS vectors.
+pub fn html_is_xss_safe(html: str) -> bool {
+    verify_markup_xss_safe(html, false)
+}

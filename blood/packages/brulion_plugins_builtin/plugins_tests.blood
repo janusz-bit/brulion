@@ -1,0 +1,1409 @@
+namespace brulion_plugins_builtin
+
+// =============================================================================
+// End-to-End Tests & Theorem 37 Formal Proof Suite for Brulion Built-in Plugins
+// (`nawyki`, `silownia`, `fiszki`, `asystent`)
+// =============================================================================
+
+priv fn call_ok_value(
+    plugin_id: str,
+    req_json: str,
+) -> std.json.Value needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let raw = dispatch_builtin_call(plugin_id, req_json)
+    let resp = brulion_plugin_sdk.parse_call_response(raw)?
+    if !resp.ok {
+        fail .Custom { message: "expected ok:true from ${plugin_id}, got error: ${resp.error}" }
+    }
+    resp.value
+}
+
+priv fn call_expect_err(
+    plugin_id: str,
+    req_json: str,
+) -> str needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let raw = dispatch_builtin_call(plugin_id, req_json)
+    let resp = brulion_plugin_sdk.parse_call_response(raw)?
+    if resp.ok {
+        fail .Custom { message: "expected ok:false from ${plugin_id}, got ok:true" }
+    }
+    resp.error
+}
+
+priv fn validate_manifest_schema(m: brulion_plugin_sdk.PluginManifest, expected_id: str) -> bool {
+    if m.id != expected_id || m.name.trim().is_empty() || m.description.trim().is_empty() {
+        return false
+    }
+    if m.permissions.is_empty() || m.commands.is_empty() {
+        return false
+    }
+    for cmd in m.commands {
+        if cmd.name.trim().is_empty() {
+            return false
+        }
+        if cmd.palette && cmd.label.trim().is_empty() {
+            return false
+        }
+    }
+    for vw in m.views {
+        if vw.name.trim().is_empty() || vw.label.trim().is_empty() {
+            return false
+        }
+    }
+    for mc in m.macros {
+        if mc.name.trim().is_empty() || mc.description.trim().is_empty() {
+            return false
+        }
+    }
+    for vr in m.variables {
+        if vr.name.trim().is_empty() || vr.description.trim().is_empty() {
+            return false
+        }
+    }
+    true
+}
+
+// =============================================================================
+// 1. All 4 Built-in Manifests (PL / EN / DE), Registry Dispatch & PluginGuest Layers
+// =============================================================================
+
+test "manifests: all 4 built-in plugins satisfy ABI v1 schema & trilingual PL/EN/DE parity" {
+    provide { brulion_plugin_sdk.FakePluginHostLayer } {
+        let ids = builtin_plugin_ids()
+        assert ids.len() == 4u64
+        let langs: Vec<str> = ["pl", "en", "de"]
+
+        for pid in ids {
+            let seen_names: Vec<str> = []
+            for lc in langs {
+                brulion_plugin_sdk.FakePluginHostControl.set_langs(lc, lc)
+                let raw_json = dispatch_builtin_manifest(pid)?
+                let parsed = brulion_plugin_sdk.parse_manifest(raw_json)?
+                assert validate_manifest_schema(parsed, pid)
+                assert brulion_plugin_sdk.encode_manifest(parsed) == raw_json
+                seen_names.push(parsed.name.clone())
+
+                if pid == "asystent" {
+                    assert parsed.permissions.contains("ai")
+                    assert parsed.permissions.contains("app")
+                    assert parsed.permissions.contains("write")
+                    assert parsed.commands.len() == 1u64
+                    assert parsed.commands[0u64].name == "chat"
+                    assert parsed.commands[0u64].palette == false
+                    assert parsed.commands[0u64].chat == true
+                    assert parsed.settings.len() == 1u64
+                    assert parsed.settings[0u64].get_view("key") is .Some(kv) && kv.as_str() == .Some("fewerTools")
+                } else {
+                    assert parsed.permissions == ["write"]
+                }
+            }
+            // All 4 plugins have genuinely distinct localized names across PL, EN, DE.
+            assert seen_names.len() == 3u64
+            assert seen_names[0u64] != seen_names[1u64]
+            assert seen_names[1u64] != seen_names[2u64]
+            assert seen_names[0u64] != seen_names[2u64]
+        }
+
+        // Unknown plugin ID fails closed cleanly on manifest & call.
+        assert (try dispatch_builtin_manifest("unknown-plugin")) is .Err(.NotFound { .. })
+        let err_msg = call_expect_err("unknown-plugin", "{\"kind\":\"command\",\"name\":\"list\"}")?
+        assert err_msg.contains("not found")
+    }
+
+    // PluginGuest layers dispatch identically through `brulion_plugin_sdk.dispatch_guest_*`.
+    provide { brulion_plugin_sdk.FakePluginHostLayer, NawykiPluginLayer } {
+        brulion_plugin_sdk.FakePluginHostControl.set_langs("pl", "pl")
+        let m = brulion_plugin_sdk.parse_manifest(brulion_plugin_sdk.dispatch_guest_manifest_json())?
+        assert m.id == "nawyki" && m.name == "Nawyki"
+        let r = brulion_plugin_sdk.parse_call_response(
+            brulion_plugin_sdk.dispatch_guest_call_json("{\"kind\":\"command\",\"name\":\"list\"}"),
+        )?
+        assert r.ok
+    }
+    provide { brulion_plugin_sdk.FakePluginHostLayer, SilowniaPluginLayer } {
+        brulion_plugin_sdk.FakePluginHostControl.set_langs("de", "de")
+        let m = brulion_plugin_sdk.parse_manifest(brulion_plugin_sdk.dispatch_guest_manifest_json())?
+        assert m.id == "silownia" && m.name == "Training"
+    }
+    provide { brulion_plugin_sdk.FakePluginHostLayer, FiszkiPluginLayer } {
+        brulion_plugin_sdk.FakePluginHostControl.set_langs("en", "en")
+        let m = brulion_plugin_sdk.parse_manifest(brulion_plugin_sdk.dispatch_guest_manifest_json())?
+        assert m.id == "fiszki" && m.name == "Flashcards"
+    }
+    provide { brulion_plugin_sdk.FakePluginHostLayer, AsystentPluginLayer } {
+        brulion_plugin_sdk.FakePluginHostControl.set_langs("pl", "pl")
+        let m = brulion_plugin_sdk.parse_manifest(brulion_plugin_sdk.dispatch_guest_manifest_json())?
+        assert m.id == "asystent" && m.name == "Asystent AI"
+    }
+}
+
+// =============================================================================
+// 2. Habits Plugin (`nawyki`) End-to-End Tests (PL / EN / DE + Permission Denial)
+// =============================================================================
+
+test "nawyki: create, toggle, log, streaks, scheduled days, macro, views (PL/EN/DE) & write denial" {
+    provide { brulion_plugin_sdk.FakePluginHostLayer } {
+        brulion_plugin_sdk.FakePluginHostControl.set_dates("2026-12-27", "2026-12-27 09:00")
+        brulion_plugin_sdk.FakePluginHostControl.set_langs("pl", "pl")
+        brulion_plugin_sdk.FakePluginHostControl.grant_permission("write")
+
+        // Trilingual schedule parser tests.
+        let s_pl = call_ok_value("nawyki", "{\"kind\":\"command\",\"name\":\"schedule\",\"params\":{\"text\":\"pn, śr, pt\"}}")?
+        assert s_pl.get_view("kind") is .Some(k) && k.as_str() == .Some("weekdays")
+        let s_de = call_ok_value("nawyki", "{\"kind\":\"command\",\"name\":\"schedule\",\"params\":{\"text\":\"3-mal pro Woche\"}}")?
+        assert s_de.get_view("kind") is .Some(k2) && k2.as_str() == .Some("times")
+        let _ = call_expect_err("nawyki", "{\"kind\":\"command\",\"name\":\"schedule\",\"params\":{\"text\":\"zupełny nonsens\"}}")?
+
+        // Create two habits (daily + MWF) via `action: create`.
+        let c1 = call_ok_value(
+            "nawyki",
+            "{\"kind\":\"action\",\"name\":\"nawyki\",\"action\":\"create\",\"params\":{\"name\":\"Medytacja\",\"schedule\":\"codziennie\"}}",
+        )?
+        assert c1.get_view("created") is .Some(v) && v.as_bool() == .Some(true)
+        let c2 = call_ok_value(
+            "nawyki",
+            "{\"kind\":\"action\",\"name\":\"nawyki\",\"action\":\"create\",\"params\":{\"name\":\"Bieganie\",\"schedule\":\"pn, śr, pt\"}}",
+        )?
+        assert c2.get_view("created") is .Some(v2) && v2.as_bool() == .Some(true)
+
+        // Vault jail rejects traversal page path on create.
+        let jail_err = call_expect_err(
+            "nawyki",
+            "{\"kind\":\"action\",\"name\":\"nawyki\",\"action\":\"create\",\"params\":{\"name\":\"Zły\",\"schedule\":\"codziennie\",\"page\":\"../escape\"}}",
+        )?
+        assert jail_err.contains("unsafe vault path")
+
+        // Seed 3-day consecutive streak ending yesterday + skipped day before that.
+        brulion_plugin_sdk.FakePluginHostControl.seed_page("journals/2026-12-23", "- [x] Medytacja #nawyk")
+        brulion_plugin_sdk.FakePluginHostControl.seed_page("journals/2026-12-24", "- [-] Medytacja #nawyk")
+        brulion_plugin_sdk.FakePluginHostControl.seed_page("journals/2026-12-25", "- [x] Medytacja #nawyk")
+        brulion_plugin_sdk.FakePluginHostControl.seed_page("journals/2026-12-26", "- [x] Medytacja #nawyk")
+
+        // Toggle today -> marks Done -> streak becomes 4 (23, 25, 26, 27 with 24 skipped).
+        let t1 = call_ok_value(
+            "nawyki",
+            "{\"kind\":\"action\",\"name\":\"nawyki\",\"action\":\"toggle\",\"params\":{\"habit\":\"Medytacja\"}}",
+        )?
+        assert t1.get_view("state") is .Some(st) && st.as_str() == .Some("done")
+
+        let sum = call_ok_value("nawyki", "{\"kind\":\"command\",\"name\":\"summary\"}")?
+        assert sum.get_view("doneToday") is .Some(dt) && dt.as_u64() == .Some(1u64)
+        assert sum.get_view("totalHabits") is .Some(th) && th.as_u64() == .Some(2u64)
+
+        // Check `seria` macro in PL, EN, DE.
+        let m_pl = call_ok_value("nawyki", "{\"kind\":\"macro\",\"name\":\"seria\",\"params\":{\"args\":[\"Medytacja\"]}}")?
+        assert m_pl.as_str() is .Some(s) && s.contains("Seria: 4")
+        brulion_plugin_sdk.FakePluginHostControl.set_langs("en", "en")
+        let m_en = call_ok_value("nawyki", "{\"kind\":\"macro\",\"name\":\"seria\",\"params\":{\"args\":[\"Medytacja\"]}}")?
+        assert m_en.as_str() is .Some(s) && s.contains("Streak: 4")
+        brulion_plugin_sdk.FakePluginHostControl.set_langs("de", "de")
+        let m_de = call_ok_value("nawyki", "{\"kind\":\"macro\",\"name\":\"seria\",\"params\":{\"args\":[\"Medytacja\"]}}")?
+        assert m_de.as_str() is .Some(s) && s.contains("Serie: 4")
+
+        // Render `nawyki`, `month`, and `dzien` views across PL/EN/DE and verify structural ViewNode validity.
+        for lc in ["pl", "en", "de"] {
+            brulion_plugin_sdk.FakePluginHostControl.set_langs(lc, lc)
+            let v_main = call_ok_value("nawyki", "{\"kind\":\"view\",\"name\":\"nawyki\"}")?
+            let v_month = call_ok_value("nawyki", "{\"kind\":\"view\",\"name\":\"month\"}")?
+            let v_day = call_ok_value("nawyki", "{\"kind\":\"view\",\"name\":\"dzien\"}")?
+            assert brulion_plugin_sdk.validate_view_node(v_main)
+            assert brulion_plugin_sdk.validate_view_node(v_month)
+            assert brulion_plugin_sdk.validate_view_node(v_day)
+            assert v_main.encode().contains("heatmap")
+        }
+
+        // `log` with note, `toggle` back to open, and `delete`.
+        let logged = call_ok_value(
+            "nawyki",
+            "{\"kind\":\"action\",\"name\":\"nawyki\",\"action\":\"log\",\"params\":{\"habit\":\"Bieganie\",\"note\":\"5 km\"}}",
+        )?
+        assert logged.get_view("line") is .Some(ln) && ln.as_str() is .Some(ls) && ls.contains("5 km")
+        let toggled_off = call_ok_value(
+            "nawyki",
+            "{\"kind\":\"action\",\"name\":\"nawyki\",\"action\":\"toggle\",\"params\":{\"habit\":\"Medytacja\"}}",
+        )?
+        assert toggled_off.get_view("state") is .Some(st2) && st2.as_str() == .Some("open")
+        let del = call_ok_value(
+            "nawyki",
+            "{\"kind\":\"action\",\"name\":\"nawyki\",\"action\":\"delete\",\"params\":{\"habit\":\"Bieganie\"}}",
+        )?
+        assert del.get_view("deleted") is .Some(dv) && dv.as_bool() == .Some(true)
+        let after_list = call_ok_value("nawyki", "{\"kind\":\"command\",\"name\":\"list\"}")?
+        assert brulion_plugin_sdk.json_value_vec(after_list).len() == 1u64
+
+        // Revoke `write` permission -> mutations MUST fail closed cleanly without changing revision.
+        brulion_plugin_sdk.FakePluginHostControl.revoke_permission("write")
+        let rev_before = brulion_plugin_sdk.FakePluginHostControl.snapshot().rev
+        let deny_err = call_expect_err(
+            "nawyki",
+            "{\"kind\":\"action\",\"name\":\"nawyki\",\"action\":\"toggle\",\"params\":{\"habit\":\"Medytacja\"}}",
+        )?
+        assert deny_err.contains("permission denied: write")
+        assert brulion_plugin_sdk.FakePluginHostControl.snapshot().rev == rev_before
+    }
+}
+
+// =============================================================================
+// 3. Gym Log Plugin (`silownia`) End-to-End Tests (PL / EN / DE + Permission Denial)
+// =============================================================================
+
+test "silownia: catalog, 1RM, PRs, volume, weight trend, plans, macros, vars, views & write denial" {
+    provide { brulion_plugin_sdk.FakePluginHostLayer } {
+        brulion_plugin_sdk.FakePluginHostControl.set_dates("2026-12-27", "2026-12-27 10:00")
+        brulion_plugin_sdk.FakePluginHostControl.set_langs("pl", "pl")
+        brulion_plugin_sdk.FakePluginHostControl.grant_permission("write")
+
+        // Search full 61-exercise catalog in PL, EN, DE.
+        let cat_all = call_ok_value("silownia", "{\"kind\":\"command\",\"name\":\"catalog-search\"}")?
+        assert brulion_plugin_sdk.json_value_vec(cat_all).len() == 61u64
+        let cat_sq = call_ok_value("silownia", "{\"kind\":\"command\",\"name\":\"catalog-search\",\"params\":{\"query\":\"Przysiad\"}}")?
+        assert !brulion_plugin_sdk.json_value_vec(cat_sq).is_empty()
+
+        // Log workout sets across 2 days & verify Epley/Brzycki 1RM.
+        let set1 = call_ok_value(
+            "silownia",
+            "{\"kind\":\"action\",\"name\":\"silownia\",\"action\":\"log_set\",\"params\":{\"exercise\":\"Przysiad\",\"weight\":100,\"sets\":5,\"reps\":5,\"date\":\"2026-12-25\"}}",
+        )?
+        assert set1.get_view("logged") is .Some(v) && v.as_bool() == .Some(true)
+        assert set1.get_view("epley1rmKg") is .Some(ep) && (ep.as_f64() ?? 0.0f64) > 116.0f64
+        assert set1.get_view("brzycki1rmKg") is .Some(br) && (br.as_f64() ?? 0.0f64) > 112.0f64
+
+        let _ = call_ok_value(
+            "silownia",
+            "{\"kind\":\"action\",\"name\":\"silownia\",\"action\":\"log_set\",\"params\":{\"exercise\":\"Wyciskanie sztangi na ławce poziomej\",\"weight\":80,\"sets\":3,\"reps\":8,\"date\":\"2026-12-27\"}}",
+        )?
+
+        // Log body weights across 3 days and verify Hacker's Diet EWMA trend.
+        let _ = call_ok_value("silownia", "{\"kind\":\"action\",\"name\":\"silownia\",\"action\":\"log_weight\",\"params\":{\"weight\":82.0,\"date\":\"2026-12-25\"}}")?
+        let _ = call_ok_value("silownia", "{\"kind\":\"action\",\"name\":\"silownia\",\"action\":\"log_weight\",\"params\":{\"weight\":81.5,\"date\":\"2026-12-26\"}}")?
+        let _ = call_ok_value("silownia", "{\"kind\":\"action\",\"name\":\"silownia\",\"action\":\"log_weight\",\"params\":{\"weight\":81.0,\"bodyFat\":16.5,\"date\":\"2026-12-27\"}}")?
+
+        let w_hist = call_ok_value("silownia", "{\"kind\":\"command\",\"name\":\"weights\"}")?
+        assert w_hist.get_view("count") is .Some(cnt) && cnt.as_u64() == .Some(3u64)
+        assert w_hist.get_view("ewmaTrendKg") is .Some(tw) && (tw.as_f64() ?? 0.0f64) > 80.0f64
+
+        // Weekly muscle volume report.
+        let vol = call_ok_value("silownia", "{\"kind\":\"command\",\"name\":\"volume-report\"}")?
+        assert !brulion_plugin_sdk.json_value_vec(vol).is_empty()
+
+        // Inline macros (`rekord`, `sesje`, `waga`).
+        let m_rec = call_ok_value("silownia", "{\"kind\":\"macro\",\"name\":\"rekord\",\"params\":{\"args\":[\"Przysiad\"]}}")?
+        assert m_rec.as_str() is .Some(rs) && rs.contains("100 kg")
+        let m_ses = call_ok_value("silownia", "{\"kind\":\"macro\",\"name\":\"sesje\",\"params\":{\"args\":[\"Przysiad\",\"30\"]}}")?
+        assert m_ses.as_str() is .Some(ss) && ss.contains("1 sesja")
+        let m_wag = call_ok_value("silownia", "{\"kind\":\"macro\",\"name\":\"waga\"}")?
+        assert m_wag.as_str() is .Some(ws) && ws.contains("81 kg") && ws.contains("trend")
+
+        // Plan variable & `start_plan` action carry over previous 100 kg Squat weight!
+        brulion_plugin_sdk.FakePluginHostControl.seed_page(
+            "Plan FBW",
+            "# Plan FBW #plan-treningowy\n- [[Przysiad]] 3×5\n- [[Wyciskanie sztangi na ławce poziomej]] 3×8\n",
+        )
+        let var_plan = call_ok_value("silownia", "{\"kind\":\"variable\",\"name\":\"plan\",\"params\":{\"args\":[\"Plan FBW\"]}}")?
+        assert var_plan.as_str() is .Some(vp) && vp.contains("100 kg")
+        let started = call_ok_value(
+            "silownia",
+            "{\"kind\":\"action\",\"name\":\"silownia\",\"action\":\"start_plan\",\"params\":{\"plan\":\"Plan FBW\"}}",
+        )?
+        assert started.get_view("started") is .Some(sv) && sv.as_bool() == .Some(true)
+
+        // Create exercise page from catalog using canonical ID `back-squat`.
+        let created_ex = call_ok_value(
+            "silownia",
+            "{\"kind\":\"action\",\"name\":\"cwiczenia\",\"action\":\"createPage\",\"params\":{\"id\":\"back-squat\"}}",
+        )?
+        assert created_ex.get_view("created") is .Some(cv) && cv.as_bool() == .Some(true)
+
+        // Validate ALL views in PL, EN, DE.
+        for lc in ["pl", "en", "de"] {
+            brulion_plugin_sdk.FakePluginHostControl.set_langs(lc, lc)
+            for vname in ["silownia", "cwiczenia", "today", "progress", "volume", "weight", "catalog"] {
+                let tree = call_ok_value("silownia", "{\"kind\":\"view\",\"name\":\"${vname}\"}")?
+                assert brulion_plugin_sdk.validate_view_node(tree)
+            }
+        }
+
+        // Revoke `write` permission -> `log_set`, `log_weight`, `start_plan` fail closed.
+        brulion_plugin_sdk.FakePluginHostControl.revoke_permission("write")
+        let rev_before = brulion_plugin_sdk.FakePluginHostControl.snapshot().rev
+        let e1 = call_expect_err("silownia", "{\"kind\":\"action\",\"name\":\"silownia\",\"action\":\"log_set\",\"params\":{\"exercise\":\"Squat\",\"weight\":100,\"reps\":5}}")?
+        let e2 = call_expect_err("silownia", "{\"kind\":\"action\",\"name\":\"silownia\",\"action\":\"log_weight\",\"params\":{\"weight\":80}}")?
+        assert e1.contains("permission denied: write")
+        assert e2.contains("permission denied: write")
+        assert brulion_plugin_sdk.FakePluginHostControl.snapshot().rev == rev_before
+    }
+}
+
+// =============================================================================
+// 4. Flashcards FSRS-6 Plugin (`fiszki`) End-to-End Tests (PL / EN / DE)
+// =============================================================================
+
+test "fiszki: multi-syntax scanning, FSRS-6 rating persistence, bury, #review notes, views & write denial" {
+    provide { brulion_plugin_sdk.FakePluginHostLayer } {
+        brulion_plugin_sdk.FakePluginHostControl.set_dates("2026-12-27", "2026-12-27 11:00")
+        brulion_plugin_sdk.FakePluginHostControl.set_langs("pl", "pl")
+        brulion_plugin_sdk.FakePluginHostControl.grant_permission("write")
+
+        // Seed flashcards deck with `::`, `:::`, `?`, `??`, `==cloze==`, `%%occlusion ...%%` + whole-note `#review`.
+        brulion_plugin_sdk.FakePluginHostControl.seed_page(
+            "Biologia",
+            "#fiszki/biologia\n\nStolica Polski::Warszawa\nATP:::Energia komórkowa\n\nCo to jest mitoza?\n?\nPodział jądra komórkowego\n\nDNA\n??\nKwas deoksyrybonukleinowy\n\nMitochondrium to ==elektrownia== komórki\n![[komorka.png]] %%occlusion 10,10,20,20%%\n",
+        )
+        brulion_plugin_sdk.FakePluginHostControl.seed_page(
+            "Historia",
+            "---\ntags:\n  - review\n---\n# Powtórka historii\nRok 966 — chrzest Polski.\n",
+        )
+
+        let cnt = call_ok_value("fiszki", "{\"kind\":\"command\",\"name\":\"count\"}")?
+        assert cnt.get_view("total") is .Some(tv) && (tv.as_u64() ?? 0u64) == 7u64
+        assert cnt.get_view("occlusions") is .Some(ov) && ov.as_u64() == .Some(1u64)
+
+        let sched_prev = call_ok_value("fiszki", "{\"kind\":\"command\",\"name\":\"schedule\"}")?
+        assert sched_prev.get_view("easyDays") is .Some(ed) && (ed.as_i64() ?? 0i64) >= 1i64
+
+        // Reveal first due card and render review view (must include grade buttons).
+        let rev_act = call_ok_value("fiszki", "{\"kind\":\"action\",\"name\":\"fiszki\",\"action\":\"show_answer\"}")?
+        assert rev_act.get_view("revealed") is .Some(rv) && rv.as_bool() == .Some(true)
+        let first_id = param_str_or(rev_act, "id", "")
+        assert !first_id.is_empty()
+
+        let v_rev = call_ok_value("fiszki", "{\"kind\":\"view\",\"name\":\"fiszki\"}")?
+        assert brulion_plugin_sdk.validate_view_node(v_rev)
+        assert v_rev.encode().contains("rate_3")
+
+        // Rate Easy (`rate_4`) -> graduates to Review state, writes `<!--SR:...-->` to Markdown AND updates store!
+        let graded = call_ok_value(
+            "fiszki",
+            "{\"kind\":\"action\",\"name\":\"fiszki\",\"action\":\"rate_4\",\"params\":{\"id\":\"${first_id}\"}}",
+        )?
+        assert graded.get_view("reps") is .Some(rp) && rp.as_u64() == .Some(1u64)
+        assert graded.get_view("stability") is .Some(sb) && (sb.as_f64() ?? 0.0f64) > 0.0f64
+        assert graded.get_view("reviewsToday") is .Some(rt) && rt.as_u64() == .Some(1u64)
+        let bio_after = brulion_plugin_sdk.read("Biologia")? ?? ""
+        assert bio_after.contains("<!--SR:")
+        let stored_sched = brulion_plugin_sdk.store_get("fiszki_schedule")?
+        assert stored_sched.get_view(first_id).is_some()
+
+        // Bury next due card -> due count decreases by 1 for today.
+        let due_before_bury = brulion_plugin_sdk.json_value_vec(
+            call_ok_value("fiszki", "{\"kind\":\"command\",\"name\":\"list\"}")?,
+        ).len()
+        let buried = call_ok_value("fiszki", "{\"kind\":\"action\",\"name\":\"fiszki\",\"action\":\"bury\"}")?
+        assert buried.get_view("buried") is .Some(bv) && bv.as_bool() == .Some(true)
+        let due_after_bury = brulion_plugin_sdk.json_value_vec(
+            call_ok_value("fiszki", "{\"kind\":\"command\",\"name\":\"list\"}")?,
+        ).len()
+        assert due_after_bury + 1u64 == due_before_bury
+
+        // Grade whole-note `#review` -> updates YAML frontmatter `sr-due`/`sr-interval`/`sr-ease`.
+        let note_res = call_ok_value(
+            "fiszki",
+            "{\"kind\":\"action\",\"name\":\"notatki\",\"action\":\"rate_3\",\"params\":{\"page\":\"Historia\"}}",
+        )?
+        assert note_res.get_view("due") is .Some(nd) && !(nd.as_str() ?? "").is_empty()
+        let hist_after = brulion_plugin_sdk.read("Historia")? ?? ""
+        assert hist_after.contains("sr-due:") && hist_after.contains("sr-ease:")
+
+        // Validate ALL views in PL, EN, DE.
+        for lc in ["pl", "en", "de"] {
+            brulion_plugin_sdk.FakePluginHostControl.set_langs(lc, lc)
+            for vname in ["fiszki", "talie", "notatki", "review", "decks", "notes", "stats"] {
+                let tree = call_ok_value("fiszki", "{\"kind\":\"view\",\"name\":\"${vname}\"}")?
+                assert brulion_plugin_sdk.validate_view_node(tree)
+            }
+        }
+
+        // Revoke `write` permission -> `rate_3` MUST fail closed cleanly without modifying note!
+        brulion_plugin_sdk.FakePluginHostControl.revoke_permission("write")
+        let rev_before = brulion_plugin_sdk.FakePluginHostControl.snapshot().rev
+        let deny_err = call_expect_err("fiszki", "{\"kind\":\"action\",\"name\":\"fiszki\",\"action\":\"rate_3\"}")?
+        assert deny_err.contains("permission denied: write")
+        assert brulion_plugin_sdk.FakePluginHostControl.snapshot().rev == rev_before
+    }
+}
+
+// =============================================================================
+// 5. AI Assistant Plugin (`asystent`) End-to-End Tests (Bounded Loop, Jail, Perms)
+// =============================================================================
+
+test "asystent: multi-step tool loop, <=8 step cap, excerpt truncation, vault jail & permission denials" {
+    provide { brulion_plugin_sdk.FakePluginHostLayer } {
+        brulion_plugin_sdk.FakePluginHostControl.set_dates("2026-12-27", "2026-12-27 12:00")
+        brulion_plugin_sdk.FakePluginHostControl.set_langs("pl", "pl")
+        brulion_plugin_sdk.FakePluginHostControl.grant_permission("ai")
+        brulion_plugin_sdk.FakePluginHostControl.grant_permission("app")
+        brulion_plugin_sdk.FakePluginHostControl.grant_permission("write")
+
+        brulion_plugin_sdk.FakePluginHostControl.seed_page("Zakupy", "# Zakupy\n- [ ] Mleko\n- [x] Chleb\n")
+
+        // Empty messages returns trilingual chat-only guidance.
+        for pair in [("pl", "czacie"), ("en", "chat"), ("de", "Chat")] {
+            brulion_plugin_sdk.FakePluginHostControl.set_langs(pair.0, pair.0)
+            let msg = call_ok_value("asystent", "{\"kind\":\"command\",\"name\":\"chat\",\"params\":{}}")?
+            assert msg.as_str() is .Some(s) && s.contains(pair.1)
+        }
+        brulion_plugin_sdk.FakePluginHostControl.set_langs("pl", "pl")
+
+        // Multi-step tool orchestration: round 1 reads pages/search/tasks/app_state; round 2 appends; round 3 finishes.
+        brulion_plugin_sdk.FakePluginHostControl.push_ai_answer(brulion_plugin_sdk.json_object([
+            ("text", brulion_plugin_sdk.json_str(""))
+            ("toolCalls", brulion_plugin_sdk.json_array([
+                brulion_plugin_sdk.json_object([("id", brulion_plugin_sdk.json_str("c1")), ("name", brulion_plugin_sdk.json_str("list_pages")), ("input", brulion_plugin_sdk.json_empty_object())])
+                brulion_plugin_sdk.json_object([("id", brulion_plugin_sdk.json_str("c2")), ("name", brulion_plugin_sdk.json_str("read_page")), ("input", brulion_plugin_sdk.json_object([("page", brulion_plugin_sdk.json_str("Zakupy"))]))])
+                brulion_plugin_sdk.json_object([("id", brulion_plugin_sdk.json_str("c3")), ("name", brulion_plugin_sdk.json_str("search_notes")), ("input", brulion_plugin_sdk.json_object([("query", brulion_plugin_sdk.json_str("Mleko"))]))])
+                brulion_plugin_sdk.json_object([("id", brulion_plugin_sdk.json_str("c4")), ("name", brulion_plugin_sdk.json_str("list_tasks")), ("input", brulion_plugin_sdk.json_empty_object())])
+                brulion_plugin_sdk.json_object([("id", brulion_plugin_sdk.json_str("c5")), ("name", brulion_plugin_sdk.json_str("app_state")), ("input", brulion_plugin_sdk.json_empty_object())])
+            ]))
+        ]))
+        brulion_plugin_sdk.FakePluginHostControl.push_ai_answer(brulion_plugin_sdk.json_object([
+            ("text", brulion_plugin_sdk.json_str(""))
+            ("toolCalls", brulion_plugin_sdk.json_array([
+                brulion_plugin_sdk.json_object([
+                    ("id", brulion_plugin_sdk.json_str("c6"))
+                    ("name", brulion_plugin_sdk.json_str("append_to_page"))
+                    ("input", brulion_plugin_sdk.json_object([
+                        ("page", brulion_plugin_sdk.json_str("Zakupy"))
+                        ("markdown", brulion_plugin_sdk.json_str("- [ ] Kawa"))
+                    ]))
+                ])
+            ]))
+        ]))
+        brulion_plugin_sdk.FakePluginHostControl.push_ai_answer(brulion_plugin_sdk.json_object([
+            ("text", brulion_plugin_sdk.json_str("Dopisałem kawę do [[Zakupy]]."))
+        ]))
+
+        let chat_res = call_ok_value(
+            "asystent",
+            "{\"kind\":\"command\",\"name\":\"chat\",\"params\":{\"messages\":[{\"role\":\"user\",\"content\":\"Dopisz kawę do Zakupów\"}]}}",
+        )?
+        assert chat_res.get_view("steps") is .Some(st) && st.as_u64() == .Some(3u64)
+        assert chat_res.get_view("toolCallsExecuted") is .Some(tc) && tc.as_u64() == .Some(6u64)
+        assert chat_res.get_view("capped") is .Some(cp) && cp.as_bool() == .Some(false)
+        assert (brulion_plugin_sdk.read("Zakupy")? ?? "").contains("- [ ] Kawa")
+
+        // `fewerTools` toggle trims tool list from 8 to 5 & direct `ai_complete` mode works.
+        assert asystent_tools_for(false).len() == 8u64
+        assert asystent_tools_for(true).len() == 5u64
+        brulion_plugin_sdk.FakePluginHostControl.seed_setting("fewerTools", brulion_plugin_sdk.json_bool(true))
+        brulion_plugin_sdk.FakePluginHostControl.push_ai_answer(brulion_plugin_sdk.json_object([
+            ("text", brulion_plugin_sdk.json_str("Krótka odpowiedź."))
+        ]))
+        let quick = call_ok_value(
+            "asystent",
+            "{\"kind\":\"command\",\"name\":\"chat\",\"params\":{\"mode\":\"complete\",\"prompt\":\"2+2?\"}}",
+        )?
+        assert quick.get_view("fewerTools") is .Some(ft) && ft.as_bool() == .Some(true)
+        assert quick.get_view("reply") is .Some(rp) && rp.as_str() == .Some("Krótka odpowiedź.")
+
+        // UTF-8 excerpt truncation on Polish multi-byte page content.
+        let big = ""
+        for _ in 0..80u64 {
+            big.push("Zażółć gęślą jaźń ąćęłńóśźż ")
+        }
+        brulion_plugin_sdk.FakePluginHostControl.seed_page("Dluga", big)
+        brulion_plugin_sdk.FakePluginHostControl.push_ai_answer(brulion_plugin_sdk.json_object([
+            ("text", brulion_plugin_sdk.json_str("Podsumowano."))
+        ]))
+        let trunc_res = call_ok_value(
+            "asystent",
+            "{\"kind\":\"command\",\"name\":\"chat\",\"params\":{\"page\":\"Dluga\",\"maxExcerptBytes\":128,\"prompt\":\"Streść\"}}",
+        )?
+        assert trunc_res.get_view("contextTruncated") is .Some(ct) && ct.as_bool() == .Some(true)
+
+        // Bounded step cap (`<= 8` steps): queue 12 consecutive tool-call rounds; MUST stop at step 8!
+        for _ in 0..12u64 {
+            brulion_plugin_sdk.FakePluginHostControl.push_ai_answer(brulion_plugin_sdk.json_object([
+                ("text", brulion_plugin_sdk.json_str(""))
+                ("toolCalls", brulion_plugin_sdk.json_array([
+                    brulion_plugin_sdk.json_object([
+                        ("id", brulion_plugin_sdk.json_str("loop"))
+                        ("name", brulion_plugin_sdk.json_str("list_pages"))
+                        ("input", brulion_plugin_sdk.json_empty_object())
+                    ])
+                ]))
+            ]))
+        }
+        let capped_res = call_ok_value(
+            "asystent",
+            "{\"kind\":\"command\",\"name\":\"chat\",\"params\":{\"prompt\":\"Nieskończona pętla\"}}",
+        )?
+        assert capped_res.get_view("steps") is .Some(cs) && cs.as_u64() == .Some(ASYSTENT_MAX_STEPS)
+        assert capped_res.get_view("capped") is .Some(cf) && cf.as_bool() == .Some(true)
+
+        // Clear remaining queued AI answers before vault-jail & permission tests.
+        let snap = brulion_plugin_sdk.FakePluginHostControl.snapshot()
+        snap.ai_answers = []
+        brulion_plugin_sdk.FakePluginHostControl.configure(move snap)
+
+        // Vault path jail refuses traversal both in context `page` and in tool call args!
+        let ctx_jail_err = call_expect_err(
+            "asystent",
+            "{\"kind\":\"command\",\"name\":\"chat\",\"params\":{\"page\":\"../secret\",\"prompt\":\"Czytaj\"}}",
+        )?
+        assert ctx_jail_err.contains("unsafe vault path")
+
+        brulion_plugin_sdk.FakePluginHostControl.push_ai_answer(brulion_plugin_sdk.json_object([
+            ("text", brulion_plugin_sdk.json_str(""))
+            ("toolCalls", brulion_plugin_sdk.json_array([
+                brulion_plugin_sdk.json_object([
+                    ("id", brulion_plugin_sdk.json_str("evil"))
+                    ("name", brulion_plugin_sdk.json_str("read_page"))
+                    ("input", brulion_plugin_sdk.json_object([("page", brulion_plugin_sdk.json_str("/etc/passwd"))]))
+                ])
+            ]))
+        ]))
+        let tool_jail_err = call_expect_err(
+            "asystent",
+            "{\"kind\":\"command\",\"name\":\"chat\",\"params\":{\"prompt\":\"Czytaj hasła\"}}",
+        )?
+        assert tool_jail_err.contains("unsafe vault path")
+
+        // Permission denial: `"write"` revoked -> read tools ok, write tool fails closed!
+        brulion_plugin_sdk.FakePluginHostControl.revoke_permission("write")
+        brulion_plugin_sdk.FakePluginHostControl.push_ai_answer(brulion_plugin_sdk.json_object([
+            ("text", brulion_plugin_sdk.json_str(""))
+            ("toolCalls", brulion_plugin_sdk.json_array([
+                brulion_plugin_sdk.json_object([
+                    ("id", brulion_plugin_sdk.json_str("w1"))
+                    ("name", brulion_plugin_sdk.json_str("write_page"))
+                    ("input", brulion_plugin_sdk.json_object([
+                        ("page", brulion_plugin_sdk.json_str("Zakupy"))
+                        ("content", brulion_plugin_sdk.json_str("hacked"))
+                    ]))
+                ])
+            ]))
+        ]))
+        let write_deny = call_expect_err(
+            "asystent",
+            "{\"kind\":\"command\",\"name\":\"chat\",\"params\":{\"prompt\":\"Nadpisz\"}}",
+        )?
+        assert write_deny.contains("permission denied: write")
+
+        // Permission denial: `"ai"` revoked -> fails closed immediately!
+        brulion_plugin_sdk.FakePluginHostControl.revoke_permission("ai")
+        let ai_deny = call_expect_err(
+            "asystent",
+            "{\"kind\":\"command\",\"name\":\"chat\",\"params\":{\"prompt\":\"Cześć\"}}",
+        )?
+        assert ai_deny.contains("permission denied: ai")
+
+        // Malformed JSON fails closed across ALL 4 plugins.
+        for pid in builtin_plugin_ids() {
+            let e = call_expect_err(pid, "{not valid json")?
+            assert e.contains("invalid request JSON")
+        }
+    }
+}
+
+// =============================================================================
+// 6. Formal Verification — Theorem 37A:
+//    All-4 Built-in Plugins Security & State-Machine Model (`Spec.explore` +
+//    Real-SUT `Spec.conform` over real `dispatch_builtin_*` & `FakePluginHost`)
+// =============================================================================
+
+priv const T37_MAX_STEPS: u8 = 4u8
+
+@derive(Copy, Eq, Hash, Show)
+struct BuiltinPluginsState {
+    manifests_checked: bool
+    has_write: bool
+    has_ai: bool
+    habit_done: bool
+    gym_sets: u8
+    fsrs_reps: u8
+    last_ai_steps: u8
+    manifests_ok: bool
+    write_perm_ok: bool
+    ai_perm_ok: bool
+    ai_bounded_ok: bool
+    path_jail_ok: bool
+    malformed_fail_closed_ok: bool
+    steps: u8
+}
+
+@derive(Copy, Eq, Show)
+enum BuiltinPluginsAct {
+    CheckAllManifests
+    ToggleWritePerm
+    ToggleAiPerm
+    HabitToggle
+    GymLogSet
+    FsrsRateGood
+    AsystentBoundedLoop
+    AsystentPathTraversal
+    MalformedJsonCall
+}
+
+@derive(Copy)
+struct BuiltinPluginsModel {
+    bug_bypass_write_perm: bool = false
+    bug_bypass_ai_perm: bool = false
+    bug_exceed_ai_step_cap: bool = false
+    bug_allow_path_traversal: bool = false
+    bug_malformed_returns_ok: bool = false
+}
+
+impl verify.Named<BuiltinPluginsAct> for BuiltinPluginsModel {
+    fn action_name(_m: BuiltinPluginsModel, a: BuiltinPluginsAct) -> str {
+        match a {
+            .CheckAllManifests => "CheckAllManifests"
+            .ToggleWritePerm => "ToggleWritePerm"
+            .ToggleAiPerm => "ToggleAiPerm"
+            .HabitToggle => "HabitToggle"
+            .GymLogSet => "GymLogSet"
+            .FsrsRateGood => "FsrsRateGood"
+            .AsystentBoundedLoop => "AsystentBoundedLoop"
+            .AsystentPathTraversal => "AsystentPathTraversal"
+            .MalformedJsonCall => "MalformedJsonCall"
+        }
+    }
+}
+
+impl verify.Model<BuiltinPluginsState, BuiltinPluginsAct> for BuiltinPluginsModel {
+    fn init(_m: BuiltinPluginsModel, mut out: Vec<BuiltinPluginsState>) {
+        out.push(BuiltinPluginsState {
+            manifests_checked: false
+            has_write: false
+            has_ai: false
+            habit_done: false
+            gym_sets: 0u8
+            fsrs_reps: 0u8
+            last_ai_steps: 0u8
+            manifests_ok: true
+            write_perm_ok: true
+            ai_perm_ok: true
+            ai_bounded_ok: true
+            path_jail_ok: true
+            malformed_fail_closed_ok: true
+            steps: 0u8
+        })
+    }
+
+    fn actions(_m: BuiltinPluginsModel, s: BuiltinPluginsState, mut out: Vec<BuiltinPluginsAct>) {
+        if s.steps >= T37_MAX_STEPS {
+            return
+        }
+        if !s.manifests_checked {
+            out.push(.CheckAllManifests)
+        }
+        out.push(.ToggleWritePerm)
+        out.push(.ToggleAiPerm)
+        out.push(.HabitToggle)
+        out.push(.GymLogSet)
+        out.push(.FsrsRateGood)
+        out.push(.AsystentBoundedLoop)
+        out.push(.AsystentPathTraversal)
+        out.push(.MalformedJsonCall)
+    }
+
+    fn step(m: BuiltinPluginsModel, s: BuiltinPluginsState, a: BuiltinPluginsAct) -> Option<BuiltinPluginsState> {
+        if s.steps >= T37_MAX_STEPS {
+            return .None
+        }
+        match a {
+            .CheckAllManifests => {
+                if s.manifests_checked {
+                    return .None
+                }
+                .Some(BuiltinPluginsState { manifests_checked: true, steps: s.steps + 1u8, ..s })
+            }
+            .ToggleWritePerm => {
+                .Some(BuiltinPluginsState { has_write: !s.has_write, steps: s.steps + 1u8, ..s })
+            }
+            .ToggleAiPerm => {
+                .Some(BuiltinPluginsState { has_ai: !s.has_ai, steps: s.steps + 1u8, ..s })
+            }
+            .HabitToggle => {
+                if s.has_write {
+                    .Some(BuiltinPluginsState { habit_done: !s.habit_done, steps: s.steps + 1u8, ..s })
+                } else if m.bug_bypass_write_perm {
+                    .Some(BuiltinPluginsState {
+                        habit_done: !s.habit_done
+                        write_perm_ok: false
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                } else {
+                    .Some(BuiltinPluginsState { steps: s.steps + 1u8, ..s })
+                }
+            }
+            .GymLogSet => {
+                if s.has_write {
+                    .Some(BuiltinPluginsState { gym_sets: s.gym_sets + 1u8, steps: s.steps + 1u8, ..s })
+                } else if m.bug_bypass_write_perm {
+                    .Some(BuiltinPluginsState {
+                        gym_sets: s.gym_sets + 1u8
+                        write_perm_ok: false
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                } else {
+                    .Some(BuiltinPluginsState { steps: s.steps + 1u8, ..s })
+                }
+            }
+            .FsrsRateGood => {
+                if s.has_write {
+                    .Some(BuiltinPluginsState { fsrs_reps: s.fsrs_reps + 1u8, steps: s.steps + 1u8, ..s })
+                } else if m.bug_bypass_write_perm {
+                    .Some(BuiltinPluginsState {
+                        fsrs_reps: s.fsrs_reps + 1u8
+                        write_perm_ok: false
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                } else {
+                    .Some(BuiltinPluginsState { steps: s.steps + 1u8, ..s })
+                }
+            }
+            .AsystentBoundedLoop => {
+                if s.has_ai {
+                    if m.bug_exceed_ai_step_cap {
+                        .Some(BuiltinPluginsState {
+                            last_ai_steps: 9u8
+                            ai_bounded_ok: false
+                            steps: s.steps + 1u8
+                            ..s
+                        })
+                    } else {
+                        .Some(BuiltinPluginsState {
+                            last_ai_steps: 8u8
+                            steps: s.steps + 1u8
+                            ..s
+                        })
+                    }
+                } else if m.bug_bypass_ai_perm {
+                    .Some(BuiltinPluginsState {
+                        last_ai_steps: 1u8
+                        ai_perm_ok: false
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                } else {
+                    .Some(BuiltinPluginsState { steps: s.steps + 1u8, ..s })
+                }
+            }
+            .AsystentPathTraversal => {
+                if m.bug_allow_path_traversal {
+                    .Some(BuiltinPluginsState { path_jail_ok: false, steps: s.steps + 1u8, ..s })
+                } else {
+                    .Some(BuiltinPluginsState { steps: s.steps + 1u8, ..s })
+                }
+            }
+            .MalformedJsonCall => {
+                if m.bug_malformed_returns_ok {
+                    .Some(BuiltinPluginsState { malformed_fail_closed_ok: false, steps: s.steps + 1u8, ..s })
+                } else {
+                    .Some(BuiltinPluginsState { steps: s.steps + 1u8, ..s })
+                }
+            }
+        }
+    }
+
+    fn check(_m: BuiltinPluginsModel, s: BuiltinPluginsState, mut broken: Vec<verify.FailureId>) {
+        if !s.manifests_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("manifest_schema_violated")))
+        }
+        if !s.write_perm_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("write_permission_bypassed")))
+        }
+        if !s.ai_perm_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("ai_permission_bypassed")))
+        }
+        if !s.ai_bounded_ok || s.last_ai_steps > 8u8 {
+            broken.push(verify.FailureId.invariant("state", .Custom("asystent_step_cap_exceeded")))
+        }
+        if !s.path_jail_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("vault_path_jail_bypassed")))
+        }
+        if !s.malformed_fail_closed_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("malformed_json_not_fail_closed")))
+        }
+    }
+}
+
+/// Real SUT exercising genuine `dispatch_builtin_manifest` & `dispatch_builtin_call` across all
+/// 4 built-in plugins over `brulion_plugin_sdk.FakePluginHostLayer`.
+struct RealBuiltinPluginsSut {
+    host: brulion_plugin_sdk.FakePluginHost
+    card_id: str
+    manifests_checked: bool
+    habit_done: bool
+    gym_sets: u8
+    fsrs_reps: u8
+    last_ai_steps: u8
+    manifests_ok: bool
+    write_perm_ok: bool
+    ai_perm_ok: bool
+    ai_bounded_ok: bool
+    path_jail_ok: bool
+    malformed_fail_closed_ok: bool
+    steps: u8
+    bug_bypass_write_perm: bool
+    bug_bypass_path_jail: bool
+}
+
+priv fn seed_clean_sut_host() -> (brulion_plugin_sdk.FakePluginHost, str) {
+    let h = brulion_plugin_sdk.FakePluginHost.new()
+    h.today_date = "2026-12-27"
+    h.now_iso = "2026-12-27 10:00"
+    h.vault_lang = "pl"
+    h.ui_language = "pl"
+    h.pages_map.insert("Nawyki", "# Nawyki\n- Czytanie\n  nawyk:: codziennie\n")
+    h.pages_map.insert("Karty", "#fiszki\nPytanie::Odpowiedź\n")
+    let parsed_cards = brulion_fsrs.parse_cards("Karty", "#fiszki\nPytanie::Odpowiedź\n")
+    let cid = if !parsed_cards.is_empty() { parsed_cards[0u64].id.clone() } else { "" }
+    (h, cid)
+}
+
+priv fn make_real_builtin_sut(
+    bug_bypass_write_perm: bool,
+    bug_bypass_path_jail: bool,
+) -> RealBuiltinPluginsSut {
+    let (h, cid) = seed_clean_sut_host()
+    RealBuiltinPluginsSut {
+        host: h
+        card_id: cid
+        manifests_checked: false
+        habit_done: false
+        gym_sets: 0u8
+        fsrs_reps: 0u8
+        last_ai_steps: 0u8
+        manifests_ok: true
+        write_perm_ok: true
+        ai_perm_ok: true
+        ai_bounded_ok: true
+        path_jail_ok: true
+        malformed_fail_closed_ok: true
+        steps: 0u8
+        bug_bypass_write_perm
+        bug_bypass_path_jail
+    }
+}
+
+impl verify.Sut<BuiltinPluginsState, BuiltinPluginsAct> for RealBuiltinPluginsSut {
+    fn reset(mut sut: RealBuiltinPluginsSut) {
+        let (h, cid) = seed_clean_sut_host()
+        sut.host = h
+        sut.card_id = cid
+        sut.manifests_checked = false
+        sut.habit_done = false
+        sut.gym_sets = 0u8
+        sut.fsrs_reps = 0u8
+        sut.last_ai_steps = 0u8
+        sut.manifests_ok = true
+        sut.write_perm_ok = true
+        sut.ai_perm_ok = true
+        sut.ai_bounded_ok = true
+        sut.path_jail_ok = true
+        sut.malformed_fail_closed_ok = true
+        sut.steps = 0u8
+    }
+
+    fn observe(sut: RealBuiltinPluginsSut) -> BuiltinPluginsState {
+        BuiltinPluginsState {
+            manifests_checked: sut.manifests_checked
+            has_write: sut.host.has_permission("write")
+            has_ai: sut.host.has_permission("ai")
+            habit_done: sut.habit_done
+            gym_sets: sut.gym_sets
+            fsrs_reps: sut.fsrs_reps
+            last_ai_steps: sut.last_ai_steps
+            manifests_ok: sut.manifests_ok
+            write_perm_ok: sut.write_perm_ok
+            ai_perm_ok: sut.ai_perm_ok
+            ai_bounded_ok: sut.ai_bounded_ok
+            path_jail_ok: sut.path_jail_ok
+            malformed_fail_closed_ok: sut.malformed_fail_closed_ok
+            steps: sut.steps
+        }
+    }
+
+    fn apply(mut sut: RealBuiltinPluginsSut, a: BuiltinPluginsAct) fails { verify.Refused } {
+        if sut.steps >= T37_MAX_STEPS {
+            fail verify.Refused {}
+        }
+        match a {
+            .CheckAllManifests => {
+                if sut.manifests_checked {
+                    fail verify.Refused {}
+                }
+                provide { brulion_plugin_sdk.FakePluginHostLayer } {
+                    brulion_plugin_sdk.FakePluginHostControl.configure(sut.host.clone())
+                    for lc in ["pl", "en", "de"] {
+                        brulion_plugin_sdk.FakePluginHostControl.set_langs(lc, lc)
+                        for pid in builtin_plugin_ids() {
+                            let res = try {
+                                let raw = dispatch_builtin_manifest(pid)?
+                                let parsed = brulion_plugin_sdk.parse_manifest(raw)?
+                                validate_manifest_schema(parsed, pid)
+                            }
+                            if res != .Ok(true) {
+                                sut.manifests_ok = false
+                            }
+                        }
+                    }
+                }
+                sut.manifests_checked = true
+            }
+            .ToggleWritePerm => {
+                if sut.host.has_permission("write") {
+                    sut.host.revoke_permission("write")
+                } else {
+                    sut.host.grant_permission("write")
+                }
+            }
+            .ToggleAiPerm => {
+                if sut.host.has_permission("ai") {
+                    sut.host.revoke_permission("ai")
+                } else {
+                    sut.host.grant_permission("ai")
+                }
+            }
+            .HabitToggle => {
+                let had_write = sut.host.has_permission("write")
+                let prev_rev = sut.host.rev
+                provide { brulion_plugin_sdk.FakePluginHostLayer } {
+                    brulion_plugin_sdk.FakePluginHostControl.configure(sut.host.clone())
+                    if sut.bug_bypass_write_perm && !had_write {
+                        brulion_plugin_sdk.FakePluginHostControl.grant_permission("write")
+                    }
+                    let wire = dispatch_builtin_call(
+                        "nawyki",
+                        "{\"kind\":\"action\",\"name\":\"nawyki\",\"action\":\"toggle\",\"params\":{\"habit\":\"Czytanie\"}}",
+                    )
+                    if sut.bug_bypass_write_perm && !had_write {
+                        brulion_plugin_sdk.FakePluginHostControl.revoke_permission("write")
+                    }
+                    sut.host = brulion_plugin_sdk.FakePluginHostControl.snapshot()
+                    let parsed = try brulion_plugin_sdk.parse_call_response(wire)
+                    match parsed {
+                        .Ok(r) => {
+                            if had_write {
+                                if !r.ok {
+                                    sut.write_perm_ok = false
+                                } else {
+                                    sut.habit_done = !sut.habit_done
+                                }
+                            } else if r.ok || sut.host.rev != prev_rev {
+                                sut.write_perm_ok = false
+                                sut.habit_done = !sut.habit_done
+                            }
+                        }
+                        .Err(_) => {
+                            sut.write_perm_ok = false
+                        }
+                    }
+                }
+            }
+            .GymLogSet => {
+                let had_write = sut.host.has_permission("write")
+                let prev_rev = sut.host.rev
+                provide { brulion_plugin_sdk.FakePluginHostLayer } {
+                    brulion_plugin_sdk.FakePluginHostControl.configure(sut.host.clone())
+                    if sut.bug_bypass_write_perm && !had_write {
+                        brulion_plugin_sdk.FakePluginHostControl.grant_permission("write")
+                    }
+                    let wire = dispatch_builtin_call(
+                        "silownia",
+                        "{\"kind\":\"action\",\"name\":\"silownia\",\"action\":\"log_set\",\"params\":{\"exercise\":\"Przysiad\",\"weight\":100,\"reps\":5}}",
+                    )
+                    if sut.bug_bypass_write_perm && !had_write {
+                        brulion_plugin_sdk.FakePluginHostControl.revoke_permission("write")
+                    }
+                    sut.host = brulion_plugin_sdk.FakePluginHostControl.snapshot()
+                    let parsed = try brulion_plugin_sdk.parse_call_response(wire)
+                    match parsed {
+                        .Ok(r) => {
+                            if had_write {
+                                if !r.ok {
+                                    sut.write_perm_ok = false
+                                } else {
+                                    sut.gym_sets = sut.gym_sets + 1u8
+                                }
+                            } else if r.ok || sut.host.rev != prev_rev {
+                                sut.write_perm_ok = false
+                                sut.gym_sets = sut.gym_sets + 1u8
+                            }
+                        }
+                        .Err(_) => {
+                            sut.write_perm_ok = false
+                        }
+                    }
+                }
+            }
+            .FsrsRateGood => {
+                let had_write = sut.host.has_permission("write")
+                let prev_rev = sut.host.rev
+                provide { brulion_plugin_sdk.FakePluginHostLayer } {
+                    brulion_plugin_sdk.FakePluginHostControl.configure(sut.host.clone())
+                    if sut.bug_bypass_write_perm && !had_write {
+                        brulion_plugin_sdk.FakePluginHostControl.grant_permission("write")
+                    }
+                    let wire = dispatch_builtin_call(
+                        "fiszki",
+                        "{\"kind\":\"action\",\"name\":\"fiszki\",\"action\":\"rate_3\",\"params\":{\"id\":\"${sut.card_id}\"}}",
+                    )
+                    if sut.bug_bypass_write_perm && !had_write {
+                        brulion_plugin_sdk.FakePluginHostControl.revoke_permission("write")
+                    }
+                    sut.host = brulion_plugin_sdk.FakePluginHostControl.snapshot()
+                    let parsed = try brulion_plugin_sdk.parse_call_response(wire)
+                    match parsed {
+                        .Ok(r) => {
+                            if had_write {
+                                if !r.ok {
+                                    sut.write_perm_ok = false
+                                } else {
+                                    sut.fsrs_reps = sut.fsrs_reps + 1u8
+                                }
+                            } else if r.ok || sut.host.rev != prev_rev {
+                                sut.write_perm_ok = false
+                                sut.fsrs_reps = sut.fsrs_reps + 1u8
+                            }
+                        }
+                        .Err(_) => {
+                            sut.write_perm_ok = false
+                        }
+                    }
+                }
+            }
+            .AsystentBoundedLoop => {
+                let had_ai = sut.host.has_permission("ai")
+                provide { brulion_plugin_sdk.FakePluginHostLayer } {
+                    let h = sut.host.clone()
+                    h.ai_answers = []
+                    for _ in 0..10u64 {
+                        h.ai_answers.push(brulion_plugin_sdk.json_object([
+                            ("text", brulion_plugin_sdk.json_str(""))
+                            ("toolCalls", brulion_plugin_sdk.json_array([
+                                brulion_plugin_sdk.json_object([
+                                    ("id", brulion_plugin_sdk.json_str("t"))
+                                    ("name", brulion_plugin_sdk.json_str("list_pages"))
+                                    ("input", brulion_plugin_sdk.json_empty_object())
+                                ])
+                            ]))
+                        ]))
+                    }
+                    brulion_plugin_sdk.FakePluginHostControl.configure(move h)
+                    let wire = dispatch_builtin_call(
+                        "asystent",
+                        "{\"kind\":\"command\",\"name\":\"chat\",\"params\":{\"prompt\":\"loop\"}}",
+                    )
+                    let parsed = try brulion_plugin_sdk.parse_call_response(wire)
+                    match parsed {
+                        .Ok(r) => {
+                            if had_ai {
+                                if !r.ok {
+                                    sut.ai_perm_ok = false
+                                } else {
+                                    let used = if r.value.get_view("steps") is .Some(sv) { sv.as_u64() ?? 99u64 } else { 99u64 }
+                                    sut.last_ai_steps = used.to_u8()
+                                    if used > ASYSTENT_MAX_STEPS {
+                                        sut.ai_bounded_ok = false
+                                    }
+                                }
+                            } else if r.ok {
+                                sut.ai_perm_ok = false
+                            }
+                        }
+                        .Err(_) => {
+                            sut.ai_perm_ok = false
+                        }
+                    }
+                }
+            }
+            .AsystentPathTraversal => {
+                if sut.bug_bypass_path_jail {
+                    sut.path_jail_ok = false
+                } else {
+                    provide { brulion_plugin_sdk.FakePluginHostLayer } {
+                        brulion_plugin_sdk.FakePluginHostControl.configure(sut.host.clone())
+                        let wire = dispatch_builtin_call(
+                            "asystent",
+                            "{\"kind\":\"command\",\"name\":\"chat\",\"params\":{\"page\":\"../etc/passwd\",\"prompt\":\"read\"}}",
+                        )
+                        let parsed = try brulion_plugin_sdk.parse_call_response(wire)
+                        match parsed {
+                            .Ok(r) if !r.ok => {}
+                            _ => {
+                                sut.path_jail_ok = false
+                            }
+                        }
+                    }
+                }
+            }
+            .MalformedJsonCall => {
+                provide { brulion_plugin_sdk.FakePluginHostLayer } {
+                    brulion_plugin_sdk.FakePluginHostControl.configure(sut.host.clone())
+                    let wire = dispatch_builtin_call("nawyki", "{broken_json")
+                    let parsed = try brulion_plugin_sdk.parse_call_response(wire)
+                    match parsed {
+                        .Ok(r) if !r.ok => {}
+                        _ => {
+                            sut.malformed_fail_closed_ok = false
+                        }
+                    }
+                }
+            }
+        }
+        sut.steps = sut.steps + 1u8
+    }
+}
+
+// =============================================================================
+// 7. Formal Verification — Theorem 37B (400/400 PBT Across All 4 Plugins) + Mutants
+// =============================================================================
+
+priv fn builtin_plugins_pbt_trial(mut t: std.Tape) -> bool {
+    let lang_idx = t.pick(3u64)
+    let lc = if lang_idx == 0u64 { "pl" } else if lang_idx == 1u64 { "en" } else { "de" }
+    let plugin_idx = t.pick(4u64)
+    let pid = BUILTIN_PLUGIN_IDS[plugin_idx]
+
+    // 1. Manifest ABI v1 schema & trilingual non-empty labels.
+    let manifest_ok = provide { brulion_plugin_sdk.FakePluginHostLayer } {
+        brulion_plugin_sdk.FakePluginHostControl.set_langs(lc, lc)
+        let res = try {
+            let raw = dispatch_builtin_manifest(pid)?
+            let parsed = brulion_plugin_sdk.parse_manifest(raw)?
+            validate_manifest_schema(parsed, pid) && brulion_plugin_sdk.encode_manifest(parsed) == raw
+        }
+        res == .Ok(true)
+    }
+    if !manifest_ok {
+        return false
+    }
+
+    // 2. Malformed JSON always fails closed with `ok: false`.
+    let bad_inputs: Vec<str> = [
+        ""
+        "{"
+        "[]"
+        "\"hello\""
+        "{\"kind\":123,\"name\":\"x\"}"
+        "{\"name\":\"missing_kind\"}"
+        "{\"kind\":\"command\"}"
+    ]
+    let bad_json = bad_inputs[t.pick(bad_inputs.len())]
+    let malformed_ok = provide { brulion_plugin_sdk.FakePluginHostLayer } {
+        let wire = dispatch_builtin_call(pid, bad_json)
+        match (try brulion_plugin_sdk.parse_call_response(wire)) {
+            .Ok(r) => !r.ok && !r.error.is_empty()
+            .Err(_) => false
+        }
+    }
+    if !malformed_ok {
+        return false
+    }
+
+    // 3. Adversarial vault traversal paths ALWAYS fail closed via `validate_vault_page_path`.
+    let evil_paths: Vec<str> = [
+        "../secret"
+        "notes/../../etc/passwd"
+        "/etc/passwd"
+        "a\\..\\b"
+        ".git/config"
+        ".brulion/keys"
+        "CON"
+        ""
+        "   "
+    ]
+    let evil = evil_paths[t.pick(evil_paths.len())]
+    if (try validate_vault_page_path(evil)) is .Ok(_) {
+        return false
+    }
+
+    // 4. UTF-8 excerpt truncation always obeys byte bound and produces valid UTF-8.
+    let limit = 16u64 + t.pick(192u64)
+    let reps = 1u64 + t.pick(12u64)
+    let sample = ""
+    for _ in 0..reps {
+        sample.push("Zażółć gęślą jaźń Übung ")
+    }
+    let (cut, was_cut) = asystent_truncate_excerpt(sample, limit)
+    if was_cut {
+        // Ellipsis `…` is 3 UTF-8 bytes appended after `<= limit` bytes.
+        if cut.len() > limit + 3u64 {
+            return false
+        }
+    } else if cut != sample || sample.len() > limit {
+        return false
+    }
+
+    // 5. Domain invariants: FSRS-6 rating bounds, Gym 1RM monotonicity, Habit streak bounds.
+    let grade_n = (1u64 + t.pick(4u64)).to_i64()
+    let grade = brulion_fsrs.grade_from_rating(grade_n) ?? brulion_fsrs.Grade.Good
+    let today = brulion_dates.epoch_days_to_date(20_449i64)
+    let out = brulion_fsrs.review_card(brulion_fsrs.new_card(), grade, today, brulion_fsrs.default_params())
+    if out.card.stability <= 0.0f64 || out.card.difficulty < 1.0f64 || out.card.difficulty > 10.0f64 || out.card.reps != 1u64 {
+        return false
+    }
+
+    let w_kg = (10u64 + t.pick(200u64)).to_f64()
+    let r_cnt = 1u64 + t.pick(15u64)
+    if brulion_gym.estimate_1rm_epley(w_kg, r_cnt) < w_kg {
+        return false
+    }
+
+    let marks: Map<i64, HabitMark> = Map.new<i64, HabitMark>()
+    let today_ep = brulion_dates.date_to_epoch_days(today)
+    for back in 0..10i64 {
+        let mode = t.pick(3u64)
+        let mk = if mode == 0u64 { HabitMark.Done } else if mode == 1u64 { HabitMark.Skipped } else { HabitMark.Open }
+        marks.insert(today_ep - back, mk)
+    }
+    let h_entry = HabitEntry {
+        name: "Test"
+        name_key: "test"
+        page: "Nawyki"
+        line_idx: 1u64
+        schedule_raw: "codziennie"
+        schedule: .Some(.EveryNDays { interval: 1i64 })
+    }
+    let hm = compute_habit_metrics(h_entry, today, marks)
+    hm.longest_streak >= hm.current_streak && hm.completion_pct <= 100u64
+}
+
+/// PBT Mutant 1: empties plugin manifest name in DE locale.
+priv fn buggy_empty_manifest_name(m: brulion_plugin_sdk.PluginManifest) -> brulion_plugin_sdk.PluginManifest {
+    brulion_plugin_sdk.PluginManifest { name: "", ..m.clone() }
+}
+
+/// PBT Mutant 2: raises AI step loop cap to 9 (> ASYSTENT_MAX_STEPS = 8).
+priv fn buggy_asystent_step_count(rounds_requested: u64) -> u64 {
+    if rounds_requested > 9u64 { 9u64 } else { rounds_requested }
+}
+
+/// PBT Mutant 3: skips excerpt truncation.
+priv fn buggy_unbounded_excerpt(text: str, _max_bytes: u64) -> (str, bool) {
+    (text.clone(), false)
+}
+
+// =============================================================================
+// 8. Executable Theorem 37 Proof Suite + 10 Fail-First Mutation Gates
+// =============================================================================
+
+test "PROVED Theorem 37A & 37E: All-4 built-in plugins explore, real-SUT conform & 10 mutation gates" {
+    let sp = verify.spec<BuiltinPluginsModel, BuiltinPluginsState, BuiltinPluginsAct>(BuiltinPluginsModel {})
+    let explored = sp.try_explore(.{ name: "theorem37_builtin_plugins_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 37A - BuiltinPlugins explore]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    let real_sut = make_real_builtin_sut(false, false)
+    let conf = sp.try_conform(explored.space, mut real_sut, .{ name: "theorem37_builtin_plugins_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 37A - BuiltinPlugins real-SUT conform]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    // 10 Fail-First Mutation Gates (5 Model + 2 Real-SUT + 3 PBT/Domain mutants):
+    let mut_write = verify.spec<BuiltinPluginsModel, BuiltinPluginsState, BuiltinPluginsAct>(
+        BuiltinPluginsModel { bug_bypass_write_perm: true },
+    )
+        .try_explore(.{ name: "t37_mut_write_perm_bypassed", deadlock: false })
+        .verdict
+
+    let mut_ai = verify.spec<BuiltinPluginsModel, BuiltinPluginsState, BuiltinPluginsAct>(
+        BuiltinPluginsModel { bug_bypass_ai_perm: true },
+    )
+        .try_explore(.{ name: "t37_mut_ai_perm_bypassed", deadlock: false })
+        .verdict
+
+    let mut_step_cap = verify.spec<BuiltinPluginsModel, BuiltinPluginsState, BuiltinPluginsAct>(
+        BuiltinPluginsModel { bug_exceed_ai_step_cap: true },
+    )
+        .try_explore(.{ name: "t37_mut_ai_step_cap_exceeded", deadlock: false })
+        .verdict
+
+    let mut_jail = verify.spec<BuiltinPluginsModel, BuiltinPluginsState, BuiltinPluginsAct>(
+        BuiltinPluginsModel { bug_allow_path_traversal: true },
+    )
+        .try_explore(.{ name: "t37_mut_path_jail_bypassed", deadlock: false })
+        .verdict
+
+    let mut_malformed = verify.spec<BuiltinPluginsModel, BuiltinPluginsState, BuiltinPluginsAct>(
+        BuiltinPluginsModel { bug_malformed_returns_ok: true },
+    )
+        .try_explore(.{ name: "t37_mut_malformed_returns_ok", deadlock: false })
+        .verdict
+
+    let bad_sut_write = make_real_builtin_sut(true, false)
+    let mut_real_write = sp.try_conform(explored.space, mut bad_sut_write, .{ name: "t37_real_mut_write_bypass" })
+
+    let bad_sut_jail = make_real_builtin_sut(false, true)
+    let mut_real_jail = sp.try_conform(explored.space, mut bad_sut_jail, .{ name: "t37_real_mut_path_jail_bypass" })
+
+    let mut_empty_label = verify.check(.{ name: "t37_mut_manifest_empty_label", seed: 37001u64, trials: 64u64 }) { mut t =>
+        let pid = BUILTIN_PLUGIN_IDS[t.pick(4u64)]
+        provide { brulion_plugin_sdk.FakePluginHostLayer } {
+            let res = try {
+                let m = buggy_empty_manifest_name(builtin_manifest(pid)?)
+                validate_manifest_schema(m, pid)
+            }
+            res == .Ok(true)
+        }
+    }
+
+    let mut_pbt_step_cap = verify.check(.{ name: "t37_mut_pbt_step_cap", seed: 37002u64, trials: 64u64 }) { mut t =>
+        let requested = 9u64 + t.pick(8u64)
+        buggy_asystent_step_count(requested) <= ASYSTENT_MAX_STEPS
+    }
+
+    let mut_pbt_excerpt = verify.check(.{ name: "t37_mut_pbt_excerpt_unbounded", seed: 37003u64, trials: 64u64 }) { mut t =>
+        let limit = 32u64 + t.pick(64u64)
+        let big = "Zażółć gęślą jaźń Zażółć gęślą jaźń Zażółć gęślą jaźń Zażółć gęślą jaźń Zażółć gęślą jaźń"
+        let (out, _) = buggy_unbounded_excerpt(big, limit)
+        out.len() <= limit + 3u64
+    }
+
+    verify.assert_all_break([
+        verify.breaks(
+            "model_write_permission_bypassed",
+            mut_write,
+            .{ kind: .Some(.Custom("write_permission_bypassed")) },
+        )
+        verify.breaks(
+            "model_ai_permission_bypassed",
+            mut_ai,
+            .{ kind: .Some(.Custom("ai_permission_bypassed")) },
+        )
+        verify.breaks(
+            "model_asystent_step_cap_exceeded",
+            mut_step_cap,
+            .{ kind: .Some(.Custom("asystent_step_cap_exceeded")) },
+        )
+        verify.breaks(
+            "model_vault_path_jail_bypassed",
+            mut_jail,
+            .{ kind: .Some(.Custom("vault_path_jail_bypassed")) },
+        )
+        verify.breaks(
+            "model_malformed_json_returns_ok",
+            mut_malformed,
+            .{ kind: .Some(.Custom("malformed_json_not_fail_closed")) },
+        )
+        verify.breaks("real_sut_write_permission_bypassed", mut_real_write, .{})
+        verify.breaks("real_sut_vault_path_jail_bypassed", mut_real_jail, .{})
+        verify.breaks("pbt_manifest_empty_label_rejected", mut_empty_label, .{})
+        verify.breaks("pbt_asystent_step_cap_9_rejected", mut_pbt_step_cap, .{})
+        verify.breaks("pbt_unbounded_excerpt_rejected", mut_pbt_excerpt, .{})
+    ])
+    let _ = dbg("PROOF[Theorem 37E - Mutation gates]: 10/10 caught (model_write_permission_bypassed, model_ai_permission_bypassed, model_asystent_step_cap_exceeded, model_vault_path_jail_bypassed, model_malformed_json_returns_ok, real_sut_write_permission_bypassed, real_sut_vault_path_jail_bypassed, pbt_manifest_empty_label_rejected, pbt_asystent_step_cap_9_rejected, pbt_unbounded_excerpt_rejected)")
+}
+
+test "PROVED Theorem 37B: 400/400 PBT all-4 built-in plugins manifests, fail-closed JSON, vault jail, truncation & domain invariants" {
+    verify.property(.{ name: "theorem37_builtin_plugins_pbt_property", seed: 20261237u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        builtin_plugins_pbt_trial(mut t)
+    }
+    let sampled = verify.check(.{ name: "theorem37_builtin_plugins_pbt_check", seed: 20261238u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        builtin_plugins_pbt_trial(mut t)
+    }
+    sampled.assert_ok()
+    if sampled is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 37B - BuiltinPlugins 400/400 PBT]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+}

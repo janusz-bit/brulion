@@ -1,0 +1,1460 @@
+namespace brulion_publish
+
+// =============================================================================
+// Privacy & Exclusion Rules (brulion-publish/src/selection.rs)
+// =============================================================================
+
+/// Returns `true` if `path` ends with a known whole-file encryption extension.
+pub fn is_encrypted_file_path(path: str) -> bool {
+    ends_with_ascii_ci(path, ".mdenc")
+        || ends_with_ascii_ci(path, ".encrypted")
+        || ends_with_ascii_ci(path, ".enc")
+        || ends_with_ascii_ci(path, ".age")
+        || ends_with_ascii_ci(path, ".gpg")
+        || ends_with_ascii_ci(path, ".pgp")
+        || ends_with_ascii_ci(path, ".asc")
+        || ends_with_ascii_ci(path, ".aes")
+}
+
+/// Checks whether `path` is inside `folder` (prefix match on `/` boundary, ASCII case-insensitive).
+priv fn path_in_folder_ci(path: str, folder: str) -> bool {
+    let clean_folder = trim_slashes(folder)
+    if clean_folder.is_empty() {
+        return false
+    }
+    let lo_p = to_ascii_lower(path)
+    let lo_f = to_ascii_lower(clean_folder)
+    lo_p == lo_f || lo_p.starts_with("${lo_f}/")
+}
+
+priv fn trim_slashes(s: str) -> str {
+    let b: [u8] = s.trim()
+    let start = 0u64
+    let end = b.len()
+    while start < end && b[start] == 47u8 {
+        start = start + 1u64
+    }
+    while end > start && b[end - 1u64] == 47u8 {
+        end = end - 1u64
+    }
+    slice_bytes_str(s.trim(), start, end)
+}
+
+/// Classifies whether a raw vault path is unconditionally forbidden from publishing.
+/// Strictly excludes `.brulion/chats/`, `.trash/`, any hidden dot-segment, encrypted
+/// files (`.mdenc`, `.age`, `.gpg`, ...), conflict copies, and traversal/invalid paths.
+pub fn classify_excluded_path(raw_path: str) -> Option<PublishLeftOutReason> {
+    let trimmed = raw_path.trim()
+    if trimmed.is_empty() || trimmed.starts_with("/") || trimmed.contains("\\") {
+        return .Some(.InvalidPath)
+    }
+    let raw_bytes: [u8] = trimmed
+    for i in 0..raw_bytes.len() {
+        let ch = raw_bytes[i]
+        if ch == 0u8 || ch < 32u8 || ch == 127u8 {
+            return .Some(.InvalidPath)
+        }
+    }
+
+    let segments = trimmed.split("/")
+    for seg in segments {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return .Some(.InvalidPath)
+        }
+    }
+
+    if path_in_folder_ci(trimmed, ".brulion/chats") {
+        return .Some(.Chat)
+    }
+    if path_in_folder_ci(trimmed, ".trash") {
+        return .Some(.Trash)
+    }
+
+    // Any dot-prefixed hidden folder/file (including .brulion/, .obsidian/, .git/, .stfolder/).
+    for seg in segments {
+        if seg.starts_with(".") || brulion_vault.is_ignored_folder(seg) {
+            return .Some(.Hidden)
+        }
+    }
+
+    // Whole-file encrypted paths (.mdenc, .enc, .age, .gpg, ...).
+    if is_encrypted_file_path(trimmed) {
+        return .Some(.Encrypted)
+    }
+
+    // Conflict copies or temporary files.
+    for seg in segments {
+        if brulion_vault.is_temp_or_conflict_name(seg) || contains_ascii_ci(seg, "sync-conflict") {
+            return .Some(.ConflictCopy)
+        }
+    }
+
+    .None
+}
+
+/// Parses a boolean publish/encrypted flag word (EN + PL variants, case-insensitive).
+priv fn parse_flag_word(raw: str) -> Option<bool> {
+    let w = brulion_vault.fold_case(raw.trim())
+    if w == "true" || w == "yes" || w == "tak" || w == "1" || w == "on" || w == "prawda" {
+        .Some(true)
+    } else if w == "false" || w == "no" || w == "nie" || w == "0" || w == "off" || w == "fałsz" || w == "falsz" {
+        .Some(false)
+    } else {
+        .None
+    }
+}
+
+/// Reads the `publish:` / `publikuj:` flag from a parsed note's properties or frontmatter.
+pub fn publish_flag_from_note(note: brulion_markdown.ParsedNote) -> Option<bool> {
+    for prop in note.properties {
+        if eq_ascii_ci(prop.key, "publish") || eq_ascii_ci(prop.key, "publikuj") {
+            if parse_flag_word(prop.value) is .Some(b) {
+                return .Some(b)
+            }
+        }
+    }
+    for prop in note.frontmatter {
+        if eq_ascii_ci(prop.key, "publish") || eq_ascii_ci(prop.key, "publikuj") {
+            if parse_flag_word(prop.value) is .Some(b) {
+                return .Some(b)
+            }
+        }
+    }
+    .None
+}
+
+/// Returns `true` if the note is tagged `#extension` or `#rozszerzenie`.
+pub fn is_extension_note(note: brulion_markdown.ParsedNote) -> bool {
+    for t in note.tags {
+        let cleaned = brulion_vault.fold_case(t.trim())
+        if cleaned == "extension" || cleaned == "rozszerzenie" {
+            return true
+        }
+    }
+    for prop in note.frontmatter {
+        if eq_ascii_ci(prop.key, "tags") {
+            let lo = brulion_vault.fold_case(prop.value)
+            if lo.contains("extension") || lo.contains("rozszerzenie") {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Checks if YAML frontmatter marks the whole page as encrypted (`encrypted: true` / `zaszyfrowane: tak`).
+priv fn frontmatter_marks_encrypted(lines: [str]) -> bool {
+    if lines.len() < 3u64 || lines[0u64].trim() != "---" {
+        return false
+    }
+    let fm_end = find_fm_end(lines)
+    if fm_end == 0u64 {
+        return false
+    }
+    for i in 1..fm_end {
+        let line = lines[i]
+        if (try line.find(":")) is .Ok(colon) {
+            let key = to_ascii_lower(slice_bytes_str(line, 0u64, colon).trim())
+            let val = slice_bytes_str(line, colon + 1u64, line.len()).trim()
+            if key == "encrypted"
+                || key == "zaszyfrowane"
+                || key == "zaszyfrowany"
+                || key == "zaszyfrowana"
+            {
+                if parse_flag_word(val) == .Some(true) {
+                    return true
+                }
+            }
+        }
+    }
+    false
+}
+
+priv fn find_fm_end(lines: [str]) -> u64 {
+    if lines.len() < 3u64 || lines[0u64].trim() != "---" {
+        return 0u64
+    }
+    for i in 1..lines.len() {
+        let t = lines[i].trim()
+        if t == "---" || t == "..." {
+            return i
+        }
+    }
+    0u64
+}
+
+priv fn is_encrypted_fence_lang(lang: str) -> bool {
+    let lo = to_ascii_lower(lang.trim())
+    lo == "encrypted"
+        || lo == "encrypt"
+        || lo == "crypt"
+        || lo == "secret"
+        || lo == "age"
+        || lo == "pgp"
+        || lo == "brulion-encrypted"
+}
+
+/// Extracts `(fence_str, info_lang)` if `line` opens a fenced code block (possibly after a list bullet).
+priv fn parse_fence_opener(line: str) -> Option<(str, str)> {
+    let t = line.trim()
+    // Allow optional bullet prefix `- `, `* `, `+ `
+    let rest = if t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ") {
+        slice_bytes_str(t, 2u64, t.len()).trim()
+    } else {
+        t
+    }
+    let b: [u8] = rest
+    if b.len() < 3u64 {
+        return .None
+    }
+    let ch = b[0u64]
+    if ch != 96u8 && ch != 126u8 {
+        return .None
+    }
+    let count = 0u64
+    while count < b.len() && b[count] == ch {
+        count = count + 1u64
+    }
+    if count < 3u64 {
+        return .None
+    }
+    let fence = slice_bytes_str(rest, 0u64, count)
+    let after = slice_bytes_str(rest, count, b.len()).trim()
+    // Language identifier is the first whitespace-delimited token.
+    let lang_end = 0u64
+    let ab: [u8] = after
+    while lang_end < ab.len() && !is_ascii_ws_byte(ab[lang_end]) {
+        lang_end = lang_end + 1u64
+    }
+    let lang = slice_bytes_str(after, 0u64, lang_end)
+    .Some((fence, lang))
+}
+
+priv fn find_closing_fence(lines: [str], start: u64, fence: str) -> u64 {
+    let fb: [u8] = fence
+    let fch = if fb.is_empty() { 96u8 } else { fb[0u64] }
+    let i = start + 1u64
+    while i < lines.len() {
+        let t = lines[i].trim()
+        if t.starts_with(fence) {
+            let rest = slice_bytes_str(t, fence.len(), t.len()).trim()
+            let rb: [u8] = rest
+            let all_ok = for k in 0..rb.len() {
+                if rb[k] != fch {
+                    break false
+                }
+            } else {
+                true
+            }
+            if rest.is_empty() || all_ok {
+                return i
+            }
+        }
+        i = i + 1u64
+    }
+    lines.len() - 1u64
+}
+
+/// Strips inline encrypted blocks from Markdown text:
+/// 1. Fenced blocks with language `encrypted`, `encrypt`, `crypt`, `secret`, `age`, `pgp`, `brulion-encrypted`.
+/// 2. Meld Encrypt inline markers (`%%🔐...🔐%%` and `🔐...🔐`).
+/// 3. PGP and age ASCII-armoured message blocks.
+/// Marks `whole_page_encrypted = true` if frontmatter declares encryption or if nothing
+/// besides frontmatter/whitespace/list markers remains after stripping.
+pub fn strip_encrypted_fragments(content: str) -> StrippedMarkdown {
+    let lines = split_lines_lf(content)
+    let whole_page = frontmatter_marks_encrypted(lines.view_of())
+    let removed = 0u64
+
+    // Pass 1: Strip encrypted fenced blocks.
+    let kept: Vec<str> = []
+    let i = 0u64
+    while i < lines.len() {
+        if parse_fence_opener(lines[i]) is .Some(pair) {
+            let end = find_closing_fence(lines.view_of(), i, pair.0)
+            if is_encrypted_fence_lang(pair.1) {
+                removed = removed + 1u64
+            } else {
+                let k = i
+                while k <= end {
+                    kept.push(lines[k].clone())
+                    k = k + 1u64
+                }
+            }
+            i = end + 1u64
+        } else {
+            kept.push(lines[i].clone())
+            i = i + 1u64
+        }
+    }
+    let text = std.text.join(kept, "\n")
+
+    // Pass 2: Strip Meld Encrypt inline markers (`%%🔐...🔐%%` or `🔐...🔐`).
+    let meld_res = strip_delimited_spans(text, "%%🔐", "🔐%%")
+    text = meld_res.0
+    removed = removed + meld_res.1
+
+    let meld_vis = strip_delimited_spans(text, "🔐", "🔐")
+    text = meld_vis.0
+    removed = removed + meld_vis.1
+
+    // Pass 3: Strip PGP & age armoured blocks.
+    let pgp_res = strip_delimited_spans(text, "-----BEGIN PGP MESSAGE-----", "-----END PGP MESSAGE-----")
+    text = pgp_res.0
+    removed = removed + pgp_res.1
+
+    let age_res = strip_delimited_spans(text, "-----BEGIN AGE ENCRYPTED FILE-----", "-----END AGE ENCRYPTED FILE-----")
+    text = age_res.0
+    removed = removed + age_res.1
+
+    if removed > 0u64 && !whole_page {
+        let rest_lines = split_lines_lf(text)
+        let start_idx = 0u64
+        let fm_end = find_fm_end(rest_lines.view_of())
+        if fm_end > 0u64 {
+            start_idx = fm_end + 1u64
+        }
+        let has_real_content = false
+        let j = start_idx
+        while j < rest_lines.len() {
+            let lb: [u8] = rest_lines[j]
+            for k in 0..lb.len() {
+                let ch = lb[k]
+                if !is_ascii_ws_byte(ch) && ch != 45u8 && ch != 42u8 && ch != 43u8 && ch != 62u8 {
+                    has_real_content = true
+                    break
+                }
+            }
+            if has_real_content {
+                break
+            }
+            j = j + 1u64
+        }
+        if !has_real_content {
+            whole_page = true
+        }
+    }
+
+    StrippedMarkdown {
+        text
+        removed_fragments: removed
+        whole_page_encrypted: whole_page
+    }
+}
+
+priv fn strip_delimited_spans(text: str, open_tok: str, close_tok: str) -> (str, u64) {
+    if !text.contains(open_tok) {
+        return (text.clone(), 0u64)
+    }
+    let out = std.text.Builder.with_capacity(text.len())
+    let pos = 0u64
+    let count = 0u64
+    while pos < text.len() {
+        let found_open = try text.find_from(open_tok, pos)
+        match found_open {
+            .Ok(open_at) => {
+                let search_close_from = open_at + open_tok.len()
+                let found_close = try text.find_from(close_tok, search_close_from)
+                match found_close {
+                    .Ok(close_at) => {
+                        out.push_str(slice_bytes_str(text, pos, open_at))
+                        pos = close_at + close_tok.len()
+                        count = count + 1u64
+                    }
+                    .Err(_) => {
+                        out.push_str(slice_bytes_str(text, pos, text.len()))
+                        pos = text.len()
+                    }
+                }
+            }
+            .Err(_) => {
+                out.push_str(slice_bytes_str(text, pos, text.len()))
+                pos = text.len()
+            }
+        }
+    }
+    (out.finish(), count)
+}
+
+// =============================================================================
+// URL Sanitization & Safe Slugs
+// =============================================================================
+
+/// Strictly sanitizes an untrusted link `href` for published static HTML.
+/// Neutralizes `javascript:`, `vbscript:`, `data:` (including `data:text/html`),
+/// control-char obfuscation (`JaVa\tScRiPt:`), HTML-entity obfuscation, protocol-relative
+/// URLs (`//evil`), and traversal paths (`../`) to `"#"`.
+pub fn sanitize_publish_url(raw_url: str) -> str {
+    let trimmed = raw_url.trim()
+    if trimmed.is_empty() {
+        return "#"
+    }
+    let b: [u8] = trimmed
+    let compact = std.bytes.Bytes.with_capacity(b.len())
+    let cleaned = std.bytes.Bytes.with_capacity(b.len())
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch <= 32u8 || ch == 127u8 {
+            if ch == 32u8 {
+                cleaned.push_str("%20")
+            }
+            continue
+        }
+        if ch == 34u8 || ch == 39u8 || ch == 60u8 || ch == 62u8 || ch == 92u8 {
+            return "#"
+        }
+        compact.push_byte(ch)
+        cleaned.push_byte(ch)
+    }
+    let compact_str = compact.to_str() ?? ""
+    if compact_str.is_empty() {
+        return "#"
+    }
+    let lo = to_ascii_lower(compact_str)
+    let clean_url = cleaned.to_str() ?? "#"
+
+    // Explicitly refuse dangerous schemes even if somehow nested.
+    if lo.starts_with("javascript:")
+        || lo.starts_with("vbscript:")
+        || lo.starts_with("data:")
+        || lo.starts_with("file:")
+        || lo.starts_with("blob:")
+        || lo.starts_with("//")
+    {
+        return "#"
+    }
+
+    if lo.starts_with("https://") || lo.starts_with("http://") || lo.starts_with("mailto:") {
+        // Reject embedded control/quote/javascript tokens in authority.
+        return clean_url
+    }
+    if lo.starts_with("#") {
+        return clean_url
+    }
+
+    // Scheme-free relative path: reject any `:` or `&` (entity obfuscation) before `/`, `?`, `#`.
+    let lb: [u8] = lo
+    for i in 0..lb.len() {
+        let ch = lb[i]
+        if ch == 47u8 || ch == 63u8 || ch == 35u8 {
+            break
+        }
+        if ch == 58u8 || ch == 38u8 {
+            return "#"
+        }
+    }
+    clean_url
+}
+
+/// Sanitizes an image `src` URL for published HTML.
+/// Allows `https://`, `http://`, safe relative paths, and safe raster `data:image/(png|jpeg|webp|gif);base64,...`.
+/// Strictly rejects `javascript:`, `vbscript:`, `data:text/html`, and `data:image/svg+xml`.
+pub fn sanitize_publish_img_src(raw_url: str) -> str {
+    let trimmed = raw_url.trim()
+    if trimmed.is_empty() {
+        return ""
+    }
+    let b: [u8] = trimmed
+    let compact = std.bytes.Bytes.with_capacity(b.len())
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch <= 32u8 || ch == 127u8 {
+            continue
+        }
+        if ch == 34u8 || ch == 39u8 || ch == 60u8 || ch == 62u8 || ch == 92u8 {
+            return ""
+        }
+        compact.push_byte(ch)
+    }
+    let compact_str = compact.to_str() ?? ""
+    let lo = to_ascii_lower(compact_str)
+    if lo.starts_with("data:image/png;base64,")
+        || lo.starts_with("data:image/jpeg;base64,")
+        || lo.starts_with("data:image/webp;base64,")
+        || lo.starts_with("data:image/gif;base64,")
+    {
+        return compact_str
+    }
+    let safe = sanitize_publish_url(raw_url)
+    if safe == "#" || safe.starts_with("mailto:") || safe.starts_with("#") {
+        ""
+    } else {
+        safe
+    }
+}
+
+/// Converts a single path segment into a clean lowercase ASCII `[a-z0-9-]` slug.
+pub fn slugify_segment(raw: str) -> str {
+    let folded = brulion_vault.fold_search(raw)
+    let b: [u8] = folded
+    let out = std.text.Builder.with_capacity(b.len() + 8u64)
+    let prev_dash = true
+    for i in 0..b.len() {
+        let ch = b[i]
+        if (ch >= 97u8 && ch <= 122u8) || (ch >= 48u8 && ch <= 57u8) {
+            out.push_byte(ch)
+            prev_dash = false
+        } else if ch >= 65u8 && ch <= 90u8 {
+            out.push_byte(ch + 32u8)
+            prev_dash = false
+        } else if !prev_dash {
+            out.push_byte(45u8)
+            prev_dash = true
+        }
+    }
+    let built = out.finish()
+    let bb: [u8] = built
+    let end = bb.len()
+    while end > 0u64 && bb[end - 1u64] == 45u8 {
+        end = end - 1u64
+    }
+    let clean = slice_bytes_str(built, 0u64, end)
+    if clean.is_empty() {
+        "page"
+    } else {
+        clean
+    }
+}
+
+/// Converts a vault note path (e.g. `Projekty/Plan główny.md`) into a slugged HTML path
+/// (`projekty/plan-glowny.html`).
+pub fn page_slug_html_path(rel_path: str) -> str {
+    let without_md = if ends_with_ascii_ci(rel_path, ".md") {
+        slice_bytes_str(rel_path, 0u64, rel_path.len() - 3u64)
+    } else {
+        rel_path.clone()
+    }
+    let parts = without_md.split("/")
+    let slug_parts: Vec<str> = []
+    for p in parts {
+        if !p.is_empty() {
+            slug_parts.push(slugify_segment(p))
+        }
+    }
+    if slug_parts.is_empty() {
+        return "page.html"
+    }
+    "${std.text.join(slug_parts, "/")}.html"
+}
+
+/// Computes a relative href from a published HTML file `from_path` to `to_path`.
+pub fn relative_site_href(from_path: str, to_path: str) -> str {
+    let from_parts = from_path.split("/")
+    let to_parts = to_path.split("/")
+    let from_dir_len = if from_parts.len() > 0u64 { from_parts.len() - 1u64 } else { 0u64 }
+    let to_dir_len = if to_parts.len() > 0u64 { to_parts.len() - 1u64 } else { 0u64 }
+
+    let common = 0u64
+    while common < from_dir_len && common < to_dir_len && from_parts[common] == to_parts[common] {
+        common = common + 1u64
+    }
+    let out = std.text.Builder.with_capacity(from_path.len() + to_path.len() + 16u64)
+    let ups = from_dir_len - common
+    for _ in 0..ups {
+        out.push_str("../")
+    }
+    let k = common
+    while k < to_parts.len() {
+        if k > common {
+            out.push_byte(47u8)
+        }
+        out.push_str(to_parts[k])
+        k = k + 1u64
+    }
+    out.finish()
+}
+
+priv fn validate_site_base_url(raw: str) -> str fails { PublishError } {
+    let t = raw.trim()
+    if t.is_empty() {
+        return ""
+    }
+    let b: [u8] = t
+    for i in 0..b.len() {
+        if b[i] <= 32u8 || b[i] == 127u8 || b[i] == 34u8 || b[i] == 39u8 || b[i] == 60u8 || b[i] == 62u8 {
+            fail .InvalidBaseUrl("Base URL contains control or unsafe HTML/XML characters")
+        }
+    }
+    let lo = to_ascii_lower(t)
+    if !lo.starts_with("https://") && !lo.starts_with("http://") {
+        fail .InvalidBaseUrl("Base URL must use http:// or https://")
+    }
+    let scheme_len = if lo.starts_with("https://") { 8u64 } else { 7u64 }
+    let after = slice_bytes_str(t, scheme_len, t.len())
+    // Check authority for embedded credentials (`@` before `/`).
+    let slash_pos = match (try after.find("/")) {
+        .Ok(p) => p
+        .Err(_) => after.len()
+    }
+    let authority = slice_bytes_str(after, 0u64, slash_pos)
+    if authority.is_empty() || authority.contains("@") {
+        fail .InvalidBaseUrl("Base URL must have a valid host without credentials")
+    }
+    // Strip trailing slash for clean concatenation.
+    let end = t.len()
+    let tb: [u8] = t
+    while end > scheme_len && tb[end - 1u64] == 47u8 {
+        end = end - 1u64
+    }
+    slice_bytes_str(t, 0u64, end)
+}
+
+// =============================================================================
+// Nocny 2 & Papier 2 Stylesheet
+// =============================================================================
+
+/// Renders the published static site's CSS using Brulion's Nocny 2 & Papier 2 tokens (`DESIGN.md`).
+pub fn render_site_css(theme: PublishTheme) -> str {
+    let nocny_vars = "--bg:#000000;--layer-0:#08080a;--layer-1:#0e0e11;--layer-2:#141417;--layer-3:#1c1c20;--ink:#ededf0;--ink-muted:#a9a9b1;--coral:#ff7a66;--coral-text:#ff8a78;--amber:#f2b33d;--crimson:#ff5d7a;--green:#7fd1a8;--border:#26262c;"
+    let papier_vars = "--bg:#fbfcfd;--layer-0:#e9ecf0;--layer-1:#f0f2f5;--layer-2:#f0f2f5;--layer-3:#e3e7ec;--ink:#1f2430;--ink-muted:#4c5361;--coral:#b8461c;--coral-text:#a63f19;--amber:#7d5000;--crimson:#b4233c;--green:#1b7046;--border:#d4d9e1;"
+
+    let root_block = match theme {
+        .Nocny2 => ":root{color-scheme:dark;${nocny_vars}}\n"
+        .Papier2 => ":root{color-scheme:light;${papier_vars}}\n"
+        .Auto => ":root{color-scheme:light dark;${papier_vars}}\n@media (prefers-color-scheme:dark){:root{${nocny_vars}}}\n"
+    }
+
+    "${root_block}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif;padding:2rem 1rem}main{max-width:46rem;margin:0 auto}header.site-nav{border-bottom:1px solid var(--border);padding-bottom:.75rem;margin-bottom:2rem;display:flex;justify-content:space-between;align-items:baseline;gap:1rem}a{color:var(--coral-text);text-decoration:none}a:hover{text-decoration:underline}h1,h2,h3,h4,h5,h6{line-height:1.25;margin-top:1.75rem}pre{background:var(--layer-2);border:1px solid var(--border);border-radius:6px;padding:1rem;overflow-x:auto}code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em;background:var(--layer-2);padding:.1em .3em;border-radius:4px}pre code{background:none;padding:0}blockquote{border-left:3px solid var(--coral);margin:1rem 0;padding:.25rem 1rem;background:var(--layer-1)}table{border-collapse:collapse;width:100%;margin:1rem 0}th,td{border:1px solid var(--border);padding:.5rem .75rem;text-align:left}th{background:var(--layer-1)}.tag{display:inline-block;background:var(--layer-3);color:var(--ink-muted);padding:.1rem .5rem;border-radius:999px;font-size:.82rem;margin-right:.35rem}.unresolved-link{color:var(--ink-muted);border-bottom:1px dotted var(--border)}.backlinks{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--border);color:var(--ink-muted)}footer.site-footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--border);font-size:.85rem;color:var(--ink-muted)}\n"
+}
+
+// =============================================================================
+// Internal Published Page Representation & Wikilink Resolver
+// =============================================================================
+
+@derive(Eq, Show)
+priv struct PreparedPage {
+    rel_path: str
+    slug_path: str
+    title: str
+    updated_at: str
+    stripped_markdown: str
+    tags: Vec<str>
+    aliases: Vec<str>
+}
+
+priv fn resolve_published_target(
+    target_raw: str,
+    pages: [PreparedPage],
+) -> Option<u64> {
+    let cleaned = target_raw.trim()
+    if cleaned.is_empty() {
+        return .None
+    }
+    let key = brulion_vault.fold_case(cleaned)
+    let key_md = if ends_with_ascii_ci(key, ".md") { key.clone() } else { "${key}.md" }
+
+    // 1. Exact path match (with or without .md).
+    for i in 0..pages.len() {
+        let rp = brulion_vault.fold_case(pages[i].rel_path)
+        if rp == key || rp == key_md {
+            return .Some(i)
+        }
+    }
+    // 2. Title or alias match.
+    for i in 0..pages.len() {
+        if brulion_vault.fold_case(pages[i].title) == key {
+            return .Some(i)
+        }
+        for al in pages[i].aliases {
+            if brulion_vault.fold_case(al) == key {
+                return .Some(i)
+            }
+        }
+    }
+    .None
+}
+
+// =============================================================================
+// XSS-Safe Markdown -> HTML Renderer with Published-Only Wikilinks
+// =============================================================================
+
+priv fn sanitize_code_lang(raw: str) -> str {
+    let b: [u8] = raw.trim()
+    let out = std.bytes.Bytes.with_capacity(32u64)
+    let count = 0u64
+    for i in 0..b.len() {
+        if count >= 32u64 {
+            break
+        }
+        let ch = b[i]
+        let ok = (ch >= 48u8 && ch <= 57u8)
+            || (ch >= 65u8 && ch <= 90u8)
+            || (ch >= 97u8 && ch <= 122u8)
+            || ch == 45u8
+            || ch == 95u8
+        if ok {
+            out.push_byte(ch)
+            count = count + 1u64
+        } else {
+            break
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Renders inline Markdown with strict HTML escaping, URL neutralization,
+/// and published-only wikilink resolution.
+priv fn render_inline_html(
+    text: str,
+    from_slug: str,
+    pages: [PreparedPage],
+) -> str {
+    let out = std.text.Builder.with_capacity(text.len() + 64u64)
+    let b: [u8] = text
+    let n = b.len()
+    let i = 0u64
+
+    while i < n {
+        // 1. Inline code span: `...`
+        if b[i] == 96u8 {
+            if (try text.find_from("`", i + 1u64)) is .Ok(close_tick) {
+                let code_str = slice_bytes_str(text, i + 1u64, close_tick)
+                out.push_str("<code>")
+                out.push_str(html_escape(code_str))
+                out.push_str("</code>")
+                i = close_tick + 1u64
+                continue
+            }
+        }
+
+        // 2. Wikilink: [[Target#Heading|Alias]]
+        if b[i] == 91u8 && i + 1u64 < n && b[i + 1u64] == 91u8 {
+            if (try text.find_from("]]", i + 2u64)) is .Ok(close_wl) {
+                let inner = slice_bytes_str(text, i + 2u64, close_wl)
+                render_wikilink_html(mut out, inner, from_slug, pages)
+                i = close_wl + 2u64
+                continue
+            }
+        }
+
+        // 3. Markdown image: ![alt](src)
+        if b[i] == 33u8 && i + 1u64 < n && b[i + 1u64] == 91u8 {
+            if parse_md_link_at(text, i + 1u64) is .Some(parsed) {
+                let safe_src = sanitize_publish_img_src(parsed.1)
+                if !safe_src.is_empty() {
+                    out.push_str("<img src=\"")
+                    out.push_str(html_escape(safe_src))
+                    out.push_str("\" alt=\"")
+                    out.push_str(html_escape(parsed.0))
+                    out.push_str("\">")
+                } else {
+                    out.push_str(html_escape(parsed.0))
+                }
+                i = parsed.2
+                continue
+            }
+        }
+
+        // 4. Markdown link: [label](url)
+        if b[i] == 91u8 {
+            if parse_md_link_at(text, i) is .Some(parsed) {
+                let safe_href = sanitize_publish_url(parsed.1)
+                out.push_str("<a href=\"")
+                out.push_str(html_escape(safe_href))
+                out.push_str("\" rel=\"noopener noreferrer\">")
+                out.push_str(html_escape(parsed.0))
+                out.push_str("</a>")
+                i = parsed.2
+                continue
+            }
+        }
+
+        // 5. Bold: **...**
+        if b[i] == 42u8 && i + 1u64 < n && b[i + 1u64] == 42u8 {
+            if (try text.find_from("**", i + 2u64)) is .Ok(close_b) && close_b > i + 2u64 {
+                let inner = slice_bytes_str(text, i + 2u64, close_b)
+                out.push_str("<strong>")
+                out.push_str(html_escape(inner))
+                out.push_str("</strong>")
+                i = close_b + 2u64
+                continue
+            }
+        }
+
+        // 6. Strikethrough: ~~...~~
+        if b[i] == 126u8 && i + 1u64 < n && b[i + 1u64] == 126u8 {
+            if (try text.find_from("~~", i + 2u64)) is .Ok(close_s) && close_s > i + 2u64 {
+                let inner = slice_bytes_str(text, i + 2u64, close_s)
+                out.push_str("<del>")
+                out.push_str(html_escape(inner))
+                out.push_str("</del>")
+                i = close_s + 2u64
+                continue
+            }
+        }
+
+        // 7. Highlight: ==...==
+        if b[i] == 61u8 && i + 1u64 < n && b[i + 1u64] == 61u8 {
+            if (try text.find_from("==", i + 2u64)) is .Ok(close_h) && close_h > i + 2u64 {
+                let inner = slice_bytes_str(text, i + 2u64, close_h)
+                out.push_str("<mark>")
+                out.push_str(html_escape(inner))
+                out.push_str("</mark>")
+                i = close_h + 2u64
+                continue
+            }
+        }
+
+        // 8. Default: HTML-escape this UTF-8 codepoint (never emit raw `<`, `>`, `&`, `"`, `'`).
+        let ch = b[i]
+        if ch == 38u8 {
+            out.push_str("&amp;")
+            i = i + 1u64
+        } else if ch == 60u8 {
+            out.push_str("&lt;")
+            i = i + 1u64
+        } else if ch == 62u8 {
+            out.push_str("&gt;")
+            i = i + 1u64
+        } else if ch == 34u8 {
+            out.push_str("&quot;")
+            i = i + 1u64
+        } else if ch == 39u8 {
+            out.push_str("&#39;")
+            i = i + 1u64
+        } else {
+            let dec = std.text.decode_char(text, i)
+            let step = if dec.len > 0u64 { dec.len } else { 1u64 }
+            out.push_str(slice_bytes_str(text, i, i + step))
+            i = i + step
+        }
+    }
+    out.finish()
+}
+
+priv fn parse_md_link_at(text: str, open_bracket: u64) -> Option<(str, str, u64)> {
+    let b: [u8] = text
+    let n = b.len()
+    if open_bracket >= n || b[open_bracket] != 91u8 {
+        return .None
+    }
+    let close_br = match (try text.find_from("]", open_bracket + 1u64)) {
+        .Ok(p) => p
+        .Err(_) => return .None
+    }
+    if close_br + 1u64 >= n || b[close_br + 1u64] != 40u8 {
+        return .None
+    }
+    let close_par = match (try text.find_from(")", close_br + 2u64)) {
+        .Ok(p) => p
+        .Err(_) => return .None
+    }
+    let label = slice_bytes_str(text, open_bracket + 1u64, close_br)
+    let dest = slice_bytes_str(text, close_br + 2u64, close_par)
+    .Some((label, dest, close_par + 1u64))
+}
+
+priv fn render_wikilink_html(
+    mut out: std.text.Builder,
+    inner: str,
+    from_slug: str,
+    pages: [PreparedPage],
+) {
+    let target_part = inner.clone()
+    let alias_part = ""
+    if (try inner.find("|")) is .Ok(bar) {
+        target_part = slice_bytes_str(inner, 0u64, bar).trim()
+        alias_part = slice_bytes_str(inner, bar + 1u64, inner.len()).trim()
+    } else {
+        target_part = inner.trim()
+    }
+    let page_part = target_part.clone()
+    let heading_part = ""
+    if (try target_part.find("#")) is .Ok(hash) {
+        page_part = slice_bytes_str(target_part, 0u64, hash).trim()
+        heading_part = slice_bytes_str(target_part, hash + 1u64, target_part.len()).trim()
+    }
+    let label = if !alias_part.is_empty() {
+        alias_part.clone()
+    } else if !page_part.is_empty() {
+        page_part.clone()
+    } else {
+        heading_part.clone()
+    }
+
+    if page_part.is_empty() && !heading_part.is_empty() {
+        let slug = brulion_markdown.heading_slug(heading_part)
+        out.push_str("<a class=\"wikilink\" href=\"#")
+        out.push_str(html_escape(slug))
+        out.push_str("\">")
+        out.push_str(html_escape(label))
+        out.push_str("</a>")
+        return
+    }
+
+    if resolve_published_target(page_part, pages) is .Some(target_idx) {
+        let href = relative_site_href(from_slug, pages[target_idx].slug_path)
+        let full_href = if heading_part.is_empty() {
+            href
+        } else {
+            "${href}#${brulion_markdown.heading_slug(heading_part)}"
+        }
+        out.push_str("<a class=\"wikilink\" href=\"")
+        out.push_str(html_escape(full_href))
+        out.push_str("\">")
+        out.push_str(html_escape(label))
+        out.push_str("</a>")
+    } else {
+        // Unpublished/private/missing target: render strictly as plain escaped text.
+        out.push_str("<span class=\"unresolved-link\">")
+        out.push_str(html_escape(label))
+        out.push_str("</span>")
+    }
+}
+
+priv fn render_page_body_html(
+    markdown: str,
+    from_slug: str,
+    pages: [PreparedPage],
+) -> str {
+    let out = std.text.Builder.with_capacity(markdown.len() + 256u64)
+    let lines = split_lines_lf(markdown)
+    let idx = 0u64
+
+    // Skip YAML frontmatter (rendered separately in metadata header).
+    let fm_end = find_fm_end(lines.view_of())
+    if fm_end > 0u64 {
+        idx = fm_end + 1u64
+    }
+
+    let in_ul = false
+    while idx < lines.len() {
+        let line = lines[idx]
+        let trimmed = line.trim()
+
+        if trimmed.is_empty() {
+            if in_ul {
+                out.push_str("</ul>\n")
+                in_ul = false
+            }
+            idx = idx + 1u64
+            continue
+        }
+
+        // Fenced code block
+        if parse_fence_opener(trimmed) is .Some(pair) {
+            if in_ul {
+                out.push_str("</ul>\n")
+                in_ul = false
+            }
+            let end = find_closing_fence(lines.view_of(), idx, pair.0)
+            let lang = sanitize_code_lang(pair.1)
+            if lang.is_empty() {
+                out.push_str("<pre><code>")
+            } else {
+                out.push_str("<pre><code class=\"language-${lang}\">")
+            }
+            let k = idx + 1u64
+            let first_line = true
+            while k < end && k < lines.len() {
+                if !first_line {
+                    out.push_byte(10u8)
+                }
+                out.push_str(html_escape(lines[k]))
+                first_line = false
+                k = k + 1u64
+            }
+            out.push_str("</code></pre>\n")
+            idx = end + 1u64
+            continue
+        }
+
+        // ATX Heading (# .. ######)
+        if trimmed.starts_with("#") {
+            let level = 0u64
+            let tb: [u8] = trimmed
+            while level < tb.len() && level < 6u64 && tb[level] == 35u8 {
+                level = level + 1u64
+            }
+            if level > 0u64 && level < tb.len() && tb[level] == 32u8 {
+                if in_ul {
+                    out.push_str("</ul>\n")
+                    in_ul = false
+                }
+                let heading_text = slice_bytes_str(trimmed, level + 1u64, trimmed.len()).trim()
+                let slug = brulion_markdown.heading_slug(heading_text)
+                out.push_str("<h${level} id=\"")
+                out.push_str(html_escape(slug))
+                out.push_str("\">")
+                out.push_str(render_inline_html(heading_text, from_slug, pages))
+                out.push_str("</h${level}>\n")
+                idx = idx + 1u64
+                continue
+            }
+        }
+
+        // Horizontal rule
+        if trimmed == "---" || trimmed == "***" || trimmed == "___" {
+            if in_ul {
+                out.push_str("</ul>\n")
+                in_ul = false
+            }
+            out.push_str("<hr>\n")
+            idx = idx + 1u64
+            continue
+        }
+
+        // GFM Table (header row + delimiter row)
+        if idx + 1u64 < lines.len() && trimmed.contains("|") {
+            if brulion_markdown.parse_table_delimiter(lines[idx + 1u64]) is .Some(_) {
+                if in_ul {
+                    out.push_str("</ul>\n")
+                    in_ul = false
+                }
+                let headers = brulion_markdown.split_table_row(lines[idx])
+                out.push_str("<table><thead><tr>")
+                for h in headers {
+                    out.push_str("<th>")
+                    out.push_str(render_inline_html(h, from_slug, pages))
+                    out.push_str("</th>")
+                }
+                out.push_str("</tr></thead><tbody>\n")
+                idx = idx + 2u64
+                while idx < lines.len() && lines[idx].trim().contains("|") {
+                    let cells = brulion_markdown.split_table_row(lines[idx])
+                    out.push_str("<tr>")
+                    for c in cells {
+                        out.push_str("<td>")
+                        out.push_str(render_inline_html(c, from_slug, pages))
+                        out.push_str("</td>")
+                    }
+                    out.push_str("</tr>\n")
+                    idx = idx + 1u64
+                }
+                out.push_str("</tbody></table>\n")
+                continue
+            }
+        }
+
+        // Blockquote / Callout
+        if trimmed.starts_with(">") {
+            if in_ul {
+                out.push_str("</ul>\n")
+                in_ul = false
+            }
+            let inner = if trimmed.starts_with("> ") {
+                slice_bytes_str(trimmed, 2u64, trimmed.len())
+            } else {
+                slice_bytes_str(trimmed, 1u64, trimmed.len())
+            }
+            out.push_str("<blockquote><p>")
+            out.push_str(render_inline_html(inner, from_slug, pages))
+            out.push_str("</p></blockquote>\n")
+            idx = idx + 1u64
+            continue
+        }
+
+        // Task or bullet list item
+        if trimmed.starts_with("- [ ] ")
+            || trimmed.starts_with("- [x] ")
+            || trimmed.starts_with("- [X] ")
+        {
+            if !in_ul {
+                out.push_str("<ul class=\"task-list\">\n")
+                in_ul = true
+            }
+            let done = trimmed.starts_with("- [x] ") || trimmed.starts_with("- [X] ")
+            let item_text = slice_bytes_str(trimmed, 6u64, trimmed.len())
+            let checked_attr = if done { " checked" } else { "" }
+            out.push_str("<li class=\"task-item\"><input type=\"checkbox\" disabled${checked_attr}> ")
+            out.push_str(render_inline_html(item_text, from_slug, pages))
+            out.push_str("</li>\n")
+            idx = idx + 1u64
+            continue
+        }
+        if trimmed.starts_with("- ") || trimmed.starts_with("* ") || trimmed.starts_with("+ ") {
+            if !in_ul {
+                out.push_str("<ul>\n")
+                in_ul = true
+            }
+            let item_text = slice_bytes_str(trimmed, 2u64, trimmed.len())
+            out.push_str("<li>")
+            out.push_str(render_inline_html(item_text, from_slug, pages))
+            out.push_str("</li>\n")
+            idx = idx + 1u64
+            continue
+        }
+
+        // Default paragraph
+        if in_ul {
+            out.push_str("</ul>\n")
+            in_ul = false
+        }
+        out.push_str("<p>")
+        out.push_str(render_inline_html(trimmed, from_slug, pages))
+        out.push_str("</p>\n")
+        idx = idx + 1u64
+    }
+
+    if in_ul {
+        out.push_str("</ul>\n")
+    }
+    out.finish()
+}
+
+priv fn make_site_file(path: str, content: str, content_type: str) -> SiteFile {
+    let size_bytes = content.len()
+    let fingerprint = fnv256_hex_str(content)
+    SiteFile {
+        path: path.clone()
+        content: content.clone()
+        content_type: content_type.clone()
+        size_bytes
+        fingerprint
+    }
+}
+
+priv fn html_head(title: str, css_href: str) -> str {
+    "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"${PUBLISH_CSP_HEADER}\">\n<title>${html_escape(title)}</title>\n<link rel=\"stylesheet\" href=\"${html_escape(css_href)}\">\n</head>\n<body>\n<main>\n"
+}
+
+// =============================================================================
+// Static Site Bundle Builder (`build_static_site`)
+// =============================================================================
+
+/// Builds a deterministic static HTML site bundle (`index.html`, per-page slugged HTML,
+/// `style.css`, `sitemap.xml`, `feed.xml`) from vault Markdown notes.
+///
+/// Honest TCB boundary: if `options.protect_with_password` is `true`, returns
+/// `PublishError.HostCryptoRequired` immediately so audited Rust handles PBKDF2 + AES-GCM.
+pub fn build_static_site(
+    notes: Vec<PublishNoteInput>,
+    options: PublishOptions,
+) -> SiteBundle fails { PublishError } {
+    if options.protect_with_password {
+        fail .HostCryptoRequired(
+            "Password-protected site encryption (PBKDF2-HMAC-SHA256 + AES-256-GCM) stays in audited Rust host TCB",
+        )
+    }
+
+    let clean_base = validate_site_base_url(options.base_url)?
+    let site_title = if options.site_title.trim().is_empty() {
+        "Brulion"
+    } else {
+        options.site_title.trim()
+    }
+    let footer_text = if options.footer.trim().is_empty() {
+        "Published with Brulion"
+    } else {
+        options.footer.trim()
+    }
+
+    // Sort inputs deterministically by rel_path before privacy filtering & slug assignment.
+    let sorted_notes = notes.clone()
+    sorted_notes.sort_by() { a, b =>
+        if a.rel_path < b.rel_path {
+            std.Ordering.Less
+        } else if a.rel_path > b.rel_path {
+            std.Ordering.Greater
+        } else {
+            std.Ordering.Equal
+        }
+    }
+
+    let left_out: Vec<PublishLeftOut> = []
+    let prepared: Vec<PreparedPage> = []
+    let used_slugs = Set.new<str>()
+    let _ = used_slugs.insert("index.html")
+    let _ = used_slugs.insert("style.css")
+    let _ = used_slugs.insert("sitemap.xml")
+    let _ = used_slugs.insert("feed.xml")
+    let _ = used_slugs.insert(".nojekyll")
+    let fragments_removed = 0u64
+
+    for item in move sorted_notes {
+        if classify_excluded_path(item.rel_path) is .Some(reason) {
+            left_out.push(PublishLeftOut { rel_path: item.rel_path, reason })
+            continue
+        }
+
+        let stripped = strip_encrypted_fragments(item.content)
+        if stripped.whole_page_encrypted {
+            left_out.push(PublishLeftOut { rel_path: item.rel_path, reason: .Encrypted })
+            continue
+        }
+
+        let parsed = brulion_markdown.parse_note(stripped.text)
+        let flag = publish_flag_from_note(parsed)
+        if flag == .Some(false) {
+            left_out.push(PublishLeftOut { rel_path: item.rel_path, reason: .Private })
+            continue
+        }
+        if !options.templates_folder.trim().is_empty()
+            && path_in_folder_ci(item.rel_path, options.templates_folder)
+        {
+            left_out.push(PublishLeftOut { rel_path: item.rel_path, reason: .Template })
+            continue
+        }
+        if !options.include_extension_pages && is_extension_note(parsed) {
+            left_out.push(PublishLeftOut { rel_path: item.rel_path, reason: .Extension })
+            continue
+        }
+        if !options.include_ai_conversations && path_in_folder_ci(item.rel_path, "AI") {
+            left_out.push(PublishLeftOut { rel_path: item.rel_path, reason: .Conversation })
+            continue
+        }
+        if options.only_marked && flag != .Some(true) {
+            left_out.push(PublishLeftOut { rel_path: item.rel_path, reason: .NotMarked })
+            continue
+        }
+
+        fragments_removed = fragments_removed + stripped.removed_fragments
+
+        // Collision-free deterministic slug assignment.
+        let base_slug = page_slug_html_path(item.rel_path)
+        let final_slug = base_slug.clone()
+        if used_slugs.contains(final_slug) {
+            let stem = slice_bytes_str(base_slug, 0u64, base_slug.len() - 5u64)
+            let suffix = 2u64
+            while used_slugs.contains("${stem}-${suffix}.html") {
+                suffix = suffix + 1u64
+            }
+            final_slug = "${stem}-${suffix}.html"
+        }
+        let _ = used_slugs.insert(final_slug.clone())
+
+        let title = brulion_vault.page_title_from_rel(item.rel_path)
+        // Prefer explicit frontmatter title if present.
+        for prop in parsed.frontmatter {
+            if eq_ascii_ci(prop.key, "title") && !prop.value.trim().is_empty() {
+                title = prop.value.trim()
+                break
+            }
+        }
+
+        prepared.push(PreparedPage {
+            rel_path: item.rel_path
+            slug_path: final_slug
+            title
+            updated_at: item.updated_at.trim()
+            stripped_markdown: stripped.text
+            tags: parsed.tags
+            aliases: parsed.aliases
+        })
+    }
+
+    // Compute published-only backlinks matrix (backlinks[target_idx] = Vec<source_idx>).
+    let backlinks: Vec<Vec<u64>> = []
+    for _ in 0..prepared.len() {
+        backlinks.push([])
+    }
+    for src_idx in 0..prepared.len() {
+        let parsed = brulion_markdown.parse_note(prepared[src_idx].stripped_markdown)
+        for wl in parsed.links {
+            if resolve_published_target(wl.target, prepared.view_of()) is .Some(dst_idx) {
+                if dst_idx != src_idx && !backlinks[dst_idx].contains(src_idx) {
+                    backlinks[dst_idx].push(src_idx)
+                }
+            }
+        }
+    }
+
+    let files: Vec<SiteFile> = []
+    let published_pages: Vec<str> = []
+
+    // 1. style.css
+    files.push(make_site_file("style.css", render_site_css(options.theme), "text/css; charset=utf-8"))
+
+    // 2. Per-page slugged HTML files
+    for idx in 0..prepared.len() {
+        let p = prepared[idx]
+        published_pages.push(p.rel_path.clone())
+
+        let css_href = relative_site_href(p.slug_path, "style.css")
+        let home_href = relative_site_href(p.slug_path, "index.html")
+        let html = std.text.Builder.with_capacity(p.stripped_markdown.len() + 1024u64)
+        html.push_str(html_head("${p.title} — ${site_title}", css_href))
+        html.push_str("<header class=\"site-nav\"><a href=\"")
+        html.push_str(html_escape(home_href))
+        html.push_str("\">")
+        html.push_str(html_escape(site_title))
+        html.push_str("</a></header>\n<article>\n<h1>")
+        html.push_str(html_escape(p.title))
+        html.push_str("</h1>\n")
+
+        if !p.tags.is_empty() {
+            html.push_str("<div class=\"tags\">")
+            for tag in p.tags {
+                html.push_str("<span class=\"tag\">#")
+                html.push_str(html_escape(tag))
+                html.push_str("</span>")
+            }
+            html.push_str("</div>\n")
+        }
+
+        html.push_str(render_page_body_html(p.stripped_markdown, p.slug_path, prepared.view_of()))
+        html.push_str("</article>\n")
+
+        // Backlinks footer (published pages ONLY).
+        if !backlinks[idx].is_empty() {
+            html.push_str("<footer class=\"backlinks\"><h2>Backlinks</h2><ul>\n")
+            for src_idx in backlinks[idx] {
+                let src = prepared[src_idx]
+                let bl_href = relative_site_href(p.slug_path, src.slug_path)
+                html.push_str("<li><a href=\"")
+                html.push_str(html_escape(bl_href))
+                html.push_str("\">")
+                html.push_str(html_escape(src.title))
+                html.push_str("</a></li>\n")
+            }
+            html.push_str("</ul></footer>\n")
+        }
+
+        html.push_str("<footer class=\"site-footer\">")
+        html.push_str(html_escape(footer_text))
+        html.push_str("</footer>\n</main>\n</body>\n</html>\n")
+
+        files.push(make_site_file(p.slug_path, html.finish(), "text/html; charset=utf-8"))
+    }
+
+    // 3. index.html
+    let index_html = std.text.Builder.with_capacity(512u64 + prepared.len() * 128u64)
+    index_html.push_str(html_head(site_title, "style.css"))
+    index_html.push_str("<header class=\"site-nav\"><h1>")
+    index_html.push_str(html_escape(site_title))
+    index_html.push_str("</h1><a href=\"feed.xml\">RSS</a></header>\n<section class=\"page-index\"><ul>\n")
+    for p in prepared {
+        index_html.push_str("<li><a href=\"")
+        index_html.push_str(html_escape(p.slug_path))
+        index_html.push_str("\">")
+        index_html.push_str(html_escape(p.title))
+        index_html.push_str("</a>")
+        for tag in p.tags {
+            index_html.push_str(" <span class=\"tag\">#")
+            index_html.push_str(html_escape(tag))
+            index_html.push_str("</span>")
+        }
+        index_html.push_str("</li>\n")
+    }
+    index_html.push_str("</ul></section>\n<footer class=\"site-footer\">")
+    index_html.push_str(html_escape(footer_text))
+    index_html.push_str("</footer>\n</main>\n</body>\n</html>\n")
+    files.push(make_site_file("index.html", index_html.finish(), "text/html; charset=utf-8"))
+
+    // 4. sitemap.xml
+    let loc_prefix = if clean_base.is_empty() { "" } else { "${clean_base}/" }
+    let sm = std.text.Builder.with_capacity(256u64 + prepared.len() * 128u64)
+    sm.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    sm.push_str("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n")
+    sm.push_str("  <url><loc>${xml_escape("${loc_prefix}index.html")}</loc></url>\n")
+    for p in prepared {
+        sm.push_str("  <url><loc>${xml_escape("${loc_prefix}${p.slug_path}")}</loc>")
+        if !p.updated_at.is_empty() {
+            sm.push_str("<lastmod>${xml_escape(p.updated_at)}</lastmod>")
+        }
+        sm.push_str("</url>\n")
+    }
+    sm.push_str("</urlset>\n")
+    files.push(make_site_file("sitemap.xml", sm.finish(), "application/xml; charset=utf-8"))
+
+    // 5. feed.xml (RSS 2.0)
+    let rss = std.text.Builder.with_capacity(512u64 + prepared.len() * 192u64)
+    rss.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    rss.push_str("<rss version=\"2.0\">\n<channel>\n")
+    rss.push_str("  <title>${xml_escape(site_title)}</title>\n")
+    rss.push_str("  <link>${xml_escape(if clean_base.is_empty() { "index.html" } else { clean_base })}</link>\n")
+    rss.push_str("  <description>${xml_escape(options.site_description)}</description>\n")
+    for p in prepared {
+        let item_link = "${loc_prefix}${p.slug_path}"
+        rss.push_str("  <item>\n")
+        rss.push_str("    <title>${xml_escape(p.title)}</title>\n")
+        rss.push_str("    <link>${xml_escape(item_link)}</link>\n")
+        rss.push_str("    <guid>${xml_escape(item_link)}</guid>\n")
+        if !p.updated_at.is_empty() {
+            rss.push_str("    <pubDate>${xml_escape(p.updated_at)}</pubDate>\n")
+        }
+        rss.push_str("  </item>\n")
+    }
+    rss.push_str("</channel>\n</rss>\n")
+    files.push(make_site_file("feed.xml", rss.finish(), "application/rss+xml; charset=utf-8"))
+
+    // 6. Optional .nojekyll
+    if options.nojekyll {
+        files.push(make_site_file(".nojekyll", "", "text/plain"))
+    }
+
+    // Deterministic sort by site file path.
+    files.sort_by() { a, b =>
+        if a.path < b.path {
+            std.Ordering.Less
+        } else if a.path > b.path {
+            std.Ordering.Greater
+        } else {
+            std.Ordering.Equal
+        }
+    }
+
+    let total_bytes = 0u64
+    for f in files {
+        total_bytes = total_bytes + f.size_bytes
+    }
+
+    SiteBundle {
+        site_title
+        base_url: clean_base
+        csp_header: PUBLISH_CSP_HEADER
+        files
+        published_pages
+        left_out
+        fragments_removed
+        total_bytes
+    }
+}
+
+/// Plans incremental publish operations (`Upload`, `Update`, `Unchanged`, `Delete`)
+/// comparing a freshly built `SiteBundle` against the previous published manifest.
+pub fn plan_incremental_publish(
+    bundle: SiteBundle,
+    previous: Vec<PublishedManifestEntry>,
+) -> Vec<PlannedPublishFile> {
+    let prev_map = Map.new<str, PublishedManifestEntry>()
+    for entry in previous {
+        prev_map.insert(entry.path.clone(), entry.clone())
+    }
+    let current_paths = Set.new<str>()
+    let plan: Vec<PlannedPublishFile> = []
+
+    for f in bundle.files {
+        let _ = current_paths.insert(f.path.clone())
+        let action = match prev_map.get_view(f.path) {
+            .None => PublishDiffAction.Upload
+            .Some(prev) => {
+                if prev.fingerprint == f.fingerprint && prev.size_bytes == f.size_bytes {
+                    PublishDiffAction.Unchanged
+                } else {
+                    PublishDiffAction.Update
+                }
+            }
+        }
+        plan.push(PlannedPublishFile {
+            path: f.path.clone()
+            action
+            size_bytes: f.size_bytes
+        })
+    }
+
+    for k in prev_map.keys_view() {
+        if !current_paths.contains(k) {
+            let sz = match prev_map.get_view(k) {
+                .Some(e) => e.size_bytes
+                .None => 0u64
+            }
+            plan.push(PlannedPublishFile {
+                path: k.clone()
+                action: .Delete
+                size_bytes: sz
+            })
+        }
+    }
+
+    plan.sort_by() { a, b =>
+        if a.path < b.path {
+            std.Ordering.Less
+        } else if a.path > b.path {
+            std.Ordering.Greater
+        } else {
+            std.Ordering.Equal
+        }
+    }
+    plan
+}

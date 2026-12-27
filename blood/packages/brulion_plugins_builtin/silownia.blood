@@ -1,0 +1,1115 @@
+namespace brulion_plugins_builtin
+
+// =============================================================================
+// Brulion Built-in Gym Log Plugin (`id: "silownia"`)
+// Pure Blood (`caps: []`) over `brulion_plugin_sdk`, `brulion_gym`,
+// `brulion_dates`, and `brulion_vault`.
+// =============================================================================
+
+priv struct ScannedGym {
+    today: brulion_dates.Date
+    unit: brulion_gym.WeightUnit
+    sessions: Vec<brulion_gym.WorkoutSession>
+    weights: Vec<brulion_gym.WeightEntry>
+    plan_pages: Vec<str>
+}
+
+// =============================================================================
+// Manifest (Trilingual PL / EN / DE)
+// =============================================================================
+
+/// Builds the canonical ABI v1 manifest for the `silownia` plugin in the active UI language.
+pub fn silownia_manifest() -> brulion_plugin_sdk.PluginManifest needs { brulion_plugin_sdk.PluginHost } {
+    let lang = resolve_ui_lang()
+    let catalog_actions: Vec<str> = ["search", "filter", "clear", "addToToday", "createPage", "log_set"]
+    brulion_plugin_sdk.PluginManifest {
+        id: "silownia"
+        name: tr(lang, "Siłownia", "Gym", "Training")
+        description: tr(
+            lang,
+            "Treningi w dzienniku, plany, postęp, masa ciała",
+            "Workouts in your journal, plans, progress, body weight",
+            "Trainings im Journal, Pläne, Fortschritt, Körpergewicht",
+        )
+        permissions: ["write"]
+        commands: [
+            brulion_plugin_sdk.ManifestCommand {
+                name: "start"
+                label: tr(lang, "Siłownia: zacznij trening", "Gym: start a workout", "Training: Training starten")
+                palette: true
+            }
+            brulion_plugin_sdk.ManifestCommand {
+                name: "log-workout"
+                label: tr(lang, "Siłownia: zapisz serię", "Gym: log workout set", "Training: Satz eintragen")
+                palette: true
+            }
+            brulion_plugin_sdk.ManifestCommand {
+                name: "add-set"
+                label: tr(lang, "Siłownia: dodaj serię", "Gym: add a set", "Training: Satz hinzufügen")
+                block: true
+                palette: true
+            }
+            brulion_plugin_sdk.ManifestCommand {
+                name: "from-catalog"
+                label: tr(lang, "Siłownia: ćwiczenie z katalogu", "Gym: exercise from the catalog", "Training: Übung aus dem Katalog")
+                palette: true
+            }
+            brulion_plugin_sdk.ManifestCommand {
+                name: "weight"
+                label: tr(lang, "Siłownia: zapisz wagę", "Gym: log body weight", "Training: Körpergewicht eintragen")
+                palette: true
+            }
+            brulion_plugin_sdk.ManifestCommand {
+                name: "catalog-search"
+                label: tr(lang, "Siłownia: szukaj w katalogu", "Gym: search catalog", "Training: Katalog durchsuchen")
+                palette: false
+            }
+            brulion_plugin_sdk.ManifestCommand {
+                name: "volume-report"
+                label: tr(lang, "Siłownia: raport objętości", "Gym: volume report", "Training: Volumenbericht")
+                palette: false
+            }
+            brulion_plugin_sdk.ManifestCommand {
+                name: "weights"
+                label: tr(lang, "Siłownia: historia wagi", "Gym: weight history", "Training: Gewichtsverlauf")
+                palette: false
+            }
+        ]
+        views: [
+            brulion_plugin_sdk.ManifestView {
+                name: "silownia"
+                label: tr(lang, "Siłownia", "Gym", "Training")
+                icon: "dumbbell"
+                panel: ""
+                actions: ["log_set", "log_weight", "start_plan", "addSet"]
+            }
+            brulion_plugin_sdk.ManifestView {
+                name: "cwiczenia"
+                label: tr(lang, "Siłownia: katalog ćwiczeń", "Gym: exercise catalog", "Training: Übungskatalog")
+                icon: "search"
+                panel: ""
+                actions: catalog_actions.clone()
+            }
+            brulion_plugin_sdk.ManifestView {
+                name: "today"
+                label: tr(lang, "Dziś", "Today", "Heute")
+                icon: "dumbbell"
+                panel: ""
+                actions: ["log_set", "addSet", "start_plan"]
+            }
+            brulion_plugin_sdk.ManifestView {
+                name: "progress"
+                label: tr(lang, "Postęp", "Progress", "Fortschritt")
+                icon: "trending-up"
+                panel: ""
+                actions: []
+            }
+            brulion_plugin_sdk.ManifestView {
+                name: "volume"
+                label: tr(lang, "Siłownia: objętość tygodniowa", "Gym: weekly volume", "Training: Wochenvolumen")
+                icon: "chart-column"
+                panel: ""
+                actions: ["weeks"]
+            }
+            brulion_plugin_sdk.ManifestView {
+                name: "weight"
+                label: tr(lang, "Siłownia: masa ciała", "Gym: body weight", "Training: Körpergewicht")
+                icon: "weight"
+                panel: ""
+                actions: ["log_weight", "add", "range"]
+            }
+            brulion_plugin_sdk.ManifestView {
+                name: "catalog"
+                label: tr(lang, "Siłownia: katalog ćwiczeń", "Gym: exercise catalog", "Training: Übungskatalog")
+                icon: "search"
+                panel: ""
+                actions: catalog_actions
+            }
+        ]
+        hooks: []
+        macros: [
+            brulion_plugin_sdk.ManifestMacro {
+                name: "rekord"
+                description: tr(
+                    lang,
+                    "Rekord ćwiczenia: najcięższa seria i szacowane 1RM",
+                    "An exercise's record: the best set and the estimated 1RM",
+                    "Der Rekord einer Übung: der beste Satz und das geschätzte 1RM",
+                )
+                args: [tr(lang, "ćwiczenie", "exercise", "Übung")]
+                example: tr(lang, "Przysiad", "Squat", "Kniebeuge")
+            }
+            brulion_plugin_sdk.ManifestMacro {
+                name: "sesje"
+                description: tr(
+                    lang,
+                    "Ile sesji ćwiczenia (ostatnie dni: drugi argument)",
+                    "How many sessions of an exercise (the last days: a second argument)",
+                    "Wie viele Einheiten einer Übung (die letzten Tage: ein zweites Argument)",
+                )
+                args: [tr(lang, "ćwiczenie", "exercise", "Übung"), tr(lang, "dni", "days", "Tage")]
+                example: tr(lang, "Przysiad, 30", "Squat, 30", "Kniebeuge, 30")
+            }
+            brulion_plugin_sdk.ManifestMacro {
+                name: "waga"
+                description: tr(
+                    lang,
+                    "Masa ciała: ostatni pomiar i trend",
+                    "Body weight: the latest weigh-in and the trend",
+                    "Körpergewicht: die letzte Messung und der Trend",
+                )
+                args: []
+                example: ""
+            }
+        ]
+        variables: [
+            brulion_plugin_sdk.ManifestVariable {
+                name: "plan"
+                description: tr(
+                    lang,
+                    "Trening z planu (z ciężarami z ostatniej sesji)",
+                    "A plan's workout (with the weights of the last session)",
+                    "Das Training eines Plans (mit den Gewichten der letzten Einheit)",
+                )
+                args: [tr(lang, "plan", "plan", "Plan")]
+            }
+        ]
+        settings: [
+            brulion_plugin_sdk.json_object([
+                ("key", brulion_plugin_sdk.json_str("rest"))
+                ("kind", brulion_plugin_sdk.json_str("number"))
+                ("label", brulion_plugin_sdk.json_str(tr(lang, "Przerwa między seriami", "Rest between sets", "Pause zwischen den Sätzen")))
+                ("description", brulion_plugin_sdk.json_str(tr(
+                    lang,
+                    "Gdy ani ćwiczenie, ani trening, ani plan nie podają jej we właściwości przerwa::.",
+                    "When neither the exercise, the workout nor the plan gives one in a rest:: property.",
+                    "Wenn weder die Übung noch das Training noch der Plan eine in einer Eigenschaft rest:: angibt.",
+                )))
+                ("value", brulion_plugin_sdk.json_i64(120i64))
+                ("step", brulion_plugin_sdk.json_i64(15i64))
+                ("unit", brulion_plugin_sdk.json_str("s"))
+            ])
+            brulion_plugin_sdk.json_object([
+                ("key", brulion_plugin_sdk.json_str("unit"))
+                ("kind", brulion_plugin_sdk.json_str("choice"))
+                ("label", brulion_plugin_sdk.json_str(tr(lang, "Jednostka ciężaru", "Weight unit", "Gewichtseinheit")))
+                ("description", brulion_plugin_sdk.json_str(tr(
+                    lang,
+                    "Masa ciała i objętość w tej jednostce; także ciężar bez podanej jednostki.",
+                    "Body weight and volume in this unit; the weight of a line that names no unit too.",
+                    "Körpergewicht und Volumen in dieser Einheit; auch das Gewicht einer Zeile ohne Einheit.",
+                )))
+                ("options", brulion_plugin_sdk.json_str_array(["kg", "lb"]))
+                ("value", brulion_plugin_sdk.json_str("kg"))
+            ])
+        ]
+    }
+}
+
+// =============================================================================
+// Unit & Localized Exercise Helpers (`brulion_gym`)
+// =============================================================================
+
+priv fn active_weight_unit() -> brulion_gym.WeightUnit needs { brulion_plugin_sdk.PluginHost } {
+    let val = brulion_plugin_sdk.setting("unit") ?? brulion_plugin_sdk.json_null()
+    if val.as_str() == .Some("lb") {
+        .Lb
+    } else {
+        .Kg
+    }
+}
+
+priv fn unit_label(u: brulion_gym.WeightUnit) -> str {
+    match u {
+        .Kg => "kg"
+        .Lb => "lb"
+    }
+}
+
+priv fn display_weight_kg(kg: f64, unit: brulion_gym.WeightUnit) -> str {
+    let val = match unit {
+        .Kg => kg
+        .Lb => brulion_gym.kg_to_lb(kg)
+    }
+    "${format_decimal_1(val)} ${unit_label(unit)}"
+}
+
+priv fn exercise_display_name(ex: brulion_gym.ExerciseInfo, lang: PluginLang) -> str {
+    match lang {
+        .Pl => ex.name_pl.clone()
+        .En => ex.name_en.clone()
+        .De => ex.name_de.clone()
+    }
+}
+
+priv fn muscle_display_name(m: brulion_gym.MuscleGroup, lang: PluginLang) -> str {
+    match lang {
+        .Pl => brulion_gym.muscle_group_name_pl(m)
+        .En => brulion_gym.muscle_group_name_en(m)
+        .De => brulion_gym.muscle_group_name_de(m)
+    }
+}
+
+priv fn equipment_id(e: brulion_gym.Equipment) -> str {
+    match e {
+        .Barbell => "barbell"
+        .Dumbbell => "dumbbell"
+        .Machine => "machine"
+        .Cable => "cable"
+        .Bodyweight => "bodyweight"
+        .Kettlebell => "kettlebell"
+    }
+}
+
+priv fn parse_equipment_filter(raw: str) -> Option<brulion_gym.Equipment> {
+    let k = brulion_vault.fold_search(raw.trim())
+    if k == "barbell" || k == "sztanga" || k == "langhantel" {
+        .Some(.Barbell)
+    } else if k == "dumbbell" || k == "hantle" || k == "hantel" || k == "kurzhantel" {
+        .Some(.Dumbbell)
+    } else if k == "machine" || k == "maszyna" || k == "maschine" {
+        .Some(.Machine)
+    } else if k == "cable" || k == "wyciag" || k == "kabel" || k == "kabelzug" {
+        .Some(.Cable)
+    } else if k == "bodyweight" || k == "mc" || k == "bw" || k == "korpergewicht" || k == "koerpergewicht" {
+        .Some(.Bodyweight)
+    } else if k == "kettlebell" || k == "kettle" {
+        .Some(.Kettlebell)
+    } else {
+        .None
+    }
+}
+
+// =============================================================================
+// Notebook Scanner (Workouts, Weigh-ins, Plans)
+// =============================================================================
+
+priv fn scan_gym_notebook() -> ScannedGym needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let today = host_today_date()?
+    let unit = active_weight_unit()
+    let all_pages = brulion_plugin_sdk.pages(.None)?
+    let sessions: Vec<brulion_gym.WorkoutSession> = []
+    let weights: Vec<brulion_gym.WeightEntry> = []
+    let plan_pages: Vec<str> = []
+
+    for pname in all_pages {
+        if brulion_plugin_sdk.read(pname)? is .Some(body) {
+            let folded_body = brulion_vault.fold_search(body)
+            if folded_body.contains("#plan-treningowy") || folded_body.contains("#workout-plan") || folded_body.contains("#trainingsplan") {
+                plan_pages.push(pname.clone())
+            }
+            if extract_journal_date(pname) is .Some(jdate) {
+                let day_sessions = brulion_gym.parse_workouts_markdown(body, jdate, unit)
+                for s in move day_sessions {
+                    sessions.push(move s)
+                }
+                let day_weights = brulion_gym.parse_weights_markdown(body, jdate, unit)
+                for w in move day_weights {
+                    weights.push(move w)
+                }
+            }
+        }
+    }
+
+    ScannedGym { today, unit, sessions, weights, plan_pages }
+}
+
+priv fn find_last_weight_for_exercise(
+    sessions: Vec<brulion_gym.WorkoutSession>,
+    exercise_key: str,
+) -> Option<(f64, brulion_gym.WeightUnit)> {
+    let best_ep = -999999999i64
+    let found: Option<(f64, brulion_gym.WeightUnit)> = .None
+    for s in sessions {
+        let ep = brulion_dates.date_to_epoch_days(s.date)
+        for ex in s.exercises {
+            let k1 = brulion_vault.fold_search(ex.exercise_id)
+            let k2 = brulion_vault.fold_search(ex.raw_name)
+            if (k1 == exercise_key || k2 == exercise_key) && ep >= best_ep {
+                for st in ex.sets {
+                    if !st.is_warmup && st.raw_weight > 0.0f64 {
+                        best_ep = ep
+                        found = .Some((st.raw_weight, st.unit))
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+priv fn render_plan_markdown(
+    plan_name: str,
+    plan_body: str,
+    sessions: Vec<brulion_gym.WorkoutSession>,
+    vlang: PluginLang,
+    default_unit: brulion_gym.WeightUnit,
+) -> str {
+    let wtag = match vlang {
+        .Pl => "trening"
+        _ => "workout"
+    }
+    let out_lines: Vec<str> = ["- ${plan_name} #${wtag}"]
+    for raw_line in plan_body.lines() {
+        let trimmed = raw_line.trim()
+        if trimmed.is_empty() || trimmed.starts_with("#") {
+            continue
+        }
+        if brulion_gym.parse_exercise_line(trimmed, default_unit) is .Some(ex) {
+            let ex_key = if !ex.exercise_id.is_empty() {
+                brulion_vault.fold_search(ex.exercise_id)
+            } else {
+                brulion_vault.fold_search(ex.raw_name)
+            }
+            let set_count = if ex.sets.is_empty() { 3u64 } else { ex.sets.len() }
+            let reps_val = if !ex.sets.is_empty() && ex.sets[0u64].reps > 0u64 { ex.sets[0u64].reps } else { 5u64 }
+            let last_w = find_last_weight_for_exercise(sessions, ex_key)
+            let load_part = match last_w {
+                .Some(pair) => "${format_decimal_1(pair.0)} ${unit_label(pair.1)} "
+                .None => if !ex.sets.is_empty() && ex.sets[0u64].raw_weight > 0.0f64 {
+                    "${format_decimal_1(ex.sets[0u64].raw_weight)} ${unit_label(ex.sets[0u64].unit)} "
+                } else {
+                    ""
+                }
+            }
+            out_lines.push("  - [ ] [[${ex.raw_name}]] ${load_part}${set_count}×${reps_val}")
+        }
+    }
+    std.text.join(out_lines, "\n")
+}
+
+// =============================================================================
+// Real Markdown Write Actions (Validated Path + `"write"` Permission)
+// =============================================================================
+
+priv fn action_log_set(
+    params: std.json.Value,
+) -> std.json.Value needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let vlang = resolve_vault_lang()
+    let unit = active_weight_unit()
+    let ex_raw = param_req_str(params, "exercise")?
+    let weight = param_f64(params, "weight") ?? 0.0f64
+    let reps_i = param_i64(params, "reps") ?? 5i64
+    let sets_i = param_i64(params, "sets") ?? 1i64
+    if weight < 0.0f64 || reps_i < 1i64 || sets_i < 1i64 {
+        fail .InvalidArgument { message: "weight must be >= 0 and sets/reps must be >= 1" }
+    }
+    let date = resolve_date_or_today(param_str(params, "date"))?
+    let unit_str = param_str_or(params, "unit", unit_label(unit))
+    let parsed_unit = if unit_str == "lb" { brulion_gym.WeightUnit.Lb } else { brulion_gym.WeightUnit.Kg }
+    let w_kg = brulion_gym.to_kg(weight, parsed_unit)
+    let epley = brulion_gym.estimate_1rm_epley(w_kg, reps_i.to_u64())
+    let brzycki = brulion_gym.estimate_1rm_brzycki(w_kg, reps_i.to_u64())
+
+    let display_name = match brulion_gym.resolve_exercise_name(ex_raw) {
+        .Some(info) => exercise_display_name(info, vlang)
+        .None => ex_raw.clone()
+    }
+    let wtag = match vlang {
+        .Pl => "trening"
+        _ => "workout"
+    }
+    let load_txt = if weight > 0.0f64 {
+        "${format_decimal_1(weight)} ${unit_label(parsed_unit)} "
+    } else {
+        match vlang {
+            .Pl => "MC "
+            _ => "BW "
+        }
+    }
+    let md_line = "- [x] [[${display_name}]] ${load_txt}${sets_i}×${reps_i} #${wtag}"
+    let iso = brulion_dates.format_date(date)
+    let _ = validate_vault_page_path("journals/${iso}")?
+    brulion_plugin_sdk.append_to_journal(iso, md_line)?
+
+    brulion_plugin_sdk.json_object([
+        ("logged", brulion_plugin_sdk.json_bool(true))
+        ("date", brulion_plugin_sdk.json_str(iso))
+        ("exercise", brulion_plugin_sdk.json_str(display_name))
+        ("weightKg", brulion_plugin_sdk.json_f64(w_kg))
+        ("sets", brulion_plugin_sdk.json_i64(sets_i))
+        ("reps", brulion_plugin_sdk.json_i64(reps_i))
+        ("epley1rmKg", brulion_plugin_sdk.json_f64(epley))
+        ("brzycki1rmKg", brulion_plugin_sdk.json_f64(brzycki))
+        ("markdown", brulion_plugin_sdk.json_str(md_line))
+    ])
+}
+
+priv fn action_log_weight(
+    params: std.json.Value,
+) -> std.json.Value needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let lang = resolve_ui_lang()
+    let vlang = resolve_vault_lang()
+    let unit = active_weight_unit()
+    let date = resolve_date_or_today(param_str(params, "date"))?
+    let iso = brulion_dates.format_date(date)
+
+    let entry_opt: Option<brulion_gym.WeightEntry> = if param_f64(params, "weight") is .Some(w_val) {
+        if w_val <= 0.0f64 {
+            .None
+        } else {
+            let u_str = param_str_or(params, "unit", unit_label(unit))
+            let parsed_u = if u_str == "lb" { brulion_gym.WeightUnit.Lb } else { brulion_gym.WeightUnit.Kg }
+            let fat_opt = param_f64(params, "bodyFat")
+            let note_str = param_str_or(params, "note", "")
+            .Some(brulion_gym.WeightEntry {
+                date
+                weight_kg: brulion_gym.to_kg(w_val, parsed_u)
+                raw_weight: w_val
+                unit: parsed_u
+                body_fat_pct: fat_opt
+                notes: note_str
+            })
+        }
+    } else if param_str(params, "text") is .Some(raw_text) {
+        brulion_gym.parse_weight_body(raw_text, date, unit)
+    } else {
+        .None
+    }
+
+    let .Some(entry) = entry_opt else {
+        fail .InvalidArgument {
+            message: tr(
+                lang,
+                "Nie rozumiem — wpisz ciężar, np. „82.5” albo „82.5 kg 18%”.",
+                "Not understood — type a weight, e.g. “82.5” or “82.5 kg 18%”.",
+                "Nicht verstanden — gib ein Gewicht ein, z. B. „82.5“ oder „82.5 kg 18%“.",
+            )
+        }
+    }
+
+    let wtag = match vlang {
+        .Pl => "waga"
+        _ => "weight"
+    }
+    let fat_part = match entry.body_fat_pct {
+        .Some(f) if f > 0.0f64 => " ${format_decimal_1(f)}%"
+        _ => ""
+    }
+    let note_part = if entry.notes.trim().is_empty() { "" } else { " ${entry.notes.trim()}" }
+    let md_line = "- ${format_decimal_1(entry.raw_weight)} ${unit_label(entry.unit)}${fat_part}${note_part} #${wtag}"
+    let _ = validate_vault_page_path("journals/${iso}")?
+    brulion_plugin_sdk.append_to_journal(iso, md_line)?
+
+    brulion_plugin_sdk.json_object([
+        ("logged", brulion_plugin_sdk.json_bool(true))
+        ("date", brulion_plugin_sdk.json_str(iso))
+        ("weightKg", brulion_plugin_sdk.json_f64(entry.weight_kg))
+        ("unit", brulion_plugin_sdk.json_str(unit_label(entry.unit)))
+        ("markdown", brulion_plugin_sdk.json_str(md_line))
+    ])
+}
+
+priv fn action_start_plan(
+    params: std.json.Value,
+) -> std.json.Value needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let lang = resolve_ui_lang()
+    let vlang = resolve_vault_lang()
+    let scanned = scan_gym_notebook()?
+    let plan_page = match param_str(params, "plan") {
+        .Some(p) => validate_vault_page_path(p)?
+        .None => {
+            if scanned.plan_pages.is_empty() {
+                fail .NotFound {
+                    target: tr(
+                        lang,
+                        "Brak planów treningowych (#plan-treningowy)",
+                        "No workout plans (#workout-plan)",
+                        "Keine Trainingspläne (#workout-plan)",
+                    )
+                }
+            }
+            if scanned.plan_pages.len() == 1u64 {
+                validate_vault_page_path(scanned.plan_pages[0u64])?
+            } else {
+                let picked = brulion_plugin_sdk.choose(
+                    tr(lang, "Który plan?", "Which plan?", "Welcher Plan?"),
+                    scanned.plan_pages.view_of(),
+                )?
+                match picked {
+                    .Some(p) => validate_vault_page_path(p)?
+                    .None => return brulion_plugin_sdk.json_object([("cancelled", brulion_plugin_sdk.json_bool(true))])
+                }
+            }
+        }
+    }
+    let .Some(plan_body) = brulion_plugin_sdk.read(plan_page)? else {
+        fail .NotFound { target: plan_page }
+    }
+    let date = resolve_date_or_today(param_str(params, "date"))?
+    let iso = brulion_dates.format_date(date)
+    let md = render_plan_markdown(plan_page, plan_body, scanned.sessions, vlang, scanned.unit)
+    let _ = validate_vault_page_path("journals/${iso}")?
+    brulion_plugin_sdk.append_to_journal(iso, md)?
+
+    brulion_plugin_sdk.json_object([
+        ("started", brulion_plugin_sdk.json_bool(true))
+        ("plan", brulion_plugin_sdk.json_str(plan_page))
+        ("date", brulion_plugin_sdk.json_str(iso))
+        ("markdown", brulion_plugin_sdk.json_str(md))
+    ])
+}
+
+priv fn action_create_exercise_page(
+    params: std.json.Value,
+) -> std.json.Value needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let lang = resolve_ui_lang()
+    let vlang = resolve_vault_lang()
+    let query = param_str(params, "id") ?? param_req_str(params, "exercise")?
+    let found_opt: Option<brulion_gym.ExerciseInfo> = match brulion_gym.exercise_by_id(query) {
+        .Some(info) => .Some(info)
+        .None => brulion_gym.resolve_exercise_name(query)
+    }
+    let .Some(info) = found_opt else {
+        fail .NotFound {
+            target: tr(
+                lang,
+                "Nie ma takiego ćwiczenia w katalogu: ${query}",
+                "No such exercise in the catalog: ${query}",
+                "Keine solche Übung im Katalog: ${query}",
+            )
+        }
+    }
+    let page_title = exercise_display_name(info, vlang)
+    let safe_page = validate_vault_page_path(page_title)?
+    let primary_name = muscle_display_name(info.primary_muscle, vlang)
+    let sec_names: Vec<str> = []
+    for sm in info.secondary_muscles {
+        sec_names.push(muscle_display_name(sm, vlang))
+    }
+    let sec_joined = std.text.join(sec_names, ", ")
+    let md = "# ${page_title}\n\ncatalog:: ${info.id}\nmuscles:: ${primary_name}\nsecondary-muscles:: ${sec_joined}\nequipment:: ${equipment_id(info.equipment)}\n"
+    let _ = brulion_plugin_sdk.write(safe_page, md)?
+    brulion_plugin_sdk.json_object([
+        ("created", brulion_plugin_sdk.json_bool(true))
+        ("id", brulion_plugin_sdk.json_str(info.id))
+        ("page", brulion_plugin_sdk.json_str(safe_page))
+    ])
+}
+
+// =============================================================================
+// Rich `brulion_plugin_sdk.ui` View Trees
+// =============================================================================
+
+priv fn gym_tabs(selected: str, lang: PluginLang) -> std.json.Value {
+    brulion_plugin_sdk.tabs(
+        [
+            brulion_plugin_sdk.json_object([
+                ("label", brulion_plugin_sdk.json_str(tr(lang, "Dziś", "Today", "Heute")))
+                ("view", brulion_plugin_sdk.json_str("silownia"))
+            ])
+            brulion_plugin_sdk.json_object([
+                ("label", brulion_plugin_sdk.json_str(tr(lang, "Ćwiczenia", "Exercises", "Übungen")))
+                ("view", brulion_plugin_sdk.json_str("cwiczenia"))
+            ])
+            brulion_plugin_sdk.json_object([
+                ("label", brulion_plugin_sdk.json_str(tr(lang, "Objętość", "Volume", "Volumen")))
+                ("view", brulion_plugin_sdk.json_str("volume"))
+            ])
+            brulion_plugin_sdk.json_object([
+                ("label", brulion_plugin_sdk.json_str(tr(lang, "Waga", "Weight", "Gewicht")))
+                ("view", brulion_plugin_sdk.json_str("weight"))
+            ])
+        ],
+        .Some(selected.clone()),
+        .Some(tr(lang, "Widoki siłowni", "Gym views", "Trainingsansichten")),
+    )
+}
+
+priv fn render_silownia_dashboard(scanned: ScannedGym, lang: PluginLang) -> std.json.Value {
+    let prs = brulion_gym.compute_personal_records(scanned.sessions)
+    let trend = brulion_gym.bodyweight_trend(scanned.weights)
+    let total_tonnage = brulion_gym.sessions_total_tonnage(scanned.sessions)
+    let latest_w = match trend.latest_kg {
+        .Some(kg) => display_weight_kg(kg, scanned.unit)
+        .None => "—"
+    }
+    let ewma_w = match trend.ewma_trend_kg {
+        .Some(kg) => display_weight_kg(kg, scanned.unit)
+        .None => "—"
+    }
+
+    let children: Vec<std.json.Value> = [
+        gym_tabs("silownia", lang)
+        brulion_plugin_sdk.stats([
+            brulion_plugin_sdk.stat_item(
+                tr(lang, "Sesje", "Sessions", "Einheiten"),
+                brulion_plugin_sdk.json_u64(scanned.sessions.len()),
+                .Some("accent"),
+            )
+            brulion_plugin_sdk.stat_item(
+                tr(lang, "Objętość", "Tonnage", "Volumen"),
+                brulion_plugin_sdk.json_str(display_weight_kg(total_tonnage, scanned.unit)),
+                .None,
+            )
+            brulion_plugin_sdk.stat_item(
+                tr(lang, "Rekordy", "PRs", "Rekorde"),
+                brulion_plugin_sdk.json_u64(prs.len()),
+                .Some("success"),
+            )
+            brulion_plugin_sdk.stat_item(
+                tr(lang, "Masa ciała (trend)", "Body weight (trend)", "Gewicht (Trend)"),
+                brulion_plugin_sdk.json_str("${latest_w} (${ewma_w})"),
+                .None,
+            )
+        ])
+        brulion_plugin_sdk.row([
+            brulion_plugin_sdk.button(
+                tr(lang, "Zacznij trening", "Start a workout", "Training starten"),
+                "start_plan",
+                brulion_plugin_sdk.json_empty_object(),
+                .Some(brulion_plugin_sdk.json_object([("primary", brulion_plugin_sdk.json_bool(true))])),
+            )
+            brulion_plugin_sdk.button(
+                tr(lang, "+ seria", "+ set", "+ Satz"),
+                "log_set",
+                brulion_plugin_sdk.json_empty_object(),
+                .None,
+            )
+            brulion_plugin_sdk.button(
+                tr(lang, "Zapisz wagę", "Log weight", "Gewicht eintragen"),
+                "log_weight",
+                brulion_plugin_sdk.json_empty_object(),
+                .None,
+            )
+        ])
+    ]
+
+    if prs.is_empty() {
+        children.push(brulion_plugin_sdk.empty(
+            tr(lang, "Brak historii", "No history yet", "Noch kein Verlauf"),
+            tr(
+                lang,
+                "Dopisz trening z tagiem #trening w dzienniku lub zacznij z planu.",
+                "Add a workout tagged #workout in your journal or start from a plan.",
+                "Füge ein Training mit #workout im Journal hinzu oder starte einen Plan.",
+            ),
+            .Some("dumbbell"),
+        ))
+    } else {
+        let pr_rows: Vec<Vec<std.json.Value>> = []
+        for pr in prs {
+            let brzycki = brulion_gym.estimate_1rm_brzycki(pr.max_e1rm_weight_kg, pr.max_e1rm_reps)
+            pr_rows.push([
+                brulion_plugin_sdk.json_str(pr.exercise_name)
+                brulion_plugin_sdk.json_str(display_weight_kg(pr.max_weight_kg, scanned.unit))
+                brulion_plugin_sdk.json_str(display_weight_kg(pr.max_e1rm_kg, scanned.unit))
+                brulion_plugin_sdk.json_str(display_weight_kg(brzycki, scanned.unit))
+                brulion_plugin_sdk.json_str(brulion_dates.format_date(pr.max_e1rm_date))
+            ])
+        }
+        children.push(brulion_plugin_sdk.section(
+            tr(lang, "Rekordy osobiste (1RM)", "Personal records (1RM)", "Persönliche Rekorde (1RM)"),
+            [
+                brulion_plugin_sdk.table(
+                    [
+                        tr(lang, "Ćwiczenie", "Exercise", "Übung")
+                        tr(lang, "Najcięższa", "Heaviest", "Schwerster")
+                        "Epley 1RM"
+                        "Brzycki 1RM"
+                        tr(lang, "Data", "Date", "Datum")
+                    ],
+                    move pr_rows,
+                )
+            ],
+        ))
+    }
+
+    brulion_plugin_sdk.page(tr(lang, "Siłownia", "Gym", "Training"), move children)
+}
+
+priv fn render_catalog_view(params: std.json.Value, lang: PluginLang) -> std.json.Value {
+    let query = param_str_or(params, "query", "")
+    let muscle_opt: Option<brulion_gym.MuscleGroup> = match param_str(params, "muscle") {
+        .Some(m) => brulion_gym.parse_muscle_group(m)
+        .None => .None
+    }
+    let equip_opt: Option<brulion_gym.Equipment> = match param_str(params, "equipment") {
+        .Some(e) => parse_equipment_filter(e)
+        .None => .None
+    }
+    let matches = brulion_gym.search_exercises(query, muscle_opt, equip_opt)
+    let limit = (param_i64(params, "limit") ?? 20i64).to_u64()
+    let shown = if matches.len() < limit { matches.len() } else { limit }
+
+    let rows: Vec<Vec<std.json.Value>> = []
+    for i in 0u64..shown {
+        let ex = matches[i].clone()
+        rows.push([
+            brulion_plugin_sdk.json_str(exercise_display_name(ex, lang))
+            brulion_plugin_sdk.json_str(muscle_display_name(ex.primary_muscle, lang))
+            brulion_plugin_sdk.json_str(equipment_id(ex.equipment))
+            brulion_plugin_sdk.json_str(ex.id)
+        ])
+    }
+
+    let children: Vec<std.json.Value> = [
+        gym_tabs("cwiczenia", lang)
+        brulion_plugin_sdk.stats([
+            brulion_plugin_sdk.stat_item(
+                tr(lang, "Katalog", "Catalog", "Katalog"),
+                brulion_plugin_sdk.json_u64(brulion_gym.builtin_catalog().len()),
+                .Some("accent"),
+            )
+            brulion_plugin_sdk.stat_item(
+                tr(lang, "Dopasowania", "Matches", "Treffer"),
+                brulion_plugin_sdk.json_u64(matches.len()),
+                .None,
+            )
+        ])
+        brulion_plugin_sdk.input_field(brulion_plugin_sdk.InputFieldSpec {
+            label: tr(lang, "Znajdź ćwiczenie", "Find an exercise", "Übung finden")
+            value: query
+            placeholder: tr(lang, "np. przysiad, wiosłowanie", "e.g. squat, row", "z. B. Kniebeuge, Rudern")
+            submit: tr(lang, "Szukaj", "Search", "Suchen")
+            action: "search"
+            args: brulion_plugin_sdk.json_empty_object()
+        })
+    ]
+    if rows.is_empty() {
+        children.push(brulion_plugin_sdk.empty(
+            tr(lang, "Brak wyników", "Nothing matches", "Keine Treffer"),
+            tr(lang, "Spróbuj innej nazwy lub wyczyść filtry.", "Try another name or clear filters.", "Versuch einen anderen Namen."),
+            .Some("search"),
+        ))
+    } else {
+        children.push(brulion_plugin_sdk.table(
+            [
+                tr(lang, "Ćwiczenie", "Exercise", "Übung")
+                tr(lang, "Mięsień", "Muscle", "Muskel")
+                tr(lang, "Sprzęt", "Equipment", "Ausrüstung")
+                "ID"
+            ],
+            move rows,
+        ))
+    }
+
+    brulion_plugin_sdk.page(tr(lang, "Katalog ćwiczeń", "Exercise catalog", "Übungskatalog"), move children)
+}
+
+priv fn render_volume_view(scanned: ScannedGym, lang: PluginLang) -> std.json.Value {
+    let vols = brulion_gym.weekly_muscle_volume(scanned.sessions)
+    let children: Vec<std.json.Value> = [gym_tabs("volume", lang)]
+    if vols.is_empty() {
+        children.push(brulion_plugin_sdk.empty(
+            tr(lang, "Brak treningów w tym okresie", "No workouts in this period", "Keine Trainings in diesem Zeitraum"),
+            tr(lang, "Objętość zlicza ukończone serie robocze.", "Volume counts completed working sets.", "Das Volumen zählt erledigte Arbeitssätze."),
+            .Some("chart-column"),
+        ))
+    } else {
+        let rows: Vec<Vec<std.json.Value>> = []
+        for v in vols {
+            rows.push([
+                brulion_plugin_sdk.json_str(v.week_label)
+                brulion_plugin_sdk.json_str(muscle_display_name(v.muscle, lang))
+                brulion_plugin_sdk.json_str(format_decimal_1(v.effective_sets))
+                brulion_plugin_sdk.json_str(display_weight_kg(v.tonnage_kg, scanned.unit))
+            ])
+        }
+        children.push(brulion_plugin_sdk.table(
+            [
+                tr(lang, "Tydzień", "Week", "Woche")
+                tr(lang, "Mięsień", "Muscle", "Muskel")
+                tr(lang, "Serie", "Sets", "Sätze")
+                tr(lang, "Objętość", "Volume", "Volumen")
+            ],
+            move rows,
+        ))
+    }
+    brulion_plugin_sdk.page(tr(lang, "Objętość tygodniowa", "Weekly volume", "Wochenvolumen"), move children)
+}
+
+priv fn render_weight_view(scanned: ScannedGym, lang: PluginLang) -> std.json.Value {
+    let trend = brulion_gym.bodyweight_trend(scanned.weights)
+    let children: Vec<std.json.Value> = [gym_tabs("weight", lang)]
+    if trend.count == 0u64 {
+        children.push(brulion_plugin_sdk.empty(
+            tr(lang, "Brak pomiarów wagi", "No weigh-ins yet", "Noch keine Messungen"),
+            tr(lang, "Dodaj pomiar z tagiem #waga w dzienniku.", "Add a weigh-in tagged #weight in the journal.", "Füge eine Messung mit #weight im Journal hinzu."),
+            .Some("weight"),
+        ))
+    } else {
+        let latest_s = match trend.latest_kg {
+            .Some(v) => display_weight_kg(v, scanned.unit)
+            .None => "—"
+        }
+        let ewma_s = match trend.ewma_trend_kg {
+            .Some(v) => display_weight_kg(v, scanned.unit)
+            .None => "—"
+        }
+        let ma7_s = match trend.moving_avg_7d_kg {
+            .Some(v) => display_weight_kg(v, scanned.unit)
+            .None => "—"
+        }
+        children.push(brulion_plugin_sdk.stats([
+            brulion_plugin_sdk.stat_item(tr(lang, "Ostatni", "Latest", "Letzte"), brulion_plugin_sdk.json_str(latest_s), .Some("accent"))
+            brulion_plugin_sdk.stat_item(tr(lang, "Trend EWMA", "EWMA trend", "EWMA-Trend"), brulion_plugin_sdk.json_str(ewma_s), .Some("success"))
+            brulion_plugin_sdk.stat_item(tr(lang, "Średnia 7d", "7d average", "7T-Schnitt"), brulion_plugin_sdk.json_str(ma7_s), .None)
+        ]))
+        let labels: Vec<str> = []
+        let vals: Vec<std.json.Value> = []
+        let ewmas: Vec<std.json.Value> = []
+        for pt in trend.points {
+            labels.push(brulion_dates.format_date(pt.date))
+            vals.push(brulion_plugin_sdk.json_f64(pt.weight_kg))
+            ewmas.push(brulion_plugin_sdk.json_f64(pt.ewma_trend_kg))
+        }
+        children.push(brulion_plugin_sdk.chart(
+            "line",
+            tr(lang, "Masa ciała (Hacker's Diet)", "Body weight (Hacker's Diet)", "Körpergewicht (Hacker's Diet)"),
+            labels.view_of(),
+            [
+                brulion_plugin_sdk.json_object([
+                    ("name", brulion_plugin_sdk.json_str(tr(lang, "Pomiar", "Weigh-in", "Messung")))
+                    ("values", brulion_plugin_sdk.json_array(move vals))
+                ])
+                brulion_plugin_sdk.json_object([
+                    ("name", brulion_plugin_sdk.json_str(tr(lang, "Trend", "Trend", "Trend")))
+                    ("values", brulion_plugin_sdk.json_array(move ewmas))
+                ])
+            ],
+        ))
+    }
+    brulion_plugin_sdk.page(tr(lang, "Masa ciała", "Body weight", "Körpergewicht"), move children)
+}
+
+// =============================================================================
+// Call Dispatcher (`silownia_call`)
+// =============================================================================
+
+/// Executes a typed `CallRequest` for the `silownia` built-in plugin.
+pub fn silownia_call(
+    req: brulion_plugin_sdk.CallRequest,
+) -> std.json.Value needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let lang = resolve_ui_lang()
+    let vlang = resolve_vault_lang()
+
+    // Views
+    if req.kind == "view" {
+        if req.name == "cwiczenia" || req.name == "catalog" {
+            return render_catalog_view(req.params, lang)
+        }
+        let scanned = scan_gym_notebook()?
+        if req.name == "silownia" || req.name == "today" || req.name == "progress" {
+            return render_silownia_dashboard(scanned, lang)
+        }
+        if req.name == "volume" {
+            return render_volume_view(scanned, lang)
+        }
+        if req.name == "weight" {
+            return render_weight_view(scanned, lang)
+        }
+        fail .UnknownCall { kind: req.kind.clone(), name: req.name.clone(), action: req.action.clone() }
+    }
+
+    // Actions
+    if req.kind == "action" {
+        if req.action == "log_set" || req.action == "addSet" || req.action == "addToToday" {
+            return action_log_set(req.params)?
+        }
+        if req.action == "log_weight" || req.action == "add" {
+            return action_log_weight(req.params)?
+        }
+        if req.action == "start_plan" {
+            return action_start_plan(req.params)?
+        }
+        if req.action == "createPage" {
+            return action_create_exercise_page(req.params)?
+        }
+        if req.action == "search" || req.action == "filter" || req.action == "clear" {
+            return render_catalog_view(req.params, lang)
+        }
+        if req.action == "weeks" || req.action == "range" {
+            let scanned = scan_gym_notebook()?
+            return if req.name == "weight" {
+                render_weight_view(scanned, lang)
+            } else {
+                render_volume_view(scanned, lang)
+            }
+        }
+        fail .UnknownCall { kind: req.kind.clone(), name: req.name.clone(), action: req.action.clone() }
+    }
+
+    // Inline macros (`rekord`, `sesje`, `waga`)
+    if req.kind == "macro" {
+        let scanned = scan_gym_notebook()?
+        let args = param_args(req.params)
+        if req.name == "rekord" {
+            let ex_query = if !args.is_empty() { args[0u64].trim() } else { param_str_or(req.params, "exercise", "").trim() }
+            if ex_query.is_empty() {
+                return brulion_plugin_sdk.json_str(tr(lang, "podaj ćwiczenie", "name an exercise", "nenne eine Übung"))
+            }
+            let target_key = match brulion_gym.resolve_exercise_name(ex_query) {
+                .Some(info) => brulion_vault.fold_search(info.id)
+                .None => brulion_vault.fold_search(ex_query)
+            }
+            let prs = brulion_gym.compute_personal_records(scanned.sessions)
+            for pr in prs {
+                if brulion_vault.fold_search(pr.exercise_key) == target_key
+                    || brulion_vault.fold_search(pr.exercise_name) == brulion_vault.fold_search(ex_query)
+                {
+                    let max_s = display_weight_kg(pr.max_weight_kg, scanned.unit)
+                    let e1rm_s = display_weight_kg(pr.max_e1rm_kg, scanned.unit)
+                    let dt = brulion_dates.format_date(pr.max_e1rm_date)
+                    return brulion_plugin_sdk.json_str(tr(
+                        lang,
+                        "Rekord: ${max_s} (szac. 1RM ${e1rm_s}), ${dt}",
+                        "Record: ${max_s} (est. 1RM ${e1rm_s}), ${dt}",
+                        "Rekord: ${max_s} (geschätztes 1RM ${e1rm_s}), ${dt}",
+                    ))
+                }
+            }
+            return brulion_plugin_sdk.json_str(tr(lang, "brak wpisów", "no entries", "keine Einträge"))
+        }
+        if req.name == "sesje" {
+            let ex_query = if !args.is_empty() { args[0u64].trim() } else { param_str_or(req.params, "exercise", "").trim() }
+            let days_window = if args.len() >= 2u64 {
+                let parsed_d: Option<i64> = try std.num.parse_i64(args[1u64].trim())
+                parsed_d ?? 3650i64
+            } else {
+                param_i64(req.params, "days") ?? 3650i64
+            }
+            let target_key = match brulion_gym.resolve_exercise_name(ex_query) {
+                .Some(info) => brulion_vault.fold_search(info.id)
+                .None => brulion_vault.fold_search(ex_query)
+            }
+            let today_ep = brulion_dates.date_to_epoch_days(scanned.today)
+            let count = 0i64
+            for s in scanned.sessions {
+                let age = today_ep - brulion_dates.date_to_epoch_days(s.date)
+                if age < 0i64 || age > days_window {
+                    continue
+                }
+                let matched = false
+                for ex in s.exercises {
+                    if ex_query.is_empty()
+                        || brulion_vault.fold_search(ex.exercise_id) == target_key
+                        || brulion_vault.fold_search(ex.raw_name) == brulion_vault.fold_search(ex_query)
+                    {
+                        matched = true
+                    }
+                }
+                if matched {
+                    count = count + 1i64
+                }
+            }
+            let word = plural_tr(
+                lang,
+                count,
+                PluralForms {
+                    pl_one: "sesja"
+                    pl_few: "sesje"
+                    pl_many: "sesji"
+                    en_one: "session"
+                    en_many: "sessions"
+                    de_one: "Einheit"
+                    de_many: "Einheiten"
+                },
+            )
+            return brulion_plugin_sdk.json_str("${count} ${word}")
+        }
+        if req.name == "waga" {
+            let trend = brulion_gym.bodyweight_trend(scanned.weights)
+            match (trend.latest_kg, trend.ewma_trend_kg) {
+                (.Some(lat), .Some(trd)) => {
+                    let ls = display_weight_kg(lat, scanned.unit)
+                    let ts = display_weight_kg(trd, scanned.unit)
+                    return brulion_plugin_sdk.json_str(tr(
+                        lang,
+                        "${ls} (trend ${ts})",
+                        "${ls} (trend ${ts})",
+                        "${ls} (Trend ${ts})",
+                    ))
+                }
+                _ => return brulion_plugin_sdk.json_str(tr(lang, "brak pomiarów", "no weigh-ins", "keine Messungen"))
+            }
+        }
+        fail .UnknownCall { kind: req.kind.clone(), name: req.name.clone(), action: req.action.clone() }
+    }
+
+    // Template variable `plan`
+    if req.kind == "variable" && req.name == "plan" {
+        let args = param_args(req.params)
+        let raw_plan = if !args.is_empty() { args[0u64].clone() } else { param_req_str(req.params, "plan")? }
+        let safe_plan = validate_vault_page_path(raw_plan)?
+        let .Some(plan_body) = brulion_plugin_sdk.read(safe_plan)? else {
+            fail .NotFound { target: safe_plan }
+        }
+        let scanned = scan_gym_notebook()?
+        return brulion_plugin_sdk.json_str(render_plan_markdown(safe_plan, plan_body, scanned.sessions, vlang, scanned.unit))
+    }
+
+    // Commands
+    if req.kind == "command" {
+        if req.name == "start" {
+            return action_start_plan(req.params)?
+        }
+        if req.name == "log-workout" || req.name == "add-set" {
+            return action_log_set(req.params)?
+        }
+        if req.name == "weight" {
+            return action_log_weight(req.params)?
+        }
+        if req.name == "from-catalog" {
+            return action_create_exercise_page(req.params)?
+        }
+        if req.name == "catalog-search" {
+            let query = param_str_or(req.params, "query", "")
+            let muscle_opt: Option<brulion_gym.MuscleGroup> = match param_str(req.params, "muscle") {
+                .Some(m) => brulion_gym.parse_muscle_group(m)
+                .None => .None
+            }
+            let equip_opt: Option<brulion_gym.Equipment> = match param_str(req.params, "equipment") {
+                .Some(e) => parse_equipment_filter(e)
+                .None => .None
+            }
+            let hits = brulion_gym.search_exercises(query, muscle_opt, equip_opt)
+            let out: Vec<std.json.Value> = []
+            for ex in hits {
+                out.push(brulion_plugin_sdk.json_object([
+                    ("id", brulion_plugin_sdk.json_str(ex.id))
+                    ("name", brulion_plugin_sdk.json_str(exercise_display_name(ex, lang)))
+                    ("primaryMuscle", brulion_plugin_sdk.json_str(muscle_display_name(ex.primary_muscle, lang)))
+                    ("equipment", brulion_plugin_sdk.json_str(equipment_id(ex.equipment)))
+                ]))
+            }
+            return brulion_plugin_sdk.json_array(move out)
+        }
+        if req.name == "volume-report" {
+            let scanned = scan_gym_notebook()?
+            let vols = brulion_gym.weekly_muscle_volume(scanned.sessions)
+            let out: Vec<std.json.Value> = []
+            for v in vols {
+                out.push(brulion_plugin_sdk.json_object([
+                    ("week", brulion_plugin_sdk.json_str(v.week_label))
+                    ("muscle", brulion_plugin_sdk.json_str(muscle_display_name(v.muscle, lang)))
+                    ("effectiveSets", brulion_plugin_sdk.json_f64(v.effective_sets))
+                    ("tonnageKg", brulion_plugin_sdk.json_f64(v.tonnage_kg))
+                ]))
+            }
+            return brulion_plugin_sdk.json_array(move out)
+        }
+        if req.name == "weights" {
+            let scanned = scan_gym_notebook()?
+            let trend = brulion_gym.bodyweight_trend(scanned.weights)
+            let pts: Vec<std.json.Value> = []
+            for p in trend.points {
+                pts.push(brulion_plugin_sdk.json_object([
+                    ("date", brulion_plugin_sdk.json_str(brulion_dates.format_date(p.date)))
+                    ("weightKg", brulion_plugin_sdk.json_f64(p.weight_kg))
+                    ("movingAvg7dKg", brulion_plugin_sdk.json_f64(p.moving_avg_7d_kg))
+                    ("ewmaTrendKg", brulion_plugin_sdk.json_f64(p.ewma_trend_kg))
+                ]))
+            }
+            return brulion_plugin_sdk.json_object([
+                ("count", brulion_plugin_sdk.json_u64(trend.count))
+                ("latestKg", match trend.latest_kg { .Some(v) => brulion_plugin_sdk.json_f64(v), .None => brulion_plugin_sdk.json_null() })
+                ("ewmaTrendKg", match trend.ewma_trend_kg { .Some(v) => brulion_plugin_sdk.json_f64(v), .None => brulion_plugin_sdk.json_null() })
+                ("movingAvg7dKg", match trend.moving_avg_7d_kg { .Some(v) => brulion_plugin_sdk.json_f64(v), .None => brulion_plugin_sdk.json_null() })
+                ("points", brulion_plugin_sdk.json_array(move pts))
+            ])
+        }
+    }
+
+    fail .UnknownCall { kind: req.kind.clone(), name: req.name.clone(), action: req.action.clone() }
+}

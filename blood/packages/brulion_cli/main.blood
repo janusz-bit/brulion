@@ -53,7 +53,7 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
 
     let cmd = pos[0u64]
     if cmd == "version" {
-        write_line("brulion-blood 0.55.0 (blood 0.0.24, wave 5)")?
+        write_line("brulion-blood 0.55.0 (blood 0.0.24, wave 6)")?
         return 0u8
     }
 
@@ -868,6 +868,10 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
         return 0u8
     }
 
+    if dispatch_wave6_cmd(cmd, vault, now, read_only, pos)? is .Some(rc) {
+        return rc
+    }
+
     std.sys.Stdio.eprintln("brulion-blood: unknown command '$cmd'")
     2u8
 }
@@ -880,9 +884,9 @@ priv fn open_cli_shell(vault: str, now: brulion_dates.DateTime) -> brulion_shell
 }
 
 priv fn print_help() -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
-    write_line("Brulion Blood CLI (Wave 5 — 217/229 NativeBlood AppShell + 12 RustCryptoFfi, C-ABI, Browser WASM, Native TUI, 4-Platform Codegen & Parity Audit)")?
+    write_line("Brulion Blood CLI (Wave 6 — 217/229 NativeBlood AppShell + 12 RustCryptoFfi, Viz SVG, PDF/Semantic Docs, Periodic/Schedule/AI-Usage, VT100/GitCLI, Static Publisher, RPC TSGen)")?
     write_line("Global options: --vault <dir> --now \"YYYY-MM-DD HH:MM\" --read-only --allow-destructive")?
-    write_line("Commands: version, init, info, capture, search, tasks, habits, ast, query, base, card, gym, sqlite, trash, history, conflict, template, comment, backup, export, qr, spell, sync, ext, macro, agent, vim, tui, codegen, tokens, i18n, shells-audit, shell, mcp, ipc, calc, date, rpc, bench-workload")?
+    write_line("Commands: version, init, info, capture, search, tasks, habits, ast, query, base, card, gym, sqlite, trash, history, conflict, template, comment, backup, export, qr, spell, sync, ext, macro, agent, vim, tui, codegen, tokens, i18n, shells-audit, chart, diagram, pdf-outline, semantic, periodic, schedule, ai-usage, term, git-status, publish, tsgen, shell, mcp, ipc, calc, date, rpc, bench-workload")?
 }
 
 priv fn write_line(s: str) -> () needs { std.sys.Stdio } fails { std.sys.IoError } {

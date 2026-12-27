@@ -1,0 +1,2457 @@
+namespace brulion_viz
+
+// =============================================================================
+// Pure-Blood Mermaid-Subset Diagram Engine (port of `rust/crates/brulion-diagram`)
+//
+// Supports:
+//   - `flowchart` / `graph` (TD/TB/LR/RL/BT; shapes []/()/([])/[[]]/[()]/(())/{}/{{}};
+//     edges -->/---/-.->/-.-/==>/===/<--> with inline/piped labels; subgraphs)
+//   - `sequenceDiagram` (participants, actors, aliases, messages, self-messages,
+//     notes left/right/over, autonumber, loop/alt/opt/par blocks)
+//   - `stateDiagram` / `stateDiagram-v2` ([*] start/end, state aliases, transitions)
+//   - `pie` (title, showData, quoted slices, overflow-safe scaling)
+//   - `gantt` (title, sections, task bars & metadata)
+//   - `erDiagram` (entity attribute blocks & cardinality relationships)
+//   - `mindmap` (indentation tree with shapes)
+//   - Cycle-safe iterative DFS back-edge reversal + Kahn topological layered solver
+//     with guaranteed finite, non-overlapping node bounding boxes
+//   - Deterministic XSS-safe SVG output using Nocny 2 / Papier 2 tokens
+//
+// Zero ambient authority (`caps: []`), zero `std.crypto`, zero `std.Unsafe`.
+// =============================================================================
+
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum DiagramKind {
+    Flowchart
+    Sequence
+    State
+    Pie
+    Gantt
+    Er
+    Mindmap
+}
+
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum FlowDirection {
+    TB
+    BT
+    LR
+    RL
+}
+
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum NodeShape {
+    Rect
+    Rounded
+    Stadium
+    Subroutine
+    Cylinder
+    Circle
+    Rhombus
+    Hexagon
+}
+
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum EdgeStyle {
+    SolidArrow
+    SolidOpen
+    DottedArrow
+    DottedOpen
+    ThickArrow
+    ThickOpen
+    BiArrow
+}
+
+@derive(Eq, Show)
+pub struct FlowNode {
+    pub id: str
+    pub label: str
+    pub shape: NodeShape = .Rect
+    pub cluster: i64 = -1i64
+    pub line: u64 = 0u64
+}
+
+@derive(Eq, Show)
+pub struct FlowEdge {
+    pub from: u64
+    pub to: u64
+    pub label: str = ""
+    pub style: EdgeStyle = .SolidArrow
+    pub line: u64 = 0u64
+}
+
+@derive(Eq, Show)
+pub struct FlowCluster {
+    pub id: str
+    pub title: str
+    pub parent: i64 = -1i64
+    pub line: u64 = 0u64
+}
+
+@derive(Eq, Show)
+pub struct FlowchartGraph {
+    pub direction: FlowDirection = .TB
+    pub title: str = ""
+    pub nodes: Vec<FlowNode> = []
+    pub edges: Vec<FlowEdge> = []
+    pub clusters: Vec<FlowCluster> = []
+}
+
+@derive(Eq, Show)
+pub struct PlacedNode {
+    pub id: str
+    pub label: str
+    pub shape: NodeShape
+    pub rect: RectF
+    pub rank: u64
+    pub order: u64
+}
+
+@derive(Eq, Show)
+pub struct PlacedEdge {
+    pub from: u64
+    pub to: u64
+    pub label: str
+    pub style: EdgeStyle
+    pub points: Vec<PointF>
+    pub label_pos: Option<PointF>
+    pub reversed: bool
+    pub is_self_loop: bool
+}
+
+@derive(Eq, Show)
+pub struct FlowchartLayout {
+    pub direction: FlowDirection
+    pub title: str
+    pub width: f64
+    pub height: f64
+    pub nodes: Vec<PlacedNode>
+    pub edges: Vec<PlacedEdge>
+    pub had_cycle: bool
+    pub reversed_edge_count: u64
+}
+
+@derive(Eq, Show)
+pub struct DiagramRenderResult {
+    pub kind: DiagramKind
+    pub title: str
+    pub scene: Scene
+    pub node_count: u64
+    pub edge_count: u64
+    pub had_cycle: bool
+}
+
+priv struct RawStatement {
+    text: str
+    line: u64
+}
+
+// =============================================================================
+// 1. Front Matter, Comments, Statements, and Label Cleaning
+// =============================================================================
+
+priv fn clean_diagram_label(raw: str) -> str {
+    let t = raw.trim()
+    let b: [u8] = t
+    let inner = if b.len() >= 2u64 && ((b[0u64] == 34u8 && b[b.len() - 1u64] == 34u8) || (b[0u64] == 96u8 && b[b.len() - 1u64] == 96u8)) {
+        slice_str(t, 1u64, b.len() - 1u64).trim()
+    } else {
+        t.clone()
+    }
+    // Replace `<br>`, `<br/>`, `<br />` (case-insensitive) with `\n`.
+    let ib: [u8] = inner
+    let n = ib.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    let i = 0u64
+    while i < n {
+        if ib[i] == 60u8 && i + 3u64 < n
+            && (ib[i + 1u64] == 98u8 || ib[i + 1u64] == 66u8)
+            && (ib[i + 2u64] == 114u8 || ib[i + 2u64] == 82u8)
+        {
+            let j = i + 3u64
+            while j < n && is_ascii_ws(ib[j]) {
+                j = j + 1u64
+            }
+            if j < n && ib[j] == 47u8 {
+                j = j + 1u64
+            }
+            if j < n && ib[j] == 62u8 {
+                out.push_byte(10u8)
+                i = j + 1u64
+                continue
+            }
+        }
+        out.push_byte(ib[i])
+        i = i + 1u64
+    }
+    let decoded = out.to_str() ?? inner
+    cap_str(decoded, MAX_DIAGRAM_LABEL_LEN)
+}
+
+priv fn split_semicolons(line: str) -> Vec<str> {
+    let b: [u8] = line
+    let n = b.len()
+    let out: Vec<str> = []
+    let depth = 0u64
+    let in_q = false
+    let start = 0u64
+    let i = 0u64
+    while i < n {
+        let ch = b[i]
+        if ch == 34u8 {
+            in_q = !in_q
+        } else if !in_q {
+            if ch == 91u8 || ch == 40u8 || ch == 123u8 {
+                depth = depth + 1u64
+            } else if (ch == 93u8 || ch == 41u8 || ch == 125u8) && depth > 0u64 {
+                depth = depth - 1u64
+            } else if ch == 59u8 && depth == 0u64 {
+                let seg = slice_str(line, start, i).trim()
+                if !seg.is_empty() {
+                    out.push(move seg)
+                }
+                start = i + 1u64
+            }
+        }
+        i = i + 1u64
+    }
+    let tail = slice_str(line, start, n).trim()
+    if !tail.is_empty() {
+        out.push(move tail)
+    }
+    out
+}
+
+priv fn extract_statements(source: str, split_semi: bool) -> (Vec<RawStatement>, str) {
+    let lines = split_lines_lf(source)
+    let out: Vec<RawStatement> = []
+    let title = ""
+    let i = 0u64
+    while i < lines.len() && lines[i].trim().is_empty() {
+        i = i + 1u64
+    }
+    if i < lines.len() && lines[i].trim() == "---" {
+        let j = i + 1u64
+        while j < lines.len() && lines[j].trim() != "---" {
+            j = j + 1u64
+        }
+        if j < lines.len() {
+            for k in (i + 1u64)..j {
+                let l = lines[k].trim()
+                if l.starts_with("title:") {
+                    title = clean_diagram_label(slice_str(l, 6u64, l.len()))
+                }
+            }
+            i = j + 1u64
+        }
+    }
+    let in_directive = false
+    while i < lines.len() {
+        let l = lines[i].trim()
+        let line_no = i + 1u64
+        i = i + 1u64
+        if in_directive {
+            if l.ends_with("}%%") {
+                in_directive = false
+            }
+            continue
+        }
+        if l.starts_with("%%{") && !l.ends_with("}%%") {
+            in_directive = true
+            continue
+        }
+        if l.is_empty() || l.starts_with("%%") {
+            continue
+        }
+        if !split_semi {
+            out.push(RawStatement { text: l, line: line_no })
+        } else {
+            let parts = split_semicolons(l)
+            for p in 0..parts.len() {
+                out.push(RawStatement { text: parts[p].clone(), line: line_no })
+            }
+        }
+    }
+    (move out, title)
+}
+
+priv fn starts_with_keyword(s: str, kw: str) -> bool {
+    if !s.starts_with(kw) {
+        return false
+    }
+    let b: [u8] = s
+    if b.len() == kw.len() {
+        return true
+    }
+    let next = b[kw.len()]
+    is_ascii_ws(next) || next == 58u8 || next == 59u8
+}
+
+/// Detects the Mermaid diagram kind from the first non-comment, non-front-matter statement.
+pub fn detect_diagram_kind(source: str) -> DiagramKind fails { VizError } {
+    if source.len() > MAX_DIAGRAM_SOURCE_BYTES {
+        fail .TooLarge("source")
+    }
+    let (stmts, _) = extract_statements(source, false)
+    if stmts.is_empty() {
+        fail .Empty("diagram source is empty")
+    }
+    let head = stmts[0u64].text
+    let line = stmts[0u64].line
+    if starts_with_keyword(head, "flowchart") || starts_with_keyword(head, "graph") {
+        .Flowchart
+    } else if starts_with_keyword(head, "sequenceDiagram") {
+        .Sequence
+    } else if starts_with_keyword(head, "stateDiagram-v2") || starts_with_keyword(head, "stateDiagram") {
+        .State
+    } else if starts_with_keyword(head, "pie") {
+        .Pie
+    } else if starts_with_keyword(head, "gantt") {
+        .Gantt
+    } else if starts_with_keyword(head, "erDiagram") {
+        .Er
+    } else if starts_with_keyword(head, "mindmap") {
+        .Mindmap
+    } else {
+        fail .UnknownDiagramType { line, detail: cap_str(head, 40u64) }
+    }
+}
+
+// =============================================================================
+// 2. Flowchart Parser (`flowchart` / `graph`)
+// =============================================================================
+
+priv fn is_id_byte(ch: u8) -> bool {
+    (ch >= 65u8 && ch <= 90u8)
+        || (ch >= 97u8 && ch <= 122u8)
+        || (ch >= 48u8 && ch <= 57u8)
+        || ch == 95u8
+        || ch == 46u8
+        || ch >= 128u8
+}
+
+priv fn match_at(b: [u8], pos: u64, pat: str) -> bool {
+    let pb: [u8] = pat
+    if pos + pb.len() > b.len() {
+        return false
+    }
+    for i in 0..pb.len() {
+        if b[pos + i] != pb[i] {
+            return false
+        }
+    }
+    true
+}
+
+priv fn skip_ws(b: [u8], pos_in: u64) -> u64 {
+    let pos = pos_in
+    while pos < b.len() && is_ascii_ws(b[pos]) {
+        pos = pos + 1u64
+    }
+    pos
+}
+
+priv fn find_closer(s: str, from: u64, closer: str) -> Option<u64> {
+    let b: [u8] = s
+    let in_q = false
+    let i = from
+    while i < b.len() {
+        if b[i] == 34u8 {
+            in_q = !in_q
+            i = i + 1u64
+            continue
+        }
+        if !in_q && match_at(b, i, closer) {
+            return .Some(i)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv struct ParsedNodeRef {
+    id: str
+    label: str
+    shape: NodeShape
+    has_shape: bool
+    next_pos: u64
+}
+
+priv fn parse_node_ref(stmt: str, start_in: u64, line: u64) -> Option<ParsedNodeRef> fails { VizError } {
+    let b: [u8] = stmt
+    let n = b.len()
+    let pos = skip_ws(b, start_in)
+    if pos >= n {
+        return .None
+    }
+    let id_start = pos
+    while pos < n {
+        let ch = b[pos]
+        if is_id_byte(ch) {
+            pos = pos + 1u64
+        } else if ch == 45u8 && pos > id_start && pos + 1u64 < n && is_id_byte(b[pos + 1u64]) {
+            // Allow hyphen inside node IDs like `auth-service` when not starting an arrow (`-->`, `---`, `-.->`).
+            let next_ch = b[pos + 1u64]
+            if next_ch == 45u8 || next_ch == 62u8 || next_ch == 46u8 {
+                break
+            }
+            pos = pos + 1u64
+        } else {
+            break
+        }
+    }
+    if pos == id_start {
+        return .None
+    }
+    let id = slice_str(stmt, id_start, pos)
+    let label = id.clone()
+    let shape = NodeShape.Rect
+    let has_shape = false
+
+    // Try multi-character shape openers longest first.
+    let openers: Vec<(str, str, NodeShape)> = [
+        ("((", "))", .Circle)
+        ("([", "])", .Stadium)
+        ("[[", "]]", .Subroutine)
+        ("[(", ")]", .Cylinder)
+        ("{{", "}}", .Hexagon)
+        ("[", "]", .Rect)
+        ("(", ")", .Rounded)
+        ("{", "}", .Rhombus)
+    ]
+    for k in 0..openers.len() {
+        let op = openers[k]
+        if match_at(b, pos, op.0) {
+            let content_start = pos + op.0.len()
+            match find_closer(stmt, content_start, op.1) {
+                .Some(close_pos) => {
+                    let raw_inner = slice_str(stmt, content_start, close_pos)
+                    let cleaned = clean_diagram_label(raw_inner)
+                    label = if cleaned.is_empty() { id.clone() } else { cleaned }
+                    shape = op.2
+                    has_shape = true
+                    pos = close_pos + op.1.len()
+                    break
+                }
+                .None => fail .Syntax { line, detail: cap_str(stmt, 40u64) }
+            }
+        }
+    }
+    // Skip optional Mermaid `:::className` suffix cleanly.
+    if match_at(b, pos, ":::") {
+        pos = pos + 3u64
+        while pos < n && is_id_byte(b[pos]) {
+            pos = pos + 1u64
+        }
+    }
+    .Some(ParsedNodeRef {
+        id
+        label
+        shape
+        has_shape
+        next_pos: pos
+    })
+}
+
+priv struct ParsedEdgeOp {
+    style: EdgeStyle
+    label: str
+    next_pos: u64
+}
+
+priv fn parse_edge_op(stmt: str, start_in: u64, line: u64) -> Option<ParsedEdgeOp> fails { VizError } {
+    let b: [u8] = stmt
+    let n = b.len()
+    let pos = skip_ws(b, start_in)
+    if pos >= n {
+        return .None
+    }
+
+    // Direct operators (longest first): `<-->`, `-.->`, `==>`, `===`, `-->`, `---`, `-.-`, `->`
+    let direct_ops: Vec<(str, EdgeStyle)> = [
+        ("<-->", .BiArrow)
+        ("-.->", .DottedArrow)
+        ("===>", .ThickArrow)
+        ("==>", .ThickArrow)
+        ("===", .ThickOpen)
+        ("--->", .SolidArrow)
+        ("-->", .SolidArrow)
+        ("---", .SolidOpen)
+        ("-.-", .DottedOpen)
+        ("->", .SolidArrow)
+    ]
+
+    for k in 0..direct_ops.len() {
+        let entry = direct_ops[k]
+        if match_at(b, pos, entry.0) {
+            let after = skip_ws(b, pos + entry.0.len())
+            let label = ""
+            if after < n && b[after] == 124u8 {
+                match find_closer(stmt, after + 1u64, "|") {
+                    .Some(end_bar) => {
+                        label = clean_diagram_label(slice_str(stmt, after + 1u64, end_bar))
+                        after = end_bar + 1u64
+                    }
+                    .None => fail .Syntax { line, detail: cap_str(stmt, 40u64) }
+                }
+            }
+            return .Some(ParsedEdgeOp { style: entry.1, label, next_pos: after })
+        }
+    }
+
+    // Inline labelled edges: `-- label -->`, `-- label ---`, `-. label .->`, `== label ==>`
+    if match_at(b, pos, "--") && pos + 2u64 < n && is_ascii_ws(b[pos + 2u64]) {
+        let search_from = pos + 2u64
+        let i = search_from
+        while i + 2u64 < n {
+            if match_at(b, i, "-->") {
+                let lbl = clean_diagram_label(slice_str(stmt, search_from, i))
+                return .Some(ParsedEdgeOp { style: .SolidArrow, label: lbl, next_pos: i + 3u64 })
+            }
+            if match_at(b, i, "---") {
+                let lbl = clean_diagram_label(slice_str(stmt, search_from, i))
+                return .Some(ParsedEdgeOp { style: .SolidOpen, label: lbl, next_pos: i + 3u64 })
+            }
+            i = i + 1u64
+        }
+    }
+    if match_at(b, pos, "-.") {
+        let search_from = pos + 2u64
+        let i = search_from
+        while i + 2u64 < n {
+            if match_at(b, i, ".->") {
+                let lbl = clean_diagram_label(slice_str(stmt, search_from, i))
+                return .Some(ParsedEdgeOp { style: .DottedArrow, label: lbl, next_pos: i + 3u64 })
+            }
+            i = i + 1u64
+        }
+    }
+    if match_at(b, pos, "==") && pos + 2u64 < n && is_ascii_ws(b[pos + 2u64]) {
+        let search_from = pos + 2u64
+        let i = search_from
+        while i + 2u64 < n {
+            if match_at(b, i, "==>") {
+                let lbl = clean_diagram_label(slice_str(stmt, search_from, i))
+                return .Some(ParsedEdgeOp { style: .ThickArrow, label: lbl, next_pos: i + 3u64 })
+            }
+            i = i + 1u64
+        }
+    }
+
+    .None
+}
+
+priv fn ensure_flow_node(
+    mut graph: FlowchartGraph,
+    mut id_map: Map<str, u64>,
+    node_ref: ParsedNodeRef,
+    cluster: i64,
+    line: u64,
+) -> u64 fails { VizError } {
+    let vals = id_map.values_view()
+    if id_map.index_of_str_opt(node_ref.id) is .Some(slot) {
+        let idx = vals[slot]
+        if node_ref.has_shape {
+            graph.nodes[idx].label = node_ref.label.clone()
+            graph.nodes[idx].shape = node_ref.shape
+        }
+        return idx
+    }
+    if graph.nodes.len() >= MAX_DIAGRAM_NODES {
+        fail .TooLarge("nodes")
+    }
+    let idx = graph.nodes.len()
+    id_map.insert(node_ref.id.clone(), idx)
+    graph.nodes.push(FlowNode {
+        id: node_ref.id.clone()
+        label: node_ref.label.clone()
+        shape: node_ref.shape
+        cluster
+        line
+    })
+    idx
+}
+
+priv fn parse_direction_word(word: str) -> Option<FlowDirection> {
+    match word {
+        "TB" | "TD" => .Some(.TB)
+        "BT" => .Some(.BT)
+        "LR" => .Some(.LR)
+        "RL" => .Some(.RL)
+        _ => .None
+    }
+}
+
+/// Parses a Mermaid `flowchart` or `graph` source into a `FlowchartGraph`.
+/// Drops `click`/`href`/`callback`/`style`/`classDef` safely and validates subgraph balance.
+pub fn parse_flowchart(source: str) -> FlowchartGraph fails { VizError } {
+    if source.len() > MAX_DIAGRAM_SOURCE_BYTES {
+        fail .TooLarge("source")
+    }
+    let (stmts, title) = extract_statements(source, true)
+    if stmts.is_empty() {
+        fail .Empty("flowchart source is empty")
+    }
+    let first = stmts[0u64]
+    let head_rest = if starts_with_keyword(first.text, "flowchart") {
+        slice_str(first.text, 9u64, first.text.len()).trim()
+    } else if starts_with_keyword(first.text, "graph") {
+        slice_str(first.text, 5u64, first.text.len()).trim()
+    } else {
+        fail .UnknownDiagramType { line: first.line, detail: cap_str(first.text, 40u64) }
+    }
+    let direction = if head_rest.is_empty() {
+        FlowDirection.TB
+    } else {
+        match parse_direction_word(head_rest) {
+            .Some(d) => d
+            .None => fail .Syntax { line: first.line, detail: cap_str(head_rest, 40u64) }
+        }
+    }
+
+    let graph = FlowchartGraph { direction, title }
+    let id_map = Map.new<str, u64>()
+    let cluster_stack: Vec<(i64, u64)> = []
+
+    for i in 1u64..stmts.len() {
+        let st = stmts[i]
+        let txt = st.text
+        // Safely drop non-rendered / active / link directives (click, href, callback, styling).
+        if starts_with_keyword(txt, "click")
+            || starts_with_keyword(txt, "href")
+            || starts_with_keyword(txt, "callback")
+            || starts_with_keyword(txt, "style")
+            || starts_with_keyword(txt, "classDef")
+            || starts_with_keyword(txt, "class")
+            || starts_with_keyword(txt, "linkStyle")
+            || starts_with_keyword(txt, "accTitle")
+            || starts_with_keyword(txt, "accDescr")
+        {
+            continue
+        }
+        if starts_with_keyword(txt, "title") {
+            let rest = slice_str(txt, 5u64, txt.len()).trim()
+            let tval = if rest.starts_with(":") { slice_str(rest, 1u64, rest.len()) } else { rest }
+            graph.title = clean_diagram_label(tval)
+            continue
+        }
+        if starts_with_keyword(txt, "direction") {
+            let d_str = slice_str(txt, 9u64, txt.len()).trim()
+            if parse_direction_word(d_str) is .Some(d) && cluster_stack.is_empty() {
+                graph.direction = d
+            }
+            continue
+        }
+        if starts_with_keyword(txt, "subgraph") {
+            if cluster_stack.len() >= MAX_DIAGRAM_NESTING {
+                fail .TooLarge("nesting")
+            }
+            if graph.clusters.len() >= MAX_DIAGRAM_CLUSTERS {
+                fail .TooLarge("clusters")
+            }
+            let rest = slice_str(txt, 8u64, txt.len()).trim()
+            let parent = if cluster_stack.is_empty() { -1i64 } else { cluster_stack[cluster_stack.len() - 1u64].0 }
+            let cid = graph.clusters.len().to_i64()
+            let cl_id = if rest.is_empty() { "sub_${cid}" } else { cap_str(rest, 64u64) }
+            let cl_title = clean_diagram_label(rest)
+            graph.clusters.push(FlowCluster { id: cl_id, title: cl_title, parent, line: st.line })
+            cluster_stack.push((cid, st.line))
+            continue
+        }
+        if txt == "end" {
+            if cluster_stack.is_empty() {
+                fail .UnexpectedEnd { line: st.line }
+            }
+            try {
+                let _ = cluster_stack.pop()?
+            } catch {
+                NotFound { .. } => fail .UnexpectedEnd { line: st.line }
+            }
+            continue
+        }
+
+        let cur_cluster = if cluster_stack.is_empty() { -1i64 } else { cluster_stack[cluster_stack.len() - 1u64].0 }
+        let first_ref = match parse_node_ref(txt, 0u64, st.line)? {
+            .Some(r) => r
+            .None => fail .Syntax { line: st.line, detail: cap_str(txt, 40u64) }
+        }
+        let pos = first_ref.next_pos
+        let prev_idx = ensure_flow_node(mut graph, mut id_map, first_ref, cur_cluster, st.line)?
+
+        let b: [u8] = txt
+        while skip_ws(b, pos) < b.len() {
+            let edge_op = match parse_edge_op(txt, pos, st.line)? {
+                .Some(op) => op
+                .None => fail .Syntax { line: st.line, detail: cap_str(txt, 40u64) }
+            }
+            let next_ref = match parse_node_ref(txt, edge_op.next_pos, st.line)? {
+                .Some(r) => r
+                .None => fail .Syntax { line: st.line, detail: cap_str(txt, 40u64) }
+            }
+            pos = next_ref.next_pos
+            let next_idx = ensure_flow_node(mut graph, mut id_map, next_ref, cur_cluster, st.line)?
+            if graph.edges.len() >= MAX_DIAGRAM_EDGES {
+                fail .TooLarge("edges")
+            }
+            graph.edges.push(FlowEdge {
+                from: prev_idx
+                to: next_idx
+                label: edge_op.label
+                style: edge_op.style
+                line: st.line
+            })
+            prev_idx = next_idx
+        }
+    }
+
+    if !cluster_stack.is_empty() {
+        let top = cluster_stack[cluster_stack.len() - 1u64]
+        fail .UnclosedBlock { line: top.1 }
+    }
+
+    graph
+}
+
+// =============================================================================
+// 3. Cycle-Safe Sugiyama-Style Layered Layout Solver
+// =============================================================================
+
+priv fn measure_flow_node(node: FlowNode) -> SizeF {
+    let fs = 13.0
+    let lh = 17.5
+    let lines = split_lines_lf(node.label)
+    let max_w = 0.0
+    for i in 0..lines.len() {
+        let w = approx_text_width(lines[i], fs, false)
+        if w > max_w {
+            max_w = w
+        }
+    }
+    let text_h = lh * (if lines.len() > 0u64 { lines.len().to_f64() } else { 1.0 })
+    let pad_x = 24.0
+    let pad_y = 16.0
+    let w = std.f64.max(56.0, max_w + pad_x)
+    let h = std.f64.max(36.0, text_h + pad_y)
+    match node.shape {
+        .Rhombus => {
+            // Diamond needs extra diagonal clearance for enclosed text.
+            let dw = std.f64.max(76.0, w * 1.45)
+            let dh = std.f64.max(56.0, h * 1.45)
+            SizeF.new(dw, dh)
+        }
+        .Circle => {
+            let diam = std.f64.max(46.0, std.f64.max(w, h) + 10.0)
+            SizeF.new(diam, diam)
+        }
+        .Cylinder => SizeF.new(w + 8.0, h + 16.0)
+        .Hexagon => SizeF.new(w + 22.0, h + 4.0)
+        .Subroutine => SizeF.new(w + 18.0, h)
+        .Stadium => SizeF.new(w + 16.0, h)
+        .Rect | .Rounded => SizeF.new(w, h)
+    }
+}
+
+/// Computes a cycle-safe, guaranteed-terminating, strictly non-overlapping layered layout
+/// for any `FlowchartGraph` (including arbitrary cycles, self-loops, disconnected components,
+/// and all directions TB/TD/BT/LR/RL).
+pub fn layout_flowchart(graph: FlowchartGraph) -> FlowchartLayout {
+    let n = graph.nodes.len()
+    let m = graph.edges.len()
+    if n == 0u64 {
+        let empty_h = if graph.title.is_empty() { 80.0 } else { 110.0 }
+        return FlowchartLayout {
+            direction: graph.direction
+            title: graph.title.clone()
+            width: 240.0
+            height: empty_h
+            nodes: []
+            edges: []
+            had_cycle: false
+            reversed_edge_count: 0u64
+        }
+    }
+
+    // 0. Node dimensions & self-loop accounting
+    let sizes: Vec<SizeF> = Vec.with_capacity(n)
+    let has_self_loop: Vec<bool> = Vec.with_capacity(n)
+    for i in 0..n {
+        sizes.push(measure_flow_node(graph.nodes[i]))
+        has_self_loop.push(false)
+    }
+
+    let is_self: Vec<bool> = Vec.with_capacity(m)
+    let adj_out: Vec<Vec<u64>> = Vec.with_capacity(n)
+    for _ in 0..n {
+        adj_out.push([])
+    }
+    let had_cycle = false
+    for e in 0..m {
+        let u = graph.edges[e].from
+        let v = graph.edges[e].to
+        if u == v {
+            is_self.push(true)
+            has_self_loop[u] = true
+            had_cycle = true
+        } else {
+            is_self.push(false)
+            adj_out[u].push(e)
+        }
+    }
+
+    // 1. Cycle breaking: iterative 3-color DFS reversing back-edges (guaranteed O(V + E) termination).
+    let reversed: Vec<bool> = Vec.with_capacity(m)
+    for _ in 0..m {
+        reversed.push(false)
+    }
+    let reversed_count = 0u64
+    let color: Vec<u8> = Vec.with_capacity(n)
+    for _ in 0..n {
+        color.push(0u8)
+    }
+    let stack_node: Vec<u64> = []
+    let stack_pos: Vec<u64> = []
+    for root in 0..n {
+        if color[root] != 0u8 {
+            continue
+        }
+        color[root] = 1u8
+        stack_node.push(root)
+        stack_pos.push(0u64)
+        while !stack_node.is_empty() {
+            let top = stack_node.len() - 1u64
+            let u = stack_node[top]
+            let idx = stack_pos[top]
+            if idx < adj_out[u].len() {
+                stack_pos[top] = idx + 1u64
+                let e = adj_out[u][idx]
+                let w = graph.edges[e].to
+                if color[w] == 1u8 {
+                    // Back-edge closing a directed cycle -> reverse it!
+                    reversed[e] = true
+                    had_cycle = true
+                    reversed_count = reversed_count + 1u64
+                } else if color[w] == 0u8 {
+                    color[w] = 1u8
+                    stack_node.push(w)
+                    stack_pos.push(0u64)
+                }
+            } else {
+                color[u] = 2u8
+                try {
+                    let _ = stack_node.pop()?
+                    let _ = stack_pos.pop()?
+                } catch {
+                    NotFound { .. } => break
+                }
+            }
+        }
+    }
+
+    // 2. Kahn's topological sort + longest-path ranking on the resulting acyclic DAG.
+    let dag_out: Vec<Vec<u64>> = Vec.with_capacity(n)
+    let dag_in: Vec<Vec<u64>> = Vec.with_capacity(n)
+    let indeg: Vec<u64> = Vec.with_capacity(n)
+    let rank: Vec<u64> = Vec.with_capacity(n)
+    for _ in 0..n {
+        dag_out.push([])
+        dag_in.push([])
+        indeg.push(0u64)
+        rank.push(0u64)
+    }
+    for e in 0..m {
+        if is_self[e] {
+            continue
+        }
+        let u = if reversed[e] { graph.edges[e].to } else { graph.edges[e].from }
+        let v = if reversed[e] { graph.edges[e].from } else { graph.edges[e].to }
+        dag_out[u].push(v)
+        dag_in[v].push(u)
+        indeg[v] = indeg[v] + 1u64
+    }
+
+    let queue: Vec<u64> = Vec.with_capacity(n)
+    for v in 0..n {
+        if indeg[v] == 0u64 {
+            queue.push(v)
+        }
+    }
+    let head = 0u64
+    while head < queue.len() {
+        let u = queue[head]
+        head = head + 1u64
+        for j in 0..dag_out[u].len() {
+            let w = dag_out[u][j]
+            if rank[u] + 1u64 > rank[w] {
+                rank[w] = rank[u] + 1u64
+            }
+            if indeg[w] > 0u64 {
+                indeg[w] = indeg[w] - 1u64
+                if indeg[w] == 0u64 {
+                    queue.push(w)
+                }
+            }
+        }
+    }
+
+    let max_rank = 0u64
+    for v in 0..n {
+        if rank[v] > max_rank {
+            max_rank = rank[v]
+        }
+    }
+    let rank_count = max_rank + 1u64
+
+    // 3. Bucket into layers + barycentre crossing-reduction sweeps.
+    let layers: Vec<Vec<u64>> = Vec.with_capacity(rank_count)
+    for _ in 0..rank_count {
+        layers.push([])
+    }
+    for v in 0..n {
+        layers[rank[v]].push(v)
+    }
+
+    let pos_in_layer: Vec<u64> = Vec.with_capacity(n)
+    for _ in 0..n {
+        pos_in_layer.push(0u64)
+    }
+    for r in 0..rank_count {
+        for idx in 0..layers[r].len() {
+            pos_in_layer[layers[r][idx]] = idx
+        }
+    }
+
+    for sweep in 0u64..4u64 {
+        let down = (sweep % 2u64) == 0u64
+        if rank_count < 2u64 {
+            break
+        }
+        for step in 0..(rank_count - 1u64) {
+            let r = if down { step + 1u64 } else { rank_count - 2u64 - step }
+            let layer = layers[r]
+            let l_len = layer.len()
+            if l_len < 2u64 {
+                continue
+            }
+            let bary: Vec<f64> = Vec.with_capacity(l_len)
+            for idx in 0..l_len {
+                let v = layer[idx]
+                let neighbors = if down { dag_in[v] } else { dag_out[v] }
+                if neighbors.is_empty() {
+                    bary.push(idx.to_f64())
+                } else {
+                    let sum = 0.0
+                    for k in 0..neighbors.len() {
+                        sum = sum + pos_in_layer[neighbors[k]].to_f64()
+                    }
+                    bary.push(sum / neighbors.len().to_f64())
+                }
+            }
+            // Stable insertion sort by barycentre (preserves deterministic order on ties).
+            let sorted: Vec<u64> = Vec.with_capacity(l_len)
+            let sorted_b: Vec<f64> = Vec.with_capacity(l_len)
+            for idx in 0..l_len {
+                sorted.push(layer[idx])
+                sorted_b.push(bary[idx])
+            }
+            for a in 1u64..l_len {
+                let cur_v = sorted[a]
+                let cur_b = sorted_b[a]
+                let j = a
+                while j > 0u64 && sorted_b[j - 1u64] > cur_b + 1e-9 {
+                    sorted[j] = sorted[j - 1u64]
+                    sorted_b[j] = sorted_b[j - 1u64]
+                    j = j - 1u64
+                }
+                sorted[j] = cur_v
+                sorted_b[j] = cur_b
+            }
+            for idx in 0..l_len {
+                pos_in_layer[sorted[idx]] = idx
+            }
+            layers[r] = move sorted
+        }
+    }
+
+    // 4. Guaranteed non-overlapping coordinate placement.
+    let margin: f64 = 24.0
+    let title_pad: f64 = if graph.title.is_empty() { 0.0 } else { 34.0 }
+    let node_sep: f64 = 40.0
+    let rank_sep: f64 = 56.0
+    let self_loop_pad: f64 = 30.0
+    let horizontal = graph.direction == .LR || graph.direction == .RL
+
+    let rects: Vec<RectF> = Vec.with_capacity(n)
+    for _ in 0..n {
+        rects.push(RectF.new(0.0, 0.0, 1.0, 1.0))
+    }
+
+    let total_w: f64 = 0.0
+    let total_h: f64 = 0.0
+
+    if !horizontal {
+        let row_h: Vec<f64> = Vec.with_capacity(rank_count)
+        let row_w: Vec<f64> = Vec.with_capacity(rank_count)
+        let max_row_w: f64 = 0.0
+        for r in 0..rank_count {
+            let mh: f64 = 0.0
+            let rw: f64 = 0.0
+            let lyr = layers[r]
+            for idx in 0..lyr.len() {
+                let v = lyr[idx]
+                let s = sizes[v]
+                if s.height > mh {
+                    mh = s.height
+                }
+                if idx > 0u64 {
+                    rw = rw + node_sep
+                }
+                rw = rw + s.width + (if has_self_loop[v] { self_loop_pad } else { 0.0 })
+            }
+            row_h.push(mh)
+            row_w.push(rw)
+            if rw > max_row_w {
+                max_row_w = rw
+            }
+        }
+        let cur_y = margin + title_pad
+        for r in 0..rank_count {
+            let lyr = layers[r]
+            let x = margin + (max_row_w - row_w[r]) / 2.0
+            for idx in 0..lyr.len() {
+                let v = lyr[idx]
+                let s = sizes[v]
+                let ny = cur_y + (row_h[r] - s.height) / 2.0
+                rects[v] = RectF.new(x, ny, s.width, s.height)
+                x = x + s.width + (if has_self_loop[v] { self_loop_pad } else { 0.0 }) + node_sep
+            }
+            cur_y = cur_y + row_h[r] + (if r + 1u64 < rank_count { rank_sep } else { 0.0 })
+        }
+        total_w = std.f64.max(200.0, max_row_w + 2.0 * margin)
+        total_h = std.f64.max(120.0, cur_y + margin)
+
+        if graph.direction == .BT {
+            let top_y = margin + title_pad
+            let bot_y = total_h - margin
+            for v in 0..n {
+                let rc = rects[v]
+                rects[v] = RectF.new(rc.x, top_y + (bot_y - (rc.y + rc.height)), rc.width, rc.height)
+            }
+        }
+    } else {
+        let col_w: Vec<f64> = Vec.with_capacity(rank_count)
+        let col_h: Vec<f64> = Vec.with_capacity(rank_count)
+        let max_col_h = 0.0
+        for r in 0..rank_count {
+            let mw = 0.0
+            let ch = 0.0
+            let lyr = layers[r]
+            for idx in 0..lyr.len() {
+                let v = lyr[idx]
+                let s = sizes[v]
+                let eff_w = s.width + (if has_self_loop[v] { self_loop_pad } else { 0.0 })
+                if eff_w > mw {
+                    mw = eff_w
+                }
+                if idx > 0u64 {
+                    ch = ch + node_sep
+                }
+                ch = ch + s.height
+            }
+            col_w.push(mw)
+            col_h.push(ch)
+            if ch > max_col_h {
+                max_col_h = ch
+            }
+        }
+        let cur_x = margin
+        for r in 0..rank_count {
+            let lyr = layers[r]
+            let y = margin + title_pad + (max_col_h - col_h[r]) / 2.0
+            for idx in 0..lyr.len() {
+                let v = lyr[idx]
+                let s = sizes[v]
+                let nx = cur_x + (col_w[r] - s.width) / 2.0
+                rects[v] = RectF.new(nx, y, s.width, s.height)
+                y = y + s.height + node_sep
+            }
+            cur_x = cur_x + col_w[r] + (if r + 1u64 < rank_count { rank_sep } else { 0.0 })
+        }
+        total_w = std.f64.max(200.0, cur_x + margin)
+        total_h = std.f64.max(120.0, margin + title_pad + max_col_h + margin)
+
+        if graph.direction == .RL {
+            let left_x = margin
+            let right_x = total_w - margin
+            for v in 0..n {
+                let rc = rects[v]
+                rects[v] = RectF.new(left_x + (right_x - (rc.x + rc.width)), rc.y, rc.width, rc.height)
+            }
+        }
+    }
+
+    // 5. Build placed nodes and edge routes.
+    let placed_nodes: Vec<PlacedNode> = Vec.with_capacity(n)
+    for v in 0..n {
+        placed_nodes.push(PlacedNode {
+            id: graph.nodes[v].id.clone()
+            label: graph.nodes[v].label.clone()
+            shape: graph.nodes[v].shape
+            rect: rects[v]
+            rank: rank[v]
+            order: pos_in_layer[v]
+        })
+    }
+
+    let placed_edges: Vec<PlacedEdge> = Vec.with_capacity(m)
+    for e in 0..m {
+        let edge = graph.edges[e]
+        let ra = rects[edge.from]
+        let rb = rects[edge.to]
+        let pts: Vec<PointF> = []
+        let lbl_pos: Option<PointF> = .None
+
+        if is_self[e] {
+            let rx = ra.right()
+            let cy = ra.center().y
+            let p0 = PointF.new(rx, cy - 8.0)
+            let p1 = PointF.new(rx + 24.0, cy - 16.0)
+            let p2 = PointF.new(rx + 24.0, cy + 16.0)
+            let p3 = PointF.new(rx, cy + 8.0)
+            pts.push(p0)
+            pts.push(p1)
+            pts.push(p2)
+            pts.push(p3)
+            if !edge.label.is_empty() {
+                lbl_pos = .Some(PointF.new(rx + 26.0, cy))
+            }
+        } else {
+            let ca = ra.center()
+            let cb = rb.center()
+            let p_start = ca
+            let p_end = cb
+            if !horizontal {
+                if cb.y >= ca.y {
+                    p_start = PointF.new(ca.x, ra.bottom())
+                    p_end = PointF.new(cb.x, rb.top())
+                } else {
+                    p_start = PointF.new(ca.x, ra.top())
+                    p_end = PointF.new(cb.x, rb.bottom())
+                }
+            } else {
+                if cb.x >= ca.x {
+                    p_start = PointF.new(ra.right(), ca.y)
+                    p_end = PointF.new(rb.left(), cb.y)
+                } else {
+                    p_start = PointF.new(ra.left(), ca.y)
+                    p_end = PointF.new(rb.right(), cb.y)
+                }
+            }
+            if reversed[e] {
+                let mid_x = (p_start.x + p_end.x) / 2.0 + (if !horizontal { 22.0 } else { 0.0 })
+                let mid_y = (p_start.y + p_end.y) / 2.0 + (if horizontal { -22.0 } else { 0.0 })
+                let mid = PointF.new(mid_x, mid_y)
+                pts.push(p_start)
+                pts.push(mid)
+                pts.push(p_end)
+                if !edge.label.is_empty() {
+                    lbl_pos = .Some(mid)
+                }
+            } else {
+                pts.push(p_start)
+                pts.push(p_end)
+                if !edge.label.is_empty() {
+                    lbl_pos = .Some(PointF.new((p_start.x + p_end.x) / 2.0, (p_start.y + p_end.y) / 2.0))
+                }
+            }
+        }
+
+        placed_edges.push(PlacedEdge {
+            from: edge.from
+            to: edge.to
+            label: edge.label.clone()
+            style: edge.style
+            points: move pts
+            label_pos: lbl_pos
+            reversed: reversed[e]
+            is_self_loop: is_self[e]
+        })
+    }
+
+    FlowchartLayout {
+        direction: graph.direction
+        title: graph.title.clone()
+        width: ceil_f64(total_w)
+        height: ceil_f64(total_h)
+        nodes: move placed_nodes
+        edges: move placed_edges
+        had_cycle
+        reversed_edge_count: reversed_count
+    }
+}
+
+priv fn render_flowchart_layout_to_scene(layout: FlowchartLayout, pal: VizPalette) -> Scene {
+    let items: Vec<SceneItem> = []
+    if !layout.title.is_empty() {
+        items.push(.Text {
+            x: layout.width / 2.0
+            y: 22.0
+            lines: [cap_str(layout.title, 80u64)]
+            font_size: 15.0
+            line_height: 20.0
+            bold: true
+            align: .Center
+            fill: pal.fg.clone()
+            bg_rect: .None
+            bg_fill: "none"
+        })
+    }
+
+    // Draw edges first so node shapes sit cleanly on top of connector endpoints.
+    for i in 0..layout.edges.len() {
+        let e = layout.edges[i]
+        if e.points.len() < 2u64 {
+            continue
+        }
+        let dash = match e.style {
+            .DottedArrow | .DottedOpen => StrokeDash.Dotted
+            _ => StrokeDash.Solid
+        }
+        let sw = match e.style {
+            .ThickArrow | .ThickOpen => 2.75
+            _ => 1.5
+        }
+        let ops: Vec<PathOp> = []
+        ops.push(PathOp.move_to(e.points[0u64]))
+        for k in 1u64..e.points.len() {
+            ops.push(PathOp.line_to(e.points[k]))
+        }
+        items.push(.Path {
+            ops: move ops
+            fill: "none"
+            stroke: pal.line.clone()
+            stroke_width: sw
+            fill_opacity: 1.0
+            dash
+        })
+        let has_end_arrow = e.style == .SolidArrow || e.style == .DottedArrow || e.style == .ThickArrow || e.style == .BiArrow
+        if has_end_arrow {
+            let p_prev = e.points[e.points.len() - 2u64]
+            let p_tip = e.points[e.points.len() - 1u64]
+            let ah = arrow_head_points(p_prev, p_tip, 9.0)
+            if !ah.is_empty() {
+                items.push(.Polygon {
+                    points: move ah
+                    fill: pal.line.clone()
+                    stroke: pal.line.clone()
+                    stroke_width: 0.75
+                })
+            }
+        }
+        if e.style == .BiArrow {
+            let ah0 = arrow_head_points(e.points[1u64], e.points[0u64], 9.0)
+            if !ah0.is_empty() {
+                items.push(.Polygon {
+                    points: move ah0
+                    fill: pal.line.clone()
+                    stroke: pal.line.clone()
+                    stroke_width: 0.75
+                })
+            }
+        }
+        if e.label_pos is .Some(lp) && !e.label.is_empty() {
+            let lbl_lines = split_lines_lf(e.label)
+            let mw = 0.0
+            for j in 0..lbl_lines.len() {
+                let w = approx_text_width(lbl_lines[j], 11.5, false)
+                if w > mw {
+                    mw = w
+                }
+            }
+            let bw = mw + 10.0
+            let bh = lbl_lines.len().to_f64() * 15.0 + 4.0
+            items.push(.Text {
+                x: lp.x
+                y: lp.y
+                lines: move lbl_lines
+                font_size: 11.5
+                line_height: 15.0
+                bold: false
+                align: .Center
+                fill: pal.line_text.clone()
+                bg_rect: .Some(RectF.new(lp.x - bw / 2.0, lp.y - bh / 2.0, bw, bh))
+                bg_fill: pal.label_bg.clone()
+            })
+        }
+    }
+
+    // Draw nodes and labels.
+    for i in 0..layout.nodes.len() {
+        let nd = layout.nodes[i]
+        let r = nd.rect
+        let c = r.center()
+        match nd.shape {
+            .Rect => {
+                items.push(.Rect {
+                    rect: r
+                    rx: 4.0
+                    fill: pal.node_fill.clone()
+                    stroke: pal.node_stroke.clone()
+                    stroke_width: 1.5
+                    fill_opacity: 1.0
+                })
+            }
+            .Rounded => {
+                items.push(.Rect {
+                    rect: r
+                    rx: 12.0
+                    fill: pal.node_fill.clone()
+                    stroke: pal.node_stroke.clone()
+                    stroke_width: 1.5
+                    fill_opacity: 1.0
+                })
+            }
+            .Stadium => {
+                items.push(.Rect {
+                    rect: r
+                    rx: r.height / 2.0
+                    fill: pal.node_fill.clone()
+                    stroke: pal.node_stroke.clone()
+                    stroke_width: 1.5
+                    fill_opacity: 1.0
+                })
+            }
+            .Subroutine => {
+                items.push(.Rect {
+                    rect: r
+                    rx: 3.0
+                    fill: pal.node_fill.clone()
+                    stroke: pal.node_stroke.clone()
+                    stroke_width: 1.5
+                    fill_opacity: 1.0
+                })
+                items.push(.Line { x1: r.left() + 8.0, y1: r.top(), x2: r.left() + 8.0, y2: r.bottom(), stroke: pal.node_stroke.clone(), stroke_width: 1.25, dash: .Solid })
+                items.push(.Line { x1: r.right() - 8.0, y1: r.top(), x2: r.right() - 8.0, y2: r.bottom(), stroke: pal.node_stroke.clone(), stroke_width: 1.25, dash: .Solid })
+            }
+            .Cylinder => {
+                let cap = std.f64.min(10.0, r.height * 0.22)
+                items.push(.Rect {
+                    rect: RectF.new(r.x, r.y + cap / 2.0, r.width, r.height - cap)
+                    rx: cap
+                    fill: pal.node_fill.clone()
+                    stroke: pal.node_stroke.clone()
+                    stroke_width: 1.5
+                    fill_opacity: 1.0
+                })
+                items.push(.Line {
+                    x1: r.left() + 3.0
+                    y1: r.top() + cap + 2.0
+                    x2: r.right() - 3.0
+                    y2: r.top() + cap + 2.0
+                    stroke: pal.node_stroke.clone()
+                    stroke_width: 1.0
+                    dash: .Solid
+                })
+            }
+            .Circle => {
+                items.push(.Circle {
+                    cx: c.x
+                    cy: c.y
+                    r: std.f64.min(r.width, r.height) / 2.0
+                    fill: pal.node_fill.clone()
+                    stroke: pal.node_stroke.clone()
+                    stroke_width: 1.5
+                })
+            }
+            .Rhombus => {
+                items.push(.Polygon {
+                    points: [
+                        PointF.new(c.x, r.top())
+                        PointF.new(r.right(), c.y)
+                        PointF.new(c.x, r.bottom())
+                        PointF.new(r.left(), c.y)
+                    ]
+                    fill: pal.node_fill.clone()
+                    stroke: pal.node_stroke.clone()
+                    stroke_width: 1.5
+                })
+            }
+            .Hexagon => {
+                let inset = std.f64.min(14.0, r.width * 0.2)
+                items.push(.Polygon {
+                    points: [
+                        PointF.new(r.left() + inset, r.top())
+                        PointF.new(r.right() - inset, r.top())
+                        PointF.new(r.right(), c.y)
+                        PointF.new(r.right() - inset, r.bottom())
+                        PointF.new(r.left() + inset, r.bottom())
+                        PointF.new(r.left(), c.y)
+                    ]
+                    fill: pal.node_fill.clone()
+                    stroke: pal.node_stroke.clone()
+                    stroke_width: 1.5
+                })
+            }
+        }
+        let lbl_lines = split_lines_lf(nd.label)
+        items.push(.Text {
+            x: c.x
+            y: c.y
+            lines: move lbl_lines
+            font_size: 13.0
+            line_height: 17.5
+            bold: false
+            align: .Center
+            fill: pal.node_text.clone()
+            bg_rect: .None
+            bg_fill: "none"
+        })
+    }
+
+    Scene {
+        width: layout.width
+        height: layout.height
+        title: if layout.title.is_empty() { "Flowchart" } else { layout.title.clone() }
+        bg: pal.bg.clone()
+        items: move items
+    }
+}
+
+// =============================================================================
+// 4. Sequence Diagram (`sequenceDiagram`)
+// =============================================================================
+
+priv struct SeqParticipant {
+    id: str
+    label: str
+    is_actor: bool
+}
+
+priv enum SeqEventKind {
+    Message { from: u64, to: u64, text: str, dotted: bool, num: u64 }
+    Note { from: u64, to: u64, place: u8, text: str } // 0=left, 1=right, 2=over
+    BlockStart { keyword: str, label: str }
+    BlockElse { label: str }
+    BlockEnd
+}
+
+priv fn ensure_participant(
+    mut parts: Vec<SeqParticipant>,
+    mut id_map: Map<str, u64>,
+    raw_id: str,
+    is_actor: bool,
+    line: u64,
+) -> u64 fails { VizError } {
+    let id = raw_id.trim()
+    if id.is_empty() {
+        fail .Syntax { line, detail: "empty participant" }
+    }
+    let vals = id_map.values_view()
+    if id_map.index_of_str_opt(id) is .Some(slot) {
+        return vals[slot]
+    }
+    if parts.len() >= MAX_DIAGRAM_PARTICIPANTS {
+        fail .TooLarge("participants")
+    }
+    let idx = parts.len()
+    id_map.insert(id.clone(), idx)
+    parts.push(SeqParticipant { id: id.clone(), label: cap_str(id, 64u64), is_actor })
+    idx
+}
+
+priv fn parse_and_render_sequence(source: str, pal: VizPalette) -> DiagramRenderResult fails { VizError } {
+    let (stmts, fm_title) = extract_statements(source, false)
+    if stmts.is_empty() {
+        fail .Empty("sequence diagram is empty")
+    }
+    let title = fm_title
+    let parts: Vec<SeqParticipant> = []
+    let id_map = Map.new<str, u64>()
+    let events: Vec<SeqEventKind> = []
+    let open_blocks: Vec<u64> = []
+    let autonum = false
+    let msg_num = 0u64
+    let msg_count = 0u64
+
+    let arrows: Vec<(str, bool)> = [
+        ("-->>", true)
+        ("->>", false)
+        ("-->", true)
+        ("->", false)
+        ("--x", true)
+        ("-x", false)
+        ("--)", true)
+        ("-)", false)
+    ]
+
+    for i in 1u64..stmts.len() {
+        let st = stmts[i]
+        let s = st.text
+        if events.len() >= MAX_DIAGRAM_STATEMENTS {
+            fail .TooLarge("statements")
+        }
+        if starts_with_keyword(s, "autonumber") {
+            autonum = true
+            continue
+        }
+        if starts_with_keyword(s, "title") {
+            let rest = slice_str(s, 5u64, s.len()).trim()
+            let tval = if rest.starts_with(":") { slice_str(rest, 1u64, rest.len()) } else { rest }
+            title = clean_diagram_label(tval)
+            continue
+        }
+        if starts_with_keyword(s, "activate") || starts_with_keyword(s, "deactivate") || starts_with_keyword(s, "accTitle") || starts_with_keyword(s, "accDescr") {
+            continue
+        }
+        if starts_with_keyword(s, "participant") || starts_with_keyword(s, "actor") {
+            let is_actor = starts_with_keyword(s, "actor")
+            let rest = slice_str(s, if is_actor { 5u64 } else { 11u64 }, s.len()).trim()
+            let as_pos: Option<u64> = try {
+                .Some(rest.find(" as ")?)
+            } catch {
+                NotFound { .. } => .None
+            }
+            match as_pos {
+                .Some(ap) => {
+                    let id = slice_str(rest, 0u64, ap).trim()
+                    let lbl = clean_diagram_label(slice_str(rest, ap + 4u64, rest.len()))
+                    let idx = ensure_participant(mut parts, mut id_map, id, is_actor, st.line)?
+                    parts[idx].label = lbl
+                    parts[idx].is_actor = is_actor
+                }
+                .None => {
+                    let idx = ensure_participant(mut parts, mut id_map, rest, is_actor, st.line)?
+                    parts[idx].is_actor = is_actor
+                }
+            }
+            continue
+        }
+        if starts_with_keyword(s, "loop") || starts_with_keyword(s, "alt") || starts_with_keyword(s, "opt") || starts_with_keyword(s, "par") || starts_with_keyword(s, "critical") || starts_with_keyword(s, "break") {
+            if open_blocks.len() >= MAX_DIAGRAM_NESTING {
+                fail .TooLarge("nesting")
+            }
+            let sp: Option<u64> = try {
+                .Some(s.find(" ")?)
+            } catch {
+                NotFound { .. } => .None
+            }
+            let (kw, lbl) = match sp {
+                .Some(p) => (slice_str(s, 0u64, p), clean_diagram_label(slice_str(s, p + 1u64, s.len())))
+                .None => (s.clone(), "")
+            }
+            open_blocks.push(st.line)
+            events.push(.BlockStart { keyword: kw, label: lbl })
+            continue
+        }
+        if starts_with_keyword(s, "else") || starts_with_keyword(s, "and") || starts_with_keyword(s, "option") {
+            let sp: Option<u64> = try {
+                .Some(s.find(" ")?)
+            } catch {
+                NotFound { .. } => .None
+            }
+            let lbl = match sp {
+                .Some(p) => clean_diagram_label(slice_str(s, p + 1u64, s.len()))
+                .None => ""
+            }
+            events.push(.BlockElse { label: lbl })
+            continue
+        }
+        if s == "end" {
+            if open_blocks.is_empty() {
+                fail .UnexpectedEnd { line: st.line }
+            }
+            try {
+                let _ = open_blocks.pop()?
+            } catch {
+                NotFound { .. } => fail .UnexpectedEnd { line: st.line }
+            }
+            events.push(.BlockEnd)
+            continue
+        }
+        // Notes: `Note left of A: text`, `Note right of A: text`, `Note over A,B: text`
+        let lo_s = to_ascii_lower(s)
+        if lo_s.starts_with("note ") {
+            let colon_p = try {
+                s.find(":")?
+            } catch {
+                NotFound { .. } => fail .Syntax { line: st.line, detail: cap_str(s, 40u64) }
+            }
+            let header = slice_str(s, 5u64, colon_p).trim()
+            let lo_h = to_ascii_lower(header)
+            let text = clean_diagram_label(slice_str(s, colon_p + 1u64, s.len()))
+            let (place, target_str) = if lo_h.starts_with("left of ") {
+                (0u8, slice_str(header, 8u64, header.len()).trim())
+            } else if lo_h.starts_with("right of ") {
+                (1u8, slice_str(header, 9u64, header.len()).trim())
+            } else if lo_h.starts_with("over ") {
+                (2u8, slice_str(header, 5u64, header.len()).trim())
+            } else {
+                fail .Syntax { line: st.line, detail: cap_str(s, 40u64) }
+            }
+            let comma_p: Option<u64> = try {
+                .Some(target_str.find(",")?)
+            } catch {
+                NotFound { .. } => .None
+            }
+            let (p_from, p_to) = match comma_p {
+                .Some(cp) => {
+                    let a = ensure_participant(mut parts, mut id_map, slice_str(target_str, 0u64, cp), false, st.line)?
+                    let b = ensure_participant(mut parts, mut id_map, slice_str(target_str, cp + 1u64, target_str.len()), false, st.line)?
+                    (a, b)
+                }
+                .None => {
+                    let a = ensure_participant(mut parts, mut id_map, target_str, false, st.line)?
+                    (a, a)
+                }
+            }
+            msg_count = msg_count + 1u64
+            if msg_count > MAX_DIAGRAM_MESSAGES {
+                fail .TooLarge("messages")
+            }
+            events.push(.Note { from: p_from, to: p_to, place, text })
+            continue
+        }
+
+        // Messages: `A->>B: text`
+        let colon_p = try {
+            s.find(":")?
+        } catch {
+            NotFound { .. } => fail .Syntax { line: st.line, detail: cap_str(s, 40u64) }
+        }
+        let lhs = slice_str(s, 0u64, colon_p).trim()
+        let msg_text = clean_diagram_label(slice_str(s, colon_p + 1u64, s.len()))
+        let matched: Option<(u64, u64, bool)> = for k in 0..arrows.len() {
+            let ar = arrows[k]
+            let found_pos: Option<u64> = try {
+                .Some(lhs.find(ar.0)?)
+            } catch {
+                NotFound { .. } => .None
+            }
+            if found_pos is .Some(ap) {
+                break .Some((ap, ar.0.len(), ar.1))
+            }
+        } else {
+            .None
+        }
+        match matched {
+            .Some((ap, alen, dotted)) => {
+                let from_raw = slice_str(lhs, 0u64, ap).trim()
+                let to_raw_0 = slice_str(lhs, ap + alen, lhs.len()).trim()
+                let to_raw = if (to_raw_0.starts_with("+") || to_raw_0.starts_with("-")) && to_raw_0.len() > 1u64 {
+                    slice_str(to_raw_0, 1u64, to_raw_0.len()).trim()
+                } else {
+                    to_raw_0
+                }
+                let f_idx = ensure_participant(mut parts, mut id_map, from_raw, false, st.line)?
+                let t_idx = ensure_participant(mut parts, mut id_map, to_raw, false, st.line)?
+                msg_count = msg_count + 1u64
+                if msg_count > MAX_DIAGRAM_MESSAGES {
+                    fail .TooLarge("messages")
+                }
+                if autonum {
+                    msg_num = msg_num + 1u64
+                }
+                events.push(.Message {
+                    from: f_idx
+                    to: t_idx
+                    text: msg_text
+                    dotted
+                    num: if autonum { msg_num } else { 0u64 }
+                })
+            }
+            .None => fail .Syntax { line: st.line, detail: cap_str(s, 40u64) }
+        }
+    }
+
+    if !open_blocks.is_empty() {
+        fail .UnclosedBlock { line: open_blocks[open_blocks.len() - 1u64] }
+    }
+
+    // Layout sequence diagram
+    let margin = 24.0
+    let col_gap = 156.0
+    let box_w = 112.0
+    let box_h = 36.0
+    let top_y = margin + (if title.is_empty() { 0.0 } else { 32.0 })
+    let p_count = if parts.len() > 0u64 { parts.len() } else { 1u64 }
+    let width = std.f64.max(320.0, 2.0 * margin + (p_count.to_f64() - 1.0) * col_gap + box_w + 48.0)
+
+    let col_x: Vec<f64> = Vec.with_capacity(parts.len())
+    for i in 0..parts.len() {
+        col_x.push(margin + box_w / 2.0 + i.to_f64() * col_gap)
+    }
+
+    let items: Vec<SceneItem> = []
+    if !title.is_empty() {
+        items.push(.Text {
+            x: width / 2.0
+            y: margin + 10.0
+            lines: [cap_str(title, 80u64)]
+            font_size: 15.0
+            line_height: 20.0
+            bold: true
+            align: .Center
+            fill: pal.fg.clone()
+            bg_rect: .None
+            bg_fill: "none"
+        })
+    }
+
+    let cur_y = top_y + box_h + 28.0
+    let body_items: Vec<SceneItem> = []
+    let frame_starts: Vec<(f64, str)> = []
+
+    for i in 0..events.len() {
+        let ev = events[i]
+        match ev {
+            .Message { from, to, text, dotted, num } => {
+                let x1 = col_x[from]
+                let x2 = col_x[to]
+                let full_lbl = if num > 0u64 { "${num}. ${text}" } else { text.clone() }
+                let dash = if dotted { StrokeDash.Dashed } else { StrokeDash.Solid }
+                if from == to {
+                    // Self-message loop
+                    let ops: Vec<PathOp> = [
+                        PathOp.move_to(PointF.new(x1, cur_y))
+                        PathOp.line_to(PointF.new(x1 + 36.0, cur_y))
+                        PathOp.line_to(PointF.new(x1 + 36.0, cur_y + 22.0))
+                        PathOp.line_to(PointF.new(x1, cur_y + 22.0))
+                    ]
+                    body_items.push(.Path {
+                        ops: move ops
+                        fill: "none"
+                        stroke: pal.line.clone()
+                        stroke_width: 1.5
+                        fill_opacity: 1.0
+                        dash
+                    })
+                    let ah = arrow_head_points(PointF.new(x1 + 36.0, cur_y + 22.0), PointF.new(x1, cur_y + 22.0), 8.0)
+                    if !ah.is_empty() {
+                        body_items.push(.Polygon { points: move ah, fill: pal.line.clone(), stroke: pal.line.clone(), stroke_width: 0.75 })
+                    }
+                    if !full_lbl.is_empty() {
+                        body_items.push(.Text {
+                            x: x1 + 42.0
+                            y: cur_y + 11.0
+                            lines: [cap_str(full_lbl, 60u64)]
+                            font_size: 12.0
+                            line_height: 15.0
+                            bold: false
+                            align: .Left
+                            fill: pal.line_text.clone()
+                            bg_rect: .None
+                            bg_fill: "none"
+                        })
+                    }
+                    cur_y = cur_y + 42.0
+                } else {
+                    body_items.push(.Line { x1, y1: cur_y, x2, y2: cur_y, stroke: pal.line.clone(), stroke_width: 1.5, dash })
+                    let ah = arrow_head_points(PointF.new(x1, cur_y), PointF.new(x2, cur_y), 8.5)
+                    if !ah.is_empty() {
+                        body_items.push(.Polygon { points: move ah, fill: pal.line.clone(), stroke: pal.line.clone(), stroke_width: 0.75 })
+                    }
+                    if !full_lbl.is_empty() {
+                        body_items.push(.Text {
+                            x: (x1 + x2) / 2.0
+                            y: cur_y - 11.0
+                            lines: [cap_str(full_lbl, 64u64)]
+                            font_size: 12.0
+                            line_height: 15.0
+                            bold: false
+                            align: .Center
+                            fill: pal.line_text.clone()
+                            bg_rect: .None
+                            bg_fill: "none"
+                        })
+                    }
+                    cur_y = cur_y + 38.0
+                }
+            }
+            .Note { from, to, place, text } => {
+                let x_lo = std.f64.min(col_x[from], col_x[to])
+                let x_hi = std.f64.max(col_x[from], col_x[to])
+                let nw = std.f64.max(110.0, approx_text_width(text, 11.5, false) + 20.0)
+                let nh = 28.0
+                let nx = if place == 0u8 {
+                    std.f64.max(margin, x_lo - nw - 10.0)
+                } else if place == 1u8 {
+                    x_hi + 10.0
+                } else {
+                    (x_lo + x_hi) / 2.0 - nw / 2.0
+                }
+                body_items.push(.Rect {
+                    rect: RectF.new(nx, cur_y - 12.0, nw, nh)
+                    rx: 4.0
+                    fill: pal.note_fill.clone()
+                    stroke: pal.note_stroke.clone()
+                    stroke_width: 1.25
+                    fill_opacity: 1.0
+                })
+                body_items.push(.Text {
+                    x: nx + nw / 2.0
+                    y: cur_y + 2.0
+                    lines: [cap_str(text, 64u64)]
+                    font_size: 11.5
+                    line_height: 15.0
+                    bold: false
+                    align: .Center
+                    fill: pal.note_text.clone()
+                    bg_rect: .None
+                    bg_fill: "none"
+                })
+                cur_y = cur_y + 38.0
+            }
+            .BlockStart { keyword, label } => {
+                let hdr = if label.is_empty() { keyword.clone() } else { "${keyword}: ${label}" }
+                frame_starts.push((cur_y - 8.0, hdr))
+                cur_y = cur_y + 22.0
+            }
+            .BlockElse { label } => {
+                body_items.push(.Line {
+                    x1: margin + 8.0
+                    y1: cur_y - 6.0
+                    x2: width - margin - 8.0
+                    y2: cur_y - 6.0
+                    stroke: pal.cluster_stroke.clone()
+                    stroke_width: 1.0
+                    dash: .Dashed
+                })
+                if !label.is_empty() {
+                    body_items.push(.Text {
+                        x: margin + 16.0
+                        y: cur_y + 6.0
+                        lines: [cap_str(label, 60u64)]
+                        font_size: 11.0
+                        line_height: 14.0
+                        bold: true
+                        align: .Left
+                        fill: pal.cluster_text.clone()
+                        bg_rect: .None
+                        bg_fill: "none"
+                    })
+                }
+                cur_y = cur_y + 20.0
+            }
+            .BlockEnd => {
+                let popped: Option<(f64, str)> = try {
+                    .Some(frame_starts.pop()?)
+                } catch {
+                    NotFound { .. } => .None
+                }
+                if popped is .Some((start_y, hdr)) {
+                    let fh = std.f64.max(24.0, (cur_y - start_y) + 4.0)
+                    body_items.push(.Rect {
+                        rect: RectF.new(margin + 6.0, start_y, width - 2.0 * margin - 12.0, fh)
+                        rx: 4.0
+                        fill: "none"
+                        stroke: pal.cluster_stroke.clone()
+                        stroke_width: 1.25
+                        fill_opacity: 1.0
+                    })
+                    body_items.push(.Text {
+                        x: margin + 14.0
+                        y: start_y + 10.0
+                        lines: [cap_str(hdr, 60u64)]
+                        font_size: 11.0
+                        line_height: 14.0
+                        bold: true
+                        align: .Left
+                        fill: pal.cluster_text.clone()
+                        bg_rect: .None
+                        bg_fill: "none"
+                    })
+                    cur_y = cur_y + 12.0
+                }
+            }
+        }
+    }
+
+    let bottom_box_y = cur_y + 8.0
+    let height = ceil_f64(bottom_box_y + box_h + margin)
+
+    // Lifelines & participant header/footer boxes
+    for i in 0..parts.len() {
+        let cx = col_x[i]
+        items.push(.Line {
+            x1: cx
+            y1: top_y + box_h
+            x2: cx
+            y2: bottom_box_y
+            stroke: pal.border_strong.clone()
+            stroke_width: 1.25
+            dash: .Dashed
+        })
+        let p_rect_top = RectF.new(cx - box_w / 2.0, top_y, box_w, box_h)
+        let p_rect_bot = RectF.new(cx - box_w / 2.0, bottom_box_y, box_w, box_h)
+        let rx = if parts[i].is_actor { 16.0 } else { 6.0 }
+        items.push(.Rect { rect: p_rect_top, rx, fill: pal.node_fill.clone(), stroke: pal.node_stroke.clone(), stroke_width: 1.5, fill_opacity: 1.0 })
+        items.push(.Text { x: cx, y: top_y + box_h / 2.0, lines: [parts[i].label.clone()], font_size: 12.5, line_height: 16.0, bold: true, align: .Center, fill: pal.node_text.clone(), bg_rect: .None, bg_fill: "none" })
+        items.push(.Rect { rect: p_rect_bot, rx, fill: pal.node_fill.clone(), stroke: pal.node_stroke.clone(), stroke_width: 1.5, fill_opacity: 1.0 })
+        items.push(.Text { x: cx, y: bottom_box_y + box_h / 2.0, lines: [parts[i].label.clone()], font_size: 12.5, line_height: 16.0, bold: true, align: .Center, fill: pal.node_text.clone(), bg_rect: .None, bg_fill: "none" })
+    }
+
+    for i in 0..body_items.len() {
+        items.push(body_items[i].clone())
+    }
+
+    let scene = Scene {
+        width: ceil_f64(width)
+        height
+        title: if title.is_empty() { "Sequence diagram" } else { title.clone() }
+        bg: pal.bg.clone()
+        items: move items
+    }
+    DiagramRenderResult {
+        kind: .Sequence
+        title
+        scene
+        node_count: parts.len()
+        edge_count: msg_count
+        had_cycle: false
+    }
+}
+
+// =============================================================================
+// 5. State Diagram (`stateDiagram` / `stateDiagram-v2`), ER Diagram, Mindmap
+// =============================================================================
+
+priv fn add_or_get_node(
+    mut g: FlowchartGraph,
+    mut id_map: Map<str, u64>,
+    id: str,
+    label: str,
+    shape: NodeShape,
+    line: u64,
+) -> u64 fails { VizError } {
+    let vals = id_map.values_view()
+    if id_map.index_of_str_opt(id) is .Some(slot) {
+        let idx = vals[slot]
+        if !label.is_empty() && label != id {
+            g.nodes[idx].label = label.clone()
+        }
+        return idx
+    }
+    if g.nodes.len() >= MAX_DIAGRAM_NODES {
+        fail .TooLarge("nodes")
+    }
+    let idx = g.nodes.len()
+    id_map.insert(id.clone(), idx)
+    g.nodes.push(FlowNode { id: id.clone(), label: label.clone(), shape, cluster: -1i64, line })
+    idx
+}
+
+priv fn parse_and_render_state(source: str, pal: VizPalette) -> DiagramRenderResult fails { VizError } {
+    let (stmts, fm_title) = extract_statements(source, false)
+    let g = FlowchartGraph { direction: .TB, title: fm_title }
+    let id_map = Map.new<str, u64>()
+    let star_seq = 0u64
+
+    for i in 1u64..stmts.len() {
+        let st = stmts[i]
+        let s = st.text
+        if s.is_empty() || s.starts_with("note ") || s == "end note" || s == "}" || s.ends_with("{") {
+            continue
+        }
+        if starts_with_keyword(s, "direction") {
+            let dw = slice_str(s, 9u64, s.len()).trim()
+            if parse_direction_word(dw) is .Some(d) {
+                g.direction = d
+            }
+            continue
+        }
+        if starts_with_keyword(s, "state") {
+            let rest = slice_str(s, 5u64, s.len()).trim()
+            let as_p: Option<u64> = try { .Some(rest.find(" as ")?) } catch { NotFound { .. } => .None }
+            if as_p is .Some(ap) {
+                let desc = clean_diagram_label(slice_str(rest, 0u64, ap))
+                let alias = slice_str(rest, ap + 4u64, rest.len()).trim()
+                if !alias.is_empty() {
+                    let _ = add_or_get_node(mut g, mut id_map, alias, desc, .Rounded, st.line)?
+                }
+            }
+            continue
+        }
+        let arrow_p: Option<u64> = try { .Some(s.find("-->")?) } catch { NotFound { .. } => .None }
+        if arrow_p is .Some(ap) {
+            let lhs = slice_str(s, 0u64, ap).trim()
+            let rhs_all = slice_str(s, ap + 3u64, s.len()).trim()
+            let colon_p: Option<u64> = try { .Some(rhs_all.find(":")?) } catch { NotFound { .. } => .None }
+            let (rhs, lbl) = match colon_p {
+                .Some(cp) => (slice_str(rhs_all, 0u64, cp).trim(), clean_diagram_label(slice_str(rhs_all, cp + 1u64, rhs_all.len())))
+                .None => (rhs_all, "")
+            }
+            let from_idx = if lhs == "[*]" {
+                star_seq = star_seq + 1u64
+                add_or_get_node(mut g, mut id_map, "__start_${star_seq}", "●", .Circle, st.line)?
+            } else {
+                add_or_get_node(mut g, mut id_map, lhs, lhs, .Rounded, st.line)?
+            }
+            let to_idx = if rhs == "[*]" {
+                star_seq = star_seq + 1u64
+                add_or_get_node(mut g, mut id_map, "__end_${star_seq}", "◉", .Circle, st.line)?
+            } else {
+                add_or_get_node(mut g, mut id_map, rhs, rhs, .Rounded, st.line)?
+            }
+            if g.edges.len() >= MAX_DIAGRAM_EDGES {
+                fail .TooLarge("edges")
+            }
+            g.edges.push(FlowEdge { from: from_idx, to: to_idx, label: lbl, style: .SolidArrow, line: st.line })
+            continue
+        }
+        let colon_p: Option<u64> = try { .Some(s.find(":")?) } catch { NotFound { .. } => .None }
+        if colon_p is .Some(cp) {
+            let id = slice_str(s, 0u64, cp).trim()
+            let desc = clean_diagram_label(slice_str(s, cp + 1u64, s.len()))
+            if !id.is_empty() && !id.contains(" ") {
+                let _ = add_or_get_node(mut g, mut id_map, id, "${id}: ${desc}", .Rounded, st.line)?
+            }
+        }
+    }
+
+    let layout = layout_flowchart(g)
+    let node_count = layout.nodes.len()
+    let edge_count = layout.edges.len()
+    let had_cycle = layout.had_cycle
+    let title = layout.title.clone()
+    let scene = render_flowchart_layout_to_scene(layout, pal)
+    DiagramRenderResult { kind: .State, title, scene, node_count, edge_count, had_cycle }
+}
+
+priv fn parse_and_render_er(source: str, pal: VizPalette) -> DiagramRenderResult fails { VizError } {
+    let (stmts, fm_title) = extract_statements(source, false)
+    let g = FlowchartGraph { direction: .LR, title: fm_title }
+    let id_map = Map.new<str, u64>()
+    let active_entity: Option<u64> = .None
+
+    for i in 1u64..stmts.len() {
+        let st = stmts[i]
+        let s = st.text
+        if active_entity is .Some(ent_idx) {
+            if s == "}" {
+                active_entity = .None
+            } else {
+                let cur = g.nodes[ent_idx].label.clone()
+                g.nodes[ent_idx].label = cap_str("${cur}\n${s}", MAX_DIAGRAM_LABEL_LEN)
+            }
+            continue
+        }
+        if s.ends_with("{") {
+            let name = clean_diagram_label(slice_str(s, 0u64, s.len() - 1u64))
+            if !name.is_empty() {
+                let idx = add_or_get_node(mut g, mut id_map, name, name, .Rect, st.line)?
+                active_entity = .Some(idx)
+            }
+            continue
+        }
+        // `CUSTOMER ||--o{ ORDER : places`
+        let colon_p: Option<u64> = try { .Some(s.find(":")?) } catch { NotFound { .. } => .None }
+        if colon_p is .Some(cp) {
+            let left_part = slice_str(s, 0u64, cp).trim()
+            let rel_lbl = clean_diagram_label(slice_str(s, cp + 1u64, s.len()))
+            let raw_toks = left_part.split(" ")
+            let toks: Vec<str> = []
+            for k in 0..raw_toks.len() {
+                let tk = raw_toks[k].trim()
+                if !tk.is_empty() {
+                    toks.push(move tk)
+                }
+            }
+            if toks.len() >= 3u64 {
+                let a = clean_diagram_label(toks[0u64])
+                let card = toks[1u64].clone()
+                let b = clean_diagram_label(toks[2u64])
+                let ia = add_or_get_node(mut g, mut id_map, a, a, .Rect, st.line)?
+                let ib = add_or_get_node(mut g, mut id_map, b, b, .Rect, st.line)?
+                let edge_lbl = if rel_lbl.is_empty() { card } else { "${rel_lbl} (${card})" }
+                if g.edges.len() >= MAX_DIAGRAM_EDGES {
+                    fail .TooLarge("edges")
+                }
+                g.edges.push(FlowEdge { from: ia, to: ib, label: edge_lbl, style: .SolidOpen, line: st.line })
+            }
+        }
+    }
+
+    let layout = layout_flowchart(g)
+    let node_count = layout.nodes.len()
+    let edge_count = layout.edges.len()
+    let had_cycle = layout.had_cycle
+    let title = layout.title.clone()
+    let scene = render_flowchart_layout_to_scene(layout, pal)
+    DiagramRenderResult { kind: .Er, title, scene, node_count, edge_count, had_cycle }
+}
+
+priv fn strip_mindmap_shape(raw: str) -> (str, NodeShape) {
+    let t = raw.trim()
+    let pairs: Vec<(str, str, NodeShape)> = [
+        ("((", "))", .Circle)
+        ("{{", "}}", .Hexagon)
+        ("(", ")", .Rounded)
+        ("[", "]", .Rect)
+    ]
+    for k in 0..pairs.len() {
+        let p = pairs[k]
+        let pos: Option<u64> = try { .Some(t.find(p.0)?) } catch { NotFound { .. } => .None }
+        if pos is .Some(at) && t.ends_with(p.1) {
+            let start = at + p.0.len()
+            let end = t.len() - p.1.len()
+            if start <= end {
+                return (clean_diagram_label(slice_str(t, start, end)), p.2)
+            }
+        }
+    }
+    (clean_diagram_label(t), .Rounded)
+}
+
+priv fn parse_and_render_mindmap(source: str, pal: VizPalette) -> DiagramRenderResult fails { VizError } {
+    let lines = split_lines_lf(source)
+    let g = FlowchartGraph { direction: .LR, title: "Mindmap" }
+    let stack: Vec<(u64, u64)> = [] // (indent, node_idx)
+    let started = false
+
+    for i in 0..lines.len() {
+        let raw = lines[i]
+        let trimmed = raw.trim()
+        if trimmed.is_empty() || trimmed.starts_with("%%") {
+            continue
+        }
+        if !started {
+            if starts_with_keyword(trimmed, "mindmap") {
+                started = true
+            }
+            continue
+        }
+        if trimmed.starts_with("::icon(") {
+            continue
+        }
+        let b: [u8] = raw
+        let indent = 0u64
+        let k = 0u64
+        while k < b.len() && (b[k] == 32u8 || b[k] == 9u8) {
+            indent = indent + (if b[k] == 9u8 { 4u64 } else { 1u64 })
+            k = k + 1u64
+        }
+        let (lbl, shape0) = strip_mindmap_shape(trimmed)
+        if lbl.is_empty() {
+            continue
+        }
+        if g.nodes.len() >= MAX_DIAGRAM_NODES {
+            fail .TooLarge("nodes")
+        }
+        let idx = g.nodes.len()
+        let shape = if idx == 0u64 { NodeShape.Circle } else { shape0 }
+        g.nodes.push(FlowNode { id: "mm_${idx}", label: lbl, shape, cluster: -1i64, line: i + 1u64 })
+        while !stack.is_empty() && stack[stack.len() - 1u64].0 >= indent {
+            try {
+                let _ = stack.pop()?
+            } catch {
+                NotFound { .. } => break
+            }
+        }
+        if !stack.is_empty() {
+            let parent = stack[stack.len() - 1u64].1
+            if g.edges.len() >= MAX_DIAGRAM_EDGES {
+                fail .TooLarge("edges")
+            }
+            g.edges.push(FlowEdge { from: parent, to: idx, label: "", style: .SolidOpen, line: i + 1u64 })
+        }
+        stack.push((indent, idx))
+    }
+
+    let layout = layout_flowchart(g)
+    let node_count = layout.nodes.len()
+    let edge_count = layout.edges.len()
+    let had_cycle = layout.had_cycle
+    let title = layout.title.clone()
+    let scene = render_flowchart_layout_to_scene(layout, pal)
+    DiagramRenderResult { kind: .Mindmap, title, scene, node_count, edge_count, had_cycle }
+}
+
+// =============================================================================
+// 6. Mermaid Pie (`pie`) and Gantt (`gantt`)
+// =============================================================================
+
+priv fn parse_and_render_mermaid_pie(source: str, pal: VizPalette) -> DiagramRenderResult fails { VizError } {
+    let (stmts, fm_title) = extract_statements(source, false)
+    if stmts.is_empty() {
+        fail .Empty("pie diagram is empty")
+    }
+    let title = fm_title
+    let show_data = false
+    let first = stmts[0u64]
+    let rest = slice_str(first.text, 3u64, first.text.len()).trim()
+    if starts_with_keyword(rest, "showData") {
+        show_data = true
+        rest = slice_str(rest, 8u64, rest.len()).trim()
+    }
+    if starts_with_keyword(rest, "title") {
+        title = clean_diagram_label(slice_str(rest, 5u64, rest.len()))
+    }
+
+    let labels: Vec<str> = []
+    let values: Vec<f64> = []
+    for i in 1u64..stmts.len() {
+        let st = stmts[i]
+        let s = st.text
+        if starts_with_keyword(s, "title") {
+            let r = slice_str(s, 5u64, s.len()).trim()
+            let tval = if r.starts_with(":") { slice_str(r, 1u64, r.len()) } else { r }
+            title = clean_diagram_label(tval)
+            continue
+        }
+        if s == "showData" {
+            show_data = true
+            continue
+        }
+        if starts_with_keyword(s, "accTitle") || starts_with_keyword(s, "accDescr") {
+            continue
+        }
+        let colon_p = try {
+            s.find(":")?
+        } catch {
+            NotFound { .. } => fail .Syntax { line: st.line, detail: cap_str(s, 40u64) }
+        }
+        let raw_lbl = slice_str(s, 0u64, colon_p).trim()
+        let raw_val = slice_str(s, colon_p + 1u64, s.len()).trim()
+        let val_clean = if raw_val.ends_with(";") { slice_str(raw_val, 0u64, raw_val.len() - 1u64).trim() } else { raw_val }
+        let v = match parse_f64_opt(val_clean) {
+            .Some(x) => if is_valid_finite(x) { x } else { fail .InvalidValue { line: st.line, detail: cap_str(val_clean, 40u64) } }
+            .None => fail .InvalidValue { line: st.line, detail: cap_str(val_clean, 40u64) }
+        }
+        if v <= 0.0 {
+            continue
+        }
+        if labels.len() >= MAX_DIAGRAM_SLICES {
+            fail .TooLarge("slices")
+        }
+        let lbl = clean_diagram_label(raw_lbl)
+        let shown_lbl = if show_data {
+            let num_s = fmt_axis_num(v)
+            "${lbl} [${num_s}]"
+        } else {
+            lbl
+        }
+        labels.push(move shown_lbl)
+        values.push(v)
+    }
+
+    if labels.is_empty() {
+        fail .NoPositiveValues("pie diagram has no positive slices")
+    }
+
+    let n = labels.len()
+    let spec = ChartSpec {
+        chart_type: .Pie
+        title: title.clone()
+        legend: .Show
+        width: 580.0
+    }
+    let data = ChartData {
+        labels: move labels
+        series: [ChartSeries { name: "", values: move values }]
+    }
+    let theme = if pal.dark { VizTheme.Nocny2 } else { VizTheme.Papier2 }
+    let scene = layout_chart(spec, data, theme)?
+    DiagramRenderResult {
+        kind: .Pie
+        title
+        scene
+        node_count: n
+        edge_count: 0u64
+        had_cycle: false
+    }
+}
+
+priv struct GanttTask {
+    section: str
+    name: str
+    meta: str
+    section_idx: u64
+}
+
+priv fn parse_and_render_gantt(source: str, pal: VizPalette) -> DiagramRenderResult fails { VizError } {
+    let (stmts, fm_title) = extract_statements(source, false)
+    let title = fm_title
+    let cur_sec = ""
+    let sec_idx = 0u64
+    let tasks: Vec<GanttTask> = []
+
+    for i in 1u64..stmts.len() {
+        let st = stmts[i]
+        let s = st.text
+        if starts_with_keyword(s, "dateFormat") || starts_with_keyword(s, "axisFormat") || starts_with_keyword(s, "excludes") || starts_with_keyword(s, "todayMarker") || starts_with_keyword(s, "tickInterval") {
+            continue
+        }
+        if starts_with_keyword(s, "title") {
+            title = clean_diagram_label(slice_str(s, 5u64, s.len()))
+            continue
+        }
+        if starts_with_keyword(s, "section") {
+            cur_sec = clean_diagram_label(slice_str(s, 7u64, s.len()))
+            sec_idx = sec_idx + 1u64
+            continue
+        }
+        let colon_p: Option<u64> = try { .Some(s.find(":")?) } catch { NotFound { .. } => .None }
+        if colon_p is .Some(cp) {
+            if tasks.len() >= MAX_DIAGRAM_STATEMENTS {
+                fail .TooLarge("tasks")
+            }
+            let name = clean_diagram_label(slice_str(s, 0u64, cp))
+            let meta = clean_diagram_label(slice_str(s, cp + 1u64, s.len()))
+            tasks.push(GanttTask { section: cur_sec.clone(), name, meta, section_idx: sec_idx })
+        }
+    }
+
+    let pad = 20.0
+    let label_col = 200.0
+    let bar_area = 440.0
+    let width = pad + label_col + bar_area + pad
+    let items: Vec<SceneItem> = []
+    let y = pad
+    if !title.is_empty() {
+        items.push(.Text {
+            x: width / 2.0
+            y: y + 10.0
+            lines: [cap_str(title, 80u64)]
+            font_size: 15.0
+            line_height: 20.0
+            bold: true
+            align: .Center
+            fill: pal.fg.clone()
+            bg_rect: .None
+            bg_fill: "none"
+        })
+        y = y + 32.0
+    }
+
+    let row_h = 30.0
+    let total = if tasks.len() > 0u64 { tasks.len() } else { 1u64 }
+    let step_w = (bar_area * 0.65) / total.to_f64()
+    let bar_w = std.f64.max(80.0, bar_area * 0.35)
+    let last_sec = ""
+
+    for i in 0..tasks.len() {
+        let tk = tasks[i]
+        if !tk.section.is_empty() && tk.section != last_sec {
+            last_sec = tk.section.clone()
+            items.push(.Rect {
+                rect: RectF.new(pad, y, width - 2.0 * pad, 24.0)
+                rx: 4.0
+                fill: pal.cluster_fill.clone()
+                stroke: pal.cluster_stroke.clone()
+                stroke_width: 1.0
+                fill_opacity: 1.0
+            })
+            items.push(.Text {
+                x: pad + 10.0
+                y: y + 12.0
+                lines: [cap_str(tk.section, 60u64)]
+                font_size: 12.0
+                line_height: 16.0
+                bold: true
+                align: .Left
+                fill: pal.cluster_text.clone()
+                bg_rect: .None
+                bg_fill: "none"
+            })
+            y = y + 28.0
+        }
+        items.push(.Line {
+            x1: pad
+            y1: y + row_h
+            x2: width - pad
+            y2: y + row_h
+            stroke: pal.grid.clone()
+            stroke_width: 0.75
+            dash: .Solid
+        })
+        items.push(.Text {
+            x: pad + 4.0
+            y: y + row_h / 2.0
+            lines: [cap_str(tk.name, 30u64)]
+            font_size: 12.0
+            line_height: 16.0
+            bold: false
+            align: .Left
+            fill: pal.fg.clone()
+            bg_rect: .None
+            bg_fill: "none"
+        })
+        let bx = pad + label_col + i.to_f64() * step_w
+        let avail = (pad + label_col + bar_area) - bx
+        let clamped_w = std.f64.max(40.0, std.f64.min(bar_w, avail))
+        items.push(.Rect {
+            rect: RectF.new(bx, y + 5.0, clamped_w, row_h - 10.0)
+            rx: 4.0
+            fill: palette_slice_fill(pal, tk.section_idx)
+            stroke: palette_series_stroke(pal, tk.section_idx)
+            stroke_width: 1.0
+            fill_opacity: 1.0
+        })
+        if !tk.meta.is_empty() {
+            let meta_parts = tk.meta.split(",")
+            let short_meta = meta_parts[meta_parts.len() - 1u64].trim()
+            items.push(.Text {
+                x: bx + clamped_w / 2.0
+                y: y + row_h / 2.0
+                lines: [cap_str(short_meta, 24u64)]
+                font_size: 10.5
+                line_height: 14.0
+                bold: false
+                align: .Center
+                fill: pal.slice_text.clone()
+                bg_rect: .None
+                bg_fill: "none"
+            })
+        }
+        y = y + row_h + 2.0
+    }
+
+    let scene = Scene {
+        width: ceil_f64(width)
+        height: ceil_f64(std.f64.max(100.0, y + pad))
+        title: if title.is_empty() { "Gantt chart" } else { title.clone() }
+        bg: pal.bg.clone()
+        items: move items
+    }
+    DiagramRenderResult {
+        kind: .Gantt
+        title
+        scene
+        node_count: tasks.len()
+        edge_count: 0u64
+        had_cycle: false
+    }
+}
+
+// =============================================================================
+// 7. Unified Public Diagram Entry Points
+// =============================================================================
+
+/// Parses and lays out any supported Mermaid-subset diagram into a `DiagramRenderResult`.
+pub fn parse_diagram_to_scene(source: str, theme: VizTheme) -> DiagramRenderResult fails { VizError } {
+    let kind = detect_diagram_kind(source)?
+    let pal = viz_palette(theme)
+    match kind {
+        .Flowchart => {
+            let g = parse_flowchart(source)?
+            let layout = layout_flowchart(g)
+            let node_count = layout.nodes.len()
+            let edge_count = layout.edges.len()
+            let had_cycle = layout.had_cycle
+            let title = layout.title.clone()
+            let scene = render_flowchart_layout_to_scene(layout, pal)
+            DiagramRenderResult { kind: .Flowchart, title, scene, node_count, edge_count, had_cycle }
+        }
+        .Sequence => parse_and_render_sequence(source, pal)?
+        .State => parse_and_render_state(source, pal)?
+        .Pie => parse_and_render_mermaid_pie(source, pal)?
+        .Gantt => parse_and_render_gantt(source, pal)?
+        .Er => parse_and_render_er(source, pal)?
+        .Mindmap => parse_and_render_mindmap(source, pal)?
+    }
+}
+
+/// Parses, lays out, and renders any supported Mermaid-subset diagram to standalone XSS-safe SVG.
+pub fn render_diagram_svg(source: str, theme: VizTheme) -> str fails { VizError } {
+    let res = parse_diagram_to_scene(source, theme)?
+    scene_to_svg(res.scene, theme)
+}

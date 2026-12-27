@@ -54,6 +54,9 @@ priv fn dispatch_wave4_editor_canvas(
 ) -> Option<ShellReply> needs { std.sys.Fs } {
     // ── Stateless / session-level Editor, Vim & Writing RPCs ───────────────────
     if method == "editor.inputRule" {
+        if param_bool_or(params_json, "canonical", "", false) {
+            return .Some(ok_reply(method, canonical_editor_input_rule_json(params_json)))
+        }
         let line = param_str_or(params_json, ["line", "text"], "")
         let col = param_u64(params_json, "cursorCol", "cursor_col") ?? line.len()
         let res = brulion_editor.apply_input_rule(line, col)
@@ -61,6 +64,9 @@ priv fn dispatch_wave4_editor_canvas(
     }
 
     if method == "editor.pasteHtml" {
+        if param_bool_or(params_json, "canonical", "", false) {
+            return .Some(ok_reply(method, canonical_paste_html_json(params_json)))
+        }
         let html = param_str_or(params_json, ["html", "text"], "")
         let res = brulion_editor.paste_html_to_markdown(html)
         return .Some(ok_reply(method, std.json.encode(res)))
@@ -86,12 +92,20 @@ priv fn dispatch_wave4_editor_canvas(
     }
 
     if method == "writing.presets" {
+        if param_bool_or(params_json, "canonical", "", false) {
+            return .Some(ok_reply(method, canonical_writing_presets_json()))
+        }
         let lang = param_str_or(params_json, ["lang", "language"], s.language)
         let presets = brulion_editor.writing_presets(lang)
         return .Some(ok_reply(method, std.json.encode(presets)))
     }
 
     if method == "writing.diff" {
+        if param_bool_or(params_json, "canonical", "", false) {
+            let before = param_str_or(params_json, ["before", "original"], "")
+            let after = param_str_or(params_json, ["after", "revised"], "")
+            return .Some(ok_reply(method, canonical_writing_diff_json(before, after)))
+        }
         let orig = param_str_or(params_json, ["original", "before"], "")
         let rev = param_str_or(params_json, ["revised", "after"], "")
         let diff = brulion_editor.writing_diff(orig, rev)
@@ -99,6 +113,9 @@ priv fn dispatch_wave4_editor_canvas(
     }
 
     if method == "writing.request" {
+        if param_bool_or(params_json, "canonical", "", false) {
+            return .Some(ok_reply(method, canonical_writing_request_json(params_json)))
+        }
         let session = brulion_editor.WritingSession {
             session_id: param_str_or(params_json, ["sessionId", "session_id"], "ws-1")
             preset_id: param_str_or(params_json, ["presetId", "preset"], "polish_typography")
@@ -114,6 +131,9 @@ priv fn dispatch_wave4_editor_canvas(
     }
 
     if method == "writing.finish" {
+        if param_bool_or(params_json, "canonical", "", false) {
+            return .Some(ok_reply(method, canonical_writing_finish_json(params_json)))
+        }
         let orig = param_str_or(params_json, ["original", "before"], "")
         let rev = param_str_or(params_json, ["revised", "after"], "")
         let accept = param_bool_or(params_json, "accept", "apply", true)

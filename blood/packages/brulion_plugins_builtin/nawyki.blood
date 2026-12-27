@@ -1,0 +1,1280 @@
+namespace brulion_plugins_builtin
+
+// =============================================================================
+// Brulion Built-in Habits Plugin (`id: "nawyki"`)
+// Pure Blood (`caps: []`) over `brulion_plugin_sdk`, `brulion_dates`,
+// `brulion_markdown`, and `brulion_vault`.
+// =============================================================================
+
+/// Habit completion mark on a single journal day.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum HabitMark {
+    Open
+    Done
+    Skipped
+}
+
+/// Parsed recurrence schedule for a habit definition (`habit::` / `nawyk::`).
+@derive(Eq, Show)
+pub enum HabitSchedule {
+    EveryNDays { interval: i64 }
+    Weekdays { days: Vec<u8> }
+    TimesPerWeek { times: i64 }
+    TimesPerMonth { times: i64 }
+}
+
+/// A habit discovered in the notebook along with its source page and parsed schedule.
+@derive(Eq, Show)
+pub struct HabitEntry {
+    pub name: str
+    pub name_key: str
+    pub page: str
+    pub line_idx: u64
+    pub schedule_raw: str
+    pub schedule: Option<HabitSchedule>
+}
+
+/// Computed streak and scheduled-day completion metrics for one habit.
+@derive(Eq, Show)
+pub struct HabitMetrics {
+    pub name: str
+    pub page: str
+    pub schedule_raw: str
+    pub schedule_valid: bool
+    pub today_mark: HabitMark
+    pub scheduled_today: bool
+    pub current_streak: u64
+    pub longest_streak: u64
+    pub total_done: u64
+    pub done_30d: u64
+    pub scheduled_30d: u64
+    pub completion_pct: u64
+}
+
+priv struct ScannedHabits {
+    today: brulion_dates.Date
+    habits: Vec<HabitEntry>
+    marks_by_habit: Map<str, Map<i64, HabitMark>>
+}
+
+// =============================================================================
+// Manifest (Trilingual PL / EN / DE)
+// =============================================================================
+
+/// Builds the canonical ABI v1 manifest for the `nawyki` plugin in the active UI language.
+pub fn nawyki_manifest() -> brulion_plugin_sdk.PluginManifest needs { brulion_plugin_sdk.PluginHost } {
+    let lang = resolve_ui_lang()
+    brulion_plugin_sdk.PluginManifest {
+        id: "nawyki"
+        name: tr(lang, "Nawyki", "Habits", "Gewohnheiten")
+        description: tr(
+            lang,
+            "Codzienne punkty odhaczane w dzienniku",
+            "Recurring points of the day, ticked in the journal",
+            "Wiederkehrende Tagespunkte, im Journal abgehakt",
+        )
+        permissions: ["write"]
+        commands: [
+            brulion_plugin_sdk.ManifestCommand {
+                name: "list"
+                label: tr(lang, "Nawyki: lista nawyków", "Habits: list habits", "Gewohnheiten: Liste")
+                palette: false
+            }
+            brulion_plugin_sdk.ManifestCommand {
+                name: "set"
+                label: tr(lang, "Nawyki: ustaw stan nawyku", "Habits: set habit state", "Gewohnheiten: Stand setzen")
+                palette: false
+            }
+            brulion_plugin_sdk.ManifestCommand {
+                name: "schedule"
+                label: tr(lang, "Nawyki: parsuj harmonogram", "Habits: parse schedule", "Gewohnheiten: Zeitplan prüfen")
+                palette: false
+            }
+            brulion_plugin_sdk.ManifestCommand {
+                name: "tick"
+                label: tr(lang, "Nawyki: odhacz nawyk", "Habits: tick a habit", "Gewohnheiten: Gewohnheit abhaken")
+                palette: true
+            }
+            brulion_plugin_sdk.ManifestCommand {
+                name: "add"
+                label: tr(lang, "Nawyki: dodaj nawyk", "Habits: add a habit", "Gewohnheiten: Gewohnheit hinzufügen")
+                palette: true
+            }
+            brulion_plugin_sdk.ManifestCommand {
+                name: "summary"
+                label: tr(lang, "Nawyki: podsumowanie", "Habits: summary", "Gewohnheiten: Übersicht")
+                palette: true
+            }
+        ]
+        views: [
+            brulion_plugin_sdk.ManifestView {
+                name: "nawyki"
+                label: tr(lang, "Nawyki", "Habits", "Gewohnheiten")
+                icon: "flame"
+                panel: ""
+                actions: ["toggle", "create", "delete", "log", "set"]
+            }
+            brulion_plugin_sdk.ManifestView {
+                name: "month"
+                label: tr(lang, "Nawyki: miesiąc", "Habits: month", "Gewohnheiten: Monat")
+                icon: "flame"
+                panel: ""
+                actions: ["set", "toggle", "create", "delete", "log"]
+            }
+            brulion_plugin_sdk.ManifestView {
+                name: "dzien"
+                label: tr(lang, "Nawyki dnia", "The day's habits", "Gewohnheiten des Tages")
+                icon: "flame"
+                panel: "journal"
+                actions: ["set", "toggle"]
+            }
+        ]
+        hooks: []
+        macros: [
+            brulion_plugin_sdk.ManifestMacro {
+                name: "seria"
+                description: tr(
+                    lang,
+                    "Seria nawyku, najdłuższa i wykonanie",
+                    "A habit's streak, its longest and how often it was done",
+                    "Die Serie einer Gewohnheit, ihre längste und wie oft sie erledigt wurde",
+                )
+                args: [tr(lang, "nawyk", "habit", "Gewohnheit")]
+                example: tr(lang, "Czytanie", "Reading", "Lesen")
+            }
+        ]
+        variables: []
+        settings: []
+    }
+}
+
+// =============================================================================
+// Trilingual Schedule Parsing & Due-Day Logic (`brulion_dates`)
+// =============================================================================
+
+/// Parses a Polish, English, or German habit completion word into `HabitMark`.
+pub fn parse_habit_mark_word(raw: str) -> Option<HabitMark> {
+    let k = brulion_vault.fold_search(raw.trim())
+    if k == "done" || k == "zrobione" || k == "erledigt" || k == "x" || k == "true" {
+        .Some(.Done)
+    } else if k == "skipped" || k == "pomin" || k == "pominiete" || k == "ubersprungen" || k == "uebersprungen" || k == "-" {
+        .Some(.Skipped)
+    } else if k == "open" || k == "brak" || k == "offen" || k == "todo" || k == "false" || k == " " {
+        .Some(.Open)
+    } else {
+        .None
+    }
+}
+
+/// Canonical wire representation of `HabitMark`.
+pub fn habit_mark_str(m: HabitMark) -> str {
+    match m {
+        .Done => "done"
+        .Skipped => "skipped"
+        .Open => "open"
+    }
+}
+
+priv fn parse_weekday_token(tok: str) -> Option<u8> {
+    if tok == "pn" || tok == "pon" || tok == "poniedzialek" || tok == "mon" || tok == "monday" || tok == "mo" || tok == "montag" {
+        .Some(1u8)
+    } else if tok == "wt" || tok == "wto" || tok == "wtorek" || tok == "tue" || tok == "tues" || tok == "tuesday" || tok == "di" || tok == "dienstag" {
+        .Some(2u8)
+    } else if tok == "sr" || tok == "sro" || tok == "sroda" || tok == "wed" || tok == "wednesday" || tok == "mi" || tok == "mittwoch" {
+        .Some(3u8)
+    } else if tok == "cz" || tok == "czw" || tok == "czwartek" || tok == "thu" || tok == "thur" || tok == "thurs" || tok == "thursday" || tok == "do" || tok == "donnerstag" {
+        .Some(4u8)
+    } else if tok == "pt" || tok == "pia" || tok == "piatek" || tok == "fri" || tok == "friday" || tok == "fr" || tok == "freitag" {
+        .Some(5u8)
+    } else if tok == "sb" || tok == "so" || tok == "sob" || tok == "sobota" || tok == "sat" || tok == "saturday" || tok == "sa" || tok == "samstag" {
+        .Some(6u8)
+    } else if tok == "nd" || tok == "ndz" || tok == "nie" || tok == "niedziela" || tok == "sun" || tok == "sunday" || tok == "sonntag" {
+        .Some(7u8)
+    } else {
+        .None
+    }
+}
+
+priv fn split_schedule_tokens(folded: str) -> Vec<str> {
+    let cleaned = folded.replace(",", " ").replace(";", " ").replace("/", " / ")
+    let out: Vec<str> = []
+    for part in cleaned.split(" ") {
+        let t = part.trim()
+        if !t.is_empty() {
+            out.push(move t)
+        }
+    }
+    out
+}
+
+priv fn parse_positive_count(tok: str) -> Option<i64> {
+    let clean = tok.replace("x", "").replace("-mal", "").replace("mal", "")
+    if clean == "raz" || clean == "jeden" || clean == "once" || clean == "one" || clean == "ein" {
+        return .Some(1i64)
+    }
+    if clean == "dwa" || clean == "twice" || clean == "two" || clean == "zwei" {
+        return .Some(2i64)
+    }
+    if clean == "trzy" || clean == "thrice" || clean == "three" || clean == "drei" {
+        return .Some(3i64)
+    }
+    if clean == "cztery" || clean == "four" || clean == "vier" {
+        return .Some(4i64)
+    }
+    if clean == "piec" || clean == "five" || clean == "funf" || clean == "fuenf" {
+        return .Some(5i64)
+    }
+    if clean == "szesc" || clean == "six" || clean == "sechs" {
+        return .Some(6i64)
+    }
+    if clean == "siedem" || clean == "seven" || clean == "sieben" {
+        return .Some(7i64)
+    }
+    let parsed: Option<i64> = try std.num.parse_i64(clean)
+    match parsed {
+        .Some(n) if n >= 1i64 && n <= 365i64 => .Some(n)
+        _ => .None
+    }
+}
+
+/// Parses a trilingual PL/EN/DE habit schedule (`codziennie`, `every day`, `täglich`,
+/// `co 2 dni`, `pn, śr, pt`, `mon, wed, fri`, `mo, mi, fr`, `3 razy w tygodniu`, etc.).
+pub fn parse_habit_schedule(raw: str) -> Option<HabitSchedule> {
+    let folded = brulion_vault.fold_search(raw.trim())
+    if folded.is_empty() {
+        return .None
+    }
+    if folded == "codziennie" || folded == "kazdego dnia" || folded == "every day"
+        || folded == "everyday" || folded == "daily" || folded == "taglich"
+        || folded == "taeglich" || folded == "jeden tag"
+    {
+        return .Some(.EveryNDays { interval: 1i64 })
+    }
+    if folded == "dni robocze" || folded == "w dni robocze" || folded == "weekdays"
+        || folded == "workdays" || folded == "werktags" || folded == "wochentags"
+    {
+        return .Some(.Weekdays { days: [1u8, 2u8, 3u8, 4u8, 5u8] })
+    }
+    if folded == "weekend" || folded == "weekendy" || folded == "weekends"
+        || folded == "wochenende" || folded == "am wochenende"
+    {
+        return .Some(.Weekdays { days: [6u8, 7u8] })
+    }
+
+    let tokens = split_schedule_tokens(folded)
+    if tokens.is_empty() {
+        return .None
+    }
+
+    // "co N dni" / "every N days" / "alle N tage"
+    if tokens.len() >= 3u64
+        && (tokens[0u64] == "co" || tokens[0u64] == "every" || tokens[0u64] == "alle")
+    {
+        if parse_positive_count(tokens[1u64]) is .Some(n) {
+            let unit = tokens[2u64]
+            if unit == "dni" || unit == "dzien" || unit == "day" || unit == "days" || unit == "tag" || unit == "tage" {
+                return .Some(.EveryNDays { interval: n })
+            }
+        }
+    }
+
+    // "N razy w tygodniu" / "N times a week" / "N-mal pro woche" / "N/week"
+    if parse_positive_count(tokens[0u64]) is .Some(count) {
+        let has_week = false
+        let has_month = false
+        for tok in tokens {
+            if tok == "tydzien" || tok == "tygodniu" || tok == "tygodnie" || tok == "tyg"
+                || tok == "week" || tok == "weeks" || tok == "wk" || tok == "woche" || tok == "wochen"
+            {
+                has_week = true
+            }
+            if tok == "miesiac" || tok == "miesiacu" || tok == "mies"
+                || tok == "month" || tok == "months" || tok == "mo" || tok == "monat" || tok == "monate"
+            {
+                has_month = true
+            }
+        }
+        if has_week && count <= 7i64 {
+            return .Some(.TimesPerWeek { times: count })
+        }
+        if has_month && count <= 31i64 {
+            return .Some(.TimesPerMonth { times: count })
+        }
+    }
+
+    // Weekday list ("pn, śr, pt", "mon wed fri", "mo, mi, fr")
+    let days: Vec<u8> = []
+    let all_weekdays = for tok in tokens {
+        if tok == "i" || tok == "and" || tok == "und" {
+            continue
+        }
+        match parse_weekday_token(tok) {
+            .Some(d) => {
+                if !days.contains(d) {
+                    days.push(d)
+                }
+            }
+            .None => break false
+        }
+    } else {
+        true
+    }
+    if all_weekdays && !days.is_empty() {
+        days.sort()
+        return .Some(.Weekdays { days })
+    }
+
+    // Fallback to brulion_dates.parse_recurrence (`every 2 days`, `every week`, etc.)
+    let rec_res = try brulion_dates.parse_recurrence(raw.trim())
+    if rec_res is .Ok(rule) {
+        return match rule.unit {
+            .Day => .Some(.EveryNDays { interval: rule.interval.to_i64() })
+            .Weekday => .Some(.Weekdays { days: [1u8, 2u8, 3u8, 4u8, 5u8] })
+            .Week => .Some(.TimesPerWeek { times: 1i64 })
+            .Month => .Some(.TimesPerMonth { times: 1i64 })
+            .Year => .Some(.EveryNDays { interval: 365i64 })
+        }
+    }
+
+    .None
+}
+
+/// Checks whether a habit with `schedule` is scheduled on `date` relative to `anchor_epoch`.
+pub fn is_habit_scheduled_on(
+    schedule: HabitSchedule,
+    date: brulion_dates.Date,
+    anchor_epoch: i64,
+) -> bool {
+    match schedule {
+        .EveryNDays { interval } => {
+            if interval <= 1i64 {
+                true
+            } else {
+                let ep = brulion_dates.date_to_epoch_days(date)
+                let diff = ep - anchor_epoch
+                let rem = diff % interval
+                rem == 0i64
+            }
+        }
+        .Weekdays { days } => {
+            let wd = brulion_dates.iso_weekday(date)
+            days.contains(wd)
+        }
+        .TimesPerWeek { .. } => true
+        .TimesPerMonth { .. } => true
+    }
+}
+
+priv fn schedule_to_json(sched: HabitSchedule) -> std.json.Value {
+    match sched {
+        .EveryNDays { interval } => brulion_plugin_sdk.json_object([
+            ("kind", brulion_plugin_sdk.json_str("days"))
+            ("interval", brulion_plugin_sdk.json_i64(interval))
+        ])
+        .Weekdays { days } => {
+            let arr: Vec<std.json.Value> = []
+            for d in days {
+                arr.push(brulion_plugin_sdk.json_u64(d.to_u64()))
+            }
+            brulion_plugin_sdk.json_object([
+                ("kind", brulion_plugin_sdk.json_str("weekdays"))
+                ("weekdays", brulion_plugin_sdk.json_array(move arr))
+            ])
+        }
+        .TimesPerWeek { times } => brulion_plugin_sdk.json_object([
+            ("kind", brulion_plugin_sdk.json_str("times"))
+            ("times", brulion_plugin_sdk.json_i64(times))
+            ("period", brulion_plugin_sdk.json_str("week"))
+        ])
+        .TimesPerMonth { times } => brulion_plugin_sdk.json_object([
+            ("kind", brulion_plugin_sdk.json_str("times"))
+            ("times", brulion_plugin_sdk.json_i64(times))
+            ("period", brulion_plugin_sdk.json_str("month"))
+        ])
+    }
+}
+
+// =============================================================================
+// Notebook Scanner & Streak Calculator
+// =============================================================================
+
+priv fn task_status_to_mark(st: brulion_markdown.TaskStatus) -> HabitMark {
+    match st {
+        .Done => .Done
+        .Cancelled => .Skipped
+        _ => .Open
+    }
+}
+
+priv fn strip_habit_tags(text: str) -> str {
+    let words: Vec<str> = []
+    for w in text.split(" ") {
+        let trimmed = w.trim()
+        if trimmed.is_empty() {
+            continue
+        }
+        let f = brulion_vault.fold_search(trimmed)
+        if f == "#nawyk" || f == "#habit" || f == "#gewohnheit" {
+            continue
+        }
+        words.push(move trimmed)
+    }
+    std.text.join(words, " ")
+}
+
+priv fn scan_habits_notebook() -> ScannedHabits needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let today = host_today_date()?
+    let all_pages = brulion_plugin_sdk.pages(.None)?
+    let habits: Vec<HabitEntry> = []
+    let seen_keys = Set.new<str>()
+    let page_bodies: Vec<(str, str)> = []
+
+    // Pass 1: read all pages and collect habit definitions using `brulion_markdown.parse_note`.
+    for pname in all_pages {
+        if brulion_plugin_sdk.read(pname)? is .Some(body) {
+            let parsed = brulion_markdown.parse_note(body)
+            for h in parsed.habits {
+                let key = brulion_vault.fold_search(h.name.trim())
+                if !key.is_empty() && seen_keys.insert(key.clone()) {
+                    habits.push(HabitEntry {
+                        name: h.name.trim()
+                        name_key: key
+                        page: pname.clone()
+                        line_idx: h.line_idx
+                        schedule_raw: h.schedule.trim()
+                        schedule: parse_habit_schedule(h.schedule)
+                    })
+                }
+            }
+            page_bodies.push((pname.clone(), move body))
+        }
+    }
+
+    // Pass 2: collect journal check-offs matching defined habits.
+    let marks_by_habit: Map<str, Map<i64, HabitMark>> = Map.new<str, Map<i64, HabitMark>>()
+    for h in habits {
+        marks_by_habit.insert(h.name_key.clone(), Map.new<i64, HabitMark>())
+    }
+
+    for entry in page_bodies {
+        let pname = entry.0
+        let body = entry.1
+        if extract_journal_date(pname) is .Some(jdate) {
+            let ep = brulion_dates.date_to_epoch_days(jdate)
+            let parsed = brulion_markdown.parse_note(body)
+            for t in parsed.tasks {
+                let clean_task = brulion_vault.fold_search(strip_habit_tags(t.text))
+                if clean_task.is_empty() {
+                    continue
+                }
+                for h in habits {
+                    let matched = clean_task == h.name_key
+                        || clean_task.starts_with("${h.name_key} ")
+                        || clean_task.starts_with("${h.name_key}:")
+                        || clean_task.starts_with("${h.name_key} —")
+                        || clean_task.starts_with("${h.name_key} -")
+                    if matched {
+                        let mark = task_status_to_mark(t.status)
+                        let day_map = marks_by_habit.get_cloned(h.name_key) ?? Map.new<i64, HabitMark>()
+                        day_map.insert(ep, mark)
+                        marks_by_habit.insert(h.name_key.clone(), move day_map)
+                    }
+                }
+            }
+        }
+    }
+
+    ScannedHabits { today, habits, marks_by_habit }
+}
+
+/// Computes streaks and 30-day scheduled-day completion metrics for a habit.
+pub fn compute_habit_metrics(
+    h: HabitEntry,
+    today: brulion_dates.Date,
+    marks: Map<i64, HabitMark>,
+) -> HabitMetrics {
+    let today_ep = brulion_dates.date_to_epoch_days(today)
+    let sched = h.schedule ?? HabitSchedule.EveryNDays { interval: 1i64 }
+    let sched_valid = h.schedule.is_some()
+    let today_mark = marks.get_cloned(today_ep) ?? HabitMark.Open
+    let scheduled_today = is_habit_scheduled_on(sched, today, today_ep)
+
+    // Total done and earliest mark epoch.
+    let total_done = 0u64
+    let earliest_ep = today_ep
+    for ep in marks.keys_view() {
+        if marks.get_cloned(ep) is .Some(mk) {
+            if mk is .Done {
+                total_done = total_done + 1u64
+            }
+            if ep < earliest_ep {
+                earliest_ep = ep
+            }
+        }
+    }
+
+    // Current streak: include today if done; otherwise check live streak ending yesterday.
+    let start_ep = match today_mark {
+        .Done => today_ep
+        .Skipped => today_ep
+        .Open => today_ep - 1i64
+    }
+    let current_streak = 0u64
+    let probe = start_ep
+    let guard = 0u64
+    while guard < 730u64 && probe >= earliest_ep - 7i64 {
+        let d = brulion_dates.epoch_days_to_date(probe)
+        let mk = marks.get_cloned(probe) ?? HabitMark.Open
+        let due = is_habit_scheduled_on(sched, d, today_ep)
+        match mk {
+            .Done => {
+                current_streak = current_streak + 1u64
+            }
+            .Skipped => {}
+            .Open => {
+                if due {
+                    break
+                }
+            }
+        }
+        probe = probe - 1i64
+        guard = guard + 1u64
+    }
+
+    // Longest streak across observed history up to today.
+    let longest_streak = current_streak
+    let run = 0u64
+    let span_start = if today_ep - earliest_ep > 730i64 { today_ep - 730i64 } else { earliest_ep }
+    let cur = span_start
+    while cur <= today_ep {
+        let d = brulion_dates.epoch_days_to_date(cur)
+        let mk = marks.get_cloned(cur) ?? HabitMark.Open
+        let due = is_habit_scheduled_on(sched, d, today_ep)
+        match mk {
+            .Done => {
+                run = run + 1u64
+                if run > longest_streak {
+                    longest_streak = run
+                }
+            }
+            .Skipped => {}
+            .Open => {
+                if due {
+                    run = 0u64
+                }
+            }
+        }
+        cur = cur + 1i64
+    }
+
+    // 30-day scheduled completion window (`today - 29 ..= today`).
+    let done_30d = 0u64
+    let scheduled_30d = 0u64
+    for offset in 0..30i64 {
+        let ep = today_ep - offset
+        let d = brulion_dates.epoch_days_to_date(ep)
+        let mk = marks.get_cloned(ep) ?? HabitMark.Open
+        if is_habit_scheduled_on(sched, d, today_ep) {
+            scheduled_30d = scheduled_30d + 1u64
+            if mk is .Done {
+                done_30d = done_30d + 1u64
+            }
+        } else if mk is .Done {
+            done_30d = done_30d + 1u64
+        }
+    }
+    let completion_pct = if scheduled_30d == 0u64 {
+        0u64
+    } else {
+        let raw_pct = (done_30d * 100u64) / scheduled_30d
+        if raw_pct > 100u64 { 100u64 } else { raw_pct }
+    }
+
+    HabitMetrics {
+        name: h.name.clone()
+        page: h.page.clone()
+        schedule_raw: h.schedule_raw.clone()
+        schedule_valid: sched_valid
+        today_mark
+        scheduled_today
+        current_streak
+        longest_streak
+        total_done
+        done_30d
+        scheduled_30d
+        completion_pct
+    }
+}
+
+priv fn metrics_to_json(m: HabitMetrics) -> std.json.Value {
+    brulion_plugin_sdk.json_object([
+        ("name", brulion_plugin_sdk.json_str(m.name))
+        ("page", brulion_plugin_sdk.json_str(m.page))
+        ("schedule", brulion_plugin_sdk.json_str(m.schedule_raw))
+        ("scheduleValid", brulion_plugin_sdk.json_bool(m.schedule_valid))
+        ("today", brulion_plugin_sdk.json_str(habit_mark_str(m.today_mark)))
+        ("scheduledToday", brulion_plugin_sdk.json_bool(m.scheduled_today))
+        ("streak", brulion_plugin_sdk.json_u64(m.current_streak))
+        ("longestStreak", brulion_plugin_sdk.json_u64(m.longest_streak))
+        ("totalDone", brulion_plugin_sdk.json_u64(m.total_done))
+        ("done30d", brulion_plugin_sdk.json_u64(m.done_30d))
+        ("scheduled30d", brulion_plugin_sdk.json_u64(m.scheduled_30d))
+        ("completionPct", brulion_plugin_sdk.json_u64(m.completion_pct))
+    ])
+}
+
+// =============================================================================
+// Markdown Write Operations (Checked Against Vault Path Jail + Write Perm)
+// =============================================================================
+
+priv fn default_habits_page(vlang: PluginLang) -> str {
+    tr(vlang, "Nawyki", "Habits", "Gewohnheiten")
+}
+
+priv fn default_habit_tag(vlang: PluginLang) -> str {
+    match vlang {
+        .Pl => "nawyk"
+        _ => "habit"
+    }
+}
+
+priv fn habit_checkbox_line(name: str, mark: HabitMark, vlang: PluginLang, note: str) -> str {
+    let box = match mark {
+        .Done => "[x]"
+        .Skipped => "[-]"
+        .Open => "[ ]"
+    }
+    let tag = default_habit_tag(vlang)
+    let clean_note = note.trim()
+    if clean_note.is_empty() {
+        "- ${box} ${name} #${tag}"
+    } else {
+        "- ${box} ${name} — ${clean_note} #${tag}"
+    }
+}
+
+priv fn write_habit_mark_to_journal(
+    habit_name: str,
+    date: brulion_dates.Date,
+    mark: HabitMark,
+    note: str,
+) -> std.json.Value needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let clean_name = habit_name.trim()
+    if clean_name.is_empty() || clean_name.contains("\n") || clean_name.contains("\r") {
+        fail .InvalidArgument { message: "invalid habit name: ${habit_name}" }
+    }
+    let vlang = resolve_vault_lang()
+    let raw_jpage = resolve_journal_page_name(date)?
+    let jpage = validate_vault_page_path(raw_jpage)?
+    let target_key = brulion_vault.fold_search(clean_name)
+    let new_line = habit_checkbox_line(clean_name, mark, vlang, note)
+
+    let existing = brulion_plugin_sdk.read(jpage)? ?? ""
+    let updated_lines: Vec<str> = []
+    let replaced = false
+    if !existing.is_empty() {
+        for raw_line in existing.lines() {
+            let trimmed = raw_line.trim()
+            let parsed_line = brulion_markdown.parse_note(trimmed)
+            let is_match = false
+            if !parsed_line.tasks.is_empty() {
+                let task_clean = brulion_vault.fold_search(strip_habit_tags(parsed_line.tasks[0u64].text))
+                if task_clean == target_key
+                    || task_clean.starts_with("${target_key} ")
+                    || task_clean.starts_with("${target_key} —")
+                    || task_clean.starts_with("${target_key} -")
+                {
+                    is_match = true
+                }
+            }
+            if is_match && !replaced {
+                updated_lines.push(new_line.clone())
+                replaced = true
+            } else {
+                updated_lines.push(raw_line.clone())
+            }
+        }
+    }
+    if !replaced {
+        updated_lines.push(new_line.clone())
+    }
+    let content = std.text.join(updated_lines, "\n")
+    let _ = brulion_plugin_sdk.write(jpage, content)?
+    brulion_plugin_sdk.json_object([
+        ("habit", brulion_plugin_sdk.json_str(clean_name))
+        ("date", brulion_plugin_sdk.json_str(brulion_dates.format_date(date)))
+        ("page", brulion_plugin_sdk.json_str(jpage))
+        ("state", brulion_plugin_sdk.json_str(habit_mark_str(mark)))
+        ("line", brulion_plugin_sdk.json_str(new_line))
+    ])
+}
+
+priv fn create_habit_definition(
+    raw_name: str,
+    raw_schedule: str,
+    raw_page_opt: Option<str>,
+) -> std.json.Value needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let lang = resolve_ui_lang()
+    let vlang = resolve_vault_lang()
+    let name = raw_name.trim()
+    if name.is_empty() || name.contains("\n") || name.contains("\r") {
+        fail .InvalidArgument {
+            message: tr(lang, "Podaj nazwę nawyku", "Give the habit a name", "Gib der Gewohnheit einen Namen")
+        }
+    }
+    let sched_text = if raw_schedule.trim().is_empty() {
+        tr(vlang, "codziennie", "every day", "täglich")
+    } else {
+        raw_schedule.trim()
+    }
+    if parse_habit_schedule(sched_text).is_none() {
+        fail .InvalidArgument {
+            message: tr(
+                lang,
+                "Niezrozumiały harmonogram: ${sched_text}",
+                "Schedule not understood: ${sched_text}",
+                "Zeitplan nicht verstanden: ${sched_text}",
+            )
+        }
+    }
+
+    let scanned = scan_habits_notebook()?
+    let key = brulion_vault.fold_search(name)
+    for h in scanned.habits {
+        if h.name_key == key {
+            fail .InvalidArgument {
+                message: tr(
+                    lang,
+                    "Nawyk o tej nazwie już istnieje: ${name}",
+                    "A habit of this name exists already: ${name}",
+                    "Eine Gewohnheit mit diesem Namen gibt es schon: ${name}",
+                )
+            }
+        }
+    }
+
+    let page_raw = raw_page_opt ?? default_habits_page(vlang)
+    let target_page = validate_vault_page_path(page_raw)?
+    let prop_key = match vlang {
+        .Pl => "nawyk"
+        _ => "habit"
+    }
+    let entry_md = "- ${name}\n  ${prop_key}:: ${sched_text}"
+    let existing = brulion_plugin_sdk.read(target_page)? ?? ""
+    let next_content = if existing.is_empty() {
+        "# ${target_page}\n\n${entry_md}\n"
+    } else {
+        "${existing}\n${entry_md}\n"
+    }
+    let _ = brulion_plugin_sdk.write(target_page, next_content)?
+    brulion_plugin_sdk.json_object([
+        ("name", brulion_plugin_sdk.json_str(name))
+        ("schedule", brulion_plugin_sdk.json_str(sched_text))
+        ("page", brulion_plugin_sdk.json_str(target_page))
+        ("created", brulion_plugin_sdk.json_bool(true))
+    ])
+}
+
+priv fn delete_habit_definition(
+    raw_name: str,
+) -> std.json.Value needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let lang = resolve_ui_lang()
+    let key = brulion_vault.fold_search(raw_name.trim())
+    if key.is_empty() {
+        fail .InvalidArgument { message: "habit name must not be empty" }
+    }
+    let scanned = scan_habits_notebook()?
+    let target_opt: Option<HabitEntry> = .None
+    for h in scanned.habits {
+        if h.name_key == key {
+            target_opt = .Some(h.clone())
+            break
+        }
+    }
+    let .Some(target) = target_opt else {
+        fail .NotFound {
+            target: tr(
+                lang,
+                "Nie ma nawyku „${raw_name}”",
+                "No habit named ${raw_name}",
+                "Keine Gewohnheit namens ${raw_name}",
+            )
+        }
+    }
+    let safe_page = validate_vault_page_path(target.page)?
+    let body = brulion_plugin_sdk.read(safe_page)? ?? ""
+    let lines: Vec<str> = []
+    for l in body.lines() {
+        lines.push(l.clone())
+    }
+    let kept: Vec<str> = []
+    let prop_line = target.line_idx
+    let bullet_line = if prop_line > 0u64 { prop_line - 1u64 } else { prop_line }
+    for idx in 0u64..lines.len() {
+        if idx == prop_line {
+            continue
+        }
+        if idx == bullet_line {
+            let trimmed = lines[idx].trim()
+            if trimmed.starts_with("- ") {
+                let bullet_name = brulion_vault.fold_search(trimmed.replace("- ", "").trim())
+                if bullet_name == key {
+                    continue
+                }
+            }
+        }
+        kept.push(lines[idx].clone())
+    }
+    let _ = brulion_plugin_sdk.write(safe_page, std.text.join(kept, "\n"))?
+    brulion_plugin_sdk.json_object([
+        ("deleted", brulion_plugin_sdk.json_bool(true))
+        ("name", brulion_plugin_sdk.json_str(target.name))
+        ("page", brulion_plugin_sdk.json_str(safe_page))
+    ])
+}
+
+// =============================================================================
+// Rich `brulion_plugin_sdk.ui` View Trees
+// =============================================================================
+
+priv fn build_habits_heatmap(scanned: ScannedHabits, metrics_list: Vec<HabitMetrics>) -> std.json.Value {
+    let today_ep = brulion_dates.date_to_epoch_days(scanned.today)
+    let cols: Vec<str> = []
+    for back in 0..7i64 {
+        let d = brulion_dates.epoch_days_to_date(today_ep - (6i64 - back))
+        cols.push(brulion_dates.format_date(d))
+    }
+    let rows: Vec<std.json.Value> = []
+    for m in metrics_list {
+        let key = brulion_vault.fold_search(m.name)
+        let dmap = scanned.marks_by_habit.get_cloned(key) ?? Map.new<i64, HabitMark>()
+        let cells: Vec<std.json.Value> = []
+        for back in 0..7i64 {
+            let ep = today_ep - (6i64 - back)
+            let mk = dmap.get_cloned(ep) ?? HabitMark.Open
+            let val = match mk {
+                .Done => 2i64
+                .Skipped => 1i64
+                .Open => 0i64
+            }
+            cells.push(brulion_plugin_sdk.json_i64(val))
+        }
+        rows.push(brulion_plugin_sdk.json_object([
+            ("label", brulion_plugin_sdk.json_str(m.name))
+            ("values", brulion_plugin_sdk.json_array(move cells))
+        ]))
+    }
+    brulion_plugin_sdk.heatmap(brulion_plugin_sdk.json_object([
+        ("columns", brulion_plugin_sdk.json_str_array(cols.view_of()))
+        ("rows", brulion_plugin_sdk.json_array(move rows))
+    ]))
+}
+
+priv fn render_nawyki_view(scanned: ScannedHabits, lang: PluginLang) -> std.json.Value {
+    let title = tr(lang, "Nawyki", "Habits", "Gewohnheiten")
+    let metrics_list: Vec<HabitMetrics> = []
+    let done_today = 0u64
+    let sched_today = 0u64
+    let best_streak = 0u64
+
+    for h in scanned.habits {
+        let dmap = scanned.marks_by_habit.get_cloned(h.name_key) ?? Map.new<i64, HabitMark>()
+        let m = compute_habit_metrics(h, scanned.today, dmap)
+        if m.scheduled_today {
+            sched_today = sched_today + 1u64
+            if m.today_mark is .Done {
+                done_today = done_today + 1u64
+            }
+        }
+        if m.current_streak > best_streak {
+            best_streak = m.current_streak
+        }
+        metrics_list.push(move m)
+    }
+
+    if metrics_list.is_empty() {
+        return brulion_plugin_sdk.page(title, [
+            brulion_plugin_sdk.empty(
+                tr(lang, "Nie ma jeszcze nawyków", "No habits yet", "Noch keine Gewohnheiten"),
+                tr(
+                    lang,
+                    "Dodaj nawyk tutaj albo dopisz właściwość „habit:: codziennie”.",
+                    "Add a habit here or give a bullet the property “habit:: every day”.",
+                    "Füge eine Gewohnheit hinzu oder vergib „habit:: täglich“.",
+                ),
+                .Some("flame"),
+            )
+            brulion_plugin_sdk.button(
+                tr(lang, "Dodaj nawyk", "Add habit", "Gewohnheit hinzufügen"),
+                "create",
+                brulion_plugin_sdk.json_empty_object(),
+                .Some(brulion_plugin_sdk.json_object([("primary", brulion_plugin_sdk.json_bool(true))])),
+            )
+        ])
+    }
+
+    let children: Vec<std.json.Value> = [
+        brulion_plugin_sdk.stats([
+            brulion_plugin_sdk.stat_item(
+                tr(lang, "Dziś", "Today", "Heute"),
+                brulion_plugin_sdk.json_str("${done_today}/${sched_today}"),
+                .Some("accent"),
+            )
+            brulion_plugin_sdk.stat_item(
+                tr(lang, "Nawyki", "Habits", "Gewohnheiten"),
+                brulion_plugin_sdk.json_u64(metrics_list.len()),
+                .None,
+            )
+            brulion_plugin_sdk.stat_item(
+                tr(lang, "Najlepsza seria", "Best streak", "Beste Serie"),
+                brulion_plugin_sdk.json_u64(best_streak),
+                .Some("success"),
+            )
+        ])
+        brulion_plugin_sdk.progress_bar(
+            done_today.to_f64(),
+            if sched_today > 0u64 { sched_today.to_f64() } else { 1.0f64 },
+            .Some(tr(
+                lang,
+                "${done_today} z ${sched_today} zrobione dziś",
+                "${done_today} of ${sched_today} done today",
+                "${done_today} von ${sched_today} heute erledigt",
+            )),
+            .Some("accent"),
+        )
+        build_habits_heatmap(scanned, metrics_list)
+    ]
+
+    let iso_today = brulion_dates.format_date(scanned.today)
+    for m in metrics_list {
+        let day_word = plural_tr(
+            lang,
+            m.current_streak.to_i64(),
+            PluralForms {
+                pl_one: "dzień"
+                pl_few: "dni"
+                pl_many: "dni"
+                en_one: "day"
+                en_many: "days"
+                de_one: "Tag"
+                de_many: "Tage"
+            },
+        )
+        let toggle_label = match m.today_mark {
+            .Done => tr(lang, "Cofnij dziś", "Undo today", "Heute rückgängig")
+            _ => tr(lang, "Zrobione dziś", "Done today", "Heute erledigt")
+        }
+        let stats_line = tr(
+            lang,
+            "Seria: ${m.current_streak} ${day_word} · najdłuższa: ${m.longest_streak} · 30d: ${m.completion_pct}%",
+            "Streak: ${m.current_streak} ${day_word} · longest: ${m.longest_streak} · 30d: ${m.completion_pct}%",
+            "Serie: ${m.current_streak} ${day_word} · längste: ${m.longest_streak} · 30T: ${m.completion_pct}%",
+        )
+        let card_node = brulion_plugin_sdk.card([
+            brulion_plugin_sdk.row([
+                brulion_plugin_sdk.heading(m.name)
+                brulion_plugin_sdk.badge(habit_mark_str(m.today_mark), .Some(if m.today_mark is .Done { "success" } else { "info" }))
+            ])
+            brulion_plugin_sdk.muted_text("${m.schedule_raw} · ${stats_line}")
+            brulion_plugin_sdk.progress_bar(
+                m.completion_pct.to_f64(),
+                100.0f64,
+                .None,
+                .Some("success"),
+            )
+            brulion_plugin_sdk.row([
+                brulion_plugin_sdk.button(
+                    toggle_label,
+                    "toggle",
+                    brulion_plugin_sdk.json_object([
+                        ("habit", brulion_plugin_sdk.json_str(m.name))
+                        ("date", brulion_plugin_sdk.json_str(iso_today))
+                    ]),
+                    .Some(brulion_plugin_sdk.json_object([("primary", brulion_plugin_sdk.json_bool(!(m.today_mark is .Done)))])),
+                )
+                brulion_plugin_sdk.button(
+                    tr(lang, "Zapisz wpis", "Log entry", "Eintragen"),
+                    "log",
+                    brulion_plugin_sdk.json_object([
+                        ("habit", brulion_plugin_sdk.json_str(m.name))
+                        ("date", brulion_plugin_sdk.json_str(iso_today))
+                    ]),
+                    .None,
+                )
+                brulion_plugin_sdk.button(
+                    tr(lang, "Usuń", "Delete", "Entfernen"),
+                    "delete",
+                    brulion_plugin_sdk.json_object([("habit", brulion_plugin_sdk.json_str(m.name))]),
+                    .None,
+                )
+            ])
+        ])
+        children.push(move card_node)
+    }
+
+    brulion_plugin_sdk.page(title, move children)
+}
+
+priv fn render_dzien_panel(scanned: ScannedHabits, lang: PluginLang) -> std.json.Value {
+    let iso_today = brulion_dates.format_date(scanned.today)
+    let items: Vec<std.json.Value> = []
+    let done = 0u64
+    let total = 0u64
+    for h in scanned.habits {
+        let dmap = scanned.marks_by_habit.get_cloned(h.name_key) ?? Map.new<i64, HabitMark>()
+        let m = compute_habit_metrics(h, scanned.today, dmap)
+        if m.scheduled_today {
+            total = total + 1u64
+            if m.today_mark is .Done {
+                done = done + 1u64
+            }
+        }
+        items.push(brulion_plugin_sdk.check(
+            habit_mark_str(m.today_mark),
+            "toggle",
+            brulion_plugin_sdk.json_object([
+                ("habit", brulion_plugin_sdk.json_str(m.name))
+                ("date", brulion_plugin_sdk.json_str(iso_today))
+            ]),
+            .Some(m.name),
+            .None,
+        ))
+    }
+    let body: Vec<std.json.Value> = [
+        brulion_plugin_sdk.progress_bar(
+            done.to_f64(),
+            if total > 0u64 { total.to_f64() } else { 1.0f64 },
+            .Some("${done}/${total}"),
+            .Some("accent"),
+        )
+        brulion_plugin_sdk.list(move items)
+    ]
+    brulion_plugin_sdk.page(
+        tr(lang, "Nawyki dnia", "The day's habits", "Gewohnheiten des Tages"),
+        move body,
+    )
+}
+
+// =============================================================================
+// Call Dispatcher (`nawyki_call`)
+// =============================================================================
+
+priv fn find_habit_by_name(habits: Vec<HabitEntry>, raw_name: str) -> Option<HabitEntry> {
+    let key = brulion_vault.fold_search(raw_name.trim())
+    for h in habits {
+        if h.name_key == key {
+            return .Some(h.clone())
+        }
+    }
+    .None
+}
+
+/// Executes a typed `CallRequest` for the `nawyki` built-in plugin.
+pub fn nawyki_call(
+    req: brulion_plugin_sdk.CallRequest,
+) -> std.json.Value needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let lang = resolve_ui_lang()
+
+    // Views
+    if req.kind == "view" {
+        let scanned = scan_habits_notebook()?
+        if req.name == "nawyki" || req.name == "month" {
+            return render_nawyki_view(scanned, lang)
+        }
+        if req.name == "dzien" {
+            return render_dzien_panel(scanned, lang)
+        }
+        fail .UnknownCall { kind: req.kind.clone(), name: req.name.clone(), action: req.action.clone() }
+    }
+
+    // Actions on `nawyki`, `month`, `dzien`
+    if req.kind == "action" && (req.name == "nawyki" || req.name == "month" || req.name == "dzien") {
+        if req.action == "toggle" {
+            let habit_name = param_req_str(req.params, "habit")?
+            let date = resolve_date_or_today(param_str(req.params, "date"))?
+            let scanned = scan_habits_notebook()?
+            let key = brulion_vault.fold_search(habit_name)
+            let ep = brulion_dates.date_to_epoch_days(date)
+            let dmap = scanned.marks_by_habit.get_cloned(key) ?? Map.new<i64, HabitMark>()
+            let prev = dmap.get_cloned(ep) ?? HabitMark.Open
+            let next_mark = if prev is .Done { HabitMark.Open } else { HabitMark.Done }
+            return write_habit_mark_to_journal(habit_name, date, next_mark, "")?
+        }
+        if req.action == "set" {
+            let habit_name = param_req_str(req.params, "habit")?
+            let state_raw = param_req_str(req.params, "state")?
+            let .Some(mark) = parse_habit_mark_word(state_raw) else {
+                fail .InvalidArgument {
+                    message: tr(
+                        lang,
+                        "Stan to zrobione, pominięte albo brak",
+                        "The state is done, skipped or open",
+                        "Der Stand ist erledigt, übersprungen oder offen",
+                    )
+                }
+            }
+            let date = resolve_date_or_today(param_str(req.params, "date"))?
+            let note = param_str_or(req.params, "note", "")
+            return write_habit_mark_to_journal(habit_name, date, mark, note)?
+        }
+        if req.action == "log" {
+            let habit_name = param_req_str(req.params, "habit")?
+            let date = resolve_date_or_today(param_str(req.params, "date"))?
+            let note = param_str_or(req.params, "note", "")
+            return write_habit_mark_to_journal(habit_name, date, .Done, note)?
+        }
+        if req.action == "create" {
+            let name = param_req_str(req.params, "name")?
+            let sched = param_str_or(req.params, "schedule", "")
+            let page_opt = param_str(req.params, "page")
+            return create_habit_definition(name, sched, page_opt)?
+        }
+        if req.action == "delete" {
+            let name = param_str(req.params, "habit") ?? param_req_str(req.params, "name")?
+            return delete_habit_definition(name)?
+        }
+        fail .UnknownCall { kind: req.kind.clone(), name: req.name.clone(), action: req.action.clone() }
+    }
+
+    // Macro `seria`
+    if req.kind == "macro" && req.name == "seria" {
+        let args = param_args(req.params)
+        let habit_name = if !args.is_empty() {
+            args[0u64].trim()
+        } else {
+            param_str_or(req.params, "habit", "").trim()
+        }
+        if habit_name.is_empty() {
+            return brulion_plugin_sdk.json_str(tr(lang, "podaj nawyk", "name a habit", "nenne eine Gewohnheit"))
+        }
+        let scanned = scan_habits_notebook()?
+        let .Some(found) = find_habit_by_name(scanned.habits, habit_name) else {
+            return brulion_plugin_sdk.json_str(tr(
+                lang,
+                "nie ma nawyku „${habit_name}”",
+                "no habit “${habit_name}”",
+                "keine Gewohnheit „${habit_name}“",
+            ))
+        }
+        let dmap = scanned.marks_by_habit.get_cloned(found.name_key) ?? Map.new<i64, HabitMark>()
+        let m = compute_habit_metrics(found, scanned.today, dmap)
+        let summary_txt = tr(
+            lang,
+            "Seria: ${m.current_streak} (najdłuższa: ${m.longest_streak}, wykonano: ${m.total_done})",
+            "Streak: ${m.current_streak} (longest: ${m.longest_streak}, completed: ${m.total_done})",
+            "Serie: ${m.current_streak} (längste: ${m.longest_streak}, erfüllt: ${m.total_done})",
+        )
+        return brulion_plugin_sdk.json_str(summary_txt)
+    }
+
+    // Commands
+    if req.kind == "command" {
+        if req.name == "list" {
+            let scanned = scan_habits_notebook()?
+            let items: Vec<std.json.Value> = []
+            for h in scanned.habits {
+                let dmap = scanned.marks_by_habit.get_cloned(h.name_key) ?? Map.new<i64, HabitMark>()
+                items.push(metrics_to_json(compute_habit_metrics(h, scanned.today, dmap)))
+            }
+            return brulion_plugin_sdk.json_array(move items)
+        }
+        if req.name == "summary" {
+            let scanned = scan_habits_notebook()?
+            let done_today = 0u64
+            let sched_today = 0u64
+            let items: Vec<std.json.Value> = []
+            for h in scanned.habits {
+                let dmap = scanned.marks_by_habit.get_cloned(h.name_key) ?? Map.new<i64, HabitMark>()
+                let m = compute_habit_metrics(h, scanned.today, dmap)
+                if m.scheduled_today {
+                    sched_today = sched_today + 1u64
+                    if m.today_mark is .Done {
+                        done_today = done_today + 1u64
+                    }
+                }
+                items.push(metrics_to_json(m))
+            }
+            return brulion_plugin_sdk.json_object([
+                ("date", brulion_plugin_sdk.json_str(brulion_dates.format_date(scanned.today)))
+                ("doneToday", brulion_plugin_sdk.json_u64(done_today))
+                ("scheduledToday", brulion_plugin_sdk.json_u64(sched_today))
+                ("totalHabits", brulion_plugin_sdk.json_u64(items.len()))
+                ("habits", brulion_plugin_sdk.json_array(move items))
+            ])
+        }
+        if req.name == "schedule" {
+            let args = param_args(req.params)
+            let raw = if !args.is_empty() {
+                args[0u64].clone()
+            } else {
+                param_req_str(req.params, "text")?
+            }
+            match parse_habit_schedule(raw) {
+                .Some(sched) => return schedule_to_json(sched)
+                .None => fail .InvalidArgument {
+                    message: tr(
+                        lang,
+                        "Niezrozumiały harmonogram: ${raw}",
+                        "Schedule not understood: ${raw}",
+                        "Zeitplan nicht verstanden: ${raw}",
+                    )
+                }
+            }
+        }
+        if req.name == "add" {
+            let name = match param_str(req.params, "name") {
+                .Some(n) => n
+                .None => brulion_plugin_sdk.ask(tr(lang, "Nazwa nawyku", "Habit name", "Name der Gewohnheit"))?
+            }
+            let sched = param_str_or(req.params, "schedule", "")
+            let page_opt = param_str(req.params, "page")
+            return create_habit_definition(name, sched, page_opt)?
+        }
+        if req.name == "set" {
+            let habit_name = param_req_str(req.params, "habit")?
+            let state_raw = param_str_or(req.params, "state", "done")
+            let .Some(mark) = parse_habit_mark_word(state_raw) else {
+                fail .InvalidArgument { message: "invalid habit mark state: ${state_raw}" }
+            }
+            let date = resolve_date_or_today(param_str(req.params, "date"))?
+            let note = param_str_or(req.params, "note", "")
+            return write_habit_mark_to_journal(habit_name, date, mark, note)?
+        }
+        if req.name == "tick" {
+            let scanned = scan_habits_notebook()?
+            let chosen_name = match param_str(req.params, "habit") {
+                .Some(h) => h
+                .None => {
+                    let pending: Vec<str> = []
+                    for h in scanned.habits {
+                        let dmap = scanned.marks_by_habit.get_cloned(h.name_key) ?? Map.new<i64, HabitMark>()
+                        let ep = brulion_dates.date_to_epoch_days(scanned.today)
+                        if !(dmap.get_cloned(ep) is .Some(.Done)) {
+                            pending.push(h.name.clone())
+                        }
+                    }
+                    if pending.is_empty() {
+                        return brulion_plugin_sdk.json_str(tr(
+                            lang,
+                            "Wszystkie nawyki na dziś zrobione",
+                            "Every habit is done for today",
+                            "Alle Gewohnheiten sind für heute erledigt",
+                        ))
+                    }
+                    let picked = brulion_plugin_sdk.choose(
+                        tr(lang, "Który nawyk dziś zrobiony?", "Which habit is done today?", "Welche Gewohnheit ist heute erledigt?"),
+                        pending.view_of(),
+                    )?
+                    match picked {
+                        .Some(p) => p
+                        .None => return brulion_plugin_sdk.json_null()
+                    }
+                }
+            }
+            let date = resolve_date_or_today(param_str(req.params, "date"))?
+            return write_habit_mark_to_journal(chosen_name, date, .Done, "")?
+        }
+    }
+
+    fail .UnknownCall { kind: req.kind.clone(), name: req.name.clone(), action: req.action.clone() }
+}

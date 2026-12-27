@@ -30,6 +30,12 @@ Package {
         Dep { name: "brulion_codegen", source: .Path { path: "../brulion_codegen" } }
         Dep { name: "brulion_tui", source: .Path { path: "../brulion_tui" } }
         Dep { name: "brulion_ui_shells", source: .Path { path: "../brulion_ui_shells" } }
+        Dep { name: "brulion_viz", source: .Path { path: "../brulion_viz" } }
+        Dep { name: "brulion_docs", source: .Path { path: "../brulion_docs" } }
+        Dep { name: "brulion_analytics", source: .Path { path: "../brulion_analytics" } }
+        Dep { name: "brulion_devtools", source: .Path { path: "../brulion_devtools" } }
+        Dep { name: "brulion_publish", source: .Path { path: "../brulion_publish" } }
+        Dep { name: "brulion_tsgen", source: .Path { path: "../brulion_tsgen" } }
     ]
     test_deps: [
         Dep { name: "verify", source: .Blood }

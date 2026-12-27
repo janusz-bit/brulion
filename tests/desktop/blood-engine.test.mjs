@@ -41,7 +41,19 @@ test('app state exposes Blood engine telemetry with all 12 audited Rust TCB meth
   const be = state.bloodEngine;
   assert.equal(typeof be.available, 'boolean');
   assert.equal(be.lastTrapCode, 0);
-  assert.deepEqual(be.routedMethods, ['writing.diff', 'qr.encode', 'dates.parse']);
+  assert.deepEqual(be.routedMethods, [
+    'writing.diff',
+    'qr.encode',
+    'dates.parse',
+    'writing.presets',
+    'writing.request',
+    'writing.finish',
+    'editor.inputRule',
+    'editor.pasteHtml',
+    'io.formats',
+    'page.qr',
+    'tags.list',
+  ]);
   assert.deepEqual(be.rustTcbPinnedMethods, EXPECTED_RUST_TCB_METHODS);
 
   if (!be.available) {

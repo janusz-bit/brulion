@@ -1,0 +1,294 @@
+namespace brulion_tsgen
+
+/// Expected ABI version recorded in `contracts/rpc-contract.v1.json`.
+pub const EXPECTED_ABI_VERSION: u64 = 1u64
+
+/// Expected contract schema version recorded in `contracts/rpc-contract.v1.json`.
+pub const EXPECTED_CONTRACT_VERSION: u64 = 1u64
+
+/// Expected canonical JSON-RPC method count synchronized with `brulion_shell`.
+pub const EXPECTED_METHOD_COUNT: u64 = 229u64
+
+/// Default recursion/depth cap for `$ref` chain resolution and schema nesting.
+pub const DEFAULT_MAX_REF_DEPTH: u64 = 64u64
+
+/// Maximum JSON Schema AST nesting depth accepted by the parser.
+pub const MAX_SCHEMA_NESTING_DEPTH: u64 = 128u64
+
+/// Repository-relative path of the generated TypeScript contract file.
+pub const OUTPUT_PATH: str = "web/src/rpc/protocol.generated.ts"
+
+/// Repository-relative path of the language-neutral JSON Schema RPC contract.
+pub const RPC_CONTRACT_JSON_PATH: str = "contracts/rpc-contract.v1.json"
+
+/// Canonical regeneration command embedded in the generated TypeScript header.
+pub const REGENERATE_COMMAND: str = "(cd rust && cargo run -q -p brulion-rpc-tsgen)"
+
+/// Structured failure classification for `brulion_tsgen`.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum TsgenErrorKind {
+    InvalidJson
+    InvalidContract
+    InvalidSchema
+    UnsupportedSchemaType
+    DanglingRef
+    RefCycle
+    DuplicateMethod
+    DuplicateTypeName
+    NameCollision
+    MissingShellEvent
+    InvalidTypeScript
+}
+
+/// Structured error returned by schema parsing, `$ref` resolution, and TypeScript emission.
+@derive(Eq, Show, std.Json)
+pub struct TsgenError {
+    pub kind: TsgenErrorKind
+    pub message: str
+    pub path: str
+}
+
+/// Constructs a `TsgenError` with an explicit kind, human-readable message, and JSON path.
+pub fn TsgenError.new(kind: TsgenErrorKind, message: str, path: str) -> TsgenError {
+    TsgenError {
+        kind
+        message: message.clone()
+        path: path.clone()
+    }
+}
+
+/// Which wire direction a JSON Schema definition is being rendered for.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum ContractSide {
+    /// What the backend deserializes (method params).
+    Input
+    /// What the backend serializes (method results and `ShellEvent`).
+    Output
+}
+
+/// Deterministic formatting & emission options for `brulion_tsgen`.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub struct EmitOptions {
+    /// Emit `RpcMethod`, `RpcParams<M>`, and `RpcResult<M>` helper type aliases.
+    pub emit_helper_types: bool = true
+    /// Append `satisfies ReadonlyArray<keyof RpcMethods>` to `RPC_METHOD_NAMES`.
+    pub emit_satisfies_clause: bool = true
+    /// Maximum recursion depth when resolving `$ref` chains (cycle guard).
+    pub max_ref_depth: u64 = 64u64
+}
+
+/// Default full emission mode: emits declarations, `RpcMethods`, `RPC_METHOD_NAMES`,
+/// `RpcMethod`, `RpcParams<M>`, and `RpcResult<M>`.
+pub fn EmitOptions.standard() -> EmitOptions {
+    EmitOptions {
+        emit_helper_types: true
+        emit_satisfies_clause: true
+        max_ref_depth: DEFAULT_MAX_REF_DEPTH
+    }
+}
+
+/// Exact `web/src/rpc/protocol.generated.ts` compatibility mode matching `brulion-rpc-tsgen`
+/// byte-for-byte.
+pub fn EmitOptions.compat_protocol_generated() -> EmitOptions {
+    EmitOptions {
+        emit_helper_types: false
+        emit_satisfies_clause: true
+        max_ref_depth: DEFAULT_MAX_REF_DEPTH
+    }
+}
+
+/// JSON Schema Draft 2020-12 primitive/composite type token.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum SchemaType {
+    String
+    Integer
+    Number
+    Boolean
+    Null
+    Array
+    Object
+}
+
+/// Exact JSON literal captured for `const`, `enum`, and `default` annotations.
+@derive(Eq, Show, std.Json)
+pub enum JsonLiteral {
+    Null
+    Bool { value: bool }
+    Number { raw: str, is_zero: bool }
+    Str { value: str }
+    RawJson { raw: str, is_empty_collection: bool }
+}
+
+/// Returns `true` when `lit` represents an empty/zero default (`null`, `false`, `""`, `[]`, `{}`, `0`)
+/// that adds no information beyond leaving an optional property out.
+pub fn JsonLiteral.is_empty_default(lit: JsonLiteral) -> bool {
+    match lit {
+        .Null => true
+        .Bool { value } => !value
+        .Number { is_zero, .. } => is_zero
+        .Str { value } => value.is_empty()
+        .RawJson { is_empty_collection, .. } => is_empty_collection
+    }
+}
+
+/// Encodes `lit` as compact RFC 8259 JSON text (matching `serde_json::Value::to_string()`).
+pub fn JsonLiteral.to_compact_json(lit: JsonLiteral) -> str {
+    match lit {
+        .Null => "null"
+        .Bool { value } => if value { "true" } else { "false" }
+        .Number { raw, .. } => raw.clone()
+        .Str { value } => std.json.encode(value)
+        .RawJson { raw, .. } => raw.clone()
+    }
+}
+
+/// Presence and mode of JSON Schema `additionalProperties`.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum AdditionalPropsMode {
+    Absent
+    False
+    Schema
+}
+
+/// One named property inside a JSON Schema object definition.
+@derive(Eq, Show, std.Json)
+pub struct SchemaProperty {
+    pub key: str
+    pub schema: SchemaNode
+}
+
+/// Normalized JSON Schema Draft 2020-12 object schema node.
+@derive(Eq, Show, std.Json)
+pub struct SchemaObject {
+    pub title: Option<str>
+    pub description: Option<str>
+    pub const_value: Option<JsonLiteral>
+    pub enum_values: Option<Vec<JsonLiteral>>
+    pub not_empty_or_true: bool
+    pub one_of: Option<Vec<SchemaNode>>
+    pub any_of: Option<Vec<SchemaNode>>
+    pub all_of: Vec<SchemaNode>
+    pub ref_target: Option<str>
+    pub types: Vec<SchemaType>
+    pub type_is_single_object: bool
+    pub properties: Vec<SchemaProperty>
+    pub has_properties_key: bool
+    pub required: Vec<str>
+    pub additional_mode: AdditionalPropsMode
+    /// Empty unless `additional_mode == .Schema`, in which case `[schema]`.
+    pub additional_schema: Vec<SchemaNode>
+    /// Empty when `items` is absent, otherwise `[schema]`.
+    pub items: Vec<SchemaNode>
+    pub prefix_items: Option<Vec<SchemaNode>>
+    pub default_value: Option<JsonLiteral>
+    pub format: Option<str>
+}
+
+/// Constructs an empty default `SchemaObject` (`{}` -> `unknown`).
+pub fn SchemaObject.empty() -> SchemaObject {
+    SchemaObject {
+        title: .None
+        description: .None
+        const_value: .None
+        enum_values: .None
+        not_empty_or_true: false
+        one_of: .None
+        any_of: .None
+        all_of: []
+        ref_target: .None
+        types: []
+        type_is_single_object: false
+        properties: []
+        has_properties_key: false
+        required: []
+        additional_mode: .Absent
+        additional_schema: []
+        items: []
+        prefix_items: .None
+        default_value: .None
+        format: .None
+    }
+}
+
+/// Recursive JSON Schema Draft 2020-12 IR node (boolean schema or object schema).
+@derive(Eq, Show, std.Json)
+pub enum SchemaNode {
+    Bool { value: bool }
+    Object { obj: SchemaObject }
+}
+
+/// One named definition inside `inputDefinitions` or `outputDefinitions`.
+@derive(Eq, Show, std.Json)
+pub struct SchemaDef {
+    pub name: str
+    pub schema: SchemaNode
+}
+
+/// One JSON-RPC method entry inside `methods`.
+@derive(Eq, Show, std.Json)
+pub struct RpcMethodEntry {
+    pub name: str
+    pub params: SchemaNode
+    pub result: SchemaNode
+}
+
+/// Complete language-neutral JSON Schema RPC contract IR (`contracts/rpc-contract.v1.json`).
+@derive(Eq, Show, std.Json)
+pub struct RpcContractIr {
+    pub abi_version: u64
+    pub contract_version: u64
+    pub schema_draft: str
+    pub declared_method_count: u64
+    pub input_defs: Vec<SchemaDef>
+    pub output_defs: Vec<SchemaDef>
+    pub methods: Vec<RpcMethodEntry>
+    pub shell_event: SchemaNode
+}
+
+/// Result of cycle-guarded `$ref` alias chain resolution.
+@derive(Eq, Show, std.Json)
+pub struct RefResolution {
+    pub target_name: str
+    pub chain: Vec<str>
+    pub hops: u64
+    pub cycle_detected: bool
+    pub depth_exceeded: bool
+}
+
+/// Deterministic TypeScript emission output together with audited symbol inventories.
+@derive(Eq, Show, std.Json)
+pub struct GeneratedTsBundle {
+    pub typescript: str
+    pub method_names: Vec<str>
+    pub type_names: Vec<str>
+    pub input_def_count: u64
+    pub output_def_count: u64
+    pub split_input_type_count: u64
+}
+
+/// One structured discrepancy reported by `parity.blood`.
+@derive(Eq, Show, std.Json)
+pub struct ParityFinding {
+    pub code: str
+    pub message: str
+    pub item: str
+}
+
+/// Complete bijection and determinism audit report comparing `brulion_shell`,
+/// `contracts/rpc-contract.v1.json`, emitted TypeScript, and optionally shipped
+/// `web/src/rpc/protocol.generated.ts`.
+@derive(Eq, Show, std.Json)
+pub struct ParityReport {
+    pub passed: bool
+    pub canonical_count: u64
+    pub contract_count: u64
+    pub emitted_rpc_methods_count: u64
+    pub emitted_method_names_count: u64
+    pub shipped_method_names_count: u64
+    pub emitted_type_count: u64
+    pub missing_methods: Vec<str>
+    pub extra_methods: Vec<str>
+    pub duplicate_methods: Vec<str>
+    pub duplicate_types: Vec<str>
+    pub findings: Vec<ParityFinding>
+}

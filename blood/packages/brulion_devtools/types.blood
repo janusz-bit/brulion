@@ -1,0 +1,439 @@
+namespace brulion_devtools
+
+// =============================================================================
+// Shared Types for `brulion_devtools` (`caps: []`, pure Blood v0.0.24)
+//   - Terminal Emulator (`term.blood`)
+//   - Git CLI Parsers & Safe Argv Builder (`gitcli.blood`)
+//   - Code Files: .gitignore, Project Tree, Fuzzy Picker, Code Search (`codefiles.blood`)
+//   - Code Threads: Turn/Checkpoint/Revert/Fork State Machine (`codethreads.blood`)
+// =============================================================================
+
+/// Typed failure domain for pure `brulion_devtools` validation and state machines.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum DevToolsError {
+    InvalidArg
+    FlagInjection
+    PathTraversal
+    InvalidStoragePath
+    ControlCharRejected
+    NullByteRejected
+    InvalidRevision
+    InvalidBranchName
+    InvalidCheckpointId
+    InvalidThreadId
+    InvalidTitle
+    CheckpointNotFound
+    DuplicateCheckpoint
+    ThreadNotFound
+    EmptyPattern
+    InvalidInput
+}
+
+// =============================================================================
+// 1. Terminal Emulator Types (port of `brulion-term`)
+// =============================================================================
+
+/// Terminal cell color: default, xterm 256-color palette index, or 24-bit RGB.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum TermColor {
+    Default
+    Indexed(u8)
+    Rgb { r: u8, g: u8, b: u8 }
+}
+
+/// SGR visual attributes for a terminal pen or cell.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub struct TermAttrs {
+    pub bold: bool = false
+    pub dim: bool = false
+    pub italic: bool = false
+    pub underline: bool = false
+    pub blink: bool = false
+    pub inverse: bool = false
+    pub invisible: bool = false
+    pub strikethrough: bool = false
+}
+
+/// Constructs default (all-off) SGR attributes.
+pub fn TermAttrs.plain() -> TermAttrs {
+    TermAttrs {}
+}
+
+/// Active SGR drawing pen (foreground, background, attributes).
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub struct TermPen {
+    pub fg: TermColor
+    pub bg: TermColor
+    pub attrs: TermAttrs
+}
+
+/// Constructs the default reset terminal pen.
+pub fn TermPen.plain() -> TermPen {
+    TermPen {
+        fg: .Default
+        bg: .Default
+        attrs: TermAttrs.plain()
+    }
+}
+
+/// One cell on the terminal screen grid.
+@derive(Eq, Show, std.Json)
+pub struct TermCell {
+    pub ch: str
+    pub fg: TermColor
+    pub bg: TermColor
+    pub attrs: TermAttrs
+}
+
+/// Constructs a plain space cell with default colors and no attributes.
+pub fn TermCell.plain_space() -> TermCell {
+    TermCell {
+        ch: " "
+        fg: .Default
+        bg: .Default
+        attrs: TermAttrs.plain()
+    }
+}
+
+/// Constructs a blank cell erased with the pen's background color (xterm BCE).
+pub fn TermCell.blank_with(pen: TermPen) -> TermCell {
+    TermCell {
+        ch: " "
+        fg: .Default
+        bg: pen.bg
+        attrs: TermAttrs.plain()
+    }
+}
+
+/// Returns `true` if the cell is a plain unstyled space.
+pub fn TermCell.is_plain_blank(c: TermCell) -> bool {
+    c.ch == " " && c.fg == .Default && c.bg == .Default && c.attrs == TermAttrs.plain()
+}
+
+/// One row of the terminal screen or scrollback buffer.
+@derive(Eq, Show, std.Json)
+pub struct TermLine {
+    pub cells: Vec<TermCell>
+    pub wrapped: bool = false
+}
+
+/// Host-visible events emitted by the pure terminal emulator.
+@derive(Eq, Show, std.Json)
+pub enum TermEvent {
+    Bell
+    TitleChanged(str)
+    WorkingDirectoryChanged(str)
+    Reply(str)
+    Osc52Blocked
+}
+
+/// Structured row inside a `TermSnapshot`.
+@derive(Eq, Show, std.Json)
+pub struct TermSnapshotRow {
+    pub row: u64
+    pub text: str
+    pub wrapped: bool
+    pub cells: Vec<TermCell>
+}
+
+/// Complete structured snapshot of the active terminal viewport and metadata.
+@derive(Eq, Show, std.Json)
+pub struct TermSnapshot {
+    pub cols: u64
+    pub rows: u64
+    pub cursor_x: u64
+    pub cursor_y: u64
+    pub cursor_visible: bool
+    pub alt_screen: bool
+    pub title: str
+    pub working_directory: str
+    pub scrollback_len: u64
+    pub osc52_blocked_count: u64
+    pub lines: Vec<TermSnapshotRow>
+    pub plain_text: str
+}
+
+// =============================================================================
+// 2. Git CLI Types (port of `brulion-gitcli`)
+// =============================================================================
+
+/// Entry record kind in `git status --porcelain=v2`.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum GitEntryKind {
+    Ordinary
+    Renamed
+    Copied
+    Unmerged
+    Untracked
+    Ignored
+}
+
+/// Normalized UI change label for a status entry.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum GitChange {
+    Modified
+    Added
+    Deleted
+    Renamed
+    Untracked
+    Conflicted
+    Ignored
+}
+
+/// Parsed `# branch.*` headers from `git status --porcelain=v2 --branch`.
+@derive(Eq, Show, std.Json)
+pub struct GitBranchStatus {
+    pub oid: str = ""
+    pub head: str = ""
+    pub detached: bool = false
+    pub initial: bool = false
+    pub upstream: str = ""
+    pub ahead: u64 = 0u64
+    pub behind: u64 = 0u64
+    pub ahead_behind_known: bool = false
+}
+
+/// Returns `true` when an upstream branch is configured but no longer exists remotely.
+pub fn GitBranchStatus.upstream_gone(b: GitBranchStatus) -> bool {
+    !b.upstream.is_empty() && !b.ahead_behind_known
+}
+
+/// Single status entry from `git status --porcelain=v2`.
+@derive(Eq, Show, std.Json)
+pub struct GitStatusEntry {
+    pub kind: GitEntryKind
+    pub staged: str
+    pub unstaged: str
+    pub path: str
+    pub old_path: str = ""
+    pub score: u64 = 0u64
+    pub submodule: bool = false
+    pub head_mode: u64 = 0u64
+    pub index_mode: u64 = 0u64
+    pub worktree_mode: u64 = 0u64
+}
+
+/// Complete parsed result of `git status --porcelain=v2 --branch`.
+@derive(Eq, Show, std.Json)
+pub struct GitStatus {
+    pub branch: GitBranchStatus
+    pub entries: Vec<GitStatusEntry>
+    pub stash_count: u64 = 0u64
+    pub skipped: u64 = 0u64
+}
+
+/// Kind of a single line inside a unified diff hunk.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum DiffLineKind {
+    Context
+    Added
+    Removed
+    NoNewline
+}
+
+/// One line inside a unified diff hunk with 1-based line numbers.
+@derive(Eq, Show, std.Json)
+pub struct DiffLine {
+    pub kind: DiffLineKind
+    pub old_line: Option<u64>
+    pub new_line: Option<u64>
+    pub text: str
+}
+
+/// One hunk (`@@ -a,b +c,d @@`) of a unified diff.
+@derive(Eq, Show, std.Json)
+pub struct DiffHunk {
+    pub old_start: u64
+    pub old_lines: u64
+    pub new_start: u64
+    pub new_lines: u64
+    pub section: str
+    pub added_count: u64
+    pub removed_count: u64
+    pub lines: Vec<DiffLine>
+}
+
+/// Parsed unified diff for a single file.
+@derive(Eq, Show, std.Json)
+pub struct FileDiff {
+    pub old_path: str
+    pub new_path: str
+    pub binary: bool = false
+    pub added_count: u64 = 0u64
+    pub removed_count: u64 = 0u64
+    pub hunks: Vec<DiffHunk>
+}
+
+/// Parsed commit record from `git log`.
+@derive(Eq, Show, std.Json)
+pub struct GitCommit {
+    pub oid: str
+    pub parents: Vec<str>
+    pub author_name: str
+    pub author_email: str
+    pub author_time: i64
+    pub subject: str
+}
+
+// =============================================================================
+// 3. Code Files Types (port of `brulion-codefiles`)
+// =============================================================================
+
+/// Single parsed `.gitignore` pattern rule.
+@derive(Eq, Show, std.Json)
+pub struct GitignoreRule {
+    pub raw: str
+    pub pattern: str
+    pub negated: bool
+    pub dir_only: bool
+    pub rooted: bool
+}
+
+/// Compiled `.gitignore` rule list evaluated top-to-bottom.
+@derive(Eq, Show, std.Json)
+pub struct GitignoreMatcher {
+    pub rules: Vec<GitignoreRule>
+}
+
+/// Node type in a project tree.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum ProjectNodeKind {
+    File
+    Dir
+}
+
+/// Entry in a deterministic project tree built from relative file paths.
+@derive(Eq, Show, std.Json)
+pub struct ProjectTreeEntry {
+    pub path: str
+    pub name: str
+    pub parent: str
+    pub depth: u64
+    pub kind: ProjectNodeKind
+    pub ignored: bool
+}
+
+/// Ranked result from the fuzzy `@`-mention file picker.
+@derive(Eq, Show, std.Json)
+pub struct FuzzyFileHit {
+    pub path: str
+    pub name: str
+    pub score: i64
+    pub in_name: bool
+    pub positions: Vec<u64>
+}
+
+/// In-memory file content input for pure bounded code search.
+@derive(Eq, Show, std.Json)
+pub struct ProjectFile {
+    pub path: str
+    pub content: str
+}
+
+/// Parameters controlling bounded code search.
+@derive(Eq, Show, std.Json)
+pub struct CodeSearchOptions {
+    pub pattern: str
+    pub case_sensitive: bool = false
+    pub whole_word: bool = false
+    pub context_lines: u64 = 0u64
+    pub max_matches: u64 = 200u64
+    pub max_per_file: u64 = 50u64
+    pub max_line_len: u64 = 400u64
+}
+
+/// Single line match returned by `search_project_files`.
+@derive(Eq, Show, std.Json)
+pub struct CodeSearchMatch {
+    pub path: str
+    pub line: u64
+    pub column: u64
+    pub end_column: u64
+    pub text: str
+    pub before_context: Vec<str>
+    pub after_context: Vec<str>
+}
+
+// =============================================================================
+// 4. Code Threads Types (port of `brulion-codethreads`)
+// =============================================================================
+
+/// Author role of a turn inside a Code Mode thread.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum ThreadRole {
+    User
+    Assistant
+    Tool
+}
+
+/// Sidebar placement of a Code Mode thread (`docs/CODE.md`).
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum ThreadSection {
+    Pinned
+    Active
+    Snoozed
+    Settled
+    Archived
+}
+
+/// Single conversational or tool turn inside a `CodeThread`.
+@derive(Eq, Show, std.Json)
+pub struct ThreadTurn {
+    pub seq: u64
+    pub role: ThreadRole
+    pub content: str
+    pub tool_name: Option<str>
+    pub created_at: str
+}
+
+/// Recorded git working-tree checkpoint tied to a turn count in a `CodeThread`.
+@derive(Eq, Show, std.Json)
+pub struct ThreadCheckpoint {
+    pub id: str
+    pub sha: str
+    pub turn_count: u64
+    pub label: str
+    pub created_at: str
+}
+
+/// Pure Code Mode conversation thread & checkpoint state machine.
+/// Device-local storage path is strictly confined to `.brulion/chats/<id>.json`.
+@derive(Eq, Show, std.Json)
+pub struct CodeThread {
+    pub id: str
+    pub storage_path: str
+    pub project_id: str
+    pub title: str
+    pub created_at: str
+    pub updated_at: str
+    pub forked_from: Option<str>
+    pub forked_at_turn: Option<u64>
+    pub pinned: bool = false
+    pub archived: bool = false
+    pub needs_user: bool = false
+    pub settled_at: Option<str>
+    pub snoozed_until: Option<str>
+    pub never_auto_settle: bool = false
+    pub active_checkpoint_sha: Option<str>
+    pub turns: Vec<ThreadTurn>
+    pub checkpoints: Vec<ThreadCheckpoint>
+}
+
+/// Named parameters for creating a `CodeThread` (prevents swappable string parameters).
+@derive(Eq, Show, std.Json)
+pub struct CreateThreadInput {
+    pub id: str
+    pub project_id: str
+    pub title: str
+    pub now_iso: str
+}
+
+/// Named parameters for recording a git checkpoint on a `CodeThread`.
+@derive(Eq, Show, std.Json)
+pub struct CheckpointInput {
+    pub checkpoint_id: str
+    pub sha: str
+    pub label: str
+    pub now_iso: str
+}
+

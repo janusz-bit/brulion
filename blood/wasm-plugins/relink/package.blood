@@ -1,0 +1,13 @@
+Package {
+    name: "brulion_wasm_relink"
+    version: "0.55.0"
+    entry: "brulion_wasm_relink.main"
+    caps: [.Fs, .Env, .Stdio]
+    test_caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler]
+    deps: [
+        Dep { name: "brulion_plugin_sdk", source: .Path { path: "../../packages/brulion_plugin_sdk" } }
+    ]
+    test_deps: [
+        Dep { name: "verify", source: .Blood }
+    ]
+}

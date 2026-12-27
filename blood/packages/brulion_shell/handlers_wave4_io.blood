@@ -57,6 +57,10 @@ priv fn dispatch_wave4_io_tools(
 ) -> Option<ShellReply> needs { std.sys.Fs } {
     // ── Stateless IO / QR / Spell RPCs ─────────────────────────────────────────
     if method == "io.formats" {
+        if param_bool_or(params_json, "canonical", "", false) {
+            let lang = param_str_or(params_json, ["language", "lang"], s.language)
+            return .Some(ok_reply(method, canonical_io_formats_json(lang)))
+        }
         return .Some(ok_reply(method, std.json.encode(brulion_io.supported_io_formats())))
     }
 
@@ -79,6 +83,9 @@ priv fn dispatch_wave4_io_tools(
     }
 
     if method == "page.qr" {
+        if param_bool_or(params_json, "canonical", "", false) {
+            return .Some(canonical_page_qr(s, params_json))
+        }
         let path = match param_str(params_json, "path", "pageId") {
             .Some(v) => v
             .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing path"))

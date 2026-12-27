@@ -28,6 +28,14 @@ Workspace {
         "packages/brulion_codegen"
         "packages/brulion_tui"
         "packages/brulion_ui_shells"
+        "packages/brulion_viz"
+        "packages/brulion_docs"
+        "packages/brulion_analytics"
+        "packages/brulion_devtools"
+        "packages/brulion_publish"
+        "packages/brulion_tsgen"
+        "packages/brulion_plugin_sdk"
+        "packages/brulion_plugins_builtin"
         "packages/brulion_cli"
     ]
 }
