@@ -19,6 +19,7 @@ sealed interface PendingMobileLeave {
 
 data class MobileUiState(
     val darkTheme: Boolean = true,
+    val locale: MobileLocale = MobileLocale.En,
     val vaultName: String = "Brulion",
     val destination: MobileDestination = MobileDestination.Journal,
     val drawerOpen: Boolean = false,
@@ -50,7 +51,7 @@ data class MobileUiState(
         detail = "Not checked yet",
     ),
     val persistenceRev: Long = 0L,
-    val statusMessage: String = "Synced · Ready",
+    val statusMessage: String = BrulionMobileI18n.t(MobileLocale.En, "status.local_ready"),
 ) {
     val isCurrentPageDirty: Boolean
         get() = activePage != null && activePage.path in dirtyPaths
@@ -73,6 +74,7 @@ class BrulionMobileController(
     private val engine: BrulionEngine,
     initialDarkTheme: Boolean = true,
     initialDestination: MobileDestination = MobileDestination.Journal,
+    initialLocale: MobileLocale = MobileLocale.En,
 ) {
     private var newPageSeq = 1
     private val backStack = ArrayDeque<MobileDestination>()
@@ -80,7 +82,9 @@ class BrulionMobileController(
     var state by mutableStateOf(
         MobileUiState(
             darkTheme = initialDarkTheme,
+            locale = initialLocale,
             destination = initialDestination,
+            statusMessage = BrulionMobileI18n.t(initialLocale, "status.local_ready"),
         ),
     )
         private set
@@ -95,9 +99,19 @@ class BrulionMobileController(
         }
     }
 
+    private fun localizeJournalDays(days: List<JournalDayCard>, locale: MobileLocale): List<JournalDayCard> =
+        days.map { day ->
+            val (eyebrow, heading, badge) = BrulionMobileI18n.formatDayEyebrowHeadingBadge(
+                locale = locale,
+                iso = day.date,
+                todayIso = engine.todayIso,
+            )
+            day.copy(eyebrow = eyebrow, heading = heading, badge = badge)
+        }
+
     fun refreshAll() {
         val pages = engine.listPages()
-        val journals = engine.listJournalDays()
+        val journals = localizeJournalDays(engine.listJournalDays(), state.locale)
         val tasks = engine.listTasks()
         val tcb = engine.verifyCryptoTcb()
         val rev = engine.persistenceRev()
@@ -107,6 +121,15 @@ class BrulionMobileController(
             tasks = tasks,
             cryptoTcb = tcb,
             persistenceRev = rev,
+        )
+    }
+
+    fun setLocale(locale: MobileLocale) {
+        if (state.locale == locale) return
+        state = state.copy(
+            locale = locale,
+            journalDays = localizeJournalDays(state.journalDays, locale),
+            statusMessage = BrulionMobileI18n.t(locale, "status.local_ready"),
         )
     }
 
@@ -131,12 +154,20 @@ class BrulionMobileController(
             drawerOpen = false,
             inspectorOpen = false,
             inspectorTab = tab,
-            statusMessage = "Viewing ${dest.label}",
+            statusMessage = BrulionMobileI18n.destinationLabel(state.locale, dest),
         )
         if (dest == MobileDestination.Search && state.searchQuery.isNotBlank()) {
             runSearch()
         }
     }
+
+    /** Whether Android hardware/gesture Back should be intercepted by Brulion instead of exiting the app. */
+    fun canNavigateBack(): Boolean =
+        state.pendingLeave != null ||
+            state.drawerOpen ||
+            state.inspectorOpen ||
+            backStack.isNotEmpty() ||
+            (state.isCurrentPageDirty && state.destination == MobileDestination.Page)
 
     fun navigateBack(): Boolean {
         if (state.pendingLeave != null) {
@@ -151,18 +182,17 @@ class BrulionMobileController(
             state = state.copy(inspectorOpen = false)
             return true
         }
-        if (backStack.isEmpty()) return false
         if (state.isCurrentPageDirty && state.destination == MobileDestination.Page) {
             state = state.copy(pendingLeave = PendingMobileLeave.Back)
             return true
         }
+        if (backStack.isEmpty()) return false
         popBackImmediate()
         return true
     }
 
     private fun popBackImmediate() {
-        if (backStack.isEmpty()) return
-        val prev = backStack.removeLast()
+        val prev = if (backStack.isNotEmpty()) backStack.removeLast() else MobileDestination.Journal
         state = state.copy(destination = prev)
     }
 
@@ -187,7 +217,7 @@ class BrulionMobileController(
         )
         state = state.copy(
             darkTheme = nextDark,
-            statusMessage = if (nextDark) "Theme: Nocny 2" else "Theme: Papier 2",
+            statusMessage = if (nextDark) "Nocny 2" else "Papier 2",
         )
     }
 
@@ -198,7 +228,7 @@ class BrulionMobileController(
                 destination = MobileDestination.Page,
                 drawerOpen = false,
                 inspectorOpen = false,
-                statusMessage = "Resumed unsaved draft: ${cur.title}",
+                statusMessage = cur.title,
             )
             return
         }
@@ -215,7 +245,7 @@ class BrulionMobileController(
     fun openPageImmediate(path: String) {
         val det = engine.readPage(path)
         if (det == null) {
-            state = state.copy(statusMessage = "Page not found: $path")
+            state = state.copy(statusMessage = BrulionMobileI18n.errorMsg(state.locale, "open", path))
             return
         }
         val rawLines = det.content.lines()
@@ -309,7 +339,7 @@ class BrulionMobileController(
         val page = state.activePage ?: return false
         val md = BrulionBlockParser.assembleMarkdown(state.editorTitle, state.editorLines)
         val updated = engine.writePage(page.path, md) ?: run {
-            state = state.copy(statusMessage = "Save failed for ${page.path}")
+            state = state.copy(statusMessage = BrulionMobileI18n.errorMsg(state.locale, "save", page.path))
             return false
         }
         val outline = engine.pageOutline(updated.path)
@@ -320,7 +350,7 @@ class BrulionMobileController(
             activeBacklinks = backlinks,
             activeForwardLinks = forward,
             dirtyPaths = state.dirtyPaths - page.path,
-            statusMessage = "Saved ${updated.title}",
+            statusMessage = "${BrulionMobileI18n.t(state.locale, "editor.saved")} ${BrulionMobileI18n.quote(state.locale, updated.title)}",
         )
         refreshAll()
         return true
@@ -330,7 +360,7 @@ class BrulionMobileController(
         val page = state.activePage ?: return
         state = state.copy(dirtyPaths = state.dirtyPaths - page.path)
         openPageImmediate(page.path)
-        state = state.copy(statusMessage = "Discarded edits")
+        state = state.copy(statusMessage = BrulionMobileI18n.t(state.locale, "editor.discard"))
     }
 
     fun confirmSaveAndLeave() {
@@ -378,13 +408,13 @@ class BrulionMobileController(
     }
 
     private fun createNewPageImmediate() {
-        val title = "Untitled ${newPageSeq++}"
+        val title = "${BrulionMobileI18n.t(state.locale, "common.untitled")} ${newPageSeq++}"
         val path = "Notes/$title.md"
-        val created = engine.createPage(path, "# $title\n\n- Start writing here\n")
+        val created = engine.createPage(path, "# $title\n\n- \n")
         if (created != null) {
             refreshAll()
             openPageImmediate(created.path)
-            state = state.copy(statusMessage = "Created $title")
+            state = state.copy(statusMessage = title)
         }
     }
 

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -61,8 +62,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
@@ -99,15 +102,20 @@ fun BrulionMobileApp(
                 .fillMaxSize()
                 .background(p.ground),
         ) {
-            val isPhone = maxWidth < BrulionMobileMetrics.PhoneMaxExclusive
+            val isPhone = BrulionLayoutClassifier.usesPhoneShell(maxWidth, maxHeight)
             if (isPhone) {
-                PhoneShell(controller = controller, state = state)
+                PhoneShell(
+                    controller = controller,
+                    state = state,
+                    viewportWidth = maxWidth,
+                )
             } else {
                 TabletShell(controller = controller, state = state)
             }
 
             if (state.pendingLeave != null) {
                 UnsavedChangesModal(
+                    locale = state.locale,
                     onSave = controller::confirmSaveAndLeave,
                     onDiscard = controller::confirmDiscardAndLeave,
                     onCancel = controller::cancelPendingLeave,
@@ -121,11 +129,19 @@ fun BrulionMobileApp(
 private fun PhoneShell(
     controller: BrulionMobileController,
     state: MobileUiState,
+    viewportWidth: Dp,
 ) {
     val p = LocalBrulionPalette.current
     val inNoteEditor = state.destination == MobileDestination.Page
+    val leftDrawerWidth = minOf(308.dp, (viewportWidth - 56.dp).coerceAtLeast(240.dp))
+    val inspectorDrawerWidth = minOf(316.dp, (viewportWidth - 56.dp).coerceAtLeast(240.dp))
 
-    Box(modifier = Modifier.fillMaxSize().background(p.ground)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(p.ground)
+            .testTag("phone-shell"),
+    ) {
         Column(modifier = Modifier.fillMaxSize()) {
             PhoneAppBar(controller = controller, state = state)
 
@@ -153,10 +169,13 @@ private fun PhoneShell(
                 onToggleTask = { controller.toggleBlockTask(state.activeLineIdx) },
                 onDiscard = controller::discardCurrentEdits,
                 onSave = { controller.saveCurrentPage() },
-                modifier = Modifier.align(Alignment.BottomCenter),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .imePadding(),
             )
         } else {
             FloatingNavPill(
+                locale = state.locale,
                 current = state.destination,
                 overdueCount = state.overdueTaskCount,
                 onSelect = controller::navigate,
@@ -200,7 +219,8 @@ private fun PhoneShell(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .fillMaxHeight()
-                        .width(308.dp)
+                        .width(leftDrawerWidth)
+                        .testTag("phone-left-drawer")
                         .clickable(enabled = false) {},
                 )
             }
@@ -220,7 +240,8 @@ private fun PhoneShell(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .fillMaxHeight()
-                        .width(316.dp)
+                        .width(inspectorDrawerWidth)
+                        .testTag("phone-inspector-drawer")
                         .clickable(enabled = false) {},
                 )
             }
@@ -234,7 +255,13 @@ private fun TabletShell(
     state: MobileUiState,
 ) {
     val p = LocalBrulionPalette.current
-    Row(modifier = Modifier.fillMaxSize().background(p.ground)) {
+    val loc = state.locale
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(p.ground)
+            .testTag("tablet-shell"),
+    ) {
         // 84 dp Navigation Rail (Layer 0)
         Column(
             modifier = Modifier
@@ -263,6 +290,7 @@ private fun TabletShell(
             (PhonePillDestinations + MobileDestination.AllPages + MobileDestination.Settings).forEach { dest ->
                 val selected = state.destination == dest ||
                     (dest == MobileDestination.AllPages && state.destination == MobileDestination.Page)
+                val destLbl = BrulionMobileI18n.destinationLabel(loc, dest)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -276,15 +304,16 @@ private fun TabletShell(
                 ) {
                     Icon(
                         imageVector = iconForDestination(dest),
-                        contentDescription = dest.label,
+                        contentDescription = destLbl,
                         tint = if (selected) p.coralText else p.inkMuted,
                         modifier = Modifier.size(20.dp),
                     )
                     Text(
-                        text = dest.label,
+                        text = destLbl,
                         color = if (selected) p.coralText else p.inkMuted,
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -299,7 +328,7 @@ private fun TabletShell(
             ) {
                 Icon(
                     imageVector = if (state.darkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                    contentDescription = "Switch theme",
+                    contentDescription = BrulionMobileI18n.t(loc, "appbar.switch_theme"),
                     tint = p.inkMuted,
                 )
             }
@@ -332,9 +361,11 @@ private fun TabletShell(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            "+ New",
+                            BrulionMobileI18n.t(loc, "drawer.new_short"),
                             color = p.ink,
                             style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -375,7 +406,7 @@ private fun TabletShell(
                     }
                 }
             }
-            CryptoTcbCompactPill(report = state.cryptoTcb)
+            CryptoTcbCompactPill(locale = loc, report = state.cryptoTcb)
         }
 
         // Main Ground work area with top bar, editor Save/Discard toolbar, and Inspector overlay
@@ -393,13 +424,17 @@ private fun TabletShell(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         val title = if (inNoteEditor) {
-                            state.editorTitle.ifBlank { state.activePage?.title ?: "Note" }
+                            state.editorTitle.ifBlank { state.activePage?.title ?: BrulionMobileI18n.t(loc, "nav.note") }
                         } else {
-                            state.destination.label
+                            BrulionMobileI18n.destinationLabel(loc, state.destination)
                         }
                         Text(title, color = p.ink, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (inNoteEditor && state.isCurrentPageDirty) {
-                            Text("Unsaved edits", color = p.coralText, style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                BrulionMobileI18n.t(loc, "appbar.unsaved_edits"),
+                                color = p.coralText,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
                         }
                     }
                     IconButton(
@@ -411,7 +446,7 @@ private fun TabletShell(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Info,
-                            contentDescription = "Inspector",
+                            contentDescription = BrulionMobileI18n.t(loc, "appbar.inspector"),
                             tint = if (state.inspectorOpen) p.coralText else p.inkMuted,
                         )
                     }
@@ -432,7 +467,9 @@ private fun TabletShell(
                     onToggleTask = { controller.toggleBlockTask(state.activeLineIdx) },
                     onDiscard = controller::discardCurrentEdits,
                     onSave = { controller.saveCurrentPage() },
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .imePadding(),
                 )
             }
 
@@ -450,6 +487,7 @@ private fun TabletShell(
                             .align(Alignment.CenterEnd)
                             .fillMaxHeight()
                             .width(316.dp)
+                            .testTag("phone-inspector-drawer")
                             .clickable(enabled = false) {},
                     )
                 }
@@ -464,6 +502,7 @@ private fun PhoneAppBar(
     state: MobileUiState,
 ) {
     val p = LocalBrulionPalette.current
+    val loc = state.locale
     val inNote = state.destination == MobileDestination.Page
 
     Row(
@@ -471,7 +510,8 @@ private fun PhoneAppBar(
             .fillMaxWidth()
             .height(BrulionMobileMetrics.AppBarHeight)
             .background(p.layer1)
-            .padding(horizontal = 6.dp),
+            .padding(horizontal = 6.dp)
+            .testTag("phone-app-bar"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(
@@ -489,16 +529,15 @@ private fun PhoneAppBar(
         ) {
             Icon(
                 imageVector = if (inNote) Icons.AutoMirrored.Outlined.ArrowBack else Icons.Outlined.Menu,
-                contentDescription = if (inNote) "Back" else "Menu",
+                contentDescription = if (inNote) BrulionMobileI18n.t(loc, "appbar.back") else BrulionMobileI18n.t(loc, "appbar.menu"),
                 tint = p.ink,
             )
         }
 
         Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
             val title = when (state.destination) {
-                MobileDestination.Journal -> "Journal"
-                MobileDestination.Page -> state.editorTitle.ifBlank { state.activePage?.title ?: "Note" }
-                else -> state.destination.label
+                MobileDestination.Page -> state.editorTitle.ifBlank { state.activePage?.title ?: BrulionMobileI18n.t(loc, "nav.note") }
+                else -> BrulionMobileI18n.destinationLabel(loc, state.destination)
             }
             Text(
                 text = title,
@@ -509,9 +548,11 @@ private fun PhoneAppBar(
             )
             if (inNote && state.isCurrentPageDirty) {
                 Text(
-                    text = "Unsaved edits",
+                    text = BrulionMobileI18n.t(loc, "appbar.unsaved_edits"),
                     color = p.coralText,
                     style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -526,6 +567,8 @@ private fun PhoneAppBar(
                     text = state.nextReminderTime,
                     color = p.amber,
                     style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                 )
             }
@@ -540,7 +583,7 @@ private fun PhoneAppBar(
         ) {
             Icon(
                 imageVector = if (state.darkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                contentDescription = "Switch theme",
+                contentDescription = BrulionMobileI18n.t(loc, "appbar.switch_theme"),
                 tint = p.inkMuted,
             )
         }
@@ -554,7 +597,7 @@ private fun PhoneAppBar(
         ) {
             Icon(
                 imageVector = Icons.Outlined.Info,
-                contentDescription = "Inspector",
+                contentDescription = BrulionMobileI18n.t(loc, "appbar.inspector"),
                 tint = p.inkMuted,
             )
         }
@@ -568,6 +611,7 @@ private fun PhoneAppBar(
  */
 @Composable
 private fun FloatingNavPill(
+    locale: MobileLocale,
     current: MobileDestination,
     overdueCount: Int,
     onSelect: (MobileDestination) -> Unit,
@@ -578,7 +622,8 @@ private fun FloatingNavPill(
         modifier = modifier
             .fillMaxWidth()
             .height(BrulionMobileMetrics.NavPillHeight)
-            .shadow(elevation = 12.dp, shape = CircleShape),
+            .shadow(elevation = 12.dp, shape = CircleShape)
+            .testTag("floating-nav-pill"),
         shape = CircleShape,
         color = if (p.dark) p.layer2 else p.layer3,
     ) {
@@ -593,6 +638,7 @@ private fun FloatingNavPill(
                 val selected = current == dest
                 val bg = if (selected) p.layer4 else androidx.compose.ui.graphics.Color.Transparent
                 val fg = if (selected) p.coralText else p.inkMuted
+                val lbl = BrulionMobileI18n.destinationLabel(locale, dest)
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -610,7 +656,7 @@ private fun FloatingNavPill(
                         Box {
                             Icon(
                                 imageVector = iconForDestination(dest),
-                                contentDescription = dest.label,
+                                contentDescription = lbl,
                                 tint = fg,
                                 modifier = Modifier.size(20.dp),
                             )
@@ -634,10 +680,12 @@ private fun FloatingNavPill(
                         }
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = dest.label,
+                            text = lbl,
                             color = fg,
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -654,6 +702,7 @@ private fun PhoneLeftDrawer(
     modifier: Modifier = Modifier,
 ) {
     val p = LocalBrulionPalette.current
+    val loc = state.locale
     Column(
         modifier = modifier
             .background(p.layer1)
@@ -665,9 +714,10 @@ private fun PhoneLeftDrawer(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
+                modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -680,12 +730,20 @@ private fun PhoneLeftDrawer(
                 ) {
                     Text("B", color = p.onCoral, fontWeight = FontWeight.Bold)
                 }
-                Column {
-                    Text(state.vaultName, color = p.ink, style = MaterialTheme.typography.titleMedium)
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "${state.pages.size} pages · rev ${state.persistenceRev}",
+                        state.vaultName,
+                        color = p.ink,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "${BrulionMobileI18n.tp(loc, "pages", state.pages.size)} · rev ${state.persistenceRev}",
                         color = p.inkFaint,
                         style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -697,12 +755,23 @@ private fun PhoneLeftDrawer(
                     .clickable { controller.createNewPage() },
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(Icons.Outlined.Add, contentDescription = "New page", tint = p.onCoral, modifier = Modifier.size(16.dp))
-                    Text("New", color = p.onCoral, style = MaterialTheme.typography.labelMedium)
+                    Icon(
+                        Icons.Outlined.Add,
+                        contentDescription = BrulionMobileI18n.t(loc, "drawer.new_page"),
+                        tint = p.onCoral,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        BrulionMobileI18n.t(loc, "drawer.new"),
+                        color = p.onCoral,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
         }
@@ -734,9 +803,11 @@ private fun PhoneLeftDrawer(
                         modifier = Modifier.size(21.dp),
                     )
                     Text(
-                        text = dest.label,
+                        text = BrulionMobileI18n.destinationLabel(loc, dest),
                         color = if (selected) p.coralText else p.ink,
                         style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -748,7 +819,7 @@ private fun PhoneLeftDrawer(
             )
 
             Text(
-                text = "Pages",
+                text = BrulionMobileI18n.t(loc, "drawer.pages"),
                 color = p.inkMuted,
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -793,7 +864,7 @@ private fun PhoneLeftDrawer(
             }
         }
 
-        // Fixed footer row: Sync · Theme · Settings (`docs/REDESIGN.md` "Drawer (phone)")
+        // Fixed footer row: E2EE · Theme · Settings (`docs/REDESIGN.md` "Drawer (phone)")
         HorizontalDivider(color = p.borderSubtle)
         Row(
             modifier = Modifier
@@ -804,7 +875,11 @@ private fun PhoneLeftDrawer(
         ) {
             DrawerFooterAction(
                 icon = Icons.Outlined.Lock,
-                label = if (state.cryptoTcb.bloodFailClosedVerified && state.cryptoTcb.rustFfiAvailable) "E2EE OK" else "Sync",
+                label = if (state.cryptoTcb.bloodFailClosedVerified && state.cryptoTcb.rustFfiAvailable) {
+                    BrulionMobileI18n.t(loc, "drawer.e2ee_ok")
+                } else {
+                    BrulionMobileI18n.t(loc, "drawer.e2ee_check")
+                },
                 tint = if (state.cryptoTcb.bloodFailClosedVerified) p.green else p.amber,
                 onClick = controller::verifyCryptoTcb,
             )
@@ -816,7 +891,7 @@ private fun PhoneLeftDrawer(
             )
             DrawerFooterAction(
                 icon = Icons.Outlined.Settings,
-                label = "Settings",
+                label = BrulionMobileI18n.t(loc, "nav.settings"),
                 tint = p.inkMuted,
                 onClick = { controller.navigate(MobileDestination.Settings) },
             )
@@ -834,15 +909,22 @@ private fun DrawerFooterAction(
     val p = LocalBrulionPalette.current
     Column(
         modifier = Modifier
-            .defaultMinSize(minWidth = 72.dp, minHeight = BrulionMobileMetrics.ComfortableTouchTarget)
+            .defaultMinSize(minWidth = 68.dp, minHeight = BrulionMobileMetrics.ComfortableTouchTarget)
             .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusSm))
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 6.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(19.dp))
-        Text(label, color = p.inkMuted, style = MaterialTheme.typography.labelSmall)
+        Text(
+            label,
+            color = p.inkMuted,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -853,6 +935,7 @@ private fun PhoneInspectorDrawer(
     modifier: Modifier = Modifier,
 ) {
     val p = LocalBrulionPalette.current
+    val loc = state.locale
     Column(
         modifier = modifier
             .background(p.layer2)
@@ -864,7 +947,7 @@ private fun PhoneInspectorDrawer(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text("Inspector", color = p.ink, style = MaterialTheme.typography.titleMedium)
+            Text(BrulionMobileI18n.t(loc, "insp.title"), color = p.ink, style = MaterialTheme.typography.titleMedium)
             IconButton(
                 onClick = { controller.setInspectorOpen(false) },
                 modifier = Modifier.defaultMinSize(
@@ -872,7 +955,11 @@ private fun PhoneInspectorDrawer(
                     minHeight = BrulionMobileMetrics.MinTouchTarget,
                 ),
             ) {
-                Icon(Icons.Outlined.Close, contentDescription = "Close inspector", tint = p.inkMuted)
+                Icon(
+                    Icons.Outlined.Close,
+                    contentDescription = BrulionMobileI18n.t(loc, "insp.close"),
+                    tint = p.inkMuted,
+                )
             }
         }
 
@@ -897,9 +984,12 @@ private fun PhoneInspectorDrawer(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        tab.label,
+                        BrulionMobileI18n.inspectorTabLabel(loc, tab),
                         color = if (sel) p.ink else p.inkMuted,
                         style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -911,9 +1001,9 @@ private fun PhoneInspectorDrawer(
         ) {
             when (state.inspectorTab) {
                 MobileInspectorTab.Outline -> {
-                    Text("Headings", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+                    Text(BrulionMobileI18n.t(loc, "insp.headings"), color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
                     if (state.activeOutline.isEmpty()) {
-                        Text("Open a page to inspect headings.", color = p.inkMuted, style = MaterialTheme.typography.bodyMedium)
+                        Text(BrulionMobileI18n.t(loc, "insp.open_page_headings"), color = p.inkMuted, style = MaterialTheme.typography.bodyMedium)
                     } else {
                         state.activeOutline.forEach { h ->
                             val targetIdx = (h.line - 2).coerceAtLeast(0)
@@ -940,9 +1030,13 @@ private fun PhoneInspectorDrawer(
                     }
                 }
                 MobileInspectorTab.Links -> {
-                    Text("Backlinks (${state.activeBacklinks.size})", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        "${BrulionMobileI18n.t(loc, "insp.backlinks")} (${state.activeBacklinks.size})",
+                        color = p.inkMuted,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                     if (state.activeBacklinks.isEmpty()) {
-                        Text("No incoming links yet.", color = p.inkFaint, style = MaterialTheme.typography.bodyMedium)
+                        Text(BrulionMobileI18n.t(loc, "insp.no_backlinks"), color = p.inkFaint, style = MaterialTheme.typography.bodyMedium)
                     } else {
                         state.activeBacklinks.forEach { bl ->
                             Box(
@@ -964,9 +1058,13 @@ private fun PhoneInspectorDrawer(
                         }
                     }
                     Spacer(Modifier.height(4.dp))
-                    Text("Outgoing (${state.activeForwardLinks.size})", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        "${BrulionMobileI18n.t(loc, "insp.outgoing")} (${state.activeForwardLinks.size})",
+                        color = p.inkMuted,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                     if (state.activeForwardLinks.isEmpty()) {
-                        Text("No outgoing links on this page.", color = p.inkFaint, style = MaterialTheme.typography.bodyMedium)
+                        Text(BrulionMobileI18n.t(loc, "insp.no_outgoing"), color = p.inkFaint, style = MaterialTheme.typography.bodyMedium)
                     } else {
                         state.activeForwardLinks.forEach { fl ->
                             Box(
@@ -989,7 +1087,11 @@ private fun PhoneInspectorDrawer(
                     }
                 }
                 MobileInspectorTab.Day -> {
-                    Text("Open tasks (${state.openTaskCount})", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        "${BrulionMobileI18n.t(loc, "insp.open_tasks")} (${state.openTaskCount})",
+                        color = p.inkMuted,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                     state.tasks.filter { !it.done }.take(6).forEach { task ->
                         Column(
                             modifier = Modifier
@@ -1002,9 +1104,17 @@ private fun PhoneInspectorDrawer(
                         ) {
                             Text(task.text, color = p.ink, style = MaterialTheme.typography.bodyMedium)
                             if (task.overdue) {
-                                Text("${task.due} · overdue", color = p.crimsonText, style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    "${task.due} · ${BrulionMobileI18n.t(loc, "tasks.overdue_chip")}",
+                                    color = p.crimsonText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
                             } else if (task.hasReminder) {
-                                Text("Reminder ${task.reminderTime}", color = p.amber, style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    "${BrulionMobileI18n.t(loc, "insp.reminder_prefix")} ${task.reminderTime}",
+                                    color = p.amber,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
                             }
                         }
                     }
@@ -1012,7 +1122,7 @@ private fun PhoneInspectorDrawer(
             }
         }
 
-        CryptoTcbCompactPill(report = state.cryptoTcb)
+        CryptoTcbCompactPill(locale = loc, report = state.cryptoTcb)
     }
 }
 
@@ -1062,6 +1172,7 @@ private fun ActiveDestinationContent(
             state = state,
             bottomInsetPadding = bottomInsetPadding,
             onToggleTheme = controller::toggleTheme,
+            onSelectLocale = controller::setLocale,
             onReverifyTcb = controller::verifyCryptoTcb,
         )
         else -> SecondaryDestinationOverview(
@@ -1132,6 +1243,7 @@ private fun JournalStreamScreen(
     onCaptureSubmit: () -> Unit,
 ) {
     val p = LocalBrulionPalette.current
+    val loc = state.locale
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(p.ground),
         contentPadding = PaddingValues(start = 10.dp, end = 20.dp, top = 16.dp, bottom = bottomInsetPadding),
@@ -1145,13 +1257,16 @@ private fun JournalStreamScreen(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "${state.journalDays.size} days with notes · ${state.openTaskCount} open tasks",
+                        "${BrulionMobileI18n.tp(loc, "days_with_notes", state.journalDays.size)} · ${BrulionMobileI18n.tp(loc, "open_tasks", state.openTaskCount)}",
                         color = p.inkMuted,
                         style = MaterialTheme.typography.labelMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                     if (state.cryptoTcb.bloodFailClosedVerified && state.cryptoTcb.rustFfiAvailable) {
                         Surface(shape = CircleShape, color = p.greenTint) {
@@ -1159,6 +1274,8 @@ private fun JournalStreamScreen(
                                 "E2EE",
                                 color = p.green,
                                 style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                             )
                         }
@@ -1184,7 +1301,13 @@ private fun JournalStreamScreen(
                         modifier = Modifier.weight(1f),
                         decorationBox = { inner ->
                             if (state.captureInput.isEmpty()) {
-                                Text("Quick capture to today...", color = p.inkFaint, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    BrulionMobileI18n.t(loc, "journal.capture_placeholder"),
+                                    color = p.inkFaint,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                             inner()
                         },
@@ -1196,11 +1319,13 @@ private fun JournalStreamScreen(
                             .defaultMinSize(minWidth = BrulionMobileMetrics.MinTouchTarget, minHeight = BrulionMobileMetrics.MinTouchTarget)
                             .clickable(onClick = onCaptureSubmit),
                     ) {
-                        Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
                             Text(
-                                "Add",
+                                BrulionMobileI18n.t(loc, "journal.add"),
                                 color = p.onCoral,
                                 style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false,
                             )
                         }
                     }
@@ -1223,7 +1348,7 @@ private fun JournalStreamScreen(
                         .fillMaxWidth()
                         .padding(start = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Column(
                         modifier = Modifier
@@ -1235,7 +1360,13 @@ private fun JournalStreamScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(day.eyebrow, color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                day.eyebrow,
+                                color = p.inkMuted,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                             if (day.badge.isNotEmpty()) {
                                 Surface(
                                     shape = CircleShape,
@@ -1245,6 +1376,8 @@ private fun JournalStreamScreen(
                                         day.badge,
                                         color = if (day.isToday) p.onCoral else p.inkMuted,
                                         style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                     )
                                 }
@@ -1263,7 +1396,13 @@ private fun JournalStreamScreen(
                             modifier = Modifier.padding(horizontal = 12.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text("Edit", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                BrulionMobileI18n.t(loc, "journal.edit"),
+                                color = p.inkMuted,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     }
                 }
@@ -1325,9 +1464,11 @@ private fun JournalStreamScreen(
                                     }
                                     Surface(shape = CircleShape, color = bg) {
                                         Text(
-                                            text = blk.tickLabel,
+                                            text = BrulionMobileI18n.tickLabel(loc, blk.tick, blk.tickLabel),
                                             color = fg,
                                             style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            softWrap = false,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                         )
                                     }
@@ -1351,10 +1492,11 @@ private fun NoteEditorScreen(
     onToggleBlockTask: (Int) -> Unit,
 ) {
     val p = LocalBrulionPalette.current
+    val loc = state.locale
     val page = state.activePage
     if (page == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("No note selected", color = p.inkMuted)
+            Text(BrulionMobileI18n.t(loc, "editor.no_note"), color = p.inkMuted)
         }
         return
     }
@@ -1384,10 +1526,11 @@ private fun NoteEditorScreen(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "${page.linkCount} links · ${page.taskCount} tasks",
+                        "${BrulionMobileI18n.tp(loc, "links", page.linkCount)} · ${BrulionMobileI18n.tp(loc, "tasks", page.taskCount)}",
                         color = p.inkMuted,
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
+                        softWrap = false,
                     )
                 }
 
@@ -1398,7 +1541,7 @@ private fun NoteEditorScreen(
                         onValueChange = onEditTitle,
                         textStyle = MaterialTheme.typography.headlineMedium.copy(color = p.ink),
                         cursorBrush = SolidColor(p.coral),
-                        singleLine = true,
+                        maxLines = 2,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(6.dp))
@@ -1423,6 +1566,7 @@ private fun NoteEditorScreen(
                                     color = p.violet,
                                     style = MaterialTheme.typography.labelMedium,
                                     maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                                 )
                             }
@@ -1516,9 +1660,11 @@ private fun NoteEditorScreen(
                                     }
                                     Surface(shape = CircleShape, color = bg) {
                                         Text(
-                                            text = blk.tickLabel,
+                                            text = BrulionMobileI18n.tickLabel(loc, blk.tick, blk.tickLabel),
                                             color = fg,
                                             style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            softWrap = false,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                         )
                                     }
@@ -1543,19 +1689,22 @@ private fun EditorBottomToolbar(
     modifier: Modifier = Modifier,
 ) {
     val p = LocalBrulionPalette.current
+    val loc = state.locale
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("editor-bottom-toolbar"),
         color = p.layer2,
         shadowElevation = 8.dp,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Surface(
                     shape = RoundedCornerShape(BrulionMobileMetrics.RadiusMd),
                     color = p.layer3,
@@ -1563,8 +1712,14 @@ private fun EditorBottomToolbar(
                         .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
                         .clickable(onClick = onAddBlock),
                 ) {
-                    Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                        Text("+ Block", color = p.ink, style = MaterialTheme.typography.labelMedium)
+                    Box(Modifier.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            BrulionMobileI18n.t(loc, "editor.add_block"),
+                            color = p.ink,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
                 Surface(
@@ -1574,13 +1729,19 @@ private fun EditorBottomToolbar(
                         .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
                         .clickable(onClick = onToggleTask),
                 ) {
-                    Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                        Text("Task", color = p.ink, style = MaterialTheme.typography.labelMedium)
+                    Box(Modifier.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            BrulionMobileI18n.t(loc, "editor.task"),
+                            color = p.ink,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (state.isCurrentPageDirty) {
                     Surface(
                         shape = RoundedCornerShape(BrulionMobileMetrics.RadiusMd),
@@ -1589,8 +1750,14 @@ private fun EditorBottomToolbar(
                             .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
                             .clickable(onClick = onDiscard),
                     ) {
-                        Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                            Text("Discard", color = p.crimsonText, style = MaterialTheme.typography.labelMedium)
+                        Box(Modifier.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+                            Text(
+                                BrulionMobileI18n.t(loc, "editor.discard"),
+                                color = p.crimsonText,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     }
                 }
@@ -1601,11 +1768,13 @@ private fun EditorBottomToolbar(
                         .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
                         .clickable(onClick = onSave),
                 ) {
-                    Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
                         Text(
-                            if (state.isCurrentPageDirty) "Save" else "Saved",
+                            if (state.isCurrentPageDirty) BrulionMobileI18n.t(loc, "editor.save") else BrulionMobileI18n.t(loc, "editor.saved"),
                             color = if (state.isCurrentPageDirty) p.onCoral else p.inkMuted,
                             style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -1623,6 +1792,7 @@ private fun AllPagesScreen(
     onCreateNew: () -> Unit,
 ) {
     val p = LocalBrulionPalette.current
+    val loc = state.locale
     val filtered = state.pages.filter {
         val q = state.pageFilter.trim()
         q.isEmpty() || it.title.contains(q, ignoreCase = true) || it.path.contains(q, ignoreCase = true)
@@ -1657,7 +1827,13 @@ private fun AllPagesScreen(
                         modifier = Modifier.fillMaxWidth(),
                         decorationBox = { inner ->
                             if (state.pageFilter.isEmpty()) {
-                                Text("Filter pages...", color = p.inkFaint, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    BrulionMobileI18n.t(loc, "pages.filter_placeholder"),
+                                    color = p.inkFaint,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                             inner()
                         },
@@ -1671,7 +1847,13 @@ private fun AllPagesScreen(
                         .clickable(onClick = onCreateNew),
                 ) {
                     Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                        Text("+ New", color = p.onCoral, style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            BrulionMobileI18n.t(loc, "drawer.new_short"),
+                            color = p.onCoral,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
             }
@@ -1693,10 +1875,13 @@ private fun AllPagesScreen(
                     Text(pg.title, color = p.ink, style = MaterialTheme.typography.titleMedium)
                     Text(pg.path, color = p.inkFaint, style = MaterialTheme.typography.labelSmall)
                 }
+                Spacer(Modifier.width(8.dp))
                 Text(
-                    "${pg.wordCount}w · ${pg.taskCount}t",
+                    "${BrulionMobileI18n.tp(loc, "words", pg.wordCount)} · ${BrulionMobileI18n.tp(loc, "tasks", pg.taskCount)}",
                     color = p.inkMuted,
                     style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -1711,6 +1896,7 @@ private fun TasksScreen(
     onToggleShowCompleted: () -> Unit,
 ) {
     val p = LocalBrulionPalette.current
+    val loc = state.locale
     val overdueTasks = state.tasks.filter { !it.done && it.overdue }
     val activeTasks = state.tasks.filter { !it.done && !it.overdue }
     val doneTasks = state.tasks.filter { it.done }
@@ -1723,13 +1909,15 @@ private fun TasksScreen(
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "${state.openTaskCount} open · ${state.overdueTaskCount} overdue",
+                    "${state.openTaskCount} ${BrulionMobileI18n.t(loc, "tasks.open_suffix")} · ${state.overdueTaskCount} ${BrulionMobileI18n.t(loc, "tasks.overdue_chip")}",
                     color = if (state.overdueTaskCount > 0) p.crimsonText else p.inkMuted,
                     style = MaterialTheme.typography.labelMedium,
+                    maxLines = 2,
+                    modifier = Modifier.weight(1f),
                 )
                 Surface(
                     shape = CircleShape,
@@ -1738,11 +1926,17 @@ private fun TasksScreen(
                         .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
                         .clickable(onClick = onToggleShowCompleted),
                 ) {
-                    Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
                         Text(
-                            if (state.showCompletedTasks) "Hide done" else "Show done (${doneTasks.size})",
+                            if (state.showCompletedTasks) {
+                                BrulionMobileI18n.t(loc, "tasks.hide_done")
+                            } else {
+                                "${BrulionMobileI18n.t(loc, "tasks.show_done")} (${doneTasks.size})"
+                            },
                             color = p.ink,
                             style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -1751,28 +1945,40 @@ private fun TasksScreen(
 
         if (overdueTasks.isNotEmpty()) {
             item {
-                Text("Overdue (${overdueTasks.size})", color = p.crimsonText, style = MaterialTheme.typography.labelMedium)
+                Text(
+                    "${BrulionMobileI18n.t(loc, "tasks.overdue")} (${overdueTasks.size})",
+                    color = p.crimsonText,
+                    style = MaterialTheme.typography.labelMedium,
+                )
             }
             items(overdueTasks) { t ->
-                MobileTaskRowCard(t = t, onToggleTask = onToggleTask)
+                MobileTaskRowCard(locale = loc, t = t, onToggleTask = onToggleTask)
             }
         }
 
         if (activeTasks.isNotEmpty()) {
             item {
-                Text("Active (${activeTasks.size})", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+                Text(
+                    "${BrulionMobileI18n.t(loc, "tasks.active")} (${activeTasks.size})",
+                    color = p.inkMuted,
+                    style = MaterialTheme.typography.labelMedium,
+                )
             }
             items(activeTasks) { t ->
-                MobileTaskRowCard(t = t, onToggleTask = onToggleTask)
+                MobileTaskRowCard(locale = loc, t = t, onToggleTask = onToggleTask)
             }
         }
 
         if (state.showCompletedTasks && doneTasks.isNotEmpty()) {
             item {
-                Text("Completed (${doneTasks.size})", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+                Text(
+                    "${BrulionMobileI18n.t(loc, "tasks.completed")} (${doneTasks.size})",
+                    color = p.inkMuted,
+                    style = MaterialTheme.typography.labelMedium,
+                )
             }
             items(doneTasks) { t ->
-                MobileTaskRowCard(t = t, onToggleTask = onToggleTask)
+                MobileTaskRowCard(locale = loc, t = t, onToggleTask = onToggleTask)
             }
         }
     }
@@ -1780,6 +1986,7 @@ private fun TasksScreen(
 
 @Composable
 private fun MobileTaskRowCard(
+    locale: MobileLocale,
     t: TaskItem,
     onToggleTask: (String, Int) -> Unit,
 ) {
@@ -1818,13 +2025,21 @@ private fun MobileTaskRowCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(t.pageTitle, color = p.inkFaint, style = MaterialTheme.typography.labelSmall)
+                Text(
+                    t.pageTitle,
+                    color = p.inkFaint,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 if (t.overdue) {
                     Surface(shape = CircleShape, color = p.crimsonTint) {
                         Text(
-                            "${t.due} · overdue",
+                            "${t.due} · ${BrulionMobileI18n.t(locale, "tasks.overdue_chip")}",
                             color = p.crimsonText,
                             style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         )
                     }
@@ -1834,9 +2049,11 @@ private fun MobileTaskRowCard(
                 if (t.hasReminder && !t.done) {
                     Surface(shape = CircleShape, color = p.amberTint) {
                         Text(
-                            t.reminderTime,
+                            if (t.reminderTime == "alarm") BrulionMobileI18n.t(locale, "tasks.alarm_label") else t.reminderTime,
                             color = p.amber,
                             style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         )
                     }
@@ -1854,6 +2071,7 @@ private fun SearchScreen(
     onOpenPage: (String) -> Unit,
 ) {
     val p = LocalBrulionPalette.current
+    val loc = state.locale
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(p.ground),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = bottomInsetPadding),
@@ -1878,7 +2096,13 @@ private fun SearchScreen(
                     modifier = Modifier.fillMaxWidth(),
                     decorationBox = { inner ->
                         if (state.searchQuery.isEmpty()) {
-                            Text("Search pages and blocks...", color = p.inkFaint, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                BrulionMobileI18n.t(loc, "search.placeholder"),
+                                color = p.inkFaint,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                         inner()
                     },
@@ -1889,7 +2113,11 @@ private fun SearchScreen(
         if (state.searchHits.isEmpty()) {
             item {
                 Text(
-                    if (state.searchQuery.isBlank()) "Type a keyword to search across all notes." else "No results for \"${state.searchQuery}\".",
+                    if (state.searchQuery.isBlank()) {
+                        BrulionMobileI18n.t(loc, "search.empty_prompt")
+                    } else {
+                        BrulionMobileI18n.noResultsFor(loc, state.searchQuery)
+                    },
                     color = p.inkMuted,
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(top = 8.dp),
@@ -1920,9 +2148,11 @@ private fun SettingsScreen(
     state: MobileUiState,
     bottomInsetPadding: androidx.compose.ui.unit.Dp,
     onToggleTheme: () -> Unit,
+    onSelectLocale: (MobileLocale) -> Unit,
     onReverifyTcb: () -> Unit,
 ) {
     val p = LocalBrulionPalette.current
+    val loc = state.locale
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1930,6 +2160,7 @@ private fun SettingsScreen(
             .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = bottomInsetPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // Appearance toggle
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1941,12 +2172,53 @@ private fun SettingsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Nocny 2 (Dark)", color = p.ink, style = MaterialTheme.typography.titleMedium)
-                Text("Off switches to Papier 2 (Light)", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+                Text(BrulionMobileI18n.t(loc, "settings.dark_title"), color = p.ink, style = MaterialTheme.typography.titleMedium)
+                Text(BrulionMobileI18n.t(loc, "settings.dark_subtitle"), color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
             }
             Switch(checked = state.darkTheme, onCheckedChange = { onToggleTheme() })
         }
 
+        // Language selector (EN · PL · DE)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
+                .background(p.layer2)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(BrulionMobileI18n.t(loc, "settings.language"), color = p.ink, style = MaterialTheme.typography.titleMedium)
+            Text(BrulionMobileI18n.t(loc, "settings.language_desc"), color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MobileLocale.entries.forEach { option ->
+                    val selected = loc == option
+                    Surface(
+                        shape = RoundedCornerShape(BrulionMobileMetrics.RadiusSm),
+                        color = if (selected) p.coral else p.layer3,
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
+                            .clickable { onSelectLocale(option) },
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                            Text(
+                                option.nativeLabel,
+                                color = if (selected) p.onCoral else p.ink,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Audited E2EE & TLS boundary card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1955,7 +2227,7 @@ private fun SettingsScreen(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text("Audited E2EE & TLS Boundary", color = p.ink, style = MaterialTheme.typography.titleMedium)
+            Text(BrulionMobileI18n.t(loc, "settings.tcb_title"), color = p.ink, style = MaterialTheme.typography.titleMedium)
             Text(
                 state.cryptoTcb.detail,
                 color = if (state.cryptoTcb.bloodFailClosedVerified && state.cryptoTcb.rustFfiAvailable) p.green else p.crimsonText,
@@ -1974,7 +2246,13 @@ private fun SettingsScreen(
                     .clickable(onClick = onReverifyTcb),
             ) {
                 Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                    Text("Verify Rust E2EE FFI", color = p.ink, style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        BrulionMobileI18n.t(loc, "settings.verify_ffi"),
+                        color = p.ink,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
         }
@@ -1989,6 +2267,7 @@ private fun SecondaryDestinationOverview(
     onOpenPage: (String) -> Unit,
 ) {
     val p = LocalBrulionPalette.current
+    val loc = state.locale
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(p.ground),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = bottomInsetPadding),
@@ -2009,12 +2288,14 @@ private fun SecondaryDestinationOverview(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text("Agents · MCP & ACP", color = p.ink, style = MaterialTheme.typography.titleMedium)
+                            Text(BrulionMobileI18n.t(loc, "agents.header"), color = p.ink, style = MaterialTheme.typography.titleMedium)
                             Surface(shape = CircleShape, color = p.violetTint) {
                                 Text(
-                                    "Phase 1",
+                                    BrulionMobileI18n.t(loc, "agents.phase1"),
                                     color = p.violet,
                                     style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                 )
                             }
@@ -2025,7 +2306,7 @@ private fun SecondaryDestinationOverview(
                             style = MaterialTheme.typography.labelSmall,
                         )
                         Text(
-                            "Live notebook agent notes below; interactive Code threads arrive in Phase 2.",
+                            BrulionMobileI18n.t(loc, "agents.phase2_note"),
                             color = p.inkMuted,
                             style = MaterialTheme.typography.bodyMedium,
                         )
@@ -2035,11 +2316,15 @@ private fun SecondaryDestinationOverview(
                     day.blocks.filter { it.tick == MarginTickKind.Agent }.map { blk -> Triple(day.path, day.heading, blk.displayText) }
                 }
                 item {
-                    Text("Agent activity (${agentBlocks.size})", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        "${BrulionMobileI18n.t(loc, "agents.activity")} (${agentBlocks.size})",
+                        color = p.inkMuted,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                 }
                 if (agentBlocks.isEmpty()) {
                     item {
-                        Text("No #agent blocks found in the vault yet.", color = p.inkFaint, style = MaterialTheme.typography.bodyMedium)
+                        Text(BrulionMobileI18n.t(loc, "agents.empty"), color = p.inkFaint, style = MaterialTheme.typography.bodyMedium)
                     }
                 } else {
                     items(agentBlocks) { (path, heading, text) ->
@@ -2057,12 +2342,14 @@ private fun SecondaryDestinationOverview(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(heading, color = p.ink, style = MaterialTheme.typography.titleMedium)
+                                Text(heading, color = p.ink, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                                 Surface(shape = CircleShape, color = p.violetTint) {
                                     Text(
-                                        "agent",
+                                        BrulionMobileI18n.t(loc, "agents.tag"),
                                         color = p.violet,
                                         style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                     )
                                 }
@@ -2082,7 +2369,11 @@ private fun SecondaryDestinationOverview(
                 }
                 val sortedTags = tagMap.entries.sortedByDescending { it.value.size }
                 item {
-                    Text("${sortedTags.size} tags across ${state.pages.size} notes", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        BrulionMobileI18n.tagsAcrossNotes(loc, sortedTags.size, state.pages.size),
+                        color = p.inkMuted,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                 }
                 items(sortedTags) { (tag, pagesForTag) ->
                     Column(
@@ -2104,11 +2395,13 @@ private fun SecondaryDestinationOverview(
                                     "#$tag",
                                     color = p.violet,
                                     style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                                 )
                             }
                             Text(
-                                if (pagesForTag.size == 1) "1 note" else "${pagesForTag.size} notes",
+                                BrulionMobileI18n.tp(loc, "notes", pagesForTag.size),
                                 color = p.inkMuted,
                                 style = MaterialTheme.typography.labelSmall,
                             )
@@ -2123,11 +2416,15 @@ private fun SecondaryDestinationOverview(
             }
             MobileDestination.Calendar -> {
                 item {
-                    Text("Journal dates (${state.journalDays.size})", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        "${BrulionMobileI18n.t(loc, "calendar.journal_dates")} (${state.journalDays.size})",
+                        color = p.inkMuted,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                 }
                 items(state.journalDays) { day ->
-                    val wordLbl = if (day.wordCount == 1) "1 word" else "${day.wordCount} words"
-                    val taskLbl = if (day.taskCount == 1) "1 task" else "${day.taskCount} tasks"
+                    val wordLbl = BrulionMobileI18n.tp(loc, "words", day.wordCount)
+                    val taskLbl = BrulionMobileI18n.tp(loc, "tasks", day.taskCount)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2139,13 +2436,21 @@ private fun SecondaryDestinationOverview(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(day.heading, color = p.ink, style = MaterialTheme.typography.titleMedium)
                             Text("${day.date} · $wordLbl · $taskLbl", color = p.inkMuted, style = MaterialTheme.typography.labelSmall)
                         }
                         if (day.isToday) {
+                            Spacer(Modifier.width(8.dp))
                             Surface(shape = CircleShape, color = p.coral) {
-                                Text("Today", color = p.onCoral, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                                Text(
+                                    BrulionMobileI18n.t(loc, "journal.today"),
+                                    color = p.onCoral,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
                             }
                         }
                     }
@@ -2153,12 +2458,16 @@ private fun SecondaryDestinationOverview(
                 val scheduled = state.tasks.filter { !it.done && it.due.isNotEmpty() }.sortedBy { it.due }
                 if (scheduled.isNotEmpty()) {
                     item {
-                        Text("Scheduled deadlines (${scheduled.size})", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            "${BrulionMobileI18n.t(loc, "calendar.deadlines")} (${scheduled.size})",
+                            color = p.inkMuted,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
                     }
                     items(scheduled) { t ->
-                        val sourceLabel = if (t.pageTitle == t.due) "Journal" else t.pageTitle
+                        val sourceLabel = if (t.pageTitle == t.due) BrulionMobileI18n.t(loc, "nav.journal") else t.pageTitle
                         val metaText = if (t.overdue) {
-                            "${t.due} · overdue · $sourceLabel"
+                            "${t.due} · ${BrulionMobileI18n.t(loc, "tasks.overdue_chip")} · $sourceLabel"
                         } else if (t.hasReminder && t.reminderTime.isNotEmpty()) {
                             "${t.due} · ${t.reminderTime} · $sourceLabel"
                         } else {
@@ -2188,7 +2497,7 @@ private fun SecondaryDestinationOverview(
                 val totalLinks = linked.sumOf { it.linkCount }
                 item {
                     Text(
-                        "Page graph connections ($totalLinks ${if (totalLinks == 1) "link" else "links"})",
+                        "${BrulionMobileI18n.t(loc, "graph.connections")} (${BrulionMobileI18n.tp(loc, "links", totalLinks)})",
                         color = p.inkMuted,
                         style = MaterialTheme.typography.labelMedium,
                     )
@@ -2209,10 +2518,13 @@ private fun SecondaryDestinationOverview(
                             Text(pg.title, color = p.ink, style = MaterialTheme.typography.titleMedium)
                             Text(pg.path, color = p.inkFaint, style = MaterialTheme.typography.labelSmall)
                         }
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            if (pg.linkCount == 1) "1 link" else "${pg.linkCount} links",
+                            BrulionMobileI18n.tp(loc, "links", pg.linkCount),
                             color = p.linkBlue,
                             style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -2227,9 +2539,9 @@ private fun SecondaryDestinationOverview(
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(destination.label, color = p.ink, style = MaterialTheme.typography.headlineSmall)
+                        Text(BrulionMobileI18n.destinationLabel(loc, destination), color = p.ink, style = MaterialTheme.typography.headlineSmall)
                         Text(
-                            "Built-in WASM plugin surface (${destination.id}) will connect to brulion-wasm-plugins in Phase 2. Production Tauri v2 + web/ retains full parity in the meantime.",
+                            BrulionMobileI18n.t(loc, "plugin.phase2_note"),
                             color = p.inkMuted,
                             style = MaterialTheme.typography.bodyMedium,
                         )
@@ -2241,7 +2553,10 @@ private fun SecondaryDestinationOverview(
 }
 
 @Composable
-private fun CryptoTcbCompactPill(report: CryptoTcbReport) {
+private fun CryptoTcbCompactPill(
+    locale: MobileLocale,
+    report: CryptoTcbReport,
+) {
     val p = LocalBrulionPalette.current
     val ok = report.bloodFailClosedVerified && report.rustFfiAvailable
     Row(
@@ -2260,15 +2575,18 @@ private fun CryptoTcbCompactPill(report: CryptoTcbReport) {
             modifier = Modifier.size(16.dp),
         )
         Text(
-            text = if (ok) "E2EE: Rust FFI verified" else "E2EE unverified",
+            text = if (ok) BrulionMobileI18n.t(locale, "tcb.verified") else BrulionMobileI18n.t(locale, "tcb.unverified"),
             color = if (ok) p.green else p.crimsonText,
             style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
 @Composable
 private fun UnsavedChangesModal(
+    locale: MobileLocale,
     onSave: () -> Unit,
     onDiscard: () -> Unit,
     onCancel: () -> Unit,
@@ -2278,7 +2596,8 @@ private fun UnsavedChangesModal(
         modifier = Modifier
             .fillMaxSize()
             .background(p.scrimModal)
-            .clickable(onClick = onCancel),
+            .clickable(onClick = onCancel)
+            .testTag("unsaved-changes-modal"),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -2292,9 +2611,9 @@ private fun UnsavedChangesModal(
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text("Unsaved changes", color = p.ink, style = MaterialTheme.typography.titleLarge)
+            Text(BrulionMobileI18n.t(locale, "unsaved.title"), color = p.ink, style = MaterialTheme.typography.titleLarge)
             Text(
-                "Save your edits to the vault before leaving this note?",
+                BrulionMobileI18n.t(locale, "unsaved.body"),
                 color = p.inkMuted,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -2311,7 +2630,13 @@ private fun UnsavedChangesModal(
                         .clickable(onClick = onCancel),
                 ) {
                     Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                        Text("Cancel", color = p.ink, style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            BrulionMobileI18n.t(locale, "unsaved.cancel"),
+                            color = p.ink,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
                 Spacer(Modifier.width(8.dp))
@@ -2323,7 +2648,13 @@ private fun UnsavedChangesModal(
                         .clickable(onClick = onDiscard),
                 ) {
                     Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                        Text("Discard", color = p.crimsonText, style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            BrulionMobileI18n.t(locale, "editor.discard"),
+                            color = p.crimsonText,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
                 Spacer(Modifier.width(8.dp))
@@ -2335,7 +2666,13 @@ private fun UnsavedChangesModal(
                         .clickable(onClick = onSave),
                 ) {
                     Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                        Text("Save", color = p.onCoral, style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            BrulionMobileI18n.t(locale, "editor.save"),
+                            color = p.onCoral,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
             }
