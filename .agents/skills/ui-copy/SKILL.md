@@ -15,10 +15,13 @@ Apply `docs/UI-COPY.md` to every user-visible string you add or change.
    git diff origin/main... -- web/src/i18n/en.ts web/src/i18n/pl.ts web/src/i18n/de.ts
    git diff origin/main... -- 'web/src/**/*.tsx'
    git diff origin/main... -- rust/crates/brulion-tr/src/catalog.rs 'rust/crates/**/*.rs'
+   git diff origin/main... -- 'blood/packages/brulion_desktop_ui/*.blood' 'contracts/i18n/*'
    ```
 
    Scan `.tsx` diffs for hard-coded user-visible literals in text nodes, `placeholder=`, `title=`,
-   `aria-label=`, and `alt=`, and Rust diffs for new or edited `tr!(` calls.
+   `aria-label=`, and `alt=`, Rust diffs for new or edited `tr!(` calls, and Blood `pkg/ui` diffs
+   (`blood/packages/brulion_desktop_ui/views.blood`, `blood/packages/brulion_desktop_ui/model.blood`)
+   for user-visible labels, empty states, status banners, and pluralization.
 
 2. **Check each string against `docs/UI-COPY.md`** by section:
    - *Voice and tone* (plain, short, no `!`, no apologies or filler, no emoji as icons)
@@ -26,7 +29,8 @@ Apply `docs/UI-COPY.md` to every user-visible string you add or change.
    - *Terms* (established `en` / `pl` / `de` terms; German uses *Lernkarten*, never *Karteikarten*)
    - *Punctuation* (`…` U+2026, language quotes “ ” / „ ” / „ “, spaced ` — `, `·`, `→`, full stops)
    - *Errors and empty states* (`Could not …` / `Nie udało się …` / `… konnte nicht …`; one-line empty states)
-   - *No hard-coded strings*
+   - *No hard-coded strings* (for native Phase 1 UI strings not yet wired to `contracts/i18n/`, still
+     enforce sentence case, clean singular/plural forms, no raw metadata emoji, and honest status copy)
 
 3. **Verify parity and plurals:**
    - Every key exists in `web/src/i18n/en.ts`, `web/src/i18n/pl.ts`, and `web/src/i18n/de.ts` with
@@ -34,6 +38,8 @@ Apply `docs/UI-COPY.md` to every user-visible string you add or change.
    - Any string whose noun depends on `{count}` is a `One` / `Few` / `Many` triple using `tp()`,
      with its row added to `web/src/i18n/plurals.test.ts`. Read the Polish forms aloud for `1`, `2`,
      `5`, `12`, and `22`.
+   - When updating shared native localization catalogs under `contracts/i18n/`, keep `en` / `pl` /
+     `de` parity identical to `web/src/i18n/`.
 
 4. **Verify truth in copy:** check every state word (`saved`, `synced`, `encrypted`, `deleted`),
    number, or privacy claim against the code and cite `file:line`.
