@@ -979,3 +979,74 @@ test "PROVED Theorem 25: C-ABI handle distinctness, UAF/double-free immunity, tw
         verify.breaks("sut_invalid_platform_opens_session", mut_sut_5, .{})
     ])
 }
+
+test "Phase N1+N2 C11 ABI: session_host_call, session_ui_action, session_ui_state & i18n_translate two-phase sizing" {
+    let h = 0u64
+    provide { std.sys.Clock.Live } {
+        assert session_new_memory(PLATFORM_LINUX, mut h) == STATUS_OK
+    }
+    assert h != 0u64
+
+    // 1. session_host_call: native CRUD + fail-closed TLS check (two-phase sizing)
+    let empty: Vec<u8> = []
+    provide { std.sys.MemFs } {
+        let needed = 0u64
+        assert session_host_call(h, "sync_save_config", "{\"enabled\":true,\"provider\":\"syncthing\"}", mut empty.view_of_mut(), mut needed) == STATUS_BUFFER_TOO_SMALL
+        let buf = alloc_bytes(needed, 0u8)
+        let n2 = 0u64
+        assert session_host_call(h, "sync_save_config", "{\"enabled\":true,\"provider\":\"syncthing\"}", mut buf.view_of_mut(), mut n2) == STATUS_OK
+        assert n2 == needed
+
+        // Remote TLS host command MUST fail closed with STATUS_RPC_ERROR & host_tls_required
+        let n_tls = 0u64
+        assert session_host_call(h, "github_sync_now", "{}", mut empty.view_of_mut(), mut n_tls) == STATUS_BUFFER_TOO_SMALL
+        let buf_tls = alloc_bytes(n_tls, 0u8)
+        let n_tls2 = 0u64
+        assert session_host_call(h, "github_sync_now", "{}", mut buf_tls.view_of_mut(), mut n_tls2) == STATUS_RPC_ERROR
+        let tls_txt = match (try std.text.from_utf8_slice(buf_tls.view_of())) {
+            .Ok(s) => s
+            .Err(_) => ""
+        }
+        assert tls_txt.contains("host_tls_required")
+    }
+
+    // 2. session_ui_action & session_ui_state (two-phase)
+    let n_act = 0u64
+    let act_json = "{\"action\":\"window_hold\",\"window_id\":\"main\",\"reason\":\"source\",\"dirty_path\":\"Łódź.md\"}"
+    assert session_ui_action(h, act_json, mut empty.view_of_mut(), mut n_act) == STATUS_BUFFER_TOO_SMALL
+    let buf_act = alloc_bytes(n_act, 0u8)
+    let n_act2 = 0u64
+    assert session_ui_action(h, act_json, mut buf_act.view_of_mut(), mut n_act2) == STATUS_OK
+    let act_txt = match (try std.text.from_utf8_slice(buf_act.view_of())) {
+        .Ok(s) => s
+        .Err(_) => ""
+    }
+    assert act_txt.contains("Łódź.md")
+
+    let n_st = 0u64
+    assert session_ui_state(h, mut empty.view_of_mut(), mut n_st) == STATUS_BUFFER_TOO_SMALL
+    let buf_st = alloc_bytes(n_st, 0u8)
+    let n_st2 = 0u64
+    assert session_ui_state(h, mut buf_st.view_of_mut(), mut n_st2) == STATUS_OK
+    let st_txt = match (try std.text.from_utf8_slice(buf_st.view_of())) {
+        .Ok(s) => s
+        .Err(_) => ""
+    }
+    assert st_txt.contains("\"window_hold_count\":1")
+
+    // 3. i18n_translate (EN/PL/DE + Polish CLDR pluralization)
+    let n_i18n = 0u64
+    assert i18n_translate("pl", "count.tasks", 23u64, 1u32, mut empty.view_of_mut(), mut n_i18n) == STATUS_BUFFER_TOO_SMALL
+    let buf_i18n = alloc_bytes(n_i18n, 0u8)
+    let n_i18n2 = 0u64
+    assert i18n_translate("pl", "count.tasks", 23u64, 1u32, mut buf_i18n.view_of_mut(), mut n_i18n2) == STATUS_OK
+    assert n_i18n2 == n_i18n
+    let i18n_txt = match (try std.text.from_utf8_slice(buf_i18n.view_of())) {
+        .Ok(s) => s
+        .Err(_) => ""
+    }
+    assert i18n_txt == "23 zadania"
+
+    assert session_free(h) == STATUS_OK
+}
+

@@ -91,6 +91,29 @@ public final class BrulionJniBridge {
 
     private static native long nativePersistenceRev(long handle, int[] outStatus);
 
+    private static native byte[] nativeHostCall(
+        long handle,
+        byte[] commandUtf8,
+        byte[] paramsUtf8,
+        int[] outStatus
+    );
+
+    private static native byte[] nativeUiAction(
+        long handle,
+        byte[] actionJsonUtf8,
+        int[] outStatus
+    );
+
+    private static native byte[] nativeUiState(long handle, int[] outStatus);
+
+    private static native byte[] nativeI18nTranslate(
+        byte[] localeUtf8,
+        byte[] keyUtf8,
+        long count,
+        int hasCount,
+        int[] outStatus
+    );
+
     public static int abiVersion() {
         return nativeAbiVersion();
     }
@@ -146,6 +169,52 @@ public final class BrulionJniBridge {
         byte[] out = nativeRpcCall(handle, mBytes, pBytes, st);
         String body = out != null ? new String(out, StandardCharsets.UTF_8) : "";
         return new RpcResult(st[0], body);
+    }
+
+    public static RpcResult hostCall(long handle, String command, String paramsJson) {
+        if (command == null || command.isEmpty()) {
+            throw new IllegalArgumentException("Host command must be non-empty");
+        }
+        int[] st = new int[1];
+        byte[] cBytes = command.getBytes(StandardCharsets.UTF_8);
+        byte[] pBytes = (paramsJson != null && !paramsJson.isEmpty() ? paramsJson : "{}")
+            .getBytes(StandardCharsets.UTF_8);
+        byte[] out = nativeHostCall(handle, cBytes, pBytes, st);
+        String body = out != null ? new String(out, StandardCharsets.UTF_8) : "";
+        return new RpcResult(st[0], body);
+    }
+
+    public static RpcResult uiAction(long handle, String actionJson) {
+        if (actionJson == null || actionJson.isEmpty()) {
+            throw new IllegalArgumentException("UI action JSON must be non-empty");
+        }
+        int[] st = new int[1];
+        byte[] aBytes = actionJson.getBytes(StandardCharsets.UTF_8);
+        byte[] out = nativeUiAction(handle, aBytes, st);
+        String body = out != null ? new String(out, StandardCharsets.UTF_8) : "";
+        return new RpcResult(st[0], body);
+    }
+
+    public static String uiState(long handle) {
+        int[] st = new int[1];
+        byte[] out = nativeUiState(handle, st);
+        if (st[0] != STATUS_OK || out == null) {
+            throw new IllegalStateException("uiState failed: status=" + st[0]);
+        }
+        return new String(out, StandardCharsets.UTF_8);
+    }
+
+    public static String i18nTranslate(String locale, String key, Long count) {
+        int[] st = new int[1];
+        byte[] locBytes = (locale != null ? locale : "en").getBytes(StandardCharsets.UTF_8);
+        byte[] keyBytes = (key != null ? key : "").getBytes(StandardCharsets.UTF_8);
+        long cVal = count != null ? count : 0L;
+        int hasCount = count != null ? 1 : 0;
+        byte[] out = nativeI18nTranslate(locBytes, keyBytes, cVal, hasCount, st);
+        if (st[0] != STATUS_OK || out == null) {
+            throw new IllegalStateException("i18nTranslate failed: status=" + st[0]);
+        }
+        return new String(out, StandardCharsets.UTF_8);
     }
 
     public static String pollEvents(long handle) {
@@ -215,6 +284,23 @@ public final class BrulionJniBridge {
             require(enc.isDelegatedToRustFfi(), "encryption.status must fail closed with delegate_rust_ffi: " + enc);
             require(verifyRustCryptoTcb(h), "verifyRustCryptoTcb() must hold for encryption.* & lock.*");
 
+            // Phase N1+N2: unified host command, UI orchestration & i18n pluralization
+            RpcResult hc = hostCall(h, "github_sync_now", "{}");
+            require(hc.isRpcError() && hc.json.contains("host_tls_required"),
+                "github_sync_now must fail closed with host_tls_required: " + hc);
+
+            RpcResult ua = uiAction(
+                h,
+                "{\"action\":\"window_hold\",\"window_id\":\"main\",\"reason\":\"source\",\"dirty_path\":\"Łódź.md\"}"
+            );
+            require(ua.isOk() && ua.json.contains("Łódź.md"), "uiAction window_hold failed: " + ua);
+
+            String uState = uiState(h);
+            require(uState.contains("\"window_hold_count\":1"), "uiState missing window_hold_count: " + uState);
+
+            String plTasks = i18nTranslate("pl", "count.tasks", 23L);
+            require("23 zadania".equals(plTasks), "Expected Polish plural '23 zadania', got: " + plTasks);
+
             String events = pollEvents(h);
             require(events.startsWith("["), "pollEvents() must return JSON array, got: " + events);
 
@@ -226,7 +312,9 @@ public final class BrulionJniBridge {
                     + " version=" + ver
                     + " rev=" + rev
                     + " eventsBytes=" + events.length()
-                    + " cryptoTcb=delegate_rust_ffi)"
+                    + " cryptoTcb=delegate_rust_ffi"
+                    + " hostCall=host_tls_required"
+                    + " i18n='" + plTasks + "')"
             );
         } finally {
             int closeStatus = close(h);

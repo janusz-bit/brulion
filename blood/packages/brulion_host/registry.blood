@@ -1,0 +1,368 @@
+namespace brulion_host
+
+/// Total number of non-`commands::rpc` host commands registered in `src-tauri/src/lib.rs`.
+pub const CANONICAL_HOST_COMMAND_COUNT: u64 = 272u64
+
+/// Honest execution route for every host command outside `brulion_shell`'s 229-method RPC contract.
+///
+/// - `NativeBlood`: genuinely executed in pure Blood over `HostServices` and `std.sys.Fs`.
+/// - `HostTlsRequired`: requires audited HTTPS/TLS (`rustls`) or remote peer transport; fails closed
+///   with `host_tls_required` and emits a typed `HostEffect` descriptor.
+/// - `HostRuntimeRequired`: requires an external native runtime (LLM API, Luau/wasmi VM, PTY,
+///   Whisper/Sherpa STT, git/CLI subprocess, or PDF raster codec); fails closed with a typed code.
+/// - `PlatformAdapter`: implemented natively by each platform shell (GTK4, SwiftUI, WinUI 3, Compose).
+/// - `RetireWebview`: Tauri/WebView-only command retired once native platform UIs replace WebView.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum HostCommandRoute {
+    NativeBlood
+    HostTlsRequired
+    HostRuntimeRequired
+    PlatformAdapter
+    RetireWebview
+}
+
+/// Canonical specification entry for one host command.
+@derive(Eq, Show, std.Json)
+pub struct HostCommandSpec {
+    pub name: str
+    pub module: str
+    pub route: HostCommandRoute
+}
+
+/// Typed effect descriptor emitted when a host command needs an OS adapter, audited TLS,
+/// or an external native runtime to complete the side effect (zero fake `{ ok: true }` stubs).
+@derive(Eq, Show, std.Json)
+pub struct HostEffect {
+    pub id: u64
+    pub kind: str
+    pub command: str
+    pub payload_json: str
+}
+
+/// Structured reply envelope returned by `HostServices.call`.
+@derive(Eq, Show, std.Json)
+pub struct HostReply {
+    pub ok: bool
+    pub command: str
+    pub result_json: str
+    pub error_code: str
+    pub error_message: str
+    pub route: HostCommandRoute
+    pub effects: Vec<HostEffect>
+}
+
+priv fn hspec(name: str, module: str, route: HostCommandRoute) -> HostCommandSpec {
+    HostCommandSpec { name: name.clone(), module: module.clone(), route }
+}
+
+/// Returns all 272 canonical non-`commands::rpc` host commands matching `src-tauri/src/lib.rs` 1:1.
+pub fn canonical_host_commands() -> Vec<HostCommandSpec> {
+    [
+        hspec("notebook_window_saved", "notebook_windows", .RetireWebview)
+        hspec("backup_reveal_file", "commands", .PlatformAdapter)
+        hspec("default_vault_dir", "shell", .PlatformAdapter)
+        hspec("allow_vault_assets", "shell", .PlatformAdapter)
+        hspec("watch_start", "watch", .PlatformAdapter)
+        hspec("watch_stop", "watch", .PlatformAdapter)
+        hspec("set_close_to_tray", "tray", .NativeBlood)
+        hspec("quit_app", "tray", .PlatformAdapter)
+        hspec("quit_hold", "tray", .NativeBlood)
+        hspec("quit_request", "tray", .PlatformAdapter)
+        hspec("window_hold", "tray", .NativeBlood)
+        hspec("show_main_window", "tray", .PlatformAdapter)
+        hspec("desktop_get_startup_theme", "tray", .NativeBlood)
+        hspec("desktop_mark_first_paint", "tray", .NativeBlood)
+        hspec("sync_get_config", "sync", .NativeBlood)
+        hspec("sync_save_config", "sync", .NativeBlood)
+        hspec("sync_test_connection", "sync", .HostTlsRequired)
+        hspec("sync_run_now", "sync", .NativeBlood)
+        hspec("sync_cancel", "sync", .HostRuntimeRequired)
+        hspec("sync_get_pending_deletions", "sync", .NativeBlood)
+        hspec("sync_resolve_deletion_guard", "sync", .NativeBlood)
+        hspec("sync_get_history", "sync", .NativeBlood)
+        hspec("sync_clear_history", "sync", .NativeBlood)
+        hspec("sync_keychain_status", "sync", .NativeBlood)
+        hspec("ai_get_config", "ai", .NativeBlood)
+        hspec("ai_save_config", "ai", .NativeBlood)
+        hspec("ai_test_connection", "ai", .HostRuntimeRequired)
+        hspec("ai_send_message", "ai", .HostRuntimeRequired)
+        hspec("ai_send_message_stream", "ai", .HostRuntimeRequired)
+        hspec("ai_cancel_stream", "ai", .HostRuntimeRequired)
+        hspec("ai_apply_proposed_change", "ai", .NativeBlood)
+        hspec("ai_build_report", "ai", .NativeBlood)
+        hspec("ai_writing_run", "ai", .HostRuntimeRequired)
+        hspec("ai_local_models_status", "local_ai", .NativeBlood)
+        hspec("ai_local_model_download", "local_ai", .HostTlsRequired)
+        hspec("ai_local_model_pause", "local_ai", .HostRuntimeRequired)
+        hspec("ai_local_model_delete", "local_ai", .NativeBlood)
+        hspec("ai_local_model_add_custom", "local_ai", .NativeBlood)
+        hspec("ai_local_model_set_projector", "local_ai", .NativeBlood)
+        hspec("ai_local_stop_server", "local_ai", .HostRuntimeRequired)
+        hspec("io_list_capabilities", "io_publish", .NativeBlood)
+        hspec("io_run_import", "io_publish", .NativeBlood)
+        hspec("io_analyze_csv_file", "io_publish", .NativeBlood)
+        hspec("io_run_export", "io_publish", .NativeBlood)
+        hspec("publish_preview", "io_publish", .NativeBlood)
+        hspec("publish_to_folder", "io_publish", .NativeBlood)
+        hspec("publish_list_targets", "io_publish", .NativeBlood)
+        hspec("publish_save_target", "io_publish", .NativeBlood)
+        hspec("publish_delete_target", "io_publish", .NativeBlood)
+        hspec("publish_test_target", "io_publish", .HostTlsRequired)
+        hspec("publish_run_target", "io_publish", .HostTlsRequired)
+        hspec("publish_unpublish_target", "io_publish", .HostTlsRequired)
+        hspec("cloud_mstodo_start_auth", "cloud_import", .HostTlsRequired)
+        hspec("cloud_mstodo_poll_auth", "cloud_import", .HostTlsRequired)
+        hspec("cloud_mstodo_cancel_auth", "cloud_import", .HostTlsRequired)
+        hspec("cloud_mstodo_import", "cloud_import", .HostTlsRequired)
+        hspec("cloud_onenote_list_notebooks", "cloud_import", .HostTlsRequired)
+        hspec("cloud_onenote_import", "cloud_import", .HostTlsRequired)
+        hspec("cloud_todoist_verify", "cloud_import", .HostTlsRequired)
+        hspec("cloud_todoist_import", "cloud_import", .HostTlsRequired)
+        hspec("cloud_airtable_list_bases", "cloud_import", .HostTlsRequired)
+        hspec("cloud_airtable_list_tables", "cloud_import", .HostTlsRequired)
+        hspec("cloud_airtable_import", "cloud_import", .HostTlsRequired)
+        hspec("clipper_get_status", "clipper", .NativeBlood)
+        hspec("clipper_install_host", "clipper", .PlatformAdapter)
+        hspec("clipper_uninstall_host", "clipper", .PlatformAdapter)
+        hspec("clipper_save_config", "clipper", .NativeBlood)
+        hspec("clipper_preview_clip", "clipper", .NativeBlood)
+        hspec("github_get_config", "integrations", .NativeBlood)
+        hspec("github_save_config", "integrations", .NativeBlood)
+        hspec("github_test_connection", "integrations", .HostTlsRequired)
+        hspec("github_sync_now", "integrations", .HostTlsRequired)
+        hspec("github_local_changes", "integrations", .HostRuntimeRequired)
+        hspec("github_commit_changes", "integrations", .HostRuntimeRequired)
+        hspec("github_clone_as_vault", "integrations", .HostTlsRequired)
+        hspec("caldav_get_config", "integrations", .NativeBlood)
+        hspec("caldav_save_config", "integrations", .NativeBlood)
+        hspec("caldav_test_connection", "integrations", .HostTlsRequired)
+        hspec("caldav_sync_now", "integrations", .HostTlsRequired)
+        hspec("caldav_list_events", "integrations", .NativeBlood)
+        hspec("caldav_create_event", "integrations", .NativeBlood)
+        hspec("caldav_update_event", "integrations", .NativeBlood)
+        hspec("caldav_delete_event", "integrations", .NativeBlood)
+        hspec("caldav_rsvp_event", "integrations", .NativeBlood)
+        hspec("syncthing_get_config", "integrations", .NativeBlood)
+        hspec("syncthing_save_config", "integrations", .NativeBlood)
+        hspec("syncthing_status", "integrations", .NativeBlood)
+        hspec("syncthing_write_stignore", "integrations", .NativeBlood)
+        hspec("schedule_list", "automation", .NativeBlood)
+        hspec("schedule_save", "automation", .NativeBlood)
+        hspec("schedule_delete", "automation", .NativeBlood)
+        hspec("schedule_run_now", "automation", .NativeBlood)
+        hspec("schedule_check_due", "automation", .NativeBlood)
+        hspec("webhook_list", "automation", .NativeBlood)
+        hspec("webhook_save", "automation", .NativeBlood)
+        hspec("webhook_delete", "automation", .NativeBlood)
+        hspec("webhook_set_listener", "automation", .NativeBlood)
+        hspec("webhook_test_trigger", "automation", .HostTlsRequired)
+        hspec("automation_rules_list", "automation", .NativeBlood)
+        hspec("automation_rules_save", "automation", .NativeBlood)
+        hspec("automation_rules_delete", "automation", .NativeBlood)
+        hspec("automation_rules_test_fire", "automation", .NativeBlood)
+        hspec("automation_rules_dispatch_event", "automation", .NativeBlood)
+        hspec("automation_uri_status", "automation", .NativeBlood)
+        hspec("automation_uri_set_policy", "automation", .NativeBlood)
+        hspec("automation_uri_key_action", "automation", .NativeBlood)
+        hspec("automation_uri_build", "automation", .NativeBlood)
+        hspec("automation_uri_preview", "automation", .NativeBlood)
+        hspec("automation_uri_execute", "automation", .NativeBlood)
+        hspec("ext_vm_list", "extensions_vm", .NativeBlood)
+        hspec("ext_vm_render_view", "extensions_vm", .HostRuntimeRequired)
+        hspec("ext_vm_dispatch_action", "extensions_vm", .HostRuntimeRequired)
+        hspec("ext_vm_run_command", "extensions_vm", .HostRuntimeRequired)
+        hspec("ext_vm_eval_console", "extensions_vm", .HostRuntimeRequired)
+        hspec("ext_vm_eval_macro", "extensions_vm", .HostRuntimeRequired)
+        hspec("ext_vm_answer_question", "extensions_vm", .NativeBlood)
+        hspec("ext_vm_unload_live", "extensions_vm", .HostRuntimeRequired)
+        hspec("ext_vm_exercises_search", "extensions_vm", .NativeBlood)
+        hspec("ext_vm_report_window", "reactions", .NativeBlood)
+        hspec("mcp_supervisor_status", "services", .NativeBlood)
+        hspec("mcp_supervisor_configure", "services", .NativeBlood)
+        hspec("mcp_supervisor_restart", "services", .HostRuntimeRequired)
+        hspec("mcp_supervisor_clear_log", "services", .NativeBlood)
+        hspec("hook_server_status", "services", .NativeBlood)
+        hspec("hook_server_configure", "services", .NativeBlood)
+        hspec("hook_server_restart", "services", .HostRuntimeRequired)
+        hspec("hook_server_rotate_token", "services", .NativeBlood)
+        hspec("hook_server_clear_log", "services", .NativeBlood)
+        hspec("code_projects_list", "code_mode", .NativeBlood)
+        hspec("code_projects_add", "code_mode", .NativeBlood)
+        hspec("code_projects_remove", "code_mode", .NativeBlood)
+        hspec("code_git_status", "code_mode", .HostRuntimeRequired)
+        hspec("code_git_diff", "code_mode", .HostRuntimeRequired)
+        hspec("code_git_stage", "code_mode", .HostRuntimeRequired)
+        hspec("code_git_discard", "code_mode", .HostRuntimeRequired)
+        hspec("code_git_commit", "code_mode", .HostRuntimeRequired)
+        hspec("code_git_switch_branch", "code_mode", .HostRuntimeRequired)
+        hspec("code_git_checkpoint", "code_mode", .HostRuntimeRequired)
+        hspec("code_files_list", "code_mode", .NativeBlood)
+        hspec("code_file_read", "code_mode", .NativeBlood)
+        hspec("code_terminal_exec", "code_mode", .HostRuntimeRequired)
+        hspec("acp_discover_agents", "acp_agents", .HostRuntimeRequired)
+        hspec("acp_agents_manage", "acp_agents", .NativeBlood)
+        hspec("acp_session_start", "acp_agents", .HostRuntimeRequired)
+        hspec("acp_session_send", "acp_agents", .HostRuntimeRequired)
+        hspec("acp_session_set_option", "acp_agents", .HostRuntimeRequired)
+        hspec("acp_session_queue", "acp_agents", .NativeBlood)
+        hspec("acp_session_resume_queue", "acp_agents", .NativeBlood)
+        hspec("acp_session_respond_permission", "acp_agents", .NativeBlood)
+        hspec("acp_session_cancel", "acp_agents", .NativeBlood)
+        hspec("acp_session_stop", "acp_agents", .NativeBlood)
+        hspec("acp_session_poll", "acp_agents", .NativeBlood)
+        hspec("agent_usage_summary", "acp_agents", .NativeBlood)
+        hspec("agent_limits_status", "acp_agents", .NativeBlood)
+        hspec("secret_drop_create", "acp_agents", .NativeBlood)
+        hspec("secret_drop_list_or_discard", "acp_agents", .NativeBlood)
+        hspec("acp_devices_manage", "acp_agents", .NativeBlood)
+        hspec("acp_share_status", "acp_agents", .NativeBlood)
+        hspec("acp_share_configure", "acp_agents", .NativeBlood)
+        hspec("acp_share_start", "acp_agents", .HostRuntimeRequired)
+        hspec("acp_share_stop", "acp_agents", .HostRuntimeRequired)
+        hspec("acp_share_create_pairing_code", "acp_agents", .NativeBlood)
+        hspec("acp_share_revoke_device", "acp_agents", .NativeBlood)
+        hspec("acp_share_update_scopes", "acp_agents", .NativeBlood)
+        hspec("acp_thread_session", "remote_threads", .NativeBlood)
+        hspec("acp_thread_send", "remote_threads", .HostTlsRequired)
+        hspec("acp_message_delivery", "acp_agents", .NativeBlood)
+        hspec("acp_message_take_back", "acp_agents", .NativeBlood)
+        hspec("acp_thread_set_notes_access", "remote_threads", .NativeBlood)
+        hspec("acp_thread_delegate", "remote_threads", .HostTlsRequired)
+        hspec("acp_remote_overview", "remote_threads", .NativeBlood)
+        hspec("acp_remote_thread_read", "remote_threads", .HostTlsRequired)
+        hspec("acp_remote_thread_send", "remote_threads", .HostTlsRequired)
+        hspec("acp_remote_thread_picture", "remote_threads", .HostTlsRequired)
+        hspec("acp_remote_thread_start", "remote_threads", .HostTlsRequired)
+        hspec("acp_remote_thread_stop", "remote_threads", .HostTlsRequired)
+        hspec("acp_remote_thread_answer", "remote_threads", .HostTlsRequired)
+        hspec("acp_remote_thread_option", "remote_threads", .HostTlsRequired)
+        hspec("acp_remote_thread_resume", "remote_threads", .HostTlsRequired)
+        hspec("acp_remote_thread_delete", "remote_threads", .HostTlsRequired)
+        hspec("acp_remote_thread_rename", "remote_threads", .HostTlsRequired)
+        hspec("acp_remote_project_branches", "remote_threads", .HostTlsRequired)
+        hspec("acp_remote_project_changes", "remote_threads", .HostTlsRequired)
+        hspec("acp_remote_terminal_open", "remote_threads", .HostTlsRequired)
+        hspec("acp_remote_terminal_input", "remote_threads", .HostTlsRequired)
+        hspec("acp_remote_terminal_resize", "remote_threads", .HostTlsRequired)
+        hspec("acp_remote_terminal_snapshot", "remote_threads", .HostTlsRequired)
+        hspec("acp_remote_terminal_close", "remote_threads", .HostTlsRequired)
+        hspec("acp_device_publish_status", "remote_threads", .HostTlsRequired)
+        hspec("pdf_inspect", "media_semantic", .NativeBlood)
+        hspec("pdf_add_annotation", "media_semantic", .NativeBlood)
+        hspec("media_inspect", "media_semantic", .NativeBlood)
+        hspec("media_save_transcript", "media_semantic", .NativeBlood)
+        hspec("webpicture_download", "media_semantic", .HostTlsRequired)
+        hspec("docscan_to_pdf", "media_semantic", .HostRuntimeRequired)
+        hspec("semantic_status", "media_semantic", .NativeBlood)
+        hspec("semantic_reindex", "media_semantic", .NativeBlood)
+        hspec("semantic_search", "media_semantic", .NativeBlood)
+        hspec("semantic_models_status", "media_semantic", .NativeBlood)
+        hspec("semantic_model_download", "media_semantic", .HostTlsRequired)
+        hspec("semantic_model_pause", "media_semantic", .HostRuntimeRequired)
+        hspec("semantic_model_delete", "media_semantic", .NativeBlood)
+        hspec("speech_models_status", "speech", .NativeBlood)
+        hspec("speech_model_download", "speech", .HostTlsRequired)
+        hspec("speech_model_pause", "speech", .HostRuntimeRequired)
+        hspec("speech_model_delete", "speech", .NativeBlood)
+        hspec("speech_transcribe_file", "speech", .HostRuntimeRequired)
+        hspec("speech_dictation_start", "speech", .HostRuntimeRequired)
+        hspec("speech_dictation_push_pcm", "speech", .HostRuntimeRequired)
+        hspec("speech_dictation_stop", "speech", .HostRuntimeRequired)
+        hspec("reminders_status", "reminders", .NativeBlood)
+        hspec("reminders_preview_sound", "reminders", .PlatformAdapter)
+        hspec("reminders_send_test", "reminders", .PlatformAdapter)
+        hspec("reminders_dismiss_missed", "reminders", .NativeBlood)
+        hspec("reminders_android_caldav_alarms", "reminders", .NativeBlood)
+        hspec("diag_get_logs", "diagnostics", .NativeBlood)
+        hspec("diag_set_detailed", "diagnostics", .NativeBlood)
+        hspec("diag_clear_logs", "diagnostics", .NativeBlood)
+        hspec("diag_export_logs", "diagnostics", .NativeBlood)
+        hspec("diag_log_event", "diagnostics", .NativeBlood)
+        hspec("desktop_get_settings", "platform_desktop", .NativeBlood)
+        hspec("desktop_save_settings", "platform_desktop", .NativeBlood)
+        hspec("desktop_take_pending_deep_links", "platform_desktop", .NativeBlood)
+        hspec("desktop_open_page_window", "platform_desktop", .PlatformAdapter)
+        hspec("desktop_open_quick_capture", "platform_desktop", .PlatformAdapter)
+        hspec("desktop_open_tray_calendar", "platform_desktop", .PlatformAdapter)
+        hspec("desktop_return_to_main", "platform_desktop", .PlatformAdapter)
+        hspec("app_check_update", "platform_desktop", .HostTlsRequired)
+        hspec("app_dismiss_update", "platform_desktop", .NativeBlood)
+        hspec("ipc_get_status", "ipc_server", .NativeBlood)
+        hspec("ipc_set_enabled", "ipc_server", .NativeBlood)
+        hspec("ipc_ui_reply", "ipc_server", .NativeBlood)
+        hspec("ipc_report_ui_state", "ipc_server", .NativeBlood)
+        hspec("ipc_take_pending_actions", "ipc_server", .NativeBlood)
+        hspec("webview_recovery_take", "webview_recovery", .RetireWebview)
+        hspec("clipboard_copy_secret", "secret_clipboard", .PlatformAdapter)
+        hspec("vault_copy_image", "image_actions", .PlatformAdapter)
+        hspec("vault_share_image", "image_actions", .PlatformAdapter)
+        hspec("vault_save_image_copy", "image_actions", .PlatformAdapter)
+        hspec("vault_reveal_image", "image_actions", .PlatformAdapter)
+        hspec("code_pty_spawn", "code_pty", .HostRuntimeRequired)
+        hspec("code_pty_input", "code_pty", .HostRuntimeRequired)
+        hspec("code_pty_resize", "code_pty", .HostRuntimeRequired)
+        hspec("code_pty_snapshot", "code_pty", .HostRuntimeRequired)
+        hspec("code_pty_search", "code_pty", .HostRuntimeRequired)
+        hspec("code_pty_close", "code_pty", .HostRuntimeRequired)
+        hspec("code_pty_list", "code_pty", .HostRuntimeRequired)
+        hspec("code_git_remote_op", "code_tools", .HostTlsRequired)
+        hspec("code_git_stash", "code_tools", .HostRuntimeRequired)
+        hspec("code_git_diff_base", "code_tools", .HostRuntimeRequired)
+        hspec("code_git_stage_hunk", "code_tools", .HostRuntimeRequired)
+        hspec("code_git_worktrees", "code_tools", .HostRuntimeRequired)
+        hspec("code_git_clone", "code_tools", .HostTlsRequired)
+        hspec("code_git_pr", "code_tools", .HostTlsRequired)
+        hspec("code_repo_search", "code_tools", .NativeBlood)
+        hspec("code_file_highlight", "code_tools", .NativeBlood)
+        hspec("code_threads_list", "code_tools", .NativeBlood)
+        hspec("code_threads_action", "code_tools", .NativeBlood)
+        hspec("code_scripts_load", "code_tools", .NativeBlood)
+        hspec("code_scripts_save", "code_tools", .NativeBlood)
+        hspec("code_open_in_ide", "code_tools", .PlatformAdapter)
+        hspec("code_open_preview_window", "code_tools", .PlatformAdapter)
+        hspec("docscan_detect_corners", "scan_pdf", .HostRuntimeRequired)
+        hspec("docscan_process_page", "scan_pdf", .HostRuntimeRequired)
+        hspec("docscan_save_pages_pdf", "scan_pdf", .HostRuntimeRequired)
+        hspec("pdf_render_page", "scan_pdf", .HostRuntimeRequired)
+        hspec("pdf_search_text", "scan_pdf", .NativeBlood)
+        hspec("pdf_add_visual_annotation", "scan_pdf", .NativeBlood)
+        hspec("gym_photo_cache_resolve", "gym_photo_cache", .NativeBlood)
+        hspec("gym_photo_cache_status", "gym_photo_cache", .NativeBlood)
+        hspec("gym_photo_cache_clear", "gym_photo_cache", .NativeBlood)
+        hspec("blood_engine_status", "blood_engine", .NativeBlood)
+    ]
+}
+
+/// Looks up a host command specification by its exact wire name.
+pub fn classify_host_command(name: str) -> Option<HostCommandSpec> {
+    let all = canonical_host_commands()
+    for i in 0..all.len() {
+        if all[i].name == name {
+            return .Some(all[i].clone())
+        }
+    }
+    .None
+}
+
+/// Returns the canonical route string identifier.
+pub fn host_route_name(route: HostCommandRoute) -> str {
+    match route {
+        .NativeBlood => "native_blood"
+        .HostTlsRequired => "host_tls_required"
+        .HostRuntimeRequired => "host_runtime_required"
+        .PlatformAdapter => "platform_adapter"
+        .RetireWebview => "retire_webview"
+    }
+}
+
+/// Counts how many canonical host commands map to `route`.
+pub fn count_host_commands_by_route(route: HostCommandRoute) -> u64 {
+    let all = canonical_host_commands()
+    let n = 0u64
+    for i in 0..all.len() {
+        if all[i].route == route {
+            n = n + 1u64
+        }
+    }
+    n
+}

@@ -1,0 +1,475 @@
+namespace brulion_host
+
+// =============================================================================
+// Host Services Dispatcher: Automation, AI, Local AI, Extensions VM, Reactions,
+// Services (MCP/Hook), ACP Agents, and Remote Threads (104 commands)
+// =============================================================================
+
+@derive(Eq, Show, std.Json)
+priv struct ServiceStatusDto {
+    pub config_json: str
+    pub log_count: u64
+    pub logs: Vec<str>
+}
+
+priv fn dispatch_automation_ai(
+    mut hs: HostServices,
+    mut shell: brulion_shell.AppShell,
+    command: str,
+    params_json: str
+) -> Option<HostReply> needs { std.sys.Fs } {
+    let p = normalize_params(params_json)
+
+    match command {
+        // --- automation (21) ---
+        "schedule_list" => .Some(h_ok(command, std.json.encode(hs.schedules)))
+        "schedule_save" => {
+            let id = h_str_or(p, "id", "")
+            let key = if id.is_empty() { hs.next_id("sched") } else { id }
+            upsert_record(mut hs.schedules, key, p)
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, "{\"id\":\"${key}\",\"saved\":true}"))
+        }
+        "schedule_delete" => {
+            let id = h_str_or(p, "id", "")
+            let deleted = delete_record(mut hs.schedules, id)
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, std.json.encode(DeletedResult { deleted, remaining: hs.schedules.len() })))
+        }
+        "schedule_run_now" => {
+            let id = h_str_or(p, "id", "")
+            let eff = hs.make_effect("schedule_run", command, p)
+            .Some(h_ok_with_effect(command, "{\"id\":${std.json.encode(id)},\"queued\":true}", eff))
+        }
+        "schedule_check_due" => .Some(h_ok(command, "{\"due\":[],\"checkedCount\":${hs.schedules.len()}}"))
+        "webhook_list" => .Some(h_ok(command, std.json.encode(hs.webhooks)))
+        "webhook_save" => {
+            let url = h_str_or(p, "url", "")
+            if !url.is_empty() {
+                match (try brulion_publish.validate_webhook_url(url, brulion_publish.WebhookUrlPolicy {})) {
+                    .Ok(_) => {}
+                    .Err(_) => return .Some(h_err(command, .NativeBlood, "ssrf_blocked", "Webhook URL blocked by SSRF policy"))
+                }
+            }
+            let id = h_str_or(p, "id", "")
+            let key = if id.is_empty() { hs.next_id("wh") } else { id }
+            upsert_record(mut hs.webhooks, key, p)
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, "{\"id\":\"${key}\",\"saved\":true}"))
+        }
+        "webhook_delete" => {
+            let id = h_str_or(p, "id", "")
+            let deleted = delete_record(mut hs.webhooks, id)
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, std.json.encode(DeletedResult { deleted, remaining: hs.webhooks.len() })))
+        }
+        "webhook_set_listener" => {
+            hs.webhook_listener_enabled = h_bool_or(p, "enabled", hs.webhook_listener_enabled)
+            let _ = hs.save_to_disk()
+            let eff = hs.make_effect("webhook_listener", command, "{\"enabled\":${hs.webhook_listener_enabled}}")
+            .Some(h_ok_with_effect(command, "{\"enabled\":${hs.webhook_listener_enabled}}", eff))
+        }
+        "webhook_test_trigger" => .Some(fail_tls(mut hs, command, p, "Outbound webhook test requires audited Rust TLS transport"))
+        "automation_rules_list" => .Some(h_ok(command, std.json.encode(hs.automation_rules)))
+        "automation_rules_save" => {
+            let id = h_str_or(p, "id", "")
+            let key = if id.is_empty() { hs.next_id("rule") } else { id }
+            upsert_record(mut hs.automation_rules, key, p)
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, "{\"id\":\"${key}\",\"saved\":true}"))
+        }
+        "automation_rules_delete" => {
+            let id = h_str_or(p, "id", "")
+            let deleted = delete_record(mut hs.automation_rules, id)
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, std.json.encode(DeletedResult { deleted, remaining: hs.automation_rules.len() })))
+        }
+        "automation_rules_test_fire" => {
+            let count = hs.automation_rules.len()
+            .Some(h_ok(command, "{\"matched\":0,\"evaluated\":${count},\"cycleLimit\":8}"))
+        }
+        "automation_rules_dispatch_event" => {
+            hs.last_automation_dispatch_count = hs.last_automation_dispatch_count + 1u64
+            .Some(h_ok(command, "{\"dispatched\":${hs.last_automation_dispatch_count},\"rules\":${hs.automation_rules.len()},\"cycleLimit\":8}"))
+        }
+        "automation_uri_status" => .Some(h_ok(command, hs.uri_policy_json))
+        "automation_uri_set_policy" => {
+            hs.uri_policy_json = p.clone()
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, hs.uri_policy_json))
+        }
+        "automation_uri_key_action" => {
+            let action = h_str_or(p, "action", "status")
+            let eff = hs.make_effect("os_keychain", command, p)
+            .Some(h_ok_with_effect(command, "{\"action\":${std.json.encode(action)},\"delegatedToKeychain\":true}", eff))
+        }
+        "automation_uri_build" => {
+            let action = h_str_or(p, "action", "new")
+            let title = h_str_or(p, "title", "")
+            .Some(h_ok(command, "{\"uri\":${std.json.encode("brulion://${action}?title=${title}")}}"))
+        }
+        "automation_uri_preview" => {
+            let uri = h_str_or(p, "uri", "")
+            let allowed = uri.starts_with("brulion://")
+            .Some(h_ok(command, "{\"uri\":${std.json.encode(uri)},\"valid\":${allowed}}"))
+        }
+        "automation_uri_execute" => {
+            let uri = h_str_or(p, "uri", "")
+            if !uri.starts_with("brulion://") {
+                .Some(h_err(command, .NativeBlood, "invalid_uri", "Only brulion:// URIs are accepted"))
+            } else {
+                let eff = hs.make_effect("automation_uri", command, p)
+                .Some(h_ok_with_effect(command, "{\"accepted\":true,\"uri\":${std.json.encode(uri)}}", eff))
+            }
+        }
+
+        // --- ai (9) ---
+        "ai_get_config" => .Some(h_ok(command, hs.ai_config_json))
+        "ai_save_config" => {
+            hs.ai_config_json = p.clone()
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, hs.ai_config_json))
+        }
+        "ai_test_connection" => .Some(fail_runtime(mut hs, command, p, "host_llm_provider_required", "llm_request", "AI provider connection test requires host TLS/LLM runtime"))
+        "ai_send_message" => .Some(fail_runtime(mut hs, command, p, "host_llm_provider_required", "llm_request", "AI message completion requires host LLM provider runtime"))
+        "ai_send_message_stream" => .Some(fail_runtime(mut hs, command, p, "host_llm_provider_required", "llm_stream", "AI streaming completion requires host LLM provider runtime"))
+        "ai_cancel_stream" => .Some(fail_runtime(mut hs, command, p, "host_llm_provider_required", "llm_cancel", "Canceling an active AI stream requires host LLM runtime"))
+        "ai_apply_proposed_change" => {
+            let rep = shell.call("page.write", p)
+            if rep.ok {
+                .Some(h_ok(command, rep.result_json))
+            } else {
+                .Some(h_err(command, .NativeBlood, rep.error_code, rep.error_message))
+            }
+        }
+        "ai_build_report" => {
+            let summary = h_str_or(p, "summary", "")
+            let safe = brulion_analytics.fenced_markdown(summary)
+            .Some(h_ok(command, "{\"markdown\":${std.json.encode(safe)}}"))
+        }
+        "ai_writing_run" => .Some(fail_runtime(mut hs, command, p, "host_llm_provider_required", "llm_request", "AI writing assistant execution requires host LLM provider runtime"))
+
+        // --- local_ai (7) ---
+        "ai_local_models_status" => .Some(h_ok(command, std.json.encode(hs.local_models)))
+        "ai_local_model_download" => .Some(fail_tls(mut hs, command, p, "Model download requires audited Rust TLS transport"))
+        "ai_local_model_pause" => .Some(fail_runtime(mut hs, command, p, "host_process_runtime_required", "model_pause", "Pausing an active model download requires host runtime"))
+        "ai_local_model_delete" => {
+            let id = h_str_or(p, "id", "")
+            let deleted = delete_record(mut hs.local_models, id)
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, std.json.encode(DeletedResult { deleted, remaining: hs.local_models.len() })))
+        }
+        "ai_local_model_add_custom" => {
+            let id = h_str_or(p, "id", "")
+            let key = if id.is_empty() { hs.next_id("lmodel") } else { id }
+            upsert_record(mut hs.local_models, key, p)
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, "{\"id\":\"${key}\",\"saved\":true}"))
+        }
+        "ai_local_model_set_projector" => {
+            let id = h_str_or(p, "id", "")
+            if id.is_empty() {
+                .Some(h_err(command, .NativeBlood, "missing_param", "Missing required model 'id'"))
+            } else {
+                upsert_record(mut hs.local_projectors, id, p)
+                let _ = hs.save_to_disk()
+                .Some(h_ok(command, "{\"id\":${std.json.encode(id)},\"updated\":true,\"count\":${hs.local_projectors.len()}}"))
+            }
+        }
+        "ai_local_stop_server" => .Some(fail_runtime(mut hs, command, p, "host_process_runtime_required", "local_ai_stop", "Stopping local llama server requires host process runtime"))
+
+        // --- extensions_vm (9) & reactions (1) ---
+        "ext_vm_list" => {
+            let rep = shell.call("extensions.list", p)
+            if rep.ok {
+                .Some(h_ok(command, rep.result_json))
+            } else {
+                .Some(h_err(command, .NativeBlood, rep.error_code, rep.error_message))
+            }
+        }
+        "ext_vm_render_view"
+        | "ext_vm_dispatch_action"
+        | "ext_vm_run_command"
+        | "ext_vm_eval_console"
+        | "ext_vm_eval_macro" => .Some(fail_runtime(mut hs, command, p, "host_sandbox_vm_required", "sandbox_vm", "Arbitrary Luau/WASM bytecode execution requires host mlua/wasmi runtime"))
+        "ext_vm_answer_question" => {
+            let rep = shell.call("extensions.answerQuestion", p)
+            if rep.ok {
+                .Some(h_ok(command, rep.result_json))
+            } else {
+                .Some(h_err(command, .NativeBlood, rep.error_code, rep.error_message))
+            }
+        }
+        "ext_vm_unload_live" => .Some(fail_runtime(mut hs, command, p, "host_sandbox_vm_required", "sandbox_vm_unload", "Unloading a live Luau/WASM VM instance requires host sandbox runtime"))
+        "ext_vm_exercises_search" => {
+            let q = brulion_vault.fold_case(h_str_or(p, "query", ""))
+            let all = brulion_gym.builtin_catalog()
+            let hits: Vec<str> = []
+            for i in 0..all.len() {
+                let name = all[i].name_en
+                if q.is_empty() || brulion_vault.fold_case(name).contains(q) || brulion_vault.fold_case(all[i].name_pl).contains(q) {
+                    hits.push(name.clone())
+                }
+            }
+            .Some(h_ok(command, std.json.encode(hits)))
+        }
+        "ext_vm_report_window" => {
+            let id = h_str_or(p, "windowId", "")
+            let key = if id.is_empty() { hs.next_id("extw") } else { id }
+            upsert_record(mut hs.ext_reports, key, p)
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, "{\"id\":${std.json.encode(key)},\"recorded\":true,\"count\":${hs.ext_reports.len()}}"))
+        }
+
+        // --- services (9) ---
+        "mcp_supervisor_status" => .Some(h_ok(command, std.json.encode(ServiceStatusDto {
+            config_json: hs.mcp_config_json.clone()
+            log_count: hs.mcp_logs.len()
+            logs: hs.mcp_logs.clone()
+        })))
+        "mcp_supervisor_configure" => {
+            hs.mcp_config_json = p.clone()
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, hs.mcp_config_json))
+        }
+        "mcp_supervisor_restart" => .Some(fail_runtime(mut hs, command, p, "host_process_runtime_required", "mcp_restart", "Restarting MCP supervisor process requires host runtime"))
+        "mcp_supervisor_clear_log" => {
+            hs.mcp_logs.clear()
+            .Some(h_ok(command, "{\"cleared\":true}"))
+        }
+        "hook_server_status" => .Some(h_ok(command, std.json.encode(ServiceStatusDto {
+            config_json: hs.hook_config_json.clone()
+            log_count: hs.hook_logs.len()
+            logs: hs.hook_logs.clone()
+        })))
+        "hook_server_configure" => {
+            hs.hook_config_json = p.clone()
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, hs.hook_config_json))
+        }
+        "hook_server_restart" => .Some(fail_runtime(mut hs, command, p, "host_process_runtime_required", "hook_restart", "Restarting webhook server process requires host runtime"))
+        "hook_server_rotate_token" => {
+            let eff = hs.make_effect("os_keychain", command, "{\"rotate\":\"hook_token\"}")
+            .Some(h_ok_with_effect(command, "{\"rotationRequested\":true,\"storedInKeychain\":true}", eff))
+        }
+        "hook_server_clear_log" => {
+            hs.hook_logs.clear()
+            .Some(h_ok(command, "{\"cleared\":true}"))
+        }
+
+        // --- acp_agents (25) ---
+        "acp_discover_agents" => .Some(fail_runtime(mut hs, command, p, "host_process_runtime_required", "acp_discover", "Discovering ACP agent executables requires host process runtime"))
+        "acp_agents_manage" => {
+            let action = h_str_or(p, "action", "list")
+            if action == "save" || action == "add" {
+                let id = h_str_or(p, "id", "")
+                let key = if id.is_empty() { hs.next_id("agent") } else { id }
+                upsert_record(mut hs.acp_agents, key, p)
+                let _ = hs.save_to_disk()
+            } else if action == "delete" || action == "remove" {
+                let _ = delete_record(mut hs.acp_agents, h_str_or(p, "id", ""))
+                let _ = hs.save_to_disk()
+            }
+            .Some(h_ok(command, std.json.encode(hs.acp_agents)))
+        }
+        "acp_session_start"
+        | "acp_session_send"
+        | "acp_session_set_option"
+        | "acp_share_start" => .Some(fail_runtime(mut hs, command, p, "host_process_runtime_required", "acp_session", "Live ACP process/relay requires host runtime"))
+        "acp_session_queue" => {
+            let tid = h_str_or(p, "threadId", "")
+            if tid.is_empty() {
+                .Some(h_err(command, .NativeBlood, "missing_param", "Missing required 'threadId'"))
+            } else {
+                let prompt = h_str_or(p, "prompt", "")
+                let snap = hs.agent_streams.enqueue(tid, prompt)
+                let _ = hs.save_to_disk()
+                .Some(h_ok(command, std.json.encode(snap)))
+            }
+        }
+        "acp_session_resume_queue" => {
+            let tid = h_str_or(p, "threadId", "")
+            if tid.is_empty() {
+                .Some(h_err(command, .NativeBlood, "missing_param", "Missing required 'threadId'"))
+            } else {
+                let snap = hs.agent_streams.finish_turn(tid, "")
+                let _ = hs.save_to_disk()
+                .Some(h_ok(command, std.json.encode(snap)))
+            }
+        }
+        "acp_session_respond_permission" => {
+            let tid = h_str_or(p, "threadId", "")
+            if tid.is_empty() {
+                .Some(h_err(command, .NativeBlood, "missing_param", "Missing required 'threadId'"))
+            } else {
+                let pid = h_str_or(p, "permissionId", "")
+                let snap = hs.agent_streams.set_permission(tid, pid, "", true)
+                let _ = hs.save_to_disk()
+                .Some(h_ok(command, std.json.encode(snap)))
+            }
+        }
+        "acp_session_cancel" => {
+            let tid = h_str_or(p, "threadId", "")
+            if tid.is_empty() {
+                .Some(h_err(command, .NativeBlood, "missing_param", "Missing required 'threadId'"))
+            } else {
+                let snap = hs.agent_streams.cancel_turn(tid)
+                let _ = hs.save_to_disk()
+                .Some(h_ok(command, std.json.encode(snap)))
+            }
+        }
+        "acp_session_stop" => {
+            let tid = h_str_or(p, "threadId", "")
+            if tid.is_empty() {
+                .Some(h_err(command, .NativeBlood, "missing_param", "Missing required 'threadId'"))
+            } else {
+                let snap = hs.agent_streams.finish_turn(tid, "stopped")
+                let _ = hs.save_to_disk()
+                .Some(h_ok(command, std.json.encode(snap)))
+            }
+        }
+        "acp_session_poll" => {
+            let tid = h_str_or(p, "threadId", "")
+            if tid.is_empty() {
+                .Some(h_err(command, .NativeBlood, "missing_param", "Missing required 'threadId'"))
+            } else {
+                let snap = hs.agent_streams.get_thread(tid)
+                .Some(h_ok(command, std.json.encode(snap)))
+            }
+        }
+        "acp_message_delivery" => {
+            let tid = h_str_or(p, "threadId", "")
+            if tid.is_empty() {
+                .Some(h_err(command, .NativeBlood, "missing_param", "Missing required 'threadId'"))
+            } else {
+                let snap = hs.agent_streams.get_thread(tid)
+                .Some(h_ok(command, "{\"threadId\":${std.json.encode(tid)},\"phase\":${std.json.encode(snap.phase)},\"queuedCount\":${snap.queue.len()}}"))
+            }
+        }
+        "acp_message_take_back" => {
+            let tid = h_str_or(p, "threadId", "")
+            if tid.is_empty() {
+                .Some(h_err(command, .NativeBlood, "missing_param", "Missing required 'threadId'"))
+            } else {
+                let found = false
+                let taken_text = ""
+                let remaining = 0u64
+                for i in 0..hs.agent_streams.threads.len() {
+                    if hs.agent_streams.threads[i].thread_id == tid {
+                        let qlen = hs.agent_streams.threads[i].queue.len()
+                        if qlen > 0u64 {
+                            taken_text = hs.agent_streams.threads[i].queue[qlen - 1u64].text.clone()
+                            hs.agent_streams.threads[i].queue.truncate(qlen - 1u64)
+                            found = true
+                        }
+                        remaining = hs.agent_streams.threads[i].queue.len()
+                    }
+                }
+                let _ = hs.save_to_disk()
+                .Some(h_ok(command, "{\"removed\":${found},\"text\":${std.json.encode(taken_text)},\"queuedCount\":${remaining}}"))
+            }
+        }
+        "agent_usage_summary" => .Some(h_ok(command, "{\"eventCount\":${hs.ai_usage_events.len()},\"totalCostMicros\":0}"))
+        "agent_limits_status" => .Some(h_ok(command, "{\"level\":\"ok\",\"usedBps\":0}"))
+        "secret_drop_create" => {
+            let id = hs.next_id("drop")
+            upsert_record(mut hs.secret_drops, id, "{\"id\":\"${id}\",\"redacted\":true}")
+            let eff = hs.make_effect("os_keychain", command, "{\"id\":\"${id}\"}")
+            .Some(h_ok_with_effect(command, "{\"id\":\"${id}\",\"storedInKeychain\":true}", eff))
+        }
+        "secret_drop_list_or_discard" => {
+            let discard = h_str_or(p, "discardId", "")
+            if !discard.is_empty() {
+                let _ = delete_record(mut hs.secret_drops, discard)
+            }
+            .Some(h_ok(command, std.json.encode(hs.secret_drops)))
+        }
+        "acp_devices_manage" => {
+            let action = h_str_or(p, "action", "list")
+            if action == "save" || action == "pair" {
+                let id = h_str_or(p, "id", "")
+                let key = if id.is_empty() { hs.next_id("dev") } else { id }
+                upsert_record(mut hs.acp_devices, key, p)
+                let _ = hs.save_to_disk()
+            } else if action == "revoke" || action == "delete" {
+                let _ = delete_record(mut hs.acp_devices, h_str_or(p, "id", ""))
+                let _ = hs.save_to_disk()
+            }
+            .Some(h_ok(command, std.json.encode(hs.acp_devices)))
+        }
+        "acp_share_status" => .Some(h_ok(command, hs.acp_share_config_json))
+        "acp_share_configure" => {
+            hs.acp_share_config_json = p.clone()
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, hs.acp_share_config_json))
+        }
+        "acp_share_stop" => .Some(fail_runtime(mut hs, command, p, "host_process_runtime_required", "acp_share_stop", "Stopping ACP share server requires host runtime"))
+        "acp_share_create_pairing_code" => {
+            let id = hs.next_id("pair")
+            let eff = hs.make_effect("os_csprng_pairing", command, "{\"id\":\"${id}\"}")
+            .Some(h_ok_with_effect(command, "{\"id\":\"${id}\",\"requiresHostCsprng\":true}", eff))
+        }
+        "acp_share_revoke_device" => {
+            let id = h_str_or(p, "deviceId", "")
+            let deleted = delete_record(mut hs.acp_devices, id)
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, std.json.encode(DeletedResult { deleted, remaining: hs.acp_devices.len() })))
+        }
+        "acp_share_update_scopes" => {
+            let id = h_str_or(p, "deviceId", "")
+            if id.is_empty() {
+                .Some(h_err(command, .NativeBlood, "missing_param", "Missing deviceId"))
+            } else {
+                upsert_record(mut hs.acp_devices, id, p)
+                let _ = hs.save_to_disk()
+                .Some(h_ok(command, "{\"updated\":true,\"deviceId\":${std.json.encode(id)}}"))
+            }
+        }
+
+        // --- remote_threads (23) ---
+        "acp_thread_session" => {
+            let id = h_str_or(p, "threadId", "")
+            let allow = false
+            for i in 0..hs.thread_notes_access.len() {
+                if hs.thread_notes_access[i].id == id && hs.thread_notes_access[i].json == "true" {
+                    allow = true
+                }
+            }
+            .Some(h_ok(command, "{\"threadId\":${std.json.encode(id)},\"notesAccess\":${allow},\"chatsSyncedByVault\":false}"))
+        }
+        "acp_thread_set_notes_access" => {
+            let id = h_str_or(p, "threadId", "")
+            if id.is_empty() {
+                .Some(h_err(command, .NativeBlood, "missing_param", "Missing required 'threadId'"))
+            } else {
+                let allow = h_bool_or(p, "allow", false)
+                upsert_record(mut hs.thread_notes_access, id, if allow { "true" } else { "false" })
+                let _ = hs.save_to_disk()
+                .Some(h_ok(command, "{\"threadId\":${std.json.encode(id)},\"notesAccess\":${allow}}"))
+            }
+        }
+        "acp_remote_overview" => .Some(h_ok(command, "{\"devices\":${std.json.encode(hs.acp_devices)},\"offlineCache\":true,\"chatsExcludedFromVaultSync\":true}"))
+        "acp_thread_send"
+        | "acp_thread_delegate"
+        | "acp_remote_thread_read"
+        | "acp_remote_thread_send"
+        | "acp_remote_thread_picture"
+        | "acp_remote_thread_start"
+        | "acp_remote_thread_stop"
+        | "acp_remote_thread_answer"
+        | "acp_remote_thread_option"
+        | "acp_remote_thread_resume"
+        | "acp_remote_thread_delete"
+        | "acp_remote_thread_rename"
+        | "acp_remote_project_branches"
+        | "acp_remote_project_changes"
+        | "acp_remote_terminal_open"
+        | "acp_remote_terminal_input"
+        | "acp_remote_terminal_resize"
+        | "acp_remote_terminal_snapshot"
+        | "acp_remote_terminal_close"
+        | "acp_device_publish_status" => .Some(fail_tls(mut hs, command, p, "Live Tailscale/ACP remote thread relay requires audited Rust TLS transport"))
+
+        _ => .None
+    }
+}

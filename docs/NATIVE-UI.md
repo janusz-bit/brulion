@@ -226,25 +226,39 @@ be respected:
 
 ## Phased Roadmap
 
-* **Phase N0 (this preparation):** `brulion-app-host` foundation (`keychain`, `paths`,
+* **Phase N0 (Implemented — Rust foundations):** `brulion-app-host` foundation (`keychain`, `paths`,
   `SystemHostClock`, `HostEventSink`, `HostDirectories`, `HostRuntime`, `tokens`),
   `brulion-platform-ffi` C11 ABI + `contracts/brulion_ffi.h`, `contracts/rpc-contract.v1.json`,
   `contracts/design-tokens.v1.json`, `contracts/i18n/{en,pl,de}.json`, CI freshness verification,
   and architectural baseline. Zero GUI changes.
-* **Phase N1 (Host unification):** Move the remaining Tauri-independent services from `src-tauri/`
-  (`sync`, `ai`, `local_ai`, `integrations`, `automation`, `io_publish`, `cloud_import`, `clipper`,
-  `extensions_vm`, `code_*`, `acp_*`, `remote_threads`, `media_semantic`, `speech`, `scan_pdf`,
-  `reminders`, `services`, `ipc_server`) into `brulion-app-host` behind `HostEventSink` and trait
-  hooks, collapsing the 271 ad-hoc Tauri commands into the typed JSON-RPC contract so
-  `contracts/rpc-contract.v1.json` and `brulion-platform-ffi` cover 100% of backend capabilities.
-* **Phase N2 (State & editor-coordination extraction):** Move non-UI orchestration out of
-  `web/src/store/appStore.ts` (unsaved-work coordination, session drafts, race guards, lock
-  scrubbing, ACP/AI stream state machine, reminder merge) into pure Rust state controllers exposed
-  over the RPC contract.
-* **Phase N3 (Platform codegen & prototypes):** Add typed client generators consuming
-  `contracts/rpc-contract.v1.json`, `contracts/design-tokens.v1.json`, and `contracts/i18n/*.json`
-  for Swift, Kotlin, C/GTK4, and C# (and optionally Blood), then build native platform shells one
-  platform at a time (starting with the highest-leverage target, e.g. Android Jetpack Compose or
-  macOS/iOS SwiftUI) while keeping Tauri shipping until parity gates pass.
-* **Phase N4 (Cutover):** Switch release pipelines per platform once native UI parity and E2E
-  suites match or exceed the Tauri shell; retain `src-wasm/` + `web/` for the browser edition.
+* **Phase N1 (Implemented in Blood — Unified Host Layer, `blood/packages/brulion_host/`):**
+  All **272** non-`commands::rpc` host commands registered in `src-tauri/src/lib.rs` (501 total
+  backend methods together with the 229 canonical JSON-RPC methods) are catalogued, typed, and
+  dispatched in pure Blood (`caps: []`, zero `std.crypto`) over `HostServices` and typed
+  `HostEffect` descriptors, verified 1:1 against `src-tauri/src/lib.rs` by
+  `tests/scripts/tst_blood_host_parity.py`. Operations requiring audited cryptography/TLS or
+  external native runtimes (`mlua`, `wasmi`, PTY, Whisper STT, OS shell adapters, remote LLM calls)
+  fail closed with explicit typed codes (`delegate_rust_ffi`, `host_tls_required`,
+  `host_sandbox_vm_required`, `host_pty_required`, `host_stt_runtime_required`,
+  `host_llm_provider_required`, `host_os_adapter_required`, `webview_retired`) — zero green stubs.
+* **Phase N2 (Implemented in Blood — State & Orchestration Extraction, `blood/packages/brulion_ui_state/`):**
+  Non-UI orchestration extracted into pure Blood (`caps: []`): 6-lane `RaceGuard`,
+  `DirtyDraftRegistry`, `LockState` + clipboard scrubbing, `OverlayStack`, plus
+  `WindowQuitCoordinator` (per-window holds & isolated draft discard), `AgentStreamController`
+  (FIFO prompt queue & turn lifecycle), and `ReminderReconciler` (vault + CalDAV `VALARM` merge
+  with locked-app title/body redaction), exposed additively over `libbrulion_blood` via
+  `brulion_blood_session_host_call`, `brulion_blood_session_ui_action`,
+  `brulion_blood_session_ui_state`, and `brulion_blood_i18n_translate` (`blood/packages/brulion_cabi/`)
+  and generated into all 4 target languages (`blood/packages/brulion_codegen/` →
+  `blood/native-clients/{gtk4,swift,kotlin,csharp}/`).
+* **Phase N3 (Per-platform 21-view native UI parity & `HostEffect` adapters):** Build complete
+  feature parity across all 4 platform-native shells over `libbrulion_blood` + audited Rust
+  E2EE/TLS (`blood/ffi-bridge/`):
+  * **Linux:** GTK4 / Libadwaita (`blood/native-shells/linux-gtk4/`)
+  * **macOS & iOS:** SwiftUI (`blood/native-shells/apple-swiftui/`)
+  * **Windows:** WinUI 3 (`blood/native-shells/windows-winui3/`)
+  * **Android:** Kotlin / Jetpack Compose (`mobile/` + `blood/native-shells/android-compose/`)
+  Shipped Tauri v2 + React 19 (`web/`) remains untouched until parity and E2E gates pass.
+* **Phase N4 (Cutover & `v0.58.0` release):** Switch release pipelines per platform once each
+  native UI reaches 100% functional parity with `web/` and passes automated E2E suites; retain
+  `src-wasm/` + `web/` for the browser edition.

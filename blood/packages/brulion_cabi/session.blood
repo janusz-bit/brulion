@@ -44,6 +44,8 @@ pub struct RpcErrorPayload {
 /// monotonic persistence revision counter, and lossless two-phase buffer-sizing caches.
 pub linear struct CabiSession {
     pub shell: brulion_shell.AppShell
+    pub host: brulion_host.HostServices
+    pub ui_state: brulion_ui_state.UiStoreState
     pub vol: Option<std.sys.MemoryVolume>
     pub platform: u32
     pub config_dir: str
@@ -54,6 +56,13 @@ pub linear struct CabiSession {
     pub pending_rpc_params: Option<str>
     pub pending_rpc_ok: bool
     pub pending_rpc_payload: Option<str>
+    pub pending_host_cmd: Option<str>
+    pub pending_host_params: Option<str>
+    pub pending_host_ok: bool
+    pub pending_host_payload: Option<str>
+    pub pending_ui_action: Option<str>
+    pub pending_ui_ok: bool
+    pub pending_ui_payload: Option<str>
 }
 
 /// Returns `true` when `platform` is one of the 6 canonical `BrulionPlatform` codes (`0..=5`).
@@ -283,6 +292,8 @@ pub fn session_new_memory(platform: u32, mut out_handle: u64) -> u32 needs { std
     let now = current_utc_datetime()
     let sess = CabiSession {
         shell: brulion_shell.AppShell.new(now)
+        host: brulion_host.HostServices.new("", "")
+        ui_state: brulion_ui_state.UiStoreState.new("")
         vol: .Some(std.sys.MemoryVolume.new())
         platform
         config_dir: ""
@@ -293,6 +304,13 @@ pub fn session_new_memory(platform: u32, mut out_handle: u64) -> u32 needs { std
         pending_rpc_params: .None
         pending_rpc_ok: false
         pending_rpc_payload: .None
+        pending_host_cmd: .None
+        pending_host_params: .None
+        pending_host_ok: false
+        pending_host_payload: .None
+        pending_ui_action: .None
+        pending_ui_ok: false
+        pending_ui_payload: .None
     }
     match std.hot.try_box_new_shared_with_key(move sess, session_box_key()) {
         .Ok(h) => {
@@ -329,6 +347,8 @@ pub fn session_new_disk(
     let now = current_utc_datetime()
     let sess = CabiSession {
         shell: brulion_shell.AppShell.new(now)
+        host: brulion_host.HostServices.new(cfg_str, data_str)
+        ui_state: brulion_ui_state.UiStoreState.new("")
         vol: .None
         platform
         config_dir: cfg_str
@@ -339,6 +359,13 @@ pub fn session_new_disk(
         pending_rpc_params: .None
         pending_rpc_ok: false
         pending_rpc_payload: .None
+        pending_host_cmd: .None
+        pending_host_params: .None
+        pending_host_ok: false
+        pending_host_payload: .None
+        pending_ui_action: .None
+        pending_ui_ok: false
+        pending_ui_payload: .None
     }
     match std.hot.try_box_new_shared_with_key(move sess, session_box_key()) {
         .Ok(h) => {
@@ -415,6 +442,8 @@ pub fn session_rpc_call(
     let (lease, sess) = std.hot.box_open(move ticket)
     let CabiSession {
         shell
+        host
+        ui_state
         vol
         platform
         config_dir
@@ -425,6 +454,13 @@ pub fn session_rpc_call(
         pending_rpc_params
         pending_rpc_ok
         pending_rpc_payload
+        pending_host_cmd
+        pending_host_params
+        pending_host_ok
+        pending_host_payload
+        pending_ui_action
+        pending_ui_ok
+        pending_ui_payload
     } = move sess
 
     // Check if this is a two-phase sizing retry for the exact same (method, params) whose output
@@ -450,6 +486,8 @@ pub fn session_rpc_call(
         let next_sess = if copy_st == STATUS_BUFFER_TOO_SMALL {
             CabiSession {
                 shell
+                host
+                ui_state
                 vol: move vol
                 platform
                 config_dir
@@ -460,10 +498,19 @@ pub fn session_rpc_call(
                 pending_rpc_params: .Some(params_str)
                 pending_rpc_ok
                 pending_rpc_payload: .Some(cached_payload)
+                pending_host_cmd
+                pending_host_params
+                pending_host_ok
+                pending_host_payload
+                pending_ui_action
+                pending_ui_ok
+                pending_ui_payload
             }
         } else {
             CabiSession {
                 shell
+                host
+                ui_state
                 vol: move vol
                 platform
                 config_dir
@@ -474,6 +521,13 @@ pub fn session_rpc_call(
                 pending_rpc_params: .None
                 pending_rpc_ok: false
                 pending_rpc_payload: .None
+                pending_host_cmd
+                pending_host_params
+                pending_host_ok
+                pending_host_payload
+                pending_ui_action
+                pending_ui_ok
+                pending_ui_payload
             }
         }
         std.hot.box_restore(move lease, move next_sess)
@@ -536,6 +590,8 @@ pub fn session_rpc_call(
 
     let restored = CabiSession {
         shell
+        host
+        ui_state
         vol: move vol_back
         platform
         config_dir
@@ -546,6 +602,13 @@ pub fn session_rpc_call(
         pending_rpc_params: saved_params
         pending_rpc_ok: saved_ok
         pending_rpc_payload: saved_payload
+        pending_host_cmd
+        pending_host_params
+        pending_host_ok
+        pending_host_payload
+        pending_ui_action
+        pending_ui_ok
+        pending_ui_payload
     }
     std.hot.box_restore(move lease, move restored)
     final_st
@@ -572,6 +635,8 @@ pub fn session_poll_events(
     let (lease, sess) = std.hot.box_open(move ticket)
     let CabiSession {
         shell
+        host
+        ui_state
         vol
         platform
         config_dir
@@ -582,6 +647,13 @@ pub fn session_poll_events(
         pending_rpc_params
         pending_rpc_ok
         pending_rpc_payload
+        pending_host_cmd
+        pending_host_params
+        pending_host_ok
+        pending_host_payload
+        pending_ui_action
+        pending_ui_ok
+        pending_ui_payload
     } = move sess
 
     let (status, next_pending) = match pending_events_json {
@@ -612,6 +684,8 @@ pub fn session_poll_events(
 
     let restored = CabiSession {
         shell
+        host
+        ui_state
         vol: move vol
         platform
         config_dir
@@ -622,6 +696,13 @@ pub fn session_poll_events(
         pending_rpc_params
         pending_rpc_ok
         pending_rpc_payload
+        pending_host_cmd
+        pending_host_params
+        pending_host_ok
+        pending_host_payload
+        pending_ui_action
+        pending_ui_ok
+        pending_ui_payload
     }
     std.hot.box_restore(move lease, move restored)
     status
@@ -645,3 +726,349 @@ pub fn session_persistence_rev(handle: u64, mut out_rev: u64) -> u32 {
     out_rev = rev
     STATUS_OK
 }
+
+/// Dispatches one unified host-service command (272 commands) against `handle` using lossless
+/// two-phase buffer sizing.
+pub fn session_host_call(
+    handle: u64
+    command: [u8]
+    params_json: [u8]
+    mut out: [u8]
+    mut needed: u64
+) -> u32 needs { std.sys.Fs } {
+    needed = 0u64
+    if handle == 0u64 {
+        return STATUS_INVALID_ARGUMENT
+    }
+    let cmd_str = match (try std.text.from_utf8_slice(command)) {
+        .Ok(s) => s
+        .Err(_) => return STATUS_INVALID_UTF8
+    }
+    if cmd_str.is_empty() {
+        return STATUS_INVALID_ARGUMENT
+    }
+    let raw_params = match (try std.text.from_utf8_slice(params_json)) {
+        .Ok(s) => s
+        .Err(_) => return STATUS_INVALID_UTF8
+    }
+    let params_str = if raw_params.is_empty() { "{}" } else { raw_params }
+
+    let ticket = match std.hot.try_box_ticket(handle, session_box_key()) {
+        .Claimed { value: t } => move t
+        .Busy => return STATUS_BUSY
+        .Invalid => return STATUS_INVALID_ARGUMENT
+    }
+
+    let (lease, sess) = std.hot.box_open(move ticket)
+    let CabiSession {
+        shell
+        host
+        ui_state
+        vol
+        platform
+        config_dir
+        data_dir
+        persistence_rev
+        pending_events_json
+        pending_rpc_method
+        pending_rpc_params
+        pending_rpc_ok
+        pending_rpc_payload
+        pending_host_cmd
+        pending_host_params
+        pending_host_ok
+        pending_host_payload
+        pending_ui_action
+        pending_ui_ok
+        pending_ui_payload
+    } = move sess
+
+    let cache_hit = match (pending_host_cmd, pending_host_params, pending_host_payload) {
+        (.Some(cc), .Some(cp), .Some(_)) => cc == cmd_str && cp == params_str
+        _ => false
+    }
+
+    if cache_hit {
+        let cached = match pending_host_payload {
+            .Some(p) => p
+            .None => ""
+        }
+        let copy_st = write_out_bytes(cached, mut out, mut needed)
+        let final_st = if copy_st == STATUS_BUFFER_TOO_SMALL {
+            STATUS_BUFFER_TOO_SMALL
+        } else if pending_host_ok {
+            STATUS_OK
+        } else {
+            STATUS_RPC_ERROR
+        }
+        let next_sess = CabiSession {
+            shell
+            host
+            ui_state
+            vol: move vol
+            platform
+            config_dir
+            data_dir
+            persistence_rev
+            pending_events_json
+            pending_rpc_method
+            pending_rpc_params
+            pending_rpc_ok
+            pending_rpc_payload
+            pending_host_cmd: if copy_st == STATUS_BUFFER_TOO_SMALL { .Some(cmd_str) } else { .None }
+            pending_host_params: if copy_st == STATUS_BUFFER_TOO_SMALL { .Some(params_str) } else { .None }
+            pending_host_ok: if copy_st == STATUS_BUFFER_TOO_SMALL { pending_host_ok } else { false }
+            pending_host_payload: if copy_st == STATUS_BUFFER_TOO_SMALL { .Some(cached) } else { .None }
+            pending_ui_action
+            pending_ui_ok
+            pending_ui_payload
+        }
+        std.hot.box_restore(move lease, move next_sess)
+        return final_st
+    }
+
+    let reply = brulion_host.HostReply {
+        ok: false
+        command: ""
+        result_json: ""
+        error_code: ""
+        error_message: ""
+        route: .NativeBlood
+        effects: []
+    }
+    let vol_back: Option<std.sys.MemoryVolume> = match move vol {
+        .Some(v) => {
+            let mv = move v
+            provide { std.sys.MemFs } {
+                std.sys.VolumeSwap.swap(mut mv)
+                defer std.sys.VolumeSwap.swap(mut mv)
+                reply = host.call(mut shell, cmd_str, params_str)
+            }
+            .Some(move mv)
+        }
+        .None => {
+            reply = host.call(mut shell, cmd_str, params_str)
+            .None
+        }
+    }
+
+    let payload = std.json.encode(reply)
+    let copy_st = write_out_bytes(payload, mut out, mut needed)
+    let next_rev = if reply.ok { persistence_rev + 1u64 } else { persistence_rev }
+    let final_st = if copy_st == STATUS_BUFFER_TOO_SMALL {
+        STATUS_BUFFER_TOO_SMALL
+    } else if reply.ok {
+        STATUS_OK
+    } else {
+        STATUS_RPC_ERROR
+    }
+
+    let restored = CabiSession {
+        shell
+        host
+        ui_state
+        vol: move vol_back
+        platform
+        config_dir
+        data_dir
+        persistence_rev: next_rev
+        pending_events_json
+        pending_rpc_method
+        pending_rpc_params
+        pending_rpc_ok
+        pending_rpc_payload
+        pending_host_cmd: if copy_st == STATUS_BUFFER_TOO_SMALL { .Some(cmd_str) } else { .None }
+        pending_host_params: if copy_st == STATUS_BUFFER_TOO_SMALL { .Some(params_str) } else { .None }
+        pending_host_ok: if copy_st == STATUS_BUFFER_TOO_SMALL { reply.ok } else { false }
+        pending_host_payload: if copy_st == STATUS_BUFFER_TOO_SMALL { .Some(payload) } else { .None }
+        pending_ui_action
+        pending_ui_ok
+        pending_ui_payload
+    }
+    std.hot.box_restore(move lease, move restored)
+    final_st
+}
+
+/// Dispatches one platform-neutral UI orchestration action JSON against `handle` using lossless
+/// two-phase buffer sizing.
+pub fn session_ui_action(
+    handle: u64
+    action_json: [u8]
+    mut out: [u8]
+    mut needed: u64
+) -> u32 {
+    needed = 0u64
+    if handle == 0u64 {
+        return STATUS_INVALID_ARGUMENT
+    }
+    let act_str = match (try std.text.from_utf8_slice(action_json)) {
+        .Ok(s) => s
+        .Err(_) => return STATUS_INVALID_UTF8
+    }
+    if act_str.is_empty() {
+        return STATUS_INVALID_ARGUMENT
+    }
+
+    let ticket = match std.hot.try_box_ticket(handle, session_box_key()) {
+        .Claimed { value: t } => move t
+        .Busy => return STATUS_BUSY
+        .Invalid => return STATUS_INVALID_ARGUMENT
+    }
+
+    let (lease, sess) = std.hot.box_open(move ticket)
+    let CabiSession {
+        shell
+        host
+        ui_state
+        vol
+        platform
+        config_dir
+        data_dir
+        persistence_rev
+        pending_events_json
+        pending_rpc_method
+        pending_rpc_params
+        pending_rpc_ok
+        pending_rpc_payload
+        pending_host_cmd
+        pending_host_params
+        pending_host_ok
+        pending_host_payload
+        pending_ui_action
+        pending_ui_ok
+        pending_ui_payload
+    } = move sess
+
+    let cache_hit = match (pending_ui_action, pending_ui_payload) {
+        (.Some(ca), .Some(_)) => ca == act_str
+        _ => false
+    }
+
+    if cache_hit {
+        let cached = match pending_ui_payload {
+            .Some(p) => p
+            .None => ""
+        }
+        let copy_st = write_out_bytes(cached, mut out, mut needed)
+        let final_st = if copy_st == STATUS_BUFFER_TOO_SMALL {
+            STATUS_BUFFER_TOO_SMALL
+        } else if pending_ui_ok {
+            STATUS_OK
+        } else {
+            STATUS_RPC_ERROR
+        }
+        let next_sess = CabiSession {
+            shell
+            host
+            ui_state
+            vol: move vol
+            platform
+            config_dir
+            data_dir
+            persistence_rev
+            pending_events_json
+            pending_rpc_method
+            pending_rpc_params
+            pending_rpc_ok
+            pending_rpc_payload
+            pending_host_cmd
+            pending_host_params
+            pending_host_ok
+            pending_host_payload
+            pending_ui_action: if copy_st == STATUS_BUFFER_TOO_SMALL { .Some(act_str) } else { .None }
+            pending_ui_ok: if copy_st == STATUS_BUFFER_TOO_SMALL { pending_ui_ok } else { false }
+            pending_ui_payload: if copy_st == STATUS_BUFFER_TOO_SMALL { .Some(cached) } else { .None }
+        }
+        std.hot.box_restore(move lease, move next_sess)
+        return final_st
+    }
+
+    let reply_json = brulion_ui_state.dispatch_ui_action_json(mut ui_state, act_str)
+    let ok = reply_json.contains("\"ok\":true")
+    let copy_st = write_out_bytes(reply_json, mut out, mut needed)
+    let final_st = if copy_st == STATUS_BUFFER_TOO_SMALL {
+        STATUS_BUFFER_TOO_SMALL
+    } else if ok {
+        STATUS_OK
+    } else {
+        STATUS_RPC_ERROR
+    }
+
+    let restored = CabiSession {
+        shell
+        host
+        ui_state
+        vol: move vol
+        platform
+        config_dir
+        data_dir
+        persistence_rev
+        pending_events_json
+        pending_rpc_method
+        pending_rpc_params
+        pending_rpc_ok
+        pending_rpc_payload
+        pending_host_cmd
+        pending_host_params
+        pending_host_ok
+        pending_host_payload
+        pending_ui_action: if copy_st == STATUS_BUFFER_TOO_SMALL { .Some(act_str) } else { .None }
+        pending_ui_ok: if copy_st == STATUS_BUFFER_TOO_SMALL { ok } else { false }
+        pending_ui_payload: if copy_st == STATUS_BUFFER_TOO_SMALL { .Some(reply_json) } else { .None }
+    }
+    std.hot.box_restore(move lease, move restored)
+    final_st
+}
+
+/// Serializes the current `UiStateSnapshot` JSON for `handle` using two-phase buffer sizing.
+pub fn session_ui_state(
+    handle: u64
+    mut out: [u8]
+    mut needed: u64
+) -> u32 {
+    needed = 0u64
+    if handle == 0u64 {
+        return STATUS_INVALID_ARGUMENT
+    }
+    let ticket = match std.hot.try_box_ticket(handle, session_box_key()) {
+        .Claimed { value: t } => move t
+        .Busy => return STATUS_BUSY
+        .Invalid => return STATUS_INVALID_ARGUMENT
+    }
+
+    let (lease, sess) = std.hot.box_open(move ticket)
+    let encoded = std.json.encode(sess.ui_state.snapshot())
+    std.hot.box_restore(move lease, move sess)
+    write_out_bytes(encoded, mut out, mut needed)
+}
+
+/// Translates a trilingual EN/PL/DE UI string (with optional CLDR pluralization when `has_count != 0`).
+pub fn i18n_translate(
+    locale: [u8]
+    key: [u8]
+    count: u64
+    has_count: u32
+    mut out: [u8]
+    mut needed: u64
+) -> u32 {
+    needed = 0u64
+    let loc_str = match (try std.text.from_utf8_slice(locale)) {
+        .Ok(s) => s
+        .Err(_) => return STATUS_INVALID_UTF8
+    }
+    let key_str = match (try std.text.from_utf8_slice(key)) {
+        .Ok(s) => s
+        .Err(_) => return STATUS_INVALID_UTF8
+    }
+    if key_str.is_empty() {
+        return STATUS_INVALID_ARGUMENT
+    }
+    let loc = brulion_ui_state.parse_locale(loc_str)
+    let translated = if has_count != 0u32 {
+        brulion_ui_state.translate_plural(loc, key_str, count)
+    } else {
+        brulion_ui_state.translate(loc, key_str)
+    }
+    write_out_bytes(translated, mut out, mut needed)
+}
+

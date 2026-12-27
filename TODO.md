@@ -609,3 +609,38 @@ Requested and chosen by the owner on 2026-12-26 (`docs/DECISIONS.md` — **Varia
   - **Problem:** On desktop (Linux, macOS, Windows), revealing an item in the host OS file manager (Dolphin / Nautilus / Finder / Explorer) exists only for images (`vault_reveal_image` in `src-tauri/src/image_actions.rs:872`) and backup archives (`backup_reveal_file` in `src-tauri/src/commands.rs:445`), not for Markdown notes, folders, or the notebook root. The desktop system tray (`src-tauri/src/tray.rs:691-696`) offers no quick shortcut to open the notebook folder or recent notes.
   - **Acceptance criteria:** (1) Tauri exposes `#![forbid(unsafe_code)]` commands (`vault_reveal_path`, `vault_open_external_file`) validating `rel_path` strictly through `brulion_app_host::paths` against the active vault root (rejecting `..`, backslash/percent traversal, symlinks escaping the vault, `.brulion/`, and `.git/`, and refusing while App Lock is active); browser WASM omits desktop-only OS actions or returns an explicit unsupported error (never a fake success). (2) `PageTree` folder/file context menus, `PageView` `⋯` menu, `AllPagesView`, and `CommandPalette` (`Ctrl+K`) offer **Reveal in file manager**, **Copy relative path**, and (for attachments/non-Markdown files) **Open in default app**. (3) The desktop tray menu adds **Open notebook folder** (disabled/refused while App Lock is active) and a bounded list of recent notes (omitted while App Lock is active so note titles never leak behind the lock, matching `docs/THREAT_MODEL.md`, Boundary 3).
   - **Test plan:** Rust (`src-tauri`): unit tests for `vault_reveal_path` / `vault_open_external_file` verifying valid Polish paths (`Projekty/Żółw.md`), rejection of `..`, symlinks outside vault, `.brulion/`, `.git/`, and refusal under App Lock; tray menu unit test verifying recent-note titles are omitted when locked; Vitest: menu entries shown on desktop and hidden/honest on WASM; `tests/desktop`: verify menu items and command-palette entries in the running desktop app.
+
+### Native Platform UI Parity (Phase N3–N4, pre-v0.58.0)
+
+Requested and chosen by the owner on 2026-12-27 (`docs/DECISIONS.md`, `docs/NATIVE-UI.md`): replace the shipped Tauri v2 + React 19 WebView UI with **four platform-native UI toolkits** backed by the unified pure-Blood engine (`blood/` + `libbrulion_blood` C11 ABI) and audited Rust E2EE/TLS (`blood/ffi-bridge/`). Phase N1 (`brulion_host`: 272 host commands) and Phase N2 (`brulion_ui_state`: `WindowQuitCoordinator`, `AgentStreamController`, `ReminderReconciler` + C11 ABI + 4-platform codegen) land first; `v0.58.0` is cut only after 100% functional parity and green E2E across target platforms.
+
+- [ ] **P1: native host adapters — wire audited Rust E2EE/TLS, Luau/wasmi, PTY, Whisper STT, and OS `HostEffect` executors behind `libbrulion_blood`**
+  - **Scope:** `blood/ffi-bridge/`, `blood/native-shells/{linux-gtk4,apple-swiftui,windows-winui3,android-compose}/`, `mobile/jni/`.
+  - **Acceptance criteria:** Every `HostEffect` emitted by `brulion_blood_session_host_call` (remote HTTPS/TLS sync/GitHub/CalDAV/cloud/webhooks, `delegate_rust_ffi` E2EE/lock, external LLM providers, `mlua`/`wasmi` plugin execution, PTY terminals, Whisper/Sherpa STT, file watcher, tray, OS keychain, secret clipboard, native alarms) executes through real audited host adapters on each platform with fail-closed security semantics and zero green stubs.
+  - **Test plan:** Per-adapter integration tests covering valid calls, network/TLS failures, App Lock enforcement, path-traversal rejection, and Polish UTF-8 round-trips.
+
+- [ ] **P1: Linux GTK4 / Libadwaita — full 21-view functional parity and E2E suite**
+  - **Scope:** `blood/native-shells/linux-gtk4/`, `blood/native-clients/gtk4/`.
+  - **Acceptance criteria:** Implements all 21 `DestinationKind` views (`journal`, `calendar`, `tasks`, `flashcards`, `habits`, `gym`, `canvas`, `bases`, `allPages`, `tags`, `graph`, `search`, `attachments`, `agents`, `projects`, `extensions`, `extension`, `settings`, `page`, `pdf`, `webViewer`) plus `StartView`, `IntroView`, `DrawingBoard`, `ScanView`, `BackupsView`, `LogsView`, full `SettingsView`, Nocny 2 / Papier 2 tokens, EN/PL/DE copy, keyboard shortcuts, Vim mode, IME Polish diacritics, and AT-SPI accessibility.
+  - **Test plan:** Headless GTK4/Xvfb E2E parity suite matching `tests/desktop/` plus desktop and 412×915 screenshots.
+
+- [ ] **P1: Android Kotlin / Jetpack Compose — full 21-view functional parity and emulator E2E**
+  - **Scope:** `mobile/`, `blood/native-shells/android-compose/`, `blood/native-clients/kotlin/`, reusing `src-tauri/plugins/brulion-android` native alarms, widgets, storage, and scanner services.
+  - **Acceptance criteria:** Implements all 21 `DestinationKind` views + auxiliary dialogs (`StartView`, `DrawingBoard`, `ScanView`, `BackupsView`, `LogsView`, full `SettingsView`), edge-to-edge insets, `BackHandler`, landscape phone layout, `FLAG_SECURE`, exact reminders/alarms, widgets, and EN/PL/DE copy over hybrid `libbrulion_blood` + audited Rust E2EE/TLS JNI.
+  - **Test plan:** `:shared:desktopTest`, `:androidApp:testDebugUnitTest`, and Android emulator E2E matching `tests/android/` + `mobile-qa` coverage manifest.
+
+- [ ] **P1: macOS & iOS SwiftUI — full 21-view functional parity and XCTest / UI E2E**
+  - **Scope:** `blood/native-shells/apple-swiftui/`, `blood/native-clients/swift/`.
+  - **Acceptance criteria:** Implements all 21 `DestinationKind` views + auxiliary views/dialogs using native SwiftUI/AppKit/UIKit bridges, menu bar/Dock quit negotiation, VoiceOver accessibility, iOS safe areas, and EN/PL/DE copy over `libbrulion_blood.a` + audited Rust E2EE/TLS XCFramework.
+  - **Test plan:** `swift test` + macOS/iOS CI build & UI tests on Xcode runners.
+
+- [ ] **P1: Windows WinUI 3 — full 21-view functional parity and UI Automation E2E**
+  - **Scope:** `blood/native-shells/windows-winui3/`, `blood/native-clients/csharp/`.
+  - **Acceptance criteria:** Implements all 21 `DestinationKind` views + auxiliary views/dialogs with Windows App SDK / WinUI 3, native tray & notifications, UIA accessibility, and EN/PL/DE copy over `brulion_blood.dll` + audited Rust E2EE/TLS DLL via P/Invoke.
+  - **Test plan:** `dotnet test` + Windows CI build & E2E parity suite matching `tests/desktop/`.
+
+- [ ] **P2: Release cutover (`v0.58.0`) — switch desktop & Android release pipelines from Tauri v2 to native platform shells**
+  - **Scope:** `.github/workflows/tauri-release.yml`, `nix/`, `packaging/`, `scripts/sync-versions.py`, `scripts/release.sh`, `docs/RELEASE_TAURI.md`.
+  - **Acceptance criteria:** Only after all four native shells pass full functional parity + green E2E, update release workflows and Nix packaging to ship native binaries/packages while keeping `web/` + `src-wasm/` for the browser edition.
+  - **Test plan:** Dry-run release workflow + packaging checks + checksums verified across all targets.
+

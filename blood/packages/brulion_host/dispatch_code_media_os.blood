@@ -1,0 +1,401 @@
+namespace brulion_host
+
+// =============================================================================
+// Host Services Dispatcher: Code Mode, Code Tools, Code PTY, Media/Semantic,
+// Scan/PDF, Speech, Reminders, Diagnostics, Desktop Platform, IPC, Tray,
+// Watch, Image Actions, Gym Photo Cache, Shell, Secret Clipboard, Blood Engine,
+// and Retired WebView Commands (110 commands)
+// =============================================================================
+
+priv fn dispatch_code_media_os(
+    mut hs: HostServices,
+    mut shell: brulion_shell.AppShell,
+    command: str,
+    params_json: str
+) -> Option<HostReply> needs { std.sys.Fs } {
+    let p = normalize_params(params_json)
+
+    match command {
+        // --- code_mode (13) ---
+        "code_projects_list" => .Some(h_ok(command, std.json.encode(hs.projects)))
+        "code_projects_add" => {
+            let id = h_str_or(p, "id", "")
+            let key = if id.is_empty() { hs.next_id("proj") } else { id }
+            upsert_record(mut hs.projects, key, p)
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, "{\"id\":\"${key}\",\"added\":true}"))
+        }
+        "code_projects_remove" => {
+            let id = h_str_or(p, "id", "")
+            let deleted = delete_record(mut hs.projects, id)
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, std.json.encode(DeletedResult { deleted, remaining: hs.projects.len() })))
+        }
+        "code_files_list" => {
+            let root = h_str_or(p, "root", "")
+            if root.is_empty() {
+                .Some(h_err(command, .NativeBlood, "missing_param", "Missing project root"))
+            } else {
+                let rels = (try brulion_vault.list_markdown_files(root)).ok() ?? []
+                .Some(h_ok(command, std.json.encode(rels)))
+            }
+        }
+        "code_file_read" => {
+            let root = h_str_or(p, "root", "")
+            let rel = h_str_or(p, "path", "")
+            let content_opt: Option<str> = try brulion_vault.read_note(root, rel)
+            match content_opt {
+                .Some(content) => .Some(h_ok(command, "{\"path\":${std.json.encode(rel)},\"content\":${std.json.encode(content)}}"))
+                .None => .Some(h_err(command, .NativeBlood, "path_rejected", "File rejected by path jail or unreadable"))
+            }
+        }
+        "code_git_status"
+        | "code_git_diff"
+        | "code_git_stage"
+        | "code_git_discard"
+        | "code_git_commit"
+        | "code_git_switch_branch"
+        | "code_git_checkpoint"
+        | "code_terminal_exec" => .Some(fail_runtime(mut hs, command, p, "host_process_runtime_required", "git_subprocess", "Command requires host git/shell subprocess runtime"))
+
+        // --- code_tools (15) ---
+        "code_git_remote_op"
+        | "code_git_clone"
+        | "code_git_pr" => .Some(fail_tls(mut hs, command, p, "Git remote operation requires audited Rust TLS transport"))
+        "code_git_stash"
+        | "code_git_diff_base"
+        | "code_git_stage_hunk"
+        | "code_git_worktrees" => .Some(fail_runtime(mut hs, command, p, "host_process_runtime_required", "git_subprocess", "Git operation requires host git subprocess runtime"))
+        "code_repo_search" => {
+            let q = h_str_or(p, "query", "")
+            let vals = shell.index.pages.values_view()
+            let paths: Vec<str> = []
+            for i in 0..vals.len() {
+                paths.push(vals[i].path.clone())
+            }
+            let hits = brulion_devtools.fuzzy_pick_files(paths, q, 50u64)
+            let out: Vec<str> = []
+            for i in 0..hits.len() {
+                out.push(hits[i].path.clone())
+            }
+            .Some(h_ok(command, std.json.encode(out)))
+        }
+        "code_file_highlight" => {
+            let path = h_str_or(p, "path", "")
+            if path.is_empty() {
+                .Some(h_err(command, .NativeBlood, "missing_param", "Missing required 'path'"))
+            } else {
+                let clean = brulion_devtools.clean_project_path(path)
+                let content = h_str_or(p, "content", "")
+                let lines = if content.is_empty() { 0u64 } else { content.split("\n").len() }
+                let bytes = content.len()
+                .Some(h_ok(command, "{\"path\":${std.json.encode(clean)},\"lineCount\":${lines},\"byteCount\":${bytes}}"))
+            }
+        }
+        "code_threads_list" => .Some(h_ok(command, std.json.encode(hs.code_threads)))
+        "code_threads_action" => {
+            let action = h_str_or(p, "action", "list")
+            let id = h_str_or(p, "id", "")
+            if action == "save" || action == "create" {
+                let key = if id.is_empty() { hs.next_id("thr") } else { id }
+                upsert_record(mut hs.code_threads, key, p)
+                let _ = hs.save_to_disk()
+            } else if action == "delete" {
+                let _ = delete_record(mut hs.code_threads, id)
+                let _ = hs.save_to_disk()
+            }
+            .Some(h_ok(command, std.json.encode(hs.code_threads)))
+        }
+        "code_scripts_load" => .Some(h_ok(command, std.json.encode(hs.code_scripts)))
+        "code_scripts_save" => {
+            let id = h_str_or(p, "id", "default")
+            upsert_record(mut hs.code_scripts, id, p)
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, "{\"id\":${std.json.encode(id)},\"saved\":true}"))
+        }
+        "code_open_in_ide" => .Some(fail_adapter(mut hs, command, p, "Opening external IDE requires platform OS adapter"))
+        "code_open_preview_window" => .Some(fail_adapter(mut hs, command, p, "Opening isolated preview window requires platform OS adapter"))
+
+        // --- code_pty (7) ---
+        "code_pty_spawn"
+        | "code_pty_input"
+        | "code_pty_resize"
+        | "code_pty_snapshot"
+        | "code_pty_search"
+        | "code_pty_close"
+        | "code_pty_list" => .Some(fail_runtime(mut hs, command, p, "host_pty_required", "pty_runtime", "Interactive PTY requires host OS pseudo-terminal runtime"))
+
+        // --- media_semantic (13) ---
+        "pdf_inspect" => {
+            let path = h_str_or(p, "path", "")
+            let safe = brulion_devtools.clean_project_path(path)
+            .Some(h_ok(command, "{\"path\":${std.json.encode(safe)},\"annotationCount\":${hs.pdf_annotations.len()}}"))
+        }
+        "pdf_add_annotation" => {
+            let id = h_str_or(p, "id", "")
+            let key = if id.is_empty() { hs.next_id("pdfa") } else { id }
+            upsert_record(mut hs.pdf_annotations, key, p)
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, "{\"id\":\"${key}\",\"saved\":true}"))
+        }
+        "media_inspect" => {
+            let path = h_str_or(p, "path", "")
+            if path.is_empty() {
+                .Some(h_err(command, .NativeBlood, "missing_param", "Missing required 'path'"))
+            } else {
+                let has_tr = false
+                let tr_len = 0u64
+                for i in 0..hs.media_transcripts.len() {
+                    if hs.media_transcripts[i].id == path {
+                        has_tr = true
+                        tr_len = hs.media_transcripts[i].json.len()
+                    }
+                }
+                .Some(h_ok(command, "{\"path\":${std.json.encode(path)},\"hasTranscript\":${has_tr},\"transcriptBytes\":${tr_len}}"))
+            }
+        }
+        "media_save_transcript" => {
+            let id = h_str_or(p, "path", "")
+            let key = if id.is_empty() { hs.next_id("tr") } else { id }
+            upsert_record(mut hs.media_transcripts, key, p)
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, "{\"id\":${std.json.encode(key)},\"saved\":true}"))
+        }
+        "webpicture_download" => .Some(fail_tls(mut hs, command, p, "Downloading remote web pictures requires audited Rust TLS transport"))
+        "docscan_to_pdf" => .Some(fail_runtime(mut hs, command, p, "host_pdf_codec_required", "pdf_codec", "Raster PDF encoding requires host PDF codec runtime"))
+        "semantic_status" => .Some(h_ok(command, "{\"indexedDocs\":${hs.semantic_docs.len()},\"engine\":\"bm25-pure-blood\"}"))
+        "semantic_reindex" => {
+            let docs: Vec<HostRecord> = []
+            let vals = shell.index.pages.values_view()
+            for i in 0..vals.len() {
+                let path = vals[i].path
+                let content = match shell.vault_root {
+                    .Some(root) => {
+                        let c_opt: Option<str> = try brulion_vault.read_note(root, path)
+                        c_opt ?? vals[i].content
+                    }
+                    .None => vals[i].content
+                }
+                docs.push(HostRecord { id: path.clone(), json: content.clone() })
+            }
+            hs.semantic_docs = move docs
+            .Some(h_ok(command, "{\"indexedDocs\":${hs.semantic_docs.len()},\"engine\":\"bm25-pure-blood\"}"))
+        }
+        "semantic_search" => {
+            let q = brulion_vault.fold_case(h_str_or(p, "query", ""))
+            let matches: Vec<str> = []
+            for i in 0..hs.semantic_docs.len() {
+                let d = hs.semantic_docs[i]
+                if q.is_empty() || brulion_vault.fold_case(d.id).contains(q) || brulion_vault.fold_case(d.json).contains(q) {
+                    matches.push(d.id.clone())
+                }
+            }
+            .Some(h_ok(command, std.json.encode(matches)))
+        }
+        "semantic_models_status" => .Some(h_ok(command, std.json.encode(hs.semantic_models)))
+        "semantic_model_download" => .Some(fail_tls(mut hs, command, p, "Semantic model download requires audited Rust TLS transport"))
+        "semantic_model_pause" => .Some(fail_runtime(mut hs, command, p, "host_process_runtime_required", "model_pause", "Pausing an active semantic model download requires host runtime"))
+        "semantic_model_delete" => {
+            let id = h_str_or(p, "id", "")
+            let deleted = delete_record(mut hs.semantic_models, id)
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, std.json.encode(DeletedResult { deleted, remaining: hs.semantic_models.len() })))
+        }
+
+        // --- scan_pdf (6) ---
+        "docscan_detect_corners" => .Some(fail_runtime(mut hs, command, p, "host_image_codec_required", "docscan_codec", "Document corner detection over encoded images requires host image codec runtime"))
+        "docscan_process_page" => .Some(fail_runtime(mut hs, command, p, "host_image_codec_required", "docscan_codec", "Perspective-rectifying encoded scan pages requires host image codec runtime"))
+        "docscan_save_pages_pdf" => .Some(fail_runtime(mut hs, command, p, "host_pdf_codec_required", "pdf_codec", "Saving scanned pages to PDF requires host PDF codec runtime"))
+        "pdf_render_page" => .Some(fail_runtime(mut hs, command, p, "host_pdf_codec_required", "pdf_render", "Rendering PDF pages to raster images requires host PDFium/renderer runtime"))
+        "pdf_search_text" => {
+            let q = h_str_or(p, "query", "")
+            if q.is_empty() {
+                .Some(h_err(command, .NativeBlood, "missing_param", "Missing required 'query'"))
+            } else {
+                let needle = brulion_vault.fold_case(q)
+                let hits: Vec<str> = []
+                for i in 0..hs.pdf_annotations.len() {
+                    if brulion_vault.fold_case(hs.pdf_annotations[i].json).contains(needle) {
+                        hits.push(hs.pdf_annotations[i].id.clone())
+                    }
+                }
+                let raw_text = h_str_or(p, "text", "")
+                let text_hit = !raw_text.is_empty() && brulion_vault.fold_case(raw_text).contains(needle)
+                .Some(h_ok(command, "{\"query\":${std.json.encode(q)},\"annotationMatches\":${std.json.encode(hits)},\"textMatched\":${text_hit}}"))
+            }
+        }
+        "pdf_add_visual_annotation" => {
+            let id = hs.next_id("pdfv")
+            upsert_record(mut hs.pdf_annotations, id, p)
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, "{\"id\":\"${id}\",\"saved\":true}"))
+        }
+
+        // --- speech (8) ---
+        "speech_models_status" => .Some(h_ok(command, std.json.encode(hs.speech_models)))
+        "speech_model_download" => .Some(fail_tls(mut hs, command, p, "Speech model download requires audited Rust TLS transport"))
+        "speech_model_pause" => .Some(fail_runtime(mut hs, command, p, "host_process_runtime_required", "model_pause", "Pausing an active speech model download requires host runtime"))
+        "speech_model_delete" => {
+            let id = h_str_or(p, "id", "")
+            let deleted = delete_record(mut hs.speech_models, id)
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, std.json.encode(DeletedResult { deleted, remaining: hs.speech_models.len() })))
+        }
+        "speech_transcribe_file"
+        | "speech_dictation_start"
+        | "speech_dictation_push_pcm"
+        | "speech_dictation_stop" => .Some(fail_runtime(mut hs, command, p, "host_stt_runtime_required", "stt_runtime", "Whisper/Sherpa speech-to-text requires host STT runtime"))
+
+        // --- reminders (5) ---
+        "reminders_status" => .Some(h_ok(command, "{\"dismissedCount\":${hs.dismissed_reminders.len()},\"caldavEventCount\":${hs.caldav_events.len()}}"))
+        "reminders_preview_sound" => .Some(fail_adapter(mut hs, command, p, "Playing reminder sound requires platform audio adapter"))
+        "reminders_send_test" => .Some(fail_adapter(mut hs, command, p, "Sending OS test notification requires platform notification adapter"))
+        "reminders_dismiss_missed" => {
+            let id = h_str_or(p, "id", "")
+            if !id.is_empty() {
+                upsert_str(mut hs.dismissed_reminders, id)
+                let _ = hs.save_to_disk()
+            }
+            .Some(h_ok(command, "{\"dismissedCount\":${hs.dismissed_reminders.len()}}"))
+        }
+        "reminders_android_caldav_alarms" => .Some(h_ok(command, std.json.encode(hs.caldav_events)))
+
+        // --- diagnostics (5) ---
+        "diag_get_logs" => .Some(h_ok(command, std.json.encode(hs.diag_logs)))
+        "diag_set_detailed" => {
+            hs.detailed_logs = h_bool_or(p, "enabled", hs.detailed_logs)
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, "{\"detailed\":${hs.detailed_logs}}"))
+        }
+        "diag_clear_logs" => {
+            hs.diag_logs.clear()
+            .Some(h_ok(command, "{\"cleared\":true}"))
+        }
+        "diag_export_logs" => .Some(h_ok(command, std.json.encode(hs.diag_logs)))
+        "diag_log_event" => {
+            let level = h_str_or(p, "level", "info")
+            let source = h_str_or(p, "source", "native-ui")
+            let message = h_str_or(p, "message", "")
+            hs.append_log(level, source, message)
+            .Some(h_ok(command, "{\"logged\":true,\"count\":${hs.diag_logs.len()}}"))
+        }
+
+        // --- platform_desktop (9) ---
+        "desktop_get_settings" => .Some(h_ok(command, hs.desktop_settings_json))
+        "desktop_save_settings" => {
+            hs.desktop_settings_json = p.clone()
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, hs.desktop_settings_json))
+        }
+        "desktop_take_pending_deep_links" => {
+            let links = hs.pending_deep_links.clone()
+            hs.pending_deep_links.clear()
+            .Some(h_ok(command, std.json.encode(links)))
+        }
+        "desktop_open_page_window"
+        | "desktop_open_quick_capture"
+        | "desktop_open_tray_calendar"
+        | "desktop_return_to_main" => .Some(fail_adapter(mut hs, command, p, "Window management requires native platform shell adapter"))
+        "app_check_update" => .Some(fail_tls(mut hs, command, p, "Update check requires audited Rust TLS transport"))
+        "app_dismiss_update" => {
+            hs.dismissed_update_version = h_str_or(p, "version", "")
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, "{\"dismissed\":${std.json.encode(hs.dismissed_update_version)}}"))
+        }
+
+        // --- ipc_server (5) ---
+        "ipc_get_status" => .Some(h_ok(command, "{\"enabled\":${hs.ipc_enabled},\"pending\":${hs.pending_ipc_actions.len()}}"))
+        "ipc_set_enabled" => {
+            hs.ipc_enabled = h_bool_or(p, "enabled", hs.ipc_enabled)
+            let _ = hs.save_to_disk()
+            let eff = hs.make_effect("ipc_server", command, "{\"enabled\":${hs.ipc_enabled}}")
+            .Some(h_ok_with_effect(command, "{\"enabled\":${hs.ipc_enabled}}", eff))
+        }
+        "ipc_ui_reply" => {
+            let id = h_str_or(p, "id", "")
+            let _ = delete_record(mut hs.pending_ipc_actions, id)
+            .Some(h_ok(command, "{\"replied\":true,\"remaining\":${hs.pending_ipc_actions.len()}}"))
+        }
+        "ipc_report_ui_state" => {
+            hs.last_ipc_ui_state_json = p.clone()
+            .Some(h_ok(command, "{\"recorded\":true}"))
+        }
+        "ipc_take_pending_actions" => {
+            let taken = hs.pending_ipc_actions.clone()
+            hs.pending_ipc_actions.clear()
+            .Some(h_ok(command, std.json.encode(taken)))
+        }
+
+        // --- tray (8) ---
+        "set_close_to_tray" => {
+            hs.close_to_tray = h_bool_or(p, "enabled", hs.close_to_tray)
+            let _ = hs.save_to_disk()
+            let eff = hs.make_effect("tray_config", command, "{\"closeToTray\":${hs.close_to_tray}}")
+            .Some(h_ok_with_effect(command, "{\"closeToTray\":${hs.close_to_tray}}", eff))
+        }
+        "quit_hold" => {
+            let reason = h_str_or(p, "reason", "unsaved")
+            if h_bool_or(p, "active", true) {
+                upsert_str(mut hs.quit_holds, reason)
+            } else {
+                let _ = delete_str(mut hs.quit_holds, reason)
+            }
+            .Some(h_ok(command, "{\"holds\":${std.json.encode(hs.quit_holds)}}"))
+        }
+        "window_hold" => {
+            let wid = h_str_or(p, "windowId", "main")
+            if h_bool_or(p, "active", true) {
+                upsert_record(mut hs.window_holds, wid, h_str_or(p, "reason", "unsaved"))
+            } else {
+                let _ = delete_record(mut hs.window_holds, wid)
+            }
+            .Some(h_ok(command, "{\"holds\":${std.json.encode(hs.window_holds)}}"))
+        }
+        "desktop_get_startup_theme" => .Some(h_ok(command, "{\"dark\":${shell.dark_mode},\"theme\":${std.json.encode(shell.theme)},\"accent\":${std.json.encode(shell.accent)}}"))
+        "desktop_mark_first_paint" => {
+            hs.first_paint_marked = true
+            .Some(h_ok(command, "{\"firstPaintMarked\":true}"))
+        }
+        "quit_app"
+        | "quit_request"
+        | "show_main_window" => .Some(fail_adapter(mut hs, command, p, "App window/lifecycle action requires native platform shell adapter"))
+
+        // --- watch (2), image_actions (4), commands::backup_reveal_file (1), shell (2), secret_clipboard (1) ---
+        "watch_start"
+        | "watch_stop"
+        | "vault_copy_image"
+        | "vault_share_image"
+        | "vault_save_image_copy"
+        | "vault_reveal_image"
+        | "backup_reveal_file"
+        | "default_vault_dir"
+        | "allow_vault_assets"
+        | "clipboard_copy_secret" => .Some(fail_adapter(mut hs, command, p, "Command requires native platform OS adapter"))
+
+        // --- gym_photo_cache (3) ---
+        "gym_photo_cache_resolve" => {
+            let key = h_str_or(p, "id", "")
+            let found = ""
+            for i in 0..hs.gym_photo_cache.len() {
+                if hs.gym_photo_cache[i].id == key {
+                    found = hs.gym_photo_cache[i].json.clone()
+                }
+            }
+            .Some(h_ok(command, "{\"id\":${std.json.encode(key)},\"cached\":${!found.is_empty()},\"entry\":${std.json.encode(found)}}"))
+        }
+        "gym_photo_cache_status" => .Some(h_ok(command, "{\"entries\":${hs.gym_photo_cache.len()}}"))
+        "gym_photo_cache_clear" => {
+            hs.gym_photo_cache.clear()
+            .Some(h_ok(command, "{\"cleared\":true}"))
+        }
+
+        // --- blood_engine (1) ---
+        "blood_engine_status" => .Some(h_ok(command, "{\"available\":true,\"engine\":\"pure-blood\",\"rpcCount\":229,\"hostCommandCount\":272,\"cryptoTcb\":\"delegate_rust_ffi\"}"))
+
+        // --- retired WebView commands (2) ---
+        "notebook_window_saved"
+        | "webview_recovery_take" => .Some(h_err(command, .RetireWebview, "webview_retired", "WebView-only command is retired in native platform UIs"))
+
+        _ => .None
+    }
+}

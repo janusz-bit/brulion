@@ -88,3 +88,53 @@ pub fn c_brulion_blood_session_persistence_rev(
 ) -> u32 {
     session_persistence_rev(handle, mut out_rev)
 }
+
+/// Dispatches one unified host-service command (272 commands) against `handle` with two-phase sizing.
+@export("brulion_blood_session_host_call")
+pub fn c_brulion_blood_session_host_call(
+    handle: u64
+    command: [u8]
+    params_json: [u8]
+    mut out: [u8]
+    mut needed: u64
+) -> u32 {
+    provide { std.sys.SystemFs } {
+        session_host_call(handle, command, params_json, mut out, mut needed)
+    }
+}
+
+/// Dispatches one platform-neutral UI orchestration action JSON against `handle` with two-phase sizing.
+@export("brulion_blood_session_ui_action")
+pub fn c_brulion_blood_session_ui_action(
+    handle: u64
+    action_json: [u8]
+    mut out: [u8]
+    mut needed: u64
+) -> u32 {
+    session_ui_action(handle, action_json, mut out, mut needed)
+}
+
+/// Serializes the current `UiStateSnapshot` JSON for `handle` using two-phase sizing.
+@export("brulion_blood_session_ui_state")
+pub fn c_brulion_blood_session_ui_state(
+    handle: u64
+    mut out: [u8]
+    mut needed: u64
+) -> u32 {
+    session_ui_state(handle, mut out, mut needed)
+}
+
+/// Looks up a trilingual EN/PL/DE UI string (with optional CLDR pluralization when `has_count != 0`)
+/// using two-phase sizing.
+@export("brulion_blood_i18n_translate")
+pub fn c_brulion_blood_i18n_translate(
+    locale: [u8]
+    key: [u8]
+    count: u64
+    has_count: u32
+    mut out: [u8]
+    mut needed: u64
+) -> u32 {
+    i18n_translate(locale, key, count, has_count, mut out, mut needed)
+}
+

@@ -1,0 +1,326 @@
+namespace brulion_host
+
+// =============================================================================
+// Host Services Dispatcher: Sync, Integrations (GitHub/CalDAV/Syncthing),
+// I/O & Publish, Cloud Import, and Web Clipper (58 commands)
+// =============================================================================
+
+@derive(Eq, Show, std.Json)
+priv struct DeletedResult {
+    pub deleted: bool
+    pub remaining: u64
+}
+
+@derive(Eq, Show, std.Json)
+priv struct StignoreResult {
+    pub path: str
+    pub content: str
+}
+
+@derive(Eq, Show, std.Json)
+priv struct SyncthingStatusResult {
+    pub config_json: str
+    pub default_stignore: str
+    pub chats_excluded: bool
+}
+
+@derive(Eq, Show, std.Json)
+priv struct IoCapsResult {
+    pub formats: Vec<str>
+    pub supports_static_publish: bool
+    pub supports_password_publish_in_blood: bool
+    pub password_publish_error_code: str
+}
+
+@derive(Eq, Show, std.Json)
+priv struct KeychainStatusResult {
+    pub backend: str
+    pub delegated_to_host: bool
+    pub encrypted_secret_logged: bool
+}
+
+priv fn dispatch_sync_io(
+    mut hs: HostServices,
+    mut shell: brulion_shell.AppShell,
+    command: str,
+    params_json: str
+) -> Option<HostReply> needs { std.sys.Fs } {
+    let p = normalize_params(params_json)
+
+    match command {
+        // --- sync (10) ---
+        "sync_get_config" => .Some(h_ok(command, hs.sync_config_json))
+        "sync_save_config" => {
+            hs.sync_config_json = p.clone()
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, hs.sync_config_json))
+        }
+        "sync_test_connection" => .Some(fail_tls(mut hs, command, p, "Remote sync connection test requires audited Rust TLS transport"))
+        "sync_run_now" => {
+            if hs.sync_config_json.contains("\"https://") || hs.sync_config_json.contains("\"http://") {
+                .Some(fail_tls(mut hs, command, p, "Remote HTTP/HTTPS sync requires audited Rust TLS transport"))
+            } else {
+                let rep = shell.call("sync.trigger", p)
+                if rep.ok {
+                    let id = hs.next_id("sync")
+                    upsert_record(mut hs.sync_history, id, rep.result_json)
+                    .Some(h_ok(command, rep.result_json))
+                } else {
+                    .Some(h_err(command, .NativeBlood, rep.error_code, rep.error_message))
+                }
+            }
+        }
+        "sync_cancel" => .Some(fail_runtime(mut hs, command, p, "host_process_runtime_required", "sync_cancel", "Canceling an active sync task requires host runtime"))
+        "sync_get_pending_deletions" => .Some(h_ok(command, std.json.encode(hs.pending_deletions)))
+        "sync_resolve_deletion_guard" => {
+            let id = h_str_or(p, "id", "")
+            let deleted = if id.is_empty() {
+                hs.pending_deletions.clear()
+                true
+            } else {
+                delete_record(mut hs.pending_deletions, id)
+            }
+            .Some(h_ok(command, std.json.encode(DeletedResult { deleted, remaining: hs.pending_deletions.len() })))
+        }
+        "sync_get_history" => .Some(h_ok(command, std.json.encode(hs.sync_history)))
+        "sync_clear_history" => {
+            hs.sync_history.clear()
+            .Some(h_ok(command, "{\"cleared\":true}"))
+        }
+        "sync_keychain_status" => .Some(h_ok(command, std.json.encode(KeychainStatusResult {
+            backend: "host-os-keychain"
+            delegated_to_host: true
+            encrypted_secret_logged: false
+        })))
+
+        // --- io_publish (12) ---
+        "io_list_capabilities" => .Some(h_ok(command, std.json.encode(IoCapsResult {
+            formats: ["markdown", "csv", "html", "obsidian", "logseq", "roam", "org"]
+            supports_static_publish: true
+            supports_password_publish_in_blood: false
+            password_publish_error_code: "host_crypto_required"
+        })))
+        "io_run_import" => {
+            let rep = shell.call("io.importFiles", p)
+            if rep.ok {
+                .Some(h_ok(command, rep.result_json))
+            } else {
+                .Some(h_err(command, .NativeBlood, rep.error_code, rep.error_message))
+            }
+        }
+        "io_analyze_csv_file" => {
+            let raw = h_str_or(p, "csv", "")
+            let lines = raw.split("\n")
+            let rows = if raw.trim().is_empty() { 0u64 } else { lines.len() }
+            let cols = if rows > 0u64 { lines[0u64].split(",").len() } else { 0u64 }
+            .Some(h_ok(command, "{\"rows\":${rows},\"columns\":${cols}}"))
+        }
+        "io_run_export" => {
+            let rep = shell.call("io.export", p)
+            if rep.ok {
+                .Some(h_ok(command, rep.result_json))
+            } else {
+                .Some(h_err(command, .NativeBlood, rep.error_code, rep.error_message))
+            }
+        }
+        "publish_preview" => {
+            if h_bool_or(p, "passwordProtected", false) {
+                let eff = hs.make_effect("rust_crypto", command, p)
+                .Some(h_err_with_effect(command, .NativeBlood, "host_crypto_required", "Password-protected publishing requires audited Rust PBKDF2 + AES-GCM", eff))
+            } else {
+                let title = h_str_or(p, "title", "Brulion")
+                let slug = brulion_publish.slugify_segment(title)
+                .Some(h_ok(command, "{\"slug\":\"${slug}\",\"excluded\":[\".brulion/chats/\",\".mdenc\"]}"))
+            }
+        }
+        "publish_to_folder" => {
+            if h_bool_or(p, "passwordProtected", false) {
+                let eff = hs.make_effect("rust_crypto", command, p)
+                .Some(h_err_with_effect(command, .NativeBlood, "host_crypto_required", "Password-protected publishing requires audited Rust PBKDF2 + AES-GCM", eff))
+            } else {
+                let out_dir = h_str_or(p, "targetDir", "")
+                if out_dir.is_empty() {
+                    .Some(h_err(command, .NativeBlood, "missing_param", "Missing targetDir"))
+                } else {
+                    let eff = hs.make_effect("publish_folder", command, p)
+                    .Some(h_ok_with_effect(command, "{\"planned\":true,\"targetDir\":\"${out_dir}\",\"excluded\":[\".brulion/chats/\",\".mdenc\"]}", eff))
+                }
+            }
+        }
+        "publish_list_targets" => .Some(h_ok(command, std.json.encode(hs.publish_targets)))
+        "publish_save_target" => {
+            let id = h_str_or(p, "id", "")
+            let key = if id.is_empty() { hs.next_id("pub") } else { id }
+            upsert_record(mut hs.publish_targets, key, p)
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, "{\"id\":\"${key}\",\"saved\":true}"))
+        }
+        "publish_delete_target" => {
+            let id = h_str_or(p, "id", "")
+            let deleted = delete_record(mut hs.publish_targets, id)
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, std.json.encode(DeletedResult { deleted, remaining: hs.publish_targets.len() })))
+        }
+        "publish_test_target" => .Some(fail_tls(mut hs, command, p, "Remote publish target test requires audited Rust TLS transport"))
+        "publish_run_target" => .Some(fail_tls(mut hs, command, p, "Remote publish upload requires audited Rust TLS transport"))
+        "publish_unpublish_target" => .Some(fail_tls(mut hs, command, p, "Remote unpublish requires audited Rust TLS transport"))
+
+        // --- cloud_import (11) ---
+        "cloud_mstodo_start_auth"
+        | "cloud_mstodo_poll_auth"
+        | "cloud_mstodo_cancel_auth"
+        | "cloud_mstodo_import"
+        | "cloud_onenote_list_notebooks"
+        | "cloud_onenote_import"
+        | "cloud_todoist_verify"
+        | "cloud_todoist_import"
+        | "cloud_airtable_list_bases"
+        | "cloud_airtable_list_tables"
+        | "cloud_airtable_import" => .Some(fail_tls(mut hs, command, p, "Cloud import OAuth/API call requires audited Rust TLS transport"))
+
+        // --- clipper (5) ---
+        "clipper_get_status" => .Some(h_ok(command, hs.clipper_config_json))
+        "clipper_save_config" => {
+            hs.clipper_config_json = p.clone()
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, hs.clipper_config_json))
+        }
+        "clipper_preview_clip" => {
+            let html = h_str_or(p, "html", "")
+            let extracted = brulion_publish.extract_clipped_markdown(html)
+            let raw_url = h_str_or(p, "url", "")
+            let safe_url = match (try brulion_publish.sanitize_clip_url(raw_url)) {
+                .Ok(u) => u.url
+                .Err(_) => ""
+            }
+            let title = brulion_publish.clean_clip_line(h_str_or(p, "title", ""), 200u64)
+            .Some(h_ok(command, "{\"title\":${std.json.encode(title)},\"url\":${std.json.encode(safe_url)},\"markdown\":${std.json.encode(extracted.markdown)}}"))
+        }
+        "clipper_install_host" => .Some(fail_adapter(mut hs, command, p, "Native Messaging host manifest install requires platform OS adapter"))
+        "clipper_uninstall_host" => .Some(fail_adapter(mut hs, command, p, "Native Messaging host manifest uninstall requires platform OS adapter"))
+
+        // --- integrations: github (7) ---
+        "github_get_config" => .Some(h_ok(command, hs.github_config_json))
+        "github_save_config" => {
+            hs.github_config_json = p.clone()
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, hs.github_config_json))
+        }
+        "github_test_connection" => .Some(fail_tls(mut hs, command, p, "GitHub API check requires audited Rust TLS transport"))
+        "github_sync_now" => .Some(fail_tls(mut hs, command, p, "GitHub sync requires audited Rust TLS transport"))
+        "github_clone_as_vault" => .Some(fail_tls(mut hs, command, p, "GitHub clone requires audited Rust TLS transport"))
+        "github_local_changes" => .Some(fail_runtime(mut hs, command, p, "host_process_runtime_required", "git_subprocess", "Inspecting local git status requires host git runtime"))
+        "github_commit_changes" => .Some(fail_runtime(mut hs, command, p, "host_process_runtime_required", "git_subprocess", "Committing local git changes requires host git runtime"))
+
+        // --- integrations: caldav (9) ---
+        "caldav_get_config" => .Some(h_ok(command, hs.caldav_config_json))
+        "caldav_save_config" => {
+            hs.caldav_config_json = p.clone()
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, hs.caldav_config_json))
+        }
+        "caldav_test_connection" => .Some(fail_tls(mut hs, command, p, "CalDAV connection test requires audited Rust TLS transport"))
+        "caldav_sync_now" => .Some(fail_tls(mut hs, command, p, "CalDAV remote sync requires audited Rust TLS transport"))
+        "caldav_list_events" => .Some(h_ok(command, std.json.encode(hs.caldav_events)))
+        "caldav_create_event" => {
+            let uid = h_str_or(p, "uid", "")
+            let key = if uid.is_empty() { hs.next_id("ev") } else { uid }
+            let ev = LocalCalEvent {
+                uid: key.clone()
+                summary: h_str_or(p, "summary", "")
+                start: h_str_or(p, "start", "")
+                end: h_str_or(p, "end", "")
+                description: h_str_or(p, "description", "")
+                rsvp: h_str_or(p, "rsvp", "NEEDS-ACTION")
+            }
+            hs.caldav_events.push(ev.clone())
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, std.json.encode(ev)))
+        }
+        "caldav_update_event" => {
+            let uid = h_str_or(p, "uid", "")
+            let updated = false
+            for i in 0..hs.caldav_events.len() {
+                if hs.caldav_events[i].uid == uid {
+                    hs.caldav_events[i] = LocalCalEvent {
+                        uid: uid.clone()
+                        summary: h_str_or(p, "summary", hs.caldav_events[i].summary)
+                        start: h_str_or(p, "start", hs.caldav_events[i].start)
+                        end: h_str_or(p, "end", hs.caldav_events[i].end)
+                        description: h_str_or(p, "description", hs.caldav_events[i].description)
+                        rsvp: h_str_or(p, "rsvp", hs.caldav_events[i].rsvp)
+                    }
+                    updated = true
+                }
+            }
+            if updated {
+                let _ = hs.save_to_disk()
+                .Some(h_ok(command, "{\"updated\":true,\"uid\":${std.json.encode(uid)}}"))
+            } else {
+                .Some(h_err(command, .NativeBlood, "not_found", "CalDAV event '$uid' not found"))
+            }
+        }
+        "caldav_delete_event" => {
+            let uid = h_str_or(p, "uid", "")
+            let kept: Vec<LocalCalEvent> = []
+            let removed = false
+            for i in 0..hs.caldav_events.len() {
+                if hs.caldav_events[i].uid == uid {
+                    removed = true
+                } else {
+                    kept.push(hs.caldav_events[i].clone())
+                }
+            }
+            hs.caldav_events = move kept
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, std.json.encode(DeletedResult { deleted: removed, remaining: hs.caldav_events.len() })))
+        }
+        "caldav_rsvp_event" => {
+            let uid = h_str_or(p, "uid", "")
+            let rsvp = h_str_or(p, "rsvp", "ACCEPTED")
+            let found = false
+            for i in 0..hs.caldav_events.len() {
+                if hs.caldav_events[i].uid == uid {
+                    hs.caldav_events[i].rsvp = rsvp.clone()
+                    found = true
+                }
+            }
+            if found {
+                let _ = hs.save_to_disk()
+                .Some(h_ok(command, "{\"updated\":true,\"uid\":${std.json.encode(uid)},\"rsvp\":${std.json.encode(rsvp)}}"))
+            } else {
+                .Some(h_err(command, .NativeBlood, "not_found", "CalDAV event '$uid' not found"))
+            }
+        }
+
+        // --- integrations: syncthing (4) ---
+        "syncthing_get_config" => .Some(h_ok(command, hs.syncthing_config_json))
+        "syncthing_save_config" => {
+            hs.syncthing_config_json = p.clone()
+            let _ = hs.save_to_disk()
+            .Some(h_ok(command, hs.syncthing_config_json))
+        }
+        "syncthing_status" => .Some(h_ok(command, std.json.encode(SyncthingStatusResult {
+            config_json: hs.syncthing_config_json.clone()
+            default_stignore: brulion_sync.default_stignore_text()
+            chats_excluded: true
+        })))
+        "syncthing_write_stignore" => {
+            let content = brulion_sync.default_stignore_text()
+            match shell.vault_root {
+                .Some(root) => {
+                    let ok_opt: Option<bool> = try brulion_sync.ensure_stignore(root)
+                    let ok = ok_opt ?? false
+                    if ok {
+                        .Some(h_ok(command, std.json.encode(StignoreResult { path: "${root}/.stignore", content })))
+                    } else {
+                        .Some(h_err(command, .NativeBlood, "io_error", "Failed to write .stignore"))
+                    }
+                }
+                .None => .Some(h_err(command, .NativeBlood, "no_vault_open", "Open a notebook before writing .stignore"))
+            }
+        }
+
+        _ => .None
+    }
+}

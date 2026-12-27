@@ -724,12 +724,309 @@ static void test_large_buffers_and_multithread(void) {
     brulion_session_free(sess);
 }
 
+static uint32_t raw_host_two_phase(
+    uint64_t handle,
+    const char *command,
+    const char *params,
+    char **out_str,
+    size_t *out_len
+) {
+    const uint8_t *c_ptr = (const uint8_t *)command;
+    size_t c_len = strlen(command);
+    const uint8_t *p_ptr = (params != NULL) ? (const uint8_t *)params : NULL;
+    size_t p_len = (params != NULL) ? strlen(params) : 0u;
+
+    uint64_t needed = 0u;
+    uint32_t st0 = brulion_blood_session_host_call(
+        handle, c_ptr, c_len, p_ptr, p_len, NULL, 0u, &needed
+    );
+    CHECK(blood_last_trap_code() == 0);
+    if (st0 != RAW_BUFFER_TOO_SMALL) {
+        *out_str = NULL;
+        *out_len = 0u;
+        return st0;
+    }
+    CHECK(needed > 0u);
+
+    size_t short_len = (size_t)(needed - 1u);
+    if (short_len > 0u) {
+        uint8_t *short_buf = (uint8_t *)malloc(short_len);
+        CHECK(short_buf != NULL);
+        memset(short_buf, 0xBB, short_len);
+        uint64_t needed_short = 0u;
+        uint32_t st_s = brulion_blood_session_host_call(
+            handle, c_ptr, c_len, p_ptr, p_len, short_buf, short_len, &needed_short
+        );
+        CHECK(blood_last_trap_code() == 0);
+        CHECK(st_s == RAW_BUFFER_TOO_SMALL);
+        CHECK(needed_short == needed);
+        CHECK(buf_all_byte(short_buf, short_len, 0xBBu));
+        free(short_buf);
+    }
+
+    size_t exact_len = (size_t)needed;
+    uint8_t *buf = (uint8_t *)malloc(exact_len + 1u);
+    CHECK(buf != NULL);
+    uint64_t needed2 = 0u;
+    uint32_t st1 = brulion_blood_session_host_call(
+        handle, c_ptr, c_len, p_ptr, p_len, buf, exact_len, &needed2
+    );
+    CHECK(blood_last_trap_code() == 0);
+    CHECK(needed2 == needed);
+    buf[exact_len] = '\0';
+    *out_str = (char *)buf;
+    *out_len = exact_len;
+    return st1;
+}
+
+static uint32_t raw_ui_action_two_phase(
+    uint64_t handle,
+    const char *action_json,
+    char **out_str,
+    size_t *out_len
+) {
+    const uint8_t *a_ptr = (const uint8_t *)action_json;
+    size_t a_len = strlen(action_json);
+
+    uint64_t needed = 0u;
+    uint32_t st0 = brulion_blood_session_ui_action(handle, a_ptr, a_len, NULL, 0u, &needed);
+    CHECK(blood_last_trap_code() == 0);
+    if (st0 != RAW_BUFFER_TOO_SMALL) {
+        *out_str = NULL;
+        *out_len = 0u;
+        return st0;
+    }
+    CHECK(needed > 0u);
+
+    size_t short_len = (size_t)(needed - 1u);
+    if (short_len > 0u) {
+        uint8_t *short_buf = (uint8_t *)malloc(short_len);
+        CHECK(short_buf != NULL);
+        memset(short_buf, 0xCC, short_len);
+        uint64_t needed_short = 0u;
+        uint32_t st_s = brulion_blood_session_ui_action(
+            handle, a_ptr, a_len, short_buf, short_len, &needed_short
+        );
+        CHECK(blood_last_trap_code() == 0);
+        CHECK(st_s == RAW_BUFFER_TOO_SMALL);
+        CHECK(needed_short == needed);
+        CHECK(buf_all_byte(short_buf, short_len, 0xCCu));
+        free(short_buf);
+    }
+
+    size_t exact_len = (size_t)needed;
+    uint8_t *buf = (uint8_t *)malloc(exact_len + 1u);
+    CHECK(buf != NULL);
+    uint64_t needed2 = 0u;
+    uint32_t st1 = brulion_blood_session_ui_action(handle, a_ptr, a_len, buf, exact_len, &needed2);
+    CHECK(blood_last_trap_code() == 0);
+    CHECK(needed2 == needed);
+    buf[exact_len] = '\0';
+    *out_str = (char *)buf;
+    *out_len = exact_len;
+    return st1;
+}
+
+static uint32_t raw_ui_state_two_phase(uint64_t handle, char **out_str, size_t *out_len) {
+    uint64_t needed = 0u;
+    uint32_t st0 = brulion_blood_session_ui_state(handle, NULL, 0u, &needed);
+    CHECK(blood_last_trap_code() == 0);
+    CHECK(st0 == RAW_BUFFER_TOO_SMALL);
+    CHECK(needed > 2u);
+
+    size_t exact_len = (size_t)needed;
+    uint8_t *buf = (uint8_t *)malloc(exact_len + 1u);
+    CHECK(buf != NULL);
+    uint64_t needed2 = 0u;
+    uint32_t st1 = brulion_blood_session_ui_state(handle, buf, exact_len, &needed2);
+    CHECK(blood_last_trap_code() == 0);
+    CHECK(st1 == RAW_OK);
+    CHECK(needed2 == needed);
+    buf[exact_len] = '\0';
+    *out_str = (char *)buf;
+    *out_len = exact_len;
+    return st1;
+}
+
+static uint32_t raw_i18n_two_phase(
+    const char *locale,
+    const char *key,
+    uint64_t count,
+    uint32_t has_count,
+    char **out_str,
+    size_t *out_len
+) {
+    uint64_t needed = 0u;
+    uint32_t st0 = brulion_blood_i18n_translate(
+        (const uint8_t *)locale,
+        strlen(locale),
+        (const uint8_t *)key,
+        strlen(key),
+        count,
+        has_count,
+        NULL,
+        0u,
+        &needed
+    );
+    CHECK(blood_last_trap_code() == 0);
+    CHECK(st0 == RAW_BUFFER_TOO_SMALL);
+    CHECK(needed > 0u);
+
+    size_t short_len = (size_t)(needed - 1u);
+    if (short_len > 0u) {
+        uint8_t *short_buf = (uint8_t *)malloc(short_len);
+        CHECK(short_buf != NULL);
+        memset(short_buf, 0xDD, short_len);
+        uint64_t needed_short = 0u;
+        uint32_t st_s = brulion_blood_i18n_translate(
+            (const uint8_t *)locale,
+            strlen(locale),
+            (const uint8_t *)key,
+            strlen(key),
+            count,
+            has_count,
+            short_buf,
+            short_len,
+            &needed_short
+        );
+        CHECK(blood_last_trap_code() == 0);
+        CHECK(st_s == RAW_BUFFER_TOO_SMALL);
+        CHECK(needed_short == needed);
+        CHECK(buf_all_byte(short_buf, short_len, 0xDDu));
+        free(short_buf);
+    }
+
+    size_t exact_len = (size_t)needed;
+    uint8_t *buf = (uint8_t *)malloc(exact_len + 1u);
+    CHECK(buf != NULL);
+    uint64_t needed2 = 0u;
+    uint32_t st1 = brulion_blood_i18n_translate(
+        (const uint8_t *)locale,
+        strlen(locale),
+        (const uint8_t *)key,
+        strlen(key),
+        count,
+        has_count,
+        buf,
+        exact_len,
+        &needed2
+    );
+    CHECK(blood_last_trap_code() == 0);
+    CHECK(st1 == RAW_OK);
+    CHECK(needed2 == needed);
+    buf[exact_len] = '\0';
+    *out_str = (char *)buf;
+    *out_len = exact_len;
+    return st1;
+}
+
+static void test_phase_n1_n2_cabi(void) {
+    printf("  [5/5] Testing Phase N1+N2 C11 ABI (host_call, ui_action, ui_state, i18n_translate)...\n");
+
+    uint64_t h = 0u;
+    CHECK(brulion_blood_session_new_memory(BRULION_PLATFORM_LINUX, &h) == RAW_OK);
+    CHECK(h != 0u);
+
+    char *resp = NULL;
+    size_t rlen = 0u;
+
+    /* Native host command CRUD */
+    CHECK(raw_host_two_phase(
+              h,
+              "sync_save_config",
+              "{\"enabled\":true,\"provider\":\"syncthing\"}",
+              &resp,
+              &rlen)
+          == RAW_OK);
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "syncthing"));
+    free(resp);
+
+    /* Fail-closed remote TLS host command */
+    CHECK(raw_host_two_phase(h, "github_sync_now", "{}", &resp, &rlen) == RAW_RPC_ERROR);
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "host_tls_required"));
+    free(resp);
+
+    /* Multi-window hold isolation + Polish UTF-8 */
+    CHECK(raw_ui_action_two_phase(
+              h,
+              "{\"action\":\"window_hold\",\"window_id\":\"main\",\"reason\":\"source\",\"dirty_path\":\"Łódź.md\"}",
+              &resp,
+              &rlen)
+          == RAW_OK);
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "Łódź.md"));
+    free(resp);
+
+    CHECK(raw_ui_action_two_phase(
+              h,
+              "{\"action\":\"window_request_close\",\"window_id\":\"secondary\",\"force_discard\":false}",
+              &resp,
+              &rlen)
+          == RAW_OK);
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "Allowed"));
+    free(resp);
+
+    CHECK(raw_ui_action_two_phase(
+              h,
+              "{\"action\":\"window_request_close\",\"window_id\":\"main\",\"force_discard\":false}",
+              &resp,
+              &rlen)
+          == RAW_OK);
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "NeedsConfirmation"));
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "Łódź.md"));
+    free(resp);
+
+    /* Locked reminder redaction */
+    CHECK(raw_ui_action_two_phase(
+              h,
+              "{\"action\":\"reminders_reconcile\",\"items_json\":\"[{\\\"id\\\":\\\"r1\\\",\\\"source\\\":\\\"vault\\\",\\\"title\\\":\\\"Tajne hasło\\\",\\\"body\\\":\\\"PIN 1234\\\",\\\"due_epoch_sec\\\":100,\\\"snoozed_until_sec\\\":0,\\\"dismissed\\\":false,\\\"redacted\\\":false}]\"}",
+              &resp,
+              &rlen)
+          == RAW_OK);
+    free(resp);
+
+    CHECK(raw_ui_action_two_phase(h, "{\"action\":\"lock_app\"}", &resp, &rlen) == RAW_OK);
+    free(resp);
+
+    CHECK(raw_ui_action_two_phase(
+              h,
+              "{\"action\":\"reminders_next_due\",\"now_epoch_sec\":200}",
+              &resp,
+              &rlen)
+          == RAW_OK);
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\\\"title\\\":\\\"Locked\\\""));
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\\\"redacted\\\":true"));
+    CHECK(!bytes_contains((const uint8_t *)resp, rlen, "Tajne hasło"));
+    CHECK(!bytes_contains((const uint8_t *)resp, rlen, "PIN 1234"));
+    free(resp);
+
+    /* UI state snapshot */
+    CHECK(raw_ui_state_two_phase(h, &resp, &rlen) == RAW_OK);
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"window_hold_count\":1"));
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"app_locked\":true"));
+    free(resp);
+
+    /* Polish CLDR pluralization via brulion_blood_i18n_translate */
+    CHECK(raw_i18n_two_phase("pl", "count.tasks", 23u, 1u, &resp, &rlen) == RAW_OK);
+    CHECK(strcmp(resp, "23 zadania") == 0);
+    free(resp);
+
+    CHECK(raw_i18n_two_phase("pl", "count.tasks", 5u, 1u, &resp, &rlen) == RAW_OK);
+    CHECK(strcmp(resp, "5 zadań") == 0);
+    free(resp);
+
+    /* Invalid handle rejected cleanly */
+    uint64_t bad_need = 0u;
+    CHECK(brulion_blood_session_ui_state(0xDEADBEEFu, NULL, 0u, &bad_need) == RAW_INVALID_ARGUMENT);
+    CHECK(brulion_blood_session_free(h) == RAW_OK);
+}
+
 int main(void) {
     printf("==> Running Brulion Blood C11 ABI live host test suite...\n");
     test_raw_blood_cabi();
     test_compat_brulion_ffi_memory();
     test_disk_session_persistence();
     test_large_buffers_and_multithread();
+    test_phase_n1_n2_cabi();
     printf("==> OK: %d C11 host assertions passed with 0 traps!\n", atomic_load(&g_assertions));
     return 0;
 }

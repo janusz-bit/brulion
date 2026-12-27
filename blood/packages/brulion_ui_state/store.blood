@@ -999,6 +999,9 @@ pub struct UiStoreState {
     pub dirty_drafts: DirtyDraftRegistry
     pub lock_state: LockState
     pub overlays: OverlayStack
+    pub window_quit: WindowQuitCoordinator
+    pub agent_streams: AgentStreamController
+    pub reminders: ReminderReconciler
 }
 
 /// Creates a fresh `UiStoreState` with Nocny 2 desktop defaults (`1280x800`, `Journal`, `En`).
@@ -1027,6 +1030,9 @@ pub fn UiStoreState.new(active_vault: str) -> UiStoreState {
         dirty_drafts: DirtyDraftRegistry.new()
         lock_state: LockState.new()
         overlays: OverlayStack.new()
+        window_quit: WindowQuitCoordinator.new()
+        agent_streams: AgentStreamController.new()
+        reminders: ReminderReconciler.new()
     }
 }
 
@@ -1158,8 +1164,12 @@ pub fn UiStoreState.switch_vault(mut state: UiStoreState, next_vault_id: str, fo
 /// - When allowed: relocks all encrypted notes and scrubs secret clipboard before confirming quit.
 pub fn UiStoreState.request_quit(mut state: UiStoreState, force_discard: bool) -> GuardOutcome {
     if !force_discard {
-        let check = state.dirty_drafts.request_quit()
-        if !(check is .Allowed) {
+        let blocking = state.dirty_drafts.dirty_paths()
+        let holds = state.window_quit.blocking_entries()
+        for i in 0..holds.len() {
+            blocking.push(holds[i].clone())
+        }
+        if !blocking.is_empty() {
             state.quit_pending = true
             state.overlays.push(OverlayEntry {
                 id: "unsaved-quit-prompt"
@@ -1168,10 +1178,11 @@ pub fn UiStoreState.request_quit(mut state: UiStoreState, force_discard: bool) -
                 passive: false
                 z_index: Z_MODAL
             })
-            return check
+            return .NeedsConfirmation { dirty_paths: move blocking }
         }
     } else {
         let _ = state.dirty_drafts.discard_all_drafts()
+        state.window_quit.windows.clear()
     }
 
     let _ = state.overlays.remove("unsaved-quit-prompt")
@@ -1252,6 +1263,7 @@ pub struct UiStateSnapshot {
     pub app_locked: bool
     pub overlay_depth: u64
     pub has_blocking_overlay: bool
+    pub window_hold_count: u64
     pub race_guard: RaceGuard
 }
 
@@ -1279,6 +1291,7 @@ pub fn UiStoreState.snapshot(state: UiStoreState) -> UiStateSnapshot {
         app_locked: state.lock_state.app_locked
         overlay_depth: state.overlays.depth()
         has_blocking_overlay: state.overlays.has_blocking_overlay()
+        window_hold_count: state.window_quit.windows.len()
         race_guard: state.race_guard.clone()
     }
 }
@@ -1584,6 +1597,108 @@ priv fn dispatch_ui_action_inner(mut state: UiStoreState, action_json: str) -> s
             let id = cur.str_or("id", "")?
             let changed = state.overlays.remove(id)
             ok_action_json(action, std.json.encode(BoolResult { changed }))
+        }
+        "window_hold" => {
+            let wid = cur.str_or("window_id", "main")?
+            let reason = cur.str_or("reason", "unsaved")?
+            let dirty_path = cur.str_or("dirty_path", "")?
+            state.window_quit.hold(wid, reason, dirty_path)
+            ok_action_json(action, std.json.encode(state.window_quit))
+        }
+        "window_release" => {
+            let wid = cur.str_or("window_id", "")?
+            let changed = state.window_quit.release(wid)
+            ok_action_json(action, std.json.encode(BoolResult { changed }))
+        }
+        "window_request_close" => {
+            let wid = cur.str_or("window_id", "main")?
+            let force = cur.bool_or("force_discard", false)?
+            let outcome = state.window_quit.request_window_close(wid, force)
+            ok_action_json(action, std.json.encode(outcome))
+        }
+        "agent_stream_start" => {
+            let tid = cur.str_or("thread_id", "")?
+            if tid.is_empty() {
+                return err_action_json(action, "missing_param", "Missing required 'thread_id'")
+            }
+            let prompt = cur.str_or("prompt", "")?
+            let snap = state.agent_streams.start_or_queue(tid, prompt)
+            ok_action_json(action, std.json.encode(snap))
+        }
+        "agent_stream_delta" => {
+            let tid = cur.str_or("thread_id", "")?
+            let delta = cur.str_or("delta", "")?
+            let snap = state.agent_streams.append_delta(tid, delta)
+            ok_action_json(action, std.json.encode(snap))
+        }
+        "agent_stream_queue" => {
+            let tid = cur.str_or("thread_id", "")?
+            if tid.is_empty() {
+                return err_action_json(action, "missing_param", "Missing required 'thread_id'")
+            }
+            let prompt = cur.str_or("prompt", "")?
+            let snap = state.agent_streams.enqueue(tid, prompt)
+            ok_action_json(action, std.json.encode(snap))
+        }
+        "agent_stream_permission" => {
+            let tid = cur.str_or("thread_id", "")?
+            let pid = cur.str_or("permission_id", "")?
+            let summary = cur.str_or("summary", "")?
+            let resolved = cur.bool_or("resolved", false)?
+            let snap = state.agent_streams.set_permission(tid, pid, summary, resolved)
+            ok_action_json(action, std.json.encode(snap))
+        }
+        "agent_stream_finish" => {
+            let tid = cur.str_or("thread_id", "")?
+            let err_msg = cur.str_or("error", "")?
+            let snap = state.agent_streams.finish_turn(tid, err_msg)
+            ok_action_json(action, std.json.encode(snap))
+        }
+        "agent_stream_cancel" => {
+            let tid = cur.str_or("thread_id", "")?
+            let snap = state.agent_streams.cancel_turn(tid)
+            ok_action_json(action, std.json.encode(snap))
+        }
+        "agent_stream_state" => {
+            let tid = cur.str_or("thread_id", "")?
+            let snap = state.agent_streams.get_thread(tid)
+            ok_action_json(action, std.json.encode(snap))
+        }
+        "reminders_reconcile" => {
+            let items_raw = cur.str_or("items_json", "[]")?
+            let parsed: Vec<ReconciledReminder> = std.json.decode<Vec<ReconciledReminder>>(items_raw)?
+            let count = state.reminders.reconcile(parsed)
+            ok_action_json(action, "{\"count\":${count}}")
+        }
+        "reminders_snooze" => {
+            let id = cur.str_or("id", "")?
+            let until_sec = cur.u64_or("until_epoch_sec", 0u64)?
+            let changed = state.reminders.snooze(id, until_sec)
+            ok_action_json(action, std.json.encode(BoolResult { changed }))
+        }
+        "reminders_dismiss" => {
+            let id = cur.str_or("id", "")?
+            let changed = state.reminders.dismiss(id)
+            ok_action_json(action, std.json.encode(BoolResult { changed }))
+        }
+        "reminders_next_due" => {
+            let now_sec = cur.u64_or("now_epoch_sec", 0u64)?
+            let next = state.reminders.next_due(now_sec, state.lock_state.app_locked)
+            ok_action_json(action, std.json.encode(next))
+        }
+        "i18n_format" => {
+            let loc_s = cur.str_or("locale", locale_code(state.locale))?
+            let loc = parse_locale(loc_s)
+            let key = cur.str_or("key", "")?
+            if key.is_empty() {
+                return err_action_json(action, "missing_param", "Missing required 'key'")
+            }
+            let count_opt = cur.opt_u64("count")?
+            let text = match count_opt {
+                .Some(n) => translate_plural(loc, key, n)
+                .None => translate(loc, key)
+            }
+            ok_action_json(action, std.json.encode(text))
         }
         _ => err_action_json(action, "unknown_action", "Unknown UI action '$action'")
     }

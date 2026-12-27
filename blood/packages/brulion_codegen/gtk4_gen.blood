@@ -198,6 +198,10 @@ pub fn generate_gtk4() -> CodegenBundle {
                 content: gen_gtk4_rpc_header(methods.view_of())
             }
             GeneratedFile {
+                path: "brulion_gtk4_host.h"
+                content: gen_gtk4_host_header()
+            }
+            GeneratedFile {
                 path: "brulion_nocny2.css"
                 content: gen_gtk4_theme_css("Nocny 2", "nocny2", dark.view_of())
             }

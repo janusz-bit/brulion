@@ -108,6 +108,7 @@ on:
       - contracts/**
       - scripts/export-i18n-contracts.mjs
       - rust/crates/brulion-platform-ffi/src/lib.rs
+      - blood/packages/brulion_host/registry.blood
       - TODO.md
       - .github/workflows/**
   pull_request:
@@ -183,6 +184,7 @@ on:
       - contracts/**
       - scripts/export-i18n-contracts.mjs
       - rust/crates/brulion-platform-ffi/src/lib.rs
+      - blood/packages/brulion_host/registry.blood
       - TODO.md
       - .github/workflows/**
   workflow_dispatch:
@@ -258,6 +260,9 @@ jobs:
 
       - name: Native-UI contracts cross-check (tst_native_contracts.py)
         run: python3 tests/scripts/tst_native_contracts.py
+
+      - name: Blood host command parity (tst_blood_host_parity.py)
+        run: python3 tests/scripts/tst_blood_host_parity.py
 
   android-unit:
     name: Android E2E helpers' unit tests (node --test)

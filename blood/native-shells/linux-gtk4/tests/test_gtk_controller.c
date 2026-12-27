@@ -101,7 +101,38 @@ int main(void) {
     printf("GTK4 C11 controller: rev=%" PRIu64 " events_bytes=%zu tcb_verified=true\n", ctrl.persistence_rev, res.len);
     brulion_rpc_result_free(&res);
 
-    /* 7. Clean close & idempotent double-close */
+    /* 7. Phase N1+N2: unified host commands, UI orchestration state & i18n pluralization */
+    st = brulion_gtk_controller_host_call(&ctrl, "github_sync_now", "{}", &res);
+    CHECK(
+        st == BRULION_BLOOD_STATUS_RPC_ERROR
+            && res.json != NULL
+            && strstr(res.json, "host_tls_required") != NULL,
+        "host_call github_sync_now must fail closed with host_tls_required"
+    );
+    brulion_rpc_result_free(&res);
+
+    st = brulion_gtk_controller_ui_action(
+        &ctrl,
+        "{\"action\":\"window_hold\",\"window_id\":\"main\",\"reason\":\"source\",\"dirty_path\":\"Plan.md\"}",
+        &res
+    );
+    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "Plan.md") != NULL, "ui_action window_hold failed");
+    brulion_rpc_result_free(&res);
+
+    st = brulion_gtk_controller_ui_state(&ctrl, &res);
+    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "\"window_hold_count\":1") != NULL, "ui_state missing window_hold_count");
+    brulion_rpc_result_free(&res);
+
+    char *pl_tasks = NULL;
+    CHECK(
+        brulion_gtk_i18n_translate("pl", "count.tasks", 23u, true, &pl_tasks) == BRULION_BLOOD_STATUS_OK
+            && pl_tasks != NULL
+            && strcmp(pl_tasks, "23 zadania") == 0,
+        "i18n_translate Polish pluralization mismatch"
+    );
+    free(pl_tasks);
+
+    /* 8. Clean close & idempotent double-close */
     CHECK(brulion_gtk_controller_close(&ctrl) == BRULION_BLOOD_STATUS_OK, "close failed");
     CHECK(brulion_gtk_controller_close(&ctrl) == BRULION_BLOOD_STATUS_OK, "second close should be a safe no-op");
 

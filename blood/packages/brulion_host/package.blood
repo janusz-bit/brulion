@@ -1,0 +1,29 @@
+Package {
+    name: "brulion_host"
+    version: "0.55.0"
+    caps: []
+    test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "brulion_vault", source: .Path { path: "../brulion_vault" } }
+        Dep { name: "brulion_dates", source: .Path { path: "../brulion_dates" } }
+        Dep { name: "brulion_markdown", source: .Path { path: "../brulion_markdown" } }
+        Dep { name: "brulion_index", source: .Path { path: "../brulion_index" } }
+        Dep { name: "brulion_gym", source: .Path { path: "../brulion_gym" } }
+        Dep { name: "brulion_io", source: .Path { path: "../brulion_io" } }
+        Dep { name: "brulion_tools", source: .Path { path: "../brulion_tools" } }
+        Dep { name: "brulion_sync", source: .Path { path: "../brulion_sync" } }
+        Dep { name: "brulion_code", source: .Path { path: "../brulion_code" } }
+        Dep { name: "brulion_shell", source: .Path { path: "../brulion_shell" } }
+        Dep { name: "brulion_mcp", source: .Path { path: "../brulion_mcp" } }
+        Dep { name: "brulion_ipc", source: .Path { path: "../brulion_ipc" } }
+        Dep { name: "brulion_viz", source: .Path { path: "../brulion_viz" } }
+        Dep { name: "brulion_docs", source: .Path { path: "../brulion_docs" } }
+        Dep { name: "brulion_analytics", source: .Path { path: "../brulion_analytics" } }
+        Dep { name: "brulion_devtools", source: .Path { path: "../brulion_devtools" } }
+        Dep { name: "brulion_publish", source: .Path { path: "../brulion_publish" } }
+        Dep { name: "brulion_ui_state", source: .Path { path: "../brulion_ui_state" } }
+    ]
+    test_deps: [
+        Dep { name: "verify", source: .Blood }
+    ]
+}

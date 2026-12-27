@@ -269,6 +269,10 @@ pub fn generate_kotlin() -> CodegenBundle {
                 content: gen_kotlin_rpc_methods(methods.view_of())
             }
             GeneratedFile {
+                path: "BrulionHostCommands.kt"
+                content: gen_kotlin_host_commands()
+            }
+            GeneratedFile {
                 path: "BrulionDesignTokens.kt"
                 content: gen_kotlin_design_tokens()
             }
