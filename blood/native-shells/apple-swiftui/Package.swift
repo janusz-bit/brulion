@@ -24,5 +24,10 @@ let package = Package(
             dependencies: ["CBrulionFFI"],
             path: "Sources/BrulionApp"
         ),
+        .testTarget(
+            name: "BrulionAppTests",
+            dependencies: ["BrulionApp"],
+            path: "Tests/BrulionAppTests"
+        ),
     ]
 )
