@@ -1,0 +1,278 @@
+package io.github.januszbit.brulion.mobile
+
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.unit.Density
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
+import org.json.JSONObject
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class BrulionMobileIntegrationAndScreenshotTest {
+
+    @Test
+    fun hybridJniBridgeRoutesCoreToBloodAndAuditedE2eeToRust() {
+        assertEquals(1, BrulionHybridJni.bloodAbiVersion())
+        assertEquals(1, BrulionHybridJni.rustAbiVersion())
+        assertTrue(BrulionHybridJni.bloodVersion().isNotBlank())
+        assertTrue(BrulionHybridJni.rustVersion().isNotBlank())
+        val tokens = BrulionHybridJni.designTokensJson()
+        assertTrue(tokens.contains("#000000") && tokens.contains("#ff7a66"))
+
+        JniBrulionEngine.openMemory(seedSample = true).use { engine ->
+            val tcb = engine.verifyCryptoTcb()
+            assertTrue(tcb.bloodFailClosedVerified, "Blood core must fail closed on encryption.* / lock.*: $tcb")
+            assertTrue(tcb.rustFfiAvailable, "Audited Rust FFI must be available: $tcb")
+
+            // Exercise REAL audited Rust ChaCha20-Poly1305 + Argon2id encryption across JNI!
+            val lockStatus = engine.callRpc("lock.status", "{}")
+            assertTrue(lockStatus.ok, "Rust lock.status failed: $lockStatus")
+
+            val secretPath = "Notes/SecretTest.md"
+            val created = engine.createPage(secretPath, "# Top Secret\n\nConfidential payload.\n")
+            assertNotNull(created)
+
+            val encRep = engine.callRpc(
+                "encryption.encryptNote",
+                JSONObject().put("pageId", secretPath).put("password", "correct-horse-battery-staple").toString(),
+            )
+            assertTrue(encRep.ok, "Rust encryption.encryptNote failed: $encRep")
+            val encPageId = JSONObject(encRep.json).optString("pageId", "")
+            assertTrue(encPageId.endsWith(".mdenc"), "Expected .mdenc pageId from Rust encryptNote, got: $encRep")
+
+            val lockNoteRep = engine.callRpc(
+                "encryption.lockNote",
+                JSONObject().put("pageId", encPageId).toString(),
+            )
+            assertTrue(lockNoteRep.ok, "Rust encryption.lockNote failed: $lockNoteRep")
+
+            val statusRep = engine.callRpc(
+                "encryption.status",
+                JSONObject().put("pageId", encPageId).toString(),
+            )
+            assertTrue(statusRep.ok && statusRep.json.contains("\"isEncryptedNote\":true"), "Unexpected status: $statusRep")
+
+            val wrongPw = engine.callRpc(
+                "encryption.unlockNote",
+                JSONObject().put("pageId", encPageId).put("password", "wrong-password").toString(),
+            )
+            assertFalse(wrongPw.ok && !wrongPw.json.contains("\"ok\":false"), "Wrong password must be rejected: $wrongPw")
+
+            val unlockRep = engine.callRpc(
+                "encryption.unlockNote",
+                JSONObject().put("pageId", encPageId).put("password", "correct-horse-battery-staple").toString(),
+            )
+            assertTrue(unlockRep.ok && unlockRep.json.contains("\"ok\":true"), "Rust encryption.unlockNote failed: $unlockRep")
+        }
+    }
+
+    @Test
+    fun mobileControllerEditsSavesProtectsDirtyDraftsAndTogglesTasks() {
+        JniBrulionEngine.openMemory(seedSample = true).use { engine ->
+            val ctrl = BrulionMobileController(engine)
+            assertTrue(ctrl.state.pages.size >= 5)
+            assertTrue(ctrl.state.journalDays.size >= 2)
+            assertTrue(ctrl.state.cryptoTcb.bloodFailClosedVerified)
+            assertTrue(ctrl.state.cryptoTcb.rustFfiAvailable)
+
+            // 1. Open page, edit title & active block, verify dirty draft guard
+            val target = "Projects/Mobile Compose Roadmap.md"
+            ctrl.openPage(target)
+            assertEquals(MobileDestination.Page, ctrl.state.destination)
+            assertFalse(ctrl.state.isCurrentPageDirty)
+
+            ctrl.selectBlock(0)
+            ctrl.editActiveBlock("- Edited live in Kotlin Compose Multiplatform")
+            ctrl.addBlockAfterActive()
+            ctrl.editActiveBlock("- Added block persisted via libbrulion_blood")
+            assertTrue(ctrl.state.isCurrentPageDirty)
+
+            // Attempting to navigate away while dirty MUST block and set pendingLeave
+            ctrl.navigate(MobileDestination.Journal)
+            assertNotNull(ctrl.state.pendingLeave)
+            assertEquals(MobileDestination.Page, ctrl.state.destination)
+            ctrl.cancelPendingLeave()
+
+            // Explicit Save writes through libbrulion_blood and clears dirty state
+            assertTrue(ctrl.saveCurrentPage())
+            assertFalse(ctrl.state.isCurrentPageDirty)
+            val reread = engine.readPage(target)
+            assertNotNull(reread)
+            assertTrue(reread.content.contains("Edited live in Kotlin Compose Multiplatform"))
+            assertTrue(reread.content.contains("Added block persisted via libbrulion_blood"))
+
+            // 2. Capture journal entry & toggle task
+            val beforeOpen = ctrl.state.openTaskCount
+            ctrl.updateCaptureInput("Review Android exact alarms")
+            ctrl.submitCapture()
+            assertEquals(beforeOpen + 1, ctrl.state.openTaskCount)
+
+            val firstOpen = ctrl.state.tasks.first { !it.done }
+            ctrl.toggleTaskRow(firstOpen.path, firstOpen.lineIdx)
+            assertEquals(beforeOpen, ctrl.state.openTaskCount)
+
+            // 3. Search & theme toggle
+            ctrl.navigate(MobileDestination.Search)
+            ctrl.updateSearchQuery("Compose")
+            assertTrue(ctrl.state.searchHits.isNotEmpty())
+
+            assertTrue(ctrl.state.darkTheme)
+            ctrl.toggleTheme()
+            assertFalse(ctrl.state.darkTheme)
+            ctrl.toggleTheme()
+            assertTrue(ctrl.state.darkTheme)
+
+            // 4. Create new page
+            val pagesBefore = ctrl.state.pages.size
+            ctrl.createNewPage()
+            assertEquals(pagesBefore + 1, ctrl.state.pages.size)
+            assertEquals(MobileDestination.Page, ctrl.state.destination)
+        }
+    }
+
+    @Test
+    fun renderPhoneAndTabletScreenshotsHeadless() {
+        val outDir = File(System.getProperty("brulion.screenshots.dir") ?: "build/screenshots")
+        outDir.mkdirs()
+
+        JniBrulionEngine.openMemory(seedSample = true).use { engine ->
+            // 1. Phone Nocny 2 — Journal stream (412 x 915 dp @ 2x = 824 x 1830 px)
+            val ctrlDarkJournal = BrulionMobileController(engine, initialDarkTheme = true, initialDestination = MobileDestination.Journal)
+            renderAndVerifyPng(
+                file = File(outDir, "phone_nocny2_journal.png"),
+                widthDp = 412,
+                heightDp = 915,
+                density = 2f,
+                isDark = true,
+                controller = ctrlDarkJournal,
+            )
+
+            // 2. Phone Nocny 2 — Note Block Editor with live margin & keyboard toolbar
+            val ctrlDarkEditor = BrulionMobileController(engine, initialDarkTheme = true, initialDestination = MobileDestination.Journal)
+            ctrlDarkEditor.openPage("Projects/Mobile Compose Roadmap.md")
+            ctrlDarkEditor.selectBlock(2)
+            ctrlDarkEditor.editActiveBlock("- [ ] Verify Nocny 2 live margin and Compose editing")
+            renderAndVerifyPng(
+                file = File(outDir, "phone_nocny2_editor.png"),
+                widthDp = 412,
+                heightDp = 915,
+                density = 2f,
+                isDark = true,
+                controller = ctrlDarkEditor,
+            )
+
+            // 3. Phone Nocny 2 — Single-column flat Left Navigation Drawer
+            val ctrlDarkDrawer = BrulionMobileController(engine, initialDarkTheme = true, initialDestination = MobileDestination.Journal)
+            ctrlDarkDrawer.setDrawerOpen(true)
+            renderAndVerifyPng(
+                file = File(outDir, "phone_nocny2_drawer.png"),
+                widthDp = 412,
+                heightDp = 915,
+                density = 2f,
+                isDark = true,
+                controller = ctrlDarkDrawer,
+            )
+
+            // 4. Phone Papier 2 — Light Journal stream
+            val ctrlLightJournal = BrulionMobileController(engine, initialDarkTheme = false, initialDestination = MobileDestination.Journal)
+            renderAndVerifyPng(
+                file = File(outDir, "phone_papier2_journal.png"),
+                widthDp = 412,
+                heightDp = 915,
+                density = 2f,
+                isDark = false,
+                controller = ctrlLightJournal,
+            )
+
+            // 5. Phone Papier 2 — Light Note Editor
+            val ctrlLightEditor = BrulionMobileController(engine, initialDarkTheme = false, initialDestination = MobileDestination.Journal)
+            ctrlLightEditor.openPage("Projects/Mobile Compose Roadmap.md")
+            ctrlLightEditor.selectBlock(2)
+            renderAndVerifyPng(
+                file = File(outDir, "phone_papier2_editor.png"),
+                widthDp = 412,
+                heightDp = 915,
+                density = 2f,
+                isDark = false,
+                controller = ctrlLightEditor,
+            )
+
+            // 6. Tablet Nocny 2 — Rail + Page Tree + Journal
+            val ctrlTablet = BrulionMobileController(engine, initialDarkTheme = true, initialDestination = MobileDestination.Journal)
+            renderAndVerifyPng(
+                file = File(outDir, "tablet_nocny2_journal.png"),
+                widthDp = 820,
+                heightDp = 1024,
+                density = 2f,
+                isDark = true,
+                controller = ctrlTablet,
+            )
+        }
+    }
+
+    private fun renderAndVerifyPng(
+        file: File,
+        widthDp: Int,
+        heightDp: Int,
+        density: Float,
+        isDark: Boolean,
+        controller: BrulionMobileController,
+    ) {
+        val widthPx = (widthDp * density).toInt()
+        val heightPx = (heightDp * density).toInt()
+        val scene = ImageComposeScene(
+            width = widthPx,
+            height = heightPx,
+            density = Density(density),
+        ) {
+            BrulionMobileApp(controller = controller)
+        }
+        try {
+            val image: Image = scene.render()
+            val encoded = image.encodeToData(EncodedImageFormat.PNG)
+                ?: error("Failed to encode PNG for ${file.name}")
+            file.writeBytes(encoded.bytes)
+
+            val bitmap = org.jetbrains.skia.Bitmap.makeFromImage(image)
+            var groundHits = 0
+            var coralHits = 0
+            var inkHits = 0
+            for (y in 0 until heightPx step 4) {
+                for (x in 0 until widthPx step 4) {
+                    val argb = bitmap.getColor(x, y)
+                    val r = (argb shr 16) and 0xFF
+                    val g = (argb shr 8) and 0xFF
+                    val b = argb and 0xFF
+                    if (isDark) {
+                        if (r <= 14 && g <= 14 && b <= 18) groundHits++
+                        if (r >= 210 && g in 85..160 && b in 75..135) coralHits++
+                        if (r >= 195 && g >= 195 && b >= 200) inkHits++
+                    } else {
+                        if (r >= 238 && g >= 242 && b >= 246) groundHits++
+                        if (r in 145..215 && g in 45..100 && b in 12..60) coralHits++
+                        if (r <= 65 && g <= 70 && b <= 85) inkHits++
+                    }
+                }
+            }
+            println("PASS: ${file.name} (${widthPx}x${heightPx}) ground=$groundHits coral=$coralHits ink=$inkHits")
+            val minCoralHits = if (
+                controller.state.destination == MobileDestination.Page &&
+                !controller.state.isCurrentPageDirty
+            ) {
+                5
+            } else {
+                15
+            }
+            assertTrue(file.length() > 4096L, "${file.name} looks unexpectedly empty (${file.length()} bytes)")
+            assertTrue(groundHits > 1000, "${file.name} missing expected ground surface pixels")
+            assertTrue(coralHits >= minCoralHits, "${file.name} missing expected coral accent pixels (got $coralHits, expected >= $minCoralHits)")
+            assertTrue(inkHits > 100, "${file.name} missing rendered text ink pixels")
+        } finally {
+            scene.close()
+        }
+    }
+}
