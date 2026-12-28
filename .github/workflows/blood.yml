@@ -121,7 +121,8 @@ jobs:
         run: python3 blood/native-shells/apple-swiftui/scripts/check-swift-parity.py
 
       - name: Windows WinUI 3 MainWindow.xaml XML check
-        run: python3 -c "import xml.etree.ElementTree as ET; ET.parse('blood/native-shells/windows-winui3/MainWindow.xaml'); print('PASS: MainWindow.xaml XML valid')"
+        run: |
+          python3 -c "import xml.etree.ElementTree as ET; ET.parse('blood/native-shells/windows-winui3/MainWindow.xaml'); print('PASS: MainWindow.xaml XML valid')"
 
   hybrid-and-mobile:
     name: Dual-backend C11 hybrid adapter & Android Compose Multiplatform
