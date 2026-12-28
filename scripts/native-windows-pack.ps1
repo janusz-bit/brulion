@@ -153,15 +153,48 @@ try {
     $resolvedRustDll = (Resolve-Path -LiteralPath $resolvedRustDll).Path
 
     # 3. Build unpackaged WinUI 3 executable
+    # Microsoft.WindowsAppSDK MrtCore.PriGen.targets loads ExpandPriContent from Visual Studio's
+    # MSBuildExtensionsPath, which is absent under `dotnet build` SDK folders.
+    $msbuildExe = ''
+    $msbuildCmd = Get-Command msbuild -ErrorAction SilentlyContinue
+    if ($msbuildCmd) {
+        $msbuildExe = $msbuildCmd.Source
+    } else {
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+        if (Test-Path -LiteralPath $vswhere -PathType Leaf) {
+            $foundMsbuild = (& $vswhere -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1)
+            if ($foundMsbuild -and (Test-Path -LiteralPath $foundMsbuild -PathType Leaf)) {
+                $msbuildExe = $foundMsbuild
+            }
+        }
+    }
+
     Write-Host "Building Brulion.WinUI.csproj ($Configuration, $Platform, $rid, Version=$Version)..."
-    & dotnet build $csprojPath `
-        -c $Configuration `
-        "-p:Platform=$Platform" `
-        "-p:Version=$Version" `
-        -r $rid `
-        --nologo
-    if ($LASTEXITCODE -ne 0) {
-        throw "dotnet build Brulion.WinUI.csproj failed with exit code $LASTEXITCODE."
+    if ($msbuildExe) {
+        Write-Host "Using MSBuild: $msbuildExe"
+        & $msbuildExe $csprojPath `
+            /t:Build `
+            /restore `
+            "/p:Configuration=$Configuration" `
+            "/p:Platform=$Platform" `
+            "/p:RuntimeIdentifier=$rid" `
+            "/p:Version=$Version" `
+            /nologo `
+            /v:minimal
+        if ($LASTEXITCODE -ne 0) {
+            throw "MSBuild Brulion.WinUI.csproj failed with exit code $LASTEXITCODE."
+        }
+    } else {
+        Write-Host "MSBuild.exe not found; falling back to dotnet build..."
+        & dotnet build $csprojPath `
+            -c $Configuration `
+            "-p:Platform=$Platform" `
+            "-p:Version=$Version" `
+            -r $rid `
+            --nologo
+        if ($LASTEXITCODE -ne 0) {
+            throw "dotnet build Brulion.WinUI.csproj failed with exit code $LASTEXITCODE."
+        }
     }
 
     # Locate built Brulion.WinUI.exe
