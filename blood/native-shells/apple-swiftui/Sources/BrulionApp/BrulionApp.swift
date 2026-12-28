@@ -1,166 +1,14 @@
-import Observation
 import SwiftUI
 
-@Observable
-final class BrulionShellStore {
-    var selectedDestination: BrulionDestination = .notes
-    var isDarkMode: Bool = true
-    var showInspector: Bool = false
-    var activePageId: String = "Welcome.md"
-    var editorContent: String = ""
-    var treeJson: String = "{}"
-    var searchQuery: String = ""
-    var searchResultsJson: String = "[]"
-    var tasksJson: String = "[]"
-    var latestEventsJson: String = "[]"
-    var persistenceRev: UInt64 = 0
-    var cryptoTcbVerified: Bool = false
-    var statusMessage: String = "Initializing..."
+#if os(macOS)
+import AppKit
+#endif
 
-    private var bridge: BrulionFFIBridge?
-
-    var palette: BrulionPalette {
-        isDarkMode ? .nocny2 : .papier2
-    }
-
-    init() {
-        bootstrap()
-    }
-
-    func bootstrap() {
-        do {
-            let session = try BrulionFFIBridge.openMemory()
-            self.bridge = session
-            _ = try session.rpc(method: "vault.create", paramsJson: #"{"path":"/brulion-apple"}"#)
-            let seed = "# Brulion SwiftUI\n\n- [ ] Verify Nocny 2 tokens\n- [ ] Keep E2EE in audited Rust FFI\n"
-            _ = try session.rpc(
-                method: "page.create",
-                paramsJson: encodePageCreate(path: activePageId, content: seed)
-            )
-            editorContent = seed
-            cryptoTcbVerified = session.verifyRustCryptoTcb()
-            refreshMetadata()
-            statusMessage = "Ready (ABI v\(BrulionFFIBridge.abiVersion()))"
-        } catch {
-            statusMessage = "Init failed: \(error.localizedDescription)"
-        }
-    }
-
-    func saveActiveNote() {
-        guard let bridge else { return }
-        do {
-            _ = try bridge.rpc(
-                method: "page.write",
-                paramsJson: encodePageWrite(pageId: activePageId, content: editorContent)
-            )
-            refreshMetadata()
-            statusMessage = "Saved \(activePageId)"
-        } catch {
-            statusMessage = "Save error: \(error.localizedDescription)"
-        }
-    }
-
-    func openTodayJournal() {
-        guard let bridge else { return }
-        selectedDestination = .journal
-        do {
-            let reply = try bridge.rpc(method: "journal.dayPage", paramsJson: #"{"date":"2026-12-26"}"#)
-            editorContent = reply
-            refreshMetadata()
-            statusMessage = "Opened Journal"
-        } catch {
-            statusMessage = "Journal error: \(error.localizedDescription)"
-        }
-    }
-
-    func runSearch() {
-        guard let bridge else { return }
-        let escaped = jsonEscape(searchQuery)
-        do {
-            searchResultsJson = try bridge.rpc(
-                method: "search.query",
-                paramsJson: "{\"query\":\"\(escaped)\"}"
-            )
-            statusMessage = "Search updated"
-        } catch {
-            statusMessage = "Search error: \(error.localizedDescription)"
-        }
-    }
-
-    func toggleFirstTask() {
-        guard let bridge else { return }
-        let escaped = jsonEscape(activePageId)
-        do {
-            _ = try bridge.rpc(
-                method: "tasks.toggle",
-                paramsJson: "{\"pageId\":\"\(escaped)\",\"lineIdx\":2}"
-            )
-            refreshMetadata()
-            statusMessage = "Toggled task"
-        } catch {
-            statusMessage = "Task error: \(error.localizedDescription)"
-        }
-    }
-
-    func refreshMetadata() {
-        guard let bridge else { return }
-        if let tree = try? bridge.rpc(method: "tree.list", paramsJson: "{}") {
-            treeJson = tree
-        }
-        if let tasks = try? bridge.rpc(method: "tasks.list", paramsJson: #"{"includeDone":true}"#) {
-            tasksJson = tasks
-        }
-        if let events = try? bridge.pollEvents(), events != "[]" {
-            latestEventsJson = events
-        }
-        if let rev = try? bridge.persistenceRev() {
-            persistenceRev = rev
-        }
-    }
-
-    private func jsonEscape(_ text: String) -> String {
-        text
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-            .replacingOccurrences(of: "\n", with: "\\n")
-            .replacingOccurrences(of: "\r", with: "\\r")
-            .replacingOccurrences(of: "\t", with: "\\t")
-    }
-
-    private func encodePageCreate(path: String, content: String) -> String {
-        "{\"path\":\"\(jsonEscape(path))\",\"content\":\"\(jsonEscape(content))\"}"
-    }
-
-    private func encodePageWrite(pageId: String, content: String) -> String {
-        "{\"pageId\":\"\(jsonEscape(pageId))\",\"content\":\"\(jsonEscape(content))\"}"
-    }
-}
-
-struct RustTcbLockBanner: View {
-    let verified: Bool
-    let palette: BrulionPalette
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: verified ? "lock.shield.fill" : "exclamationmark.shield.fill")
-                .foregroundStyle(verified ? palette.success : palette.warning)
-            Text(
-                verified
-                    ? "E2EE & App Lock routed fail-closed to audited Rust FFI (contracts/brulion_ffi.h)"
-                    : "Crypto TCB verification pending — encrypted note operations stay locked"
-            )
-            .font(.caption)
-            .foregroundStyle(palette.fg)
-            Spacer()
-        }
-        .padding(.horizontal, 14)
-        .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-        .background((verified ? palette.success : palette.warning).opacity(0.14))
-    }
-}
-
+/// Main root shell adapting cleanly between macOS (`NavigationSplitView` + Layer-0 statusbar)
+/// and iOS (`NavigationStack` + safe-area bottom pill on compact width, split view on regular).
 struct BrulionRootView: View {
-    @Bindable var store: BrulionShellStore
+    @ObservedObject var viewModel: BrulionViewModel
+    var onQuitResolved: (Bool) -> Void = { _ in }
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
@@ -169,224 +17,536 @@ struct BrulionRootView: View {
         Group {
             #if os(iOS)
             if horizontalSizeClass == .compact {
-                phoneTabShell
+                phoneNavigationShell
             } else {
-                desktopSplitShell
+                splitWorkspaceShell
             }
             #else
-            desktopSplitShell
+            splitWorkspaceShell
             #endif
         }
-        .background(store.palette.bg)
-        .preferredColorScheme(store.isDarkMode ? .dark : .light)
+        .background(viewModel.palette.bg)
+        .preferredColorScheme(viewModel.isDarkMode ? .dark : .light)
+        .sheet(item: $viewModel.activeAuxiliaryView) { aux in
+            auxiliarySheet(for: aux)
+                .frame(minWidth: 420, minHeight: 380)
+        }
+        .sheet(isPresented: $viewModel.showCommandPalette) {
+            commandPaletteSheet
+        }
+        .sheet(isPresented: $viewModel.showQuitConfirmation) {
+            quitConfirmationSheet
+        }
     }
 
-    private var desktopSplitShell: some View {
+    private var splitWorkspaceShell: some View {
         VStack(spacing: 0) {
             NavigationSplitView {
-                List(BrulionDestination.allCases, selection: $store.selectedDestination) { dest in
-                    Label(dest.title, systemImage: dest.systemImage)
-                        .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                        .tag(dest)
+                List(
+                    selection: Binding<DestinationKind?>(
+                        get: { viewModel.selectedDestination },
+                        set: { dest in
+                            if let dest {
+                                viewModel.navigate(to: dest)
+                            }
+                        }
+                    )
+                ) {
+                    ForEach(DestinationGroup.allCases) { group in
+                        Section(group.title) {
+                            ForEach(DestinationKind.destinations(in: group)) { dest in
+                                Label(viewModel.label(for: dest), systemImage: dest.systemImage)
+                                    .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                                    .tag(dest)
+                                    .accessibilityLabel(viewModel.label(for: dest))
+                                    .accessibilityIdentifier(dest.accessibilityIdentifier)
+                            }
+                        }
+                    }
+                    Section("Tools") {
+                        ForEach(AuxiliaryViewKind.allCases) { aux in
+                            Button {
+                                viewModel.openAuxiliary(aux)
+                            } label: {
+                                Label(aux.title, systemImage: aux.systemImage)
+                                    .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(aux.title)
+                            .accessibilityIdentifier(aux.accessibilityIdentifier)
+                        }
+                    }
                 }
                 .navigationTitle("Brulion")
                 .scrollContentBackground(.hidden)
-                .background(store.palette.bgRail)
+                .background(viewModel.palette.bgRail)
             } content: {
-                VStack(alignment: .leading, spacing: 10) {
-                    TextField("Search notes...", text: $store.searchQuery)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit { store.runSearch() }
-                    ScrollView {
-                        Text(store.treeJson)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(store.palette.fgMuted)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                if viewModel.showSidebar && !viewModel.focusMode {
+                    VStack(alignment: .leading, spacing: 10) {
+                        TextField("Search notes...", text: $viewModel.searchQuery)
+                            .textFieldStyle(.roundedBorder)
+                            .onSubmit {
+                                viewModel.navigate(to: .search)
+                                viewModel.runSearch()
+                            }
+                            .accessibilityLabel("Sidebar quick search")
+                            .accessibilityIdentifier("sidebar.searchField")
+                        ScrollView {
+                            Text(viewModel.treeJson)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(viewModel.palette.fgMuted)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                        }
+                        .accessibilityIdentifier("sidebar.treeJson")
                     }
+                    .padding(12)
+                    .frame(minWidth: BrulionLayoutMetrics.treeWidth)
+                    .background(viewModel.palette.bgPane)
                 }
-                .padding(12)
-                .frame(minWidth: BrulionLayoutMetrics.treeWidth)
-                .background(store.palette.bgPane)
             } detail: {
                 HStack(spacing: 0) {
-                    detailWorkspace
-                    if store.showInspector {
+                    workspaceContent
+                    if viewModel.showInspector && !viewModel.focusMode {
+                        Divider()
                         inspectorPane
                     }
                 }
             }
 
-            // Desktop Layer-0 Status Bar (26pt)
-            HStack(spacing: 12) {
-                Text("Brulion SwiftUI · \(store.selectedDestination.title)")
-                Text("Rev \(store.persistenceRev)")
-                Text(store.statusMessage)
-                Spacer()
-                Text(store.palette.surfaceName)
+            if !viewModel.focusMode {
+                desktopStatusBar
             }
-            .font(.system(size: 11, design: .monospaced))
-            .foregroundStyle(store.palette.fgMuted)
-            .padding(.horizontal, 12)
-            .frame(height: BrulionLayoutMetrics.statusbarHeight)
-            .background(store.palette.bgRail)
         }
     }
 
-    private var phoneTabShell: some View {
-        TabView(selection: $store.selectedDestination) {
-            detailWorkspace
-                .tabItem { Label("Notes", systemImage: BrulionDestination.notes.systemImage) }
-                .tag(BrulionDestination.notes)
-
-            detailWorkspace
-                .tabItem { Label("Journal", systemImage: BrulionDestination.journal.systemImage) }
-                .tag(BrulionDestination.journal)
-
-            tasksPane
-                .tabItem { Label("Tasks", systemImage: BrulionDestination.tasks.systemImage) }
-                .tag(BrulionDestination.tasks)
-
-            searchPane
-                .tabItem { Label("Search", systemImage: BrulionDestination.search.systemImage) }
-                .tag(BrulionDestination.search)
-
-            settingsPane
-                .tabItem { Label("Settings", systemImage: BrulionDestination.settings.systemImage) }
-                .tag(BrulionDestination.settings)
+    #if os(iOS)
+    private var phoneNavigationShell: some View {
+        NavigationStack {
+            workspaceContent
+                .navigationTitle(viewModel.label(for: viewModel.selectedDestination))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Section("All Destinations") {
+                                ForEach(DestinationKind.allCases) { dest in
+                                    Button {
+                                        viewModel.navigate(to: dest)
+                                    } label: {
+                                        Label(viewModel.label(for: dest), systemImage: dest.systemImage)
+                                    }
+                                    .accessibilityIdentifier("mobile.menu.\(dest.rawValue)")
+                                }
+                            }
+                            Section("Auxiliary") {
+                                ForEach(AuxiliaryViewKind.allCases) { aux in
+                                    Button {
+                                        viewModel.openAuxiliary(aux)
+                                    } label: {
+                                        Label(aux.title, systemImage: aux.systemImage)
+                                    }
+                                    .accessibilityIdentifier("mobile.aux.\(aux.rawValue)")
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "line.3.horizontal")
+                                .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
+                        }
+                        .accessibilityLabel("Open navigation menu")
+                        .accessibilityIdentifier("mobile.menuButton")
+                    }
+                }
+                .safeAreaInset(edge: .bottom) {
+                    if !viewModel.focusMode {
+                        phoneBottomPill
+                    }
+                }
         }
-        .tint(store.palette.accent)
+        .tint(viewModel.palette.accent)
     }
 
-    private var detailWorkspace: some View {
+    private var phoneBottomPill: some View {
+        HStack(spacing: 4) {
+            ForEach(DestinationKind.primaryPhoneTabs) { dest in
+                let active = viewModel.selectedDestination == dest
+                Button {
+                    viewModel.navigate(to: dest)
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: dest.systemImage)
+                            .font(.system(size: 16, weight: active ? .semibold : .regular))
+                        Text(viewModel.label(for: dest))
+                            .font(.caption2)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(active ? viewModel.palette.accent : viewModel.palette.fgMuted)
+                    .frame(maxWidth: .infinity, minHeight: BrulionLayoutMetrics.minTouchTarget)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(viewModel.label(for: dest))
+                .accessibilityIdentifier("mobile.pill.\(dest.rawValue)")
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: BrulionLayoutMetrics.bottomPillHeight)
+        .background(viewModel.palette.bgElevated)
+        .clipShape(Capsule())
+        .overlay(Capsule().stroke(viewModel.palette.border, lineWidth: 1))
+        .padding(.horizontal, BrulionLayoutMetrics.bottomPillHorizontalMargin)
+        .padding(.bottom, 6)
+        .accessibilityIdentifier("mobile.bottomPill")
+    }
+    #endif
+
+    private var workspaceContent: some View {
         VStack(spacing: 0) {
-            RustTcbLockBanner(verified: store.cryptoTcbVerified, palette: store.palette)
-            switch store.selectedDestination {
-            case .tasks:
-                tasksPane
-            case .search:
-                searchPane
-            case .settings:
-                settingsPane
-            default:
-                TextEditor(text: $store.editorContent)
-                    .font(.system(size: 16, design: .serif))
-                    .foregroundStyle(store.palette.fg)
-                    .scrollContentBackground(.hidden)
-                    .background(store.palette.bg)
-                    .padding(16)
+            RustTcbLockBanner(
+                verified: viewModel.cryptoTcbVerified,
+                appLocked: viewModel.appLocked,
+                palette: viewModel.palette
+            )
+            if let outcome = viewModel.lastHostBoundaryOutcome {
+                HostBoundaryBanner(outcome: outcome, palette: viewModel.palette) {
+                    viewModel.lastHostBoundaryOutcome = nil
+                }
             }
+            destinationView(for: viewModel.selectedDestination)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .toolbar {
             ToolbarItemGroup {
-                Button("Save") { store.saveActiveNote() }
-                    .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
-                Button("Today") { store.openTodayJournal() }
-                    .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
-                Button(store.isDarkMode ? "Papier 2" : "Nocny 2") {
-                    store.isDarkMode.toggle()
+                Button {
+                    viewModel.openCommandPalette()
+                } label: {
+                    Label("Commands", systemImage: "command")
                 }
                 .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
-                Button("Inspector") {
-                    store.showInspector.toggle()
+                .accessibilityLabel("Open command palette")
+                .accessibilityIdentifier("toolbar.commandPalette")
+
+                Button {
+                    viewModel.saveActiveNote()
+                } label: {
+                    Label("Save", systemImage: "square.and.arrow.down")
                 }
                 .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityLabel("Save active note")
+                .accessibilityIdentifier("toolbar.save")
+
+                Button {
+                    viewModel.setTheme(isDark: !viewModel.isDarkMode)
+                } label: {
+                    Label(
+                        viewModel.isDarkMode ? "Papier 2" : "Nocny 2",
+                        systemImage: viewModel.isDarkMode ? "sun.max" : "moon"
+                    )
+                }
+                .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityLabel("Toggle Nocny 2 and Papier 2 theme")
+                .accessibilityIdentifier("toolbar.themeToggle")
+
+                Button {
+                    viewModel.toggleInspector()
+                } label: {
+                    Label("Inspector", systemImage: "sidebar.right")
+                }
+                .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityLabel("Toggle inspector panel")
+                .accessibilityIdentifier("toolbar.inspectorToggle")
             }
         }
     }
 
-    private var tasksPane: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Button("Toggle Sample Task") { store.toggleFirstTask() }
-                .buttonStyle(.borderedProminent)
-                .tint(store.palette.accent)
-                .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-            ScrollView {
-                Text(store.tasksJson)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(store.palette.fg)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+    @ViewBuilder
+    private func destinationView(for destination: DestinationKind) -> some View {
+        switch destination {
+        case .journal:
+            JournalView(viewModel: viewModel)
+        case .calendar:
+            CalendarView(viewModel: viewModel)
+        case .tasks:
+            TasksView(viewModel: viewModel)
+        case .flashcards:
+            FlashcardsView(viewModel: viewModel)
+        case .habits:
+            HabitsView(viewModel: viewModel)
+        case .gym:
+            GymView(viewModel: viewModel)
+        case .canvas:
+            CanvasView(viewModel: viewModel)
+        case .bases:
+            BasesView(viewModel: viewModel)
+        case .allPages:
+            AllPagesView(viewModel: viewModel)
+        case .tags:
+            TagsView(viewModel: viewModel)
+        case .graph:
+            GraphView(viewModel: viewModel)
+        case .search:
+            SearchView(viewModel: viewModel)
+        case .attachments:
+            AttachmentsView(viewModel: viewModel)
+        case .agents:
+            AgentsView(viewModel: viewModel)
+        case .projects:
+            ProjectsView(viewModel: viewModel)
+        case .extensions:
+            ExtensionsView(viewModel: viewModel)
+        case .extension:
+            ExtensionDetailView(viewModel: viewModel)
+        case .settings:
+            SettingsView(viewModel: viewModel)
+        case .page:
+            PageWorkspaceView(viewModel: viewModel)
+        case .pdf:
+            PdfViewerView(viewModel: viewModel)
+        case .webViewer:
+            WebViewerView(viewModel: viewModel)
         }
-        .padding(16)
-        .background(store.palette.bg)
     }
 
-    private var searchPane: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                TextField("Full-text search...", text: $store.searchQuery)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { store.runSearch() }
-                Button("Search") { store.runSearch() }
-                    .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
-            }
-            ScrollView {
-                Text(store.searchResultsJson)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(store.palette.fg)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+    @ViewBuilder
+    private func auxiliarySheet(for aux: AuxiliaryViewKind) -> some View {
+        switch aux {
+        case .startView:
+            StartView(viewModel: viewModel)
+        case .introView:
+            IntroView(viewModel: viewModel)
+        case .drawingBoard:
+            DrawingBoard(viewModel: viewModel)
+        case .scanView:
+            ScanView(viewModel: viewModel)
+        case .backupsView:
+            BackupsView(viewModel: viewModel)
+        case .logsView:
+            LogsView(viewModel: viewModel)
         }
-        .padding(16)
-        .background(store.palette.bg)
     }
 
-    private var settingsPane: some View {
-        Form {
-            Toggle("Nocny 2 Dark Theme", isOn: $store.isDarkMode)
-            LabeledContent("C-ABI Version", value: "\(BrulionFFIBridge.abiVersion())")
-            LabeledContent("Persistence Rev", value: "\(store.persistenceRev)")
-            LabeledContent("Crypto TCB", value: store.cryptoTcbVerified ? "Rust FFI Verified" : "Locked")
+    private var desktopStatusBar: some View {
+        HStack(spacing: 12) {
+            Text("Brulion SwiftUI · \(viewModel.label(for: viewModel.selectedDestination))")
+            Text("Rev \(viewModel.persistenceRev)")
+            Text("Holds \(viewModel.windowHoldCount)")
+            Text(viewModel.locale.rawValue.uppercased())
+            Text(viewModel.statusMessage)
+                .lineLimit(1)
+            Spacer()
+            Text(viewModel.palette.surfaceName)
         }
-        .scrollContentBackground(.hidden)
-        .background(store.palette.bg)
+        .font(.system(size: 11, design: .monospaced))
+        .foregroundStyle(viewModel.palette.fgMuted)
+        .padding(.horizontal, 12)
+        .frame(height: BrulionLayoutMetrics.statusbarHeight)
+        .background(viewModel.palette.bgRail)
+        .accessibilityIdentifier("shell.statusBar")
     }
 
     private var inspectorPane: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Host Events")
+            Text("Inspector")
                 .font(.headline)
-                .foregroundStyle(store.palette.fg)
+                .foregroundStyle(viewModel.palette.fg)
+            Text("UI State")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(viewModel.palette.fgMuted)
             ScrollView {
-                Text(store.latestEventsJson)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(store.palette.fgMuted)
+                Text(viewModel.uiStateJson)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(viewModel.palette.fgMuted)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+            Divider()
+            Text("Host Events")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(viewModel.palette.fgMuted)
+            ScrollView {
+                Text(viewModel.latestEventsJson)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(viewModel.palette.fgMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
             }
         }
         .padding(12)
         .frame(width: BrulionLayoutMetrics.inspectorWidth)
-        .background(store.palette.bgPane)
+        .background(viewModel.palette.bgPane)
+        .accessibilityIdentifier("shell.inspector")
+    }
+
+    private var commandPaletteSheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Quick Switcher & Commands")
+                .font(.headline)
+            TextField("Type a destination or tool...", text: $viewModel.commandPaletteQuery)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityLabel("Command palette filter")
+                .accessibilityIdentifier("palette.searchField")
+            List {
+                Section("Destinations") {
+                    ForEach(filteredDestinations) { dest in
+                        Button {
+                            viewModel.closeCommandPalette()
+                            viewModel.navigate(to: dest)
+                        } label: {
+                            Label(viewModel.label(for: dest), systemImage: dest.systemImage)
+                        }
+                        .accessibilityIdentifier("palette.dest.\(dest.rawValue)")
+                    }
+                }
+                Section("Auxiliary Views") {
+                    ForEach(filteredAuxiliaries) { aux in
+                        Button {
+                            viewModel.closeCommandPalette()
+                            viewModel.openAuxiliary(aux)
+                        } label: {
+                            Label(aux.title, systemImage: aux.systemImage)
+                        }
+                        .accessibilityIdentifier("palette.aux.\(aux.rawValue)")
+                    }
+                }
+            }
+            .frame(minHeight: 260)
+            HStack {
+                Spacer()
+                Button("Close") { viewModel.closeCommandPalette() }
+                    .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+            }
+        }
+        .padding(16)
+        .frame(minWidth: 380, minHeight: 380)
+        .accessibilityIdentifier("palette.sheet")
+    }
+
+    private var quitConfirmationSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Unsaved Changes")
+                .font(.title3.weight(.bold))
+            Text("The following drafts or window holds block closing:")
+                .font(.body)
+                .foregroundStyle(viewModel.palette.fgMuted)
+            ForEach(viewModel.pendingQuitDirtyPaths, id: \.self) { path in
+                Text("• \(path)")
+                    .font(.body.monospaced())
+            }
+            HStack(spacing: 12) {
+                Button("Stay") {
+                    viewModel.showQuitConfirmation = false
+                    #if os(macOS)
+                    onQuitResolved(false)
+                    #endif
+                }
+                .buttonStyle(.bordered)
+                .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityIdentifier("quit.stayButton")
+
+                Button("Save & Quit") {
+                    viewModel.saveActiveNote()
+                    let decision = viewModel.requestAppQuit(forceDiscard: false)
+                    #if os(macOS)
+                    if case .allowed = decision {
+                        onQuitResolved(true)
+                    }
+                    #else
+                    _ = decision
+                    #endif
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(viewModel.palette.accent)
+                .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityIdentifier("quit.saveAndQuitButton")
+
+                Button("Discard", role: .destructive) {
+                    _ = viewModel.requestAppQuit(forceDiscard: true)
+                    #if os(macOS)
+                    onQuitResolved(true)
+                    #endif
+                }
+                .buttonStyle(.bordered)
+                .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityIdentifier("quit.discardButton")
+            }
+        }
+        .padding(20)
+        .frame(minWidth: 360)
+        .accessibilityIdentifier("quit.confirmationSheet")
+    }
+
+    private var filteredDestinations: [DestinationKind] {
+        let q = viewModel.commandPaletteQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return DestinationKind.allCases }
+        return DestinationKind.allCases.filter { dest in
+            dest.rawValue.lowercased().contains(q)
+                || dest.defaultTitle.lowercased().contains(q)
+                || viewModel.label(for: dest).lowercased().contains(q)
+        }
+    }
+
+    private var filteredAuxiliaries: [AuxiliaryViewKind] {
+        let q = viewModel.commandPaletteQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return AuxiliaryViewKind.allCases }
+        return AuxiliaryViewKind.allCases.filter { aux in
+            aux.rawValue.lowercased().contains(q) || aux.title.lowercased().contains(q)
+        }
     }
 }
 
 @main
 struct BrulionApp: App {
-    @State private var store = BrulionShellStore()
+    @StateObject private var viewModel = BrulionViewModel()
+    #if os(macOS)
+    @NSApplicationDelegateAdaptor(WindowQuitCoordinator.self) private var quitCoordinator
+    #endif
 
     var body: some Scene {
         WindowGroup("Brulion") {
-            BrulionRootView(store: store)
+            #if os(macOS)
+            BrulionRootView(viewModel: viewModel) { shouldTerminate in
+                quitCoordinator.replyToPendingTerminate(shouldTerminate)
+            }
+            .onAppear {
+                quitCoordinator.viewModel = viewModel
+            }
+            #else
+            BrulionRootView(viewModel: viewModel)
+            #endif
         }
         .commands {
             CommandMenu("Brulion") {
+                Button("Command Palette") {
+                    viewModel.openCommandPalette()
+                }
+                .keyboardShortcut("k", modifiers: [.command])
+
                 Button("New Note") {
-                    store.selectedDestination = .notes
+                    viewModel.createNewNote()
                 }
                 .keyboardShortcut("n", modifiers: [.command])
 
-                Button("Today's Journal") {
-                    store.openTodayJournal()
+                Button("Save Note") {
+                    viewModel.saveActiveNote()
                 }
-                .keyboardShortcut("j", modifiers: [.command])
+                .keyboardShortcut("s", modifiers: [.command])
 
                 Button("Search") {
-                    store.selectedDestination = .search
+                    viewModel.navigate(to: .search)
                 }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
 
+                Button("Toggle Focus Mode") {
+                    viewModel.toggleFocusMode()
+                }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+
+                Button("Today's Journal") {
+                    viewModel.openTodayJournal()
+                }
+                .keyboardShortcut("j", modifiers: [.command])
+
                 Button("Toggle Nocny 2 / Papier 2") {
-                    store.isDarkMode.toggle()
+                    viewModel.setTheme(isDark: !viewModel.isDarkMode)
                 }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
             }

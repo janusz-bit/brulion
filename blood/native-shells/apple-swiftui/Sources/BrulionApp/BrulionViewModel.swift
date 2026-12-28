@@ -1,0 +1,945 @@
+import CoreGraphics
+import Foundation
+import SwiftUI
+
+#if os(macOS)
+import AppKit
+#endif
+
+/// Platform-neutral view model driving all 21 canonical destinations, 6 auxiliary views,
+/// 20 settings sections, unified `host_call` dispatch, UI orchestration, EN/PL/DE i18n,
+/// Vim mode (`vim.feed`), and fail-closed Rust Crypto TCB verification.
+@MainActor
+public final class BrulionViewModel: ObservableObject {
+    // MARK: - Navigation & Chrome
+    @Published public var selectedDestination: DestinationKind = .page
+    @Published public var selectedSettingsSection: SettingsSectionId = .appearance
+    @Published public var activeAuxiliaryView: AuxiliaryViewKind?
+    @Published public var isDarkMode: Bool = true
+    @Published public var locale: BrulionLocale = .en
+    @Published public var showSidebar: Bool = true
+    @Published public var showInspector: Bool = false
+    @Published public var focusMode: Bool = false
+    @Published public var showCommandPalette: Bool = false
+    @Published public var commandPaletteQuery: String = ""
+
+    // MARK: - Vault & Editor State
+    @Published public var vaultPath: String = "/brulion-apple"
+    @Published public var activePageId: String = "Welcome.md"
+    @Published public var editorContent: String = ""
+    @Published public var isDirty: Bool = false
+    @Published public var journalDate: String = "2026-12-27"
+    @Published public var newTaskText: String = ""
+    @Published public var searchQuery: String = ""
+    @Published public var newNoteTitle: String = ""
+    @Published public var vimEnabled: Bool = false
+    @Published public var vimKeyInput: String = "jdd"
+    @Published public var vimOutputJson: String = "{}"
+
+    // MARK: - Live Backend Snapshots
+    @Published public var treeJson: String = "{}"
+    @Published public var allPagesJson: String = "[]"
+    @Published public var searchResultsJson: String = "[]"
+    @Published public var tasksJson: String = "[]"
+    @Published public var calendarJson: String = "{}"
+    @Published public var flashcardsJson: String = "[]"
+    @Published public var habitsJson: String = "{}"
+    @Published public var gymJson: String = "{}"
+    @Published public var canvasJson: String = "[]"
+    @Published public var basesJson: String = "[]"
+    @Published public var tagsJson: String = "[]"
+    @Published public var graphJson: String = "{}"
+    @Published public var attachmentsJson: String = "[]"
+    @Published public var agentsJson: String = "[]"
+    @Published public var projectsJson: String = "[]"
+    @Published public var extensionsJson: String = "[]"
+    @Published public var extensionViewJson: String = "{}"
+    @Published public var settingsJson: String = "{}"
+    @Published public var ioFormatsJson: String = "[]"
+    @Published public var backupsJson: String = "[]"
+    @Published public var logsJson: String = "[]"
+    @Published public var pdfStatusJson: String = "{}"
+    @Published public var webViewerStatusJson: String = "{}"
+    @Published public var remindersStatusJson: String = "{}"
+    @Published public var latestEventsJson: String = "[]"
+    @Published public var uiStateJson: String = "{}"
+
+    // MARK: - Agent Streaming & Reminders Orchestration
+    @Published public var agentThreadId: String = "thread-apple-1"
+    @Published public var agentPromptInput: String = ""
+    @Published public var agentStreamJson: String = "{}"
+    @Published public var nextDueReminderJson: String = "{}"
+
+    // MARK: - DrawingBoard State
+    @Published public var drawingStrokes: [DrawingStroke] = []
+    @Published public var activeStrokeColorHex: UInt32 = 0xff7a66
+    @Published public var activeStrokeWidth: CGFloat = 3.0
+    @Published public var drawingSaveStatus: String = ""
+
+    // MARK: - Security, Quit Negotiation & Honest Boundary Status
+    @Published public var cryptoTcbVerified: Bool = false
+    @Published public var appLocked: Bool = false
+    @Published public var windowHoldCount: Int = 0
+    @Published public var pendingQuitDirtyPaths: [String] = []
+    @Published public var showQuitConfirmation: Bool = false
+    @Published public var persistenceRev: UInt64 = 0
+    @Published public var lastHostBoundaryOutcome: BrulionBoundaryOutcome?
+    @Published public var statusMessage: String = "Initializing..."
+    @Published public var localizedNavTitles: [DestinationKind: String] = [:]
+    @Published public var polishPluralSample: String = ""
+
+    private var bridge: BrulionFFIBridge?
+
+    public var palette: BrulionPalette {
+        isDarkMode ? .nocny2 : .papier2
+    }
+
+    public var isBridgeConnected: Bool {
+        bridge?.isOpen ?? false
+    }
+
+    public init(bridge: BrulionFFIBridge? = nil, autoBootstrap: Bool = true) {
+        self.bridge = bridge
+        if let bridge {
+            cryptoTcbVerified = bridge.verifyRustCryptoTcb()
+            refreshTranslations()
+            refreshUiState()
+            refreshMetadata()
+            statusMessage = "Connected (ABI v\(BrulionFFIBridge.abiVersion()))"
+        } else if autoBootstrap {
+            bootstrap()
+        } else {
+            statusMessage = "No backend session attached"
+        }
+    }
+
+    // MARK: - Lifecycle
+
+    public func bootstrap(vaultPath: String = "/brulion-apple") {
+        self.vaultPath = vaultPath
+        do {
+            let session = try BrulionFFIBridge.openMemory()
+            self.bridge = session
+            let escapedVault = BrulionFFIBridge.jsonEscape(vaultPath)
+            _ = try session.rpc(method: "vault.create", paramsJson: "{\"path\":\"\(escapedVault)\"}")
+            let seed = "# Brulion Apple SwiftUI\n\nZażółć gęślą jaźń — ąćęłńóśźż.\n\n- [ ] Verify Nocny 2 tokens\n- [ ] Keep E2EE in audited Rust FFI\n"
+            _ = try session.rpc(
+                method: "page.create",
+                paramsJson: encodePageCreate(path: activePageId, content: seed)
+            )
+            editorContent = seed
+            isDirty = false
+            cryptoTcbVerified = session.verifyRustCryptoTcb()
+            _ = try? session.uiActionRaw(actionJson: "{\"action\":\"set_locale\",\"locale\":\"\(locale.rawValue)\"}")
+            refreshTranslations()
+            refreshMetadata()
+            refreshUiState()
+            statusMessage = "Ready (ABI v\(BrulionFFIBridge.abiVersion()))"
+        } catch {
+            cryptoTcbVerified = false
+            statusMessage = "Init failed: \(error.localizedDescription)"
+        }
+    }
+
+    public func bootstrapDisk(configDir: String, dataDir: String, vaultPath: String) {
+        self.vaultPath = vaultPath
+        do {
+            let session = try BrulionFFIBridge.openDisk(configDir: configDir, dataDir: dataDir)
+            self.bridge = session
+            cryptoTcbVerified = session.verifyRustCryptoTcb()
+            let escapedVault = BrulionFFIBridge.jsonEscape(vaultPath)
+            _ = try session.rpcRaw(method: "vault.open", paramsJson: "{\"path\":\"\(escapedVault)\"}")
+            refreshTranslations()
+            refreshMetadata()
+            refreshUiState()
+            statusMessage = "Disk vault ready (ABI v\(BrulionFFIBridge.abiVersion()))"
+        } catch {
+            cryptoTcbVerified = false
+            statusMessage = "Disk init failed: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - Navigation & Views
+
+    public func label(for destination: DestinationKind) -> String {
+        localizedNavTitles[destination] ?? destination.defaultTitle
+    }
+
+    public func navigate(to destination: DestinationKind, pagePath: String? = nil) {
+        selectedDestination = destination
+        if let pagePath, !pagePath.isEmpty {
+            activePageId = pagePath
+        }
+        if let bridge {
+            var json = "{\"action\":\"navigate\",\"destination\":\"\(destination.rawValue)\""
+            if let pagePath, !pagePath.isEmpty {
+                json += ",\"page_path\":\"\(BrulionFFIBridge.jsonEscape(pagePath))\""
+            }
+            json += "}"
+            _ = try? bridge.uiActionRaw(actionJson: json)
+            refreshUiState()
+            loadDestinationData(destination)
+        }
+        statusMessage = label(for: destination)
+    }
+
+    public func openAuxiliary(_ view: AuxiliaryViewKind) {
+        activeAuxiliaryView = view
+        switch view {
+        case .backupsView:
+            refreshBackups()
+        case .logsView:
+            fetchDiagnosticLogs()
+        case .scanView:
+            statusMessage = "Scan ready — document scanner requires host runtime"
+        case .drawingBoard:
+            statusMessage = "DrawingBoard ready"
+        case .startView:
+            refreshMetadata()
+        case .introView:
+            statusMessage = "Intro walkthrough"
+        }
+    }
+
+    public func closeAuxiliary() {
+        activeAuxiliaryView = nil
+    }
+
+    public func selectSettingsSection(_ section: SettingsSectionId) {
+        selectedSettingsSection = section
+        if section.isAndroidOnly {
+            statusMessage = "Android-only settings are unavailable on Apple platforms"
+            return
+        }
+        switch section {
+        case .language:
+            refreshTranslations()
+        case .security:
+            verifyCryptoTcb()
+        case .reminders:
+            fetchRemindersStatus()
+        case .backups:
+            refreshBackups()
+        case .io:
+            refreshIoFormats()
+        case .extensions:
+            loadDestinationData(.extensions)
+        case .system:
+            refreshUiState()
+        default:
+            break
+        }
+    }
+
+    public func openCommandPalette() {
+        commandPaletteQuery = ""
+        showCommandPalette = true
+    }
+
+    public func closeCommandPalette() {
+        showCommandPalette = false
+    }
+
+    public func loadDestinationData(_ destination: DestinationKind) {
+        guard let bridge else { return }
+        switch destination {
+        case .page:
+            let esc = BrulionFFIBridge.jsonEscape(activePageId)
+            if let text = try? bridge.rpc(method: "page.read", paramsJson: "{\"pageId\":\"\(esc)\"}") {
+                editorContent = text
+            }
+        case .journal:
+            openTodayJournal(date: journalDate)
+        case .calendar:
+            if let res = try? bridge.rpc(method: "calendar.range", paramsJson: "{\"start\":\"2026-12-01\",\"end\":\"2026-12-31\"}") {
+                calendarJson = res
+            }
+        case .tasks:
+            if let res = try? bridge.rpc(method: "tasks.list", paramsJson: "{\"includeDone\":true}") {
+                tasksJson = res
+            }
+        case .flashcards:
+            if let res = try? bridge.rpc(method: "flashcards.due", paramsJson: "{}") {
+                flashcardsJson = res
+            }
+        case .habits:
+            if let res = try? bridge.rpc(method: "habits.summary", paramsJson: "{}") {
+                habitsJson = res
+            }
+        case .gym:
+            if let res = try? bridge.rpc(method: "gym.summary", paramsJson: "{}") {
+                gymJson = res
+            }
+        case .canvas:
+            if let res = try? bridge.rpc(method: "canvas.list", paramsJson: "{}") {
+                canvasJson = res
+            }
+        case .bases:
+            if let res = try? bridge.rpc(method: "bases.list", paramsJson: "{}") {
+                basesJson = res
+            }
+        case .allPages:
+            if let res = try? bridge.rpc(method: "pages.listMeta", paramsJson: "{}") {
+                allPagesJson = res
+            }
+        case .tags:
+            if let res = try? bridge.rpc(method: "tags.list", paramsJson: "{}") {
+                tagsJson = res
+            }
+        case .graph:
+            if let res = try? bridge.rpc(method: "graph.data", paramsJson: "{}") {
+                graphJson = res
+            }
+        case .search:
+            if !searchQuery.isEmpty {
+                runSearch()
+            }
+        case .attachments:
+            if let res = try? bridge.rpc(method: "attachments.list", paramsJson: "{}") {
+                attachmentsJson = res
+            }
+        case .agents:
+            if let res = try? bridge.rpc(method: "agents.list", paramsJson: "{}") {
+                agentsJson = res
+            }
+        case .projects:
+            if let res = try? bridge.rpc(method: "projects.list", paramsJson: "{}") {
+                projectsJson = res
+            }
+        case .extensions:
+            if let res = try? bridge.rpc(method: "extensions.list", paramsJson: "{}") {
+                extensionsJson = res
+            }
+        case .extension:
+            let outcome = callRpcOutcome(method: "extensions.sandboxRenderView", paramsJson: "{\"id\":\"example\"}")
+            extensionViewJson = outcomeSummaryJson(outcome)
+        case .settings:
+            if let res = try? bridge.rpc(method: "settings.get", paramsJson: "{}") {
+                settingsJson = res
+            }
+        case .pdf:
+            let outcome = callHost(command: "pdf_inspect", paramsJson: "{\"path\":\"Sample.pdf\"}")
+            pdfStatusJson = outcomeSummaryJson(outcome)
+        case .webViewer:
+            let outcome = callHost(command: "webpicture_download", paramsJson: "{\"url\":\"https://example.com\"}")
+            webViewerStatusJson = outcomeSummaryJson(outcome)
+        }
+    }
+
+    // MARK: - Core Note & Domain RPCs
+
+    public func markEditorDirty() {
+        guard !isDirty else { return }
+        isDirty = true
+        holdWindow(windowId: "main", reason: "unsaved", dirtyPath: activePageId)
+    }
+
+    public func createNewNote(title: String? = nil, content: String? = nil) {
+        guard let bridge else {
+            statusMessage = "Cannot create note: no active session"
+            return
+        }
+        let rawTitle = (title ?? newNoteTitle).trimmingCharacters(in: .whitespacesAndNewlines)
+        let noteName = rawTitle.isEmpty ? "Untitled-\(Int(persistenceRev) + 1).md" : (rawTitle.hasSuffix(".md") ? rawTitle : "\(rawTitle).md")
+        let body = content ?? "# \(rawTitle.isEmpty ? "Nowa notatka" : rawTitle)\n\n"
+        do {
+            _ = try bridge.rpc(method: "page.create", paramsJson: encodePageCreate(path: noteName, content: body))
+            activePageId = noteName
+            editorContent = body
+            newNoteTitle = ""
+            isDirty = false
+            selectedDestination = .page
+            refreshMetadata()
+            statusMessage = "Created \(noteName)"
+        } catch {
+            statusMessage = "Create error: \(error.localizedDescription)"
+        }
+    }
+
+    public func saveActiveNote() {
+        guard let bridge else {
+            statusMessage = "Cannot save: no active session"
+            return
+        }
+        do {
+            _ = try bridge.rpc(
+                method: "page.write",
+                paramsJson: encodePageWrite(pageId: activePageId, content: editorContent)
+            )
+            isDirty = false
+            releaseWindow(windowId: "main")
+            refreshMetadata()
+            statusMessage = "Saved \(activePageId)"
+        } catch {
+            statusMessage = "Save error: \(error.localizedDescription)"
+        }
+    }
+
+    public func openTodayJournal(date: String? = nil) {
+        guard let bridge else { return }
+        let target = date ?? journalDate
+        journalDate = target
+        selectedDestination = .journal
+        do {
+            let reply = try bridge.rpc(
+                method: "journal.dayPage",
+                paramsJson: "{\"date\":\"\(BrulionFFIBridge.jsonEscape(target))\"}"
+            )
+            editorContent = reply
+            refreshMetadata()
+            statusMessage = "Journal \(target)"
+        } catch {
+            statusMessage = "Journal error: \(error.localizedDescription)"
+        }
+    }
+
+    public func runSearch() {
+        guard let bridge else { return }
+        let escaped = BrulionFFIBridge.jsonEscape(searchQuery)
+        do {
+            searchResultsJson = try bridge.rpc(
+                method: "search.query",
+                paramsJson: "{\"query\":\"\(escaped)\"}"
+            )
+            statusMessage = "Search updated"
+        } catch {
+            statusMessage = "Search error: \(error.localizedDescription)"
+        }
+    }
+
+    public func addTask() {
+        guard let bridge else { return }
+        let text = newTaskText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let esc = BrulionFFIBridge.jsonEscape(text)
+        do {
+            _ = try bridge.rpc(method: "tasks.add", paramsJson: "{\"text\":\"\(esc)\"}")
+            newTaskText = ""
+            loadDestinationData(.tasks)
+            refreshMetadata()
+            statusMessage = "Task added"
+        } catch {
+            statusMessage = "Task add error: \(error.localizedDescription)"
+        }
+    }
+
+    public func toggleTask(pageId: String? = nil, lineIdx: Int = 2) {
+        guard let bridge else { return }
+        let esc = BrulionFFIBridge.jsonEscape(pageId ?? activePageId)
+        do {
+            _ = try bridge.rpc(
+                method: "tasks.toggle",
+                paramsJson: "{\"pageId\":\"\(esc)\",\"lineIdx\":\(lineIdx)}"
+            )
+            loadDestinationData(.tasks)
+            refreshMetadata()
+            statusMessage = "Task toggled"
+        } catch {
+            statusMessage = "Task error: \(error.localizedDescription)"
+        }
+    }
+
+    public func refreshIoFormats() {
+        guard let bridge else { return }
+        if let res = try? bridge.rpc(method: "io.formats", paramsJson: "{}") {
+            ioFormatsJson = res
+        }
+    }
+
+    public func refreshBackups() {
+        guard let bridge else { return }
+        if let res = try? bridge.rpc(method: "backups.list", paramsJson: "{}") {
+            backupsJson = res
+        }
+    }
+
+    public func createBackup() {
+        guard let bridge else { return }
+        do {
+            _ = try bridge.rpc(method: "backups.create", paramsJson: "{}")
+            refreshBackups()
+            refreshMetadata()
+            statusMessage = "Backup created"
+        } catch {
+            statusMessage = "Backup error: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - Vim Mode (`vim.feed` / `vim.reset`)
+
+    public func feedVimKeys(_ keys: String? = nil) {
+        guard let bridge else { return }
+        let seq = keys ?? vimKeyInput
+        let escText = BrulionFFIBridge.jsonEscape(editorContent)
+        let escKeys = BrulionFFIBridge.jsonEscape(seq)
+        do {
+            let reply = try bridge.rpc(
+                method: "vim.feed",
+                paramsJson: "{\"text\":\"\(escText)\",\"keys\":\"\(escKeys)\"}"
+            )
+            vimOutputJson = reply
+            if let data = reply.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let updated = obj["text"] as? String
+            {
+                editorContent = updated
+            }
+            refreshMetadata()
+            statusMessage = "Vim applied: \(seq)"
+        } catch {
+            statusMessage = "Vim error: \(error.localizedDescription)"
+        }
+    }
+
+    public func resetVim() {
+        guard let bridge else { return }
+        _ = try? bridge.rpcRaw(method: "vim.reset", paramsJson: "{}")
+        vimOutputJson = "{}"
+        statusMessage = "Vim reset"
+    }
+
+    // MARK: - DrawingBoard
+
+    public func addDrawingStroke(_ stroke: DrawingStroke) {
+        drawingStrokes.append(stroke)
+    }
+
+    public func undoDrawingStroke() {
+        if !drawingStrokes.isEmpty {
+            drawingStrokes.removeLast()
+        }
+    }
+
+    public func clearDrawingStrokes() {
+        drawingStrokes.removeAll()
+        drawingSaveStatus = "Cleared"
+    }
+
+    public func saveDrawing(path: String = "Drawings/Sketch.json") {
+        guard let bridge else {
+            drawingSaveStatus = "Cannot save: no active session"
+            return
+        }
+        let strokesPayload = drawingStrokes.map { stroke -> String in
+            let pts = stroke.points.map { pt in
+                String(format: "[%.1f,%.1f]", Double(pt.x), Double(pt.y))
+            }.joined(separator: ",")
+            return "{\"colorHex\":\"\(String(format: "#%06x", stroke.colorHex))\",\"width\":\(Double(stroke.lineWidth)),\"points\":[\(pts)]}"
+        }.joined(separator: ",")
+        let content = "{\"strokes\":[\(strokesPayload)]}"
+        let escPath = BrulionFFIBridge.jsonEscape(path)
+        let escContent = BrulionFFIBridge.jsonEscape(content)
+        do {
+            _ = try bridge.rpc(
+                method: "drawing.save",
+                paramsJson: "{\"path\":\"\(escPath)\",\"data\":\"\(escContent)\"}"
+            )
+            drawingSaveStatus = "Saved \(drawingStrokes.count) stroke(s) to \(path)"
+        } catch {
+            drawingSaveStatus = "Save error: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - Host Commands (`host_call`) — Fail-Closed Boundary Handling
+
+    @discardableResult
+    public func callHost(command: String, paramsJson: String = "{}") -> BrulionBoundaryOutcome {
+        guard let bridge else {
+            let outcome = BrulionBoundaryOutcome.failed(status: .internalError, rawJson: "{\"error\":\"no_session\"}")
+            lastHostBoundaryOutcome = outcome
+            statusMessage = "No active session"
+            return outcome
+        }
+        do {
+            let resp = try bridge.hostCallRaw(command: command, paramsJson: paramsJson)
+            let outcome = BrulionBoundaryOutcome.classify(resp)
+            lastHostBoundaryOutcome = outcome
+            switch outcome {
+            case .succeeded:
+                statusMessage = "\(command): OK"
+            case .delegateRustFfi:
+                statusMessage = "\(command): requires audited Rust FFI (delegate_rust_ffi)"
+            case .hostTlsRequired:
+                statusMessage = "\(command): remote TLS required (host_tls_required)"
+            case .hostRuntimeRequired:
+                statusMessage = "\(command): external host runtime required (host_runtime_required)"
+            case .failed(let st, _):
+                statusMessage = "\(command): failed (status=\(st.rawValue))"
+            }
+            return outcome
+        } catch {
+            let outcome = BrulionBoundaryOutcome.failed(status: .internalError, rawJson: error.localizedDescription)
+            lastHostBoundaryOutcome = outcome
+            statusMessage = "\(command): \(error.localizedDescription)"
+            return outcome
+        }
+    }
+
+    @discardableResult
+    public func callRpcOutcome(method: String, paramsJson: String = "{}") -> BrulionBoundaryOutcome {
+        guard let bridge else {
+            return .failed(status: .internalError, rawJson: "{\"error\":\"no_session\"}")
+        }
+        do {
+            let resp = try bridge.rpcRaw(method: method, paramsJson: paramsJson)
+            let outcome = BrulionBoundaryOutcome.classify(resp)
+            lastHostBoundaryOutcome = outcome
+            return outcome
+        } catch {
+            let outcome = BrulionBoundaryOutcome.failed(status: .internalError, rawJson: error.localizedDescription)
+            lastHostBoundaryOutcome = outcome
+            return outcome
+        }
+    }
+
+    @discardableResult
+    public func saveSyncConfig(enabled: Bool, provider: String) -> BrulionBoundaryOutcome {
+        let esc = BrulionFFIBridge.jsonEscape(provider)
+        return callHost(command: "sync_save_config", paramsJson: "{\"enabled\":\(enabled),\"provider\":\"\(esc)\"}")
+    }
+
+    @discardableResult
+    public func triggerGitHubSync() -> BrulionBoundaryOutcome {
+        callHost(command: "github_sync_now", paramsJson: "{}")
+    }
+
+    @discardableResult
+    public func triggerWebhookTest() -> BrulionBoundaryOutcome {
+        callHost(command: "webhook_test_trigger", paramsJson: "{}")
+    }
+
+    @discardableResult
+    public func sendAiMessage(prompt: String) -> BrulionBoundaryOutcome {
+        let esc = BrulionFFIBridge.jsonEscape(prompt)
+        return callHost(command: "ai_send_message", paramsJson: "{\"prompt\":\"\(esc)\"}")
+    }
+
+    @discardableResult
+    public func runDocumentScanToPdf() -> BrulionBoundaryOutcome {
+        callHost(command: "docscan_to_pdf", paramsJson: "{}")
+    }
+
+    public func fetchDiagnosticLogs() {
+        let outcome = callHost(command: "diag_get_logs", paramsJson: "{}")
+        logsJson = outcomeSummaryJson(outcome)
+    }
+
+    public func clearDiagnosticLogs() {
+        _ = callHost(command: "diag_clear_logs", paramsJson: "{}")
+        fetchDiagnosticLogs()
+    }
+
+    public func fetchRemindersStatus() {
+        let outcome = callHost(command: "reminders_status", paramsJson: "{}")
+        remindersStatusJson = outcomeSummaryJson(outcome)
+    }
+
+    // MARK: - UI Orchestration (`ui_action` / `ui_state`)
+
+    @discardableResult
+    public func holdWindow(windowId: String, reason: String, dirtyPath: String) -> String {
+        guard let bridge else { return "{\"ok\":false,\"error_code\":\"no_session\"}" }
+        let json = "{\"action\":\"window_hold\",\"window_id\":\"\(BrulionFFIBridge.jsonEscape(windowId))\",\"reason\":\"\(BrulionFFIBridge.jsonEscape(reason))\",\"dirty_path\":\"\(BrulionFFIBridge.jsonEscape(dirtyPath))\"}"
+        let reply = (try? bridge.uiActionRaw(actionJson: json))?.json ?? "{\"ok\":false}"
+        refreshUiState()
+        return reply
+    }
+
+    @discardableResult
+    public func releaseWindow(windowId: String) -> String {
+        guard let bridge else { return "{\"ok\":false,\"error_code\":\"no_session\"}" }
+        let json = "{\"action\":\"window_release\",\"window_id\":\"\(BrulionFFIBridge.jsonEscape(windowId))\"}"
+        let reply = (try? bridge.uiActionRaw(actionJson: json))?.json ?? "{\"ok\":false}"
+        refreshUiState()
+        return reply
+    }
+
+    public func requestWindowClose(windowId: String, forceDiscard: Bool = false) -> QuitDecision {
+        guard let bridge else { return .allowed }
+        let json = "{\"action\":\"window_request_close\",\"window_id\":\"\(BrulionFFIBridge.jsonEscape(windowId))\",\"force_discard\":\(forceDiscard)}"
+        guard let reply = try? bridge.uiActionRaw(actionJson: json) else {
+            return .failed(reason: "ui_action failed")
+        }
+        let decision = QuitDecision.parse(replyJson: reply.json)
+        refreshUiState()
+        return decision
+    }
+
+    public func requestAppQuit(forceDiscard: Bool = false) -> QuitDecision {
+        guard let bridge else { return .allowed }
+        let json = "{\"action\":\"request_quit\",\"force_discard\":\(forceDiscard)}"
+        guard let reply = try? bridge.uiActionRaw(actionJson: json) else {
+            return .failed(reason: "ui_action failed")
+        }
+        let decision = QuitDecision.parse(replyJson: reply.json)
+        if case .needsConfirmation(let paths) = decision {
+            pendingQuitDirtyPaths = paths
+            showQuitConfirmation = true
+        } else {
+            pendingQuitDirtyPaths = []
+            showQuitConfirmation = false
+        }
+        refreshUiState()
+        return decision
+    }
+
+    @discardableResult
+    public func agentStartOrQueue(threadId: String? = nil, prompt: String) -> String {
+        guard let bridge else { return "{\"ok\":false,\"error_code\":\"no_session\"}" }
+        let tid = BrulionFFIBridge.jsonEscape(threadId ?? agentThreadId)
+        let esc = BrulionFFIBridge.jsonEscape(prompt)
+        let json = "{\"action\":\"agent_stream_start\",\"thread_id\":\"\(tid)\",\"prompt\":\"\(esc)\"}"
+        let reply = (try? bridge.uiActionRaw(actionJson: json))?.json ?? "{\"ok\":false}"
+        agentStreamJson = reply
+        return reply
+    }
+
+    @discardableResult
+    public func agentAppendDelta(threadId: String? = nil, delta: String) -> String {
+        guard let bridge else { return "{\"ok\":false,\"error_code\":\"no_session\"}" }
+        let tid = BrulionFFIBridge.jsonEscape(threadId ?? agentThreadId)
+        let esc = BrulionFFIBridge.jsonEscape(delta)
+        let json = "{\"action\":\"agent_stream_delta\",\"thread_id\":\"\(tid)\",\"delta\":\"\(esc)\"}"
+        let reply = (try? bridge.uiActionRaw(actionJson: json))?.json ?? "{\"ok\":false}"
+        agentStreamJson = reply
+        return reply
+    }
+
+    @discardableResult
+    public func agentEnqueue(threadId: String? = nil, prompt: String) -> String {
+        guard let bridge else { return "{\"ok\":false,\"error_code\":\"no_session\"}" }
+        let tid = BrulionFFIBridge.jsonEscape(threadId ?? agentThreadId)
+        let esc = BrulionFFIBridge.jsonEscape(prompt)
+        let json = "{\"action\":\"agent_stream_queue\",\"thread_id\":\"\(tid)\",\"prompt\":\"\(esc)\"}"
+        let reply = (try? bridge.uiActionRaw(actionJson: json))?.json ?? "{\"ok\":false}"
+        agentStreamJson = reply
+        return reply
+    }
+
+    @discardableResult
+    public func agentCancelTurn(threadId: String? = nil) -> String {
+        guard let bridge else { return "{\"ok\":false,\"error_code\":\"no_session\"}" }
+        let tid = BrulionFFIBridge.jsonEscape(threadId ?? agentThreadId)
+        let json = "{\"action\":\"agent_stream_cancel\",\"thread_id\":\"\(tid)\"}"
+        let reply = (try? bridge.uiActionRaw(actionJson: json))?.json ?? "{\"ok\":false}"
+        agentStreamJson = reply
+        return reply
+    }
+
+    @discardableResult
+    public func agentFinishTurn(threadId: String? = nil, error: String = "") -> String {
+        guard let bridge else { return "{\"ok\":false,\"error_code\":\"no_session\"}" }
+        let tid = BrulionFFIBridge.jsonEscape(threadId ?? agentThreadId)
+        let esc = BrulionFFIBridge.jsonEscape(error)
+        let json = "{\"action\":\"agent_stream_finish\",\"thread_id\":\"\(tid)\",\"error\":\"\(esc)\"}"
+        let reply = (try? bridge.uiActionRaw(actionJson: json))?.json ?? "{\"ok\":false}"
+        agentStreamJson = reply
+        return reply
+    }
+
+    @discardableResult
+    public func reconcileReminders(itemsJson: String) -> String {
+        guard let bridge else { return "{\"ok\":false,\"error_code\":\"no_session\"}" }
+        let esc = BrulionFFIBridge.jsonEscape(itemsJson)
+        let json = "{\"action\":\"reminders_reconcile\",\"items_json\":\"\(esc)\"}"
+        return (try? bridge.uiActionRaw(actionJson: json))?.json ?? "{\"ok\":false}"
+    }
+
+    @discardableResult
+    public func nextDueReminder(nowEpochSec: UInt64) -> String {
+        guard let bridge else { return "{\"ok\":false,\"error_code\":\"no_session\"}" }
+        let json = "{\"action\":\"reminders_next_due\",\"now_epoch_sec\":\(nowEpochSec)}"
+        let reply = (try? bridge.uiActionRaw(actionJson: json))?.json ?? "{\"ok\":false}"
+        nextDueReminderJson = reply
+        return reply
+    }
+
+    public func lockApp() {
+        guard let bridge else { return }
+        _ = try? bridge.uiActionRaw(actionJson: "{\"action\":\"lock_app\"}")
+        refreshUiState()
+        statusMessage = "App locked — reminders redacted"
+    }
+
+    public func unlockApp() {
+        guard let bridge else { return }
+        _ = try? bridge.uiActionRaw(actionJson: "{\"action\":\"unlock_app\"}")
+        refreshUiState()
+        statusMessage = "App unlocked"
+    }
+
+    public func setFocusMode(_ enabled: Bool) {
+        focusMode = enabled
+        guard let bridge else { return }
+        _ = try? bridge.uiActionRaw(actionJson: "{\"action\":\"set_focus_mode\",\"enabled\":\(enabled)}")
+        refreshUiState()
+    }
+
+    public func toggleFocusMode() {
+        setFocusMode(!focusMode)
+    }
+
+    public func toggleSidebar() {
+        showSidebar.toggle()
+        guard let bridge else { return }
+        _ = try? bridge.uiActionRaw(actionJson: "{\"action\":\"toggle_sidebar\"}")
+        refreshUiState()
+    }
+
+    public func toggleInspector() {
+        showInspector.toggle()
+        guard let bridge else { return }
+        _ = try? bridge.uiActionRaw(actionJson: "{\"action\":\"toggle_inspector\"}")
+        refreshUiState()
+    }
+
+    public func setTheme(isDark: Bool) {
+        isDarkMode = isDark
+        guard let bridge else { return }
+        let mode = isDark ? "dark" : "light"
+        let surface = isDark ? "nocny2" : "papier2"
+        _ = try? bridge.uiActionRaw(actionJson: "{\"action\":\"set_theme\",\"mode\":\"\(mode)\",\"surface\":\"\(surface)\"}")
+        refreshUiState()
+    }
+
+    public func setLocale(_ newLocale: BrulionLocale) {
+        locale = newLocale
+        if let bridge {
+            _ = try? bridge.uiActionRaw(actionJson: "{\"action\":\"set_locale\",\"locale\":\"\(newLocale.rawValue)\"}")
+            refreshUiState()
+        }
+        refreshTranslations()
+        statusMessage = "Language: \(newLocale.nativeLabel)"
+    }
+
+    public func translate(key: String, count: UInt64? = nil) -> String {
+        guard isBridgeConnected else {
+            return key
+        }
+        do {
+            return try BrulionFFIBridge.i18nTranslate(locale: locale.rawValue, key: key, count: count)
+        } catch {
+            statusMessage = "i18n error (\(key)): \(error.localizedDescription)"
+            return key
+        }
+    }
+
+    public func refreshTranslations() {
+        guard isBridgeConnected else { return }
+        var map: [DestinationKind: String] = [:]
+        for dest in DestinationKind.allCases {
+            map[dest] = translate(key: dest.i18nKey)
+        }
+        localizedNavTitles = map
+        let one = translate(key: "count.tasks", count: 1)
+        let few = translate(key: "count.tasks", count: 23)
+        let many = translate(key: "count.tasks", count: 5)
+        polishPluralSample = "\(one) · \(few) · \(many)"
+    }
+
+    public func verifyCryptoTcb() {
+        cryptoTcbVerified = bridge?.verifyRustCryptoTcb() ?? false
+        statusMessage = cryptoTcbVerified
+            ? "Rust Crypto TCB verified (delegate_rust_ffi)"
+            : "Crypto TCB unverified — encrypted operations stay locked"
+    }
+
+    public func refreshUiState() {
+        guard let bridge, let raw = try? bridge.uiState() else { return }
+        uiStateJson = raw
+        if let data = raw.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        {
+            if let locked = obj["app_locked"] as? Bool {
+                appLocked = locked
+            }
+            if let holds = obj["window_hold_count"] as? Int {
+                windowHoldCount = holds
+            } else if let holds = obj["window_hold_count"] as? NSNumber {
+                windowHoldCount = holds.intValue
+            }
+            if let fm = obj["focus_mode"] as? Bool {
+                focusMode = fm
+            }
+        }
+    }
+
+    public func refreshMetadata() {
+        guard let bridge else { return }
+        if let tree = try? bridge.rpc(method: "tree.list", paramsJson: "{}") {
+            treeJson = tree
+        }
+        if let tasks = try? bridge.rpc(method: "tasks.list", paramsJson: "{\"includeDone\":true}") {
+            tasksJson = tasks
+        }
+        if let events = try? bridge.pollEvents(), events != "[]" {
+            latestEventsJson = events
+        }
+        if let rev = try? bridge.persistenceRev() {
+            persistenceRev = rev
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func outcomeSummaryJson(_ outcome: BrulionBoundaryOutcome) -> String {
+        switch outcome {
+        case .succeeded(let json):
+            return json
+        case .delegateRustFfi(let raw),
+             .hostTlsRequired(let raw),
+             .hostRuntimeRequired(let raw),
+             .failed(_, let raw):
+            return raw
+        }
+    }
+
+    private func encodePageCreate(path: String, content: String) -> String {
+        "{\"path\":\"\(BrulionFFIBridge.jsonEscape(path))\",\"content\":\"\(BrulionFFIBridge.jsonEscape(content))\"}"
+    }
+
+    private func encodePageWrite(pageId: String, content: String) -> String {
+        "{\"pageId\":\"\(BrulionFFIBridge.jsonEscape(pageId))\",\"content\":\"\(BrulionFFIBridge.jsonEscape(content))\"}"
+    }
+}
+
+#if os(macOS)
+/// macOS Dock/Quit coordinator wired to Blood's `request_quit` negotiation.
+/// Returns `.terminateLater` and presents the confirmation sheet when unsaved drafts
+/// or active window holds exist, then answers AppKit via `replyToPendingTerminate(_:)`.
+public final class WindowQuitCoordinator: NSObject, NSApplicationDelegate {
+    @MainActor
+    public weak var viewModel: BrulionViewModel?
+    @MainActor
+    private var isTerminateDeferred: Bool = false
+
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated {
+            guard let viewModel else { return .terminateNow }
+            let decision = viewModel.requestAppQuit(forceDiscard: false)
+            switch decision {
+            case .allowed:
+                isTerminateDeferred = false
+                return .terminateNow
+            case .needsConfirmation, .failed:
+                isTerminateDeferred = true
+                return .terminateLater
+            }
+        }
+    }
+
+    @MainActor
+    public func replyToPendingTerminate(_ shouldTerminate: Bool) {
+        if isTerminateDeferred {
+            isTerminateDeferred = false
+            NSApplication.shared.reply(toApplicationShouldTerminate: shouldTerminate)
+        } else if shouldTerminate {
+            NSApplication.shared.terminate(nil)
+        }
+    }
+
+    public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+}
+#endif
