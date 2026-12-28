@@ -1,0 +1,6 @@
+What's new in 0.58.0:
+• Platform-native UI apps on Linux, macOS, Windows & Android
+• Unified pure-Blood engine & live audited Rust HostEffect runtimes
+• Windows vault path safety & desktop/mobile polish
+
+Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.58.0

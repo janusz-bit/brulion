@@ -15,9 +15,9 @@ RepoType: git
 Repo: https://github.com/janusz-bit/brulion.git
 
 Builds:
-  - versionName: 0.57.0
-    versionCode: 57000
-    commit: v0.57.0
+  - versionName: 0.58.0
+    versionCode: 58000
+    commit: v0.58.0
     timeout: 7200
     sudo:
       - apt-get update
@@ -43,5 +43,5 @@ Builds:
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
-CurrentVersion: 0.57.0
-CurrentVersionCode: 57000
+CurrentVersion: 0.58.0
+CurrentVersionCode: 58000
