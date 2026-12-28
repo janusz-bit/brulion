@@ -111,6 +111,7 @@ private val DrawerSecondaryDestinations = listOf(
 fun BrulionMobileApp(
     controller: BrulionMobileController,
     modifier: Modifier = Modifier,
+    onPickDocument: (() -> Unit)? = null,
 ) {
     val state = controller.state
     BrulionMobileTheme(darkTheme = state.darkTheme) {
@@ -144,6 +145,7 @@ fun BrulionMobileApp(
                     view = auxView,
                     controller = controller,
                     state = state,
+                    onPickDocument = onPickDocument,
                 )
             }
 

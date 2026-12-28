@@ -193,6 +193,12 @@ class JniBrulionEngine(
         return RpcResponse(ok = res.isOk, json = res.json, error = if (res.isOk) "" else res.json)
     }
 
+    override fun hostEffect(effectKind: String, payloadJson: String): RpcResponse {
+        check(!closed) { "JniBrulionEngine is closed" }
+        val res = BrulionHybridJni.rustHostEffect(rustHandle, effectKind, payloadJson)
+        return RpcResponse(ok = res.isOk, json = res.json, error = if (res.isOk) "" else res.json)
+    }
+
     override fun uiAction(actionJson: String): RpcResponse {
         check(!closed) { "JniBrulionEngine is closed" }
         val res = BrulionHybridJni.bloodUiAction(bloodHandle, actionJson)

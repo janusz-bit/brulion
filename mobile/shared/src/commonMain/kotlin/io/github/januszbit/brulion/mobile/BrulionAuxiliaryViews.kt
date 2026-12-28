@@ -51,6 +51,7 @@ internal fun AuxiliaryViewOverlay(
     view: MobileAuxiliaryView,
     controller: BrulionMobileController,
     state: MobileUiState,
+    onPickDocument: (() -> Unit)? = null,
 ) {
     val p = LocalBrulionPalette.current
     val loc = state.locale
@@ -101,7 +102,7 @@ internal fun AuxiliaryViewOverlay(
                 MobileAuxiliaryView.StartView -> StartViewBody(controller, state)
                 MobileAuxiliaryView.IntroView -> IntroViewBody(controller, state)
                 MobileAuxiliaryView.DrawingBoard -> DrawingBoardBody(controller, state)
-                MobileAuxiliaryView.ScanView -> ScanViewBody(controller, state)
+                MobileAuxiliaryView.ScanView -> ScanViewBody(controller, state, onPickDocument)
                 MobileAuxiliaryView.BackupsView -> BackupsViewBody(controller, state)
                 MobileAuxiliaryView.LogsView -> LogsViewBody(controller, state)
             }
@@ -314,6 +315,7 @@ private fun DrawingBoardBody(
 private fun ScanViewBody(
     controller: BrulionMobileController,
     state: MobileUiState,
+    onPickDocument: (() -> Unit)? = null,
 ) {
     val p = LocalBrulionPalette.current
     val loc = state.locale
@@ -332,7 +334,11 @@ private fun ScanViewBody(
             HostStatusBannerCard(banner = banner, onDismiss = controller::dismissHostStatusBanner)
         }
         CompactActionButton(label = BrulionMobileI18n.t(loc, "scan.run"), primary = true) {
-            controller.runScanRuntimeCheck()
+            if (onPickDocument != null) {
+                onPickDocument()
+            } else {
+                controller.runScanRuntimeCheck()
+            }
         }
         if (state.scanStatusMessage.isNotEmpty()) {
             Text(state.scanStatusMessage, color = p.amber, style = MaterialTheme.typography.labelMedium)
