@@ -1,0 +1,153 @@
+/*
+ * Brulion — Papier 2 (light) GTK4 + Libadwaita stylesheet
+ * Normative tokens from `contracts/design-tokens.v1.json` & `DESIGN.md`.
+ */
+
+@define-color brulion_p2_bg #fbfcfd;
+@define-color brulion_p2_bg_rail #e9ecf0;
+@define-color brulion_p2_bg_pane #f0f2f5;
+@define-color brulion_p2_bg_elevated #ffffff;
+@define-color brulion_p2_border #d8dde4;
+@define-color brulion_p2_fg #1f2430;
+@define-color brulion_p2_fg_muted #4c5361;
+@define-color brulion_p2_accent #b8461c;
+@define-color brulion_p2_accent_hover #a63f19;
+@define-color brulion_p2_agent #5f3fc9;
+@define-color brulion_p2_danger #c01f43;
+@define-color brulion_p2_warning #7d5000;
+@define-color brulion_p2_success #1b7046;
+@define-color brulion_p2_info #2a5fc0;
+@define-color brulion_p2_focus #2f6fd0;
+
+window.brulion-window.papier2 {
+  background-color: @brulion_p2_bg;
+  color: @brulion_p2_fg;
+}
+
+window.brulion-window.papier2 .brulion-rail,
+window.brulion-window.papier2 .brulion-statusbar {
+  background-color: @brulion_p2_bg_rail;
+  color: @brulion_p2_fg_muted;
+  border-color: @brulion_p2_border;
+}
+
+window.brulion-window.papier2 .brulion-rail button {
+  color: @brulion_p2_fg_muted;
+}
+
+window.brulion-window.papier2 .brulion-rail button:hover {
+  background-color: alpha(@brulion_p2_fg, 0.06);
+  color: @brulion_p2_fg;
+}
+
+window.brulion-window.papier2 .brulion-rail button.active-destination {
+  background-color: alpha(@brulion_p2_accent, 0.14);
+  color: @brulion_p2_accent;
+}
+
+window.brulion-window.papier2 .brulion-tree,
+window.brulion-window.papier2 .brulion-inspector,
+window.brulion-window.papier2 .brulion-settings-nav {
+  background-color: @brulion_p2_bg_pane;
+  color: @brulion_p2_fg;
+  border-color: @brulion_p2_border;
+}
+
+window.brulion-window.papier2 .brulion-tree row,
+window.brulion-window.papier2 .brulion-settings-nav row {
+  color: @brulion_p2_fg;
+}
+
+window.brulion-window.papier2 .brulion-tree row:selected,
+window.brulion-window.papier2 .brulion-settings-nav row:selected {
+  background-color: alpha(@brulion_p2_fg, 0.08);
+  color: @brulion_p2_accent;
+}
+
+window.brulion-window.papier2 .brulion-content {
+  background-color: @brulion_p2_bg;
+}
+
+window.brulion-window.papier2 .brulion-view-card {
+  background-color: @brulion_p2_bg_elevated;
+  border-color: @brulion_p2_border;
+  color: @brulion_p2_fg;
+}
+
+window.brulion-window.papier2 .brulion-view-title {
+  color: @brulion_p2_fg;
+}
+
+window.brulion-window.papier2 .brulion-muted {
+  color: @brulion_p2_fg_muted;
+}
+
+window.brulion-window.papier2 .brulion-editor,
+window.brulion-window.papier2 .brulion-editor text {
+  background-color: @brulion_p2_bg;
+  color: @brulion_p2_fg;
+  caret-color: @brulion_p2_accent;
+}
+
+window.brulion-window.papier2 .brulion-canvas-surface {
+  background-color: @brulion_p2_bg_elevated;
+  border-color: @brulion_p2_border;
+}
+
+window.brulion-window.papier2 .brulion-vim-bar {
+  background-color: @brulion_p2_bg_pane;
+  border-color: @brulion_p2_border;
+  color: @brulion_p2_fg;
+}
+
+window.brulion-window.papier2 .brulion-tcb-banner {
+  background-color: alpha(@brulion_p2_warning, 0.12);
+  color: @brulion_p2_warning;
+  border-color: alpha(@brulion_p2_warning, 0.32);
+}
+
+window.brulion-window.papier2 .brulion-tcb-banner.tcb-verified {
+  background-color: alpha(@brulion_p2_success, 0.12);
+  color: @brulion_p2_success;
+  border-color: alpha(@brulion_p2_success, 0.32);
+}
+
+window.brulion-window.papier2 .brulion-host-banner {
+  background-color: alpha(@brulion_p2_warning, 0.10);
+  color: @brulion_p2_warning;
+  border-color: alpha(@brulion_p2_warning, 0.32);
+}
+
+window.brulion-window.papier2 .brulion-host-banner.error-danger {
+  background-color: alpha(@brulion_p2_danger, 0.10);
+  color: @brulion_p2_danger;
+  border-color: alpha(@brulion_p2_danger, 0.35);
+}
+
+window.brulion-window.papier2 .brulion-agent-badge {
+  color: @brulion_p2_agent;
+  background-color: alpha(@brulion_p2_agent, 0.10);
+}
+
+window.brulion-window.papier2 .brulion-android-only {
+  background-color: alpha(@brulion_p2_info, 0.10);
+  color: @brulion_p2_info;
+  border-color: alpha(@brulion_p2_info, 0.30);
+}
+
+window.brulion-window.papier2 .brulion-accent-button {
+  background-color: @brulion_p2_accent;
+  color: #ffffff;
+}
+
+window.brulion-window.papier2 .brulion-accent-button:hover {
+  background-color: @brulion_p2_accent_hover;
+}
+
+window.brulion-window.papier2 .brulion-rail button:focus-visible,
+window.brulion-window.papier2 .brulion-tree row:focus-visible,
+window.brulion-window.papier2 .brulion-editor:focus-visible,
+window.brulion-window.papier2 .brulion-settings-nav row:focus-visible,
+window.brulion-window.papier2 button:focus-visible {
+  outline-color: @brulion_p2_focus;
+}

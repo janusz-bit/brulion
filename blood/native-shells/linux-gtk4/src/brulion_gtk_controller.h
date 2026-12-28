@@ -40,6 +40,13 @@ enum {
     BRULION_BLOOD_PLATFORM_WEB = 5u
 };
 
+/* Canonical UI surface counts (`DestinationKind`, auxiliary views, `SettingsSectionId`). */
+enum {
+    BRULION_DESTINATION_COUNT = 21u,
+    BRULION_AUX_VIEW_COUNT = 6u,
+    BRULION_SETTINGS_SECTION_COUNT = 20u
+};
+
 /* Raw Blood C11 ABI entrypoints exported by `libbrulion_blood.{so,a}`. */
 extern uint32_t brulion_blood_abi_version(void);
 extern uint32_t brulion_blood_version(uint8_t *out_ptr, size_t out_len, uint64_t *needed);
@@ -111,6 +118,46 @@ extern uint32_t brulion_blood_i18n_translate(
     uint64_t *needed
 );
 
+/** Canonical descriptor for one of the 21 `DestinationKind` views. */
+typedef struct BrulionDestinationSpec {
+    const char *id;
+    const char *icon_name;
+    const char *i18n_key;
+    const char *primary_rpc;
+    const char *label_en;
+    const char *label_pl;
+    const char *label_de;
+    const char *a11y_en;
+    const char *a11y_pl;
+    const char *a11y_de;
+} BrulionDestinationSpec;
+
+/** Canonical descriptor for one of the 6 auxiliary views / dialogs. */
+typedef struct BrulionAuxViewSpec {
+    const char *id;
+    const char *icon_name;
+    const char *label_en;
+    const char *label_pl;
+    const char *label_de;
+    const char *a11y_en;
+    const char *a11y_pl;
+    const char *a11y_de;
+} BrulionAuxViewSpec;
+
+/** Canonical descriptor for one of the 20 `SettingsSectionId` sections. */
+typedef struct BrulionSettingsSectionSpec {
+    const char *id;
+    const char *icon_name;
+    const char *label_en;
+    const char *label_pl;
+    const char *label_de;
+    const char *desc_en;
+    const char *desc_pl;
+    const char *desc_de;
+    const char *probe_host_command;
+    bool android_only;
+} BrulionSettingsSectionSpec;
+
 /** Owned NUL-terminated UTF-8 response payload from an RPC or event poll call. */
 typedef struct BrulionRpcResult {
     uint32_t status;
@@ -127,16 +174,63 @@ typedef struct BrulionGtkController {
     bool session_open;
     bool crypto_tcb_verified;
     bool dark_theme;
+    bool focus_mode;
+    bool vim_mode;
+    char locale[8];
     char active_destination[32];
+    char active_settings_section[32];
+    char active_aux_view[32];
     char active_vault_path[512];
     char active_page_id[512];
+    char last_host_error_code[64];
+    char last_host_error_detail[256];
+    char vim_mode_label[32];
 } BrulionGtkController;
 
+/* Canonical registry accessors */
+const BrulionDestinationSpec *brulion_gtk_destinations(size_t *out_count);
+const BrulionDestinationSpec *brulion_gtk_find_destination(const char *id);
+
+const BrulionAuxViewSpec *brulion_gtk_aux_views(size_t *out_count);
+const BrulionAuxViewSpec *brulion_gtk_find_aux_view(const char *id);
+
+const BrulionSettingsSectionSpec *brulion_gtk_settings_sections(size_t *out_count);
+const BrulionSettingsSectionSpec *brulion_gtk_find_settings_section(const char *id);
+
+/* Locale helpers (EN/PL/DE) */
+const char *brulion_gtk_ui_text(
+    const char *locale,
+    const char *en,
+    const char *pl,
+    const char *de
+);
+const char *brulion_gtk_destination_label(const BrulionDestinationSpec *spec, const char *locale);
+const char *brulion_gtk_destination_a11y(const BrulionDestinationSpec *spec, const char *locale);
+const char *brulion_gtk_aux_view_label(const BrulionAuxViewSpec *spec, const char *locale);
+const char *brulion_gtk_aux_view_a11y(const BrulionAuxViewSpec *spec, const char *locale);
+const char *brulion_gtk_settings_label(const BrulionSettingsSectionSpec *spec, const char *locale);
+const char *brulion_gtk_settings_desc(const BrulionSettingsSectionSpec *spec, const char *locale);
+
+/* Result lifecycle & JSON utilities */
 void brulion_rpc_result_init(BrulionRpcResult *res);
 void brulion_rpc_result_free(BrulionRpcResult *res);
 
 /** Allocates a newly escaped JSON string body (without surrounding quotes). Caller frees. */
 char *brulion_gtk_json_escape(const char *src);
+
+/** Extracts a JSON string field value into `out_buf` (unescaped UTF-8). Returns true if found. */
+bool brulion_gtk_json_extract_string(
+    const char *json,
+    const char *key,
+    char *out_buf,
+    size_t out_cap
+);
+
+/**
+ * Classifies fail-closed host/TCB delegation errors (`delegate_rust_ffi`, `host_tls_required`,
+ * `host_runtime_required`, etc.). Returns the static error code string, or NULL otherwise.
+ */
+const char *brulion_gtk_classify_fail_closed(const BrulionRpcResult *res);
 
 uint32_t brulion_gtk_abi_version(void);
 uint32_t brulion_gtk_get_version(char **out_version);
@@ -150,6 +244,12 @@ uint32_t brulion_gtk_controller_open_disk(
     const char *data_dir
 );
 uint32_t brulion_gtk_controller_close(BrulionGtkController *ctrl);
+
+bool brulion_gtk_controller_set_destination(BrulionGtkController *ctrl, const char *id);
+bool brulion_gtk_controller_set_settings_section(BrulionGtkController *ctrl, const char *id);
+bool brulion_gtk_controller_set_aux_view(BrulionGtkController *ctrl, const char *id);
+bool brulion_gtk_controller_set_locale(BrulionGtkController *ctrl, const char *locale);
+void brulion_gtk_controller_clear_host_error(BrulionGtkController *ctrl);
 
 uint32_t brulion_gtk_controller_rpc(
     BrulionGtkController *ctrl,
@@ -235,6 +335,64 @@ uint32_t brulion_gtk_controller_task_toggle(
     BrulionGtkController *ctrl,
     const char *page_id,
     uint64_t line_idx,
+    BrulionRpcResult *out
+);
+
+/* Vim mode helpers backed by `vim.feed` / `vim.reset` RPCs. */
+uint32_t brulion_gtk_controller_vim_feed(
+    BrulionGtkController *ctrl,
+    const char *initial_text_or_null,
+    const char *keys,
+    BrulionRpcResult *out
+);
+uint32_t brulion_gtk_controller_vim_reset(
+    BrulionGtkController *ctrl,
+    const char *initial_text_or_null,
+    BrulionRpcResult *out
+);
+
+/* Multi-window quit-guard & hold helpers backed by `ui_action`. */
+uint32_t brulion_gtk_controller_window_hold(
+    BrulionGtkController *ctrl,
+    const char *window_id,
+    const char *reason,
+    const char *dirty_path,
+    BrulionRpcResult *out
+);
+uint32_t brulion_gtk_controller_window_release(
+    BrulionGtkController *ctrl,
+    const char *window_id,
+    BrulionRpcResult *out
+);
+uint32_t brulion_gtk_controller_window_request_close(
+    BrulionGtkController *ctrl,
+    const char *window_id,
+    bool force_discard,
+    BrulionRpcResult *out
+);
+
+/* Agent stream FIFO queue helpers backed by `ui_action`. */
+uint32_t brulion_gtk_controller_agent_stream_start(
+    BrulionGtkController *ctrl,
+    const char *thread_id,
+    const char *prompt,
+    BrulionRpcResult *out
+);
+uint32_t brulion_gtk_controller_agent_stream_delta(
+    BrulionGtkController *ctrl,
+    const char *thread_id,
+    const char *delta,
+    BrulionRpcResult *out
+);
+uint32_t brulion_gtk_controller_agent_stream_finish(
+    BrulionGtkController *ctrl,
+    const char *thread_id,
+    const char *error_msg,
+    BrulionRpcResult *out
+);
+uint32_t brulion_gtk_controller_agent_stream_state(
+    BrulionGtkController *ctrl,
+    const char *thread_id,
     BrulionRpcResult *out
 );
 

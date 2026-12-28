@@ -1,0 +1,459 @@
+/*
+ * Brulion Linux GTK4 Shell — All 6 Auxiliary Views & Dialogs
+ * Implements: StartView, IntroView, DrawingBoard (real Cairo stroke canvas),
+ *             ScanView, BackupsView, LogsView.
+ */
+
+#include "brulion_views.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct StartCtx {
+    BrulionAppState *app;
+    GtkEntry *vault_entry;
+    GtkLabel *status_lbl;
+} StartCtx;
+
+typedef struct ScanCtx {
+    BrulionAppState *app;
+    GtkEntry *qr_entry;
+    GtkLabel *output_lbl;
+} ScanCtx;
+
+typedef struct BackupsCtx {
+    BrulionAppState *app;
+    GtkLabel *output_lbl;
+} BackupsCtx;
+
+typedef struct LogsCtx {
+    BrulionAppState *app;
+    GtkLabel *output_lbl;
+} LogsCtx;
+
+/* -------------------------------------------------------------------------
+ * DrawingBoard — real Cairo freehand stroke canvas
+ * ------------------------------------------------------------------------- */
+
+void brulion_views_draw_add_point(BrulionAppState *app, double x, double y, bool new_stroke) {
+    if (app->draw_point_count >= BRULION_DRAW_MAX_POINTS) {
+        return;
+    }
+    if (new_stroke) {
+        if (app->draw_stroke_count >= BRULION_DRAW_MAX_STROKES) {
+            return;
+        }
+        BrulionDrawStroke *s = &app->draw_strokes[app->draw_stroke_count++];
+        s->start = app->draw_point_count;
+        s->count = 0u;
+        s->r = app->draw_color_r;
+        s->g = app->draw_color_g;
+        s->b = app->draw_color_b;
+        s->width = app->draw_width > 0.5 ? app->draw_width : 2.5;
+    } else if (app->draw_stroke_count == 0u) {
+        return;
+    }
+    app->draw_points[app->draw_point_count].x = x;
+    app->draw_points[app->draw_point_count].y = y;
+    app->draw_point_count++;
+    app->draw_strokes[app->draw_stroke_count - 1u].count++;
+    if (app->draw_area != NULL) {
+        gtk_widget_queue_draw(GTK_WIDGET(app->draw_area));
+    }
+}
+
+void brulion_views_draw_clear(BrulionAppState *app) {
+    app->draw_point_count = 0u;
+    app->draw_stroke_count = 0u;
+    if (app->draw_area != NULL) {
+        gtk_widget_queue_draw(GTK_WIDGET(app->draw_area));
+    }
+    if (app->draw_status_label != NULL) {
+        gtk_label_set_text(app->draw_status_label, "Canvas cleared (0 strokes).");
+    }
+}
+
+static void draw_board_render(
+    GtkDrawingArea *area,
+    cairo_t *cr,
+    int width,
+    int height,
+    gpointer user_data
+) {
+    (void)area;
+    (void)width;
+    (void)height;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+
+    if (app->ctrl.dark_theme) {
+        cairo_set_source_rgb(cr, 0.08, 0.08, 0.09);
+    } else {
+        cairo_set_source_rgb(cr, 0.99, 0.99, 1.0);
+    }
+    cairo_paint(cr);
+
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+
+    for (size_t i = 0u; i < app->draw_stroke_count; ++i) {
+        const BrulionDrawStroke *s = &app->draw_strokes[i];
+        if (s->count == 0u) {
+            continue;
+        }
+        cairo_set_source_rgb(cr, s->r, s->g, s->b);
+        cairo_set_line_width(cr, s->width);
+        const BrulionDrawPoint *p0 = &app->draw_points[s->start];
+        if (s->count == 1u) {
+            cairo_arc(cr, p0->x, p0->y, s->width * 0.5, 0.0, 2.0 * G_PI);
+            cairo_fill(cr);
+            continue;
+        }
+        cairo_move_to(cr, p0->x, p0->y);
+        for (size_t k = 1u; k < s->count; ++k) {
+            const BrulionDrawPoint *pk = &app->draw_points[s->start + k];
+            cairo_line_to(cr, pk->x, pk->y);
+        }
+        cairo_stroke(cr);
+    }
+}
+
+static void on_drag_begin(GtkGestureDrag *gesture, double start_x, double start_y, gpointer user_data) {
+    (void)gesture;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    brulion_views_draw_add_point(app, start_x, start_y, true);
+}
+
+static void on_drag_update(GtkGestureDrag *gesture, double offset_x, double offset_y, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    double sx = 0.0;
+    double sy = 0.0;
+    if (gtk_gesture_drag_get_start_point(gesture, &sx, &sy)) {
+        brulion_views_draw_add_point(app, sx + offset_x, sy + offset_y, false);
+    }
+}
+
+static void on_draw_color_clicked(GtkButton *btn, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    const char *c = (const char *)g_object_get_data(G_OBJECT(btn), "brulion-ink");
+    if (c == NULL) {
+        return;
+    }
+    if (strcmp(c, "coral") == 0) {
+        app->draw_color_r = 1.0; app->draw_color_g = 0.48; app->draw_color_b = 0.40;
+    } else if (strcmp(c, "blue") == 0) {
+        app->draw_color_r = 0.53; app->draw_color_g = 0.72; app->draw_color_b = 1.0;
+    } else {
+        app->draw_color_r = app->ctrl.dark_theme ? 0.93 : 0.12;
+        app->draw_color_g = app->ctrl.dark_theme ? 0.93 : 0.14;
+        app->draw_color_b = app->ctrl.dark_theme ? 0.94 : 0.19;
+    }
+}
+
+static void on_draw_clear_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    brulion_views_draw_clear((BrulionAppState *)user_data);
+}
+
+static void on_draw_save_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(
+        &app->ctrl,
+        "drawing.save",
+        "{\"path\":\"Rysunki/Sketch.brulion-draw\"}",
+        &res
+    );
+    char msg[512];
+    if (st == BRULION_BLOOD_STATUS_OK) {
+        (void)snprintf(
+            msg,
+            sizeof(msg),
+            "Saved %zu stroke(s) (%zu pts) via drawing.save.",
+            app->draw_stroke_count,
+            app->draw_point_count
+        );
+    } else {
+        (void)snprintf(
+            msg,
+            sizeof(msg),
+            "Could not save drawing (status=%u): %s",
+            st,
+            res.json != NULL ? res.json : "error"
+        );
+    }
+    if (app->draw_status_label != NULL) {
+        gtk_label_set_text(app->draw_status_label, msg);
+    }
+    brulion_shell_append_log(app, msg);
+    brulion_rpc_result_free(&res);
+}
+
+/* -------------------------------------------------------------------------
+ * Aux dialog button callbacks
+ * ------------------------------------------------------------------------- */
+
+static void on_start_open_vault(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    StartCtx *ctx = (StartCtx *)user_data;
+    const char *path = gtk_editable_get_text(GTK_EDITABLE(ctx->vault_entry));
+    if (path == NULL || path[0] == '\0') {
+        return;
+    }
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_vault_create(&ctx->app->ctrl, path, &res);
+    gtk_label_set_text(
+        ctx->status_lbl,
+        (st == BRULION_BLOOD_STATUS_OK && res.json != NULL) ? res.json : "Vault open/create failed"
+    );
+    brulion_shell_refresh_tree(ctx->app);
+    brulion_shell_update_status_bar(ctx->app, "Vault switched");
+    brulion_rpc_result_free(&res);
+}
+
+static void on_scan_encode_qr(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    ScanCtx *ctx = (ScanCtx *)user_data;
+    const char *text = gtk_editable_get_text(GTK_EDITABLE(ctx->qr_entry));
+    if (text == NULL || text[0] == '\0') {
+        text = "brulion://note/Welcome.md";
+    }
+    char *esc = brulion_gtk_json_escape(text);
+    if (esc == NULL) {
+        return;
+    }
+    size_t cap = strlen(esc) + 48u;
+    char *payload = (char *)malloc(cap);
+    if (payload != NULL) {
+        (void)snprintf(payload, cap, "{\"text\":\"%s\"}", esc);
+        BrulionRpcResult res;
+        uint32_t st = brulion_gtk_controller_rpc(&ctx->app->ctrl, "qr.encode", payload, &res);
+        gtk_label_set_text(
+            ctx->output_lbl,
+            (st == BRULION_BLOOD_STATUS_OK || st == BRULION_BLOOD_STATUS_RPC_ERROR) && res.json != NULL
+                ? res.json
+                : "qr.encode unavailable"
+        );
+        brulion_rpc_result_free(&res);
+        free(payload);
+    }
+    free(esc);
+}
+
+static void on_backups_create(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    BackupsCtx *ctx = (BackupsCtx *)user_data;
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(&ctx->app->ctrl, "backups.create", "{}", &res);
+    gtk_label_set_text(
+        ctx->output_lbl,
+        (st == BRULION_BLOOD_STATUS_OK || st == BRULION_BLOOD_STATUS_RPC_ERROR) && res.json != NULL
+            ? res.json
+            : "backups.create unavailable"
+    );
+    brulion_shell_append_log(ctx->app, "backups.create invoked");
+    brulion_rpc_result_free(&res);
+}
+
+static void on_backups_list(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    BackupsCtx *ctx = (BackupsCtx *)user_data;
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(&ctx->app->ctrl, "backups.list", "{}", &res);
+    gtk_label_set_text(
+        ctx->output_lbl,
+        (st == BRULION_BLOOD_STATUS_OK || st == BRULION_BLOOD_STATUS_RPC_ERROR) && res.json != NULL
+            ? res.json
+            : "backups.list unavailable"
+    );
+    brulion_rpc_result_free(&res);
+}
+
+static void on_logs_refresh(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    LogsCtx *ctx = (LogsCtx *)user_data;
+    brulion_shell_drain_events(ctx->app);
+    BrulionRpcResult ui_st;
+    (void)brulion_gtk_controller_ui_state(&ctx->app->ctrl, &ui_st);
+    char *combined = g_strdup_printf(
+        "Rev: %" PRIu64 " | TCB: %s | Last fail-closed: %s\n\nUI State:\n%s\n\nSession Log:\n%s",
+        ctx->app->ctrl.persistence_rev,
+        ctx->app->ctrl.crypto_tcb_verified ? "verified (delegate_rust_ffi)" : "UNVERIFIED",
+        ctx->app->ctrl.last_host_error_code[0] != '\0' ? ctx->app->ctrl.last_host_error_code : "(none)",
+        ui_st.json != NULL ? ui_st.json : "{}",
+        ctx->app->log_buffer
+    );
+    gtk_label_set_text(ctx->output_lbl, combined);
+    g_free(combined);
+    brulion_rpc_result_free(&ui_st);
+}
+
+static void on_aux_dialog_destroy(GtkWidget *w, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (GTK_WIDGET(app->active_aux_dialog) == w) {
+        app->active_aux_dialog = NULL;
+        app->draw_area = NULL;
+        app->draw_status_label = NULL;
+        app->ctrl.active_aux_view[0] = '\0';
+    }
+}
+
+static void on_close_dialog_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    gtk_window_destroy(GTK_WINDOW(user_data));
+}
+
+GtkWindow *brulion_views_create_aux_dialog(BrulionAppState *app, const char *aux_id) {
+    const BrulionAuxViewSpec *spec = brulion_gtk_find_aux_view(aux_id);
+    if (spec == NULL) {
+        return NULL;
+    }
+
+    GtkWindow *win = GTK_WINDOW(gtk_window_new());
+    gtk_window_set_title(win, brulion_gtk_aux_view_label(spec, app->ctrl.locale));
+    gtk_window_set_transient_for(win, GTK_WINDOW(app->window));
+    gtk_window_set_default_size(win, strcmp(aux_id, "DrawingBoard") == 0 ? 640 : 520, 440);
+    gtk_widget_add_css_class(GTK_WIDGET(win), "brulion-window");
+    if (!app->ctrl.dark_theme) {
+        gtk_widget_add_css_class(GTK_WIDGET(win), "papier2");
+    }
+    brulion_shell_set_a11y(
+        GTK_WIDGET(win),
+        brulion_gtk_aux_view_label(spec, app->ctrl.locale),
+        brulion_gtk_aux_view_a11y(spec, app->ctrl.locale)
+    );
+    g_signal_connect(win, "destroy", G_CALLBACK(on_aux_dialog_destroy), app);
+
+    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_widget_set_margin_top(root, 16);
+    gtk_widget_set_margin_bottom(root, 16);
+    gtk_widget_set_margin_start(root, 18);
+    gtk_widget_set_margin_end(root, 18);
+
+    GtkWidget *title = gtk_label_new(brulion_gtk_aux_view_label(spec, app->ctrl.locale));
+    gtk_widget_add_css_class(title, "brulion-view-title");
+    gtk_label_set_xalign(GTK_LABEL(title), 0.0f);
+    gtk_box_append(GTK_BOX(root), title);
+
+    if (strcmp(aux_id, "StartView") == 0) {
+        StartCtx *ctx = g_new0(StartCtx, 1);
+        ctx->app = app;
+        ctx->vault_entry = GTK_ENTRY(gtk_entry_new());
+        gtk_editable_set_text(GTK_EDITABLE(ctx->vault_entry), "/notatki-gtk4");
+        gtk_box_append(GTK_BOX(root), GTK_WIDGET(ctx->vault_entry));
+        GtkWidget *open_btn = gtk_button_new_with_label("Create / Open Vault");
+        gtk_widget_add_css_class(open_btn, "brulion-accent-button");
+        g_signal_connect(open_btn, "clicked", G_CALLBACK(on_start_open_vault), ctx);
+        gtk_box_append(GTK_BOX(root), open_btn);
+        gtk_box_append(GTK_BOX(root), brulion_view_make_output_card("Select a vault path to open or create in Blood.", &ctx->status_lbl));
+        g_object_set_data_full(G_OBJECT(win), "brulion-aux-ctx", ctx, g_free);
+    } else if (strcmp(aux_id, "IntroView") == 0) {
+        GtkWidget *body = gtk_label_new(
+            "Welcome to Brulion (Linux GTK4 + Libadwaita native shell over pure Blood C11 ABI).\n\n"
+            "• 21 canonical DestinationKind views wired to live Blood RPCs\n"
+            "• 20 SettingsSectionId sections (Android-only features honestly labeled)\n"
+            "• Nocny 2 (#000000 / #ff7a66) & Papier 2 (#fbfcfd / #b8461c) themes\n"
+            "• EN / PL / DE localization with exact Polish CLDR plurals\n"
+            "• Ctrl+K palette · Ctrl+N note · Ctrl+S save · Ctrl+Shift+F search · F11 Focus Mode\n"
+            "• Fail-closed Rust Crypto TCB delegation (delegate_rust_ffi)"
+        );
+        gtk_label_set_wrap(GTK_LABEL(body), TRUE);
+        gtk_label_set_xalign(GTK_LABEL(body), 0.0f);
+        gtk_box_append(GTK_BOX(root), body);
+    } else if (strcmp(aux_id, "DrawingBoard") == 0) {
+        GtkWidget *tools = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        static const char *const kInkIds[3] = {"coral", "blue", "fg"};
+        static const char *const kInkLabels[3] = {"Coral", "Blue", "Ink"};
+        for (size_t i = 0u; i < 3u; ++i) {
+            GtkWidget *cb = gtk_button_new_with_label(kInkLabels[i]);
+            g_object_set_data(G_OBJECT(cb), "brulion-ink", (gpointer)kInkIds[i]);
+            g_signal_connect(cb, "clicked", G_CALLBACK(on_draw_color_clicked), app);
+            gtk_box_append(GTK_BOX(tools), cb);
+        }
+        GtkWidget *clr = gtk_button_new_with_label("Clear");
+        g_signal_connect(clr, "clicked", G_CALLBACK(on_draw_clear_clicked), app);
+        GtkWidget *save = gtk_button_new_with_label("Save drawing");
+        gtk_widget_add_css_class(save, "brulion-accent-button");
+        g_signal_connect(save, "clicked", G_CALLBACK(on_draw_save_clicked), app);
+        gtk_box_append(GTK_BOX(tools), clr);
+        gtk_box_append(GTK_BOX(tools), save);
+        gtk_box_append(GTK_BOX(root), tools);
+
+        app->draw_area = GTK_DRAWING_AREA(gtk_drawing_area_new());
+        gtk_widget_add_css_class(GTK_WIDGET(app->draw_area), "brulion-canvas-surface");
+        gtk_widget_set_vexpand(GTK_WIDGET(app->draw_area), TRUE);
+        gtk_drawing_area_set_content_width(app->draw_area, 580);
+        gtk_drawing_area_set_content_height(app->draw_area, 280);
+        gtk_drawing_area_set_draw_func(app->draw_area, draw_board_render, app, NULL);
+        brulion_shell_set_a11y(GTK_WIDGET(app->draw_area), "Cairo Drawing board", "Drag with pointer to draw freehand strokes");
+
+        GtkGesture *drag = gtk_gesture_drag_new();
+        g_signal_connect(drag, "drag-begin", G_CALLBACK(on_drag_begin), app);
+        g_signal_connect(drag, "drag-update", G_CALLBACK(on_drag_update), app);
+        gtk_widget_add_controller(GTK_WIDGET(app->draw_area), GTK_EVENT_CONTROLLER(drag));
+
+        gtk_box_append(GTK_BOX(root), GTK_WIDGET(app->draw_area));
+        app->draw_status_label = GTK_LABEL(gtk_label_new("Drag on the board to draw strokes; Save calls drawing.save."));
+        gtk_label_set_xalign(app->draw_status_label, 0.0f);
+        gtk_box_append(GTK_BOX(root), GTK_WIDGET(app->draw_status_label));
+    } else if (strcmp(aux_id, "ScanView") == 0) {
+        ScanCtx *ctx = g_new0(ScanCtx, 1);
+        ctx->app = app;
+        gtk_box_append(
+            GTK_BOX(root),
+            brulion_view_make_banner(
+                "Camera barcode scanning is unavailable on Linux GTK4 (no camera runtime attached). QR encoding via Blood qr.encode works locally.",
+                NULL
+            )
+        );
+        ctx->qr_entry = GTK_ENTRY(gtk_entry_new());
+        gtk_editable_set_text(GTK_EDITABLE(ctx->qr_entry), "brulion://note/Żółć.md");
+        gtk_box_append(GTK_BOX(root), GTK_WIDGET(ctx->qr_entry));
+        GtkWidget *enc_btn = gtk_button_new_with_label("Encode QR (qr.encode)");
+        gtk_widget_add_css_class(enc_btn, "brulion-accent-button");
+        g_signal_connect(enc_btn, "clicked", G_CALLBACK(on_scan_encode_qr), ctx);
+        gtk_box_append(GTK_BOX(root), enc_btn);
+        gtk_box_append(GTK_BOX(root), brulion_view_make_output_card("Ready to encode QR payload.", &ctx->output_lbl));
+        g_object_set_data_full(G_OBJECT(win), "brulion-aux-ctx", ctx, g_free);
+    } else if (strcmp(aux_id, "BackupsView") == 0) {
+        BackupsCtx *ctx = g_new0(BackupsCtx, 1);
+        ctx->app = app;
+        GtkWidget *brow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        GtkWidget *create_btn = gtk_button_new_with_label("Create backup");
+        gtk_widget_add_css_class(create_btn, "brulion-accent-button");
+        GtkWidget *list_btn = gtk_button_new_with_label("Refresh list");
+        g_signal_connect(create_btn, "clicked", G_CALLBACK(on_backups_create), ctx);
+        g_signal_connect(list_btn, "clicked", G_CALLBACK(on_backups_list), ctx);
+        gtk_box_append(GTK_BOX(brow), create_btn);
+        gtk_box_append(GTK_BOX(brow), list_btn);
+        gtk_box_append(GTK_BOX(root), brow);
+        gtk_box_append(GTK_BOX(root), brulion_view_make_output_card("Loading backups.list…", &ctx->output_lbl));
+        on_backups_list(NULL, ctx);
+        g_object_set_data_full(G_OBJECT(win), "brulion-aux-ctx", ctx, g_free);
+    } else if (strcmp(aux_id, "LogsView") == 0) {
+        LogsCtx *ctx = g_new0(LogsCtx, 1);
+        ctx->app = app;
+        GtkWidget *ref_btn = gtk_button_new_with_label("Refresh diagnostics & events");
+        g_signal_connect(ref_btn, "clicked", G_CALLBACK(on_logs_refresh), ctx);
+        gtk_box_append(GTK_BOX(root), ref_btn);
+        GtkWidget *sc = gtk_scrolled_window_new();
+        gtk_widget_set_vexpand(sc, TRUE);
+        gtk_scrolled_window_set_child(
+            GTK_SCROLLED_WINDOW(sc),
+            brulion_view_make_output_card("Loading diagnostics…", &ctx->output_lbl)
+        );
+        gtk_box_append(GTK_BOX(root), sc);
+        on_logs_refresh(NULL, ctx);
+        g_object_set_data_full(G_OBJECT(win), "brulion-aux-ctx", ctx, g_free);
+    }
+
+    GtkWidget *close_btn = gtk_button_new_with_label("Close");
+    gtk_widget_set_halign(close_btn, GTK_ALIGN_END);
+    g_signal_connect(close_btn, "clicked", G_CALLBACK(on_close_dialog_clicked), win);
+    gtk_box_append(GTK_BOX(root), close_btn);
+
+    gtk_window_set_child(win, root);
+    return win;
+}

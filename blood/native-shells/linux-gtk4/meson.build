@@ -10,6 +10,7 @@ project(
 )
 
 cc = meson.get_compiler('c')
+math_dep = cc.find_library('m', required: false)
 
 brulion_blood_lib_dir = get_option('brulion_blood_libdir')
 if brulion_blood_lib_dir != ''
@@ -40,13 +41,55 @@ gtk4_dep = dependency('gtk4', version: '>= 4.12', required: get_option('build_gu
 adw_dep = dependency('libadwaita-1', version: '>= 1.4', required: get_option('build_gui'))
 
 if gtk4_dep.found() and adw_dep.found()
+  shell_sources = [
+    'src/brulion_gtk_shell.c',
+    'src/views/views_notes.c',
+    'src/views/views_knowledge.c',
+    'src/views/views_code_ext.c',
+    'src/views/views_settings.c',
+    'src/views/views_aux.c',
+  ]
+
+  shell_lib = static_library(
+    'brulion_gtk_shell',
+    sources: shell_sources,
+    include_directories: include_directories('src', 'src/views'),
+    link_with: [controller_lib],
+    dependencies: [gtk4_dep, adw_dep, brulion_blood_dep, math_dep],
+    override_options: ['warning_level=2'],
+  )
+
   executable(
     'brulion-gtk4',
     sources: ['src/main.c'],
-    include_directories: include_directories('src'),
-    link_with: [controller_lib],
-    dependencies: [gtk4_dep, adw_dep, brulion_blood_dep],
+    include_directories: include_directories('src', 'src/views'),
+    link_with: [shell_lib, controller_lib],
+    dependencies: [gtk4_dep, adw_dep, brulion_blood_dep, math_dep],
+    override_options: ['warning_level=2'],
     install: true,
   )
-  install_data('src/nocny2.css', install_dir: get_option('datadir') / 'brulion-gtk4')
+
+  install_data(
+    ['src/nocny2.css', 'src/papier2.css'],
+    install_dir: get_option('datadir') / 'brulion-gtk4',
+  )
+
+  gui_e2e_exe = executable(
+    'test_gtk4_gui_e2e',
+    sources: ['tests/test_gtk4_gui_e2e.c'],
+    include_directories: include_directories('src', 'src/views'),
+    link_with: [shell_lib, controller_lib],
+    dependencies: [gtk4_dep, adw_dep, brulion_blood_dep, math_dep],
+    override_options: ['warning_level=2'],
+  )
+
+  test(
+    'gtk4_gui_e2e_live',
+    gui_e2e_exe,
+    env: {
+      'G_DEBUG': 'fatal-criticals',
+      'BRULION_GTK4_CSS_DIR': meson.current_source_dir() / 'src',
+    },
+    timeout: 60,
+  )
 endif

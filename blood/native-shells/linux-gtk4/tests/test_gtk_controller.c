@@ -2,11 +2,12 @@
  * Headless C11 Live Test Harness for the Linux GTK4 Native Shell Controller
  *
  * Compiles with:
- *   clang -std=c11 -Wall -Wextra -Werror \
+ *   clang -std=c11 -Wall -Wextra -Werror -Wpedantic \
+ *     -Iblood/cabi \
  *     -Iblood/native-shells/linux-gtk4/src \
  *     blood/native-shells/linux-gtk4/src/brulion_gtk_controller.c \
  *     blood/native-shells/linux-gtk4/tests/test_gtk_controller.c \
- *     -L<dir> -lbrulion_blood -Wl,-rpath,<dir> -o test_gtk_controller
+ *     -L<dir> -lbrulion_blood -Wl,-rpath,<dir> -lm -lpthread -o test_gtk_controller
  */
 
 #include "brulion_gtk_controller.h"
@@ -23,6 +24,24 @@
             return 1;                                                                 \
         }                                                                             \
     } while (0)
+
+static const char *const kExpectedDestinations[21] = {
+    "journal", "calendar", "tasks", "flashcards", "habits", "gym",
+    "canvas", "bases", "allPages", "tags", "graph", "search",
+    "attachments", "agents", "projects", "extensions", "extension",
+    "settings", "page", "pdf", "webViewer",
+};
+
+static const char *const kExpectedAuxViews[6] = {
+    "StartView", "IntroView", "DrawingBoard", "ScanView", "BackupsView", "LogsView",
+};
+
+static const char *const kExpectedSettings[20] = {
+    "appearance", "editor", "layout", "shortcuts", "language",
+    "vault", "sync", "ai", "media", "security",
+    "reminders", "backups", "system", "about", "integrations",
+    "automation", "io", "publish", "extensions", "android",
+};
 
 int main(void) {
     /* 1. ABI version, crate version & Nocny 2 design tokens */
@@ -47,11 +66,67 @@ int main(void) {
     free(version);
     free(tokens);
 
-    /* 2. Open in-memory Linux session & create vault */
+    /* 2. Canonical 21 DestinationKind, 6 auxiliary views, 20 SettingsSectionId registries */
+    size_t dcount = 0u;
+    const BrulionDestinationSpec *dspecs = brulion_gtk_destinations(&dcount);
+    CHECK(dcount == 21u && dspecs != NULL, "expected exactly 21 canonical destinations");
+    for (size_t i = 0u; i < 21u; ++i) {
+        const BrulionDestinationSpec *found = brulion_gtk_find_destination(kExpectedDestinations[i]);
+        CHECK(found != NULL, "missing canonical destination in registry");
+        CHECK(strlen(brulion_gtk_destination_label(found, "en")) > 0u, "empty EN destination label");
+        CHECK(strlen(brulion_gtk_destination_label(found, "pl")) > 0u, "empty PL destination label");
+        CHECK(strlen(brulion_gtk_destination_label(found, "de")) > 0u, "empty DE destination label");
+        CHECK(strlen(brulion_gtk_destination_a11y(found, "pl")) > 0u, "empty PL destination a11y label");
+    }
+    CHECK(brulion_gtk_find_destination("nonexistent_dest") == NULL, "unknown destination must return NULL");
+
+    size_t acount = 0u;
+    const BrulionAuxViewSpec *aspecs = brulion_gtk_aux_views(&acount);
+    CHECK(acount == 6u && aspecs != NULL, "expected exactly 6 auxiliary views");
+    for (size_t i = 0u; i < 6u; ++i) {
+        const BrulionAuxViewSpec *found = brulion_gtk_find_aux_view(kExpectedAuxViews[i]);
+        CHECK(found != NULL, "missing auxiliary view in registry");
+        CHECK(strlen(brulion_gtk_aux_view_label(found, "pl")) > 0u, "empty PL aux view label");
+    }
+
+    size_t scount = 0u;
+    const BrulionSettingsSectionSpec *sspecs = brulion_gtk_settings_sections(&scount);
+    CHECK(scount == 20u && sspecs != NULL, "expected exactly 20 canonical settings sections");
+    for (size_t i = 0u; i < 20u; ++i) {
+        const BrulionSettingsSectionSpec *found = brulion_gtk_find_settings_section(kExpectedSettings[i]);
+        CHECK(found != NULL, "missing canonical settings section in registry");
+        bool expect_android_only = (strcmp(kExpectedSettings[i], "android") == 0);
+        CHECK(found->android_only == expect_android_only, "android_only flag must be true strictly for 'android'");
+    }
+
+    /* 3. JSON UTF-8 escape / extract round-trip */
+    char extracted[128];
+    CHECK(
+        brulion_gtk_json_extract_string(
+            "{\"content\":\"Cze\\u015b\\u0107 \\\"\\u017c\\u00f3\\u0142\\u0107\\\" ąćęłńóśźż\"}",
+            "content",
+            extracted,
+            sizeof(extracted)
+        ),
+        "json_extract_string failed"
+    );
+    CHECK(strstr(extracted, "Cześć") != NULL && strstr(extracted, "żółć") != NULL && strstr(extracted, "ąćęłńóśźż") != NULL,
+          "json_extract_string lost Polish UTF-8");
+
+    /* 4. Open in-memory Linux session & create vault */
     BrulionGtkController ctrl;
     brulion_gtk_controller_init(&ctrl);
+    CHECK(strcmp(ctrl.active_destination, "page") == 0, "default destination must be 'page'");
     CHECK(brulion_gtk_controller_open_memory(&ctrl) == BRULION_BLOOD_STATUS_OK, "open_memory failed");
     CHECK(ctrl.session_open && ctrl.handle != 0u, "session handle must be non-zero");
+
+    CHECK(brulion_gtk_controller_set_destination(&ctrl, "journal"), "set_destination journal failed");
+    CHECK(!brulion_gtk_controller_set_destination(&ctrl, "bogus"), "set_destination bogus must fail");
+    CHECK(brulion_gtk_controller_set_settings_section(&ctrl, "android"), "set_settings_section android failed");
+    CHECK(brulion_gtk_controller_set_aux_view(&ctrl, "DrawingBoard"), "set_aux_view DrawingBoard failed");
+    CHECK(brulion_gtk_controller_set_aux_view(&ctrl, NULL), "clear aux view failed");
+    CHECK(brulion_gtk_controller_set_locale(&ctrl, "pl"), "set_locale pl failed");
+    CHECK(!brulion_gtk_controller_set_locale(&ctrl, "xx"), "invalid locale must fail");
 
     BrulionRpcResult res;
     uint32_t st = brulion_gtk_controller_vault_create(&ctrl, "/notatki-gtk4", &res);
@@ -59,83 +134,156 @@ int main(void) {
     brulion_rpc_result_free(&res);
     uint64_t rev_after_vault = ctrl.persistence_rev;
 
-    /* 3. Create Markdown page with Polish UTF-8 & open task, read back, list tree, search */
-    const char *note_body = "# Plan GTK4\n- [ ] Sprawdzic mostek C11 i zolwia\n";
-    st = brulion_gtk_controller_page_create(&ctrl, "Projekty/Plan.md", note_body, &res);
-    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "Projekty/Plan.md") != NULL, "page.create failed");
+    /* 5. Create Markdown page with full Polish UTF-8 & open task, read back, list tree, search */
+    const char *note_body = "# Plan GTK4\n- [ ] Sprawdzić mostek C11 i żółwia ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ\n";
+    st = brulion_gtk_controller_page_create(&ctrl, "Projekty/Żółć.md", note_body, &res);
+    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "Projekty/") != NULL, "page.create Polish path failed");
     brulion_rpc_result_free(&res);
 
     st = brulion_gtk_controller_tree_list(&ctrl, &res);
-    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "Projekty/Plan.md") != NULL, "tree.list missing created page");
+    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "Żółć.md") != NULL, "tree.list missing Polish page");
     brulion_rpc_result_free(&res);
 
-    st = brulion_gtk_controller_page_read(&ctrl, "Projekty/Plan.md", &res);
-    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "mostek C11") != NULL, "page.read missing note body");
+    st = brulion_gtk_controller_page_read(&ctrl, "Projekty/Żółć.md", &res);
+    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "ąćęłńóśźż") != NULL, "page.read missing Polish UTF-8");
     brulion_rpc_result_free(&res);
 
     st = brulion_gtk_controller_search(&ctrl, "mostek", &res);
-    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "Projekty/Plan.md") != NULL, "search.query did not match page");
+    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "Żółć.md") != NULL, "search.query did not match Polish page");
     brulion_rpc_result_free(&res);
 
-    /* 4. Toggle task on line index 1 and confirm persistence rev advances */
-    st = brulion_gtk_controller_task_toggle(&ctrl, "Projekty/Plan.md", 1u, &res);
+    /* 6. Toggle task on line index 1 and confirm persistence rev advances */
+    st = brulion_gtk_controller_task_toggle(&ctrl, "Projekty/Żółć.md", 1u, &res);
     CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "\"completed\":true") != NULL, "tasks.toggle did not complete task");
     brulion_rpc_result_free(&res);
     CHECK(ctrl.persistence_rev >= rev_after_vault, "persistence_rev must be monotonic");
 
-    /* 5. Hybrid TCB fail-closed check: encryption.status & lock.status MUST delegate to Rust FFI */
+    /* 7. Vim mode via live vim.feed / vim.reset RPCs */
+    st = brulion_gtk_controller_vim_feed(&ctrl, "Cześć Łódź\nDruga linia", "j", &res);
+    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "mode") != NULL, "vim.feed failed");
+    brulion_rpc_result_free(&res);
+    st = brulion_gtk_controller_vim_reset(&ctrl, NULL, &res);
+    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL, "vim.reset failed");
+    brulion_rpc_result_free(&res);
+
+    /* 8. Hybrid TCB fail-closed check: encryption.status & lock.status MUST delegate to Rust FFI */
     BrulionRpcResult tcb_detail;
     bool tcb_ok = brulion_gtk_controller_verify_crypto_tcb(&ctrl, &tcb_detail);
     CHECK(tcb_ok && ctrl.crypto_tcb_verified, "crypto TCB fail-closed verification failed");
     CHECK(
         tcb_detail.status == BRULION_BLOOD_STATUS_RPC_ERROR
-            && tcb_detail.json != NULL
-            && strstr(tcb_detail.json, "delegate_rust_ffi") != NULL,
-        "encryption.status did not return delegate_rust_ffi"
+            && strcmp(brulion_gtk_classify_fail_closed(&tcb_detail), "delegate_rust_ffi") == 0,
+        "encryption.status did not classify as delegate_rust_ffi"
     );
     brulion_rpc_result_free(&tcb_detail);
 
-    /* 6. Two-phase event polling */
+    /* 9. Host calls: honest fail-closed TLS & runtime errors */
+    st = brulion_gtk_controller_host_call(&ctrl, "github_sync_now", "{}", &res);
+    CHECK(
+        st == BRULION_BLOOD_STATUS_RPC_ERROR
+            && res.json != NULL
+            && strcmp(brulion_gtk_classify_fail_closed(&res), "host_tls_required") == 0,
+        "host_call github_sync_now must fail closed with host_tls_required"
+    );
+    CHECK(strcmp(ctrl.last_host_error_code, "host_tls_required") == 0, "controller did not record last_host_error_code");
+    brulion_rpc_result_free(&res);
+
+    st = brulion_gtk_controller_host_call(&ctrl, "sync_save_config", "{\"enabled\":true,\"provider\":\"syncthing\"}", &res);
+    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL, "host_call sync_save_config native CRUD failed");
+    CHECK(brulion_gtk_classify_fail_closed(&res) == NULL, "native host_call must not classify as fail-closed");
+    brulion_rpc_result_free(&res);
+
+    st = brulion_gtk_controller_host_call(&ctrl, "ai_test_connection", "{}", &res);
+    CHECK(
+        st == BRULION_BLOOD_STATUS_RPC_ERROR
+            && res.json != NULL
+            && strcmp(brulion_gtk_classify_fail_closed(&res), "host_llm_provider_required") == 0,
+        "host_call ai_test_connection must fail closed with host_llm_provider_required"
+    );
+    CHECK(strcmp(ctrl.last_host_error_code, "host_llm_provider_required") == 0, "controller did not record host_llm_provider_required");
+    brulion_rpc_result_free(&res);
+
+    /* 10. Multi-window quit-guard isolation via ui_action */
+    st = brulion_gtk_controller_window_hold(&ctrl, "main", "unsaved", "Łódź.md", &res);
+    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "Łódź.md") != NULL, "window_hold main failed");
+    brulion_rpc_result_free(&res);
+
+    st = brulion_gtk_controller_window_hold(&ctrl, "secondary", "unsaved", "Kraków.md", &res);
+    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "Kraków.md") != NULL, "window_hold secondary failed");
+    brulion_rpc_result_free(&res);
+
+    st = brulion_gtk_controller_ui_state(&ctrl, &res);
+    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "\"window_hold_count\":2") != NULL, "ui_state missing window_hold_count:2");
+    brulion_rpc_result_free(&res);
+
+    st = brulion_gtk_controller_window_request_close(&ctrl, "main", false, &res);
+    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "NeedsConfirmation") != NULL, "close without force must request confirmation");
+    brulion_rpc_result_free(&res);
+
+    st = brulion_gtk_controller_window_request_close(&ctrl, "main", true, &res);
+    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "Allowed") != NULL, "force close main must be Allowed");
+    brulion_rpc_result_free(&res);
+
+    st = brulion_gtk_controller_ui_state(&ctrl, &res);
+    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "\"window_hold_count\":1") != NULL, "force close main must NOT drop secondary hold");
+    brulion_rpc_result_free(&res);
+
+    st = brulion_gtk_controller_window_release(&ctrl, "secondary", &res);
+    CHECK(st == BRULION_BLOOD_STATUS_OK, "window_release secondary failed");
+    brulion_rpc_result_free(&res);
+
+    /* 11. Agent stream FIFO queue via ui_action */
+    st = brulion_gtk_controller_agent_stream_start(&ctrl, "t-1", "Pierwsze pytanie ąćę", &res);
+    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "Starting") != NULL, "agent_stream_start failed");
+    brulion_rpc_result_free(&res);
+    st = brulion_gtk_controller_agent_stream_start(&ctrl, "t-1", "Drugie w kolejce łńó", &res);
+    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "Drugie w kolejce") != NULL, "second prompt must queue FIFO");
+    brulion_rpc_result_free(&res);
+    st = brulion_gtk_controller_agent_stream_delta(&ctrl, "t-1", "Odpowiedź ", &res);
+    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "Streaming") != NULL, "agent_stream_delta failed");
+    brulion_rpc_result_free(&res);
+    st = brulion_gtk_controller_agent_stream_finish(&ctrl, "t-1", "", &res);
+    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "Drugie w kolejce") != NULL, "finish must promote queued FIFO prompt");
+    brulion_rpc_result_free(&res);
+
+    /* 12. EN / PL / DE i18n_translate incl. Polish CLDR plurals */
+    static const struct {
+        const char *locale;
+        uint64_t count;
+        const char *expected;
+    } kPluralCases[] = {
+        {"en", 1u, "1 task"},
+        {"en", 5u, "5 tasks"},
+        {"de", 1u, "1 Aufgabe"},
+        {"de", 5u, "5 Aufgaben"},
+        {"pl", 1u, "1 zadanie"},
+        {"pl", 2u, "2 zadania"},
+        {"pl", 5u, "5 zadań"},
+        {"pl", 12u, "12 zadań"},
+        {"pl", 23u, "23 zadania"},
+    };
+    for (size_t i = 0u; i < sizeof(kPluralCases) / sizeof(kPluralCases[0]); ++i) {
+        char *txt = NULL;
+        CHECK(
+            brulion_gtk_i18n_translate(kPluralCases[i].locale, "count.tasks", kPluralCases[i].count, true, &txt)
+                == BRULION_BLOOD_STATUS_OK
+                && txt != NULL
+                && strcmp(txt, kPluralCases[i].expected) == 0,
+            "i18n_translate pluralization mismatch"
+        );
+        free(txt);
+    }
+
+    /* 13. Two-phase event polling */
     st = brulion_gtk_controller_poll_events(&ctrl, &res);
     CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && res.json[0] == '[', "poll_events failed");
     printf("GTK4 C11 controller: rev=%" PRIu64 " events_bytes=%zu tcb_verified=true\n", ctrl.persistence_rev, res.len);
     brulion_rpc_result_free(&res);
 
-    /* 7. Phase N1+N2: unified host commands, UI orchestration state & i18n pluralization */
-    st = brulion_gtk_controller_host_call(&ctrl, "github_sync_now", "{}", &res);
-    CHECK(
-        st == BRULION_BLOOD_STATUS_RPC_ERROR
-            && res.json != NULL
-            && strstr(res.json, "host_tls_required") != NULL,
-        "host_call github_sync_now must fail closed with host_tls_required"
-    );
-    brulion_rpc_result_free(&res);
-
-    st = brulion_gtk_controller_ui_action(
-        &ctrl,
-        "{\"action\":\"window_hold\",\"window_id\":\"main\",\"reason\":\"source\",\"dirty_path\":\"Plan.md\"}",
-        &res
-    );
-    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "Plan.md") != NULL, "ui_action window_hold failed");
-    brulion_rpc_result_free(&res);
-
-    st = brulion_gtk_controller_ui_state(&ctrl, &res);
-    CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "\"window_hold_count\":1") != NULL, "ui_state missing window_hold_count");
-    brulion_rpc_result_free(&res);
-
-    char *pl_tasks = NULL;
-    CHECK(
-        brulion_gtk_i18n_translate("pl", "count.tasks", 23u, true, &pl_tasks) == BRULION_BLOOD_STATUS_OK
-            && pl_tasks != NULL
-            && strcmp(pl_tasks, "23 zadania") == 0,
-        "i18n_translate Polish pluralization mismatch"
-    );
-    free(pl_tasks);
-
-    /* 8. Clean close & idempotent double-close */
+    /* 14. Clean close & idempotent double-close */
     CHECK(brulion_gtk_controller_close(&ctrl) == BRULION_BLOOD_STATUS_OK, "close failed");
     CHECK(brulion_gtk_controller_close(&ctrl) == BRULION_BLOOD_STATUS_OK, "second close should be a safe no-op");
 
-    printf("PASS: test_gtk_controller (all live C11 ABI checks passed)\n");
+    printf("PASS: test_gtk_controller (all live C11 ABI, 21/6/20, UTF-8, Vim, host, quit-guard, i18n checks passed)\n");
     return 0;
 }

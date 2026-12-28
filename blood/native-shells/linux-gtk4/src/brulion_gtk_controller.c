@@ -15,6 +15,328 @@
 #define BRULION_RPC_MAX_CAP ((size_t)(32u * 1024u * 1024u))
 #define BRULION_TWO_PHASE_MAX_ATTEMPTS 4u
 
+/* Canonical 21 `DestinationKind` descriptors matching `web/src/rpc/protocol.generated.ts`. */
+static const BrulionDestinationSpec kDestinations[BRULION_DESTINATION_COUNT] = {
+    {
+        "journal", "x-office-calendar-symbolic", "nav.journal", "journal.dayPage",
+        "Journal", "Dziennik", "Tagebuch",
+        "Open Journal view", "Otwórz widok Dziennik", "Tagebuch öffnen"
+    },
+    {
+        "calendar", "office-calendar-symbolic", "nav.calendar", "calendar.range",
+        "Calendar", "Kalendarz", "Kalender",
+        "Open Calendar view", "Otwórz widok Kalendarz", "Kalender öffnen"
+    },
+    {
+        "tasks", "checkbox-checked-symbolic", "nav.tasks", "tasks.list",
+        "Tasks", "Zadania", "Aufgaben",
+        "Open Tasks view", "Otwórz widok Zadania", "Aufgaben öffnen"
+    },
+    {
+        "flashcards", "view-paged-symbolic", "nav.flashcards", "flashcards.due",
+        "Flashcards", "Fiszki", "Lernkarten",
+        "Open Flashcards view", "Otwórz widok Fiszki", "Lernkarten öffnen"
+    },
+    {
+        "habits", "starred-symbolic", "nav.habits", "habits.summary",
+        "Habits", "Nawyki", "Gewohnheiten",
+        "Open Habits view", "Otwórz widok Nawyki", "Gewohnheiten öffnen"
+    },
+    {
+        "gym", "media-playback-start-symbolic", "nav.gym", "gym.summary",
+        "Gym", "Siłownia", "Training",
+        "Open Gym workout view", "Otwórz widok Siłownia", "Training öffnen"
+    },
+    {
+        "canvas", "applications-graphics-symbolic", "nav.canvas", "canvas.list",
+        "Canvas", "Tablica", "Leinwand",
+        "Open Canvas board view", "Otwórz widok Tablica", "Leinwand öffnen"
+    },
+    {
+        "bases", "view-grid-symbolic", "nav.bases", "bases.list",
+        "Bases", "Bazy", "Datenbanken",
+        "Open Bases table view", "Otwórz widok Bazy", "Datenbanken öffnen"
+    },
+    {
+        "allPages", "view-list-symbolic", "nav.all_pages", "pages.listMeta",
+        "All pages", "Wszystkie strony", "Alle Seiten",
+        "Open All pages directory", "Otwórz listę wszystkich stron", "Alle Seiten öffnen"
+    },
+    {
+        "tags", "tag-symbolic", "nav.tags", "tags.list",
+        "Tags", "Tagi", "Schlagwörter",
+        "Open Tags index view", "Otwórz indeks tagów", "Schlagwörter öffnen"
+    },
+    {
+        "graph", "network-workgroup-symbolic", "nav.graph", "graph.data",
+        "Graph", "Graf", "Graph",
+        "Open link Graph view", "Otwórz widok grafu powiązań", "Graph öffnen"
+    },
+    {
+        "search", "system-search-symbolic", "nav.search", "search.query",
+        "Search", "Szukaj", "Suche",
+        "Open Search view", "Otwórz wyszukiwanie", "Suche öffnen"
+    },
+    {
+        "attachments", "mail-attachment-symbolic", "nav.attachments", "attachments.list",
+        "Attachments", "Załączniki", "Anhänge",
+        "Open Attachments view", "Otwórz widok załączników", "Anhänge öffnen"
+    },
+    {
+        "agents", "avatar-default-symbolic", "nav.agents", "agents.list",
+        "Agents", "Agenci", "Agenten",
+        "Open AI Agents view", "Otwórz widok agentów AI", "Agenten öffnen"
+    },
+    {
+        "projects", "utilities-terminal-symbolic", "nav.projects", "projects.list",
+        "Projects", "Projekty", "Projekte",
+        "Open Code Projects view", "Otwórz widok projektów", "Projekte öffnen"
+    },
+    {
+        "extensions", "application-x-addon-symbolic", "nav.extensions", "extensions.list",
+        "Extensions", "Rozszerzenia", "Erweiterungen",
+        "Open Extensions manager", "Otwórz menedżer rozszerzeń", "Erweiterungen öffnen"
+    },
+    {
+        "extension", "applications-engineering-symbolic", "nav.extension", "extensions.contributions",
+        "Extension view", "Widok rozszerzenia", "Erweiterungsansicht",
+        "Open active Extension sandbox view", "Otwórz aktywny widok rozszerzenia", "Erweiterungsansicht öffnen"
+    },
+    {
+        "settings", "emblem-system-symbolic", "nav.settings", "settings.get",
+        "Settings", "Ustawienia", "Einstellungen",
+        "Open Settings view", "Otwórz ustawienia", "Einstellungen öffnen"
+    },
+    {
+        "page", "document-edit-symbolic", "nav.page", "tree.list",
+        "Page editor", "Edytor strony", "Seiteneditor",
+        "Open Markdown Page editor", "Otwórz edytor strony Markdown", "Seiteneditor öffnen"
+    },
+    {
+        "pdf", "application-pdf-symbolic", "nav.pdf", "attachments.list",
+        "PDF viewer", "Przeglądarka PDF", "PDF-Ansicht",
+        "Open PDF viewer", "Otwórz przeglądarkę PDF", "PDF-Ansicht öffnen"
+    },
+    {
+        "webViewer", "web-browser-symbolic", "nav.web_viewer", "bookmarks.list",
+        "Web viewer", "Przeglądarka WWW", "Webansicht",
+        "Open Web viewer", "Otwórz przeglądarkę WWW", "Webansicht öffnen"
+    },
+};
+
+/* Canonical 6 auxiliary views / dialogs. */
+static const BrulionAuxViewSpec kAuxViews[BRULION_AUX_VIEW_COUNT] = {
+    {
+        "StartView", "folder-open-symbolic",
+        "Start", "Start", "Start",
+        "Open Start vault picker dialog", "Otwórz okno wyboru skarbca", "Startdialog öffnen"
+    },
+    {
+        "IntroView", "dialog-information-symbolic",
+        "Intro", "Wprowadzenie", "Einführung",
+        "Open Intro onboarding guide", "Otwórz przewodnik wprowadzający", "Einführung öffnen"
+    },
+    {
+        "DrawingBoard", "input-tablet-symbolic",
+        "Drawing board", "Tablica rysunkowa", "Zeichenfläche",
+        "Open Cairo Drawing board", "Otwórz tablicę rysunkową Cairo", "Zeichenfläche öffnen"
+    },
+    {
+        "ScanView", "camera-photo-symbolic",
+        "Scan & QR", "Skan i QR", "Scan & QR",
+        "Open QR and Scan dialog", "Otwórz okno skanowania i kodów QR", "Scan- und QR-Dialog öffnen"
+    },
+    {
+        "BackupsView", "drive-harddisk-symbolic",
+        "Backups", "Kopie zapasowe", "Sicherungen",
+        "Open Backups manager dialog", "Otwórz menedżer kopii zapasowych", "Sicherungen öffnen"
+    },
+    {
+        "LogsView", "utilities-system-monitor-symbolic",
+        "Logs", "Dziennik zdarzeń", "Protokolle",
+        "Open diagnostic Logs dialog", "Otwórz okno logów diagnostycznych", "Protokolle öffnen"
+    },
+};
+
+/* Canonical 20 `SettingsSectionId` sections matching `web/src/store/appStore.ts`. */
+static const BrulionSettingsSectionSpec kSettingsSections[BRULION_SETTINGS_SECTION_COUNT] = {
+    {
+        "appearance", "preferences-desktop-appearance-symbolic",
+        "Appearance", "Wygląd", "Erscheinungsbild",
+        "Nocny 2 / Papier 2 surface tokens and theme polarity.",
+        "Motywy Nocny 2 / Papier 2 oraz kontrast interfejsu.",
+        "Nocny 2 / Papier 2 Oberflächenfarben und Theme-Umschaltung.",
+        NULL, false
+    },
+    {
+        "editor", "document-edit-symbolic",
+        "Editor", "Edytor", "Editor",
+        "Outliner, source editing, Vim mode and Markdown rules.",
+        "Tryb konspektu, źródła, Vim i reguły Markdown.",
+        "Gliederungsmodus, Quelltext, Vim-Modus und Markdown-Regeln.",
+        NULL, false
+    },
+    {
+        "layout", "view-app-grid-symbolic",
+        "Layout", "Układ", "Layout",
+        "Navigation rail, sidebar, inspector pane and Focus Mode.",
+        "Pasek boczny, drzewo stron, inspektor i tryb skupienia.",
+        "Navigationsleiste, Seitenbaum, Inspektor und Fokusmodus.",
+        NULL, false
+    },
+    {
+        "shortcuts", "preferences-desktop-keyboard-shortcuts-symbolic",
+        "Shortcuts", "Skróty", "Tastenkürzel",
+        "Ctrl+K palette, Ctrl+N note, Ctrl+S save, Ctrl+Shift+F search, F11 Focus Mode.",
+        "Paleta Ctrl+K, Ctrl+N nowa notatka, Ctrl+S zapis, Ctrl+Shift+F szukaj, F11 skupienie.",
+        "Ctrl+K Palette, Ctrl+N neu, Ctrl+S speichern, Ctrl+Shift+F Suche, F11 Fokus.",
+        NULL, false
+    },
+    {
+        "language", "preferences-desktop-locale-symbolic",
+        "Language", "Język", "Sprache",
+        "UI language (EN / PL / DE) powered by Blood CLDR pluralization.",
+        "Język interfejsu (EN / PL / DE) z polskimi formami mnogimi CLDR.",
+        "Sprache der Oberfläche (EN / PL / DE) mit CLDR-Pluralformen.",
+        NULL, false
+    },
+    {
+        "vault", "folder-documents-symbolic",
+        "Vault", "Skarbiec", "Tresor",
+        "Active notebook directory, tree index and persistence revision.",
+        "Aktywny katalog notatnika, indeks drzewa i rewizja zapisu.",
+        "Aktives Notizbuchverzeichnis, Index und Speicherrevision.",
+        "default_vault_dir", false
+    },
+    {
+        "sync", "emblem-synchronizing-symbolic",
+        "Sync", "Synchronizacja", "Synchronisation",
+        "Syncthing / Nextcloud / WebDAV configuration; TLS transport fails closed without host adapter.",
+        "Konfiguracja Syncthing / Nextcloud / WebDAV; transport TLS wymaga adaptera hosta.",
+        "Syncthing / Nextcloud / WebDAV; TLS erfordert einen Host-Adapter.",
+        "sync_test_connection", false
+    },
+    {
+        "ai", "starred-symbolic",
+        "AI", "AI", "KI",
+        "Local/remote model config; inference runtime fails closed until attached.",
+        "Konfiguracja modeli lokalnych/zdalnych; środowisko uruchomieniowe wymaga hosta.",
+        "Lokale/entfernte Modelle; Laufzeit erfordert einen Host-Adapter.",
+        "ai_test_connection", false
+    },
+    {
+        "media", "audio-x-generic-symbolic",
+        "Media", "Media", "Medien",
+        "Audio transcription and image codecs delegate to host runtimes.",
+        "Transkrypcja audio i kodeki obrazów wymagają runtime hosta.",
+        "Audiotranskription und Bildcodecs erfordern Host-Laufzeiten.",
+        "ai_local_stop_server", false
+    },
+    {
+        "security", "channel-secure-symbolic",
+        "Security", "Bezpieczeństwo", "Sicherheit",
+        "E2EE and App Lock RPCs fail closed with delegate_rust_ffi until linked to audited Rust FFI.",
+        "RPC szyfrowania E2EE i blokady fail-closed delegują do audytowanego Rust FFI (delegate_rust_ffi).",
+        "E2EE- und Sperr-RPCs delegieren fail-closed an geprüftes Rust FFI (delegate_rust_ffi).",
+        NULL, false
+    },
+    {
+        "reminders", "alarm-symbolic",
+        "Reminders", "Przypomnienia", "Erinnerungen",
+        "Alarm reconciliation and locked-app notification redaction via Blood ui_action.",
+        "Synchronizacja alarmów i ukrywanie treści przy blokadzie aplikacji.",
+        "Erinnerungsabgleich und Redaktion bei gesperrter App.",
+        NULL, false
+    },
+    {
+        "backups", "drive-harddisk-symbolic",
+        "Backups", "Kopie zapasowe", "Sicherungen",
+        "Scheduled snapshots, manual backup creation and restore management.",
+        "Harmonogram kopii, ręczne migawki i przywracanie skarbca.",
+        "Geplante Sicherungen, manuelle Snapshots und Wiederherstellung.",
+        NULL, false
+    },
+    {
+        "system", "preferences-system-symbolic",
+        "System", "System", "System",
+        "Linux desktop tray, file watcher and close-to-tray behavior.",
+        "Zasobnik systemowy Linux, obserwator plików i zamykanie do zasobnika.",
+        "Linux-Systemtray, Dateiüberwachung und Minimieren in den Tray.",
+        "watch_start", false
+    },
+    {
+        "about", "help-about-symbolic",
+        "About", "O programie", "Über Brulion",
+        "Brulion native GTK4 + Libadwaita shell over pure Blood C11 ABI.",
+        "Natywna powłoka Brulion GTK4 + Libadwaita na czystym Blood C11 ABI.",
+        "Native Brulion GTK4 + Libadwaita Shell über Blood C11 ABI.",
+        NULL, false
+    },
+    {
+        "integrations", "network-server-symbolic",
+        "Integrations", "Integracje", "Integrationen",
+        "GitHub, CalDAV and Web Clipper bridges; remote TLS calls fail closed honestly.",
+        "Integracje GitHub, CalDAV i Web Clipper; zdalne wywołania TLS fail-closed.",
+        "GitHub, CalDAV und Web Clipper; entfernte TLS-Aufrufe fail-closed.",
+        "github_sync_now", false
+    },
+    {
+        "automation", "system-run-symbolic",
+        "Automation", "Automatyzacja", "Automatisierung",
+        "Schedules, webhooks and automation rules; outbound webhooks require host TLS.",
+        "Harmonogramy, webhooki i reguły; wysyłka webhooków wymaga hosta TLS.",
+        "Zeitpläne, Webhooks und Regeln; ausgehende Webhooks erfordern Host-TLS.",
+        "webhook_test_trigger", false
+    },
+    {
+        "io", "document-save-as-symbolic",
+        "Import / Export", "Import / Eksport", "Import / Export",
+        "CSV analysis, Markdown/HTML export plans and local imports.",
+        "Analiza CSV, plany eksportu Markdown/HTML i import lokalny.",
+        "CSV-Analyse, Markdown/HTML-Exporte und lokale Importe.",
+        NULL, false
+    },
+    {
+        "publish", "globe-symbolic",
+        "Publish", "Publikowanie", "Veröffentlichen",
+        "Static folder publish works locally; remote publish targets require host TLS.",
+        "Publikacja do katalogu działa lokalnie; zdalne cele wymagają hosta TLS.",
+        "Lokale Ordnerveröffentlichung funktioniert; Remote-Ziele erfordern Host-TLS.",
+        "publish_run_target", false
+    },
+    {
+        "extensions", "application-x-addon-symbolic",
+        "Extensions", "Rozszerzenia", "Erweiterungen",
+        "Built-in extension metadata, approvals and sandboxed script runtime status.",
+        "Metadane rozszerzeń, zatwierdzenia wersji i status piaskownicy.",
+        "Erweiterungs-Metadaten, Freigaben und Sandbox-Laufzeitstatus.",
+        NULL, false
+    },
+    {
+        "android", "phone-symbolic",
+        "Android", "Android", "Android",
+        "Android-only controls (exact alarms, SAF, ShareActivity, widgets) are unavailable on Linux GTK4.",
+        "Opcje wyłącznie dla Androida (alarmy dokładne, SAF, ShareActivity, widżety) są niedostępne na Linux GTK4.",
+        "Android-spezifische Optionen (exakte Wecker, SAF, ShareActivity, Widgets) sind unter Linux GTK4 nicht verfügbar.",
+        NULL, true
+    },
+};
+
+static const char *const kFailClosedCodes[] = {
+    "delegate_rust_ffi",
+    "host_tls_required",
+    "host_runtime_required",
+    "host_sandbox_vm_required",
+    "host_pty_required",
+    "host_stt_runtime_required",
+    "host_process_runtime_required",
+    "host_pdf_codec_required",
+    "host_image_codec_required",
+    "host_os_adapter_required",
+    "host_llm_provider_required",
+    "host_crypto_required",
+};
+
 void brulion_rpc_result_init(BrulionRpcResult *res) {
     if (res == NULL) {
         return;
@@ -50,6 +372,122 @@ static void copy_cstr_bounded(char *dst, size_t dst_cap, const char *src) {
     }
     memcpy(dst, src, n);
     dst[n] = '\0';
+}
+
+const BrulionDestinationSpec *brulion_gtk_destinations(size_t *out_count) {
+    if (out_count != NULL) {
+        *out_count = BRULION_DESTINATION_COUNT;
+    }
+    return kDestinations;
+}
+
+const BrulionDestinationSpec *brulion_gtk_find_destination(const char *id) {
+    if (id == NULL) {
+        return NULL;
+    }
+    for (size_t i = 0u; i < BRULION_DESTINATION_COUNT; ++i) {
+        if (strcmp(kDestinations[i].id, id) == 0) {
+            return &kDestinations[i];
+        }
+    }
+    return NULL;
+}
+
+const BrulionAuxViewSpec *brulion_gtk_aux_views(size_t *out_count) {
+    if (out_count != NULL) {
+        *out_count = BRULION_AUX_VIEW_COUNT;
+    }
+    return kAuxViews;
+}
+
+const BrulionAuxViewSpec *brulion_gtk_find_aux_view(const char *id) {
+    if (id == NULL) {
+        return NULL;
+    }
+    for (size_t i = 0u; i < BRULION_AUX_VIEW_COUNT; ++i) {
+        if (strcmp(kAuxViews[i].id, id) == 0) {
+            return &kAuxViews[i];
+        }
+    }
+    return NULL;
+}
+
+const BrulionSettingsSectionSpec *brulion_gtk_settings_sections(size_t *out_count) {
+    if (out_count != NULL) {
+        *out_count = BRULION_SETTINGS_SECTION_COUNT;
+    }
+    return kSettingsSections;
+}
+
+const BrulionSettingsSectionSpec *brulion_gtk_find_settings_section(const char *id) {
+    if (id == NULL) {
+        return NULL;
+    }
+    for (size_t i = 0u; i < BRULION_SETTINGS_SECTION_COUNT; ++i) {
+        if (strcmp(kSettingsSections[i].id, id) == 0) {
+            return &kSettingsSections[i];
+        }
+    }
+    return NULL;
+}
+
+const char *brulion_gtk_ui_text(
+    const char *locale,
+    const char *en,
+    const char *pl,
+    const char *de
+) {
+    if (locale != NULL) {
+        if (strncmp(locale, "pl", 2u) == 0 && pl != NULL) {
+            return pl;
+        }
+        if (strncmp(locale, "de", 2u) == 0 && de != NULL) {
+            return de;
+        }
+    }
+    return en != NULL ? en : "";
+}
+
+const char *brulion_gtk_destination_label(const BrulionDestinationSpec *spec, const char *locale) {
+    if (spec == NULL) {
+        return "";
+    }
+    return brulion_gtk_ui_text(locale, spec->label_en, spec->label_pl, spec->label_de);
+}
+
+const char *brulion_gtk_destination_a11y(const BrulionDestinationSpec *spec, const char *locale) {
+    if (spec == NULL) {
+        return "";
+    }
+    return brulion_gtk_ui_text(locale, spec->a11y_en, spec->a11y_pl, spec->a11y_de);
+}
+
+const char *brulion_gtk_aux_view_label(const BrulionAuxViewSpec *spec, const char *locale) {
+    if (spec == NULL) {
+        return "";
+    }
+    return brulion_gtk_ui_text(locale, spec->label_en, spec->label_pl, spec->label_de);
+}
+
+const char *brulion_gtk_aux_view_a11y(const BrulionAuxViewSpec *spec, const char *locale) {
+    if (spec == NULL) {
+        return "";
+    }
+    return brulion_gtk_ui_text(locale, spec->a11y_en, spec->a11y_pl, spec->a11y_de);
+}
+
+const char *brulion_gtk_settings_label(const BrulionSettingsSectionSpec *spec, const char *locale) {
+    if (spec == NULL) {
+        return "";
+    }
+    return brulion_gtk_ui_text(locale, spec->label_en, spec->label_pl, spec->label_de);
+}
+
+const char *brulion_gtk_settings_desc(const BrulionSettingsSectionSpec *spec, const char *locale) {
+    if (spec == NULL) {
+        return "";
+    }
+    return brulion_gtk_ui_text(locale, spec->desc_en, spec->desc_pl, spec->desc_de);
 }
 
 char *brulion_gtk_json_escape(const char *src) {
@@ -138,6 +576,148 @@ char *brulion_gtk_json_escape(const char *src) {
     return out;
 }
 
+static int hex_digit(char c) {
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return 10 + (c - 'a');
+    }
+    if (c >= 'A' && c <= 'F') {
+        return 10 + (c - 'A');
+    }
+    return -1;
+}
+
+static size_t encode_utf8(uint32_t cp, char *dst, size_t avail) {
+    if (cp <= 0x7fu && avail >= 1u) {
+        dst[0] = (char)cp;
+        return 1u;
+    }
+    if (cp <= 0x7ffu && avail >= 2u) {
+        dst[0] = (char)(0xc0u | (cp >> 6u));
+        dst[1] = (char)(0x80u | (cp & 0x3fu));
+        return 2u;
+    }
+    if (cp <= 0xffffu && avail >= 3u) {
+        dst[0] = (char)(0xe0u | (cp >> 12u));
+        dst[1] = (char)(0x80u | ((cp >> 6u) & 0x3fu));
+        dst[2] = (char)(0x80u | (cp & 0x3fu));
+        return 3u;
+    }
+    if (cp <= 0x10ffffu && avail >= 4u) {
+        dst[0] = (char)(0xf0u | (cp >> 18u));
+        dst[1] = (char)(0x80u | ((cp >> 12u) & 0x3fu));
+        dst[2] = (char)(0x80u | ((cp >> 6u) & 0x3fu));
+        dst[3] = (char)(0x80u | (cp & 0x3fu));
+        return 4u;
+    }
+    return 0u;
+}
+
+bool brulion_gtk_json_extract_string(
+    const char *json,
+    const char *key,
+    char *out_buf,
+    size_t out_cap
+) {
+    if (out_buf != NULL && out_cap > 0u) {
+        out_buf[0] = '\0';
+    }
+    if (json == NULL || key == NULL || out_buf == NULL || out_cap < 2u) {
+        return false;
+    }
+
+    size_t key_len = strlen(key);
+    const char *p = json;
+    while (*p != '\0') {
+        const char *q = strchr(p, '"');
+        if (q == NULL) {
+            return false;
+        }
+        q++;
+        if (strncmp(q, key, key_len) == 0 && q[key_len] == '"') {
+            const char *colon = q + key_len + 1u;
+            while (*colon == ' ' || *colon == '\t' || *colon == '\n' || *colon == '\r') {
+                colon++;
+            }
+            if (*colon == ':') {
+                const char *val = colon + 1u;
+                while (*val == ' ' || *val == '\t' || *val == '\n' || *val == '\r') {
+                    val++;
+                }
+                if (*val != '"') {
+                    return false;
+                }
+                val++;
+                size_t pos = 0u;
+                while (*val != '\0' && *val != '"') {
+                    if (pos + 1u >= out_cap) {
+                        break;
+                    }
+                    if (*val == '\\') {
+                        val++;
+                        if (*val == '\0') {
+                            break;
+                        }
+                        switch (*val) {
+                            case '"': out_buf[pos++] = '"'; val++; break;
+                            case '\\': out_buf[pos++] = '\\'; val++; break;
+                            case '/': out_buf[pos++] = '/'; val++; break;
+                            case 'b': out_buf[pos++] = '\b'; val++; break;
+                            case 'f': out_buf[pos++] = '\f'; val++; break;
+                            case 'n': out_buf[pos++] = '\n'; val++; break;
+                            case 'r': out_buf[pos++] = '\r'; val++; break;
+                            case 't': out_buf[pos++] = '\t'; val++; break;
+                            case 'u': {
+                                if (val[1] && val[2] && val[3] && val[4]) {
+                                    int d0 = hex_digit(val[1]);
+                                    int d1 = hex_digit(val[2]);
+                                    int d2 = hex_digit(val[3]);
+                                    int d3 = hex_digit(val[4]);
+                                    if (d0 >= 0 && d1 >= 0 && d2 >= 0 && d3 >= 0) {
+                                        uint32_t cp = (uint32_t)((d0 << 12) | (d1 << 8) | (d2 << 4) | d3);
+                                        pos += encode_utf8(cp, out_buf + pos, out_cap - pos - 1u);
+                                        val += 5u;
+                                        break;
+                                    }
+                                }
+                                out_buf[pos++] = *val++;
+                                break;
+                            }
+                            default:
+                                out_buf[pos++] = *val++;
+                                break;
+                        }
+                    } else {
+                        out_buf[pos++] = *val++;
+                    }
+                }
+                out_buf[pos] = '\0';
+                return true;
+            }
+        }
+        p = q;
+    }
+    return false;
+}
+
+const char *brulion_gtk_classify_fail_closed(const BrulionRpcResult *res) {
+    if (res == NULL || res->json == NULL) {
+        return NULL;
+    }
+    if (res->status != BRULION_BLOOD_STATUS_RPC_ERROR && !res->is_rpc_error) {
+        return NULL;
+    }
+    size_t n = sizeof(kFailClosedCodes) / sizeof(kFailClosedCodes[0]);
+    for (size_t i = 0u; i < n; ++i) {
+        if (strstr(res->json, kFailClosedCodes[i]) != NULL) {
+            return kFailClosedCodes[i];
+        }
+    }
+    return NULL;
+}
+
 typedef uint32_t (*BrulionQueryBytesFn)(uint8_t *out_ptr, size_t out_len, uint64_t *needed);
 
 static uint32_t query_two_phase_string(BrulionQueryBytesFn fn, char **out_str) {
@@ -196,7 +776,85 @@ void brulion_gtk_controller_init(BrulionGtkController *ctrl) {
     memset(ctrl, 0, sizeof(*ctrl));
     ctrl->platform = BRULION_BLOOD_PLATFORM_LINUX;
     ctrl->dark_theme = true;
-    copy_cstr_bounded(ctrl->active_destination, sizeof(ctrl->active_destination), "notes");
+    ctrl->focus_mode = false;
+    ctrl->vim_mode = false;
+    copy_cstr_bounded(ctrl->locale, sizeof(ctrl->locale), "en");
+    copy_cstr_bounded(ctrl->active_destination, sizeof(ctrl->active_destination), "page");
+    copy_cstr_bounded(ctrl->active_settings_section, sizeof(ctrl->active_settings_section), "appearance");
+    copy_cstr_bounded(ctrl->vim_mode_label, sizeof(ctrl->vim_mode_label), "NORMAL");
+}
+
+bool brulion_gtk_controller_set_destination(BrulionGtkController *ctrl, const char *id) {
+    if (ctrl == NULL || brulion_gtk_find_destination(id) == NULL) {
+        return false;
+    }
+    copy_cstr_bounded(ctrl->active_destination, sizeof(ctrl->active_destination), id);
+    return true;
+}
+
+bool brulion_gtk_controller_set_settings_section(BrulionGtkController *ctrl, const char *id) {
+    if (ctrl == NULL || brulion_gtk_find_settings_section(id) == NULL) {
+        return false;
+    }
+    copy_cstr_bounded(ctrl->active_settings_section, sizeof(ctrl->active_settings_section), id);
+    return true;
+}
+
+bool brulion_gtk_controller_set_aux_view(BrulionGtkController *ctrl, const char *id) {
+    if (ctrl == NULL) {
+        return false;
+    }
+    if (id == NULL || id[0] == '\0') {
+        ctrl->active_aux_view[0] = '\0';
+        return true;
+    }
+    if (brulion_gtk_find_aux_view(id) == NULL) {
+        return false;
+    }
+    copy_cstr_bounded(ctrl->active_aux_view, sizeof(ctrl->active_aux_view), id);
+    return true;
+}
+
+bool brulion_gtk_controller_set_locale(BrulionGtkController *ctrl, const char *locale) {
+    if (ctrl == NULL || locale == NULL) {
+        return false;
+    }
+    if (strcmp(locale, "en") != 0 && strcmp(locale, "pl") != 0 && strcmp(locale, "de") != 0) {
+        return false;
+    }
+    copy_cstr_bounded(ctrl->locale, sizeof(ctrl->locale), locale);
+    return true;
+}
+
+void brulion_gtk_controller_clear_host_error(BrulionGtkController *ctrl) {
+    if (ctrl == NULL) {
+        return;
+    }
+    ctrl->last_host_error_code[0] = '\0';
+    ctrl->last_host_error_detail[0] = '\0';
+}
+
+static void record_if_fail_closed(
+    BrulionGtkController *ctrl,
+    const char *source,
+    const BrulionRpcResult *res
+) {
+    if (ctrl == NULL || res == NULL) {
+        return;
+    }
+    const char *code = brulion_gtk_classify_fail_closed(res);
+    if (code != NULL) {
+        copy_cstr_bounded(ctrl->last_host_error_code, sizeof(ctrl->last_host_error_code), code);
+        char detail[256];
+        (void)snprintf(
+            detail,
+            sizeof(detail),
+            "%s -> %s (fail-closed, never faked)",
+            source != NULL ? source : "call",
+            code
+        );
+        copy_cstr_bounded(ctrl->last_host_error_detail, sizeof(ctrl->last_host_error_detail), detail);
+    }
 }
 
 uint32_t brulion_gtk_controller_open_memory(BrulionGtkController *ctrl) {
@@ -217,6 +875,7 @@ uint32_t brulion_gtk_controller_open_memory(BrulionGtkController *ctrl) {
     ctrl->session_open = true;
     ctrl->persistence_rev = 0u;
     ctrl->crypto_tcb_verified = false;
+    brulion_gtk_controller_clear_host_error(ctrl);
     (void)brulion_gtk_controller_refresh_persistence_rev(ctrl, NULL);
     return BRULION_BLOOD_STATUS_OK;
 }
@@ -256,6 +915,7 @@ uint32_t brulion_gtk_controller_open_disk(
     ctrl->session_open = true;
     ctrl->persistence_rev = 0u;
     ctrl->crypto_tcb_verified = false;
+    brulion_gtk_controller_clear_host_error(ctrl);
     (void)brulion_gtk_controller_refresh_persistence_rev(ctrl, NULL);
     return BRULION_BLOOD_STATUS_OK;
 }
@@ -357,6 +1017,7 @@ uint32_t brulion_gtk_controller_rpc(
         out->json = buf;
         out->len = actual_len;
         out->is_rpc_error = (st == BRULION_BLOOD_STATUS_RPC_ERROR);
+        record_if_fail_closed(ctrl, method, out);
         (void)brulion_gtk_controller_refresh_persistence_rev(ctrl, NULL);
     } else {
         free(buf);
@@ -432,6 +1093,7 @@ uint32_t brulion_gtk_controller_host_call(
         out->json = buf;
         out->len = actual_len;
         out->is_rpc_error = (st == BRULION_BLOOD_STATUS_RPC_ERROR);
+        record_if_fail_closed(ctrl, command, out);
     } else {
         free(buf);
         out->json = NULL;
@@ -888,6 +1550,308 @@ uint32_t brulion_gtk_controller_task_toggle(
     uint32_t st = brulion_gtk_controller_rpc(ctrl, "tasks.toggle", payload, out);
     free(payload);
     free(esc_id);
+    return st;
+}
+
+uint32_t brulion_gtk_controller_vim_feed(
+    BrulionGtkController *ctrl,
+    const char *initial_text_or_null,
+    const char *keys,
+    BrulionRpcResult *out
+) {
+    if (ctrl == NULL || keys == NULL || out == NULL) {
+        if (out != NULL) {
+            brulion_rpc_result_init(out);
+        }
+        return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
+    }
+    char *esc_keys = brulion_gtk_json_escape(keys);
+    char *esc_text = initial_text_or_null != NULL ? brulion_gtk_json_escape(initial_text_or_null) : NULL;
+    if (esc_keys == NULL || (initial_text_or_null != NULL && esc_text == NULL)) {
+        free(esc_keys);
+        free(esc_text);
+        brulion_rpc_result_init(out);
+        out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+        return out->status;
+    }
+
+    size_t cap = strlen(esc_keys) + (esc_text != NULL ? strlen(esc_text) : 0u) + 64u;
+    char *payload = (char *)malloc(cap);
+    if (payload == NULL) {
+        free(esc_keys);
+        free(esc_text);
+        brulion_rpc_result_init(out);
+        out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+        return out->status;
+    }
+
+    if (esc_text != NULL) {
+        (void)snprintf(payload, cap, "{\"text\":\"%s\",\"keys\":\"%s\"}", esc_text, esc_keys);
+    } else {
+        (void)snprintf(payload, cap, "{\"keys\":\"%s\"}", esc_keys);
+    }
+
+    uint32_t st = brulion_gtk_controller_rpc(ctrl, "vim.feed", payload, out);
+    if (st == BRULION_BLOOD_STATUS_OK && out->json != NULL) {
+        char mode_buf[32];
+        if (brulion_gtk_json_extract_string(out->json, "mode", mode_buf, sizeof(mode_buf))) {
+            copy_cstr_bounded(ctrl->vim_mode_label, sizeof(ctrl->vim_mode_label), mode_buf);
+        }
+    }
+    free(payload);
+    free(esc_keys);
+    free(esc_text);
+    return st;
+}
+
+uint32_t brulion_gtk_controller_vim_reset(
+    BrulionGtkController *ctrl,
+    const char *initial_text_or_null,
+    BrulionRpcResult *out
+) {
+    if (ctrl == NULL || out == NULL) {
+        if (out != NULL) {
+            brulion_rpc_result_init(out);
+        }
+        return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
+    }
+    uint32_t st;
+    if (initial_text_or_null != NULL) {
+        st = rpc_with_single_string_field(ctrl, "vim.reset", "text", initial_text_or_null, out);
+    } else {
+        st = brulion_gtk_controller_rpc(ctrl, "vim.reset", "{}", out);
+    }
+    if (st == BRULION_BLOOD_STATUS_OK) {
+        copy_cstr_bounded(ctrl->vim_mode_label, sizeof(ctrl->vim_mode_label), "NORMAL");
+    }
+    return st;
+}
+
+uint32_t brulion_gtk_controller_window_hold(
+    BrulionGtkController *ctrl,
+    const char *window_id,
+    const char *reason,
+    const char *dirty_path,
+    BrulionRpcResult *out
+) {
+    if (ctrl == NULL || window_id == NULL || out == NULL) {
+        if (out != NULL) {
+            brulion_rpc_result_init(out);
+        }
+        return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
+    }
+    char *ew = brulion_gtk_json_escape(window_id);
+    char *er = brulion_gtk_json_escape(reason != NULL ? reason : "unsaved");
+    char *ep = brulion_gtk_json_escape(dirty_path != NULL ? dirty_path : "");
+    if (ew == NULL || er == NULL || ep == NULL) {
+        free(ew);
+        free(er);
+        free(ep);
+        brulion_rpc_result_init(out);
+        out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+        return out->status;
+    }
+    size_t cap = strlen(ew) + strlen(er) + strlen(ep) + 96u;
+    char *payload = (char *)malloc(cap);
+    if (payload == NULL) {
+        free(ew);
+        free(er);
+        free(ep);
+        brulion_rpc_result_init(out);
+        out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+        return out->status;
+    }
+    (void)snprintf(
+        payload,
+        cap,
+        "{\"action\":\"window_hold\",\"window_id\":\"%s\",\"reason\":\"%s\",\"dirty_path\":\"%s\"}",
+        ew,
+        er,
+        ep
+    );
+    uint32_t st = brulion_gtk_controller_ui_action(ctrl, payload, out);
+    free(payload);
+    free(ew);
+    free(er);
+    free(ep);
+    return st;
+}
+
+uint32_t brulion_gtk_controller_window_release(
+    BrulionGtkController *ctrl,
+    const char *window_id,
+    BrulionRpcResult *out
+) {
+    if (ctrl == NULL || window_id == NULL || out == NULL) {
+        if (out != NULL) {
+            brulion_rpc_result_init(out);
+        }
+        return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
+    }
+    char *ew = brulion_gtk_json_escape(window_id);
+    if (ew == NULL) {
+        brulion_rpc_result_init(out);
+        out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+        return out->status;
+    }
+    size_t cap = strlen(ew) + 64u;
+    char *payload = (char *)malloc(cap);
+    if (payload == NULL) {
+        free(ew);
+        brulion_rpc_result_init(out);
+        out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+        return out->status;
+    }
+    (void)snprintf(payload, cap, "{\"action\":\"window_release\",\"window_id\":\"%s\"}", ew);
+    uint32_t st = brulion_gtk_controller_ui_action(ctrl, payload, out);
+    free(payload);
+    free(ew);
+    return st;
+}
+
+uint32_t brulion_gtk_controller_window_request_close(
+    BrulionGtkController *ctrl,
+    const char *window_id,
+    bool force_discard,
+    BrulionRpcResult *out
+) {
+    if (ctrl == NULL || window_id == NULL || out == NULL) {
+        if (out != NULL) {
+            brulion_rpc_result_init(out);
+        }
+        return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
+    }
+    char *ew = brulion_gtk_json_escape(window_id);
+    if (ew == NULL) {
+        brulion_rpc_result_init(out);
+        out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+        return out->status;
+    }
+    size_t cap = strlen(ew) + 96u;
+    char *payload = (char *)malloc(cap);
+    if (payload == NULL) {
+        free(ew);
+        brulion_rpc_result_init(out);
+        out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+        return out->status;
+    }
+    (void)snprintf(
+        payload,
+        cap,
+        "{\"action\":\"window_request_close\",\"window_id\":\"%s\",\"force_discard\":%s}",
+        ew,
+        force_discard ? "true" : "false"
+    );
+    uint32_t st = brulion_gtk_controller_ui_action(ctrl, payload, out);
+    free(payload);
+    free(ew);
+    return st;
+}
+
+static uint32_t agent_stream_two_str_action(
+    BrulionGtkController *ctrl,
+    const char *action,
+    const char *thread_id,
+    const char *field,
+    const char *val,
+    BrulionRpcResult *out
+) {
+    if (ctrl == NULL || action == NULL || thread_id == NULL || field == NULL || out == NULL) {
+        if (out != NULL) {
+            brulion_rpc_result_init(out);
+        }
+        return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
+    }
+    char *et = brulion_gtk_json_escape(thread_id);
+    char *ev = brulion_gtk_json_escape(val != NULL ? val : "");
+    if (et == NULL || ev == NULL) {
+        free(et);
+        free(ev);
+        brulion_rpc_result_init(out);
+        out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+        return out->status;
+    }
+    size_t cap = strlen(action) + strlen(et) + strlen(field) + strlen(ev) + 96u;
+    char *payload = (char *)malloc(cap);
+    if (payload == NULL) {
+        free(et);
+        free(ev);
+        brulion_rpc_result_init(out);
+        out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+        return out->status;
+    }
+    (void)snprintf(
+        payload,
+        cap,
+        "{\"action\":\"%s\",\"thread_id\":\"%s\",\"%s\":\"%s\"}",
+        action,
+        et,
+        field,
+        ev
+    );
+    uint32_t st = brulion_gtk_controller_ui_action(ctrl, payload, out);
+    free(payload);
+    free(et);
+    free(ev);
+    return st;
+}
+
+uint32_t brulion_gtk_controller_agent_stream_start(
+    BrulionGtkController *ctrl,
+    const char *thread_id,
+    const char *prompt,
+    BrulionRpcResult *out
+) {
+    return agent_stream_two_str_action(ctrl, "agent_stream_start", thread_id, "prompt", prompt, out);
+}
+
+uint32_t brulion_gtk_controller_agent_stream_delta(
+    BrulionGtkController *ctrl,
+    const char *thread_id,
+    const char *delta,
+    BrulionRpcResult *out
+) {
+    return agent_stream_two_str_action(ctrl, "agent_stream_delta", thread_id, "delta", delta, out);
+}
+
+uint32_t brulion_gtk_controller_agent_stream_finish(
+    BrulionGtkController *ctrl,
+    const char *thread_id,
+    const char *error_msg,
+    BrulionRpcResult *out
+) {
+    return agent_stream_two_str_action(ctrl, "agent_stream_finish", thread_id, "error", error_msg, out);
+}
+
+uint32_t brulion_gtk_controller_agent_stream_state(
+    BrulionGtkController *ctrl,
+    const char *thread_id,
+    BrulionRpcResult *out
+) {
+    if (ctrl == NULL || thread_id == NULL || out == NULL) {
+        if (out != NULL) {
+            brulion_rpc_result_init(out);
+        }
+        return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
+    }
+    char *et = brulion_gtk_json_escape(thread_id);
+    if (et == NULL) {
+        brulion_rpc_result_init(out);
+        out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+        return out->status;
+    }
+    size_t cap = strlen(et) + 64u;
+    char *payload = (char *)malloc(cap);
+    if (payload == NULL) {
+        free(et);
+        brulion_rpc_result_init(out);
+        out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+        return out->status;
+    }
+    (void)snprintf(payload, cap, "{\"action\":\"agent_stream_state\",\"thread_id\":\"%s\"}", et);
+    uint32_t st = brulion_gtk_controller_ui_action(ctrl, payload, out);
+    free(payload);
+    free(et);
     return st;
 }
 
