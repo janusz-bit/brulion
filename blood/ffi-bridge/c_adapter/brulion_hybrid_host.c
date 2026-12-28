@@ -33,6 +33,7 @@ struct BrulionHybridHost {
     uint32_t platform;
     bool app_locked;
     RustPendingCache rust_cache;
+    RustPendingCache rust_effect_cache;
 };
 
 static bool is_ascii_space(uint8_t b) {
@@ -293,7 +294,8 @@ static void sync_lock_state_from_rust(
     }
     if (bytes_contains_ascii(payload, payload_len, "\"locked\":true")) {
         host->app_locked = true;
-    } else if (bytes_contains_ascii(payload, payload_len, "\"locked\":false")) {
+    } else if (bytes_contains_ascii(payload, payload_len, "\"locked\":false")
+        || bytes_contains_ascii(payload, payload_len, "\"unlocked\":true")) {
         host->app_locked = false;
     }
 }
@@ -395,6 +397,7 @@ void brulion_hybrid_close(BrulionHybridHost **host_slot) {
     BrulionHybridHost *host = *host_slot;
     *host_slot = NULL;
     rust_cache_clear(&host->rust_cache);
+    rust_cache_clear(&host->rust_effect_cache);
     if (host->rust_session != NULL) {
         brulion_session_free(host->rust_session);
         host->rust_session = NULL;
@@ -437,6 +440,8 @@ const char *brulion_hybrid_host_effect_code(uint32_t effect_kind) {
             return "host_image_codec_required";
         case BRULION_HOST_EFFECT_OS_ADAPTER_REQUIRED:
             return "host_os_adapter_required";
+        case BRULION_HOST_EFFECT_LLM_PROVIDER_REQUIRED:
+            return "host_llm_provider_required";
         default:
             return NULL;
     }
@@ -764,6 +769,116 @@ uint32_t brulion_hybrid_host_call(
         out_len,
         needed
     );
+}
+
+static bool effect_blocked_when_locked(const uint8_t *kind, size_t kind_len) {
+    static const char *const sensitive[] = {
+        "host_sandbox_vm_required",
+        "host_pdf_codec_required",
+        "host_image_codec_required",
+        "host_tls_required",
+        "host_process_runtime_required",
+        "host_os_adapter_required"
+    };
+    for (size_t i = 0u; i < sizeof(sensitive) / sizeof(sensitive[0]); i++) {
+        size_t slen = strlen(sensitive[i]);
+        if (kind_len == slen && memcmp(kind, sensitive[i], slen) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+uint32_t brulion_hybrid_host_effect(
+    BrulionHybridHost *host,
+    const uint8_t *effect_kind,
+    size_t effect_kind_len,
+    const uint8_t *payload_json,
+    size_t payload_json_len,
+    uint8_t *out_buf,
+    size_t out_len,
+    uint64_t *needed
+) {
+    if (host == NULL || host->rust_session == NULL) {
+        return BRULION_HYBRID_ERR_CLOSED;
+    }
+    if (needed == NULL || effect_kind == NULL || effect_kind_len == 0u) {
+        return BRULION_HYBRID_INVALID_ARGUMENT;
+    }
+    if (payload_json == NULL && payload_json_len > 0u) {
+        return BRULION_HYBRID_INVALID_ARGUMENT;
+    }
+    if (effect_kind_len > BRULION_HYBRID_MAX_PAYLOAD_BYTES
+        || payload_json_len > BRULION_HYBRID_MAX_PAYLOAD_BYTES) {
+        return BRULION_HYBRID_INVALID_ARGUMENT;
+    }
+
+    const uint8_t *trimmed = NULL;
+    size_t tlen = 0u;
+    trim_slice(effect_kind, effect_kind_len, &trimmed, &tlen);
+    if (tlen == 0u) {
+        return BRULION_HYBRID_INVALID_ARGUMENT;
+    }
+
+    if (host->app_locked && effect_blocked_when_locked(trimmed, tlen)) {
+        rust_cache_clear(&host->rust_effect_cache);
+        return write_json_error_two_phase(
+            BRULION_HYBRID_ERR_APP_LOCKED,
+            "app_locked",
+            "Action refused while Brulion App Lock is active",
+            out_buf,
+            out_len,
+            needed
+        );
+    }
+
+    if (!rust_cache_matches(&host->rust_effect_cache, trimmed, tlen, payload_json, payload_json_len)) {
+        rust_cache_clear(&host->rust_effect_cache);
+        BrulionBytes rbytes = { NULL, 0u, 0u };
+        BrulionStatus rst = brulion_session_host_effect(
+            host->rust_session,
+            trimmed,
+            tlen,
+            payload_json,
+            payload_json_len,
+            &rbytes
+        );
+        uint32_t mapped = map_rust_status(rst);
+        uint8_t *k_copy = dup_slice(trimmed, tlen);
+        uint8_t *p_copy = dup_slice(payload_json, payload_json_len);
+        uint8_t *out_copy = dup_slice(rbytes.ptr, rbytes.len);
+        size_t rlen = rbytes.len;
+        brulion_bytes_free(rbytes);
+
+        if (k_copy == NULL || p_copy == NULL || out_copy == NULL) {
+            free(k_copy);
+            free(p_copy);
+            free(out_copy);
+            return BRULION_HYBRID_INTERNAL_ERROR;
+        }
+        host->rust_effect_cache.valid = true;
+        host->rust_effect_cache.status = mapped;
+        host->rust_effect_cache.method = k_copy;
+        host->rust_effect_cache.method_len = tlen;
+        host->rust_effect_cache.params = p_copy;
+        host->rust_effect_cache.params_len = payload_json_len;
+        host->rust_effect_cache.payload = out_copy;
+        host->rust_effect_cache.payload_len = rlen;
+    }
+
+    uint32_t cp = write_bytes_two_phase(
+        host->rust_effect_cache.payload,
+        host->rust_effect_cache.payload_len,
+        out_buf,
+        out_len,
+        needed
+    );
+    if (cp == BRULION_HYBRID_OK) {
+        uint32_t final_status = host->rust_effect_cache.status;
+        rust_cache_clear(&host->rust_effect_cache);
+        return final_status;
+    }
+    return cp;
 }
 
 uint32_t brulion_hybrid_ui_action(

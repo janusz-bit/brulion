@@ -18,11 +18,16 @@
  *      (e.g. `Projekty/Żółw.md`).
  *   4. App Lock refuses note-content reveals, vault reveal, external file open, and
  *      clipboard secret copy while locked.
- *   5. Unattached external runtimes (TLS, sandbox VM, PTY, STT, process, PDF codec,
- *      image codec, OS adapter) fail honestly with `BRULION_HYBRID_ERR_UNSUPPORTED_RUNTIME`
- *      and a structured JSON error payload — never fake success.
+ *   5. `brulion_hybrid_guard_effect` provides offline fail-closed policy validation
+ *      (returning `BRULION_HYBRID_ERR_UNSUPPORTED_RUNTIME` when no executor is attached);
+ *      `brulion_hybrid_host_effect` dispatches live `HostEffect` payloads to audited Rust
+ *      `brulion_session_host_effect` (Luau, `wasmi`, `pdfoutline`/`docscan`/`image`,
+ *      `rustls`/SSRF HTTPS, read-only `git`, OS keychain, and vault jail) while keeping
+ *      App Lock refusal fail-closed and returning honest structured errors for unattached
+ *      PTY, Whisper STT, LLM provider, and `delegate_rust_ffi` boundaries.
  *   6. Two-phase buffer sizing writes zero bytes when `out_len < needed` and caches
- *      Rust responses across the probe+read pair so mutating crypto RPCs run once.
+ *      Rust responses across the probe+read pair so mutating crypto RPCs and live host
+ *      effects run at most once.
  *   7. `brulion_hybrid_close(&host)` is NULL-safe and double-close safe.
  */
 
@@ -73,7 +78,8 @@ enum {
     BRULION_HOST_EFFECT_PROCESS_RUNTIME_REQUIRED = 5u,
     BRULION_HOST_EFFECT_PDF_CODEC_REQUIRED = 6u,
     BRULION_HOST_EFFECT_IMAGE_CODEC_REQUIRED = 7u,
-    BRULION_HOST_EFFECT_OS_ADAPTER_REQUIRED = 8u
+    BRULION_HOST_EFFECT_OS_ADAPTER_REQUIRED = 8u,
+    BRULION_HOST_EFFECT_LLM_PROVIDER_REQUIRED = 9u
 };
 
 /** Action sensitivity classes for App Lock refusal checks. */
@@ -205,6 +211,27 @@ uint32_t brulion_hybrid_host_call(
     size_t command_len,
     const uint8_t *params_json,
     size_t params_json_len,
+    uint8_t *out_buf,
+    size_t out_len,
+    uint64_t *needed
+);
+
+/**
+ * Executes one audited native `HostEffect` payload via `brulion_session_host_effect`.
+ *
+ * - Enforces adapter-side App Lock refusal (`BRULION_HYBRID_ERR_APP_LOCKED`, `"app_locked"`)
+ *   for sensitive live executors before delegating to Rust.
+ * - Uses two-phase buffer sizing with response caching so mutating effects execute at most once
+ *   across the probe (`out_len == 0`) + read pair.
+ * - Unattached runtimes (`host_pty_required`, `host_stt_runtime_required`,
+ *   `host_llm_provider_required`, `delegate_rust_ffi`) fail honestly with `BRULION_HYBRID_RPC_ERROR`.
+ */
+uint32_t brulion_hybrid_host_effect(
+    BrulionHybridHost *host,
+    const uint8_t *effect_kind,
+    size_t effect_kind_len,
+    const uint8_t *payload_json,
+    size_t payload_json_len,
     uint8_t *out_buf,
     size_t out_len,
     uint64_t *needed

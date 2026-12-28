@@ -25,7 +25,7 @@ BLOOD_DB="${BLOOD_DB:-/tmp/blood-db-host-adapters}"
 mkdir -p "$BLOOD_OUT_DIR" "$BUILD_DIR"
 
 RUST_SO="$RUST_TARGET_DIR/release/libbrulion_platform_ffi.so"
-if [[ ! -f "$RUST_SO" ]]; then
+if [[ ! -f "$RUST_SO" ]] || ! nm -D "$RUST_SO" 2>/dev/null | grep -E ' T brulion_session_host_effect$' >/dev/null; then
   echo "==> Building audited Rust libbrulion_platform_ffi.so into $RUST_TARGET_DIR..."
   cargo build --release \
     --manifest-path "$ROOT/rust/Cargo.toml" \
@@ -70,5 +70,6 @@ clang -std=c11 -Wall -Wextra -Werror -Wpedantic \
   -lbrulion_hybrid_host -lbrulion_blood -lbrulion_platform_ffi -lm -lpthread \
   -o "$BUILD_DIR/test_hybrid_host"
 
-LD_LIBRARY_PATH="$BUILD_DIR:$BLOOD_OUT_DIR:$RUST_TARGET_DIR/release${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+BRULION_KEYCHAIN_BACKEND=memory \
+  LD_LIBRARY_PATH="$BUILD_DIR:$BLOOD_OUT_DIR:$RUST_TARGET_DIR/release${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
   "$BUILD_DIR/test_hybrid_host"
