@@ -21,8 +21,10 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HEADER = ROOT / "Sources" / "CBrulionFFI" / "brulion_blood_ffi.h"
+RUST_HEADER = ROOT / "Sources" / "CBrulionFFI" / "brulion_rust_abi.h"
 SOURCES_DIR = ROOT / "Sources" / "BrulionApp"
 BRIDGE = SOURCES_DIR / "BrulionFFIBridge.swift"
+HYBRID_ROUTER = SOURCES_DIR / "BrulionHybridRouter.swift"
 TESTS_DIR = ROOT / "Tests" / "BrulionAppTests"
 PACKAGE = ROOT / "Package.swift"
 
@@ -98,6 +100,30 @@ CABI_SYMBOLS = [
     "brulion_blood_i18n_translate",
 ]
 
+RUST_CRYPTO_METHODS = [
+    "encryption.status",
+    "encryption.unlockNote",
+    "encryption.lockNote",
+    "encryption.encryptNote",
+    "encryption.decryptNotePermanently",
+    "encryption.encryptInline",
+    "encryption.decryptInline",
+    "lock.status",
+    "lock.unlock",
+    "lock.lock",
+    "lock.configure",
+    "lock.activity",
+]
+
+RUST_FFI_SYMBOLS = [
+    "brulion_ffi_abi_version",
+    "brulion_bytes_free",
+    "brulion_session_new_memory",
+    "brulion_session_new",
+    "brulion_session_free",
+    "brulion_session_rpc_call",
+]
+
 STUB_PATTERNS = [
     re.compile(r"TODO\s*:\s*stub", re.IGNORECASE),
     re.compile(r"FIXME\s*:\s*stub", re.IGNORECASE),
@@ -128,23 +154,33 @@ IOS_ONLY_APIS = [
 
 def check_c_header() -> list[str]:
     errors: list[str] = []
-    if not HEADER.is_file():
-        return [f"Missing header: {HEADER}"]
-    cmd = [
-        "clang",
-        "-std=c11",
-        "-Wall",
-        "-Wextra",
-        "-Werror",
-        "-Wpedantic",
-        "-fsyntax-only",
-        "-x",
-        "c",
-        str(HEADER),
-    ]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if res.returncode != 0:
-        errors.append(f"clang header check failed:\n{res.stderr.strip()}")
+    for header in (HEADER, RUST_HEADER):
+        if not header.is_file():
+            errors.append(f"Missing header: {header}")
+            continue
+        cmd = [
+            "clang",
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wpedantic",
+            "-fsyntax-only",
+            "-x",
+            "c",
+            str(header),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if res.returncode != 0:
+            errors.append(f"clang header check failed ({header.name}):\n{res.stderr.strip()}")
+    if RUST_HEADER.is_file():
+        rust_hdr_text = RUST_HEADER.read_text(encoding="utf-8")
+        if "typedef struct BrulionBytes" not in rust_hdr_text:
+            errors.append("brulion_rust_abi.h missing typedef struct BrulionBytes")
+        if re.search(r"\bextern\s+(?!\"C\")", rust_hdr_text):
+            errors.append(
+                "brulion_rust_abi.h must not declare linked extern functions (use dlopen/dlsym)"
+            )
     return errors
 
 
@@ -318,10 +354,66 @@ def check_platform_guards(path: pathlib.Path, source: str) -> list[str]:
     return errors
 
 
+def check_hybrid_router(test_text: str) -> list[str]:
+    """Verifies dynamic Rust FFI hybrid routing, all 12 crypto RPCs, and RAII cleanup."""
+    errors: list[str] = []
+    if not HYBRID_ROUTER.is_file():
+        return [f"Missing hybrid router source: {HYBRID_ROUTER}"]
+    router_text = HYBRID_ROUTER.read_text(encoding="utf-8")
+
+    # All 12 encryption.* and lock.* RPCs must be listed in both router and parity tests.
+    for method in RUST_CRYPTO_METHODS:
+        if f'"{method}"' not in router_text:
+            errors.append(f"BrulionHybridRouter.swift missing crypto RPC method: {method}")
+        if f'"{method}"' not in test_text:
+            errors.append(f"BrulionAppParityTests.swift missing crypto RPC method: {method}")
+
+    # Namespace prefix checks must fail closed for any future encryption.* / lock.* method.
+    for prefix in ('hasPrefix("encryption.")', 'hasPrefix("lock.")'):
+        if prefix not in router_text:
+            errors.append(f"BrulionHybridRouter.swift missing namespace check: {prefix}")
+
+    if "delegate_rust_ffi" not in router_text:
+        errors.append("BrulionHybridRouter.swift missing fail-closed delegate_rust_ffi response")
+
+    if "BRULION_RUST_FFI_LIB" not in router_text:
+        errors.append("BrulionHybridRouter.swift missing BRULION_RUST_FFI_LIB env var lookup")
+
+    if "@convention(c)" not in router_text:
+        errors.append("BrulionHybridRouter.swift missing @convention(c) C-ABI function pointer types")
+    conv_c_count = router_text.count("@convention(c)")
+    if conv_c_count < len(RUST_FFI_SYMBOLS):
+        errors.append(
+            f"BrulionHybridRouter.swift expected >= {len(RUST_FFI_SYMBOLS)} @convention(c) "
+            f"signatures, found {conv_c_count}"
+        )
+
+    if "BrulionBytes" not in router_text:
+        errors.append("BrulionHybridRouter.swift missing BrulionBytes ABI struct reference")
+
+    for sym in RUST_FFI_SYMBOLS:
+        if f'"{sym}"' not in router_text:
+            errors.append(f"BrulionHybridRouter.swift missing dlsym lookup for: {sym}")
+
+    for dl_fn in ("dlopen(", "dlsym(", "dlclose("):
+        if dl_fn not in router_text:
+            errors.append(f"BrulionHybridRouter.swift missing dynamic loader call: {dl_fn}")
+
+    if "defer" not in router_text or "bytesFreeFn(" not in router_text:
+        errors.append("BrulionHybridRouter.swift must release BrulionBytes via defer + brulion_bytes_free")
+
+    # Ensure ViewModel accepts optional hybridRouter.
+    vm_text = (SOURCES_DIR / "BrulionViewModel.swift").read_text(encoding="utf-8")
+    if "BrulionHybridRouter" not in vm_text:
+        errors.append("BrulionViewModel.swift is not wired to BrulionHybridRouter")
+
+    return errors
+
+
 def main() -> int:
     errors: list[str] = []
 
-    print("==> [1/6] Checking C11 ABI header with clang -std=c11 -Wall -Wextra -Werror -Wpedantic...")
+    print("==> [1/7] Checking C11 ABI headers with clang -std=c11 -Wall -Wextra -Werror -Wpedantic...")
     errors.extend(check_c_header())
 
     swift_sources = sorted(SOURCES_DIR.rglob("*.swift"))
@@ -334,14 +426,14 @@ def main() -> int:
     bridge_text = BRIDGE.read_text(encoding="utf-8")
     package_text = PACKAGE.read_text(encoding="utf-8")
 
-    print("==> [2/6] Verifying all 13 brulion_blood_* C11 ABI symbols...")
+    print("==> [2/7] Verifying all 13 brulion_blood_* C11 ABI symbols...")
     for sym in CABI_SYMBOLS:
         if sym not in header_text:
             errors.append(f"Header missing C11 ABI symbol: {sym}")
         if sym not in bridge_text:
             errors.append(f"BrulionFFIBridge.swift missing reference to C11 ABI symbol: {sym}")
 
-    print("==> [3/6] Verifying 21 destinations, 20 settings sections, and 6 auxiliary views...")
+    print("==> [3/7] Verifying 21 destinations, 20 settings sections, and 6 auxiliary views...")
     dest_file = SOURCES_DIR / "BrulionDestinations.swift"
     dest_text = dest_file.read_text(encoding="utf-8") if dest_file.is_file() else ""
     for dest in DESTINATIONS:
@@ -373,11 +465,11 @@ def main() -> int:
     if "BrulionAppTests" not in package_text:
         errors.append("Package.swift missing BrulionAppTests target")
 
-    print("==> [4/6] Checking Swift delimiter balance across all .swift files...")
+    print("==> [4/7] Checking Swift delimiter balance across all .swift files...")
     for path in all_swift:
         errors.extend(check_delimiters_exact(path, path.read_text(encoding="utf-8")))
 
-    print("==> [5/6] Checking for fake stubs and dangling UnsafePointer(& expressions...")
+    print("==> [5/7] Checking for fake stubs and dangling UnsafePointer(& expressions...")
     for path in swift_sources:
         text = path.read_text(encoding="utf-8")
         for pat in STUB_PATTERNS:
@@ -385,9 +477,12 @@ def main() -> int:
             if m:
                 errors.append(f"{path.name}: forbidden pattern '{m.group(0)}'")
 
-    print("==> [6/6] Checking #if os(macOS) / #if os(iOS) guards for platform-specific APIs...")
+    print("==> [6/7] Checking #if os(macOS) / #if os(iOS) guards for platform-specific APIs...")
     for path in swift_sources:
         errors.extend(check_platform_guards(path, path.read_text(encoding="utf-8")))
+
+    print("==> [7/7] Verifying BrulionHybridRouter.swift crypto TCB routing & dlopen/dlclose ABI guards...")
+    errors.extend(check_hybrid_router(test_text))
 
     if errors:
         print(f"\nFAIL: {len(errors)} parity check failure(s):", file=sys.stderr)
@@ -397,7 +492,8 @@ def main() -> int:
 
     print(
         f"PASS: Apple SwiftUI parity check passed "
-        f"(13 ABI symbols, {len(DESTINATIONS)} destinations, {len(SETTINGS_SECTIONS)} settings sections, "
+        f"(13 Blood ABI symbols, {len(RUST_CRYPTO_METHODS)} Rust crypto RPCs, "
+        f"{len(DESTINATIONS)} destinations, {len(SETTINGS_SECTIONS)} settings sections, "
         f"{len(AUXILIARY_VIEWS)} auxiliary views, {len(all_swift)} Swift files checked)"
     )
     return 0

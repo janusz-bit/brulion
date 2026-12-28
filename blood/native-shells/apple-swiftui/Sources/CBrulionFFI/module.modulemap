@@ -1,5 +1,6 @@
 module CBrulionFFI [system] {
     header "brulion_blood_ffi.h"
+    header "brulion_rust_abi.h"
     link "brulion_blood"
     export *
 }

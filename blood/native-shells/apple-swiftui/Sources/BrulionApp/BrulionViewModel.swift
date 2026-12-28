@@ -78,6 +78,7 @@ public final class BrulionViewModel: ObservableObject {
 
     // MARK: - Security, Quit Negotiation & Honest Boundary Status
     @Published public var cryptoTcbVerified: Bool = false
+    @Published public var rustCryptoBackendLoaded: Bool = false
     @Published public var appLocked: Bool = false
     @Published public var windowHoldCount: Int = 0
     @Published public var pendingQuitDirtyPaths: [String] = []
@@ -89,6 +90,7 @@ public final class BrulionViewModel: ObservableObject {
     @Published public var polishPluralSample: String = ""
 
     private var bridge: BrulionFFIBridge?
+    private var hybridRouter: BrulionHybridRouter?
 
     public var palette: BrulionPalette {
         isDarkMode ? .nocny2 : .papier2
@@ -98,9 +100,20 @@ public final class BrulionViewModel: ObservableObject {
         bridge?.isOpen ?? false
     }
 
-    public init(bridge: BrulionFFIBridge? = nil, autoBootstrap: Bool = true) {
+    public var isRustCryptoAttached: Bool {
+        hybridRouter?.isRustFfiLoaded ?? false
+    }
+
+    public init(
+        bridge: BrulionFFIBridge? = nil,
+        hybridRouter: BrulionHybridRouter? = nil,
+        autoBootstrap: Bool = true
+    ) {
         self.bridge = bridge
+        self.hybridRouter = hybridRouter
         if let bridge {
+            hybridRouter?.setBloodBridge(bridge)
+            rustCryptoBackendLoaded = hybridRouter?.isRustFfiLoaded ?? false
             cryptoTcbVerified = bridge.verifyRustCryptoTcb()
             refreshTranslations()
             refreshUiState()
@@ -109,8 +122,21 @@ public final class BrulionViewModel: ObservableObject {
         } else if autoBootstrap {
             bootstrap()
         } else {
+            rustCryptoBackendLoaded = hybridRouter?.isRustFfiLoaded ?? false
             statusMessage = "No backend session attached"
         }
+    }
+
+    /// Attaches or replaces the dynamic hybrid router used for fail-closed crypto routing.
+    public func attachHybridRouter(_ router: BrulionHybridRouter) {
+        if let bridge {
+            router.setBloodBridge(bridge)
+        }
+        hybridRouter = router
+        rustCryptoBackendLoaded = router.isRustFfiLoaded
+        statusMessage = router.isRustFfiLoaded
+            ? "Audited Rust FFI attached (ABI v\(router.loadedRustAbiVersion ?? 0))"
+            : "Hybrid router attached (Rust FFI unattached — fail-closed)"
     }
 
     // MARK: - Lifecycle
@@ -120,6 +146,8 @@ public final class BrulionViewModel: ObservableObject {
         do {
             let session = try BrulionFFIBridge.openMemory()
             self.bridge = session
+            self.hybridRouter?.setBloodBridge(session)
+            self.rustCryptoBackendLoaded = self.hybridRouter?.isRustFfiLoaded ?? false
             let escapedVault = BrulionFFIBridge.jsonEscape(vaultPath)
             _ = try session.rpc(method: "vault.create", paramsJson: "{\"path\":\"\(escapedVault)\"}")
             let seed = "# Brulion Apple SwiftUI\n\nZażółć gęślą jaźń — ąćęłńóśźż.\n\n- [ ] Verify Nocny 2 tokens\n- [ ] Keep E2EE in audited Rust FFI\n"
@@ -146,6 +174,8 @@ public final class BrulionViewModel: ObservableObject {
         do {
             let session = try BrulionFFIBridge.openDisk(configDir: configDir, dataDir: dataDir)
             self.bridge = session
+            self.hybridRouter?.setBloodBridge(session)
+            self.rustCryptoBackendLoaded = self.hybridRouter?.isRustFfiLoaded ?? false
             cryptoTcbVerified = session.verifyRustCryptoTcb()
             let escapedVault = BrulionFFIBridge.jsonEscape(vaultPath)
             _ = try session.rpcRaw(method: "vault.open", paramsJson: "{\"path\":\"\(escapedVault)\"}")
@@ -480,9 +510,9 @@ public final class BrulionViewModel: ObservableObject {
             vimOutputJson = reply
             if let data = reply.data(using: .utf8),
                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let updated = obj["text"] as? String
+               let lines = obj["lines"] as? [String]
             {
-                editorContent = updated
+                editorContent = lines.joined(separator: "\n")
             }
             refreshMetadata()
             statusMessage = "Vim applied: \(seq)"
@@ -575,14 +605,35 @@ public final class BrulionViewModel: ObservableObject {
         }
     }
 
+    /// Dispatches one JSON-RPC honoring the hybrid TCB boundary: `encryption.*` and `lock.*`
+    /// always route through `hybridRouter` (audited Rust FFI when loaded, else fail-closed
+    /// `delegate_rust_ffi`), never to Blood.
+    public func routeRpcRaw(method: String, paramsJson: String = "{}") throws -> BrulionRpcResponse {
+        if let hybridRouter {
+            return try hybridRouter.rpcRaw(method: method, paramsJson: paramsJson)
+        }
+        if BrulionHybridRouter.requiresRustCryptoTcb(method) {
+            let escMethod = BrulionFFIBridge.jsonEscape(method.trimmingCharacters(in: .whitespacesAndNewlines))
+            return BrulionRpcResponse(
+                status: .rpcError,
+                json: "{\"ok\":false,\"error_code\":\"delegate_rust_ffi\",\"message\":\"Audited Rust FFI backend is not attached for \(escMethod)\"}"
+            )
+        }
+        guard let bridge else {
+            throw BrulionBridgeError.sessionClosed
+        }
+        return try bridge.rpcRaw(method: method, paramsJson: paramsJson)
+    }
+
     @discardableResult
     public func callRpcOutcome(method: String, paramsJson: String = "{}") -> BrulionBoundaryOutcome {
-        guard let bridge else {
-            return .failed(status: .internalError, rawJson: "{\"error\":\"no_session\"}")
-        }
         do {
-            let resp = try bridge.rpcRaw(method: method, paramsJson: paramsJson)
+            let resp = try routeRpcRaw(method: method, paramsJson: paramsJson)
             let outcome = BrulionBoundaryOutcome.classify(resp)
+            lastHostBoundaryOutcome = outcome
+            return outcome
+        } catch BrulionBridgeError.sessionClosed {
+            let outcome = BrulionBoundaryOutcome.failed(status: .internalError, rawJson: "{\"error\":\"no_session\"}")
             lastHostBoundaryOutcome = outcome
             return outcome
         } catch {
@@ -839,9 +890,14 @@ public final class BrulionViewModel: ObservableObject {
 
     public func verifyCryptoTcb() {
         cryptoTcbVerified = bridge?.verifyRustCryptoTcb() ?? false
-        statusMessage = cryptoTcbVerified
-            ? "Rust Crypto TCB verified (delegate_rust_ffi)"
-            : "Crypto TCB unverified — encrypted operations stay locked"
+        rustCryptoBackendLoaded = hybridRouter?.isRustFfiLoaded ?? false
+        if cryptoTcbVerified && rustCryptoBackendLoaded {
+            statusMessage = "Rust Crypto TCB verified (audited Rust FFI attached)"
+        } else if cryptoTcbVerified {
+            statusMessage = "Rust Crypto TCB verified (delegate_rust_ffi)"
+        } else {
+            statusMessage = "Crypto TCB unverified — encrypted operations stay locked"
+        }
     }
 
     public func refreshUiState() {
