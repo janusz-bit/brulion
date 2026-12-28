@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static int g_test_rc = 0;
 
@@ -30,8 +31,429 @@ static void pump_events(void) {
     }
 }
 
+static void remove_dir_recursive(const char *path) {
+    if (path == NULL || path[0] == '\0') {
+        return;
+    }
+    GDir *dir = g_dir_open(path, 0, NULL);
+    if (dir != NULL) {
+        const char *name = NULL;
+        while ((name = g_dir_read_name(dir)) != NULL) {
+            char *child = g_build_filename(path, name, NULL);
+            if (g_file_test(child, G_FILE_TEST_IS_DIR) && !g_file_test(child, G_FILE_TEST_IS_SYMLINK)) {
+                remove_dir_recursive(child);
+            } else {
+                (void)unlink(child);
+            }
+            g_free(child);
+        }
+        g_dir_close(dir);
+    }
+    (void)rmdir(path);
+}
+
+static char *read_editor_text(GtkTextBuffer *buf) {
+    if (buf == NULL) {
+        return NULL;
+    }
+    GtkTextIter start, end;
+    gtk_text_buffer_get_bounds(buf, &start, &end);
+    return gtk_text_buffer_get_text(buf, &start, &end, FALSE);
+}
+
+static void find_start_view_widgets(
+    GtkWidget *root,
+    GtkEntry **out_entry,
+    GtkButton **out_open_btn,
+    GtkLabel **out_status_lbl
+) {
+    if (root == NULL) {
+        return;
+    }
+    if (*out_entry == NULL && GTK_IS_ENTRY(root)) {
+        *out_entry = GTK_ENTRY(root);
+    }
+    if (*out_open_btn == NULL && GTK_IS_BUTTON(root)) {
+        const char *lbl = gtk_button_get_label(GTK_BUTTON(root));
+        if (lbl != NULL && strcmp(lbl, "Create / Open Vault") == 0) {
+            *out_open_btn = GTK_BUTTON(root);
+        }
+    }
+    if (*out_status_lbl == NULL && GTK_IS_LABEL(root)) {
+        const char *txt = gtk_label_get_text(GTK_LABEL(root));
+        if (txt != NULL && strstr(txt, "Select a vault path") != NULL) {
+            *out_status_lbl = GTK_LABEL(root);
+        }
+    }
+    for (GtkWidget *c = gtk_widget_get_first_child(root); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+        find_start_view_widgets(c, out_entry, out_open_btn, out_status_lbl);
+    }
+}
+
+static int count_page_rows_matching(GtkListBox *list, const char *expected_page_id, GtkListBoxRow **out_row) {
+    if (out_row != NULL) {
+        *out_row = NULL;
+    }
+    if (list == NULL || expected_page_id == NULL) {
+        return 0;
+    }
+    int count = 0;
+    for (GtkWidget *c = gtk_widget_get_first_child(GTK_WIDGET(list)); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+        if (!GTK_IS_LIST_BOX_ROW(c)) {
+            continue;
+        }
+        const char *pid = (const char *)g_object_get_data(G_OBJECT(c), "brulion-page-id");
+        if (pid != NULL && strcmp(pid, expected_page_id) == 0) {
+            count++;
+            if (out_row != NULL && *out_row == NULL) {
+                *out_row = GTK_LIST_BOX_ROW(c);
+            }
+        }
+    }
+    return count;
+}
+
+static int count_total_page_rows(GtkListBox *list) {
+    if (list == NULL) {
+        return 0;
+    }
+    int count = 0;
+    for (GtkWidget *c = gtk_widget_get_first_child(GTK_WIDGET(list)); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+        if (GTK_IS_LIST_BOX_ROW(c) && g_object_get_data(G_OBJECT(c), "brulion-page-id") != NULL) {
+            count++;
+        }
+    }
+    return count;
+}
+
+static void shutdown_session_window(BrulionAppState *app) {
+    if (app == NULL) {
+        return;
+    }
+    brulion_shell_shutdown(app);
+    if (app->window != NULL) {
+        gtk_window_destroy(GTK_WINDOW(app->window));
+        app->window = NULL;
+    }
+    pump_events();
+}
+
+static int run_disk_persistence_e2e(AdwApplication *adw_app) {
+    int rc = 0;
+    char *tmp_root = g_dir_make_tmp("brulion-gtk4-persist-XXXXXX", NULL);
+    if (tmp_root == NULL) {
+        fprintf(stderr, "GUI E2E FAIL: g_dir_make_tmp failed\n");
+        return 1;
+    }
+
+    char *orig_cfg = g_strdup(g_getenv("XDG_CONFIG_HOME"));
+    char *orig_data = g_strdup(g_getenv("XDG_DATA_HOME"));
+    char *orig_vault = g_strdup(g_getenv("BRULION_VAULT_PATH"));
+    char *orig_mem = g_strdup(g_getenv("BRULION_GTK4_MEMORY_SESSION"));
+
+    char *xdg_cfg = g_build_filename(tmp_root, "config", NULL);
+    char *xdg_data = g_build_filename(tmp_root, "data", NULL);
+    char *default_vault = g_build_filename(xdg_data, "brulion", "vault", NULL);
+    char *second_vault = g_build_filename(tmp_root, "second-vault", NULL);
+    char *override_vault = g_build_filename(tmp_root, "override-vault", NULL);
+    char *not_a_dir_file = g_build_filename(tmp_root, "not-a-dir", NULL);
+    char *last_vault_file = g_build_filename(xdg_cfg, "brulion", "last-vault.txt", NULL);
+    char *default_zolc = g_build_filename(default_vault, "Żółć.md", NULL);
+    char *default_welcome = g_build_filename(default_vault, "Welcome.md", NULL);
+    char *second_zolc = g_build_filename(second_vault, "Żółć.md", NULL);
+    char *second_welcome = g_build_filename(second_vault, "Welcome.md", NULL);
+
+    g_setenv("XDG_CONFIG_HOME", xdg_cfg, TRUE);
+    g_setenv("XDG_DATA_HOME", xdg_data, TRUE);
+    g_unsetenv("BRULION_VAULT_PATH");
+    g_unsetenv("BRULION_GTK4_MEMORY_SESSION");
+
+    BrulionAppState s1;
+    BrulionAppState s2;
+    BrulionAppState s3;
+    BrulionAppState s4;
+    brulion_shell_init_state(&s1);
+    brulion_shell_init_state(&s2);
+    brulion_shell_init_state(&s3);
+    brulion_shell_init_state(&s4);
+
+    const char *custom_welcome = "# Powitanie\nZmodyfikowane powitanie: ąćęłńóśźż\n";
+    const char *polish_body = "# Żółć\nTreść: ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ\n";
+    const char *second_body = "# Żółć w drugim sejfie\nąćęłńóśźż ĄĆĘŁŃÓŚŹŻ\n";
+
+#define P_CHECK(cond, msg)                                                            \
+    do {                                                                              \
+        if (!(cond)) {                                                                \
+            fprintf(stderr, "PERSIST E2E FAIL [%s:%d]: %s\n", __FILE__, __LINE__, (msg)); \
+            rc = 1;                                                                   \
+            goto persist_done;                                                        \
+        }                                                                             \
+    } while (0)
+
+    /* Session 1: default launch must open persistent XDG disk session & seed Welcome.md once */
+    brulion_shell_build_window(adw_app, &s1);
+    pump_events();
+    P_CHECK(s1.ctrl.session_open, "s1 session failed to open");
+    P_CHECK(s1.ctrl.is_disk_session, "s1 must open disk session by default (not open_memory)");
+    P_CHECK(s1.ctrl.crypto_tcb_verified, "s1 crypto TCB must verify fail-closed");
+    P_CHECK(strcmp(s1.ctrl.active_vault_path, default_vault) == 0, "s1 active_vault_path must match XDG default vault");
+    P_CHECK(g_file_test(default_vault, G_FILE_TEST_IS_DIR), "s1 default vault directory must exist on disk");
+    P_CHECK(g_file_test(default_welcome, G_FILE_TEST_IS_REGULAR), "s1 must seed Welcome.md in empty vault");
+
+    /* Edit and save Welcome.md so Session 2 proves startup never overwrites existing notes */
+    P_CHECK(strcmp(s1.ctrl.active_page_id, "Welcome.md") == 0, "s1 must load Welcome.md as active page");
+    gtk_text_buffer_set_text(s1.editor_buffer, custom_welcome, -1);
+    pump_events();
+    P_CHECK(s1.editor_dirty, "editing Welcome.md must set editor_dirty");
+    brulion_shell_save_active_note(&s1);
+    pump_events();
+    P_CHECK(!s1.editor_dirty, "saving Welcome.md must clear editor_dirty");
+
+    /* Create, edit, and save Polish note Żółć.md */
+    brulion_shell_new_note(&s1, "Żółć.md", "# Żółć\nSzkic\n");
+    pump_events();
+    gtk_text_buffer_set_text(s1.editor_buffer, polish_body, -1);
+    pump_events();
+    brulion_shell_save_active_note(&s1);
+    pump_events();
+    P_CHECK(!s1.editor_dirty, "saving Żółć.md must clear editor_dirty");
+
+    char *disk_content = NULL;
+    P_CHECK(
+        g_file_get_contents(default_zolc, &disk_content, NULL, NULL)
+            && strstr(disk_content, "ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ") != NULL,
+        "s1 Żółć.md content missing on disk"
+    );
+    g_free(disk_content);
+    disk_content = NULL;
+
+    shutdown_session_window(&s1);
+
+    /* Session 2: reopen brand-new window against same XDG dirs */
+    brulion_shell_build_window(adw_app, &s2);
+    pump_events();
+    P_CHECK(s2.ctrl.session_open && s2.ctrl.is_disk_session, "s2 must reopen disk session");
+    P_CHECK(strcmp(s2.ctrl.active_vault_path, default_vault) == 0, "s2 vault path mismatch");
+    P_CHECK(strcmp(s2.ctrl.active_page_id, "Welcome.md") == 0, "s2 must load first note into active_page_id");
+    P_CHECK(!s2.editor_dirty, "s2 freshly loaded note must not be dirty");
+
+    char *ed_welcome = read_editor_text(s2.editor_buffer);
+    P_CHECK(
+        ed_welcome != NULL && strcmp(ed_welcome, custom_welcome) == 0,
+        "s2 must preserve modified Welcome.md instead of overwriting it with seed text"
+    );
+    g_free(ed_welcome);
+
+    GtkListBoxRow *zolc_row = NULL;
+    P_CHECK(count_page_rows_matching(s2.page_list, "Żółć.md", &zolc_row) == 1 && zolc_row != NULL,
+            "s2 page_list must contain exactly one Żółć.md row");
+    g_signal_emit_by_name(s2.page_list, "row-activated", zolc_row);
+    pump_events();
+    P_CHECK(strcmp(s2.ctrl.active_page_id, "Żółć.md") == 0, "activating Żółć.md row must set active_page_id");
+    P_CHECK(!s2.editor_dirty, "loaded Żółć.md must not be dirty");
+    char *ed_zolc = read_editor_text(s2.editor_buffer);
+    P_CHECK(
+        ed_zolc != NULL && strcmp(ed_zolc, polish_body) == 0,
+        "s2 editor_buffer did not load full Polish content of Żółć.md"
+    );
+    g_free(ed_zolc);
+
+    /* StartView: reject blank path and non-directory path honestly, then switch to second_vault */
+    P_CHECK(g_file_set_contents(not_a_dir_file, "file", -1, NULL), "failed to create not-a-dir test file");
+    brulion_shell_open_aux_view(&s2, "StartView");
+    pump_events();
+    P_CHECK(s2.active_aux_dialog != NULL, "StartView failed to open");
+
+    GtkEntry *start_entry = NULL;
+    GtkButton *start_open_btn = NULL;
+    GtkLabel *start_status = NULL;
+    find_start_view_widgets(GTK_WIDGET(s2.active_aux_dialog), &start_entry, &start_open_btn, &start_status);
+    P_CHECK(start_entry != NULL && start_open_btn != NULL && start_status != NULL, "StartView controls not found");
+
+    gtk_editable_set_text(GTK_EDITABLE(start_entry), "   ");
+    g_signal_emit_by_name(start_open_btn, "clicked");
+    pump_events();
+    const char *st_blank = gtk_label_get_text(start_status);
+    P_CHECK(st_blank != NULL && strstr(st_blank, "\"open\":true") == NULL, "StartView must reject blank path");
+    P_CHECK(strcmp(s2.ctrl.active_vault_path, default_vault) == 0, "blank path must not change active vault");
+
+    gtk_editable_set_text(GTK_EDITABLE(start_entry), not_a_dir_file);
+    g_signal_emit_by_name(start_open_btn, "clicked");
+    pump_events();
+    const char *st_file = gtk_label_get_text(start_status);
+    P_CHECK(st_file != NULL && strstr(st_file, "\"open\":true") == NULL, "StartView must reject regular file path");
+    P_CHECK(strcmp(s2.ctrl.active_vault_path, default_vault) == 0, "invalid path must not change active vault");
+
+    gtk_editable_set_text(GTK_EDITABLE(start_entry), second_vault);
+    g_signal_emit_by_name(start_open_btn, "clicked");
+    pump_events();
+    const char *st_ok = gtk_label_get_text(start_status);
+    P_CHECK(st_ok != NULL && strstr(st_ok, "\"open\":true") != NULL, "StartView failed to open/create second_vault");
+    P_CHECK(strcmp(s2.ctrl.active_vault_path, second_vault) == 0, "s2 active_vault_path must switch to second_vault");
+    P_CHECK(g_file_test(second_vault, G_FILE_TEST_IS_DIR), "second_vault directory must exist on disk");
+    P_CHECK(s2.ctrl.active_page_id[0] == '\0', "switching to empty second_vault must clear active_page_id");
+    char *empty_ed = read_editor_text(s2.editor_buffer);
+    P_CHECK(empty_ed != NULL && empty_ed[0] == '\0', "switching to empty second_vault must clear editor_buffer");
+    g_free(empty_ed);
+
+    char *saved_last = NULL;
+    P_CHECK(g_file_get_contents(last_vault_file, &saved_last, NULL, NULL), "last-vault.txt was not written");
+    g_strstrip(saved_last);
+    P_CHECK(strcmp(saved_last, second_vault) == 0, "last-vault.txt must remember second_vault");
+    g_free(saved_last);
+
+    brulion_shell_close_aux_view(&s2);
+    brulion_shell_new_note(&s2, "Żółć.md", second_body);
+    pump_events();
+    P_CHECK(
+        g_file_get_contents(second_zolc, &disk_content, NULL, NULL)
+            && strcmp(disk_content, second_body) == 0,
+        "second_vault Żółć.md did not persist on disk"
+    );
+    g_free(disk_content);
+    disk_content = NULL;
+    shutdown_session_window(&s2);
+
+    /* Session 3: restart with no BRULION_VAULT_PATH -> must reopen second_vault from last-vault.txt */
+    brulion_shell_build_window(adw_app, &s3);
+    pump_events();
+    P_CHECK(s3.ctrl.is_disk_session, "s3 must open disk session");
+    P_CHECK(strcmp(s3.ctrl.active_vault_path, second_vault) == 0, "s3 must reopen remembered second_vault");
+    P_CHECK(!g_file_test(second_welcome, G_FILE_TEST_EXISTS), "s3 must not seed Welcome.md into non-empty vault");
+    P_CHECK(count_total_page_rows(s3.page_list) == 1, "s3 second_vault must have exactly one page row");
+    P_CHECK(count_page_rows_matching(s3.page_list, "Żółć.md", NULL) == 1, "s3 must list Żółć.md");
+    P_CHECK(strcmp(s3.ctrl.active_page_id, "Żółć.md") == 0, "s3 must auto-load Żółć.md as first note");
+    P_CHECK(!s3.editor_dirty, "s3 auto-loaded note must not be dirty");
+    char *s3_ed = read_editor_text(s3.editor_buffer);
+    P_CHECK(s3_ed != NULL && strcmp(s3_ed, second_body) == 0, "s3 editor_buffer did not load second_vault Żółć.md");
+    g_free(s3_ed);
+    shutdown_session_window(&s3);
+
+    /* Session 4: BRULION_VAULT_PATH override must take precedence without clobbering last-vault.txt */
+    g_setenv("BRULION_VAULT_PATH", override_vault, TRUE);
+    brulion_shell_build_window(adw_app, &s4);
+    pump_events();
+    P_CHECK(s4.ctrl.is_disk_session, "s4 must open disk session");
+    P_CHECK(strcmp(s4.ctrl.active_vault_path, override_vault) == 0, "s4 must honor BRULION_VAULT_PATH");
+    P_CHECK(g_file_test(override_vault, G_FILE_TEST_IS_DIR), "override_vault must exist on disk");
+    saved_last = NULL;
+    P_CHECK(g_file_get_contents(last_vault_file, &saved_last, NULL, NULL), "last-vault.txt missing after override");
+    g_strstrip(saved_last);
+    P_CHECK(strcmp(saved_last, second_vault) == 0, "BRULION_VAULT_PATH override must not clobber last-vault.txt");
+    g_free(saved_last);
+    shutdown_session_window(&s4);
+
+    /* Session 5: explicit BRULION_GTK4_MEMORY_SESSION=1 -> StartView transitions cleanly to disk */
+    char *mem_to_disk_vault = g_build_filename(tmp_root, "from-memory-vault", NULL);
+    char *mem_to_disk_note = g_build_filename(mem_to_disk_vault, "PoPrzełączeniu.md", NULL);
+    BrulionAppState s5;
+    brulion_shell_init_state(&s5);
+    g_unsetenv("BRULION_VAULT_PATH");
+    g_setenv("BRULION_GTK4_MEMORY_SESSION", "1", TRUE);
+    brulion_shell_build_window(adw_app, &s5);
+    pump_events();
+    if (!s5.ctrl.session_open || s5.ctrl.is_disk_session) {
+        fprintf(stderr, "PERSIST E2E FAIL: BRULION_GTK4_MEMORY_SESSION=1 must open memory session\n");
+        rc = 1;
+    } else {
+        brulion_shell_open_aux_view(&s5, "StartView");
+        pump_events();
+        GtkEntry *m_entry = NULL;
+        GtkButton *m_open_btn = NULL;
+        GtkLabel *m_status = NULL;
+        if (s5.active_aux_dialog != NULL) {
+            find_start_view_widgets(GTK_WIDGET(s5.active_aux_dialog), &m_entry, &m_open_btn, &m_status);
+        }
+        if (m_entry == NULL || m_open_btn == NULL || m_status == NULL) {
+            fprintf(stderr, "PERSIST E2E FAIL: s5 StartView controls not found\n");
+            rc = 1;
+        } else {
+            gtk_editable_set_text(GTK_EDITABLE(m_entry), mem_to_disk_vault);
+            g_signal_emit_by_name(m_open_btn, "clicked");
+            pump_events();
+            if (!s5.ctrl.is_disk_session
+                || !s5.ctrl.crypto_tcb_verified
+                || strcmp(s5.ctrl.active_vault_path, mem_to_disk_vault) != 0
+                || !g_file_test(mem_to_disk_vault, G_FILE_TEST_IS_DIR)) {
+                fprintf(stderr, "PERSIST E2E FAIL: s5 StartView failed to transition memory -> disk\n");
+                rc = 1;
+            } else {
+                const char *m_body = "# Przełączenie\nZ pamięci na dysk: ąćęłńóśźż\n";
+                brulion_shell_close_aux_view(&s5);
+                brulion_shell_new_note(&s5, "PoPrzełączeniu.md", m_body);
+                pump_events();
+                char *m_disk = NULL;
+                if (!g_file_get_contents(mem_to_disk_note, &m_disk, NULL, NULL)
+                    || strcmp(m_disk, m_body) != 0) {
+                    fprintf(stderr, "PERSIST E2E FAIL: s5 note did not persist after memory -> disk switch\n");
+                    rc = 1;
+                }
+                g_free(m_disk);
+            }
+        }
+    }
+    shutdown_session_window(&s5);
+    g_free(mem_to_disk_note);
+    g_free(mem_to_disk_vault);
+    g_unsetenv("BRULION_GTK4_MEMORY_SESSION");
+
+    if (rc == 0) {
+        printf("PASS: test_gtk4_gui_e2e disk persistence (XDG default, Żółć.md restart, StartView switch, memory->disk, last-vault.txt, BRULION_VAULT_PATH)\n");
+    }
+
+#undef P_CHECK
+
+persist_done:
+    shutdown_session_window(&s1);
+    shutdown_session_window(&s2);
+    shutdown_session_window(&s3);
+    shutdown_session_window(&s4);
+
+    if (orig_cfg != NULL) { g_setenv("XDG_CONFIG_HOME", orig_cfg, TRUE); } else { g_unsetenv("XDG_CONFIG_HOME"); }
+    if (orig_data != NULL) { g_setenv("XDG_DATA_HOME", orig_data, TRUE); } else { g_unsetenv("XDG_DATA_HOME"); }
+    if (orig_vault != NULL) { g_setenv("BRULION_VAULT_PATH", orig_vault, TRUE); } else { g_unsetenv("BRULION_VAULT_PATH"); }
+    if (orig_mem != NULL) { g_setenv("BRULION_GTK4_MEMORY_SESSION", orig_mem, TRUE); } else { g_unsetenv("BRULION_GTK4_MEMORY_SESSION"); }
+
+    g_free(orig_cfg);
+    g_free(orig_data);
+    g_free(orig_vault);
+    g_free(orig_mem);
+    g_free(xdg_cfg);
+    g_free(xdg_data);
+    g_free(default_vault);
+    g_free(second_vault);
+    g_free(override_vault);
+    g_free(not_a_dir_file);
+    g_free(last_vault_file);
+    g_free(default_zolc);
+    g_free(default_welcome);
+    g_free(second_zolc);
+    g_free(second_welcome);
+    remove_dir_recursive(tmp_root);
+    g_free(tmp_root);
+    return rc;
+}
+
 static void on_e2e_activate(GtkApplication *gtk_app, gpointer user_data) {
     BrulionAppState *app = (BrulionAppState *)user_data;
+
+    if (run_disk_persistence_e2e(ADW_APPLICATION(gtk_app)) != 0) {
+        g_test_rc = 1;
+        g_application_quit(G_APPLICATION(gtk_app));
+        return;
+    }
+
+    char *gui_tmp = g_dir_make_tmp("brulion-gtk4-gui-XXXXXX", NULL);
+    char *gui_cfg = gui_tmp != NULL ? g_build_filename(gui_tmp, "config", NULL) : NULL;
+    char *gui_data = gui_tmp != NULL ? g_build_filename(gui_tmp, "data", NULL) : NULL;
+    char *orig_cfg = g_strdup(g_getenv("XDG_CONFIG_HOME"));
+    char *orig_data = g_strdup(g_getenv("XDG_DATA_HOME"));
+    char *orig_vault = g_strdup(g_getenv("BRULION_VAULT_PATH"));
+    if (gui_cfg != NULL && gui_data != NULL) {
+        g_setenv("XDG_CONFIG_HOME", gui_cfg, TRUE);
+        g_setenv("XDG_DATA_HOME", gui_data, TRUE);
+        g_unsetenv("BRULION_VAULT_PATH");
+    }
 
     brulion_shell_build_window(ADW_APPLICATION(gtk_app), app);
     gtk_window_present(GTK_WINDOW(app->window));
@@ -177,7 +599,17 @@ static void on_e2e_activate(GtkApplication *gtk_app, gpointer user_data) {
     printf("PASS: test_gtk4_gui_e2e (21 views, 6 aux dialogs, 20 settings, themes, Focus, EN/PL/DE, Vim, UTF-8, quit-guard)\n");
 
 done:
-    brulion_shell_shutdown(app);
+    shutdown_session_window(app);
+    if (orig_cfg != NULL) { g_setenv("XDG_CONFIG_HOME", orig_cfg, TRUE); } else { g_unsetenv("XDG_CONFIG_HOME"); }
+    if (orig_data != NULL) { g_setenv("XDG_DATA_HOME", orig_data, TRUE); } else { g_unsetenv("XDG_DATA_HOME"); }
+    if (orig_vault != NULL) { g_setenv("BRULION_VAULT_PATH", orig_vault, TRUE); } else { g_unsetenv("BRULION_VAULT_PATH"); }
+    g_free(orig_cfg);
+    g_free(orig_data);
+    g_free(orig_vault);
+    g_free(gui_cfg);
+    g_free(gui_data);
+    remove_dir_recursive(gui_tmp);
+    g_free(gui_tmp);
     g_application_quit(G_APPLICATION(gtk_app));
 }
 

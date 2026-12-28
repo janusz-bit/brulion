@@ -898,6 +898,18 @@ static void on_parity_activate(GtkApplication *gtk_app, gpointer user_data) {
     (void)snprintf(snap_desktop, sizeof(snap_desktop), "/tmp/brulion-n3c-gtk4-desktop-%ld.png", (long)getpid());
     (void)snprintf(snap_phone, sizeof(snap_phone), "/tmp/brulion-n3c-gtk4-phone-%ld.png", (long)getpid());
 
+    char *parity_tmp = g_dir_make_tmp("brulion-n3c-gtk4-xdg-XXXXXX", NULL);
+    char *parity_cfg = parity_tmp != NULL ? g_build_filename(parity_tmp, "config", NULL) : NULL;
+    char *parity_data = parity_tmp != NULL ? g_build_filename(parity_tmp, "data", NULL) : NULL;
+    char *orig_cfg = g_strdup(g_getenv("XDG_CONFIG_HOME"));
+    char *orig_data = g_strdup(g_getenv("XDG_DATA_HOME"));
+    char *orig_vault = g_strdup(g_getenv("BRULION_VAULT_PATH"));
+    if (parity_cfg != NULL && parity_data != NULL) {
+        g_setenv("XDG_CONFIG_HOME", parity_cfg, TRUE);
+        g_setenv("XDG_DATA_HOME", parity_data, TRUE);
+        g_unsetenv("BRULION_VAULT_PATH");
+    }
+
     brulion_shell_build_window(ADW_APPLICATION(gtk_app), app);
     gtk_window_set_default_size(GTK_WINDOW(app->window), 1280, 800);
     gtk_window_present(GTK_WINDOW(app->window));
@@ -976,6 +988,18 @@ done:
     (void)unlink(snap_desktop);
     (void)unlink(snap_phone);
     brulion_shell_shutdown(app);
+    if (orig_cfg != NULL) { g_setenv("XDG_CONFIG_HOME", orig_cfg, TRUE); } else { g_unsetenv("XDG_CONFIG_HOME"); }
+    if (orig_data != NULL) { g_setenv("XDG_DATA_HOME", orig_data, TRUE); } else { g_unsetenv("XDG_DATA_HOME"); }
+    if (orig_vault != NULL) { g_setenv("BRULION_VAULT_PATH", orig_vault, TRUE); } else { g_unsetenv("BRULION_VAULT_PATH"); }
+    g_free(orig_cfg);
+    g_free(orig_data);
+    g_free(orig_vault);
+    g_free(parity_cfg);
+    g_free(parity_data);
+    if (parity_tmp != NULL) {
+        remove_temp_tree(parity_tmp);
+        g_free(parity_tmp);
+    }
     g_application_quit(G_APPLICATION(gtk_app));
 }
 

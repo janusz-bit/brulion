@@ -1368,6 +1368,7 @@ uint32_t brulion_gtk_controller_open_memory(BrulionGtkController *ctrl) {
     ctrl->disk_config_dir[0] = '\0';
     ctrl->disk_data_dir[0] = '\0';
     ctrl->active_vault_path[0] = '\0';
+    ctrl->active_page_id[0] = '\0';
     ctrl->persistence_rev = 0u;
     ctrl->crypto_tcb_verified = false;
     brulion_gtk_controller_clear_host_error(ctrl);
@@ -1419,6 +1420,7 @@ uint32_t brulion_gtk_controller_open_disk(
     copy_cstr_bounded(ctrl->disk_config_dir, sizeof(ctrl->disk_config_dir), config_dir);
     copy_cstr_bounded(ctrl->disk_data_dir, sizeof(ctrl->disk_data_dir), data_dir);
     ctrl->active_vault_path[0] = '\0';
+    ctrl->active_page_id[0] = '\0';
     ctrl->persistence_rev = 0u;
     ctrl->crypto_tcb_verified = false;
     brulion_gtk_controller_clear_host_error(ctrl);
@@ -1441,6 +1443,8 @@ uint32_t brulion_gtk_controller_close(BrulionGtkController *ctrl) {
     ctrl->is_disk_session = false;
     ctrl->disk_config_dir[0] = '\0';
     ctrl->disk_data_dir[0] = '\0';
+    ctrl->active_vault_path[0] = '\0';
+    ctrl->active_page_id[0] = '\0';
     if (!ctrl->session_open || ctrl->handle == 0u) {
         return BRULION_BLOOD_STATUS_OK;
     }
@@ -1919,6 +1923,9 @@ uint32_t brulion_gtk_controller_vault_create(
 ) {
     uint32_t st = rpc_with_single_string_field(ctrl, "vault.create", "path", vault_path, out);
     if (st == BRULION_BLOOD_STATUS_OK && ctrl != NULL) {
+        if (vault_path == NULL || strcmp(ctrl->active_vault_path, vault_path) != 0) {
+            ctrl->active_page_id[0] = '\0';
+        }
         copy_cstr_bounded(ctrl->active_vault_path, sizeof(ctrl->active_vault_path), vault_path);
         if (brulion_gtk_controller_rust_ffi_attached(ctrl)) {
             uint32_t rst = rust_ffi_mirror_vault(ctrl, vault_path, !ctrl->is_disk_session);
@@ -1937,6 +1944,9 @@ uint32_t brulion_gtk_controller_vault_open(
 ) {
     uint32_t st = rpc_with_single_string_field(ctrl, "vault.open", "path", vault_path, out);
     if (st == BRULION_BLOOD_STATUS_OK && ctrl != NULL) {
+        if (vault_path == NULL || strcmp(ctrl->active_vault_path, vault_path) != 0) {
+            ctrl->active_page_id[0] = '\0';
+        }
         copy_cstr_bounded(ctrl->active_vault_path, sizeof(ctrl->active_vault_path), vault_path);
         if (brulion_gtk_controller_rust_ffi_attached(ctrl)) {
             uint32_t rst = rust_ffi_mirror_vault(ctrl, vault_path, false);

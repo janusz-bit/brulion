@@ -157,6 +157,501 @@ void brulion_shell_drain_events(BrulionAppState *app) {
     brulion_rpc_result_free(&ev);
 }
 
+static void set_err_buf(char *err_buf, size_t err_cap, const char *msg) {
+    if (err_buf == NULL || err_cap == 0u) {
+        return;
+    }
+    (void)snprintf(err_buf, err_cap, "%s", msg != NULL ? msg : "Unknown error");
+}
+
+static void record_shell_host_error(BrulionAppState *app, const char *code, const char *detail) {
+    if (app == NULL) {
+        return;
+    }
+    (void)snprintf(
+        app->ctrl.last_host_error_code,
+        sizeof(app->ctrl.last_host_error_code),
+        "%s",
+        code != NULL ? code : "disk_vault_error"
+    );
+    (void)snprintf(
+        app->ctrl.last_host_error_detail,
+        sizeof(app->ctrl.last_host_error_detail),
+        "%s",
+        detail != NULL ? detail : "Disk vault operation failed"
+    );
+    brulion_shell_update_host_banner(app);
+    brulion_shell_append_log(app, app->ctrl.last_host_error_detail);
+}
+
+static char *resolve_xdg_brulion_dir(const char *env_name, bool is_config) {
+    const char *env_val = g_getenv(env_name);
+    if (env_val != NULL && env_val[0] != '\0' && g_path_is_absolute(env_val)) {
+        return g_build_filename(env_val, "brulion", NULL);
+    }
+    const char *base = is_config ? g_get_user_config_dir() : g_get_user_data_dir();
+    if (base == NULL || base[0] == '\0') {
+        return NULL;
+    }
+    return g_build_filename(base, "brulion", NULL);
+}
+
+char *brulion_shell_resolve_config_dir(void) {
+    return resolve_xdg_brulion_dir("XDG_CONFIG_HOME", true);
+}
+
+char *brulion_shell_resolve_data_dir(void) {
+    return resolve_xdg_brulion_dir("XDG_DATA_HOME", false);
+}
+
+char *brulion_shell_resolve_initial_vault_path(const char *config_dir, const char *data_dir) {
+    const char *env_vault = g_getenv("BRULION_VAULT_PATH");
+    if (env_vault != NULL && env_vault[0] != '\0') {
+        char *trimmed = g_strdup(env_vault);
+        g_strstrip(trimmed);
+        if (trimmed[0] != '\0') {
+            return trimmed;
+        }
+        g_free(trimmed);
+    }
+
+    if (config_dir != NULL && config_dir[0] != '\0') {
+        char *last_file = g_build_filename(config_dir, "last-vault.txt", NULL);
+        char *raw = NULL;
+        if (g_file_get_contents(last_file, &raw, NULL, NULL) && raw != NULL) {
+            g_strstrip(raw);
+            if (raw[0] != '\0') {
+                g_free(last_file);
+                return raw;
+            }
+            g_free(raw);
+        }
+        g_free(last_file);
+    }
+
+    if (data_dir != NULL && data_dir[0] != '\0') {
+        return g_build_filename(data_dir, "vault", NULL);
+    }
+    return NULL;
+}
+
+bool brulion_shell_save_last_vault_path(
+    const char *config_dir,
+    const char *vault_path,
+    char *err_buf,
+    size_t err_cap
+) {
+    if (config_dir == NULL || config_dir[0] == '\0' || vault_path == NULL || vault_path[0] == '\0') {
+        set_err_buf(err_buf, err_cap, "Invalid config directory or vault path.");
+        return false;
+    }
+    if (g_mkdir_with_parents(config_dir, 0700) != 0) {
+        set_err_buf(err_buf, err_cap, "Failed to create config directory for last-vault.txt.");
+        return false;
+    }
+    char *last_file = g_build_filename(config_dir, "last-vault.txt", NULL);
+    char *content = g_strdup_printf("%s\n", vault_path);
+    GError *gerr = NULL;
+    bool ok = (bool)g_file_set_contents(last_file, content, -1, &gerr);
+    if (!ok) {
+        set_err_buf(err_buf, err_cap, gerr != NULL ? gerr->message : "Failed to save last-vault.txt.");
+    }
+    g_clear_error(&gerr);
+    g_free(content);
+    g_free(last_file);
+    return ok;
+}
+
+static int json_hex_nibble(char c) {
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return 10 + (c - 'a');
+    }
+    if (c >= 'A' && c <= 'F') {
+        return 10 + (c - 'A');
+    }
+    return -1;
+}
+
+static const char *skip_json_ws(const char *p) {
+    while (p != NULL && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) {
+        p++;
+    }
+    return p;
+}
+
+static const char *find_top_level_json_array(const char *json, const char *key) {
+    if (json == NULL || key == NULL) {
+        return NULL;
+    }
+    size_t key_len = strlen(key);
+    int depth = 0;
+    const char *p = json;
+    while (*p != '\0') {
+        char c = *p;
+        if (c == '{' || c == '[') {
+            depth++;
+            p++;
+            continue;
+        }
+        if (c == '}' || c == ']') {
+            if (depth > 0) {
+                depth--;
+            }
+            p++;
+            continue;
+        }
+        if (c == '"') {
+            const char *start = p + 1;
+            p = start;
+            while (*p != '\0' && *p != '"') {
+                if (*p == '\\' && p[1] != '\0') {
+                    p += 2;
+                } else {
+                    p++;
+                }
+            }
+            if (*p != '"') {
+                return NULL;
+            }
+            size_t tok_len = (size_t)(p - start);
+            p++;
+            if (depth == 1 && tok_len == key_len && strncmp(start, key, key_len) == 0) {
+                const char *colon = skip_json_ws(p);
+                if (*colon == ':') {
+                    const char *val = skip_json_ws(colon + 1);
+                    if (*val == '[') {
+                        return val + 1;
+                    }
+                    return NULL;
+                }
+            }
+            continue;
+        }
+        p++;
+    }
+    return NULL;
+}
+
+static char *decode_next_json_array_string(const char **cursor) {
+    if (cursor == NULL || *cursor == NULL) {
+        return NULL;
+    }
+    const char *p = skip_json_ws(*cursor);
+    if (*p == ',') {
+        p = skip_json_ws(p + 1);
+    }
+    if (*p != '"') {
+        *cursor = p;
+        return NULL;
+    }
+    p++;
+    GString *out = g_string_new(NULL);
+    while (*p != '\0' && *p != '"') {
+        if (*p == '\\') {
+            p++;
+            if (*p == '\0') {
+                break;
+            }
+            switch (*p) {
+                case '"': g_string_append_c(out, '"'); p++; break;
+                case '\\': g_string_append_c(out, '\\'); p++; break;
+                case '/': g_string_append_c(out, '/'); p++; break;
+                case 'b': g_string_append_c(out, '\b'); p++; break;
+                case 'f': g_string_append_c(out, '\f'); p++; break;
+                case 'n': g_string_append_c(out, '\n'); p++; break;
+                case 'r': g_string_append_c(out, '\r'); p++; break;
+                case 't': g_string_append_c(out, '\t'); p++; break;
+                case 'u': {
+                    if (p[1] && p[2] && p[3] && p[4]) {
+                        int d0 = json_hex_nibble(p[1]);
+                        int d1 = json_hex_nibble(p[2]);
+                        int d2 = json_hex_nibble(p[3]);
+                        int d3 = json_hex_nibble(p[4]);
+                        if (d0 >= 0 && d1 >= 0 && d2 >= 0 && d3 >= 0) {
+                            gunichar cp = (gunichar)((d0 << 12) | (d1 << 8) | (d2 << 4) | d3);
+                            p += 5;
+                            if (cp >= 0xD800u && cp <= 0xDBFFu && p[0] == '\\' && p[1] == 'u'
+                                && p[2] && p[3] && p[4] && p[5]) {
+                                int l0 = json_hex_nibble(p[2]);
+                                int l1 = json_hex_nibble(p[3]);
+                                int l2 = json_hex_nibble(p[4]);
+                                int l3 = json_hex_nibble(p[5]);
+                                if (l0 >= 0 && l1 >= 0 && l2 >= 0 && l3 >= 0) {
+                                    gunichar low = (gunichar)((l0 << 12) | (l1 << 8) | (l2 << 4) | l3);
+                                    if (low >= 0xDC00u && low <= 0xDFFFu) {
+                                        cp = 0x10000u + (((cp - 0xD800u) << 10) | (low - 0xDC00u));
+                                        p += 6;
+                                    }
+                                }
+                            }
+                            g_string_append_unichar(out, cp);
+                            break;
+                        }
+                    }
+                    g_string_append_c(out, *p++);
+                    break;
+                }
+                default:
+                    g_string_append_c(out, *p++);
+                    break;
+            }
+        } else {
+            g_string_append_c(out, *p++);
+        }
+    }
+    if (*p == '"') {
+        p++;
+    }
+    *cursor = p;
+    return g_string_free(out, FALSE);
+}
+
+static bool load_page_into_editor(BrulionAppState *app, const char *page_id) {
+    if (app == NULL || page_id == NULL || page_id[0] == '\0' || app->editor_buffer == NULL) {
+        return false;
+    }
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_page_read(&app->ctrl, page_id, &res);
+    if (st != BRULION_BLOOD_STATUS_OK || res.json == NULL) {
+        brulion_rpc_result_free(&res);
+        return false;
+    }
+    size_t cap = res.len + 1u;
+    char *body = (char *)malloc(cap);
+    if (body == NULL) {
+        brulion_rpc_result_free(&res);
+        return false;
+    }
+    bool ok = brulion_gtk_json_extract_string(res.json, "content", body, cap);
+    if (ok) {
+        app->suppress_editor_dirty = true;
+        gtk_text_buffer_set_text(app->editor_buffer, body, -1);
+        app->suppress_editor_dirty = false;
+        app->editor_dirty = false;
+    }
+    free(body);
+    brulion_rpc_result_free(&res);
+    return ok;
+}
+
+bool brulion_shell_load_first_page(BrulionAppState *app) {
+    if (app == NULL || !app->ctrl.session_open) {
+        return false;
+    }
+    BrulionRpcResult tree;
+    bool loaded = false;
+    if (brulion_gtk_controller_tree_list(&app->ctrl, &tree) == BRULION_BLOOD_STATUS_OK && tree.json != NULL) {
+        const char *cursor = find_top_level_json_array(tree.json, "pages");
+        if (cursor != NULL) {
+            char *first_page = decode_next_json_array_string(&cursor);
+            if (first_page != NULL && first_page[0] != '\0') {
+                loaded = load_page_into_editor(app, first_page);
+            }
+            g_free(first_page);
+        }
+    }
+    brulion_rpc_result_free(&tree);
+
+    if (!loaded) {
+        app->ctrl.active_page_id[0] = '\0';
+        if (app->editor_buffer != NULL) {
+            app->suppress_editor_dirty = true;
+            gtk_text_buffer_set_text(app->editor_buffer, "", -1);
+            app->suppress_editor_dirty = false;
+            app->editor_dirty = false;
+        }
+    }
+    return loaded;
+}
+
+bool brulion_shell_verify_tcb(BrulionAppState *app) {
+    if (app == NULL || !app->ctrl.session_open) {
+        return false;
+    }
+    BrulionRpcResult tcb_detail;
+    bool tcb_ok = brulion_gtk_controller_verify_crypto_tcb(&app->ctrl, &tcb_detail);
+    if (app->tcb_banner != NULL) {
+        if (tcb_ok) {
+            gtk_widget_add_css_class(GTK_WIDGET(app->tcb_banner), "tcb-verified");
+            if (brulion_gtk_controller_rust_ffi_attached(&app->ctrl)) {
+                adw_banner_set_title(
+                    app->tcb_banner,
+                    "Audited Rust FFI active: encryption.* & lock.* routed to libbrulion_platform_ffi (raw Blood fails closed)"
+                );
+                brulion_shell_append_log(app, "Hybrid TCB active: Rust FFI attached, raw Blood fails closed (delegate_rust_ffi)");
+            } else {
+                adw_banner_set_title(
+                    app->tcb_banner,
+                    "E2EE & lock RPCs delegate fail-closed to audited Rust FFI (delegate_rust_ffi)"
+                );
+                brulion_shell_append_log(app, "Crypto TCB verified fail-closed (delegate_rust_ffi)");
+            }
+        } else {
+            gtk_widget_remove_css_class(GTK_WIDGET(app->tcb_banner), "tcb-verified");
+            adw_banner_set_title(
+                app->tcb_banner,
+                "Crypto TCB verification failed — E2EE & lock RPCs unavailable"
+            );
+            brulion_shell_append_log(app, "Crypto TCB verification FAILED");
+        }
+    }
+    brulion_rpc_result_free(&tcb_detail);
+    return tcb_ok;
+}
+
+bool brulion_shell_open_or_create_disk_vault(
+    BrulionAppState *app,
+    const char *vault_path,
+    bool persist_last_vault,
+    BrulionRpcResult *out_res,
+    char *err_buf,
+    size_t err_cap
+) {
+    if (out_res != NULL) {
+        brulion_rpc_result_init(out_res);
+    }
+    if (app == NULL || vault_path == NULL) {
+        set_err_buf(err_buf, err_cap, "Vault path cannot be empty.");
+        return false;
+    }
+
+    char *trimmed = g_strdup(vault_path);
+    g_strstrip(trimmed);
+    if (trimmed[0] == '\0') {
+        g_free(trimmed);
+        set_err_buf(err_buf, err_cap, "Vault path cannot be empty.");
+        return false;
+    }
+
+    bool existed_as_dir = g_file_test(trimmed, G_FILE_TEST_IS_DIR);
+    if (g_file_test(trimmed, G_FILE_TEST_EXISTS) && !existed_as_dir) {
+        set_err_buf(err_buf, err_cap, "Vault path exists and is not a directory.");
+        g_free(trimmed);
+        return false;
+    }
+
+    char *config_dir = brulion_shell_resolve_config_dir();
+    char *data_dir = brulion_shell_resolve_data_dir();
+    if (config_dir == NULL || data_dir == NULL) {
+        set_err_buf(err_buf, err_cap, "Could not resolve XDG config/data directories.");
+        g_free(config_dir);
+        g_free(data_dir);
+        g_free(trimmed);
+        return false;
+    }
+    if (g_mkdir_with_parents(config_dir, 0700) != 0 || g_mkdir_with_parents(data_dir, 0700) != 0) {
+        set_err_buf(err_buf, err_cap, "Failed to create Brulion XDG config/data directories.");
+        g_free(config_dir);
+        g_free(data_dir);
+        g_free(trimmed);
+        return false;
+    }
+
+    if (!existed_as_dir) {
+        if (g_mkdir_with_parents(trimmed, 0700) != 0 || !g_file_test(trimmed, G_FILE_TEST_IS_DIR)) {
+            set_err_buf(err_buf, err_cap, "Failed to create vault directory on disk.");
+            g_free(config_dir);
+            g_free(data_dir);
+            g_free(trimmed);
+            return false;
+        }
+    }
+
+    /* Transition cleanly from an in-memory session to a persistent disk session before opening. */
+    if (!app->ctrl.session_open || !app->ctrl.is_disk_session) {
+        uint32_t open_st = brulion_gtk_controller_open_disk(&app->ctrl, config_dir, data_dir);
+        if (open_st != BRULION_BLOOD_STATUS_OK) {
+            set_err_buf(err_buf, err_cap, "Failed to open disk-backed Blood session.");
+            g_free(config_dir);
+            g_free(data_dir);
+            g_free(trimmed);
+            return false;
+        }
+        app->use_memory_session = false;
+        (void)brulion_shell_verify_tcb(app);
+    }
+
+    BrulionRpcResult res;
+    brulion_rpc_result_init(&res);
+    uint32_t st = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+    bool need_create = !existed_as_dir;
+
+    if (existed_as_dir) {
+        st = brulion_gtk_controller_vault_open(&app->ctrl, trimmed, &res);
+        if (st == BRULION_BLOOD_STATUS_RPC_ERROR
+            && res.json != NULL
+            && strstr(res.json, "vault_not_found") != NULL) {
+            brulion_rpc_result_free(&res);
+            need_create = true;
+        }
+    }
+
+    if (need_create) {
+        if (g_mkdir_with_parents(trimmed, 0700) != 0 || !g_file_test(trimmed, G_FILE_TEST_IS_DIR)) {
+            set_err_buf(err_buf, err_cap, "Failed to create vault directory on disk.");
+            brulion_rpc_result_free(&res);
+            g_free(config_dir);
+            g_free(data_dir);
+            g_free(trimmed);
+            return false;
+        }
+        st = brulion_gtk_controller_vault_create(&app->ctrl, trimmed, &res);
+    }
+
+    bool ok = (st == BRULION_BLOOD_STATUS_OK)
+        && (res.json != NULL)
+        && (strstr(res.json, "\"open\":true") != NULL)
+        && g_file_test(trimmed, G_FILE_TEST_IS_DIR);
+
+    if (!ok) {
+        if (res.json != NULL && res.json[0] != '\0') {
+            set_err_buf(err_buf, err_cap, res.json);
+        } else {
+            set_err_buf(err_buf, err_cap, "Failed to open or create vault on disk.");
+        }
+        if (out_res != NULL) {
+            *out_res = res;
+        } else {
+            brulion_rpc_result_free(&res);
+        }
+        g_free(config_dir);
+        g_free(data_dir);
+        g_free(trimmed);
+        return false;
+    }
+
+    if (persist_last_vault && !brulion_shell_save_last_vault_path(config_dir, trimmed, err_buf, err_cap)) {
+        if (out_res != NULL) {
+            *out_res = res;
+        } else {
+            brulion_rpc_result_free(&res);
+        }
+        g_free(config_dir);
+        g_free(data_dir);
+        g_free(trimmed);
+        return false;
+    }
+
+    brulion_gtk_controller_clear_host_error(&app->ctrl);
+    brulion_shell_update_host_banner(app);
+    (void)brulion_shell_load_first_page(app);
+    brulion_shell_refresh_tree(app);
+    brulion_shell_drain_events(app);
+
+    if (out_res != NULL) {
+        *out_res = res;
+    } else {
+        brulion_rpc_result_free(&res);
+    }
+    g_free(config_dir);
+    g_free(data_dir);
+    g_free(trimmed);
+    return true;
+}
+
 static void on_tree_row_activated(GtkListBox *box, GtkListBoxRow *row, gpointer user_data) {
     (void)box;
     BrulionAppState *app = (BrulionAppState *)user_data;
@@ -167,21 +662,9 @@ static void on_tree_row_activated(GtkListBox *box, GtkListBoxRow *row, gpointer 
     if (page_id == NULL) {
         return;
     }
-    BrulionRpcResult res;
-    if (brulion_gtk_controller_page_read(&app->ctrl, page_id, &res) == BRULION_BLOOD_STATUS_OK
-        && res.json != NULL) {
-        char body[8192];
-        const char *text_to_show = res.json;
-        if (brulion_gtk_json_extract_string(res.json, "content", body, sizeof(body))) {
-            text_to_show = body;
-        }
-        app->suppress_editor_dirty = true;
-        gtk_text_buffer_set_text(app->editor_buffer, text_to_show, -1);
-        app->suppress_editor_dirty = false;
-        app->editor_dirty = false;
+    if (load_page_into_editor(app, page_id)) {
         (void)brulion_shell_navigate(app, "page");
     }
-    brulion_rpc_result_free(&res);
 }
 
 void brulion_shell_refresh_tree(BrulionAppState *app) {
@@ -196,22 +679,39 @@ void brulion_shell_refresh_tree(BrulionAppState *app) {
     }
 
     BrulionRpcResult tree;
+    int appended = 0;
     if (brulion_gtk_controller_tree_list(&app->ctrl, &tree) == BRULION_BLOOD_STATUS_OK && tree.json != NULL) {
-        GtkWidget *row_lbl = gtk_label_new(tree.json);
-        gtk_label_set_wrap(GTK_LABEL(row_lbl), TRUE);
-        gtk_label_set_xalign(GTK_LABEL(row_lbl), 0.0f);
-        gtk_widget_add_css_class(row_lbl, "brulion-mono");
+        const char *cursor = find_top_level_json_array(tree.json, "pages");
+        if (cursor != NULL) {
+            for (;;) {
+                char *page_path = decode_next_json_array_string(&cursor);
+                if (page_path == NULL) {
+                    break;
+                }
+                GtkWidget *row_lbl = gtk_label_new(page_path);
+                gtk_label_set_wrap(GTK_LABEL(row_lbl), TRUE);
+                gtk_label_set_xalign(GTK_LABEL(row_lbl), 0.0f);
+                gtk_widget_add_css_class(row_lbl, "brulion-mono");
 
-        GtkListBoxRow *row = GTK_LIST_BOX_ROW(gtk_list_box_row_new());
-        gtk_list_box_row_set_child(row, row_lbl);
-        if (app->ctrl.active_page_id[0] != '\0') {
-            g_object_set_data_full(
-                G_OBJECT(row),
-                "brulion-page-id",
-                g_strdup(app->ctrl.active_page_id),
-                g_free
-            );
+                GtkListBoxRow *row = GTK_LIST_BOX_ROW(gtk_list_box_row_new());
+                gtk_list_box_row_set_child(row, row_lbl);
+                g_object_set_data_full(
+                    G_OBJECT(row),
+                    "brulion-page-id",
+                    page_path,
+                    g_free
+                );
+                gtk_list_box_append(app->page_list, GTK_WIDGET(row));
+                appended++;
+            }
         }
+    }
+    if (appended == 0) {
+        GtkWidget *empty_lbl = gtk_label_new("No notes yet");
+        gtk_label_set_xalign(GTK_LABEL(empty_lbl), 0.0f);
+        gtk_widget_add_css_class(empty_lbl, "dim-label");
+        GtkListBoxRow *row = GTK_LIST_BOX_ROW(gtk_list_box_row_new());
+        gtk_list_box_row_set_child(row, empty_lbl);
         gtk_list_box_append(app->page_list, GTK_WIDGET(row));
     }
     brulion_rpc_result_free(&tree);
@@ -1010,48 +1510,83 @@ void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
     adw_application_window_add_breakpoint(app->window, compact_bp);
 
     /* Bootstrap live Blood session & verify fail-closed Rust Crypto TCB */
-    if (brulion_gtk_controller_open_memory(&app->ctrl) == BRULION_BLOOD_STATUS_OK) {
-        if (app->seed_vault_on_activate) {
-            BrulionRpcResult r;
-            (void)brulion_gtk_controller_vault_create(&app->ctrl, "/brulion-gtk4", &r);
-            brulion_rpc_result_free(&r);
-
-            const char *seed =
-                "# Brulion GTK4\n\n"
-                "- [ ] Review Nocny 2 (#000000 / #ff7a66) & Papier 2 (#fbfcfd / #b8461c)\n"
-                "- [ ] Sprawdzić polskie znaki: ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ\n";
-            (void)brulion_gtk_controller_page_create(&app->ctrl, "Welcome.md", seed, &r);
-            brulion_rpc_result_free(&r);
-
-            app->suppress_editor_dirty = true;
-            gtk_text_buffer_set_text(app->editor_buffer, seed, -1);
-            app->suppress_editor_dirty = false;
-            app->editor_dirty = false;
+    bool use_memory = app->use_memory_session;
+    if (!use_memory) {
+        const char *mem_env = g_getenv("BRULION_GTK4_MEMORY_SESSION");
+        if (mem_env != NULL && (strcmp(mem_env, "1") == 0 || g_ascii_strcasecmp(mem_env, "true") == 0)) {
+            use_memory = true;
         }
+    }
 
-        BrulionRpcResult tcb_detail;
-        bool tcb_ok = brulion_gtk_controller_verify_crypto_tcb(&app->ctrl, &tcb_detail);
-        if (tcb_ok) {
-            gtk_widget_add_css_class(GTK_WIDGET(app->tcb_banner), "tcb-verified");
-            if (brulion_gtk_controller_rust_ffi_attached(&app->ctrl)) {
-                adw_banner_set_title(
-                    app->tcb_banner,
-                    "Audited Rust FFI active: encryption.* & lock.* routed to libbrulion_platform_ffi (raw Blood fails closed)"
-                );
-                brulion_shell_append_log(app, "Hybrid TCB active: Rust FFI attached, raw Blood fails closed (delegate_rust_ffi)");
-            } else {
-                brulion_shell_append_log(app, "Crypto TCB verified fail-closed (delegate_rust_ffi)");
+    const char *startup_status = "Ready";
+    if (use_memory) {
+        if (brulion_gtk_controller_open_memory(&app->ctrl) == BRULION_BLOOD_STATUS_OK) {
+            if (app->seed_vault_on_activate) {
+                BrulionRpcResult r;
+                (void)brulion_gtk_controller_vault_create(&app->ctrl, "/brulion-gtk4", &r);
+                brulion_rpc_result_free(&r);
+
+                const char *seed =
+                    "# Brulion GTK4\n\n"
+                    "- [ ] Review Nocny 2 (#000000 / #ff7a66) & Papier 2 (#fbfcfd / #b8461c)\n"
+                    "- [ ] Sprawdzić polskie znaki: ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ\n";
+                (void)brulion_gtk_controller_page_create(&app->ctrl, "Welcome.md", seed, &r);
+                brulion_rpc_result_free(&r);
+
+                app->suppress_editor_dirty = true;
+                gtk_text_buffer_set_text(app->editor_buffer, seed, -1);
+                app->suppress_editor_dirty = false;
+                app->editor_dirty = false;
+            }
+            (void)brulion_shell_verify_tcb(app);
+            brulion_shell_refresh_tree(app);
+            brulion_shell_drain_events(app);
+        } else {
+            startup_status = "Session error";
+            record_shell_host_error(app, "session_open_failed", "Failed to open in-memory Blood session.");
+        }
+    } else {
+        char *config_dir = brulion_shell_resolve_config_dir();
+        char *data_dir = brulion_shell_resolve_data_dir();
+        char *vault_path = brulion_shell_resolve_initial_vault_path(config_dir, data_dir);
+        char err_buf[512];
+        err_buf[0] = '\0';
+
+        if (config_dir == NULL || data_dir == NULL || vault_path == NULL) {
+            startup_status = "Disk path error";
+            record_shell_host_error(app, "xdg_path_error", "Could not resolve XDG config/data/vault directories.");
+        } else if (!brulion_shell_open_or_create_disk_vault(app, vault_path, false, NULL, err_buf, sizeof(err_buf))) {
+            startup_status = "Vault error";
+            record_shell_host_error(app, "disk_vault_error", err_buf[0] != '\0' ? err_buf : "Failed to open disk vault.");
+        } else {
+            /* Only seed Welcome.md into a brand-new empty vault; never overwrite existing notes. */
+            if (app->ctrl.active_page_id[0] == '\0' && app->seed_vault_on_activate) {
+                const char *seed =
+                    "# Brulion GTK4\n\n"
+                    "- [ ] Review Nocny 2 (#000000 / #ff7a66) & Papier 2 (#fbfcfd / #b8461c)\n"
+                    "- [ ] Sprawdzić polskie znaki: ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ\n";
+                BrulionRpcResult r;
+                if (brulion_gtk_controller_page_create(&app->ctrl, "Welcome.md", seed, &r)
+                    == BRULION_BLOOD_STATUS_OK) {
+                    app->suppress_editor_dirty = true;
+                    gtk_text_buffer_set_text(app->editor_buffer, seed, -1);
+                    app->suppress_editor_dirty = false;
+                    app->editor_dirty = false;
+                }
+                brulion_rpc_result_free(&r);
+                brulion_shell_refresh_tree(app);
+                brulion_shell_drain_events(app);
             }
         }
-        brulion_rpc_result_free(&tcb_detail);
 
-        brulion_shell_refresh_tree(app);
-        brulion_shell_drain_events(app);
+        g_free(vault_path);
+        g_free(data_dir);
+        g_free(config_dir);
     }
 
     (void)brulion_shell_navigate(app, "page");
     brulion_shell_apply_theme(app, true);
-    brulion_shell_update_status_bar(app, "Ready");
+    brulion_shell_update_status_bar(app, startup_status);
 }
 
 void brulion_shell_shutdown(BrulionAppState *app) {
