@@ -123,6 +123,28 @@ BrulionStatus brulion_session_rpc_call(
 );
 
 /**
+ * Executes one audited native `HostEffect` operation against `session`.
+ *
+ * - `effect_kind_ptr`/`effect_kind_len` names one of the canonical host-effect boundaries
+ *   (`host_sandbox_vm_required`, `host_pdf_codec_required`, `host_image_codec_required`,
+ *   `host_tls_required`, `host_process_runtime_required`, `host_os_adapter_required`,
+ *   `host_pty_required`, `host_stt_runtime_required`, `host_llm_provider_required`,
+ *   `delegate_rust_ffi`).
+ * - `payload_json_ptr == NULL && payload_json_len == 0` is treated as JSON `{}`.
+ * - On `BRULION_STATUS_OK`, `*out_response_json` holds the JSON result object.
+ * - On `BRULION_STATUS_RPC_ERROR`, `*out_response_json` holds `{"code":"...","message":"..."}`.
+ * - Sensitive operations are refused with `{"code":"app_locked",...}` while App Lock is active.
+ */
+BrulionStatus brulion_session_host_effect(
+    BrulionSession *session,
+    const uint8_t *effect_kind_ptr,
+    size_t effect_kind_len,
+    const uint8_t *payload_json_ptr,
+    size_t payload_json_len,
+    BrulionBytes *out_response_json
+);
+
+/**
  * Drains buffered `HostEvent` items as a JSON array (`[...]`) into `*out_events_json`.
  * Used when no push callback is installed (or for events queued before installing one).
  */

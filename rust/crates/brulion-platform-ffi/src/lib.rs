@@ -26,6 +26,7 @@ use brulion_app_host::{
 };
 use brulion_app_shell::PlatformKind;
 
+pub mod executors;
 pub mod header;
 
 pub use header::{C_HEADER_PATH, EXPORTED_SYMBOLS, render_c_header};
@@ -482,6 +483,90 @@ pub unsafe extern "C" fn brulion_session_rpc_call(
             }
             Err(rpc_err) => {
                 let err_json = match serde_json::to_string(&rpc_err) {
+                    Ok(s) => s,
+                    Err(_) => return BRULION_STATUS_INTERNAL_ERROR,
+                };
+                // SAFETY: `out_response_json` was verified non-null above.
+                match unsafe { write_out(out_response_json, BrulionBytes::from_string(err_json)) } {
+                    Ok(()) => BRULION_STATUS_RPC_ERROR,
+                    Err(status) => status,
+                }
+            }
+        }
+    })
+}
+
+/// Executes one audited native `HostEffect` operation against `session`.
+///
+/// # Safety
+/// `session` must be null or a live handle; `effect_kind_ptr`/`payload_json_ptr` must be valid
+/// readable slices for their lengths (or `(NULL, 0)` for payload); `out_response_json` must be
+/// null or a valid writable pointer.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn brulion_session_host_effect(
+    session: *mut BrulionSession,
+    effect_kind_ptr: *const u8,
+    effect_kind_len: usize,
+    payload_json_ptr: *const u8,
+    payload_json_len: usize,
+    out_response_json: *mut BrulionBytes,
+) -> BrulionStatus {
+    guard_status(|| {
+        if session.is_null() || out_response_json.is_null() {
+            return BRULION_STATUS_INVALID_ARGUMENT;
+        }
+        // Always initialize the out-parameter so callers can unconditionally call
+        // `brulion_bytes_free` even on error paths.
+        // SAFETY: `out_response_json` was verified non-null and caller guarantees writability.
+        if let Err(status) = unsafe { write_out(out_response_json, BrulionBytes::empty()) } {
+            return status;
+        }
+
+        // SAFETY: C caller supplies a valid UTF-8 effect kind slice.
+        let effect_kind = match unsafe { read_required_utf8(effect_kind_ptr, effect_kind_len) } {
+            Ok(s) if !s.is_empty() => s,
+            Ok(_) => return BRULION_STATUS_INVALID_ARGUMENT,
+            Err(status) => return status,
+        };
+        // SAFETY: C caller supplies a valid optional UTF-8 JSON slice or `(NULL, 0)`.
+        let payload_json = match unsafe { read_optional_utf8(payload_json_ptr, payload_json_len) } {
+            Ok(Some(s)) => s,
+            Ok(None) => "",
+            Err(status) => return status,
+        };
+
+        // Snapshot session state while holding the lock, then release it before invoking
+        // potentially blocking TLS or git subprocess executors.
+        // SAFETY: `session` was verified non-null and remains alive for the duration of this call.
+        let session_ref = unsafe { &*session };
+        let ctx = {
+            let runtime = session_ref
+                .runtime
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            executors::SessionContext {
+                locked: runtime.shell().is_locked(),
+                active_vault_path: runtime.shell().active_vault_path().map(str::to_owned),
+                config_dir: runtime.directories().config_dir.clone(),
+                data_dir: runtime.directories().data_dir.clone(),
+            }
+        };
+
+        match executors::execute_host_effect(effect_kind, payload_json, &ctx) {
+            Ok(value) => {
+                let json = match serde_json::to_string(&value) {
+                    Ok(s) => s,
+                    Err(_) => return BRULION_STATUS_INTERNAL_ERROR,
+                };
+                // SAFETY: `out_response_json` was verified non-null above.
+                match unsafe { write_out(out_response_json, BrulionBytes::from_string(json)) } {
+                    Ok(()) => BRULION_STATUS_OK,
+                    Err(status) => status,
+                }
+            }
+            Err(err) => {
+                let err_json = match serde_json::to_string(&err) {
                     Ok(s) => s,
                     Err(_) => return BRULION_STATUS_INTERNAL_ERROR,
                 };

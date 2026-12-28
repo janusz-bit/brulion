@@ -111,6 +111,8 @@ brulion-app-host = { path = "crates/brulion-app-host" }
 brulion-app-shell = { path = "crates/brulion-app-shell" }
 brulion-platform-ffi = { path = "crates/brulion-platform-ffi" }
 brulion-applock = { path = "crates/brulion-applock" }
+brulion-docscan = { path = "crates/brulion-docscan" }
+brulion-gitcli = { path = "crates/brulion-gitcli" }
 brulion-tailscale = { path = "crates/brulion-tailscale" }
 brulion-uilayout = { path = "crates/brulion-uilayout" }
 brulion-vim = { path = "crates/brulion-vim" }
