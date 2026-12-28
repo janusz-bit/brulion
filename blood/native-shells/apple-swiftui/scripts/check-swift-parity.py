@@ -20,6 +20,8 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+REPO_ROOT = ROOT.parent.parent.parent
+MACOS_PACK_SCRIPT = REPO_ROOT / "scripts" / "native-macos-pack.sh"
 HEADER = ROOT / "Sources" / "CBrulionFFI" / "brulion_blood_ffi.h"
 RUST_HEADER = ROOT / "Sources" / "CBrulionFFI" / "brulion_rust_abi.h"
 SOURCES_DIR = ROOT / "Sources" / "BrulionApp"
@@ -122,6 +124,7 @@ RUST_FFI_SYMBOLS = [
     "brulion_session_new",
     "brulion_session_free",
     "brulion_session_rpc_call",
+    "brulion_session_host_effect",
 ]
 
 STUB_PATTERNS = [
@@ -177,6 +180,10 @@ def check_c_header() -> list[str]:
         rust_hdr_text = RUST_HEADER.read_text(encoding="utf-8")
         if "typedef struct BrulionBytes" not in rust_hdr_text:
             errors.append("brulion_rust_abi.h missing typedef struct BrulionBytes")
+        if "brulion_session_host_effect" not in rust_hdr_text:
+            errors.append("brulion_rust_abi.h missing brulion_session_host_effect declaration")
+        if "BrulionSessionHostEffectFn" not in rust_hdr_text:
+            errors.append("brulion_rust_abi.h missing BrulionSessionHostEffectFn typedef")
         if re.search(r"\bextern\s+(?!\"C\")", rust_hdr_text):
             errors.append(
                 "brulion_rust_abi.h must not declare linked extern functions (use dlopen/dlsym)"
@@ -402,18 +409,77 @@ def check_hybrid_router(test_text: str) -> list[str]:
     if "defer" not in router_text or "bytesFreeFn(" not in router_text:
         errors.append("BrulionHybridRouter.swift must release BrulionBytes via defer + brulion_bytes_free")
 
-    # Ensure ViewModel accepts optional hybridRouter.
+    for token in (
+        "hostEffectRaw(",
+        "discoverBundledRustLibraryPath(",
+        "../Frameworks/libbrulion_platform_ffi.dylib",
+        "Bundle.main.executableURL",
+        "CommandLine.arguments",
+    ):
+        if token not in router_text:
+            errors.append(f"BrulionHybridRouter.swift missing required token: {token}")
+
+    # Ensure ViewModel accepts optional hybridRouter and forwards HostEffects.
     vm_text = (SOURCES_DIR / "BrulionViewModel.swift").read_text(encoding="utf-8")
     if "BrulionHybridRouter" not in vm_text:
         errors.append("BrulionViewModel.swift is not wired to BrulionHybridRouter")
+    for vm_token in ("hostEffectRaw(", "callHostEffect("):
+        if vm_token not in vm_text:
+            errors.append(f"BrulionViewModel.swift missing HostEffect wiring: {vm_token}")
 
+    for test_token in (
+        "testHostEffectFailClosedAndBundleAutoDiscovery",
+        "testHybridRouterLiveHostEffects",
+        "testVoiceOverAccessibilityIdentifiersAndPolishUtf8",
+    ):
+        if test_token not in test_text:
+            errors.append(f"BrulionAppParityTests.swift missing test method: {test_token}")
+
+    return errors
+
+
+def check_macos_pack_script() -> list[str]:
+    """Verifies scripts/native-macos-pack.sh exists, is executable, passes bash -n, and preserves packaging invariants."""
+    errors: list[str] = []
+    if not MACOS_PACK_SCRIPT.is_file():
+        return [f"Missing macOS packaging script: {MACOS_PACK_SCRIPT}"]
+    if not (MACOS_PACK_SCRIPT.stat().st_mode & 0o111):
+        errors.append(f"scripts/native-macos-pack.sh is not executable")
+
+    res = subprocess.run(
+        ["bash", "-n", str(MACOS_PACK_SCRIPT)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        errors.append(f"bash -n scripts/native-macos-pack.sh failed:\n{res.stderr.strip()}")
+
+    script_text = MACOS_PACK_SCRIPT.read_text(encoding="utf-8")
+    required_tokens = [
+        "io.github.januszbit.brulion",
+        "CFBundleShortVersionString",
+        "install_name_tool",
+        "hdiutil create",
+        "Brulion-Native-",
+        "brulion-native-",
+        "BRULION_BLOOD_LIB",
+        "BRULION_RUST_FFI_LIB",
+        "--out",
+        "--version",
+    ]
+    for token in required_tokens:
+        if token not in script_text:
+            errors.append(f"scripts/native-macos-pack.sh missing required token: {token}")
+    if not re.search(r"(Contents|\$\{?contents_dir\}?)/Frameworks", script_text):
+        errors.append("scripts/native-macos-pack.sh must bundle dylib inside Contents/Frameworks")
     return errors
 
 
 def main() -> int:
     errors: list[str] = []
 
-    print("==> [1/7] Checking C11 ABI headers with clang -std=c11 -Wall -Wextra -Werror -Wpedantic...")
+    print("==> [1/8] Checking C11 ABI headers with clang -std=c11 -Wall -Wextra -Werror -Wpedantic...")
     errors.extend(check_c_header())
 
     swift_sources = sorted(SOURCES_DIR.rglob("*.swift"))
@@ -426,14 +492,14 @@ def main() -> int:
     bridge_text = BRIDGE.read_text(encoding="utf-8")
     package_text = PACKAGE.read_text(encoding="utf-8")
 
-    print("==> [2/7] Verifying all 13 brulion_blood_* C11 ABI symbols...")
+    print("==> [2/8] Verifying all 13 brulion_blood_* C11 ABI symbols...")
     for sym in CABI_SYMBOLS:
         if sym not in header_text:
             errors.append(f"Header missing C11 ABI symbol: {sym}")
         if sym not in bridge_text:
             errors.append(f"BrulionFFIBridge.swift missing reference to C11 ABI symbol: {sym}")
 
-    print("==> [3/7] Verifying 21 destinations, 20 settings sections, and 6 auxiliary views...")
+    print("==> [3/8] Verifying 21 destinations, 20 settings sections, and 6 auxiliary views...")
     dest_file = SOURCES_DIR / "BrulionDestinations.swift"
     dest_text = dest_file.read_text(encoding="utf-8") if dest_file.is_file() else ""
     for dest in DESTINATIONS:
@@ -465,11 +531,11 @@ def main() -> int:
     if "BrulionAppTests" not in package_text:
         errors.append("Package.swift missing BrulionAppTests target")
 
-    print("==> [4/7] Checking Swift delimiter balance across all .swift files...")
+    print("==> [4/8] Checking Swift delimiter balance across all .swift files...")
     for path in all_swift:
         errors.extend(check_delimiters_exact(path, path.read_text(encoding="utf-8")))
 
-    print("==> [5/7] Checking for fake stubs and dangling UnsafePointer(& expressions...")
+    print("==> [5/8] Checking for fake stubs and dangling UnsafePointer(& expressions...")
     for path in swift_sources:
         text = path.read_text(encoding="utf-8")
         for pat in STUB_PATTERNS:
@@ -477,12 +543,15 @@ def main() -> int:
             if m:
                 errors.append(f"{path.name}: forbidden pattern '{m.group(0)}'")
 
-    print("==> [6/7] Checking #if os(macOS) / #if os(iOS) guards for platform-specific APIs...")
+    print("==> [6/8] Checking #if os(macOS) / #if os(iOS) guards for platform-specific APIs...")
     for path in swift_sources:
         errors.extend(check_platform_guards(path, path.read_text(encoding="utf-8")))
 
-    print("==> [7/7] Verifying BrulionHybridRouter.swift crypto TCB routing & dlopen/dlclose ABI guards...")
+    print("==> [7/8] Verifying BrulionHybridRouter.swift crypto TCB, HostEffect & dlopen/dlclose ABI guards...")
     errors.extend(check_hybrid_router(test_text))
+
+    print("==> [8/8] Verifying scripts/native-macos-pack.sh syntax & packaging invariants...")
+    errors.extend(check_macos_pack_script())
 
     if errors:
         print(f"\nFAIL: {len(errors)} parity check failure(s):", file=sys.stderr)
@@ -492,9 +561,11 @@ def main() -> int:
 
     print(
         f"PASS: Apple SwiftUI parity check passed "
-        f"(13 Blood ABI symbols, {len(RUST_CRYPTO_METHODS)} Rust crypto RPCs, "
+        f"(13 Blood ABI symbols, {len(RUST_FFI_SYMBOLS)} Rust FFI symbols, "
+        f"{len(RUST_CRYPTO_METHODS)} Rust crypto RPCs, "
         f"{len(DESTINATIONS)} destinations, {len(SETTINGS_SECTIONS)} settings sections, "
-        f"{len(AUXILIARY_VIEWS)} auxiliary views, {len(all_swift)} Swift files checked)"
+        f"{len(AUXILIARY_VIEWS)} auxiliary views, {len(all_swift)} Swift files checked, "
+        f"native-macos-pack.sh bash -n OK)"
     )
     return 0
 

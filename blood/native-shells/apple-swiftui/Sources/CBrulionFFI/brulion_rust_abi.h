@@ -19,12 +19,34 @@ extern "C" {
 /** Expected C ABI version returned by `brulion_ffi_abi_version()`. */
 #define BRULION_RUST_FFI_ABI_VERSION 1u
 
+/** Canonical dynamic symbol name for audited native `HostEffect` dispatch. */
+#define BRULION_RUST_FFI_SYMBOL_HOST_EFFECT "brulion_session_host_effect"
+
 /** Heap-allocated UTF-8 byte buffer owned by the caller until `brulion_bytes_free`. */
 typedef struct BrulionBytes {
     uint8_t *ptr;
     size_t len;
     size_t cap;
 } BrulionBytes;
+
+/**
+ * Dynamic `dlsym` function-pointer signature for `brulion_session_host_effect`
+ * matching `contracts/brulion_ffi.h`.
+ *
+ * - `session` is an opaque `BrulionSession *` from `brulion_session_new[_memory]`.
+ * - `payload_json_ptr == NULL && payload_json_len == 0` is treated as JSON `{}`.
+ * - Caller must unconditionally release `*out_response_json` via `brulion_bytes_free`.
+ * - Sensitive operations return `BRULION_STATUS_RPC_ERROR` with `{"code":"app_locked",...}`
+ *   while App Lock is active.
+ */
+typedef uint32_t (*BrulionSessionHostEffectFn)(
+    void *session,
+    const uint8_t *effect_kind_ptr,
+    size_t effect_kind_len,
+    const uint8_t *payload_json_ptr,
+    size_t payload_json_len,
+    BrulionBytes *out_response_json
+);
 
 #ifdef __cplusplus
 }

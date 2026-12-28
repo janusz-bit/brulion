@@ -70,6 +70,14 @@ private typealias BrulionSessionRpcCallFn = @convention(c) (
     Int,
     UnsafeMutablePointer<BrulionBytes>?
 ) -> UInt32
+private typealias BrulionSessionHostEffectCFn = @convention(c) (
+    OpaquePointer?,
+    UnsafePointer<UInt8>?,
+    Int,
+    UnsafePointer<UInt8>?,
+    Int,
+    UnsafeMutablePointer<BrulionBytes>?
+) -> UInt32
 
 /// RAII wrapper owning a `dlopen` handle and an optional `BrulionSession *` from
 /// `libbrulion_platform_ffi.{dylib,so}`. Frees the session BEFORE calling `dlclose`.
@@ -80,6 +88,7 @@ private final class RustFfiRuntime {
     private let sessionFreeFn: BrulionSessionFreeFn
     private var session: OpaquePointer?
     private let sessionRpcCallFn: BrulionSessionRpcCallFn
+    private let sessionHostEffectFn: BrulionSessionHostEffectCFn
 
     let libraryPath: String
     let abiVersion: UInt32
@@ -119,6 +128,9 @@ private final class RustFfiRuntime {
         guard let rpcCallSym = dlsym(handle, "brulion_session_rpc_call") else {
             throw BrulionHybridRouterError.missingSymbol("brulion_session_rpc_call")
         }
+        guard let hostEffectSym = dlsym(handle, "brulion_session_host_effect") else {
+            throw BrulionHybridRouterError.missingSymbol("brulion_session_host_effect")
+        }
 
         let resolvedAbi = unsafeBitCast(abiSym, to: BrulionFfiAbiVersionFn.self)
         let resolvedFreeBytes = unsafeBitCast(freeBytesSym, to: BrulionBytesFreeFn.self)
@@ -126,6 +138,7 @@ private final class RustFfiRuntime {
         let resolvedNewDisk = unsafeBitCast(newDiskSym, to: BrulionSessionNewFn.self)
         let resolvedFreeSess = unsafeBitCast(freeSessSym, to: BrulionSessionFreeFn.self)
         let resolvedRpcCall = unsafeBitCast(rpcCallSym, to: BrulionSessionRpcCallFn.self)
+        let resolvedHostEffect = unsafeBitCast(hostEffectSym, to: BrulionSessionHostEffectCFn.self)
 
         let expectedAbi = UInt32(BRULION_RUST_FFI_ABI_VERSION)
         let actualAbi = resolvedAbi()
@@ -163,6 +176,7 @@ private final class RustFfiRuntime {
         self.bytesFreeFn = resolvedFreeBytes
         self.sessionFreeFn = resolvedFreeSess
         self.sessionRpcCallFn = resolvedRpcCall
+        self.sessionHostEffectFn = resolvedHostEffect
         self.session = validSession
         self.libraryPath = libraryPath
         self.abiVersion = actualAbi
@@ -194,28 +208,54 @@ private final class RustFfiRuntime {
     }
 
     func rpcCall(method: String, paramsJson: String) throws -> BrulionRpcResponse {
+        try invokeByteSliceCall(
+            first: method,
+            second: paramsJson.isEmpty ? "{}" : paramsJson,
+            call: sessionRpcCallFn
+        )
+    }
+
+    func hostEffect(effectKind: String, payloadJson: String) throws -> BrulionRpcResponse {
+        try invokeByteSliceCall(
+            first: effectKind,
+            second: payloadJson.isEmpty ? "{}" : payloadJson,
+            call: sessionHostEffectFn
+        )
+    }
+
+    private func invokeByteSliceCall(
+        first: String,
+        second: String,
+        call: @convention(c) (
+            OpaquePointer?,
+            UnsafePointer<UInt8>?,
+            Int,
+            UnsafePointer<UInt8>?,
+            Int,
+            UnsafeMutablePointer<BrulionBytes>?
+        ) -> UInt32
+    ) throws -> BrulionRpcResponse {
         stateLock.lock()
         defer { stateLock.unlock() }
         guard let sess = session else {
             throw BrulionHybridRouterError.rustSessionClosed
         }
-        let methodBytes = Array(method.utf8)
-        let effectiveParams = paramsJson.isEmpty ? "{}" : paramsJson
-        let paramsBytes = Array(effectiveParams.utf8)
+        let firstBytes = Array(first.utf8)
+        let secondBytes = Array(second.utf8)
 
         var outBytes = BrulionBytes(ptr: nil, len: 0, cap: 0)
         defer {
             bytesFreeFn(outBytes)
         }
 
-        let rawStatus: UInt32 = methodBytes.withUnsafeBufferPointer { mBuf in
-            paramsBytes.withUnsafeBufferPointer { pBuf in
-                sessionRpcCallFn(
+        let rawStatus: UInt32 = firstBytes.withUnsafeBufferPointer { fBuf in
+            secondBytes.withUnsafeBufferPointer { sBuf in
+                call(
                     sess,
-                    mBuf.baseAddress,
-                    mBuf.count,
-                    pBuf.baseAddress,
-                    pBuf.count,
+                    fBuf.baseAddress,
+                    fBuf.count,
+                    sBuf.baseAddress,
+                    sBuf.count,
                     &outBytes
                 )
             }
@@ -248,6 +288,8 @@ private final class RustFfiRuntime {
 ///   succeed cleanly when only `libbrulion_blood.a` is present.
 public final class BrulionHybridRouter: @unchecked Sendable {
     public static let rustLibEnvVar = "BRULION_RUST_FFI_LIB"
+    /// Relative bundle location inside `Brulion.app/Contents/MacOS/BrulionApp`.
+    public static let bundledRustLibRelativePath = "../Frameworks/libbrulion_platform_ffi.dylib"
     /// Matches `BRULION_HYBRID_MAX_PAYLOAD_BYTES` (4 MiB) in the C hybrid adapter.
     public static let maxCryptoPayloadBytes = 4 * 1024 * 1024
 
@@ -265,6 +307,20 @@ public final class BrulionHybridRouter: @unchecked Sendable {
         "lock.lock",
         "lock.configure",
         "lock.activity",
+    ]
+
+    /// All 10 canonical `HostEffect` boundaries documented in `contracts/brulion_ffi.h`.
+    public static let canonicalHostEffectKinds: [String] = [
+        "host_sandbox_vm_required",
+        "host_pdf_codec_required",
+        "host_image_codec_required",
+        "host_tls_required",
+        "host_process_runtime_required",
+        "host_os_adapter_required",
+        "host_pty_required",
+        "host_stt_runtime_required",
+        "host_llm_provider_required",
+        "delegate_rust_ffi",
     ]
 
     private let lock = NSLock()
@@ -300,22 +356,81 @@ public final class BrulionHybridRouter: @unchecked Sendable {
         return BrulionHybridRouter(bloodBridge: bloodBridge, rustRuntime: runtime)
     }
 
+    /// Auto-discovers `../Frameworks/libbrulion_platform_ffi.dylib` relative to
+    /// `Bundle.main.executableURL` (primary) or `CommandLine.arguments[0]` (fallback).
+    public static func discoverBundledRustLibraryPath(
+        executableURL: URL? = Bundle.main.executableURL,
+        argv0: String? = CommandLine.arguments.first,
+        fileManager: FileManager = .default
+    ) -> String? {
+        var candidates: [URL] = []
+        if let executableURL {
+            candidates.append(bundledCandidate(forExecutable: executableURL))
+        }
+        if let argv0, !argv0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let trimmed = argv0.trimmingCharacters(in: .whitespacesAndNewlines)
+            let execURL: URL
+            if trimmed.hasPrefix("/") {
+                execURL = URL(fileURLWithPath: trimmed)
+            } else {
+                let cwdURL = URL(fileURLWithPath: fileManager.currentDirectoryPath, isDirectory: true)
+                execURL = cwdURL.appendingPathComponent(trimmed)
+            }
+            candidates.append(bundledCandidate(forExecutable: execURL))
+        }
+        for candidate in candidates {
+            let path = candidate.standardizedFileURL.path
+            if fileManager.fileExists(atPath: path) {
+                return path
+            }
+        }
+        return nil
+    }
+
+    private static func bundledCandidate(forExecutable executableURL: URL) -> URL {
+        executableURL
+            .resolvingSymlinksInPath()
+            .deletingLastPathComponent()
+            .appendingPathComponent(bundledRustLibRelativePath)
+            .standardizedFileURL
+    }
+
     /// Loads audited Rust FFI from `BRULION_RUST_FFI_LIB` when set to a non-empty path;
-    /// otherwise returns an unattached fail-closed router.
+    /// otherwise auto-discovers `../Frameworks/libbrulion_platform_ffi.dylib` relative to
+    /// the app executable; otherwise returns an unattached fail-closed router.
     public static func fromEnvironment(
         bloodBridge: BrulionFFIBridge? = nil,
-        platform: BrulionPlatform = .currentApplePlatform
+        configDir: String? = nil,
+        dataDir: String? = nil,
+        platform: BrulionPlatform = .currentApplePlatform,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        executableURL: URL? = Bundle.main.executableURL,
+        argv0: String? = CommandLine.arguments.first
     ) throws -> BrulionHybridRouter {
-        let raw = ProcessInfo.processInfo.environment[rustLibEnvVar] ?? ""
+        let raw = environment[rustLibEnvVar] ?? ""
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            return BrulionHybridRouter(bloodBridge: bloodBridge)
+        if !trimmed.isEmpty {
+            return try loadRust(
+                libraryPath: trimmed,
+                configDir: configDir,
+                dataDir: dataDir,
+                platform: platform,
+                bloodBridge: bloodBridge
+            )
         }
-        return try loadRust(
-            libraryPath: trimmed,
-            platform: platform,
-            bloodBridge: bloodBridge
-        )
+        if let bundledPath = discoverBundledRustLibraryPath(
+            executableURL: executableURL,
+            argv0: argv0
+        ) {
+            return try loadRust(
+                libraryPath: bundledPath,
+                configDir: configDir,
+                dataDir: dataDir,
+                platform: platform,
+                bloodBridge: bloodBridge
+            )
+        }
+        return BrulionHybridRouter(bloodBridge: bloodBridge)
     }
 
     /// Classifies an RPC method after trimming whitespace so padded names cannot bypass TCB routing.
@@ -449,6 +564,57 @@ public final class BrulionHybridRouter: @unchecked Sendable {
             throw BrulionHybridRouterError.rustBackendNotLoaded
         }
         return try runtime.rpcCall(method: trimmed, paramsJson: payload)
+    }
+
+    /// Executes an audited native `HostEffect` strictly through `brulion_session_host_effect`
+    /// on the loaded Rust FFI session. Fails closed with `STATUS_RPC_ERROR` and
+    /// `"delegate_rust_ffi"` when Rust FFI is not attached.
+    public func hostEffectRaw(effectKind: String, payloadJson: String = "{}") throws -> BrulionRpcResponse {
+        let trimmed = effectKind.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return BrulionRpcResponse(
+                status: .invalidArgument,
+                json: "{\"ok\":false,\"error_code\":\"invalid_argument\",\"message\":\"HostEffect kind cannot be empty\"}"
+            )
+        }
+        let payload = payloadJson.isEmpty ? "{}" : payloadJson
+        if payload.utf8.count > Self.maxCryptoPayloadBytes {
+            return BrulionRpcResponse(
+                status: .invalidArgument,
+                json: "{\"ok\":false,\"error_code\":\"invalid_argument\",\"message\":\"HostEffect payload exceeds 4 MiB limit\"}"
+            )
+        }
+        lock.lock()
+        let runtime = self.rustRuntime
+        lock.unlock()
+        guard let runtime, runtime.isSessionOpen else {
+            let escKind = BrulionFFIBridge.jsonEscape(trimmed)
+            return BrulionRpcResponse(
+                status: .rpcError,
+                json: "{\"ok\":false,\"error_code\":\"delegate_rust_ffi\",\"message\":\"Audited Rust FFI backend is not attached for host effect \(escKind)\"}"
+            )
+        }
+        return try runtime.hostEffect(effectKind: trimmed, payloadJson: payload)
+    }
+
+    public func hostEffect(effectKind: String, payloadJson: String = "{}") throws -> String {
+        let resp = try hostEffectRaw(effectKind: effectKind, payloadJson: payloadJson)
+        if resp.isRpcError {
+            throw BrulionBridgeError.rpcError(rawJson: resp.json)
+        }
+        if resp.status != .ok {
+            throw BrulionBridgeError.ffiStatus(resp.status)
+        }
+        return resp.json
+    }
+
+    public func hostEffectOutcome(effectKind: String, payloadJson: String = "{}") -> BrulionBoundaryOutcome {
+        do {
+            let resp = try hostEffectRaw(effectKind: effectKind, payloadJson: payloadJson)
+            return BrulionBoundaryOutcome.classify(resp)
+        } catch {
+            return .failed(status: .internalError, rawJson: error.localizedDescription)
+        }
     }
 
     public func rpc(method: String, paramsJson: String = "{}") throws -> String {

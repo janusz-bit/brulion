@@ -146,7 +146,7 @@ public final class BrulionViewModel: ObservableObject {
         do {
             let session = try BrulionFFIBridge.openMemory()
             self.bridge = session
-            self.hybridRouter?.setBloodBridge(session)
+            let rustLoadError = bindOrDiscoverHybridRouter(bloodBridge: session, configDir: nil, dataDir: nil)
             self.rustCryptoBackendLoaded = self.hybridRouter?.isRustFfiLoaded ?? false
             let escapedVault = BrulionFFIBridge.jsonEscape(vaultPath)
             _ = try session.rpc(method: "vault.create", paramsJson: "{\"path\":\"\(escapedVault)\"}")
@@ -162,7 +162,11 @@ public final class BrulionViewModel: ObservableObject {
             refreshTranslations()
             refreshMetadata()
             refreshUiState()
-            statusMessage = "Ready (ABI v\(BrulionFFIBridge.abiVersion()))"
+            if let rustLoadError {
+                statusMessage = "Ready (Rust FFI unavailable — fail-closed: \(rustLoadError))"
+            } else {
+                statusMessage = "Ready (ABI v\(BrulionFFIBridge.abiVersion()))"
+            }
         } catch {
             cryptoTcbVerified = false
             statusMessage = "Init failed: \(error.localizedDescription)"
@@ -174,7 +178,11 @@ public final class BrulionViewModel: ObservableObject {
         do {
             let session = try BrulionFFIBridge.openDisk(configDir: configDir, dataDir: dataDir)
             self.bridge = session
-            self.hybridRouter?.setBloodBridge(session)
+            let rustLoadError = bindOrDiscoverHybridRouter(
+                bloodBridge: session,
+                configDir: configDir,
+                dataDir: dataDir
+            )
             self.rustCryptoBackendLoaded = self.hybridRouter?.isRustFfiLoaded ?? false
             cryptoTcbVerified = session.verifyRustCryptoTcb()
             let escapedVault = BrulionFFIBridge.jsonEscape(vaultPath)
@@ -182,10 +190,36 @@ public final class BrulionViewModel: ObservableObject {
             refreshTranslations()
             refreshMetadata()
             refreshUiState()
-            statusMessage = "Disk vault ready (ABI v\(BrulionFFIBridge.abiVersion()))"
+            if let rustLoadError {
+                statusMessage = "Disk vault ready (Rust FFI unavailable — fail-closed: \(rustLoadError))"
+            } else {
+                statusMessage = "Disk vault ready (ABI v\(BrulionFFIBridge.abiVersion()))"
+            }
         } catch {
             cryptoTcbVerified = false
             statusMessage = "Disk init failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func bindOrDiscoverHybridRouter(
+        bloodBridge: BrulionFFIBridge,
+        configDir: String?,
+        dataDir: String?
+    ) -> String? {
+        if let existing = hybridRouter {
+            existing.setBloodBridge(bloodBridge)
+            return nil
+        }
+        do {
+            hybridRouter = try BrulionHybridRouter.fromEnvironment(
+                bloodBridge: bloodBridge,
+                configDir: configDir,
+                dataDir: dataDir
+            )
+            return nil
+        } catch {
+            hybridRouter = BrulionHybridRouter(bloodBridge: bloodBridge)
+            return error.localizedDescription
         }
     }
 
@@ -639,6 +673,53 @@ public final class BrulionViewModel: ObservableObject {
         } catch {
             let outcome = BrulionBoundaryOutcome.failed(status: .internalError, rawJson: error.localizedDescription)
             lastHostBoundaryOutcome = outcome
+            return outcome
+        }
+    }
+
+    /// Executes an audited native `HostEffect` via `hybridRouter` (`brulion_session_host_effect`).
+    /// Fails closed with `delegate_rust_ffi` when audited Rust FFI is not attached.
+    public func hostEffectRaw(effectKind: String, payloadJson: String = "{}") throws -> BrulionRpcResponse {
+        if let hybridRouter {
+            return try hybridRouter.hostEffectRaw(effectKind: effectKind, payloadJson: payloadJson)
+        }
+        let trimmed = effectKind.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return BrulionRpcResponse(
+                status: .invalidArgument,
+                json: "{\"ok\":false,\"error_code\":\"invalid_argument\",\"message\":\"HostEffect kind cannot be empty\"}"
+            )
+        }
+        let escKind = BrulionFFIBridge.jsonEscape(trimmed)
+        return BrulionRpcResponse(
+            status: .rpcError,
+            json: "{\"ok\":false,\"error_code\":\"delegate_rust_ffi\",\"message\":\"Audited Rust FFI backend is not attached for host effect \(escKind)\"}"
+        )
+    }
+
+    @discardableResult
+    public func callHostEffect(effectKind: String, payloadJson: String = "{}") -> BrulionBoundaryOutcome {
+        do {
+            let resp = try hostEffectRaw(effectKind: effectKind, payloadJson: payloadJson)
+            let outcome = BrulionBoundaryOutcome.classify(resp)
+            lastHostBoundaryOutcome = outcome
+            switch outcome {
+            case .succeeded:
+                statusMessage = "\(effectKind): OK"
+            case .delegateRustFfi:
+                statusMessage = "\(effectKind): requires audited Rust FFI (delegate_rust_ffi)"
+            case .hostTlsRequired:
+                statusMessage = "\(effectKind): remote TLS required (host_tls_required)"
+            case .hostRuntimeRequired:
+                statusMessage = "\(effectKind): external host runtime required (host_runtime_required)"
+            case .failed(let st, _):
+                statusMessage = "\(effectKind): failed (status=\(st.rawValue))"
+            }
+            return outcome
+        } catch {
+            let outcome = BrulionBoundaryOutcome.failed(status: .internalError, rawJson: error.localizedDescription)
+            lastHostBoundaryOutcome = outcome
+            statusMessage = "\(effectKind): \(error.localizedDescription)"
             return outcome
         }
     }

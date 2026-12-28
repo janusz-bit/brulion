@@ -378,6 +378,327 @@ final class BrulionAppParityTests: XCTestCase {
         XCTAssertTrue(BrulionFFIBridge.isFailClosedCryptoResponse(afterDetach))
     }
 
+    @MainActor
+    func testHostEffectFailClosedAndBundleAutoDiscovery() throws {
+        let expectedKinds: [String] = [
+            "host_sandbox_vm_required",
+            "host_pdf_codec_required",
+            "host_image_codec_required",
+            "host_tls_required",
+            "host_process_runtime_required",
+            "host_os_adapter_required",
+            "host_pty_required",
+            "host_stt_runtime_required",
+            "host_llm_provider_required",
+            "delegate_rust_ffi",
+        ]
+        XCTAssertEqual(BrulionHybridRouter.canonicalHostEffectKinds.count, 10)
+        XCTAssertEqual(Set(BrulionHybridRouter.canonicalHostEffectKinds), Set(expectedKinds))
+
+        // Unattached router fails closed with delegate_rust_ffi for every canonical HostEffect kind.
+        let unattached = BrulionHybridRouter(bloodBridge: nil)
+        for kind in expectedKinds {
+            let resp = try unattached.hostEffectRaw(effectKind: kind, payloadJson: "{}")
+            XCTAssertTrue(
+                BrulionFFIBridge.isFailClosedCryptoResponse(resp),
+                "hostEffect '\(kind)' must fail closed when unattached, got: \(resp.json)"
+            )
+            if case .delegateRustFfi = unattached.hostEffectOutcome(effectKind: kind, payloadJson: "{}") {
+                // Expected fail-closed classification
+            } else {
+                XCTFail("hostEffectOutcome('\(kind)') must classify as .delegateRustFfi")
+            }
+        }
+
+        // Pre-FFI guards reject empty kind and oversized > 4 MiB payload.
+        XCTAssertEqual(
+            try unattached.hostEffectRaw(effectKind: "   ", payloadJson: "{}").status,
+            .invalidArgument
+        )
+        let oversized = String(repeating: "x", count: BrulionHybridRouter.maxCryptoPayloadBytes + 1)
+        XCTAssertEqual(
+            try unattached.hostEffectRaw(effectKind: "host_sandbox_vm_required", payloadJson: oversized).status,
+            .invalidArgument
+        )
+
+        // ViewModel fails closed both without a router and with an unattached router.
+        let vmNoRouter = BrulionViewModel(bridge: nil, hybridRouter: nil, autoBootstrap: false)
+        if case .delegateRustFfi = vmNoRouter.callHostEffect(
+            effectKind: "host_sandbox_vm_required",
+            payloadJson: "{\"op\":\"wasm_list\"}"
+        ) {
+            // Expected fail-closed outcome
+        } else {
+            XCTFail("ViewModel without hybridRouter must fail closed with .delegateRustFfi")
+        }
+        vmNoRouter.attachHybridRouter(unattached)
+        if case .delegateRustFfi = vmNoRouter.callHostEffect(
+            effectKind: "host_tls_required",
+            payloadJson: "{\"op\":\"validate_url\",\"url\":\"https://example.com\"}"
+        ) {
+            // Expected fail-closed outcome
+        } else {
+            XCTFail("ViewModel with unattached router must fail closed with .delegateRustFfi")
+        }
+
+        // Auto-discovery of ../Frameworks/libbrulion_platform_ffi.dylib inside a fake .app bundle.
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("brulion-apple-bundle-\(UUID().uuidString)")
+        let macosDir = tempRoot.appendingPathComponent("Brulion.app/Contents/MacOS")
+        let frameworksDir = tempRoot.appendingPathComponent("Brulion.app/Contents/Frameworks")
+        let fakeExec = macosDir.appendingPathComponent("BrulionApp")
+        let fakeDylib = frameworksDir.appendingPathComponent("libbrulion_platform_ffi.dylib")
+        try fm.createDirectory(at: macosDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+        try Data().write(to: fakeExec)
+
+        XCTAssertNil(
+            BrulionHybridRouter.discoverBundledRustLibraryPath(executableURL: fakeExec, argv0: nil)
+        )
+        let absentRouter = try BrulionHybridRouter.fromEnvironment(
+            bloodBridge: nil,
+            environment: [:],
+            executableURL: fakeExec,
+            argv0: nil
+        )
+        XCTAssertFalse(absentRouter.isRustFfiLoaded)
+
+        try fm.createDirectory(at: frameworksDir, withIntermediateDirectories: true)
+        try Data().write(to: fakeDylib)
+        let expectedPath = fakeDylib.resolvingSymlinksInPath().standardizedFileURL.path
+        XCTAssertEqual(
+            BrulionHybridRouter.discoverBundledRustLibraryPath(executableURL: fakeExec, argv0: nil),
+            expectedPath
+        )
+        XCTAssertEqual(
+            BrulionHybridRouter.discoverBundledRustLibraryPath(executableURL: nil, argv0: fakeExec.path),
+            expectedPath
+        )
+
+        // Explicit BRULION_RUST_FFI_LIB overrides auto-discovery and fails closed on invalid path.
+        XCTAssertThrowsError(
+            try BrulionHybridRouter.fromEnvironment(
+                bloodBridge: nil,
+                environment: [BrulionHybridRouter.rustLibEnvVar: "/nonexistent/override.dylib"],
+                executableURL: fakeExec,
+                argv0: fakeExec.path
+            )
+        ) { error in
+            guard case BrulionHybridRouterError.libraryLoadFailed = error else {
+                XCTFail("Expected libraryLoadFailed for explicit invalid BRULION_RUST_FFI_LIB, got \(error)")
+                return
+            }
+        }
+    }
+
+    @MainActor
+    func testVoiceOverAccessibilityIdentifiersAndPolishUtf8() throws {
+        var allIds: [String] = []
+        for dest in DestinationKind.allCases {
+            let id = dest.accessibilityIdentifier
+            XCTAssertTrue(id.hasPrefix("nav."), "Unexpected destination ID: \(id)")
+            XCTAssertFalse(id.contains(" "), "Destination ID must not contain spaces: \(id)")
+            XCTAssertTrue(id.unicodeScalars.allSatisfy(\.isASCII), "VoiceOver ID must be ASCII: \(id)")
+            allIds.append(id)
+        }
+        for section in SettingsSectionId.allCases {
+            let id = section.accessibilityIdentifier
+            XCTAssertTrue(id.hasPrefix("settings."), "Unexpected settings ID: \(id)")
+            XCTAssertFalse(id.contains(" "), "Settings ID must not contain spaces: \(id)")
+            XCTAssertTrue(id.unicodeScalars.allSatisfy(\.isASCII), "VoiceOver ID must be ASCII: \(id)")
+            allIds.append(id)
+        }
+        for aux in AuxiliaryViewKind.allCases {
+            let id = aux.accessibilityIdentifier
+            XCTAssertTrue(id.hasPrefix("aux."), "Unexpected auxiliary ID: \(id)")
+            XCTAssertFalse(id.contains(" "), "Auxiliary ID must not contain spaces: \(id)")
+            XCTAssertTrue(id.unicodeScalars.allSatisfy(\.isASCII), "VoiceOver ID must be ASCII: \(id)")
+            allIds.append(id)
+        }
+        XCTAssertEqual(allIds.count, 47)
+        XCTAssertEqual(Set(allIds).count, 47, "All 47 VoiceOver accessibility identifiers must be unique")
+
+        // Verify Polish UTF-8 labels across all 21 destinations via live Blood i18n.
+        let vm = BrulionViewModel(bridge: nil, autoBootstrap: false)
+        vm.bootstrap(vaultPath: "/brulion-apple-voiceover")
+        vm.setLocale(.pl)
+        for dest in DestinationKind.allCases {
+            let label = vm.label(for: dest)
+            XCTAssertFalse(label.isEmpty, "Polish label empty for \(dest.rawValue)")
+            XCTAssertNotEqual(label, dest.i18nKey, "Missing Polish translation for \(dest.i18nKey)")
+        }
+        XCTAssertEqual(vm.label(for: .journal), "Dziennik")
+        XCTAssertEqual(vm.label(for: .allPages), "Wszystkie strony")
+        XCTAssertEqual(vm.label(for: .attachments), "Załączniki")
+        XCTAssertEqual(vm.label(for: .settings), "Ustawienia")
+        XCTAssertEqual(vm.translate(key: "count.tasks", count: 1), "1 zadanie")
+        XCTAssertEqual(vm.translate(key: "count.tasks", count: 2), "2 zadania")
+        XCTAssertEqual(vm.translate(key: "count.tasks", count: 5), "5 zadań")
+        XCTAssertEqual(vm.translate(key: "count.tasks", count: 23), "23 zadania")
+    }
+
+    func testHybridRouterLiveHostEffects() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let libPath = env[BrulionHybridRouter.rustLibEnvVar],
+              !libPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            throw XCTSkip("BRULION_RUST_FFI_LIB not set; live HostEffect tests run when libbrulion_platform_ffi is provided")
+        }
+
+        let router = try BrulionHybridRouter.loadRust(libraryPath: libPath)
+        defer { router.detachRust() }
+        XCTAssertTrue(router.isRustFfiLoaded)
+
+        // 1. Luau eval with arithmetic + Polish UTF-8 round-trip.
+        let luauResp = try router.hostEffectRaw(
+            effectKind: "host_sandbox_vm_required",
+            payloadJson: "{\"op\":\"luau_eval\",\"code\":\"return { sum = 20 + 22, greeting = \\\"zażółć gęślą jaźń\\\" }\",\"name\":\"swift-test-luau\"}"
+        )
+        XCTAssertEqual(luauResp.status, .ok, "luau_eval failed: \(luauResp.json)")
+        let luauObj = try parseJsonObject(luauResp.json)
+        XCTAssertEqual(luauObj["engine"] as? String, "luau")
+        let luauValue = luauObj["value"] as? [String: Any]
+        XCTAssertEqual((luauValue?["sum"] as? NSNumber)?.intValue, 42)
+        XCTAssertEqual(luauValue?["greeting"] as? String, "zażółć gęślą jaźń")
+
+        let luauErrResp = try router.hostEffectRaw(
+            effectKind: "host_sandbox_vm_required",
+            payloadJson: "{\"op\":\"luau_eval\",\"code\":\"error('boom')\"}"
+        )
+        XCTAssertEqual(luauErrResp.status, .rpcError)
+        XCTAssertEqual(try extractJsonStringField(luauErrResp.json, key: "code"), "sandbox_error")
+
+        // 2. wasmi 4 built-in plugins: list, inspect all 4, and render a view on `nawyki`.
+        let listResp = try router.hostEffectRaw(
+            effectKind: "host_sandbox_vm_required",
+            payloadJson: "{\"op\":\"wasm_list\"}"
+        )
+        XCTAssertEqual(listResp.status, .ok, "wasm_list failed: \(listResp.json)")
+        let listObj = try parseJsonObject(listResp.json)
+        XCTAssertEqual(listObj["engine"] as? String, "wasmi")
+        XCTAssertEqual((listObj["count"] as? NSNumber)?.intValue, 4)
+        let plugins = listObj["plugins"] as? [[String: Any]] ?? []
+        let pluginIds = Set(plugins.compactMap { $0["id"] as? String })
+        let expectedPlugins: Set<String> = ["silownia", "asystent", "nawyki", "fiszki"]
+        XCTAssertTrue(expectedPlugins.isSubset(of: pluginIds), "Unexpected plugin IDs: \(pluginIds)")
+
+        var nawykiFirstView: String?
+        for pluginId in ["silownia", "asystent", "nawyki", "fiszki"] {
+            let inspResp = try router.hostEffectRaw(
+                effectKind: "host_sandbox_vm_required",
+                payloadJson: "{\"op\":\"wasm_inspect\",\"pluginId\":\"\(pluginId)\",\"language\":\"pl\"}"
+            )
+            XCTAssertEqual(inspResp.status, .ok, "wasm_inspect(\(pluginId)) failed: \(inspResp.json)")
+            let inspObj = try parseJsonObject(inspResp.json)
+            XCTAssertEqual(inspObj["pluginId"] as? String, pluginId)
+            let cmds = inspObj["commands"] as? [[String: Any]] ?? []
+            let views = inspObj["views"] as? [[String: Any]] ?? []
+            XCTAssertFalse(cmds.isEmpty && views.isEmpty, "Plugin '\(pluginId)' exposed neither commands nor views")
+            if pluginId == "nawyki" {
+                nawykiFirstView = views.first?["name"] as? String
+            }
+        }
+        let viewName = try XCTUnwrap(nawykiFirstView, "nawyki must expose at least one view")
+        let renderResp = try router.hostEffectRaw(
+            effectKind: "host_sandbox_vm_required",
+            payloadJson: "{\"op\":\"wasm_render_view\",\"pluginId\":\"nawyki\",\"view\":\"\(BrulionFFIBridge.jsonEscape(viewName))\",\"language\":\"pl\",\"params\":{}}"
+        )
+        XCTAssertEqual(renderResp.status, .ok, "wasm_render_view failed: \(renderResp.json)")
+        let renderObj = try parseJsonObject(renderResp.json)
+        XCTAssertEqual(renderObj["engine"] as? String, "wasmi")
+        XCTAssertEqual(renderObj["ok"] as? Bool, true)
+        XCTAssertEqual(renderObj["pluginId"] as? String, "nawyki")
+
+        // 3. SSRF & plaintext HTTP refusal via host_tls_required.
+        let safeUrlResp = try router.hostEffectRaw(
+            effectKind: "host_tls_required",
+            payloadJson: "{\"op\":\"validate_url\",\"url\":\"https://example.com/api\"}"
+        )
+        XCTAssertEqual(safeUrlResp.status, .ok, "validate_url failed: \(safeUrlResp.json)")
+        XCTAssertEqual(try parseJsonObject(safeUrlResp.json)["ssrfSafe"] as? Bool, true)
+
+        let httpResp = try router.hostEffectRaw(
+            effectKind: "host_tls_required",
+            payloadJson: "{\"op\":\"validate_url\",\"url\":\"http://example.com/api\"}"
+        )
+        XCTAssertEqual(httpResp.status, .rpcError)
+        XCTAssertEqual(try extractJsonStringField(httpResp.json, key: "code"), "plaintext_http_rejected")
+
+        for blockedUrl in [
+            "https://127.0.0.1/internal",
+            "https://10.20.30.40/admin",
+            "https://192.168.0.1/router",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://localhost/secret",
+            "https://[::1]/secret",
+        ] {
+            let blockedResp = try router.hostEffectRaw(
+                effectKind: "host_tls_required",
+                payloadJson: "{\"op\":\"validate_url\",\"url\":\"\(blockedUrl)\"}"
+            )
+            XCTAssertEqual(blockedResp.status, .rpcError, "Expected SSRF refusal for \(blockedUrl)")
+            XCTAssertEqual(
+                try extractJsonStringField(blockedResp.json, key: "code"),
+                "ssrf_blocked",
+                "Expected ssrf_blocked for \(blockedUrl)"
+            )
+        }
+
+        let ssrfReqResp = try router.hostEffectRaw(
+            effectKind: "host_tls_required",
+            payloadJson: "{\"op\":\"request\",\"url\":\"https://127.0.0.1:9/boom\"}"
+        )
+        XCTAssertEqual(ssrfReqResp.status, .rpcError)
+        XCTAssertEqual(try extractJsonStringField(ssrfReqResp.json, key: "code"), "ssrf_blocked")
+
+        // 4. App Lock refuses sensitive HostEffects until unlocked with PIN.
+        let vCreated = try router.callRustRaw(
+            method: "vault.create",
+            paramsJson: "{\"path\":\"/swift-host-effect-lock\",\"name\":\"LockTest\"}"
+        )
+        XCTAssertEqual(vCreated.status, .ok, "vault.create failed: \(vCreated.json)")
+
+        _ = try router.rpc(
+            method: "lock.configure",
+            paramsJson: "{\"enabled\":true,\"method\":\"pin\",\"pin\":\"1234\",\"idleMinutes\":0}"
+        )
+        let lockReply = try router.rpc(method: "lock.lock", paramsJson: "{}")
+        XCTAssertEqual(try parseJsonObject(lockReply)["locked"] as? Bool, true)
+
+        for (kind, payload) in [
+            ("host_sandbox_vm_required", "{\"op\":\"luau_eval\",\"code\":\"return 1\"}"),
+            ("host_tls_required", "{\"op\":\"validate_url\",\"url\":\"https://example.com\"}"),
+            ("host_os_adapter_required", "{\"op\":\"vault_reveal_path\",\"relPath\":\"Projekty/Żółw.md\"}"),
+            ("host_os_adapter_required", "{\"op\":\"keychain_get\",\"key\":\"secret\"}"),
+        ] {
+            let lockedResp = try router.hostEffectRaw(effectKind: kind, payloadJson: payload)
+            XCTAssertEqual(lockedResp.status, .rpcError, "Expected app_locked refusal for \(kind)")
+            XCTAssertEqual(
+                try extractJsonStringField(lockedResp.json, key: "code"),
+                "app_locked",
+                "Expected app_locked for \(kind), got: \(lockedResp.json)"
+            )
+        }
+
+        let unlockReply = try router.rpc(method: "lock.unlock", paramsJson: "{\"pin\":\"1234\"}")
+        XCTAssertEqual(try parseJsonObject(unlockReply)["unlocked"] as? Bool, true)
+
+        let resumedResp = try router.hostEffectRaw(
+            effectKind: "host_sandbox_vm_required",
+            payloadJson: "{\"op\":\"luau_eval\",\"code\":\"return 7 * 6\"}"
+        )
+        XCTAssertEqual(resumedResp.status, .ok, "Expected HostEffect to resume after unlock: \(resumedResp.json)")
+        XCTAssertEqual((try parseJsonObject(resumedResp.json)["value"] as? NSNumber)?.intValue, 42)
+
+        // Detaching Rust must immediately restore fail-closed delegate_rust_ffi for HostEffects.
+        router.detachRust()
+        let afterDetach = try router.hostEffectRaw(
+            effectKind: "host_sandbox_vm_required",
+            payloadJson: "{\"op\":\"wasm_list\"}"
+        )
+        XCTAssertTrue(BrulionFFIBridge.isFailClosedCryptoResponse(afterDetach))
+    }
+
     func testDiskBackedVaultPersistenceAcrossReopen() throws {
         let fm = FileManager.default
         let tempRoot = fm.temporaryDirectory.appendingPathComponent("brulion-apple-disk-\(UUID().uuidString)")
@@ -728,5 +1049,15 @@ final class BrulionAppParityTests: XCTestCase {
             throw BrulionBridgeError.rpcError(rawJson: json)
         }
         return value
+    }
+
+    private func parseJsonObject(_ json: String) throws -> [String: Any] {
+        guard let data = json.data(using: .utf8),
+              let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else {
+            XCTFail("Expected JSON object, got: \(json)")
+            throw BrulionBridgeError.rpcError(rawJson: json)
+        }
+        return obj
     }
 }
