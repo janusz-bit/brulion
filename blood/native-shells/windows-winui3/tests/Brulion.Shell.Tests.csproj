@@ -10,6 +10,9 @@
 
   <ItemGroup>
     <Compile Include="..\BrulionNative.cs" Link="BrulionNative.cs" />
+    <Compile Include="..\BrulionDestinations.cs" Link="BrulionDestinations.cs" />
+    <Compile Include="..\BrulionTrayAndQuitCoordinator.cs" Link="BrulionTrayAndQuitCoordinator.cs" />
+    <Compile Include="..\BrulionDomainViewModels.cs" Link="BrulionDomainViewModels.cs" />
     <Compile Include="..\BrulionViewModel.cs" Link="BrulionViewModel.cs" />
   </ItemGroup>
 </Project>
