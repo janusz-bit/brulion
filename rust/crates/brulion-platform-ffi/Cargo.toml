@@ -11,13 +11,20 @@ publish.workspace = true
 crate-type = ["rlib", "cdylib", "staticlib"]
 
 [dependencies]
+brulion-ai.workspace = true
 brulion-app-host.workspace = true
+brulion-app-pdf.workspace = true
 brulion-app-shell.workspace = true
+brulion-app-terminal.workspace = true
+brulion-attachments.workspace = true
 brulion-crypto.workspace = true
 brulion-docscan.workspace = true
 brulion-extensions.workspace = true
 brulion-gitcli.workspace = true
+brulion-media.workspace = true
 brulion-pdfoutline.workspace = true
+brulion-speech.workspace = true
+brulion-term.workspace = true
 brulion-wasm-plugins.workspace = true
 brulion-webhook.workspace = true
 brulion-webpicture.workspace = true

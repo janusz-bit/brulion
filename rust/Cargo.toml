@@ -98,6 +98,7 @@ brulion-app-code = { path = "crates/brulion-app-code" }
 brulion-app-attachments = { path = "crates/brulion-app-attachments" }
 brulion-app-scan = { path = "crates/brulion-app-scan" }
 brulion-app-widgets = { path = "crates/brulion-app-widgets" }
+brulion-term = { path = "crates/brulion-term" }
 brulion-app-terminal = { path = "crates/brulion-app-terminal" }
 brulion-app-diag = { path = "crates/brulion-app-diag" }
 brulion-app-editor = { path = "crates/brulion-app-editor" }

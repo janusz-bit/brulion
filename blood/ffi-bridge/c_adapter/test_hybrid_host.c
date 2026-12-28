@@ -996,22 +996,162 @@ static void test_live_rust_host_effects(void) {
     CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"found\":false"));
     free(resp);
 
-    /* 6. Honest structured errors for unattached runtimes */
-    const char *unattached[4] = {
-        "host_pty_required",
-        "host_stt_runtime_required",
-        "host_llm_provider_required",
-        "delegate_rust_ffi"
-    };
-    for (size_t i = 0u; i < 4u; i++) {
-        CHECK(host_effect_two_phase(host, unattached[i], "{}", &resp, &rlen)
-              == BRULION_HYBRID_RPC_ERROR);
-        char expected[96];
-        pn = snprintf(expected, sizeof(expected), "\"code\":\"%s\"", unattached[i]);
-        CHECK(pn > 0);
-        CHECK(bytes_contains((const uint8_t *)resp, rlen, expected));
+    /* 6. Honest error for delegate_rust_ffi plus live PTY, STT, LLM, PDF search & OS capabilities */
+    CHECK(host_effect_two_phase(host, "delegate_rust_ffi", "{}", &resp, &rlen)
+          == BRULION_HYBRID_RPC_ERROR);
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"code\":\"delegate_rust_ffi\""));
+    free(resp);
+
+    /* 6a. Live host_pty_required: list -> spawn -> write Polish UTF-8 -> read -> kill */
+    const char *polish_pty = "za\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87 g\xC4\x99\xC5\x9Bl\xC4\x85 ja\xC5\xBA\xC5\x84";
+    CHECK(host_effect_two_phase(host, "host_pty_required", "{\"op\":\"pty_list\"}", &resp, &rlen)
+          == BRULION_HYBRID_OK);
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"count\":0"));
+    free(resp);
+
+    CHECK(host_effect_two_phase(
+        host, "host_pty_required", "{\"op\":\"pty_spawn\",\"cols\":80,\"rows\":24}",
+        &resp, &rlen
+    ) == BRULION_HYBRID_OK);
+    char pty_id[64];
+    CHECK(extract_json_string_after(resp, "\"sessionId\":\"", pty_id, sizeof(pty_id)));
+    free(resp);
+
+    char pty_write_payload[256];
+    pn = snprintf(
+        pty_write_payload,
+        sizeof(pty_write_payload),
+        "{\"op\":\"pty_write\",\"sessionId\":\"%s\",\"data\":\"echo \\\"%s\\\"\\n\"}",
+        pty_id,
+        polish_pty
+    );
+    CHECK(pn > 0 && (size_t)pn < sizeof(pty_write_payload));
+    CHECK(host_effect_two_phase(host, "host_pty_required", pty_write_payload, &resp, &rlen)
+          == BRULION_HYBRID_OK);
+    free(resp);
+
+    char pty_read_payload[160];
+    pn = snprintf(
+        pty_read_payload,
+        sizeof(pty_read_payload),
+        "{\"op\":\"pty_read\",\"sessionId\":\"%s\",\"timeoutMs\":250}",
+        pty_id
+    );
+    CHECK(pn > 0 && (size_t)pn < sizeof(pty_read_payload));
+    bool saw_polish_pty = false;
+    for (int attempt = 0; attempt < 20; attempt++) {
+        CHECK(host_effect_two_phase(host, "host_pty_required", pty_read_payload, &resp, &rlen)
+              == BRULION_HYBRID_OK);
+        if (bytes_contains((const uint8_t *)resp, rlen, polish_pty)) {
+            saw_polish_pty = true;
+            free(resp);
+            break;
+        }
         free(resp);
     }
+    CHECK(saw_polish_pty);
+
+    char pty_kill_payload[128];
+    pn = snprintf(
+        pty_kill_payload,
+        sizeof(pty_kill_payload),
+        "{\"op\":\"pty_kill\",\"sessionId\":\"%s\"}",
+        pty_id
+    );
+    CHECK(pn > 0 && (size_t)pn < sizeof(pty_kill_payload));
+    CHECK(host_effect_two_phase(host, "host_pty_required", pty_kill_payload, &resp, &rlen)
+          == BRULION_HYBRID_OK);
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"killed\":true"));
+    free(resp);
+
+    /* 6b. Live host_stt_runtime_required: models, languages, status, honest missing whisper-cli */
+    CHECK(host_effect_two_phase(host, "host_stt_runtime_required", "{\"op\":\"stt_models\"}", &resp, &rlen)
+          == BRULION_HYBRID_OK);
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "whisper-small"));
+    free(resp);
+
+    CHECK(host_effect_two_phase(
+        host, "host_stt_runtime_required", "{\"op\":\"stt_languages\",\"language\":\"pl\"}",
+        &resp, &rlen
+    ) == BRULION_HYBRID_OK);
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"resolved\":\"pl\""));
+    free(resp);
+
+    CHECK(host_effect_two_phase(host, "host_stt_runtime_required", "{\"op\":\"stt_status\"}", &resp, &rlen)
+          == BRULION_HYBRID_OK);
+    bool whisper_absent = bytes_contains((const uint8_t *)resp, rlen, "\"whisperCliPath\":null");
+    free(resp);
+
+    if (whisper_absent) {
+        char stt_dir_tmpl[] = "/tmp/brulion-hybrid-stt-XXXXXX";
+        char *stt_dir = mkdtemp(stt_dir_tmpl);
+        CHECK(stt_dir != NULL);
+        char wav_file[256];
+        pn = snprintf(wav_file, sizeof(wav_file), "%s/voice.wav", stt_dir);
+        CHECK(pn > 0 && (size_t)pn < sizeof(wav_file));
+        FILE *wf = fopen(wav_file, "wb");
+        CHECK(wf != NULL);
+        const char wav_hdr[] = "RIFF0000WAVEfmt ";
+        CHECK(fwrite(wav_hdr, 1u, sizeof(wav_hdr) - 1u, wf) == sizeof(wav_hdr) - 1u);
+        CHECK(fclose(wf) == 0);
+
+        char stt_payload[384];
+        pn = snprintf(
+            stt_payload,
+            sizeof(stt_payload),
+            "{\"op\":\"stt_transcribe_wav\",\"vaultRoot\":\"%s\",\"wavRelPath\":\"voice.wav\",\"language\":\"pl\"}",
+            stt_dir
+        );
+        CHECK(pn > 0 && (size_t)pn < sizeof(stt_payload));
+        CHECK(host_effect_two_phase(host, "host_stt_runtime_required", stt_payload, &resp, &rlen)
+              == BRULION_HYBRID_RPC_ERROR);
+        CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"code\":\"whisper_binary_not_installed\""));
+        free(resp);
+        (void)remove(wav_file);
+        (void)remove(stt_dir);
+    }
+
+    /* 6c. Live host_llm_provider_required: ai_build_request & ai_parse_reply */
+    CHECK(host_effect_two_phase(
+        host,
+        "host_llm_provider_required",
+        "{\"op\":\"ai_build_request\",\"provider\":\"anthropic\",\"apiKey\":\"sk-hybrid\",\"model\":\"claude-sonnet-4-20250514\",\"prompt\":\"Cze\xC5\x9B\xC4\x87\"}",
+        &resp, &rlen
+    ) == BRULION_HYBRID_OK);
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"url\":\"https://api.anthropic.com/v1/messages\""));
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"x-api-key\":\"sk-hybrid\""));
+    free(resp);
+
+    CHECK(host_effect_two_phase(
+        host,
+        "host_llm_provider_required",
+        "{\"op\":\"ai_parse_reply\",\"provider\":\"openai\",\"status\":200,\"body\":\"{\\\"model\\\":\\\"m\\\",\\\"choices\\\":[{\\\"finish_reason\\\":\\\"stop\\\",\\\"message\\\":{\\\"content\\\":\\\"Za\\u017c\\u00f3\\u0142\\u0107\\\"}}],\\\"usage\\\":{\\\"prompt_tokens\\\":3,\\\"completion_tokens\\\":2}}\"}",
+        &resp, &rlen
+    ) == BRULION_HYBRID_OK);
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"ok\":true"));
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "Za\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87"));
+    free(resp);
+
+    /* 6d. Live host_pdf_codec_required: pdf_search_text (diacritics-insensitive Polish) */
+    CHECK(host_effect_two_phase(
+        host,
+        "host_pdf_codec_required",
+        "{\"op\":\"pdf_search_text\",\"text\":\"Tekst: Za\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87 g\xC4\x99\xC5\x9Bl\xC4\x85 ja\xC5\xBA\xC5\x84\",\"query\":\"zazolc gesla\"}",
+        &resp, &rlen
+    ) == BRULION_HYBRID_OK);
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"count\":1"));
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "Za\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87 g\xC4\x99\xC5\x9Bl\xC4\x85"));
+    free(resp);
+
+    /* 6e. Live host_os_adapter_required: os_capabilities */
+    CHECK(host_effect_two_phase(
+        host, "host_os_adapter_required", "{\"op\":\"os_capabilities\"}",
+        &resp, &rlen
+    ) == BRULION_HYBRID_OK);
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"tray\":{\"owner\":\"native_ui_shell\",\"reason\""));
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"supportedInFfi\":false"));
+    free(resp);
+
 
     /* 7. Adapter-side App Lock check alone refuses sensitive live effect */
     CHECK(brulion_hybrid_set_app_locked(host, true) == BRULION_HYBRID_OK);
