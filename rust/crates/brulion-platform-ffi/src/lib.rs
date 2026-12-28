@@ -158,6 +158,7 @@ impl HostEventSink for SessionEventRouter {
 pub struct BrulionSession {
     runtime: Mutex<HostRuntime>,
     events: Arc<SessionEventRouter>,
+    pty: Arc<executors::PtyManager>,
 }
 
 impl fmt::Debug for BrulionSession {
@@ -348,6 +349,7 @@ pub unsafe extern "C" fn brulion_session_new(
         let boxed = Box::new(BrulionSession {
             runtime: Mutex::new(runtime),
             events,
+            pty: Arc::new(executors::PtyManager::new()),
         });
         let raw = Box::into_raw(boxed);
         // SAFETY: `out_session` was verified non-null and caller guarantees writability.
@@ -386,6 +388,7 @@ pub unsafe extern "C" fn brulion_session_new_memory(
         let boxed = Box::new(BrulionSession {
             runtime: Mutex::new(runtime),
             events,
+            pty: Arc::new(executors::PtyManager::new()),
         });
         let raw = Box::into_raw(boxed);
         // SAFETY: `out_session` was verified non-null and caller guarantees writability.
@@ -550,6 +553,7 @@ pub unsafe extern "C" fn brulion_session_host_effect(
                 active_vault_path: runtime.shell().active_vault_path().map(str::to_owned),
                 config_dir: runtime.directories().config_dir.clone(),
                 data_dir: runtime.directories().data_dir.clone(),
+                pty: Arc::clone(&session_ref.pty),
             }
         };
 

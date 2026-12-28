@@ -1249,13 +1249,20 @@ dependencies = [
 name = "brulion-platform-ffi"
 version = "0.57.0"
 dependencies = [
+ "brulion-ai",
  "brulion-app-host",
+ "brulion-app-pdf",
  "brulion-app-shell",
+ "brulion-app-terminal",
+ "brulion-attachments",
  "brulion-crypto",
  "brulion-docscan",
  "brulion-extensions",
  "brulion-gitcli",
+ "brulion-media",
  "brulion-pdfoutline",
+ "brulion-speech",
+ "brulion-term",
  "brulion-wasm-plugins",
  "brulion-webhook",
  "brulion-webpicture",

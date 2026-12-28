@@ -245,7 +245,7 @@ fn ffi_guards_reject_null_and_invalid_utf8_inputs() {
     };
     assert_eq!(status, BRULION_STATUS_RPC_ERROR);
     let err: Value = serde_json::from_str(&take_bytes_as_string(out2)).unwrap();
-    assert_eq!(err["code"], json!("host_pty_required"));
+    assert_eq!(err["code"], json!("invalid_payload"));
 }
 
 #[test]
@@ -788,16 +788,514 @@ fn keychain_roundtrip_child() {
 }
 
 #[test]
-fn unattached_runtimes_return_honest_errors_through_c_abi() {
+fn delegate_rust_ffi_returns_honest_error_through_c_abi() {
     let session = SessionGuard::new_memory();
-    for kind in [
+    let (st, val) = session.host_effect("delegate_rust_ffi", json!({}));
+    assert_eq!(st, BRULION_STATUS_RPC_ERROR);
+    assert_eq!(val["code"], json!("delegate_rust_ffi"));
+}
+
+#[test]
+fn pty_executor_runs_polish_echo_resizes_lists_and_kills() {
+    let cwd = unique_temp_dir("pty-cwd");
+    let session = SessionGuard::new_memory();
+
+    // Invalid cwd fails explicitly.
+    let (bad_st, bad_val) = session.host_effect(
         "host_pty_required",
-        "host_stt_runtime_required",
-        "host_llm_provider_required",
-        "delegate_rust_ffi",
-    ] {
-        let (st, val) = session.host_effect(kind, json!({}));
-        assert_eq!(st, BRULION_STATUS_RPC_ERROR, "expected error for {kind}");
-        assert_eq!(val["code"], json!(kind), "kind={kind} val={val}");
+        json!({
+            "op": "pty_spawn",
+            "cwd": cwd.join("does-not-exist").to_string_lossy(),
+        }),
+    );
+    assert_eq!(bad_st, BRULION_STATUS_RPC_ERROR);
+    assert_eq!(bad_val["code"], json!("cwd_not_found"));
+
+    // Spawn interactive shell session.
+    let (sp_st, sp_val) = session.host_effect(
+        "host_pty_required",
+        json!({
+            "op": "pty_spawn",
+            "cwd": cwd.to_string_lossy(),
+            "cols": 80,
+            "rows": 24,
+        }),
+    );
+    assert_eq!(sp_st, BRULION_STATUS_OK, "spawn={sp_val}");
+    let sid = sp_val["sessionId"].as_str().expect("sessionId").to_owned();
+    assert_eq!(sp_val["running"], json!(true));
+
+    // Verify list includes the spawned session.
+    let (ls_st, ls_val) = session.host_effect("host_pty_required", json!({"op": "pty_list"}));
+    assert_eq!(ls_st, BRULION_STATUS_OK, "list={ls_val}");
+    assert_eq!(ls_val["count"], json!(1));
+    assert_eq!(ls_val["sessions"][0]["sessionId"], json!(sid));
+
+    // Resize session.
+    let (rs_st, rs_val) = session.host_effect(
+        "host_pty_required",
+        json!({"op": "pty_resize", "sessionId": sid, "cols": 100, "rows": 32}),
+    );
+    assert_eq!(rs_st, BRULION_STATUS_OK, "resize={rs_val}");
+    assert_eq!(rs_val["cols"], json!(100));
+    assert_eq!(rs_val["rows"], json!(32));
+
+    // Write Polish UTF-8 command and read until output appears.
+    let marker = "zażółć gęślą jaźń";
+    let (wr_st, wr_val) = session.host_effect(
+        "host_pty_required",
+        json!({
+            "op": "pty_write",
+            "sessionId": sid,
+            "data": format!("echo \"{marker}\"\n"),
+        }),
+    );
+    assert_eq!(wr_st, BRULION_STATUS_OK, "write={wr_val}");
+
+    let mut seen_screen = String::new();
+    let mut seen_raw = String::new();
+    for _ in 0..20 {
+        let (rd_st, rd_val) = session.host_effect(
+            "host_pty_required",
+            json!({
+                "op": "pty_read",
+                "sessionId": sid,
+                "timeoutMs": 250,
+            }),
+        );
+        assert_eq!(rd_st, BRULION_STATUS_OK, "read={rd_val}");
+        assert_eq!(rd_val["cols"], json!(100));
+        assert_eq!(rd_val["rows"], json!(32));
+        seen_raw.push_str(rd_val["raw"].as_str().unwrap_or(""));
+        seen_screen = rd_val["text"].as_str().unwrap_or("").to_owned();
+        if seen_screen.contains(marker) && seen_raw.contains(marker) {
+            break;
+        }
     }
+    assert!(
+        seen_screen.contains(marker),
+        "expected `{marker}` in VT screen text, got: {seen_screen:?} (raw={seen_raw:?})"
+    );
+
+    // App Lock refuses PTY ops while locked.
+    let (v_st, _) = session.rpc(
+        "vault.create",
+        json!({"path": "/pty-lock", "name": "PtyLock"}),
+    );
+    assert_eq!(v_st, BRULION_STATUS_OK);
+    let (cfg_st, _) = session.rpc(
+        "lock.configure",
+        json!({"enabled": true, "method": "pin", "pin": "4321", "idleMinutes": 0}),
+    );
+    assert_eq!(cfg_st, BRULION_STATUS_OK);
+    let (lock_st, _) = session.rpc("lock.lock", json!({}));
+    assert_eq!(lock_st, BRULION_STATUS_OK);
+
+    let (lk_st, lk_val) = session.host_effect("host_pty_required", json!({"op": "pty_list"}));
+    assert_eq!(lk_st, BRULION_STATUS_RPC_ERROR);
+    assert_eq!(lk_val["code"], json!("app_locked"));
+
+    let (u_st, _) = session.rpc("lock.unlock", json!({"pin": "4321"}));
+    assert_eq!(u_st, BRULION_STATUS_OK);
+
+    // Kill session and verify removal from list.
+    let (k_st, k_val) = session.host_effect(
+        "host_pty_required",
+        json!({"op": "pty_kill", "sessionId": sid}),
+    );
+    assert_eq!(k_st, BRULION_STATUS_OK, "kill={k_val}");
+    assert_eq!(k_val["killed"], json!(true));
+
+    let (ls2_st, ls2_val) = session.host_effect("host_pty_required", json!({"op": "pty_list"}));
+    assert_eq!(ls2_st, BRULION_STATUS_OK);
+    assert_eq!(ls2_val["count"], json!(0));
+
+    let _ = std::fs::remove_dir_all(&cwd);
+}
+
+#[test]
+fn llm_executor_builds_parses_and_talks_to_local_loopback_http_server() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let session = SessionGuard::new_memory();
+
+    // 1. ai_build_request for Anthropic and OpenAI
+    let (b_st, b_val) = session.host_effect(
+        "host_llm_provider_required",
+        json!({
+            "op": "ai_build_request",
+            "provider": "anthropic",
+            "apiKey": "sk-test-123",
+            "model": "claude-sonnet-4-20250514",
+            "system": "Odpowiadaj po polsku.",
+            "prompt": "Cześć, żółwiu!"
+        }),
+    );
+    assert_eq!(b_st, BRULION_STATUS_OK, "build={b_val}");
+    assert_eq!(b_val["method"], json!("POST"));
+    assert_eq!(b_val["url"], json!("https://api.anthropic.com/v1/messages"));
+    assert_eq!(b_val["headers"]["x-api-key"], json!("sk-test-123"));
+    assert_eq!(
+        b_val["bodyJson"]["messages"][0]["content"],
+        json!("Cześć, żółwiu!")
+    );
+
+    // 2. ai_parse_reply for OpenAI format
+    let (p_st, p_val) = session.host_effect(
+        "host_llm_provider_required",
+        json!({
+            "op": "ai_parse_reply",
+            "provider": "openai",
+            "status": 200,
+            "body": json!({
+                "model": "gpt-local",
+                "choices": [{"finish_reason": "stop", "message": {"content": "Zażółć gęślą jaźń"}}],
+                "usage": {"prompt_tokens": 11, "completion_tokens": 7}
+            }).to_string(),
+        }),
+    );
+    assert_eq!(p_st, BRULION_STATUS_OK, "parse={p_val}");
+    assert_eq!(p_val["ok"], json!(true));
+    assert_eq!(p_val["text"], json!("Zażółć gęślą jaźń"));
+    assert_eq!(p_val["inputTokens"], json!(11));
+    assert_eq!(p_val["outputTokens"], json!(7));
+
+    // 3. SSRF guard blocks loopback HTTP by default and blocks non-loopback HTTP even with allowLocalhost=true
+    let (no_lb_st, no_lb_val) = session.host_effect(
+        "host_llm_provider_required",
+        json!({
+            "op": "ai_send_message",
+            "provider": "openai",
+            "baseUrl": "http://127.0.0.1:11434/v1",
+            "model": "llama3",
+            "prompt": "hi"
+        }),
+    );
+    assert_eq!(no_lb_st, BRULION_STATUS_RPC_ERROR);
+    assert_eq!(no_lb_val["code"], json!("plaintext_http_rejected"));
+
+    let (priv_st, priv_val) = session.host_effect(
+        "host_llm_provider_required",
+        json!({
+            "op": "ai_send_message",
+            "provider": "openai",
+            "baseUrl": "http://10.0.0.5:11434/v1",
+            "allowLocalhost": true,
+            "model": "llama3",
+            "prompt": "hi"
+        }),
+    );
+    assert_eq!(priv_st, BRULION_STATUS_RPC_ERROR);
+    assert_eq!(priv_val["code"], json!("plaintext_http_rejected"));
+
+    // 4. End-to-end against a real local loopback TcpListener mock server (OpenAI + Anthropic).
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback mock server");
+    let addr = listener.local_addr().expect("mock local_addr");
+    let server = std::thread::spawn(move || {
+        let mut captured_paths = Vec::new();
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().expect("accept client");
+            let mut buf = vec![0u8; 8192];
+            let n = stream.read(&mut buf).expect("read request");
+            let req_text = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let first_line = req_text.lines().next().unwrap_or("").to_owned();
+            captured_paths.push(first_line.clone());
+            let resp_body = if first_line.contains("/v1/messages") {
+                json!({
+                    "model": "claude-mock",
+                    "stop_reason": "end_turn",
+                    "content": [{"type": "text", "text": "Odpowiedź Anthropic: żółw"}],
+                    "usage": {"input_tokens": 5, "output_tokens": 9}
+                })
+                .to_string()
+            } else {
+                json!({
+                    "model": "openai-mock",
+                    "choices": [{"finish_reason": "stop", "message": {"content": "Odpowiedź OpenAI: gęś"}}],
+                    "usage": {"prompt_tokens": 4, "completion_tokens": 6}
+                })
+                .to_string()
+            };
+            let raw_resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                resp_body.len()
+            );
+            stream
+                .write_all(raw_resp.as_bytes())
+                .expect("write response");
+        }
+        captured_paths
+    });
+
+    let base_url = format!("http://127.0.0.1:{}", addr.port());
+    let (oa_st, oa_val) = session.host_effect(
+        "host_llm_provider_required",
+        json!({
+            "op": "ai_send_message",
+            "provider": "openai",
+            "baseUrl": format!("{base_url}/v1"),
+            "allowLocalhost": true,
+            "model": "ollama-test",
+            "prompt": "Opowiedz o gęsi"
+        }),
+    );
+    assert_eq!(oa_st, BRULION_STATUS_OK, "openai={oa_val}");
+    assert_eq!(oa_val["ok"], json!(true));
+    assert_eq!(oa_val["text"], json!("Odpowiedź OpenAI: gęś"));
+    assert_eq!(oa_val["outputTokens"], json!(6));
+
+    let (an_st, an_val) = session.host_effect(
+        "host_llm_provider_required",
+        json!({
+            "op": "ai_send_message",
+            "provider": "anthropic",
+            "baseUrl": base_url,
+            "allowLocalhost": true,
+            "apiKey": "local-key",
+            "model": "claude-mock",
+            "prompt": "Opowiedz o żółwiu"
+        }),
+    );
+    assert_eq!(an_st, BRULION_STATUS_OK, "anthropic={an_val}");
+    assert_eq!(an_val["ok"], json!(true));
+    assert_eq!(an_val["text"], json!("Odpowiedź Anthropic: żółw"));
+    assert_eq!(an_val["outputTokens"], json!(9));
+
+    let paths = server.join().expect("mock server thread");
+    assert!(paths[0].starts_with("POST /v1/chat/completions "));
+    assert!(paths[1].starts_with("POST /v1/messages "));
+}
+
+#[test]
+fn stt_executor_exposes_models_filters_segments_places_transcript_and_fails_honestly_without_whisper()
+ {
+    let vault = unique_temp_dir("stt-vault");
+    let wav_path = vault.join("nagranie.wav");
+    std::fs::write(&wav_path, b"RIFF0000WAVEfmt ").unwrap();
+
+    let session = SessionGuard::new_memory();
+
+    let (m_st, m_val) =
+        session.host_effect("host_stt_runtime_required", json!({"op": "stt_models"}));
+    assert_eq!(m_st, BRULION_STATUS_OK, "models={m_val}");
+    assert!(m_val["count"].as_u64().unwrap() >= 3);
+
+    let (l_st, l_val) = session.host_effect(
+        "host_stt_runtime_required",
+        json!({"op": "stt_languages", "language": "pl"}),
+    );
+    assert_eq!(l_st, BRULION_STATUS_OK, "langs={l_val}");
+    assert_eq!(l_val["resolved"], json!("pl"));
+
+    let (s_st, s_val) =
+        session.host_effect("host_stt_runtime_required", json!({"op": "stt_status"}));
+    assert_eq!(s_st, BRULION_STATUS_OK, "status={s_val}");
+    assert!(s_val["available"].is_boolean());
+
+    let (ps_st, ps_val) = session.host_effect(
+        "host_stt_runtime_required",
+        json!({
+            "op": "stt_parse_segments",
+            "segments": [
+                {"startMs": 0, "endMs": 1200, "text": "[BLANK_AUDIO]"},
+                {"startMs": 1200, "endMs": 4500, "text": "Zażółć gęślą jaźń."},
+                {"startMs": 5000, "endMs": 7000, "text": "Napisy wykonane przez Amara"}
+            ]
+        }),
+    );
+    assert_eq!(ps_st, BRULION_STATUS_OK, "parse={ps_val}");
+    assert_eq!(ps_val["droppedCount"], json!(2));
+    assert_eq!(ps_val["texts"], json!(["Zażółć gęślą jaźń."]));
+
+    let (pl_st, pl_val) = session.host_effect(
+        "host_stt_runtime_required",
+        json!({
+            "op": "stt_place_transcript",
+            "content": "# Notatka\n\n- ![[Nagranie.m4a]]\n",
+            "target": "Nagranie.m4a",
+            "segments": [
+                {"startMs": 0, "endMs": 2000, "text": "Pierwsze zdanie z nagrania."}
+            ]
+        }),
+    );
+    assert_eq!(pl_st, BRULION_STATUS_OK, "place={pl_val}");
+    assert_eq!(pl_val["placed"], json!(true));
+    assert!(
+        pl_val["content"]
+            .as_str()
+            .unwrap()
+            .contains("Pierwsze zdanie z nagrania.")
+    );
+
+    // Vault traversal on stt_transcribe_wav MUST fail with vault_jail_violation.
+    let (trav_st, trav_val) = session.host_effect(
+        "host_stt_runtime_required",
+        json!({
+            "op": "stt_transcribe_wav",
+            "vaultRoot": vault.to_string_lossy(),
+            "wavRelPath": "../secret.wav"
+        }),
+    );
+    assert_eq!(trav_st, BRULION_STATUS_RPC_ERROR);
+    assert_eq!(trav_val["code"], json!("vault_jail_violation"));
+
+    // When whisper-cli is absent, stt_transcribe_wav MUST fail honestly (zero fake transcript).
+    if s_val["whisperCliPath"].is_null() {
+        let (tr_st, tr_val) = session.host_effect(
+            "host_stt_runtime_required",
+            json!({
+                "op": "stt_transcribe_wav",
+                "vaultRoot": vault.to_string_lossy(),
+                "wavRelPath": "nagranie.wav",
+                "language": "pl"
+            }),
+        );
+        assert_eq!(tr_st, BRULION_STATUS_RPC_ERROR);
+        assert_eq!(tr_val["code"], json!("whisper_binary_not_installed"));
+    }
+
+    let _ = std::fs::remove_dir_all(&vault);
+}
+
+#[test]
+fn pdf_executor_roundtrips_polish_annotations_and_searches_diacritics_insensitively() {
+    let session = SessionGuard::new_memory();
+    let pdf_bytes = build_pdf_with_polish_outline();
+
+    let (add_st, add_val) = session.host_effect(
+        "host_pdf_codec_required",
+        json!({
+            "op": "pdf_add_annotations",
+            "pdfBase64": encode_base64(&pdf_bytes),
+            "annotations": [
+                {
+                    "kind": "note",
+                    "page": 1,
+                    "areas": [{"x": 0.1, "y": 0.2, "width": 0.05, "height": 0.05}],
+                    "text": "Uwaga: zażółć gęślą jaźń",
+                    "author": "Jan"
+                }
+            ]
+        }),
+    );
+    assert_eq!(add_st, BRULION_STATUS_OK, "add={add_val}");
+    assert_eq!(add_val["addedCount"], json!(1));
+    let updated_b64 = add_val["pdfBase64"].as_str().unwrap();
+
+    let (rd_st, rd_val) = session.host_effect(
+        "host_pdf_codec_required",
+        json!({
+            "op": "pdf_read_annotations",
+            "pdfBase64": updated_b64,
+        }),
+    );
+    assert_eq!(rd_st, BRULION_STATUS_OK, "read={rd_val}");
+    assert_eq!(rd_val["count"], json!(1));
+    assert_eq!(
+        rd_val["annotations"][0]["text"],
+        json!("Uwaga: zażółć gęślą jaźń")
+    );
+    assert_eq!(rd_val["annotations"][0]["author"], json!("Jan"));
+
+    let (sr_st, sr_val) = session.host_effect(
+        "host_pdf_codec_required",
+        json!({
+            "op": "pdf_search_text",
+            "text": "Przykładowy dokument: Zażółć gęślą jaźń i żółw.",
+            "query": "zazolc gesla",
+            "maxHits": 10
+        }),
+    );
+    assert_eq!(sr_st, BRULION_STATUS_OK, "search={sr_val}");
+    assert_eq!(sr_val["count"], json!(1));
+    assert_eq!(sr_val["hits"][0]["matchText"], json!("Zażółć gęślą"));
+}
+
+#[test]
+fn os_adapter_snapshots_vault_lists_attachments_and_reports_capabilities() {
+    let vault = unique_temp_dir("os-vault");
+    let outside = unique_temp_dir("os-outside");
+    let outside_file = outside.join("secret.pdf");
+    std::fs::write(&outside_file, b"%PDF-1.4 secret").unwrap();
+
+    std::fs::create_dir_all(vault.join(".git")).unwrap();
+    std::fs::write(vault.join(".git/config"), "[core]\n").unwrap();
+    std::fs::create_dir_all(vault.join(".brulion")).unwrap();
+    std::fs::write(vault.join(".brulion/state.json"), "{}").unwrap();
+    std::fs::create_dir_all(vault.join("Pliki")).unwrap();
+    std::fs::write(vault.join("notatka.md"), "# Cześć\n").unwrap();
+    std::fs::write(vault.join("Pliki/Raport żółw.pdf"), b"%PDF-1.4").unwrap();
+    std::fs::write(vault.join("Pliki/foto.png"), b"\x89PNG").unwrap();
+    std::fs::write(vault.join("Pliki/głos.m4a"), b"M4A").unwrap();
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside_file, vault.join("escape.pdf"))
+            .expect("create escaping symlink");
+    }
+
+    let session = SessionGuard::new_memory();
+    let vault_str = vault.to_string_lossy().into_owned();
+
+    let (snap_st, snap_val) = session.host_effect(
+        "host_os_adapter_required",
+        json!({"op": "watch_dir_snapshot", "vaultRoot": vault_str}),
+    );
+    assert_eq!(snap_st, BRULION_STATUS_OK, "snap={snap_val}");
+    let paths: Vec<&str> = snap_val["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["relPath"].as_str())
+        .collect();
+    assert_eq!(
+        paths,
+        vec![
+            "Pliki/Raport żółw.pdf",
+            "Pliki/foto.png",
+            "Pliki/głos.m4a",
+            "notatka.md"
+        ]
+    );
+    #[cfg(unix)]
+    assert_eq!(snap_val["skippedSymlinks"], json!(1));
+
+    let (att_st, att_val) = session.host_effect(
+        "host_os_adapter_required",
+        json!({
+            "op": "vault_list_attachments",
+            "vaultRoot": vault_str,
+            "kinds": ["pdf", "audio"]
+        }),
+    );
+    assert_eq!(att_st, BRULION_STATUS_OK, "att={att_val}");
+    let att_paths: Vec<&str> = att_val["attachments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["relPath"].as_str())
+        .collect();
+    assert_eq!(att_paths, vec!["Pliki/Raport żółw.pdf", "Pliki/głos.m4a"]);
+
+    let (cap_st, cap_val) =
+        session.host_effect("host_os_adapter_required", json!({"op": "os_capabilities"}));
+    assert_eq!(cap_st, BRULION_STATUS_OK, "caps={cap_val}");
+    assert_eq!(cap_val["inProcess"]["pty"]["available"], json!(true));
+    assert_eq!(cap_val["inProcess"]["llmHttp"]["available"], json!(true));
+    assert_eq!(
+        cap_val["nativeShellRequired"]["tray"]["supportedInFfi"],
+        json!(false)
+    );
+    assert_eq!(
+        cap_val["nativeShellRequired"]["clipboard"]["supportedInFfi"],
+        json!(false)
+    );
+    assert_eq!(
+        cap_val["nativeShellRequired"]["alarms"]["supportedInFfi"],
+        json!(false)
+    );
+
+    let _ = std::fs::remove_dir_all(&vault);
+    let _ = std::fs::remove_dir_all(&outside);
 }
