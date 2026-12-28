@@ -1251,8 +1251,20 @@ version = "0.57.0"
 dependencies = [
  "brulion-app-host",
  "brulion-app-shell",
+ "brulion-crypto",
+ "brulion-docscan",
+ "brulion-extensions",
+ "brulion-gitcli",
+ "brulion-pdfoutline",
+ "brulion-wasm-plugins",
+ "brulion-webhook",
+ "brulion-webpicture",
+ "image",
+ "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
+ "ureq",
 ]
 
 [[package]]

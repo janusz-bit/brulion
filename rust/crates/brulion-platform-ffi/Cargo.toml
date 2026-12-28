@@ -13,8 +13,20 @@ crate-type = ["rlib", "cdylib", "staticlib"]
 [dependencies]
 brulion-app-host.workspace = true
 brulion-app-shell.workspace = true
+brulion-crypto.workspace = true
+brulion-docscan.workspace = true
+brulion-extensions.workspace = true
+brulion-gitcli.workspace = true
+brulion-pdfoutline.workspace = true
+brulion-wasm-plugins.workspace = true
+brulion-webhook.workspace = true
+brulion-webpicture.workspace = true
+image.workspace = true
+rustls.workspace = true
+rustls-native-certs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+ureq.workspace = true
 
 # Platform/FFI crate (docs/RUST.md R11): unsafe is denied by default and permitted only on
 # explicitly audited C-ABI boundary blocks carrying `// SAFETY:` invariants.
