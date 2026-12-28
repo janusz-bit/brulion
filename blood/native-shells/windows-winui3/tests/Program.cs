@@ -495,12 +495,17 @@ try
     Directory.CreateDirectory(dataDir);
     Directory.CreateDirectory(vaultDir);
 
+    // Blood's `brulion_vault.is_confined_to` contract requires forward-slash root paths (rejects '\\').
+    string cfgDirAbi = cfgDir.Replace('\\', '/');
+    string dataDirAbi = dataDir.Replace('\\', '/');
+    string vaultDirAbi = vaultDir.Replace('\\', '/');
+
     const string diskNotePath = "Projekty/Trwałość-Łódź.md";
     const string diskNoteBody = "# Trwałość dyskowa\nZażółć gęślą jaźń ąćęłńóśźż\n- [ ] Sprawdzić ponowne otwarcie\n";
 
-    using (BrulionSession disk1 = BrulionSession.OpenDisk(cfgDir, dataDir, BrulionPlatform.Windows))
+    using (BrulionSession disk1 = BrulionSession.OpenDisk(cfgDirAbi, dataDirAbi, BrulionPlatform.Windows))
     {
-        string dvc = disk1.Rpc("vault.create", $"{{\"path\":\"{BrulionViewModel.EscapeJson(vaultDir)}\"}}");
+        string dvc = disk1.Rpc("vault.create", $"{{\"path\":\"{BrulionViewModel.EscapeJson(vaultDirAbi)}\"}}");
         Require(dvc.Contains("\"open\":true", StringComparison.Ordinal), $"Disk vault.create failed: {dvc}");
         string dpc = disk1.Rpc(
             "page.create",
@@ -509,9 +514,9 @@ try
         Require(disk1.PersistenceRev() >= 1UL, "Disk persistence rev must advance after write");
     }
 
-    using (BrulionSession disk2 = BrulionSession.OpenDisk(cfgDir, dataDir, BrulionPlatform.Windows))
+    using (BrulionSession disk2 = BrulionSession.OpenDisk(cfgDirAbi, dataDirAbi, BrulionPlatform.Windows))
     {
-        string dvo = disk2.Rpc("vault.open", $"{{\"path\":\"{BrulionViewModel.EscapeJson(vaultDir)}\"}}");
+        string dvo = disk2.Rpc("vault.open", $"{{\"path\":\"{BrulionViewModel.EscapeJson(vaultDirAbi)}\"}}");
         Require(dvo.Contains("\"open\":true", StringComparison.Ordinal), $"Disk vault.open on reopen failed: {dvo}");
         string dRead = disk2.Rpc("page.read", $"{{\"pageId\":\"{BrulionViewModel.EscapeJson(diskNotePath)}\"}}");
         Require(dRead.Contains("Zażółć gęślą jaźń ąćęłńóśźż", StringComparison.Ordinal), $"Disk reopen lost Polish UTF-8: {dRead}");
