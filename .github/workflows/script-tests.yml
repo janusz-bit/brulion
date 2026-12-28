@@ -42,6 +42,7 @@ on:
       - scripts/recursion-audit.py
       - scripts/recursion-audit-allowlist.txt
       - scripts/devloop.sh
+      - scripts/native-android-build.sh
       - scripts/app-control.sh
       - scripts/app-control-scenes.mjs
       - scripts/app-control-scenes/**
@@ -118,6 +119,7 @@ on:
       - scripts/recursion-audit.py
       - scripts/recursion-audit-allowlist.txt
       - scripts/devloop.sh
+      - scripts/native-android-build.sh
       - scripts/app-control.sh
       - scripts/app-control-scenes.mjs
       - scripts/app-control-scenes/**
@@ -238,6 +240,11 @@ jobs:
 
       - name: Devloop gate script (tst_devloop.sh)
         run: bash tests/scripts/tst_devloop.sh
+
+      - name: Native Android APK ELF DT_NEEDED closure audit (tst_native_android_build.sh)
+        run: |
+          bash -n scripts/native-android-build.sh tests/scripts/tst_native_android_build.sh
+          bash tests/scripts/tst_native_android_build.sh
 
       - name: CI desktop build, pack and fetch (tst_ci_build.sh)
         run: |
