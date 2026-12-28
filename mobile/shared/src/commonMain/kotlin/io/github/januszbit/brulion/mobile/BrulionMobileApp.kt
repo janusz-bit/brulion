@@ -30,22 +30,30 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Book
+import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Style
+import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.HorizontalDivider
@@ -53,7 +61,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -79,14 +86,23 @@ private val PhonePillDestinations = listOf(
     MobileDestination.Agents,
 )
 
-/** Secondary places listed in the single-column Phone Left Drawer (`docs/REDESIGN.md` "Drawer (phone)"). */
+/** Secondary places listed in the single-column Phone Left Drawer (covers all remaining canonical DestinationKind views). */
 private val DrawerSecondaryDestinations = listOf(
     MobileDestination.AllPages,
     MobileDestination.Calendar,
     MobileDestination.Habits,
     MobileDestination.Flashcards,
+    MobileDestination.Gym,
+    MobileDestination.Canvas,
+    MobileDestination.Bases,
     MobileDestination.Tags,
     MobileDestination.Graph,
+    MobileDestination.Attachments,
+    MobileDestination.Projects,
+    MobileDestination.Extensions,
+    MobileDestination.Extension,
+    MobileDestination.Pdf,
+    MobileDestination.WebViewer,
 )
 
 @Composable
@@ -111,6 +127,14 @@ fun BrulionMobileApp(
                 )
             } else {
                 TabletShell(controller = controller, state = state)
+            }
+
+            state.activeAuxiliaryView?.let { auxView ->
+                AuxiliaryViewOverlay(
+                    view = auxView,
+                    controller = controller,
+                    state = state,
+                )
             }
 
             if (state.pendingLeave != null) {
@@ -287,38 +311,45 @@ private fun TabletShell(
                 )
             }
             Spacer(Modifier.height(6.dp))
-            (PhonePillDestinations + MobileDestination.AllPages + MobileDestination.Settings).forEach { dest ->
-                val selected = state.destination == dest ||
-                    (dest == MobileDestination.AllPages && state.destination == MobileDestination.Page)
-                val destLbl = BrulionMobileI18n.destinationLabel(loc, dest)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = BrulionMobileMetrics.ComfortableTouchTarget)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) p.coralTint else p.layer0)
-                        .clickable { controller.navigate(dest) }
-                        .padding(vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Icon(
-                        imageVector = iconForDestination(dest),
-                        contentDescription = destLbl,
-                        tint = if (selected) p.coralText else p.inkMuted,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Text(
-                        text = destLbl,
-                        color = if (selected) p.coralText else p.inkMuted,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                (PhonePillDestinations + DrawerSecondaryDestinations + MobileDestination.Settings).forEach { dest ->
+                    val selected = state.destination == dest ||
+                        (dest == MobileDestination.AllPages && state.destination == MobileDestination.Page)
+                    val destLbl = BrulionMobileI18n.destinationLabel(loc, dest)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = BrulionMobileMetrics.ComfortableTouchTarget)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) p.coralTint else p.layer0)
+                            .clickable { controller.navigate(dest) }
+                            .padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Icon(
+                            imageVector = iconForDestination(dest),
+                            contentDescription = destLbl,
+                            tint = if (selected) p.coralText else p.inkMuted,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = destLbl,
+                            color = if (selected) p.coralText else p.inkMuted,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
-            Spacer(Modifier.weight(1f))
             IconButton(
                 onClick = controller::toggleTheme,
                 modifier = Modifier.defaultMinSize(
@@ -819,6 +850,51 @@ private fun PhoneLeftDrawer(
             )
 
             Text(
+                text = BrulionMobileI18n.t(loc, "drawer.auxiliary"),
+                color = p.inkMuted,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+
+            MobileAuxiliaryView.entries.forEach { aux ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = BrulionMobileMetrics.ComfortableTouchTarget)
+                        .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusSm))
+                        .clickable { controller.openAuxiliaryView(aux) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = when (aux) {
+                            MobileAuxiliaryView.DrawingBoard -> Icons.Outlined.Brush
+                            MobileAuxiliaryView.LogsView -> Icons.Outlined.Info
+                            MobileAuxiliaryView.ScanView -> Icons.Outlined.PictureAsPdf
+                            else -> Icons.Outlined.Description
+                        },
+                        contentDescription = null,
+                        tint = p.inkMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = BrulionMobileI18n.auxiliaryViewLabel(loc, aux),
+                        color = p.ink,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            HorizontalDivider(
+                color = p.borderSubtle,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            )
+
+            Text(
                 text = BrulionMobileI18n.t(loc, "drawer.pages"),
                 color = p.inkMuted,
                 style = MaterialTheme.typography.labelMedium,
@@ -1168,18 +1244,27 @@ private fun ActiveDestinationContent(
             onQueryChange = controller::updateSearchQuery,
             onOpenPage = controller::openPage,
         )
-        MobileDestination.Settings -> SettingsScreen(
+        MobileDestination.Settings -> FullSettingsScreen(
+            controller = controller,
             state = state,
             bottomInsetPadding = bottomInsetPadding,
-            onToggleTheme = controller::toggleTheme,
-            onSelectLocale = controller::setLocale,
-            onReverifyTcb = controller::verifyCryptoTcb,
         )
-        else -> SecondaryDestinationOverview(
+        MobileDestination.Agents,
+        MobileDestination.Tags,
+        MobileDestination.Calendar,
+        MobileDestination.Graph,
+        -> SecondaryDestinationOverview(
             destination = state.destination,
+            controller = controller,
             state = state,
             bottomInsetPadding = bottomInsetPadding,
             onOpenPage = controller::openPage,
+        )
+        else -> CanonicalDomainDestinationView(
+            destination = state.destination,
+            controller = controller,
+            state = state,
+            bottomInsetPadding = bottomInsetPadding,
         )
     }
 }
@@ -2144,124 +2229,9 @@ private fun SearchScreen(
 }
 
 @Composable
-private fun SettingsScreen(
-    state: MobileUiState,
-    bottomInsetPadding: androidx.compose.ui.unit.Dp,
-    onToggleTheme: () -> Unit,
-    onSelectLocale: (MobileLocale) -> Unit,
-    onReverifyTcb: () -> Unit,
-) {
-    val p = LocalBrulionPalette.current
-    val loc = state.locale
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = bottomInsetPadding),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        // Appearance toggle
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = BrulionMobileMetrics.ComfortableTouchTarget)
-                .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
-                .background(p.layer2)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(BrulionMobileI18n.t(loc, "settings.dark_title"), color = p.ink, style = MaterialTheme.typography.titleMedium)
-                Text(BrulionMobileI18n.t(loc, "settings.dark_subtitle"), color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
-            }
-            Switch(checked = state.darkTheme, onCheckedChange = { onToggleTheme() })
-        }
-
-        // Language selector (EN · PL · DE)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
-                .background(p.layer2)
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(BrulionMobileI18n.t(loc, "settings.language"), color = p.ink, style = MaterialTheme.typography.titleMedium)
-            Text(BrulionMobileI18n.t(loc, "settings.language_desc"), color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                MobileLocale.entries.forEach { option ->
-                    val selected = loc == option
-                    Surface(
-                        shape = RoundedCornerShape(BrulionMobileMetrics.RadiusSm),
-                        color = if (selected) p.coral else p.layer3,
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
-                            .clickable { onSelectLocale(option) },
-                    ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
-                            Text(
-                                option.nativeLabel,
-                                color = if (selected) p.onCoral else p.ink,
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Audited E2EE & TLS boundary card
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
-                .background(p.layer2)
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(BrulionMobileI18n.t(loc, "settings.tcb_title"), color = p.ink, style = MaterialTheme.typography.titleMedium)
-            Text(
-                state.cryptoTcb.detail,
-                color = if (state.cryptoTcb.bloodFailClosedVerified && state.cryptoTcb.rustFfiAvailable) p.green else p.crimsonText,
-                style = MaterialTheme.typography.labelMedium,
-            )
-            Text(
-                "Core: libbrulion_blood v${state.cryptoTcb.bloodVersion} · Crypto: libbrulion_platform_ffi v${state.cryptoTcb.rustVersion}",
-                color = p.inkFaint,
-                style = MaterialTheme.typography.labelSmall,
-            )
-            Surface(
-                shape = RoundedCornerShape(BrulionMobileMetrics.RadiusSm),
-                color = p.layer3,
-                modifier = Modifier
-                    .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
-                    .clickable(onClick = onReverifyTcb),
-            ) {
-                Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                    Text(
-                        BrulionMobileI18n.t(loc, "settings.verify_ffi"),
-                        color = p.ink,
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun SecondaryDestinationOverview(
     destination: MobileDestination,
+    controller: BrulionMobileController,
     state: MobileUiState,
     bottomInsetPadding: androidx.compose.ui.unit.Dp,
     onOpenPage: (String) -> Unit,
@@ -2275,6 +2245,9 @@ private fun SecondaryDestinationOverview(
     ) {
         when (destination) {
             MobileDestination.Agents -> {
+                item {
+                    AgentStreamQueueCard(controller = controller, state = state)
+                }
                 item {
                     Column(
                         modifier = Modifier
@@ -2553,7 +2526,7 @@ private fun SecondaryDestinationOverview(
 }
 
 @Composable
-private fun CryptoTcbCompactPill(
+internal fun CryptoTcbCompactPill(
     locale: MobileLocale,
     report: CryptoTcbReport,
 ) {
@@ -2682,14 +2655,22 @@ private fun UnsavedChangesModal(
 
 private fun iconForDestination(dest: MobileDestination): ImageVector = when (dest) {
     MobileDestination.Journal -> Icons.Outlined.Book
-    MobileDestination.Tasks -> Icons.Outlined.TaskAlt
-    MobileDestination.Search -> Icons.Outlined.Search
-    MobileDestination.Agents -> Icons.Outlined.AutoAwesome
-    MobileDestination.AllPages, MobileDestination.Page -> Icons.Outlined.Description
     MobileDestination.Calendar -> Icons.Outlined.CalendarMonth
-    MobileDestination.Habits -> Icons.Outlined.CheckCircle
+    MobileDestination.Tasks -> Icons.Outlined.TaskAlt
     MobileDestination.Flashcards -> Icons.Outlined.Style
+    MobileDestination.Habits -> Icons.Outlined.CheckCircle
+    MobileDestination.Gym -> Icons.Outlined.FitnessCenter
+    MobileDestination.Canvas -> Icons.Outlined.Brush
+    MobileDestination.Bases -> Icons.Outlined.TableChart
+    MobileDestination.AllPages, MobileDestination.Page -> Icons.Outlined.Description
     MobileDestination.Tags -> Icons.Outlined.Tag
     MobileDestination.Graph -> Icons.Outlined.Hub
+    MobileDestination.Search -> Icons.Outlined.Search
+    MobileDestination.Attachments -> Icons.Outlined.AttachFile
+    MobileDestination.Agents -> Icons.Outlined.AutoAwesome
+    MobileDestination.Projects -> Icons.Outlined.Code
+    MobileDestination.Extensions, MobileDestination.Extension -> Icons.Outlined.Extension
     MobileDestination.Settings -> Icons.Outlined.Settings
+    MobileDestination.Pdf -> Icons.Outlined.PictureAsPdf
+    MobileDestination.WebViewer -> Icons.Outlined.Language
 }

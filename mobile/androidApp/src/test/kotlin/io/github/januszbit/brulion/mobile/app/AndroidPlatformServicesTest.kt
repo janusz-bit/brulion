@@ -29,4 +29,35 @@ class AndroidPlatformServicesTest {
         assertEquals(2, planned[1].id)
         assertEquals("Soon", planned[0].toJson().getString("title"))
     }
+
+    @Test
+    fun redactForLockHidesReminderTitleAndPathWhenLocked() {
+        val raw = listOf(
+            NativeReminder(id = 7, title = "Spotkanie w Łodzi", atEpochMs = 1_800_000_000_000L, alarm = true, path = "Notes/Secret.md", line = 2),
+        )
+        val unlocked = AndroidPlatformServices.redactForLock(raw, appLocked = false)
+        assertEquals("Spotkanie w Łodzi", unlocked[0].toJson().getString("title"))
+        assertEquals("Notes/Secret.md", unlocked[0].toJson().getString("path"))
+        assertEquals(false, unlocked[0].toJson().getBoolean("redacted"))
+
+        val locked = AndroidPlatformServices.redactForLock(raw, appLocked = true)
+        assertEquals("Locked", locked[0].toJson().getString("title"))
+        assertEquals("", locked[0].toJson().getString("path"))
+        assertEquals(true, locked[0].toJson().getBoolean("redacted"))
+    }
+
+    @Test
+    fun androidManifestExcludesForbiddenPermissions() {
+        val manifestFile = java.io.File("src/main/AndroidManifest.xml")
+        val content = manifestFile.readText()
+        val forbidden = listOf(
+            "android.permission.RECORD_AUDIO",
+            "android.permission.MODIFY_AUDIO_SETTINGS",
+            "android.permission.CAMERA",
+            "android.permission.ACCESS_NETWORK_STATE",
+        )
+        for (perm in forbidden) {
+            org.junit.Assert.assertFalse("Forbidden permission present in AndroidManifest.xml: $perm", content.contains(perm))
+        }
+    }
 }

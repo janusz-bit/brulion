@@ -5,7 +5,7 @@ import java.nio.charset.StandardCharsets
 
 /**
  * Native JNI bridge to `libbrulion_mobile_jni.so`, linking BOTH:
- * - `libbrulion_blood.so`: pure-Blood 217-RPC core (`brulion_cabi`)
+ * - `libbrulion_blood.so`: pure-Blood 229-RPC core, 272 host commands, UI orchestration & i18n (`brulion_cabi`)
  * - `libbrulion_platform_ffi.so`: audited Rust E2EE (`encryption.*`), App Lock (`lock.*`), and TLS
  */
 object BrulionHybridJni {
@@ -56,6 +56,18 @@ object BrulionHybridJni {
         val isRpcError: Boolean get() = status == STATUS_RPC_ERROR
         val isDelegatedToRustFfi: Boolean
             get() = status == STATUS_RPC_ERROR && json.contains("delegate_rust_ffi")
+        val isHostTlsRequired: Boolean
+            get() = status == STATUS_RPC_ERROR && (
+                json.contains("host_tls_required") || json.contains("\"route\":\"HostTlsRequired\"")
+            )
+        val isHostRuntimeRequired: Boolean
+            get() = status == STATUS_RPC_ERROR && (
+                json.contains("host_runtime_required") ||
+                    json.contains("\"route\":\"HostRuntimeRequired\"") ||
+                    json.contains("host_image_codec_required") ||
+                    json.contains("host_pdf_codec_required") ||
+                    json.contains("host_pty_required")
+            )
     }
 
     // Pure-Blood engine (`libbrulion_blood.so`)
@@ -78,6 +90,25 @@ object BrulionHybridJni {
     ): ByteArray?
     @JvmStatic external fun nativeBloodPollEvents(handle: Long, outStatus: IntArray): ByteArray?
     @JvmStatic external fun nativeBloodPersistenceRev(handle: Long, outStatus: IntArray): Long
+    @JvmStatic external fun nativeBloodHostCall(
+        handle: Long,
+        commandUtf8: ByteArray,
+        paramsUtf8: ByteArray,
+        outStatus: IntArray,
+    ): ByteArray?
+    @JvmStatic external fun nativeBloodUiAction(
+        handle: Long,
+        actionJsonUtf8: ByteArray,
+        outStatus: IntArray,
+    ): ByteArray?
+    @JvmStatic external fun nativeBloodUiState(handle: Long, outStatus: IntArray): ByteArray?
+    @JvmStatic external fun nativeBloodI18nTranslate(
+        localeUtf8: ByteArray,
+        keyUtf8: ByteArray,
+        count: Long,
+        hasCount: Int,
+        outStatus: IntArray,
+    ): ByteArray?
 
     // Audited Rust E2EE / App Lock / TLS engine (`libbrulion_platform_ffi.so`)
     @JvmStatic external fun nativeRustAbiVersion(): Int
@@ -178,6 +209,53 @@ object BrulionHybridJni {
     fun bloodClose(handle: Long): Int {
         ensureLoaded()
         return nativeBloodClose(handle)
+    }
+
+    fun bloodHostCall(handle: Long, command: String, paramsJson: String = "{}"): NativeRpcResult {
+        ensureLoaded()
+        val st = IntArray(1)
+        val out = nativeBloodHostCall(
+            handle,
+            command.toByteArray(StandardCharsets.UTF_8),
+            (paramsJson.ifEmpty { "{}" }).toByteArray(StandardCharsets.UTF_8),
+            st,
+        )
+        val body = out?.let { String(it, StandardCharsets.UTF_8) } ?: ""
+        return NativeRpcResult(st[0], body)
+    }
+
+    fun bloodUiAction(handle: Long, actionJson: String): NativeRpcResult {
+        ensureLoaded()
+        val st = IntArray(1)
+        val out = nativeBloodUiAction(
+            handle,
+            actionJson.toByteArray(StandardCharsets.UTF_8),
+            st,
+        )
+        val body = out?.let { String(it, StandardCharsets.UTF_8) } ?: ""
+        return NativeRpcResult(st[0], body)
+    }
+
+    fun bloodUiState(handle: Long): String {
+        ensureLoaded()
+        val st = IntArray(1)
+        val out = nativeBloodUiState(handle, st)
+        check(st[0] == STATUS_OK && out != null) { "bloodUiState failed: status=${st[0]}" }
+        return String(out, StandardCharsets.UTF_8)
+    }
+
+    fun bloodI18nTranslate(locale: String, key: String, count: Long? = null): String {
+        ensureLoaded()
+        val st = IntArray(1)
+        val out = nativeBloodI18nTranslate(
+            locale.toByteArray(StandardCharsets.UTF_8),
+            key.toByteArray(StandardCharsets.UTF_8),
+            count ?: 0L,
+            if (count != null) 1 else 0,
+            st,
+        )
+        check(st[0] == STATUS_OK && out != null) { "bloodI18nTranslate failed: status=${st[0]}" }
+        return String(out, StandardCharsets.UTF_8)
     }
 
     fun rustOpenMemory(platform: Int = PLATFORM_ANDROID): Long {

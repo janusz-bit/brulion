@@ -5,7 +5,8 @@ import org.json.JSONObject
 
 /**
  * Live hybrid native engine for Android & JVM/Desktop:
- * - Routes all 217 non-crypto RPCs directly to pure Blood (`libbrulion_blood.so`).
+ * - Routes all 229 non-crypto RPCs, 272 host commands, UI orchestration state machine,
+ *   and EN/PL/DE i18n directly to pure Blood (`libbrulion_blood.so`).
  * - Routes ALL 12 `encryption.*` and `lock.*` RPCs strictly to audited Rust
  *   (`libbrulion_platform_ffi.so`, ChaCha20-Poly1305 + Argon2id + `rustls`).
  * - Verifies fail-closed delegation (`delegate_rust_ffi`) on `libbrulion_blood.so`.
@@ -185,6 +186,28 @@ class JniBrulionEngine(
         } else {
             callBlood(method, paramsJson)
         }
+
+    override fun hostCall(command: String, paramsJson: String): RpcResponse {
+        check(!closed) { "JniBrulionEngine is closed" }
+        val res = BrulionHybridJni.bloodHostCall(bloodHandle, command, paramsJson)
+        return RpcResponse(ok = res.isOk, json = res.json, error = if (res.isOk) "" else res.json)
+    }
+
+    override fun uiAction(actionJson: String): RpcResponse {
+        check(!closed) { "JniBrulionEngine is closed" }
+        val res = BrulionHybridJni.bloodUiAction(bloodHandle, actionJson)
+        return RpcResponse(ok = res.isOk, json = res.json, error = if (res.isOk) "" else res.json)
+    }
+
+    override fun uiState(): String {
+        check(!closed) { "JniBrulionEngine is closed" }
+        return BrulionHybridJni.bloodUiState(bloodHandle)
+    }
+
+    override fun i18nTranslate(locale: String, key: String, count: Long?): String {
+        check(!closed) { "JniBrulionEngine is closed" }
+        return BrulionHybridJni.bloodI18nTranslate(locale, key, count)
+    }
 
     override fun listPages(): List<PageMeta> {
         val rep = callBlood("pages.listMeta", "{}")

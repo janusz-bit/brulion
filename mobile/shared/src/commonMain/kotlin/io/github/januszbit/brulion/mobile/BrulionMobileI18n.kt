@@ -45,17 +45,51 @@ object BrulionMobileI18n {
 
     fun destinationLabel(locale: MobileLocale, dest: MobileDestination): String = when (dest) {
         MobileDestination.Journal -> t(locale, "nav.journal")
-        MobileDestination.Tasks -> t(locale, "nav.tasks")
-        MobileDestination.Search -> t(locale, "nav.search")
-        MobileDestination.Agents -> t(locale, "nav.agents")
-        MobileDestination.AllPages -> t(locale, "nav.all_pages")
-        MobileDestination.Page -> t(locale, "nav.note")
         MobileDestination.Calendar -> t(locale, "nav.calendar")
-        MobileDestination.Habits -> t(locale, "nav.habits")
+        MobileDestination.Tasks -> t(locale, "nav.tasks")
         MobileDestination.Flashcards -> t(locale, "nav.flashcards")
+        MobileDestination.Habits -> t(locale, "nav.habits")
+        MobileDestination.Gym -> t(locale, "nav.gym")
+        MobileDestination.Canvas -> t(locale, "nav.canvas")
+        MobileDestination.Bases -> t(locale, "nav.bases")
+        MobileDestination.AllPages -> t(locale, "nav.all_pages")
         MobileDestination.Tags -> t(locale, "nav.tags")
         MobileDestination.Graph -> t(locale, "nav.graph")
+        MobileDestination.Search -> t(locale, "nav.search")
+        MobileDestination.Attachments -> t(locale, "nav.attachments")
+        MobileDestination.Agents -> t(locale, "nav.agents")
+        MobileDestination.Projects -> t(locale, "nav.projects")
+        MobileDestination.Extensions -> t(locale, "nav.extensions")
+        MobileDestination.Extension -> t(locale, "nav.extension")
         MobileDestination.Settings -> t(locale, "nav.settings")
+        MobileDestination.Page -> t(locale, "nav.note")
+        MobileDestination.Pdf -> t(locale, "nav.pdf")
+        MobileDestination.WebViewer -> t(locale, "nav.web_viewer")
+    }
+
+    fun settingsSectionLabel(locale: MobileLocale, section: MobileSettingsSection): String =
+        t(locale, "settings.sec.${section.id}")
+
+    fun auxiliaryViewLabel(locale: MobileLocale, view: MobileAuxiliaryView): String =
+        t(locale, view.titleKey)
+
+    /**
+     * Resolves a canonical key through Blood's `brulion_blood_i18n_translate` C11 ABI
+     * when available, falling back to the local trilingual catalog for mobile-only keys.
+     */
+    fun translateWithBridge(
+        engine: BrulionEngine?,
+        locale: MobileLocale,
+        key: String,
+        count: Long? = null,
+    ): String {
+        if (engine != null) {
+            val fromBlood = engine.i18nTranslate(locale.code, key, count)
+            if (fromBlood.isNotBlank() && fromBlood != key) {
+                return fromBlood
+            }
+        }
+        return t(locale, key)
     }
 
     fun inspectorTabLabel(locale: MobileLocale, tab: MobileInspectorTab): String = when (tab) {
@@ -310,6 +344,62 @@ object BrulionMobileI18n {
         "status.local_ready" to "This device · Ready",
         "tick.editing" to "editing",
         "tick.conflict" to "conflict",
+        "nav.gym" to "Gym",
+        "nav.canvas" to "Canvas",
+        "nav.bases" to "Bases",
+        "nav.attachments" to "Attachments",
+        "nav.projects" to "Projects",
+        "nav.extensions" to "Extensions",
+        "nav.extension" to "Extension",
+        "nav.pdf" to "PDF",
+        "nav.web_viewer" to "Web viewer",
+        "aux.start" to "Start",
+        "aux.intro" to "Introduction",
+        "aux.drawing_board" to "Drawing board",
+        "aux.scan" to "Scan",
+        "aux.backups" to "Backups",
+        "aux.logs" to "Logs",
+        "settings.sec.appearance" to "Appearance",
+        "settings.sec.editor" to "Editor",
+        "settings.sec.layout" to "Layout",
+        "settings.sec.shortcuts" to "Shortcuts",
+        "settings.sec.language" to "Language",
+        "settings.sec.vault" to "Vault",
+        "settings.sec.sync" to "Sync",
+        "settings.sec.ai" to "AI",
+        "settings.sec.media" to "Media",
+        "settings.sec.security" to "Security",
+        "settings.sec.reminders" to "Reminders",
+        "settings.sec.backups" to "Backups",
+        "settings.sec.system" to "System",
+        "settings.sec.about" to "About",
+        "settings.sec.integrations" to "Integrations",
+        "settings.sec.automation" to "Automation",
+        "settings.sec.io" to "Import & export",
+        "settings.sec.publish" to "Publish",
+        "settings.sec.extensions" to "Extensions",
+        "settings.sec.android" to "Android",
+        "draw.pen" to "Pen",
+        "draw.highlighter" to "Highlighter",
+        "draw.eraser" to "Eraser",
+        "draw.undo" to "Undo",
+        "draw.clear" to "Clear",
+        "draw.save" to "Save drawing",
+        "scan.notice" to "Document scanning requires an external host vision runtime and does not request the CAMERA permission here.",
+        "scan.run" to "Check scanner runtime",
+        "logs.refresh" to "Refresh logs",
+        "logs.clear" to "Clear logs",
+        "logs.empty" to "No diagnostic events recorded yet.",
+        "backups.create" to "Create backup",
+        "reminders.locked_title" to "Locked",
+        "reminders.reconcile" to "Reconcile reminders",
+        "lock.screen_protect" to "Protect screen (FLAG_SECURE)",
+        "lock.app_lock" to "Lock app preview",
+        "host.tls_required" to "HTTPS/TLS host transport required",
+        "host.runtime_required" to "External host runtime required",
+        "host.delegate_rust" to "Routed fail-closed to Rust FFI",
+        "drawer.auxiliary" to "Tools",
+        "drawer.more" to "More",
         "common.untitled" to "Untitled",
     )
 
@@ -395,6 +485,62 @@ object BrulionMobileI18n {
         "status.local_ready" to "To urządzenie · Gotowe",
         "tick.editing" to "edycja",
         "tick.conflict" to "konflikt",
+        "nav.gym" to "Siłownia",
+        "nav.canvas" to "Tablica",
+        "nav.bases" to "Bazy",
+        "nav.attachments" to "Załączniki",
+        "nav.projects" to "Projekty",
+        "nav.extensions" to "Rozszerzenia",
+        "nav.extension" to "Rozszerzenie",
+        "nav.pdf" to "PDF",
+        "nav.web_viewer" to "Przeglądarka WWW",
+        "aux.start" to "Start",
+        "aux.intro" to "Wprowadzenie",
+        "aux.drawing_board" to "Szkicownik",
+        "aux.scan" to "Skanowanie",
+        "aux.backups" to "Kopie zapasowe",
+        "aux.logs" to "Logi",
+        "settings.sec.appearance" to "Wygląd",
+        "settings.sec.editor" to "Edytor",
+        "settings.sec.layout" to "Układ",
+        "settings.sec.shortcuts" to "Skróty",
+        "settings.sec.language" to "Język",
+        "settings.sec.vault" to "Notatnik",
+        "settings.sec.sync" to "Synchronizacja",
+        "settings.sec.ai" to "AI",
+        "settings.sec.media" to "Media",
+        "settings.sec.security" to "Bezpieczeństwo",
+        "settings.sec.reminders" to "Przypomnienia",
+        "settings.sec.backups" to "Kopie zapasowe",
+        "settings.sec.system" to "System",
+        "settings.sec.about" to "O aplikacji",
+        "settings.sec.integrations" to "Integracje",
+        "settings.sec.automation" to "Automatyzacja",
+        "settings.sec.io" to "Import i eksport",
+        "settings.sec.publish" to "Publikacja",
+        "settings.sec.extensions" to "Rozszerzenia",
+        "settings.sec.android" to "Android",
+        "draw.pen" to "Pióro",
+        "draw.highlighter" to "Zakreślacz",
+        "draw.eraser" to "Gumka",
+        "draw.undo" to "Cofnij",
+        "draw.clear" to "Wyczyść",
+        "draw.save" to "Zapisz rysunek",
+        "scan.notice" to "Skanowanie dokumentów wymaga zewnętrznego środowiska wizyjnego i nie żąda tu uprawnienia CAMERA.",
+        "scan.run" to "Sprawdź środowisko skanera",
+        "logs.refresh" to "Odśwież logi",
+        "logs.clear" to "Wyczyść logi",
+        "logs.empty" to "Brak zapisanych zdarzeń diagnostycznych.",
+        "backups.create" to "Utwórz kopię zapasową",
+        "reminders.locked_title" to "Zablokowane",
+        "reminders.reconcile" to "Uzgodnij przypomnienia",
+        "lock.screen_protect" to "Ochrona ekranu (FLAG_SECURE)",
+        "lock.app_lock" to "Zablokuj podgląd aplikacji",
+        "host.tls_required" to "Wymagany transport HTTPS/TLS hosta",
+        "host.runtime_required" to "Wymagane zewnętrzne środowisko hosta",
+        "host.delegate_rust" to "Przekierowano fail-closed do Rust FFI",
+        "drawer.auxiliary" to "Narzędzia",
+        "drawer.more" to "Więcej",
         "common.untitled" to "Bez tytułu",
     )
 
@@ -480,6 +626,62 @@ object BrulionMobileI18n {
         "status.local_ready" to "Dieses Gerät · Bereit",
         "tick.editing" to "Bearbeitung",
         "tick.conflict" to "Konflikt",
+        "nav.gym" to "Training",
+        "nav.canvas" to "Leinwand",
+        "nav.bases" to "Datenbanken",
+        "nav.attachments" to "Anhänge",
+        "nav.projects" to "Projekte",
+        "nav.extensions" to "Erweiterungen",
+        "nav.extension" to "Erweiterung",
+        "nav.pdf" to "PDF",
+        "nav.web_viewer" to "Webansicht",
+        "aux.start" to "Start",
+        "aux.intro" to "Einführung",
+        "aux.drawing_board" to "Zeichenfläche",
+        "aux.scan" to "Scannen",
+        "aux.backups" to "Sicherungen",
+        "aux.logs" to "Protokolle",
+        "settings.sec.appearance" to "Erscheinungsbild",
+        "settings.sec.editor" to "Editor",
+        "settings.sec.layout" to "Layout",
+        "settings.sec.shortcuts" to "Tastenkürzel",
+        "settings.sec.language" to "Sprache",
+        "settings.sec.vault" to "Notizbuch",
+        "settings.sec.sync" to "Synchronisierung",
+        "settings.sec.ai" to "KI",
+        "settings.sec.media" to "Medien",
+        "settings.sec.security" to "Sicherheit",
+        "settings.sec.reminders" to "Erinnerungen",
+        "settings.sec.backups" to "Sicherungen",
+        "settings.sec.system" to "System",
+        "settings.sec.about" to "Über",
+        "settings.sec.integrations" to "Integrationen",
+        "settings.sec.automation" to "Automatisierung",
+        "settings.sec.io" to "Import & Export",
+        "settings.sec.publish" to "Veröffentlichen",
+        "settings.sec.extensions" to "Erweiterungen",
+        "settings.sec.android" to "Android",
+        "draw.pen" to "Stift",
+        "draw.highlighter" to "Textmarker",
+        "draw.eraser" to "Radierer",
+        "draw.undo" to "Rückgängig",
+        "draw.clear" to "Leeren",
+        "draw.save" to "Zeichnung speichern",
+        "scan.notice" to "Das Scannen von Dokumenten erfordert eine externe Host-Laufzeit und fragt hier keine CAMERA-Berechtigung an.",
+        "scan.run" to "Scanner-Laufzeit prüfen",
+        "logs.refresh" to "Protokolle aktualisieren",
+        "logs.clear" to "Protokolle leeren",
+        "logs.empty" to "Noch keine Diagnoseereignisse vorhanden.",
+        "backups.create" to "Sicherung erstellen",
+        "reminders.locked_title" to "Gesperrt",
+        "reminders.reconcile" to "Erinnerungen abgleichen",
+        "lock.screen_protect" to "Bildschirmschutz (FLAG_SECURE)",
+        "lock.app_lock" to "App-Vorschau sperren",
+        "host.tls_required" to "HTTPS/TLS-Hosttransport erforderlich",
+        "host.runtime_required" to "Externe Host-Laufzeit erforderlich",
+        "host.delegate_rust" to "Fail-closed an Rust FFI weitergeleitet",
+        "drawer.auxiliary" to "Werkzeuge",
+        "drawer.more" to "Mehr",
         "common.untitled" to "Ohne Titel",
     )
 }
