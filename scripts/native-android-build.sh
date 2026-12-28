@@ -3,15 +3,17 @@
 #
 # Build and package the native Brulion Compose Multiplatform Android APK (arm64-v8a).
 #
-# Stages all three native shared libraries into mobile/androidApp/src/main/jniLibs/arm64-v8a/:
+# Stages the native shared libraries into mobile/androidApp/src/main/jniLibs/arm64-v8a/:
 #   1. libbrulion_blood.so        (pure Blood core via `blood build brulion_cabi --target android-arm64`)
 #   2. libbrulion_platform_ffi.so (audited Rust FFI via `cargo --target aarch64-linux-android` or $BRULION_RUST_ANDROID_LIB)
 #   3. libbrulion_mobile_jni.so   (C11 hybrid JNI bridge compiled with NDK `aarch64-linux-android26-clang`)
+#   4. libc++_shared.so           (copied from NDK sysroot whenever any staged .so requires it in DT_NEEDED)
 #
 # Then invokes Gradle `:androidApp:assembleRelease` (or `:androidApp:assembleDebug` with `--debug`),
-# copies `brulion-native-<ver>-android-arm64-v8a.apk` into `--out`, and asserts strictly ZERO
+# copies `brulion-native-<ver>-android-arm64-v8a.apk` into `--out`, asserts strictly ZERO
 # forbidden permissions (`RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, `CAMERA`, `ACCESS_NETWORK_STATE`)
-# via `aapt2` or `apkanalyzer` when available.
+# via `aapt2` or `apkanalyzer` when available, and audits every `lib/<abi>/*.so` inside the APK
+# so every `DT_NEEDED` resolves to a sibling `.so` or an Android public NDK system library.
 #
 # Optional signing environment variables (forwarded to mobile/androidApp/build.gradle.kts):
 #   BRULION_ANDROID_KEYSTORE
@@ -23,6 +25,7 @@
 #   BRULION_BLOOD_ANDROID_LIB     path to prebuilt arm64-v8a libbrulion_blood.so
 #   BRULION_RUST_ANDROID_LIB      path to prebuilt arm64-v8a libbrulion_platform_ffi.so
 #   BRULION_RUST_TARGET_DIR       Cargo target dir for Android Rust build (default: /tmp/brulion-native-android-rust)
+#   READELF                       override path to readelf / llvm-readelf for ELF auditing
 
 set -euo pipefail
 
@@ -37,6 +40,7 @@ VERSION=""
 VERSION_CODE=""
 APPLICATION_ID="io.github.januszbit.brulion.mobile"
 BUILD_TYPE="release"
+AUDIT_APK=""
 
 usage() {
   cat <<'EOF'
@@ -48,6 +52,7 @@ Options:
   --version-code CODE   Positive integer versionCode (default: derived from --version)
   --application-id ID   Android applicationId (default: io.github.januszbit.brulion.mobile)
   --debug               Build debug APK (:androidApp:assembleDebug) instead of release
+  --audit-apk APK       Run only the ELF DT_NEEDED closure audit on an existing APK and exit
   -h, --help            Show this help message
 EOF
 }
@@ -78,6 +83,11 @@ while [[ $# -gt 0 ]]; do
       BUILD_TYPE="debug"
       shift
       ;;
+    --audit-apk)
+      [[ $# -ge 2 ]] || { echo "error: --audit-apk requires an APK path" >&2; exit 2; }
+      AUDIT_APK="$2"
+      shift 2
+      ;;
     -h|--help)
       usage
       exit 0
@@ -89,6 +99,180 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+find_readelf() {
+  if [[ -n "${READELF:-}" ]]; then
+    if [[ -x "$READELF" ]]; then
+      printf '%s\n' "$READELF"
+      return 0
+    fi
+    if command -v "$READELF" >/dev/null 2>&1; then
+      command -v "$READELF"
+      return 0
+    fi
+    echo "error: READELF=$READELF is not executable or not found" >&2
+    return 1
+  fi
+  if [[ -n "${NDK_BIN:-}" && -x "$NDK_BIN/llvm-readelf" ]]; then
+    printf '%s\n' "$NDK_BIN/llvm-readelf"
+    return 0
+  fi
+  if command -v llvm-readelf >/dev/null 2>&1; then
+    command -v llvm-readelf
+    return 0
+  fi
+  if command -v readelf >/dev/null 2>&1; then
+    command -v readelf
+    return 0
+  fi
+  echo "error: neither llvm-readelf nor readelf found (required for ELF DT_NEEDED audit)" >&2
+  return 1
+}
+
+audit_apk_elf_deps() {
+  local apk_path="$1"
+  [[ -f "$apk_path" ]] || { echo "error: APK not found: $apk_path" >&2; return 1; }
+  local readelf_bin
+  readelf_bin="$(find_readelf)" || return 1
+
+  python3 - "$apk_path" "$readelf_bin" <<'PY'
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+apk_path, readelf_bin = sys.argv[1], sys.argv[2]
+
+# Documented Android NDK public system libraries (API >= 26).
+# Deliberately excludes libc++_shared.so (which MUST be bundled in lib/<abi>/ if needed).
+ANDROID_PUBLIC_SYSTEM_LIBS = frozenset({
+    "libc.so",
+    "libm.so",
+    "libdl.so",
+    "liblog.so",
+    "libandroid.so",
+    "libz.so",
+    "libGLESv1_CM.so",
+    "libGLESv2.so",
+    "libGLESv3.so",
+    "libEGL.so",
+    "libjnigraphics.so",
+    "libOpenSLES.so",
+    "libOpenMAXAL.so",
+    "libaaudio.so",
+    "libamidi.so",
+    "libbinder_ndk.so",
+    "libcamera2ndk.so",
+    "libmediandk.so",
+    "libnativewindow.so",
+    "libsync.so",
+    "libvulkan.so",
+    "libneuralnetworks.so",
+})
+
+NEEDED_RE = re.compile(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]*)\]")
+LIB_ENTRY_RE = re.compile(r"^lib/([^/]+)/([^/]+\.so)$")
+LOAD_RE = re.compile(r"^\s*LOAD\s+")
+
+try:
+    zf = zipfile.ZipFile(apk_path, "r")
+except (OSError, zipfile.BadZipFile) as exc:
+    print(f"error: failed to open APK as ZIP ({apk_path}): {exc}", file=sys.stderr)
+    sys.exit(1)
+
+with zf:
+    by_abi: dict[str, list[tuple[str, str]]] = {}
+    for info in zf.infolist():
+        if info.is_dir():
+            continue
+        m = LIB_ENTRY_RE.match(info.filename)
+        if m:
+            abi, name = m.group(1), m.group(2)
+            by_abi.setdefault(abi, []).append((name, info.filename))
+
+    if not by_abi:
+        print(f"error: APK contains no lib/<abi>/*.so native libraries: {apk_path}", file=sys.stderr)
+        sys.exit(1)
+
+    errors: list[str] = []
+    total_libs = 0
+
+    with tempfile.TemporaryDirectory(prefix="brulion-apk-audit-") as tmpdir:
+        for abi in sorted(by_abi):
+            entries = sorted(by_abi[abi])
+            siblings = {name for name, _ in entries}
+            for name, arcname in entries:
+                total_libs += 1
+                extracted = os.path.join(tmpdir, f"{abi}__{name}")
+                with open(extracted, "wb") as out:
+                    out.write(zf.read(arcname))
+
+                proc = subprocess.run(
+                    [readelf_bin, "-d", extracted],
+                    capture_output=True,
+                    text=True,
+                )
+                if proc.returncode != 0:
+                    detail = (proc.stderr or proc.stdout).strip()
+                    errors.append(f"{arcname}: {readelf_bin} -d failed: {detail}")
+                    continue
+
+                needed_list = NEEDED_RE.findall(proc.stdout)
+                for needed in needed_list:
+                    if not needed:
+                        errors.append(f"{arcname}: empty DT_NEEDED entry")
+                    elif "/" in needed:
+                        errors.append(
+                            f"{arcname}: DT_NEEDED contains build path separator '/': [{needed}]"
+                        )
+                    elif needed not in siblings and needed not in ANDROID_PUBLIC_SYSTEM_LIBS:
+                        errors.append(
+                            f"{arcname}: unresolved DT_NEEDED [{needed}] "
+                            f"(missing from lib/{abi}/ and not an Android public NDK system library)"
+                        )
+
+                # Log PT_LOAD segment alignment (16 KB = 0x4000 recommended/required for Android 15+).
+                seg_proc = subprocess.run(
+                    [readelf_bin, "-l", "-W", extracted],
+                    capture_output=True,
+                    text=True,
+                )
+                if seg_proc.returncode == 0:
+                    aligns = []
+                    for line in seg_proc.stdout.splitlines():
+                        if LOAD_RE.match(line):
+                            toks = line.split()
+                            if toks:
+                                try:
+                                    aligns.append(int(toks[-1], 0))
+                                except ValueError:
+                                    pass
+                    if aligns:
+                        min_align = min(aligns)
+                        status = "16 KB OK" if min_align >= 0x4000 else "below 16 KB"
+                        print(f"    {arcname}: needed={needed_list}, min PT_LOAD align=0x{min_align:x} ({status})")
+                    else:
+                        print(f"    {arcname}: needed={needed_list}")
+                else:
+                    print(f"    {arcname}: needed={needed_list}")
+
+    if errors:
+        print(f"error: ELF DT_NEEDED closure audit FAILED for {apk_path}:", file=sys.stderr)
+        for err in errors:
+            print(f"  - {err}", file=sys.stderr)
+        sys.exit(1)
+
+    abis = ", ".join(sorted(by_abi))
+    print(f"==> ELF DT_NEEDED closure audit PASSED: {total_libs} librar(ies) across ABI(s) [{abis}] in {apk_path}")
+PY
+}
+
+if [[ -n "$AUDIT_APK" ]]; then
+  audit_apk_elf_deps "$AUDIT_APK"
+  exit 0
+fi
 
 if [[ -z "$VERSION" ]]; then
   VERSION="$(python3 - "$RUST_DIR/Cargo.toml" <<'PY'
@@ -152,6 +336,87 @@ if [[ -z "$NDK_CLANG" ]]; then
   exit 1
 fi
 NDK_BIN="$(dirname "$NDK_CLANG")"
+NDK_ROOT="$(cd "$NDK_BIN/../../../../.." 2>/dev/null && pwd || true)"
+READELF_BIN="$(find_readelf)"
+
+find_ndk_libcxx_shared() {
+  local candidates=(
+    "$NDK_BIN/../sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
+  )
+  local root
+  for root in "$NDK_ROOT" "${NDK_HOME:-}" "${ANDROID_NDK_HOME:-}" "${ANDROID_NDK_LATEST_HOME:-}"; do
+    [[ -n "$root" && -d "$root" ]] || continue
+    candidates+=(
+      "$root/sources/cxx-stl/llvm-libc++/libs/arm64-v8a/libc++_shared.so"
+    )
+  done
+  local p
+  for p in "${candidates[@]}"; do
+    if [[ -f "$p" ]]; then
+      printf '%s\n' "$p"
+      return 0
+    fi
+  done
+  for root in "$NDK_ROOT" "${NDK_HOME:-}" "${ANDROID_NDK_HOME:-}" "${ANDROID_NDK_LATEST_HOME:-}"; do
+    [[ -n "$root" && -d "$root" ]] || continue
+    p=""
+    IFS= read -r p < <(find "$root" -path '*/aarch64-linux-android/libc++_shared.so' -type f 2>/dev/null | sort) || true
+    if [[ -n "$p" && -f "$p" ]]; then
+      printf '%s\n' "$p"
+      return 0
+    fi
+  done
+  return 1
+}
+
+ensure_soname() {
+  local so_path="$1"
+  local expected_soname="$2"
+  local dyn_section soname_line
+  dyn_section="$("$READELF_BIN" -d "$so_path")"
+  soname_line="$(grep -F '(SONAME)' <<<"$dyn_section" || true)"
+  if [[ -n "$soname_line" ]]; then
+    if grep -Fq "[$expected_soname]" <<<"$soname_line"; then
+      return 0
+    fi
+    echo "warning: $(basename "$so_path") has unexpected DT_SONAME (expected [$expected_soname]): $soname_line" >&2
+  fi
+  if command -v patchelf >/dev/null 2>&1; then
+    chmod u+w "$so_path"
+    patchelf --set-soname "$expected_soname" "$so_path"
+    echo "==> Set DT_SONAME=$expected_soname on $(basename "$so_path")"
+  else
+    echo "warning: $(basename "$so_path") lacks DT_SONAME=$expected_soname and patchelf is not installed" >&2
+  fi
+}
+
+report_load_alignment() {
+  local so_path="$1"
+  local seg_out
+  seg_out="$("$READELF_BIN" -l -W "$so_path")"
+  python3 - "$so_path" "$seg_out" <<'PY'
+import os, re, sys
+so_path, text = sys.argv[1], sys.argv[2]
+aligns = []
+for line in text.splitlines():
+    if re.match(r"^\s*LOAD\s+", line):
+        toks = line.split()
+        if toks:
+            try:
+                aligns.append(int(toks[-1], 0))
+            except ValueError:
+                pass
+name = os.path.basename(so_path)
+if not aligns:
+    print(f"warning: {name}: no PT_LOAD segments found", file=sys.stderr)
+else:
+    min_align = min(aligns)
+    if min_align >= 0x4000:
+        print(f"    {name}: min PT_LOAD align=0x{min_align:x} (16 KB OK)")
+    else:
+        print(f"warning: {name}: min PT_LOAD align=0x{min_align:x} (below 16 KB)", file=sys.stderr)
+PY
+}
 
 mkdir -p "$JNILIBS_DIR" "$OUT_DIR"
 
@@ -167,6 +432,7 @@ else
       -o "$JNILIBS_DIR/libbrulion_blood.so"
   )
 fi
+ensure_soname "$JNILIBS_DIR/libbrulion_blood.so" "libbrulion_blood.so"
 
 echo "==> 2. Building/staging libbrulion_platform_ffi.so (aarch64-linux-android)..."
 if [[ -n "${BRULION_RUST_ANDROID_LIB:-}" ]]; then
@@ -187,17 +453,52 @@ else
   cp "$RUST_TARGET_DIR/aarch64-linux-android/release/libbrulion_platform_ffi.so" \
     "$JNILIBS_DIR/libbrulion_platform_ffi.so"
 fi
+ensure_soname "$JNILIBS_DIR/libbrulion_platform_ffi.so" "libbrulion_platform_ffi.so"
 
 echo "==> 3. Compiling libbrulion_mobile_jni.so with Android NDK clang..."
 "$NDK_CLANG" -shared -fPIC -std=c11 -Wall -Wextra -Werror -Wpedantic -O2 \
   -I"$ROOT/contracts" \
   "$MOBILE_DIR/jni/brulion_mobile_jni.c" \
   -L"$JNILIBS_DIR" -Wl,-rpath,'$ORIGIN' -Wl,-z,max-page-size=16384 \
+  -Wl,-soname,libbrulion_mobile_jni.so \
   -lbrulion_blood -lbrulion_platform_ffi \
   -o "$JNILIBS_DIR/libbrulion_mobile_jni.so"
 
+echo "==> 3b. Checking DT_NEEDED for libc++_shared.so and PT_LOAD alignment..."
+rm -f "$JNILIBS_DIR/libc++_shared.so"
+libcxx_requirers=()
+for so_path in \
+  "$JNILIBS_DIR/libbrulion_blood.so" \
+  "$JNILIBS_DIR/libbrulion_platform_ffi.so" \
+  "$JNILIBS_DIR/libbrulion_mobile_jni.so"; do
+  dyn_section="$("$READELF_BIN" -d "$so_path")"
+  needed_lines="$(grep -F '(NEEDED)' <<<"$dyn_section" || true)"
+  if grep -Fq "[libc++_shared.so]" <<<"$needed_lines"; then
+    libcxx_requirers+=("$(basename "$so_path")")
+  fi
+done
+
+if [[ ${#libcxx_requirers[@]} -gt 0 ]]; then
+  cxx_shared="$(find_ndk_libcxx_shared || true)"
+  if [[ -z "$cxx_shared" ]]; then
+    echo "error: ${libcxx_requirers[*]} requires libc++_shared.so, but it was not found in NDK ($NDK_BIN / ${NDK_ROOT:-unknown})" >&2
+    exit 1
+  fi
+  cp "$cxx_shared" "$JNILIBS_DIR/libc++_shared.so"
+  chmod u+w "$JNILIBS_DIR/libc++_shared.so"
+  if [[ -x "$NDK_BIN/llvm-strip" ]]; then
+    "$NDK_BIN/llvm-strip" --strip-unneeded "$JNILIBS_DIR/libc++_shared.so"
+  fi
+  echo "==> Bundled libc++_shared.so from $cxx_shared (required by: ${libcxx_requirers[*]})"
+else
+  echo "==> libc++_shared.so not required by staged native libraries"
+fi
+
 echo "==> Staged arm64-v8a native libraries:"
 ls -lh "$JNILIBS_DIR/"*.so
+for so_path in "$JNILIBS_DIR/"*.so; do
+  report_load_alignment "$so_path"
+done
 
 GRADLE_TASK=":androidApp:assembleRelease"
 APK_GLOB="$MOBILE_DIR/androidApp/build/outputs/apk/release"
@@ -282,3 +583,6 @@ if [[ -n "$PERMS_OUT" ]]; then
   done
   echo "==> Permission audit PASSED: zero forbidden permissions in $DEST_APK"
 fi
+
+echo "==> 6. Auditing APK ELF DT_NEEDED closure..."
+audit_apk_elf_deps "$DEST_APK"
