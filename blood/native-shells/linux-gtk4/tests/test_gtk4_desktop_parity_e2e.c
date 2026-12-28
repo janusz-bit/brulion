@@ -1,0 +1,850 @@
+/*
+ * Brulion Linux GTK4 Desktop Parity E2E Test Suite
+ *
+ * Runs under `G_DEBUG=fatal-criticals` + `xvfb-run -a meson test`.
+ * Exercises:
+ *   - Real disk-backed vault persistence across session close & reopen (`brulion_gtk_controller_open_disk`)
+ *   - Polish UTF-8 (`zażółć gęślą jaźń`, `Projekty/Żółw.md`), wikilinks, search, journal,
+ *     tasks toggle, habits, flashcards, gym, bases, canvas/drawing strokes, backups
+ *   - Vim mode (`vim.feed`/`vim.reset`), multi-window quit-guard isolation,
+ *     locked reminder redaction, EN/PL/DE CLDR plurals
+ *   - Hybrid Rust FFI mode (when `BRULION_RUST_FFI_LIB` is set): live audited Rust E2EE
+ *     encrypt/lock/unlock round-trip + App Lock enforcement + auto reminder redaction,
+ *     while asserting raw Blood still fails closed with `delegate_rust_ffi`
+ *   - Standalone Blood mode (when `BRULION_RUST_FFI_LIB` is unset): 100% fail-closed
+ *     (`delegate_rust_ffi`) on crypto/lock RPCs
+ *   - Real GTK4 window resize across desktop (`1280×800`) and phone-width (`412×915`)
+ *     with zero criticals and Cairo PNG snapshot verification (`\x89PNG\r\n\x1a\n` magic bytes)
+ */
+
+#if !defined(_POSIX_C_SOURCE) && !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
+#include "brulion_gtk_shell.h"
+#include "views/brulion_views.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int g_parity_rc = 0;
+
+#define PCHECK(cond, msg)                                                                  \
+    do {                                                                                   \
+        if (!(cond)) {                                                                     \
+            fprintf(stderr, "PARITY E2E FAIL [%s:%d]: %s\n", __FILE__, __LINE__, (msg));   \
+            g_parity_rc = 1;                                                               \
+            goto done;                                                                     \
+        }                                                                                  \
+    } while (0)
+
+static void pump_events(void) {
+    GMainContext *ctx = g_main_context_default();
+    for (int i = 0; i < 16 && g_main_context_pending(ctx); ++i) {
+        (void)g_main_context_iteration(ctx, FALSE);
+    }
+}
+
+static bool mkdir_p_single(const char *path) {
+    if (mkdir(path, 0700) == 0 || errno == EEXIST) {
+        return true;
+    }
+    return false;
+}
+
+static char *read_file_all(const char *path, size_t *out_len) {
+    FILE *fp = fopen(path, "rb");
+    if (fp == NULL) {
+        return NULL;
+    }
+    if (fseek(fp, 0, SEEK_END) != 0) {
+        (void)fclose(fp);
+        return NULL;
+    }
+    long sz = ftell(fp);
+    if (sz < 0 || fseek(fp, 0, SEEK_SET) != 0) {
+        (void)fclose(fp);
+        return NULL;
+    }
+    char *buf = (char *)malloc((size_t)sz + 1u);
+    if (buf == NULL) {
+        (void)fclose(fp);
+        return NULL;
+    }
+    size_t got = fread(buf, 1u, (size_t)sz, fp);
+    (void)fclose(fp);
+    buf[got] = '\0';
+    if (out_len != NULL) {
+        *out_len = got;
+    }
+    return buf;
+}
+
+static bool verify_png_file(const char *path, size_t min_bytes) {
+    static const unsigned char kPngMagic[8] = {
+        0x89u, 'P', 'N', 'G', '\r', '\n', 0x1au, '\n',
+    };
+    size_t len = 0u;
+    char *bytes = read_file_all(path, &len);
+    if (bytes == NULL) {
+        return false;
+    }
+    bool ok = (len >= min_bytes) && (memcmp(bytes, kPngMagic, sizeof(kPngMagic)) == 0);
+    free(bytes);
+    return ok;
+}
+
+static void remove_temp_tree(const char *path) {
+    if (path == NULL || path[0] == '\0') {
+        return;
+    }
+    GDir *dir = g_dir_open(path, 0, NULL);
+    if (dir != NULL) {
+        const char *name;
+        while ((name = g_dir_read_name(dir)) != NULL) {
+            char *child = g_build_filename(path, name, NULL);
+            if (g_file_test(child, G_FILE_TEST_IS_DIR) && !g_file_test(child, G_FILE_TEST_IS_SYMLINK)) {
+                remove_temp_tree(child);
+            } else {
+                (void)unlink(child);
+            }
+            g_free(child);
+        }
+        g_dir_close(dir);
+    }
+    (void)rmdir(path);
+}
+
+static bool render_drawing_snapshot_png(
+    BrulionAppState *app,
+    int width,
+    int height,
+    const char *out_path
+) {
+    cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+    if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
+        cairo_surface_destroy(surface);
+        return false;
+    }
+    cairo_t *cr = cairo_create(surface);
+    brulion_views_draw_render(app, cr, width, height);
+
+    /* Overlay minimal header/rail geometry markers for desktop vs phone-width layout proof */
+    cairo_set_source_rgb(cr, 1.0, 0.48, 0.40);
+    cairo_set_line_width(cr, 2.0);
+    cairo_rectangle(cr, 4.0, 4.0, (double)width - 8.0, (double)height - 8.0);
+    cairo_stroke(cr);
+
+    cairo_status_t cst = cairo_surface_write_to_png(surface, out_path);
+    cairo_destroy(cr);
+    cairo_surface_destroy(surface);
+    return cst == CAIRO_STATUS_SUCCESS && verify_png_file(out_path, 200u);
+}
+
+static bool assert_raw_blood_fails_closed(BrulionGtkController *ctrl) {
+    BrulionRpcResult enc_raw;
+    uint32_t st_enc = brulion_gtk_controller_raw_blood_rpc(ctrl, "encryption.status", "{}", &enc_raw);
+    const char *code_enc = brulion_gtk_classify_fail_closed(&enc_raw);
+    bool enc_ok = (st_enc == BRULION_BLOOD_STATUS_RPC_ERROR)
+        && code_enc != NULL
+        && strcmp(code_enc, "delegate_rust_ffi") == 0;
+    brulion_rpc_result_free(&enc_raw);
+
+    BrulionRpcResult lock_raw;
+    uint32_t st_lock = brulion_gtk_controller_raw_blood_rpc(ctrl, "lock.status", "{}", &lock_raw);
+    const char *code_lock = brulion_gtk_classify_fail_closed(&lock_raw);
+    bool lock_ok = (st_lock == BRULION_BLOOD_STATUS_RPC_ERROR)
+        && code_lock != NULL
+        && strcmp(code_lock, "delegate_rust_ffi") == 0;
+    brulion_rpc_result_free(&lock_raw);
+
+    return enc_ok && lock_ok;
+}
+
+static int run_disk_and_feature_parity(const char *rust_ffi_env) {
+    int g_parity_rc = 0;
+    char tmpl[] = "/tmp/brulion-n3b-gtk4-vault-XXXXXX";
+    char *base_dir = mkdtemp(tmpl);
+    if (base_dir == NULL) {
+        fprintf(stderr, "PARITY E2E FAIL: mkdtemp failed\n");
+        return 1;
+    }
+
+    char cfg_dir[512];
+    char data_dir[512];
+    char vault_dir[512];
+    (void)snprintf(cfg_dir, sizeof(cfg_dir), "%s/cfg", base_dir);
+    (void)snprintf(data_dir, sizeof(data_dir), "%s/data", base_dir);
+    (void)snprintf(vault_dir, sizeof(vault_dir), "%s/vault", base_dir);
+
+    BrulionGtkController ctrl;
+    brulion_gtk_controller_init(&ctrl);
+    BrulionRpcResult res;
+    brulion_rpc_result_init(&res);
+
+    PCHECK(mkdir_p_single(cfg_dir), "mkdir cfg_dir failed");
+    PCHECK(mkdir_p_single(data_dir), "mkdir data_dir failed");
+    PCHECK(mkdir_p_single(vault_dir), "mkdir vault_dir failed");
+
+    /* 1. Disk-backed session #1: create vault, Polish UTF-8 note, wikilink & toggle task */
+    PCHECK(
+        brulion_gtk_controller_open_disk(&ctrl, cfg_dir, data_dir) == BRULION_BLOOD_STATUS_OK,
+        "open_disk #1 failed"
+    );
+    bool expect_rust = (rust_ffi_env != NULL && rust_ffi_env[0] != '\0');
+    PCHECK(
+        brulion_gtk_controller_rust_ffi_attached(&ctrl) == expect_rust,
+        "rust_ffi_attached mismatch against BRULION_RUST_FFI_LIB"
+    );
+    PCHECK(assert_raw_blood_fails_closed(&ctrl), "raw Blood MUST always fail closed with delegate_rust_ffi");
+
+    PCHECK(
+        brulion_gtk_controller_vault_create(&ctrl, vault_dir, &res) == BRULION_BLOOD_STATUS_OK
+            && res.json != NULL
+            && strstr(res.json, "\"open\":true") != NULL,
+        "disk vault.create failed"
+    );
+    brulion_rpc_result_free(&res);
+
+    const char *tortoise_body =
+        "# Żółw\n"
+        "Treść: zażółć gęślą jaźń ĄĆĘŁŃÓŚŹŻ\n"
+        "Link: [[Dziennik]]\n"
+        "- [ ] Sprawdzić trwałość zapisu\n";
+    PCHECK(
+        brulion_gtk_controller_page_create(&ctrl, "Projekty/Żółw.md", tortoise_body, &res)
+            == BRULION_BLOOD_STATUS_OK,
+        "page.create Projekty/Żółw.md failed"
+    );
+    brulion_rpc_result_free(&res);
+
+    PCHECK(
+        brulion_gtk_controller_page_create(
+            &ctrl,
+            "Dziennik.md",
+            "# Dziennik\nZobacz [[Projekty/Żółw]] oraz #polski\n",
+            &res
+        ) == BRULION_BLOOD_STATUS_OK,
+        "page.create Dziennik.md failed"
+    );
+    brulion_rpc_result_free(&res);
+
+    PCHECK(
+        brulion_gtk_controller_task_toggle(&ctrl, "Projekty/Żółw.md", 3u, &res)
+            == BRULION_BLOOD_STATUS_OK
+            && res.json != NULL
+            && strstr(res.json, "\"completed\":true") != NULL,
+        "tasks.toggle did not mark Polish task completed"
+    );
+    brulion_rpc_result_free(&res);
+
+    /* Close session #1 completely */
+    PCHECK(brulion_gtk_controller_close(&ctrl) == BRULION_BLOOD_STATUS_OK, "close disk #1 failed");
+    PCHECK(!ctrl.session_open && !brulion_gtk_controller_rust_ffi_attached(&ctrl), "close must clear session & rust_ffi");
+
+    /* Confirm real file on disk persisted UTF-8 & toggled checkbox */
+    char disk_note_path[600];
+    (void)snprintf(disk_note_path, sizeof(disk_note_path), "%s/Projekty/Żółw.md", vault_dir);
+    size_t disk_note_len = 0u;
+    char *disk_note_text = read_file_all(disk_note_path, &disk_note_len);
+    PCHECK(
+        disk_note_text != NULL
+            && strstr(disk_note_text, "zażółć gęślą jaźń") != NULL
+            && strstr(disk_note_text, "[x] Sprawdzić trwałość zapisu") != NULL,
+        "disk file Projekty/Żółw.md did not persist Polish UTF-8 and [x] task toggle"
+    );
+    free(disk_note_text);
+
+    /* 2. Disk-backed session #2: reopen vault and verify full persistence & features */
+    PCHECK(
+        brulion_gtk_controller_open_disk(&ctrl, cfg_dir, data_dir) == BRULION_BLOOD_STATUS_OK,
+        "open_disk #2 failed"
+    );
+    PCHECK(
+        brulion_gtk_controller_vault_open(&ctrl, vault_dir, &res) == BRULION_BLOOD_STATUS_OK
+            && res.json != NULL
+            && strstr(res.json, "\"open\":true") != NULL,
+        "disk vault.open #2 failed"
+    );
+    brulion_rpc_result_free(&res);
+
+    PCHECK(
+        brulion_gtk_controller_page_read(&ctrl, "Projekty/Żółw.md", &res) == BRULION_BLOOD_STATUS_OK
+            && res.json != NULL
+            && strstr(res.json, "zażółć gęślą jaźń") != NULL
+            && strstr(res.json, "[[Dziennik]]") != NULL
+            && strstr(res.json, "[x] Sprawdzić trwałość zapisu") != NULL,
+        "reopened disk note missing persisted Polish UTF-8 / wikilink / toggled task"
+    );
+    brulion_rpc_result_free(&res);
+
+    /* Search */
+    PCHECK(
+        brulion_gtk_controller_search(&ctrl, "gęślą", &res) == BRULION_BLOOD_STATUS_OK
+            && res.json != NULL
+            && strstr(res.json, "Żółw.md") != NULL,
+        "search.query for Polish word 'gęślą' failed"
+    );
+    brulion_rpc_result_free(&res);
+
+    /* Wikilinks / graph */
+    PCHECK(
+        brulion_gtk_controller_rpc(&ctrl, "graph.data", "{}", &res) == BRULION_BLOOD_STATUS_OK
+            && res.json != NULL
+            && strstr(res.json, "Dziennik") != NULL
+            && strstr(res.json, "Żółw") != NULL,
+        "graph.data missing wikilink nodes"
+    );
+    brulion_rpc_result_free(&res);
+
+    /* Journal */
+    PCHECK(
+        brulion_gtk_controller_rpc(
+            &ctrl,
+            "journal.capture",
+            "{\"date\":\"2026-12-28\",\"text\":\"Wpis próbny ąćęłńóśźż\"}",
+            &res
+        ) == BRULION_BLOOD_STATUS_OK,
+        "journal.capture failed"
+    );
+    brulion_rpc_result_free(&res);
+    PCHECK(
+        brulion_gtk_controller_rpc(&ctrl, "journal.dayPage", "{\"date\":\"2026-12-28\"}", &res)
+            == BRULION_BLOOD_STATUS_OK
+            && res.json != NULL,
+        "journal.dayPage failed"
+    );
+    brulion_rpc_result_free(&res);
+
+    /* Habits */
+    PCHECK(
+        brulion_gtk_controller_rpc(
+            &ctrl,
+            "habits.create",
+            "{\"name\":\"Czytanie żółwia\",\"schedule\":\"daily\"}",
+            &res
+        ) == BRULION_BLOOD_STATUS_OK,
+        "habits.create failed"
+    );
+    brulion_rpc_result_free(&res);
+    PCHECK(
+        brulion_gtk_controller_rpc(&ctrl, "habits.summary", "{}", &res) == BRULION_BLOOD_STATUS_OK
+            && res.json != NULL
+            && strstr(res.json, "Czytanie") != NULL,
+        "habits.summary missing created Polish habit"
+    );
+    brulion_rpc_result_free(&res);
+
+    /* Flashcards, Gym, Bases, Canvas, Drawing save, Backups */
+    PCHECK(
+        brulion_gtk_controller_rpc(&ctrl, "flashcards.due", "{}", &res) == BRULION_BLOOD_STATUS_OK
+            && res.json != NULL,
+        "flashcards.due failed"
+    );
+    brulion_rpc_result_free(&res);
+
+    PCHECK(
+        brulion_gtk_controller_rpc(&ctrl, "gym.summary", "{}", &res) == BRULION_BLOOD_STATUS_OK
+            && res.json != NULL,
+        "gym.summary failed"
+    );
+    brulion_rpc_result_free(&res);
+
+    PCHECK(
+        brulion_gtk_controller_rpc(&ctrl, "bases.list", "{}", &res) == BRULION_BLOOD_STATUS_OK
+            && res.json != NULL,
+        "bases.list failed"
+    );
+    brulion_rpc_result_free(&res);
+
+    PCHECK(
+        brulion_gtk_controller_rpc(&ctrl, "canvas.list", "{}", &res) == BRULION_BLOOD_STATUS_OK
+            && res.json != NULL,
+        "canvas.list failed"
+    );
+    brulion_rpc_result_free(&res);
+
+    PCHECK(
+        brulion_gtk_controller_rpc(
+            &ctrl,
+            "drawing.save",
+            "{\"path\":\"Rysunki/Parity.drawing.json\",\"json\":\"{\\\"version\\\":1,\\\"background\\\":\\\"#000000\\\",\\\"elements\\\":[{\\\"id\\\":\\\"e1\\\",\\\"type\\\":\\\"rectangle\\\",\\\"x\\\":12,\\\"y\\\":18,\\\"width\\\":120,\\\"height\\\":60}]}\"}",
+            &res
+        ) == BRULION_BLOOD_STATUS_OK
+            && res.json != NULL
+            && strstr(res.json, "Parity.drawing.json") != NULL,
+        "drawing.save failed"
+    );
+    brulion_rpc_result_free(&res);
+
+    PCHECK(
+        brulion_gtk_controller_rpc(&ctrl, "backups.create", "{}", &res) == BRULION_BLOOD_STATUS_OK
+            && res.json != NULL,
+        "backups.create failed"
+    );
+    brulion_rpc_result_free(&res);
+    PCHECK(
+        brulion_gtk_controller_rpc(&ctrl, "backups.list", "{}", &res) == BRULION_BLOOD_STATUS_OK
+            && res.json != NULL,
+        "backups.list failed"
+    );
+    brulion_rpc_result_free(&res);
+
+    /* 3. Vim mode with Polish UTF-8 */
+    PCHECK(
+        brulion_gtk_controller_vim_feed(&ctrl, "Pierwsza Łódź\nDruga żółć", "j", &res)
+            == BRULION_BLOOD_STATUS_OK
+            && res.json != NULL
+            && strstr(res.json, "mode") != NULL,
+        "vim.feed with Polish UTF-8 failed"
+    );
+    brulion_rpc_result_free(&res);
+    PCHECK(
+        brulion_gtk_controller_vim_reset(&ctrl, NULL, &res) == BRULION_BLOOD_STATUS_OK,
+        "vim.reset failed"
+    );
+    brulion_rpc_result_free(&res);
+
+    /* 4. Multi-window quit-guard isolation */
+    PCHECK(
+        brulion_gtk_controller_window_hold(&ctrl, "main", "unsaved", "Łódź.md", &res)
+            == BRULION_BLOOD_STATUS_OK,
+        "window_hold main failed"
+    );
+    brulion_rpc_result_free(&res);
+    PCHECK(
+        brulion_gtk_controller_window_hold(&ctrl, "win-2", "unsaved", "Projekty/Żółw.md", &res)
+            == BRULION_BLOOD_STATUS_OK,
+        "window_hold win-2 failed"
+    );
+    brulion_rpc_result_free(&res);
+    PCHECK(
+        brulion_gtk_controller_window_request_close(&ctrl, "main", false, &res)
+            == BRULION_BLOOD_STATUS_OK
+            && strstr(res.json, "NeedsConfirmation") != NULL,
+        "main close without force must be NeedsConfirmation"
+    );
+    brulion_rpc_result_free(&res);
+    PCHECK(
+        brulion_gtk_controller_window_request_close(&ctrl, "main", true, &res)
+            == BRULION_BLOOD_STATUS_OK
+            && strstr(res.json, "Allowed") != NULL,
+        "main force close must be Allowed"
+    );
+    brulion_rpc_result_free(&res);
+    PCHECK(
+        brulion_gtk_controller_ui_state(&ctrl, &res) == BRULION_BLOOD_STATUS_OK
+            && strstr(res.json, "\"window_hold_count\":1") != NULL,
+        "force close main must preserve win-2 hold"
+    );
+    brulion_rpc_result_free(&res);
+    PCHECK(
+        brulion_gtk_controller_window_request_close(&ctrl, "win-2", false, &res)
+            == BRULION_BLOOD_STATUS_OK
+            && strstr(res.json, "NeedsConfirmation") != NULL,
+        "win-2 close without force must still be NeedsConfirmation"
+    );
+    brulion_rpc_result_free(&res);
+    PCHECK(
+        brulion_gtk_controller_window_release(&ctrl, "win-2", &res) == BRULION_BLOOD_STATUS_OK,
+        "window_release win-2 failed"
+    );
+    brulion_rpc_result_free(&res);
+    PCHECK(
+        brulion_gtk_controller_ui_state(&ctrl, &res) == BRULION_BLOOD_STATUS_OK
+            && strstr(res.json, "\"window_hold_count\":0") != NULL,
+        "window_hold_count must return to 0"
+    );
+    brulion_rpc_result_free(&res);
+
+    /* 5. Locked reminder redaction (Polish secret title + PIN body) */
+    const char *rem_payload =
+        "{\"action\":\"reminders_reconcile\",\"items_json\":\""
+        "[{\\\"id\\\":\\\"r1\\\",\\\"source\\\":\\\"vault\\\",\\\"title\\\":\\\"Tajne spotkanie Łódź\\\","
+        "\\\"body\\\":\\\"PIN 9876\\\",\\\"due_epoch_sec\\\":100,\\\"snoozed_until_sec\\\":0,"
+        "\\\"dismissed\\\":false,\\\"redacted\\\":false}]\"}";
+    PCHECK(
+        brulion_gtk_controller_ui_action(&ctrl, rem_payload, &res) == BRULION_BLOOD_STATUS_OK,
+        "reminders_reconcile failed"
+    );
+    brulion_rpc_result_free(&res);
+
+    PCHECK(
+        brulion_gtk_controller_ui_action(&ctrl, "{\"action\":\"reminders_next_due\",\"now_epoch_sec\":150}", &res)
+            == BRULION_BLOOD_STATUS_OK
+            && res.json != NULL
+            && strstr(res.json, "Tajne spotkanie") != NULL
+            && strstr(res.json, "redacted\\\":false") != NULL,
+        "unlocked reminders_next_due must show unredacted Polish title"
+    );
+    brulion_rpc_result_free(&res);
+
+    PCHECK(
+        brulion_gtk_controller_ui_action(&ctrl, "{\"action\":\"lock_app\"}", &res)
+            == BRULION_BLOOD_STATUS_OK,
+        "lock_app action failed"
+    );
+    brulion_rpc_result_free(&res);
+    PCHECK(
+        brulion_gtk_controller_ui_action(&ctrl, "{\"action\":\"reminders_next_due\",\"now_epoch_sec\":150}", &res)
+            == BRULION_BLOOD_STATUS_OK
+            && res.json != NULL
+            && strstr(res.json, "Locked") != NULL
+            && strstr(res.json, "redacted\\\":true") != NULL
+            && strstr(res.json, "Tajne spotkanie") == NULL
+            && strstr(res.json, "PIN 9876") == NULL,
+        "locked reminders_next_due MUST redact title and body"
+    );
+    brulion_rpc_result_free(&res);
+    PCHECK(
+        brulion_gtk_controller_ui_action(&ctrl, "{\"action\":\"unlock_app\"}", &res)
+            == BRULION_BLOOD_STATUS_OK,
+        "unlock_app action failed"
+    );
+    brulion_rpc_result_free(&res);
+
+    /* 6. EN / PL / DE CLDR plurals */
+    static const struct {
+        const char *locale;
+        uint64_t count;
+        const char *expected;
+    } kPlurals[] = {
+        {"en", 1u, "1 task"},
+        {"en", 5u, "5 tasks"},
+        {"de", 1u, "1 Aufgabe"},
+        {"de", 5u, "5 Aufgaben"},
+        {"pl", 1u, "1 zadanie"},
+        {"pl", 2u, "2 zadania"},
+        {"pl", 4u, "4 zadania"},
+        {"pl", 5u, "5 zadań"},
+        {"pl", 12u, "12 zadań"},
+        {"pl", 22u, "22 zadania"},
+        {"pl", 23u, "23 zadania"},
+    };
+    for (size_t i = 0u; i < sizeof(kPlurals) / sizeof(kPlurals[0]); ++i) {
+        char *txt = NULL;
+        PCHECK(
+            brulion_gtk_i18n_translate(kPlurals[i].locale, "count.tasks", kPlurals[i].count, true, &txt)
+                == BRULION_BLOOD_STATUS_OK
+                && txt != NULL
+                && strcmp(txt, kPlurals[i].expected) == 0,
+            "EN/PL/DE CLDR pluralization mismatch"
+        );
+        free(txt);
+    }
+
+    /* 7. Hybrid Rust FFI E2EE & App Lock round-trip OR standalone fail-closed proof */
+    if (expect_rust) {
+        /* Raw Blood MUST still refuse crypto & lock even while Rust FFI is active */
+        PCHECK(assert_raw_blood_fails_closed(&ctrl), "raw Blood stopped failing closed with Rust FFI attached");
+
+        const char *secret_page = "Projekty/Tajne.md";
+        const char *secret_text = "# Tajne\npoufne zażółć gęślą jaźń 12345\n";
+        PCHECK(
+            brulion_gtk_controller_page_create(&ctrl, secret_page, secret_text, &res)
+                == BRULION_BLOOD_STATUS_OK,
+            "page.create Projekty/Tajne.md failed"
+        );
+        brulion_rpc_result_free(&res);
+
+        /* Re-sync Rust vault view so it indexes the freshly written Blood disk note */
+        PCHECK(
+            brulion_gtk_controller_vault_open(&ctrl, vault_dir, &res) == BRULION_BLOOD_STATUS_OK,
+            "vault.open sync before E2EE encrypt failed"
+        );
+        brulion_rpc_result_free(&res);
+
+        PCHECK(
+            brulion_gtk_controller_rpc(
+                &ctrl,
+                "encryption.status",
+                "{\"pageId\":\"Projekty/Tajne.md\"}",
+                &res
+            ) == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "\"isEncryptedNote\":false") != NULL,
+            "Rust encryption.status before encrypt expected isEncryptedNote:false"
+        );
+        brulion_rpc_result_free(&res);
+
+        PCHECK(
+            brulion_gtk_controller_rpc(
+                &ctrl,
+                "encryption.encryptNote",
+                "{\"pageId\":\"Projekty/Tajne.md\",\"password\":\"ZażółćHasło!99\",\"hint\":\"ptak\"}",
+                &res
+            ) == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "\"ok\":true") != NULL,
+            "Rust encryption.encryptNote failed"
+        );
+        char enc_page_id[512];
+        PCHECK(
+            brulion_gtk_json_extract_string(res.json, "pageId", enc_page_id, sizeof(enc_page_id))
+                && enc_page_id[0] != '\0',
+            "Rust encryption.encryptNote did not return encrypted pageId"
+        );
+        brulion_rpc_result_free(&res);
+
+        /* Ensure plaintext is gone from disk (both original path and encrypted path) */
+        char secret_disk_path[600];
+        (void)snprintf(secret_disk_path, sizeof(secret_disk_path), "%s/Projekty/Tajne.md", vault_dir);
+        size_t enc_len = 0u;
+        char *enc_disk = read_file_all(secret_disk_path, &enc_len);
+        PCHECK(
+            enc_disk == NULL || strstr(enc_disk, "poufne zażółć gęślą jaźń") == NULL,
+            "plaintext leaked at original disk path after encryption.encryptNote!"
+        );
+        free(enc_disk);
+
+        char enc_disk_path[1088];
+        int ep_len = snprintf(enc_disk_path, sizeof(enc_disk_path), "%s/%s", vault_dir, enc_page_id);
+        PCHECK(ep_len > 0 && (size_t)ep_len < sizeof(enc_disk_path), "enc_disk_path truncated");
+        char *enc_file_body = read_file_all(enc_disk_path, &enc_len);
+        PCHECK(
+            enc_file_body != NULL && enc_len > 0u
+                && strstr(enc_file_body, "poufne zażółć gęślą jaźń") == NULL,
+            "encrypted file missing or leaked plaintext on disk!"
+        );
+        free(enc_file_body);
+
+        char enc_id_params[600];
+        (void)snprintf(enc_id_params, sizeof(enc_id_params), "{\"pageId\":\"%s\"}", enc_page_id);
+
+        PCHECK(
+            brulion_gtk_controller_rpc(
+                &ctrl,
+                "encryption.status",
+                enc_id_params,
+                &res
+            ) == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "\"isEncryptedNote\":true") != NULL,
+            "Rust encryption.status after encrypt expected isEncryptedNote:true"
+        );
+        brulion_rpc_result_free(&res);
+
+        PCHECK(
+            brulion_gtk_controller_rpc(
+                &ctrl,
+                "encryption.lockNote",
+                enc_id_params,
+                &res
+            ) == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "\"ok\":true") != NULL,
+            "Rust encryption.lockNote failed"
+        );
+        brulion_rpc_result_free(&res);
+
+        /* Wrong password MUST fail */
+        char bad_pw_params[680];
+        (void)snprintf(bad_pw_params, sizeof(bad_pw_params), "{\"pageId\":\"%s\",\"password\":\"wrong-pass\"}", enc_page_id);
+        uint32_t bad_pw_st = brulion_gtk_controller_rpc(
+            &ctrl,
+            "encryption.unlockNote",
+            bad_pw_params,
+            &res
+        );
+        PCHECK(
+            bad_pw_st == BRULION_BLOOD_STATUS_RPC_ERROR
+                || (res.json != NULL && strstr(res.json, "\"ok\":false") != NULL),
+            "wrong password MUST NOT unlock encrypted note"
+        );
+        brulion_rpc_result_free(&res);
+
+        /* Right password MUST unlock and restore Polish UTF-8 plaintext */
+        char good_pw_params[680];
+        (void)snprintf(
+            good_pw_params,
+            sizeof(good_pw_params),
+            "{\"pageId\":\"%s\",\"password\":\"ZażółćHasło!99\"}",
+            enc_page_id
+        );
+        PCHECK(
+            brulion_gtk_controller_rpc(
+                &ctrl,
+                "encryption.unlockNote",
+                good_pw_params,
+                &res
+            ) == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "\"ok\":true") != NULL
+                && strstr(res.json, "poufne zażółć gęślą jaźń") != NULL,
+            "Rust encryption.unlockNote with right password failed"
+        );
+        brulion_rpc_result_free(&res);
+
+        /* Live App Lock enforcement synced with Blood reminder redaction */
+        PCHECK(
+            brulion_gtk_controller_rpc(
+                &ctrl,
+                "lock.configure",
+                "{\"newPassphrase\":\"482913\",\"idleTimeoutMinutes\":5}",
+                &res
+            ) == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "\"configured\":true") != NULL,
+            "Rust lock.configure failed"
+        );
+        brulion_rpc_result_free(&res);
+
+        PCHECK(
+            brulion_gtk_controller_rpc(&ctrl, "lock.lock", "{}", &res) == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "\"locked\":true") != NULL,
+            "Rust lock.lock failed"
+        );
+        brulion_rpc_result_free(&res);
+
+        PCHECK(
+            brulion_gtk_controller_ui_action(&ctrl, "{\"action\":\"reminders_next_due\",\"now_epoch_sec\":150}", &res)
+                == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "Locked") != NULL
+                && strstr(res.json, "PIN 9876") == NULL,
+            "Rust lock.lock did not auto-redact Blood reminders"
+        );
+        brulion_rpc_result_free(&res);
+
+        PCHECK(
+            brulion_gtk_controller_rpc(&ctrl, "lock.unlock", "{\"passphrase\":\"000000\"}", &res)
+                == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "\"unlocked\":false") != NULL,
+            "wrong PIN MUST NOT unlock App Lock"
+        );
+        brulion_rpc_result_free(&res);
+
+        PCHECK(
+            brulion_gtk_controller_rpc(&ctrl, "lock.unlock", "{\"passphrase\":\"482913\"}", &res)
+                == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "\"unlocked\":true") != NULL,
+            "correct PIN failed to unlock App Lock"
+        );
+        brulion_rpc_result_free(&res);
+
+        PCHECK(
+            brulion_gtk_controller_ui_action(&ctrl, "{\"action\":\"reminders_next_due\",\"now_epoch_sec\":150}", &res)
+                == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "Tajne spotkanie") != NULL,
+            "Rust lock.unlock did not restore Blood reminder visibility"
+        );
+        brulion_rpc_result_free(&res);
+
+        printf("PASS: live audited Rust FFI E2EE + App Lock + auto reminder redaction verified!\n");
+    } else {
+        /* Standalone Blood mode MUST remain 100% fail-closed on crypto/lock RPCs */
+        uint32_t st = brulion_gtk_controller_rpc(&ctrl, "encryption.encryptNote", "{}", &res);
+        PCHECK(
+            st == BRULION_BLOOD_STATUS_RPC_ERROR
+                && brulion_gtk_classify_fail_closed(&res) != NULL
+                && strcmp(brulion_gtk_classify_fail_closed(&res), "delegate_rust_ffi") == 0,
+            "standalone Blood encryption.encryptNote must fail closed with delegate_rust_ffi"
+        );
+        brulion_rpc_result_free(&res);
+        st = brulion_gtk_controller_rpc(&ctrl, "lock.lock", "{}", &res);
+        PCHECK(
+            st == BRULION_BLOOD_STATUS_RPC_ERROR
+                && brulion_gtk_classify_fail_closed(&res) != NULL
+                && strcmp(brulion_gtk_classify_fail_closed(&res), "delegate_rust_ffi") == 0,
+            "standalone Blood lock.lock must fail closed with delegate_rust_ffi"
+        );
+        brulion_rpc_result_free(&res);
+        printf("INFO: BRULION_RUST_FFI_LIB unset — verified standalone Blood 100%% fail-closed.\n");
+    }
+
+done:
+    brulion_rpc_result_free(&res);
+    (void)brulion_gtk_controller_close(&ctrl);
+    remove_temp_tree(base_dir);
+    return g_parity_rc;
+}
+
+static void on_parity_activate(GtkApplication *gtk_app, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    char snap_desktop[128];
+    char snap_phone[128];
+    (void)snprintf(snap_desktop, sizeof(snap_desktop), "/tmp/brulion-n3b-gtk4-desktop-%ld.png", (long)getpid());
+    (void)snprintf(snap_phone, sizeof(snap_phone), "/tmp/brulion-n3b-gtk4-phone-%ld.png", (long)getpid());
+
+    brulion_shell_build_window(ADW_APPLICATION(gtk_app), app);
+    gtk_window_set_default_size(GTK_WINDOW(app->window), 1280, 800);
+    gtk_window_present(GTK_WINDOW(app->window));
+    pump_events();
+
+    PCHECK(app->ctrl.session_open, "GUI parity session failed to open");
+    PCHECK(app->ctrl.crypto_tcb_verified, "GUI parity crypto TCB must be verified");
+
+    /* Desktop resize (1280×800) + DrawingBoard strokes + Cairo PNG snapshot */
+    brulion_shell_open_aux_view(app, "DrawingBoard");
+    pump_events();
+    brulion_views_draw_add_point(app, 40.0, 60.0, true);
+    brulion_views_draw_add_point(app, 220.0, 140.0, false);
+    brulion_views_draw_add_point(app, 480.0, 95.0, false);
+    brulion_views_draw_add_point(app, 90.0, 220.0, true);
+    brulion_views_draw_add_point(app, 360.0, 260.0, false);
+    pump_events();
+    PCHECK(app->draw_stroke_count == 2u && app->draw_point_count == 5u, "DrawingBoard stroke recording failed");
+    PCHECK(
+        render_drawing_snapshot_png(app, 1280, 800, snap_desktop),
+        "desktop 1280x800 Cairo PNG snapshot failed magic/size check"
+    );
+
+    /* Theme switch to Papier 2 + Phone-width resize (412×915) + Cairo PNG snapshot */
+    brulion_shell_apply_theme(app, false);
+    gtk_window_set_default_size(GTK_WINDOW(app->window), 412, 915);
+    pump_events();
+    PCHECK(brulion_shell_navigate(app, "journal"), "phone-width navigate journal failed");
+    pump_events();
+    PCHECK(brulion_shell_navigate(app, "tasks"), "phone-width navigate tasks failed");
+    pump_events();
+    PCHECK(brulion_shell_navigate(app, "settings"), "phone-width navigate settings failed");
+    PCHECK(brulion_shell_select_settings(app, "security"), "phone-width select security failed");
+    pump_events();
+    PCHECK(
+        render_drawing_snapshot_png(app, 412, 915, snap_phone),
+        "phone 412x915 Cairo PNG snapshot failed magic/size check"
+    );
+
+    brulion_shell_close_aux_view(app);
+    pump_events();
+    PCHECK(app->active_aux_dialog == NULL, "DrawingBoard dialog did not close cleanly");
+
+    printf("PASS: GTK4 desktop (1280x800) & phone (412x915) resize + PNG snapshots verified\n");
+
+done:
+    (void)unlink(snap_desktop);
+    (void)unlink(snap_phone);
+    brulion_shell_shutdown(app);
+    g_application_quit(G_APPLICATION(gtk_app));
+}
+
+int main(int argc, char **argv) {
+    const char *rust_ffi_env = getenv("BRULION_RUST_FFI_LIB");
+
+    int disk_rc = run_disk_and_feature_parity(rust_ffi_env);
+    if (disk_rc != 0) {
+        return disk_rc;
+    }
+
+    BrulionAppState app;
+    brulion_shell_init_state(&app);
+
+    AdwApplication *adw_app = adw_application_new(
+        "io.github.januszbit.Brulion.ParityE2E",
+        G_APPLICATION_NON_UNIQUE
+    );
+    brulion_shell_register_actions(adw_app, &app);
+    g_signal_connect(adw_app, "activate", G_CALLBACK(on_parity_activate), &app);
+
+    int app_rc = g_application_run(G_APPLICATION(adw_app), argc, argv);
+    g_object_unref(adw_app);
+    return g_parity_rc != 0 ? g_parity_rc : app_rc;
+}

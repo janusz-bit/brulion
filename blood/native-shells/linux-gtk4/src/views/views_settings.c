@@ -71,7 +71,12 @@ static void on_verify_tcb_clicked(GtkButton *btn, gpointer user_data) {
     bool ok = brulion_gtk_controller_verify_crypto_tcb(&app->ctrl, &detail);
     int idx = 9; /* security */
     if (app->settings_status_labels[idx] != NULL) {
-        if (ok) {
+        if (ok && brulion_gtk_controller_rust_ffi_attached(&app->ctrl)) {
+            gtk_label_set_text(
+                app->settings_status_labels[idx],
+                "Hybrid TCB verified: encryption.* & lock.* routed to audited Rust FFI; raw Blood still returns delegate_rust_ffi."
+            );
+        } else if (ok) {
             gtk_label_set_text(
                 app->settings_status_labels[idx],
                 "Verified fail-closed: encryption.status & lock.status both returned delegate_rust_ffi."
@@ -79,7 +84,7 @@ static void on_verify_tcb_clicked(GtkButton *btn, gpointer user_data) {
         } else {
             gtk_label_set_text(
                 app->settings_status_labels[idx],
-                "UNVERIFIED: expected delegate_rust_ffi from both encryption.status and lock.status."
+                "UNVERIFIED: expected delegate_rust_ffi from raw Blood and live lock.status when Rust FFI is attached."
             );
         }
     }
@@ -328,12 +333,19 @@ void brulion_views_refresh_settings(BrulionAppState *app, const char *section_id
     if (strcmp(section_id, "language") == 0) {
         update_i18n_preview(app);
     } else if (strcmp(section_id, "security") == 0 && app->settings_status_labels[9] != NULL) {
-        gtk_label_set_text(
-            app->settings_status_labels[9],
-            app->ctrl.crypto_tcb_verified
-                ? "Verified fail-closed: encryption.status & lock.status -> delegate_rust_ffi."
-                : "UNVERIFIED (fail-closed)"
-        );
+        if (app->ctrl.crypto_tcb_verified && brulion_gtk_controller_rust_ffi_attached(&app->ctrl)) {
+            gtk_label_set_text(
+                app->settings_status_labels[9],
+                "Hybrid TCB verified: encryption.* & lock.* routed to audited Rust FFI; raw Blood fails closed."
+            );
+        } else {
+            gtk_label_set_text(
+                app->settings_status_labels[9],
+                app->ctrl.crypto_tcb_verified
+                    ? "Verified fail-closed: encryption.status & lock.status -> delegate_rust_ffi."
+                    : "UNVERIFIED (fail-closed)"
+            );
+        }
     }
 }
 

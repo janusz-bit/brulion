@@ -11,6 +11,7 @@ project(
 
 cc = meson.get_compiler('c')
 math_dep = cc.find_library('m', required: false)
+dl_dep = cc.find_library('dl', required: false)
 
 brulion_blood_lib_dir = get_option('brulion_blood_libdir')
 if brulion_blood_lib_dir != ''
@@ -23,7 +24,7 @@ controller_lib = static_library(
   'brulion_gtk_controller',
   sources: ['src/brulion_gtk_controller.c'],
   include_directories: include_directories('src'),
-  dependencies: [brulion_blood_dep],
+  dependencies: [brulion_blood_dep, dl_dep],
 )
 
 # Headless C11 controller test binary (runs without GTK4/display against libbrulion_blood.so)
@@ -32,7 +33,7 @@ controller_test_exe = executable(
   sources: ['tests/test_gtk_controller.c'],
   include_directories: include_directories('src'),
   link_with: [controller_lib],
-  dependencies: [brulion_blood_dep],
+  dependencies: [brulion_blood_dep, dl_dep],
 )
 test('gtk_controller_live_cabi', controller_test_exe)
 
@@ -55,7 +56,7 @@ if gtk4_dep.found() and adw_dep.found()
     sources: shell_sources,
     include_directories: include_directories('src', 'src/views'),
     link_with: [controller_lib],
-    dependencies: [gtk4_dep, adw_dep, brulion_blood_dep, math_dep],
+    dependencies: [gtk4_dep, adw_dep, brulion_blood_dep, math_dep, dl_dep],
     override_options: ['warning_level=2'],
   )
 
@@ -64,7 +65,7 @@ if gtk4_dep.found() and adw_dep.found()
     sources: ['src/main.c'],
     include_directories: include_directories('src', 'src/views'),
     link_with: [shell_lib, controller_lib],
-    dependencies: [gtk4_dep, adw_dep, brulion_blood_dep, math_dep],
+    dependencies: [gtk4_dep, adw_dep, brulion_blood_dep, math_dep, dl_dep],
     override_options: ['warning_level=2'],
     install: true,
   )
@@ -79,7 +80,7 @@ if gtk4_dep.found() and adw_dep.found()
     sources: ['tests/test_gtk4_gui_e2e.c'],
     include_directories: include_directories('src', 'src/views'),
     link_with: [shell_lib, controller_lib],
-    dependencies: [gtk4_dep, adw_dep, brulion_blood_dep, math_dep],
+    dependencies: [gtk4_dep, adw_dep, brulion_blood_dep, math_dep, dl_dep],
     override_options: ['warning_level=2'],
   )
 
@@ -91,5 +92,24 @@ if gtk4_dep.found() and adw_dep.found()
       'BRULION_GTK4_CSS_DIR': meson.current_source_dir() / 'src',
     },
     timeout: 60,
+  )
+
+  parity_e2e_exe = executable(
+    'test_gtk4_desktop_parity_e2e',
+    sources: ['tests/test_gtk4_desktop_parity_e2e.c'],
+    include_directories: include_directories('src', 'src/views'),
+    link_with: [shell_lib, controller_lib],
+    dependencies: [gtk4_dep, adw_dep, brulion_blood_dep, math_dep, dl_dep],
+    override_options: ['warning_level=2'],
+  )
+
+  test(
+    'gtk4_desktop_parity_e2e',
+    parity_e2e_exe,
+    env: {
+      'G_DEBUG': 'fatal-criticals',
+      'BRULION_GTK4_CSS_DIR': meson.current_source_dir() / 'src',
+    },
+    timeout: 90,
   )
 endif

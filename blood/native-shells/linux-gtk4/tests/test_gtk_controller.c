@@ -167,6 +167,14 @@ int main(void) {
     brulion_rpc_result_free(&res);
 
     /* 8. Hybrid TCB fail-closed check: encryption.status & lock.status MUST delegate to Rust FFI */
+    CHECK(brulion_gtk_is_crypto_or_lock_rpc("encryption.status"), "encryption.status must match crypto TCB");
+    CHECK(brulion_gtk_is_crypto_or_lock_rpc("encryption.encryptNote"), "encryption.encryptNote must match crypto TCB");
+    CHECK(brulion_gtk_is_crypto_or_lock_rpc("lock.status"), "lock.status must match crypto TCB");
+    CHECK(brulion_gtk_is_crypto_or_lock_rpc("lock.unlock"), "lock.unlock must match crypto TCB");
+    CHECK(!brulion_gtk_is_crypto_or_lock_rpc("page.read"), "page.read must not match crypto TCB");
+    CHECK(!brulion_gtk_is_crypto_or_lock_rpc("locks.list"), "locks.list must not match lock.* prefix");
+    CHECK(!brulion_gtk_is_crypto_or_lock_rpc(NULL), "NULL must not match crypto TCB");
+
     BrulionRpcResult tcb_detail;
     bool tcb_ok = brulion_gtk_controller_verify_crypto_tcb(&ctrl, &tcb_detail);
     CHECK(tcb_ok && ctrl.crypto_tcb_verified, "crypto TCB fail-closed verification failed");
@@ -176,6 +184,17 @@ int main(void) {
         "encryption.status did not classify as delegate_rust_ffi"
     );
     brulion_rpc_result_free(&tcb_detail);
+
+    /* Explicit invalid Rust FFI path must fail closed without falsely marking attached */
+    if (!brulion_gtk_controller_rust_ffi_attached(&ctrl)) {
+        CHECK(
+            brulion_gtk_controller_attach_rust_ffi(&ctrl, "/nonexistent/libbrulion_platform_ffi.so")
+                != BRULION_BLOOD_STATUS_OK,
+            "invalid Rust FFI library path must fail closed"
+        );
+        CHECK(!brulion_gtk_controller_rust_ffi_attached(&ctrl), "failed attach must not mark attached");
+        brulion_gtk_controller_clear_host_error(&ctrl);
+    }
 
     /* 9. Host calls: honest fail-closed TLS & runtime errors */
     st = brulion_gtk_controller_host_call(&ctrl, "github_sync_now", "{}", &res);
