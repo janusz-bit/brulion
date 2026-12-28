@@ -145,16 +145,27 @@ case "$1 $2" in
     # the digit, in the releases of STUB_SHARED_CODE (as up to 0.48.0). STUB_NO_ABI="<tag>:<abi> …":
     # those releases have no APK of that ABI.
     [[ $tag == "$STUB_NO_APK" ]] && exit 1
-    [[ "$5 $7" == 'brulion-*-arm64-v8a.apk brulion-*-armeabi-v7a.apk' && $6 == --pattern ]] || exit 8
-    IFS=. read -r major minor patch <<<"${tag#v}"
+    [[ $6 == --pattern ]] || exit 8
+    v=${tag#v}
+    IFS=. read -r major minor patch <<<"$v"
     base=$((major * 1000000 + minor * 1000 + patch)) found=0
     for abi in arm64-v8a:2 armeabi-v7a:1; do
       [[ " ${STUB_NO_ABI:-} " == *" $tag:${abi%:*} "* ]] && continue
-      code=$((base * 10 + ${abi#*:}))
-      [[ " ${STUB_SHARED_CODE-v0.9.0 v0.9.1} " == *" $tag "* ]] && code=$base
-      make-apk "$dir/brulion-${tag#v}-${abi%:*}.apk" "${tag#v}" "${abi%:*}" "$code" || exit 12
-      found=1
+      apk="brulion-${v}-${abi%:*}.apk"
+      # Match either --pattern argument using shell glob semantics (just like gh release download).
+      if [[ $apk == $5 || $apk == $7 ]]; then
+        code=$((base * 10 + ${abi#*:}))
+        [[ " ${STUB_SHARED_CODE-v0.9.0 v0.9.1} " == *" $tag "* ]] && code=$base
+        make-apk "$dir/$apk" "$v" "${abi%:*}" "$code" || exit 12
+        found=1
+      fi
     done
+    # Side-by-side native Compose APK present on releases >= 0.58.0 must never match.
+    native_apk="brulion-native-${v}-android-arm64-v8a.apk"
+    if [[ $native_apk == $5 || $native_apk == $7 ]]; then
+      make-apk "$dir/$native_apk" "$v" arm64-v8a "$((base / 100))" || exit 12
+      found=1
+    fi
     ((found)) ;;
   "release view")
     # [tag] --json … --jq …: the first line "tag publishedAt isDraft isPrerelease", then "size name".
@@ -241,8 +252,8 @@ expect "asks for the last three published releases" \
   grep -qF 'gh release list --exclude-drafts --exclude-pre-releases --limit 3 --json tagName --jq .[].tagName' "$log/gh.txt"
 # v0.10.0 has a versionCode per ABI (100002 and 100001); v0.9.1 and v0.9.0 are releases from before:
 # both their APKs say 9001 and 9000.
-expect "downloads each release's APKs, both ABIs" \
-  test "$(grep -c -- '--pattern brulion-\*-arm64-v8a\.apk --pattern brulion-\*-armeabi-v7a\.apk --dir ' "$log/gh.txt")" -eq 3
+expect "downloads each release's APKs, both ABIs (exact per-tag names, skipping brulion-native-*)" \
+  test "$(grep -cE -- '--pattern brulion-[0-9]+\.[0-9]+\.[0-9]+-arm64-v8a\.apk --pattern brulion-[0-9]+\.[0-9]+\.[0-9]+-armeabi-v7a\.apk --dir ' "$log/gh.txt")" -eq 3
 expect "both ABIs of the release with a versionCode per ABI reach fdroid, arm64-v8a of the older ones" \
   test "$(grep '\.apk$' "$log/repo.txt" | sort | tr '\n' ' ')" = \
   "brulion-0.10.0-arm64-v8a.apk brulion-0.10.0-armeabi-v7a.apk brulion-0.9.0-arm64-v8a.apk brulion-0.9.1-arm64-v8a.apk "
@@ -376,7 +387,7 @@ mkdir -p "$tmp/apks"
 make-apk "$tmp/apks/brulion-1.2.3-arm64-v8a.apk" 1.2.3 arm64-v8a 10020032
 run -- -a "$tmp/apks" -u https://example.org/brulion/
 expect "-a and -u: APKs from a folder, another address (exit 0)" test "$status" -eq 0
-expect "-a downloads no APK" bash -c "! grep -q -- '--pattern brulion-\*-arm64-v8a\.apk' '$log/gh.txt'"
+expect "-a downloads no APK" bash -c "! grep -qE -- '--pattern brulion-.*-arm64-v8a\.apk' '$log/gh.txt'"
 expect "-a: the folder's APK reaches fdroid" test "$(grep '\.apk$' "$log/repo.txt")" = brulion-1.2.3-arm64-v8a.apk
 expect "-a: the page offers the latest published release" grep -qF 'gh release view --json ' "$log/gh.txt"
 expect "-a: app/ holds that release's browser version" \

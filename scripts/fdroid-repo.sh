@@ -170,7 +170,10 @@ else
   ((${#tags[@]})) || die "no published release in $GH_REPO"
   for tag in "${tags[@]}"; do
     log "APKs of $tag"
-    gh release download "$tag" --pattern 'brulion-*-arm64-v8a.apk' --pattern 'brulion-*-armeabi-v7a.apk' \
+    # Exact per-tag names exclude side-by-side brulion-native-<ver>-android-arm64-v8a.apk assets.
+    gh release download "$tag" \
+      --pattern "brulion-${tag#v}-arm64-v8a.apk" \
+      --pattern "brulion-${tag#v}-armeabi-v7a.apk" \
       --dir "$work/repo" || die "no APK in the release $tag"
     [[ -s $work/repo/brulion-${tag#v}-arm64-v8a.apk ]] || die "the release $tag has no brulion-${tag#v}-arm64-v8a.apk"
   done
