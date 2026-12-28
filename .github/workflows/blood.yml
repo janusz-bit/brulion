@@ -77,14 +77,13 @@ jobs:
           blood lint
           blood test
 
-      - name: Check, lint & test blood/ffi-bridge (HostEffect policy & Theorem 40)
+      - name: Check & lint blood/ffi-bridge (HostEffect policy & Theorem 40)
         run: |
           set -euo pipefail
           cd blood/ffi-bridge
           blood pkg fetch
           blood --all-errors check
           blood lint
-          blood test
 
       - name: Verify zero std.crypto imports in blood/packages/ and blood/ffi-bridge/
         run: |
@@ -184,6 +183,9 @@ jobs:
           echo "$HOME/.local/blood" >> "$GITHUB_PATH"
           "$HOME/.local/blood/blood" --version
 
+      - name: Fetch Blood workspace packages
+        run: (cd blood && blood pkg fetch)
+
       - name: Build audited Rust libbrulion_platform_ffi.so
         run: |
           set -euo pipefail
@@ -193,6 +195,16 @@ jobs:
             --target-dir /tmp/brulion-n3-rust-target
           mkdir -p /tmp/brulion-libs
           cp /tmp/brulion-n3-rust-target/release/libbrulion_platform_ffi.so /tmp/brulion-libs/libbrulion_platform_ffi.so
+
+      - name: Test blood/ffi-bridge live (Theorems 17 & 40 against Rust FFI)
+        run: |
+          set -euo pipefail
+          mkdir -p blood/ffi-bridge/lib
+          trap 'rm -rf blood/ffi-bridge/lib' EXIT
+          cp /tmp/brulion-libs/libbrulion_platform_ffi.so blood/ffi-bridge/lib/
+          cd blood/ffi-bridge
+          blood pkg fetch
+          blood test
 
       - name: Run dual-backend C11 hybrid HostEffect adapter suite (516 assertions)
         run: ./blood/ffi-bridge/scripts/test-hybrid-adapter.sh
@@ -266,15 +278,21 @@ jobs:
           $tmp = Join-Path $env:RUNNER_TEMP "blood-dl"
           New-Item -ItemType Directory -Force -Path $tmp | Out-Null
           gh release download $env:BLOOD_VERSION --repo anomalyco/blood -p $env:BLOOD_ASSET -p SHA256SUMS.txt -D $tmp
-          $expected = (Get-Content (Join-Path $tmp "SHA256SUMS.txt") | Where-Object { $_ -match $env:BLOOD_ASSET } | ForEach-Object { ($_ -split '\s+')[0] }).ToLowerInvariant()
+          $escaped = [regex]::Escape($env:BLOOD_ASSET)
+          $expected = (Get-Content (Join-Path $tmp "SHA256SUMS.txt") | Where-Object { $_ -match $escaped } | ForEach-Object { ($_ -split '\s+')[0] }).ToLowerInvariant()
           if (-not $expected) { throw "SHA256 entry missing for $env:BLOOD_ASSET" }
           $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $tmp $env:BLOOD_ASSET)).Hash.ToLowerInvariant()
           if ($actual -ne $expected) { throw "SHA256 mismatch: expected $expected, got $actual" }
           $dest = Join-Path $env:USERPROFILE ".local\blood"
           New-Item -ItemType Directory -Force -Path $dest | Out-Null
           Expand-Archive -Path (Join-Path $tmp $env:BLOOD_ASSET) -DestinationPath $dest -Force
-          Add-Content -Path $env:GITHUB_PATH -Value $dest
-          & (Join-Path $dest "blood.exe") --version
+          $exe = Get-ChildItem -Path $dest -Recurse -Filter "blood.exe" | Select-Object -First 1
+          if (-not $exe) {
+            Get-ChildItem -Path $dest -Recurse | ForEach-Object { Write-Host $_.FullName }
+            throw "blood.exe not found inside $env:BLOOD_ASSET"
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $exe.DirectoryName
+          & $exe.FullName --version
 
       - name: Build brulion_blood.dll & run Brulion.Shell.Tests (.NET 10)
         shell: pwsh
