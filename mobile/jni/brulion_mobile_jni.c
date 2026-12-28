@@ -880,3 +880,74 @@ JNIEXPORT jbyteArray JNICALL Java_io_github_januszbit_brulion_mobile_BrulionHybr
     brulion_bytes_free(resp);
     return out;
 }
+
+JNIEXPORT jbyteArray JNICALL Java_io_github_januszbit_brulion_mobile_BrulionHybridJni_nativeRustHostEffect(
+    JNIEnv *env,
+    jclass cls,
+    jlong handle,
+    jbyteArray effect_kind_arr,
+    jbyteArray payload_arr,
+    jintArray out_status
+) {
+    (void)cls;
+    if (handle == 0 || effect_kind_arr == NULL) {
+        write_out_status(env, out_status, BRULION_STATUS_INVALID_ARGUMENT);
+        return NULL;
+    }
+
+    static const uint8_t empty_obj[2] = {'{', '}'};
+    jsize kind_len = (*env)->GetArrayLength(env, effect_kind_arr);
+    if (kind_len <= 0) {
+        write_out_status(env, out_status, BRULION_STATUS_INVALID_ARGUMENT);
+        return NULL;
+    }
+    jbyte *kind_elems = (*env)->GetByteArrayElements(env, effect_kind_arr, NULL);
+    if (kind_elems == NULL) {
+        write_out_status(env, out_status, BRULION_STATUS_INTERNAL_ERROR);
+        return NULL;
+    }
+
+    jbyte *payload_elems = NULL;
+    jsize payload_len = 0;
+    if (payload_arr != NULL) {
+        payload_len = (*env)->GetArrayLength(env, payload_arr);
+        if (payload_len > 0) {
+            payload_elems = (*env)->GetByteArrayElements(env, payload_arr, NULL);
+            if (payload_elems == NULL) {
+                (*env)->ReleaseByteArrayElements(env, effect_kind_arr, kind_elems, JNI_ABORT);
+                write_out_status(env, out_status, BRULION_STATUS_INTERNAL_ERROR);
+                return NULL;
+            }
+        }
+    }
+
+    const uint8_t *payload_ptr = (payload_elems != NULL && payload_len > 0)
+        ? (const uint8_t *)payload_elems
+        : empty_obj;
+    size_t effective_payload_len = (payload_elems != NULL && payload_len > 0)
+        ? (size_t)payload_len
+        : sizeof(empty_obj);
+
+    BrulionBytes resp = { NULL, 0u, 0u };
+    BrulionStatus st = brulion_session_host_effect(
+        (BrulionSession *)(uintptr_t)handle,
+        (const uint8_t *)kind_elems,
+        (size_t)(kind_len > 0 ? kind_len : 0),
+        payload_ptr,
+        effective_payload_len,
+        &resp
+    );
+
+    if (payload_elems != NULL) {
+        (*env)->ReleaseByteArrayElements(env, payload_arr, payload_elems, JNI_ABORT);
+    }
+    (*env)->ReleaseByteArrayElements(env, effect_kind_arr, kind_elems, JNI_ABORT);
+
+    write_out_status(env, out_status, st);
+    jbyteArray out = NULL;
+    if (st == BRULION_STATUS_OK || st == BRULION_STATUS_RPC_ERROR) {
+        out = bytes_to_jbytearray(env, resp.ptr, resp.len);
+    }
+    brulion_bytes_free(resp);
+    return out;
+}

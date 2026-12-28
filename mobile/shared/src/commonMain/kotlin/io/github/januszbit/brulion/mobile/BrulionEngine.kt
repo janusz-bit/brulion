@@ -134,6 +134,7 @@ interface BrulionEngine : AutoCloseable {
 
     fun callRpc(method: String, paramsJson: String = "{}"): RpcResponse
     fun hostCall(command: String, paramsJson: String = "{}"): RpcResponse
+    fun hostEffect(effectKind: String, payloadJson: String = "{}"): RpcResponse
     fun uiAction(actionJson: String): RpcResponse
     fun uiState(): String
     fun i18nTranslate(locale: String, key: String, count: Long? = null): String

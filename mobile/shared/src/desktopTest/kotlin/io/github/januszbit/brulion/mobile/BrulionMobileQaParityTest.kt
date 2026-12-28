@@ -191,6 +191,159 @@ class BrulionMobileQaParityTest {
     }
 
     @Test
+    fun hostEffectExecutesLuauWasmiSsrfRefusalAndAppLockRefusalOverLiveJni() {
+        JniBrulionEngine.openMemory(seedSample = true).use { engine ->
+            val ctrl = BrulionMobileController(engine)
+
+            // 1. Invalid/empty effect kind fails cleanly without crashing
+            val badKind = ctrl.runHostEffect("", "{}")
+            assertFalse(badKind.ok)
+
+            // 2. Luau eval with arithmetic + Polish UTF-8 string
+            val luauRep = ctrl.runHostEffect(
+                "host_sandbox_vm_required",
+                JSONObject()
+                    .put("op", "luau_eval")
+                    .put("code", """return { sum = 20 + 22, greeting = "zażółć gęślą jaźń" }""")
+                    .put("name", "mobile-test-luau")
+                    .toString(),
+            )
+            assertTrue(luauRep.ok, "Luau host_effect failed: $luauRep")
+            val luauJson = JSONObject(luauRep.json)
+            assertEquals("luau", luauJson.getString("engine"))
+            assertEquals(42, luauJson.getJSONObject("value").getInt("sum"))
+            assertEquals("zażółć gęślą jaźń", luauJson.getJSONObject("value").getString("greeting"))
+            assertEquals(HostStatusKind.Ok, ctrl.state.hostStatusBanner?.kind)
+
+            // Luau runtime error fails explicitly
+            val luauErr = ctrl.runHostEffect(
+                "host_sandbox_vm_required",
+                JSONObject().put("op", "luau_eval").put("code", "error('boom')").toString(),
+            )
+            assertFalse(luauErr.ok)
+            assertEquals("sandbox_error", JSONObject(luauErr.json).getString("code"))
+
+            // 3. wasmi 4 built-in plugins: list, inspect all 4 in Polish, render nawyki view
+            val listRep = ctrl.runHostEffect(
+                "host_sandbox_vm_required",
+                JSONObject().put("op", "wasm_list").toString(),
+            )
+            assertTrue(listRep.ok, "wasm_list failed: $listRep")
+            val listJson = JSONObject(listRep.json)
+            assertEquals("wasmi", listJson.getString("engine"))
+            assertEquals(4, listJson.getInt("count"))
+            val pluginsArr = listJson.getJSONArray("plugins")
+            val pluginIds = (0 until pluginsArr.length()).map { pluginsArr.getJSONObject(it).getString("id") }.toSet()
+            assertEquals(setOf("silownia", "asystent", "nawyki", "fiszki"), pluginIds)
+
+            for (id in listOf("silownia", "asystent", "nawyki", "fiszki")) {
+                val inspRep = ctrl.runHostEffect(
+                    "host_sandbox_vm_required",
+                    JSONObject()
+                        .put("op", "wasm_inspect")
+                        .put("pluginId", id)
+                        .put("language", "pl")
+                        .toString(),
+                )
+                assertTrue(inspRep.ok, "wasm_inspect($id) failed: $inspRep")
+                val inspJson = JSONObject(inspRep.json)
+                assertEquals(id, inspJson.getString("pluginId"))
+                val hasCmds = inspJson.optJSONArray("commands")?.let { it.length() > 0 } == true
+                val hasViews = inspJson.optJSONArray("views")?.let { it.length() > 0 } == true
+                assertTrue(hasCmds || hasViews, "Expected `$id` to expose >= 1 command or view: $inspJson")
+            }
+
+            val nawykiInsp = JSONObject(
+                ctrl.runHostEffect(
+                    "host_sandbox_vm_required",
+                    JSONObject().put("op", "wasm_inspect").put("pluginId", "nawyki").put("language", "pl").toString(),
+                ).json,
+            )
+            val viewName = nawykiInsp.getJSONArray("views").getJSONObject(0).getString("name")
+            val renderRep = ctrl.runHostEffect(
+                "host_sandbox_vm_required",
+                JSONObject()
+                    .put("op", "wasm_render_view")
+                    .put("pluginId", "nawyki")
+                    .put("view", viewName)
+                    .put("language", "pl")
+                    .put("params", JSONObject())
+                    .toString(),
+            )
+            assertTrue(renderRep.ok, "wasm_render_view(nawyki/$viewName) failed: $renderRep")
+            val renderJson = JSONObject(renderRep.json)
+            assertEquals("wasmi", renderJson.getString("engine"))
+            assertTrue(renderJson.getBoolean("ok"))
+            assertEquals("nawyki", renderJson.getString("pluginId"))
+
+            // 4. SSRF & plaintext HTTP refusal
+            val validHttps = ctrl.runHostEffect(
+                "host_tls_required",
+                JSONObject().put("op", "validate_url").put("url", "https://example.com/api").toString(),
+            )
+            assertTrue(validHttps.ok, "Expected valid HTTPS to pass: $validHttps")
+            assertTrue(JSONObject(validHttps.json).getBoolean("ssrfSafe"))
+
+            val plainHttp = ctrl.runHostEffect(
+                "host_tls_required",
+                JSONObject().put("op", "validate_url").put("url", "http://example.com/api").toString(),
+            )
+            assertFalse(plainHttp.ok)
+            assertEquals("plaintext_http_rejected", JSONObject(plainHttp.json).getString("code"))
+
+            for (badUrl in listOf(
+                "https://127.0.0.1/internal",
+                "https://10.20.30.40/admin",
+                "https://192.168.0.1/router",
+                "https://169.254.169.254/latest/meta-data/",
+                "https://localhost/secret",
+                "https://[::1]/secret",
+            )) {
+                val blocked = ctrl.runHostEffect(
+                    "host_tls_required",
+                    JSONObject().put("op", "validate_url").put("url", badUrl).toString(),
+                )
+                assertFalse(blocked.ok, "SSRF must block $badUrl")
+                assertEquals("ssrf_blocked", JSONObject(blocked.json).getString("code"), "url=$badUrl")
+            }
+
+            val reqBlocked = ctrl.runHostEffect(
+                "host_tls_required",
+                JSONObject().put("op", "request").put("url", "https://127.0.0.1:9/boom").toString(),
+            )
+            assertFalse(reqBlocked.ok)
+            assertEquals("ssrf_blocked", JSONObject(reqBlocked.json).getString("code"))
+
+            // 5. App Lock refusal across sensitive HostEffects
+            val cfgRep = ctrl.configureAppLock(newPassphrase = "4829", hint = "Rok")
+            assertTrue(cfgRep.ok, "lock.configure failed: $cfgRep")
+            val lockRep = ctrl.lockAppNow()
+            assertTrue(lockRep.ok && ctrl.state.appLocked, "lock.lock failed: $lockRep")
+
+            for ((kind, payload) in listOf(
+                "host_sandbox_vm_required" to JSONObject().put("op", "luau_eval").put("code", "return 1"),
+                "host_tls_required" to JSONObject().put("op", "validate_url").put("url", "https://example.com"),
+                "host_os_adapter_required" to JSONObject().put("op", "vault_reveal_path").put("relPath", "Projekty/Żółw.md"),
+                "host_os_adapter_required" to JSONObject().put("op", "keychain_get").put("key", "secret"),
+            )) {
+                val refused = ctrl.runHostEffect(kind, payload.toString())
+                assertFalse(refused.ok, "Expected App Lock refusal for $kind")
+                assertEquals("app_locked", JSONObject(refused.json).getString("code"), "kind=$kind rep=$refused")
+            }
+
+            // Unlock resumes live HostEffects
+            val unlockRep = ctrl.unlockAppWithPin("4829")
+            assertTrue(unlockRep.ok && !ctrl.state.appLocked, "unlock failed: $unlockRep")
+            val resumed = ctrl.runHostEffect(
+                "host_sandbox_vm_required",
+                JSONObject().put("op", "luau_eval").put("code", "return 6 * 7").toString(),
+            )
+            assertTrue(resumed.ok, "Luau should resume after unlock: $resumed")
+            assertEquals(42, JSONObject(resumed.json).getInt("value"))
+        }
+    }
+
+    @Test
     fun renderResponsiveQaParityAndAppLockCoverScreenshots() {
         val outDir = File(System.getProperty("brulion.screenshots.dir") ?: "build/screenshots")
         outDir.mkdirs()

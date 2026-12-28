@@ -610,6 +610,23 @@ class BrulionMobileController(
         return rep
     }
 
+    /** Executes an audited Rust `HostEffect` via `brulion_session_host_effect`, failing closed on lock/SSRF/errors. */
+    fun runHostEffect(effectKind: String, payloadJson: String = "{}"): RpcResponse {
+        val rep = engine.hostEffect(effectKind, payloadJson)
+        val banner = HostReplyClassifier.classify(effectKind, rep)
+        state = state.copy(
+            hostStatusBanner = banner,
+            statusMessage = when (banner.kind) {
+                HostStatusKind.HostTlsRequired -> BrulionMobileI18n.t(state.locale, "host.tls_required")
+                HostStatusKind.HostRuntimeRequired -> BrulionMobileI18n.t(state.locale, "host.runtime_required")
+                HostStatusKind.DelegateRustFfi -> BrulionMobileI18n.t(state.locale, "host.delegate_rust")
+                HostStatusKind.Ok -> state.statusMessage
+                HostStatusKind.Error -> banner.message
+            },
+        )
+        return rep
+    }
+
     fun dismissHostStatusBanner() {
         state = state.copy(hostStatusBanner = null)
     }
@@ -1043,6 +1060,13 @@ class BrulionMobileController(
         val rep = runHostCommand("docscan_detect_corners", "{\"source\":\"gallery\"}")
         state = state.copy(
             scanStatusMessage = if (rep.ok) rep.json else BrulionMobileI18n.t(state.locale, "host.runtime_required"),
+        )
+    }
+
+    fun reportScanStatus(message: String) {
+        state = state.copy(
+            scanStatusMessage = message,
+            statusMessage = message,
         )
     }
 

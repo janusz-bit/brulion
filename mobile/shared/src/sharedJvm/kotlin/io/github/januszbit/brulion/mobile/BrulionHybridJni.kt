@@ -127,6 +127,12 @@ object BrulionHybridJni {
         paramsUtf8: ByteArray,
         outStatus: IntArray,
     ): ByteArray?
+    @JvmStatic external fun nativeRustHostEffect(
+        handle: Long,
+        effectKindUtf8: ByteArray,
+        payloadUtf8: ByteArray,
+        outStatus: IntArray,
+    ): ByteArray?
 
     fun bloodAbiVersion(): Int {
         ensureLoaded()
@@ -286,6 +292,19 @@ object BrulionHybridJni {
             handle,
             method.toByteArray(StandardCharsets.UTF_8),
             (paramsJson.ifEmpty { "{}" }).toByteArray(StandardCharsets.UTF_8),
+            st,
+        )
+        val body = out?.let { String(it, StandardCharsets.UTF_8) } ?: ""
+        return NativeRpcResult(st[0], body)
+    }
+
+    fun rustHostEffect(handle: Long, effectKind: String, payloadJson: String = "{}"): NativeRpcResult {
+        ensureLoaded()
+        val st = IntArray(1)
+        val out = nativeRustHostEffect(
+            handle,
+            effectKind.toByteArray(StandardCharsets.UTF_8),
+            (payloadJson.ifEmpty { "{}" }).toByteArray(StandardCharsets.UTF_8),
             st,
         )
         val body = out?.let { String(it, StandardCharsets.UTF_8) } ?: ""

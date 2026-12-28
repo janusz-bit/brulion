@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.io.File
 
 plugins {
     id("com.android.application")
@@ -7,19 +8,84 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val brulionVersionName: String =
+    (project.findProperty("brulionVersionName") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: "0.56.0"
+
+val brulionVersionCode: Int =
+    (project.findProperty("brulionVersionCode") as? String)?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+        raw.toIntOrNull()?.takeIf { it > 0 }
+            ?: throw GradleException("Invalid -PbrulionVersionCode='$raw' (must be a positive integer).")
+    } ?: 5600
+
+val brulionApplicationId: String =
+    (project.findProperty("brulionApplicationId") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: "io.github.januszbit.brulion.mobile"
+
+val brulionAbiFilters: List<String> =
+    (project.findProperty("brulionAbiFilters") as? String)
+        ?.split(',')
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        ?.takeIf { it.isNotEmpty() }
+        ?: listOf("arm64-v8a", "x86_64")
+
+val releaseKeystorePath: String? = System.getenv("BRULION_ANDROID_KEYSTORE")?.trim()?.takeIf { it.isNotEmpty() }
+val releaseKeystorePass: String? = System.getenv("BRULION_ANDROID_KEYSTORE_PASS")?.takeIf { it.isNotEmpty() }
+val releaseKeyAlias: String? = System.getenv("BRULION_ANDROID_KEY_ALIAS")?.trim()?.takeIf { it.isNotEmpty() }
+val releaseKeyPass: String? = System.getenv("BRULION_ANDROID_KEY_PASS")?.takeIf { it.isNotEmpty() }
+    ?: releaseKeystorePass
+
+val hasReleaseSigning: Boolean =
+    releaseKeystorePath != null &&
+        releaseKeystorePass != null &&
+        releaseKeyAlias != null &&
+        releaseKeyPass != null
+
+if (releaseKeystorePath != null && !hasReleaseSigning) {
+    throw GradleException(
+        "BRULION_ANDROID_KEYSTORE is set, but BRULION_ANDROID_KEYSTORE_PASS and " +
+            "BRULION_ANDROID_KEY_ALIAS must also be provided for release signing.",
+    )
+}
+
 android {
     namespace = "io.github.januszbit.brulion.mobile.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "io.github.januszbit.brulion.mobile"
+        applicationId = brulionApplicationId
         minSdk = 26
         targetSdk = 35
-        versionCode = 5600
-        versionName = "0.56.0"
+        versionCode = brulionVersionCode
+        versionName = brulionVersionName
 
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += brulionAbiFilters
+        }
+    }
+
+    if (hasReleaseSigning) {
+        val keystoreFile = File(releaseKeystorePath!!)
+        if (!keystoreFile.isFile) {
+            throw GradleException("BRULION_ANDROID_KEYSTORE file does not exist: ${keystoreFile.absolutePath}")
+        }
+        signingConfigs {
+            create("release") {
+                storeFile = keystoreFile
+                storePassword = releaseKeystorePass
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPass
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

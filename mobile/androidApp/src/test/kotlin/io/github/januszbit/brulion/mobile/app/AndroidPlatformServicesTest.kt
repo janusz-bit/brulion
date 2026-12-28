@@ -59,5 +59,17 @@ class AndroidPlatformServicesTest {
         for (perm in forbidden) {
             org.junit.Assert.assertFalse("Forbidden permission present in AndroidManifest.xml: $perm", content.contains(perm))
         }
+        org.junit.Assert.assertTrue(
+            "BrulionAlarmReceiver must be registered in AndroidManifest.xml",
+            content.contains("android:name=\".BrulionAlarmReceiver\""),
+        )
+        org.junit.Assert.assertTrue(
+            "BrulionGlanceWidgetProvider must be registered in AndroidManifest.xml",
+            content.contains("android:name=\".BrulionGlanceWidgetProvider\""),
+        )
+        org.junit.Assert.assertTrue(
+            "APPWIDGET_UPDATE intent-filter must be registered for widget provider",
+            content.contains("android.appwidget.action.APPWIDGET_UPDATE"),
+        )
     }
 }
