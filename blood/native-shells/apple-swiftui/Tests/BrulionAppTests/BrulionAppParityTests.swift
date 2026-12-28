@@ -1,7 +1,23 @@
+import Foundation
 import XCTest
 @testable import BrulionApp
 
 final class BrulionAppParityTests: XCTestCase {
+    private static let all12CryptoMethods: [String] = [
+        "encryption.status",
+        "encryption.unlockNote",
+        "encryption.lockNote",
+        "encryption.encryptNote",
+        "encryption.decryptNotePermanently",
+        "encryption.encryptInline",
+        "encryption.decryptInline",
+        "lock.status",
+        "lock.unlock",
+        "lock.lock",
+        "lock.configure",
+        "lock.activity",
+    ]
+
     func testAll21CanonicalDestinationsPresentAndUnique() {
         let expected: [String] = [
             "journal", "calendar", "tasks", "flashcards", "habits", "gym",
@@ -151,6 +167,424 @@ final class BrulionAppParityTests: XCTestCase {
     }
 
     @MainActor
+    func testHybridRouterClassificationAndFailClosed() throws {
+        // Exact registry of all 12 encryption.* (7) and lock.* (5) RPCs.
+        XCTAssertEqual(BrulionHybridRouter.auditedRustCryptoMethods.count, 12)
+        XCTAssertEqual(
+            Set(BrulionHybridRouter.auditedRustCryptoMethods),
+            Set(Self.all12CryptoMethods)
+        )
+        for method in Self.all12CryptoMethods {
+            XCTAssertEqual(
+                BrulionHybridRouter.classifyRoute(method: method),
+                .auditedRustCrypto,
+                "\(method) must classify as auditedRustCrypto"
+            )
+            XCTAssertTrue(BrulionHybridRouter.requiresRustCryptoTcb(method))
+            // Leading/trailing whitespace must not bypass namespace routing.
+            XCTAssertEqual(
+                BrulionHybridRouter.classifyRoute(method: "  \(method)\n"),
+                .auditedRustCrypto
+            )
+        }
+        XCTAssertEqual(
+            BrulionHybridRouter.classifyRoute(method: "encryption.futureCipher"),
+            .auditedRustCrypto
+        )
+        XCTAssertEqual(
+            BrulionHybridRouter.classifyRoute(method: "lock.futurePolicy"),
+            .auditedRustCrypto
+        )
+        for bloodMethod in ["page.read", "journal.dayPage", "tasks.list", "habits.summary", "search.query", "backups.list"] {
+            XCTAssertEqual(
+                BrulionHybridRouter.classifyRoute(method: bloodMethod),
+                .bloodCore,
+                "\(bloodMethod) must classify as bloodCore"
+            )
+            XCTAssertFalse(BrulionHybridRouter.requiresRustCryptoTcb(bloodMethod))
+        }
+
+        // Unattached router with live Blood bridge still routes non-crypto to Blood
+        // and fails closed with delegate_rust_ffi for ALL 12 crypto RPCs.
+        let blood = try BrulionFFIBridge.openMemory()
+        defer { blood.close() }
+        let router = BrulionHybridRouter(bloodBridge: blood)
+        XCTAssertFalse(router.isRustFfiLoaded)
+        XCTAssertNil(router.loadedRustAbiVersion)
+
+        let created = try router.rpc(method: "vault.create", paramsJson: "{\"path\":\"/brulion-router-test\"}")
+        XCTAssertTrue(created.contains("\"open\":true"))
+
+        for method in Self.all12CryptoMethods {
+            let resp = try router.rpcRaw(method: method, paramsJson: "{}")
+            XCTAssertTrue(
+                BrulionFFIBridge.isFailClosedCryptoResponse(resp),
+                "\(method) must fail closed with delegate_rust_ffi when Rust FFI is unattached, got: \(resp.json)"
+            )
+            if case .delegateRustFfi = router.rpcOutcome(method: method, paramsJson: "{}") {
+                // Expected fail-closed classification
+            } else {
+                XCTFail("\(method) outcome must classify as .delegateRustFfi")
+            }
+        }
+
+        // Pre-FFI input validation: empty method & oversized > 4 MiB crypto payload.
+        let emptyResp = try router.rpcRaw(method: "   ", paramsJson: "{}")
+        XCTAssertEqual(emptyResp.status, .invalidArgument)
+        let oversized = String(repeating: "a", count: BrulionHybridRouter.maxCryptoPayloadBytes + 1)
+        let overResp = try router.rpcRaw(method: "encryption.encryptNote", paramsJson: oversized)
+        XCTAssertEqual(overResp.status, .invalidArgument)
+
+        // Missing library path fails explicitly rather than silently falling back.
+        XCTAssertThrowsError(
+            try BrulionHybridRouter.loadRust(libraryPath: "/nonexistent/libbrulion_platform_ffi.dylib")
+        ) { error in
+            guard case BrulionHybridRouterError.libraryLoadFailed = error else {
+                XCTFail("Expected libraryLoadFailed, got \(error)")
+                return
+            }
+        }
+
+        // ViewModel integration keeps Blood-only behavior intact while honoring router fail-closed checks.
+        let vm = BrulionViewModel(bridge: blood, hybridRouter: router, autoBootstrap: false)
+        XCTAssertFalse(vm.isRustCryptoAttached)
+        XCTAssertTrue(vm.cryptoTcbVerified)
+        XCTAssertFalse(vm.rustCryptoBackendLoaded)
+        if case .delegateRustFfi = vm.callRpcOutcome(method: "encryption.encryptNote", paramsJson: "{}") {
+            // Expected fail-closed outcome
+        } else {
+            XCTFail("ViewModel.callRpcOutcome must return .delegateRustFfi when Rust FFI is unattached")
+        }
+    }
+
+    func testHybridRouterLiveAuditedRustE2EERoundTrip() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let libPath = env[BrulionHybridRouter.rustLibEnvVar],
+              !libPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            throw XCTSkip("BRULION_RUST_FFI_LIB not set; live audited Rust E2EE round-trip runs when libbrulion_platform_ffi is provided")
+        }
+
+        let router = try BrulionHybridRouter.loadRust(libraryPath: libPath)
+        defer { router.detachRust() }
+        XCTAssertTrue(router.isRustFfiLoaded)
+        XCTAssertEqual(router.loadedRustAbiVersion, 1)
+
+        // Create vault & Polish note on the Rust FFI session.
+        let created = try router.callRustRaw(
+            method: "vault.create",
+            paramsJson: "{\"name\":\"Swift Hybrid Vault\",\"path\":\"/swift-hybrid-e2ee\"}"
+        )
+        XCTAssertEqual(created.status, .ok, "Rust vault.create failed: \(created.json)")
+
+        let initialLock = try router.rpc(method: "lock.status", paramsJson: "{}")
+        XCTAssertTrue(initialLock.contains("\"locked\":false"), "Unexpected lock.status: \(initialLock)")
+
+        let pageCreated = try router.callRustRaw(
+            method: "page.create",
+            paramsJson: "{\"title\":\"Sekretna\"}"
+        )
+        XCTAssertEqual(pageCreated.status, .ok)
+        let pageId = try extractJsonStringField(pageCreated.json, key: "id")
+
+        let initialStatus = try router.rpc(
+            method: "encryption.status",
+            paramsJson: "{\"pageId\":\"\(BrulionFFIBridge.jsonEscape(pageId))\"}"
+        )
+        XCTAssertTrue(initialStatus.contains("\"isEncryptedNote\":false"))
+
+        // 1. Inline AEAD encryption / wrong password rejection / exact Polish UTF-8 recovery.
+        let secret = "Tajna notatka: zażółć gęślą jaźń — ąćęłńóśźż"
+        let encInline = try router.rpc(
+            method: "encryption.encryptInline",
+            paramsJson: "{\"pageId\":\"\(BrulionFFIBridge.jsonEscape(pageId))\",\"text\":\"\(BrulionFFIBridge.jsonEscape(secret))\",\"password\":\"SilneHaslo123!\"}"
+        )
+        XCTAssertTrue(encInline.contains("\"ok\":true"))
+        let fragment = try extractJsonStringField(encInline, key: "fragment")
+        XCTAssertFalse(fragment.contains("zażółć"))
+        XCTAssertFalse(fragment.contains("Tajna notatka"))
+
+        let badInline = try router.rpcRaw(
+            method: "encryption.decryptInline",
+            paramsJson: "{\"pageId\":\"\(BrulionFFIBridge.jsonEscape(pageId))\",\"spanIndex\":0,\"password\":\"ZleHaslo999!\"}"
+        )
+        XCTAssertTrue(badInline.status == .rpcError || badInline.json.contains("\"ok\":false"))
+
+        let decInline = try router.rpc(
+            method: "encryption.decryptInline",
+            paramsJson: "{\"pageId\":\"\(BrulionFFIBridge.jsonEscape(pageId))\",\"spanIndex\":0,\"password\":\"SilneHaslo123!\"}"
+        )
+        XCTAssertEqual(try extractJsonStringField(decInline, key: "plaintext"), secret)
+
+        // 2. Full whole-note E2EE round-trip (.md -> .mdenc -> lock -> wrong pw -> decrypt -> .md).
+        let noteCreated = try router.callRustRaw(
+            method: "page.create",
+            paramsJson: "{\"title\":\"TajnaNotatka\"}"
+        )
+        let noteId = try extractJsonStringField(noteCreated.json, key: "id")
+        let noteBody = "# Poufne\nZażółć gęślą jaźń — 100% szyfrowane!"
+        let written = try router.callRustRaw(
+            method: "page.write",
+            paramsJson: "{\"pageId\":\"\(BrulionFFIBridge.jsonEscape(noteId))\",\"content\":\"\(BrulionFFIBridge.jsonEscape(noteBody))\"}"
+        )
+        XCTAssertEqual(written.status, .ok)
+
+        let encNote = try router.rpc(
+            method: "encryption.encryptNote",
+            paramsJson: "{\"pageId\":\"\(BrulionFFIBridge.jsonEscape(noteId))\",\"password\":\"HasloNotatki!2026\"}"
+        )
+        let encNoteId = try extractJsonStringField(encNote, key: "pageId")
+        XCTAssertTrue(encNoteId.hasSuffix(".mdenc"))
+
+        _ = try router.rpc(
+            method: "encryption.lockNote",
+            paramsJson: "{\"pageId\":\"\(BrulionFFIBridge.jsonEscape(encNoteId))\"}"
+        )
+        let lockedStatus = try router.rpc(
+            method: "encryption.status",
+            paramsJson: "{\"pageId\":\"\(BrulionFFIBridge.jsonEscape(encNoteId))\"}"
+        )
+        XCTAssertTrue(lockedStatus.contains("\"isEncryptedNote\":true"))
+        XCTAssertTrue(lockedStatus.contains("\"isUnlocked\":false"))
+
+        let badUnlock = try router.rpcRaw(
+            method: "encryption.unlockNote",
+            paramsJson: "{\"pageId\":\"\(BrulionFFIBridge.jsonEscape(encNoteId))\",\"password\":\"ZleHaslo!000\"}"
+        )
+        XCTAssertTrue(badUnlock.status == .rpcError || badUnlock.json.contains("\"ok\":false"))
+
+        let badDecrypt = try router.rpcRaw(
+            method: "encryption.decryptNotePermanently",
+            paramsJson: "{\"pageId\":\"\(BrulionFFIBridge.jsonEscape(encNoteId))\",\"password\":\"ZleHaslo!000\"}"
+        )
+        XCTAssertTrue(badDecrypt.status == .rpcError || badDecrypt.json.contains("\"ok\":false"))
+
+        let decNote = try router.rpc(
+            method: "encryption.decryptNotePermanently",
+            paramsJson: "{\"pageId\":\"\(BrulionFFIBridge.jsonEscape(encNoteId))\",\"password\":\"HasloNotatki!2026\"}"
+        )
+        let decNoteId = try extractJsonStringField(decNote, key: "pageId")
+        XCTAssertTrue(decNoteId.hasSuffix(".md"))
+        let restoredRead = try router.callRustRaw(
+            method: "page.read",
+            paramsJson: "{\"pageId\":\"\(BrulionFFIBridge.jsonEscape(decNoteId))\"}"
+        )
+        XCTAssertEqual(try extractJsonStringField(restoredRead.json, key: "content"), noteBody)
+
+        // Detaching Rust must immediately restore fail-closed delegate_rust_ffi behavior.
+        router.detachRust()
+        XCTAssertFalse(router.isRustFfiLoaded)
+        let afterDetach = try router.rpcRaw(method: "lock.status", paramsJson: "{}")
+        XCTAssertTrue(BrulionFFIBridge.isFailClosedCryptoResponse(afterDetach))
+    }
+
+    func testDiskBackedVaultPersistenceAcrossReopen() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("brulion-apple-disk-\(UUID().uuidString)")
+        let configDir = tempRoot.appendingPathComponent("config")
+        let dataDir = tempRoot.appendingPathComponent("data")
+        let vaultDir = tempRoot.appendingPathComponent("notatki-łódź")
+        try fm.createDirectory(at: configDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let notePath = "Projekty/Łódź-Zażółć.md"
+        let noteBody = "# Zażółć gęślą jaźń\nTrwałe zapisanie na dysku — ąćęłńóśźż.\n"
+
+        // Session 1: create disk-backed vault and populate Polish UTF-8 data across domains.
+        let s1 = try BrulionFFIBridge.openDisk(configDir: configDir.path, dataDir: dataDir.path)
+        let vCreated = try s1.rpc(
+            method: "vault.create",
+            paramsJson: "{\"path\":\"\(BrulionFFIBridge.jsonEscape(vaultDir.path))\"}"
+        )
+        XCTAssertTrue(vCreated.contains("\"open\":true"), "vault.create failed: \(vCreated)")
+
+        _ = try s1.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"\(BrulionFFIBridge.jsonEscape(notePath))\",\"content\":\"\(BrulionFFIBridge.jsonEscape(noteBody))\"}"
+        )
+        _ = try s1.rpc(method: "journal.dayPage", paramsJson: "{\"date\":\"2026-12-27\"}")
+        _ = try s1.rpc(method: "tasks.add", paramsJson: "{\"text\":\"Kupić żółtą kredę\"}")
+        _ = try s1.rpc(method: "habits.create", paramsJson: "{\"name\":\"Medytacja\",\"schedule\":\"daily\"}")
+        _ = try s1.rpc(
+            method: "bases.save",
+            paramsJson: "{\"path\":\"projekty.base\",\"yaml\":\"views:\\n  - type: table\\n    name: All\\n    order:\\n      - file.name\\n\"}"
+        )
+        _ = try s1.rpc(method: "backups.create", paramsJson: "{}")
+        XCTAssertGreaterThan(try s1.persistenceRev(), 0)
+
+        // Close & double-close safety + explicit error after close.
+        s1.close()
+        XCTAssertFalse(s1.isOpen)
+        s1.close()
+        XCTAssertThrowsError(try s1.rpc(method: "vault.status", paramsJson: "{}")) { error in
+            guard case BrulionBridgeError.sessionClosed = error else {
+                XCTFail("Expected sessionClosed after close(), got \(error)")
+                return
+            }
+        }
+
+        // Session 2: reopen disk-backed session and confirm persistence.
+        let s2 = try BrulionFFIBridge.openDisk(configDir: configDir.path, dataDir: dataDir.path)
+        defer { s2.close() }
+        let vOpened = try s2.rpc(
+            method: "vault.open",
+            paramsJson: "{\"path\":\"\(BrulionFFIBridge.jsonEscape(vaultDir.path))\"}"
+        )
+        XCTAssertTrue(vOpened.contains("\"open\":true"), "vault.open failed: \(vOpened)")
+
+        let readBack = try s2.rpc(
+            method: "page.read",
+            paramsJson: "{\"pageId\":\"\(BrulionFFIBridge.jsonEscape(notePath))\"}"
+        )
+        XCTAssertTrue(readBack.contains("ąćęłńóśźż"), "page.read lost Polish UTF-8 across reopen: \(readBack)")
+        XCTAssertTrue(readBack.contains("Trwałe zapisanie na dysku"), "page.read lost body across reopen: \(readBack)")
+
+        let tasks = try s2.rpc(method: "tasks.list", paramsJson: "{\"includeDone\":true}")
+        XCTAssertTrue(tasks.contains("Kupić żółtą kredę"), "tasks.list lost task across reopen: \(tasks)")
+
+        let habits = try s2.rpc(method: "habits.summary", paramsJson: "{}")
+        XCTAssertTrue(habits.contains("Medytacja"), "habits.summary lost habit across reopen: \(habits)")
+
+        let bases = try s2.rpc(method: "bases.list", paramsJson: "{}")
+        XCTAssertTrue(bases.contains("projekty.base"), "bases.list lost base across reopen: \(bases)")
+
+        let backups = try s2.rpc(method: "backups.list", paramsJson: "{}")
+        XCTAssertGreaterThan(backups.count, 2, "backups.list returned empty after reopen: \(backups)")
+
+        let search = try s2.rpc(method: "search.query", paramsJson: "{\"query\":\"Zażółć\"}")
+        XCTAssertTrue(search.contains("Łódź-Zażółć.md"), "search.query missed persisted Polish note: \(search)")
+    }
+
+    func testPolishUtf8CrudAcrossAllDomains() throws {
+        let s = try BrulionFFIBridge.openMemory()
+        defer { s.close() }
+        _ = try s.rpc(method: "vault.create", paramsJson: "{\"path\":\"/brulion-apple-crud\"}")
+
+        // 1. Notes: create, read, write, rename, delete (Polish UTF-8)
+        let noteA = "Projekty/Łódź.md"
+        let noteB = "Projekty/Gdańsk.md"
+        _ = try s.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"\(noteA)\",\"content\":\"# Łódź\\nZażółć gęślą jaźń — ąćęłńóśźż\\nZobacz [[Kraków]].\"}"
+        )
+        XCTAssertTrue(try s.rpc(method: "page.read", paramsJson: "{\"pageId\":\"\(noteA)\"}").contains("ąćęłńóśźż"))
+        _ = try s.rpc(
+            method: "page.write",
+            paramsJson: "{\"pageId\":\"\(noteA)\",\"content\":\"# Łódź\\nZaktualizowana żółć — ąćęłńóśźż\\nZobacz [[Kraków]].\\n- [ ] Napisać test #dom\"}"
+        )
+        XCTAssertTrue(try s.rpc(method: "page.read", paramsJson: "{\"pageId\":\"\(noteA)\"}").contains("Zaktualizowana żółć"))
+        _ = try s.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"Projekty/Kraków.md\",\"content\":\"# Kraków\\nPołączona z [[Łódź]] #dom\\nstatus:: aktywny\"}"
+        )
+        _ = try s.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"Projekty/Tymczasowa.md\",\"content\":\"# Tymczasowa\"}"
+        )
+        _ = try s.rpc(
+            method: "page.rename",
+            paramsJson: "{\"pageId\":\"Projekty/Tymczasowa.md\",\"newPath\":\"\(noteB)\"}"
+        )
+        XCTAssertTrue(try s.rpc(method: "page.read", paramsJson: "{\"pageId\":\"\(noteB)\"}").contains("Tymczasowa"))
+        _ = try s.rpc(method: "page.delete", paramsJson: "{\"pageId\":\"\(noteB)\"}")
+
+        // 2. Journal
+        let day = try s.rpc(method: "journal.dayPage", paramsJson: "{\"date\":\"2026-12-27\"}")
+        XCTAssertTrue(day.contains("2026-12-27"))
+        let jList = try s.rpc(method: "journal.list", paramsJson: "{}")
+        XCTAssertTrue(jList.contains("2026-12-27"))
+
+        // 3. Tasks
+        let tAdd = try s.rpc(method: "tasks.add", paramsJson: "{\"text\":\"Zadanie żółwia ąćęłńóśźż\"}")
+        XCTAssertTrue(tAdd.contains("Zadanie żółwia"))
+        let tList = try s.rpc(method: "tasks.list", paramsJson: "{\"includeDone\":true}")
+        XCTAssertTrue(tList.contains("Zadanie żółwia"))
+        let tToggle = try s.rpc(method: "tasks.toggle", paramsJson: "{\"pageId\":\"\(noteA)\",\"lineIdx\":3}")
+        XCTAssertTrue(tToggle.contains("\"completed\":true"), "tasks.toggle failed: \(tToggle)")
+
+        // 4. Habits (create, log, summary, toggle, update, delete)
+        // Omit "date" so Blood uses the session's live UTC date (independent of CI clock).
+        let hCreate = try s.rpc(method: "habits.create", paramsJson: "{\"name\":\"Śpiew\",\"schedule\":\"daily\"}")
+        XCTAssertTrue(hCreate.contains("Śpiew"))
+        let hLog = try s.rpc(method: "habits.log", paramsJson: "{\"name\":\"Śpiew\",\"value\":\"15m\"}")
+        XCTAssertTrue(hLog.contains("\"current_streak\":1"), "habits.log did not increment streak: \(hLog)")
+        XCTAssertTrue(try s.rpc(method: "habits.summary", paramsJson: "{}").contains("Śpiew"))
+        let hToggle = try s.rpc(method: "habits.toggle", paramsJson: "{\"name\":\"Śpiew\"}")
+        XCTAssertTrue(hToggle.contains("\"current_streak\":0"), "habits.toggle did not clear streak: \(hToggle)")
+        let hUpdate = try s.rpc(method: "habits.update", paramsJson: "{\"name\":\"Śpiew\",\"newName\":\"Czytanie\",\"schedule\":\"weekdays\"}")
+        XCTAssertTrue(hUpdate.contains("Czytanie"))
+        let hDelete = try s.rpc(method: "habits.delete", paramsJson: "{\"name\":\"Czytanie\"}")
+        XCTAssertTrue(hDelete.contains("\"summaries\":[]"), "habits.delete did not clear summaries: \(hDelete)")
+        XCTAssertEqual(try s.rpc(method: "habits.summary", paramsJson: "{}"), "[]")
+
+        // 5. Flashcards (create note, due, stats, review)
+        _ = try s.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"Fiszki.md\",\"content\":\"#fiszki/swift\\nCo robi ARC w Swift? :: Zarządza pamięcią bez GC\\n\"}"
+        )
+        let fDue = try s.rpc(method: "flashcards.due", paramsJson: "{}")
+        XCTAssertTrue(fDue.contains("Co robi ARC w Swift?"), "flashcards.due missing card: \(fDue)")
+        let fStats = try s.rpc(method: "flashcards.stats", paramsJson: "{}")
+        XCTAssertTrue(fStats.contains("\"total\":1"), "flashcards.stats mismatch: \(fStats)")
+        let cardId = try extractFirstArrayObjectStringField(fDue, key: "id")
+        let fRev = try s.rpc(
+            method: "flashcards.review",
+            paramsJson: "{\"cardId\":\"\(BrulionFFIBridge.jsonEscape(cardId))\",\"grade\":\"Good\"}"
+        )
+        XCTAssertTrue(fRev.contains("interval_days"), "flashcards.review missing interval_days: \(fRev)")
+
+        // 6. Gym (exercises, startPlan, logSet, summary)
+        let gEx = try s.rpc(method: "gym.exercises", paramsJson: "{\"query\":\"przysiad\"}")
+        XCTAssertGreaterThan(gEx.count, 2, "gym.exercises empty: \(gEx)")
+        let gPlan = try s.rpc(method: "gym.startPlan", paramsJson: "{\"plan\":\"FBW A\",\"date\":\"2026-12-26\"}")
+        XCTAssertTrue(gPlan.contains("2026-12-26"))
+        let gSet = try s.rpc(
+            method: "gym.logSet",
+            paramsJson: "{\"exercise\":\"Przysiad\",\"weightKg\":100.0,\"reps\":5,\"sets\":5,\"date\":\"2026-12-26\"}"
+        )
+        XCTAssertTrue(gSet.contains("Przysiad"))
+        let gSum = try s.rpc(method: "gym.summary", paramsJson: "{}")
+        XCTAssertGreaterThan(gSum.count, 2)
+
+        // 7. Bases (save, list, evaluate, saveCells)
+        let bSave = try s.rpc(
+            method: "bases.save",
+            paramsJson: "{\"path\":\"projekty.base\",\"yaml\":\"views:\\n  - type: table\\n    name: All\\n    order:\\n      - file.name\\n      - status\\n\"}"
+        )
+        XCTAssertTrue(bSave.contains("\"view_count\":1"))
+        XCTAssertTrue(try s.rpc(method: "bases.list", paramsJson: "{}").contains("projekty.base"))
+        let bEval = try s.rpc(method: "bases.evaluate", paramsJson: "{\"path\":\"projekty.base\"}")
+        XCTAssertTrue(bEval.contains("Kraków.md"), "bases.evaluate missing Kraków.md: \(bEval)")
+        let bCells = try s.rpc(
+            method: "bases.saveCells",
+            paramsJson: "{\"pageId\":\"Projekty/Kraków.md\",\"key\":\"status\",\"value\":\"gotowe\"}"
+        )
+        XCTAssertTrue(bCells.contains("gotowe"))
+
+        // 8. Graph
+        let graph = try s.rpc(method: "graph.data", paramsJson: "{}")
+        XCTAssertTrue(graph.contains("Łódź.md"), "graph.data missing Łódź.md: \(graph)")
+        XCTAssertTrue(graph.contains("Kraków.md"), "graph.data missing Kraków.md: \(graph)")
+        XCTAssertTrue(graph.contains("\"edges\""), "graph.data missing edges: \(graph)")
+
+        // 9. Search (query, save, savedList, delete)
+        let sq = try s.rpc(method: "search.query", paramsJson: "{\"query\":\"żółć\"}")
+        XCTAssertTrue(sq.contains("Łódź.md"), "search.query missed Łódź.md: \(sq)")
+        let ss = try s.rpc(method: "search.save", paramsJson: "{\"id\":\"s1\",\"name\":\"Łódź\",\"query\":\"żółć\"}")
+        XCTAssertTrue(ss.contains("Łódź"))
+        XCTAssertTrue(try s.rpc(method: "search.savedList", paramsJson: "{}").contains("s1"))
+        let sd = try s.rpc(method: "search.delete", paramsJson: "{\"id\":\"s1\"}")
+        XCTAssertFalse(sd.contains("\"id\":\"s1\""))
+
+        // 10. Backups (create, list)
+        let bkCreate = try s.rpc(method: "backups.create", paramsJson: "{}")
+        XCTAssertGreaterThan(bkCreate.count, 2)
+        let bkList = try s.rpc(method: "backups.list", paramsJson: "{}")
+        XCTAssertGreaterThan(bkList.count, 2)
+    }
+
+    @MainActor
     func testLiveBloodSessionParityAndOrchestration() throws {
         let vm = BrulionViewModel(bridge: nil, autoBootstrap: false)
         vm.bootstrap(vaultPath: "/brulion-apple-tests")
@@ -161,10 +595,14 @@ final class BrulionAppParityTests: XCTestCase {
         vm.verifyCryptoTcb()
         XCTAssertTrue(vm.cryptoTcbVerified)
 
-        // Polish UTF-8 note round-trip & Vim mode
-        vm.createNewNote(title: "Łódź", content: "# Łódź\nZażółć gęślą jaźń\nDruga linia")
+        // Polish UTF-8 note round-trip & Vim mode (`vim.feed` returns `lines` & `register`)
+        vm.createNewNote(title: "Łódź", content: "Pierwsza linia\nDruga żółta linia\nTrzecia")
         vm.feedVimKeys("jdd")
         XCTAssertTrue(vm.activePageId.contains("Łódź"))
+        XCTAssertEqual(vm.editorContent, "Pierwsza linia\nTrzecia")
+        XCTAssertTrue(vm.vimOutputJson.contains("Druga żółta linia"))
+        vm.resetVim()
+        XCTAssertEqual(vm.vimOutputJson, "{}")
 
         // Host commands: native CRUD + fail-closed TLS & runtime boundaries
         XCTAssertTrue(vm.saveSyncConfig(enabled: true, provider: "syncthing").isSuccess)
@@ -186,23 +624,37 @@ final class BrulionAppParityTests: XCTestCase {
 
         // Multi-window hold isolation (`window_hold` / `window_release` / `window_request_close`)
         _ = vm.holdWindow(windowId: "main", reason: "unsaved", dirtyPath: "Łódź.md")
+        _ = vm.holdWindow(windowId: "note-2", reason: "unsaved", dirtyPath: "Gdańsk.md")
+        XCTAssertEqual(vm.windowHoldCount, 2)
         XCTAssertEqual(vm.requestWindowClose(windowId: "secondary", forceDiscard: false), .allowed)
         XCTAssertEqual(
             vm.requestWindowClose(windowId: "main", forceDiscard: false),
             .needsConfirmation(dirtyPaths: ["Łódź.md"])
         )
-        _ = vm.releaseWindow(windowId: "main")
-        XCTAssertEqual(vm.requestWindowClose(windowId: "main", forceDiscard: false), .allowed)
+        // Force-closing `main` MUST preserve `note-2`'s hold!
+        XCTAssertEqual(vm.requestWindowClose(windowId: "main", forceDiscard: true), .allowed)
+        XCTAssertEqual(vm.windowHoldCount, 1)
+        XCTAssertEqual(
+            vm.requestWindowClose(windowId: "note-2", forceDiscard: false),
+            .needsConfirmation(dirtyPaths: ["Gdańsk.md"])
+        )
+        _ = vm.releaseWindow(windowId: "note-2")
+        XCTAssertEqual(vm.windowHoldCount, 0)
+        XCTAssertEqual(vm.requestWindowClose(windowId: "note-2", forceDiscard: false), .allowed)
 
         // Agent streaming & FIFO queue (`agent_stream_*`)
         let started = vm.agentStartOrQueue(threadId: "t1", prompt: "First")
         XCTAssertTrue(started.contains("First"))
         let delta = vm.agentAppendDelta(threadId: "t1", delta: " chunk")
         XCTAssertTrue(delta.contains("chunk"))
-        let queued = vm.agentEnqueue(threadId: "t1", prompt: "Second FIFO")
-        XCTAssertTrue(queued.contains("Second FIFO"))
-        let finished = vm.agentFinishTurn(threadId: "t1")
-        XCTAssertTrue(finished.contains("Second FIFO"))
+        let queued2 = vm.agentEnqueue(threadId: "t1", prompt: "Second FIFO")
+        XCTAssertTrue(queued2.contains("Second FIFO"))
+        let queued3 = vm.agentEnqueue(threadId: "t1", prompt: "Third FIFO")
+        XCTAssertTrue(queued3.contains("Third FIFO"))
+        let finished1 = vm.agentFinishTurn(threadId: "t1")
+        XCTAssertTrue(finished1.contains("Second FIFO"))
+        let finished2 = vm.agentFinishTurn(threadId: "t1")
+        XCTAssertTrue(finished2.contains("Third FIFO"))
         let canceled = vm.agentCancelTurn(threadId: "t1")
         XCTAssertFalse(canceled.isEmpty)
 
@@ -210,6 +662,8 @@ final class BrulionAppParityTests: XCTestCase {
         _ = vm.reconcileReminders(
             itemsJson: "[{\"id\":\"r1\",\"source\":\"vault\",\"title\":\"Tajne hasło\",\"body\":\"PIN 1234\",\"due_epoch_sec\":100,\"snoozed_until_sec\":0,\"dismissed\":false,\"redacted\":false}]"
         )
+        let nextUnlocked = vm.nextDueReminder(nowEpochSec: 200)
+        XCTAssertTrue(nextUnlocked.contains("Tajne hasło"))
         vm.lockApp()
         let nextLocked = vm.nextDueReminder(nowEpochSec: 200)
         XCTAssertTrue(nextLocked.contains("Locked"))
@@ -217,14 +671,22 @@ final class BrulionAppParityTests: XCTestCase {
         XCTAssertFalse(nextLocked.contains("PIN 1234"))
         vm.unlockApp()
 
-        // EN / PL / DE i18n with Polish CLDR plurals
+        // EN / PL / DE i18n with exact Polish CLDR plurals
         vm.setLocale(.pl)
-        XCTAssertEqual(vm.translate(key: "count.tasks", count: 23), "23 zadania")
+        XCTAssertEqual(vm.translate(key: "count.tasks", count: 1), "1 zadanie")
+        XCTAssertEqual(vm.translate(key: "count.tasks", count: 2), "2 zadania")
         XCTAssertEqual(vm.translate(key: "count.tasks", count: 5), "5 zadań")
+        XCTAssertEqual(vm.translate(key: "count.tasks", count: 12), "12 zadań")
+        XCTAssertEqual(vm.translate(key: "count.tasks", count: 23), "23 zadania")
+        XCTAssertEqual(vm.label(for: .journal), "Dziennik")
         vm.setLocale(.de)
-        XCTAssertFalse(vm.translate(key: "nav.settings").isEmpty)
+        XCTAssertEqual(vm.translate(key: "count.tasks", count: 1), "1 Aufgabe")
+        XCTAssertEqual(vm.translate(key: "count.tasks", count: 5), "5 Aufgaben")
+        XCTAssertEqual(vm.label(for: .journal), "Tagebuch")
         vm.setLocale(.en)
-        XCTAssertFalse(vm.translate(key: "nav.journal").isEmpty)
+        XCTAssertEqual(vm.translate(key: "count.tasks", count: 1), "1 task")
+        XCTAssertEqual(vm.translate(key: "count.tasks", count: 5), "5 tasks")
+        XCTAssertEqual(vm.label(for: .journal), "Journal")
 
         // All 21 destinations, 20 settings sections, and 6 auxiliary views selectable
         for dest in DestinationKind.allCases {
@@ -241,5 +703,30 @@ final class BrulionAppParityTests: XCTestCase {
             vm.closeAuxiliary()
             XCTAssertNil(vm.activeAuxiliaryView)
         }
+    }
+
+    // MARK: - JSON test helpers
+
+    private func extractJsonStringField(_ json: String, key: String) throws -> String {
+        guard let data = json.data(using: .utf8),
+              let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let value = obj[key] as? String
+        else {
+            XCTFail("Missing string field '\(key)' in JSON: \(json)")
+            throw BrulionBridgeError.rpcError(rawJson: json)
+        }
+        return value
+    }
+
+    private func extractFirstArrayObjectStringField(_ json: String, key: String) throws -> String {
+        guard let data = json.data(using: .utf8),
+              let arr = try JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              let first = arr.first,
+              let value = first[key] as? String
+        else {
+            XCTFail("Missing array[0].'\(key)' string field in JSON: \(json)")
+            throw BrulionBridgeError.rpcError(rawJson: json)
+        }
+        return value
     }
 }
