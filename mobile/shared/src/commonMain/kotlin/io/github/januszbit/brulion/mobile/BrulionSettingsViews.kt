@@ -1,11 +1,14 @@
 package io.github.januszbit.brulion.mobile
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -23,7 +27,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -147,16 +153,12 @@ internal fun FullSettingsScreen(
             MobileSettingsSection.Security -> {
                 ToggleCard(
                     title = BrulionMobileI18n.t(loc, "lock.screen_protect"),
-                    subtitle = "Blocks screenshots & recents thumbnails on Android",
+                    subtitle = "FLAG_SECURE=${state.shouldEnableFlagSecure} (locked=${state.appLocked}, encrypted=${state.activeNoteEncrypted}, explicit=${state.explicitScreenProtection})",
                     checked = state.explicitScreenProtection,
                     onToggle = { controller.setExplicitScreenProtection(!state.explicitScreenProtection) },
                 )
-                ToggleCard(
-                    title = BrulionMobileI18n.t(loc, "lock.app_lock"),
-                    subtitle = "Redacts reminders and forces FLAG_SECURE=${state.shouldEnableFlagSecure}",
-                    checked = state.appLocked,
-                    onToggle = { controller.setAppLocked(!state.appLocked) },
-                )
+                AppLockSettingsCard(controller = controller, state = state)
+                EncryptedNoteSettingsCard(controller = controller, state = state)
                 TcbCard(controller = controller, state = state)
             }
 
@@ -356,5 +358,180 @@ private fun InfoSectionCard(
     ) {
         Text(title, color = p.ink, style = MaterialTheme.typography.titleMedium)
         Text(body, color = p.inkMuted, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AppLockSettingsCard(
+    controller: BrulionMobileController,
+    state: MobileUiState,
+) {
+    val p = LocalBrulionPalette.current
+    val loc = state.locale
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
+            .background(p.layer2)
+            .padding(14.dp)
+            .testTag("settings-app-lock-card"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(BrulionMobileI18n.t(loc, "lock.app_lock"), color = p.ink, style = MaterialTheme.typography.titleMedium)
+        Text(
+            text = if (state.lockConfigured) {
+                BrulionMobileI18n.t(loc, "lock.pin_configured")
+            } else {
+                BrulionMobileI18n.t(loc, "lock.pin_not_configured")
+            },
+            color = if (state.lockConfigured) p.green else p.inkMuted,
+            style = MaterialTheme.typography.labelMedium,
+        )
+        if (state.lockConfigured) {
+            MaskedInputField(
+                value = state.lockConfigCurrentPin,
+                onValueChange = controller::updateLockConfigCurrentPin,
+                placeholder = BrulionMobileI18n.t(loc, "lock.current_pin_placeholder"),
+                isError = state.lockError.isNotEmpty(),
+                tag = "settings-lock-current-pin",
+            )
+        }
+        MaskedInputField(
+            value = state.lockConfigNewPin,
+            onValueChange = controller::updateLockConfigNewPin,
+            placeholder = BrulionMobileI18n.t(loc, "lock.new_pin_placeholder"),
+            isError = state.lockError.isNotEmpty(),
+            tag = "settings-lock-new-pin",
+        )
+        if (state.lockError.isNotEmpty()) {
+            Text(state.lockError, color = p.crimsonText, style = MaterialTheme.typography.labelSmall)
+        }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CompactActionButton(label = BrulionMobileI18n.t(loc, "lock.configure_pin"), primary = true) {
+                controller.configureAppLock()
+            }
+            CompactActionButton(label = BrulionMobileI18n.t(loc, "lock.lock_now"), primary = false) {
+                controller.lockAppNow()
+            }
+            if (state.lockConfigured) {
+                CompactActionButton(label = BrulionMobileI18n.t(loc, "lock.remove_pin"), primary = false) {
+                    controller.configureAppLock(
+                        newPassphrase = null,
+                        currentPassphrase = state.lockConfigCurrentPin.takeIf { it.isNotEmpty() },
+                        removePin = true,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EncryptedNoteSettingsCard(
+    controller: BrulionMobileController,
+    state: MobileUiState,
+) {
+    val p = LocalBrulionPalette.current
+    val loc = state.locale
+    val activePath = state.activePage?.path.orEmpty()
+    val stateLabel = when {
+        !state.activeNoteEncrypted -> BrulionMobileI18n.t(loc, "e2ee.state_plaintext")
+        state.activeNoteUnlocked -> BrulionMobileI18n.t(loc, "e2ee.state_encrypted_unlocked")
+        else -> BrulionMobileI18n.t(loc, "e2ee.state_encrypted_locked")
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
+            .background(p.layer2)
+            .padding(14.dp)
+            .testTag("settings-e2ee-card"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(BrulionMobileI18n.t(loc, "e2ee.title"), color = p.ink, style = MaterialTheme.typography.titleMedium)
+        if (activePath.isBlank()) {
+            Text(BrulionMobileI18n.t(loc, "e2ee.no_active_note"), color = p.inkMuted, style = MaterialTheme.typography.bodyMedium)
+        } else {
+            Text(
+                "$activePath · $stateLabel (keys=${state.encryptionKeyringCount})",
+                color = if (state.activeNoteEncrypted) p.amber else p.inkMuted,
+                style = MaterialTheme.typography.labelMedium,
+            )
+            MaskedInputField(
+                value = state.encryptionPasswordInput,
+                onValueChange = controller::updateEncryptionPasswordInput,
+                placeholder = BrulionMobileI18n.t(loc, "e2ee.password_placeholder"),
+                isError = state.encryptionError.isNotEmpty(),
+                tag = "settings-e2ee-password",
+            )
+            if (state.encryptionError.isNotEmpty()) {
+                Text(state.encryptionError, color = p.crimsonText, style = MaterialTheme.typography.labelSmall)
+            } else if (state.encryptionStatusMessage.isNotEmpty()) {
+                Text(state.encryptionStatusMessage, color = p.green, style = MaterialTheme.typography.labelSmall)
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (!state.activeNoteEncrypted) {
+                    CompactActionButton(label = BrulionMobileI18n.t(loc, "e2ee.encrypt_note"), primary = true) {
+                        controller.encryptActiveNote()
+                    }
+                } else {
+                    CompactActionButton(label = BrulionMobileI18n.t(loc, "e2ee.unlock_note"), primary = true) {
+                        controller.unlockActiveNote()
+                    }
+                    CompactActionButton(label = BrulionMobileI18n.t(loc, "e2ee.lock_note"), primary = false) {
+                        controller.lockActiveNote()
+                    }
+                }
+                CompactActionButton(label = BrulionMobileI18n.t(loc, "e2ee.refresh_status"), primary = false) {
+                    controller.refreshEncryptionStatus()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MaskedInputField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    isError: Boolean,
+    tag: String,
+) {
+    val p = LocalBrulionPalette.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
+            .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusSm))
+            .background(p.layer3)
+            .border(1.dp, if (isError) p.crimson else p.borderStrong, RoundedCornerShape(BrulionMobileMetrics.RadiusSm))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        if (value.isEmpty()) {
+            Text(placeholder, color = p.inkFaint, style = MaterialTheme.typography.bodyMedium)
+        }
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = p.ink),
+            cursorBrush = SolidColor(p.coral),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(tag),
+        )
     }
 }
