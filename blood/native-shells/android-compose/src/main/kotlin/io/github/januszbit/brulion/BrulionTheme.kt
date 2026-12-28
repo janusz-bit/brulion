@@ -8,22 +8,68 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 /**
- * All 13 canonical Brulion top-level destinations shared across every native shell.
+ * All 21 canonical Brulion `DestinationKind` views shared across every native shell.
  */
 enum class BrulionDestination(val key: String, val label: String) {
-    Notes("notes", "Notes"),
     Journal("journal", "Journal"),
     Calendar("calendar", "Calendar"),
     Tasks("tasks", "Tasks"),
-    Habits("habits", "Habits"),
     Flashcards("flashcards", "Flashcards"),
+    Habits("habits", "Habits"),
     Gym("gym", "Gym"),
-    Graph("graph", "Graph"),
     Canvas("canvas", "Canvas"),
     Bases("bases", "Bases"),
-    Code("code", "Code"),
+    AllPages("allPages", "All pages"),
+    Tags("tags", "Tags"),
+    Graph("graph", "Graph"),
     Search("search", "Search"),
+    Attachments("attachments", "Attachments"),
+    Agents("agents", "Agents"),
+    Projects("projects", "Projects"),
+    Extensions("extensions", "Extensions"),
+    Extension("extension", "Extension"),
     Settings("settings", "Settings"),
+    Page("page", "Note"),
+    Pdf("pdf", "PDF"),
+    WebViewer("webViewer", "Web viewer"),
+}
+
+/**
+ * All 6 canonical auxiliary views/dialogs shared across every native shell.
+ */
+enum class BrulionAuxiliaryView(val key: String, val label: String) {
+    StartView("StartView", "Start"),
+    IntroView("IntroView", "Introduction"),
+    DrawingBoard("DrawingBoard", "Drawing board"),
+    ScanView("ScanView", "Scan"),
+    BackupsView("BackupsView", "Backups"),
+    LogsView("LogsView", "Logs"),
+}
+
+/**
+ * All 20 canonical `SettingsSectionId` sections shared across every native shell.
+ */
+enum class BrulionSettingsSection(val key: String, val label: String) {
+    Appearance("appearance", "Appearance"),
+    Editor("editor", "Editor"),
+    Layout("layout", "Layout"),
+    Shortcuts("shortcuts", "Shortcuts"),
+    Language("language", "Language"),
+    Vault("vault", "Vault"),
+    Sync("sync", "Sync"),
+    Ai("ai", "AI"),
+    Media("media", "Media"),
+    Security("security", "Security"),
+    Reminders("reminders", "Reminders"),
+    Backups("backups", "Backups"),
+    System("system", "System"),
+    About("about", "About"),
+    Integrations("integrations", "Integrations"),
+    Automation("automation", "Automation"),
+    Io("io", "Import & export"),
+    Publish("publish", "Publish"),
+    Extensions("extensions", "Extensions"),
+    Android("android", "Android"),
 }
 
 /**
@@ -64,6 +110,7 @@ object BrulionTokens {
 
     // Responsive breakpoints & WCAG/Material touch target guarantees (>= 44.dp minimum, 48.dp comfortable)
     val PhoneMaxExclusive = 600.dp
+    val PhoneLandscapeHeightMaxExclusive = 500.dp
     val TabletMaxExclusive = 900.dp
     val MinTouchTarget = 44.dp
     val ComfortableTouchTarget = 48.dp

@@ -24,8 +24,9 @@ import java.io.File
 
 /**
  * Native Android Activity hosting the Compose Multiplatform Mobile UI over
- * `libbrulion_blood` (217 pure-Blood RPCs) + audited Rust `libbrulion_platform_ffi`
- * (ChaCha20-Poly1305/Argon2id E2EE & TLS), integrated with [AndroidPlatformServices].
+ * `libbrulion_blood` (229 pure-Blood RPCs, 272 host commands, UI orchestration & i18n) +
+ * audited Rust `libbrulion_platform_ffi` (ChaCha20-Poly1305/Argon2id E2EE & TLS),
+ * integrated with [AndroidPlatformServices].
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -61,7 +62,9 @@ class MainActivity : ComponentActivity() {
             }
 
             val dark = controller.state.darkTheme
-            LaunchedEffect(dark) {
+            val flagSecure = controller.state.shouldEnableFlagSecure
+            val localeCode = controller.state.locale.code
+            LaunchedEffect(dark, flagSecure) {
                 enableEdgeToEdge(
                     statusBarStyle = if (dark) {
                         SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -74,7 +77,10 @@ class MainActivity : ComponentActivity() {
                         SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
                     },
                 )
-                services.applyWindowSecurity(window, locked = false)
+                services.applyWindowSecurity(window, locked = flagSecure)
+            }
+            LaunchedEffect(localeCode) {
+                services.rememberLanguage(localeCode)
             }
 
             val outerGround = if (dark) Nocny2Palette.ground else Papier2Palette.ground

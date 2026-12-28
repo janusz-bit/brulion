@@ -77,6 +77,13 @@ class AndroidPlatformServices(private val appContext: Context) {
                 .sortedWith(compareBy<NativeReminder> { it.atEpochMs }.thenBy { it.id })
                 .take(MAX_ALARMS)
 
+        fun redactForLock(reminders: List<NativeReminder>, appLocked: Boolean): List<NativeReminder> =
+            if (!appLocked) {
+                reminders
+            } else {
+                reminders.map { it.copy(title = "Locked", path = "", redacted = true) }
+            }
+
         const val MAX_ALARMS = 64
     }
 }
@@ -89,12 +96,14 @@ data class NativeReminder(
     val alarm: Boolean,
     val path: String,
     val line: Int,
+    val redacted: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
-        .put("title", title)
+        .put("title", if (redacted) "Locked" else title)
         .put("at", atEpochMs)
         .put("alarm", alarm)
-        .put("path", path)
+        .put("path", if (redacted) "" else path)
         .put("line", line)
+        .put("redacted", redacted)
 }

@@ -1,19 +1,28 @@
 package io.github.januszbit.brulion.mobile
 
-/** Canonical mobile/tablet destinations aligned with `DESIGN.md` & `docs/REDESIGN.md`. */
+/** All 21 canonical `DestinationKind` destinations aligned with `DESIGN.md`, `docs/REDESIGN.md`, and `brulion_ui_state`. */
 enum class MobileDestination(val id: String, val label: String) {
     Journal("journal", "Journal"),
-    Tasks("tasks", "Tasks"),
-    Search("search", "Search"),
-    Agents("agents", "Agents"),
-    AllPages("allPages", "All pages"),
-    Page("page", "Note"),
     Calendar("calendar", "Calendar"),
-    Habits("habits", "Habits"),
+    Tasks("tasks", "Tasks"),
     Flashcards("flashcards", "Flashcards"),
+    Habits("habits", "Habits"),
+    Gym("gym", "Gym"),
+    Canvas("canvas", "Canvas"),
+    Bases("bases", "Bases"),
+    AllPages("allPages", "All pages"),
     Tags("tags", "Tags"),
     Graph("graph", "Graph"),
+    Search("search", "Search"),
+    Attachments("attachments", "Attachments"),
+    Agents("agents", "Agents"),
+    Projects("projects", "Projects"),
+    Extensions("extensions", "Extensions"),
+    Extension("extension", "Extension"),
     Settings("settings", "Settings"),
+    Page("page", "Note"),
+    Pdf("pdf", "PDF"),
+    WebViewer("webViewer", "Web viewer"),
 }
 
 /** Nocny 2 live margin tick kinds (`DESIGN.md` "The margin"). */
@@ -124,6 +133,10 @@ interface BrulionEngine : AutoCloseable {
         method.trim().startsWith("encryption.") || method.trim().startsWith("lock.")
 
     fun callRpc(method: String, paramsJson: String = "{}"): RpcResponse
+    fun hostCall(command: String, paramsJson: String = "{}"): RpcResponse
+    fun uiAction(actionJson: String): RpcResponse
+    fun uiState(): String
+    fun i18nTranslate(locale: String, key: String, count: Long? = null): String
     fun listPages(): List<PageMeta>
     fun listJournalDays(): List<JournalDayCard>
     fun readPage(path: String): PageDetail?
