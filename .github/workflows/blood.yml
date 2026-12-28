@@ -153,11 +153,17 @@ jobs:
         with:
           gradle-version: '8.8'
 
-      - name: Install native C toolchains (clang, gcc)
+      - name: Setup .NET 10 SDK for live dual-backend WinUI 3 P/Invoke tests
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install native C & GTK4/Libadwaita toolchains
         run: |
           sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -exec grep -q 'packages\.microsoft\.com' {} \; -delete
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang gcc
+          sudo apt-get install -y --no-install-recommends \
+            clang gcc libgtk-4-dev libadwaita-1-dev meson xvfb
 
       - name: Install pinned Rust toolchain from rust/rust-toolchain.toml
         run: |
@@ -206,8 +212,30 @@ jobs:
           blood pkg fetch
           LD_LIBRARY_PATH="/tmp/brulion-libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" blood test
 
-      - name: Run dual-backend C11 hybrid HostEffect adapter suite (516 assertions)
+      - name: Run dual-backend C11 hybrid adapter & live HostEffect executor suite
         run: ./blood/ffi-bridge/scripts/test-hybrid-adapter.sh
+
+      - name: Run Linux GTK4 + Libadwaita GUI E2E with live audited Rust FFI
+        run: |
+          set -euo pipefail
+          trap 'rm -rf /tmp/ci-gtk4-hybrid-build' EXIT
+          meson setup /tmp/ci-gtk4-hybrid-build blood/native-shells/linux-gtk4 \
+            -Dbrulion_blood_libdir=/tmp/brulion-n3-host-blood \
+            -Dbuild_gui=enabled
+          meson compile -C /tmp/ci-gtk4-hybrid-build
+          LD_LIBRARY_PATH="/tmp/brulion-n3-host-blood:/tmp/brulion-libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+            BRULION_RUST_FFI_LIB="/tmp/brulion-libs/libbrulion_platform_ffi.so" \
+            xvfb-run -a meson test -C /tmp/ci-gtk4-hybrid-build --verbose
+
+      - name: Run Windows WinUI 3 .NET 10 Brulion.Shell.Tests with live audited Rust FFI
+        run: |
+          set -euo pipefail
+          BRULION_BLOOD_LIB="/tmp/brulion-n3-host-blood/libbrulion_blood.so" \
+            BRULION_RUST_FFI_LIB="/tmp/brulion-libs/libbrulion_platform_ffi.so" \
+            dotnet build blood/native-shells/windows-winui3/tests/Brulion.Shell.Tests.csproj -c Release --nologo
+          BRULION_BLOOD_LIB="/tmp/brulion-n3-host-blood/libbrulion_blood.so" \
+            BRULION_RUST_FFI_LIB="/tmp/brulion-libs/libbrulion_platform_ffi.so" \
+            dotnet run --project blood/native-shells/windows-winui3/tests/Brulion.Shell.Tests.csproj -c Release --no-build
 
       - name: Run Android Compose Multiplatform verification (:shared:desktopTest + :androidApp)
         run: ./mobile/scripts/verify-mobile-compose.sh
