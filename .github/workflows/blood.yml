@@ -204,7 +204,7 @@ jobs:
           cp /tmp/brulion-libs/libbrulion_platform_ffi.so blood/ffi-bridge/lib/
           cd blood/ffi-bridge
           blood pkg fetch
-          blood test
+          LD_LIBRARY_PATH="/tmp/brulion-libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" blood test
 
       - name: Run dual-backend C11 hybrid HostEffect adapter suite (516 assertions)
         run: ./blood/ffi-bridge/scripts/test-hybrid-adapter.sh
