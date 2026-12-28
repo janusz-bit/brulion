@@ -73,6 +73,22 @@ data class MobileUiState(
     val agentThreadSnapshotJson: String = "{}",
     val windowHoldCount: Int = 0,
     val i18nEngineSample: String = "",
+    val lockConfigured: Boolean = false,
+    val lockEnabled: Boolean = false,
+    val lockHint: String = "",
+    val lockFailedAttempts: Int = 0,
+    val lockRetryAfterMs: Long = 0L,
+    val lockError: String = "",
+    val lockPinInput: String = "",
+    val lockConfigNewPin: String = "",
+    val lockConfigCurrentPin: String = "",
+    val activeNoteEncrypted: Boolean = false,
+    val activeNoteUnlocked: Boolean = false,
+    val activeNoteEncryptionHint: String = "",
+    val encryptionKeyringCount: Int = 0,
+    val encryptionPasswordInput: String = "",
+    val encryptionStatusMessage: String = "",
+    val encryptionError: String = "",
 ) {
     val isCurrentPageDirty: Boolean
         get() = activePage != null && activePage.path in dirtyPaths
@@ -82,6 +98,7 @@ data class MobileUiState(
             appLocked = appLocked,
             activePagePath = activePage?.path,
             explicitScreenProtection = explicitScreenProtection,
+            activeNoteEncrypted = activeNoteEncrypted,
         )
 
     val openTaskCount: Int
@@ -150,6 +167,7 @@ class BrulionMobileController(
             cryptoTcb = tcb,
             persistenceRev = rev,
         )
+        refreshLockStatus()
     }
 
     fun setLocale(locale: MobileLocale) {
@@ -170,6 +188,7 @@ class BrulionMobileController(
     }
 
     fun navigate(dest: MobileDestination) {
+        if (state.appLocked) return
         if (state.isCurrentPageDirty && state.destination == MobileDestination.Page && dest != MobileDestination.Page) {
             state = state.copy(
                 drawerOpen = false,
@@ -202,15 +221,18 @@ class BrulionMobileController(
     }
 
     /** Whether Android hardware/gesture Back should be intercepted by Brulion instead of exiting the app. */
-    fun canNavigateBack(): Boolean =
-        state.pendingLeave != null ||
+    fun canNavigateBack(): Boolean {
+        if (state.appLocked) return false
+        return state.pendingLeave != null ||
             state.activeAuxiliaryView != null ||
             state.drawerOpen ||
             state.inspectorOpen ||
             backStack.isNotEmpty() ||
             (state.isCurrentPageDirty && state.destination == MobileDestination.Page)
+    }
 
     fun navigateBack(): Boolean {
+        if (state.appLocked) return false
         if (state.pendingLeave != null) {
             state = state.copy(pendingLeave = null)
             return true
@@ -242,10 +264,12 @@ class BrulionMobileController(
     }
 
     fun setDrawerOpen(open: Boolean) {
+        if (state.appLocked && open) return
         state = state.copy(drawerOpen = open, inspectorOpen = if (open) false else state.inspectorOpen)
     }
 
     fun setInspectorOpen(open: Boolean) {
+        if (state.appLocked && open) return
         state = state.copy(inspectorOpen = open, drawerOpen = if (open) false else state.drawerOpen)
     }
 
@@ -267,6 +291,7 @@ class BrulionMobileController(
     }
 
     fun openPage(path: String) {
+        if (state.appLocked) return
         val cur = state.activePage
         if (cur != null && cur.path == path && cur.path in state.dirtyPaths) {
             state = state.copy(
@@ -318,8 +343,14 @@ class BrulionMobileController(
             editorTitle = det.title,
             editorLines = body,
             activeLineIdx = 0,
+            activeNoteEncrypted = det.path.trim().lowercase().endsWith(".mdenc"),
+            activeNoteUnlocked = false,
+            activeNoteEncryptionHint = "",
+            encryptionError = "",
+            encryptionStatusMessage = "",
             statusMessage = "Opened ${det.title}",
         )
+        refreshEncryptionStatus(det.path)
     }
 
     fun selectBlock(idx: Int) {
@@ -381,6 +412,7 @@ class BrulionMobileController(
     }
 
     fun saveCurrentPage(): Boolean {
+        if (state.appLocked) return false
         val page = state.activePage ?: return false
         val md = BrulionBlockParser.assembleMarkdown(state.editorTitle, state.editorLines)
         val updated = engine.writePage(page.path, md) ?: run {
@@ -514,6 +546,7 @@ class BrulionMobileController(
     }
 
     fun openAuxiliaryView(view: MobileAuxiliaryView) {
+        if (state.appLocked) return
         state = state.copy(
             activeAuxiliaryView = view,
             drawerOpen = false,
@@ -534,6 +567,10 @@ class BrulionMobileController(
     fun selectSettingsSection(section: MobileSettingsSection) {
         state = state.copy(activeSettingsSection = section)
         when (section) {
+            MobileSettingsSection.Security -> {
+                refreshLockStatus()
+                state.activePage?.path?.let { refreshEncryptionStatus(it) }
+            }
             MobileSettingsSection.Reminders -> runHostCommand("reminders_status", "{}")
             MobileSettingsSection.Backups -> refreshBackups()
             MobileSettingsSection.System -> runHostCommand("blood_engine_status", "{}")
@@ -600,15 +637,333 @@ class BrulionMobileController(
         )
     }
 
-    fun setAppLocked(locked: Boolean, nowEpochSec: Long = 1_766_840_500L) {
-        val action = if (locked) "{\"action\":\"lock_app\"}" else "{\"action\":\"unlock_app\"}"
-        engine.uiAction(action)
+    fun updateLockPinInput(pin: String) {
+        state = state.copy(lockPinInput = pin, lockError = "")
+    }
+
+    fun updateLockConfigNewPin(pin: String) {
+        state = state.copy(lockConfigNewPin = pin, lockError = "")
+    }
+
+    fun updateLockConfigCurrentPin(pin: String) {
+        state = state.copy(lockConfigCurrentPin = pin, lockError = "")
+    }
+
+    fun updateEncryptionPasswordInput(password: String) {
+        state = state.copy(encryptionPasswordInput = password, encryptionError = "")
+    }
+
+    /** Queries audited Rust `lock.status` and strictly syncs Blood's reminder redaction gate. */
+    fun refreshLockStatus(nowEpochSec: Long = 1_766_840_500L): RpcResponse {
+        val rep = engine.callRpc("lock.status", "{}")
+        if (!rep.ok || rep.json.isBlank()) {
+            state = state.copy(
+                lockError = rep.error.ifBlank { "Could not read lock.status from Rust FFI" },
+            )
+            return rep
+        }
+        val locked = extractJsonBooleanField(rep.json, "locked") ?: state.appLocked
+        val configured = extractJsonBooleanField(rep.json, "pinConfigured")
+            ?: extractJsonBooleanField(rep.json, "configured")
+            ?: state.lockConfigured
+        val enabled = extractJsonBooleanField(rep.json, "enabled") ?: state.lockEnabled
+        val hint = extractJsonStringField(rep.json, "hint") ?: ""
+        val failures = extractJsonLongField(rep.json, "failedAttempts")?.toInt() ?: 0
+        val retryMs = extractJsonLongField(rep.json, "retryAfterMs") ?: 0L
+        val keyringCount = extractJsonLongField(rep.json, "keyringCount")?.toInt() ?: state.encryptionKeyringCount
+
+        // Always keep Blood's reminder redaction strictly synchronized with audited Rust lock.status.
+        val syncAction = if (locked) "{\"action\":\"lock_app\"}" else "{\"action\":\"unlock_app\"}"
+        engine.uiAction(syncAction)
         val nextRem = queryNextDueReminder(nowEpochSec)
+
         state = state.copy(
             appLocked = locked,
+            lockConfigured = configured,
+            lockEnabled = enabled,
+            lockHint = hint,
+            lockFailedAttempts = failures,
+            lockRetryAfterMs = retryMs,
+            encryptionKeyringCount = keyringCount,
+            drawerOpen = if (locked) false else state.drawerOpen,
+            inspectorOpen = if (locked) false else state.inspectorOpen,
+            activeAuxiliaryView = if (locked) null else state.activeAuxiliaryView,
+            pendingLeave = if (locked) null else state.pendingLeave,
+            activeNoteUnlocked = if (locked) false else state.activeNoteUnlocked,
             nextDueReminder = nextRem,
-            statusMessage = if (locked) BrulionMobileI18n.t(state.locale, "reminders.locked_title") else BrulionMobileI18n.t(state.locale, "status.local_ready"),
         )
+        return rep
+    }
+
+    /** Configures or removes the App Lock PIN via audited Rust `lock.configure`. */
+    fun configureAppLock(
+        newPassphrase: String? = state.lockConfigNewPin.takeIf { it.isNotEmpty() },
+        currentPassphrase: String? = state.lockConfigCurrentPin.takeIf { it.isNotEmpty() },
+        removePin: Boolean = false,
+        hint: String? = null,
+    ): RpcResponse {
+        val parts = mutableListOf<String>()
+        if (!newPassphrase.isNullOrEmpty()) {
+            parts.add("\"newPassphrase\":\"${escapeJson(newPassphrase)}\"")
+        }
+        if (!currentPassphrase.isNullOrEmpty()) {
+            parts.add("\"currentPassphrase\":\"${escapeJson(currentPassphrase)}\"")
+        }
+        if (removePin) {
+            parts.add("\"removePin\":true")
+        }
+        if (hint != null) {
+            parts.add("\"hint\":\"${escapeJson(hint)}\"")
+        }
+        val payload = "{${parts.joinToString(",")}}"
+        val rep = engine.callRpc("lock.configure", payload)
+        if (!rep.ok) {
+            val err = extractJsonStringField(rep.json, "message")
+                ?: extractJsonStringField(rep.json, "error")
+                ?: rep.error.ifBlank { rep.json }
+            state = state.copy(lockError = err, statusMessage = err)
+            return rep
+        }
+        val msgKey = if (removePin) "lock.pin_removed" else "lock.pin_saved"
+        state = state.copy(
+            lockConfigNewPin = "",
+            lockConfigCurrentPin = "",
+            lockError = "",
+            statusMessage = BrulionMobileI18n.t(state.locale, msgKey),
+        )
+        refreshLockStatus()
+        return rep
+    }
+
+    /** Locks the session immediately in audited Rust (`lock.lock`) and redacts Blood reminders. */
+    fun lockAppNow(nowEpochSec: Long = 1_766_840_500L): RpcResponse {
+        val rep = engine.callRpc("lock.lock", "{}")
+        // Fail closed: even if lock.lock returns an unexpected payload, check Rust status and clear secrets.
+        state = state.copy(
+            lockPinInput = "",
+            lockError = "",
+            encryptionPasswordInput = "",
+            activeNoteUnlocked = false,
+            drawerOpen = false,
+            inspectorOpen = false,
+            activeAuxiliaryView = null,
+            pendingLeave = null,
+        )
+        refreshLockStatus(nowEpochSec)
+        val lockedNow = state.appLocked || extractJsonBooleanField(rep.json, "locked") == true
+        if (lockedNow) {
+            engine.uiAction("{\"action\":\"lock_app\"}")
+            val nextRem = queryNextDueReminder(nowEpochSec)
+            state = state.copy(
+                appLocked = true,
+                nextDueReminder = nextRem,
+                statusMessage = BrulionMobileI18n.t(state.locale, "reminders.locked_title"),
+            )
+        }
+        return rep
+    }
+
+    /** Verifies PIN/passphrase through audited Rust `lock.unlock`. Never bypasses a configured PIN. */
+    fun unlockAppWithPin(
+        passphrase: String = state.lockPinInput,
+        nowEpochSec: Long = 1_766_840_500L,
+    ): RpcResponse {
+        val payload = "{\"passphrase\":\"${escapeJson(passphrase)}\"}"
+        val rep = engine.callRpc("lock.unlock", payload)
+        val unlocked = rep.ok && extractJsonBooleanField(rep.json, "unlocked") == true
+        if (unlocked) {
+            state = state.copy(
+                lockPinInput = "",
+                lockError = "",
+                lockFailedAttempts = 0,
+                lockRetryAfterMs = 0L,
+            )
+            refreshLockStatus(nowEpochSec)
+            state = state.copy(
+                statusMessage = BrulionMobileI18n.t(state.locale, "status.local_ready"),
+            )
+        } else {
+            val failures = extractJsonLongField(rep.json, "failedAttempts")?.toInt() ?: (state.lockFailedAttempts + 1)
+            val retryMs = extractJsonLongField(rep.json, "retryAfterMs") ?: 0L
+            val err = extractJsonStringField(rep.json, "error")
+                ?: extractJsonStringField(rep.json, "message")
+                ?: BrulionMobileI18n.t(state.locale, "lock.wrong_pin")
+            engine.uiAction("{\"action\":\"lock_app\"}")
+            val nextRem = queryNextDueReminder(nowEpochSec)
+            state = state.copy(
+                appLocked = true,
+                lockPinInput = "",
+                lockFailedAttempts = failures,
+                lockRetryAfterMs = retryMs,
+                lockError = err,
+                nextDueReminder = nextRem,
+                statusMessage = err,
+            )
+        }
+        return rep
+    }
+
+    /**
+     * Backward-compatible convenience routed strictly through audited Rust `lock.lock` / `lock.unlock`.
+     * When a PIN is configured in Rust, `setAppLocked(false)` fails closed and stays locked.
+     */
+    fun setAppLocked(locked: Boolean, nowEpochSec: Long = 1_766_840_500L) {
+        if (locked) {
+            lockAppNow(nowEpochSec)
+        } else {
+            unlockAppWithPin(passphrase = "", nowEpochSec = nowEpochSec)
+        }
+    }
+
+    /** Queries audited Rust `encryption.status` for a note path. */
+    fun refreshEncryptionStatus(pageId: String = state.activePage?.path.orEmpty()): RpcResponse? {
+        if (pageId.isBlank()) {
+            state = state.copy(
+                activeNoteEncrypted = false,
+                activeNoteUnlocked = false,
+                activeNoteEncryptionHint = "",
+            )
+            return null
+        }
+        val rep = engine.callRpc("encryption.status", "{\"pageId\":\"${escapeJson(pageId)}\"}")
+        if (rep.ok && rep.json.isNotBlank()) {
+            val isEnc = extractJsonBooleanField(rep.json, "isEncryptedNote")
+                ?: pageId.trim().lowercase().endsWith(".mdenc")
+            val isUnlocked = extractJsonBooleanField(rep.json, "isUnlocked") ?: false
+            val hint = extractJsonStringField(rep.json, "hint") ?: ""
+            val keyringCount = extractJsonLongField(rep.json, "keyringCount")?.toInt() ?: state.encryptionKeyringCount
+            state = state.copy(
+                activeNoteEncrypted = isEnc,
+                activeNoteUnlocked = isUnlocked,
+                activeNoteEncryptionHint = hint,
+                encryptionKeyringCount = keyringCount,
+                encryptionError = "",
+            )
+        }
+        return rep
+    }
+
+    /** Encrypts the active note into `.mdenc` using audited Rust ChaCha20-Poly1305 + Argon2id. */
+    fun encryptActiveNote(
+        password: String = state.encryptionPasswordInput,
+        hint: String = "",
+    ): RpcResponse {
+        val current = state.activePage
+            ?: return RpcResponse(ok = false, json = "", error = BrulionMobileI18n.t(state.locale, "e2ee.no_active_note")).also {
+                state = state.copy(encryptionError = it.error)
+            }
+        val parts = mutableListOf(
+            "\"pageId\":\"${escapeJson(current.path)}\"",
+            "\"password\":\"${escapeJson(password)}\"",
+        )
+        if (hint.isNotBlank()) {
+            parts.add("\"hint\":\"${escapeJson(hint)}\"")
+        }
+        val rep = engine.callRpc("encryption.encryptNote", "{${parts.joinToString(",")}}")
+        val okField = extractJsonBooleanField(rep.json, "ok") ?: false
+        val encPageId = extractJsonStringField(rep.json, "pageId").orEmpty()
+        if (!rep.ok || !okField || !encPageId.endsWith(".mdenc")) {
+            val err = extractJsonStringField(rep.json, "error")
+                ?: extractJsonStringField(rep.json, "message")
+                ?: rep.error.ifBlank { "Could not encrypt note" }
+            state = state.copy(encryptionError = err, statusMessage = err)
+            return rep
+        }
+        val updatedActive = current.copy(path = encPageId)
+        state = state.copy(
+            activePage = updatedActive,
+            dirtyPaths = state.dirtyPaths - current.path,
+            activeNoteEncrypted = true,
+            activeNoteUnlocked = true,
+            activeNoteEncryptionHint = hint,
+            encryptionPasswordInput = "",
+            encryptionError = "",
+            encryptionStatusMessage = BrulionMobileI18n.t(state.locale, "e2ee.encrypted_toast"),
+            statusMessage = BrulionMobileI18n.t(state.locale, "e2ee.encrypted_toast"),
+        )
+        refreshEncryptionStatus(encPageId)
+        return rep
+    }
+
+    /** Evicts decrypted note key/content from Rust keyring (`encryption.lockNote`). */
+    fun lockActiveNote(pageId: String? = state.activePage?.path): RpcResponse {
+        val payload = if (pageId.isNullOrBlank()) "{}" else "{\"pageId\":\"${escapeJson(pageId)}\"}"
+        val rep = engine.callRpc("encryption.lockNote", payload)
+        val okField = extractJsonBooleanField(rep.json, "ok") ?: false
+        val keyringCount = extractJsonLongField(rep.json, "keyringCount")?.toInt() ?: 0
+        if (!rep.ok || !okField) {
+            val err = extractJsonStringField(rep.json, "error")
+                ?: extractJsonStringField(rep.json, "message")
+                ?: rep.error.ifBlank { "Could not lock encrypted note" }
+            state = state.copy(encryptionError = err)
+            return rep
+        }
+        val locksActive = pageId.isNullOrBlank() || pageId == state.activePage?.path
+        state = state.copy(
+            activeNoteUnlocked = false,
+            encryptionKeyringCount = keyringCount,
+            encryptionPasswordInput = "",
+            encryptionError = "",
+            editorLines = if (locksActive && state.activeNoteEncrypted) emptyList() else state.editorLines,
+            encryptionStatusMessage = BrulionMobileI18n.t(state.locale, "e2ee.locked_toast"),
+            statusMessage = BrulionMobileI18n.t(state.locale, "e2ee.locked_toast"),
+        )
+        if (!pageId.isNullOrBlank()) {
+            refreshEncryptionStatus(pageId)
+        }
+        return rep
+    }
+
+    /** Unlocks an encrypted `.mdenc` note through audited Rust `encryption.unlockNote`. */
+    fun unlockActiveNote(
+        password: String = state.encryptionPasswordInput,
+        pageId: String = state.activePage?.path.orEmpty(),
+    ): RpcResponse {
+        if (pageId.isBlank()) {
+            return RpcResponse(ok = false, json = "", error = BrulionMobileI18n.t(state.locale, "e2ee.no_active_note")).also {
+                state = state.copy(encryptionError = it.error)
+            }
+        }
+        val payload = "{\"pageId\":\"${escapeJson(pageId)}\",\"password\":\"${escapeJson(password)}\"}"
+        val rep = engine.callRpc("encryption.unlockNote", payload)
+        val okField = extractJsonBooleanField(rep.json, "ok") ?: false
+        val keyringCount = extractJsonLongField(rep.json, "keyringCount")?.toInt() ?: state.encryptionKeyringCount
+        if (!rep.ok || !okField) {
+            val err = extractJsonStringField(rep.json, "error")
+                ?: extractJsonStringField(rep.json, "message")
+                ?: rep.error.ifBlank { "Could not unlock encrypted note" }
+            state = state.copy(
+                activeNoteUnlocked = false,
+                encryptionPasswordInput = "",
+                encryptionError = err,
+                statusMessage = err,
+            )
+            return rep
+        }
+        val unlockedContent = extractJsonStringField(rep.json, "content")
+        val restoredLines = if (unlockedContent != null && pageId == state.activePage?.path) {
+            val raw = unlockedContent.lines()
+            val body = mutableListOf<String>()
+            raw.forEachIndexed { idx, line ->
+                if (idx == 0 && line.trim().startsWith("# ")) return@forEachIndexed
+                if (body.isEmpty() && line.trim().isEmpty()) return@forEachIndexed
+                body.add(line)
+            }
+            if (body.isEmpty()) listOf("- ") else body
+        } else {
+            state.editorLines
+        }
+        state = state.copy(
+            activeNoteEncrypted = true,
+            activeNoteUnlocked = true,
+            encryptionKeyringCount = keyringCount,
+            encryptionPasswordInput = "",
+            encryptionError = "",
+            editorLines = restoredLines,
+            encryptionStatusMessage = BrulionMobileI18n.t(state.locale, "e2ee.unlocked_toast"),
+            statusMessage = BrulionMobileI18n.t(state.locale, "e2ee.unlocked_toast"),
+        )
+        return rep
     }
 
     fun setExplicitScreenProtection(enabled: Boolean) {
@@ -817,5 +1172,18 @@ class BrulionMobileController(
         val start = i
         while (i < json.length && (json[i].isDigit() || json[i] == '-')) i++
         return if (i > start) json.substring(start, i).toLongOrNull() else null
+    }
+
+    private fun extractJsonBooleanField(json: String, field: String): Boolean? {
+        val marker = "\"$field\":"
+        val idx = json.indexOf(marker)
+        if (idx < 0) return null
+        var i = idx + marker.length
+        while (i < json.length && json[i].isWhitespace()) i++
+        return when {
+            json.startsWith("true", i) -> true
+            json.startsWith("false", i) -> false
+            else -> null
+        }
     }
 }

@@ -101,8 +101,9 @@ object BrulionFlagSecurePolicy {
         appLocked: Boolean,
         activePagePath: String?,
         explicitScreenProtection: Boolean,
+        activeNoteEncrypted: Boolean = false,
     ): Boolean {
-        if (appLocked || explicitScreenProtection) return true
+        if (appLocked || explicitScreenProtection || activeNoteEncrypted) return true
         val norm = activePagePath?.trim()?.lowercase() ?: return false
         return norm.endsWith(".mdenc")
     }

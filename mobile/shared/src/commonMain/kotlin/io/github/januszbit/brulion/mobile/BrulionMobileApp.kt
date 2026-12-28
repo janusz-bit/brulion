@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -71,6 +72,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -118,6 +120,14 @@ fun BrulionMobileApp(
                 .fillMaxSize()
                 .background(p.ground),
         ) {
+            if (state.appLocked) {
+                AppLockCover(
+                    controller = controller,
+                    state = state,
+                )
+                return@BoxWithConstraints
+            }
+
             val isPhone = BrulionLayoutClassifier.usesPhoneShell(maxWidth, maxHeight)
             if (isPhone) {
                 PhoneShell(
@@ -145,6 +155,144 @@ fun BrulionMobileApp(
                     onCancel = controller::cancelPendingLeave,
                 )
             }
+        }
+    }
+}
+
+/**
+ * Full-screen App Lock cover replacing ALL 21 views, drawers, inspector, and modals whenever
+ * audited Rust `lock.status` reports `locked == true`. Zero note titles or content are composed.
+ */
+@Composable
+private fun AppLockCover(
+    controller: BrulionMobileController,
+    state: MobileUiState,
+) {
+    val p = LocalBrulionPalette.current
+    val loc = state.locale
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(p.ground)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp)
+            .testTag("app-lock-cover"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 460.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusXl))
+                .background(p.layer2)
+                .border(1.dp, p.borderStrong, RoundedCornerShape(BrulionMobileMetrics.RadiusXl))
+                .padding(horizontal = 22.dp, vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(p.coralTint),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Lock,
+                    contentDescription = BrulionMobileI18n.t(loc, "lock.cover_title"),
+                    tint = p.coralText,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+            Text(
+                text = BrulionMobileI18n.t(loc, "lock.cover_title"),
+                color = p.ink,
+                style = MaterialTheme.typography.headlineSmall,
+            )
+            Text(
+                text = BrulionMobileI18n.t(loc, "lock.cover_subtitle"),
+                color = p.inkMuted,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (state.lockHint.isNotBlank()) {
+                Text(
+                    text = "${BrulionMobileI18n.t(loc, "lock.hint_prefix")}: ${state.lockHint}",
+                    color = p.inkFaint,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = BrulionMobileMetrics.ComfortableTouchTarget)
+                    .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
+                    .background(p.layer3)
+                    .border(1.dp, if (state.lockError.isNotEmpty()) p.crimson else p.borderStrong, RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (state.lockPinInput.isEmpty()) {
+                    Text(
+                        text = BrulionMobileI18n.t(loc, "lock.pin_placeholder"),
+                        color = p.inkFaint,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                BasicTextField(
+                    value = state.lockPinInput,
+                    onValueChange = controller::updateLockPinInput,
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = p.ink),
+                    cursorBrush = SolidColor(p.coral),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("app-lock-pin-input"),
+                )
+            }
+
+            if (state.lockError.isNotEmpty()) {
+                val backoffSuffix = if (state.lockRetryAfterMs > 0L) {
+                    val secs = (state.lockRetryAfterMs + 999L) / 1000L
+                    " (${secs}s)"
+                } else {
+                    ""
+                }
+                Text(
+                    text = "${state.lockError}$backoffSuffix",
+                    color = p.crimsonText,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.testTag("app-lock-error"),
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(BrulionMobileMetrics.RadiusMd),
+                color = p.coral,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = BrulionMobileMetrics.ComfortableTouchTarget)
+                    .testTag("app-lock-unlock-button")
+                    .clickable { controller.unlockAppWithPin() },
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Text(
+                        text = BrulionMobileI18n.t(loc, "lock.unlock_action"),
+                        color = p.onCoral,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+
+            Text(
+                text = "FLAG_SECURE=${state.shouldEnableFlagSecure} · ${BrulionMobileI18n.t(loc, "reminders.locked_title")}",
+                color = p.inkFaint,
+                style = MaterialTheme.typography.labelSmall,
+            )
         }
     }
 }
