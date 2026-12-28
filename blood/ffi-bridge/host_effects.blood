@@ -1,0 +1,490 @@
+namespace brulion_crypto_ffi
+
+// =============================================================================
+// Typed HostEffect Routing, App Lock Policy & Strict Vault-Jail Validation
+// Pure safe Blood (`caps: []`, zero `std.crypto`, zero `std.Unsafe`).
+// =============================================================================
+
+/// All 9 canonical non-Blood execution boundaries that must fail closed in pure Blood
+/// and route strictly to audited Rust FFI or an attached native host runtime.
+@derive(Copy, Eq, Hash, Show)
+pub enum HostEffectKind {
+    DelegateRustFfi
+    HostTlsRequired
+    HostSandboxVmRequired
+    HostPtyRequired
+    HostSttRuntimeRequired
+    HostProcessRuntimeRequired
+    HostPdfCodecRequired
+    HostImageCodecRequired
+    HostOsAdapterRequired
+}
+
+/// Destination runtime responsible for executing a `HostEffectKind`.
+@derive(Copy, Eq, Hash, Show)
+pub enum HostEffectTarget {
+    AuditedRustCrypto
+    NativeHostRuntime
+    OsPlatformAdapter
+    BloodCore
+}
+
+/// Fail-closed policy rejection returned before invoking any external host adapter.
+@derive(Copy, Eq, Hash, Show)
+pub enum HostEffectError {
+    DelegatedToRustFfi
+    AppLocked
+    VaultJailViolation
+    UnsupportedRuntime
+    InvalidArgument
+}
+
+/// Specific reason a candidate vault-relative path failed strict jail validation.
+@derive(Copy, Eq, Hash, Show)
+pub enum VaultPathError {
+    Empty
+    NullByte
+    AbsolutePath
+    Backslash
+    ParentTraversal
+    PercentTraversal
+    InternalDir
+}
+
+/// Host operation sensitivity class used to enforce App Lock refusal rules.
+@derive(Copy, Eq, Hash, Show)
+pub enum HostActionKind {
+    NoteContentReveal
+    VaultReveal
+    ExternalFileOpen
+    ClipboardSecretCopy
+    PublicStatusRead
+    LockUnlockAction
+}
+
+/// Typed App Lock state preventing boolean flag transposition at policy call sites.
+@derive(Copy, Eq, Hash, Show)
+pub enum AppLockState {
+    Unlocked
+    Locked
+}
+
+/// Typed runtime attachment state preventing boolean flag transposition at policy call sites.
+@derive(Copy, Eq, Hash, Show)
+pub enum RuntimeAttachment {
+    Unattached
+    Attached
+}
+
+/// Complete fail-closed routing decision for one `HostEffectKind`.
+@derive(Eq, Hash, Show)
+pub struct HostEffectDecision {
+    pub kind: HostEffectKind
+    pub error_code: str
+    pub target: HostEffectTarget
+    pub fail_closed: bool
+    pub requires_runtime_attach: bool
+    pub blocked_when_locked: bool
+}
+
+/// Total count of canonical `HostEffectKind` boundaries.
+pub const CANONICAL_HOST_EFFECT_COUNT: u64 = 9u64
+
+/// Returns the canonical wire error code for a `HostEffectKind`.
+pub fn host_effect_error_code(kind: HostEffectKind) -> str {
+    match kind {
+        .DelegateRustFfi => "delegate_rust_ffi"
+        .HostTlsRequired => "host_tls_required"
+        .HostSandboxVmRequired => "host_sandbox_vm_required"
+        .HostPtyRequired => "host_pty_required"
+        .HostSttRuntimeRequired => "host_stt_runtime_required"
+        .HostProcessRuntimeRequired => "host_process_runtime_required"
+        .HostPdfCodecRequired => "host_pdf_codec_required"
+        .HostImageCodecRequired => "host_image_codec_required"
+        .HostOsAdapterRequired => "host_os_adapter_required"
+    }
+}
+
+/// Exact inverse of `host_effect_error_code` for the 9 canonical wire codes.
+pub fn parse_host_effect_code(code: str) -> Option<HostEffectKind> {
+    match code.trim() {
+        "delegate_rust_ffi" => .Some(.DelegateRustFfi)
+        "host_tls_required" => .Some(.HostTlsRequired)
+        "host_sandbox_vm_required" => .Some(.HostSandboxVmRequired)
+        "host_pty_required" => .Some(.HostPtyRequired)
+        "host_stt_runtime_required" => .Some(.HostSttRuntimeRequired)
+        "host_process_runtime_required" => .Some(.HostProcessRuntimeRequired)
+        "host_pdf_codec_required" => .Some(.HostPdfCodecRequired)
+        "host_image_codec_required" => .Some(.HostImageCodecRequired)
+        "host_os_adapter_required" => .Some(.HostOsAdapterRequired)
+        _ => .None
+    }
+}
+
+/// Maps both the 9 canonical wire codes and `brulion_host` specialty aliases
+/// (`host_crypto_required`, `host_llm_provider_required`) to their `HostEffectKind`.
+pub fn classify_host_error_code(code: str) -> Option<HostEffectKind> {
+    let trimmed = code.trim()
+    match parse_host_effect_code(trimmed) {
+        .Some(kind) => .Some(kind)
+        .None => match trimmed {
+            "host_crypto_required" => .Some(.DelegateRustFfi)
+            "host_llm_provider_required" => .Some(.HostTlsRequired)
+            _ => .None
+        }
+    }
+}
+
+/// Returns the deterministic fail-closed routing policy for a `HostEffectKind`.
+pub fn host_effect_policy(kind: HostEffectKind) -> HostEffectDecision {
+    match kind {
+        .DelegateRustFfi => HostEffectDecision {
+            kind
+            error_code: "delegate_rust_ffi"
+            target: .AuditedRustCrypto
+            fail_closed: true
+            requires_runtime_attach: true
+            blocked_when_locked: false
+        }
+        .HostTlsRequired => HostEffectDecision {
+            kind
+            error_code: "host_tls_required"
+            target: .NativeHostRuntime
+            fail_closed: true
+            requires_runtime_attach: true
+            blocked_when_locked: false
+        }
+        .HostSandboxVmRequired => HostEffectDecision {
+            kind
+            error_code: "host_sandbox_vm_required"
+            target: .NativeHostRuntime
+            fail_closed: true
+            requires_runtime_attach: true
+            blocked_when_locked: true
+        }
+        .HostPtyRequired => HostEffectDecision {
+            kind
+            error_code: "host_pty_required"
+            target: .NativeHostRuntime
+            fail_closed: true
+            requires_runtime_attach: true
+            blocked_when_locked: true
+        }
+        .HostSttRuntimeRequired => HostEffectDecision {
+            kind
+            error_code: "host_stt_runtime_required"
+            target: .NativeHostRuntime
+            fail_closed: true
+            requires_runtime_attach: true
+            blocked_when_locked: true
+        }
+        .HostProcessRuntimeRequired => HostEffectDecision {
+            kind
+            error_code: "host_process_runtime_required"
+            target: .NativeHostRuntime
+            fail_closed: true
+            requires_runtime_attach: true
+            blocked_when_locked: true
+        }
+        .HostPdfCodecRequired => HostEffectDecision {
+            kind
+            error_code: "host_pdf_codec_required"
+            target: .NativeHostRuntime
+            fail_closed: true
+            requires_runtime_attach: true
+            blocked_when_locked: true
+        }
+        .HostImageCodecRequired => HostEffectDecision {
+            kind
+            error_code: "host_image_codec_required"
+            target: .NativeHostRuntime
+            fail_closed: true
+            requires_runtime_attach: true
+            blocked_when_locked: true
+        }
+        .HostOsAdapterRequired => HostEffectDecision {
+            kind
+            error_code: "host_os_adapter_required"
+            target: .OsPlatformAdapter
+            fail_closed: true
+            requires_runtime_attach: true
+            blocked_when_locked: true
+        }
+    }
+}
+
+/// Classifies a Brulion RPC method or `brulion_host` command into its required non-Blood
+/// `HostEffectKind`, or `.None` when it executes natively in pure Blood.
+pub fn classify_host_command_effect(command: str) -> Option<HostEffectKind> {
+    let c = command.trim()
+    if c.starts_with("encryption.") || c.starts_with("lock.") {
+        return .Some(.DelegateRustFfi)
+    }
+    match c {
+        "github_sync_now"
+        | "sync_now"
+        | "caldav_sync_now"
+        | "webdav_sync_now"
+        | "ai_test_connection"
+        | "ai_send_message"
+        | "ai_send_message_stream"
+        | "ai_cancel_stream"
+        | "ai_writing_run"
+        | "publish_upload"
+        | "update_check" => .Some(.HostTlsRequired)
+
+        "ext_vm_eval"
+        | "ext_vm_eval_macro"
+        | "ext_vm_unload_live"
+        | "wasm_plugin_exec" => .Some(.HostSandboxVmRequired)
+
+        "code_pty_open"
+        | "code_pty_write"
+        | "code_pty_resize"
+        | "code_pty_close"
+        | "code_pty_list" => .Some(.HostPtyRequired)
+
+        "speech_dictation_start"
+        | "speech_dictation_stop"
+        | "speech_transcribe_file" => .Some(.HostSttRuntimeRequired)
+
+        "code_terminal_exec"
+        | "code_git_worktrees"
+        | "github_commit_changes"
+        | "ai_local_model_pause"
+        | "ai_local_stop_server"
+        | "semantic_model_pause"
+        | "speech_model_pause"
+        | "mcp_supervisor_restart"
+        | "hook_server_restart"
+        | "acp_discover_agents"
+        | "acp_share_start"
+        | "acp_share_stop" => .Some(.HostProcessRuntimeRequired)
+
+        "docscan_to_pdf"
+        | "docscan_save_pages_pdf"
+        | "pdf_render_page" => .Some(.HostPdfCodecRequired)
+
+        "docscan_detect_corners"
+        | "docscan_process_page" => .Some(.HostImageCodecRequired)
+
+        "reveal_in_file_manager"
+        | "open_external_url"
+        | "open_external_file"
+        | "clipboard_write_text"
+        | "clipboard_write_secret"
+        | "clipboard_read_text"
+        | "tray_update"
+        | "notification_show" => .Some(.HostOsAdapterRequired)
+
+        _ => .None
+    }
+}
+
+/// Returns `true` iff `action` MUST be refused while App Lock is engaged.
+///
+/// While locked, Brulion refuses note-content reveals, vault reveal in the file manager,
+/// opening external files, and copying secrets to the OS clipboard. Only non-sensitive
+/// lock status reads and explicit unlock actions remain permitted.
+pub fn is_action_blocked_when_locked(action: HostActionKind) -> bool {
+    match action {
+        .NoteContentReveal
+        | .VaultReveal
+        | .ExternalFileOpen
+        | .ClipboardSecretCopy => true
+        .PublicStatusRead
+        | .LockUnlockAction => false
+    }
+}
+
+/// Enforces App Lock refusal rules fail-closed before any host effect executes.
+pub fn check_app_lock_policy(app_locked: bool, action: HostActionKind) fails { HostEffectError } {
+    if app_locked && is_action_blocked_when_locked(action) {
+        fail .AppLocked
+    }
+}
+
+/// Returns `true` when `action` targets a vault-relative file or folder and therefore
+/// requires a non-empty validated relative path inside the vault jail.
+pub fn action_requires_vault_path(action: HostActionKind) -> bool {
+    match action {
+        .NoteContentReveal | .VaultReveal => true
+        .ExternalFileOpen
+        | .ClipboardSecretCopy
+        | .PublicStatusRead
+        | .LockUnlockAction => false
+    }
+}
+
+priv fn ascii_lower(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 {
+        b + 32u8
+    } else {
+        b
+    }
+}
+
+priv fn is_ascii_alpha(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+}
+
+priv fn is_ascii_space(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+priv fn has_windows_drive_prefix(bytes: [u8]) -> bool {
+    bytes.len() >= 2u64 && is_ascii_alpha(bytes[0u64]) && bytes[1u64] == 58u8
+}
+
+/// Case-insensitive match of `bytes[start..]` against an ASCII lowercase literal `lit`.
+priv fn matches_ascii_lower_at(bytes: [u8], start: u64, lit: [u8]) -> bool {
+    let n = lit.len()
+    if start + n > bytes.len() {
+        return false
+    }
+    for j in 0u64..n {
+        if ascii_lower(bytes[start + j]) != lit[j] {
+            return false
+        }
+    }
+    true
+}
+
+/// Rejects single- and double-encoded percent traversal/separator/NUL sequences
+/// (`%2e`, `%2f`, `%5c`, `%00`, `%252e`, `%252f`, `%255c`, `%2500`, case-insensitive).
+priv fn contains_percent_traversal(bytes: [u8]) -> bool {
+    let len = bytes.len()
+    let lit_2e: [u8] = "%2e"
+    let lit_2f: [u8] = "%2f"
+    let lit_5c: [u8] = "%5c"
+    let lit_00: [u8] = "%00"
+    let lit_252e: [u8] = "%252e"
+    let lit_252f: [u8] = "%252f"
+    let lit_255c: [u8] = "%255c"
+    let lit_2500: [u8] = "%2500"
+    for i in 0u64..len {
+        if bytes[i] == 37u8 {
+            if matches_ascii_lower_at(bytes, i, lit_2e)
+                || matches_ascii_lower_at(bytes, i, lit_2f)
+                || matches_ascii_lower_at(bytes, i, lit_5c)
+                || matches_ascii_lower_at(bytes, i, lit_00)
+                || matches_ascii_lower_at(bytes, i, lit_252e)
+                || matches_ascii_lower_at(bytes, i, lit_252f)
+                || matches_ascii_lower_at(bytes, i, lit_255c)
+                || matches_ascii_lower_at(bytes, i, lit_2500)
+            {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Returns `true` when any `/`-delimited path segment matches `.brulion` or `.git`
+/// (ASCII case-insensitive so case-folding filesystems cannot bypass the guard).
+priv fn contains_internal_dir_segment(bytes: [u8]) -> bool {
+    let len = bytes.len()
+    let brulion_dir: [u8] = ".brulion"
+    let git_dir: [u8] = ".git"
+    let seg_start = 0u64
+    let i = 0u64
+    while i <= len {
+        let at_end = i == len
+        let at_sep = !at_end && bytes[i] == 47u8
+        if at_end || at_sep {
+            let seg_len = i - seg_start
+            if seg_len == brulion_dir.len() && matches_ascii_lower_at(bytes, seg_start, brulion_dir) {
+                return true
+            }
+            if seg_len == git_dir.len() && matches_ascii_lower_at(bytes, seg_start, git_dir) {
+                return true
+            }
+            seg_start = i + 1u64
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Strictly validates a vault-jail relative path (valid UTF-8 including Polish diacritics
+/// such as `Projekty/Żółw.md` is accepted).
+///
+/// Rejects fail-closed:
+/// - empty or whitespace-only paths (`Empty`)
+/// - embedded NUL bytes (`NullByte`)
+/// - leading `/` or Windows drive-letter prefix (`AbsolutePath`)
+/// - backslashes `\` (`Backslash`)
+/// - any `..` traversal sequence (`ParentTraversal`)
+/// - percent-encoded traversal/separators/NUL (`%2e`, `%2f`, `%5c`, `%00`, `%252e`, `%252f`,
+///   `%255c`, `%2500`, case-insensitive) (`PercentTraversal`)
+/// - `.brulion` or `.git` segments (case-insensitive) (`InternalDir`)
+pub fn validate_vault_rel_path(raw: str) -> str fails { VaultPathError } {
+    let bytes: [u8] = raw
+    let len = bytes.len()
+    if len == 0u64 {
+        fail .Empty
+    }
+    let only_ws = true
+    for i in 0u64..len {
+        let b = bytes[i]
+        if b == 0u8 {
+            fail .NullByte
+        }
+        if !is_ascii_space(b) {
+            only_ws = false
+        }
+    }
+    if only_ws {
+        fail .Empty
+    }
+    if bytes[0u64] == 47u8 || has_windows_drive_prefix(bytes) {
+        fail .AbsolutePath
+    }
+    for i in 0u64..len {
+        let b = bytes[i]
+        if b == 92u8 {
+            fail .Backslash
+        }
+        if b == 46u8 && i + 1u64 < len && bytes[i + 1u64] == 46u8 {
+            fail .ParentTraversal
+        }
+    }
+    if contains_percent_traversal(bytes) {
+        fail .PercentTraversal
+    }
+    if contains_internal_dir_segment(bytes) {
+        fail .InternalDir
+    }
+    raw.clone()
+}
+
+/// Complete fail-closed policy gate run before dispatching a `HostEffect`.
+///
+/// Enforcement order:
+/// 1. `DelegateRustFfi` ALWAYS fails closed with `.DelegatedToRustFfi` (never executed in Blood).
+/// 2. App Lock refuses `NoteContentReveal`, `VaultReveal`, `ExternalFileOpen`, and
+///    `ClipboardSecretCopy` with `.AppLocked`.
+/// 3. Any vault-targeting action or non-empty `rel_path` must pass `validate_vault_rel_path`
+///    or fail with `.VaultJailViolation`.
+/// 4. Unattached native host runtimes fail honestly with `.UnsupportedRuntime` (zero fake success).
+pub fn guard_host_effect_execution(
+    kind: HostEffectKind
+    lock_state: AppLockState
+    action: HostActionKind
+    rel_path: str
+    runtime: RuntimeAttachment
+) -> HostEffectDecision fails { HostEffectError } {
+    if kind == .DelegateRustFfi {
+        fail .DelegatedToRustFfi
+    }
+    check_app_lock_policy(lock_state == .Locked, action)?
+    if action_requires_vault_path(action) || !rel_path.is_empty() {
+        let _ = validate_vault_rel_path(rel_path) catch {
+            _ => fail .VaultJailViolation
+        }
+    }
+    if runtime == .Unattached {
+        fail .UnsupportedRuntime
+    }
+    host_effect_policy(kind)
+}
