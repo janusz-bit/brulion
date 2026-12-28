@@ -637,3 +637,133 @@ Requested and chosen by the owner on 2026-12-27 (`docs/DECISIONS.md`, `docs/NATI
   - **Done (Phase N4):** `.github/workflows/native-release.yml` builds and verifies all four native UI packages (`brulion-native-0.58.0-*`) and `tauri-release.yml` bundles them into the unified `v0.58.0` release alongside browser WASM, `brulion-cli`, Web Clipper, and F-Droid/Tauri compatibility assets.
   - **Remaining:** Full Nix packaging for GTK4 native shell and retiring `src-tauri/` once F-Droid and long-tail desktop/mobile E2E suites cut over.
 
+#### Native Blood UI Live QA (`v0.58.0`, `3d943e61a`, 2026-12-28 — Linux GTK4 & Android Compose)
+
+Reproduced live against the published `v0.58.0` release artifacts (`brulion-native-0.58.0-linux-x86_64.{tar.gz,deb}`, `brulion-native-0.58.0-android-arm64-v8a.apk`) and live `openDisk` JVM/JNI runs (`libbrulion_mobile_jni.so` + shipped `libbrulion_blood.so` + `libbrulion_platform_ffi.so`). Line numbers are those of `3d943e61a`.
+
+- [ ] **P0: Linux native package — `.tar.gz` and `.deb` fail to start because `brulion-gtk4` records temporary `/tmp/.../libbrulion_blood.so` in `DT_NEEDED`**
+  - **Scope:** `scripts/native-linux-pack.sh:155-158,210-220`, `blood/native-shells/linux-gtk4/meson.build:17`.
+  - **Problem:** `libbrulion_blood.so` has no `DT_SONAME`, so GNU `ld` records the full temporary build path `/tmp/brulion-native-linux-pack.O1IR4L/libs/libbrulion_blood.so` into `DT_NEEDED` (and `DT_RUNPATH`). Because the path contains `/`, `ld.so` ignores `LD_LIBRARY_PATH` and fails on every host (`cannot open shared object file`). The CI smoke check missed it because it ran before `trap cleanup EXIT` deleted `$WORK_DIR`.
+  - **Acceptance criteria:** `libbrulion_blood.so` carries `DT_SONAME: libbrulion_blood.so`; `brulion-gtk4` has `DT_NEEDED: libbrulion_blood.so`, `DT_RUNPATH: $ORIGIN/../lib`, and zero `/tmp/` entries in `readelf -d`; both `.tar.gz` and `.deb` launch cleanly from any directory after `$WORK_DIR` is removed.
+  - **Test plan:** In `scripts/native-linux-pack.sh` (and a script unit test), delete `$LIB_BUILD_DIR` before running `ldd` and `xvfb-run` smoke checks and assert `readelf -d` contains no `/tmp/` path in `NEEDED` or `RUNPATH`.
+
+- [ ] **P0: Android native APK — `libbrulion_platform_ffi.so` requires `libc++_shared.so`, which is missing from `lib/arm64-v8a/` (crash on launch)**
+  - **Scope:** `scripts/native-android-build.sh:171-202`, `mobile/androidApp/src/main/kotlin/io/github/januszbit/brulion/mobile/app/MainActivity.kt:101-110`.
+  - **Problem:** `readelf -d` on `lib/arm64-v8a/libbrulion_platform_ffi.so` inside `brulion-native-0.58.0-android-arm64-v8a.apk` requires `libc++_shared.so` (NDK C++ symbols `_ZNSt6__ndk1...`, `__cxa_throw`), and `libbrulion_mobile_jni.so` links `libbrulion_platform_ffi.so` directly, but `lib/arm64-v8a/` omits `libc++_shared.so`. Because Android does not provide `libc++_shared.so` in `/system/lib64`, `System.loadLibrary("brulion_mobile_jni")` crashes on launch with `UnsatisfiedLinkError`.
+  - **Acceptance criteria:** Either `libc++_shared.so` from the NDK sysroot is bundled in `lib/arm64-v8a/` (16 KB aligned) or all Rust/C++ crates in `brulion-platform-ffi` link C++ statically; every `DT_NEEDED` of every `.so` in the APK resolves either to Android's public NDK system libraries or to a sibling `.so` inside the APK.
+  - **Test plan:** Add a `readelf -d` closure audit step in `scripts/native-android-build.sh` that fails the build if any `.so` in the APK references an unbundled non-system library; verify on `brulion-native-*-android-arm64-v8a.apk`.
+
+- [ ] **P0: Linux GTK4 — app always opens an ephemeral in-memory session (`open_memory`), losing all notes on restart even after selecting a disk path in `StartView`**
+  - **Scope:** `blood/native-shells/linux-gtk4/src/brulion_gtk_shell.c:1013`, `blood/native-shells/linux-gtk4/src/views/views_aux.c:204-212`, `blood/native-shells/linux-gtk4/src/brulion_gtk_controller.c:1385`.
+  - **Problem:** `brulion_shell_build_window` calls `brulion_gtk_controller_open_memory` and `brulion_gtk_controller_open_disk` is never called outside tests. Creating and saving a note (`Ctrl+N`, `Ctrl+S`) shows `Saved`, yet relaunching `brulion-gtk4` wipes everything. Entering a real disk directory in `StartView` (`Create / Open Vault`) reports `{"open":true}` while leaving the directory on disk completely empty.
+  - **Acceptance criteria:** `brulion-gtk4` opens a persistent disk session (`open_disk` under XDG config/data directories, or an explicit CLI/env vault path) on startup, creates/opens real disk vaults in `StartView`, and preserves created/edited notes (including Polish UTF-8 `ąćęłńóśźż`) across process restarts.
+  - **Test plan:** Live Xvfb / C11 E2E test launching `brulion-gtk4` with isolated `XDG_CONFIG_HOME`/`XDG_DATA_HOME`, creating and saving a Polish note, terminating, relaunching, and asserting the note exists both on disk and in the reopened app.
+
+- [ ] **P0: Android/Mobile (`openDisk`) — `createPage`/`syncPageToRust` duplicates every note as `<Name> 2.md` and leaves plaintext copies on disk after E2EE encryption**
+  - **Scope:** `mobile/shared/src/sharedJvm/kotlin/io/github/januszbit/brulion/mobile/JniBrulionEngine.kt:159-180,285-298`.
+  - **Problem:** In `openDisk` mode both Blood and Rust operate on the same `vaultDir`. `createPage` calls `callBlood("page.create")` (writing `Notes/Sekret.md` to disk) and then `syncPageToRust` calls `callRust("page.create")` on the same directory; Rust resolves the filename collision by writing `Notes/Sekret 2.md`. When the user encrypts `Notes/Sekret.md` into `Notes/Sekret.mdenc`, `Notes/Sekret 2.md` remains on disk in full unencrypted plaintext and reappears in `All Pages` after restart.
+  - **Acceptance criteria:** Creating or editing a note in `openDisk` mode writes exactly one file on disk (no `* 2.md` duplicates); encrypting a note leaves zero plaintext copy of that note on disk.
+  - **Test plan:** Add a live `:shared:desktopTest` disk test (`JniBrulionEngine.openDisk`) that seeds/creates notes (including Polish UTF-8), encrypts `Notes/Sekret.md` -> `Notes/Sekret.mdenc`, asserts no `* 2.md` files exist on disk, and asserts no plaintext file contains the secret string before or after restart.
+
+- [ ] **P1: Android/Mobile — unlocked `.mdenc` notes cannot be saved (trapping the user in the unsaved-changes modal) and vanish from the page list after restart**
+  - **Scope:** `mobile/shared/src/sharedJvm/kotlin/io/github/januszbit/brulion/mobile/JniBrulionEngine.kt:200-305`, `mobile/shared/src/commonMain/kotlin/io/github/januszbit/brulion/mobile/BrulionMobileController.kt:864-975`.
+  - **Problem:** `readPage`, `writePage`, and `listPages` route exclusively to Blood, which does not handle `.mdenc` files. Editing an unlocked `.mdenc` note and saving fails (`saveCurrentPage` returns `false`), trapping the user in `UnsavedChangesModal` until they discard edits. After `openDisk` restart, `.mdenc` files are absent from `listPages()` and `readPage("Notes/Sekret.mdenc")` returns `null`.
+  - **Acceptance criteria:** `listPages()` includes `.mdenc` notes (marked encrypted), opening a locked `.mdenc` note prompts for its password, saving edits to an unlocked `.mdenc` note re-encrypts via audited Rust FFI without writing plaintext to disk, and encrypted notes remain discoverable and unlockable after cold restart.
+  - **Test plan:** Live `:shared:desktopTest` `openDisk` E2E: create -> encrypt -> edit unlocked `.mdenc` -> save -> verify ciphertext on disk -> lock -> restart engine -> verify `.mdenc` appears in `listPages()` -> unlock -> assert edited Polish content persisted.
+
+- [ ] **P1: Linux GTK4 — sidebar page tree and domain views render raw JSON and static placeholder drawings instead of interactive UI**
+  - **Scope:** `blood/native-shells/linux-gtk4/src/brulion_gtk_shell.c:187-218`, `blood/native-shells/linux-gtk4/src/views/views_notes.c:385`, `blood/native-shells/linux-gtk4/src/views/views_knowledge.c:65-133,150-309`, `blood/native-shells/linux-gtk4/src/views/views_code_ext.c:55-158`.
+  - **Problem:** `brulion_shell_refresh_tree` puts the entire `tree.list` JSON string into one `GtkListBoxRow` bound only to `active_page_id`, so users cannot click to switch back to another note after creating a second one. `Journal`, `Tasks`, `Search`, `All Pages`, `Tags`, `Bases`, etc. dump raw JSON into labels (no clickable search hits, no task checkboxes), and `Graph`/`Canvas` draw hardcoded shapes (`{"Journal","Welcome","Tasks","Canvas","Tags"}`) ignoring live `graph.data`/`canvas.list`.
+  - **Acceptance criteria:** Sidebar renders one clickable row per page/folder that opens the selected note; `Tasks` renders interactive checkboxes wired to `tasks.toggle`; `Search` and `All Pages` render clickable entries; `Graph` and `Canvas` render real nodes/edges from Blood RPC responses.
+  - **Test plan:** Update `test_gtk4_gui_e2e` / `test_gtk4_desktop_parity_e2e` to create two notes, switch between them via sidebar rows, toggle a task via its checkbox, click a search hit, and assert graph rendering uses live node count.
+
+- [ ] **P1: Linux GTK4 & Android/Mobile — hardcoded `"2026-12-27"` date breaks Journal capture visibility, Calendar selection, and overdue task status**
+  - **Scope:** `blood/native-shells/linux-gtk4/src/views/views_notes.c:153,218,397-403`, `mobile/shared/src/sharedJvm/kotlin/io/github/januszbit/brulion/mobile/JniBrulionEngine.kt:17`, `mobile/shared/src/commonMain/kotlin/io/github/januszbit/brulion/mobile/BrulionMobileController.kt:648,991`.
+  - **Problem:** Linux GTK4 hardcodes `journal.capture` and `journal.dayPage` to `"2026-12-27"` while Blood's `journal.capture` writes to the real system date (`journals/2026-12-28.md`), making newly captured entries invisible in Journal View; `on_calendar_day_selected` ignores the clicked date and always queries `2026-12-01..2027-01-31`. On Android/Mobile `JniBrulionEngine.todayIso` defaults to `"2026-12-27"` in production `openDisk`, mislabeling `"Today"` and breaking overdue task flags (`nowEpochSec` is also hardcoded to `1_766_840_500L`).
+  - **Acceptance criteria:** Both shells derive today's ISO date and epoch time from the system clock by default (injectable only in tests), Journal shows entries captured for today immediately, and clicking a date in GTK4 `GtkCalendar` queries that date's range.
+  - **Test plan:** Unit and live integration tests verifying non-default dates (e.g. `2026-12-28`) show captured entries in Journal, mark overdue tasks accurately, and query the clicked calendar date.
+
+- [ ] **P1: Android/Mobile — `DrawingBoard` save always fails with `invalid_extension` (`.excalidraw` vs `.drawing.json`)**
+  - **Scope:** `mobile/shared/src/commonMain/kotlin/io/github/januszbit/brulion/mobile/BrulionMobileController.kt:1042-1057`.
+  - **Problem:** `saveDrawingToVault` defaults to `"Szkic.excalidraw"`, which Blood's `drawing.save` rejects with `{"code":"invalid_extension","message":"path must end with .drawing.json: ..."}`, leaving no file saved on disk.
+  - **Acceptance criteria:** Saving a drawing from `DrawingBoard` uses a `.drawing.json` path, succeeds via `drawing.save`, writes the drawing file to the vault on disk, and shows a localized confirmation notice.
+  - **Test plan:** Live `:shared:desktopTest` `openDisk` test adding a stroke, calling `saveDrawingToVault()` with default arguments, asserting `drawing.save` succeeds and the `.drawing.json` file exists on disk.
+
+- [ ] **P1: Linux GTK4 — `DrawingBoard` `Save drawing` silently discards all drawn Cairo strokes**
+  - **Scope:** `blood/native-shells/linux-gtk4/src/views/views_aux.c:165-190`.
+  - **Problem:** `on_draw_save_clicked` sends the literal payload `{"path":"Rysunki/Sketch.drawing.json"}` without serializing `app->draw_strokes` or `app->draw_points`, while reporting `"Saved N stroke(s) (M pts) via drawing.save."` to the user.
+  - **Acceptance criteria:** `on_draw_save_clicked` serializes every stroke (color, width, points) into the `drawing.save` payload and persists them so reloading the drawing restores all strokes.
+  - **Test plan:** `test_gtk4_gui_e2e` adds strokes via `brulion_views_draw_add_point`, triggers `Save drawing`, calls `drawing.read`, and verifies the saved stroke coordinates are present.
+
+- [ ] **P1: Linux GTK4 — Vim mode (`vim.feed`) never applies modified text back to the note editor**
+  - **Scope:** `blood/native-shells/linux-gtk4/src/views/views_notes.c:105-140`.
+  - **Problem:** `on_vim_entry_activate` executes `vim.feed` and displays the JSON response in `vim_output_lbl`, but never writes the updated `lines` back into `app->editor_buffer`; running `dd` leaves the deleted line intact in the editor.
+  - **Acceptance criteria:** Executing mutating Vim commands (`dd`, `i...`, etc.) updates `app->editor_buffer` with the returned buffer lines and marks the note dirty.
+  - **Test plan:** `test_gtk4_gui_e2e` activates Vim mode on a multi-line note, sends `dd`, and asserts the first line is removed from `GtkTextBuffer` and `editor_dirty` becomes true.
+
+- [ ] **P1: Linux GTK4 — `Settings -> Security` has no UI for App Lock (PIN) or `.mdenc` note encryption**
+  - **Scope:** `blood/native-shells/linux-gtk4/src/views/views_settings.c:277-281`, `blood/native-shells/linux-gtk4/src/brulion_gtk_shell.c`.
+  - **Problem:** Even with `libbrulion_platform_ffi.so` attached and the banner reporting active audited Rust FFI, `Settings -> Security` exposes only a diagnostic `"Re-verify Rust TCB fail-closed delegation"` button with no controls to set/remove an App Lock PIN, lock/unlock the window behind a cover, or encrypt/unlock notes.
+  - **Acceptance criteria:** Linux GTK4 provides working App Lock (`lock.configure`, `lock.lock`, `lock.unlock` with full-window lock cover hiding note titles/content) and per-note E2EE controls (`encryption.encryptNote`, `encryption.lockNote`, `encryption.unlockNote`) routed through audited Rust FFI.
+  - **Test plan:** `test_gtk4_desktop_parity_e2e` configures a PIN, locks the shell (asserting note content is hidden), rejects a wrong PIN, unlocks with the correct PIN, and round-trips encrypting/locking/unlocking a Polish note.
+
+- [ ] **P2: Linux GTK4 — stale `lock.status -> delegate_rust_ffi` error banner reveals permanently on first navigation, and hidden `host_banner` still renders an empty amber box**
+  - **Scope:** `blood/native-shells/linux-gtk4/src/brulion_gtk_controller.c`, `blood/native-shells/linux-gtk4/src/brulion_gtk_shell.c:135-143,938-942`, `blood/native-shells/linux-gtk4/src/nocny2.css:167-174`.
+  - **Problem:** Startup TCB verification probes raw Blood `lock.status`, leaving `last_host_error_detail = "lock.status -> delegate_rust_ffi (fail-closed, never faked)"` populated; the first view navigation calls `brulion_shell_update_host_banner` and permanently displays that alarming banner right below `"Audited Rust FFI active"`. Even while hidden (`revealed=FALSE`), `.brulion-host-banner` CSS draws an empty bordered amber strip above the editor.
+  - **Acceptance criteria:** Startup TCB verification clears `last_host_error_*` on pass; when no host error is active, `host_banner` takes 0 px height and renders no border/background.
+  - **Test plan:** `test_gtk4_gui_e2e` navigates to `Journal` and `Tasks` after startup with Rust FFI attached and asserts `adw_banner_get_revealed(app->host_banner)` is `FALSE` and `gtk_widget_get_visible` / allocated height is `0`.
+
+- [ ] **P2: Linux GTK4 — Command Palette (`Ctrl+K`) lacks a search filter, ignores `Escape`, and does not activate focused rows on `Return`**
+  - **Scope:** `blood/native-shells/linux-gtk4/src/brulion_gtk_shell.c:467-527`.
+  - **Problem:** `brulion_shell_open_command_palette` creates a bare `GtkWindow` with a `GtkListBox` and no search entry, no `Escape` key handler, and no `Return` activation wiring, leaving the dialog stuck open over the window and blocking shortcuts like `F11`.
+  - **Acceptance criteria:** Command Palette includes a focused search filter entry, filters destinations/actions live (including Polish labels), activates the selected item on `Return`, and closes cleanly on `Escape`.
+  - **Test plan:** `test_gtk4_gui_e2e` opens `Ctrl+K`, verifies `Escape` destroys `active_palette_dialog`, reopens, filters by query, and verifies `Return` navigates to the matched destination.
+
+- [ ] **P2: Linux GTK4 — `Scan & QR` (`ScanView`) expands wider than 1280 px on `Encode QR`, pushing `Close` off-screen**
+  - **Scope:** `blood/native-shells/linux-gtk4/src/views/views_aux.c:222-249,406-426`, `blood/native-shells/linux-gtk4/src/views/views_notes.c:59-72`.
+  - **Problem:** Clicking `Encode QR (qr.encode)` writes the long JSON + SVG response into an unscrolled `GtkLabel` with word-only wrapping, blowing the dialog width past 1280 px and pushing the `Close` button off-screen.
+  - **Acceptance criteria:** `ScanView` renders the QR matrix visually on a `GtkDrawingArea` (or wraps output inside a bounded `GtkScrolledWindow` with `PANGO_WRAP_WORD_CHAR`) while keeping the dialog width within its `660×480` bounds.
+  - **Test plan:** `test_gtk4_gui_e2e` opens `ScanView`, triggers `Encode QR` with `brulion://note/Żółć.md`, and asserts dialog allocated width <= 700 px and `Close` remains visible.
+
+- [ ] **P2: Linux GTK4 — opening the right `Inspector` pane covers the header bar and window close/action buttons**
+  - **Scope:** `blood/native-shells/linux-gtk4/src/brulion_gtk_shell.c:966-967`.
+  - **Problem:** `AdwOverlaySplitView` wraps `content_toolbar` (which includes `AdwHeaderBar`), so opening the Inspector overlays half of `Save` and completely hides `Focus`, `Theme`, `VIM`, and window minimize/maximize/close buttons.
+  - **Acceptance criteria:** `AdwOverlaySplitView` sits inside `AdwToolbarView` below `header_bar` so header controls and window buttons always remain uncovered and clickable.
+  - **Test plan:** `test_gtk4_gui_e2e` toggles Inspector open and asserts `header_bar` bounds do not intersect the inspector sidebar allocation.
+
+- [ ] **P2: Linux GTK4 — switching locale to Polish/German leaves Settings sidebar labels, header controls, and Quit-guard dialog untranslated (and Quit-guard displays raw JSON without `Save & close`)**
+  - **Scope:** `blood/native-shells/linux-gtk4/src/views/views_settings.c:178-190,350-369`, `blood/native-shells/linux-gtk4/src/brulion_gtk_shell.c:366-399,615-645`.
+  - **Problem:** `brulion_views_retranslate_settings` updates only detail titles/descriptions and leaves all 20 Settings sidebar row labels, header buttons (`Save`, `Workspace`), and `Ready` cards in English. The Quit-guard dialog displays raw double-escaped JSON (`{"ok":true,"action":"window_request_close","result_json":"{\"NeedsConfirmation\":...}"}`) and lacks a `Save & close` button.
+  - **Acceptance criteria:** Switching EN/PL/DE retranslates all Settings sidebar rows, header controls, and dialog strings; the Quit-guard dialog displays a human-readable localized prompt naming dirty files and offers `Save & close`, `Discard & close`, and `Keep editing`.
+  - **Test plan:** `test_gtk4_gui_e2e` switches locale to `pl` and `de`, asserts sidebar row labels and header buttons are translated, and triggers Quit-guard asserting readable text (no `result_json` / `{` leakage) and working `Save & close`.
+
+- [ ] **P2: Linux GTK4 — missing symbolic icons render red placeholder icons across Adwaita and KDE/Breeze desktops**
+  - **Scope:** `blood/native-shells/linux-gtk4/src/brulion_gtk_controller.c:78-310`, `blood/native-shells/linux-gtk4/src/brulion_gtk_shell.c:909`.
+  - **Problem:** Six icon names (`application-pdf-symbolic`, `emblem-synchronizing-symbolic`, `globe-symbolic`, `office-calendar-symbolic`, `tag-symbolic`, `utilities-system-monitor-symbolic`) do not exist in `adwaita-icon-theme`, and additional icons (`view-paged-symbolic`, `sidebar-show-right-symbolic`, `application-x-addon-symbolic`, `web-browser-symbolic`) render as red missing-icon placeholders under KDE Plasma/Breeze.
+  - **Acceptance criteria:** All rail, header, and settings icons bundle their own symbolic SVGs (or resolve strictly from verified icon names) with zero missing-icon placeholders on both GNOME/Adwaita and KDE/Breeze.
+  - **Test plan:** Unit/GUI test checking `gtk_icon_theme_has_icon` for every destination, aux view, settings section, and header button against the app's bundled icon search path.
+
+- [ ] **P2: Android/Mobile — unescaped JSON interpolation in `Pdf` and `WebViewer` allows parameter injection and malformed payloads**
+  - **Scope:** `mobile/shared/src/commonMain/kotlin/io/github/januszbit/brulion/mobile/BrulionDestinationViews.kt:150-153,165`.
+  - **Problem:** `state.pdfViewerPath` and `state.webViewerUrl` are interpolated directly into JSON strings without escaping, so quotes inject extra JSON keys (`{"path":"foo","page":999,...,"page":1}`) or trigger `invalid_params: Malformed JSON params payload`.
+  - **Acceptance criteria:** Both host command payloads properly JSON-escape all user input (via controller helpers / `escapeJson`).
+  - **Test plan:** `:shared:desktopTest` verifying paths/URLs containing `"`, `\`, and Polish diacritics produce valid single-field JSON payloads with no injected keys.
+
+- [ ] **P2: Android APK / `MainActivity` — missing launcher icon, `OpenDocument` picker validates without importing bytes, and emptying vault re-seeds sample notes**
+  - **Scope:** `mobile/androidApp/src/main/AndroidManifest.xml:7-11`, `mobile/androidApp/src/main/kotlin/io/github/januszbit/brulion/mobile/app/MainActivity.kt:80-110`.
+  - **Problem:** `aapt2 dump badging` reports `icon=''` (no `android:icon` / mipmap resources); `handlePickedDocument` only sets a `"Validated ..."` status message without copying the selected document stream into `vaultDir`; `if (eng.listPages().isEmpty()) eng.seedSampleNotebook()` recreates sample notes whenever a user deletes their last note and restarts.
+  - **Acceptance criteria:** APK defines `android:icon`/`android:roundIcon` using Brulion's icon; `handlePickedDocument` copies validated document streams into the vault path atomically; sample seeding runs only once on fresh install (tracked in `SharedPreferences`).
+  - **Test plan:** `aapt2 dump badging` asserts non-empty `icon`; unit tests for `handlePickedDocument` import helper and one-time seed preference flag.
+
+- [ ] **P3: Android/Mobile — Tablet rail clips Polish labels (`Ws...`, `Tagi`), `Settings -> Reminders` injects hardcoded demo reminder, and Blood core reports stale `v0.55.0` with raw debug strings**
+  - **Scope:** `mobile/shared/src/commonMain/kotlin/io/github/januszbit/brulion/mobile/BrulionMobileApp.kt`, `BrulionSettingsViews.kt:150,175`, `BrulionMobileController.kt:991-996`, `blood/cabi/`.
+  - **Problem:** At `1024×768` in Polish, `Wszystkie strony` clips to `Ws...` and `Tagi` clips at the bottom of the tablet rail; `Settings -> Reminders` button calls `reconcileSampleReminders()` with a hardcoded `"Spotkanie w Łodzi"` demo item; `libbrulion_blood` reports `v0.55.0` inside `v0.58.0`, and Polish UI surfaces developer strings (`FLAG_SECURE=true`, `keys=0`, `delegate_rust_ffi`).
+  - **Acceptance criteria:** Tablet rail handles long Polish/German labels without clipping; Reminders reconciles real vault reminders; `libbrulion_blood` version matches release version (`0.58.0+`); end-user copy avoids raw developer flags.
+  - **Test plan:** `:shared:desktopTest` verifying non-demo reminder reconciliation, version string match against `rust/Cargo.toml`, and Tablet PL/DE screenshot layout bounds.
+
+- [ ] **P3: Linux GTK4 — `tasks.add` hardcodes `pageId: "Welcome.md"` and `on_tree_row_activated` truncates notes larger than 8192 bytes**
+  - **Scope:** `blood/native-shells/linux-gtk4/src/views/views_notes.c:180`, `blood/native-shells/linux-gtk4/src/brulion_gtk_shell.c:167-170`.
+  - **Problem:** Adding a task always targets `"Welcome.md"` (failing when switched to another vault or if `Welcome.md` is renamed/deleted), and reading a page copies content into a fixed `char body[8192]` buffer.
+  - **Acceptance criteria:** `tasks.add` targets the active note (or today's journal when none is active), and `on_tree_row_activated` dynamically allocates the decoded content buffer so notes > 8 KB load intact.
+  - **Test plan:** `test_gtk4_gui_e2e` creates a > 12 KB Polish note, opens it via the page tree asserting full length preservation, and adds a task in a vault without `Welcome.md`.
+
