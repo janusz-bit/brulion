@@ -612,32 +612,27 @@ Requested and chosen by the owner on 2026-12-26 (`docs/DECISIONS.md` — **Varia
 
 ### Native Platform UI Parity (Phase N3–N4, pre-v0.58.0)
 
-Requested and chosen by the owner on 2026-12-27 (`docs/DECISIONS.md`, `docs/NATIVE-UI.md`): replace the shipped Tauri v2 + React 19 WebView UI with **four platform-native UI toolkits** backed by the unified pure-Blood engine (`blood/` + `libbrulion_blood` C11 ABI) and audited Rust E2EE/TLS (`blood/ffi-bridge/`). Phase N1 (`brulion_host`: 272 host commands) and Phase N2 (`brulion_ui_state`: `WindowQuitCoordinator`, `AgentStreamController`, `ReminderReconciler` + C11 ABI + 4-platform codegen) land first; `v0.58.0` is cut only after 100% functional parity and green E2E across target platforms.
+Requested and chosen by the owner on 2026-12-27 (`docs/DECISIONS.md`, `docs/NATIVE-UI.md`): replace the shipped Tauri v2 + React 19 WebView UI with **four platform-native UI toolkits** backed by the unified pure-Blood engine (`blood/` + `libbrulion_blood` C11 ABI) and audited Rust E2EE/TLS (`blood/ffi-bridge/`). Phase N1+N2 merged in **#1102** (`brulion_host`: 272 host commands, `brulion_ui_state`: `WindowQuitCoordinator`, `AgentStreamController`, `ReminderReconciler`, additive C11 ABI, 4-platform codegen). Phase N3 21-view native shells & hybrid adapter core merged in **#1103** (`apple-swiftui`), **#1104** (`windows-winui3`), **#1105** (`linux-gtk4`), **#1106** (`host-adapters`), and **#1107** (`android-compose`). `v0.58.0` is cut **only** after the remaining live-runtime executors and platform E2E gates below pass.
 
-- [ ] **P1: native host adapters — wire audited Rust E2EE/TLS, Luau/wasmi, PTY, Whisper STT, and OS `HostEffect` executors behind `libbrulion_blood`**
-  - **Scope:** `blood/ffi-bridge/`, `blood/native-shells/{linux-gtk4,apple-swiftui,windows-winui3,android-compose}/`, `mobile/jni/`.
-  - **Acceptance criteria:** Every `HostEffect` emitted by `brulion_blood_session_host_call` (remote HTTPS/TLS sync/GitHub/CalDAV/cloud/webhooks, `delegate_rust_ffi` E2EE/lock, external LLM providers, `mlua`/`wasmi` plugin execution, PTY terminals, Whisper/Sherpa STT, file watcher, tray, OS keychain, secret clipboard, native alarms) executes through real audited host adapters on each platform with fail-closed security semantics and zero green stubs.
-  - **Test plan:** Per-adapter integration tests covering valid calls, network/TLS failures, App Lock enforcement, path-traversal rejection, and Polish UTF-8 round-trips.
+- [ ] **P1: native host adapters — wire live external runtimes (HTTPS/TLS, Luau/wasmi, PTY, Whisper STT, LLM API, PDF/image codecs, OS shell hooks) behind `brulion_hybrid_host`**
+  - **Done (#1106):** `blood/ffi-bridge/host_effects.blood` (`caps: []`, Theorem 40), strict vault-jail & App Lock refusal rules, and dual-backend C11 adapter `blood/ffi-bridge/c_adapter/brulion_hybrid_host.{h,c}` routing all 12 `encryption.*`/`lock.*` RPCs to audited Rust `libbrulion_platform_ffi.so` and everything else to `libbrulion_blood.so` (516 live C11 assertions).
+  - **Remaining:** Wire real executors for `host_tls_required` (remote sync/GitHub/CalDAV/cloud/webhooks via `rustls`), `host_sandbox_vm_required` (`mlua`/`wasmi`), `host_pty_required`, `host_stt_runtime_required`, `host_llm_provider_required`, `host_process_runtime_required` (git CLI), `host_pdf_codec_required`, `host_image_codec_required`, and OS `HostEffect` adapters (file watcher, tray, OS keychain, secret clipboard, native alarms) with fail-closed tests.
 
-- [ ] **P1: Linux GTK4 / Libadwaita — full 21-view functional parity and E2E suite**
-  - **Scope:** `blood/native-shells/linux-gtk4/`, `blood/native-clients/gtk4/`.
-  - **Acceptance criteria:** Implements all 21 `DestinationKind` views (`journal`, `calendar`, `tasks`, `flashcards`, `habits`, `gym`, `canvas`, `bases`, `allPages`, `tags`, `graph`, `search`, `attachments`, `agents`, `projects`, `extensions`, `extension`, `settings`, `page`, `pdf`, `webViewer`) plus `StartView`, `IntroView`, `DrawingBoard`, `ScanView`, `BackupsView`, `LogsView`, full `SettingsView`, Nocny 2 / Papier 2 tokens, EN/PL/DE copy, keyboard shortcuts, Vim mode, IME Polish diacritics, and AT-SPI accessibility.
-  - **Test plan:** Headless GTK4/Xvfb E2E parity suite matching `tests/desktop/` plus desktop and 412×915 screenshots.
+- [ ] **P1: Linux GTK4 / Libadwaita — full desktop E2E parity with `tests/desktop/` & visual sign-off**
+  - **Done (#1105):** GTK4 4.14 + Libadwaita 1.5 shell (`brulion-gtk4`) implementing all 21 `DestinationKind` views, 6 auxiliary views (incl. Cairo `DrawingBoard`), 20 `SettingsSectionId` sections, Nocny 2 / Papier 2 CSS, EN/PL/DE CLDR i18n, Vim mode, shortcuts, quit-guard, AT-SPI labels, and `xvfb-run meson test` (`2/2 OK` under `G_DEBUG=fatal-criticals`).
+  - **Remaining:** Full behavioral E2E parity matching `tests/desktop/` over `brulion_hybrid_host` (live Rust E2EE/TLS), desktop & 412×915 screenshots, Wayland/X11 IME Polish diacritics check, and D-Bus/Orca AT-SPI verification.
 
-- [ ] **P1: Android Kotlin / Jetpack Compose — full 21-view functional parity and emulator E2E**
-  - **Scope:** `mobile/`, `blood/native-shells/android-compose/`, `blood/native-clients/kotlin/`, reusing `src-tauri/plugins/brulion-android` native alarms, widgets, storage, and scanner services.
-  - **Acceptance criteria:** Implements all 21 `DestinationKind` views + auxiliary dialogs (`StartView`, `DrawingBoard`, `ScanView`, `BackupsView`, `LogsView`, full `SettingsView`), edge-to-edge insets, `BackHandler`, landscape phone layout, `FLAG_SECURE`, exact reminders/alarms, widgets, and EN/PL/DE copy over hybrid `libbrulion_blood` + audited Rust E2EE/TLS JNI.
-  - **Test plan:** `:shared:desktopTest`, `:androidApp:testDebugUnitTest`, and Android emulator E2E matching `tests/android/` + `mobile-qa` coverage manifest.
+- [ ] **P1: Android Kotlin / Jetpack Compose — emulator E2E parity with `tests/android/` & `mobile-qa`**
+  - **Done (#1107):** Wired 4 additive Phase N1+N2 Blood C11 ABI symbols into `mobile/jni/brulion_mobile_jni.c`, `BrulionHybridJni.kt`, and `JniBrulionEngine.kt`; implemented all 21 `DestinationKind` views, 6 auxiliary views (incl. Compose `DrawingBoard`), 20 `SettingsSectionId` sections, `FLAG_SECURE`, lock redaction, EN/PL/DE 138/138/138 parity, zero forbidden permissions, `:shared:desktopTest` 10/10, `:androidApp:testDebugUnitTest` 4/4, and headless phone/tablet PNG renders.
+  - **Remaining:** Real Android emulator E2E matching `tests/android/` & `mobile-qa` coverage manifest, plus wiring `src-tauri/plugins/brulion-android` exact alarms, home-screen widgets, and native document scanner/storage services.
 
-- [ ] **P1: macOS & iOS SwiftUI — full 21-view functional parity and XCTest / UI E2E**
-  - **Scope:** `blood/native-shells/apple-swiftui/`, `blood/native-clients/swift/`.
-  - **Acceptance criteria:** Implements all 21 `DestinationKind` views + auxiliary views/dialogs using native SwiftUI/AppKit/UIKit bridges, menu bar/Dock quit negotiation, VoiceOver accessibility, iOS safe areas, and EN/PL/DE copy over `libbrulion_blood.a` + audited Rust E2EE/TLS XCFramework.
-  - **Test plan:** `swift test` + macOS/iOS CI build & UI tests on Xcode runners.
+- [ ] **P1: macOS & iOS SwiftUI — live Xcode/UI E2E & XCFramework linking**
+  - **Done (#1103):** Modular Swift 5.10 / SwiftUI shell covering all 21 `DestinationKind` views, 6 auxiliary views (`DrawingBoard` `Canvas`), 20 `SettingsSectionId` sections, macOS menu bar & `WindowQuitCoordinator` (`.terminateLater`), iOS `NavigationStack` / safe-area bottom pill, VoiceOver identifiers, `BrulionAppParityTests.swift`, and `check-swift-parity.py`.
+  - **Remaining:** Link audited Rust `libbrulion_platform_ffi.a` XCFramework alongside `libbrulion_blood.a`, add macOS/iOS UI E2E suites on Xcode runners, and verify rich editor/IME Polish diacritics & VoiceOver.
 
-- [ ] **P1: Windows WinUI 3 — full 21-view functional parity and UI Automation E2E**
-  - **Scope:** `blood/native-shells/windows-winui3/`, `blood/native-clients/csharp/`.
-  - **Acceptance criteria:** Implements all 21 `DestinationKind` views + auxiliary views/dialogs with Windows App SDK / WinUI 3, native tray & notifications, UIA accessibility, and EN/PL/DE copy over `brulion_blood.dll` + audited Rust E2EE/TLS DLL via P/Invoke.
-  - **Test plan:** `dotnet test` + Windows CI build & E2E parity suite matching `tests/desktop/`.
+- [ ] **P1: Windows WinUI 3 — Windows App SDK build, `brulion_hybrid_host` DLL & UIA E2E**
+  - **Done (#1104):** Modular C# MVVM layer (`BrulionDestinations.cs`, `BrulionDomainViewModels.cs`, `BrulionTrayAndQuitCoordinator.cs`, `BrulionViewModel.cs`), `MainWindow.xaml`/`.cs` with 21 destinations, 6 aux dialogs, 20 settings sections, UIA `AutomationProperties`, and live `.NET 10` `Brulion.Shell.Tests` (`0 Warning(s), 0 Error(s)`).
+  - **Remaining:** Compile & package `Brulion.WinUI.csproj` (`net10.0-windows10.0.19041.0`) with Windows App SDK on Windows runners, link audited Rust E2EE/TLS DLL via `brulion_hybrid_host`, and run Windows UIA E2E parity matching `tests/desktop/`.
 
 - [ ] **P2: Release cutover (`v0.58.0`) — switch desktop & Android release pipelines from Tauri v2 to native platform shells**
   - **Scope:** `.github/workflows/tauri-release.yml`, `nix/`, `packaging/`, `scripts/sync-versions.py`, `scripts/release.sh`, `docs/RELEASE_TAURI.md`.
