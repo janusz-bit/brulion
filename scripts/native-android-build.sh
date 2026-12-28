@@ -178,6 +178,7 @@ else
   (
     cd "$RUST_DIR"
     export CC_aarch64_linux_android="$NDK_CLANG"
+    export CXX_aarch64_linux_android="${NDK_CLANG}++"
     export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
     export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_CLANG"
     cargo build --release --locked --target aarch64-linux-android \

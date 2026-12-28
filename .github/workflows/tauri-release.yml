@@ -36,6 +36,7 @@ on:
       - tests/scripts/tst_sync_versions.py
       - tests/scripts/tst_release.sh
       - .github/workflows/tauri-release.yml
+      - .github/workflows/native-release.yml
       - .github/workflows/fdroid.yml
       - .github/workflows/wasm-pages.yml
       # tst_pages_workflows.py also checks how these two guard the bundled Hunspell dictionaries.
@@ -201,6 +202,7 @@ jobs:
               ".github/workflows/wasm-pages.yml",
               ".github/workflows/fdroid.yml",
               ".github/workflows/tauri-release.yml",
+              ".github/workflows/native-release.yml",
           ]
           for path in workflows:
               with open(path, encoding="utf-8") as fh:
@@ -353,6 +355,17 @@ jobs:
     uses: ./.github/workflows/tauri-desktop.yml
     with:
       targets: ${{ inputs.desktop_targets || 'all' }}
+
+  native:
+    name: Native UI (GTK4 / SwiftUI / WinUI 3 / Compose)
+    if: github.event_name == 'workflow_dispatch'
+    needs: preflight
+    permissions:
+      contents: read
+    uses: ./.github/workflows/native-release.yml
+    with:
+      version: ${{ needs.preflight.outputs.file-version }}
+    secrets: inherit
 
   android:
     name: Android (Tauri v2)
@@ -560,12 +573,13 @@ jobs:
 
   publish:
     name: Bundle & publish release
-    needs: [preflight, draft, desktop, android, wasm, cli, source]
+    needs: [preflight, draft, desktop, native, android, wasm, cli, source]
     if: >-
       github.event_name == 'workflow_dispatch' && !cancelled() &&
       needs.preflight.result == 'success' &&
       (needs.draft.result == 'success' || needs.draft.result == 'skipped') &&
       needs.desktop.result == 'success' &&
+      needs.native.result == 'success' &&
       needs.android.result == 'success' &&
       needs.wasm.result == 'success' &&
       needs.cli.result == 'success' &&
@@ -613,18 +627,20 @@ jobs:
             artifacts/brulion-tauri-windows-*/*
             artifacts/brulion-tauri-macos-*/*
           )
+          native_files=(artifacts/brulion-native-*/*)
           android_files=(artifacts/brulion-tauri-android/*)
           wasm_files=(artifacts/brulion-wasm-web/brulion-web-wasm-*.zip)
           cli_files=(artifacts/brulion-cli-*/*)
           source_files=(artifacts/brulion-tauri-source/*)
 
           (( ${#desktop_files[@]} > 0 )) || { echo "::error::No Tauri desktop artifacts found"; exit 1; }
+          (( ${#native_files[@]} > 0 )) || { echo "::error::No native UI artifacts found"; exit 1; }
           (( ${#android_files[@]} > 0 )) || { echo "::error::No Tauri Android artifacts found"; exit 1; }
           (( ${#wasm_files[@]} > 0 )) || { echo "::error::No browser WASM zip archive found in brulion-wasm-web"; exit 1; }
           (( ${#cli_files[@]} > 0 )) || { echo "::error::No brulion-cli artifacts found"; exit 1; }
           (( ${#source_files[@]} > 0 )) || { echo "::error::No source/Web Clipper artifacts found"; exit 1; }
 
-          for f in "${desktop_files[@]}" "${android_files[@]}" "${wasm_files[@]}" "${cli_files[@]}" "${source_files[@]}"; do
+          for f in "${desktop_files[@]}" "${native_files[@]}" "${android_files[@]}" "${wasm_files[@]}" "${cli_files[@]}" "${source_files[@]}"; do
             [[ -f "$f" ]] || continue
             copy_asset "$f"
           done

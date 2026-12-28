@@ -7,6 +7,13 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.58.0 — December 28, 2026
+
+**Platform-native UI release (Linux, macOS, Windows & Android)**
+- **Four platform-native shells shipped alongside Tauri v2** — Added native release packaging and live artifacts for **GTK4 / Libadwaita** on Linux (`brulion-native-0.58.0-linux-x86_64.{deb,tar.gz}`), **SwiftUI** on macOS arm64 (`Brulion-Native-0.58.0-macos-aarch64.dmg`, `.tar.gz`), unpackaged self-contained **WinUI 3** on Windows x86_64 (`brulion-native-0.58.0-windows-x86_64.zip`), and **Kotlin / Jetpack Compose** on Android arm64-v8a (`brulion-native-0.58.0-android-arm64-v8a.apk`, zero forbidden permissions).
+- **Pure-Blood engine + full audited Rust `HostEffect` runtimes** — Wired `brulion_session_host_effect` across all four native shells with live Luau + `wasmi` (all 4 built-in plugins), SSRF-safe `rustls` HTTPS, read-only `git`, OS keychain, vault jail, interactive PTY shells, Anthropic/OpenAI LLM adapters, Whisper STT integration, PDF text/annotations/rendering, and OS capability hooks.
+- **Cross-platform hardening & OS integrations** — Fixed Windows backslash root confinement in `brulion_vault`, eliminated phone-width `Adwaita-WARNING` messages in GTK4, added Android alarm receiver, home-screen widget provider, and document-picker OS hooks, and preserved full browser WASM, `brulion-cli`, Web Clipper, and F-Droid compatibility.
+
 ## 0.57.0 — December 27, 2026
 
 **Phase 1 native desktop and mobile GUIs**

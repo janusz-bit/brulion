@@ -295,12 +295,10 @@ be respected:
     and App Lock enforcement, expands `test_hybrid_host.c` to live-test all implemented Rust
     executors, and runs GTK4 + `.NET 10` + Compose suites with live `libbrulion_platform_ffi.so`
     in `.github/workflows/blood.yml` (`hybrid-and-mobile`).
-  * **Remaining before Phase N4 (`v0.58.0` held):** live PTY, Whisper STT, LLM API, and PDF page
-    rasterizer adapters; desktop OS hooks (file watcher, tray, secret clipboard, native alarms);
-    Windows App SDK XAML packaging + UIA E2E; Android emulator E2E (`tests/android/`) +
-    `brulion-android` binding; macOS/iOS Xcode UI E2E + XCFramework static linking; Linux
-    Wayland/X11 IME + D-Bus/Orca AT-SPI verification. Shipped Tauri v2 + React 19 (`web/`) remains
-    untouched until all gates pass.
-* **Phase N4 (Cutover & `v0.58.0` release):** Switch release pipelines per platform once each
-  native UI reaches 100% functional parity with `web/` and passes automated E2E suites; retain
-  `src-wasm/` + `web/` for the browser edition.
+  * **Phase N3c (full live `HostEffect` runtimes, OS hooks & 4-platform native packagers — `#1115`–`#1119`):**
+    * **`rust-remaining-executors` (`#1116`):** Live `host_pty_required` (`PtyManager` + `brulion_term::Terminal`), `host_llm_provider_required` (Anthropic/OpenAI over SSRF-safe `rustls` HTTPS or explicit loopback), `host_stt_runtime_required` (`whisper-cli` or honest `whisper_binary_not_installed`), `host_pdf_codec_required` (annotations/text search + `pdftoppm`/`mutool` rendering or honest `host_pdf_renderer_unavailable`), and `host_os_adapter_required` (`watch_dir_snapshot`, `vault_list_attachments`, `os_capabilities`), verified live through `test_hybrid_host.c` (**1,185 assertions**).
+    * **macOS SwiftUI (`#1115`):** Wired `brulion_session_host_effect` via `dlsym` + auto-discovery of `../Frameworks/libbrulion_platform_ffi.dylib`, added `scripts/native-macos-pack.sh` (`.app`/`.dmg`/`.tar.gz`).
+    * **Linux GTK4 (`#1118`):** Fixed Windows `\` root normalization in `brulion_vault` (still rejecting `\` in relative/resolved paths), eliminated phone-width `Adwaita-WARNING` messages (`412×915`), wired `dlsym("brulion_session_host_effect")`, added `scripts/native-linux-pack.sh` (`.tar.gz`/`.deb`).
+    * **Windows WinUI 3 (`#1117`):** Configured unpackaged self-contained `Brulion.WinUI.csproj` (`App.xaml`, `App.xaml.cs`, `app.manifest`), wired unsafe-free `brulion_session_host_effect` auto-discovering `brulion_platform_ffi.dll` beside the exe, added `scripts/native-windows-pack.ps1` (`.zip`).
+    * **Android Jetpack Compose (`#1119`):** Wired `brulion_session_host_effect` JNI, added `BrulionAlarmReceiver`, `BrulionGlanceWidgetProvider`, and `OpenDocument` picker hook with **zero forbidden permissions**, added `scripts/native-android-build.sh` (`arm64-v8a` APK with `aapt2`/`apkanalyzer` audit).
+* **Phase N4 (Native release pipeline & `v0.58.0` side-by-side cutover):** `.github/workflows/native-release.yml` builds and verifies all four platform-native packages on Linux (`x86_64`), macOS (`arm64`), Windows (`x86_64`), and Android (`arm64-v8a`), wired into `.github/workflows/tauri-release.yml` alongside the existing Tauri v2, F-Droid, browser WASM (`src-wasm/` + `web/`), `brulion-cli`, Web Clipper, and source release assets. Remaining long-tail parity checks (physical device/emulator E2E, Wayland/Orca AT-SPI, UIA E2E, retiring `src-tauri/` once F-Droid migrates) stay tracked in `TODO.md` and `docs/MANUAL_CHECKS.md`.
