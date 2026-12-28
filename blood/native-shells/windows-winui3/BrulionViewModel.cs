@@ -35,6 +35,7 @@ public static class BrulionThemeTokens
 public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
 {
     private readonly BrulionSession _session;
+    private readonly bool _ownsRouter;
     private bool _disposed;
 
     private BrulionDestinationKind _activeDestinationKind = BrulionDestinationKind.Page;
@@ -63,6 +64,8 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
+    public BrulionHybridRouter? HybridRouter { get; }
+    public bool IsRustCryptoAttached => HybridRouter?.IsRustFfiLoaded ?? false;
     public BrulionTrayAndQuitCoordinator TrayAndQuit { get; }
     public BrulionWorkspaceDomainViewModel Domain { get; }
     public BrulionAuxiliaryDomainViewModel Auxiliary { get; }
@@ -76,8 +79,18 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
     public IReadOnlyList<BrulionShortcutDescriptor> Shortcuts => BrulionRegistries.Shortcuts;
 
     public BrulionViewModel(BrulionSession session)
+        : this(session, hybridRouter: null, ownsRouter: false)
+    {
+    }
+
+    public BrulionViewModel(
+        BrulionSession session,
+        BrulionHybridRouter? hybridRouter,
+        bool ownsRouter = false)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
+        HybridRouter = hybridRouter;
+        _ownsRouter = ownsRouter && hybridRouter is not null;
         TrayAndQuit = new BrulionTrayAndQuitCoordinator(_session);
         Domain = new BrulionWorkspaceDomainViewModel(_session);
         Auxiliary = new BrulionAuxiliaryDomainViewModel(_session);
@@ -88,6 +101,14 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
 
     public static BrulionViewModel CreateInMemory(BrulionPlatform platform = BrulionPlatform.Windows) =>
         new(BrulionSession.OpenMemory(platform));
+
+    public static BrulionViewModel CreateHybridInMemory(
+        BrulionPlatform platform = BrulionPlatform.Windows,
+        string? rustFfiLibPath = null) =>
+        new(
+            BrulionSession.OpenMemory(platform),
+            BrulionHybridRouter.TryOpenMemory(platform, rustFfiLibPath),
+            ownsRouter: true);
 
     public BrulionDestinationKind ActiveDestinationKind
     {
@@ -254,9 +275,11 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    public string CryptoTcbBannerText => CryptoTcbVerified
-        ? "E2EE & App Lock routed fail-closed to audited Rust FFI (contracts/brulion_ffi.h)."
-        : "Crypto TCB verification pending — encrypted note actions stay fail-closed.";
+    public string CryptoTcbBannerText => IsRustCryptoAttached
+        ? "E2EE & App Lock routed directly to audited Rust FFI (ABI v1)."
+        : CryptoTcbVerified
+            ? "E2EE & App Lock routed fail-closed to audited Rust FFI (contracts/brulion_ffi.h)."
+            : "Crypto TCB verification pending — encrypted note actions stay fail-closed.";
 
     public string LastFailClosedNotice
     {
@@ -486,8 +509,35 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         return ok;
     }
 
-    public BrulionRpcResponse CallRawRpc(string method, string paramsJson = "{}") =>
-        _session.RpcRaw(method, paramsJson);
+    public BrulionRpcResponse CallCryptoRpc(string method, string paramsJson = "{}")
+    {
+        if (!BrulionHybridRouter.IsRustCryptoMethod(method))
+        {
+            throw new ArgumentException(
+                $"Method '{method}' is not an encryption.* or lock.* crypto RPC.",
+                nameof(method));
+        }
+        if (HybridRouter is not null)
+        {
+            return HybridRouter.RouteCryptoRpc(method, paramsJson);
+        }
+        // Fail closed without hitting Blood when no hybrid router is attached.
+        string trimmed = method.Trim();
+        string msg =
+            $"RPC '{trimmed}' requires audited Rust brulion_platform_ffi (set {BrulionHybridRouter.RustFfiEnvVar}).";
+        return new BrulionRpcResponse(
+            BrulionStatus.RpcError,
+            $"{{\"code\":\"delegate_rust_ffi\",\"error_code\":\"delegate_rust_ffi\",\"message\":\"{EscapeJson(msg)}\"}}");
+    }
+
+    public BrulionRpcResponse CallRawRpc(string method, string paramsJson = "{}")
+    {
+        if (HybridRouter is not null && BrulionHybridRouter.IsRustCryptoMethod(method))
+        {
+            return HybridRouter.RouteCryptoRpc(method, paramsJson);
+        }
+        return _session.RpcRaw(method, paramsJson);
+    }
 
     public BrulionRpcResponse CallRawHost(string command, string paramsJson = "{}")
     {
@@ -551,6 +601,10 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
             return;
         }
         _disposed = true;
+        if (_ownsRouter)
+        {
+            HybridRouter?.Dispose();
+        }
         _session.Dispose();
     }
 

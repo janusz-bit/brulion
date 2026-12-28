@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text.Json;
 using Brulion.WinUI;
@@ -83,30 +84,163 @@ Require(
     BrulionRegistries.Shortcuts.Count == 5,
     "Expected 5 canonical keyboard accelerators (Ctrl+K, Ctrl+N, Ctrl+S, Ctrl+Shift+F, F11)");
 
-// 3. Live ViewModel + Polish UTF-8 round-trips + CRUD
+// 3. Live ViewModel + Polish UTF-8 round-trips + CRUD across Notes, Journal, Tasks, Habits,
+//    Flashcards, Gym, Bases, Graph, Canvas, Search, and Backups
 using var vm = BrulionViewModel.CreateInMemory(BrulionPlatform.Windows);
 const string polishNotePath = "Projekty/Łódź-Zażółć.md";
-const string polishContent = "# Zażółć gęślą jaźń\n- [ ] Zweryfikować mostek P/Invoke ąćęłńóśźż\n";
+const string polishLinkedNotePath = "Projekty/Gdańsk-Żółw.md";
+const string polishContent =
+    "---\nstatus: aktywny\n---\n# Zażółć gęślą jaźń\nZobacz [[Gdańsk-Żółw]] #łódź\n- [ ] Zweryfikować mostek P/Invoke ąćęłńóśźż\n";
 
 string vc = vm.CreateVault("/notatki-łódź-winui3");
 Require(vc.Contains("\"open\":true", StringComparison.Ordinal), $"vault.create failed: {vc}");
 
+// 3a. Notes CRUD
 string pc = vm.CreatePage(polishNotePath, polishContent);
 Require(pc.Contains("Łódź-Zażółć.md", StringComparison.Ordinal), $"page.create failed: {pc}");
+_ = vm.CreatePage(polishLinkedNotePath, "# Gdańsk Żółw\nPowiązane z [[Łódź-Zażółć]]\n");
 Require(vm.TreeJson.Contains("Łódź-Zażółć.md", StringComparison.Ordinal), "tree.list missing Polish page");
+Require(vm.TreeJson.Contains("Gdańsk-Żółw.md", StringComparison.Ordinal), "tree.list missing linked Polish page");
 
 string pr = vm.ReadPage(polishNotePath);
 Require(pr.Contains("ąćęłńóśźż", StringComparison.Ordinal), $"page.read lost Polish UTF-8: {pr}");
 
-string sq = vm.Search("Zażółć");
-Require(sq.Contains("Łódź-Zażółć.md", StringComparison.Ordinal), $"search.query missed Polish page: {sq}");
-
+_ = vm.ReadPage(polishNotePath);
 vm.EditorContent = polishContent + "\nDodatkowa linia: ćma, źrebię, łąka.";
 string saved = vm.SaveActivePage();
 Require(saved.Contains("Łódź-Zażółć.md", StringComparison.Ordinal), $"SaveActivePage failed: {saved}");
 
-string tt = vm.ToggleTask(polishNotePath, 1);
+// 3b. Search CRUD (Polish diacritics)
+string sq = vm.Search("Zażółć");
+Require(sq.Contains("Łódź-Zażółć.md", StringComparison.Ordinal), $"search.query missed Polish page: {sq}");
+string sqBody = vm.Search("źrebię");
+Require(sqBody.Contains("Łódź-Zażółć.md", StringComparison.Ordinal), $"search.query missed updated Polish body: {sqBody}");
+
+// 3c. Journal CRUD
+string jDay = vm.OpenJournal("2026-12-26");
+Require(jDay.Contains("2026-12-26", StringComparison.Ordinal), $"journal.dayPage failed: {jDay}");
+BrulionRpcResponse jCap = vm.CallRawRpc("journal.capture", "{\"text\":\"Kupić żółty miód w Łodzi ąćęłńóśźż\"}");
+Require(jCap.IsOk && jCap.Json.Contains("żółty miód", StringComparison.Ordinal), $"journal.capture lost Polish UTF-8: {jCap}");
+BrulionRpcResponse jList = vm.CallRawRpc("journal.list", "{}");
+Require(jList.IsOk && jList.Json.Contains("2026-12-26", StringComparison.Ordinal), $"journal.list missing journal day: {jList}");
+
+// 3d. Tasks CRUD
+BrulionRpcResponse tAdd = vm.CallRawRpc(
+    "tasks.add",
+    $"{{\"pageId\":\"{BrulionViewModel.EscapeJson(polishLinkedNotePath)}\",\"text\":\"Sprawdzić zażółć ąćęłńóśźż\"}}");
+Require(tAdd.IsOk && tAdd.Json.Contains("Sprawdzić zażółć", StringComparison.Ordinal), $"tasks.add failed: {tAdd}");
+ulong addedTaskLine;
+using (JsonDocument tDoc = JsonDocument.Parse(tAdd.Json))
+{
+    addedTaskLine = tDoc.RootElement.GetProperty("line_idx").GetUInt64();
+}
+string tt = vm.ToggleTask(polishLinkedNotePath, addedTaskLine);
 Require(tt.Contains("\"completed\":true", StringComparison.Ordinal), $"tasks.toggle did not complete task: {tt}");
+BrulionRpcResponse tList = vm.CallRawRpc("tasks.list", "{\"includeDone\":true}");
+Require(tList.IsOk && tList.Json.Contains("Sprawdzić zażółć ąćęłńóśźż", StringComparison.Ordinal), $"tasks.list missing Polish task: {tList}");
+
+// 3e. Habits CRUD (create -> log -> summary -> toggle -> update -> delete)
+BrulionRpcResponse hCreate = vm.CallRawRpc("habits.create", "{\"name\":\"Ćwiczenia Łódź\",\"schedule\":\"daily\"}");
+Require(hCreate.IsOk && hCreate.Json.Contains("Ćwiczenia Łódź", StringComparison.Ordinal), $"habits.create failed: {hCreate}");
+BrulionRpcResponse hLog = vm.CallRawRpc("habits.log", "{\"name\":\"Ćwiczenia Łódź\",\"date\":\"2026-12-26\",\"value\":\"20m\"}");
+Require(
+    hLog.IsOk
+        && hLog.Json.Contains("\"total_checks\":1", StringComparison.Ordinal)
+        && hLog.Json.Contains("\"longest_streak\":1", StringComparison.Ordinal),
+    $"habits.log check/streak mismatch: {hLog}");
+BrulionRpcResponse hSum = vm.CallRawRpc("habits.summary", "{}");
+Require(hSum.IsOk && hSum.Json.Contains("Ćwiczenia Łódź", StringComparison.Ordinal), $"habits.summary missing Polish habit: {hSum}");
+BrulionRpcResponse hTog = vm.CallRawRpc("habits.toggle", "{\"name\":\"Ćwiczenia Łódź\",\"date\":\"2026-12-26\"}");
+Require(
+    hTog.IsOk
+        && hTog.Json.Contains("\"total_checks\":0", StringComparison.Ordinal)
+        && hTog.Json.Contains("\"longest_streak\":0", StringComparison.Ordinal),
+    $"habits.toggle did not clear check: {hTog}");
+BrulionRpcResponse hUpd = vm.CallRawRpc("habits.update", "{\"name\":\"Ćwiczenia Łódź\",\"newName\":\"Czytanie żółwi\",\"schedule\":\"weekdays\"}");
+Require(hUpd.IsOk && hUpd.Json.Contains("Czytanie żółwi", StringComparison.Ordinal), $"habits.update failed: {hUpd}");
+BrulionRpcResponse hDel = vm.CallRawRpc("habits.delete", "{\"name\":\"Czytanie żółwi\"}");
+Require(hDel.IsOk, $"habits.delete failed: {hDel}");
+using (JsonDocument hDelDoc = JsonDocument.Parse(hDel.Json))
+{
+    Require(
+        hDelDoc.RootElement.GetProperty("summaries").GetArrayLength() == 0,
+        $"habits.delete did not remove habit from summaries: {hDel.Json}");
+}
+
+// 3f. Flashcards CRUD (note-backed Polish card -> due -> stats -> review)
+_ = vm.CreatePage("Fiszki/Łódź.md", "#fiszki/łódź\nCo znaczy zażółć? :: Polski pangram ąćęłńóśźż\n");
+BrulionRpcResponse fDue = vm.CallRawRpc("flashcards.due", "{}");
+Require(fDue.IsOk && fDue.Json.Contains("zażółć", StringComparison.Ordinal), $"flashcards.due missing Polish card: {fDue}");
+string cardId;
+using (JsonDocument fDoc = JsonDocument.Parse(fDue.Json))
+{
+    Require(fDoc.RootElement.GetArrayLength() >= 1, $"Expected >= 1 due card, got: {fDue.Json}");
+    cardId = fDoc.RootElement[0].GetProperty("id").GetString() ?? "";
+}
+Require(!string.IsNullOrEmpty(cardId), "flashcards.due returned empty card id");
+BrulionRpcResponse fStats = vm.CallRawRpc("flashcards.stats", "{}");
+Require(fStats.IsOk && fStats.Json.Contains("\"total\":1", StringComparison.Ordinal), $"flashcards.stats mismatch: {fStats}");
+BrulionRpcResponse fRev = vm.CallRawRpc("flashcards.review", $"{{\"cardId\":\"{BrulionViewModel.EscapeJson(cardId)}\",\"grade\":\"Good\"}}");
+Require(fRev.IsOk && fRev.Json.Contains("interval_days", StringComparison.Ordinal), $"flashcards.review failed: {fRev}");
+
+// 3g. Gym CRUD (startPlan -> logSet -> logWeight -> summary)
+BrulionRpcResponse gPlan = vm.CallRawRpc("gym.startPlan", "{\"plan\":\"Siłownia Łódź\",\"date\":\"2026-12-26\"}");
+Require(gPlan.IsOk && gPlan.Json.Contains("path", StringComparison.Ordinal), $"gym.startPlan failed: {gPlan}");
+BrulionRpcResponse gSet = vm.CallRawRpc("gym.logSet", "{\"exercise\":\"Przysiad żółw\",\"weightKg\":100.0,\"reps\":5,\"sets\":5,\"date\":\"2026-12-26\"}");
+Require(gSet.IsOk, $"gym.logSet failed: {gSet}");
+using (JsonDocument gSetDoc = JsonDocument.Parse(gSet.Json))
+{
+    Require(gSetDoc.RootElement.GetProperty("session_count").GetUInt64() >= 1UL, $"gym.logSet expected session_count >= 1: {gSet.Json}");
+}
+BrulionRpcResponse gWeight = vm.CallRawRpc("gym.logWeight", "{\"weightKg\":82.4,\"date\":\"2026-12-26\"}");
+Require(gWeight.IsOk && gWeight.Json.Contains("\"count\":1", StringComparison.Ordinal), $"gym.logWeight failed: {gWeight}");
+BrulionRpcResponse gSum = vm.CallRawRpc("gym.summary", "{}");
+Require(gSum.IsOk, $"gym.summary failed: {gSum}");
+using (JsonDocument gSumDoc = JsonDocument.Parse(gSum.Json))
+{
+    Require(gSumDoc.RootElement.GetProperty("session_count").GetUInt64() >= 1UL, $"gym.summary expected session_count >= 1: {gSum.Json}");
+}
+
+// 3h. Bases CRUD (save -> list -> evaluate -> saveCells)
+const string baseYaml = "views:\n  - type: table\n    name: Łódź\n    order:\n      - file.name\n      - status\n";
+BrulionRpcResponse bSave = vm.CallRawRpc(
+    "bases.save",
+    $"{{\"path\":\"projekty-łódź.base\",\"yaml\":\"{BrulionViewModel.EscapeJson(baseYaml)}\"}}");
+Require(bSave.IsOk && bSave.Json.Contains("\"view_count\":1", StringComparison.Ordinal), $"bases.save failed: {bSave}");
+BrulionRpcResponse bList = vm.CallRawRpc("bases.list", "{}");
+Require(bList.IsOk && bList.Json.Contains("projekty-łódź.base", StringComparison.Ordinal), $"bases.list missing Polish base: {bList}");
+BrulionRpcResponse bEval = vm.CallRawRpc("bases.evaluate", "{\"path\":\"projekty-łódź.base\"}");
+Require(bEval.IsOk && bEval.Json.Contains("rows", StringComparison.Ordinal), $"bases.evaluate failed: {bEval}");
+BrulionRpcResponse bCells = vm.CallRawRpc(
+    "bases.saveCells",
+    $"{{\"pageId\":\"{BrulionViewModel.EscapeJson(polishNotePath)}\",\"key\":\"status\",\"value\":\"gotowe-żółć\"}}");
+Require(bCells.IsOk && bCells.Json.Contains("gotowe-żółć", StringComparison.Ordinal), $"bases.saveCells lost Polish UTF-8: {bCells}");
+
+// 3i. Graph verification (linked Polish notes -> nodes & edges)
+BrulionRpcResponse gData = vm.CallRawRpc("graph.data", "{}");
+Require(
+    gData.IsOk
+        && gData.Json.Contains("Łódź-Zażółć", StringComparison.Ordinal)
+        && gData.Json.Contains("Gdańsk-Żółw", StringComparison.Ordinal)
+        && gData.Json.Contains("\"edges\":[{", StringComparison.Ordinal),
+    $"graph.data missing Polish nodes/edges: {gData}");
+
+// 3j. Canvas CRUD (save -> list -> read)
+const string canvasPayload = "{\"nodes\":[{\"id\":\"n1\",\"type\":\"text\",\"x\":0,\"y\":0,\"width\":220,\"height\":100,\"text\":\"Tablica Łódź ąćęłńóśźż\"}],\"edges\":[]}";
+BrulionRpcResponse cSave = vm.CallRawRpc(
+    "canvas.save",
+    $"{{\"path\":\"Tablica-Łódź.canvas\",\"json\":\"{BrulionViewModel.EscapeJson(canvasPayload)}\"}}");
+Require(cSave.IsOk, $"canvas.save failed: {cSave}");
+BrulionRpcResponse cList = vm.CallRawRpc("canvas.list", "{}");
+Require(cList.IsOk && cList.Json.Contains("Tablica-Łódź.canvas", StringComparison.Ordinal), $"canvas.list missing Polish canvas: {cList}");
+BrulionRpcResponse cRead = vm.CallRawRpc("canvas.read", "{\"path\":\"Tablica-Łódź.canvas\"}");
+Require(cRead.IsOk && cRead.Json.Contains("Tablica Łódź ąćęłńóśźż", StringComparison.Ordinal), $"canvas.read lost Polish UTF-8: {cRead}");
+
+// 3k. Backups CRUD (create -> list)
+BrulionRpcResponse bkpCreate = vm.Auxiliary.CreateBackup();
+Require(bkpCreate.IsOk && bkpCreate.Json.Contains("id", StringComparison.Ordinal), $"backups.create failed: {bkpCreate}");
+BrulionRpcResponse bkpList = vm.Auxiliary.ListBackups();
+Require(bkpList.IsOk && bkpList.Json.Length > 2, $"backups.list empty after create: {bkpList}");
 
 // 4. All 21 DestinationKind views navigated live against libbrulion_blood.so
 foreach (BrulionDestinationDescriptor dest in vm.Destinations)
@@ -350,20 +484,229 @@ Require(n3Coord.DismissReminder("rem-1").IsOk, "reminders_dismiss failed");
 BrulionRpcResponse remDismissed = n3Coord.GetNextDueReminder(900);
 Require(remDismissed.IsOk && remDismissed.ExtractResultJson() == "null", $"Dismissed reminder should not be due at 900: {remDismissed}");
 
-// 14. Fail-closed Rust Crypto TCB verification
+// 14. Real disk-backed vault persistence across session close & reopen (`BrulionSession.OpenDisk`)
+string tempRoot = Path.Combine(Path.GetTempPath(), $"brulion-winui3-disk-{Guid.NewGuid():N}");
+try
+{
+    string cfgDir = Path.Combine(tempRoot, "config");
+    string dataDir = Path.Combine(tempRoot, "data");
+    string vaultDir = Path.Combine(tempRoot, "sejf-łódź");
+    Directory.CreateDirectory(cfgDir);
+    Directory.CreateDirectory(dataDir);
+    Directory.CreateDirectory(vaultDir);
+
+    const string diskNotePath = "Projekty/Trwałość-Łódź.md";
+    const string diskNoteBody = "# Trwałość dyskowa\nZażółć gęślą jaźń ąćęłńóśźż\n- [ ] Sprawdzić ponowne otwarcie\n";
+
+    using (BrulionSession disk1 = BrulionSession.OpenDisk(cfgDir, dataDir, BrulionPlatform.Windows))
+    {
+        string dvc = disk1.Rpc("vault.create", $"{{\"path\":\"{BrulionViewModel.EscapeJson(vaultDir)}\"}}");
+        Require(dvc.Contains("\"open\":true", StringComparison.Ordinal), $"Disk vault.create failed: {dvc}");
+        string dpc = disk1.Rpc(
+            "page.create",
+            $"{{\"path\":\"{BrulionViewModel.EscapeJson(diskNotePath)}\",\"content\":\"{BrulionViewModel.EscapeJson(diskNoteBody)}\"}}");
+        Require(dpc.Contains("Trwałość-Łódź.md", StringComparison.Ordinal), $"Disk page.create failed: {dpc}");
+        Require(disk1.PersistenceRev() >= 1UL, "Disk persistence rev must advance after write");
+    }
+
+    using (BrulionSession disk2 = BrulionSession.OpenDisk(cfgDir, dataDir, BrulionPlatform.Windows))
+    {
+        string dvo = disk2.Rpc("vault.open", $"{{\"path\":\"{BrulionViewModel.EscapeJson(vaultDir)}\"}}");
+        Require(dvo.Contains("\"open\":true", StringComparison.Ordinal), $"Disk vault.open on reopen failed: {dvo}");
+        string dRead = disk2.Rpc("page.read", $"{{\"pageId\":\"{BrulionViewModel.EscapeJson(diskNotePath)}\"}}");
+        Require(dRead.Contains("Zażółć gęślą jaźń ąćęłńóśźż", StringComparison.Ordinal), $"Disk reopen lost Polish UTF-8: {dRead}");
+        string dSearch = disk2.Rpc("search.query", "{\"query\":\"ponowne\"}");
+        Require(dSearch.Contains("Trwałość-Łódź.md", StringComparison.Ordinal), $"Disk reopen search missed note: {dSearch}");
+    }
+}
+finally
+{
+    if (Directory.Exists(tempRoot))
+    {
+        Directory.Delete(tempRoot, recursive: true);
+    }
+}
+
+// 15. Fail-closed Rust Crypto TCB verification on raw Blood
 BrulionRpcResponse enc = vm.CallRawRpc("encryption.status", "{}");
 BrulionRpcResponse lck = vm.CallRawRpc("lock.status", "{}");
 Require(enc.IsDelegatedToRustFfi, $"encryption.status must fail closed with delegate_rust_ffi: {enc}");
 Require(lck.IsDelegatedToRustFfi, $"lock.status must fail closed with delegate_rust_ffi: {lck}");
 Require(vm.VerifyCryptoTcb() && vm.CryptoTcbVerified, "VerifyCryptoTcb() must pass for encryption.* & lock.*");
 
-// 15. Two-phase event polling & monotonic persistence revision
+// 16. BrulionHybridRouter classification, unattached fail-closed routing, and live Rust FFI round-trip
+Require(BrulionHybridRouter.CanonicalCryptoMethods.Count == 12, "Expected 12 canonical crypto RPC methods");
+foreach (string cryptoMethod in BrulionHybridRouter.CanonicalCryptoMethods)
+{
+    Require(BrulionHybridRouter.IsRustCryptoMethod(cryptoMethod), $"Crypto method not classified for Rust: {cryptoMethod}");
+    Require(BrulionHybridRouter.IsRustCryptoMethod($"  {cryptoMethod}  "), $"Whitespace-padded crypto method not classified: {cryptoMethod}");
+    Require(BrulionHybridRouter.IsRustCryptoMethod(cryptoMethod.ToUpperInvariant()), $"Uppercase crypto method not classified: {cryptoMethod}");
+}
+Require(BrulionHybridRouter.IsRustCryptoMethod("encryption.futureKeyRotation"), "Future encryption.* method must classify as Rust-routed");
+Require(BrulionHybridRouter.IsRustCryptoMethod("lock.futureBiometric"), "Future lock.* method must classify as Rust-routed");
+Require(!BrulionHybridRouter.IsRustCryptoMethod("page.read"), "page.read must not classify as crypto");
+Require(!BrulionHybridRouter.IsRustCryptoMethod("encryptionHelper.foo"), "encryptionHelper.foo must not classify as crypto");
+Require(!BrulionHybridRouter.IsRustCryptoMethod("locking.bar"), "locking.bar must not classify as crypto");
+Require(!BrulionHybridRouter.IsRustCryptoMethod(""), "empty method must not classify as crypto");
+
+// Unattached fail-closed router must NEVER touch Blood (proven with a disposed Blood session!).
+using BrulionSession disposedBlood = BrulionSession.OpenMemory(BrulionPlatform.Windows);
+disposedBlood.Dispose();
+using (BrulionHybridRouter unattached = BrulionHybridRouter.CreateFailClosed())
+{
+    Require(!unattached.IsRustFfiLoaded && unattached.RustAbiVersion is null, "Unattached router must report not loaded");
+    foreach (string cryptoMethod in BrulionHybridRouter.CanonicalCryptoMethods)
+    {
+        BrulionHybridRpcResult res = unattached.CallRpc(disposedBlood, cryptoMethod, "{}");
+        Require(res.Route == BrulionHybridRoute.FailClosedRustFfi, $"Unattached router misrouted {cryptoMethod}: {res.Route}");
+        Require(res.Response.IsDelegatedToRustFfi, $"Unattached router must fail closed with delegate_rust_ffi for {cryptoMethod}: {res.Response}");
+    }
+    BrulionHybridRpcResult bloodRoute = unattached.CallRpc(n3, "app.bootstrap", "{}");
+    Require(bloodRoute.Route == BrulionHybridRoute.Blood && bloodRoute.Response.IsOk, $"Non-crypto RPC must route to Blood: {bloodRoute}");
+}
+
+// Non-existent library path must fail honestly and stay fail-closed.
+using (BrulionHybridRouter badPathRouter = BrulionHybridRouter.TryOpenMemory(
+    BrulionPlatform.Windows,
+    "/nonexistent/brulion_platform_ffi_missing.so"))
+{
+    Require(!badPathRouter.IsRustFfiLoaded, "Missing Rust library must not report loaded");
+    Require(!string.IsNullOrWhiteSpace(badPathRouter.RustLoadError), "Missing Rust library must record honest RustLoadError");
+    BrulionRpcResponse badCrypto = badPathRouter.RouteCryptoRpc("lock.status", "{}");
+    Require(badCrypto.IsDelegatedToRustFfi, $"Missing Rust library must still fail closed: {badCrypto}");
+}
+
+// ViewModel optional hybrid integration (unattached fails closed without hitting Blood)
+using (var hybridVmFailClosed = new BrulionViewModel(n3, BrulionHybridRouter.CreateFailClosed(), ownsRouter: true))
+{
+    Require(!hybridVmFailClosed.IsRustCryptoAttached, "Fail-closed hybrid VM must report IsRustCryptoAttached=false");
+    BrulionRpcResponse vmCrypto = hybridVmFailClosed.CallCryptoRpc("encryption.status", "{}");
+    Require(vmCrypto.IsDelegatedToRustFfi, $"ViewModel.CallCryptoRpc must fail closed: {vmCrypto}");
+    BrulionRpcResponse vmRawCrypto = hybridVmFailClosed.CallRawRpc("lock.status", "{}");
+    Require(vmRawCrypto.IsDelegatedToRustFfi, $"ViewModel.CallRawRpc must fail closed for lock.status: {vmRawCrypto}");
+}
+
+// Live audited Rust FFI E2EE encrypt/lock/unlock + App Lock PIN round-trip when BRULION_RUST_FFI_LIB is set
+string? rustFfiEnv = Environment.GetEnvironmentVariable(BrulionHybridRouter.RustFfiEnvVar);
+bool rustRoundTripVerified = false;
+if (!string.IsNullOrWhiteSpace(rustFfiEnv))
+{
+    using var rustRouter = BrulionHybridRouter.TryOpenMemory(BrulionPlatform.Windows, rustFfiEnv);
+    Require(rustRouter.IsRustFfiLoaded, $"Failed to load {BrulionHybridRouter.RustFfiEnvVar}='{rustFfiEnv}': {rustRouter.RustLoadError}");
+    Require(rustRouter.RustAbiVersion == 1u, $"Expected Rust ABI version 1, got {rustRouter.RustAbiVersion}");
+
+    foreach (string cryptoMethod in BrulionHybridRouter.CanonicalCryptoMethods)
+    {
+        BrulionHybridRpcResult res = rustRouter.CallRpc(n3, cryptoMethod, "{}");
+        Require(res.Route == BrulionHybridRoute.RustCrypto, $"Loaded router must route {cryptoMethod} to RustCrypto, got {res.Route}");
+        Require(!res.Response.IsDelegatedToRustFfi, $"Loaded Rust FFI must not return delegate_rust_ffi for {cryptoMethod}: {res.Response}");
+    }
+
+    // The 12-method loop above invoked `lock.lock` on the Rust session (no PIN configured yet);
+    // unlock it explicitly before creating the vault for the E2EE round-trip.
+    BrulionRpcResponse preUnlock = rustRouter.RouteCryptoRpc("lock.unlock", "{\"passphrase\":\"\"}");
+    Require(preUnlock.IsOk, $"Rust pre-E2EE lock.unlock failed: {preUnlock}");
+
+    // Bootstrap vault + Polish UTF-8 note in audited Rust session for full E2EE round-trip
+    BrulionRpcResponse rv = rustRouter.CallRustSessionRaw(
+        "vault.create",
+        "{\"name\":\"rust-e2ee-łódź\",\"path\":\"/rust-e2ee-łódź\"}");
+    Require(rv.IsOk, $"Rust vault.create failed: {rv}");
+    const string secretBody = "# Sekret\nZażółć gęślą jaźń ąćęłńóśźż\n";
+    BrulionRpcResponse rp = rustRouter.CallRustSessionRaw(
+        "page.create",
+        "{\"title\":\"Łódź-Sekret\",\"folderId\":\"Tajne\"}");
+    Require(rp.IsOk, $"Rust page.create failed: {rp}");
+    string secretPageId;
+    using (JsonDocument rpDoc = JsonDocument.Parse(rp.Json))
+    {
+        secretPageId = rpDoc.RootElement.GetProperty("id").GetString() ?? "";
+    }
+    Require(!string.IsNullOrEmpty(secretPageId), $"Rust page.create returned empty id: {rp.Json}");
+    BrulionRpcResponse rw = rustRouter.CallRustSessionRaw(
+        "page.write",
+        $"{{\"pageId\":\"{BrulionViewModel.EscapeJson(secretPageId)}\",\"content\":\"{BrulionViewModel.EscapeJson(secretBody)}\"}}");
+    Require(rw.IsOk, $"Rust page.write failed: {rw}");
+
+    BrulionRpcResponse encNote = rustRouter.RouteCryptoRpc(
+        "encryption.encryptNote",
+        $"{{\"pageId\":\"{BrulionViewModel.EscapeJson(secretPageId)}\",\"password\":\"HasłoŁódź!42\",\"hint\":\"miasto\"}}");
+    Require(encNote.IsOk && encNote.Json.Contains(".mdenc", StringComparison.Ordinal), $"Rust encryption.encryptNote failed: {encNote}");
+    string encPath;
+    using (JsonDocument encDoc = JsonDocument.Parse(encNote.Json))
+    {
+        encPath = encDoc.RootElement.GetProperty("path").GetString() ?? "";
+    }
+    Require(encPath.EndsWith(".mdenc", StringComparison.Ordinal), $"Expected .mdenc path, got '{encPath}'");
+
+    BrulionRpcResponse lockNote = rustRouter.RouteCryptoRpc(
+        "encryption.lockNote",
+        $"{{\"pageId\":\"{BrulionViewModel.EscapeJson(encPath)}\"}}");
+    Require(lockNote.IsOk, $"Rust encryption.lockNote failed: {lockNote}");
+
+    BrulionRpcResponse encStatusLocked = rustRouter.RouteCryptoRpc(
+        "encryption.status",
+        $"{{\"pageId\":\"{BrulionViewModel.EscapeJson(encPath)}\"}}");
+    Require(
+        encStatusLocked.IsOk
+            && encStatusLocked.Json.Contains("\"isEncryptedNote\":true", StringComparison.Ordinal)
+            && encStatusLocked.Json.Contains("\"isUnlocked\":false", StringComparison.Ordinal),
+        $"Expected locked encrypted note status: {encStatusLocked}");
+
+    BrulionRpcResponse wrongPw = rustRouter.RouteCryptoRpc(
+        "encryption.unlockNote",
+        $"{{\"pageId\":\"{BrulionViewModel.EscapeJson(encPath)}\",\"password\":\"złe-hasło\"}}");
+    Require(
+        !wrongPw.IsOk || wrongPw.Json.Contains("\"ok\":false", StringComparison.Ordinal),
+        $"Wrong password must fail unlockNote: {wrongPw}");
+
+    BrulionRpcResponse rightPw = rustRouter.RouteCryptoRpc(
+        "encryption.unlockNote",
+        $"{{\"pageId\":\"{BrulionViewModel.EscapeJson(encPath)}\",\"password\":\"HasłoŁódź!42\"}}");
+    Require(
+        rightPw.IsOk && rightPw.Json.Contains("Zażółć gęślą jaźń ąćęłńóśźż", StringComparison.Ordinal),
+        $"Right password unlockNote lost Polish UTF-8: {rightPw}");
+
+    // App Lock PIN round-trip via audited Rust FFI
+    BrulionRpcResponse cfgLock = rustRouter.RouteCryptoRpc(
+        "lock.configure",
+        "{\"newPassphrase\":\"7391\",\"idleTimeoutMinutes\":5}");
+    Require(cfgLock.IsOk, $"Rust lock.configure failed: {cfgLock}");
+    BrulionRpcResponse doLock = rustRouter.RouteCryptoRpc("lock.lock", "{}");
+    Require(doLock.IsOk && doLock.Json.Contains("\"locked\":true", StringComparison.Ordinal), $"Rust lock.lock failed: {doLock}");
+    BrulionRpcResponse badPin = rustRouter.RouteCryptoRpc("lock.unlock", "{\"passphrase\":\"0000\"}");
+    Require(badPin.IsOk && badPin.Json.Contains("\"unlocked\":false", StringComparison.Ordinal), $"Wrong PIN must not unlock: {badPin}");
+    BrulionRpcResponse goodPin = rustRouter.RouteCryptoRpc("lock.unlock", "{\"passphrase\":\"7391\"}");
+    Require(goodPin.IsOk && goodPin.Json.Contains("\"unlocked\":true", StringComparison.Ordinal), $"Right PIN failed unlock: {goodPin}");
+
+    // Verify ViewModel banner reports attached Rust FFI honestly
+    using var hybridVmLive = new BrulionViewModel(n3, rustRouter, ownsRouter: false);
+    Require(hybridVmLive.IsRustCryptoAttached, "Live hybrid VM must report IsRustCryptoAttached=true");
+    Require(hybridVmLive.CryptoTcbBannerText.Contains("ABI v1", StringComparison.Ordinal), $"Unexpected live banner: {hybridVmLive.CryptoTcbBannerText}");
+
+    // Double-dispose safety & post-dispose guard on router
+    rustRouter.Dispose();
+    rustRouter.Dispose();
+    bool routerThrewDisposed = false;
+    try
+    {
+        _ = rustRouter.RouteCryptoRpc("lock.status", "{}");
+    }
+    catch (ObjectDisposedException)
+    {
+        routerThrewDisposed = true;
+    }
+    Require(routerThrewDisposed, "Disposed BrulionHybridRouter must throw ObjectDisposedException");
+    rustRoundTripVerified = true;
+}
+
+// 17. Two-phase event polling & monotonic persistence revision
 string eventsJson = vm.PollEvents();
 Require(eventsJson.StartsWith("[", StringComparison.Ordinal), $"pollEvents must return JSON array: {eventsJson}");
 Require(vm.PersistenceRev >= 1UL, $"Expected persistenceRev >= 1, got {vm.PersistenceRev}");
 using (JsonDocument _ = JsonDocument.Parse(eventsJson)) { }
 
-// 16. Double-dispose safety & post-dispose guard
+// 18. Double-dispose safety & post-dispose guard on BrulionSession
 n3.Dispose();
 n3.Dispose();
 bool threwDisposed = false;
@@ -385,4 +728,5 @@ Console.WriteLine(
     $"dests={BrulionRegistries.Destinations.Count} aux={BrulionRegistries.AuxiliaryViews.Count} " +
     $"settings={BrulionRegistries.SettingsSections.Count} rev={vm.PersistenceRev} " +
     $"eventsBytes={eventsJson.Length} cryptoTcb=delegate_rust_ffi " +
-    $"hostCall=host_tls_required+host_runtime_required i18n='23 zadania' trayLockRedacted=true)");
+    $"rustFfiRoundTrip={(rustRoundTripVerified ? "LIVE_OK" : "skipped_unset")} " +
+    $"diskPersistence=OK hostCall=host_tls_required+host_runtime_required i18n='23 zadania' trayLockRedacted=true)");
