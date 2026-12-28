@@ -18,7 +18,7 @@ public sealed partial class MainWindow : Window
 
     public MainWindow()
     {
-        ViewModel = BrulionViewModel.CreateInMemory(BrulionPlatform.Windows);
+        ViewModel = BrulionViewModel.CreateHybridInMemory(BrulionPlatform.Windows);
         ViewModel.CreateVault("/brulion-winui3");
         ViewModel.CreatePage(
             "Welcome.md",

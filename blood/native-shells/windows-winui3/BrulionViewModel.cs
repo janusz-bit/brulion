@@ -66,6 +66,7 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
 
     public BrulionHybridRouter? HybridRouter { get; }
     public bool IsRustCryptoAttached => HybridRouter?.IsRustFfiLoaded ?? false;
+    public bool IsRustHostEffectAttached => HybridRouter?.IsHostEffectAttached ?? false;
     public BrulionTrayAndQuitCoordinator TrayAndQuit { get; }
     public BrulionWorkspaceDomainViewModel Domain { get; }
     public BrulionAuxiliaryDomainViewModel Auxiliary { get; }
@@ -276,7 +277,9 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
     }
 
     public string CryptoTcbBannerText => IsRustCryptoAttached
-        ? "E2EE & App Lock routed directly to audited Rust FFI (ABI v1)."
+        ? IsRustHostEffectAttached
+            ? "E2EE, App Lock & native HostEffects routed directly to audited Rust FFI (ABI v1)."
+            : "E2EE & App Lock routed directly to audited Rust FFI (ABI v1)."
         : CryptoTcbVerified
             ? "E2EE & App Lock routed fail-closed to audited Rust FFI (contracts/brulion_ffi.h)."
             : "Crypto TCB verification pending — encrypted note actions stay fail-closed.";
@@ -543,6 +546,20 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
     {
         BrulionRpcResponse resp = _session.HostCallRaw(command, paramsJson);
         RecordFailClosedIfAny(command, resp);
+        return resp;
+    }
+
+    public BrulionRpcResponse CallHostEffect(string effectKind, string payloadJson = "{}")
+    {
+        if (string.IsNullOrWhiteSpace(effectKind))
+        {
+            throw new ArgumentException("Host effect kind must be non-empty.", nameof(effectKind));
+        }
+        string trimmed = effectKind.Trim();
+        BrulionRpcResponse resp = HybridRouter is not null
+            ? HybridRouter.ExecuteHostEffect(trimmed, payloadJson)
+            : BrulionHybridRouter.FailClosedHostEffectResponse(trimmed, loadError: null);
+        RecordFailClosedIfAny(trimmed, resp);
         return resp;
     }
 

@@ -1,32 +1,39 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Brulion.WinUI;
 
-/// <summary>Backend route selected by <see cref="BrulionHybridRouter"/> for one RPC call.</summary>
+/// <summary>Backend route selected by <see cref="BrulionHybridRouter"/> for one RPC or host-effect call.</summary>
 public enum BrulionHybridRoute
 {
     Blood = 0,
     RustCrypto = 1,
     FailClosedRustFfi = 2,
+    RustHostEffect = 3,
 }
 
-/// <summary>Paired routing decision and RPC response returned by <see cref="BrulionHybridRouter.CallRpc"/>.</summary>
+/// <summary>Paired routing decision and RPC response returned by <see cref="BrulionHybridRouter"/>.</summary>
 public readonly record struct BrulionHybridRpcResult(BrulionHybridRoute Route, BrulionRpcResponse Response);
 
 /// <summary>
 /// Dynamic dual-backend router pairing Blood <c>brulion_blood</c> with audited Rust
-/// <c>brulion_platform_ffi</c> (loaded via <c>BRULION_RUST_FFI_LIB</c> or an explicit path).
+/// <c>brulion_platform_ffi</c> (loaded via explicit path, <c>BRULION_RUST_FFI_LIB</c>, or
+/// auto-discovered beside <see cref="AppContext.BaseDirectory"/>).
 ///
 /// Security contract:
 /// <list type="bullet">
 ///   <item>ALL 12 canonical <c>encryption.*</c> and <c>lock.*</c> RPCs — and any future method
 ///   in those namespaces — are routed strictly to audited Rust <c>brulion_session_rpc_call</c>
 ///   when loaded, freeing <c>BrulionBytes</c> unconditionally in <c>finally</c>.</item>
-///   <item>When Rust FFI is unattached or fails ABI verification, crypto RPCs stay strictly
-///   fail-closed with <c>delegate_rust_ffi</c> and are NEVER sent to Blood.</item>
+///   <item>Audited native <c>HostEffect</c> operations are routed through
+///   <c>brulion_session_host_effect</c> when loaded, freeing <c>BrulionBytes</c>
+///   unconditionally in <c>finally</c>.</item>
+///   <item>When Rust FFI is unattached or fails ABI/export verification, crypto RPCs return
+///   <c>delegate_rust_ffi</c> and host effects fail closed with their boundary code — never
+///   silently falling back to stubs or Blood.</item>
 ///   <item>All marshaling uses pinned <see cref="GCHandle"/> slices and typed unmanaged
 ///   <c>Cdecl</c> delegates so <c>AllowUnsafeBlocks</c> is not required.</item>
 /// </list>
@@ -36,6 +43,11 @@ public sealed class BrulionHybridRouter : IDisposable
     public const string RustFfiEnvVar = "BRULION_RUST_FFI_LIB";
     public const uint ExpectedRustAbiVersion = 1u;
     private const int MaxResponseBytes = 32 * 1024 * 1024;
+
+    public static string DefaultRustFfiFileName =>
+        OperatingSystem.IsWindows() ? "brulion_platform_ffi.dll"
+        : OperatingSystem.IsMacOS() ? "libbrulion_platform_ffi.dylib"
+        : "libbrulion_platform_ffi.so";
 
     public static readonly IReadOnlyList<string> CanonicalCryptoMethods =
     [
@@ -51,6 +63,20 @@ public sealed class BrulionHybridRouter : IDisposable
         "lock.lock",
         "lock.configure",
         "lock.activity",
+    ];
+
+    public static readonly IReadOnlyList<string> CanonicalHostEffectKinds =
+    [
+        "host_sandbox_vm_required",
+        "host_pdf_codec_required",
+        "host_image_codec_required",
+        "host_tls_required",
+        "host_process_runtime_required",
+        "host_os_adapter_required",
+        "host_pty_required",
+        "host_stt_runtime_required",
+        "host_llm_provider_required",
+        "delegate_rust_ffi",
     ];
 
     /// <summary>Exact C11 layout of <c>struct BrulionBytes</c> from <c>contracts/brulion_ffi.h</c>.</summary>
@@ -92,15 +118,26 @@ public sealed class BrulionHybridRouter : IDisposable
         nuint paramsLen,
         out BrulionBytes outResponseJson);
 
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate uint SessionHostEffectDelegate(
+        nint session,
+        nint effectKindPtr,
+        nuint effectKindLen,
+        nint payloadPtr,
+        nuint payloadLen,
+        out BrulionBytes outResponseJson);
+
     private readonly object _gate = new();
     private nint _libHandle;
     private nint _sessionPtr;
     private BytesFreeDelegate? _bytesFree;
     private SessionFreeDelegate? _sessionFree;
     private SessionRpcCallDelegate? _sessionRpcCall;
+    private SessionHostEffectDelegate? _sessionHostEffect;
     private bool _disposed;
 
     public bool IsRustFfiLoaded { get; private set; }
+    public bool IsHostEffectAttached { get; private set; }
     public uint? RustAbiVersion { get; private set; }
     public string? LoadedLibraryPath { get; private set; }
     public string? RustLoadError { get; private set; }
@@ -113,7 +150,8 @@ public sealed class BrulionHybridRouter : IDisposable
         string? loadError,
         BytesFreeDelegate? bytesFree,
         SessionFreeDelegate? sessionFree,
-        SessionRpcCallDelegate? sessionRpcCall)
+        SessionRpcCallDelegate? sessionRpcCall,
+        SessionHostEffectDelegate? sessionHostEffect)
     {
         _libHandle = libHandle;
         _sessionPtr = sessionPtr;
@@ -123,21 +161,24 @@ public sealed class BrulionHybridRouter : IDisposable
         _bytesFree = bytesFree;
         _sessionFree = sessionFree;
         _sessionRpcCall = sessionRpcCall;
+        _sessionHostEffect = sessionHostEffect;
         IsRustFfiLoaded = libHandle != nint.Zero
             && sessionPtr != nint.Zero
             && bytesFree is not null
             && sessionFree is not null
             && sessionRpcCall is not null;
+        IsHostEffectAttached = IsRustFfiLoaded && sessionHostEffect is not null;
     }
 
     ~BrulionHybridRouter() => DisposeInternal();
 
     /// <summary>
     /// Creates an unattached fail-closed router that never loads any native Rust library.
-    /// Every crypto RPC returns <c>delegate_rust_ffi</c> without calling Blood.
+    /// Every crypto RPC returns <c>delegate_rust_ffi</c> and every host effect fails closed
+    /// without calling Blood.
     /// </summary>
     public static BrulionHybridRouter CreateFailClosed(string? reason = null) =>
-        new(nint.Zero, nint.Zero, null, null, reason, null, null, null);
+        new(nint.Zero, nint.Zero, null, null, reason, null, null, null, null);
 
     /// <summary>
     /// Attempts to load audited Rust <c>brulion_platform_ffi</c> from <paramref name="rustFfiLibPath"/>
@@ -265,6 +306,72 @@ public sealed class BrulionHybridRouter : IDisposable
     }
 
     /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="effectKind"/> matches one of the
+    /// canonical host-effect boundaries documented in <c>contracts/brulion_ffi.h</c>.
+    /// </summary>
+    public static bool IsCanonicalHostEffectKind(string? effectKind)
+    {
+        if (string.IsNullOrWhiteSpace(effectKind))
+        {
+            return false;
+        }
+        string trimmed = effectKind.Trim();
+        for (int i = 0; i < CanonicalHostEffectKinds.Count; i++)
+        {
+            if (string.Equals(CanonicalHostEffectKinds[i], trimmed, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Executes one audited native <c>HostEffect</c> via <c>brulion_session_host_effect</c>,
+    /// or fails closed honestly when Rust FFI (or the host-effect export) is unattached.
+    /// </summary>
+    public BrulionRpcResponse ExecuteHostEffect(string effectKind, string payloadJson = "{}") =>
+        CallHostEffect(effectKind, payloadJson).Response;
+
+    /// <summary>
+    /// Dispatches one native <c>HostEffect</c> and returns both the selected route and response.
+    /// Never silently falls back to stubs or Blood when Rust FFI is unattached.
+    /// </summary>
+    public BrulionHybridRpcResult CallHostEffect(string effectKind, string payloadJson = "{}")
+    {
+        if (string.IsNullOrWhiteSpace(effectKind))
+        {
+            throw new ArgumentException("Host effect kind must be non-empty.", nameof(effectKind));
+        }
+
+        string trimmed = effectKind.Trim();
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                throw new ObjectDisposedException(nameof(BrulionHybridRouter));
+            }
+            if (!IsRustFfiLoaded)
+            {
+                return new BrulionHybridRpcResult(
+                    BrulionHybridRoute.FailClosedRustFfi,
+                    FailClosedHostEffectResponse(trimmed, RustLoadError));
+            }
+            if (_sessionHostEffect is null)
+            {
+                return new BrulionHybridRpcResult(
+                    BrulionHybridRoute.FailClosedRustFfi,
+                    FailClosedHostEffectResponse(
+                        trimmed,
+                        "loaded brulion_platform_ffi is missing brulion_session_host_effect export"));
+            }
+            return new BrulionHybridRpcResult(
+                BrulionHybridRoute.RustHostEffect,
+                InvokeRustHostEffectLocked(trimmed, payloadJson));
+        }
+    }
+
+    /// <summary>
     /// Internal test hook to dispatch any RPC directly on the attached Rust FFI session
     /// (for example, opening a Rust vault before running a live E2EE round-trip test).
     /// Fails closed when unattached.
@@ -307,6 +414,7 @@ public sealed class BrulionHybridRouter : IDisposable
             }
             _disposed = true;
             IsRustFfiLoaded = false;
+            IsHostEffectAttached = false;
 
             nint sess = _sessionPtr;
             _sessionPtr = nint.Zero;
@@ -319,6 +427,7 @@ public sealed class BrulionHybridRouter : IDisposable
             _bytesFree = null;
             _sessionFree = null;
             _sessionRpcCall = null;
+            _sessionHostEffect = null;
             LoadedLibraryPath = null;
             RustAbiVersion = null;
 
@@ -370,6 +479,45 @@ public sealed class BrulionHybridRouter : IDisposable
         }
     }
 
+    private BrulionRpcResponse InvokeRustHostEffectLocked(string effectKind, string payloadJson)
+    {
+        BytesFreeDelegate bytesFree = _bytesFree!;
+        SessionHostEffectDelegate hostEffect = _sessionHostEffect!;
+
+        byte[] kindBytes = Encoding.UTF8.GetBytes(effectKind);
+        byte[] payloadBytes = Encoding.UTF8.GetBytes(string.IsNullOrEmpty(payloadJson) ? "{}" : payloadJson);
+
+        GCHandle kindHandle = GCHandle.Alloc(kindBytes, GCHandleType.Pinned);
+        GCHandle payloadHandle = GCHandle.Alloc(payloadBytes, GCHandleType.Pinned);
+        BrulionBytes outBytes = default;
+        try
+        {
+            uint rawStatus = hostEffect(
+                _sessionPtr,
+                kindHandle.AddrOfPinnedObject(),
+                (nuint)kindBytes.Length,
+                payloadHandle.AddrOfPinnedObject(),
+                (nuint)payloadBytes.Length,
+                out outBytes);
+
+            BrulionStatus status = MapRustStatus(rawStatus);
+            string payload = ReadBrulionBytes(outBytes);
+            return new BrulionRpcResponse(status, payload);
+        }
+        finally
+        {
+            bytesFree(outBytes);
+            if (payloadHandle.IsAllocated)
+            {
+                payloadHandle.Free();
+            }
+            if (kindHandle.IsAllocated)
+            {
+                kindHandle.Free();
+            }
+        }
+    }
+
     private static string ReadBrulionBytes(BrulionBytes bytes)
     {
         if (bytes.Ptr == nint.Zero || bytes.Len == 0)
@@ -399,15 +547,42 @@ public sealed class BrulionHybridRouter : IDisposable
         _ => BrulionStatus.InternalError,
     };
 
-    private static string? ResolveTargetPath(string? explicitPath)
+    /// <summary>
+    /// Resolves the audited Rust FFI library path using explicit override,
+    /// <c>BRULION_RUST_FFI_LIB</c>, or auto-discovery beside <see cref="AppContext.BaseDirectory"/>.
+    /// </summary>
+    public static string? ResolveLibraryPath(string? explicitPath = null) =>
+        ResolveLibraryPath(
+            explicitPath,
+            Environment.GetEnvironmentVariable(RustFfiEnvVar),
+            AppContext.BaseDirectory);
+
+    internal static string? ResolveLibraryPath(
+        string? explicitPath,
+        string? envPath,
+        string? baseDirectory)
     {
         if (!string.IsNullOrWhiteSpace(explicitPath))
         {
             return explicitPath.Trim();
         }
-        string? envPath = Environment.GetEnvironmentVariable(RustFfiEnvVar);
-        return string.IsNullOrWhiteSpace(envPath) ? null : envPath.Trim();
+        if (!string.IsNullOrWhiteSpace(envPath))
+        {
+            return envPath.Trim();
+        }
+        if (!string.IsNullOrWhiteSpace(baseDirectory))
+        {
+            string candidate = Path.Combine(baseDirectory, DefaultRustFfiFileName);
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+        return null;
     }
+
+    private static string? ResolveTargetPath(string? explicitPath) =>
+        ResolveLibraryPath(explicitPath);
 
     private static (uint Status, nint Session) CallSessionNewDisk(
         SessionNewDiskDelegate newDisk,
@@ -464,6 +639,8 @@ public sealed class BrulionHybridRouter : IDisposable
             return CreateFailClosed($"Library '{libraryPath}' is missing one or more required brulion_platform_ffi exports.");
         }
 
+        _ = TryBindExport(libHandle, "brulion_session_host_effect", out SessionHostEffectDelegate? hostEffectFn);
+
         uint abi = abiVersionFn!();
         if (abi != ExpectedRustAbiVersion)
         {
@@ -491,7 +668,8 @@ public sealed class BrulionHybridRouter : IDisposable
             null,
             bytesFreeFn,
             sessionFreeFn,
-            rpcCallFn);
+            rpcCallFn,
+            hostEffectFn);
     }
 
     private static bool TryBindExport<TDelegate>(nint libHandle, string exportName, out TDelegate? fn)
@@ -510,10 +688,22 @@ public sealed class BrulionHybridRouter : IDisposable
     {
         string trimmed = string.IsNullOrWhiteSpace(method) ? "<empty>" : method.Trim();
         string detail = string.IsNullOrWhiteSpace(loadError)
-            ? $"RPC '{trimmed}' requires audited Rust brulion_platform_ffi (set {RustFfiEnvVar})."
+            ? $"RPC '{trimmed}' requires audited Rust brulion_platform_ffi (set {RustFfiEnvVar} or place {DefaultRustFfiFileName} beside the executable)."
             : $"RPC '{trimmed}' requires audited Rust brulion_platform_ffi ({loadError}).";
         string json =
             $"{{\"code\":\"delegate_rust_ffi\",\"error_code\":\"delegate_rust_ffi\",\"message\":\"{BrulionViewModel.EscapeJson(detail)}\"}}";
+        return new BrulionRpcResponse(BrulionStatus.RpcError, json);
+    }
+
+    internal static BrulionRpcResponse FailClosedHostEffectResponse(string effectKind, string? loadError)
+    {
+        string trimmed = string.IsNullOrWhiteSpace(effectKind) ? "<empty>" : effectKind.Trim();
+        string detail = string.IsNullOrWhiteSpace(loadError)
+            ? $"Host effect '{trimmed}' requires audited Rust brulion_platform_ffi (set {RustFfiEnvVar} or place {DefaultRustFfiFileName} beside the executable)."
+            : $"Host effect '{trimmed}' requires audited Rust brulion_platform_ffi ({loadError}).";
+        string code = BrulionViewModel.EscapeJson(trimmed);
+        string json =
+            $"{{\"code\":\"{code}\",\"error_code\":\"{code}\",\"message\":\"{BrulionViewModel.EscapeJson(detail)}\"}}";
         return new BrulionRpcResponse(BrulionStatus.RpcError, json);
     }
 }

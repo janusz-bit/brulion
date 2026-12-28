@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Application
+    x:Class="Brulion.WinUI.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+            </ResourceDictionary.MergedDictionaries>
+            <!-- Normative Nocny 2 tokens (contracts/design-tokens.v1.json) -->
+            <SolidColorBrush x:Key="BrulionBgBrush" Color="#FF000000" />
+            <SolidColorBrush x:Key="BrulionBgRailBrush" Color="#FF08080A" />
+            <SolidColorBrush x:Key="BrulionBgPaneBrush" Color="#FF0E0E11" />
+            <SolidColorBrush x:Key="BrulionFgBrush" Color="#FFEDEDF0" />
+            <SolidColorBrush x:Key="BrulionAccentBrush" Color="#FFFF7A66" />
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>
