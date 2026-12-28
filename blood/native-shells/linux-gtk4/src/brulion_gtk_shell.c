@@ -780,6 +780,7 @@ void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
 
     app->window = ADW_APPLICATION_WINDOW(adw_application_window_new(GTK_APPLICATION(adw_app)));
     gtk_window_set_title(GTK_WINDOW(app->window), "Brulion");
+    gtk_widget_set_size_request(GTK_WIDGET(app->window), 360, 480);
     gtk_window_set_default_size(GTK_WINDOW(app->window), 1320, 840);
     gtk_widget_add_css_class(GTK_WIDGET(app->window), "brulion-window");
     brulion_shell_set_a11y(GTK_WIDGET(app->window), "Brulion Desktop", "Native GTK4 and Libadwaita shell over Blood C11 ABI");
@@ -834,6 +835,9 @@ void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
     /* 2. AdwNavigationSplitView (Page Tree + Content Stack) */
     app->nav_split = ADW_NAVIGATION_SPLIT_VIEW(adw_navigation_split_view_new());
     gtk_widget_set_hexpand(GTK_WIDGET(app->nav_split), TRUE);
+    adw_navigation_split_view_set_min_sidebar_width(app->nav_split, 180.0);
+    adw_navigation_split_view_set_max_sidebar_width(app->nav_split, 280.0);
+    adw_navigation_split_view_set_show_content(app->nav_split, TRUE);
 
     GtkWidget *tree_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_widget_add_css_class(tree_box, "brulion-tree");
@@ -857,6 +861,7 @@ void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
     /* 3. Content toolbar + Banners + 21-view GtkStack + Right Inspector */
     app->inspector_split = ADW_OVERLAY_SPLIT_VIEW(adw_overlay_split_view_new());
     adw_overlay_split_view_set_sidebar_position(app->inspector_split, GTK_PACK_END);
+    adw_overlay_split_view_set_collapsed(app->inspector_split, TRUE);
     adw_overlay_split_view_set_show_sidebar(app->inspector_split, FALSE);
 
     GtkWidget *content_toolbar = adw_toolbar_view_new();
@@ -945,11 +950,22 @@ void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
     gtk_widget_add_css_class(app->statusbar, "brulion-statusbar");
     app->status_label = GTK_LABEL(gtk_label_new("Initializing Brulion Blood C-ABI…"));
     gtk_label_set_xalign(app->status_label, 0.0f);
+    gtk_label_set_ellipsize(app->status_label, PANGO_ELLIPSIZE_END);
+    gtk_widget_set_hexpand(GTK_WIDGET(app->status_label), TRUE);
     gtk_box_append(GTK_BOX(app->statusbar), GTK_WIDGET(app->status_label));
 
     gtk_box_append(GTK_BOX(app->window_root), workspace_hbox);
     gtk_box_append(GTK_BOX(app->window_root), app->statusbar);
     adw_application_window_set_content(app->window, app->window_root);
+
+    /* Responsive mobile breakpoint: collapse page tree split view below 680sp (e.g. 412x915) */
+    AdwBreakpoint *compact_bp = adw_breakpoint_new(adw_breakpoint_condition_parse("max-width: 680sp"));
+    GValue collapsed_val = G_VALUE_INIT;
+    g_value_init(&collapsed_val, G_TYPE_BOOLEAN);
+    g_value_set_boolean(&collapsed_val, TRUE);
+    adw_breakpoint_add_setter(compact_bp, G_OBJECT(app->nav_split), "collapsed", &collapsed_val);
+    g_value_unset(&collapsed_val);
+    adw_application_window_add_breakpoint(app->window, compact_bp);
 
     /* Bootstrap live Blood session & verify fail-closed Rust Crypto TCB */
     if (brulion_gtk_controller_open_memory(&app->ctrl) == BRULION_BLOOD_STATUS_OK) {
@@ -975,7 +991,15 @@ void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
         bool tcb_ok = brulion_gtk_controller_verify_crypto_tcb(&app->ctrl, &tcb_detail);
         if (tcb_ok) {
             gtk_widget_add_css_class(GTK_WIDGET(app->tcb_banner), "tcb-verified");
-            brulion_shell_append_log(app, "Crypto TCB verified fail-closed (delegate_rust_ffi)");
+            if (brulion_gtk_controller_rust_ffi_attached(&app->ctrl)) {
+                adw_banner_set_title(
+                    app->tcb_banner,
+                    "Audited Rust FFI active: encryption.* & lock.* routed to libbrulion_platform_ffi (raw Blood fails closed)"
+                );
+                brulion_shell_append_log(app, "Hybrid TCB active: Rust FFI attached, raw Blood fails closed (delegate_rust_ffi)");
+            } else {
+                brulion_shell_append_log(app, "Crypto TCB verified fail-closed (delegate_rust_ffi)");
+            }
         }
         brulion_rpc_result_free(&tcb_detail);
 

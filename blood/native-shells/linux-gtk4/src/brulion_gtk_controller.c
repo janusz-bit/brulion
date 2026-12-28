@@ -2,8 +2,13 @@
  * Brulion Linux GTK4 / Libadwaita Native Shell — C11 Controller Implementation
  */
 
+#if !defined(_POSIX_C_SOURCE) && !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "brulion_gtk_controller.h"
 
+#include <dlfcn.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +19,51 @@
 #define BRULION_RPC_INITIAL_CAP ((size_t)65536u)
 #define BRULION_RPC_MAX_CAP ((size_t)(32u * 1024u * 1024u))
 #define BRULION_TWO_PHASE_MAX_ATTEMPTS 4u
+#define BRULION_RUST_FFI_EXPECTED_ABI_VERSION 1u
+
+/* Exact C11 mirror of `contracts/brulion_ffi.h` types for dynamic `dlopen`/`dlsym` loading. */
+typedef struct BrulionRustBytes {
+    uint8_t *ptr;
+    size_t len;
+    size_t cap;
+} BrulionRustBytes;
+
+typedef struct BrulionRustSession BrulionRustSession;
+
+typedef uint32_t (*BrulionRustAbiVersionFn)(void);
+typedef void (*BrulionRustBytesFreeFn)(BrulionRustBytes bytes);
+typedef uint32_t (*BrulionRustSessionNewFn)(
+    const uint8_t *config_dir_ptr,
+    size_t config_dir_len,
+    const uint8_t *data_dir_ptr,
+    size_t data_dir_len,
+    uint32_t platform,
+    BrulionRustSession **out_session
+);
+typedef uint32_t (*BrulionRustSessionNewMemoryFn)(
+    uint32_t platform,
+    BrulionRustSession **out_session
+);
+typedef void (*BrulionRustSessionFreeFn)(BrulionRustSession *session);
+typedef uint32_t (*BrulionRustSessionRpcCallFn)(
+    BrulionRustSession *session,
+    const uint8_t *method_ptr,
+    size_t method_len,
+    const uint8_t *params_json_ptr,
+    size_t params_json_len,
+    BrulionRustBytes *out_response_json
+);
+
+typedef struct BrulionRustFfiState {
+    void *dl_handle;
+    BrulionRustSession *session;
+    BrulionRustAbiVersionFn abi_version;
+    BrulionRustBytesFreeFn bytes_free;
+    BrulionRustSessionNewFn session_new;
+    BrulionRustSessionNewMemoryFn session_new_memory;
+    BrulionRustSessionFreeFn session_free;
+    BrulionRustSessionRpcCallFn session_rpc_call;
+} BrulionRustFfiState;
 
 /* Canonical 21 `DestinationKind` descriptors matching `web/src/rpc/protocol.generated.ts`. */
 static const BrulionDestinationSpec kDestinations[BRULION_DESTINATION_COUNT] = {
@@ -857,6 +907,324 @@ static void record_if_fail_closed(
     }
 }
 
+bool brulion_gtk_is_crypto_or_lock_rpc(const char *method) {
+    if (method == NULL) {
+        return false;
+    }
+    return strncmp(method, "encryption.", 11u) == 0 || strncmp(method, "lock.", 5u) == 0;
+}
+
+bool brulion_gtk_controller_rust_ffi_attached(const BrulionGtkController *ctrl) {
+    if (ctrl == NULL || !ctrl->rust_ffi_attached || ctrl->rust_ffi == NULL) {
+        return false;
+    }
+    const BrulionRustFfiState *st = (const BrulionRustFfiState *)ctrl->rust_ffi;
+    return st->dl_handle != NULL && st->session != NULL && st->session_rpc_call != NULL;
+}
+
+/* Strict ISO C11 / -Wpedantic-safe symbol extraction from POSIX `dlsym` via `memcpy`. */
+static bool load_rust_sym(void *dl_handle, const char *name, void *out_fn_ptr, size_t fn_size) {
+    if (dl_handle == NULL || name == NULL || out_fn_ptr == NULL || fn_size != sizeof(void *)) {
+        return false;
+    }
+    void *sym = dlsym(dl_handle, name);
+    if (sym == NULL) {
+        return false;
+    }
+    memcpy(out_fn_ptr, &sym, sizeof(void *));
+    return true;
+}
+
+static bool json_has_bool_true(const char *json, const char *key) {
+    if (json == NULL || key == NULL) {
+        return false;
+    }
+    size_t key_len = strlen(key);
+    const char *p = json;
+    while (*p != '\0') {
+        const char *q = strchr(p, '"');
+        if (q == NULL) {
+            return false;
+        }
+        q++;
+        if (strncmp(q, key, key_len) == 0 && q[key_len] == '"') {
+            const char *colon = q + key_len + 1u;
+            while (*colon == ' ' || *colon == '\t' || *colon == '\n' || *colon == '\r') {
+                colon++;
+            }
+            if (*colon == ':') {
+                const char *val = colon + 1u;
+                while (*val == ' ' || *val == '\t' || *val == '\n' || *val == '\r') {
+                    val++;
+                }
+                if (strncmp(val, "true", 4u) == 0) {
+                    char after = val[4];
+                    if (after == '\0' || after == ',' || after == '}' || after == ' '
+                        || after == '\t' || after == '\n' || after == '\r') {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
+        p = q;
+    }
+    return false;
+}
+
+static uint32_t rust_ffi_raw_call(
+    BrulionRustFfiState *rust,
+    const char *method,
+    const char *params_json,
+    BrulionRpcResult *out
+) {
+    if (out != NULL) {
+        brulion_rpc_result_init(out);
+    }
+    if (rust == NULL || rust->session == NULL || rust->session_rpc_call == NULL
+        || rust->bytes_free == NULL || method == NULL || out == NULL) {
+        return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
+    }
+
+    const char *effective_params = params_json != NULL ? params_json : "{}";
+    BrulionRustBytes resp;
+    resp.ptr = NULL;
+    resp.len = 0u;
+    resp.cap = 0u;
+
+    uint32_t st = rust->session_rpc_call(
+        rust->session,
+        (const uint8_t *)method,
+        strlen(method),
+        (const uint8_t *)effective_params,
+        strlen(effective_params),
+        &resp
+    );
+
+    if (resp.len > (size_t)BRULION_RPC_MAX_CAP || (resp.len > 0u && resp.ptr == NULL)) {
+        rust->bytes_free(resp);
+        out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+        return out->status;
+    }
+
+    char *copy = NULL;
+    if (st == BRULION_BLOOD_STATUS_OK || st == BRULION_BLOOD_STATUS_RPC_ERROR) {
+        copy = (char *)malloc(resp.len + 1u);
+        if (copy == NULL) {
+            rust->bytes_free(resp);
+            out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+            return out->status;
+        }
+        if (resp.len > 0u) {
+            memcpy(copy, resp.ptr, resp.len);
+        }
+        copy[resp.len] = '\0';
+        out->json = copy;
+        out->len = resp.len;
+        out->is_rpc_error = (st == BRULION_BLOOD_STATUS_RPC_ERROR);
+    }
+    out->status = st;
+    rust->bytes_free(resp);
+    return st;
+}
+
+static uint32_t rust_ffi_mirror_vault(
+    BrulionGtkController *ctrl,
+    const char *vault_path,
+    bool allow_create_memory
+) {
+    if (!brulion_gtk_controller_rust_ffi_attached(ctrl) || vault_path == NULL || vault_path[0] == '\0') {
+        return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
+    }
+    char *esc = brulion_gtk_json_escape(vault_path);
+    if (esc == NULL) {
+        return BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+    }
+
+    char *payload = NULL;
+    if (allow_create_memory) {
+        const char *slash = strrchr(vault_path, '/');
+        const char *base = (slash != NULL && slash[1] != '\0') ? (slash + 1) : vault_path;
+        if (base[0] == '\0' || strcmp(base, "/") == 0) {
+            base = "notebook";
+        }
+        char *esc_name = brulion_gtk_json_escape(base);
+        if (esc_name == NULL) {
+            free(esc);
+            return BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+        }
+        size_t cap = strlen(esc) + strlen(esc_name) + 48u;
+        payload = (char *)malloc(cap);
+        if (payload == NULL) {
+            free(esc_name);
+            free(esc);
+            return BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+        }
+        (void)snprintf(payload, cap, "{\"name\":\"%s\",\"path\":\"%s\"}", esc_name, esc);
+        free(esc_name);
+    } else {
+        size_t cap = strlen(esc) + 32u;
+        payload = (char *)malloc(cap);
+        if (payload == NULL) {
+            free(esc);
+            return BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+        }
+        (void)snprintf(payload, cap, "{\"path\":\"%s\"}", esc);
+    }
+    free(esc);
+
+    BrulionRustFfiState *rust = (BrulionRustFfiState *)ctrl->rust_ffi;
+    BrulionRpcResult res;
+    brulion_rpc_result_init(&res);
+    uint32_t st = rust_ffi_raw_call(rust, allow_create_memory ? "vault.create" : "vault.open", payload, &res);
+    brulion_rpc_result_free(&res);
+    free(payload);
+    return st;
+}
+
+static void rust_ffi_sync_lock_ui_state(BrulionGtkController *ctrl, const char *method, const BrulionRpcResult *res) {
+    if (ctrl == NULL || !ctrl->session_open || method == NULL || res == NULL) {
+        return;
+    }
+    if (res->status != BRULION_BLOOD_STATUS_OK || res->json == NULL) {
+        return;
+    }
+    const char *sync_action = NULL;
+    if (strcmp(method, "lock.lock") == 0 && json_has_bool_true(res->json, "locked")) {
+        sync_action = "{\"action\":\"lock_app\"}";
+    } else if (strcmp(method, "lock.unlock") == 0 && json_has_bool_true(res->json, "unlocked")) {
+        sync_action = "{\"action\":\"unlock_app\"}";
+    } else if (strcmp(method, "lock.status") == 0) {
+        sync_action = json_has_bool_true(res->json, "locked")
+            ? "{\"action\":\"lock_app\"}"
+            : "{\"action\":\"unlock_app\"}";
+    }
+    if (sync_action != NULL) {
+        BrulionRpcResult sync_res;
+        brulion_rpc_result_init(&sync_res);
+        (void)brulion_gtk_controller_ui_action(ctrl, sync_action, &sync_res);
+        brulion_rpc_result_free(&sync_res);
+    }
+}
+
+void brulion_gtk_controller_detach_rust_ffi(BrulionGtkController *ctrl) {
+    if (ctrl == NULL) {
+        return;
+    }
+    BrulionRustFfiState *rust = (BrulionRustFfiState *)ctrl->rust_ffi;
+    ctrl->rust_ffi = NULL;
+    ctrl->rust_ffi_attached = false;
+    ctrl->rust_ffi_path[0] = '\0';
+    if (rust == NULL) {
+        return;
+    }
+    if (rust->session != NULL && rust->session_free != NULL) {
+        rust->session_free(rust->session);
+        rust->session = NULL;
+    }
+    if (rust->dl_handle != NULL) {
+        (void)dlclose(rust->dl_handle);
+        rust->dl_handle = NULL;
+    }
+    free(rust);
+}
+
+uint32_t brulion_gtk_controller_attach_rust_ffi(
+    BrulionGtkController *ctrl,
+    const char *lib_path
+) {
+    if (ctrl == NULL || !ctrl->session_open || lib_path == NULL || lib_path[0] == '\0') {
+        return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
+    }
+
+    BrulionRustFfiState *rust = (BrulionRustFfiState *)calloc(1u, sizeof(*rust));
+    if (rust == NULL) {
+        return BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+    }
+
+    (void)dlerror();
+    rust->dl_handle = dlopen(lib_path, RTLD_NOW | RTLD_LOCAL);
+    if (rust->dl_handle == NULL) {
+        const char *err = dlerror();
+        copy_cstr_bounded(ctrl->last_host_error_code, sizeof(ctrl->last_host_error_code), "rust_ffi_load_failed");
+        copy_cstr_bounded(
+            ctrl->last_host_error_detail,
+            sizeof(ctrl->last_host_error_detail),
+            err != NULL ? err : "dlopen failed for libbrulion_platform_ffi"
+        );
+        free(rust);
+        return BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+    }
+
+    bool syms_ok =
+        load_rust_sym(rust->dl_handle, "brulion_ffi_abi_version", &rust->abi_version, sizeof(rust->abi_version))
+        && load_rust_sym(rust->dl_handle, "brulion_bytes_free", &rust->bytes_free, sizeof(rust->bytes_free))
+        && load_rust_sym(rust->dl_handle, "brulion_session_new", &rust->session_new, sizeof(rust->session_new))
+        && load_rust_sym(rust->dl_handle, "brulion_session_new_memory", &rust->session_new_memory, sizeof(rust->session_new_memory))
+        && load_rust_sym(rust->dl_handle, "brulion_session_free", &rust->session_free, sizeof(rust->session_free))
+        && load_rust_sym(rust->dl_handle, "brulion_session_rpc_call", &rust->session_rpc_call, sizeof(rust->session_rpc_call));
+
+    if (!syms_ok || rust->abi_version() != BRULION_RUST_FFI_EXPECTED_ABI_VERSION) {
+        copy_cstr_bounded(ctrl->last_host_error_code, sizeof(ctrl->last_host_error_code), "rust_ffi_abi_mismatch");
+        copy_cstr_bounded(
+            ctrl->last_host_error_detail,
+            sizeof(ctrl->last_host_error_detail),
+            "Missing required brulion_* symbol or ABI version mismatch"
+        );
+        (void)dlclose(rust->dl_handle);
+        free(rust);
+        return BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+    }
+
+    BrulionRustSession *session = NULL;
+    uint32_t st;
+    if (ctrl->is_disk_session) {
+        const uint8_t *cfg_ptr = ctrl->disk_config_dir[0] != '\0' ? (const uint8_t *)ctrl->disk_config_dir : NULL;
+        size_t cfg_len = ctrl->disk_config_dir[0] != '\0' ? strlen(ctrl->disk_config_dir) : 0u;
+        const uint8_t *data_ptr = ctrl->disk_data_dir[0] != '\0' ? (const uint8_t *)ctrl->disk_data_dir : NULL;
+        size_t data_len = ctrl->disk_data_dir[0] != '\0' ? strlen(ctrl->disk_data_dir) : 0u;
+        st = rust->session_new(cfg_ptr, cfg_len, data_ptr, data_len, ctrl->platform, &session);
+    } else {
+        st = rust->session_new_memory(ctrl->platform, &session);
+    }
+
+    if (st != BRULION_BLOOD_STATUS_OK || session == NULL) {
+        copy_cstr_bounded(ctrl->last_host_error_code, sizeof(ctrl->last_host_error_code), "rust_ffi_session_failed");
+        copy_cstr_bounded(
+            ctrl->last_host_error_detail,
+            sizeof(ctrl->last_host_error_detail),
+            "Failed to open audited Rust FFI session"
+        );
+        (void)dlclose(rust->dl_handle);
+        free(rust);
+        return st != BRULION_BLOOD_STATUS_OK ? st : BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+    }
+
+    /* Replace any previously attached Rust FFI session cleanly only after the new one succeeded. */
+    brulion_gtk_controller_detach_rust_ffi(ctrl);
+    rust->session = session;
+    ctrl->rust_ffi = rust;
+    ctrl->rust_ffi_attached = true;
+    copy_cstr_bounded(ctrl->rust_ffi_path, sizeof(ctrl->rust_ffi_path), lib_path);
+
+    if (ctrl->active_vault_path[0] != '\0') {
+        uint32_t vst = rust_ffi_mirror_vault(ctrl, ctrl->active_vault_path, !ctrl->is_disk_session);
+        if (vst != BRULION_BLOOD_STATUS_OK) {
+            brulion_gtk_controller_detach_rust_ffi(ctrl);
+            return vst;
+        }
+    }
+    return BRULION_BLOOD_STATUS_OK;
+}
+
+static uint32_t maybe_auto_attach_rust_ffi(BrulionGtkController *ctrl) {
+    const char *env_lib = getenv("BRULION_RUST_FFI_LIB");
+    if (env_lib == NULL || env_lib[0] == '\0') {
+        return BRULION_BLOOD_STATUS_OK;
+    }
+    return brulion_gtk_controller_attach_rust_ffi(ctrl, env_lib);
+}
+
 uint32_t brulion_gtk_controller_open_memory(BrulionGtkController *ctrl) {
     if (ctrl == NULL) {
         return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
@@ -873,9 +1241,20 @@ uint32_t brulion_gtk_controller_open_memory(BrulionGtkController *ctrl) {
     ctrl->handle = handle;
     ctrl->platform = BRULION_BLOOD_PLATFORM_LINUX;
     ctrl->session_open = true;
+    ctrl->is_disk_session = false;
+    ctrl->disk_config_dir[0] = '\0';
+    ctrl->disk_data_dir[0] = '\0';
+    ctrl->active_vault_path[0] = '\0';
     ctrl->persistence_rev = 0u;
     ctrl->crypto_tcb_verified = false;
     brulion_gtk_controller_clear_host_error(ctrl);
+
+    uint32_t rust_st = maybe_auto_attach_rust_ffi(ctrl);
+    if (rust_st != BRULION_BLOOD_STATUS_OK) {
+        (void)brulion_gtk_controller_close(ctrl);
+        return rust_st;
+    }
+
     (void)brulion_gtk_controller_refresh_persistence_rev(ctrl, NULL);
     return BRULION_BLOOD_STATUS_OK;
 }
@@ -913,9 +1292,20 @@ uint32_t brulion_gtk_controller_open_disk(
     ctrl->handle = handle;
     ctrl->platform = BRULION_BLOOD_PLATFORM_LINUX;
     ctrl->session_open = true;
+    ctrl->is_disk_session = true;
+    copy_cstr_bounded(ctrl->disk_config_dir, sizeof(ctrl->disk_config_dir), config_dir);
+    copy_cstr_bounded(ctrl->disk_data_dir, sizeof(ctrl->disk_data_dir), data_dir);
+    ctrl->active_vault_path[0] = '\0';
     ctrl->persistence_rev = 0u;
     ctrl->crypto_tcb_verified = false;
     brulion_gtk_controller_clear_host_error(ctrl);
+
+    uint32_t rust_st = maybe_auto_attach_rust_ffi(ctrl);
+    if (rust_st != BRULION_BLOOD_STATUS_OK) {
+        (void)brulion_gtk_controller_close(ctrl);
+        return rust_st;
+    }
+
     (void)brulion_gtk_controller_refresh_persistence_rev(ctrl, NULL);
     return BRULION_BLOOD_STATUS_OK;
 }
@@ -924,6 +1314,10 @@ uint32_t brulion_gtk_controller_close(BrulionGtkController *ctrl) {
     if (ctrl == NULL) {
         return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
     }
+    brulion_gtk_controller_detach_rust_ffi(ctrl);
+    ctrl->is_disk_session = false;
+    ctrl->disk_config_dir[0] = '\0';
+    ctrl->disk_data_dir[0] = '\0';
     if (!ctrl->session_open || ctrl->handle == 0u) {
         return BRULION_BLOOD_STATUS_OK;
     }
@@ -953,6 +1347,29 @@ uint32_t brulion_gtk_controller_refresh_persistence_rev(
 }
 
 uint32_t brulion_gtk_controller_rpc(
+    BrulionGtkController *ctrl,
+    const char *method,
+    const char *params_json,
+    BrulionRpcResult *out
+) {
+    if (out != NULL) {
+        brulion_rpc_result_init(out);
+    }
+    if (ctrl == NULL || !ctrl->session_open || method == NULL || out == NULL) {
+        return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
+    }
+
+    if (brulion_gtk_is_crypto_or_lock_rpc(method) && brulion_gtk_controller_rust_ffi_attached(ctrl)) {
+        BrulionRustFfiState *rust = (BrulionRustFfiState *)ctrl->rust_ffi;
+        uint32_t st = rust_ffi_raw_call(rust, method, params_json, out);
+        rust_ffi_sync_lock_ui_state(ctrl, method, out);
+        return st;
+    }
+
+    return brulion_gtk_controller_raw_blood_rpc(ctrl, method, params_json, out);
+}
+
+uint32_t brulion_gtk_controller_raw_blood_rpc(
     BrulionGtkController *ctrl,
     const char *method,
     const char *params_json,
@@ -1366,6 +1783,12 @@ static uint32_t rpc_with_single_string_field(
     return st;
 }
 
+static uint32_t rust_ffi_mirror_vault(
+    BrulionGtkController *ctrl,
+    const char *vault_path,
+    bool allow_create_memory
+);
+
 uint32_t brulion_gtk_controller_vault_create(
     BrulionGtkController *ctrl,
     const char *vault_path,
@@ -1374,6 +1797,12 @@ uint32_t brulion_gtk_controller_vault_create(
     uint32_t st = rpc_with_single_string_field(ctrl, "vault.create", "path", vault_path, out);
     if (st == BRULION_BLOOD_STATUS_OK && ctrl != NULL) {
         copy_cstr_bounded(ctrl->active_vault_path, sizeof(ctrl->active_vault_path), vault_path);
+        if (brulion_gtk_controller_rust_ffi_attached(ctrl)) {
+            uint32_t rst = rust_ffi_mirror_vault(ctrl, vault_path, !ctrl->is_disk_session);
+            if (rst != BRULION_BLOOD_STATUS_OK) {
+                return rst;
+            }
+        }
     }
     return st;
 }
@@ -1386,6 +1815,12 @@ uint32_t brulion_gtk_controller_vault_open(
     uint32_t st = rpc_with_single_string_field(ctrl, "vault.open", "path", vault_path, out);
     if (st == BRULION_BLOOD_STATUS_OK && ctrl != NULL) {
         copy_cstr_bounded(ctrl->active_vault_path, sizeof(ctrl->active_vault_path), vault_path);
+        if (brulion_gtk_controller_rust_ffi_attached(ctrl)) {
+            uint32_t rst = rust_ffi_mirror_vault(ctrl, vault_path, false);
+            if (rst != BRULION_BLOOD_STATUS_OK) {
+                return rst;
+            }
+        }
     }
     return st;
 }
@@ -1866,13 +2301,14 @@ bool brulion_gtk_controller_verify_crypto_tcb(
         return false;
     }
 
+    /* Always verify raw Blood itself refuses crypto & lock RPCs (fail-closed TCB boundary). */
     BrulionRpcResult enc_res;
     brulion_rpc_result_init(&enc_res);
-    uint32_t st_enc = brulion_gtk_controller_rpc(ctrl, "encryption.status", "{}", &enc_res);
+    uint32_t st_enc = brulion_gtk_controller_raw_blood_rpc(ctrl, "encryption.status", "{}", &enc_res);
 
     BrulionRpcResult lock_res;
     brulion_rpc_result_init(&lock_res);
-    uint32_t st_lock = brulion_gtk_controller_rpc(ctrl, "lock.status", "{}", &lock_res);
+    uint32_t st_lock = brulion_gtk_controller_raw_blood_rpc(ctrl, "lock.status", "{}", &lock_res);
 
     bool enc_delegated = (st_enc == BRULION_BLOOD_STATUS_RPC_ERROR)
         && enc_res.is_rpc_error
@@ -1885,10 +2321,20 @@ bool brulion_gtk_controller_verify_crypto_tcb(
         && strstr(lock_res.json, "delegate_rust_ffi") != NULL;
 
     bool ok = enc_delegated && lock_delegated;
+
+    /* When audited Rust FFI is attached, verify routed lock.status succeeds live on Rust. */
+    if (ok && brulion_gtk_controller_rust_ffi_attached(ctrl)) {
+        BrulionRpcResult rust_lock;
+        brulion_rpc_result_init(&rust_lock);
+        uint32_t st_rust = brulion_gtk_controller_rpc(ctrl, "lock.status", "{}", &rust_lock);
+        ok = (st_rust == BRULION_BLOOD_STATUS_OK) && rust_lock.json != NULL;
+        brulion_rpc_result_free(&rust_lock);
+    }
+
     ctrl->crypto_tcb_verified = ok;
 
     if (out_detail != NULL) {
-        /* Transfer ownership of enc_res to caller for banner / diagnostics. */
+        /* Transfer ownership of raw Blood enc_res to caller for banner / diagnostics. */
         *out_detail = enc_res;
         brulion_rpc_result_init(&enc_res);
     }

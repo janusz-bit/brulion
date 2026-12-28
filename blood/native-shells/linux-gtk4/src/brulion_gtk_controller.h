@@ -166,13 +166,17 @@ typedef struct BrulionRpcResult {
     bool is_rpc_error;
 } BrulionRpcResult;
 
-/** Stateful GTK4 shell controller owning one `libbrulion_blood` session handle. */
+/** Stateful GTK4 shell controller owning one `libbrulion_blood` session handle
+ *  and optionally an audited Rust `libbrulion_platform_ffi` session handle. */
 typedef struct BrulionGtkController {
     uint64_t handle;
     uint32_t platform;
     uint64_t persistence_rev;
     bool session_open;
+    bool is_disk_session;
     bool crypto_tcb_verified;
+    bool rust_ffi_attached;
+    void *rust_ffi;
     bool dark_theme;
     bool focus_mode;
     bool vim_mode;
@@ -181,6 +185,9 @@ typedef struct BrulionGtkController {
     char active_settings_section[32];
     char active_aux_view[32];
     char active_vault_path[512];
+    char disk_config_dir[512];
+    char disk_data_dir[512];
+    char rust_ffi_path[512];
     char active_page_id[512];
     char last_host_error_code[64];
     char last_host_error_detail[256];
@@ -250,6 +257,37 @@ bool brulion_gtk_controller_set_settings_section(BrulionGtkController *ctrl, con
 bool brulion_gtk_controller_set_aux_view(BrulionGtkController *ctrl, const char *id);
 bool brulion_gtk_controller_set_locale(BrulionGtkController *ctrl, const char *locale);
 void brulion_gtk_controller_clear_host_error(BrulionGtkController *ctrl);
+
+/** Returns true for RPC method names routed strictly to audited Rust (`encryption.*`, `lock.*`). */
+bool brulion_gtk_is_crypto_or_lock_rpc(const char *method);
+
+/**
+ * Optionally loads audited Rust `libbrulion_platform_ffi.so` via POSIX `dlopen`/`dlsym`
+ * and opens a matching Rust session (`StdFs` for disk sessions, `MemFs` for memory sessions).
+ * Fails closed without mutating controller state if the library or ABI version is invalid.
+ */
+uint32_t brulion_gtk_controller_attach_rust_ffi(
+    BrulionGtkController *ctrl,
+    const char *lib_path
+);
+
+/** Frees the attached Rust session (`brulion_session_free`) and closes the dynamic library. */
+void brulion_gtk_controller_detach_rust_ffi(BrulionGtkController *ctrl);
+
+/** Returns true when audited Rust FFI dual-backend routing is active on `ctrl`. */
+bool brulion_gtk_controller_rust_ffi_attached(const BrulionGtkController *ctrl);
+
+/**
+ * Dispatches an RPC directly to `libbrulion_blood.so`, bypassing optional audited Rust FFI
+ * routing so tests and TCB verification can prove raw Blood still fails closed with
+ * `delegate_rust_ffi`.
+ */
+uint32_t brulion_gtk_controller_raw_blood_rpc(
+    BrulionGtkController *ctrl,
+    const char *method,
+    const char *params_json,
+    BrulionRpcResult *out
+);
 
 uint32_t brulion_gtk_controller_rpc(
     BrulionGtkController *ctrl,
@@ -397,9 +435,11 @@ uint32_t brulion_gtk_controller_agent_stream_state(
 );
 
 /**
- * Verifies hybrid TCB fail-closed enforcement: calls `encryption.status` and `lock.status`
- * and succeeds (returns `true`) ONLY when BOTH return `BRULION_BLOOD_STATUS_RPC_ERROR`
- * carrying `"delegate_rust_ffi"`. Never treats `STATUS_OK` as valid.
+ * Verifies hybrid TCB fail-closed enforcement: calls raw Blood `encryption.status` and
+ * `lock.status` (bypassing Rust FFI routing) and succeeds ONLY when BOTH return
+ * `BRULION_BLOOD_STATUS_RPC_ERROR` carrying `"delegate_rust_ffi"`. When audited Rust FFI
+ * is attached, also checks that routed `lock.status` returns `BRULION_BLOOD_STATUS_OK`.
+ * Never treats raw Blood `STATUS_OK` as valid.
  */
 bool brulion_gtk_controller_verify_crypto_tcb(
     BrulionGtkController *ctrl,

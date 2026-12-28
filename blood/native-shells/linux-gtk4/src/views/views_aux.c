@@ -75,17 +75,12 @@ void brulion_views_draw_clear(BrulionAppState *app) {
     }
 }
 
-static void draw_board_render(
-    GtkDrawingArea *area,
-    cairo_t *cr,
-    int width,
-    int height,
-    gpointer user_data
-) {
-    (void)area;
+void brulion_views_draw_render(BrulionAppState *app, cairo_t *cr, int width, int height) {
     (void)width;
     (void)height;
-    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || cr == NULL) {
+        return;
+    }
 
     if (app->ctrl.dark_theme) {
         cairo_set_source_rgb(cr, 0.08, 0.08, 0.09);
@@ -117,6 +112,17 @@ static void draw_board_render(
         }
         cairo_stroke(cr);
     }
+}
+
+static void draw_board_render(
+    GtkDrawingArea *area,
+    cairo_t *cr,
+    int width,
+    int height,
+    gpointer user_data
+) {
+    (void)area;
+    brulion_views_draw_render((BrulionAppState *)user_data, cr, width, height);
 }
 
 static void on_drag_begin(GtkGestureDrag *gesture, double start_x, double start_y, gpointer user_data) {
@@ -163,7 +169,7 @@ static void on_draw_save_clicked(GtkButton *btn, gpointer user_data) {
     uint32_t st = brulion_gtk_controller_rpc(
         &app->ctrl,
         "drawing.save",
-        "{\"path\":\"Rysunki/Sketch.brulion-draw\"}",
+        "{\"path\":\"Rysunki/Sketch.drawing.json\"}",
         &res
     );
     char msg[512];

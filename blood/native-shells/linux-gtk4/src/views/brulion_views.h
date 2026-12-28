@@ -28,6 +28,7 @@ void brulion_views_retranslate_settings(BrulionAppState *app);
 GtkWindow *brulion_views_create_aux_dialog(BrulionAppState *app, const char *aux_id);
 void brulion_views_draw_add_point(BrulionAppState *app, double x, double y, bool new_stroke);
 void brulion_views_draw_clear(BrulionAppState *app);
+void brulion_views_draw_render(BrulionAppState *app, cairo_t *cr, int width, int height);
 
 /* Shared view layout helper */
 GtkWidget *brulion_view_make_scrolled_shell(
