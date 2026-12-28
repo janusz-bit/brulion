@@ -1,5 +1,7 @@
 # Pure-Blood backend, host layer (Phase N1), UI orchestration (Phase N2),
-# C11 ABI (`libbrulion_blood.{so,a}`), and 4-platform native shell bridge checks.
+# Phase N3 hybrid HostEffect adapters, C11 ABI (`libbrulion_blood.{so,a,dll}`),
+# and 4-platform native shell verification (Linux GTK4/Libadwaita, Android Compose,
+# Apple SwiftUI, Windows WinUI 3 .NET 10).
 name: Blood
 
 on:
@@ -7,11 +9,15 @@ on:
     branches: [main]
     paths:
       - blood/**
+      - mobile/**
+      - rust/crates/brulion-platform-ffi/**
       - tests/scripts/tst_blood_host_parity.py
       - .github/workflows/blood.yml
   pull_request:
     paths:
       - blood/**
+      - mobile/**
+      - rust/crates/brulion-platform-ffi/**
       - tests/scripts/tst_blood_host_parity.py
       - .github/workflows/blood.yml
   workflow_dispatch:
@@ -25,7 +31,7 @@ permissions:
 
 jobs:
   blood:
-    name: Blood check, lint, test, C11 ABI & 4 native shell bridges
+    name: Blood check, lint, test, C11 ABI & Linux GTK4 GUI E2E
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -34,11 +40,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install native bridge toolchains (clang, gcc, Java 21)
+      - name: Install native bridge & GTK4/Libadwaita toolchains
         run: |
           sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -exec grep -q 'packages\.microsoft\.com' {} \; -delete
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang gcc openjdk-21-jdk-headless
+          sudo apt-get install -y --no-install-recommends \
+            clang gcc openjdk-21-jdk-headless \
+            libgtk-4-dev libadwaita-1-dev meson xvfb
 
       - name: Setup .NET 10 SDK for WinUI 3 P/Invoke bridge tests
         uses: actions/setup-dotnet@v4
@@ -69,21 +77,237 @@ jobs:
           blood lint
           blood test
 
-      - name: Verify zero std.crypto imports in blood/packages/
+      - name: Check & lint blood/ffi-bridge (HostEffect policy & Theorem 40)
         run: |
           set -euo pipefail
-          if grep -rnE 'std\.crypto' blood/packages/ | grep -vE ':[0-9]+:[[:space:]]*//'; then
-            echo "::error::Unaudited std.crypto reference detected in blood/packages/"
+          cd blood/ffi-bridge
+          blood pkg fetch
+          blood --all-errors check
+          blood lint
+
+      - name: Verify zero std.crypto imports in blood/packages/ and blood/ffi-bridge/
+        run: |
+          set -euo pipefail
+          if grep -rnE 'std\.crypto' blood/packages/ blood/ffi-bridge/ | grep -vE ':[0-9]+:[[:space:]]*//'; then
+            echo "::error::Unaudited std.crypto reference detected in Blood sources"
             exit 1
           fi
-          if grep -rniE '\b(crypto|tls)\b' blood/packages/*/package.blood; then
+          if grep -rniE '\b(crypto|tls)\b' blood/packages/*/package.blood blood/ffi-bridge/package.blood; then
             echo "::error::Unaudited crypto/tls dependency detected in package.blood"
             exit 1
           fi
-          echo "PASS: zero std.crypto code references or crypto/tls deps in blood/packages/"
+          echo "PASS: zero std.crypto code references or crypto/tls deps"
 
       - name: Test C11 ABI (cdylib + staticlib + contracts/brulion_ffi.h compat)
         run: ./blood/scripts/test-cabi.sh
 
       - name: Test all 4 native shell FFI bridges (GTK4, Swift header, Android JNI, WinUI 3 .NET)
         run: ./blood/scripts/test-native-shells.sh
+
+      - name: Build & run Linux GTK4 4.14 + Libadwaita 1.5 GUI E2E under Xvfb
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/ci-gtk4-lib
+          trap 'rm -rf /tmp/ci-gtk4-lib /tmp/ci-gtk4-build' EXIT
+          (cd blood && blood build brulion_cabi --emit cdylib --opt=2 -o /tmp/ci-gtk4-lib/libbrulion_blood.so)
+          meson setup /tmp/ci-gtk4-build blood/native-shells/linux-gtk4 \
+            -Dbrulion_blood_libdir=/tmp/ci-gtk4-lib \
+            -Dbuild_gui=enabled
+          meson compile -C /tmp/ci-gtk4-build
+          LD_LIBRARY_PATH=/tmp/ci-gtk4-lib xvfb-run -a meson test -C /tmp/ci-gtk4-build --verbose
+
+      - name: Apple SwiftUI static parity & C11 header check
+        run: python3 blood/native-shells/apple-swiftui/scripts/check-swift-parity.py
+
+      - name: Windows WinUI 3 MainWindow.xaml XML check
+        run: |
+          python3 -c "import xml.etree.ElementTree as ET; ET.parse('blood/native-shells/windows-winui3/MainWindow.xaml'); print('PASS: MainWindow.xaml XML valid')"
+
+  hybrid-and-mobile:
+    name: Dual-backend C11 hybrid adapter & Android Compose Multiplatform
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BLOOD_VERSION: v0.0.24
+      BLOOD_ASSET: blood-0.0.24-linux-x86_64.tar.gz
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK (API 35)
+        uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+
+      - name: Install Android platform 35 & build-tools 35.0.0
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" >/dev/null
+
+      - name: Setup Gradle 8.8
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.8'
+
+      - name: Install native C toolchains (clang, gcc)
+        run: |
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -exec grep -q 'packages\.microsoft\.com' {} \; -delete
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang gcc
+
+      - name: Install pinned Rust toolchain from rust/rust-toolchain.toml
+        run: |
+          set -euo pipefail
+          RUST_CH=$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' rust/rust-toolchain.toml)
+          echo "Installing Rust toolchain: $RUST_CH"
+          rustup toolchain install "$RUST_CH" --profile minimal
+          rustup default "$RUST_CH"
+          rustc --version
+
+      - name: Install Blood v0.0.24 (SHA-256 verified)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          gh release download "$BLOOD_VERSION" --repo anomalyco/blood \
+            -p "$BLOOD_ASSET" -p SHA256SUMS.txt -D "$tmp"
+          (cd "$tmp" && sha256sum -c --ignore-missing SHA256SUMS.txt)
+          mkdir -p "$HOME/.local/blood"
+          tar -xzf "$tmp/$BLOOD_ASSET" -C "$HOME/.local/blood"
+          echo "$HOME/.local/blood" >> "$GITHUB_PATH"
+          "$HOME/.local/blood/blood" --version
+
+      - name: Fetch Blood workspace packages
+        run: (cd blood && blood pkg fetch)
+
+      - name: Build audited Rust libbrulion_platform_ffi.so
+        run: |
+          set -euo pipefail
+          cargo build --release \
+            --manifest-path rust/Cargo.toml \
+            -p brulion-platform-ffi \
+            --target-dir /tmp/brulion-n3-rust-target
+          mkdir -p /tmp/brulion-libs
+          cp /tmp/brulion-n3-rust-target/release/libbrulion_platform_ffi.so /tmp/brulion-libs/libbrulion_platform_ffi.so
+
+      - name: Test blood/ffi-bridge live (Theorems 17 & 40 against Rust FFI)
+        run: |
+          set -euo pipefail
+          mkdir -p blood/ffi-bridge/lib
+          trap 'rm -rf blood/ffi-bridge/lib' EXIT
+          cp /tmp/brulion-libs/libbrulion_platform_ffi.so blood/ffi-bridge/lib/
+          cd blood/ffi-bridge
+          blood pkg fetch
+          LD_LIBRARY_PATH="/tmp/brulion-libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" blood test
+
+      - name: Run dual-backend C11 hybrid HostEffect adapter suite (516 assertions)
+        run: ./blood/ffi-bridge/scripts/test-hybrid-adapter.sh
+
+      - name: Run Android Compose Multiplatform verification (:shared:desktopTest + :androidApp)
+        run: ./mobile/scripts/verify-mobile-compose.sh
+
+  apple-swiftui-macos:
+    name: Apple SwiftUI build & XCTest (macOS arm64)
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      BLOOD_VERSION: v0.0.24
+      BLOOD_ASSET: blood-0.0.24-macos-arm64.tar.gz
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Blood v0.0.24 macOS arm64 (SHA-256 verified)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          gh release download "$BLOOD_VERSION" --repo anomalyco/blood \
+            -p "$BLOOD_ASSET" -p SHA256SUMS.txt -D "$tmp"
+          (cd "$tmp" && shasum -a 256 -c --ignore-missing SHA256SUMS.txt)
+          mkdir -p "$HOME/.local/blood"
+          tar -xzf "$tmp/$BLOOD_ASSET" -C "$HOME/.local/blood"
+          echo "$HOME/.local/blood" >> "$GITHUB_PATH"
+          "$HOME/.local/blood/blood" --version
+
+      - name: Build libbrulion_blood.a (staticlib)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/blood-macos-lib
+          cd blood
+          blood pkg fetch
+          blood build brulion_cabi --emit staticlib --opt=2 -o /tmp/blood-macos-lib/libbrulion_blood.a
+          ls -lh /tmp/blood-macos-lib/libbrulion_blood.a
+
+      - name: Run swift build & swift test (macOS)
+        run: |
+          set -euo pipefail
+          cd blood/native-shells/apple-swiftui
+          swift --version
+          swift build -Xlinker -L/tmp/blood-macos-lib
+          swift test -Xlinker -L/tmp/blood-macos-lib
+
+  windows-winui3:
+    name: Windows WinUI 3 .NET 10 P/Invoke live tests
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      BLOOD_VERSION: v0.0.24
+      BLOOD_ASSET: blood-0.0.24-windows-x86_64.zip
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install Blood v0.0.24 Windows x86_64 (SHA-256 verified)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tmp = Join-Path $env:RUNNER_TEMP "blood-dl"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          gh release download $env:BLOOD_VERSION --repo anomalyco/blood -p $env:BLOOD_ASSET -p SHA256SUMS.txt -D $tmp
+          $escaped = [regex]::Escape($env:BLOOD_ASSET)
+          $expected = (Get-Content (Join-Path $tmp "SHA256SUMS.txt") | Where-Object { $_ -match $escaped } | ForEach-Object { ($_ -split '\s+')[0] }).ToLowerInvariant()
+          if (-not $expected) { throw "SHA256 entry missing for $env:BLOOD_ASSET" }
+          $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $tmp $env:BLOOD_ASSET)).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "SHA256 mismatch: expected $expected, got $actual" }
+          $dest = Join-Path $env:USERPROFILE ".local\blood"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Expand-Archive -Path (Join-Path $tmp $env:BLOOD_ASSET) -DestinationPath $dest -Force
+          $exe = Get-ChildItem -Path $dest -Recurse -Filter "blood.exe" | Select-Object -First 1
+          if (-not $exe) {
+            Get-ChildItem -Path $dest -Recurse | ForEach-Object { Write-Host $_.FullName }
+            throw "blood.exe not found inside $env:BLOOD_ASSET"
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $exe.DirectoryName
+          & $exe.FullName --version
+
+      - name: Build brulion_blood.dll & run Brulion.Shell.Tests (.NET 10)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $outDir = Join-Path $env:TEMP "blood-win-lib"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $dll = Join-Path $outDir "brulion_blood.dll"
+          Push-Location blood
+          try {
+            blood pkg fetch
+            blood build brulion_cabi --emit cdylib --opt=2 -o $dll
+          } finally {
+            Pop-Location
+          }
+          $env:BRULION_BLOOD_LIB = $dll
+          dotnet build blood/native-shells/windows-winui3/tests/Brulion.Shell.Tests.csproj -c Release --nologo
+          dotnet run --project blood/native-shells/windows-winui3/tests/Brulion.Shell.Tests.csproj -c Release --no-build

@@ -92,21 +92,33 @@ public enum BrulionBoundaryOutcome: Sendable, Equatable {
         }
     }
 
+    private static let hostRuntimeErrorCodes: [String] = [
+        "host_runtime_required",
+        "host_llm_provider_required",
+        "host_pdf_codec_required",
+        "host_image_codec_required",
+        "host_sandbox_vm_required",
+        "host_pty_required",
+        "host_stt_runtime_required",
+        "host_process_runtime_required",
+        "host_os_adapter_required",
+        "webview_retired",
+    ]
+
+    private static func matchesErrorCode(_ json: String, _ code: String) -> Bool {
+        json.contains("\"error_code\":\"\(code)\"")
+            || json.contains("\"error_code\": \"\(code)\"")
+    }
+
     public static func classify(_ response: BrulionRpcResponse) -> BrulionBoundaryOutcome {
         if response.status == .ok {
-            if response.json.contains("\"error_code\":\"host_tls_required\"")
-                || response.json.contains("\"error_code\": \"host_tls_required\"")
-            {
+            if matchesErrorCode(response.json, "host_tls_required") {
                 return .hostTlsRequired(rawJson: response.json)
             }
-            if response.json.contains("\"error_code\":\"host_runtime_required\"")
-                || response.json.contains("\"error_code\": \"host_runtime_required\"")
-            {
+            if hostRuntimeErrorCodes.contains(where: { matchesErrorCode(response.json, $0) }) {
                 return .hostRuntimeRequired(rawJson: response.json)
             }
-            if response.json.contains("\"error_code\":\"delegate_rust_ffi\"")
-                || response.json.contains("\"error_code\": \"delegate_rust_ffi\"")
-            {
+            if matchesErrorCode(response.json, "delegate_rust_ffi") {
                 return .delegateRustFfi(rawJson: response.json)
             }
             return .succeeded(json: response.json)
@@ -117,7 +129,7 @@ public enum BrulionBoundaryOutcome: Sendable, Equatable {
         if response.json.contains("host_tls_required") {
             return .hostTlsRequired(rawJson: response.json)
         }
-        if response.json.contains("host_runtime_required") {
+        if hostRuntimeErrorCodes.contains(where: { response.json.contains($0) }) {
             return .hostRuntimeRequired(rawJson: response.json)
         }
         return .failed(status: response.status, rawJson: response.json)

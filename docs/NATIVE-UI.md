@@ -251,14 +251,29 @@ be respected:
   `brulion_blood_session_ui_state`, and `brulion_blood_i18n_translate` (`blood/packages/brulion_cabi/`)
   and generated into all 4 target languages (`blood/packages/brulion_codegen/` →
   `blood/native-clients/{gtk4,swift,kotlin,csharp}/`).
-* **Phase N3 (Per-platform 21-view native UI parity & `HostEffect` adapters):** Build complete
-  feature parity across all 4 platform-native shells over `libbrulion_blood` + audited Rust
-  E2EE/TLS (`blood/ffi-bridge/`):
-  * **Linux:** GTK4 / Libadwaita (`blood/native-shells/linux-gtk4/`)
-  * **macOS & iOS:** SwiftUI (`blood/native-shells/apple-swiftui/`)
-  * **Windows:** WinUI 3 (`blood/native-shells/windows-winui3/`)
-  * **Android:** Kotlin / Jetpack Compose (`mobile/` + `blood/native-shells/android-compose/`)
-  Shipped Tauri v2 + React 19 (`web/`) remains untouched until parity and E2E gates pass.
+* **Phase N3 (21-view shells & hybrid adapter core merged; live runtimes & E2E pending):**
+  * **Hybrid adapter core (`#1106`, `blood/ffi-bridge/`):** `host_effects.blood` (Theorem 40,
+    9 non-Blood boundaries, vault jail, App Lock refusals) and dual-backend C11 adapter
+    `brulion_hybrid_host` routing all 12 `encryption.*`/`lock.*` RPCs to audited Rust
+    `libbrulion_platform_ffi.so` and everything else to `libbrulion_blood.so` (516 live assertions).
+  * **Linux GTK4 / Libadwaita (`#1105`, `blood/native-shells/linux-gtk4/`):** Real GTK4 4.14 +
+    Libadwaita 1.5 binary (`brulion-gtk4`) covering all 21 `DestinationKind` views, 6 auxiliary
+    views, 20 `SettingsSectionId` sections, Nocny 2 / Papier 2 CSS, EN/PL/DE CLDR i18n, Vim mode,
+    quit-guard, AT-SPI labels, and `xvfb-run meson test` (`G_DEBUG=fatal-criticals`).
+  * **Android Kotlin / Jetpack Compose (`#1107`, `mobile/` + `blood/native-shells/android-compose/`):**
+    All 4 Phase N1+N2 Blood ABI symbols wired alongside Rust E2EE JNI, 21/6/20 views, `FLAG_SECURE`,
+    lock redaction, EN/PL/DE 138/138/138 parity, zero forbidden permissions, desktop JVM + Android
+    unit tests, and headless phone/tablet PNG renders.
+  * **macOS & iOS SwiftUI (`#1103`, `blood/native-shells/apple-swiftui/`):** Modular Swift 5.10 /
+    SwiftUI 21/6/20 views, macOS `WindowQuitCoordinator`, iOS safe-area bottom pill, VoiceOver
+    identifiers, `BrulionAppParityTests.swift`, and `check-swift-parity.py`.
+  * **Windows WinUI 3 (`#1104`, `blood/native-shells/windows-winui3/`):** Modular C# MVVM layer,
+    `MainWindow.xaml`/`.cs` (21/6/20), UIA metadata, tray/quit coordinator, and live `.NET 10`
+    `Brulion.Shell.Tests`.
+  * **Remaining before Phase N4:** live executors for remote HTTPS/TLS, `mlua`/`wasmi`, PTY,
+    Whisper STT, LLM, PDF/image codecs, and OS shell hooks; full behavioral E2E parity against
+    `tests/desktop/` and `tests/android/`; Windows App SDK XAML packaging and macOS/iOS Xcode UI
+    runs. Shipped Tauri v2 + React 19 (`web/`) remains untouched until all gates pass.
 * **Phase N4 (Cutover & `v0.58.0` release):** Switch release pipelines per platform once each
   native UI reaches 100% functional parity with `web/` and passes automated E2E suites; retain
   `src-wasm/` + `web/` for the browser edition.
