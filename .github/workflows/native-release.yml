@@ -1,0 +1,424 @@
+# Native platform UI release builds (Phase N4):
+#   - linux-x86_64:   GTK4 / Libadwaita (.tar.gz + .deb)
+#   - macos-arm64:    SwiftUI (.dmg + .tar.gz)
+#   - windows-x86_64: WinUI 3 unpackaged self-contained (.zip)
+#   - android-arm64:  Kotlin / Jetpack Compose arm64-v8a (.apk)
+#
+# Each job uploads ONLY its distributable package archive(s)/APK (never per-platform
+# SHA256SUMS.txt, because tauri-release.yml enforces unique filenames and computes one
+# unified SHA256SUMS.txt across all release assets).
+name: Native UI Release
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Release version X.Y.Z (defaults to rust/Cargo.toml [workspace.package].version)
+        required: false
+        type: string
+        default: ''
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
+      QT_ANDROID_KEYSTORE_BASE64:
+        required: false
+      QT_ANDROID_KEYSTORE_STORE_PASS:
+        required: false
+      QT_ANDROID_KEYSTORE_KEY_PASS:
+        required: false
+      QT_ANDROID_KEYSTORE_ALIAS:
+        required: false
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version X.Y.Z (defaults to rust/Cargo.toml [workspace.package].version)
+        required: false
+        type: string
+        default: ''
+  pull_request:
+    paths:
+      - .github/workflows/native-release.yml
+      - scripts/native-linux-pack.sh
+      - scripts/native-macos-pack.sh
+      - scripts/native-windows-pack.ps1
+      - scripts/native-android-build.sh
+
+concurrency:
+  group: native-release-${{ inputs.version || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BLOOD_VERSION: v0.0.24
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  NDK_VERSION: 27.2.12479018
+
+jobs:
+  linux-x86_64:
+    name: Native Linux GTK4 (x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install GTK4 / Libadwaita & packaging dependencies
+        run: |
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -exec grep -q 'packages\.microsoft\.com' {} \; -delete
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang gcc libgtk-4-dev libadwaita-1-dev meson ninja-build xvfb dpkg-dev
+
+      - name: Set up pinned Rust toolchain
+        run: scripts/rust-setup.sh
+
+      - name: Install Blood v0.0.24 Linux x86_64 (SHA-256 verified)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BLOOD_ASSET: blood-0.0.24-linux-x86_64.tar.gz
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          gh release download "$BLOOD_VERSION" --repo anomalyco/blood \
+            -p "$BLOOD_ASSET" -p SHA256SUMS.txt -D "$tmp"
+          (cd "$tmp" && sha256sum -c --ignore-missing SHA256SUMS.txt)
+          mkdir -p "$HOME/.local/blood"
+          tar -xzf "$tmp/$BLOOD_ASSET" -C "$HOME/.local/blood"
+          echo "$HOME/.local/blood" >> "$GITHUB_PATH"
+          "$HOME/.local/blood/blood" --version
+
+      - name: Restore Cargo cache
+        id: restore
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: native-rust-linux-x86_64-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+          restore-keys: native-rust-linux-x86_64-
+
+      - name: Package native Linux GTK4 (.tar.gz & .deb)
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          VERSION="$INPUT_VERSION"
+          if [[ -z "$VERSION" ]]; then
+            VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("rust/Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          fi
+          (cd blood && blood pkg fetch)
+          scripts/native-linux-pack.sh --out dist-native-linux --version "$VERSION"
+          ls -lh dist-native-linux/
+          test -s "dist-native-linux/brulion-native-${VERSION}-linux-x86_64.tar.gz"
+          test -s "dist-native-linux/brulion-native-${VERSION}-linux-x86_64.deb"
+
+      - name: Upload native Linux GTK4 packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: brulion-native-linux-x86_64
+          path: |
+            dist-native-linux/*.tar.gz
+            dist-native-linux/*.deb
+          if-no-files-found: error
+          retention-days: 14
+
+  macos-arm64:
+    name: Native macOS SwiftUI (arm64)
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up pinned Rust toolchain
+        run: |
+          # scripts/rust-setup.sh uses bash 4+ associative arrays; macOS /bin/bash is 3.2.
+          if (( BASH_VERSINFO[0] < 4 )); then
+            if [[ -x /opt/homebrew/bin/bash ]]; then
+              /opt/homebrew/bin/bash scripts/rust-setup.sh
+            elif [[ -x /usr/local/bin/bash ]]; then
+              /usr/local/bin/bash scripts/rust-setup.sh
+            else
+              brew install bash
+              "$(brew --prefix)/bin/bash" scripts/rust-setup.sh
+            fi
+          else
+            scripts/rust-setup.sh
+          fi
+
+      - name: Install Blood v0.0.24 macOS arm64 (SHA-256 verified)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BLOOD_ASSET: blood-0.0.24-macos-arm64.tar.gz
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          gh release download "$BLOOD_VERSION" --repo anomalyco/blood \
+            -p "$BLOOD_ASSET" -p SHA256SUMS.txt -D "$tmp"
+          (cd "$tmp" && shasum -a 256 -c --ignore-missing SHA256SUMS.txt)
+          mkdir -p "$HOME/.local/blood"
+          tar -xzf "$tmp/$BLOOD_ASSET" -C "$HOME/.local/blood"
+          echo "$HOME/.local/blood" >> "$GITHUB_PATH"
+          "$HOME/.local/blood/blood" --version
+
+      - name: Restore Cargo cache
+        id: restore
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: native-rust-macos-arm64-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+          restore-keys: native-rust-macos-arm64-
+
+      - name: Package native macOS SwiftUI (.dmg & .tar.gz)
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          VERSION="$INPUT_VERSION"
+          if [[ -z "$VERSION" ]]; then
+            VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("rust/Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          fi
+          (cd blood && blood pkg fetch)
+          scripts/native-macos-pack.sh --out dist-native-macos --version "$VERSION"
+          ls -lh dist-native-macos/
+          test -s "dist-native-macos/Brulion-Native-${VERSION}-macos-aarch64.dmg"
+          test -s "dist-native-macos/brulion-native-${VERSION}-macos-aarch64.tar.gz"
+
+      - name: Upload native macOS SwiftUI packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: brulion-native-macos-arm64
+          path: |
+            dist-native-macos/*.dmg
+            dist-native-macos/*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  windows-x86_64:
+    name: Native Windows WinUI 3 (x86_64)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Keep LF line endings on Windows
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Set up pinned Rust toolchain
+        run: scripts/rust-setup.sh
+
+      - name: Install Blood v0.0.24 Windows x86_64 (SHA-256 verified)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BLOOD_ASSET: blood-0.0.24-windows-x86_64.zip
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tmp = Join-Path $env:RUNNER_TEMP "blood-dl"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          gh release download $env:BLOOD_VERSION --repo anomalyco/blood -p $env:BLOOD_ASSET -p SHA256SUMS.txt -D $tmp
+          $escaped = [regex]::Escape($env:BLOOD_ASSET)
+          $expected = (Get-Content (Join-Path $tmp "SHA256SUMS.txt") | Where-Object { $_ -match $escaped } | ForEach-Object { ($_ -split '\s+')[0] }).ToLowerInvariant()
+          if (-not $expected) { throw "SHA256 entry missing for $env:BLOOD_ASSET" }
+          $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $tmp $env:BLOOD_ASSET)).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "SHA256 mismatch: expected $expected, got $actual" }
+          $dest = Join-Path $env:USERPROFILE ".local\blood"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Expand-Archive -Path (Join-Path $tmp $env:BLOOD_ASSET) -DestinationPath $dest -Force
+          $exe = Get-ChildItem -Path $dest -Recurse -Filter "blood.exe" | Select-Object -First 1
+          if (-not $exe) { throw "blood.exe not found inside $env:BLOOD_ASSET" }
+          Add-Content -Path $env:GITHUB_PATH -Value $exe.DirectoryName
+          & $exe.FullName --version
+
+      - name: Restore Cargo cache
+        id: restore
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: native-rust-windows-x86_64-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+          restore-keys: native-rust-windows-x86_64-
+
+      - name: Package native Windows WinUI 3 (.zip)
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:INPUT_VERSION
+          if ([string]::IsNullOrWhiteSpace($version)) {
+            $version = (& python -c 'import tomllib; print(tomllib.load(open("rust/Cargo.toml", "rb"))["workspace"]["package"]["version"])').Trim()
+          }
+          Push-Location blood
+          try {
+            blood pkg fetch
+            if ($LASTEXITCODE -ne 0) { throw "blood pkg fetch failed with exit code $LASTEXITCODE" }
+          } finally {
+            Pop-Location
+          }
+          & pwsh -NoProfile -File scripts/native-windows-pack.ps1 `
+            -Version $version `
+            -Platform x64 `
+            -OutDir dist-native-windows
+          $zip = "dist-native-windows/brulion-native-$version-windows-x86_64.zip"
+          if (-not (Test-Path -LiteralPath $zip) -or (Get-Item -LiteralPath $zip).Length -le 0) {
+            throw "Missing or empty package: $zip"
+          }
+          Get-Item -LiteralPath $zip | Format-List FullName, Length
+
+      - name: Upload native Windows WinUI 3 package
+        uses: actions/upload-artifact@v7
+        with:
+          name: brulion-native-windows-x86_64
+          path: dist-native-windows/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  android-arm64:
+    name: Native Android Jetpack Compose (arm64-v8a)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK (API 35)
+        uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+
+      - name: Install Android platform 35, build-tools 35.0.0 & resolve NDK
+        run: |
+          set -euo pipefail
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" >/dev/null
+          ndk=${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}
+          if [[ -z $ndk || ! -f $ndk/source.properties ]]; then
+            ndk=$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          if [[ -z $ndk || ! -f $ndk/source.properties ]]; then
+            sdkmanager --install "ndk;$NDK_VERSION" >/dev/null
+            ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+          fi
+          test -f "$ndk/source.properties"
+          echo "Using Android NDK: $ndk"
+          echo "NDK_HOME=$ndk" >> "$GITHUB_ENV"
+
+      - name: Setup Gradle 8.8
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.8'
+
+      - name: Set up pinned Rust toolchain (aarch64-linux-android)
+        run: scripts/rust-setup.sh aarch64-linux-android
+
+      - name: Install Blood v0.0.24 Linux x86_64 (SHA-256 verified)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BLOOD_ASSET: blood-0.0.24-linux-x86_64.tar.gz
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          gh release download "$BLOOD_VERSION" --repo anomalyco/blood \
+            -p "$BLOOD_ASSET" -p SHA256SUMS.txt -D "$tmp"
+          (cd "$tmp" && sha256sum -c --ignore-missing SHA256SUMS.txt)
+          mkdir -p "$HOME/.local/blood"
+          tar -xzf "$tmp/$BLOOD_ASSET" -C "$HOME/.local/blood"
+          echo "$HOME/.local/blood" >> "$GITHUB_PATH"
+          "$HOME/.local/blood/blood" --version
+
+      - name: Restore Cargo cache
+        id: restore
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: native-rust-android-arm64-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+          restore-keys: native-rust-android-arm64-
+
+      - name: Build & package native Android APK (arm64-v8a)
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          QT_ANDROID_KEYSTORE_BASE64: ${{ secrets.QT_ANDROID_KEYSTORE_BASE64 }}
+          QT_ANDROID_KEYSTORE_STORE_PASS: ${{ secrets.QT_ANDROID_KEYSTORE_STORE_PASS }}
+          QT_ANDROID_KEYSTORE_KEY_PASS: ${{ secrets.QT_ANDROID_KEYSTORE_KEY_PASS }}
+          QT_ANDROID_KEYSTORE_ALIAS: ${{ secrets.QT_ANDROID_KEYSTORE_ALIAS }}
+        run: |
+          set -euo pipefail
+          VERSION="$INPUT_VERSION"
+          if [[ -z "$VERSION" ]]; then
+            VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("rust/Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          fi
+
+          keystore_file=""
+          cleanup() {
+            if [[ -n "$keystore_file" && -f "$keystore_file" ]]; then
+              rm -f "$keystore_file"
+            fi
+          }
+          trap cleanup EXIT
+
+          if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
+            keystore_file="$RUNNER_TEMP/brulion-native-release.keystore"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore_file"
+            export BRULION_ANDROID_KEYSTORE="$keystore_file"
+            export BRULION_ANDROID_KEYSTORE_PASS="${ANDROID_KEYSTORE_PASSWORD:-}"
+            export BRULION_ANDROID_KEY_ALIAS="${ANDROID_KEY_ALIAS:-}"
+            export BRULION_ANDROID_KEY_PASS="${ANDROID_KEY_PASSWORD:-${ANDROID_KEYSTORE_PASSWORD:-}}"
+            echo "Android native signing: ANDROID_KEYSTORE_*"
+          elif [[ -n "${QT_ANDROID_KEYSTORE_BASE64:-}" ]]; then
+            keystore_file="$RUNNER_TEMP/brulion-native-release.keystore"
+            printf '%s' "$QT_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore_file"
+            export BRULION_ANDROID_KEYSTORE="$keystore_file"
+            export BRULION_ANDROID_KEYSTORE_PASS="${QT_ANDROID_KEYSTORE_STORE_PASS:-}"
+            export BRULION_ANDROID_KEY_ALIAS="${QT_ANDROID_KEYSTORE_ALIAS:-}"
+            export BRULION_ANDROID_KEY_PASS="${QT_ANDROID_KEYSTORE_KEY_PASS:-${QT_ANDROID_KEYSTORE_STORE_PASS:-}}"
+            echo "Android native signing: QT_ANDROID_KEYSTORE_*"
+          else
+            echo "Android native signing: unsigned (no keystore secrets present)"
+          fi
+
+          (cd blood && blood pkg fetch)
+          scripts/native-android-build.sh --out dist-native-android --version "$VERSION"
+          ls -lh dist-native-android/
+          test -s "dist-native-android/brulion-native-${VERSION}-android-arm64-v8a.apk"
+
+      - name: Upload native Android APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: brulion-native-android-arm64
+          path: dist-native-android/*.apk
+          if-no-files-found: error
+          retention-days: 14

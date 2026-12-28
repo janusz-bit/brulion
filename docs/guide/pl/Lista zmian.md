@@ -7,6 +7,13 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.58.0 — 28 grudnia 2026
+
+**Wydanie natywnych interfejsów platform (Linux, macOS, Windows i Android)**
+- **Cztery natywne powłoki platformowe obok Tauri v2** — Dodano pipeline wydań natywnych i gotowe pakiety dla **GTK4 / Libadwaita** na Linuksie (`brulion-native-0.58.0-linux-x86_64.{deb,tar.gz}`), **SwiftUI** na macOS arm64 (`Brulion-Native-0.58.0-macos-aarch64.dmg`, `.tar.gz`), samodzielnego **WinUI 3** na Windows x86_64 (`brulion-native-0.58.0-windows-x86_64.zip`) oraz **Kotlin / Jetpack Compose** na Androidzie arm64-v8a (`brulion-native-0.58.0-android-arm64-v8a.apk`, bez zabronionych uprawnień).
+- **Czysty silnik Blood + pełne audytowane wykonawce `HostEffect` w Ruście** — Podłączono `brulion_session_host_effect` we wszystkich czterech natywnych powłokach wraz z Luau + `wasmi` (4 wbudowane wtyczki), HTTPS `rustls` z ochroną SSRF, `git` tylko do odczytu, pękiem kluczy OS, jail dla notatnika, interaktywnymi terminalami PTY, adapterami LLM Anthropic/OpenAI, integracją Whisper STT, tekstem/adnotacjami/renderowaniem PDF oraz hakami systemowymi OS.
+- **Poprawki wieloplatformowe i integracje systemowe** — Naprawiono normalizację ukośników `\` w katalogu głównym notatnika Windows w `brulion_vault`, usunięto ostrzeżenia `Adwaita-WARNING` w GTK4 na szerokości telefonu, dodano odbiornik alarmów, widżet ekranu głównego i wybór plików na Androidzie oraz zachowano pełną zgodność edycji przeglądarkowej WASM, `brulion-cli`, Web Clippera i repozytorium F-Droid.
+
 ## 0.57.0 — 27 grudnia 2026
 
 **Faza 1 natywnych interfejsów desktopowego i mobilnego**
