@@ -68,6 +68,7 @@ if gtk4_dep.found() and adw_dep.found()
     dependencies: [gtk4_dep, adw_dep, brulion_blood_dep, math_dep, dl_dep],
     override_options: ['warning_level=2'],
     install: true,
+    install_rpath: '$ORIGIN/../lib',
   )
 
   install_data(

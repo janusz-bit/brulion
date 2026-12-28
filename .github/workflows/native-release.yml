@@ -80,7 +80,7 @@ jobs:
           sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -exec grep -q 'packages\.microsoft\.com' {} \; -delete
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang gcc libgtk-4-dev libadwaita-1-dev meson ninja-build xvfb dpkg-dev
+            clang gcc libgtk-4-dev libadwaita-1-dev meson ninja-build patchelf xvfb dpkg-dev
 
       - name: Set up pinned Rust toolchain
         run: scripts/rust-setup.sh

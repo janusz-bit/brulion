@@ -33,7 +33,7 @@ Usage: scripts/native-linux-pack.sh [options]
 Options:
   --out <dir>       Output directory for packaged archives (default: dist-native-linux)
   --version <ver>   Override package version (default: parsed from linux-gtk4/meson.build)
-  --skip-smoke      Skip ldd and xvfb-run launcher smoke checks
+  --skip-smoke      Skip readelf, ldd, tarball extraction, and xvfb-run smoke checks
   -h, --help        Show this help message
 
 Environment:
@@ -108,6 +108,23 @@ mkdir -p "$LIB_BUILD_DIR" "$STAGE_DIR/bin" "$STAGE_DIR/lib" \
   "$STAGE_DIR/share/applications" \
   "$STAGE_DIR/share/icons/hicolor/scalable/apps"
 
+if ! command -v patchelf >/dev/null 2>&1; then
+  echo "ERROR: 'patchelf' is required to set SONAME and RUNPATH on native Linux binaries" >&2
+  exit 1
+fi
+
+READELF_BIN=""
+if [[ "$SKIP_SMOKE" -eq 0 ]]; then
+  if command -v readelf >/dev/null 2>&1; then
+    READELF_BIN="readelf"
+  elif command -v llvm-readelf >/dev/null 2>&1; then
+    READELF_BIN="llvm-readelf"
+  else
+    echo "ERROR: 'readelf' (or 'llvm-readelf') is required to audit ELF dynamic entries (or pass --skip-smoke)" >&2
+    exit 1
+  fi
+fi
+
 # 1. Blood C11 ABI library (`libbrulion_blood.so`)
 BLOOD_LIB_SRC="${BRULION_BLOOD_LIB:-}"
 if [[ -n "$BLOOD_LIB_SRC" ]]; then
@@ -125,6 +142,11 @@ else
   echo "[pack] Building libbrulion_blood.so..."
   (cd "$REPO_ROOT/blood" && blood build brulion_cabi --emit cdylib --opt=2 -o "$LIB_BUILD_DIR/libbrulion_blood.so")
 fi
+
+# Ensure DT_SONAME is set before Meson links brulion-gtk4 so GNU ld records bare
+# DT_NEEDED: libbrulion_blood.so instead of the temporary $LIB_BUILD_DIR path.
+echo "[pack] Setting SONAME libbrulion_blood.so on libbrulion_blood.so..."
+patchelf --set-soname libbrulion_blood.so "$LIB_BUILD_DIR/libbrulion_blood.so"
 
 # 2. Audited Rust platform FFI library (`libbrulion_platform_ffi.so`)
 RUST_LIB_SRC="${BRULION_RUST_FFI_LIB:-}"
@@ -146,6 +168,12 @@ else
   cp "$RUST_TARGET_DIR/release/libbrulion_platform_ffi.so" "$LIB_BUILD_DIR/libbrulion_platform_ffi.so"
 fi
 
+ffi_soname="$(patchelf --print-soname "$LIB_BUILD_DIR/libbrulion_platform_ffi.so")"
+if [[ -z "$ffi_soname" ]]; then
+  echo "[pack] Setting SONAME libbrulion_platform_ffi.so on libbrulion_platform_ffi.so..."
+  patchelf --set-soname libbrulion_platform_ffi.so "$LIB_BUILD_DIR/libbrulion_platform_ffi.so"
+fi
+
 # 3. Compile `brulion-gtk4` via Meson
 if ! command -v meson >/dev/null 2>&1 || ! command -v ninja >/dev/null 2>&1; then
   echo "ERROR: 'meson' and 'ninja' are required to build brulion-gtk4" >&2
@@ -161,6 +189,7 @@ meson compile -C "$MESON_BUILD_DIR" brulion-gtk4
 # 4. Stage self-contained portable directory
 echo "[pack] Staging portable bundle at $STAGE_DIR..."
 install -m 0755 "$MESON_BUILD_DIR/brulion-gtk4" "$STAGE_DIR/bin/brulion-gtk4"
+patchelf --set-rpath '$ORIGIN/../lib' "$STAGE_DIR/bin/brulion-gtk4"
 install -m 0755 "$LIB_BUILD_DIR/libbrulion_blood.so" "$STAGE_DIR/lib/libbrulion_blood.so"
 install -m 0755 "$LIB_BUILD_DIR/libbrulion_platform_ffi.so" "$STAGE_DIR/lib/libbrulion_platform_ffi.so"
 install -m 0644 "$GTK4_DIR/src/nocny2.css" "$STAGE_DIR/share/brulion-gtk4/nocny2.css"
@@ -203,11 +232,64 @@ Keywords=notes;markdown;outliner;journal;calendar;reminders;tasks;wiki;
 Keywords[pl]=notatki;markdown;konspekt;dziennik;kalendarz;przypomnienia;zadania;wiki;
 EOF
 
-# 5. Smoke checks (`ldd` + headless Xvfb startup)
+# Remove temporary build directories BEFORE auditing or running smoke checks so
+# nothing in $LIB_BUILD_DIR or $MESON_BUILD_DIR can mask a broken DT_NEEDED/RUNPATH.
+rm -rf "$LIB_BUILD_DIR" "$MESON_BUILD_DIR"
+
+# 5. ELF audit (`readelf -d`) and `ldd` checks on staged binaries
 if [[ "$SKIP_SMOKE" -eq 0 ]]; then
-  echo "[pack] Running ldd checks..."
+  echo "[pack] Auditing ELF dynamic entries with $READELF_BIN -d..."
+  elf_tag_values() {
+    local tag="$1"
+    local file="$2"
+    "$READELF_BIN" -d "$file" | sed -n "s/.*(${tag}).*\[\([^]]*\)\].*/\1/p"
+  }
+
+  blood_soname="$(elf_tag_values SONAME "$STAGE_DIR/lib/libbrulion_blood.so")"
+  if [[ "$blood_soname" != "libbrulion_blood.so" ]]; then
+    echo "ERROR: libbrulion_blood.so SONAME must be [libbrulion_blood.so], got [$blood_soname]" >&2
+    exit 1
+  fi
+
+  gtk4_needed="$(elf_tag_values NEEDED "$STAGE_DIR/bin/brulion-gtk4")"
+  if ! grep -qxF "libbrulion_blood.so" <<<"$gtk4_needed"; then
+    echo "ERROR: brulion-gtk4 DT_NEEDED is missing bare libbrulion_blood.so:" >&2
+    "$READELF_BIN" -d "$STAGE_DIR/bin/brulion-gtk4" | grep -E '\((NEEDED|RPATH|RUNPATH)\)' >&2 || true
+    exit 1
+  fi
+  if grep -q "/" <<<"$gtk4_needed"; then
+    echo "ERROR: brulion-gtk4 DT_NEEDED contains a path separator '/':" >&2
+    grep "/" <<<"$gtk4_needed" >&2
+    exit 1
+  fi
+
+  gtk4_runpath="$(elf_tag_values RUNPATH "$STAGE_DIR/bin/brulion-gtk4")"
+  if ! grep -qxF '$ORIGIN/../lib' <<<"$gtk4_runpath"; then
+    echo "ERROR: brulion-gtk4 DT_RUNPATH must include [\$ORIGIN/../lib], got [$gtk4_runpath]" >&2
+    exit 1
+  fi
+
   for bin in \
     "$STAGE_DIR/bin/brulion-gtk4" \
+    "$STAGE_DIR/lib/libbrulion_blood.so" \
+    "$STAGE_DIR/lib/libbrulion_platform_ffi.so"; do
+    dyn_entries="$("$READELF_BIN" -d "$bin" | grep -E '\((NEEDED|RPATH|RUNPATH)\)' || true)"
+    if grep -q "/tmp/" <<<"$dyn_entries"; then
+      echo "ERROR: forbidden /tmp/ path in ELF dynamic entries of $bin:" >&2
+      grep "/tmp/" <<<"$dyn_entries" >&2
+      exit 1
+    fi
+  done
+  echo "[pack] ELF audit OK: SONAME=libbrulion_blood.so, bare DT_NEEDED, RUNPATH=\$ORIGIN/../lib, zero /tmp/ entries."
+
+  echo "[pack] Running ldd checks..."
+  gtk4_ldd="$(env -u LD_LIBRARY_PATH ldd "$STAGE_DIR/bin/brulion-gtk4")"
+  if echo "$gtk4_ldd" | grep -q "not found"; then
+    echo "ERROR: missing shared library dependency in $STAGE_DIR/bin/brulion-gtk4 (without LD_LIBRARY_PATH):" >&2
+    echo "$gtk4_ldd" | grep "not found" >&2
+    exit 1
+  fi
+  for bin in \
     "$STAGE_DIR/lib/libbrulion_blood.so" \
     "$STAGE_DIR/lib/libbrulion_platform_ffi.so"; do
     ldd_out="$(LD_LIBRARY_PATH="$STAGE_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$bin")"
@@ -218,9 +300,22 @@ if [[ "$SKIP_SMOKE" -eq 0 ]]; then
     fi
   done
   echo "[pack] ldd OK: zero missing shared libraries."
+fi
 
+# 6. Create portable tarball (stage in $WORK_DIR until extraction smoke test passes)
+TAR_STAGE_PATH="$WORK_DIR/${PKG_NAME}.tar.gz"
+TAR_PATH="$OUT_DIR/${PKG_NAME}.tar.gz"
+echo "[pack] Creating $TAR_PATH..."
+tar -C "$WORK_DIR" -czf "$TAR_STAGE_PATH" "$PKG_NAME"
+
+if [[ "$SKIP_SMOKE" -eq 0 ]]; then
+  EXTRACT_DIR="$WORK_DIR/extract-check"
+  EXTRACTED_PKG="$EXTRACT_DIR/$PKG_NAME"
+  mkdir -p "$EXTRACT_DIR"
+  echo "[pack] Verifying tarball extraction in fresh directory $EXTRACT_DIR..."
+  tar -xzf "$TAR_STAGE_PATH" -C "$EXTRACT_DIR"
   if command -v xvfb-run >/dev/null 2>&1; then
-    echo "[pack] Running packaged launcher smoke test under xvfb-run..."
+    echo "[pack] Running extracted launcher smoke test under xvfb-run..."
     SMOKE_HOME="$WORK_DIR/smoke-home"
     SMOKE_LOG="$WORK_DIR/smoke.log"
     mkdir -p "$SMOKE_HOME/.config" "$SMOKE_HOME/.local/share"
@@ -230,30 +325,27 @@ if [[ "$SKIP_SMOKE" -eq 0 ]]; then
       XDG_CONFIG_HOME="$SMOKE_HOME/.config" \
       XDG_DATA_HOME="$SMOKE_HOME/.local/share" \
       G_DEBUG=fatal-criticals \
-      xvfb-run -a timeout --signal=TERM 4s "$STAGE_DIR/bin/brulion" >"$SMOKE_LOG" 2>&1
+      xvfb-run -a timeout --signal=TERM 4s "$EXTRACTED_PKG/bin/brulion" >"$SMOKE_LOG" 2>&1
     smoke_rc=$?
     set -e
     # timeout(1) exits 124 when the GUI runs cleanly until terminated.
     if [[ "$smoke_rc" -ne 0 && "$smoke_rc" -ne 124 ]]; then
-      echo "ERROR: packaged launcher smoke test failed (exit=$smoke_rc):" >&2
+      echo "ERROR: extracted launcher smoke test failed (exit=$smoke_rc):" >&2
       cat "$SMOKE_LOG" >&2
       exit 1
     fi
     if grep -Eqi "error while loading shared libraries|CRITICAL|Segmentation fault|Adwaita-WARNING" "$SMOKE_LOG"; then
-      echo "ERROR: packaged launcher emitted fatal/warning diagnostics:" >&2
+      echo "ERROR: extracted launcher emitted fatal/warning diagnostics:" >&2
       cat "$SMOKE_LOG" >&2
       exit 1
     fi
-    echo "[pack] Launcher smoke OK (exit=$smoke_rc, zero criticals/warnings)."
+    echo "[pack] Extracted launcher smoke OK (exit=$smoke_rc, zero criticals/warnings)."
   else
     echo "[pack] WARN: xvfb-run not found — skipping GUI launch smoke check." >&2
   fi
 fi
 
-# 6. Create portable tarball
-TAR_PATH="$OUT_DIR/${PKG_NAME}.tar.gz"
-echo "[pack] Creating $TAR_PATH..."
-tar -C "$WORK_DIR" -czf "$TAR_PATH" "$PKG_NAME"
+mv "$TAR_STAGE_PATH" "$TAR_PATH"
 echo "[pack] Wrote $TAR_PATH ($(du -h "$TAR_PATH" | cut -f1))"
 
 # 7. Create .deb package when dpkg-deb is available
