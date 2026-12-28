@@ -711,6 +711,36 @@ static int run_disk_and_feature_parity(const char *rust_ffi_env) {
         );
         brulion_rpc_result_free(&res);
 
+        /* HostEffect MUST also refuse sensitive operations while App Lock is active */
+        PCHECK(
+            brulion_gtk_controller_rust_host_effect_available(&ctrl),
+            "attached libbrulion_platform_ffi must export brulion_session_host_effect"
+        );
+        PCHECK(
+            brulion_gtk_controller_host_effect(
+                &ctrl,
+                "host_sandbox_vm_required",
+                "{\"op\":\"luau_eval\",\"code\":\"return 1 + 1\"}",
+                &res
+            ) == BRULION_BLOOD_STATUS_RPC_ERROR
+                && res.json != NULL
+                && strstr(res.json, "app_locked") != NULL,
+            "locked session MUST refuse HostEffect luau_eval with app_locked"
+        );
+        brulion_rpc_result_free(&res);
+        PCHECK(
+            brulion_gtk_controller_host_effect(
+                &ctrl,
+                "host_tls_required",
+                "{\"op\":\"validate_url\",\"url\":\"https://example.com\"}",
+                &res
+            ) == BRULION_BLOOD_STATUS_RPC_ERROR
+                && res.json != NULL
+                && strstr(res.json, "app_locked") != NULL,
+            "locked session MUST refuse HostEffect validate_url with app_locked"
+        );
+        brulion_rpc_result_free(&res);
+
         PCHECK(
             brulion_gtk_controller_rpc(&ctrl, "lock.unlock", "{\"passphrase\":\"000000\"}", &res)
                 == BRULION_BLOOD_STATUS_OK
@@ -738,9 +768,68 @@ static int run_disk_and_feature_parity(const char *rust_ffi_env) {
         );
         brulion_rpc_result_free(&res);
 
-        printf("PASS: live audited Rust FFI E2EE + App Lock + auto reminder redaction verified!\n");
+        /* Live HostEffect: Luau Polish UTF-8, wasmi 4 built-ins, SSRF refusal */
+        PCHECK(
+            brulion_gtk_controller_host_effect(
+                &ctrl,
+                "host_sandbox_vm_required",
+                "{\"op\":\"luau_eval\",\"code\":\"return 'zażółć gęślą jaźń ĄĆĘŁŃÓŚŹŻ'\"}",
+                &res
+            ) == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "\"engine\":\"luau\"") != NULL
+                && strstr(res.json, "zażółć gęślą jaźń ĄĆĘŁŃÓŚŹŻ") != NULL,
+            "HostEffect Luau Polish UTF-8 evaluation failed"
+        );
+        brulion_rpc_result_free(&res);
+
+        PCHECK(
+            brulion_gtk_controller_host_effect(
+                &ctrl,
+                "host_sandbox_vm_required",
+                "{\"op\":\"wasm_list\"}",
+                &res
+            ) == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "\"engine\":\"wasmi\"") != NULL
+                && strstr(res.json, "\"count\":4") != NULL
+                && strstr(res.json, "\"nawyki\"") != NULL
+                && strstr(res.json, "\"silownia\"") != NULL
+                && strstr(res.json, "\"fiszki\"") != NULL
+                && strstr(res.json, "\"asystent\"") != NULL,
+            "HostEffect wasmi built-in plugin list must report all 4 plugins"
+        );
+        brulion_rpc_result_free(&res);
+
+        PCHECK(
+            brulion_gtk_controller_host_effect(
+                &ctrl,
+                "host_tls_required",
+                "{\"op\":\"validate_url\",\"url\":\"https://169.254.169.254/latest/meta-data/\"}",
+                &res
+            ) == BRULION_BLOOD_STATUS_RPC_ERROR
+                && res.json != NULL
+                && strstr(res.json, "ssrf_blocked") != NULL,
+            "HostEffect validate_url MUST refuse metadata HTTPS URL with ssrf_blocked"
+        );
+        brulion_rpc_result_free(&res);
+
+        PCHECK(
+            brulion_gtk_controller_host_effect(
+                &ctrl,
+                "host_tls_required",
+                "{\"op\":\"validate_url\",\"url\":\"http://example.com/secret\"}",
+                &res
+            ) == BRULION_BLOOD_STATUS_RPC_ERROR
+                && res.json != NULL
+                && strstr(res.json, "plaintext_http_rejected") != NULL,
+            "HostEffect validate_url MUST refuse plaintext http:// with plaintext_http_rejected"
+        );
+        brulion_rpc_result_free(&res);
+
+        printf("PASS: live audited Rust FFI E2EE + App Lock + HostEffect (Luau PL, wasmi 4, SSRF, lock) verified!\n");
     } else {
-        /* Standalone Blood mode MUST remain 100% fail-closed on crypto/lock RPCs */
+        /* Standalone Blood mode MUST remain 100% fail-closed on crypto/lock RPCs and HostEffect */
         uint32_t st = brulion_gtk_controller_rpc(&ctrl, "encryption.encryptNote", "{}", &res);
         PCHECK(
             st == BRULION_BLOOD_STATUS_RPC_ERROR
@@ -757,6 +846,23 @@ static int run_disk_and_feature_parity(const char *rust_ffi_env) {
             "standalone Blood lock.lock must fail closed with delegate_rust_ffi"
         );
         brulion_rpc_result_free(&res);
+        PCHECK(
+            !brulion_gtk_controller_rust_host_effect_available(&ctrl),
+            "standalone Blood mode must report host_effect unavailable"
+        );
+        st = brulion_gtk_controller_host_effect(
+            &ctrl,
+            "host_sandbox_vm_required",
+            "{\"op\":\"wasm_list\"}",
+            &res
+        );
+        PCHECK(
+            st == BRULION_BLOOD_STATUS_RPC_ERROR
+                && brulion_gtk_classify_fail_closed(&res) != NULL
+                && strcmp(brulion_gtk_classify_fail_closed(&res), "delegate_rust_ffi") == 0,
+            "standalone HostEffect call must fail closed with delegate_rust_ffi"
+        );
+        brulion_rpc_result_free(&res);
         printf("INFO: BRULION_RUST_FFI_LIB unset — verified standalone Blood 100%% fail-closed.\n");
     }
 
@@ -767,12 +873,30 @@ done:
     return g_parity_rc;
 }
 
+static bool check_a11y_label(GtkWidget *w, const char *expected) {
+    if (w == NULL || !GTK_IS_ACCESSIBLE(w) || expected == NULL) {
+        return false;
+    }
+    GtkAccessible *acc = GTK_ACCESSIBLE(w);
+    if (!gtk_test_accessible_has_property(acc, GTK_ACCESSIBLE_PROPERTY_LABEL)) {
+        return false;
+    }
+    char *mismatch = gtk_test_accessible_check_property(
+        acc,
+        GTK_ACCESSIBLE_PROPERTY_LABEL,
+        expected
+    );
+    bool ok = (mismatch == NULL);
+    g_free(mismatch);
+    return ok;
+}
+
 static void on_parity_activate(GtkApplication *gtk_app, gpointer user_data) {
     BrulionAppState *app = (BrulionAppState *)user_data;
     char snap_desktop[128];
     char snap_phone[128];
-    (void)snprintf(snap_desktop, sizeof(snap_desktop), "/tmp/brulion-n3b-gtk4-desktop-%ld.png", (long)getpid());
-    (void)snprintf(snap_phone, sizeof(snap_phone), "/tmp/brulion-n3b-gtk4-phone-%ld.png", (long)getpid());
+    (void)snprintf(snap_desktop, sizeof(snap_desktop), "/tmp/brulion-n3c-gtk4-desktop-%ld.png", (long)getpid());
+    (void)snprintf(snap_phone, sizeof(snap_phone), "/tmp/brulion-n3c-gtk4-phone-%ld.png", (long)getpid());
 
     brulion_shell_build_window(ADW_APPLICATION(gtk_app), app);
     gtk_window_set_default_size(GTK_WINDOW(app->window), 1280, 800);
@@ -781,6 +905,35 @@ static void on_parity_activate(GtkApplication *gtk_app, gpointer user_data) {
 
     PCHECK(app->ctrl.session_open, "GUI parity session failed to open");
     PCHECK(app->ctrl.crypto_tcb_verified, "GUI parity crypto TCB must be verified");
+
+    /* AT-SPI accessible label verification (EN locale, then live PL switch) */
+    PCHECK(check_a11y_label(GTK_WIDGET(app->window), "Brulion Desktop"), "window AT-SPI label mismatch");
+    PCHECK(check_a11y_label(app->rail_box, "Navigation rail"), "rail_box AT-SPI label mismatch");
+    PCHECK(check_a11y_label(app->rail_buttons[0], "Journal"), "journal rail button EN AT-SPI label mismatch");
+    PCHECK(check_a11y_label(GTK_WIDGET(app->editor_view), "Markdown note editor"), "editor AT-SPI label mismatch");
+    PCHECK(check_a11y_label(app->save_btn, "Save note"), "save_btn AT-SPI label mismatch");
+    PCHECK(check_a11y_label(app->palette_btn, "Command palette"), "palette_btn AT-SPI label mismatch");
+    PCHECK(brulion_shell_apply_locale(app, "pl"), "switch locale to pl failed");
+    PCHECK(check_a11y_label(app->rail_buttons[0], "Dziennik"), "journal rail button PL AT-SPI label mismatch");
+    PCHECK(brulion_shell_apply_locale(app, "en"), "switch locale back to en failed");
+
+    /* Polish UTF-8 GtkTextBuffer insertion & dirty-flag propagation */
+    PCHECK(brulion_shell_navigate(app, "page"), "navigate to page editor failed");
+    PCHECK(app->editor_buffer != NULL, "editor_buffer must be initialized");
+    const char *pl_insert = "Zażółć gęślą jaźń — ĄĆĘŁŃÓŚŹŻ\n";
+    GtkTextIter ins_iter;
+    gtk_text_buffer_get_start_iter(app->editor_buffer, &ins_iter);
+    gtk_text_buffer_insert(app->editor_buffer, &ins_iter, pl_insert, -1);
+    pump_events();
+    GtkTextIter rd_start, rd_end;
+    gtk_text_buffer_get_bounds(app->editor_buffer, &rd_start, &rd_end);
+    char *buf_text = gtk_text_buffer_get_text(app->editor_buffer, &rd_start, &rd_end, FALSE);
+    bool pl_ok = (buf_text != NULL)
+        && g_utf8_validate(buf_text, -1, NULL)
+        && strncmp(buf_text, pl_insert, strlen(pl_insert)) == 0;
+    g_free(buf_text);
+    PCHECK(pl_ok, "Polish UTF-8 GtkTextBuffer insertion round-trip failed");
+    PCHECK(app->editor_dirty, "GtkTextBuffer insertion must mark editor_dirty");
 
     /* Desktop resize (1280×800) + DrawingBoard strokes + Cairo PNG snapshot */
     brulion_shell_open_aux_view(app, "DrawingBoard");
@@ -817,7 +970,7 @@ static void on_parity_activate(GtkApplication *gtk_app, gpointer user_data) {
     pump_events();
     PCHECK(app->active_aux_dialog == NULL, "DrawingBoard dialog did not close cleanly");
 
-    printf("PASS: GTK4 desktop (1280x800) & phone (412x915) resize + PNG snapshots verified\n");
+    printf("PASS: GTK4 AT-SPI labels + Polish UTF-8 buffer + desktop (1280x800) & phone (412x915) resize + PNG snapshots verified\n");
 
 done:
     (void)unlink(snap_desktop);

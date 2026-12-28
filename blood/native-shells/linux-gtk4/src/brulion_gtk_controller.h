@@ -277,6 +277,22 @@ void brulion_gtk_controller_detach_rust_ffi(BrulionGtkController *ctrl);
 /** Returns true when audited Rust FFI dual-backend routing is active on `ctrl`. */
 bool brulion_gtk_controller_rust_ffi_attached(const BrulionGtkController *ctrl);
 
+/** Returns true when attached Rust FFI also exports `brulion_session_host_effect`. */
+bool brulion_gtk_controller_rust_host_effect_available(const BrulionGtkController *ctrl);
+
+/**
+ * Dispatches one audited native `HostEffect` call to `brulion_session_host_effect` on the
+ * attached Rust FFI session. Fails closed with `BRULION_BLOOD_STATUS_RPC_ERROR` and
+ * `{"code":"delegate_rust_ffi",...}` (or `"host_effect_unavailable"` when an older ABI v1
+ * library lacks the symbol) whenever Rust FFI is unattached.
+ */
+uint32_t brulion_gtk_controller_host_effect(
+    BrulionGtkController *ctrl,
+    const char *effect_kind,
+    const char *payload_json,
+    BrulionRpcResult *out
+);
+
 /**
  * Dispatches an RPC directly to `libbrulion_blood.so`, bypassing optional audited Rust FFI
  * routing so tests and TCB verification can prove raw Blood still fails closed with
