@@ -53,6 +53,14 @@ typedef uint32_t (*BrulionRustSessionRpcCallFn)(
     size_t params_json_len,
     BrulionRustBytes *out_response_json
 );
+typedef uint32_t (*BrulionRustSessionHostEffectFn)(
+    BrulionRustSession *session,
+    const uint8_t *effect_kind_ptr,
+    size_t effect_kind_len,
+    const uint8_t *payload_json_ptr,
+    size_t payload_json_len,
+    BrulionRustBytes *out_response_json
+);
 
 typedef struct BrulionRustFfiState {
     void *dl_handle;
@@ -63,6 +71,7 @@ typedef struct BrulionRustFfiState {
     BrulionRustSessionNewMemoryFn session_new_memory;
     BrulionRustSessionFreeFn session_free;
     BrulionRustSessionRpcCallFn session_rpc_call;
+    BrulionRustSessionHostEffectFn session_host_effect;
 } BrulionRustFfiState;
 
 /* Canonical 21 `DestinationKind` descriptors matching `web/src/rpc/protocol.generated.ts`. */
@@ -922,6 +931,112 @@ bool brulion_gtk_controller_rust_ffi_attached(const BrulionGtkController *ctrl) 
     return st->dl_handle != NULL && st->session != NULL && st->session_rpc_call != NULL;
 }
 
+bool brulion_gtk_controller_rust_host_effect_available(const BrulionGtkController *ctrl) {
+    if (!brulion_gtk_controller_rust_ffi_attached(ctrl)) {
+        return false;
+    }
+    const BrulionRustFfiState *st = (const BrulionRustFfiState *)ctrl->rust_ffi;
+    return st->session_host_effect != NULL && st->bytes_free != NULL;
+}
+
+static uint32_t fail_closed_rpc_result(
+    BrulionGtkController *ctrl,
+    const char *source,
+    const char *error_json,
+    BrulionRpcResult *out
+) {
+    size_t n = strlen(error_json);
+    char *copy = (char *)malloc(n + 1u);
+    if (copy == NULL) {
+        out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+        return out->status;
+    }
+    memcpy(copy, error_json, n + 1u);
+    out->status = BRULION_BLOOD_STATUS_RPC_ERROR;
+    out->json = copy;
+    out->len = n;
+    out->is_rpc_error = true;
+    record_if_fail_closed(ctrl, source, out);
+    return out->status;
+}
+
+uint32_t brulion_gtk_controller_host_effect(
+    BrulionGtkController *ctrl,
+    const char *effect_kind,
+    const char *payload_json,
+    BrulionRpcResult *out
+) {
+    if (out != NULL) {
+        brulion_rpc_result_init(out);
+    }
+    if (ctrl == NULL || !ctrl->session_open || effect_kind == NULL || effect_kind[0] == '\0'
+        || out == NULL) {
+        return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
+    }
+
+    if (!brulion_gtk_controller_rust_ffi_attached(ctrl)) {
+        return fail_closed_rpc_result(
+            ctrl,
+            effect_kind,
+            "{\"code\":\"delegate_rust_ffi\",\"message\":\"Audited Rust FFI runtime is not attached for host effects\"}",
+            out
+        );
+    }
+
+    BrulionRustFfiState *rust = (BrulionRustFfiState *)ctrl->rust_ffi;
+    if (rust->session_host_effect == NULL || rust->bytes_free == NULL) {
+        return fail_closed_rpc_result(
+            ctrl,
+            effect_kind,
+            "{\"code\":\"host_effect_unavailable\",\"message\":\"Attached libbrulion_platform_ffi does not export brulion_session_host_effect\"}",
+            out
+        );
+    }
+
+    const char *effective_payload = payload_json != NULL ? payload_json : "{}";
+    BrulionRustBytes resp;
+    resp.ptr = NULL;
+    resp.len = 0u;
+    resp.cap = 0u;
+
+    uint32_t st = rust->session_host_effect(
+        rust->session,
+        (const uint8_t *)effect_kind,
+        strlen(effect_kind),
+        (const uint8_t *)effective_payload,
+        strlen(effective_payload),
+        &resp
+    );
+
+    if (resp.len > (size_t)BRULION_RPC_MAX_CAP || (resp.len > 0u && resp.ptr == NULL)) {
+        rust->bytes_free(resp);
+        out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+        return out->status;
+    }
+
+    if (st == BRULION_BLOOD_STATUS_OK || st == BRULION_BLOOD_STATUS_RPC_ERROR) {
+        char *copy = (char *)malloc(resp.len + 1u);
+        if (copy == NULL) {
+            rust->bytes_free(resp);
+            out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+            return out->status;
+        }
+        if (resp.len > 0u) {
+            memcpy(copy, resp.ptr, resp.len);
+        }
+        copy[resp.len] = '\0';
+        out->json = copy;
+        out->len = resp.len;
+        out->is_rpc_error = (st == BRULION_BLOOD_STATUS_RPC_ERROR);
+        if (out->is_rpc_error) {
+            record_if_fail_closed(ctrl, effect_kind, out);
+        }
+    }
+    out->status = st;
+    rust->bytes_free(resp);
+    return st;
+}
+
 /* Strict ISO C11 / -Wpedantic-safe symbol extraction from POSIX `dlsym` via `memcpy`. */
 static bool load_rust_sym(void *dl_handle, const char *name, void *out_fn_ptr, size_t fn_size) {
     if (dl_handle == NULL || name == NULL || out_fn_ptr == NULL || fn_size != sizeof(void *)) {
@@ -1175,6 +1290,14 @@ uint32_t brulion_gtk_controller_attach_rust_ffi(
         free(rust);
         return BRULION_BLOOD_STATUS_INTERNAL_ERROR;
     }
+
+    /* Optional Phase N3b/N3c native HostEffect entrypoint (absent on older ABI v1 libs). */
+    (void)load_rust_sym(
+        rust->dl_handle,
+        "brulion_session_host_effect",
+        &rust->session_host_effect,
+        sizeof(rust->session_host_effect)
+    );
 
     BrulionRustSession *session = NULL;
     uint32_t st;

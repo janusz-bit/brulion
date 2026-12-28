@@ -30,6 +30,52 @@ test "jail accepts Polish and nested paths and rejects escapes" {
     }
 }
 
+test "jail normalizes Windows root separators while strictly rejecting backslash in rel and resolved" {
+    assert resolve_in_vault("C:\\Users\\runner\\vault", "Projekty/Zażółć gęślą.md")?
+        == "C:/Users/runner/vault/Projekty/Zażółć gęślą.md"
+    assert resolve_in_vault("C:\\Temp\\vault\\", "journals/2026-12-28.md")?
+        == "C:/Temp/vault/journals/2026-12-28.md"
+    assert resolve_in_vault("C:\\Użytkownicy\\Żółw\\skarb\\", "Notatka.md")?
+        == "C:/Użytkownicy/Żółw/skarb/Notatka.md"
+    assert resolve_in_vault("C:\\", "root.md")? == "C:/root.md"
+    assert resolve_in_vault("C:\\\\", "root.md")? == "C:/root.md"
+    assert resolve_in_vault("\\", "root.md")? == "/root.md"
+
+    // is_confined_to accepts normalized `/` output for Windows roots...
+    assert is_confined_to("C:\\Users\\runner\\vault", "C:/Users/runner/vault/a/b.md")
+    assert is_confined_to("C:\\Temp\\vault\\", "C:/Temp/vault/a.md")
+    assert is_confined_to("C:\\", "C:/a.md")
+    assert is_confined_to("\\", "/a.md")
+
+    // ...and strictly rejects backslashes in `resolved`, sibling prefixes, and traversals.
+    assert !is_confined_to("C:\\Temp\\vault", "C:\\Temp\\vault\\a.md")
+    assert !is_confined_to("C:\\Temp\\vault", "C:/Temp/vault/a\\b.md")
+    assert !is_confined_to("C:\\Temp\\vault", "C:/Temp/vault2/a.md")
+    assert !is_confined_to("C:\\Temp\\vault", "C:/Temp/other/a.md")
+    assert !is_confined_to("C:\\Temp\\vault", "C:/Temp/vault/../secret.md")
+    assert !is_confined_to("C:\\Temp\\vault", "C:/Temp/vault/./a.md")
+    assert !is_confined_to("C:\\Temp\\vault", "C:/Temp/vault")
+    assert !is_confined_to("C:\\Temp\\vault", "C:/Temp/vault/")
+
+    // Backslash inside `rel` MUST still be rejected even with a Windows root.
+    let bad_win_rels = [
+        "a\\b.md"
+        "Projekty\\Żółw.md"
+        "a\\..\\secret.md"
+        "..\\outside.md"
+        "\\etc\\passwd"
+        "C:\\Windows\\win.ini"
+        "D:/other/note.md"
+        "../outside.md"
+    ]
+    for p in bad_win_rels {
+        let res = try resolve_in_vault("C:\\Users\\runner\\vault", p)
+        assert res.is_err()
+        let res_slash = try resolve_in_vault("C:\\Temp\\vault\\", p)
+        assert res_slash.is_err()
+    }
+}
+
 test "sanitize_title enforces 180-char and 200-byte UTF-8 boundary limits" {
     assert sanitize_title("TCP/IP: plan? *test*") == "TCP IP plan test"
     assert sanitize_title("  ...Zażółć gęślą jaźń...  ") == "Zażółć gęślą jaźń"

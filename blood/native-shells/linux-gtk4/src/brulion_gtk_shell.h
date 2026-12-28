@@ -47,6 +47,7 @@ typedef struct BrulionAppState {
     GtkWidget *palette_btn;
     GtkWidget *inspector_btn;
     GtkWidget *vim_toggle_btn;
+    GtkWidget *mobile_menu_btn;
 
     GtkListBox *page_list;
     GtkSearchEntry *sidebar_search;

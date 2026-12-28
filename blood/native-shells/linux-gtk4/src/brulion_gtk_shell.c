@@ -745,6 +745,11 @@ static void on_action_theme(GSimpleAction *a, GVariant *p, gpointer u) {
     BrulionAppState *app = (BrulionAppState *)u;
     brulion_shell_apply_theme(app, !app->ctrl.dark_theme);
 }
+static void on_action_vim(GSimpleAction *a, GVariant *p, gpointer u) {
+    (void)a; (void)p;
+    BrulionAppState *app = (BrulionAppState *)u;
+    brulion_shell_set_vim_mode(app, !app->ctrl.vim_mode);
+}
 
 void brulion_shell_register_actions(AdwApplication *adw_app, BrulionAppState *app) {
     static const struct {
@@ -759,13 +764,16 @@ void brulion_shell_register_actions(AdwApplication *adw_app, BrulionAppState *ap
         {"search", "app.search", "<Primary><Shift>f", G_CALLBACK(on_action_search)},
         {"focus-mode", "app.focus-mode", "F11", G_CALLBACK(on_action_focus)},
         {"toggle-theme", "app.toggle-theme", "<Primary><Shift>t", G_CALLBACK(on_action_theme)},
+        {"toggle-vim", "app.toggle-vim", NULL, G_CALLBACK(on_action_vim)},
     };
     for (size_t i = 0u; i < sizeof(kActions) / sizeof(kActions[0]); ++i) {
         GSimpleAction *act = g_simple_action_new(kActions[i].name, NULL);
         g_signal_connect(act, "activate", kActions[i].cb, app);
         g_action_map_add_action(G_ACTION_MAP(adw_app), G_ACTION(act));
-        const char *accels[2] = {kActions[i].accel, NULL};
-        gtk_application_set_accels_for_action(GTK_APPLICATION(adw_app), kActions[i].full_name, accels);
+        if (kActions[i].accel != NULL) {
+            const char *accels[2] = {kActions[i].accel, NULL};
+            gtk_application_set_accels_for_action(GTK_APPLICATION(adw_app), kActions[i].full_name, accels);
+        }
         g_object_unref(act);
     }
 }
@@ -904,6 +912,19 @@ void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
     g_signal_connect(app->inspector_btn, "clicked", G_CALLBACK(on_inspector_btn_clicked), app);
     adw_header_bar_pack_end(ADW_HEADER_BAR(app->header_bar), app->inspector_btn);
 
+    GMenu *compact_menu = g_menu_new();
+    g_menu_append(compact_menu, "Toggle theme", "app.toggle-theme");
+    g_menu_append(compact_menu, "Focus Mode", "app.focus-mode");
+    g_menu_append(compact_menu, "Toggle Vim mode", "app.toggle-vim");
+    app->mobile_menu_btn = gtk_menu_button_new();
+    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(app->mobile_menu_btn), "view-more-symbolic");
+    gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(app->mobile_menu_btn), G_MENU_MODEL(compact_menu));
+    g_object_unref(compact_menu);
+    gtk_widget_set_tooltip_text(app->mobile_menu_btn, "More actions");
+    brulion_shell_set_a11y(app->mobile_menu_btn, "More actions", "Toggle theme, Focus Mode, or Vim mode");
+    gtk_widget_set_visible(app->mobile_menu_btn, FALSE);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(app->header_bar), app->mobile_menu_btn);
+
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(content_toolbar), app->header_bar);
 
     GtkWidget *center_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -935,8 +956,13 @@ void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
     gtk_widget_add_css_class(inspector_box, "brulion-inspector");
     app->inspector_label = GTK_LABEL(gtk_label_new("Events & Backlinks"));
     gtk_label_set_wrap(app->inspector_label, TRUE);
+    gtk_label_set_wrap_mode(app->inspector_label, PANGO_WRAP_WORD_CHAR);
     gtk_label_set_xalign(app->inspector_label, 0.0f);
-    gtk_box_append(GTK_BOX(inspector_box), GTK_WIDGET(app->inspector_label));
+    GtkWidget *inspector_scroll = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(inspector_scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_widget_set_vexpand(inspector_scroll, TRUE);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(inspector_scroll), GTK_WIDGET(app->inspector_label));
+    gtk_box_append(GTK_BOX(inspector_box), inspector_scroll);
 
     adw_overlay_split_view_set_content(app->inspector_split, content_toolbar);
     adw_overlay_split_view_set_sidebar(app->inspector_split, inspector_box);
@@ -958,13 +984,29 @@ void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
     gtk_box_append(GTK_BOX(app->window_root), app->statusbar);
     adw_application_window_set_content(app->window, app->window_root);
 
-    /* Responsive mobile breakpoint: collapse page tree split view below 680sp (e.g. 412x915) */
+    /* Responsive mobile breakpoint: collapse page tree and compact header bar below 680sp (e.g. 412x915) */
     AdwBreakpoint *compact_bp = adw_breakpoint_new(adw_breakpoint_condition_parse("max-width: 680sp"));
-    GValue collapsed_val = G_VALUE_INIT;
-    g_value_init(&collapsed_val, G_TYPE_BOOLEAN);
-    g_value_set_boolean(&collapsed_val, TRUE);
-    adw_breakpoint_add_setter(compact_bp, G_OBJECT(app->nav_split), "collapsed", &collapsed_val);
-    g_value_unset(&collapsed_val);
+    GValue true_val = G_VALUE_INIT;
+    g_value_init(&true_val, G_TYPE_BOOLEAN);
+    g_value_set_boolean(&true_val, TRUE);
+    GValue false_val = G_VALUE_INIT;
+    g_value_init(&false_val, G_TYPE_BOOLEAN);
+    g_value_set_boolean(&false_val, FALSE);
+
+    adw_breakpoint_add_setter(compact_bp, G_OBJECT(app->nav_split), "collapsed", &true_val);
+    adw_breakpoint_add_setter(compact_bp, G_OBJECT(app->header_bar), "show-title", &false_val);
+    adw_breakpoint_add_setter(compact_bp, G_OBJECT(app->vim_toggle_btn), "visible", &false_val);
+    adw_breakpoint_add_setter(compact_bp, G_OBJECT(app->theme_btn), "visible", &false_val);
+    adw_breakpoint_add_setter(compact_bp, G_OBJECT(app->focus_btn), "visible", &false_val);
+    adw_breakpoint_add_setter(compact_bp, G_OBJECT(app->mobile_menu_btn), "visible", &true_val);
+    GValue dec_val = G_VALUE_INIT;
+    g_value_init(&dec_val, G_TYPE_STRING);
+    g_value_set_string(&dec_val, ":close");
+    adw_breakpoint_add_setter(compact_bp, G_OBJECT(app->header_bar), "decoration-layout", &dec_val);
+
+    g_value_unset(&dec_val);
+    g_value_unset(&true_val);
+    g_value_unset(&false_val);
     adw_application_window_add_breakpoint(app->window, compact_bp);
 
     /* Bootstrap live Blood session & verify fail-closed Rust Crypto TCB */

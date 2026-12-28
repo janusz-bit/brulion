@@ -384,9 +384,32 @@ fn contains_nul(s: str) -> bool {
     false
 }
 
+fn normalize_root_separators(s: str) -> str {
+    let b: [u8] = s
+    let has_backslash = false
+    for i in 0..b.len() {
+        if b[i] == 92u8 {
+            has_backslash = true
+        }
+    }
+    if !has_backslash {
+        return s.clone()
+    }
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    for i in 0..b.len() {
+        if b[i] == 92u8 {
+            out.push_byte(47u8)
+        } else {
+            out.push_byte(b[i])
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
 /// Provably total, allocation-free predicate asserting that `resolved` is strictly confined
 /// inside `root` (matching clean root prefix + `/` + non-empty suffix, with zero NUL, backslash,
-/// or `.` / `..` segments).
+/// or `.` / `..` segments in `resolved`). Backslashes in `root` alone are treated as `/` so
+/// Windows root directory paths (`C:\Users\runner\vault`, `C:\Temp\vault\`) validate cleanly.
 pub fn is_confined_to(root: str, resolved: str) -> bool {
     let rb: [u8] = root
     let pb: [u8] = resolved
@@ -413,17 +436,17 @@ pub fn is_confined_to(root: str, resolved: str) -> bool {
             }
         }
     }
-    // Find last non-slash byte in `root` (index >= 0) without mutating any for-loop bound.
+    // Find last non-separator byte in `root` (index >= 0) without mutating any for-loop bound.
     let last_non_slash = 0u64
     let saw_non_slash = false
     for i in 0..rb.len() {
-        if rb[i] != 47u8 {
+        if rb[i] != 47u8 && rb[i] != 92u8 {
             last_non_slash = i
             saw_non_slash = true
         }
     }
     if !saw_non_slash {
-        // Root is "/" (or "///"): resolved must be "/<non-empty>".
+        // Root is "/" (or "\\", "///"): resolved must be "/<non-empty>".
         return pb[0u64] == 47u8 && pb.len() > 1u64
     }
     let rlen = last_non_slash + 1u64
@@ -434,7 +457,8 @@ pub fn is_confined_to(root: str, resolved: str) -> bool {
         return false
     }
     for i in 0..rb.len() {
-        if i < rlen && pb[i] != rb[i] {
+        let expected = if rb[i] == 92u8 { 47u8 } else { rb[i] }
+        if i < rlen && pb[i] != expected {
             return false
         }
     }
@@ -442,6 +466,7 @@ pub fn is_confined_to(root: str, resolved: str) -> bool {
 }
 
 /// Resolves a vault-relative path inside `root` with a provably total confinement postcondition.
+/// Normalizes `\` -> `/` on `root` only; `rel` and the resolved path still reject any `\`.
 pub fn resolve_in_vault(root: str, rel: str) -> str fails { JailError }
     ensures { q => is_confined_to(root, q) }
 {
@@ -449,7 +474,8 @@ pub fn resolve_in_vault(root: str, rel: str) -> str fails { JailError }
         fail .Empty
     }
     let clean_rel = normalize_vault_rel(rel)?
-    let clean_root = strip_trailing_slashes(root)
+    let norm_root = normalize_root_separators(root)
+    let clean_root = strip_trailing_slashes(norm_root)
     let out = std.bytes.Bytes.with_capacity(clean_root.len() + 1u64 + clean_rel.len())
     out.push_str(clean_root)
     if clean_root != "/" {
