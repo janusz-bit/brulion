@@ -1,3 +1,4 @@
+import { diagLogEvent } from '@/rpc';
 import { allPages, type ScanLook, type ScanPage, type ScanQuad, type ScanRotation, type ScanWork } from './scanPages';
 
 export const SCAN_DRAFT_DB_NAME = 'brulion-scan-drafts';
@@ -88,6 +89,20 @@ function resolveIndexedDb(): IDBFactory | null {
   }
 }
 
+export function isScanDraftStorageAvailable(): boolean {
+  return resolveIndexedDb() !== null;
+}
+
+/** Returns a promise that resolves once any in-flight draft write/clear for `vaultPath` settles, or null if idle. */
+export function flushScanDraft(vaultPath: string): Promise<void> | null {
+  if (!activeDrainsByVault.has(vaultPath)) return null;
+  return (async () => {
+    while (activeDrainsByVault.has(vaultPath)) {
+      await activeDrainsByVault.get(vaultPath);
+    }
+  })();
+}
+
 function encodeDataUrlToStoredImage(url: string): StoredImage {
   const match = DATA_URL_BASE64_RE.exec(url);
   if (match) {
@@ -101,8 +116,13 @@ function encodeDataUrlToStoredImage(url: string): StoredImage {
         bytes[i] = binary.charCodeAt(i);
       }
       return { kind: 'bytes', mime, bytes };
-    } catch {
+    } catch (err) {
       // Fall through to URL representation if base64 decoding fails.
+      void diagLogEvent(
+        'app',
+        'warning',
+        `scan draft base64 decode failed, storing URL fallback: ${asErrorMessage(err, String(err))}`,
+      );
     }
   }
   return { kind: 'url', url };
@@ -308,6 +328,7 @@ function decodeDraft(raw: unknown): LoadScanDraftResult {
 
 let cachedIdb: IDBFactory | null = null;
 let cachedDbPromise: Promise<IDBDatabase> | null = null;
+const activeDrainsByVault = new Map<string, Promise<void>>();
 
 function openScanDraftDb(idb: IDBFactory): Promise<IDBDatabase> {
   if (cachedIdb === idb && cachedDbPromise) return cachedDbPromise;
@@ -348,6 +369,9 @@ function openScanDraftDb(idb: IDBFactory): Promise<IDBDatabase> {
 }
 
 export async function loadScanDraft(vaultPath: string): Promise<LoadScanDraftResult> {
+  while (activeDrainsByVault.has(vaultPath)) {
+    await activeDrainsByVault.get(vaultPath);
+  }
   const idb = resolveIndexedDb();
   if (!idb) return { status: 'unavailable' };
   try {
@@ -394,8 +418,12 @@ export async function saveScanDraft(vaultPath: string, snapshot: ScanDraftSnapsh
         reject(err);
         try {
           tx.abort();
-        } catch {
-          // Transaction may already be finished.
+        } catch (abortErr) {
+          void diagLogEvent(
+            'app',
+            'warning',
+            `scan draft save transaction abort failed: ${asErrorMessage(abortErr, String(abortErr))}`,
+          );
         }
       }
     });
@@ -422,8 +450,12 @@ export async function clearScanDraft(vaultPath: string): Promise<WriteScanDraftR
         reject(err);
         try {
           tx.abort();
-        } catch {
-          // Transaction may already be finished.
+        } catch (abortErr) {
+          void diagLogEvent(
+            'app',
+            'warning',
+            `scan draft clear transaction abort failed: ${asErrorMessage(abortErr, String(abortErr))}`,
+          );
         }
       }
     });
@@ -494,8 +526,8 @@ export function isScanDraftSnapshotEqual(a: ScanDraftSnapshot | null, b: ScanDra
 }
 
 export interface ScanDraftWriter {
-  save(snapshot: ScanDraftSnapshot): void;
-  clear(): void;
+  save(snapshot: ScanDraftSnapshot): Promise<void>;
+  clear(): Promise<void>;
   vaultPath: string;
 }
 
@@ -512,39 +544,49 @@ export function createScanDraftWriter(
     onSaveOk?: () => void;
   } = {},
 ): ScanDraftWriter {
-  let running = false;
+  let runningPromise: Promise<void> | null = null;
   let pending: { kind: 'save'; snapshot: ScanDraftSnapshot } | { kind: 'clear' } | null = null;
 
-  const drain = async () => {
-    if (running) return;
-    running = true;
-    try {
-      while (pending) {
-        const next = pending;
-        pending = null;
-        if (next.kind === 'save') {
-          const res = await saveScanDraft(vaultPath, next.snapshot);
-          if (res.ok) callbacks.onSaveOk?.();
-          else if (res.reason === 'error') callbacks.onSaveError?.(res.error);
-        } else {
-          const res = await clearScanDraft(vaultPath);
-          if (!res.ok && res.reason === 'error') callbacks.onClearError?.(res.error);
+  const drain = (): Promise<void> => {
+    if (runningPromise) return runningPromise;
+    const prevDrain = activeDrainsByVault.get(vaultPath);
+    let promise: Promise<void> | null = null;
+    promise = (async () => {
+      if (prevDrain) await prevDrain;
+      try {
+        while (pending) {
+          const next = pending;
+          pending = null;
+          if (next.kind === 'save') {
+            const res = await saveScanDraft(vaultPath, next.snapshot);
+            if (res.ok) callbacks.onSaveOk?.();
+            else if (res.reason === 'error') callbacks.onSaveError?.(res.error);
+          } else {
+            const res = await clearScanDraft(vaultPath);
+            if (!res.ok && res.reason === 'error') callbacks.onClearError?.(res.error);
+          }
+        }
+      } finally {
+        runningPromise = null;
+        if (activeDrainsByVault.get(vaultPath) === promise) {
+          activeDrainsByVault.delete(vaultPath);
         }
       }
-    } finally {
-      running = false;
-    }
+    })();
+    runningPromise = promise;
+    activeDrainsByVault.set(vaultPath, promise);
+    return promise;
   };
 
   return {
     vaultPath,
     save(snapshot) {
       pending = { kind: 'save', snapshot };
-      void drain();
+      return drain();
     },
     clear() {
       pending = { kind: 'clear' };
-      void drain();
+      return drain();
     },
   };
 }

@@ -30,6 +30,7 @@ import {
 import { Button, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { isEncryptedPageId, refuseLockedPage } from '@/shell/androidShareSave';
+import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from '@/shell/draftFlush';
 import { ToastSlot } from '@/shell/toastSlot';
 import { useLatestWins, type LatestTicket } from '@/utils/latestWins';
 import {
@@ -65,7 +66,9 @@ import {
 import {
   clearScanDraft,
   createScanDraftWriter,
+  flushScanDraft,
   isScanDraftSnapshotEqual,
+  isScanDraftStorageAvailable,
   loadScanDraft,
   maxScanPageSeq,
   type ScanDraftSnapshot,
@@ -152,6 +155,7 @@ export function ScanView() {
   const lastDraftRef = useRef<ScanDraftSnapshot | null>(null);
   const draftSaveErrorShownRef = useRef(false);
   const draftWriterRef = useRef<ScanDraftWriter | null>(null);
+  const discardingRef = useRef(false);
 
   const [cameraState, setCameraState] = useState<CameraState>(
     isAndroid ? 'unavailable' : 'requesting',
@@ -325,8 +329,10 @@ export function ScanView() {
     draftStoredRef.current = false;
     lastDraftRef.current = null;
     draftSaveErrorShownRef.current = false;
+    discardingRef.current = false;
     setSaving(false);
     setSavingPage(null);
+    setPhoto(null);
     setWork(() => NO_WORK);
     setReading(0);
     setDragged(null);
@@ -378,14 +384,19 @@ export function ScanView() {
     [pushToast, t],
   );
 
-  const clearPersistedDraft = useCallback(() => {
+  const clearPersistedDraft = useCallback((): Promise<void> | null => {
     const targetVault = draftHydrationKeyRef.current ?? useAppStore.getState().vaultPath;
     draftStoredRef.current = false;
     draftSaveErrorShownRef.current = false;
     lastDraftRef.current = null;
-    if (!encryptedSessionRef.current && !useAppStore.getState().lockStatus.locked) {
-      getDraftWriter(targetVault).clear();
+    if (
+      !encryptedSessionRef.current &&
+      !useAppStore.getState().lockStatus.locked &&
+      isScanDraftStorageAvailable()
+    ) {
+      return getDraftWriter(targetVault).clear();
     }
+    return null;
   }, [getDraftWriter]);
 
   // Restore any persisted unsaved scan for this vault when opening without active work.
@@ -467,7 +478,7 @@ export function ScanView() {
 
   // Persist unsaved scan pages as they change (coalesced by serial writer; skip mid-drag frames).
   useEffect(() => {
-    if (!open || isLocked || encryptedSessionRef.current) return;
+    if (!open || isLocked || encryptedSessionRef.current || discardingRef.current) return;
     if (draftHydrationKeyRef.current !== vaultPath) return;
     const count = allPages(work).length;
     if (!draftHydratedRef.current) {
@@ -492,38 +503,51 @@ export function ScanView() {
     getDraftWriter(vaultPath).save(snapshot);
   }, [open, isLocked, vaultPath, work, title, mode, reading, dragged, getDraftWriter]);
 
-  // Flush immediately when Android moves the WebView to the background (e.g. camera app in front).
+  // Flush immediately when Android moves the WebView to the background or desktop quits.
   useEffect(() => {
     if (!open) return;
-    const flushDraft = () => {
+    const flushDraft = (): Promise<void> | null => {
       const currentVault = useAppStore.getState().vaultPath;
       if (
         !draftHydratedRef.current ||
         draftHydrationKeyRef.current !== currentVault ||
         encryptedSessionRef.current ||
+        discardingRef.current ||
         useAppStore.getState().lockStatus.locked ||
         allPages(workRef.current).length === 0
       ) {
-        return;
+        return flushScanDraft(currentVault);
       }
       const snapshot: ScanDraftSnapshot = {
         title: titleRef.current,
         mode: modeRef.current,
         work: workRef.current,
       };
-      if (isScanDraftSnapshotEqual(lastDraftRef.current, snapshot)) return;
+      if (isScanDraftSnapshotEqual(lastDraftRef.current, snapshot)) {
+        return flushScanDraft(currentVault);
+      }
       lastDraftRef.current = snapshot;
       draftStoredRef.current = true;
-      getDraftWriter(currentVault).save(snapshot);
+      return getDraftWriter(currentVault).save(snapshot);
     };
     const onVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') flushDraft();
+      if (document.visibilityState === 'hidden') void flushDraft();
+    };
+    const onPageHide = () => {
+      void flushDraft();
+    };
+    const onFlushActiveEdit = (e: Event) => {
+      const detail = (e as CustomEvent<FlushActiveEditDetail>).detail;
+      const pending = flushDraft();
+      if (pending && detail?.promises) detail.promises.push(pending);
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
-    window.addEventListener('pagehide', flushDraft);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, onFlushActiveEdit);
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
-      window.removeEventListener('pagehide', flushDraft);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, onFlushActiveEdit);
     };
   }, [open, getDraftWriter]);
 
@@ -534,9 +558,19 @@ export function ScanView() {
   }, [closeScanView, reset, stopCamera]);
 
   const discardAndClose = useCallback(() => {
-    clearPersistedDraft();
-    resetAndClose();
-  }, [clearPersistedDraft, resetAndClose]);
+    if (discardingRef.current) return;
+    const clearing = clearPersistedDraft();
+    if (!clearing) {
+      resetAndClose();
+      return;
+    }
+    discardingRef.current = true;
+    const ticket = opening.watch();
+    void clearing.finally(() => {
+      discardingRef.current = false;
+      if (ticket.isCurrent()) resetAndClose();
+    });
+  }, [clearPersistedDraft, opening, resetAndClose]);
 
   const requestClose = useCallback(() => {
     if (confirmDiscard) {
@@ -909,7 +943,9 @@ export function ScanView() {
       // A photo chosen during the save is a page that is not saved yet.
       const ids = new Set(saved.map((p) => p.id));
       if (allPages(workRef.current).every((p) => ids.has(p.id)) && readingRef.current === 0) {
-        clearPersistedDraft();
+        discardingRef.current = true;
+        await clearPersistedDraft();
+        if (!ticket.isCurrent()) return;
         resetAndClose();
       } else {
         setWork((prev) => withoutPages(prev, ids));

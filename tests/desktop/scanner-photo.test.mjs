@@ -20,6 +20,30 @@ import { encodePng, X11Client } from './lib/x11.mjs';
 
 const session = useApp({ after, afterEach }, { setup: true });
 const skip = process.platform === 'linux' ? false : 'the file chooser is driven with X11 input';
+let activeApp = null;
+
+/** Discards any open unsaved scan so subsequent tests start from an empty scanner. */
+async function discardScanner(app) {
+  if (!app) return;
+  if (!(await app.exists({ objectName: 'scan-view' }))) return;
+  if (!(await app.exists({ objectName: 'scan-discard-confirm' }))) {
+    await app.click({ objectName: 'scan-close-btn' });
+  }
+  if (await app.exists({ objectName: 'scan-discard-confirm' })) {
+    await app.click({ text: 'Odrzuć', exact: true });
+  }
+  await app.waitFor({ objectName: 'scan-view', gone: true });
+}
+
+afterEach(async () => {
+  const app = activeApp;
+  activeApp = null;
+  try {
+    await discardScanner(app);
+  } catch {
+    // The app may already have exited after a failed test.
+  }
+});
 
 /** Where the sheet lies on the drawn photo, in shares of the photo. */
 const SHEET = [
@@ -96,6 +120,7 @@ async function chooseFile(app, file) {
 /** Writes `bytes` beside the profile and gives them to the scanner of a fresh window. */
 async function importInto(size, name, bytes) {
   const app = await session.restart(['--size', size]);
+  activeApp = app;
   const file = path.join(app.profile.base, name);
   fs.writeFileSync(file, bytes);
   await chooseFile(app, file);
@@ -347,4 +372,44 @@ test('a photo turned by its EXIF data is saved as it was shown, whatever the tur
     assertPaperWithMark(page, places[corner], 0.08, label);
     assert.equal(page.width < page.height, Number(orientation) >= 5, `${label}: ${page.width}x${page.height}`);
   });
+});
+
+test('an unsaved scan page is restored across an app restart until saved or discarded', { skip }, async () => {
+  const first = await importInto('1200x800', 'photo-draft.png', drawnPhoto(PHOTOS.upright));
+  await first.waitFor({ objectName: 'scan-handle-br' }, 30_000);
+  await until(
+    async () => assertShares((await handleShares(first)).shares, SHEET, 0.03, 'draft before restart') ?? true,
+    'draft before restart: the found corners stand on the sheet',
+  );
+  await first.click({ objectName: 'scan-look-bw' });
+  await first.click({ objectName: 'scan-keep-page-btn' });
+  await first.waitFor({ objectName: 'scan-thumb-btn-0' });
+
+  // Restart without saving or discarding: the unsaved page is restored from IndexedDB.
+  const restored = await session.restart(['--size', '1200x800']);
+  activeApp = restored;
+  await restored.control.call('command', { id: 'scan-open' });
+  await restored.waitFor({ objectName: 'scan-stage' });
+  await restored.waitFor({ text: 'Przywrócono niezapisany skan' });
+  await restored.waitFor({ objectName: 'scan-thumb-btn-0' });
+  await restored.waitFor({ objectName: 'scan-import-btn' });
+
+  const [page, ...more] = await savedPages(restored);
+  assert.equal(more.length, 0, 'the restored page alone was saved');
+  const saved = jpegFrame(page);
+  assert.ok(
+    Math.abs(saved.width - 0.6 * PHOTOS.upright.width) <= 0.05 * PHOTOS.upright.width &&
+      Math.abs(saved.height - 0.5 * PHOTOS.upright.height) <= 0.05 * PHOTOS.upright.height,
+    `restored page kept its detected sheet corners: ${saved.width}x${saved.height}`,
+  );
+
+  // After saving, a subsequent restart opens an empty scanner.
+  const fresh = await session.restart(['--size', '1200x800']);
+  activeApp = fresh;
+  await fresh.control.call('command', { id: 'scan-open' });
+  await fresh.waitFor({ objectName: 'scan-stage' });
+  await fresh.waitFor({ objectName: 'scan-import-btn' });
+  await sleep(300);
+  assert.equal(await fresh.exists({ objectName: 'scan-thumb-btn-0' }), false, 'saved scan is not restored again');
+  assert.equal(await fresh.exists({ objectName: 'scan-photo' }), false, 'fresh scanner opens in capture mode');
 });

@@ -1,6 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushActiveEdits } from '@/shell/draftFlush';
 import { useAppStore } from '@/store/appStore';
+import { clearScanDraft, saveScanDraft } from './scanDraft';
+import { FULL_FRAME_QUAD } from './scanPages';
 import { ScanView } from './ScanView';
 
 const shell = vi.hoisted(() => ({
@@ -9,6 +12,7 @@ const shell = vi.hoisted(() => ({
   process: vi.fn(),
   save: vi.fn(),
   pdf: vi.fn(),
+  diagLog: vi.fn(),
 }));
 
 vi.mock('@/rpc', async (original) => ({
@@ -18,6 +22,7 @@ vi.mock('@/rpc', async (original) => ({
   docscanProcessPage: shell.process,
   docscanSavePagesPdf: shell.save,
   docscanPagesPdf: shell.pdf,
+  diagLogEvent: shell.diagLog,
 }));
 
 interface FakeIdbControl {
@@ -284,6 +289,7 @@ describe('ScanView unsaved draft persistence', () => {
     }));
     shell.save.mockReset().mockResolvedValue({ savedPath: 'assets/skan.pdf', markdownEmbed: '![[skan.pdf]]' });
     shell.pdf.mockReset();
+    shell.diagLog.mockReset().mockResolvedValue(undefined);
     stubImages();
   });
 
@@ -529,5 +535,139 @@ describe('ScanView unsaved draft persistence', () => {
     );
     expect(pageCountText()).toBe('Strony: 0');
     await waitFor(() => expect(storeMap.size).toBe(0));
+  });
+
+  it('lets a restored edit-mode draft switch back to import or discard without racing on reopen', async () => {
+    const first = openAndroidScanner('/vault-a');
+    importFiles(jpegFile('edit-stage.jpg', 'stage-bytes'));
+    await waitFor(() => expect(pageCountText()).toBe('Strony: 1'));
+    await waitFor(() => expect(idbControl.putCount).toBeGreaterThan(0));
+    first.unmount();
+
+    useAppStore.setState({ toasts: [], scanViewOpen: false });
+    const restored = openAndroidScanner('/vault-a');
+    await waitFor(() => expect(screen.getByTestId('scan-photo')).toBeInTheDocument());
+
+    // From restored edit mode, Add page switches cleanly to capture mode with the import button.
+    fireEvent.click(screen.getByTestId('scan-add-page-btn'));
+    expect(screen.getByTestId('scan-import-btn')).toBeInTheDocument();
+
+    // Discarding waits for IndexedDB deletion to commit before closing, so reopening is immediately empty.
+    fireEvent.click(screen.getByTestId('scan-close-btn'));
+    fireEvent.click(screen.getByText('Odrzuć'));
+    await waitFor(() => expect(useAppStore.getState().scanViewOpen).toBe(false));
+    expect(readAllDraftValues(idbControl)).toHaveLength(0);
+    restored.unmount();
+
+    useAppStore.setState({ toasts: [] });
+    openAndroidScanner('/vault-a');
+    await flush();
+    expect(pageCountText()).toBe('Strony: 0');
+    expect(screen.getByTestId('scan-import-btn')).toBeInTheDocument();
+  });
+
+  it('logs diagnostic warnings instead of swallowing errors on invalid base64 or failing tx.abort', async () => {
+    const res = await saveScanDraft('/vault-diag', {
+      title: 'Test',
+      mode: 'edit',
+      work: {
+        pages: [],
+        draft: {
+          id: 'scan-page-1',
+          sourceUrl: 'data:image/jpeg;base64,!!!not-valid-base64!!!',
+          previewUrl: 'data:image/jpeg;base64,!!!not-valid-base64!!!',
+          quad: FULL_FRAME_QUAD,
+          look: 'color',
+          rotation: 0,
+          brightness: 0,
+          contrast: 0,
+          search: null,
+        },
+        currentId: null,
+      },
+    });
+    expect(res).toEqual({ ok: true });
+    expect(shell.diagLog).toHaveBeenCalledWith(
+      'app',
+      'warning',
+      expect.stringContaining('scan draft base64 decode failed'),
+    );
+
+    shell.diagLog.mockClear();
+    const throwingDb = {
+      name: 'brulion-scan-drafts',
+      objectStoreNames: { contains: () => true },
+      createObjectStore: () => ({}) as IDBObjectStore,
+      onversionchange: null,
+      onclose: null,
+      close: () => {},
+      transaction: () =>
+        ({
+          error: null,
+          oncomplete: null,
+          onerror: null,
+          onabort: null,
+          abort: () => {
+            throw new Error('transaction already finished');
+          },
+          objectStore: () => ({
+            put: () => {
+              throw new Error('put threw synchronously');
+            },
+            delete: () => {
+              throw new Error('delete threw synchronously');
+            },
+          }),
+        }) as unknown as IDBTransaction,
+    } as unknown as IDBDatabase;
+    setIndexedDb({
+      open: () => {
+        const req = {
+          result: throwingDb,
+          error: null,
+          onsuccess: null as (() => void) | null,
+          onerror: null,
+          onupgradeneeded: null,
+          onblocked: null,
+        };
+        queueMicrotask(() => req.onsuccess?.());
+        return req as unknown as IDBOpenDBRequest;
+      },
+    } as unknown as IDBFactory);
+
+    const saveErr = await saveScanDraft('/vault-diag', {
+      title: 'Test',
+      mode: 'capture',
+      work: { pages: [], draft: null, currentId: null },
+    });
+    expect(saveErr).toEqual({ ok: false, reason: 'error', error: 'put threw synchronously' });
+    expect(shell.diagLog).toHaveBeenCalledWith(
+      'app',
+      'warning',
+      expect.stringContaining('scan draft save transaction abort failed'),
+    );
+
+    const clearErr = await clearScanDraft('/vault-diag');
+    expect(clearErr).toEqual({ ok: false, reason: 'error', error: 'delete threw synchronously' });
+    expect(shell.diagLog).toHaveBeenCalledWith(
+      'app',
+      'warning',
+      expect.stringContaining('scan draft clear transaction abort failed'),
+    );
+  });
+
+  it('registers pending IndexedDB draft writes with flushActiveEdits on quit/background', async () => {
+    const view = openAndroidScanner('/vault-flush');
+    importFiles(jpegFile('quit-test.jpg', 'flush-bytes'));
+    await waitFor(() => expect(pageCountText()).toBe('Strony: 1'));
+    // Trigger an edit and immediately invoke flushActiveEdits() (as desktop quit does).
+    fireEvent.click(screen.getByTestId('scan-look-bw'));
+    const promises = flushActiveEdits();
+    expect(promises.length).toBeGreaterThan(0);
+    await Promise.all(promises);
+    const stored = readAllDraftValues(idbControl) as Array<{ draft: { look: string } | null }>;
+    expect(stored).toHaveLength(1);
+    expect(stored[0]!.draft?.look).toBe('bw');
+    view.unmount();
   });
 });
