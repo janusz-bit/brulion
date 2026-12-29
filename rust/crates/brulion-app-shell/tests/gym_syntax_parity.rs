@@ -849,7 +849,17 @@ fn set_syntax_table_agrees_between_view_and_plugin_tidy() {
                 (Some(100.0), Some(8), false),
             ]),
         ),
-        ("D", "100 kg 1 3×5", Some("100 kg × 1, 5, 5, 5"), None),
+        (
+            "D",
+            "100 kg 1 3×5",
+            Some("100 kg × 1, 5, 5, 5"),
+            Some(vec![
+                (Some(100.0), Some(1), false),
+                (Some(100.0), Some(5), false),
+                (Some(100.0), Some(5), false),
+                (Some(100.0), Some(5), false),
+            ]),
+        ),
         (
             "E",
             "5×5, 100 kg",
@@ -862,7 +872,12 @@ fn set_syntax_table_agrees_between_view_and_plugin_tidy() {
             Some("60 kg 3×8"),
             Some(vec![(Some(60.0), Some(8), false); 3]),
         ),
-        ("G", "3×8, MC", Some("MC 3×8"), None),
+        (
+            "G",
+            "3×8, MC",
+            Some("MC 3×8"),
+            Some(vec![(None, Some(8), true); 3]),
+        ),
         (
             "H",
             "5x5, 225 lb @8",
@@ -1335,37 +1350,221 @@ fn round2_parity_tidy_guard_and_mc_plans() {
 }
 
 #[test]
-fn known_view_vs_plugin_disagreements_are_pinned() {
-    // Rows D and G: plugin parses them, `gym.rs` currently differs.
-    let journal = concat!(
-        "- Trening #trening\n",
-        "  - [x] [[D]] 100 kg 1 3×5\n",
-        "  - [x] [[G]] 3×8, MC\n",
-    );
-    let fs = make_fs(&[(TODAY_PATH, journal)]);
+fn view_and_plugin_agree_on_all_former_disagreements() {
+    type ExpectedSet = (Option<f64>, Option<u32>, bool, Option<u32>, Option<f64>);
+
+    let rows: &[(&str, &str, &str, Vec<ExpectedSet>)] = &[
+        // (1) Counted group after `;` inherits the weight in force in both view and plugin.
+        (
+            "S1",
+            "100 kg 5×5; 3×8",
+            "100 kg × 5, 5, 5, 5, 5, 8, 8, 8",
+            std::iter::repeat_n((Some(100.0), Some(5), false, None, None), 5)
+                .chain(std::iter::repeat_n(
+                    (Some(100.0), Some(8), false, None, None),
+                    3,
+                ))
+                .collect(),
+        ),
+        (
+            "S2",
+            "MC+10 kg 3×8; 2×6",
+            "MC+10 kg × 8, 8, 8, 6, 6",
+            std::iter::repeat_n((Some(10.0), Some(8), true, None, None), 3)
+                .chain(std::iter::repeat_n(
+                    (Some(10.0), Some(6), true, None, None),
+                    2,
+                ))
+                .collect(),
+        ),
+        // Exact boundary around 10 (9, 10, 11) for leading `<n> × r1, r2` and counted pyramids.
+        (
+            "B9",
+            "9 × 5, 5",
+            "10×5",
+            vec![(None, Some(5), false, None, None); 10],
+        ),
+        (
+            "B10",
+            "10 × 5, 5",
+            "10 kg 2×5",
+            vec![(Some(10.0), Some(5), false, None, None); 2],
+        ),
+        (
+            "B11",
+            "11 × 5, 5",
+            "11 kg 2×5",
+            vec![(Some(11.0), Some(5), false, None, None); 2],
+        ),
+        (
+            "P9",
+            "4 kg 3×12; 9×10",
+            "4 kg × 12, 12, 12, 10, 10, 10, 10, 10, 10, 10, 10, 10",
+            std::iter::repeat_n((Some(4.0), Some(12), false, None, None), 3)
+                .chain(std::iter::repeat_n(
+                    (Some(4.0), Some(10), false, None, None),
+                    9,
+                ))
+                .collect(),
+        ),
+        (
+            "P10",
+            "4 kg 3×12; 10×10",
+            "4 kg 3×12; 10 kg × 10",
+            std::iter::repeat_n((Some(4.0), Some(12), false, None, None), 3)
+                .chain(std::iter::once((Some(10.0), Some(10), false, None, None)))
+                .collect(),
+        ),
+        (
+            "P11",
+            "4 kg 3×12; 11×10",
+            "4 kg 3×12; 11 kg × 10",
+            std::iter::repeat_n((Some(4.0), Some(12), false, None, None), 3)
+                .chain(std::iter::once((Some(11.0), Some(10), false, None, None)))
+                .collect(),
+        ),
+        // (2) Unitless weight with trailing single rep and unitless dumbbell ladder.
+        (
+            "W1",
+            "60 5×5, 3",
+            "60 kg × 5, 5, 5, 5, 5, 3",
+            std::iter::repeat_n((Some(60.0), Some(5), false, None, None), 5)
+                .chain(std::iter::once((Some(60.0), Some(3), false, None, None)))
+                .collect(),
+        ),
+        (
+            "W2",
+            "10 3×12, 12 3×12, 14 3×10",
+            "10 kg 3×12; 12 kg 3×12; 14 kg 3×10",
+            std::iter::repeat_n((Some(10.0), Some(12), false, None, None), 3)
+                .chain(std::iter::repeat_n(
+                    (Some(12.0), Some(12), false, None, None),
+                    3,
+                ))
+                .chain(std::iter::repeat_n(
+                    (Some(14.0), Some(10), false, None, None),
+                    3,
+                ))
+                .collect(),
+        ),
+        // (4) Leading single rep before `N×M` and trailing bare `MC`/`BW` (and Polish names).
+        (
+            "D",
+            "100 kg 1 3×5",
+            "100 kg × 1, 5, 5, 5",
+            vec![
+                (Some(100.0), Some(1), false, None, None),
+                (Some(100.0), Some(5), false, None, None),
+                (Some(100.0), Some(5), false, None, None),
+                (Some(100.0), Some(5), false, None, None),
+            ],
+        ),
+        (
+            "G",
+            "3×8, MC",
+            "MC 3×8",
+            vec![(None, Some(8), true, None, None); 3],
+        ),
+        (
+            "GBW",
+            "3×8, BW",
+            "MC 3×8",
+            vec![(None, Some(8), true, None, None); 3],
+        ),
+        // (5) Weighted timed and distance sets keep their explicit weight in both view and plugin.
+        (
+            "Plank z obciążeniem",
+            "MC+10 kg 3×60 s",
+            "MC+10 kg 3×60 s",
+            vec![(Some(10.0), None, true, Some(60), None); 3],
+        ),
+        (
+            "Wyciskanie żółć",
+            "32 kg 40 m",
+            "32 kg 40 m",
+            vec![(Some(32.0), None, false, None, Some(0.04))],
+        ),
+        (
+            "Deska lb",
+            "MC+10 lb 3×60 s",
+            "MC+10 lb 3×60 s",
+            vec![(Some(10.0 / LB_PER_KG), None, true, Some(60), None); 3],
+        ),
+        (
+            "Spacer lb",
+            "50 lb 40 m",
+            "50 lb 40 m",
+            vec![(Some(50.0 / LB_PER_KG), None, false, None, Some(0.04))],
+        ),
+    ];
+
+    let mut journal = String::from("- Trening #trening\n");
+    for (name, raw, _, _) in rows {
+        journal.push_str(&format!("  - [x] [[{name}]] {raw}\n"));
+    }
+
+    // Check kg mode.
+    let fs = make_fs(&[(TODAY_PATH, &journal)]);
     let mut shell = open_shell(&fs, UiLanguage::Pl);
+    set_gym(&mut shell, "unit", json!("kg"));
     let summary = rpc(&mut shell, "gym.summary", json!({}));
 
-    let view_d = find_exercise(&summary, "D");
-    assert!(
-        view_d["sets"].as_array().unwrap().is_empty(),
-        "pin view reading of `100 kg 1 3×5`: {view_d}"
-    );
-    let view_g = find_exercise(&summary, "G");
-    assert!(
-        view_g["sets"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|s| s["bodyweight"].as_bool() == Some(false)),
-        "pin view reading of `3×8, MC`: {view_g}"
-    );
+    let (plugin, host, plugin_fs) =
+        open_silownia_plugin(&[(TODAY_PATH, &journal)], "pl", "kg", 120);
 
-    let (plugin, host, plugin_fs) = open_silownia_plugin(&[(TODAY_PATH, journal)], "pl", "kg", 120);
-    for (line_idx, want) in [
-        (1, "  - [x] [[D]] 100 kg × 1, 5, 5, 5"),
-        (2, "  - [x] [[G]] MC 3×8"),
-    ] {
+    for (idx, (name, raw, want_tidy, expected_sets)) in rows.iter().enumerate() {
+        let ex = find_exercise(&summary, name);
+        let got = ex["sets"].as_array().expect("sets array");
+        assert_eq!(
+            got.len(),
+            expected_sets.len(),
+            "shell set count for {name} ({raw}): {ex}"
+        );
+        for (si, (want_w, want_r, want_bw, want_dur, want_dist)) in expected_sets.iter().enumerate()
+        {
+            let s = &got[si];
+            assert_eq!(
+                s["bodyweight"].as_bool(),
+                Some(*want_bw),
+                "{name} set {si} ({raw}): {s}"
+            );
+            assert_eq!(
+                s["reps"].as_u64(),
+                want_r.map(u64::from),
+                "{name} set {si} ({raw}): {s}"
+            );
+            assert_eq!(
+                s["durationSec"].as_u64(),
+                want_dur.map(u64::from),
+                "{name} set {si} ({raw}): {s}"
+            );
+            match want_dist {
+                None => assert!(s["distanceKm"].is_null(), "{name} set {si} ({raw}): {s}"),
+                Some(d) => {
+                    let gd = s["distanceKm"]
+                        .as_f64()
+                        .unwrap_or_else(|| panic!("{name} set {si} missing distance: {s}"));
+                    assert!(
+                        approx(gd, *d, 0.001),
+                        "{name} set {si} ({raw}): got {gd}, want {d}"
+                    );
+                }
+            }
+            match want_w {
+                None => assert!(s["weight"].is_null(), "{name} set {si} ({raw}): {s}"),
+                Some(w) => {
+                    let gw = s["weight"]
+                        .as_f64()
+                        .unwrap_or_else(|| panic!("{name} set {si} missing weight: {s}"));
+                    assert!(
+                        approx(gw, *w, 0.2),
+                        "{name} set {si} ({raw}): got {gw}, want {w}"
+                    );
+                }
+            }
+        }
+
+        let line_idx = 1 + idx;
         let mut ctx = VariantMap::new();
         ctx.insert("page".into(), vtext(TODAY_PATH));
         ctx.insert("selection".into(), vtext(""));
@@ -1374,21 +1573,104 @@ fn known_view_vs_plugin_disagreements_are_pinned() {
             Variant::Map(host.borrow().block_at(TODAY_PATH, line_idx)),
         );
         let res = plugin.run_command("silownia", "tidy", &ctx);
-        assert!(res.ok(), "{}", res.error);
+        assert!(res.ok(), "tidy failed for {name} ({raw}): {}", res.error);
         let text = String::from_utf8(plugin_fs.file(TODAY_ABS).expect("journal")).expect("utf8");
+        assert_eq!(
+            text.lines().nth(line_idx).unwrap(),
+            format!("  - [x] [[{name}]] {want_tidy}"),
+            "tidy mismatch for {name} ({raw})"
+        );
+    }
+
+    // Check lb mode for unitless lines (`60 5×5, 3`, `10 3×12, 12 3×12, 14 3×10`, `100 lb 5×5; 3×8`, `100 lb 1 3×5`).
+    let lb_journal = concat!(
+        "- Trening #trening\n",
+        "  - [x] [[S1lb]] 100 lb 5×5; 3×8\n",
+        "  - [x] [[W1lb]] 60 5×5, 3\n",
+        "  - [x] [[W2lb]] 10 3×12, 12 3×12, 14 3×10\n",
+        "  - [x] [[Dlb]] 100 lb 1 3×5\n",
+        "  - [x] [[B10lb]] 10 × 5, 5\n",
+    );
+    let fs_lb = make_fs(&[(TODAY_PATH, lb_journal)]);
+    let mut shell_lb = open_shell(&fs_lb, UiLanguage::En);
+    set_gym(&mut shell_lb, "unit", json!("lb"));
+    let summary_lb = rpc(&mut shell_lb, "gym.summary", json!({}));
+
+    let s1_lb = find_exercise(&summary_lb, "S1lb")["sets"]
+        .as_array()
+        .unwrap();
+    assert_eq!(s1_lb.len(), 8);
+    assert!(
+        s1_lb
+            .iter()
+            .all(|s| approx(s["weight"].as_f64().unwrap(), 100.0, 0.1))
+    );
+    let w1_lb = find_exercise(&summary_lb, "W1lb")["sets"]
+        .as_array()
+        .unwrap();
+    assert_eq!(w1_lb.len(), 6);
+    assert!(
+        w1_lb
+            .iter()
+            .all(|s| approx(s["weight"].as_f64().unwrap(), 60.0, 0.1))
+    );
+    assert_eq!(w1_lb[5]["reps"], 3);
+    let w2_lb = find_exercise(&summary_lb, "W2lb")["sets"]
+        .as_array()
+        .unwrap();
+    assert_eq!(w2_lb.len(), 9);
+    assert!(approx(w2_lb[0]["weight"].as_f64().unwrap(), 10.0, 0.1));
+    assert!(approx(w2_lb[3]["weight"].as_f64().unwrap(), 12.0, 0.1));
+    assert!(approx(w2_lb[6]["weight"].as_f64().unwrap(), 14.0, 0.1));
+    let d_lb = find_exercise(&summary_lb, "Dlb")["sets"]
+        .as_array()
+        .unwrap();
+    assert_eq!(d_lb.len(), 4);
+    assert_eq!(d_lb[0]["reps"], 1);
+    let b10_lb = find_exercise(&summary_lb, "B10lb")["sets"]
+        .as_array()
+        .unwrap();
+    assert_eq!(b10_lb.len(), 2);
+    assert!(approx(b10_lb[0]["weight"].as_f64().unwrap(), 10.0, 0.1));
+
+    let (plugin_lb, host_lb, plugin_lb_fs) =
+        open_silownia_plugin(&[(TODAY_PATH, lb_journal)], "en", "lb", 120);
+    for (line_idx, want) in [
+        (1, "  - [x] [[S1lb]] 100 lb × 5, 5, 5, 5, 5, 8, 8, 8"),
+        (2, "  - [x] [[W1lb]] 60 lb × 5, 5, 5, 5, 5, 3"),
+        (3, "  - [x] [[W2lb]] 10 lb 3×12; 12 lb 3×12; 14 lb 3×10"),
+        (4, "  - [x] [[Dlb]] 100 lb × 1, 5, 5, 5"),
+        (5, "  - [x] [[B10lb]] 10 lb 2×5"),
+    ] {
+        let mut ctx = VariantMap::new();
+        ctx.insert("page".into(), vtext(TODAY_PATH));
+        ctx.insert("selection".into(), vtext(""));
+        ctx.insert(
+            "block".into(),
+            Variant::Map(host_lb.borrow().block_at(TODAY_PATH, line_idx)),
+        );
+        let res = plugin_lb.run_command("silownia", "tidy", &ctx);
+        assert!(res.ok(), "tidy lb line {line_idx}: {}", res.error);
+        let text = String::from_utf8(plugin_lb_fs.file(TODAY_ABS).expect("journal")).expect("utf8");
         assert_eq!(text.lines().nth(line_idx).unwrap(), want);
     }
 
-    // Rest-line differences (setting = 45): bare `90` (view 90 / plugin 45) and `3 min 30 s` (view 45 / plugin 180).
+    // (3) Rest-line parity (setting = 45): bare `90` -> 90, `3 min 30 s` -> 210, `1 h 30 min` -> 5400, `0 s` -> 45.
     let plan_bare = "tags:: plan-treningowy\nrest:: 90\n\n- [[Przysiad]] 3×5\n";
     let plan_compound = "tags:: plan-treningowy\nrest:: 3 min 30 s\n\n- [[Przysiad]] 3×5\n";
+    let plan_hours = "tags:: plan-treningowy\nrest:: 1 h 30 min\n\n- [[Przysiad]] 3×5\n";
+    let plan_zero = "tags:: plan-treningowy\nrest:: 0 s\n\n- [[Przysiad]] 3×5\n";
     let rest_journal = concat!(
         "- Bare #trening\n  plan:: [[Bare]]\n  - [ ] [[Przysiad]] 100 kg 3×5\n\n",
-        "- Compound #trening\n  plan:: [[Compound]]\n  - [ ] [[Przysiad]] 100 kg 3×5\n",
+        "- Compound #trening\n  plan:: [[Compound]]\n  - [ ] [[Przysiad]] 100 kg 3×5\n\n",
+        "- Hours #trening\n  plan:: [[Hours]]\n  - [ ] [[Przysiad]] 100 kg 3×5\n\n",
+        "- Zero #trening\n  plan:: [[Zero]]\n  - [ ] [[Przysiad]] 100 kg 3×5\n",
     );
     let rest_files = [
         ("Bare.md", plan_bare),
         ("Compound.md", plan_compound),
+        ("Hours.md", plan_hours),
+        ("Zero.md", plan_zero),
         (TODAY_PATH, rest_journal),
     ];
     let fs_rest = make_fs(&rest_files);
@@ -1396,7 +1678,9 @@ fn known_view_vs_plugin_disagreements_are_pinned() {
     set_gym(&mut shell_rest, "rest", json!(45));
     let rest_summary = rpc(&mut shell_rest, "gym.summary", json!({}));
     assert_eq!(rest_summary["todayWorkouts"][0]["restSeconds"], 90);
-    assert_eq!(rest_summary["todayWorkouts"][1]["restSeconds"], 45);
+    assert_eq!(rest_summary["todayWorkouts"][1]["restSeconds"], 210);
+    assert_eq!(rest_summary["todayWorkouts"][2]["restSeconds"], 5400);
+    assert_eq!(rest_summary["todayWorkouts"][3]["restSeconds"], 45);
 
     let (rest_plugin, _rest_host, _) = open_silownia_plugin(&rest_files, "pl", "kg", 45);
     let tree = rest_plugin.render("silownia", "today", &VariantMap::new());
@@ -1414,13 +1698,86 @@ fn known_view_vs_plugin_disagreements_are_pinned() {
         }
     }
     collect_rests(&tree.value, &mut rests);
+    for want in [90, 210, 5400, 45] {
+        assert!(
+            rests.contains(&want),
+            "plugin missing expected rest {want}: {rests:?}"
+        );
+    }
     assert!(
-        rests.contains(&45),
-        "plugin bare `90` falls back to 45: {rests:?}"
+        !rests.contains(&180),
+        "plugin must not truncate `3 min 30 s` to 180: {rests:?}"
+    );
+
+    // (5) Plugin `add-set` command and `today` view actions keep weights and respect the guard.
+    let cmd_journal = concat!(
+        "- Trening #trening\n",
+        "  - [x] [[Plank z obciążeniem]] MC+10 kg 3×60 s\n",
+        "  - [x] [[Wyciskanie żółć]] 32 kg 40 m\n",
+        "  - [x] [[Guarded]] 10,8,6 60kg\n",
+    );
+    let (cmd_plugin, cmd_host, cmd_fs) =
+        open_silownia_plugin(&[(TODAY_PATH, cmd_journal)], "pl", "kg", 120);
+
+    // `today` view `addSet` keeps weight on timed and distance sets.
+    for (line_idx, want_line) in [
+        (1, "  - [x] [[Plank z obciążeniem]] MC+10 kg 4×60 s"),
+        (2, "  - [x] [[Wyciskanie żółć]] 32 kg 40 m; 32 kg 40 m"),
+    ] {
+        let block = cmd_host.borrow().block_at(TODAY_PATH, line_idx);
+        let res = cmd_plugin.act("silownia", "today", "addSet", &block);
+        assert!(res.ok(), "today addSet line {line_idx}: {}", res.error);
+        let text = String::from_utf8(cmd_fs.file(TODAY_ABS).expect("journal")).expect("utf8");
+        assert_eq!(text.lines().nth(line_idx).unwrap(), want_line);
+    }
+
+    // Guarded line `10,8,6 60kg` is left untouched by `add-set` command and ALL `today` edit actions.
+    let before_guard = String::from_utf8(cmd_fs.file(TODAY_ABS).expect("journal")).expect("utf8");
+    let guard_block = cmd_host.borrow().block_at(TODAY_PATH, 3);
+    let mut guard_ctx = VariantMap::new();
+    guard_ctx.insert("page".into(), vtext(TODAY_PATH));
+    guard_ctx.insert("selection".into(), vtext(""));
+    guard_ctx.insert("block".into(), Variant::Map(guard_block.clone()));
+    let add_res = cmd_plugin.run_command("silownia", "add-set", &guard_ctx);
+    assert!(add_res.ok(), "add-set guard errored: {}", add_res.error);
+    assert!(
+        add_res
+            .value
+            .to_qstring()
+            .contains("Nie poprawiono wiersza"),
+        "add-set must refuse guarded line, got: {:?}",
+        add_res.value
     );
     assert!(
-        rests.contains(&180),
-        "plugin `3 min 30 s` reads 180: {rests:?}"
+        !cmd_plugin.is_waiting(),
+        "add-set must not open form on guarded line"
+    );
+
+    for (action, extra_val) in [
+        ("addSet", None),
+        ("removeSet", None),
+        ("weight", Some(Variant::Double(65.0))),
+        ("reps", Some(Variant::Int(8))),
+    ] {
+        let mut args = guard_block.clone();
+        if let Some(v) = extra_val {
+            args.insert("value".into(), v);
+        }
+        let res = cmd_plugin.act("silownia", "today", action, &args);
+        assert!(res.ok(), "today {action} guard errored: {}", res.error);
+        assert!(
+            res.value
+                .get("message")
+                .to_qstring()
+                .contains("Nie poprawiono wiersza"),
+            "today {action} must refuse guarded line, got: {:?}",
+            res.value
+        );
+    }
+    let after_guard = String::from_utf8(cmd_fs.file(TODAY_ABS).expect("journal")).expect("utf8");
+    assert_eq!(
+        after_guard, before_guard,
+        "guarded line must remain byte-for-byte unchanged across add-set and steppers"
     );
 }
 
@@ -1566,7 +1923,12 @@ fn remarks_after_a_comma_are_no_sets() {
         // The load and how its sets were written outlast a remark of its own.
         (
             "4 kg 2×12; przerwa 2 min; 2×10",
-            &[(Some(4.0), 12), (Some(4.0), 12), (None, 10), (None, 10)],
+            &[
+                (Some(4.0), 12),
+                (Some(4.0), 12),
+                (Some(4.0), 10),
+                (Some(4.0), 10),
+            ],
         ),
         // Repetitions in pairs are no decimal weight.
         ("10,10 8,8", &[(None, 10), (None, 10), (None, 8), (None, 8)]),

@@ -412,11 +412,14 @@ fn media_target(
     Ok(Some(json!({ "name": name })))
 }
 
-fn edit_line(env: &Env, args: &Value, change: impl FnOnce(&mut Entry)) -> Result<(), String> {
+fn edit_line(env: &Env, args: &Value, change: impl FnOnce(&mut Entry)) -> Result<bool, String> {
     let text = args.get("text").and_then(Value::as_str).unwrap_or("");
     let Some(mut entry) = parse_entry(text) else {
-        return Ok(());
+        return Ok(true);
     };
+    if crate::parser::loses_explicit_weight(text, &entry) {
+        return Ok(false);
+    }
     change(&mut entry);
     let ref_str = args
         .get("ref")
@@ -426,7 +429,11 @@ fn edit_line(env: &Env, args: &Value, change: impl FnOnce(&mut Entry)) -> Result
     let task_opt = if task.is_empty() { None } else { Some(task) };
     let formatted = format_entry(&entry, env.w, &env.unit, env.comma);
     brulion::replace_block(ref_str, &formatted, task_opt)?;
-    Ok(())
+    Ok(true)
+}
+
+fn kept_weight_message(env: &Env) -> Value {
+    json!({ "message": env.t.tidy_kept_weight, "tone": "warning" })
 }
 
 fn today_toggle(args: &Value) -> Result<Value, String> {
@@ -447,7 +454,7 @@ fn today_weight(env: &Env, args: &Value) -> Result<Value, String> {
         .and_then(val_to_f64)
         .unwrap_or(0.0)
         .max(0.0);
-    edit_line(env, args, |entry| {
+    let edited = edit_line(env, args, |entry| {
         let unloaded = entry
             .sets
             .iter()
@@ -463,6 +470,9 @@ fn today_weight(env: &Env, args: &Value) -> Result<Value, String> {
             }
         }
     })?;
+    if !edited {
+        return Ok(kept_weight_message(env));
+    }
     Ok(Value::Null)
 }
 
@@ -473,22 +483,28 @@ fn today_reps(env: &Env, args: &Value) -> Result<Value, String> {
         .unwrap_or(0.0)
         .floor()
         .max(0.0) as i64;
-    edit_line(env, args, |entry| {
+    let edited = edit_line(env, args, |entry| {
         if let Some(last) = entry.sets.last_mut() {
             last.reps = Some(value);
         }
     })?;
+    if !edited {
+        return Ok(kept_weight_message(env));
+    }
     Ok(Value::Null)
 }
 
 fn today_add_set(env: &Env, args: &Value) -> Result<Value, String> {
-    edit_line(env, args, |entry| {
+    let edited = edit_line(env, args, |entry| {
         if let Some(last) = entry.sets.last().cloned() {
             let mut set = last;
             set.rpe = None;
             entry.sets.push(set);
         }
     })?;
+    if !edited {
+        return Ok(kept_weight_message(env));
+    }
     let rest = match args.get("rest").and_then(val_to_f64) {
         Some(r) => r.round() as i64,
         None => rest_seconds(None)?,
@@ -498,11 +514,14 @@ fn today_add_set(env: &Env, args: &Value) -> Result<Value, String> {
 }
 
 fn today_remove_set(env: &Env, args: &Value) -> Result<Value, String> {
-    edit_line(env, args, |entry| {
+    let edited = edit_line(env, args, |entry| {
         if entry.sets.len() > 1 {
             entry.sets.pop();
         }
     })?;
+    if !edited {
+        return Ok(kept_weight_message(env));
+    }
     Ok(Value::Null)
 }
 

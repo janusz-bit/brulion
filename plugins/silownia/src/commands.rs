@@ -114,9 +114,12 @@ fn cmd_add_set(env: &Env, params: &Value) -> Result<Value, String> {
     let block = params.get("block");
     let text = block.and_then(|b| b.get("text")).and_then(Value::as_str);
     let entry = text.and_then(parse_entry);
-    let (Some(block), Some(mut entry)) = (block, entry) else {
+    let (Some(block), Some(text), Some(mut entry)) = (block, text, entry) else {
         return Ok(json!(env.t.not_exercise));
     };
+    if crate::parser::loses_explicit_weight(text, &entry) {
+        return Ok(json!(env.t.tidy_kept_weight));
+    }
     let last = entry
         .sets
         .last()
@@ -148,11 +151,12 @@ fn cmd_add_set(env: &Env, params: &Value) -> Result<Value, String> {
 
     let mut set = last.clone();
     set.weight = answer.get("weight").and_then(val_to_f64).or(last.weight);
-    set.reps = answer
-        .get("reps")
-        .and_then(val_to_f64)
-        .map(|v| v as i64)
-        .or(last.reps);
+    let answered_reps = answer.get("reps").and_then(val_to_f64).map(|v| v as i64);
+    set.reps = match (last.reps, answered_reps) {
+        (None, Some(0)) => None,
+        (_, Some(r)) => Some(r),
+        (prev, None) => prev,
+    };
     set.rpe = None;
     if set.weight.is_some_and(|w| w != 0.0) && set.bodyweight && last.weight.is_none() {
         set.bodyweight = false;
