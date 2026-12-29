@@ -571,3 +571,166 @@ priv fn find_existing_file_case_nfc(root: str, clean_rel: str) -> Option<str> ne
     }
     best
 }
+
+/// Strips `.mdenc` or `.encrypted` suffix only (case-insensitive), matching Rust
+/// `security::strip_encrypted_extension` (so `"Double.md.encrypted"` -> `"Double.md"`).
+priv fn strip_encrypted_ext_only(path: str) -> str {
+    if ends_with_ascii_ci(path, ".mdenc") {
+        return path[0..(path.len() - 6u64)].clone()
+    }
+    if ends_with_ascii_ci(path, ".encrypted") {
+        return path[0..(path.len() - 10u64)].clone()
+    }
+    path.clone()
+}
+
+/// Clean human title for an encrypted note path matching Rust `security::note_display_title`.
+priv fn encrypted_note_display_title(path: str) -> str {
+    basename_rel(strip_encrypted_ext_only(path))
+}
+
+/// Maps a protocol `folderId` passed to `page.create` to a vault-relative folder path,
+/// mirroring Rust `vault_ops::resolve_create_folder`.
+priv fn resolve_create_folder_id(raw_folder: str, cfg: brulion_vault.VaultConfig) -> str {
+    let trimmed = raw_folder.trim()
+    let stripped = if trimmed.starts_with("folder:") {
+        trimmed[7..trimmed.len()].trim()
+    } else {
+        trimmed
+    }
+    if stripped.is_empty() || stripped == "root" || stripped == "pages" || stripped == "folder-pages" {
+        return ""
+    }
+    if stripped == "folder-journals" {
+        return (try brulion_vault.normalize_vault_rel(cfg.journals_folder)).ok() ?? cfg.journals_folder.clone()
+    }
+    if stripped == "folder-templates" {
+        return (try brulion_vault.normalize_vault_rel(cfg.templates_folder)).ok() ?? cfg.templates_folder.clone()
+    }
+    (try brulion_vault.normalize_vault_rel(stripped)).ok() ?? stripped.clone()
+}
+
+priv fn localized_system_folder_label(kind: str, language: str) -> str {
+    if kind == "journals" {
+        if language == "pl" {
+            return "Dziennik"
+        }
+        if language == "de" {
+            return "Tagebuch"
+        }
+        return "Journal"
+    }
+    if kind == "templates" {
+        if language == "pl" {
+            return "Szablony"
+        }
+        if language == "de" {
+            return "Vorlagen"
+        }
+        return "Templates"
+    }
+    if language == "pl" {
+        return "Strony"
+    }
+    if language == "de" {
+        return "Seiten"
+    }
+    "Pages"
+}
+
+priv fn same_folder_or_child_ci(dir_rel: str, folder_rel: str) -> bool {
+    let dk = nfc_case_key(dir_rel)
+    let fk = nfc_case_key(folder_rel)
+    if fk.is_empty() {
+        return false
+    }
+    dk == fk || dk.starts_with("${fk}/")
+}
+
+/// Reads ONLY the public `hint` metadata field from a valid Meld Encrypt JSON envelope
+/// (zero `std.crypto`, never touches `encodedData` or returns ciphertext/plaintext).
+priv fn read_encrypted_note_hint_meta(root: str, enc_rel: str) -> str needs { std.sys.Fs } {
+    let raw_opt: Option<str> = try std.sys.Fs.read_text("${root}/${enc_rel}")
+    let raw = match raw_opt {
+        .Some(t) => t
+        .None => return ""
+    }
+    let trimmed = raw.trim()
+    if !is_object_json(trimmed) {
+        return ""
+    }
+    let version = match param_str(trimmed, "version", "") {
+        .Some(v) => v
+        .None => return ""
+    }
+    let hint = match param_str(trimmed, "hint", "") {
+        .Some(h) => h.trim()
+        .None => return ""
+    }
+    if hint.is_empty() {
+        return ""
+    }
+    if version == "1.0" || version == "2.0" {
+        return hint
+    }
+    if version == "3.0" {
+        let cur_kdf = std.json.Cursor.new(trimmed)
+        let has_kdf = match (try cur_kdf.opt_field("kdf")) {
+            .Ok(.Some(sub)) => match (try sub.kind()) {
+                .Ok(k) => k is .Object
+                .Err(_) => false
+            }
+            _ => false
+        }
+        let cur_cipher = std.json.Cursor.new(trimmed)
+        let has_cipher = match (try cur_cipher.opt_field("cipher")) {
+            .Ok(.Some(sub)) => match (try sub.kind()) {
+                .Ok(k) => k is .Object
+                .Err(_) => false
+            }
+            _ => false
+        }
+        if has_kdf && has_cipher && param_str(trimmed, "encodedData", "").is_some() {
+            return hint
+        }
+    }
+    ""
+}
+
+/// Builds a locked encrypted `PageDetail` JSON payload matching Rust
+/// `vault_ops::build_locked_encrypted_page_detail` with `existing: true` and `content: ""`.
+priv fn build_locked_encrypted_page_json(
+    s: AppShell
+    root: str
+    enc_rel: str
+    cfg: brulion_vault.VaultConfig
+) -> str needs { std.sys.Fs } {
+    let enc_nfc = nfc_compose(enc_rel)
+    let title = encrypted_note_display_title(enc_nfc)
+    let dir = brulion_vault.parent_folder(enc_nfc)
+    let journals = nfc_compose((try brulion_vault.normalize_vault_rel(cfg.journals_folder)).ok() ?? cfg.journals_folder)
+    let templates = nfc_compose((try brulion_vault.normalize_vault_rel(cfg.templates_folder)).ok() ?? cfg.templates_folder)
+    let (folder_id, folder_name) = if !journals.is_empty() && same_folder_or_child_ci(dir, journals) {
+        (journals, localized_system_folder_label("journals", s.language))
+    } else if !templates.is_empty() && same_folder_or_child_ci(dir, templates) {
+        (templates, localized_system_folder_label("templates", s.language))
+    } else if dir.is_empty() {
+        ("pages", localized_system_folder_label("pages", s.language))
+    } else {
+        (dir.clone(), dir)
+    }
+    let fav = s.favorites.contains(enc_nfc) || s.favorites.contains(enc_rel)
+    let fav_json = if fav { "true" } else { "false" }
+    let hint = read_encrypted_note_hint_meta(root, enc_rel)
+    let hint_field = if hint.is_empty() {
+        ""
+    } else {
+        ",\"encryptionHint\":${std.json.encode(hint)}"
+    }
+    let id_json = std.json.encode(enc_nfc)
+    let title_json = std.json.encode(title)
+    let fid_json = std.json.encode(folder_id)
+    let fname_json = std.json.encode(folder_name)
+    let vpath_json = std.json.encode(root)
+    "{\"id\":${id_json},\"title\":${title_json},\"folderId\":${fid_json},\"folderName\":${fname_json},\"mode\":\"document\",\"favorite\":${fav_json},\"updatedAt\":\"\",\"properties\":[],\"tags\":[],\"blocks\":[],\"content\":\"\",\"encrypted\":true,\"unlocked\":false${hint_field},\"existing\":true,\"vaultPath\":${vpath_json}}"
+}

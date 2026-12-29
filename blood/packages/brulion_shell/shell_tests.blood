@@ -1499,7 +1499,7 @@ test "Wave 8 canonical RPCs: writing, inputRule, pasteHtml, io.formats, page.qr,
     }
 }
 
-test "regression P1: encrypted notes refuse plaintext .md siblings across create, rename, move, followLink, extract, and journal" {
+test "regression P1: encrypted notes read through on create/journal and refuse plaintext .md siblings across rename, move, followLink, extract, and capture" {
     provide { std.sys.MemFs } {
         let shell = AppShell.new(fixed_now())
         let root = "/enc-siblings"
@@ -1510,6 +1510,7 @@ test "regression P1: encrypted notes refuse plaintext .md siblings across create
         std.sys.write_text("${root}/Leg.encrypted", cipher)?
         std.sys.write_text("${root}/Double.md.encrypted", cipher)?
         std.sys.write_text("${root}/Z\u{0307}o\u{0301}\u{0142}w.mdenc", cipher)?
+        std.sys.write_text("${root}/A\u{0328}c\u{0301}e\u{0328}\u{0142}n\u{0301}o\u{0301}s\u{0301}z\u{0301}z\u{0307}.mdenc", cipher)?
         std.sys.Fs.make_dir_all("${root}/Projekty")?
         std.sys.write_text("${root}/Projekty/Tajny.MDENC", cipher)?
         std.sys.write_text("${root}/journals/2026-12-26.mdenc", cipher)?
@@ -1517,29 +1518,63 @@ test "regression P1: encrypted notes refuse plaintext .md siblings across create
         // Re-open vault so any scan behavior is realistic.
         assert (shell.call("vault.open", "{\"path\":\"${root}\"}")).ok
 
-        // page.create: exact, case-folded, legacy .encrypted, .md.encrypted, NFC vs NFD Polish name
+        // page.create: exact, case-folded, legacy .encrypted, .md.encrypted, NFC vs NFD Polish diacritics
         let c1 = shell.call("page.create", "{\"path\":\"Dom.md\",\"content\":\"plain\"}")
-        assert !c1.ok && c1.error_code == "already_exists"
+        assert c1.ok
+        assert c1.result_json.contains("\"id\":\"Dom.mdenc\"")
+        assert c1.result_json.contains("\"existing\":true")
+        assert c1.result_json.contains("\"encrypted\":true")
+        assert c1.result_json.contains("\"unlocked\":false")
+        assert c1.result_json.contains("\"content\":\"\"")
+        assert !c1.result_json.contains("QUJD") && !c1.result_json.contains("encodedData") && !c1.result_json.contains("plain")
         assert !(std.sys.Fs.exists("${root}/Dom.md")?)
 
         let c2 = shell.call("page.create", "{\"path\":\"dom.md\",\"content\":\"plain\"}")
-        assert !c2.ok && c2.error_code == "already_exists"
+        assert c2.ok
+        assert c2.result_json.contains("\"id\":\"Dom.mdenc\"")
+        assert c2.result_json.contains("\"existing\":true")
+        assert c2.result_json.contains("\"encrypted\":true")
+        assert c2.result_json.contains("\"content\":\"\"")
         assert !(std.sys.Fs.exists("${root}/dom.md")?)
 
         let c3 = shell.call("page.create", "{\"path\":\"Leg.md\",\"content\":\"plain\"}")
-        assert !c3.ok && c3.error_code == "already_exists"
+        assert c3.ok
+        assert c3.result_json.contains("\"id\":\"Leg.encrypted\"")
+        assert c3.result_json.contains("\"existing\":true") && c3.result_json.contains("\"encrypted\":true")
+        assert c3.result_json.contains("\"content\":\"\"")
         assert !(std.sys.Fs.exists("${root}/Leg.md")?)
 
         let c4 = shell.call("page.create", "{\"path\":\"Double.md\",\"content\":\"plain\"}")
-        assert !c4.ok && c4.error_code == "already_exists"
+        assert c4.ok
+        assert c4.result_json.contains("\"id\":\"Double.md.encrypted\"")
+        assert c4.result_json.contains("\"title\":\"Double.md\"")
+        assert c4.result_json.contains("\"existing\":true") && c4.result_json.contains("\"encrypted\":true")
+        assert c4.result_json.contains("\"content\":\"\"")
         assert !(std.sys.Fs.exists("${root}/Double.md")?)
 
         let c5 = shell.call("page.create", "{\"path\":\"Żółw.md\",\"content\":\"plain\"}")
-        assert !c5.ok && c5.error_code == "already_exists"
+        assert c5.ok
+        assert c5.result_json.contains("\"id\":\"Żółw.mdenc\"")
+        assert c5.result_json.contains("\"existing\":true") && c5.result_json.contains("\"encrypted\":true")
+        assert c5.result_json.contains("\"content\":\"\"")
         assert !(std.sys.Fs.exists("${root}/Żółw.md")?)
 
-        let c6 = shell.call("page.create", "{\"path\":\"projekty/tajny.md\",\"content\":\"plain\"}")
-        assert !c6.ok && c6.error_code == "already_exists"
+        // Full Polish diacritics set (ąćęłńóśźż), NFC + case-folded against NFD on disk
+        let c5b = shell.call("page.create", "{\"title\":\"ąćęłńóśźż\",\"content\":\"plain\"}")
+        assert c5b.ok
+        assert c5b.result_json.contains("\"id\":\"Ąćęłńóśźż.mdenc\"")
+        assert c5b.result_json.contains("\"existing\":true") && c5b.result_json.contains("\"encrypted\":true")
+        assert c5b.result_json.contains("\"content\":\"\"")
+        assert !c5b.result_json.contains("QUJD") && !c5b.result_json.contains("plain")
+        assert !(std.sys.Fs.exists("${root}/ąćęłńóśźż.md")?)
+
+        // Nested folder case-insensitive encrypted sibling via canonical folderId
+        let c6 = shell.call("page.create", "{\"title\":\"tajny\",\"folderId\":\"projekty\",\"content\":\"plain\"}")
+        assert c6.ok
+        assert c6.result_json.contains("\"id\":\"Projekty/Tajny.MDENC\"")
+        assert c6.result_json.contains("\"folderId\":\"Projekty\"")
+        assert c6.result_json.contains("\"existing\":true") && c6.result_json.contains("\"encrypted\":true")
+        assert c6.result_json.contains("\"content\":\"\"")
         assert !(std.sys.Fs.exists("${root}/projekty/tajny.md")?)
 
         // page.rename & page.move & page.extract
@@ -1566,11 +1601,18 @@ test "regression P1: encrypted notes refuse plaintext .md siblings across create
         assert fl_dto.exists && !fl_dto.created
         assert !(std.sys.Fs.exists("${root}/Żółw.md")?)
 
-        // journal.dayPage & journal.capture refuse plaintext sibling for encrypted day
+        // journal.dayPage reads through encrypted day metadata without creating plain sibling
         let jd = shell.call("journal.dayPage", "{\"date\":\"2026-12-26\",\"create\":true}")
-        assert !jd.ok && jd.error_code == "already_exists"
+        assert jd.ok
+        assert jd.result_json == "{\"date\":\"2026-12-26\",\"pageId\":\"journals/2026-12-26.mdenc\",\"exists\":true}"
         assert !(std.sys.Fs.exists("${root}/journals/2026-12-26.md")?)
 
+        let jd_ro = shell.call("journal.dayPage", "{\"date\":\"2026-12-26\",\"create\":false}")
+        assert jd_ro.ok
+        assert jd_ro.result_json == "{\"date\":\"2026-12-26\",\"pageId\":\"journals/2026-12-26.mdenc\",\"exists\":true}"
+        assert !(std.sys.Fs.exists("${root}/journals/2026-12-26.md")?)
+
+        // journal.capture refuses plaintext sibling for encrypted day
         let jc = shell.call("journal.capture", "{\"text\":\"Kupić mleko\"}")
         assert !jc.ok && jc.error_code == "already_exists"
         assert !(std.sys.Fs.exists("${root}/journals/2026-12-26.md")?)
@@ -1744,6 +1786,40 @@ test "spell.checkBatch checks Polish diacritics with UTF-16 offsets and enforces
         assert off.ok
         assert off.result_json.contains("\"enabled\":false")
         assert off.result_json.contains("\"results\":[[],[]]")
+    }
+}
+
+test "regression P1: qr.encode canonical envelope matches Rust PageQrResult contract" {
+    provide { std.sys.MemFs } {
+        let shell = AppShell.new(fixed_now())
+
+        // Default title ("QR"), __qr_custom__ pageId, truncated=false, parts[] with size & rows
+        let q1 = shell.call("qr.encode", "{\"canonical\":true,\"text\":\"https://brulion.app/zażółć\"}")
+        assert q1.ok
+        assert q1.result_json.contains("\"pageId\":\"__qr_custom__\"")
+        assert q1.result_json.contains("\"title\":\"QR\"")
+        assert q1.result_json.contains("\"truncated\":false")
+        assert q1.result_json.contains("\"parts\":[{\"index\":1,\"total\":1,\"size\":")
+        assert q1.result_json.contains("\"rows\":[")
+        assert !q1.result_json.contains("<svg") && !q1.result_json.contains("\"modules\":")
+
+        // Custom trimmed title and `data` alias
+        let q2 = shell.call("qr.encode", "{\"canonical\":true,\"title\":\"  Zażółć  \",\"data\":\"  ąćęłńóśźż  \"}")
+        assert q2.ok
+        assert q2.result_json.contains("\"title\":\"Zażółć\"")
+        assert q2.result_json.contains("\"parts\":[{\"index\":1,\"total\":1,\"size\":")
+
+        // Empty/whitespace text fails with invalid_params
+        let q_empty = shell.call("qr.encode", "{\"canonical\":true,\"text\":\"   \"}")
+        assert !q_empty.ok && q_empty.error_code == "invalid_params"
+
+        // Multi-chunk maxPartBytes bound exceeding payload fails closed with payload_too_large
+        let q_split = shell.call("qr.encode", "{\"canonical\":true,\"text\":\"0123456789012345678901234567890123456789012345678901234567890123456789\",\"maxPartBytes\":64}")
+        assert !q_split.ok && q_split.error_code == "payload_too_large"
+
+        // Non-canonical qr.encode keeps legacy QrMatrix SVG payload
+        let q_legacy = shell.call("qr.encode", "{\"data\":\"Brulion Wave 4\"}")
+        assert q_legacy.ok && q_legacy.result_json.contains("<svg")
     }
 }
 

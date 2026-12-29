@@ -162,6 +162,9 @@ priv fn dispatch_wave4_io_tools(
     }
 
     if method == "qr.encode" {
+        if param_bool_or(params_json, "canonical", "", false) {
+            return .Some(canonical_qr_encode(params_json))
+        }
         let data = match param_str(params_json, "data", "text") {
             .Some(v) => v
             .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing QR data"))
