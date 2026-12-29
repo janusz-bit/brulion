@@ -44,6 +44,7 @@ data class PageMeta(
     val wordCount: Int,
     val taskCount: Int,
     val linkCount: Int,
+    val encrypted: Boolean = false,
 )
 
 data class PageDetail(
@@ -54,6 +55,9 @@ data class PageDetail(
     val tags: List<String>,
     val linkCount: Int,
     val taskCount: Int,
+    val encrypted: Boolean = false,
+    val unlocked: Boolean = false,
+    val encryptionHint: String = "",
 )
 
 data class OutlineHeading(

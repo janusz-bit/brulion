@@ -318,16 +318,27 @@ class BrulionMobileController(
             state = state.copy(statusMessage = BrulionMobileI18n.errorMsg(state.locale, "open", path))
             return
         }
-        val rawLines = det.content.lines()
-        val body = mutableListOf<String>()
-        rawLines.forEachIndexed { idx, line ->
-            if (idx == 0 && line.trim().startsWith("# ")) return@forEachIndexed
-            if (body.isEmpty() && line.trim().isEmpty()) return@forEachIndexed
-            body.add(line)
+        val isEncrypted = det.encrypted || det.path.trim().lowercase().endsWith(".mdenc")
+        val isLockedEncrypted = isEncrypted && !det.unlocked
+        val body = if (isLockedEncrypted) {
+            emptyList()
+        } else {
+            val rawLines = det.content.lines()
+            val parsed = mutableListOf<String>()
+            rawLines.forEachIndexed { idx, line ->
+                if (idx == 0 && line.trim().startsWith("# ")) return@forEachIndexed
+                if (parsed.isEmpty() && line.trim().isEmpty()) return@forEachIndexed
+                parsed.add(line)
+            }
+            if (parsed.isEmpty()) parsed.add("- ")
+            parsed
         }
-        if (body.isEmpty()) body.add("- ")
-        val outline = engine.pageOutline(det.path)
-        val (backlinks, forward) = engine.pageBacklinks(det.path)
+        val outline = if (isLockedEncrypted) emptyList() else engine.pageOutline(det.path)
+        val (backlinks, forward) = if (isLockedEncrypted) {
+            emptyList<String>() to emptyList()
+        } else {
+            engine.pageBacklinks(det.path)
+        }
         if (state.destination != MobileDestination.Page) {
             backStack.addLast(state.destination)
         }
@@ -343,12 +354,16 @@ class BrulionMobileController(
             editorTitle = det.title,
             editorLines = body,
             activeLineIdx = 0,
-            activeNoteEncrypted = det.path.trim().lowercase().endsWith(".mdenc"),
-            activeNoteUnlocked = false,
-            activeNoteEncryptionHint = "",
+            activeNoteEncrypted = isEncrypted,
+            activeNoteUnlocked = isEncrypted && det.unlocked,
+            activeNoteEncryptionHint = det.encryptionHint,
             encryptionError = "",
             encryptionStatusMessage = "",
-            statusMessage = "Opened ${det.title}",
+            statusMessage = if (isLockedEncrypted) {
+                BrulionMobileI18n.t(state.locale, "e2ee.state_encrypted_locked")
+            } else {
+                "Opened ${det.title}"
+            },
         )
         refreshEncryptionStatus(det.path)
     }
@@ -359,7 +374,11 @@ class BrulionMobileController(
         }
     }
 
+    private fun isActiveNoteLockedEncrypted(): Boolean =
+        state.activeNoteEncrypted && !state.activeNoteUnlocked
+
     fun editTitle(value: String) {
+        if (state.appLocked || isActiveNoteLockedEncrypted()) return
         val page = state.activePage ?: return
         if (value == state.editorTitle) return
         state = state.copy(
@@ -369,6 +388,7 @@ class BrulionMobileController(
     }
 
     fun editActiveBlock(value: String) {
+        if (state.appLocked || isActiveNoteLockedEncrypted()) return
         val page = state.activePage ?: return
         val idx = state.activeLineIdx
         if (idx !in state.editorLines.indices) return
@@ -382,6 +402,7 @@ class BrulionMobileController(
     }
 
     fun addBlockAfterActive() {
+        if (state.appLocked || isActiveNoteLockedEncrypted()) return
         val page = state.activePage ?: return
         val next = state.editorLines.toMutableList()
         val insertAt = (state.activeLineIdx + 1).coerceIn(0, next.size)
@@ -395,6 +416,7 @@ class BrulionMobileController(
     }
 
     fun toggleBlockTask(idx: Int) {
+        if (state.appLocked || isActiveNoteLockedEncrypted()) return
         val page = state.activePage ?: return
         if (idx !in state.editorLines.indices) return
         val next = state.editorLines.toMutableList()
@@ -414,18 +436,39 @@ class BrulionMobileController(
     fun saveCurrentPage(): Boolean {
         if (state.appLocked) return false
         val page = state.activePage ?: return false
+        val isEncPath = page.path.trim().lowercase().endsWith(".mdenc")
+        if ((state.activeNoteEncrypted || page.encrypted || isEncPath) && !state.activeNoteUnlocked) {
+            state = state.copy(
+                encryptionError = BrulionMobileI18n.t(state.locale, "e2ee.state_encrypted_locked"),
+                statusMessage = BrulionMobileI18n.errorMsg(state.locale, "save", page.path),
+            )
+            return false
+        }
         val md = BrulionBlockParser.assembleMarkdown(state.editorTitle, state.editorLines)
         val updated = engine.writePage(page.path, md) ?: run {
             state = state.copy(statusMessage = BrulionMobileI18n.errorMsg(state.locale, "save", page.path))
+            if (isEncPath || state.activeNoteEncrypted) {
+                refreshEncryptionStatus(page.path)
+            }
             return false
         }
-        val outline = engine.pageOutline(updated.path)
-        val (backlinks, forward) = engine.pageBacklinks(updated.path)
+        val updatedEncrypted = updated.encrypted || updated.path.trim().lowercase().endsWith(".mdenc")
+        val updatedLocked = updatedEncrypted && !updated.unlocked
+        val outline = if (updatedLocked) emptyList() else engine.pageOutline(updated.path)
+        val (backlinks, forward) = if (updatedLocked) {
+            emptyList<String>() to emptyList()
+        } else {
+            engine.pageBacklinks(updated.path)
+        }
         state = state.copy(
-            activePage = updated,
+            activePage = if (updatedLocked) updated.copy(content = "") else updated,
             activeOutline = outline,
             activeBacklinks = backlinks,
             activeForwardLinks = forward,
+            editorLines = if (updatedLocked) emptyList() else state.editorLines,
+            activeNoteEncrypted = updatedEncrypted,
+            activeNoteUnlocked = updatedEncrypted && updated.unlocked,
+            activeNoteEncryptionHint = if (updatedEncrypted) updated.encryptionHint else state.activeNoteEncryptionHint,
             dirtyPaths = state.dirtyPaths - page.path,
             statusMessage = "${BrulionMobileI18n.t(state.locale, "editor.saved")} ${BrulionMobileI18n.quote(state.locale, updated.title)}",
         )
@@ -886,7 +929,12 @@ class BrulionMobileController(
             state = state.copy(encryptionError = err, statusMessage = err)
             return rep
         }
-        val updatedActive = current.copy(path = encPageId)
+        val updatedActive = current.copy(
+            path = encPageId,
+            encrypted = true,
+            unlocked = true,
+            encryptionHint = hint,
+        )
         state = state.copy(
             activePage = updatedActive,
             dirtyPaths = state.dirtyPaths - current.path,
@@ -899,6 +947,7 @@ class BrulionMobileController(
             statusMessage = BrulionMobileI18n.t(state.locale, "e2ee.encrypted_toast"),
         )
         refreshEncryptionStatus(encPageId)
+        refreshAll()
         return rep
     }
 
@@ -915,13 +964,24 @@ class BrulionMobileController(
             state = state.copy(encryptionError = err)
             return rep
         }
-        val locksActive = pageId.isNullOrBlank() || pageId == state.activePage?.path
+        val activePath = state.activePage?.path
+        val locksActive = pageId.isNullOrBlank() || pageId == activePath
+        val activeEnc = locksActive && state.activeNoteEncrypted
         state = state.copy(
+            activePage = if (activeEnc) {
+                state.activePage?.copy(content = "", encrypted = true, unlocked = false)
+            } else {
+                state.activePage
+            },
+            activeOutline = if (activeEnc) emptyList() else state.activeOutline,
+            activeBacklinks = if (activeEnc) emptyList() else state.activeBacklinks,
+            activeForwardLinks = if (activeEnc) emptyList() else state.activeForwardLinks,
+            dirtyPaths = if (activeEnc && activePath != null) state.dirtyPaths - activePath else state.dirtyPaths,
             activeNoteUnlocked = false,
             encryptionKeyringCount = keyringCount,
             encryptionPasswordInput = "",
             encryptionError = "",
-            editorLines = if (locksActive && state.activeNoteEncrypted) emptyList() else state.editorLines,
+            editorLines = if (activeEnc) emptyList() else state.editorLines,
             encryptionStatusMessage = BrulionMobileI18n.t(state.locale, "e2ee.locked_toast"),
             statusMessage = BrulionMobileI18n.t(state.locale, "e2ee.locked_toast"),
         )
@@ -957,29 +1017,57 @@ class BrulionMobileController(
             )
             return rep
         }
-        val unlockedContent = extractJsonStringField(rep.json, "content")
-        val restoredLines = if (unlockedContent != null && pageId == state.activePage?.path) {
-            val raw = unlockedContent.lines()
-            val body = mutableListOf<String>()
-            raw.forEachIndexed { idx, line ->
-                if (idx == 0 && line.trim().startsWith("# ")) return@forEachIndexed
-                if (body.isEmpty() && line.trim().isEmpty()) return@forEachIndexed
-                body.add(line)
+        if (pageId == state.activePage?.path) {
+            val det = engine.readPage(pageId)
+            val unlockedContent = when {
+                det != null && det.unlocked -> det.content
+                else -> extractJsonStringField(rep.json, "content")
             }
-            if (body.isEmpty()) listOf("- ") else body
+            val restoredLines = if (unlockedContent != null) {
+                val raw = unlockedContent.lines()
+                val body = mutableListOf<String>()
+                raw.forEachIndexed { idx, line ->
+                    if (idx == 0 && line.trim().startsWith("# ")) return@forEachIndexed
+                    if (body.isEmpty() && line.trim().isEmpty()) return@forEachIndexed
+                    body.add(line)
+                }
+                if (body.isEmpty()) listOf("- ") else body
+            } else {
+                state.editorLines
+            }
+            val outline = if (det != null && det.unlocked) engine.pageOutline(det.path) else state.activeOutline
+            val (backlinks, forward) = if (det != null && det.unlocked) {
+                engine.pageBacklinks(det.path)
+            } else {
+                state.activeBacklinks to state.activeForwardLinks
+            }
+            state = state.copy(
+                activePage = if (det != null && det.unlocked) det else state.activePage?.copy(encrypted = true, unlocked = true),
+                activeOutline = outline,
+                activeBacklinks = backlinks,
+                activeForwardLinks = forward,
+                editorTitle = if (det != null && det.unlocked) det.title else state.editorTitle,
+                editorLines = restoredLines,
+                activeLineIdx = 0,
+                dirtyPaths = state.dirtyPaths - pageId,
+                activeNoteEncrypted = true,
+                activeNoteUnlocked = true,
+                activeNoteEncryptionHint = if (det != null && det.unlocked) det.encryptionHint else state.activeNoteEncryptionHint,
+                encryptionKeyringCount = keyringCount,
+                encryptionPasswordInput = "",
+                encryptionError = "",
+                encryptionStatusMessage = BrulionMobileI18n.t(state.locale, "e2ee.unlocked_toast"),
+                statusMessage = BrulionMobileI18n.t(state.locale, "e2ee.unlocked_toast"),
+            )
         } else {
-            state.editorLines
+            state = state.copy(
+                encryptionKeyringCount = keyringCount,
+                encryptionPasswordInput = "",
+                encryptionError = "",
+                encryptionStatusMessage = BrulionMobileI18n.t(state.locale, "e2ee.unlocked_toast"),
+                statusMessage = BrulionMobileI18n.t(state.locale, "e2ee.unlocked_toast"),
+            )
         }
-        state = state.copy(
-            activeNoteEncrypted = true,
-            activeNoteUnlocked = true,
-            encryptionKeyringCount = keyringCount,
-            encryptionPasswordInput = "",
-            encryptionError = "",
-            editorLines = restoredLines,
-            encryptionStatusMessage = BrulionMobileI18n.t(state.locale, "e2ee.unlocked_toast"),
-            statusMessage = BrulionMobileI18n.t(state.locale, "e2ee.unlocked_toast"),
-        )
         return rep
     }
 
