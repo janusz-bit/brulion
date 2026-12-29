@@ -701,6 +701,12 @@ export interface BookmarksListResult {
 }
 
 export interface BookmarksSaveParams {
+  /**
+   * Snapshot of the bookmark list the caller last read. When provided, `bookmarks.save`
+   * performs a 3-way merge against the live `.brulion/bookmarks.json` so externally added
+   * bookmarks are preserved instead of overwritten.
+   */
+  baseItems?: BookmarkItemDto[];
   items: BookmarkItemDto[];
 }
 

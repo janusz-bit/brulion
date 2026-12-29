@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -23,6 +24,7 @@ import { Badge, BrulionIcon, Button, Kbd, Menu, Spinner, type MenuItemEntry } fr
 import { useI18n } from '@/i18n/useI18n';
 import { diagLogEvent, normalizeRpcError, type BookmarkItemDto, type TreeFolder, type TreePageRef } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { useLatestWins } from '@/utils/latestWins';
 import { requestPageTitleFocus } from '@/views/PageView';
 import {
   buildFolderTree,
@@ -35,6 +37,7 @@ import {
   type TreeSortMode,
 } from './folderTree';
 import { copyPageLink } from './pageActions';
+import { ReadAgainButton } from './ReadAgainButton';
 
 const DESKTOP_EXPANSION_DEFAULTS: FolderExpansionDefaults = {
   defaultExpandSystemPages: true,
@@ -46,12 +49,18 @@ type TreeMenuTarget =
   | { kind: 'page'; page: TreePageRef; x: number; y: number; returnFocusTo: HTMLElement | null }
   | { kind: 'folder'; folder: TreeFolder; x: number; y: number; returnFocusTo: HTMLElement | null };
 
+type BookmarksState =
+  | { status: 'loading'; items: BookmarkItemDto[] }
+  | { status: 'ready'; items: BookmarkItemDto[] }
+  | { status: 'error'; items: BookmarkItemDto[]; message: string; code?: string };
+
 export function PageTree() {
   const { t } = useI18n();
   const language = useAppStore((s) => s.language);
   const client = useAppStore((s) => s.client);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const vaultName = useAppStore((s) => s.vaultName);
+  const lockLocked = useAppStore((s) => s.lockStatus.locked);
   const tree = useAppStore((s) => s.tree);
   const activeDestination = useAppStore((s) => s.activeDestination);
   const activePageId = useAppStore((s) => s.activePageId);
@@ -79,9 +88,23 @@ export function PageTree() {
   const [folderExpanded, setFolderExpanded] = useState<Record<string, boolean>>({});
   const [sortMode, setSortMode] = useState<TreeSortMode>('name-asc');
   const [bookmarksOpen, setBookmarksOpen] = useState(true);
-  const [bookmarks, setBookmarks] = useState<BookmarkItemDto[]>([]);
+  const [bookmarksState, setBookmarksState] = useState<BookmarksState>({
+    status: 'loading',
+    items: [],
+  });
+  const [bookmarksSaving, setBookmarksSaving] = useState(false);
   const [menuTarget, setMenuTarget] = useState<TreeMenuTarget | null>(null);
   const [deleteArmed, setDeleteArmed] = useState(false);
+
+  const bookmarks = bookmarksState.items;
+  const bookmarksGuard = useLatestWins();
+  const bookmarksToggleRef = useRef<HTMLButtonElement | null>(null);
+  const bookmarksBaseRef = useRef<BookmarkItemDto[] | null>(null);
+  const bookmarksProblemRef = useRef<string | null>(null);
+  const bookmarksSavingRef = useRef(false);
+  const bookmarksPendingReloadRef = useRef(false);
+  const bookmarksVaultTokenRef = useRef(0);
+  const canMutateBookmarks = bookmarksState.status === 'ready' && !bookmarksSaving && !lockLocked;
 
   const closeMenu = useMemo(
     () => () => {
@@ -203,35 +226,122 @@ export function PageTree() {
           },
         ];
 
+  const loadBookmarks = useCallback(
+    async (options?: { reset?: boolean }) => {
+      if (!client || lockLocked) {
+        bookmarksGuard.invalidate();
+        bookmarksBaseRef.current = null;
+        bookmarksProblemRef.current = null;
+        setBookmarksState({ status: 'loading', items: [] });
+        return;
+      }
+      const ticket = bookmarksGuard.begin();
+      const expectedToken = bookmarksVaultTokenRef.current;
+      if (options?.reset) {
+        bookmarksBaseRef.current = null;
+        bookmarksProblemRef.current = null;
+        setBookmarksState({ status: 'loading', items: [] });
+      }
+      try {
+        const res = await client.call('bookmarks.list', {});
+        if (!ticket.isCurrent() || bookmarksVaultTokenRef.current !== expectedToken) return;
+        bookmarksBaseRef.current = res.items;
+        bookmarksProblemRef.current = null;
+        setBookmarksState({ status: 'ready', items: res.items });
+      } catch (rawErr) {
+        if (!ticket.isCurrent() || bookmarksVaultTokenRef.current !== expectedToken) return;
+        const err = normalizeRpcError(rawErr);
+        if (err.code === 'locked') {
+          bookmarksBaseRef.current = null;
+          bookmarksProblemRef.current = null;
+          setBookmarksState({ status: 'loading', items: [] });
+          return;
+        }
+        bookmarksBaseRef.current = null;
+        bookmarksProblemRef.current = err.message;
+        setBookmarksState({ status: 'error', items: [], message: err.message, code: err.code });
+        void diagLogEvent(
+          'bookmarks',
+          'warning',
+          `bookmarks.list failed (${err.code ?? 'unknown'}): ${err.message}`,
+        );
+      }
+    },
+    [client, lockLocked, bookmarksGuard],
+  );
+
   useEffect(() => {
-    if (!client) return;
-    let cancelled = false;
-    void client
-      .call('bookmarks.list', {})
-      .then((res) => {
-        if (!cancelled) setBookmarks(res.items);
-      })
-      .catch(() => {
-        // Ignore if transport doesn't have bookmarks yet.
-      });
+    bookmarksVaultTokenRef.current += 1;
+    bookmarksPendingReloadRef.current = false;
+    bookmarksSavingRef.current = false;
+    setBookmarksSaving(false);
+    void loadBookmarks({ reset: true });
     return () => {
-      cancelled = true;
+      bookmarksVaultTokenRef.current += 1;
+      bookmarksGuard.invalidate();
     };
-  }, [client, vaultPath]);
+  }, [client, vaultPath, lockLocked, loadBookmarks, bookmarksGuard]);
+
+  useEffect(() => {
+    if (!client || typeof client.on !== 'function' || lockLocked) return;
+    return client.on('vault.changed', (event) => {
+      if (event.vaultPath && vaultPath && event.vaultPath !== vaultPath) return;
+      if (event.reason !== 'opened' && event.reason !== 'created' && event.reason !== 'pages') {
+        return;
+      }
+      if (bookmarksSavingRef.current) {
+        bookmarksPendingReloadRef.current = true;
+        return;
+      }
+      void loadBookmarks({ reset: false });
+    });
+  }, [client, vaultPath, lockLocked, loadBookmarks]);
 
   const persistBookmarks = async (next: BookmarkItemDto[]) => {
-    setBookmarks(next);
-    if (!client) return;
+    if (!client || lockLocked || bookmarksState.status !== 'ready' || bookmarksSavingRef.current) {
+      return;
+    }
+    const baseItems = bookmarksBaseRef.current;
+    if (!baseItems) return;
+    const expectedToken = bookmarksVaultTokenRef.current;
+    const ticket = bookmarksGuard.begin();
+    bookmarksSavingRef.current = true;
+    setBookmarksSaving(true);
     try {
-      const saved = await client.call('bookmarks.save', { items: next });
-      setBookmarks(saved.items);
-    } catch (err) {
-      pushToast({ id: `bm-err-${Date.now()}`, message: String(err), tone: 'danger' });
+      const saved = await client.call('bookmarks.save', { items: next, baseItems });
+      if (!ticket.isCurrent() || bookmarksVaultTokenRef.current !== expectedToken) return;
+      bookmarksBaseRef.current = saved.items;
+      bookmarksProblemRef.current = null;
+      setBookmarksState({ status: 'ready', items: saved.items });
+    } catch (rawErr) {
+      if (!ticket.isCurrent() || bookmarksVaultTokenRef.current !== expectedToken) return;
+      const err = normalizeRpcError(rawErr);
+      if (err.code === 'locked') {
+        bookmarksBaseRef.current = null;
+        bookmarksProblemRef.current = null;
+        setBookmarksState({ status: 'loading', items: [] });
+        return;
+      }
+      if (err.code === 'store_unreadable') {
+        bookmarksBaseRef.current = null;
+        bookmarksProblemRef.current = err.message;
+        setBookmarksState({ status: 'error', items: [], message: err.message, code: err.code });
+      }
+      pushToast({ id: `bm-err-${Date.now()}`, message: err.message, tone: 'danger' });
+    } finally {
+      if (bookmarksVaultTokenRef.current === expectedToken) {
+        bookmarksSavingRef.current = false;
+        setBookmarksSaving(false);
+        if (bookmarksPendingReloadRef.current) {
+          bookmarksPendingReloadRef.current = false;
+          void loadBookmarks({ reset: false });
+        }
+      }
     }
   };
 
   const handleBookmarkCurrent = () => {
-    if (!activePage) return;
+    if (!canMutateBookmarks || !activePage) return;
     if (bookmarks.some((b) => b.kind === 'file' && b.path === activePage.id)) return;
     const item: BookmarkItemDto = {
       id: `bm-${Date.now()}`,
@@ -243,6 +353,7 @@ export function PageTree() {
   };
 
   const handleAddBookmarkGroup = () => {
+    if (!canMutateBookmarks) return;
     const group: BookmarkItemDto = {
       id: `bmg-${Date.now()}`,
       kind: 'group',
@@ -253,6 +364,7 @@ export function PageTree() {
   };
 
   const handleRemoveBookmark = (id: string) => {
+    if (!canMutateBookmarks) return;
     const prune = (items: BookmarkItemDto[]): BookmarkItemDto[] =>
       items
         .filter((item) => item.id !== id)
@@ -433,6 +545,7 @@ export function PageTree() {
           type="button"
           className="shell-tree__bookmark-del"
           aria-label={t('delete')}
+          disabled={!canMutateBookmarks}
           onClick={() => handleRemoveBookmark(item.id)}
         >
           <Trash2 size={12} />
@@ -511,11 +624,14 @@ export function PageTree() {
         <div className="shell-tree__section" data-testid="pagetree-bookmarks">
           <div className="shell-tree__section-head">
             <button
+              ref={bookmarksToggleRef}
               type="button"
               className="shell-tree__section-title shell-tree__section-toggle"
               onClick={() => setBookmarksOpen((v) => !v)}
             >
-              {t('bookmarksTitle')} ({bookmarks.length})
+              {bookmarksState.status === 'ready'
+                ? `${t('bookmarksTitle')} (${bookmarks.length})`
+                : t('bookmarksTitle')}
             </button>
             <div className="shell-tree__section-actions">
               {activePage ? (
@@ -525,6 +641,7 @@ export function PageTree() {
                   data-testid="bookmarks-add-current-btn"
                   title={t('bookmarksAddCurrent')}
                   aria-label={t('bookmarksAddCurrent')}
+                  disabled={!canMutateBookmarks}
                   onClick={handleBookmarkCurrent}
                 >
                   <Bookmark size={12} />
@@ -536,6 +653,7 @@ export function PageTree() {
                 data-testid="bookmarks-add-group-btn"
                 title={t('bookmarksAddGroup')}
                 aria-label={t('bookmarksAddGroup')}
+                disabled={!canMutateBookmarks}
                 onClick={handleAddBookmarkGroup}
               >
                 <FolderPlus size={12} />
@@ -543,7 +661,24 @@ export function PageTree() {
             </div>
           </div>
           {bookmarksOpen ? (
-            bookmarks.length === 0 ? (
+            bookmarksState.status === 'error' ? (
+              <div
+                className="sp-inline-error"
+                role="alert"
+                data-testid="bookmarks-file-problem"
+                style={{ flexDirection: 'column', alignItems: 'flex-start', padding: '4px 8px' }}
+              >
+                <span>{bookmarksState.message}</span>
+                <ReadAgainButton
+                  read={() => loadBookmarks({ reset: false })}
+                  isUnread={() => bookmarksProblemRef.current !== null}
+                  focusWhenRead={bookmarksToggleRef}
+                  testId="bookmarks-file-retry-btn"
+                />
+              </div>
+            ) : bookmarksState.status === 'loading' ? (
+              <div className="shell-tree__empty-hint">{t('loading')}</div>
+            ) : bookmarks.length === 0 ? (
               <div className="shell-tree__empty-hint">{t('bookmarksEmpty')}</div>
             ) : (
               bookmarks.map((item) => renderBookmarkItem(item))
