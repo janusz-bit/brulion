@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "de",
-  "keyCount": 6250,
+  "keyCount": 6254,
   "messages": {
     "a11yCopyCode": "Code kopieren",
     "a11yDiagramZoomIn": "Diagramm vergrößern",
@@ -3446,6 +3446,10 @@
     "mediaImageShareFailed": "Bild konnte nicht geteilt werden",
     "mediaImageToolbarAria": "Bildaktionen",
     "mediaImageUrlCopied": "Bildadresse kopiert",
+    "mediaImageWebFrom": "Bild von {host}",
+    "mediaImageWebPrivateFrom": "Bild von {host} (privates Netzwerk)",
+    "mediaImageWebShow": "Anzeigen",
+    "mediaImageWebShowAria": "Bild von {host} anzeigen",
     "mediaImageWidthValue": "{width} px",
     "mediaNpClose": "Player schließen",
     "mediaNpCopyLink": "#t=-Link kopieren",
