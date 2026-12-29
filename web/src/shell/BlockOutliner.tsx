@@ -39,12 +39,27 @@ import {
   type ReplacedBlock,
   type RichInlineCalc,
   type SpellMarkDto,
+  type TreePageRef,
+  type VimFeedParams,
   type VimFeedResult,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { isRetired } from './androidRetire';
-import { BlockItem, findWikiLinkAtCaret, type BlockCommentCount } from './BlockItem';
+import {
+  BlockItem,
+  findWikiLinkAtCaret,
+  isFlashcardDeckPage,
+  type BlockCommentCount,
+} from './BlockItem';
+import { getPageLookup, PageLookupContext } from './pageLookup';
+import {
+  clearSpellCheckCache,
+  EMPTY_SPELL_MARKS,
+  getCachedSpellMarks,
+  setCachedSpellMarks,
+  type SpellCacheScope,
+} from './spellCache';
 import { useVirtualList } from './useVirtualList';
 import {
   FLUSH_ACTIVE_EDIT_EVENT,
@@ -760,6 +775,115 @@ export function wasRenamed(from: string, to: string): boolean {
   return renamed?.from === from && renamed.to === to;
 }
 
+function shallowEqualStrings(a?: readonly string[], b?: readonly string[]): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function shallowEqualTicks(a?: readonly MarginTick[], b?: readonly MarginTick[]): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const ta = a[i]!;
+    const tb = b[i]!;
+    if (
+      ta.kind !== tb.kind ||
+      ta.label !== tb.label ||
+      ta.description !== tb.description ||
+      ta.targetId !== tb.targetId
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function areEditorBlocksEqual(a: EditorBlock, b: EditorBlock): boolean {
+  if (a === b) return true;
+  const aKeys = Object.keys(a) as Array<keyof EditorBlock>;
+  const bKeys = Object.keys(b) as Array<keyof EditorBlock>;
+  if (aKeys.length !== bKeys.length) return false;
+  for (const key of aKeys) {
+    const va = a[key];
+    const vb = b[key];
+    if (va === vb) continue;
+    if (key === 'dependsOn' || key === 'links' || key === 'tags') {
+      if (!shallowEqualStrings(va as readonly string[] | undefined, vb as readonly string[] | undefined)) {
+        return false;
+      }
+      continue;
+    }
+    if (key === 'ticks') {
+      if (!shallowEqualTicks(va as readonly MarginTick[] | undefined, vb as readonly MarginTick[] | undefined)) {
+        return false;
+      }
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function areSpellMarkMapsEqual(
+  a: Record<string, SpellMarkDto[]>,
+  b: Record<string, SpellMarkDto[]>,
+): boolean {
+  if (a === b) return true;
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const key of aKeys) {
+    if (a[key] !== b[key]) return false;
+  }
+  return true;
+}
+
+/**
+ * Returns a function whose identity stays stable across every render of the same page `visit`
+ * (so memoized `BlockItem` siblings never re-render on single-block edits), while allocating a
+ * fresh ref slot on a new `visit` so unmounting blocks from the previous page still call the
+ * previous visit's handlers during React's commit cleanup.
+ */
+function useVisitStableCallback<Args extends unknown[], R>(
+  visit: number,
+  fn: (...args: Args) => R,
+): (...args: Args) => R {
+  const slotRef = useRef<{ visit: number; ref: { current: (...args: Args) => R }; cb: (...args: Args) => R } | null>(
+    null,
+  );
+  if (slotRef.current === null || slotRef.current.visit !== visit) {
+    const ref = { current: fn };
+    const cb = (...args: Args) => ref.current(...args);
+    slotRef.current = { visit, ref, cb };
+  } else {
+    slotRef.current.ref.current = fn;
+  }
+  return slotRef.current.cb;
+}
+
+function useOptionalVisitStableCallback<Args extends unknown[], R>(
+  visit: number,
+  fn: ((...args: Args) => R) | undefined,
+): ((...args: Args) => R) | undefined {
+  const slotRef = useRef<{
+    visit: number;
+    ref: { current: ((...args: Args) => R) | undefined };
+    cb: (...args: Args) => R;
+  } | null>(null);
+  if (slotRef.current === null || slotRef.current.visit !== visit) {
+    const ref = { current: fn };
+    const cb = (...args: Args) => ref.current!(...args);
+    slotRef.current = { visit, ref, cb };
+  } else {
+    slotRef.current.ref.current = fn;
+  }
+  return fn ? slotRef.current.cb : undefined;
+}
+
 export function BlockOutliner({
   pageId,
   pageTitle,
@@ -957,12 +1081,22 @@ export function BlockOutliner({
   );
   const spellEnabled = useAppStore((s) => s.spellEnabled);
   const spellRevision = useAppStore((s) => s.spellRevision);
+  const spellLanguages = useAppStore((s) => s.spellLanguages);
+  const spellDictionary = useAppStore((s) => s.spellDictionary);
+  const isAppLocked = useAppStore((s) => s.lockStatus.locked);
+  const encryptionLockRevision = useAppStore((s) => s.encryptionLockRevision);
   const checkSpelling = useAppStore((s) => s.checkSpelling);
   const suggestSpelling = useAppStore((s) => s.suggestSpelling);
   const addSpellWord = useAppStore((s) => s.addSpellWord);
   const ignoreSpellWord = useAppStore((s) => s.ignoreSpellWord);
   const openWritingDialog = useAppStore((s) => s.openWritingDialog);
   const userMacros = useAppStore((s) => s.userMacros);
+  const pageIsFlashcardDeck = useAppStore(
+    (s) =>
+      !!s.activePage &&
+      s.activePage.id === pageId &&
+      isFlashcardDeckPage(s.activePage, s.flashcardsSettings),
+  );
   const listBlockRefs = useAppStore((s) => s.listBlockRefs);
   const listPageHeadings = useAppStore((s) => s.listPageHeadings);
   const pendingJumpLine = useAppStore((s) => s.pendingJumpLine);
@@ -1205,52 +1339,47 @@ export function BlockOutliner({
     }
   }, [vimMode, vimModeEnabled, t]);
 
-  const allPages = useMemo(() => tree?.folders.flatMap((f) => f.pages) ?? [], [tree]);
+  // Preserve object identity for unchanged blocks across JSON-RPC responses so memoized
+  // sibling `BlockItem` rows skip re-rendering on single-block edits.
+  const prevStableBlocksRef = useRef<Map<string, EditorBlock>>(new Map());
+  const stableBlocks = useMemo(() => {
+    const prevMap = prevStableBlocksRef.current;
+    const nextMap = new Map<string, EditorBlock>();
+    const out: EditorBlock[] = [];
+    for (let i = 0; i < blocks.length; i += 1) {
+      const candidate = blocks[i]!;
+      const prev = prevMap.get(candidate.id);
+      const chosen = prev && areEditorBlocksEqual(prev, candidate) ? prev : candidate;
+      out.push(chosen);
+      nextMap.set(chosen.id, chosen);
+    }
+    prevStableBlocksRef.current = nextMap;
+    return out;
+  }, [blocks]);
+
+  const pageLookup = useMemo(() => getPageLookup(tree), [tree]);
+  const allPages = pageLookup.pages as TreePageRef[];
   const todayDate = todaySummary?.date ?? calendarToday;
 
   const breadcrumbs = useMemo(
-    () => getBlockBreadcrumbChain(blocks, zoomBlockId),
-    [blocks, zoomBlockId],
+    () => getBlockBreadcrumbChain(stableBlocks, zoomBlockId),
+    [stableBlocks, zoomBlockId],
   );
   const rowBlockId = appendActive ? appendRowBlockId : null;
   const visibleEntries = useMemo(
-    () => getVisibleBlocks(blocks, zoomBlockId).filter((e) => e.block.id !== rowBlockId),
-    [blocks, zoomBlockId, rowBlockId],
+    () => getVisibleBlocks(stableBlocks, zoomBlockId).filter((e) => e.block.id !== rowBlockId),
+    [stableBlocks, zoomBlockId, rowBlockId],
   );
 
-  // Spellcheck visible blocks via real `spell.check` RPC when enabled
+  // Drop cached spell results when leaving an encrypted note so decrypted text never lingers.
   useEffect(() => {
-    if (!spellEnabled) {
-      setSpellMarksByBlock({});
-      onSpellCountChange?.(0);
-      return;
-    }
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        const nextMap: Record<string, SpellMarkDto[]> = {};
-        let total = 0;
-        for (const { block } of visibleEntries) {
-          if (cancelled) return;
-          if (!block.text.trim()) continue;
-          const res = await checkSpelling(block.text);
-          if (cancelled) return;
-          if (res && res.marks.length > 0) {
-            nextMap[block.id] = res.marks;
-            total += res.marks.length;
-          }
-        }
-        if (!cancelled) {
-          setSpellMarksByBlock(nextMap);
-          onSpellCountChange?.(total);
-        }
-      })();
-    }, 120);
+    if (!secret) return;
     return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
+      clearSpellCheckCache();
     };
-  }, [spellEnabled, spellRevision, visibleEntries, checkSpelling, onSpellCountChange]);
+  }, [secret, pageId]);
+
+  const lastReportedSpellCountRef = useRef<number | null>(null);
 
   // Compute per-block local active FindBar match index + auto-unfold collapsed ancestors
   const findLocalActiveByBlockId = useMemo(() => {
@@ -1332,6 +1461,106 @@ export function BlockOutliner({
     indexAttr: 'data-vis-index',
   });
   const scrollToVirtualBlock = virtualBlocks.scrollToIndex;
+
+  // Only spellcheck blocks in the mounted virtual window, backed by the bounded LRU cache so
+  // single-block edits never re-fire `spell.check` for unchanged siblings.
+  const mountedSpellEntries = useMemo(() => {
+    const out: typeof visibleEntries = [];
+    for (const seg of virtualBlocks.segments) {
+      if (seg.kind !== 'items') continue;
+      for (let i = seg.start; i < seg.end; i += 1) {
+        const entry = visibleEntries[i];
+        if (entry) out.push(entry);
+      }
+    }
+    return out;
+  }, [virtualBlocks.segments, visibleEntries]);
+
+  useEffect(() => {
+    const reportCount = (count: number) => {
+      if (lastReportedSpellCountRef.current !== count) {
+        lastReportedSpellCountRef.current = count;
+        onSpellCountChange?.(count);
+      }
+    };
+    if (!spellEnabled || isAppLocked) {
+      setSpellMarksByBlock((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+      reportCount(0);
+      return;
+    }
+
+    const scope: SpellCacheScope = {
+      vaultPath,
+      spellLanguages,
+      spellRevision,
+      spellDictionary,
+    };
+
+    const cachedMap: Record<string, SpellMarkDto[]> = {};
+    const uncachedTexts = new Set<string>();
+    let cachedTotal = 0;
+
+    for (const { block } of mountedSpellEntries) {
+      if (!block.text.trim()) continue;
+      const hit = getCachedSpellMarks(scope, block.text);
+      if (hit !== undefined) {
+        if (hit.length > 0) {
+          cachedMap[block.id] = hit;
+          cachedTotal += hit.length;
+        }
+      } else {
+        uncachedTexts.add(block.text);
+      }
+    }
+
+    if (uncachedTexts.size === 0) {
+      setSpellMarksByBlock((prev) => (areSpellMarkMapsEqual(prev, cachedMap) ? prev : cachedMap));
+      reportCount(cachedTotal);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        for (const text of uncachedTexts) {
+          if (cancelled || useAppStore.getState().lockStatus.locked) return;
+          const res = await checkSpelling(text);
+          if (cancelled || useAppStore.getState().lockStatus.locked) return;
+          if (res && res.enabled !== false) {
+            setCachedSpellMarks(scope, text, res.marks);
+          }
+        }
+        if (cancelled || useAppStore.getState().lockStatus.locked) return;
+        const nextMap: Record<string, SpellMarkDto[]> = {};
+        let total = 0;
+        for (const { block } of mountedSpellEntries) {
+          if (!block.text.trim()) continue;
+          const marks = getCachedSpellMarks(scope, block.text);
+          if (marks && marks.length > 0) {
+            nextMap[block.id] = marks;
+            total += marks.length;
+          }
+        }
+        setSpellMarksByBlock((prev) => (areSpellMarkMapsEqual(prev, nextMap) ? prev : nextMap));
+        reportCount(total);
+      })();
+    }, 120);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    spellEnabled,
+    isAppLocked,
+    encryptionLockRevision,
+    vaultPath,
+    spellLanguages,
+    spellRevision,
+    spellDictionary,
+    mountedSpellEntries,
+    checkSpelling,
+    onSpellCountChange,
+  ]);
 
   // Keep the actively focused block mounted and scrolled into view when navigating via keyboard.
   useEffect(() => {
@@ -1844,6 +2073,24 @@ export function BlockOutliner({
     [askShell, inTurn, pageId, runSafely, steps, texts],
   );
 
+  // Keep the previous blocks list of the current visit so an unmounting block removed by an
+  // outside change can still locate its pre-removal block metadata and preceding anchor.
+  const prevBlocksSnapshotRef = useRef<{ visit: number; prev: EditorBlock[]; curr: EditorBlock[] }>({
+    visit,
+    prev: blocks,
+    curr: blocks,
+  });
+  if (prevBlocksSnapshotRef.current.visit !== visit) {
+    prevBlocksSnapshotRef.current = { visit, prev: blocks, curr: blocks };
+  } else if (prevBlocksSnapshotRef.current.curr !== blocks) {
+    prevBlocksSnapshotRef.current = {
+      visit,
+      prev: prevBlocksSnapshotRef.current.curr,
+      curr: blocks,
+    };
+  }
+  const previousBlocks = prevBlocksSnapshotRef.current.prev;
+
   /**
    * A block's editor went away holding text that was never handed over (`BlockItem`'s
    * `onDraftOrphaned`): there was no blur.
@@ -1867,8 +2114,9 @@ export function BlockOutliner({
         else if (onItsWay) onItsWay.isOrphaned = true;
         return;
       }
-      const index = blocks.findIndex((b) => b.id === blockId);
-      const block = blocks[index];
+      const sourceBlocks = blocks.some((b) => b.id === blockId) ? blocks : previousBlocks;
+      const index = sourceBlocks.findIndex((b) => b.id === blockId);
+      const block = sourceBlocks[index];
       const base = texts.bases.get(blockId) ?? itemBase;
       if (!block || (block.text === text && base === text)) return;
       // The steps of a block that was left joined this one to another: what was typed meanwhile goes
@@ -1884,7 +2132,7 @@ export function BlockOutliner({
       const stillThere = new Set(shown.blocks.map((b) => b.id));
       let anchor: string | null = null;
       for (let i = index - 1; i >= 0 && anchor === null; i -= 1) {
-        const before = blocks[i];
+        const before = sourceBlocks[i];
         if (before && stillThere.has(before.id)) anchor = before.id;
       }
       const isTask = block.isTask ?? false;
@@ -1913,7 +2161,20 @@ export function BlockOutliner({
         // (The block before it may have gone too while this ran.)
         .catch((err: unknown) => sayTextNotSaved(err, text));
     },
-    [blocks, closeLoneFence, pageId, pushToast, runEditorCommand, saveApart, sayTextNotSaved, steps, t, texts, visit],
+    [
+      blocks,
+      previousBlocks,
+      closeLoneFence,
+      pageId,
+      pushToast,
+      runEditorCommand,
+      saveApart,
+      sayTextNotSaved,
+      steps,
+      t,
+      texts,
+      visit,
+    ],
   );
 
   // The "add a block" row's text as last shown, saved when the view goes away under it or shows
@@ -5637,7 +5898,118 @@ export function BlockOutliner({
     };
   }, [pageId]);
 
+  // Stable callback references for memoized `BlockItem` rows so a single-block edit never
+  // invalidates sibling rows via fresh closures or `blocks`/`visibleEntries`-dependent handlers,
+  // while keeping previous-visit unmount cleanups bound to the previous page visit.
+  const stableOnFocusBlock = useVisitStableCallback(visit, handleFocusRealBlock);
+  const stableOnBlurBlock = useVisitStableCallback(visit, handleBlurBlock);
+  const stableOnCommitText = useVisitStableCallback(visit, handleCommitText);
+  const stableOnDraftBase = useVisitStableCallback(visit, handleDraftBase);
+  const stableOnDraftOrphaned = useVisitStableCallback(visit, handleDraftOrphaned);
+  const stableIsSaving = useVisitStableCallback(visit, isSaving);
+  const stableOnSplitBlock = useVisitStableCallback(visit, handleSplitBlock);
+  const stableOnMergePrevious = useVisitStableCallback(visit, handleMergePrevious);
+  const stableOnIndentBlock = useVisitStableCallback(visit, handleIndentBlock);
+  const stableOnOutdentBlock = useVisitStableCallback(visit, handleOutdentBlock);
+  const stableOnMoveBlock = useVisitStableCallback(visit, handleMoveBlock);
+  const stableOnNavigateVertical = useVisitStableCallback(visit, handleNavigateVertical);
+  const stableOnUndo = useVisitStableCallback(visit, handleUndo);
+  const stableOnRedo = useVisitStableCallback(visit, handleRedoBlock);
+  const stableOnToggleTask = useVisitStableCallback(visit, handleToggleTask);
+  const stableOnToggleFold = useVisitStableCallback(visit, handleToggleFold);
+  const stableOnOpenLink = useOptionalVisitStableCallback(visit, onOpenLink);
+  const stableOnClickTag = useOptionalVisitStableCallback(visit, onClickTag);
+  const stableOnClickTick = useOptionalVisitStableCallback(visit, onClickTick);
+  const stableOnVimFeed = useVisitStableCallback(visit, (key: Omit<VimFeedParams, 'pageId'>) =>
+    feedVimKey({ ...key, pageId }),
+  );
+  const stableOnCrossBlockVimKey = useVisitStableCallback(visit, handleCrossBlockVimKey);
+  const stableOnOpenDrawingBoard = useVisitStableCallback(visit, () =>
+    openDrawingBoard({ insertIntoPageId: pageId }),
+  );
+  const stableOnRequestInsertImage = useVisitStableCallback(visit, handleRequestBlockInsertImage);
+  const stableOnPasteImageFiles = useVisitStableCallback(visit, handleBlockPasteImageFiles);
+  const stableOnPasteMarkdown = useVisitStableCallback(visit, handlePasteMarkdown);
+  const stableOnEncryptSelection = useVisitStableCallback(visit, handleEncryptSelection);
+  const stableOnCommentSelection = useVisitStableCallback(visit, handleCommentSelection);
+  const stableOnOpenBlockComments = useVisitStableCallback(visit, handleOpenBlockComments);
+  const stableOnAskAiSelection = useVisitStableCallback(visit, handleAskAiSelection);
+  const stableOnBulletPointerDown = useVisitStableCallback(visit, handleBulletPointerDown);
+  const stableOnToggleSelectBlock = useVisitStableCallback(visit, handleToggleSelectBlock);
+  const stableOnStartBlockBandSelection = useVisitStableCallback(
+    visit,
+    handleStartBlockBandSelection,
+  );
+  const stableOnSelectAllBlocks = useVisitStableCallback(visit, handleSelectAllBlocks);
+  const stableOnOpenBlockMenu = useCallback(
+    (id: string, anchor: { x: number; y: number }) => setBlockMenuState({ blockId: id, anchor }),
+    [],
+  );
+  const stableOnOpenSpellPopover = useCallback(
+    (id: string, mark: SpellMarkDto, anchor: { x: number; y: number }) =>
+      setSpellPopoverState({ blockId: id, mark, anchor }),
+    [],
+  );
+  const stableOnOpenTaskStatusMenu = useCallback(
+    (id: string, anchor: TaskMenuAnchor) => setTaskMenuState({ blockId: id, anchor }),
+    [],
+  );
+  const stableOnOpenTaskDepsDialog = useCallback((id: string) => setTaskDepsBlockId(id), []);
+  const stableOnOpenDateChipMenu = useCallback(
+    (id: string, kind: DateChipKind, anchor: { x: number; y: number }) =>
+      setDateChipMenuState({ blockId: id, kind, anchor }),
+    [],
+  );
+  const stableOnOpenAiWriting = useVisitStableCallback(
+    visit,
+    (id: string, text: string, scope: 'block' | 'selection') => {
+      const targetIndent = stableBlocks.find((b) => b.id === id)?.indent ?? 0;
+      openWritingDialog({
+        pageId,
+        blockId: id,
+        sourceText: text,
+        scope,
+        pageContext: pageTitle,
+        onApplyReplace: (next) => {
+          applyWritingResult(
+            runEditorCommand(pageId, { type: 'updateBlock', blockId: id, text: next }),
+            next,
+          );
+        },
+        onApplyInsertBelow: (next) => {
+          applyWritingResult(
+            runEditorCommand(pageId, {
+              type: 'insertBlockAfter',
+              afterBlockId: id,
+              text: next,
+              indent: targetIndent,
+              isTask: false,
+            }),
+            next,
+          );
+        },
+      });
+    },
+  );
+  const stableOnEnsureBlockRefId = useVisitStableCallback(visit, ensureExplicitBlockId);
+  const stableOnRowPointerDown = useVisitStableCallback(visit, handleRowPointerDown);
+  const stableOnRowPointerEnter = useVisitStableCallback(visit, handleRowPointerEnter);
+  const stableOnCaretPositionChange = useVisitStableCallback(visit, handleCaretPositionChange);
+  const stableOnRichBlocksReload = useOptionalVisitStableCallback(visit, onRichBlocksReload);
+  const stableOnOpenPage = useVisitStableCallback(visit, (id: string) => {
+    if (onOpenPage) {
+      onOpenPage(id);
+    } else {
+      runSafely(openPage(id));
+    }
+  });
+  const stableOnOpenImage = useOptionalVisitStableCallback(visit, onOpenImage);
+  const stableOnEscapeBlock = useVisitStableCallback(visit, handleEscapeBlock);
+  const stableResolveAssetUrl = useOptionalVisitStableCallback(visit, resolveAssetUrl);
+  const stableOnClickFootnote = useOptionalVisitStableCallback(visit, onClickFootnote);
+
   return (
+    <PageLookupContext.Provider value={pageLookup}>
     <div
       ref={outlinerRootRef}
       data-focus-scope="outliner"
@@ -5751,135 +6123,108 @@ export function BlockOutliner({
                 key={`${visit}:${block.id}`}
                 visIndex={visIdx}
                 block={block}
-              displayIndent={displayIndent}
-              documentMode={documentMode}
-              editable
-              activePageId={pageId}
-              isFocused={focusedBlockId === block.id}
-              pendingCaretOffset={
-                pendingCaret?.blockId === block.id ? pendingCaret.offset : null
-              }
-              onConsumePendingCaret={handleConsumePendingCaret}
-              pages={allPages}
-              tags={tags}
-              extensions={extensions}
-              todayDate={todayDate}
-              onFocusBlock={handleFocusRealBlock}
-              onBlurBlock={handleBlurBlock}
-              onCommitText={handleCommitText}
-              onDraftBase={handleDraftBase}
-              onDraftOrphaned={handleDraftOrphaned}
-              isSaving={isSaving}
-              onSplitBlock={handleSplitBlock}
-              onMergePrevious={handleMergePrevious}
-              onIndentBlock={handleIndentBlock}
-              onOutdentBlock={handleOutdentBlock}
-              onMoveBlock={handleMoveBlock}
-              onNavigateVertical={handleNavigateVertical}
-              onUndo={handleUndo}
-              onRedo={handleRedoBlock}
-              onToggleTask={handleToggleTask}
-              onToggleFold={handleToggleFold}
-              onZoomBlock={handleZoomBlock}
-              onOpenLink={onOpenLink}
-              onClickTag={onClickTag}
-              onClickTick={onClickTick}
-              onRunExtensionCommand={runExtensionCommand}
-              vimModeEnabled={vimModeEnabled}
-              vimMode={vimMode}
-              onVimFeed={(key) => feedVimKey({ ...key, pageId })}
-              onCrossBlockVimKey={handleCrossBlockVimKey}
-              onOpenDrawingBoard={() => openDrawingBoard({ insertIntoPageId: pageId })}
-              onRequestInsertImage={handleRequestBlockInsertImage}
-              onPasteImageFiles={handleBlockPasteImageFiles}
-              onPasteMarkdown={handlePasteMarkdown}
-              onEncryptSelection={handleEncryptSelection}
-              onCommentSelection={handleCommentSelection}
-              commentCount={
-                block.blockId ? commentCountsByBlockId.get(block.blockId) : undefined
-              }
-              onOpenBlockComments={handleOpenBlockComments}
-              onAskAiSelection={handleAskAiSelection}
-              isSelected={isSelected}
-              isSelectedFirst={isSelectedFirst}
-              isSelectedLast={isSelectedLast}
-              isSelectionAnchor={isSelectionAnchor}
-              isDragging={dragState?.dragIds.has(block.id) ?? false}
-              isLifted={liftedBlockId === block.id}
-              isDropParent={dragState?.dropParentId === block.id}
-              isJustMoved={justMovedIds.has(block.id)}
-              isVimVisual={inVimVisual}
-              isVimCursor={vimModeEnabled && focusedBlockId === block.id}
-              isMenuOpen={blockMenuState?.blockId === block.id}
-              mobileSelectionMode={mobileSelectionMode}
-              spellEnabled={spellEnabled}
-              spellMarks={spellMarksByBlock[block.id] ?? []}
-              activeSpellWord={
-                spellPopoverState?.blockId === block.id ? spellPopoverState.mark.word : null
-              }
-              findQuery={findQuery}
-              findOptions={findOptions}
-              activeFindLocalIndex={findLocalActiveByBlockId.get(block.id) ?? -1}
-              onBulletPointerDown={handleBulletPointerDown}
-              onToggleSelectBlock={handleToggleSelectBlock}
-              onStartBlockBandSelection={handleStartBlockBandSelection}
-              onSelectAllBlocks={handleSelectAllBlocks}
-              onOpenBlockMenu={(id, anchor) => setBlockMenuState({ blockId: id, anchor })}
-              onOpenSpellPopover={(id, mark, anchor) =>
-                setSpellPopoverState({ blockId: id, mark, anchor })
-              }
-              onOpenTaskStatusMenu={(id, anchor) => setTaskMenuState({ blockId: id, anchor })}
-              onOpenTaskDepsDialog={(id) => setTaskDepsBlockId(id)}
-              onOpenDateChipMenu={(id, kind, anchor) =>
-                setDateChipMenuState({ blockId: id, kind, anchor })
-              }
-              onOpenAiWriting={(id, text, scope) =>
-                openWritingDialog({
-                  pageId,
-                  blockId: id,
-                  sourceText: text,
-                  scope,
-                  pageContext: pageTitle,
-                  onApplyReplace: (next) => {
-                    applyWritingResult(
-                      runEditorCommand(pageId, { type: 'updateBlock', blockId: id, text: next }),
-                      next,
-                    );
-                  },
-                  onApplyInsertBelow: (next) => {
-                    applyWritingResult(
-                      runEditorCommand(pageId, {
-                        type: 'insertBlockAfter',
-                        afterBlockId: id,
-                        text: next,
-                        indent: block.indent,
-                        isTask: false,
-                      }),
-                      next,
-                    );
-                  },
-                })
-              }
-              onEnsureBlockRefId={ensureExplicitBlockId}
-              onRowPointerDown={handleRowPointerDown}
-              onRowPointerEnter={handleRowPointerEnter}
-              onCaretPositionChange={handleCaretPositionChange}
-              richBlocks={richBlocks}
-              richOccurrenceIndex={richOccurrenceByBlockId.get(block.id) ?? 0}
-              onRichBlocksReload={onRichBlocksReload}
-              inlineCalcs={inlineCalcs}
-              onOpenPage={onOpenPage ?? ((id) => runSafely(openPage(id)))}
-              onOpenImage={onOpenImage}
-              draftSyncVersion={draftSyncVersion + (blockSync?.count ?? 0)}
-              draftSyncOver={blockSync?.since === draftSyncVersion ? blockSync.over : undefined}
-              canNavigateUp={visIdx > 0}
-              onEscapeBlock={handleEscapeBlock}
-              onLiveDraftChange={handleLiveDraftChange}
-              resolveAssetUrl={resolveAssetUrl}
-              footnotes={footnotes}
-              refLinks={refLinks}
-              onClickFootnote={onClickFootnote}
-              stepKeys={steps}
+                displayIndent={displayIndent}
+                documentMode={documentMode}
+                editable
+                activePageId={pageId}
+                pageIsFlashcardDeck={pageIsFlashcardDeck}
+                userMacros={userMacros}
+                vaultPath={vaultPath}
+                isFocused={focusedBlockId === block.id}
+                pendingCaretOffset={
+                  pendingCaret?.blockId === block.id ? pendingCaret.offset : null
+                }
+                onConsumePendingCaret={handleConsumePendingCaret}
+                pages={allPages}
+                tags={tags}
+                extensions={extensions}
+                todayDate={todayDate}
+                onFocusBlock={stableOnFocusBlock}
+                onBlurBlock={stableOnBlurBlock}
+                onCommitText={stableOnCommitText}
+                onDraftBase={stableOnDraftBase}
+                onDraftOrphaned={stableOnDraftOrphaned}
+                isSaving={stableIsSaving}
+                onSplitBlock={stableOnSplitBlock}
+                onMergePrevious={stableOnMergePrevious}
+                onIndentBlock={stableOnIndentBlock}
+                onOutdentBlock={stableOnOutdentBlock}
+                onMoveBlock={stableOnMoveBlock}
+                onNavigateVertical={stableOnNavigateVertical}
+                onUndo={stableOnUndo}
+                onRedo={stableOnRedo}
+                onToggleTask={stableOnToggleTask}
+                onToggleFold={stableOnToggleFold}
+                onZoomBlock={handleZoomBlock}
+                onOpenLink={stableOnOpenLink}
+                onClickTag={stableOnClickTag}
+                onClickTick={stableOnClickTick}
+                onRunExtensionCommand={runExtensionCommand}
+                vimModeEnabled={vimModeEnabled}
+                vimMode={vimMode}
+                onVimFeed={stableOnVimFeed}
+                onCrossBlockVimKey={stableOnCrossBlockVimKey}
+                onOpenDrawingBoard={stableOnOpenDrawingBoard}
+                onRequestInsertImage={stableOnRequestInsertImage}
+                onPasteImageFiles={stableOnPasteImageFiles}
+                onPasteMarkdown={stableOnPasteMarkdown}
+                onEncryptSelection={stableOnEncryptSelection}
+                onCommentSelection={stableOnCommentSelection}
+                commentCount={
+                  block.blockId ? commentCountsByBlockId.get(block.blockId) : undefined
+                }
+                onOpenBlockComments={stableOnOpenBlockComments}
+                onAskAiSelection={stableOnAskAiSelection}
+                isSelected={isSelected}
+                isSelectedFirst={isSelectedFirst}
+                isSelectedLast={isSelectedLast}
+                isSelectionAnchor={isSelectionAnchor}
+                isDragging={dragState?.dragIds.has(block.id) ?? false}
+                isLifted={liftedBlockId === block.id}
+                isDropParent={dragState?.dropParentId === block.id}
+                isJustMoved={justMovedIds.has(block.id)}
+                isVimVisual={inVimVisual}
+                isVimCursor={vimModeEnabled && focusedBlockId === block.id}
+                isMenuOpen={blockMenuState?.blockId === block.id}
+                mobileSelectionMode={mobileSelectionMode}
+                spellEnabled={spellEnabled}
+                spellMarks={spellMarksByBlock[block.id] ?? EMPTY_SPELL_MARKS}
+                activeSpellWord={
+                  spellPopoverState?.blockId === block.id ? spellPopoverState.mark.word : null
+                }
+                findQuery={findQuery}
+                findOptions={findOptions}
+                activeFindLocalIndex={findLocalActiveByBlockId.get(block.id) ?? -1}
+                onBulletPointerDown={stableOnBulletPointerDown}
+                onToggleSelectBlock={stableOnToggleSelectBlock}
+                onStartBlockBandSelection={stableOnStartBlockBandSelection}
+                onSelectAllBlocks={stableOnSelectAllBlocks}
+                onOpenBlockMenu={stableOnOpenBlockMenu}
+                onOpenSpellPopover={stableOnOpenSpellPopover}
+                onOpenTaskStatusMenu={stableOnOpenTaskStatusMenu}
+                onOpenTaskDepsDialog={stableOnOpenTaskDepsDialog}
+                onOpenDateChipMenu={stableOnOpenDateChipMenu}
+                onOpenAiWriting={stableOnOpenAiWriting}
+                onEnsureBlockRefId={stableOnEnsureBlockRefId}
+                onRowPointerDown={stableOnRowPointerDown}
+                onRowPointerEnter={stableOnRowPointerEnter}
+                onCaretPositionChange={stableOnCaretPositionChange}
+                richBlocks={richBlocks}
+                richOccurrenceIndex={richOccurrenceByBlockId.get(block.id) ?? 0}
+                onRichBlocksReload={stableOnRichBlocksReload}
+                inlineCalcs={inlineCalcs}
+                onOpenPage={stableOnOpenPage}
+                onOpenImage={stableOnOpenImage}
+                draftSyncVersion={draftSyncVersion + (blockSync?.count ?? 0)}
+                draftSyncOver={blockSync?.since === draftSyncVersion ? blockSync.over : undefined}
+                canNavigateUp={visIdx > 0}
+                onEscapeBlock={stableOnEscapeBlock}
+                onLiveDraftChange={handleLiveDraftChange}
+                resolveAssetUrl={stableResolveAssetUrl}
+                footnotes={footnotes}
+                refLinks={refLinks}
+                onClickFootnote={stableOnClickFootnote}
+                stepKeys={steps}
                 pendingDraft={pendingDraft?.blockId === block.id ? pendingDraft : null}
                 onConsumePendingDraft={handleConsumePendingDraft}
               />,
@@ -6359,5 +6704,6 @@ export function BlockOutliner({
         />
       ) : null}
     </div>
+    </PageLookupContext.Provider>
   );
 }

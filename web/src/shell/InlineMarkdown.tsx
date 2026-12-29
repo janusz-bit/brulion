@@ -1,17 +1,32 @@
 import { ImageOff, Lock, Power } from 'lucide-react';
-import { Fragment, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import {
+  Fragment,
+  memo,
+  useEffect,
+  useMemo,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 import { BrulionIcon, Button, Menu } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { isSafeExternalUrl, isTauriRuntime, openExternalUrl, type SpellMarkDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
-import { resolvePageByWikilink, wikiLinkPagePart } from './fuzzy';
-import { MenuEventShield, useItemContextMenu } from './itemContextMenu';
+import { wikiLinkPagePart } from './fuzzy';
+import { MenuEventShield, useItemContextMenu, type ItemMenuState } from './itemContextMenu';
 import {
   externalLinkEntries,
   hasSidePanes,
   pageOpenEntries,
   usePageActionDeps,
+  type PageActionTarget,
 } from './pageActions';
+import {
+  getPageLookup,
+  PageLookupContext,
+  usePageLookupContext,
+  type PageLookupIndex,
+} from './pageLookup';
 import { resolveNoteAssetPath } from './assetUrls';
 import { LinkHoverPreview } from './LinkHoverPreview';
 import { MathRenderer } from './MathRenderer';
@@ -100,6 +115,8 @@ export interface InlineMarkdownProps {
    * (the plugin's defaults until they are loaded). Anki's `{{c1::…}}` is a cloze whatever they say.
    */
   clozes?: ClozeKinds;
+  /** Active vault path forwarded by list callers so rows avoid per-block store subscriptions. */
+  vaultPath?: string;
 }
 
 /** The connection and notebook the flashcard settings were last asked of (once for each). */
@@ -375,10 +392,7 @@ function handleExternalLinkClick(event: MouseEvent<HTMLAnchorElement>, href: str
 
 function resolveTargetPageIdForSplit(rawTarget: string): string {
   const cleaned = wikiLinkPagePart(rawTarget) || rawTarget.trim();
-  const pages = useAppStore.getState().tree?.folders.flatMap((folder) => folder.pages) ?? [];
-  const exact = pages.find((p) => p.id === rawTarget || p.id === cleaned);
-  if (exact) return exact.id;
-  return resolvePageByWikilink(pages, cleaned)?.id ?? cleaned;
+  return getPageLookup(useAppStore.getState().tree).resolveLinkedPage(rawTarget)?.id ?? cleaned;
 }
 
 function handleModifierWikiClick(event: MouseEvent<HTMLElement>, target: string): boolean {
@@ -400,20 +414,44 @@ function handleModifierWikiClick(event: MouseEvent<HTMLElement>, target: string)
   return false;
 }
 
-/** The page a `[[wiki link]]` points at, or undefined when it has none yet (or is not a page). */
-function resolveLinkedPage(
-  pages: { id: string; title: string }[],
-  rawTarget: string,
-): { id: string; title: string } | undefined {
-  const cleaned = wikiLinkPagePart(rawTarget) || rawTarget.trim();
-  if (!cleaned) return undefined;
-  return pages.find((p) => p.id === rawTarget || p.id === cleaned) ?? resolvePageByWikilink(pages, cleaned);
+/**
+ * Mounted lazily ONLY when the user right-clicks, long-presses, or triggers the keyboard context
+ * menu on a resolved `[[wiki link]]` — avoids mounting closed `<Menu>` / `<Popover>` / `useI18n` /
+ * `usePageActionDeps` subtrees for every link on the page.
+ */
+function LazyWikiLinkMenu({
+  page,
+  menuState,
+  onClose,
+}: {
+  page: PageActionTarget;
+  menuState: ItemMenuState<string>;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const deps = usePageActionDeps();
+  return (
+    <MenuEventShield>
+      <Menu
+        open
+        onClose={onClose}
+        anchor={{ x: menuState.x, y: menuState.y }}
+        returnFocusTo={menuState.returnFocusTo}
+        closeOnWindowChange
+        aria-label={t('ctxPageLinkMenuAria', { title: page.title })}
+        entries={pageOpenEntries(page, {}, deps)}
+        itemTestIdPrefix="link-ctx-"
+        testId="link-context-menu"
+        qaName="link-context-menu"
+      />
+    </MenuEventShield>
+  );
 }
 
 /**
- * A `[[wiki link]]` with its context menu: the page's own actions (open, side panel, split pane,
- * copy link). A link to a page that does not exist yet has no menu, so a right-click on it still
- * reaches the block's menu behind it.
+ * A `[[wiki link]]` with its lazily-mounted context menu: the page's own actions (open, side panel,
+ * split pane, copy link). A link to a page that does not exist yet has no menu, so a right-click on
+ * it still reaches the block's menu behind it.
  */
 function WikiLinkWithMenu({
   target,
@@ -424,13 +462,9 @@ function WikiLinkWithMenu({
   label: string;
   onOpenLink?: (title: string) => void;
 }) {
-  const { t } = useI18n();
-  const tree = useAppStore((s) => s.tree);
-  const deps = usePageActionDeps();
-  const page = useMemo(
-    () => resolveLinkedPage(tree?.folders.flatMap((folder) => folder.pages) ?? [], target),
-    [tree, target],
-  );
+  const pageLookup = usePageLookupContext() ?? getPageLookup(useAppStore.getState().tree);
+  const page = pageLookup.resolveLinkedPage(target);
+  const unresolved = pageLookup.isUnresolvedWikiTarget(target);
   const menu = useItemContextMenu<string>(() => page !== undefined);
   const triggers = menu.bind(target);
   const shownPage = menu.menuState ? page : undefined;
@@ -450,22 +484,17 @@ function WikiLinkWithMenu({
           handleModifierWikiClick(e, target);
         }}
       >
-        <LinkHoverPreview target={target} label={label || target} onOpenLink={onOpenLink} />
-      </span>
-      <MenuEventShield>
-        <Menu
-          open={shownPage !== undefined}
-          onClose={menu.close}
-          anchor={menu.menuState ? { x: menu.menuState.x, y: menu.menuState.y } : null}
-          returnFocusTo={menu.menuState?.returnFocusTo ?? null}
-          closeOnWindowChange
-          aria-label={t('ctxPageLinkMenuAria', { title: shownPage?.title ?? '' })}
-          entries={shownPage ? pageOpenEntries(shownPage, {}, deps) : []}
-          itemTestIdPrefix="link-ctx-"
-          testId="link-context-menu"
-          qaName="link-context-menu"
+        <LinkHoverPreview
+          target={target}
+          label={label || target}
+          onOpenLink={onOpenLink}
+          isUnresolved={unresolved}
+          resolvedPageId={page?.id ?? null}
         />
-      </MenuEventShield>
+      </span>
+      {shownPage && menu.menuState ? (
+        <LazyWikiLinkMenu page={shownPage} menuState={menu.menuState} onClose={menu.close} />
+      ) : null}
     </>
   );
 }
@@ -486,7 +515,36 @@ export function openExternalHref(href: string): void {
   }
 }
 
-/** An external link (web address, `www.` or e-mail) with a menu of Open and Copy link address. */
+function LazyExternalLinkMenu({
+  href,
+  menuState,
+  onClose,
+}: {
+  href: string;
+  menuState: ItemMenuState<string>;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const deps = usePageActionDeps();
+  return (
+    <MenuEventShield>
+      <Menu
+        open
+        onClose={onClose}
+        anchor={{ x: menuState.x, y: menuState.y }}
+        returnFocusTo={menuState.returnFocusTo}
+        closeOnWindowChange
+        aria-label={t('ctxExternalLinkMenuAria')}
+        entries={externalLinkEntries(href, deps, openExternalHref)}
+        itemTestIdPrefix="ext-link-ctx-"
+        testId="external-link-context-menu"
+        qaName="external-link-context-menu"
+      />
+    </MenuEventShield>
+  );
+}
+
+/** An external link (web address, `www.` or e-mail) with a lazily-mounted menu of Open and Copy link address. */
 function ExternalLinkWithMenu({
   href,
   title,
@@ -496,8 +554,6 @@ function ExternalLinkWithMenu({
   title?: string | undefined;
   children: ReactNode;
 }) {
-  const { t } = useI18n();
-  const deps = usePageActionDeps();
   const menu = useItemContextMenu<string>();
   const mailto = isMailtoHref(href);
   return (
@@ -513,20 +569,9 @@ function ExternalLinkWithMenu({
       >
         {children}
       </a>
-      <MenuEventShield>
-        <Menu
-          open={menu.menuState !== null}
-          onClose={menu.close}
-          anchor={menu.menuState ? { x: menu.menuState.x, y: menu.menuState.y } : null}
-          returnFocusTo={menu.menuState?.returnFocusTo ?? null}
-          closeOnWindowChange
-          aria-label={t('ctxExternalLinkMenuAria')}
-          entries={externalLinkEntries(href, deps, openExternalHref)}
-          itemTestIdPrefix="ext-link-ctx-"
-          testId="external-link-context-menu"
-          qaName="external-link-context-menu"
-        />
-      </MenuEventShield>
+      {menu.menuState ? (
+        <LazyExternalLinkMenu href={href} menuState={menu.menuState} onClose={menu.close} />
+      ) : null}
     </>
   );
 }
@@ -1870,7 +1915,12 @@ export function clozeAnswersOfLine(
   return clozeAnswersText(text, kinds);
 }
 
-export function InlineMarkdown({
+interface InlineMarkdownInnerProps extends InlineMarkdownProps {
+  resolvedClozes?: ClozeKinds;
+  pageLookup: PageLookupIndex;
+}
+
+function InlineMarkdownInner({
   text,
   onOpenLink,
   onClickTag,
@@ -1892,12 +1942,12 @@ export function InlineMarkdown({
   activeFindLocalIndex,
   inlineCalcs,
   flashcardDeck = false,
-  clozes,
-}: InlineMarkdownProps) {
-  const clozeKinds = useClozeKinds(flashcardDeck, clozes);
+  resolvedClozes,
+  vaultPath: vaultPathProp,
+  pageLookup,
+}: InlineMarkdownInnerProps) {
   const { t } = useI18n();
-  const vaultPath = useAppStore((s) => s.vaultPath);
-  const tree = useAppStore((s) => s.tree);
+  const vaultPath = vaultPathProp ?? useAppStore.getState().vaultPath;
   const cleaned = stripCommentsOutsideCode(text);
   const { body, blockId } = extractTrailingBlockId(cleaned);
   // Outside a deck note the block is plain text; inside one, each line may be a card (§15).
@@ -1917,8 +1967,7 @@ export function InlineMarkdown({
   const hasFileScheme =
     /file:\/\//i.test(body) ||
     Boolean(refLinks && Array.from(refLinks.values()).some((href) => /file:\/\//i.test(href)));
-  const vaultPages =
-    hasFileScheme && tree ? tree.folders.flatMap((folder) => folder.pages) : undefined;
+  const vaultPages = hasFileScheme && pageLookup.tree ? pageLookup.pages : undefined;
   const ctx: InlineRenderCtx = {
     onOpenLink,
     onClickTag,
@@ -1983,7 +2032,7 @@ export function InlineMarkdown({
               segment.text,
               {
                 ...ctx,
-                clozes: flashcardDeck && segment.kind === 'text' ? clozeKinds : undefined,
+                clozes: flashcardDeck && segment.kind === 'text' ? resolvedClozes : undefined,
               },
               0,
               index === 0 ? 'md' : `md${index}`,
@@ -2005,3 +2054,33 @@ export function InlineMarkdown({
     </>
   );
 }
+
+function InlineMarkdownWithClozeSettings(
+  props: InlineMarkdownProps & { pageLookup: PageLookupIndex },
+) {
+  const resolvedClozes = useClozeKinds(true, props.clozes);
+  return <InlineMarkdownInner {...props} resolvedClozes={resolvedClozes} />;
+}
+
+function InlineMarkdownWithStoreTree(props: InlineMarkdownProps) {
+  const tree = useAppStore((s) => s.tree);
+  const pageLookup = useMemo(() => getPageLookup(tree), [tree]);
+  const content =
+    props.flashcardDeck && !props.clozes ? (
+      <InlineMarkdownWithClozeSettings {...props} pageLookup={pageLookup} />
+    ) : (
+      <InlineMarkdownInner {...props} resolvedClozes={props.clozes} pageLookup={pageLookup} />
+    );
+  return <PageLookupContext.Provider value={pageLookup}>{content}</PageLookupContext.Provider>;
+}
+
+export const InlineMarkdown = memo(function InlineMarkdown(props: InlineMarkdownProps) {
+  const ctxLookup = usePageLookupContext();
+  if (ctxLookup === undefined) {
+    return <InlineMarkdownWithStoreTree {...props} />;
+  }
+  if (props.flashcardDeck && !props.clozes) {
+    return <InlineMarkdownWithClozeSettings {...props} pageLookup={ctxLookup} />;
+  }
+  return <InlineMarkdownInner {...props} resolvedClozes={props.clozes} pageLookup={ctxLookup} />;
+});

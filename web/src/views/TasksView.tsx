@@ -61,6 +61,7 @@ import {
 } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
+import { getPageLookup, PageLookupContext } from '@/shell/pageLookup';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { isNewTaskOnItsWay, setNewTaskOnItsWay } from '@/shell/sessionDrafts';
 import { holdQuitFor, useNewTaskDraft } from '@/shell/useTypedDrafts';
@@ -199,6 +200,41 @@ export function TasksView() {
   const openPage = useAppStore((s) => s.openPage);
   const navigate = useAppStore((s) => s.navigate);
   const followLink = useAppStore((s) => s.followLink);
+  const tree = useAppStore((s) => s.tree);
+  const vaultPath = useAppStore((s) => s.vaultPath);
+  const pageLookup = useMemo(() => getPageLookup(tree), [tree]);
+  const handleClickTaskTag = useCallback(
+    (tag: string) => {
+      void navigate({ destination: 'tags', tag });
+    },
+    [navigate],
+  );
+  const openLinkByPageIdRef = useRef<{
+    followLink: typeof followLink;
+    vaultPath: string;
+    handlers: Map<string, (title: string) => void>;
+  }>({ followLink, vaultPath, handlers: new Map() });
+  if (
+    openLinkByPageIdRef.current.followLink !== followLink ||
+    openLinkByPageIdRef.current.vaultPath !== vaultPath
+  ) {
+    openLinkByPageIdRef.current = { followLink, vaultPath, handlers: new Map() };
+  }
+  const getOpenLinkForPage = useCallback((pageId: string) => {
+    const cache = openLinkByPageIdRef.current;
+    let handler = cache.handlers.get(pageId);
+    if (!handler) {
+      handler = (title: string) => {
+        void cache.followLink(title, { fromPageId: pageId });
+      };
+      cache.handlers.set(pageId, handler);
+    }
+    return handler;
+  }, []);
+  const availablePageTitleById = useMemo(
+    () => new Map(availablePages.map((p) => [p.id, p.title])),
+    [availablePages],
+  );
   const caldavConfig = useAppStore((s) => s.caldavConfig);
   const caldavSyncing = useAppStore((s) => s.caldavSyncing);
   const loadCaldavConfig = useAppStore((s) => s.loadCaldavConfig);
@@ -449,7 +485,7 @@ export function TasksView() {
       });
     }
     for (const pid of selectedPages) {
-      const title = availablePages.find((p) => p.id === pid)?.title ?? pid;
+      const title = availablePageTitleById.get(pid) ?? pid;
       pills.push({
         key: `page-${pid}`,
         label: `${t('tasksFilterPage')}: ${title}`,
@@ -495,7 +531,7 @@ export function TasksView() {
     selectedPages,
     groupBy,
     sortBy,
-    availablePages,
+    availablePageTitleById,
     t,
     applyFilterPatch,
   ]);
@@ -1547,6 +1583,7 @@ export function TasksView() {
         </div>
       ) : null}
 
+      <PageLookupContext.Provider value={pageLookup}>
       <div className="tasks-workspace-host" data-testid="tasks-workspace-host" ref={workspaceRef}>
         <div
           className={`tasks-workspace ${selectedTask ? 'tasks-workspace--with-detail' : ''}`.trim()}
@@ -1681,10 +1718,9 @@ export function TasksView() {
                         >
                           <InlineMarkdown
                             text={stripRenderedTags(item.text, item.tags)}
-                            onOpenLink={(title) =>
-                              void followLink(title, { fromPageId: item.pageId })
-                            }
-                            onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+                            vaultPath={vaultPath}
+                            onOpenLink={getOpenLinkForPage(item.pageId)}
+                            onClickTag={handleClickTaskTag}
                           />
                         </div>
 
@@ -2318,6 +2354,7 @@ export function TasksView() {
           ) : null}
         </div>
       </div>
+      </PageLookupContext.Provider>
 
       <TasksQueryDialog
         open={queryDialogOpen}
