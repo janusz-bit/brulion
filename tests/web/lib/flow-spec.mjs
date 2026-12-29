@@ -55,7 +55,32 @@ const ALLOWED_TOP_LEVEL_KEYS = new Set([
   'viewport',
   'appearance',
   'budgets',
+  'acp',
   'steps',
+]);
+
+export const VALID_ACP_SCENARIOS = Object.freeze([
+  'idle',
+  'coding',
+  'approval',
+  'diff',
+  'question',
+  'error',
+  'cancel',
+]);
+
+const ALLOWED_ACP_KEYS = new Set([
+  'scenario',
+  'threadId',
+  'sessionId',
+  'agentId',
+  'agentName',
+  'workingDir',
+  'model',
+  'delayMs',
+  'streamingText',
+  'streamingThoughts',
+  'errorMessage',
 ]);
 
 const ALLOWED_APPEARANCE_KEYS = new Set([
@@ -479,6 +504,40 @@ export function collectFlowSpecErrors(spec, opts = {}) {
         errors.push(
           `budgets.maxLongTaskMs: must be a positive finite number (got ${String(spec.budgets.maxLongTaskMs)})`,
         );
+      }
+    }
+  }
+
+  if (spec.acp !== undefined) {
+    if (!isPlainObject(spec.acp)) {
+      errors.push('acp: expected a JSON object');
+    } else {
+      rejectUnknownKeys(spec.acp, ALLOWED_ACP_KEYS, 'acp', errors);
+      if (spec.acp.scenario !== undefined && !VALID_ACP_SCENARIOS.includes(spec.acp.scenario)) {
+        errors.push(
+          `acp.scenario: invalid value '${String(spec.acp.scenario)}' (expected ${VALID_ACP_SCENARIOS.join(', ')})`,
+        );
+      }
+      for (const strKey of [
+        'threadId',
+        'sessionId',
+        'agentId',
+        'agentName',
+        'workingDir',
+        'model',
+        'streamingText',
+        'streamingThoughts',
+        'errorMessage',
+      ]) {
+        if (spec.acp[strKey] !== undefined && typeof spec.acp[strKey] !== 'string') {
+          errors.push(`acp.${strKey}: must be a string`);
+        }
+      }
+      if (
+        spec.acp.delayMs !== undefined &&
+        (typeof spec.acp.delayMs !== 'number' || !Number.isFinite(spec.acp.delayMs) || spec.acp.delayMs < 0)
+      ) {
+        errors.push(`acp.delayMs: must be a non-negative finite number (got ${String(spec.acp.delayMs)})`);
       }
     }
   }

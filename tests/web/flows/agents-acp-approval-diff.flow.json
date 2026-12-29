@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "agents-acp-approval-diff",
+  "description": "Exercises AgentsView scripted ACP thought, plan, file diff, question card, and permission approval resolution",
+  "domain": "ai-extensions",
+  "fixture": "code-agent-session",
+  "clockUtcMs": 1797933600000,
+  "timeZone": "UTC",
+  "viewport": "1280x800",
+  "appearance": {
+    "theme": "dark",
+    "language": "en",
+    "density": "comfortable",
+    "borderlessSheet": true,
+    "editorMode": "outliner",
+    "vimMode": false
+  },
+  "budgets": { "maxStepMs": 2500, "maxLongTaskMs": 800 },
+  "acp": {
+    "scenario": "approval",
+    "threadId": "acp-flow-thread",
+    "sessionId": "scripted-acp-1",
+    "delayMs": 0
+  },
+  "steps": [
+    { "action": "navigate", "to": "agents" },
+    { "action": "assertVisible", "objectName": "agents-view" },
+    { "action": "assertVisible", "objectName": "chat-question" },
+    { "action": "assertVisible", "objectName": "acp-approval-card" },
+    { "action": "assertVisible", "objectName": "acp-approval-diff" },
+    { "action": "assertText", "objectName": "acp-approval-diff", "contains": "14.79" },
+    { "action": "assertVisible", "objectName": "acp-approval-approve-btn" },
+    { "action": "assertVisible", "objectName": "acp-approval-reject-btn" },
+    { "action": "captureFrame", "label": "acp-approval-and-diff" },
+    { "action": "click", "objectName": "acp-approval-approve-btn" },
+    { "action": "assertHidden", "objectName": "acp-approval-card" },
+    { "action": "captureFrame", "label": "acp-approval-resolved" }
+  ]
+}

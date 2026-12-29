@@ -33,6 +33,7 @@ export const FLOW_FIXTURE_IDS = Object.freeze([
   'sync-conflicts',
   'long-history-habits',
   'large-vault-perf',
+  'code-agent-session',
 ]);
 
 const FIXTURE_ID_SET = new Set(FLOW_FIXTURE_IDS);
@@ -447,6 +448,89 @@ function buildLargeVaultPerfFiles(utcDate, noteCount) {
   return files;
 }
 
+function buildCodeAgentSessionFiles(utcDate) {
+  const today = formatUtcDate(utcDate);
+  const thread = {
+    id: 'acp-flow-thread',
+    title: 'Add tablespoons to unit converter',
+    project: 'pantry',
+    branch: 'main',
+    model: 'bench-large',
+    mode: 'build',
+    state: 'waiting',
+    updatedAgo: '1m',
+    unread: false,
+    changedFilesCount: 1,
+    updatedAtMs: utcDate.getTime(),
+    notesAccess: true,
+    acpAgentId: 'bench',
+    acpSessionId: 'acp-scripted-acp-1',
+    envMode: 'local',
+    messages: [
+      {
+        id: 'acp-msg-user-1',
+        role: 'user',
+        text: 'Add tablespoons to pantry/units.py and verify unit tests (zażółć gęślą jaźń).',
+        timestamp: `${today}T12:00:00Z`,
+      },
+      {
+        id: 'acp-msg-asst-1',
+        role: 'assistant',
+        text: 'I updated `pantry/units.py` to add `tbsp` (14.79 ml). Please choose rounding precision before finalizing.',
+        thinking:
+          'The converter keeps its units in one table; tablespoons are missing, so I will add them and run the tests.',
+        timestamp: `${today}T12:00:10Z`,
+        changedFiles: ['pantry/units.py'],
+        plan: [
+          { id: 'plan-1', label: 'Read the unit converter', status: 'done' },
+          { id: 'plan-2', label: 'Add tablespoons to the units', status: 'done' },
+          { id: 'plan-3', label: 'Run the tests', status: 'waiting' },
+        ],
+        question: {
+          id: 'uxb-q-1',
+          prompt: 'Which rounding precision should convert() use for tablespoons?',
+          allowCustom: true,
+          options: [
+            { id: '2dp', label: 'Two decimal places', description: 'Matches tsp and cup output' },
+            { id: '3dp', label: 'Three decimal places', description: 'Preserves finer lab measurements' },
+          ],
+        },
+      },
+    ],
+  };
+
+  return {
+    [`journals/${today}.md`]: utf8Entry(
+      [
+        `- Sesja agenta ACP (${today}): [[Plan konwertera]]`,
+        '- [ ] Zatwierdzić zmianę dla `pantry/units.py` #agents',
+        '',
+      ].join('\n'),
+    ),
+    'Plan konwertera.md': utf8Entry(
+      [
+        '# Plan konwertera',
+        '',
+        '- Brakująca jednostka: `tbsp` (14.79 ml)',
+        '- Testy w `pantry/units.py`',
+        '',
+      ].join('\n'),
+    ),
+    '.brulion/chats/acp-flow-thread.json': utf8Entry(`${JSON.stringify(thread, null, 2)}\n`),
+    'pantry/units.py': utf8Entry(
+      [
+        'UNITS_ML = {',
+        '    "ml": 1.0,',
+        '    "l": 1000.0,',
+        '    "tsp": 4.93,',
+        '    "cup": 240.0,',
+        '}',
+        '',
+      ].join('\n'),
+    ),
+  };
+}
+
 /**
  * Returns fixture metadata (e.g. encrypted note paths & test passphrases for `encrypted-*`
  * fixtures) without embedding secrets into the `VaultSnapshot` JSON itself.
@@ -541,6 +625,10 @@ export function buildFlowSnapshot(fixtureId, opts = {}) {
     case 'large-vault-perf':
       files = buildLargeVaultPerfFiles(utcDate, opts.noteCount ?? 250);
       settings = baseSettings('pl');
+      break;
+    case 'code-agent-session':
+      files = buildCodeAgentSessionFiles(utcDate);
+      settings = baseSettings('en');
       break;
     default:
       throw new RangeError(`Unknown flow fixture '${fixtureId}'`);

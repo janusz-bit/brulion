@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "id": "agents-acp-cancel-turn",
+  "description": "Exercises AgentsView scripted ACP streaming cancellation via chat-stop",
+  "domain": "ai-extensions",
+  "fixture": "code-agent-session",
+  "clockUtcMs": 1797933600000,
+  "timeZone": "UTC",
+  "viewport": "1280x800",
+  "appearance": {
+    "theme": "dark",
+    "language": "en",
+    "density": "comfortable",
+    "borderlessSheet": true,
+    "editorMode": "outliner",
+    "vimMode": false
+  },
+  "budgets": { "maxStepMs": 2500, "maxLongTaskMs": 800 },
+  "acp": {
+    "scenario": "cancel",
+    "threadId": "acp-flow-thread",
+    "sessionId": "scripted-acp-1",
+    "delayMs": 0
+  },
+  "steps": [
+    { "action": "navigate", "to": "agents" },
+    { "action": "assertVisible", "objectName": "agents-view" },
+    { "action": "assertVisible", "objectName": "chat-msg-acp-live" },
+    { "action": "assertVisible", "objectName": "chat-stop" },
+    { "action": "captureFrame", "label": "acp-streaming-before-cancel" },
+    { "action": "click", "objectName": "chat-stop" },
+    { "action": "assertHidden", "objectName": "chat-stop" },
+    { "action": "captureFrame", "label": "acp-cancelled" }
+  ]
+}

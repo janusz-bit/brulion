@@ -32,7 +32,8 @@
         "encrypted-unlocked",
         "sync-conflicts",
         "long-history-habits",
-        "large-vault-perf"
+        "large-vault-perf",
+        "code-agent-session"
       ]
     },
     "clockUtcMs": { "type": "integer" },
@@ -58,6 +59,25 @@
       "properties": {
         "maxStepMs": { "type": "number", "exclusiveMinimum": 0 },
         "maxLongTaskMs": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "acp": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scenario": {
+          "enum": ["idle", "coding", "approval", "diff", "question", "error", "cancel"]
+        },
+        "threadId": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "agentId": { "type": "string" },
+        "agentName": { "type": "string" },
+        "workingDir": { "type": "string" },
+        "model": { "type": "string" },
+        "delayMs": { "type": "number", "minimum": 0 },
+        "streamingText": { "type": "string" },
+        "streamingThoughts": { "type": "string" },
+        "errorMessage": { "type": "string" }
       }
     },
     "steps": {
