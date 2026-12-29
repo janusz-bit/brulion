@@ -76,7 +76,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
 - [ ] **P3: small faults found in the independent reviews of 2026-12-23**
   - **Scope:** one line each; every point stands by itself and can be its own pull request.
   - **Problem:** each was seen in a scratch test, in the running app or in the code; most are older than the pull request they were found in.
-    - Graph (#1027): the query `tag:name` hides the node of the tag itself (`node_matches_graph_query` looks for ids with `tag:`, the index writes `#name`).
     - Pages: the word count comes about 0.1 s after the text; in a window of 1200×800 with the side
       panel open it takes another line of the toolbar and pushes the text 41 px down. Keeping room for
       it is a choice of look: ask the owner.
@@ -96,14 +95,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
     - Notebooks (#1063): "Remove from list only" leaves the notebook's files and drops its drawings,
       comments, tables and PDF notes that are not saved, without a word (`deleteVault` in
       `web/src/store/appStore.ts` calls `forgetNotebookSessionDrafts` for this choice, too).
-    - Habits (#1062): a definition whose name carries a tag, a link or a check (`- Bieg #zdrowie`,
-      `- [[Bieg]]`, `- [ ] Bieg`, `+ Bieg`) is not known as the same habit when "Bieg" is added again:
-      a second one is appended. The view also takes for a definition what stands inside `<!-- -->`, in a
-      table's cell, in a sentence, in code within a list item or a quote and right below a heading;
-      `brulion-cli habit list` does not.
-    - Log: every start says that the previous session "ended without closing", after a proper quit too:
-      nothing calls `Logger::end_session` (`rust/crates/brulion-log/src/logger.rs`; its place is
-      `cleanup_on_exit` in `src-tauri/src/lib.rs`).
     - Forms (#1063): what is typed in a form of the calendar or the habits, in the title of a quick capture
       or in another dialog that asks before it closes (`useDiscardConfirm`) is not asked about at a quit.
   - **Acceptance criteria:** the point taken no longer happens, and its line here goes.
