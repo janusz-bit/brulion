@@ -204,19 +204,38 @@ static void on_draw_save_clicked(GtkButton *btn, gpointer user_data) {
 static void on_start_open_vault(GtkButton *btn, gpointer user_data) {
     (void)btn;
     StartCtx *ctx = (StartCtx *)user_data;
-    const char *path = gtk_editable_get_text(GTK_EDITABLE(ctx->vault_entry));
-    if (path == NULL || path[0] == '\0') {
+    const char *raw_path = gtk_editable_get_text(GTK_EDITABLE(ctx->vault_entry));
+    char *trimmed = g_strdup(raw_path != NULL ? raw_path : "");
+    g_strstrip(trimmed);
+    if (trimmed[0] == '\0') {
+        gtk_label_set_text(ctx->status_lbl, "Vault path cannot be empty.");
+        brulion_shell_update_status_bar(ctx->app, "Invalid vault path");
+        g_free(trimmed);
         return;
     }
+
     BrulionRpcResult res;
-    uint32_t st = brulion_gtk_controller_vault_create(&ctx->app->ctrl, path, &res);
-    gtk_label_set_text(
-        ctx->status_lbl,
-        (st == BRULION_BLOOD_STATUS_OK && res.json != NULL) ? res.json : "Vault open/create failed"
+    char err_buf[512];
+    err_buf[0] = '\0';
+    bool ok = brulion_shell_open_or_create_disk_vault(
+        ctx->app,
+        trimmed,
+        true,
+        &res,
+        err_buf,
+        sizeof(err_buf)
     );
-    brulion_shell_refresh_tree(ctx->app);
-    brulion_shell_update_status_bar(ctx->app, "Vault switched");
+    if (ok && res.json != NULL) {
+        gtk_label_set_text(ctx->status_lbl, res.json);
+        brulion_shell_update_status_bar(ctx->app, "Vault switched");
+    } else {
+        const char *msg = err_buf[0] != '\0' ? err_buf : "Vault open/create failed.";
+        gtk_label_set_text(ctx->status_lbl, msg);
+        brulion_shell_update_status_bar(ctx->app, "Vault switch failed");
+        brulion_shell_append_log(ctx->app, msg);
+    }
     brulion_rpc_result_free(&res);
+    g_free(trimmed);
 }
 
 static void on_scan_encode_qr(GtkButton *btn, gpointer user_data) {
@@ -347,7 +366,18 @@ GtkWindow *brulion_views_create_aux_dialog(BrulionAppState *app, const char *aux
         StartCtx *ctx = g_new0(StartCtx, 1);
         ctx->app = app;
         ctx->vault_entry = GTK_ENTRY(gtk_entry_new());
-        gtk_editable_set_text(GTK_EDITABLE(ctx->vault_entry), "/notatki-gtk4");
+        char *initial_path = NULL;
+        if (app->ctrl.is_disk_session && app->ctrl.active_vault_path[0] != '\0') {
+            initial_path = g_strdup(app->ctrl.active_vault_path);
+        } else {
+            char *cfg = brulion_shell_resolve_config_dir();
+            char *data = brulion_shell_resolve_data_dir();
+            initial_path = brulion_shell_resolve_initial_vault_path(cfg, data);
+            g_free(cfg);
+            g_free(data);
+        }
+        gtk_editable_set_text(GTK_EDITABLE(ctx->vault_entry), initial_path != NULL ? initial_path : "");
+        g_free(initial_path);
         gtk_box_append(GTK_BOX(root), GTK_WIDGET(ctx->vault_entry));
         GtkWidget *open_btn = gtk_button_new_with_label("Create / Open Vault");
         gtk_widget_add_css_class(open_btn, "brulion-accent-button");

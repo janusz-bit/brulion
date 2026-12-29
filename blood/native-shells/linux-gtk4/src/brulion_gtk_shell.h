@@ -138,12 +138,28 @@ typedef struct BrulionAppState {
     bool quit_guard_prompted;
     bool css_loaded;
     bool seed_vault_on_activate;
+    bool use_memory_session;
 } BrulionAppState;
 
 void brulion_shell_init_state(BrulionAppState *app);
 void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app);
 void brulion_shell_register_actions(AdwApplication *adw_app, BrulionAppState *app);
 void brulion_shell_shutdown(BrulionAppState *app);
+
+char *brulion_shell_resolve_config_dir(void);
+char *brulion_shell_resolve_data_dir(void);
+char *brulion_shell_resolve_initial_vault_path(const char *config_dir, const char *data_dir);
+bool brulion_shell_save_last_vault_path(const char *config_dir, const char *vault_path, char *err_buf, size_t err_cap);
+bool brulion_shell_verify_tcb(BrulionAppState *app);
+bool brulion_shell_load_first_page(BrulionAppState *app);
+bool brulion_shell_open_or_create_disk_vault(
+    BrulionAppState *app,
+    const char *vault_path,
+    bool persist_last_vault,
+    BrulionRpcResult *out_res,
+    char *err_buf,
+    size_t err_cap
+);
 
 void brulion_shell_set_a11y(GtkWidget *widget, const char *label, const char *desc);
 void brulion_shell_append_log(BrulionAppState *app, const char *line);
