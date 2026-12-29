@@ -15,6 +15,10 @@ import {
   type HotkeyBindingDto,
 } from '@/rpc';
 import {
+  subscribeExtensionNotify,
+  subscribeExtensionTimers,
+} from '@/rpc/nativeBridge';
+import {
   findViewReplacement,
   isDestinationEnabled,
   luauExtensionsKey,
@@ -238,6 +242,9 @@ export function AppShell() {
   const loadUserMacros = useAppStore((s) => s.loadUserMacros);
   const loadExtensionContributions = useAppStore((s) => s.loadExtensionContributions);
   const followLuauExtensions = useAppStore((s) => s.followLuauExtensions);
+  const hydrateExtensionTimers = useAppStore((s) => s.hydrateExtensionTimers);
+  const applyExtensionTimersEvent = useAppStore((s) => s.applyExtensionTimersEvent);
+  const handleExtensionNotifyEvent = useAppStore((s) => s.handleExtensionNotifyEvent);
   const notebookLuau = useAppStore((s) => luauExtensionsKey(s.extensions));
   const pushToast = useAppStore((s) => s.pushToast);
   const isLocked = useAppStore((s) => s.lockStatus.locked);
@@ -413,6 +420,29 @@ export function AppShell() {
   }, [ready, pushToast]);
 
   useExtensionReactions(ready);
+
+  // Hydrate persistent extension timers and subscribe to live timer/notify events while unlocked.
+  useEffect(() => {
+    if (!ready || !isTauriRuntime() || isLocked) return;
+    void hydrateExtensionTimers();
+    const unsubTimers = subscribeExtensionTimers((evt) => {
+      applyExtensionTimersEvent(evt);
+    });
+    const unsubNotify = subscribeExtensionNotify((evt) => {
+      handleExtensionNotifyEvent(evt);
+    });
+    return () => {
+      unsubTimers();
+      unsubNotify();
+    };
+  }, [
+    ready,
+    vaultPath,
+    isLocked,
+    hydrateExtensionTimers,
+    applyExtensionTimersEvent,
+    handleExtensionNotifyEvent,
+  ]);
 
   // The desktop app's events: control requests, navigation, `brulion://` links, tray actions.
   useNativeAppEvents(ready, platform);

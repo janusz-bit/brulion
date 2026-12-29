@@ -87,6 +87,13 @@ export function ShellTimerBanner({ compact = false }: ShellTimerBannerProps) {
   }, [activeTimers, primaryTimerId, nowMs]);
 
   useEffect(() => {
+    const liveIds = new Set(activeTimers.map((tm) => tm.id));
+    for (const id of Object.keys(prevStateRef.current)) {
+      if (!liveIds.has(id)) {
+        delete prevStateRef.current[id];
+        announcedTenRef.current.delete(id);
+      }
+    }
     if (!primary) return;
     const prev = prevStateRef.current[primary.id];
     const kindLabel =
@@ -111,12 +118,13 @@ export function ShellTimerBanner({ compact = false }: ShellTimerBannerProps) {
       }
     }
     prevStateRef.current[primary.id] = primary.state;
-  }, [primary, t]);
+  }, [activeTimers, primary, t]);
 
   if (!primary) {
     return null;
   }
 
+  const isExtension = primary.source === 'extension';
   const remaining = computeRemaining(primary, nowMs);
   const ratio =
     primary.durationSeconds > 0 ? Math.max(0, Math.min(1, remaining / primary.durationSeconds)) : 0;
@@ -163,6 +171,8 @@ export function ShellTimerBanner({ compact = false }: ShellTimerBannerProps) {
       aria-label={t('shellTimerAria')}
       data-testid="shell-timer-banner"
       data-state={primary.state}
+      data-source={primary.source ?? 'builtin'}
+      data-timer-id={primary.id}
     >
       <span className="sr-only" role="status" aria-live="polite" data-testid="shell-timer-status">
         {announcement}
@@ -175,7 +185,7 @@ export function ShellTimerBanner({ compact = false }: ShellTimerBannerProps) {
         data-testid="shell-timer-time"
       >
         <Timer size={15} className="shell-timer__icon" aria-hidden="true" />
-        <span>{formatCountdown(remaining)}</span>
+        <span data-testid="shell-timer-countdown">{formatCountdown(remaining)}</span>
       </span>
 
       {compact && canJump && primary.originDestination ? (
@@ -213,7 +223,15 @@ export function ShellTimerBanner({ compact = false }: ShellTimerBannerProps) {
               <Badge kind="neutral">+{extraCount}</Badge>
             </button>
             {switcherOpen ? (
-              <div className="b-popover" style={{ position: 'absolute', right: 0, top: '100%', zIndex: 40 }}>
+              <div
+                className="b-popover"
+                style={{
+                  position: 'absolute',
+                  right: 0,
+                  top: '100%',
+                  zIndex: 'var(--brulion-z-popover)',
+                }}
+              >
                 {activeTimers
                   .filter((tm) => tm.id !== primary.id)
                   .map((tm) => (
@@ -237,19 +255,21 @@ export function ShellTimerBanner({ compact = false }: ShellTimerBannerProps) {
 
         {primary.state === 'done' ? (
           <>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              icon={<RotateCcw size={13} />}
-              data-testid="shell-timer-restart-btn"
-              onClick={() => {
-                announcedTenRef.current.delete(primary.id);
-                restartGlobalTimer(primary.id);
-              }}
-            >
-              {t('shellTimerRestart')}
-            </Button>
+            {!isExtension ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                icon={<RotateCcw size={13} />}
+                data-testid="shell-timer-restart-btn"
+                onClick={() => {
+                  announcedTenRef.current.delete(primary.id);
+                  restartGlobalTimer(primary.id);
+                }}
+              >
+                {t('shellTimerRestart')}
+              </Button>
+            ) : null}
             <Button
               type="button"
               variant="secondary"
@@ -262,27 +282,31 @@ export function ShellTimerBanner({ compact = false }: ShellTimerBannerProps) {
           </>
         ) : (
           <>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-label={t('shellTimerAdd30Aria')}
-              data-testid="shell-timer-add30-btn"
-              onClick={() => addTimerSeconds(primary.id, 30)}
-            >
-              <span className="voice-meta">{t('shellTimerAdd30')}</span>
-            </Button>
-            <Button
-              type="button"
-              variant="icon"
-              size="sm"
-              aria-label={primary.state === 'paused' ? t('gymRestResume') : t('gymRestPause')}
-              title={primary.state === 'paused' ? t('gymRestResume') : t('gymRestPause')}
-              aria-pressed={primary.state === 'paused'}
-              data-testid="shell-timer-pause-btn"
-              icon={primary.state === 'paused' ? <Play size={14} /> : <Pause size={14} />}
-              onClick={() => toggleTimerPause(primary.id)}
-            />
+            {!isExtension ? (
+              <>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label={t('shellTimerAdd30Aria')}
+                  data-testid="shell-timer-add30-btn"
+                  onClick={() => addTimerSeconds(primary.id, 30)}
+                >
+                  <span className="voice-meta">{t('shellTimerAdd30')}</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="icon"
+                  size="sm"
+                  aria-label={primary.state === 'paused' ? t('gymRestResume') : t('gymRestPause')}
+                  title={primary.state === 'paused' ? t('gymRestResume') : t('gymRestPause')}
+                  aria-pressed={primary.state === 'paused'}
+                  data-testid="shell-timer-pause-btn"
+                  icon={primary.state === 'paused' ? <Play size={14} /> : <Pause size={14} />}
+                  onClick={() => toggleTimerPause(primary.id)}
+                />
+              </>
+            ) : null}
             {compact ? (
               <Button
                 type="button"
