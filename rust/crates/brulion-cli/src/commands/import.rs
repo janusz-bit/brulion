@@ -23,7 +23,9 @@ use brulion_io::importer::{ImportOptions, append_imported, prepare_import_files,
 use brulion_io::importers::builtin_registry;
 use brulion_io::zip::ZipReadOptions;
 use brulion_markdown::{find_frontmatter, journal_date_from_path};
+use brulion_notebook::periodicnotes::{EncryptedPeriod, encrypted_periodic_at};
 use brulion_notebook::{EncryptedDay, EncryptedDays, dialect_config};
+use brulion_periodic::Period;
 use brulion_qt::{ends_with_ignoring_case, from_utf8};
 use brulion_qtjson::{Object, Value};
 use brulion_sync::Task;
@@ -779,12 +781,29 @@ pub(super) fn import_command(call: &mut Call<'_>) -> CommandResult {
         return call.failed();
     };
     let vault = nb.vault();
-    // Days whose page is encrypted: nothing plain goes beside it, and there is no key to it here.
-    let mut encrypted: Vec<(String, EncryptedDay)> = Vec::new();
+    // Days, weeks and months whose page is encrypted: nothing plain goes beside it, and there is
+    // no key to it here.
+    enum EncryptedTarget {
+        Day(EncryptedDay),
+        Period(EncryptedPeriod),
+    }
+    impl EncryptedTarget {
+        fn path(&self) -> &str {
+            match self {
+                Self::Day(day) => &day.path,
+                Self::Period(period) => &period.path,
+            }
+        }
+    }
+    let mut encrypted: Vec<(String, EncryptedTarget)> = Vec::new();
     let mut encrypted_days = EncryptedDays::new(vault);
     for f in &plan.files {
         if let Some(day) = encrypted_days.at(vault, &f.path) {
-            encrypted.push((f.path.clone(), day));
+            encrypted.push((f.path.clone(), EncryptedTarget::Day(day)));
+            continue;
+        }
+        if let Some(period) = encrypted_periodic_at(vault, &f.path) {
+            encrypted.push((f.path.clone(), EncryptedTarget::Period(period)));
             continue;
         }
         let journal = f.append || journal_date_from_path(&f.path, &dialect).is_some();
@@ -861,15 +880,31 @@ pub(super) fn import_command(call: &mut Call<'_>) -> CommandResult {
         }
     }
     result.insert("skipped", int(encrypted.len()));
-    for (path, day) in encrypted {
+    for (path, target) in encrypted {
         let mut details = Object::new();
-        details.insert("path", day.path.as_str());
-        let message = tr!(
-            "brulion::cli",
-            "%1 was not imported: the page of that day is encrypted (%2)",
-            path,
-            day.path
-        );
+        details.insert("path", target.path());
+        let message = match &target {
+            EncryptedTarget::Day(day) => tr!(
+                "brulion::cli",
+                "%1 was not imported: the page of that day is encrypted (%2)",
+                path,
+                day.path
+            ),
+            EncryptedTarget::Period(period) => match period.period {
+                Period::Week => tr!(
+                    "brulion::cli",
+                    "%1 was not imported: the page of that week is encrypted (%2)",
+                    path,
+                    period.path
+                ),
+                Period::Month => tr!(
+                    "brulion::cli",
+                    "%1 was not imported: the page of that month is encrypted (%2)",
+                    path,
+                    period.path
+                ),
+            },
+        };
         call.warn("note_encrypted", &message, details);
     }
     result.insert("pages", pages);

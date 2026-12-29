@@ -450,6 +450,238 @@ fn an_import_makes_no_plain_page_beside_an_encrypted_day() {
     }
 }
 
+fn encrypted_warnings(r: &Run) -> Vec<(String, String)> {
+    r.json
+        .value("warnings")
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|w| w.get("code").to_qstring() == "note_encrypted")
+        .map(|w| {
+            (
+                w.get("details").get("path").to_qstring(),
+                w.get("message").to_qstring(),
+            )
+        })
+        .collect()
+}
+
+/// An imported weekly or monthly note is no plain sibling beside its encrypted counterpart: it is
+/// skipped in both normal import and `--dry-run`, counted in `skipped`, and warned with
+/// `note_encrypted` naming the encrypted file (and the right period wording).
+#[test]
+fn an_import_makes_no_plain_page_beside_encrypted_periodic_notes() {
+    const CIPHER: &str = r#"{"version": "2.0", "encodedData": "AAAA"}"#;
+    let mut sandbox = Sandbox::new("encrypted-periodic-import");
+
+    // 1. Default `journals/` folder with `.mdenc` weekly and monthly notes plus a normal page.
+    let dir = sandbox.vault(&[
+        ("journals/2026-W52.mdenc", CIPHER.as_bytes()),
+        ("journals/2026-12.mdenc", CIPHER.as_bytes()),
+    ]);
+    let src = sandbox.root.join("md-default");
+    for (file, text) in [
+        ("2026-W52.md", "# Tydzień\nZażółć gęślą jaźń — tydzień\n"),
+        ("2026-12.md", "# Miesiąc\nZażółć gęślą jaźń — miesiąc\n"),
+        ("Notatka.md", "# Notatka\nZażółć gęślą jaźń — zwykła\n"),
+    ] {
+        write_bytes(&src.join(file), text.as_bytes());
+    }
+    let src_str = src.to_string_lossy().into_owned();
+    for dry_run in [true, false] {
+        let mut args = vec![
+            "import",
+            src_str.as_str(),
+            "--from",
+            "markdown",
+            "--folder",
+            "journals",
+        ];
+        if dry_run {
+            args.insert(0, "--dry-run");
+        }
+        let r = sandbox.run(&dir, &args);
+        assert_eq!(r.code, 0, "dry_run={dry_run}: {}", r.describe());
+        assert_eq!(r.int("skipped"), 2, "dry_run={dry_run}: {}", r.describe());
+        assert_eq!(r.int("pages"), 1, "dry_run={dry_run}: {}", r.describe());
+        assert_eq!(
+            r.int("written"),
+            if dry_run { 0 } else { 1 },
+            "dry_run={dry_run}: {}",
+            r.describe()
+        );
+        let listed: Vec<String> = r
+            .array("files")
+            .iter()
+            .map(|f| f.get("path").to_qstring())
+            .collect();
+        assert_eq!(
+            listed,
+            vec!["journals/Notatka.md".to_owned()],
+            "dry_run={dry_run}: {}",
+            r.describe()
+        );
+        let warns = encrypted_warnings(&r);
+        assert_eq!(warns.len(), 2, "dry_run={dry_run}: {warns:?}");
+        for (enc_path, expected_word) in [
+            ("journals/2026-W52.mdenc", "that week"),
+            ("journals/2026-12.mdenc", "that month"),
+        ] {
+            let msg = warns
+                .iter()
+                .find(|(p, _)| p == enc_path)
+                .map(|(_, m)| m.as_str())
+                .unwrap_or_else(|| panic!("missing warning for {enc_path}: {warns:?}"));
+            assert!(
+                msg.contains(expected_word) && !msg.contains("that day"),
+                "unexpected warning wording for {enc_path}: {msg}"
+            );
+        }
+        assert!(!dir.join("journals/2026-W52.md").exists());
+        assert!(!dir.join("journals/2026-12.md").exists());
+        assert_eq!(read_text(&dir.join("journals/2026-W52.mdenc")), CIPHER);
+        assert_eq!(read_text(&dir.join("journals/2026-12.mdenc")), CIPHER);
+        assert_eq!(dir.join("journals/Notatka.md").exists(), !dry_run);
+        if !dry_run {
+            assert!(
+                read_text(&dir.join("journals/Notatka.md")).contains("Zażółć gęślą jaźń"),
+                "non-periodic note lost UTF-8 text"
+            );
+        }
+    }
+
+    // 2. Legacy `.encrypted` extension and folder/file letter-case variants.
+    let dir_variants = sandbox.vault(&[
+        ("Journals/2026-W52.encrypted", CIPHER.as_bytes()),
+        ("journals/2026-12.ENCRYPTED", CIPHER.as_bytes()),
+    ]);
+    let src_variants = sandbox.root.join("md-variants");
+    for (file, text) in [
+        ("2026-w52.md", "Zażółć gęślą jaźń — week ci\n"),
+        ("2026-12.md", "Zażółć gęślą jaźń — month ci\n"),
+    ] {
+        write_bytes(&src_variants.join(file), text.as_bytes());
+    }
+    let src_variants_str = src_variants.to_string_lossy().into_owned();
+    let r = sandbox.run(
+        &dir_variants,
+        &[
+            "import",
+            src_variants_str.as_str(),
+            "--from",
+            "markdown",
+            "--folder",
+            "journals",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.int("skipped"), 2, "{}", r.describe());
+    assert_eq!(r.int("written"), 0, "{}", r.describe());
+    let warns = encrypted_warnings(&r);
+    let warn_paths: Vec<&str> = warns.iter().map(|(p, _)| p.as_str()).collect();
+    assert!(
+        warn_paths.contains(&"Journals/2026-W52.encrypted"),
+        "{warns:?}"
+    );
+    assert!(
+        warn_paths.contains(&"journals/2026-12.ENCRYPTED"),
+        "{warns:?}"
+    );
+    assert!(!dir_variants.join("journals/2026-w52.md").exists());
+    assert!(!dir_variants.join("journals/2026-W52.md").exists());
+    assert!(!dir_variants.join("journals/2026-12.md").exists());
+
+    // 3. NFD folder/filename variants with custom periodic settings and month name format.
+    let nfd_week = "S\u{301}wia\u{328}teczny/Dziennik/2026-W52.mdenc";
+    let nfd_month = "S\u{301}wia\u{328}teczny/Miesia\u{328}ce/grudzien\u{301} 2026.mdenc";
+    let dir_nfd = sandbox.vault(&[
+        (
+            ".brulion/config.json",
+            r#"{"weeklyFolder":"Świąteczny/Dziennik","monthlyFolder":"Świąteczny/Miesiące","monthlyFileFormat":"MMMM yyyy"}"#.as_bytes(),
+        ),
+        (nfd_week, CIPHER.as_bytes()),
+        (nfd_month, CIPHER.as_bytes()),
+    ]);
+    let src_nfd = sandbox.root.join("md-nfd");
+    for (file, text) in [
+        ("Dziennik/2026-W52.md", "Zażółć gęślą jaźń — nfd week\n"),
+        (
+            "Miesiące/December 2026.md",
+            "Zażółć gęślą jaźń — nfd month\n",
+        ),
+    ] {
+        write_bytes(&src_nfd.join(file), text.as_bytes());
+    }
+    let src_nfd_str = src_nfd.to_string_lossy().into_owned();
+    let r = sandbox.run(
+        &dir_nfd,
+        &[
+            "import",
+            src_nfd_str.as_str(),
+            "--from",
+            "markdown",
+            "--folder",
+            "Świąteczny",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.int("skipped"), 2, "{}", r.describe());
+    assert_eq!(r.int("written"), 0, "{}", r.describe());
+    assert!(!dir_nfd.join("Świąteczny/Dziennik/2026-W52.md").exists());
+    assert!(
+        !dir_nfd
+            .join("Świąteczny/Miesiące/December 2026.md")
+            .exists()
+    );
+    let warns = encrypted_warnings(&r);
+    assert_eq!(warns.len(), 2, "{warns:?}");
+    assert!(
+        warns.iter().any(|(_, m)| m.contains("that week")),
+        "{warns:?}"
+    );
+    assert!(
+        warns.iter().any(|(_, m)| m.contains("that month")),
+        "{warns:?}"
+    );
+
+    // 4. Coexistence: when a plain periodic note already exists beside the encrypted one,
+    // `encrypted_periodic_at` returns `None` and the import proceeds without skipping/warning.
+    let dir_coexist = sandbox.vault(&[
+        ("journals/2026-W52.md", "- istniejąca jawna\n".as_bytes()),
+        ("journals/2026-W52.mdenc", CIPHER.as_bytes()),
+    ]);
+    let src_coexist = sandbox.root.join("md-coexist");
+    write_bytes(
+        &src_coexist.join("2026-W52.md"),
+        "Zażółć gęślą jaźń — obok jawnej\n".as_bytes(),
+    );
+    let src_coexist_str = src_coexist.to_string_lossy().into_owned();
+    let r = sandbox.run(
+        &dir_coexist,
+        &[
+            "import",
+            src_coexist_str.as_str(),
+            "--from",
+            "markdown",
+            "--folder",
+            "journals",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.int("skipped"), 0, "{}", r.describe());
+    assert_eq!(r.int("written"), 1, "{}", r.describe());
+    assert!(encrypted_warnings(&r).is_empty(), "{}", r.describe());
+    assert_eq!(
+        read_text(&dir_coexist.join("journals/2026-W52.md")),
+        "- istniejąca jawna\n"
+    );
+    assert_eq!(
+        read_text(&dir_coexist.join("journals/2026-W52.mdenc")),
+        CIPHER
+    );
+}
+
 #[test]
 fn import_cloud_todoist_and_airtable_over_fake_http() {
     let mut sandbox = Sandbox::new("cloud");
