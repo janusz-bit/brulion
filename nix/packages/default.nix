@@ -43,6 +43,13 @@ let
   brulion = pkgs.callPackage ./tauri.nix {
     rustToolchain = rustToolchain [ ];
   };
+  # Pinned Blood v0.0.24 compiler toolchain for pure offline Nix builds.
+  blood-toolchain = pkgs.callPackage ./blood-toolchain.nix { };
+  # Native Linux GTK4 + Libadwaita desktop app (Blood libbrulion_blood + audited Rust FFI).
+  brulion-gtk4 = pkgs.callPackage ./native-gtk4.nix {
+    rustToolchain = rustToolchain [ ];
+    bloodToolchain = blood-toolchain;
+  };
   # Pure-Rust standalone command line (ships bin/brulion-cli and bin/brulion-cli-rs symlink).
   brulion-cli = pkgs.callPackage ./cli-rs.nix {
     rustToolchain = rustToolchain [ ];
@@ -50,10 +57,12 @@ let
 in
 {
   local = {
-    inherit brulion brulion-cli;
+    inherit brulion brulion-cli brulion-gtk4;
     brulion-tauri = brulion;
+    brulion-native = brulion-gtk4;
     brulion-cli-rs = brulion-cli;
   };
+  inherit blood-toolchain;
   brulion-android-sign = pkgs.callPackage ./android-sign.nix { };
   rust-toolchain = rustToolchain rustDevTargets;
 }

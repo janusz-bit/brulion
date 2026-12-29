@@ -13,8 +13,8 @@
   ];
 
   flake = {
-    # pkgs.brulion (Tauri v2), pkgs.brulion-tauri, pkgs.brulion-cli and pkgs.brulion-cli-rs
-    # built with the nixpkgs of whoever applies the overlay.
+    # pkgs.brulion (Tauri v2), pkgs.brulion-tauri, pkgs.brulion-gtk4, pkgs.brulion-native,
+    # pkgs.brulion-cli and pkgs.brulion-cli-rs built with the nixpkgs of whoever applies the overlay.
     overlays.default =
       final: _prev:
       let
@@ -24,8 +24,9 @@
         };
       in
       {
-        inherit (pkgSet.local) brulion brulion-cli;
+        inherit (pkgSet.local) brulion brulion-cli brulion-gtk4;
         brulion-tauri = final.brulion;
+        brulion-native = final.brulion-gtk4;
         brulion-cli-rs = final.brulion-cli;
       };
 
@@ -61,24 +62,36 @@
         program = lib.getExe config.packages.brulion;
         meta.description = "Brulion desktop app (Tauri v2)";
       };
+      brulionGtk4App = {
+        type = "app";
+        program = lib.getExe config.packages.brulion-gtk4;
+        meta.description = "Brulion desktop app (native Linux GTK4 / Libadwaita shell)";
+      };
     in
     {
       # nix build .#brulion                 desktop app (Tauri v2 + pure-Rust brulion-app-shell; default)
       # nix build .#brulion-tauri           alias of .#brulion
+      # nix build .#brulion-gtk4            native Linux GTK4 / Libadwaita desktop app (Blood + Rust FFI)
+      # nix build .#brulion-native          alias of .#brulion-gtk4
+      # nix build .#blood-toolchain         pinned Blood v0.0.24 compiler toolchain
       # nix build .#brulion-cli             pure-Rust command line (alias: .#brulion-cli-rs)
       # nix run .#brulion-android-sign -- result/*.apk   signs an APK/AAB with the release key
       packages = pkgSet.local // {
         default = pkgSet.local.brulion;
-        inherit (pkgSet) brulion-android-sign rust-toolchain;
+        inherit (pkgSet) blood-toolchain brulion-android-sign rust-toolchain;
       };
 
       # nix run .#brulion                                      desktop app (Tauri v2; also default)
       # nix run .#brulion-tauri                                desktop app (Tauri v2)
+      # nix run .#brulion-gtk4                                 native Linux GTK4 / Libadwaita desktop app
+      # nix run .#brulion-native                               alias of .#brulion-gtk4
       # nix run .#brulion-cli -- --vault ~/Notatki task list   the command line (docs/CLI.md)
       apps = {
         brulion = brulionApp;
         default = brulionApp;
         brulion-tauri = brulionApp;
+        brulion-gtk4 = brulionGtk4App;
+        brulion-native = brulionGtk4App;
         brulion-cli = {
           type = "app";
           program = lib.getExe config.packages.brulion-cli;
@@ -141,6 +154,7 @@
         nixos-module = import ../tests/module-eval.nix {
           inherit pkgs lib;
           inherit (inputs) nixpkgs;
+          flake = self;
           module = self.nixosModules.default;
         };
       }

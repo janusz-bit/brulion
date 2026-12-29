@@ -46,9 +46,11 @@
             default = defaultPackage;
             defaultText = literalExpression "brulion.packages.\${pkgs.stdenv.hostPlatform.system}.default";
             description = ''
-              The Brulion desktop package (Tauri v2). The default is this flake's package, built with
-              the nixpkgs the flake input uses (`inputs.brulion.inputs.nixpkgs.follows = "nixpkgs"`
-              builds it with the system's nixpkgs).
+              The Brulion desktop package. Defaults to this flake's Tauri v2 package (`brulion`),
+              built with the nixpkgs the flake input uses (`inputs.brulion.inputs.nixpkgs.follows = "nixpkgs"`
+              builds it with the system's nixpkgs). Set to `pkgs.brulion-gtk4` (or `pkgs.brulion-native`
+              via `overlays.default`, or `brulion.packages.''${system}.brulion-gtk4`) to use the native
+              Linux GTK4 / Libadwaita shell.
             '';
           };
 

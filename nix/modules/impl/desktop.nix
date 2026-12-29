@@ -11,8 +11,11 @@ _: {
     let
       appId = "io.github.januszbit.brulion";
       cfg = config.programs.brulion;
+      autostartArgs = cfg.package.passthru.autostartArgs or [ "--hidden" ];
+      autostartExec = lib.concatStringsSep " " ([ (lib.getExe cfg.package) ] ++ autostartArgs);
 
-      # XDG autostart entry: the app starts hidden in the system tray (`--hidden`).
+      # XDG autostart entry: Tauri starts hidden in the system tray (`--hidden`), while packages
+      # that override `passthru.autostartArgs` (such as brulion-gtk4) launch with their own flags.
       autostartEntry =
         pkgs.runCommand "${appId}-autostart.desktop"
           {
@@ -23,7 +26,7 @@ _: {
               Name=Brulion
               Comment=Brulion in the system tray: reminders and alarms
               Comment[pl]=Brulion w zasobniku systemowym: przypomnienia i alarmy
-              Exec=${lib.getExe cfg.package} --hidden
+              Exec=${autostartExec}
               Icon=${appId}
               Terminal=false
               X-GNOME-Autostart-enabled=true

@@ -302,3 +302,39 @@ be respected:
     * **Windows WinUI 3 (`#1117`):** Configured unpackaged self-contained `Brulion.WinUI.csproj` (`App.xaml`, `App.xaml.cs`, `app.manifest`), wired unsafe-free `brulion_session_host_effect` auto-discovering `brulion_platform_ffi.dll` beside the exe, added `scripts/native-windows-pack.ps1` (`.zip`).
     * **Android Jetpack Compose (`#1119`):** Wired `brulion_session_host_effect` JNI, added `BrulionAlarmReceiver`, `BrulionGlanceWidgetProvider`, and `OpenDocument` picker hook with **zero forbidden permissions**, added `scripts/native-android-build.sh` (`arm64-v8a` APK with `aapt2`/`apkanalyzer` audit).
 * **Phase N4 (Native release pipeline & `v0.58.0` side-by-side cutover):** `.github/workflows/native-release.yml` builds and verifies all four platform-native packages on Linux (`x86_64`), macOS (`arm64`), Windows (`x86_64`), and Android (`arm64-v8a`), wired into `.github/workflows/tauri-release.yml` alongside the existing Tauri v2, F-Droid, browser WASM (`src-wasm/` + `web/`), `brulion-cli`, Web Clipper, and source release assets. Remaining long-tail parity checks (physical device/emulator E2E, Wayland/Orca AT-SPI, UIA E2E, retiring `src-tauri/` once F-Droid migrates) stay tracked in `TODO.md` and `docs/MANUAL_CHECKS.md`.
+
+### Nix & NixOS Packaging (Linux GTK4 / Libadwaita)
+
+The native Linux GTK4 / Libadwaita shell is packaged as a pure, 100% offline Nix derivation
+alongside the default Tauri v2 desktop package (`.#brulion` remains Tauri v2 until full
+desktop/mobile E2E and F-Droid cutover completes):
+
+* **`.#blood-toolchain`** (`nix/packages/blood-toolchain.nix`): pinned `anomalyco/blood` `v0.0.24`
+  release tarball (`x86_64-linux` and `aarch64-linux`, SHA-256 verified against `SHA256SUMS.txt`),
+  ELF-patched with `autoPatchelfHook` and wrapped with `BLOOD_STD_STORE`, `BLOOD_TOOLCHAIN=local`,
+  and Nix's wrapped `BLOOD_CC` so `blood build` runs completely offline inside the Nix sandbox.
+* **`.#brulion-gtk4`** and alias **`.#brulion-native`** (`nix/packages/native-gtk4.nix`): builds
+  `libbrulion_platform_ffi.so` (`brulion-platform-ffi` from `rust/Cargo.lock`), `libbrulion_blood.so`
+  (`brulion_cabi` offline via `blood-toolchain` and a `blood/package.lock`-verified cache), and the
+  Meson GTK4 / Libadwaita shell, runs `gtk_controller_live_cabi` against both libraries in
+  `checkPhase`, and wraps `bin/brulion` / `bin/brulion-gtk4` with `wrapGAppsHook4`
+  (`BRULION_RUST_FFI_LIB`, `BRULION_GTK4_CSS_DIR`, GTK4/Libadwaita schemas, `librsvg` pixbuf
+  loaders, Adwaita/hicolor icon themes, `LD_LIBRARY_PATH` / `$out/lib` RPATH, and `xdg-utils`).
+* **Flake commands & NixOS usage:**
+
+  ```sh
+  nix build .#brulion-gtk4       # or .#brulion-native
+  nix run .#brulion-gtk4
+  ```
+
+  With `overlays.default` (`pkgs.brulion-gtk4` / `pkgs.brulion-native`) and `nixosModules.default`:
+
+  ```nix
+  { pkgs, ... }:
+  {
+    programs.brulion = {
+      enable = true;
+      package = pkgs.brulion-gtk4;
+    };
+  }
+  ```
