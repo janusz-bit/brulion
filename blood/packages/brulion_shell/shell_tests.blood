@@ -1823,6 +1823,115 @@ test "regression P1: qr.encode canonical envelope matches Rust PageQrResult cont
     }
 }
 
+test "regression P1: bases.saveCells compares expectedValue against unquoted YAML display value" {
+    provide { std.sys.MemFs } {
+        let shell = AppShell.new(fixed_now())
+        let root = "/bases-savecells-yaml"
+        assert (shell.call("vault.create", "{\"path\":\"${root}\"}")).ok
+
+        let note = "---\nstan: \"todo\"\nopis: 'żółć'\ncytat: 'it''s ok'\ntytul: \"a \\\"b\\\"\"\nplain: ąćęłńóśźż\npusty_dq: \"\"\npusty_sq: ''\npusty_null: null\npusty_tilde: ~\naktywny: true\nzarchiwizowany: FALSE\nocena: 42\nwaga: 3.50\nkod: \"007\"\nflaga: \"true\"\n---\n# Test\n"
+        let created = shell.call("page.create", "{\"path\":\"Zadanie.md\",\"content\":${std.json.encode(note)}}")
+        assert created.ok
+
+        let base_yaml = "views:\n  - type: table\n    name: All\n    order:\n      - stan\n      - opis\n      - cytat\n      - tytul\n      - plain\n      - pusty_dq\n      - pusty_sq\n      - pusty_null\n      - pusty_tilde\n      - aktywny\n      - zarchiwizowany\n      - ocena\n      - waga\n      - kod\n      - flaga\n"
+        assert (shell.call("bases.save", "{\"path\":\"zadania.base\",\"yaml\":${std.json.encode(base_yaml)}}")).ok
+
+        let ev = shell.call("bases.evaluate", "{\"path\":\"zadania.base\"}")
+        assert ev.ok
+        let br = std.json.decode<brulion_base.BaseResult>(ev.result_json)?
+        assert br.rows.len() == 1u64
+        let cells = br.rows[0u64].cells
+        assert cells[0u64].display == "todo"
+        assert cells[1u64].display == "żółć"
+        assert cells[2u64].display == "it's ok"
+        assert cells[3u64].display == "a \"b\""
+        assert cells[4u64].display == "ąćęłńóśźż"
+        assert cells[5u64].display == ""
+        assert cells[6u64].display == ""
+        assert cells[7u64].display == ""
+        assert cells[8u64].display == ""
+        assert cells[9u64].display == "true"
+        assert cells[10u64].display == "false"
+        assert cells[11u64].display == "42"
+        assert cells[12u64].display == "3.5"
+        assert cells[13u64].display == "007"
+        assert cells[14u64].display == "true"
+
+        // Raw quoted expectedValue must be rejected (matches Rust read_page_properties).
+        let raw_q = shell.call("bases.saveCells", "{\"pageId\":\"Zadanie.md\",\"key\":\"stan\",\"value\":\"done\",\"expectedValue\":\"\\\"todo\\\"\"}")
+        assert !raw_q.ok && raw_q.error_code == "conflict"
+        assert (std.sys.Fs.read_text("${root}/Zadanie.md")?) == note
+
+        // Genuine stale expectedValue must still be rejected cleanly without modifying the note.
+        let stale = shell.call("bases.saveCells", "{\"pageId\":\"Zadanie.md\",\"key\":\"stan\",\"value\":\"done\",\"expectedValue\":\"in_progress\"}")
+        assert !stale.ok && stale.error_code == "conflict"
+        assert (std.sys.Fs.read_text("${root}/Zadanie.md")?) == note
+
+        // Double-quoted value: unquoted expectedValue from bases.evaluate succeeds.
+        let r0 = shell.call("bases.saveCells", "{\"pageId\":\"Zadanie.md\",\"key\":\"stan\",\"value\":\"done\",\"expectedValue\":\"todo\"}")
+        assert r0.ok
+
+        // Single-quoted Polish diacritics: unquoted expectedValue succeeds.
+        let r1 = shell.call("bases.saveCells", "{\"pageId\":\"Zadanie.md\",\"key\":\"opis\",\"value\":\"ąćęłńóśźż\",\"expectedValue\":\"żółć\"}")
+        assert r1.ok
+
+        // Single-quoted escaped apostrophe: unquoted expectedValue succeeds.
+        let r2 = shell.call("bases.saveCells", "{\"pageId\":\"Zadanie.md\",\"key\":\"cytat\",\"value\":\"fine\",\"expectedValue\":\"it's ok\"}")
+        assert r2.ok
+
+        // Double-quoted escaped quotes: unquoted expectedValue succeeds.
+        let r3 = shell.call("bases.saveCells", "{\"pageId\":\"Zadanie.md\",\"key\":\"tytul\",\"value\":\"nowy\",\"expectedValue\":\"a \\\"b\\\"\"}")
+        assert r3.ok
+
+        // Plain scalar with Polish diacritics: matching succeeds, stale conflicts.
+        let r4_bad = shell.call("bases.saveCells", "{\"pageId\":\"Zadanie.md\",\"key\":\"plain\",\"value\":\"x\",\"expectedValue\":\"inne\"}")
+        assert !r4_bad.ok && r4_bad.error_code == "conflict"
+        let r4 = shell.call("bases.saveCells", "{\"pageId\":\"Zadanie.md\",\"key\":\"plain\",\"value\":\"zażółć\",\"expectedValue\":\"ąćęłńóśźż\"}")
+        assert r4.ok
+
+        // Empty quoted strings and null/~ scalars match expectedValue="".
+        assert (shell.call("bases.saveCells", "{\"pageId\":\"Zadanie.md\",\"key\":\"pusty_dq\",\"value\":\"v1\",\"expectedValue\":\"\"}")).ok
+        assert (shell.call("bases.saveCells", "{\"pageId\":\"Zadanie.md\",\"key\":\"pusty_sq\",\"value\":\"v2\",\"expectedValue\":\"\"}")).ok
+        assert (shell.call("bases.saveCells", "{\"pageId\":\"Zadanie.md\",\"key\":\"pusty_null\",\"value\":\"v3\",\"expectedValue\":\"\"}")).ok
+        assert (shell.call("bases.saveCells", "{\"pageId\":\"Zadanie.md\",\"key\":\"pusty_tilde\",\"value\":\"v4\",\"expectedValue\":\"\"}")).ok
+
+        // Booleans (including case variants) match canonical display strings.
+        assert !(shell.call("bases.saveCells", "{\"pageId\":\"Zadanie.md\",\"key\":\"aktywny\",\"value\":\"false\",\"expectedValue\":\"false\"}")).ok
+        assert (shell.call("bases.saveCells", "{\"pageId\":\"Zadanie.md\",\"key\":\"aktywny\",\"value\":\"false\",\"expectedValue\":\"true\"}")).ok
+        assert (shell.call("bases.saveCells", "{\"pageId\":\"Zadanie.md\",\"key\":\"zarchiwizowany\",\"value\":\"true\",\"expectedValue\":\"false\"}")).ok
+
+        // Numbers (including trailing-zero float normalization) match canonical display strings.
+        assert !(shell.call("bases.saveCells", "{\"pageId\":\"Zadanie.md\",\"key\":\"ocena\",\"value\":\"99\",\"expectedValue\":\"1\"}")).ok
+        assert (shell.call("bases.saveCells", "{\"pageId\":\"Zadanie.md\",\"key\":\"ocena\",\"value\":\"43\",\"expectedValue\":\"42\"}")).ok
+        assert (shell.call("bases.saveCells", "{\"pageId\":\"Zadanie.md\",\"key\":\"waga\",\"value\":\"4\",\"expectedValue\":\"3.5\"}")).ok
+
+        // Quoted numeric and boolean strings preserve unquoted text.
+        assert (shell.call("bases.saveCells", "{\"pageId\":\"Zadanie.md\",\"key\":\"kod\",\"value\":\"008\",\"expectedValue\":\"007\"}")).ok
+        assert (shell.call("bases.saveCells", "{\"pageId\":\"Zadanie.md\",\"key\":\"flaga\",\"value\":\"false\",\"expectedValue\":\"true\"}")).ok
+
+        // Re-evaluate confirms all updates persisted cleanly.
+        let ev2 = shell.call("bases.evaluate", "{\"path\":\"zadania.base\"}")
+        assert ev2.ok
+        let br2 = std.json.decode<brulion_base.BaseResult>(ev2.result_json)?
+        let c2 = br2.rows[0u64].cells
+        assert c2[0u64].display == "done"
+        assert c2[1u64].display == "ąćęłńóśźż"
+        assert c2[2u64].display == "fine"
+        assert c2[3u64].display == "nowy"
+        assert c2[4u64].display == "zażółć"
+        assert c2[5u64].display == "v1"
+        assert c2[6u64].display == "v2"
+        assert c2[7u64].display == "v3"
+        assert c2[8u64].display == "v4"
+        assert c2[9u64].display == "false"
+        assert c2[10u64].display == "true"
+        assert c2[11u64].display == "43"
+        assert c2[12u64].display == "4"
+        assert c2[13u64].display == "008"
+        assert c2[14u64].display == "false"
+    }
+}
+
 
 
 

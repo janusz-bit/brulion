@@ -1681,6 +1681,12 @@ priv fn lookup_note_property(idx: brulion_index.VaultIndex, ctx: EvalCtx, name: 
     .Null
 }
 
+/// Formats a raw frontmatter or inline YAML property value into the unquoted display string
+/// exposed by `bases.evaluate` cell `display` values.
+pub fn property_display_value(raw: str) -> str {
+    format_eval_value(parse_property_scalar(raw))
+}
+
 /// Converts a raw frontmatter or inline property string into a typed `EvalValue`.
 priv fn parse_property_scalar(raw: str) -> EvalValue {
     let s = raw.trim()
@@ -1715,10 +1721,20 @@ priv fn parse_property_scalar(raw: str) -> EvalValue {
     if lo == "false" {
         return .Bool(false)
     }
-    if parse_strict_finite_f64(s) is .Some(n) {
+    if !has_leading_zero_scalar(s) && parse_strict_finite_f64(s) is .Some(n) {
         return .Num(n)
     }
     .Str(s)
+}
+
+/// Returns true for YAML scalars like `007` or `00.5` that are strings under YAML 1.2 / Rust `is_yaml_number`.
+priv fn has_leading_zero_scalar(s: str) -> bool {
+    let b: [u8] = s
+    let i = 0u64
+    if !b.is_empty() && (b[0u64] == 43u8 || b[0u64] == 45u8) {
+        i = 1u64
+    }
+    i + 1u64 < b.len() && b[i] == 48u8 && b[i + 1u64] >= 48u8 && b[i + 1u64] <= 57u8
 }
 
 /// Parses a strict finite decimal number (rejecting `nan`/`inf` words so they stay strings).

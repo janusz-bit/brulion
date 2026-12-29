@@ -1594,8 +1594,8 @@ priv fn dispatch_domain_methods(
             let idx_key = brulion_vault.fold_case(actual)
             let current_val = match s.index.pages.get_view(idx_key) {
                 .Some(pg) => for prop in pg.parsed.frontmatter {
-                    if brulion_vault.fold_case(prop.key) == key_lo {
-                        break prop.value.clone()
+                    if brulion_vault.fold_case(prop.key.trim()) == key_lo {
+                        break brulion_base.property_display_value(prop.value)
                     }
                 } else {
                     ""
