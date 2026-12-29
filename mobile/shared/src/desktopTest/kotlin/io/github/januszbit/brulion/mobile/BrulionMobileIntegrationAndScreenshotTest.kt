@@ -488,7 +488,7 @@ class BrulionMobileIntegrationAndScreenshotTest {
         assertEquals("„Notatka”", BrulionMobileI18n.quote(MobileLocale.Pl, "Notatka"))
         assertEquals("„Notiz“", BrulionMobileI18n.quote(MobileLocale.De, "Notiz"))
 
-        JniBrulionEngine.openMemory(seedSample = true).use { engine ->
+        JniBrulionEngine.openMemory(seedSample = true, todayIso = "2026-12-27").use { engine ->
             val ctrl = BrulionMobileController(engine, initialDestination = MobileDestination.Page)
             // Truth in copy: never claim "Synced" without remote sync
             assertFalse(ctrl.state.statusMessage.contains("Synced"))

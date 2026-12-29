@@ -299,7 +299,50 @@ int main(void) {
     printf("GTK4 C11 controller: rev=%" PRIu64 " events_bytes=%zu tcb_verified=true\n", ctrl.persistence_rev, res.len);
     brulion_rpc_result_free(&res);
 
-    /* 14. Clean close & idempotent double-close */
+    /* 14. System clock & Gregorian date helpers + test-only override seams */
+    CHECK(brulion_gtk_days_in_month(2024, 2) == 29, "2024 is leap year");
+    CHECK(brulion_gtk_days_in_month(2025, 2) == 28, "2025 is not leap year");
+    CHECK(brulion_gtk_days_in_month(2000, 2) == 29, "2000 is leap year");
+    CHECK(brulion_gtk_days_in_month(1900, 2) == 28, "1900 is not leap year");
+    CHECK(brulion_gtk_days_in_month(2026, 0) == 0 && brulion_gtk_days_in_month(2026, 13) == 0, "invalid months must return 0");
+
+    CHECK(brulion_gtk_is_valid_iso_date("2028-02-29"), "leap day 2028-02-29 must be valid");
+    CHECK(!brulion_gtk_is_valid_iso_date("2025-02-29"), "non-leap 2025-02-29 must be rejected");
+    CHECK(!brulion_gtk_is_valid_iso_date("2026-13-01"), "month 13 must be rejected");
+    CHECK(!brulion_gtk_is_valid_iso_date("2026-12-27x"), "trailing garbage must be rejected");
+    CHECK(!brulion_gtk_is_valid_iso_date(NULL), "NULL must be rejected");
+
+    char range_start[16];
+    char range_end[16];
+    CHECK(brulion_gtk_format_month_range(2028, 2, range_start, sizeof(range_start), range_end, sizeof(range_end)), "leap Feb range failed");
+    CHECK(strcmp(range_start, "2028-02-01") == 0 && strcmp(range_end, "2028-02-29") == 0, "leap Feb range mismatch");
+    CHECK(brulion_gtk_format_month_range(2025, 2, range_start, sizeof(range_start), range_end, sizeof(range_end)), "non-leap Feb range failed");
+    CHECK(strcmp(range_start, "2025-02-01") == 0 && strcmp(range_end, "2025-02-28") == 0, "non-leap Feb range mismatch");
+    CHECK(!brulion_gtk_format_month_range(2025, 13, range_start, sizeof(range_start), range_end, sizeof(range_end)), "invalid month range must fail");
+
+    char live_today[16];
+    CHECK(brulion_gtk_controller_today_iso(&ctrl, live_today, sizeof(live_today)) && brulion_gtk_is_valid_iso_date(live_today),
+          "live controller today_iso must return a valid YYYY-MM-DD date");
+    int64_t live_epoch = brulion_gtk_controller_now_epoch_sec(&ctrl);
+    CHECK(live_epoch > 1700000000LL, "live controller epoch must reflect real system time");
+
+    CHECK(!brulion_gtk_controller_set_today_iso_override(&ctrl, "not-a-date"), "invalid today override must be rejected");
+    CHECK(brulion_gtk_controller_set_today_iso_override(&ctrl, "2026-12-28"), "valid today override failed");
+    char overridden_today[16];
+    CHECK(brulion_gtk_controller_today_iso(&ctrl, overridden_today, sizeof(overridden_today))
+          && strcmp(overridden_today, "2026-12-28") == 0,
+          "today_iso override not applied");
+    CHECK(brulion_gtk_controller_set_today_iso_override(&ctrl, NULL), "clearing today override failed");
+    CHECK(brulion_gtk_controller_today_iso(&ctrl, overridden_today, sizeof(overridden_today))
+          && strcmp(overridden_today, live_today) == 0,
+          "clearing today override must restore live system date");
+
+    brulion_gtk_controller_set_now_epoch_override(&ctrl, true, 1800000000LL);
+    CHECK(brulion_gtk_controller_now_epoch_sec(&ctrl) == 1800000000LL, "epoch override not applied");
+    brulion_gtk_controller_set_now_epoch_override(&ctrl, false, 0LL);
+    CHECK(brulion_gtk_controller_now_epoch_sec(&ctrl) >= live_epoch, "clearing epoch override must restore live system time");
+
+    /* 15. Clean close & idempotent double-close */
     CHECK(brulion_gtk_controller_close(&ctrl) == BRULION_BLOOD_STATUS_OK, "close failed");
     CHECK(brulion_gtk_controller_close(&ctrl) == BRULION_BLOOD_STATUS_OK, "second close should be a safe no-op");
 

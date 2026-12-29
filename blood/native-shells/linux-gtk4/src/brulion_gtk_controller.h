@@ -193,6 +193,9 @@ typedef struct BrulionGtkController {
     char last_host_error_code[64];
     char last_host_error_detail[256];
     char vim_mode_label[32];
+    char today_iso_override[16];
+    int64_t now_epoch_sec_override;
+    bool has_now_epoch_sec_override;
 } BrulionGtkController;
 
 /* Canonical registry accessors */
@@ -264,6 +267,34 @@ bool brulion_gtk_controller_set_settings_section(BrulionGtkController *ctrl, con
 bool brulion_gtk_controller_set_aux_view(BrulionGtkController *ctrl, const char *id);
 bool brulion_gtk_controller_set_locale(BrulionGtkController *ctrl, const char *locale);
 void brulion_gtk_controller_clear_host_error(BrulionGtkController *ctrl);
+
+/* System clock & Gregorian calendar helpers (with test-only injection seams) */
+int brulion_gtk_days_in_month(int year, int month);
+bool brulion_gtk_is_valid_iso_date(const char *iso);
+bool brulion_gtk_parse_iso_date(const char *iso, int *out_year, int *out_month, int *out_day);
+bool brulion_gtk_format_month_range(
+    int year,
+    int month,
+    char *out_start,
+    size_t start_cap,
+    char *out_end,
+    size_t end_cap
+);
+bool brulion_gtk_controller_today_iso(
+    const BrulionGtkController *ctrl,
+    char *out_buf,
+    size_t out_cap
+);
+int64_t brulion_gtk_controller_now_epoch_sec(const BrulionGtkController *ctrl);
+bool brulion_gtk_controller_set_today_iso_override(
+    BrulionGtkController *ctrl,
+    const char *iso_or_null
+);
+void brulion_gtk_controller_set_now_epoch_override(
+    BrulionGtkController *ctrl,
+    bool enabled,
+    int64_t epoch_sec
+);
 
 /** Returns true for RPC method names routed strictly to audited Rust (`encryption.*`, `lock.*`). */
 bool brulion_gtk_is_crypto_or_lock_rpc(const char *method);

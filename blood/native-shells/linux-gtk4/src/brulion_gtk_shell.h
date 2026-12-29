@@ -113,6 +113,10 @@ typedef struct BrulionAppState {
     GtkCalendar *calendar_widget;
     GtkLabel *calendar_output;
     GtkListBox *calendar_list;
+    int calendar_selected_year;
+    int calendar_selected_month;
+    int calendar_selected_day;
+    bool calendar_has_selection;
     GtkLabel *tasks_output;
     GtkListBox *tasks_list;
     GtkEntry *task_add_entry;

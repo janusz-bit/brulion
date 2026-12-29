@@ -267,10 +267,5 @@ object BrulionBlockParser {
     }
 
     fun formatDayEyebrowAndHeading(iso: String, todayIso: String): Triple<String, String, String> =
-        when (iso) {
-            todayIso -> Triple("Today · Sunday", "December 27, 2026", "Today")
-            "2026-12-26" -> Triple("Yesterday · Saturday", "December 26, 2026", "Yesterday")
-            "2026-12-25" -> Triple("Friday", "December 25, 2026", "")
-            else -> Triple("Journal", iso, "")
-        }
+        BrulionMobileI18n.formatDayEyebrowHeadingBadge(MobileLocale.En, iso, todayIso)
 }

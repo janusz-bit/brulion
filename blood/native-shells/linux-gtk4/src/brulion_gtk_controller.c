@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* Initial RPC output capacity (64 KiB) avoids double-invoking mutating RPCs on typical replies,
  * while still supporting exact two-phase reallocation on BRULION_BLOOD_STATUS_BUFFER_TOO_SMALL. */
@@ -975,6 +976,141 @@ void brulion_gtk_controller_clear_host_error(BrulionGtkController *ctrl) {
     }
     ctrl->last_host_error_code[0] = '\0';
     ctrl->last_host_error_detail[0] = '\0';
+}
+
+int brulion_gtk_days_in_month(int year, int month) {
+    static const int kDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (month < 1 || month > 12) {
+        return 0;
+    }
+    if (month == 2) {
+        bool leap = ((year % 4 == 0) && (year % 100 != 0)) || (year % 400 == 0);
+        return leap ? 29 : 28;
+    }
+    return kDays[month - 1];
+}
+
+bool brulion_gtk_parse_iso_date(const char *iso, int *out_year, int *out_month, int *out_day) {
+    if (iso == NULL || strlen(iso) != 10u) {
+        return false;
+    }
+    if (iso[4] != '-' || iso[7] != '-') {
+        return false;
+    }
+    for (size_t i = 0u; i < 10u; ++i) {
+        if (i == 4u || i == 7u) {
+            continue;
+        }
+        if (iso[i] < '0' || iso[i] > '9') {
+            return false;
+        }
+    }
+    int year = (iso[0] - '0') * 1000
+        + (iso[1] - '0') * 100
+        + (iso[2] - '0') * 10
+        + (iso[3] - '0');
+    int month = (iso[5] - '0') * 10 + (iso[6] - '0');
+    int day = (iso[8] - '0') * 10 + (iso[9] - '0');
+    int max_day = brulion_gtk_days_in_month(year, month);
+    if (year < 1 || year > 9999 || max_day <= 0 || day < 1 || day > max_day) {
+        return false;
+    }
+    if (out_year != NULL) {
+        *out_year = year;
+    }
+    if (out_month != NULL) {
+        *out_month = month;
+    }
+    if (out_day != NULL) {
+        *out_day = day;
+    }
+    return true;
+}
+
+bool brulion_gtk_is_valid_iso_date(const char *iso) {
+    return brulion_gtk_parse_iso_date(iso, NULL, NULL, NULL);
+}
+
+bool brulion_gtk_format_month_range(
+    int year,
+    int month,
+    char *out_start,
+    size_t start_cap,
+    char *out_end,
+    size_t end_cap
+) {
+    if (out_start == NULL || out_end == NULL || start_cap < 11u || end_cap < 11u) {
+        return false;
+    }
+    int last_day = brulion_gtk_days_in_month(year, month);
+    if (year < 1 || year > 9999 || last_day <= 0) {
+        return false;
+    }
+    int n1 = snprintf(out_start, start_cap, "%04d-%02d-01", year, month);
+    int n2 = snprintf(out_end, end_cap, "%04d-%02d-%02d", year, month, last_day);
+    return n1 == 10 && n2 == 10;
+}
+
+int64_t brulion_gtk_controller_now_epoch_sec(const BrulionGtkController *ctrl) {
+    if (ctrl != NULL && ctrl->has_now_epoch_sec_override) {
+        return ctrl->now_epoch_sec_override;
+    }
+    return (int64_t)time(NULL);
+}
+
+bool brulion_gtk_controller_today_iso(
+    const BrulionGtkController *ctrl,
+    char *out_buf,
+    size_t out_cap
+) {
+    if (out_buf == NULL || out_cap < 11u) {
+        return false;
+    }
+    if (ctrl != NULL && ctrl->today_iso_override[0] != '\0'
+        && brulion_gtk_is_valid_iso_date(ctrl->today_iso_override)) {
+        (void)snprintf(out_buf, out_cap, "%s", ctrl->today_iso_override);
+        return true;
+    }
+    time_t now = (time_t)brulion_gtk_controller_now_epoch_sec(ctrl);
+    struct tm tm_buf;
+    if (localtime_r(&now, &tm_buf) == NULL && gmtime_r(&now, &tm_buf) == NULL) {
+        return false;
+    }
+    int year = tm_buf.tm_year + 1900;
+    int month = tm_buf.tm_mon + 1;
+    int day = tm_buf.tm_mday;
+    int n = snprintf(out_buf, out_cap, "%04d-%02d-%02d", year, month, day);
+    return n == 10;
+}
+
+bool brulion_gtk_controller_set_today_iso_override(
+    BrulionGtkController *ctrl,
+    const char *iso_or_null
+) {
+    if (ctrl == NULL) {
+        return false;
+    }
+    if (iso_or_null == NULL || iso_or_null[0] == '\0') {
+        ctrl->today_iso_override[0] = '\0';
+        return true;
+    }
+    if (!brulion_gtk_is_valid_iso_date(iso_or_null)) {
+        return false;
+    }
+    (void)snprintf(ctrl->today_iso_override, sizeof(ctrl->today_iso_override), "%s", iso_or_null);
+    return true;
+}
+
+void brulion_gtk_controller_set_now_epoch_override(
+    BrulionGtkController *ctrl,
+    bool enabled,
+    int64_t epoch_sec
+) {
+    if (ctrl == NULL) {
+        return;
+    }
+    ctrl->has_now_epoch_sec_override = enabled;
+    ctrl->now_epoch_sec_override = enabled ? epoch_sec : 0;
 }
 
 static void record_if_fail_closed(
