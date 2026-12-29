@@ -53,6 +53,19 @@ export const BROWSER_UNSUPPORTED_OVERLAYS = Object.freeze({
 
 const DOUBLE_BRACE_PLACEHOLDER_RE = /\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}/g;
 const SINGLE_BRACE_PLACEHOLDER_RE = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+const KNOWN_NOTE_TEMPLATE_TOKENS = new Set([
+  'date',
+  'time',
+  'title',
+  'week',
+  'month',
+  'year',
+  'cursor',
+  'args',
+  'arg1',
+  'arg2',
+  'arg3',
+]);
 
 /**
  * Resolves worker count for the warm-tab flow runner:
@@ -81,7 +94,8 @@ export function resolveFlowRunnerWorkers(env = process.env, cliWorkers = undefin
  * Scans rendered text for broken formatting leaks:
  * - Always flags `[object Object]`.
  * - When `scanPlaceholders` is `true` (UI chrome text excluding user notes/code/inputs), flags
- *   both `{{placeholder}}` and `{placeholder}` tokens.
+ *   both `{{placeholder}}` and `{placeholder}` tokens (skipping documented note template tokens
+ *   matching `web/src/shell/layoutMetrics.ts`).
  */
 export function findTextLeaks(text, { scanPlaceholders = true } = {}) {
   const source = typeof text === 'string' ? text : '';
@@ -93,6 +107,7 @@ export function findTextLeaks(text, { scanPlaceholders = true } = {}) {
     const doubleHits = new Set();
     DOUBLE_BRACE_PLACEHOLDER_RE.lastIndex = 0;
     for (let m = DOUBLE_BRACE_PLACEHOLDER_RE.exec(source); m; m = DOUBLE_BRACE_PLACEHOLDER_RE.exec(source)) {
+      if (KNOWN_NOTE_TEMPLATE_TOKENS.has(m[1])) continue;
       doubleHits.add(m[0]);
     }
     for (const token of doubleHits) {

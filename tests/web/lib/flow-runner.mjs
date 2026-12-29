@@ -112,7 +112,15 @@ async function navigateToDestination(page, isMobile, to, manifestDestinations) {
         await menu.getByTestId(`agents-destination-${to}`).click();
       }
     } else {
-      const btn = page.locator(`[data-testid="desktop-rail"] [data-destination="${to}"]`).first();
+      const btn =
+        to === 'settings'
+          ? page
+              .locator('[data-testid="desktop-rail"]')
+              .locator(
+                '[data-destination="settings"], button[aria-label="Ustawienia"], button[aria-label="Settings"], button[aria-label="Einstellungen"]',
+              )
+              .first()
+          : page.locator(`[data-testid="desktop-rail"] [data-destination="${to}"]`).first();
       await btn.scrollIntoViewIfNeeded();
       await btn.click();
     }

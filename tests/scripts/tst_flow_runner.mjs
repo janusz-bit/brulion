@@ -436,6 +436,12 @@ test('evaluateTextLeaksGate fails on [object Object] and raw {{placeholder}} lea
   });
   assert.equal(singlePlaceholder.ok, false);
   assert.match(singlePlaceholder.violations.join('\n'), /\{count\}/);
+
+  assert.deepEqual(findTextLeaks('Szablon {{date}}'), []);
+  const combined = findTextLeaks('Witaj {{userName}} i {count}');
+  assert.equal(combined.length, 2);
+  assert.match(combined.join('\n'), /\{\{userName\}\}/);
+  assert.match(combined.join('\n'), /\{count\}/);
 });
 
 test('evaluateLatencyGate fails on step-duration and Long Task budget breaches', () => {
@@ -638,7 +644,11 @@ test('committed tests/web/flows/*.flow.json validate cleanly, cover core surface
       if (step.action === 'assertVisible' && step.selector === '.b-modal--palette') {
         visitedOverlays.add('palette');
       }
-      if (step.action === 'assertVisible' && step.objectName === 'switcher-close-btn') {
+      if (
+        step.action === 'assertVisible' &&
+        (step.objectName === 'switcher-close-btn' ||
+          step.selector === '.b-modal--palette .palette-input')
+      ) {
         visitedOverlays.add('switcher');
       }
     }
