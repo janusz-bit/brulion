@@ -359,17 +359,38 @@ def load(path: pathlib.Path) -> dict:
     return doc
 
 
+def iter_steps(steps: "list[object] | None", inherited_if: bool = False) -> "list[tuple[dict, bool]]":
+    """Flattens regular steps and GitHub Actions native `parallel:` step blocks."""
+    out = []
+    for step in steps or []:
+        if not isinstance(step, dict):
+            continue
+        has_if = inherited_if or ("if" in step)
+        if isinstance(step.get("parallel"), list):
+            out.extend(iter_steps(step["parallel"], has_if))
+        else:
+            out.append((step, has_if))
+    return out
+
+
 def step_scripts(doc: dict) -> "list[tuple[str, str, str]]":
-    """(job id, working directory, script) of every `run:` step."""
+    """(job id, working directory, script) of every `run:` step (including inside `parallel:`)."""
     out = []
     for job_id, job in (doc.get("jobs") or {}).items():
         if not isinstance(job, dict):
             continue
         job_dir = (((job.get("defaults") or {}).get("run") or {}).get("working-directory")) or "."
-        for step in job.get("steps") or []:
-            if isinstance(step, dict) and isinstance(step.get("run"), str):
+        for step, _has_if in iter_steps(job.get("steps")):
+            if isinstance(step.get("run"), str):
                 out.append((job_id, str(step.get("working-directory") or job_dir), step["run"]))
     return out
+
+
+expect(
+    "logic: step_scripts descends into native `parallel:` step blocks",
+    step_scripts({"jobs": {"j": {"steps": [{"parallel": [{"run": "bash tests/scripts/tst_a.sh"}]}]}}})
+    == [("j", ".", "bash tests/scripts/tst_a.sh")],
+)
 
 
 workflows = {p.name: load(p) for p in sorted(WORKFLOWS.glob("*.y*ml"))}
@@ -421,9 +442,14 @@ def check_runs_unconditionally(name: str, doc: "dict | None", suite: str) -> Non
     expect(f"{name}: a job runs {suite}", hits)
     for job_id in hits:
         job = jobs[job_id]
-        steps = [s for s in job.get("steps") or [] if isinstance(s, dict) and isinstance(s.get("run"), str)
-                 and suite_covered(suite, covered_patterns(s["run"], str(s.get("working-directory") or ".")))]
-        conditional = "if" in job or any("if" in s for s in steps)
+        job_dir = (((job.get("defaults") or {}).get("run") or {}).get("working-directory")) or "."
+        steps = [
+            (s, has_if)
+            for s, has_if in iter_steps(job.get("steps"))
+            if isinstance(s.get("run"), str)
+            and suite_covered(suite, covered_patterns(s["run"], str(s.get("working-directory") or job_dir)))
+        ]
+        conditional = "if" in job or any(has_if for _s, has_if in steps)
         expect(f"{name}: job {job_id} runs {suite} without a condition that could skip a pull request", not conditional)
 
 

@@ -10,13 +10,26 @@ on:
     - cron: "41 2 * * *"
   workflow_dispatch:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    # Avoid spawning no-op skipped runs on every PR open/reopen or docs-only push:
+    # adding `e2e-android` (at creation or later) fires `labeled`, and subsequent pushes
+    # touching Android/app sources fire `synchronize`.
+    types: [labeled, synchronize]
+    paths:
+      - src-tauri/**
+      - rust/crates/**
+      - web/**
+      - android/**
+      - tests/android/**
+      - scripts/tauri-android*
+      - .github/workflows/android-e2e.yml
+      - .github/workflows/tauri-android.yml
 
 permissions:
   contents: read
 
 concurrency:
-  group: android-e2e-${{ github.event.pull_request.number || github.ref }}
+  # An unrelated label must not cancel an active e2e-android run.
+  group: android-e2e-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'e2e-android') && '-noop' || '' }}
   cancel-in-progress: true
 
 env:

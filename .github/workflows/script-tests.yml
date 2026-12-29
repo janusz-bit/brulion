@@ -200,114 +200,59 @@ permissions:
 
 jobs:
   scripts:
-    name: Script tests (CI coverage, markdown-page.py, store-manifests.py, Android resources, recursion-audit, devloop)
+    name: Script tests, Android unit tests & app-control scenes
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
-      - name: PyYAML
-        run: |
-          if ! python3 -c "import yaml" 2>/dev/null; then
-            sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -exec grep -q 'packages\.microsoft\.com' {} \; -delete
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends python3-yaml
-          fi
+      - parallel:
+          - name: Setup Node.js 22
+            uses: actions/setup-node@v7
+            with:
+              node-version: 22
 
-      - name: Every test suite runs in a workflow (tst_ci_coverage.py)
-        run: python3 tests/scripts/tst_ci_coverage.py
+          - name: Install PyYAML and patchelf if missing
+            run: |
+              need=()
+              python3 -c "import yaml" 2>/dev/null || need+=(python3-yaml)
+              command -v patchelf >/dev/null 2>&1 || need+=(patchelf)
+              if (( ${#need[@]} > 0 )); then
+                sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -exec grep -q 'packages\.microsoft\.com' {} \; -delete
+                sudo apt-get update
+                sudo apt-get install -y --no-install-recommends "${need[@]}"
+              fi
 
-      - name: Test scripts/markdown-page.py
-        run: bash tests/scripts/tst_markdown_page.sh
+      - parallel:
+          - name: Python & manifest cross-checks
+            run: |
+              python3 tests/scripts/tst_ci_coverage.py
+              python3 tests/scripts/tst_android_resources.py
+              python3 tests/scripts/tst_mobile_qa_manifest.py
+              python3 tests/scripts/tst_agent_skills.py
+              python3 tests/scripts/tst_recursion_audit.py
+              python3 tests/scripts/tst_design_tokens.py
+              python3 tests/scripts/tst_ipc_parity.py
+              python3 tests/scripts/tst_extensions_manifest.py
+              python3 tests/scripts/tst_native_contracts.py
+              python3 tests/scripts/tst_blood_host_parity.py
 
-      - name: Test scripts/store-manifests.py
-        run: bash tests/scripts/tst_store_manifests.sh scripts/store-manifests.py
+          - name: Shell script tests
+            run: |
+              bash tests/scripts/tst_markdown_page.sh
+              bash tests/scripts/tst_store_manifests.sh scripts/store-manifests.py
+              bash tests/scripts/tst_devloop.sh
+              bash -n scripts/native-android-build.sh tests/scripts/tst_native_android_build.sh
+              bash tests/scripts/tst_native_android_build.sh
+              bash -n scripts/ci-build.sh scripts/app-control.sh
+              bash tests/scripts/tst_ci_build.sh
+              bash tests/scripts/tst_vendor_wry.sh
+              bash tests/scripts/tst_native_linux_pack.sh
 
-      - name: Android string resources (tst_android_resources.py)
-        run: python3 tests/scripts/tst_android_resources.py
+          - name: Android E2E helpers' unit tests (node --test)
+            run: node --test tests/android/unit/*.test.mjs
 
-      - name: Mobile QA surface manifest sync (tst_mobile_qa_manifest.py)
-        run: python3 tests/scripts/tst_mobile_qa_manifest.py
-
-      - name: Agent skills, their links and commands (tst_agent_skills.py)
-        run: python3 tests/scripts/tst_agent_skills.py
-
-      - name: Static recursion audit (tst_recursion_audit.py)
-        run: python3 tests/scripts/tst_recursion_audit.py
-
-      - name: Design tokens cross-check (tst_design_tokens.py)
-        run: python3 tests/scripts/tst_design_tokens.py
-
-      - name: Devloop gate script (tst_devloop.sh)
-        run: bash tests/scripts/tst_devloop.sh
-
-      - name: Native Android APK ELF DT_NEEDED closure audit (tst_native_android_build.sh)
-        run: |
-          bash -n scripts/native-android-build.sh tests/scripts/tst_native_android_build.sh
-          bash tests/scripts/tst_native_android_build.sh
-
-      - name: CI desktop build, pack and fetch (tst_ci_build.sh)
-        run: |
-          bash -n scripts/ci-build.sh scripts/app-control.sh
-          bash tests/scripts/tst_ci_build.sh
-
-      - name: Frontend and native shell agree on commands, arguments and events (tst_ipc_parity.py)
-        run: python3 tests/scripts/tst_ipc_parity.py
-
-      - name: The copy of wry is wry with our patch and nothing else (tst_vendor_wry.sh)
-        run: bash tests/scripts/tst_vendor_wry.sh
-
-      - name: Extensions API manifest and docs sync (tst_extensions_manifest.py)
-        run: python3 tests/scripts/tst_extensions_manifest.py
-
-      - name: Node.js 22 for i18n contract export verification
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-
-      - name: Native-UI contracts cross-check (tst_native_contracts.py)
-        run: python3 tests/scripts/tst_native_contracts.py
-
-      - name: Blood host command parity (tst_blood_host_parity.py)
-        run: python3 tests/scripts/tst_blood_host_parity.py
-
-      - name: Native Linux package SONAME and RUNPATH checks (tst_native_linux_pack.sh)
-        run: |
-          if ! command -v patchelf >/dev/null 2>&1; then
-            sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -exec grep -q 'packages\.microsoft\.com' {} \; -delete
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends patchelf
-          fi
-          bash tests/scripts/tst_native_linux_pack.sh
-
-  android-unit:
-    name: Android E2E helpers' unit tests (node --test)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-
-      # The files are named: Node 22 no longer takes a folder for the tests in it.
-      - name: Unit tests
-        run: node --test tests/android/unit/*.test.mjs
-
-  app-control-unit:
-    name: app-control scenes, labels and picture comparison (node --test)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-
-      - name: Syntax
-        run: node --check scripts/app-control-scenes.mjs tests/desktop/lib/scenes.mjs tests/desktop/lib/png.mjs
-
-      - name: Unit tests
-        run: node --test tests/scripts/tst_app_control_scenes.mjs
+          - name: app-control scenes, labels and picture comparison (node --test)
+            run: |
+              node --check scripts/app-control-scenes.mjs tests/desktop/lib/scenes.mjs tests/desktop/lib/png.mjs
+              node --test tests/scripts/tst_app_control_scenes.mjs

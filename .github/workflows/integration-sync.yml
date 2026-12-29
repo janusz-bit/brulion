@@ -196,24 +196,20 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
-      - name: Free runner disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/share/swift
-          df -h /
-
       - uses: actions/checkout@v7
 
       - uses: DeterminateSystems/nix-installer-action@v23
 
-      - name: Install Radicale, Syncthing, Apache httpd and Node.js from the flake's nixpkgs
-        run: |
-          for pkg in radicale syncthing apacheHttpd.out nodejs_22.out; do
-            out=$(nix build --no-link --print-out-paths --inputs-from . "nixpkgs#$pkg")
-            echo "$out/bin" >> "$GITHUB_PATH"
-          done
+      - parallel:
+          - name: Install Radicale, Syncthing, Apache httpd and Node.js from the flake's nixpkgs
+            run: |
+              for out in $(nix build --no-link --print-out-paths --inputs-from . \
+                nixpkgs#radicale nixpkgs#syncthing nixpkgs#apacheHttpd.out nixpkgs#nodejs_22.out); do
+                echo "$out/bin" >> "$GITHUB_PATH"
+              done
 
-      - name: Rust
-        run: scripts/rust-setup.sh
+          - name: Rust
+            run: scripts/rust-setup.sh
 
       - name: Restore Cargo's cache
         uses: actions/cache/restore@v6
@@ -233,28 +229,34 @@ jobs:
           httpd -v
           node --version
 
-      - name: Build brulion-cli-rs
-        run: cargo build --manifest-path rust/Cargo.toml --locked -p brulion-cli --bin brulion-cli-rs
+      # Pre-build brulion-cli-rs and the live integration test binaries before starting the three
+      # independent daemon suites concurrently, avoiding Cargo target lock contention.
+      - name: Build brulion-cli-rs and live test binaries
+        run: |
+          cargo build --manifest-path rust/Cargo.toml --locked -p brulion-cli --bin brulion-cli-rs
+          cargo test --manifest-path rust/Cargo.toml --locked -p brulion-caldav --test radicale_live --no-run
+          cargo test --manifest-path rust/Cargo.toml --locked -p brulion-sync --test syncthing_live --no-run
+          cargo test --manifest-path rust/Cargo.toml --locked -p brulion-app-io --test conflicts --no-run
+          cargo test --manifest-path rust/Cargo.toml --locked -p brulion-app-shell --test syncthing_encrypted_live --no-run
 
-      - name: Run real Radicale CalDAV integration test
-        timeout-minutes: 10
-        env:
-          BRULION_CLI_BIN: ${{ github.workspace }}/rust/target/debug/brulion-cli-rs
-        run: scripts/caldav-radicale-test.sh
+      - parallel:
+          - name: Run real Radicale CalDAV integration test
+            timeout-minutes: 10
+            env:
+              BRULION_CLI_BIN: ${{ github.workspace }}/rust/target/debug/brulion-cli-rs
+            run: scripts/caldav-radicale-test.sh
 
-      - name: Run real two-instance Syncthing conflict-merge integration test
-        if: ${{ !cancelled() }}
-        timeout-minutes: 15
-        env:
-          BRULION_CLI_BIN: ${{ github.workspace }}/rust/target/debug/brulion-cli-rs
-        run: scripts/syncthing-conflict-test.sh
+          - name: Run real two-instance Syncthing conflict-merge integration test
+            timeout-minutes: 15
+            env:
+              BRULION_CLI_BIN: ${{ github.workspace }}/rust/target/debug/brulion-cli-rs
+            run: scripts/syncthing-conflict-test.sh
 
-      - name: Run password-protected publishing to a real WebDAV server (Apache httpd + mod_dav)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 15
-        env:
-          BRULION_CLI_BIN: ${{ github.workspace }}/rust/target/debug/brulion-cli-rs
-        run: scripts/webdav-publish-test.sh
+          - name: Run password-protected publishing to a real WebDAV server (Apache httpd + mod_dav)
+            timeout-minutes: 15
+            env:
+              BRULION_CLI_BIN: ${{ github.workspace }}/rust/target/debug/brulion-cli-rs
+            run: scripts/webdav-publish-test.sh
 
       - name: Verify no leaked background daemons
         if: always()
