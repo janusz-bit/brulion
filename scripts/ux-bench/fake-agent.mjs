@@ -18,9 +18,8 @@
 // can catch an answer being written; UXB_AGENT_LOG — a file every received line is appended to.
 import { appendFileSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import { join, isAbsolute, resolve } from 'node:path';
+import { join, isAbsolute } from 'node:path';
 import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
 
 export const FAKE_AGENT_INFO = Object.freeze({
   id: 'bench',
@@ -269,7 +268,7 @@ async function prompt(id, params) {
   reply(id, { stopReason });
 }
 
-function startStdioLoop() {
+export function startStdioLoop() {
   const rl = createInterface({ input: process.stdin });
   rl.on('line', (line) => {
     if (!line.trim()) return;
@@ -326,7 +325,7 @@ function startStdioLoop() {
   rl.on('close', () => process.exit(0));
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
-if (isMain) {
+const isLibraryImport = new URL(import.meta.url).searchParams.has('lib');
+if (!isLibraryImport) {
   startStdioLoop();
 }

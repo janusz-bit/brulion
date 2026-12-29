@@ -19,7 +19,7 @@ import {
   FAKE_AGENT_QUESTION_CARD,
   FAKE_AGENT_UNITS_NEW,
   classifyFakeAgentPrompt,
-} from '../../scripts/ux-bench/fake-agent.mjs';
+} from '../../scripts/ux-bench/fake-agent.mjs?lib=1';
 import {
   FrameRingBuffer,
   buildFrameKey,
@@ -801,6 +801,54 @@ test('fake-agent.mjs exports canonical scenario constants and classifies coding/
   assert.equal(classifyFakeAgentPrompt('trigger error now'), 'error');
   assert.equal(classifyFakeAgentPrompt('ask a question'), 'question');
   assert.equal(classifyFakeAgentPrompt('hello'), 'default');
+});
+
+test('fake-agent.mjs starts its ACP stdio loop when dynamically imported without ?lib=1', async () => {
+  const { spawn } = await import('node:child_process');
+  const { pathToFileURL } = await import('node:url');
+  const fakeAgentPath = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '../../scripts/ux-bench/fake-agent.mjs',
+  );
+  const child = spawn(
+    process.execPath,
+    ['--input-type=module', '-e', `await import(${JSON.stringify(pathToFileURL(fakeAgentPath).href)});`],
+    { stdio: ['pipe', 'pipe', 'pipe'] },
+  );
+  try {
+    let stdout = '';
+    child.stdout.setEncoding('utf8');
+    const answerPromise = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`timed out; stdout=${stdout}`)), 5000);
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk;
+        const line = stdout.split('\n').find((l) => l.trim().length > 0);
+        if (line) {
+          clearTimeout(timer);
+          resolve(JSON.parse(line));
+        }
+      });
+      child.on('exit', (code) => {
+        if (!stdout.trim()) {
+          clearTimeout(timer);
+          reject(new Error(`fake-agent exited with code ${code} without replying`));
+        }
+      });
+    });
+    child.stdin.write(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: 1 },
+      }) + '\n',
+    );
+    const msg = await answerPromise;
+    assert.equal(msg.id, 1);
+    assert.equal(msg.result?.agentInfo?.name, 'bench-agent');
+  } finally {
+    child.kill();
+  }
 });
 
 test('code-agent-session fixture seeds valid .brulion/chats JSON thread with question card and pantry/units.py', () => {
