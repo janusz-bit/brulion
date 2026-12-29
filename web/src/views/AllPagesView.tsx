@@ -13,10 +13,11 @@ import {
   Unlink,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, EmptyState, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { PageMetaEntry, TreeFolder } from '@/rpc';
+import { useVirtualList } from '@/shell/useVirtualList';
 import { useAppStore } from '@/store/appStore';
 
 type AllPagesFilter = 'all' | 'favorites' | 'orphans' | 'encrypted' | 'with-tasks';
@@ -68,8 +69,10 @@ export function AllPagesView() {
   const [bulkTagOpen, setBulkTagOpen] = useState(false);
   const [bulkTagDraft, setBulkTagDraft] = useState('');
   const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
+  const [focusedPageId, setFocusedPageId] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     void loadPagesMeta();
@@ -288,6 +291,20 @@ export function AllPagesView() {
     }
   };
 
+  const pinnedPageIndices = useMemo(() => {
+    if (!focusedPageId) return [];
+    const idx = filtered.findIndex((p) => p.id === focusedPageId);
+    return idx >= 0 ? [idx] : [];
+  }, [filtered, focusedPageId]);
+
+  const virtualPages = useVirtualList(listRef, {
+    count: filtered.length,
+    getKey: useCallback((idx: number) => filtered[idx]?.id ?? String(idx), [filtered]),
+    estimatedItemHeight: 44,
+    overscan: 16,
+    pinnedIndices: pinnedPageIndices,
+  });
+
   const filterChips: Array<{ id: AllPagesFilter; label: string }> = [
     { id: 'all', label: t('allPagesFilterAll') },
     { id: 'favorites', label: t('allPagesFilterFavorites') },
@@ -408,68 +425,88 @@ export function AllPagesView() {
         </div>
       ) : (
         <div
+          ref={listRef}
           className="sheet-list ap-list"
           role="listbox"
           aria-multiselectable="true"
           data-selecting={selectMode || selectedIds.size > 0 ? 'true' : 'false'}
         >
-          {filtered.map((page) => {
-            const selected = selectedIds.has(page.id);
-            const sortMetric =
-              sortBy === 'links'
-                ? tp('allPagesMetaLinks', page.linkCount)
-                : sortBy === 'words'
-                  ? tp('allPagesMetaWords', page.wordCount)
-                  : formatAllPagesTimestamp(page.updatedMs, page.updatedAt);
-            return (
-              <div
-                key={page.id}
-                role="option"
-                aria-selected={selected}
-                className="sheet-row sheet-row--interactive ap-row"
-                data-testid={`allpages-row-${page.id}`}
-              >
-                <label className="ap-row__check-wrap">
-                  <input
-                    type="checkbox"
-                    className="ap-row__check"
-                    data-testid={`allpages-row-check-${page.id}`}
-                    aria-label={t('allPagesSelectRow', { title: page.title })}
-                    checked={selected}
-                    onChange={() => toggleSelect(page.id)}
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="ap-row__main"
-                  onClick={() => void openPage(page.id)}
+          {virtualPages.segments.map((segment) => {
+            if (segment.kind === 'spacer') {
+              return (
+                <div
+                  key={segment.key}
+                  className="virtual-spacer"
+                  role="presentation"
+                  aria-hidden="true"
+                  style={{ height: `${segment.height}px` }}
+                />
+              );
+            }
+            const rows = [];
+            for (let idx = segment.start; idx < segment.end; idx += 1) {
+              const page = filtered[idx]!;
+              const selected = selectedIds.has(page.id);
+              const sortMetric =
+                sortBy === 'links'
+                  ? tp('allPagesMetaLinks', page.linkCount)
+                  : sortBy === 'words'
+                    ? tp('allPagesMetaWords', page.wordCount)
+                    : formatAllPagesTimestamp(page.updatedMs, page.updatedAt);
+              rows.push(
+                <div
+                  key={page.id}
+                  role="option"
+                  aria-selected={selected}
+                  className="sheet-row sheet-row--interactive ap-row"
+                  data-virtual-index={virtualPages.virtualized ? idx : undefined}
+                  data-testid={`allpages-row-${page.id}`}
+                  onFocus={() => setFocusedPageId(page.id)}
+                  onBlur={() => setFocusedPageId((prev) => (prev === page.id ? null : prev))}
                 >
-                  {page.favorite ? (
-                    <Star size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
-                  ) : (
-                    <FileText size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                  )}
-                  <span className="ap-row__title">{page.title}</span>
-                  {page.folderName ? (
-                    <span className="ap-row__folder">{page.folderName}</span>
-                  ) : null}
-                </button>
-                <span className="ap-row__meta">
-                  <span className="ap-row__badges">
-                    {page.encrypted ? <Lock size={13} aria-hidden="true" /> : null}
-                    {page.isOrphan ? <Unlink size={13} aria-hidden="true" /> : null}
+                  <label className="ap-row__check-wrap">
+                    <input
+                      type="checkbox"
+                      className="ap-row__check"
+                      data-testid={`allpages-row-check-${page.id}`}
+                      aria-label={t('allPagesSelectRow', { title: page.title })}
+                      checked={selected}
+                      onChange={() => toggleSelect(page.id)}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="ap-row__main"
+                    onClick={() => void openPage(page.id)}
+                  >
+                    {page.favorite ? (
+                      <Star size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                    ) : (
+                      <FileText size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                    )}
+                    <span className="ap-row__title">{page.title}</span>
+                    {page.folderName ? (
+                      <span className="ap-row__folder">{page.folderName}</span>
+                    ) : null}
+                  </button>
+                  <span className="ap-row__meta">
+                    <span className="ap-row__badges">
+                      {page.encrypted ? <Lock size={13} aria-hidden="true" /> : null}
+                      {page.isOrphan ? <Unlink size={13} aria-hidden="true" /> : null}
+                    </span>
+                    {page.overdueTasks > 0 ? (
+                      <Badge kind="danger">{page.overdueTasks}</Badge>
+                    ) : page.openTasks > 0 ? (
+                      <Badge>{page.openTasks}</Badge>
+                    ) : null}
+                    <span className="voice-meta" style={{ fontSize: 11, color: 'var(--brulion-fg-faint)' }}>
+                      {sortMetric}
+                    </span>
                   </span>
-                  {page.overdueTasks > 0 ? (
-                    <Badge kind="danger">{page.overdueTasks}</Badge>
-                  ) : page.openTasks > 0 ? (
-                    <Badge>{page.openTasks}</Badge>
-                  ) : null}
-                  <span className="voice-meta" style={{ fontSize: 11, color: 'var(--brulion-fg-faint)' }}>
-                    {sortMetric}
-                  </span>
-                </span>
-              </div>
-            );
+                </div>,
+              );
+            }
+            return rows;
           })}
         </div>
       )}

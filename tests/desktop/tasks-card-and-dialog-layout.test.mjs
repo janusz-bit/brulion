@@ -398,7 +398,9 @@ const chain = (first, second) =>
   ].join('\n');
 
 test('a task\'s ⛔ chips follow the blocker when it is done on disk, with no reload; missing ids and a cycle are shown', async () => {
-  const app = await session.restart(['--size', '1200x800']);
+  // Drop Dużo zadań.md (662 tasks) left by the filter-chips test so virtualization does not unmount
+  // Łańcuch zależności.md off-screen past row 660.
+  const app = await restartWithOnly(CHAIN_NOTE, ['--size', '1200x800']);
   const file = path.join(await app.vault(), `${CHAIN_NOTE}.md`);
   fs.writeFileSync(file, chain('[ ]', '[ ]'));
   await app.control.call('navigate', { route: 'tasks' });

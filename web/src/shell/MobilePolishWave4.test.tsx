@@ -42,7 +42,7 @@ describe('Mobile Polish Wave 4 — Note, Rich Blocks, Inspector & Journal', () =
         ":root[data-mobile-shell='true'] .block-body--has-rich .block-actions-btn,",
       ),
     ).toMatch(/display:\s*none/);
-    expect(outlinerCss).toContain(":root[data-mobile-shell='true'] .block-row:has(.irb) .block-actions-btn");
+    expect(outlinerCss).toContain(":root[data-mobile-shell='true'] .block-row--has-rich .block-actions-btn");
 
     const docBodyRule = extractRuleBody(
       mobileCss,

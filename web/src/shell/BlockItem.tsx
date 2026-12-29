@@ -428,6 +428,8 @@ export interface BlockItemProps {
   activeFindLocalIndex?: number;
   onBulletPointerDown?: (blockId: string, event: ReactPointerEvent<HTMLButtonElement>) => void;
   onToggleSelectBlock?: (blockId: string, shiftKey: boolean) => void;
+  /** Logical index within `visibleEntries`, used for virtualized measurement and drag-and-drop. */
+  visIndex?: number;
   onStartBlockBandSelection?: (blockId: string, direction: 'up' | 'down') => void;
   onSelectAllBlocks?: () => void;
   onOpenBlockMenu?: (blockId: string, anchor: { x: number; y: number }) => void;
@@ -858,6 +860,7 @@ export function BlockItem({
   stepKeys = null,
   pendingDraft = null,
   onConsumePendingDraft,
+  visIndex,
 }: BlockItemProps) {
   const { t, tp } = useI18n();
   // A finger held on the task's checkbox opens its status menu, as a right-click does.
@@ -2759,12 +2762,17 @@ export function BlockItem({
       ? t('blockCommentsBadgeOpen', { open: commentsOpen, total: commentsTotal })
       : t('blockCommentsBadgeResolved', { total: commentsTotal });
 
+  const isFootnoteDefRow =
+    !isFocused && !headingMatch && !isSeparator && Boolean(footnoteDefMatch);
+
   return (
     <div
       className={[
         'block-row',
         documentMode ? 'block-row--document' : '',
         documentMode ? `block-row--doc-${block.kind ?? 'paragraph'}` : '',
+        detectedRich ? 'block-row--has-rich' : '',
+        isFootnoteDefRow ? 'block-row--footnote-def' : '',
         isSelected ? 'block-row--selected' : '',
         isSelectedFirst ? 'block-row--selected-first' : '',
         isSelectedLast ? 'block-row--selected-last' : '',
@@ -2780,6 +2788,7 @@ export function BlockItem({
         .filter(Boolean)
         .join(' ')}
       data-block-id={block.id}
+      data-vis-index={visIndex}
       data-indent={block.indent}
       data-focused={isFocused ? 'true' : 'false'}
       data-selected={isSelected ? 'true' : undefined}

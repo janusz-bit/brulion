@@ -64,6 +64,8 @@ import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { isNewTaskOnItsWay, setNewTaskOnItsWay } from '@/shell/sessionDrafts';
 import { holdQuitFor, useNewTaskDraft } from '@/shell/useTypedDrafts';
+import { useViewport } from '@/shell/useViewport';
+import { useVirtualList } from '@/shell/useVirtualList';
 import { useAppStore } from '@/store/appStore';
 import { isRowInSight, keepRowAboveCard, scrollPane } from './keepRowAboveCard';
 import { TaskDependencyChips } from './TaskDependencyChips';
@@ -175,6 +177,9 @@ const PRIORITY_TO_MENU: Record<TaskPriority, TaskPriorityValue> = {
 
 export function TasksView() {
   const { t, tp, language } = useI18n();
+  const viewport = useViewport();
+  const showSwipeDomByDefault = viewport.usesPill;
+  const tasksListColRef = useRef<HTMLDivElement>(null);
   const taskFilter = useAppStore((s) => s.taskFilter);
   const taskListParams = useAppStore((s) => s.taskListParams);
   const taskSections = useAppStore((s) => s.taskSections);
@@ -576,10 +581,93 @@ export function TasksView() {
     return () => pane.removeEventListener('scroll', notePickedRow);
   }, [selectedPresent, notePickedRow]);
 
+  const flatTaskRows = useMemo(() => {
+    type SectionRow = {
+      kind: 'section';
+      key: string;
+      secId: string;
+      section: (typeof taskSections)[number];
+      isCollapsed: boolean;
+      isOverdue: boolean;
+      isUndatedOnly: boolean;
+    };
+    type TaskRowEntry = {
+      kind: 'task';
+      key: string;
+      secId: string;
+      item: TaskItem;
+    };
+    const out: Array<SectionRow | TaskRowEntry> = [];
+    taskSections.forEach((section, secIdx) => {
+      const secId = section.label ? `${section.key}-${section.label}-${secIdx}` : section.key;
+      const isCollapsed = Boolean(collapsed[secId]);
+      const isOverdue = !section.label && section.key === 'overdue';
+      const isUndatedOnly =
+        !section.label &&
+        section.key === 'later' &&
+        section.items.every((item) => !item.dueLabel);
+      out.push({
+        kind: 'section',
+        key: `sec:${secId}`,
+        secId,
+        section,
+        isCollapsed,
+        isOverdue,
+        isUndatedOnly,
+      });
+      if (!isCollapsed) {
+        for (const item of section.items) {
+          out.push({ kind: 'task', key: `task:${item.id}`, secId, item });
+        }
+      }
+    });
+    return out;
+  }, [taskSections, collapsed]);
+
+  const flatTaskIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < flatTaskRows.length; i += 1) {
+      const row = flatTaskRows[i]!;
+      if (row.kind === 'task') map.set(row.item.id, i);
+    }
+    return map;
+  }, [flatTaskRows]);
+
+  const pinnedTaskIndices = useMemo(() => {
+    const pinned = new Set<number>();
+    const pinId = (id: string | null | undefined) => {
+      if (!id) return;
+      const idx = flatTaskIndexById.get(id);
+      if (idx !== undefined) pinned.add(idx);
+    };
+    pinId(selectedTaskId);
+    pinId(swipedTaskId);
+    pinId(draggingSwipe?.taskId);
+    pinId(statusMenu?.taskId);
+    return Array.from(pinned).sort((a, b) => a - b);
+  }, [flatTaskIndexById, selectedTaskId, swipedTaskId, draggingSwipe?.taskId, statusMenu?.taskId]);
+
+  const virtualTasks = useVirtualList(tasksListColRef, {
+    count: flatTaskRows.length,
+    getKey: useCallback((idx: number) => flatTaskRows[idx]?.key ?? String(idx), [flatTaskRows]),
+    estimatedItemHeight: 68,
+    overscan: 12,
+    pinnedIndices: pinnedTaskIndices,
+  });
+  const scrollToVirtualTask = virtualTasks.scrollToIndex;
+  const flatTaskIndexByIdRef = useRef(flatTaskIndexById);
+  flatTaskIndexByIdRef.current = flatTaskIndexById;
+  const scrollToVirtualTaskRef = useRef(scrollToVirtualTask);
+  scrollToVirtualTaskRef.current = scrollToVirtualTask;
+
   // The card docked at the bottom of a narrow column lies over the lower rows: a row picked there
   // or wholly below it is scrolled up just above it. Only a new pick takes the user to the row, from
-  // anywhere in the list.
+  // anywhere in the list — filtering, collapsing, or virtual measurement updates must not yank scroll.
   useLayoutEffect(() => {
+    if (selectedTaskId) {
+      const idx = flatTaskIndexByIdRef.current.get(selectedTaskId);
+      if (idx !== undefined) scrollToVirtualTaskRef.current(idx, 'nearest');
+    }
     const picked = selectedTaskId && selectedPresent ? findPickedRow() : null;
     if (picked) keepRowAboveCard(picked.row, picked.card);
   }, [selectedTaskId, selectedPresent, findPickedRow]);
@@ -1463,7 +1551,7 @@ export function TasksView() {
         <div
           className={`tasks-workspace ${selectedTask ? 'tasks-workspace--with-detail' : ''}`.trim()}
         >
-          <div className="tasks-list-col">
+          <div className="tasks-list-col" ref={tasksListColRef}>
             {taskSections.length === 0 ? (
               activeFilterPills.length > 0 ? (
                 <div className="habits-empty-wrap">
@@ -1475,8 +1563,337 @@ export function TasksView() {
               ) : (
                 <EmptyState message={t('tasksEmpty')} />
               )
-            ) : (
-              taskSections.map((section, secIdx) => {
+            ) : (() => {
+              const renderTaskRow = (item: TaskItem, virtualIndex?: number) => {
+                const isSelected = selectedTaskId === item.id;
+                const isSwiped = swipedTaskId === item.id;
+                const translateX =
+                  draggingSwipe && draggingSwipe.taskId === item.id
+                    ? draggingSwipe.offset
+                    : isSwiped
+                      ? SWIPE_OPEN_OFFSET
+                      : 0;
+                const renderSwipeActions = showSwipeDomByDefault || isSwiped || translateX !== 0;
+                const displayClockSec = getDisplayClockSeconds(item);
+
+                return (
+                  <div
+                    key={item.id}
+                    className="task-swipe-wrap"
+                    data-virtual-index={virtualIndex}
+                    data-testid={`task-swipe-${item.id}`}
+                    data-swiped={isSwiped ? 'true' : 'false'}
+                    data-swiping={translateX !== 0 ? 'true' : 'false'}
+                  >
+                    {renderSwipeActions ? (
+                      <div
+                        className="task-swipe-actions"
+                        aria-hidden={!isSwiped}
+                        data-testid={`task-swipe-actions-${item.id}`}
+                      >
+                        <button
+                          type="button"
+                          className="task-swipe-btn task-swipe-btn--tomorrow"
+                          data-testid={`task-swipe-tomorrow-${item.id}`}
+                          tabIndex={isSwiped ? 0 : -1}
+                          onClick={() => void handleMoveToTomorrow(item)}
+                        >
+                          <Calendar size={13} aria-hidden="true" />
+                          <span>{t('tasksActionTomorrow')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="task-swipe-btn task-swipe-btn--danger"
+                          data-testid={`task-swipe-complete-${item.id}`}
+                          tabIndex={isSwiped ? 0 : -1}
+                          onClick={() => handleSwipeComplete(item)}
+                        >
+                          <Trash2 size={13} aria-hidden="true" />
+                          <span>{t('tasksSwipeComplete')}</span>
+                        </button>
+                      </div>
+                    ) : null}
+
+                    <div
+                      role="presentation"
+                      className={`task-row task-row--swipeable ${isSelected ? 'task-row--selected' : ''}`.trim()}
+                      data-testid={`task-row-${item.id}`}
+                      data-selected={isSelected ? 'true' : 'false'}
+                      style={
+                        translateX !== 0
+                          ? { transform: `translateX(${translateX}px)` }
+                          : undefined
+                      }
+                      onClick={() => {
+                        if (swipedTaskId) {
+                          setSwipedTaskId(null);
+                          return;
+                        }
+                        setSelectedTaskId((prev) => (prev === item.id ? null : item.id));
+                        setActivePopover(null);
+                      }}
+                      onTouchStart={(e) => handleRowTouchStart(item.id, e)}
+                      onTouchMove={(e) => handleRowTouchMove(item.id, e)}
+                      onTouchEnd={(e) => handleRowTouchEnd(item.id, e)}
+                    >
+                      <button
+                        type="button"
+                        className="task-check-btn"
+                        data-task-id={item.id}
+                        role="checkbox"
+                        aria-checked={item.done}
+                        aria-label={markdownToPreviewText(item.text)}
+                        data-task-status={item.status ?? (item.done ? 'done' : 'todo')}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleToggleTask(item.id);
+                        }}
+                        {...statusLongPress.bind(item.id)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (statusLongPress.justFired()) return;
+                          setStatusMenu({
+                            taskId: item.id,
+                            anchor: { x: e.clientX, y: e.clientY },
+                          });
+                        }}
+                      >
+                        <span
+                          className={`task-box ${
+                            item.done
+                              ? 'task-box--done'
+                              : item.status === 'doing' ||
+                                  item.status === 'waiting' ||
+                                  item.status === 'cancelled'
+                                ? `task-state--${item.status}`
+                                : ''
+                          }`.trim()}
+                        >
+                          {item.done ? <Check size={12} strokeWidth={2.5} /> : null}
+                        </span>
+                      </button>
+
+                      <div className="task-row__main">
+                        <div
+                          className={`task-row__text ${item.done ? 'task-row__text--done' : ''}`.trim()}
+                          data-testid={`task-row-text-${item.id}`}
+                        >
+                          <InlineMarkdown
+                            text={stripRenderedTags(item.text, item.tags)}
+                            onOpenLink={(title) =>
+                              void followLink(title, { fromPageId: item.pageId })
+                            }
+                            onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+                          />
+                        </div>
+
+                        <div className="task-row__chips">
+                          {item.clockRunning ? (
+                            <Chip
+                              kind="accent"
+                              className="task-clock-chip voice-meta"
+                              icon={<Timer size={12} />}
+                              data-testid={`task-clock-badge-${item.id}`}
+                              aria-label={t('tasksClockRunningAria', {
+                                elapsed: formatDurationShort(displayClockSec),
+                              })}
+                            >
+                              {formatDurationShort(displayClockSec)}
+                            </Chip>
+                          ) : null}
+
+                          {item.dueLabel ? (
+                            <Chip
+                              kind={
+                                item.overdue && !item.done
+                                  ? 'overdue'
+                                  : item.done
+                                    ? 'done'
+                                    : 'due'
+                              }
+                              icon={
+                                item.overdue && !item.done ? (
+                                  <AlertCircle size={12} />
+                                ) : (
+                                  <Calendar size={12} />
+                                )
+                              }
+                            >
+                              {item.dueLabel}
+                            </Chip>
+                          ) : null}
+
+                          {item.reminderLabel ? (
+                            <Chip kind="reminder" icon={<AlarmClock size={12} />}>
+                              <span className="voice-meta">
+                                {item.reminderAlarm
+                                  ? `! ${item.reminderLabel}`
+                                  : item.reminderLabel}
+                              </span>
+                            </Chip>
+                          ) : null}
+
+                          {item.recurrenceLabel ? (
+                            <Chip kind="recurrence" icon={<Repeat size={12} />}>
+                              {item.recurrenceLabel}
+                            </Chip>
+                          ) : null}
+
+                          {item.priority ? renderPriorityChip(item.priority) : null}
+
+                          <TaskDependencyChips task={item} onOpenDependency={openDependency} />
+
+                          {item.tags.map((tag) => (
+                            <span role="presentation" key={tag} onClick={(e) => e.stopPropagation()}>
+                              <Chip
+                                kind="tag"
+                                onClick={() => void navigate({ destination: 'tags', tag })}
+                              >
+                                #{tag}
+                              </Chip>
+                            </span>
+                          ))}
+
+                          <button
+                            type="button"
+                            className="voice-meta"
+                            style={{ fontSize: 11, color: 'var(--brulion-fg-faint)' }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void openPage(item.pageId);
+                            }}
+                          >
+                            {item.pageTitle}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div
+                        role="presentation"
+                        className="task-row__actions"
+                        data-testid={`task-row-actions-${item.id}`}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {!item.done && item.section !== 'tomorrow' ? (
+                          <button
+                            type="button"
+                            className="task-row__action"
+                            title={t('tasksActionTomorrow')}
+                            aria-label={t('tasksActionTomorrow')}
+                            data-testid={`task-row-tomorrow-${item.id}`}
+                            onClick={() => void handleMoveToTomorrow(item)}
+                          >
+                            <Calendar size={14} />
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="task-row__action"
+                          title={t('tasksActionSchedule')}
+                          aria-label={t('tasksActionSchedule')}
+                          data-testid={`task-row-schedule-${item.id}`}
+                          onClick={() => {
+                            setSelectedTaskId(item.id);
+                            setPopoverDateInput(item.dueDate ?? getIsoDateOffset(0));
+                            setActivePopover('due');
+                          }}
+                        >
+                          <CalendarClock size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className={`task-row__action ${item.clockRunning ? 'task-row__action--running' : ''}`.trim()}
+                          title={
+                            item.clockRunning ? t('tasksClockStop') : t('tasksClockStart')
+                          }
+                          aria-label={
+                            item.clockRunning ? t('tasksClockStop') : t('tasksClockStart')
+                          }
+                          data-testid={`task-row-clock-${item.id}`}
+                          onClick={() => void handleToggleClock(item)}
+                        >
+                          {item.clockRunning ? <Square size={13} /> : <Play size={13} />}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              };
+
+              const renderSectionHead = (
+                section: (typeof taskSections)[number],
+                secId: string,
+                isCollapsed: boolean,
+                isOverdue: boolean,
+                isUndatedOnly: boolean,
+                virtualIndex?: number,
+                key?: string,
+              ) => (
+                <button
+                  key={key}
+                  type="button"
+                  data-virtual-index={virtualIndex}
+                  className={`task-section__head ${isOverdue ? 'task-section__head--overdue' : ''}`.trim()}
+                  aria-expanded={!isCollapsed}
+                  onClick={() =>
+                    setCollapsed((prev) => ({ ...prev, [secId]: !prev[secId] }))
+                  }
+                >
+                  {isCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+                  <span>
+                    {isUndatedOnly
+                      ? t('tasksSectionNoDue')
+                      : sectionLabel(section.key, section.label)}
+                  </span>
+                  <Badge kind={isOverdue ? 'danger' : 'neutral'}>{section.items.length}</Badge>
+                  {section.dateRange && !isUndatedOnly ? (
+                    <span
+                      className="voice-meta"
+                      style={{ fontSize: 11, color: 'var(--brulion-fg-faint)', marginLeft: 4 }}
+                    >
+                      {section.dateRange}
+                    </span>
+                  ) : null}
+                </button>
+              );
+
+              if (virtualTasks.virtualized) {
+                return virtualTasks.segments.map((segment) => {
+                  if (segment.kind === 'spacer') {
+                    return (
+                      <div
+                        key={segment.key}
+                        className="virtual-spacer"
+                        aria-hidden="true"
+                        style={{ height: `${segment.height}px` }}
+                      />
+                    );
+                  }
+                  const slice = [];
+                  for (let idx = segment.start; idx < segment.end; idx += 1) {
+                    const row = flatTaskRows[idx]!;
+                    if (row.kind === 'section') {
+                      slice.push(
+                        renderSectionHead(
+                          row.section,
+                          row.secId,
+                          row.isCollapsed,
+                          row.isOverdue,
+                          row.isUndatedOnly,
+                          idx,
+                          row.key,
+                        ),
+                      );
+                    } else {
+                      slice.push(renderTaskRow(row.item, idx));
+                    }
+                  }
+                  return slice;
+                });
+              }
+
+              return taskSections.map((section, secIdx) => {
                 const secId = section.label ? `${section.key}-${section.label}-${secIdx}` : section.key;
                 const isCollapsed = Boolean(collapsed[secId]);
                 const isOverdue = !section.label && section.key === 'overdue';
@@ -1486,289 +1903,12 @@ export function TasksView() {
                   section.items.every((item) => !item.dueLabel);
                 return (
                   <section key={secId} className="task-section">
-                    <button
-                      type="button"
-                      className={`task-section__head ${isOverdue ? 'task-section__head--overdue' : ''}`.trim()}
-                      aria-expanded={!isCollapsed}
-                      onClick={() =>
-                        setCollapsed((prev) => ({ ...prev, [secId]: !prev[secId] }))
-                      }
-                    >
-                      {isCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
-                      <span>
-                        {isUndatedOnly
-                          ? t('tasksSectionNoDue')
-                          : sectionLabel(section.key, section.label)}
-                      </span>
-                      <Badge kind={isOverdue ? 'danger' : 'neutral'}>{section.items.length}</Badge>
-                      {section.dateRange && !isUndatedOnly ? (
-                        <span
-                          className="voice-meta"
-                          style={{ fontSize: 11, color: 'var(--brulion-fg-faint)', marginLeft: 4 }}
-                        >
-                          {section.dateRange}
-                        </span>
-                      ) : null}
-                    </button>
-
-                    {!isCollapsed
-                      ? section.items.map((item) => {
-                          const isSelected = selectedTaskId === item.id;
-                          const isSwiped = swipedTaskId === item.id;
-                          const translateX =
-                            draggingSwipe && draggingSwipe.taskId === item.id
-                              ? draggingSwipe.offset
-                              : isSwiped
-                                ? SWIPE_OPEN_OFFSET
-                                : 0;
-                          const displayClockSec = getDisplayClockSeconds(item);
-
-                          return (
-                            <div
-                              key={item.id}
-                              className="task-swipe-wrap"
-                              data-testid={`task-swipe-${item.id}`}
-                              data-swiped={isSwiped ? 'true' : 'false'}
-                              data-swiping={translateX !== 0 ? 'true' : 'false'}
-                            >
-                              <div
-                                className="task-swipe-actions"
-                                aria-hidden={!isSwiped}
-                                data-testid={`task-swipe-actions-${item.id}`}
-                              >
-                                <button
-                                  type="button"
-                                  className="task-swipe-btn task-swipe-btn--tomorrow"
-                                  data-testid={`task-swipe-tomorrow-${item.id}`}
-                                  tabIndex={isSwiped ? 0 : -1}
-                                  onClick={() => void handleMoveToTomorrow(item)}
-                                >
-                                  <Calendar size={13} aria-hidden="true" />
-                                  <span>{t('tasksActionTomorrow')}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  className="task-swipe-btn task-swipe-btn--danger"
-                                  data-testid={`task-swipe-complete-${item.id}`}
-                                  tabIndex={isSwiped ? 0 : -1}
-                                  onClick={() => handleSwipeComplete(item)}
-                                >
-                                  <Trash2 size={13} aria-hidden="true" />
-                                  <span>{t('tasksSwipeComplete')}</span>
-                                </button>
-                              </div>
-
-                              <div
-                                role="presentation"
-                                className={`task-row task-row--swipeable ${isSelected ? 'task-row--selected' : ''}`.trim()}
-                                data-testid={`task-row-${item.id}`}
-                                data-selected={isSelected ? 'true' : 'false'}
-                                style={
-                                  translateX !== 0
-                                    ? { transform: `translateX(${translateX}px)` }
-                                    : undefined
-                                }
-                                onClick={() => {
-                                  if (swipedTaskId) {
-                                    setSwipedTaskId(null);
-                                    return;
-                                  }
-                                  setSelectedTaskId((prev) => (prev === item.id ? null : item.id));
-                                  setActivePopover(null);
-                                }}
-                                onTouchStart={(e) => handleRowTouchStart(item.id, e)}
-                                onTouchMove={(e) => handleRowTouchMove(item.id, e)}
-                                onTouchEnd={(e) => handleRowTouchEnd(item.id, e)}
-                              >
-                                <button
-                                  type="button"
-                                  className="task-check-btn"
-                                  data-task-id={item.id}
-                                  role="checkbox"
-                                  aria-checked={item.done}
-                                  aria-label={markdownToPreviewText(item.text)}
-                                  data-task-status={item.status ?? (item.done ? 'done' : 'todo')}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    void handleToggleTask(item.id);
-                                  }}
-                                  {...statusLongPress.bind(item.id)}
-                                  onContextMenu={(e) => {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    if (statusLongPress.justFired()) return;
-                                    setStatusMenu({
-                                      taskId: item.id,
-                                      anchor: { x: e.clientX, y: e.clientY },
-                                    });
-                                  }}
-                                >
-                                  <span
-                                    className={`task-box ${
-                                      item.done
-                                        ? 'task-box--done'
-                                        : item.status === 'doing' ||
-                                            item.status === 'waiting' ||
-                                            item.status === 'cancelled'
-                                          ? `task-state--${item.status}`
-                                          : ''
-                                    }`.trim()}
-                                  >
-                                    {item.done ? <Check size={12} strokeWidth={2.5} /> : null}
-                                  </span>
-                                </button>
-
-                                <div className="task-row__main">
-                                  <div
-                                    className={`task-row__text ${item.done ? 'task-row__text--done' : ''}`.trim()}
-                                    data-testid={`task-row-text-${item.id}`}
-                                  >
-                                    <InlineMarkdown
-                                      text={stripRenderedTags(item.text, item.tags)}
-                                      onOpenLink={(title) =>
-                                        void followLink(title, { fromPageId: item.pageId })
-                                      }
-                                      onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
-                                    />
-                                  </div>
-
-                                  <div className="task-row__chips">
-                                    {item.clockRunning ? (
-                                      <Chip
-                                        kind="accent"
-                                        className="task-clock-chip voice-meta"
-                                        icon={<Timer size={12} />}
-                                        data-testid={`task-clock-badge-${item.id}`}
-                                        aria-label={t('tasksClockRunningAria', {
-                                          elapsed: formatDurationShort(displayClockSec),
-                                        })}
-                                      >
-                                        {formatDurationShort(displayClockSec)}
-                                      </Chip>
-                                    ) : null}
-
-                                    {item.dueLabel ? (
-                                      <Chip
-                                        kind={
-                                          item.overdue && !item.done
-                                            ? 'overdue'
-                                            : item.done
-                                              ? 'done'
-                                              : 'due'
-                                        }
-                                        icon={
-                                          item.overdue && !item.done ? (
-                                            <AlertCircle size={12} />
-                                          ) : (
-                                            <Calendar size={12} />
-                                          )
-                                        }
-                                      >
-                                        {item.dueLabel}
-                                      </Chip>
-                                    ) : null}
-
-                                    {item.reminderLabel ? (
-                                      <Chip kind="reminder" icon={<AlarmClock size={12} />}>
-                                        <span className="voice-meta">
-                                          {item.reminderAlarm
-                                            ? `! ${item.reminderLabel}`
-                                            : item.reminderLabel}
-                                        </span>
-                                      </Chip>
-                                    ) : null}
-
-                                    {item.recurrenceLabel ? (
-                                      <Chip kind="recurrence" icon={<Repeat size={12} />}>
-                                        {item.recurrenceLabel}
-                                      </Chip>
-                                    ) : null}
-
-                                    {item.priority ? renderPriorityChip(item.priority) : null}
-
-                                    <TaskDependencyChips task={item} onOpenDependency={openDependency} />
-
-                                    {item.tags.map((tag) => (
-                                      <span role="presentation" key={tag} onClick={(e) => e.stopPropagation()}>
-                                        <Chip
-                                          kind="tag"
-                                          onClick={() => void navigate({ destination: 'tags', tag })}
-                                        >
-                                          #{tag}
-                                        </Chip>
-                                      </span>
-                                    ))}
-
-                                    <button
-                                      type="button"
-                                      className="voice-meta"
-                                      style={{ fontSize: 11, color: 'var(--brulion-fg-faint)' }}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        void openPage(item.pageId);
-                                      }}
-                                    >
-                                      {item.pageTitle}
-                                    </button>
-                                  </div>
-                                </div>
-
-                                <div
-                                  role="presentation"
-                                  className="task-row__actions"
-                                  data-testid={`task-row-actions-${item.id}`}
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  {!item.done && item.section !== 'tomorrow' ? (
-                                    <button
-                                      type="button"
-                                      className="task-row__action"
-                                      title={t('tasksActionTomorrow')}
-                                      aria-label={t('tasksActionTomorrow')}
-                                      data-testid={`task-row-tomorrow-${item.id}`}
-                                      onClick={() => void handleMoveToTomorrow(item)}
-                                    >
-                                      <Calendar size={14} />
-                                    </button>
-                                  ) : null}
-                                  <button
-                                    type="button"
-                                    className="task-row__action"
-                                    title={t('tasksActionSchedule')}
-                                    aria-label={t('tasksActionSchedule')}
-                                    data-testid={`task-row-schedule-${item.id}`}
-                                    onClick={() => {
-                                      setSelectedTaskId(item.id);
-                                      setPopoverDateInput(item.dueDate ?? getIsoDateOffset(0));
-                                      setActivePopover('due');
-                                    }}
-                                  >
-                                    <CalendarClock size={14} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className={`task-row__action ${item.clockRunning ? 'task-row__action--running' : ''}`.trim()}
-                                    title={
-                                      item.clockRunning ? t('tasksClockStop') : t('tasksClockStart')
-                                    }
-                                    aria-label={
-                                      item.clockRunning ? t('tasksClockStop') : t('tasksClockStart')
-                                    }
-                                    data-testid={`task-row-clock-${item.id}`}
-                                    onClick={() => void handleToggleClock(item)}
-                                  >
-                                    {item.clockRunning ? <Square size={13} /> : <Play size={13} />}
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })
-                      : null}
+                    {renderSectionHead(section, secId, isCollapsed, isOverdue, isUndatedOnly)}
+                    {!isCollapsed ? section.items.map((item) => renderTaskRow(item)) : null}
                   </section>
                 );
-              })
-            )}
+              });
+            })()}
           </div>
 
           {selectedTask ? (
