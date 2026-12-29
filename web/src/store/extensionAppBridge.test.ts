@@ -158,5 +158,16 @@ describe('brulion.app frontend store bridge', () => {
     expect(extPayload.destination).toBe('extension');
     expect(extPayload.extensionId).toBe('moje-rozszerzenie');
     expect(extPayload.viewId).toBe('pulpit');
+
+    // Partial/uninitialized activePage (e.g. missing id) while on journal must not throw.
+    useAppStore.setState({
+      activeDestination: 'journal',
+      activePage: { title: 'Partial' } as never,
+      todaySummary: { date: '2026-12-29' } as never,
+    });
+    const partialJournalPayload = buildLiveUiStatePayload(useAppStore.getState());
+    expect(partialJournalPayload.destination).toBe('journal');
+    expect(partialJournalPayload.pageId).toBe('');
+    expect(partialJournalPayload.date).toBe('2026-12-29');
   });
 });

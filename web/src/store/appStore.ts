@@ -3020,18 +3020,19 @@ export function buildLiveUiStatePayload(state: AppState): IpcLiveUiStatePayload 
   const sidePanel = narrow
     ? state.mobileInspectorOpen
     : state.inspectorOpen || state.splitPageId !== null;
+  const activePageId = typeof state.activePage?.id === 'string' ? state.activePage.id : '';
   const date =
     state.activeDestination === 'calendar'
-      ? state.selectedCalendarDate
+      ? (state.selectedCalendarDate ?? '')
       : state.activeDestination === 'journal'
-        ? state.activePage?.id.startsWith('journal:')
-          ? state.activePage.id.slice('journal:'.length)
-          : state.todaySummary?.date || state.calendarToday
+        ? activePageId.startsWith('journal:')
+          ? activePageId.slice('journal:'.length)
+          : state.todaySummary?.date || state.calendarToday || ''
         : '';
   return {
-    destination: state.activeDestination,
-    pageId: state.activePage?.id ?? '',
-    pageTitle: state.activePage?.title ?? '',
+    destination: state.activeDestination ?? 'journal',
+    pageId: activePageId,
+    pageTitle: typeof state.activePage?.title === 'string' ? state.activePage.title : '',
     focused: typeof document !== 'undefined' ? document.hasFocus() : true,
     sidePanel,
     width,
