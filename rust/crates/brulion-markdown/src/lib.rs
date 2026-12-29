@@ -92,6 +92,7 @@ pub mod logbook;
 pub mod macros;
 pub mod math;
 pub mod mathrender;
+pub mod mediaembed;
 pub mod notemode;
 pub mod noteoptions;
 pub mod notetags;
@@ -169,6 +170,13 @@ pub use logbook::{
 };
 pub use math::{MathSpan, find_math_spans};
 pub use mathrender::render_math;
+pub use mediaembed::{
+    MediaEmbed, MediaEmbedProvider, MediaEmbedSourceKind, MediaEmbedUrl, is_loom_url,
+    is_media_embed_url, is_soundcloud_url, is_spotify_url, is_vimeo_url, parse_loom_url,
+    parse_media_embed, parse_media_embed_html, parse_media_embed_macro,
+    parse_media_embed_markdown_image, parse_media_embed_url, parse_soundcloud_url,
+    parse_spotify_url, parse_vimeo_url,
+};
 pub use notemode::{
     NOTE_MODE_KEY, NoteModeSource, ResolvedNoteMode, frontmatter_note_mode, heuristic_note_mode,
     note_mode_name, parse_note_mode, resolve_note_mode, set_note_mode_key, with_note_mode_choice,

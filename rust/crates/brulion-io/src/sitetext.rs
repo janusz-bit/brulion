@@ -62,6 +62,12 @@ li.cancelled{text-decoration:line-through}
 .youtube-embed-title{font-weight:600}
 .youtube-embed-meta{color:var(--muted);font-size:.85rem}
 .youtube-embed-foot{display:flex;align-items:center;justify-content:space-between;gap:.75rem;margin-top:.55rem;font-size:.85rem}
+.media-embed{margin:1rem 0;padding:.75rem 1rem;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.media-embed-head{display:flex;align-items:center;gap:.5rem;margin-bottom:.4rem;font-size:.9rem}
+.media-embed-badge{color:var(--muted);font-size:.75rem;font-weight:600;padding:.1rem .4rem;border:1px solid var(--line);border-radius:999px}
+.media-embed-title{font-weight:600}
+.media-embed-meta{color:var(--muted);font-size:.85rem}
+.media-embed-foot{display:flex;align-items:center;justify-content:space-between;gap:.75rem;margin-top:.55rem;font-size:.85rem}
 .backlinks{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line)}
 .backlinks li{margin-bottom:.5rem}
 .excerpt{display:block;color:var(--muted);font-size:.9rem}

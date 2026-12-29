@@ -133,6 +133,23 @@ fn small_tests() {
     assert!(!is_web_picture_target("ftp://x.org/a.png"));
     assert!(!is_web_picture_target("https:///a.png"));
     assert!(!is_web_picture_target("a.png"));
+    assert!(!is_web_picture_target("https://vimeo.com/123456789"));
+    assert!(!is_web_picture_target(
+        "https://player.vimeo.com/video/123456789"
+    ));
+    assert!(!is_web_picture_target(
+        "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"
+    ));
+    assert!(!is_web_picture_target(
+        "https://soundcloud.com/jan-kowalski/moj-utwor"
+    ));
+    assert!(!is_web_picture_target(
+        "https://w.soundcloud.com/player/?url=https%3A%2F%2Fsoundcloud.com%2Fjan-kowalski%2Fmoj-utwor"
+    ));
+    assert!(!is_web_picture_target(
+        "https://www.loom.com/share/e5b8c04bca094dd8a5507925ab887002"
+    ));
+    assert!(is_web_picture_target("https://vimeo.com/logo.png"));
     assert_eq!(media_kind("a/b.PNG"), MediaKind::Image);
     assert_eq!(media_kind("a.mp3"), MediaKind::Audio);
     assert_eq!(media_kind("a.mp4"), MediaKind::Video);

@@ -180,6 +180,46 @@ fn youtube_embeds_are_not_web_pictures() {
     );
 }
 
+#[test]
+fn vimeo_spotify_soundcloud_loom_embeds_are_not_web_pictures() {
+    let urls = [
+        "https://vimeo.com/123456789",
+        "https://player.vimeo.com/video/123456789?dnt=1",
+        "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT",
+        "https://open.spotify.com/intl-pl/episode/4cOdK2wGLETKBW3PvgPWqT",
+        "https://soundcloud.com/jan-kowalski/moj-utwor",
+        "https://soundcloud.com/jan-kowalski/sets/album-zolw",
+        "https://w.soundcloud.com/player/?url=https%3A%2F%2Fsoundcloud.com%2Fjan-kowalski%2Fmoj-utwor",
+        "https://www.loom.com/share/e5b8c04bca094dd8a5507925ab887002",
+        "https://www.loom.com/embed/e5b8c04bca094dd8a5507925ab887002",
+    ];
+    let mut pasted = String::new();
+    for url in urls {
+        assert!(embeds_of(&format!("![Opis]({url})")).is_empty(), "md {url}");
+        assert!(
+            embeds_of(&format!("![[{url}|opis ąćęłńóśźż]]")).is_empty(),
+            "wiki {url}"
+        );
+        pasted.push_str(&format!("![]({url})\n![[{url}|opis ąćęłńóśźż]]\n"));
+    }
+    let empty: &[&str] = &[];
+    assert_eq!(
+        brulion_app_editor::blocktext::pasted_web_pictures(&pasted, empty, empty),
+        Vec::<String>::new()
+    );
+
+    let real_pic = "https://example.com/okladka.png";
+    let with_real = format!("{pasted}![Okładka]({real_pic})\n");
+    let found = embeds_of(&with_real);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].target, real_pic);
+    assert!(found[0].web);
+    assert_eq!(
+        brulion_app_editor::blocktext::pasted_web_pictures(&with_real, empty, &[real_pic]),
+        vec![real_pic.to_owned()]
+    );
+}
+
 /// (name, body, is fence, lang, inner, closed)
 const FENCES: &[(&str, &str, bool, &str, &str, bool)] = &[
     (
