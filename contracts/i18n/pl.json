@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "pl",
-  "keyCount": 6266,
+  "keyCount": 6271,
   "messages": {
     "a11yCopyCode": "Kopiuj kod",
     "a11yDiagramZoomIn": "Powiększ diagram",
@@ -4189,6 +4189,11 @@
     "scanDiscard": "Odrzuć",
     "scanDiscardConfirm": "Odrzucić zeskanowane strony ({count})?",
     "scanDownloadedToast": "Pobrano {name}",
+    "scanDraftClearFailed": "Nie udało się usunąć zapisanego szkicu skanu: {error}",
+    "scanDraftCorrupt": "Zapisany szkic skanu jest uszkodzony i nie udało się go przywrócić",
+    "scanDraftLoadFailed": "Nie udało się wczytać zapisanego szkicu skanu: {error}",
+    "scanDraftRestored": "Przywrócono niezapisany skan",
+    "scanDraftSaveFailed": "Nie udało się zachować szkicu skanu: {error}",
     "scanDropActive": "Puść, aby dodać strony",
     "scanDropHint": "Upuść tu zdjęcia lub skany",
     "scanEmptyPages": "Nie ma jeszcze stron. Zrób zdjęcie albo zaimportuj pierwszą.",
