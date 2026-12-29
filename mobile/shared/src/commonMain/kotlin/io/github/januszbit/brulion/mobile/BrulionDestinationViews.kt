@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
@@ -29,15 +31,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * Modular Compose views for the additional canonical Phase N3 destinations:
+ * Modular interactive Compose views for the additional canonical Phase N3 destinations:
  * `habits`, `gym`, `flashcards`, `canvas`, `bases`, `attachments`, `projects`,
  * `extensions`, `extension`, `pdf`, and `webViewer`.
  */
@@ -50,21 +50,6 @@ internal fun CanonicalDomainDestinationView(
 ) {
     val p = LocalBrulionPalette.current
     val loc = state.locale
-    val payloadKey = when (destination) {
-        MobileDestination.Habits -> "habits"
-        MobileDestination.Flashcards -> "flashcards"
-        MobileDestination.Gym -> "gym"
-        MobileDestination.Canvas -> "canvas"
-        MobileDestination.Bases -> "bases"
-        MobileDestination.Attachments -> "attachments"
-        MobileDestination.Projects -> "projects"
-        MobileDestination.Extensions -> "extensions"
-        MobileDestination.Extension -> "extension"
-        MobileDestination.Pdf -> "pdf"
-        MobileDestination.WebViewer -> "webViewer"
-        else -> destination.id
-    }
-    val payload = state.domainPayloads[payloadKey] ?: "[]"
 
     val manifestTag = when (destination) {
         MobileDestination.Flashcards -> "flashcards-view"
@@ -114,181 +99,217 @@ internal fun CanonicalDomainDestinationView(
             }
         }
 
-        when (destination) {
-            MobileDestination.Extensions -> {
-                item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("nawyki", "silownia", "fiszki", "asystent").forEach { extId ->
-                            Surface(
-                                shape = CircleShape,
-                                color = if (state.activeExtensionId == extId) p.coral else p.layer3,
-                                modifier = Modifier
-                                    .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
-                                    .semantics {
-                                        selected = state.activeExtensionId == extId
-                                        role = Role.Button
-                                    }
-                                    .clickable(role = Role.Button) { controller.selectExtension(extId) },
-                            ) {
-                                Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                                    Text(
-                                        extId,
-                                        color = if (state.activeExtensionId == extId) p.onCoral else p.ink,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            MobileDestination.Extension -> {
-                item {
-                    ActionCard(
-                        title = state.activeExtensionId,
-                        description = BrulionMobileI18n.t(loc, "dest.extension_desc"),
-                        actionLabel = BrulionMobileI18n.t(loc, "dest.extension_action"),
-                        onAction = { controller.runHostCommand("code_pty_spawn", "{}") },
-                    )
-                }
-            }
-            MobileDestination.Canvas -> {
-                item {
-                    ActionCard(
-                        title = BrulionMobileI18n.t(loc, "dest.canvas_title"),
-                        description = BrulionMobileI18n.t(loc, "dest.canvas_desc"),
-                        actionLabel = BrulionMobileI18n.t(loc, "aux.drawing_board"),
-                        onAction = { controller.openAuxiliaryView(MobileAuxiliaryView.DrawingBoard) },
-                    )
-                }
-            }
-            MobileDestination.Pdf -> {
-                item {
-                    DomainInputCard(
-                        label = BrulionMobileI18n.t(loc, "dest.pdf_path_label"),
-                        value = state.pdfViewerPath,
-                        onValueChange = controller::updatePdfViewerPath,
-                        buttonLabel = BrulionMobileI18n.t(loc, "dest.pdf_inspect"),
-                        onSubmit = { controller.refreshDestinationData(MobileDestination.Pdf) },
-                    )
-                }
-                item {
-                    ActionCard(
-                        title = BrulionMobileI18n.t(loc, "dest.pdf_render_title"),
-                        description = BrulionMobileI18n.t(loc, "dest.pdf_render_desc"),
-                        actionLabel = BrulionMobileI18n.t(loc, "dest.pdf_render_action"),
-                        onAction = { controller.renderPdfPage() },
-                    )
-                }
-            }
-            MobileDestination.WebViewer -> {
-                item {
-                    DomainInputCard(
-                        label = BrulionMobileI18n.t(loc, "dest.web_url_label"),
-                        value = state.webViewerUrl,
-                        onValueChange = controller::updateWebViewerUrl,
-                        buttonLabel = BrulionMobileI18n.t(loc, "dest.web_check"),
-                        onSubmit = { controller.checkWebViewerUrl() },
-                    )
-                }
-            }
-            MobileDestination.Projects -> {
-                item {
-                    ActionCard(
-                        title = BrulionMobileI18n.t(loc, "dest.projects_title"),
-                        description = BrulionMobileI18n.t(loc, "dest.projects_desc"),
-                        actionLabel = BrulionMobileI18n.t(loc, "dest.projects_action"),
-                        onAction = { controller.runHostCommand("code_pty_spawn", "{}") },
-                    )
-                }
-            }
-            else -> {}
-        }
-
         item {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
-                    .background(p.layer2)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(BrulionMobileI18n.t(loc, "dest.live_data"), color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
-                val displayText = if (destination == MobileDestination.WebViewer) {
-                    BrulionMobileI18n.t(loc, "dest.web_ready")
-                } else {
-                    payload.ifBlank { "[]" }.take(1200)
+                when (destination) {
+                    MobileDestination.Habits -> HabitsDomainContent(controller = controller, state = state)
+                    MobileDestination.Flashcards -> FlashcardsDomainContent(controller = controller, state = state)
+                    MobileDestination.Gym -> GymDomainContent(controller = controller, state = state)
+                    MobileDestination.Canvas -> {
+                        ActionCard(
+                            title = BrulionMobileI18n.t(loc, "dest.canvas_title"),
+                            description = BrulionMobileI18n.t(loc, "dest.canvas_desc"),
+                            actionLabel = BrulionMobileI18n.t(loc, "aux.drawing_board"),
+                            onAction = { controller.openAuxiliaryView(MobileAuxiliaryView.DrawingBoard) },
+                        )
+                        CanvasDomainContent(controller = controller, state = state)
+                    }
+                    MobileDestination.Bases -> BasesDomainContent(controller = controller, state = state)
+                    MobileDestination.Attachments -> AttachmentsDomainContent(controller = controller, state = state)
+                    MobileDestination.Projects -> {
+                        ActionCard(
+                            title = BrulionMobileI18n.t(loc, "dest.projects_title"),
+                            description = BrulionMobileI18n.t(loc, "dest.projects_desc"),
+                            actionLabel = BrulionMobileI18n.t(loc, "dest.projects_action"),
+                            onAction = { controller.runHostCommand("code_pty_spawn", "{}") },
+                        )
+                        ProjectsDomainContent(state = state)
+                    }
+                    MobileDestination.Extensions -> ExtensionsDomainContent(controller = controller, state = state)
+                    MobileDestination.Extension -> ExtensionDetailContent(controller = controller, state = state)
+                    MobileDestination.Pdf -> {
+                        DomainInputCard(
+                            label = BrulionMobileI18n.t(loc, "dest.pdf_path_label"),
+                            value = state.pdfViewerPath,
+                            onValueChange = controller::updatePdfViewerPath,
+                            buttonLabel = BrulionMobileI18n.t(loc, "dest.pdf_inspect"),
+                            onSubmit = { controller.refreshDestinationData(MobileDestination.Pdf) },
+                        )
+                        PdfDomainContent(state = state)
+                        ActionCard(
+                            title = BrulionMobileI18n.t(loc, "dest.pdf_render_title"),
+                            description = BrulionMobileI18n.t(loc, "dest.pdf_render_desc"),
+                            actionLabel = BrulionMobileI18n.t(loc, "dest.pdf_render_action"),
+                            onAction = { controller.renderPdfPage() },
+                        )
+                    }
+                    MobileDestination.WebViewer -> {
+                        DomainInputCard(
+                            label = BrulionMobileI18n.t(loc, "dest.web_url_label"),
+                            value = state.webViewerUrl,
+                            onValueChange = controller::updateWebViewerUrl,
+                            buttonLabel = BrulionMobileI18n.t(loc, "dest.web_check"),
+                            onSubmit = { controller.checkWebViewerUrl() },
+                        )
+                        DomainEmptyCard(BrulionMobileI18n.t(loc, "dest.web_ready"))
+                    }
+                    else -> DomainEmptyCard(BrulionMobileI18n.t(loc, "common.no_data"))
                 }
-                Text(
-                    text = displayText,
-                    color = p.ink,
-                    style = MaterialTheme.typography.labelSmall,
-                )
             }
         }
     }
 }
 
-/** Interactive FIFO Agent Prompt Queue card rendered inside the `agents` destination. */
+/** Interactive FIFO Agent Prompt Queue card rendered inside the `agents` destination (zero raw JSON). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AgentStreamQueueCard(
     controller: BrulionMobileController,
     state: MobileUiState,
 ) {
     val p = LocalBrulionPalette.current
+    val loc = state.locale
+    val stream = state.agentThreadStream
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
             .background(p.layer2)
             .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("FIFO agent queue (${state.agentThreadId})", color = p.ink, style = MaterialTheme.typography.titleMedium)
-        Box(
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "${BrulionMobileI18n.t(loc, "agents.queue_title")} (${state.agentThreadId})",
+                color = p.ink,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
+            if (stream != null) {
+                val (phaseKey, bg, fg) = when (stream.phase) {
+                    AgentTurnPhaseView.Idle -> Triple("agents.phase_idle", p.layer3, p.inkMuted)
+                    AgentTurnPhaseView.Starting -> Triple("agents.phase_starting", p.violetTint, p.violet)
+                    AgentTurnPhaseView.Streaming -> Triple("agents.phase_streaming", p.violetTint, p.violet)
+                    AgentTurnPhaseView.AwaitingPermission -> Triple("agents.phase_permission", p.amberTint, p.amber)
+                    AgentTurnPhaseView.Canceling -> Triple("agents.phase_canceling", p.amberTint, p.amber)
+                    AgentTurnPhaseView.Errored -> Triple("agents.phase_errored", p.crimsonTint, p.crimsonText)
+                }
+                DomainBadge(BrulionMobileI18n.t(loc, phaseKey), bg, fg)
+            }
+        }
+
+        val promptLabel = BrulionMobileI18n.t(loc, "a11y.agent_prompt_field")
+        DomainTextField(
+            value = state.agentPromptInput,
+            onValueChange = controller::updateAgentPromptInput,
+            placeholder = BrulionMobileI18n.t(loc, "agents.prompt_placeholder"),
+            accessibilityLabel = promptLabel,
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
-                .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusSm))
-                .background(p.layer3)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            contentAlignment = Alignment.CenterStart,
+                .testTag("agent-prompt-input"),
+        )
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val promptLabel = BrulionMobileI18n.t(state.locale, "a11y.agent_prompt_field")
-            BasicTextField(
-                value = state.agentPromptInput,
-                onValueChange = controller::updateAgentPromptInput,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = p.ink),
-                cursorBrush = SolidColor(p.coral),
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("agent-prompt-input")
-                    .semantics { contentDescription = promptLabel },
-                decorationBox = { inner ->
-                    if (state.agentPromptInput.isEmpty()) {
-                        Text("Queue prompt…", color = p.inkFaint, style = MaterialTheme.typography.bodyMedium)
-                    }
-                    inner()
-                },
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CompactActionButton(label = "Start / queue", primary = true) {
+            CompactActionButton(
+                label = BrulionMobileI18n.t(loc, "agents.start_queue"),
+                primary = true,
+                modifier = Modifier.testTag("agent-queue-start"),
+            ) {
                 controller.startOrQueueAgentPrompt()
             }
-            CompactActionButton(label = "Finish turn", primary = false) {
+            CompactActionButton(
+                label = BrulionMobileI18n.t(loc, "agents.finish_turn"),
+                primary = false,
+                modifier = Modifier.testTag("agent-queue-finish"),
+            ) {
                 controller.finishAgentTurn()
             }
+            CompactActionButton(
+                label = BrulionMobileI18n.t(loc, "agents.cancel_turn"),
+                primary = false,
+                modifier = Modifier.testTag("agent-queue-cancel"),
+            ) {
+                controller.cancelAgentTurn()
+            }
         }
-        if (state.agentThreadSnapshotJson != "{}") {
-            Text(
-                text = state.agentThreadSnapshotJson.take(400),
-                color = p.inkMuted,
-                style = MaterialTheme.typography.labelSmall,
-            )
+
+        if (stream != null) {
+            if (stream.lastError.isNotBlank()) {
+                DomainErrorCard(stream.lastError)
+            }
+            if (stream.activePrompt.isNotBlank()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusSm))
+                        .background(p.layer3)
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(BrulionMobileI18n.t(loc, "agents.active_prompt"), color = p.inkMuted, style = MaterialTheme.typography.labelSmall)
+                    Text(stream.activePrompt, color = p.ink, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            if (stream.streamedText.isNotBlank()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusSm))
+                        .background(p.layer3)
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(BrulionMobileI18n.t(loc, "agents.streamed_response"), color = p.inkMuted, style = MaterialTheme.typography.labelSmall)
+                    Text(stream.streamedText, color = p.ink, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            if (stream.pendingPermissionSummary.isNotBlank()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusSm))
+                        .background(p.amberTint)
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(BrulionMobileI18n.t(loc, "agents.permission_pending"), color = p.amber, style = MaterialTheme.typography.labelSmall)
+                    Text(stream.pendingPermissionSummary, color = p.ink, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            if (stream.queue.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "${BrulionMobileI18n.t(loc, "agents.queued_prompts")} (${stream.queue.size})",
+                        color = p.inkMuted,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    stream.queue.forEachIndexed { idx, item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusSm))
+                                .background(p.layer3)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("#${idx + 1}", color = p.violet, style = MaterialTheme.typography.labelSmall)
+                            Text(item.text, color = p.ink, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -330,14 +351,19 @@ internal fun HostStatusBannerCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Text(
-                text = BrulionMobileI18n.t(locale, "common.dismiss"),
-                color = fg,
-                style = MaterialTheme.typography.labelSmall,
+            Box(
                 modifier = Modifier
-                    .clickable(role = Role.Button, onClick = onDismiss)
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-            )
+                    .defaultMinSize(minWidth = BrulionMobileMetrics.MinTouchTarget, minHeight = BrulionMobileMetrics.MinTouchTarget)
+                    .clickable(role = Role.Button, onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = BrulionMobileI18n.t(locale, "common.dismiss"),
+                    color = fg,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 6.dp),
+                )
+            }
         }
         Text(text = banner.message, color = p.ink, style = MaterialTheme.typography.bodyMedium)
     }
@@ -456,13 +482,14 @@ private fun DomainInputCard(
 internal fun CompactActionButton(
     label: String,
     primary: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val p = LocalBrulionPalette.current
     Surface(
         shape = RoundedCornerShape(BrulionMobileMetrics.RadiusSm),
         color = if (primary) p.coral else p.layer3,
-        modifier = Modifier
+        modifier = modifier
             .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
             .clickable(role = Role.Button, onClick = onClick),
     ) {

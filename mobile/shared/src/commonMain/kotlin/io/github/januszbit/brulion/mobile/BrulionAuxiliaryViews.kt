@@ -5,15 +5,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -371,6 +372,7 @@ private fun ScanViewBody(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BackupsViewBody(
     controller: BrulionMobileController,
@@ -384,30 +386,96 @@ private fun BackupsViewBody(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CompactActionButton(label = BrulionMobileI18n.t(loc, "backups.create"), primary = true) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CompactActionButton(
+                label = BrulionMobileI18n.t(loc, "backups.create"),
+                primary = true,
+                modifier = Modifier.testTag("backups-create-button"),
+            ) {
                 controller.createBackup()
             }
-            CompactActionButton(label = BrulionMobileI18n.t(loc, "common.refresh"), primary = false) {
+            CompactActionButton(
+                label = BrulionMobileI18n.t(loc, "common.refresh"),
+                primary = false,
+                modifier = Modifier.testTag("backups-refresh-button"),
+            ) {
                 controller.refreshBackups()
             }
         }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
-                .background(p.layer2)
-                .padding(12.dp),
-        ) {
-            Text(
-                state.backupSummaryJson.ifBlank { "[]" }.take(1200),
-                color = p.ink,
-                style = MaterialTheme.typography.labelSmall,
-            )
+        if (state.backupsError.isNotBlank()) {
+            DomainErrorCard(state.backupsError)
+        }
+        if (state.backups.isEmpty()) {
+            DomainEmptyCard(BrulionMobileI18n.t(loc, "backups.empty"))
+            return@Column
+        }
+        state.backups.forEachIndexed { idx, bkp ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
+                    .background(p.layer2)
+                    .padding(14.dp)
+                    .testTag("backup-card-$idx"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = bkp.id,
+                        color = p.ink,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    DomainBadge(
+                        text = BrulionFormatters.byteSize(bkp.totalBytes),
+                        background = p.layer3,
+                        foreground = p.linkBlue,
+                    )
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    DomainBadge(
+                        text = BrulionMobileI18n.tp(loc, "notes", bkp.noteCount),
+                        background = p.greenTint,
+                        foreground = p.green,
+                    )
+                    if (bkp.createdAt.isNotBlank()) {
+                        DomainBadge(
+                            text = "${BrulionMobileI18n.t(loc, "backups.created")}: ${BrulionFormatters.shortTimestamp(bkp.createdAt)}",
+                            background = p.layer3,
+                            foreground = p.inkMuted,
+                        )
+                    }
+                }
+                if (bkp.manifestChecksum.isNotBlank()) {
+                    Text(
+                        text = "${BrulionMobileI18n.t(loc, "backups.checksum")}: ${bkp.manifestChecksum.take(12)}",
+                        color = p.inkFaint,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+                CompactActionButton(
+                    label = BrulionMobileI18n.t(loc, "backups.restore"),
+                    primary = false,
+                    modifier = Modifier.testTag("backup-restore-$idx"),
+                ) {
+                    controller.restoreBackup(bkp.id)
+                }
+            }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LogsViewBody(
     controller: BrulionMobileController,
@@ -415,37 +483,115 @@ private fun LogsViewBody(
 ) {
     val p = LocalBrulionPalette.current
     val loc = state.locale
+    val filtered = state.diagnosticLogs.filter { it.matches(state.logLevelFilter) }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CompactActionButton(label = BrulionMobileI18n.t(loc, "logs.refresh"), primary = true) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CompactActionButton(
+                label = BrulionMobileI18n.t(loc, "logs.refresh"),
+                primary = true,
+                modifier = Modifier.testTag("logs-refresh-button"),
+            ) {
                 controller.refreshLogs()
             }
-            CompactActionButton(label = BrulionMobileI18n.t(loc, "logs.clear"), primary = false) {
+            CompactActionButton(
+                label = BrulionMobileI18n.t(loc, "logs.clear"),
+                primary = false,
+                modifier = Modifier.testTag("logs-clear-button"),
+            ) {
                 controller.clearLogs()
             }
         }
-        Spacer(Modifier.height(2.dp))
-        Box(
+
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
-                .background(p.layer2)
-                .padding(12.dp),
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(
-                text = if (state.diagnosticLogsJson == "[]" || state.diagnosticLogsJson.isBlank()) {
-                    BrulionMobileI18n.t(loc, "logs.empty")
-                } else {
-                    state.diagnosticLogsJson.take(1500)
-                },
-                color = p.ink,
-                style = MaterialTheme.typography.labelSmall,
-            )
+            LogLevelFilter.entries.forEach { filter ->
+                val isSelected = state.logLevelFilter == filter
+                Surface(
+                    shape = CircleShape,
+                    color = if (isSelected) p.coral else p.layer2,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
+                        .testTag("logs-filter-${filter.id}")
+                        .semantics {
+                            selected = isSelected
+                            role = Role.Tab
+                        }
+                        .clickable(role = Role.Tab) { controller.selectLogLevelFilter(filter) },
+                ) {
+                    Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = BrulionMobileI18n.t(loc, "logs.filter_${filter.id}"),
+                            color = if (isSelected) p.onCoral else p.inkMuted,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (state.logsError.isNotBlank()) {
+            DomainErrorCard(state.logsError)
+        }
+
+        if (state.diagnosticLogs.isEmpty()) {
+            DomainEmptyCard(BrulionMobileI18n.t(loc, "logs.empty"))
+            return@Column
+        }
+        if (filtered.isEmpty()) {
+            DomainEmptyCard(BrulionMobileI18n.t(loc, "logs.empty_filtered"))
+            return@Column
+        }
+
+        filtered.forEachIndexed { idx, entry ->
+            val (levelBg, levelFg) = when (entry.levelNormalized) {
+                "error" -> p.crimsonTint to p.crimsonText
+                "warn" -> p.amberTint to p.amber
+                "debug" -> p.layer3 to p.inkMuted
+                else -> p.layer3 to p.linkBlue
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
+                    .background(p.layer2)
+                    .padding(12.dp)
+                    .testTag("log-entry-$idx"),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    DomainBadge(entry.levelNormalized.uppercase(), levelBg, levelFg)
+                    DomainBadge(entry.source, p.violetTint, p.violet)
+                    Text(
+                        text = "#${entry.seq}",
+                        color = p.inkFaint,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+                Text(
+                    text = entry.message,
+                    color = p.ink,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
         }
     }
 }
