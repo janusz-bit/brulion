@@ -861,19 +861,19 @@ if (!string.IsNullOrWhiteSpace(rustFfiEnv))
         blockedReq.Status == BrulionStatus.RpcError && blockedReq.ExtractErrorCode() == "ssrf_blocked",
         $"Loopback TLS request must be blocked before opening socket: {blockedReq}");
 
-    // Honest structured errors for unattached runtimes and unknown host effect kind
-    foreach (string unattachedKind in new[]
+    // Honest structured errors for missing-op live runtimes, delegate_rust_ffi, and unknown host effect kind
+    foreach ((string effectKind, string expectedCode) in new[]
     {
-        "host_pty_required",
-        "host_stt_runtime_required",
-        "host_llm_provider_required",
-        "delegate_rust_ffi",
+        ("host_pty_required", "invalid_payload"),
+        ("host_stt_runtime_required", "invalid_payload"),
+        ("host_llm_provider_required", "invalid_payload"),
+        ("delegate_rust_ffi", "delegate_rust_ffi"),
     })
     {
-        BrulionRpcResponse honestErr = hybridVmLive.CallHostEffect(unattachedKind, "{}");
+        BrulionRpcResponse honestErr = hybridVmLive.CallHostEffect(effectKind, "{}");
         Require(
-            honestErr.Status == BrulionStatus.RpcError && honestErr.ExtractErrorCode() == unattachedKind,
-            $"Expected honest '{unattachedKind}' error: {honestErr}");
+            honestErr.Status == BrulionStatus.RpcError && honestErr.ExtractErrorCode() == expectedCode,
+            $"Expected honest '{expectedCode}' error for '{effectKind}': {honestErr}");
     }
     BrulionRpcResponse unknownEffect = hybridVmLive.CallHostEffect("nonexistent_effect_xyz", "{}");
     Require(
