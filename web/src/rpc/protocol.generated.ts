@@ -2781,7 +2781,11 @@ export interface GymPlanDto {
 export interface GymPlanExerciseDto {
   name: string;
   progressionStep: number;
+  sets?: GymSetDto[];
+  setsSummary?: string;
   suggestedWeight?: number;
+  targetDistanceKm?: number;
+  targetDurationSec?: number;
   targetReps: number;
   targetSets: number;
 }

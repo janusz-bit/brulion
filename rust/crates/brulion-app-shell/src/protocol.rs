@@ -6893,6 +6893,14 @@ pub struct GymPlanExerciseDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suggested_weight: Option<f64>,
     pub progression_step: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_duration_sec: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_distance_km: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sets: Vec<GymSetDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sets_summary: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

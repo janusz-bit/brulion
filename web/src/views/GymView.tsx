@@ -24,6 +24,8 @@ import {
   type GymExerciseEntryDto,
   type GymExerciseFacetDto,
   type GymExerciseItemDto,
+  type GymPlanExerciseDto,
+  type GymSetDto,
   type GymUnit,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -86,6 +88,111 @@ function localTodayIso(): string {
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+function fmtDurationSec(sec: number): string {
+  if (sec >= 120 && sec % 60 === 0) return `${sec / 60} min`;
+  return `${Math.round(sec)} s`;
+}
+
+function fmtClockSec(sec: number): string {
+  const whole = Math.max(0, Math.round(sec));
+  const h = Math.floor(whole / 3600);
+  const m = Math.floor((whole % 3600) / 60);
+  const s = whole % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+    : `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function fmtDistanceKm(km: number): string {
+  return km < 1 ? `${Number((km * 1000).toFixed(2))} m` : `${Number(km.toFixed(2))} km`;
+}
+
+function samePlanSetGroup(a: GymSetDto, b: GymSetDto): boolean {
+  const sameLoad =
+    a.bodyweight === b.bodyweight &&
+    (a.weight ?? null) === (b.weight ?? null) &&
+    (a.rpe ?? null) === (b.rpe ?? null);
+  if (!sameLoad) return false;
+  if (a.distanceKm != null || b.distanceKm != null) {
+    return a.distanceKm === b.distanceKm && (a.durationSec ?? null) === (b.durationSec ?? null);
+  }
+  if (a.reps != null || b.reps != null) {
+    return (
+      a.reps != null && b.reps != null && a.durationSec == null && b.durationSec == null
+    );
+  }
+  return a.durationSec === b.durationSec;
+}
+
+function formatPlanSetGroup(group: GymSetDto[], unit: GymUnit): string {
+  const first = group[0]!;
+  const load = first.bodyweight
+    ? first.weight != null && Math.abs(first.weight) > 0.01
+      ? `BW${first.weight > 0 ? '+' : ''}${fmtNum(first.weight)} ${unit}`
+      : 'BW'
+    : first.weight != null && first.weight > 0
+      ? `${fmtNum(first.weight)} ${unit}`
+      : '';
+  const parts: string[] = [];
+  if (first.distanceKm != null && first.distanceKm > 0) {
+    let d = fmtDistanceKm(first.distanceKm);
+    if (first.durationSec != null && first.durationSec > 0) {
+      d += ` ${fmtClockSec(first.durationSec)}`;
+    }
+    if (group.length > 1) d = `${group.length}×${d}`;
+    if (load) parts.push(load);
+    parts.push(d);
+  } else if (first.reps != null) {
+    if (load) parts.push(load);
+    const allSame = group.every((s) => s.reps === first.reps);
+    if (allSame && group.length > 1) {
+      parts.push(`${group.length}×${first.reps}`);
+    } else {
+      parts.push(`× ${group.map((s) => s.reps ?? 0).join(', ')}`);
+    }
+  } else if (first.durationSec != null && first.durationSec > 0) {
+    const d = fmtDurationSec(first.durationSec);
+    if (load) parts.push(load);
+    parts.push(group.length > 1 ? `${group.length}×${d}` : d);
+  }
+  if (first.rpe != null) parts.push(`@${fmtNum(first.rpe)}`);
+  return parts.join(' ');
+}
+
+export function formatGymPlanExerciseMeta(ex: GymPlanExerciseDto, unit: GymUnit): string {
+  if (ex.setsSummary?.trim()) {
+    return ex.setsSummary.trim();
+  }
+  if (ex.sets && ex.sets.length > 0) {
+    const groups: string[] = [];
+    let start = 0;
+    while (start < ex.sets.length) {
+      let end = start + 1;
+      while (end < ex.sets.length && samePlanSetGroup(ex.sets[start]!, ex.sets[end]!)) {
+        end += 1;
+      }
+      const formatted = formatPlanSetGroup(ex.sets.slice(start, end), unit);
+      if (formatted) groups.push(formatted);
+      start = end;
+    }
+    if (groups.length > 0) return groups.join('; ');
+  }
+  if (ex.targetDistanceKm != null && ex.targetDistanceKm > 0) {
+    let d = fmtDistanceKm(ex.targetDistanceKm);
+    if (ex.targetDurationSec != null && ex.targetDurationSec > 0) {
+      d += ` ${fmtClockSec(ex.targetDurationSec)}`;
+    }
+    return ex.targetSets > 1 ? `${ex.targetSets}×${d}` : d;
+  }
+  if (ex.targetDurationSec != null && ex.targetDurationSec > 0) {
+    const d = fmtDurationSec(ex.targetDurationSec);
+    return ex.targetSets > 1 ? `${ex.targetSets}×${d}` : d;
+  }
+  return `${ex.targetSets} × ${ex.targetReps}${
+    ex.suggestedWeight != null ? ` · ${fmtNum(ex.suggestedWeight)} ${unit}` : ''
+  }`;
 }
 
 export interface LocalSetRow {
@@ -1276,15 +1383,12 @@ export function GymView() {
 
                             {expanded ? (
                               <div className="gym-plan__exercises">
-                                {plan.exercises.map((ex) => (
-                                  <div key={ex.name} className="gym-plan__ex-row">
+                                {plan.exercises.map((ex, idx) => (
+                                  <div key={`${ex.name}-${idx}`} className="gym-plan__ex-row">
                                     <span>
                                       {ex.name} ·{' '}
                                       <span className="voice-meta">
-                                        {ex.targetSets} × {ex.targetReps}
-                                        {ex.suggestedWeight != null
-                                          ? ` · ${fmtNum(ex.suggestedWeight)} ${activeUnit}`
-                                          : ''}
+                                        {formatGymPlanExerciseMeta(ex, activeUnit)}
                                       </span>
                                     </span>
                                     {ex.progressionStep > 0 && ex.suggestedWeight != null ? (
