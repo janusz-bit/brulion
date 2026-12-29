@@ -54,7 +54,4 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zbus 5 under Tauri plugins (notification, opener, single-instance); merged into zbus 6" },
     { id = "RUSTSEC-2026-0371", reason = "zbus 5 under Tauri plugins (notification, opener, single-instance); merged into zbus 6" },
     { id = "RUSTSEC-2026-0372", reason = "zbus 5 under Tauri plugins (notification, opener, single-instance); merged into zbus 6" },
-    # zbus 5.19.1 under the same three Tauri plugins (`zbus` 6 copy already upgraded to 6.9.0;
-    # RUSTSEC-2026-0724 is fixed only in zbus >= 6.9.0 and no zbus-6 release of those plugins exists yet).
-    { id = "RUSTSEC-2026-0724", reason = "zbus 5 under Tauri plugins (notification, opener, single-instance); zbus 6 copy upgraded to 6.9.0, no upstream plugin fix yet" },
 ]
