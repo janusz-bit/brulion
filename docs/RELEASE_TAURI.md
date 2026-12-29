@@ -38,7 +38,7 @@ All other workflows under `.github/workflows/` verify code, packages, metadata, 
 | `.github/workflows/clipper.yml` | Web Clipper browser extension (`clipper/` unit tests, `tests/scripts/tst_clipper_pack.sh`, and Chromium E2E with `brulion-cli` in English, Polish, and German via `scripts/web-test.sh --clipper`) |
 | `.github/workflows/android-e2e.yml` | Real Tauri Android app on an API 34 `x86_64` emulator (`tests/android/` over adb + CDP; nightly, `workflow_dispatch`, PRs labelled `e2e-android`; [docs/TAURI.md](TAURI.md#android-end-to-end-tests)) |
 | `.github/workflows/fastlane-metadata.yml` | `scripts/check-fastlane-metadata.sh`, `tests/scripts/tst_check_fastlane_metadata.sh` against `fastlane/metadata/android/`, and `tests/scripts/tst_android_new_keystore.sh` (`scripts/android-new-keystore.sh` + store doc links/paths) |
-| `.github/workflows/nix-rust.yml` | Nix `pre-commit` (`nixfmt`, `statix`, `deadnix`, `gitleaks`), `nix flake check --no-build`, `.#brulion-cli`, `.#brulion`, and `.#checks.x86_64-linux.nixos-module`; the KVM NixOS VM tests `.#checks.x86_64-linux.{web-vm,acp-vm}` (also nightly) |
+| `.github/workflows/nix-rust.yml` | Nix `pre-commit` (`nixfmt`, `statix`, `deadnix`, `gitleaks`), `nix flake check --no-build` (evaluating `.#brulion`, `.#brulion-gtk4` / `.#brulion-native`, `.#blood-toolchain`, `.#brulion-cli`), `.#blood-toolchain`, `.#brulion-cli`, `.#brulion`, and `.#checks.x86_64-linux.nixos-module` (including `programs.brulion.package = pkgs.brulion-gtk4`); the KVM NixOS VM tests `.#checks.x86_64-linux.{web-vm,acp-vm}` (also nightly) |
 | `.github/workflows/integration-sync.yml` | Real Radicale (CalDAV) and two-instance Syncthing conflict integration tests (`scripts/caldav-radicale-test.sh`, `scripts/syncthing-conflict-test.sh`) |
 
 `ubuntu-24.04-arm` runners (used for Linux `aarch64` desktop packages and `brulion-cli`) are free for
@@ -243,9 +243,10 @@ synchronized across all **6 manifests, 5 lockfiles, and 1 F-Droid recipe** (12 f
 | 7 | `packaging/fdroid/io.github.januszbit.brulion.yml` | — | latest `Builds` entry (`versionName`, `versionCode`, `commit`), `CurrentVersion` / `CurrentVersionCode`, plus prebuild Rust toolchain (matching `src-tauri/rust-toolchain.toml`) and Android SDK platform/build-tools (matching `src-tauri/plugins/brulion-android/android/build.gradle.kts`) |
 
 Nix packages read their versions automatically from `src-tauri/tauri.conf.json`
-(`nix/packages/tauri.nix`) and `rust/Cargo.toml` (`nix/packages/cli-rs.nix`), and
-`nix/packages/tauri-npm-deps.nix` normalizes the root version in `web/package-lock.json` to
-`"0.0.0"`, so routine version bumps require no manual Nix edits.
+(`nix/packages/tauri.nix`) and `rust/Cargo.toml` (`nix/packages/cli-rs.nix` and
+`nix/packages/native-gtk4.nix`, exported as `.#brulion-gtk4` / `.#brulion-native` alongside the
+default Tauri v2 `.#brulion`), and `nix/packages/tauri-npm-deps.nix` normalizes the root version
+in `web/package-lock.json` to `"0.0.0"`, so routine version bumps require no manual Nix edits.
 
 Common commands:
 

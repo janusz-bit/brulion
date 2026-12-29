@@ -20,10 +20,11 @@ on:
       - flake.lock
       - .gitleaks.toml
       - nix/**
-      # The Nix packages vendor these lockfiles (nix/packages/{cli-rs,tauri,tauri-npm-deps}.nix).
+      # The Nix packages vendor these lockfiles (nix/packages/{cli-rs,tauri,tauri-npm-deps,native-gtk4}.nix).
       - rust/Cargo.lock
       - src-tauri/Cargo.lock
       - web/package-lock.json
+      - blood/package.lock
       - scripts/update-nix-npm-hash.sh
       - tests/scripts/tst_android_sign.sh
       - tests/scripts/fdroid-fixture-apk.py
@@ -38,10 +39,11 @@ on:
       - flake.lock
       - .gitleaks.toml
       - nix/**
-      # The Nix packages vendor these lockfiles (nix/packages/{cli-rs,tauri,tauri-npm-deps}.nix).
+      # The Nix packages vendor these lockfiles (nix/packages/{cli-rs,tauri,tauri-npm-deps,native-gtk4}.nix).
       - rust/Cargo.lock
       - src-tauri/Cargo.lock
       - web/package-lock.json
+      - blood/package.lock
       - scripts/update-nix-npm-hash.sh
       - tests/scripts/tst_android_sign.sh
       - tests/scripts/fdroid-fixture-apk.py
@@ -127,6 +129,9 @@ jobs:
         run: |
           bash -n tests/scripts/tst_android_sign.sh
           bash tests/scripts/tst_android_sign.sh
+
+      - name: Build and verify pinned Blood toolchain (.#blood-toolchain)
+        run: nix build -L --no-link --print-out-paths .#blood-toolchain
 
       - name: Build and verify pure-Rust brulion-cli
         run: nix build -L --no-link --print-out-paths .#brulion-cli

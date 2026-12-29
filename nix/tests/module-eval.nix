@@ -17,11 +17,17 @@
   pkgs,
   lib,
   nixpkgs,
+  flake,
   module,
 }:
 
 let
   inherit (pkgs.stdenv.hostPlatform) system;
+  flakePkgs = flake.packages.${system};
+  overlaidPkgs = import nixpkgs {
+    inherit system;
+    overlays = [ flake.overlays.default ];
+  };
 
   fakeWebBuild = pkgs.callPackage ./fake-web-build.nix { };
 
@@ -57,6 +63,30 @@ let
 
   main = evalSystem { services.brulion-web.package = fakeWebBuild; };
 
+  # Native Linux GTK4 / Libadwaita desktop shell selected via overlays.default (`pkgs.brulion-gtk4`).
+  gtk4System = nixpkgs.lib.nixosSystem {
+    modules = [
+      module
+      {
+        nixpkgs = {
+          hostPlatform = system;
+          overlays = [ flake.overlays.default ];
+        };
+        boot.loader.grub.enable = false;
+        fileSystems."/" = {
+          device = "/dev/vda";
+          fsType = "ext4";
+        };
+        system.stateVersion = lib.trivial.release;
+        programs.brulion = {
+          enable = true;
+          package = overlaidPkgs.brulion-gtk4;
+          autostart = true;
+        };
+      }
+    ];
+  };
+
   fromRelease = evalSystem {
     services.brulion-web = {
       release = {
@@ -86,6 +116,18 @@ let
   withoutPackage = evalSystem { };
   failedAssertions = lib.filter (a: !a.assertion) withoutPackage.config.assertions;
 
+  # Stand-in package matching brulion-gtk4's passthru.autostartArgs so desktop-file-validate
+  # verifies the generated autostart .desktop without forcing nixos-module to compile brulion-gtk4.
+  fakeGtk4 = (pkgs.writeShellScriptBin "brulion" "exit 0").overrideAttrs (_: {
+    passthru.autostartArgs = [ ];
+  });
+  gtk4AutostartCheck = evalSystem {
+    services.brulion-web.package = fakeWebBuild;
+    programs.brulion = {
+      package = lib.mkForce fakeGtk4;
+      cliPackage = lib.mkForce fakeCli;
+    };
+  };
   # The remote MCP server, with a stand-in package (evaluation only: nothing is compiled).
   fakeCli = pkgs.writeShellScriptBin "brulion-cli" "exit 0";
   mcpSystem =
@@ -221,9 +263,49 @@ assert lib.assertMsg (
   !lib.elem pkgs.nginxModules.brotli fromRelease.config.services.nginx.additionalModules
 ) "brotli = false must not add the brotli module";
 
+# Native Linux GTK4 / Libadwaita package exports and overlay parity (keeping Tauri v2 default).
+assert lib.assertMsg (
+  flakePkgs ? brulion
+  && flakePkgs ? default
+  && flakePkgs.default == flakePkgs.brulion
+  && flakePkgs.brulion.pname == "brulion-tauri"
+) "packages.<system>.default must remain brulion (Tauri v2) until cutover completes";
+assert lib.assertMsg (flakePkgs ? blood-toolchain) "packages.<system> must export blood-toolchain";
+assert lib.assertMsg (
+  flakePkgs ? brulion-gtk4 && flakePkgs ? brulion-native
+) "packages.<system> must export brulion-gtk4 and brulion-native";
+assert lib.assertMsg (
+  flakePkgs.brulion-native == flakePkgs.brulion-gtk4
+) "packages.<system>.brulion-native must alias brulion-gtk4";
+assert lib.assertMsg (
+  (flakePkgs.brulion-gtk4.meta.mainProgram or null) == "brulion"
+) "brulion-gtk4 must declare meta.mainProgram = \"brulion\" for programs.brulion compatibility";
+assert lib.assertMsg (
+  overlaidPkgs ? brulion-gtk4
+  && overlaidPkgs ? brulion-native
+  && overlaidPkgs.brulion-native == overlaidPkgs.brulion-gtk4
+  && overlaidPkgs.brulion.pname == "brulion-tauri"
+) "overlays.default must export brulion-gtk4 and brulion-native alongside Tauri v2 brulion";
+
 pkgs.runCommand "brulion-nixos-module"
   {
     toplevel = builtins.unsafeDiscardStringContext main.config.system.build.toplevel.drvPath;
+    gtk4Toplevel = builtins.unsafeDiscardStringContext gtk4System.config.system.build.toplevel.drvPath;
+    gtk4AutostartText =
+      builtins.unsafeDiscardStringContext
+        gtk4System.config.environment.etc."xdg/autostart/io.github.januszbit.brulion.desktop".source.text;
+    gtk4AutostartValidated =
+      gtk4AutostartCheck.config.environment.etc."xdg/autostart/io.github.januszbit.brulion.desktop".source;
+    gtk4HasPackage = lib.boolToString (
+      lib.elem gtk4System.config.programs.brulion.package gtk4System.config.environment.systemPackages
+    );
+    gtk4PackageName = gtk4System.config.programs.brulion.package.pname;
+    gtk4HasCliPackage = lib.boolToString (
+      lib.elem gtk4System.config.programs.brulion.cliPackage gtk4System.config.environment.systemPackages
+    );
+    gtk4ChromiumHost =
+      builtins.unsafeDiscardStringContext
+        gtk4System.config.environment.etc."chromium/native-messaging-hosts/io.github.januszbit.brulion.json".source;
     releaseToplevel = builtins.unsafeDiscardStringContext fromRelease.config.system.build.toplevel.drvPath;
     nginxConf = main.config.environment.etc."nginx/nginx.conf".source;
     nextcloudFrameConf = framedByNextcloud.config.environment.etc."nginx/nginx.conf".source;
@@ -262,9 +344,21 @@ pkgs.runCommand "brulion-nixos-module"
   }
   ''
     echo "system: $toplevel"
+    echo "system with native GTK4 shell (pkgs.brulion-gtk4): $gtk4Toplevel"
     echo "system with a release under /notatki/: $releaseToplevel"
     fail() { echo "error: $*" >&2; exit 1; }
     expect() { grep -qF -- "$1" "$nginxConf" || fail "nginx.conf has no '$1'"; }
+    [ "$gtk4HasPackage" = true ] || fail "brulion-gtk4 is not in environment.systemPackages"
+    [ "$gtk4PackageName" = brulion-gtk4 ] || fail "expected brulion-gtk4 package, got '$gtk4PackageName'"
+    [ "$gtk4HasCliPackage" = true ] || fail "CLI package missing when using programs.brulion.package = pkgs.brulion-gtk4"
+    case "$gtk4ChromiumHost" in
+      *share/brulion/native-messaging-hosts/io.github.januszbit.brulion.json) ;;
+      *) fail "Web Clipper Chromium manifest missing with brulion-gtk4: $gtk4ChromiumHost" ;;
+    esac
+    grep -Eq '^Exec=/nix/store/[^ ]+-brulion-gtk4-[^ ]+/bin/brulion$' <<<"$gtk4AutostartText" ||
+      fail "brulion-gtk4 autostart entry does not run .../bin/brulion (without --hidden): $gtk4AutostartText"
+    grep -Eq '^Exec=/nix/store/[^ ]+/bin/brulion$' "$gtk4AutostartValidated" ||
+      fail "validated autostart entry for autostartArgs = [] failed: $(cat "$gtk4AutostartValidated")"
     [ "$hasPackage" = true ] || fail "the desktop package is not in environment.systemPackages"
     [ "$hasCliPackage" = true ] || fail "the CLI package is not in environment.systemPackages"
     [ "$firefoxHosts" = true ] || fail "the CLI package is not in programs.firefox.nativeMessagingHosts.packages"
