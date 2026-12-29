@@ -8,13 +8,16 @@ mod common;
 
 use brulion_dates::UiLocale;
 use brulion_index::VaultIndex;
+use brulion_notebook::periodicnotes::{
+    EncryptedPeriod, PeriodicNoteFile, encrypted_periodic_at, periodic_note,
+};
 use brulion_notebook::{
     dialect_config, ensure_periodic_note, existing_periodic_note, new_periodic_text,
     periodic_file_for, unreferenced_files,
 };
 use brulion_periodic::{Period, period_end};
-use brulion_vault::ChangeSource;
 use brulion_vault::config::VaultConfig;
+use brulion_vault::{ChangeSource, VaultFs};
 use common::{Fixture, now_at};
 use jiff::civil::{Date, date};
 
@@ -94,7 +97,8 @@ fn from_the_template() {
             &now(),
             locale,
             ChangeSource::User,
-        );
+        )
+        .expect("not encrypted");
         assert_eq!(note.path, path, "{name}");
         assert!(note.created, "{name}");
         assert!(note.error.is_empty(), "{name}");
@@ -109,7 +113,8 @@ fn from_the_template() {
             &now(),
             locale,
             ChangeSource::User,
-        );
+        )
+        .expect("not encrypted");
         assert_eq!(again.path, path, "{name}");
         assert!(!again.created, "{name}");
         assert_eq!(f.read_raw(path), b"- moje\n", "{name}");
@@ -136,7 +141,8 @@ fn without_template_empty() {
         &now(),
         UiLocale::Polish,
         ChangeSource::User,
-    );
+    )
+    .expect("not encrypted");
     assert_eq!(note.path, "journals/2026-11.md");
     assert!(note.created);
     assert!(f.exists_behind("journals/2026-11.md"));
@@ -180,7 +186,8 @@ fn configured_folder_and_format() {
         &now(),
         UiLocale::Polish,
         ChangeSource::User,
-    );
+    )
+    .expect("not encrypted");
     assert!(week.created);
     assert!(f.exists_behind("Dziennik/Tygodnie/2026/Tydzień 45.md"));
 }
@@ -215,7 +222,8 @@ fn existing_under_other_names() {
         &now(),
         UiLocale::Polish,
         ChangeSource::User,
-    );
+    )
+    .expect("not encrypted");
     assert_eq!(note.path, "Journals/listopad 2026.md");
     assert!(!note.created);
     // The configured spelling wins when both are there.
@@ -245,7 +253,8 @@ fn file_that_just_arrived() {
         &now(),
         UiLocale::Polish,
         ChangeSource::User,
-    );
+    )
+    .expect("not encrypted");
     assert!(!note.created);
     assert_eq!(f.read_raw("journals/2026-W45.md"), b"- z Syncthinga\n");
 }
@@ -274,4 +283,257 @@ fn cleanup_keeps_them() {
         .map(|f| f.path)
         .collect();
     assert_eq!(left, vec!["Samotna.md".to_owned()]);
+}
+
+#[test]
+fn an_encrypted_period_is_never_given_a_plain_sibling() {
+    let week_day = date(2026, 12, 24); // ISO week 2026-W52
+    let month_day = date(2026, 12, 24); // 2026-12
+
+    for (period, day, config, encrypted, plain) in [
+        (
+            Period::Week,
+            week_day,
+            "{}",
+            "journals/2026-W52.mdenc",
+            "journals/2026-W52.md",
+        ),
+        (
+            Period::Week,
+            week_day,
+            "{}",
+            "journals/2026-W52.MDENC",
+            "journals/2026-W52.md",
+        ),
+        (
+            Period::Week,
+            week_day,
+            "{}",
+            "journals/2026-W52.encrypted",
+            "journals/2026-W52.md",
+        ),
+        (
+            Period::Week,
+            week_day,
+            "{}",
+            "Journals/2026-W52.mdenc",
+            "journals/2026-W52.md",
+        ),
+        (
+            Period::Week,
+            week_day,
+            r#"{"weeklyFolder": "Dziennik/Świąteczny", "weeklyFileFormat": "yyyy/'Tydzień' ww"}"#,
+            "Dziennik/Świąteczny/2026/Tydzień 52.mdenc",
+            "Dziennik/Świąteczny/2026/Tydzień 52.md",
+        ),
+        (
+            Period::Month,
+            month_day,
+            "{}",
+            "journals/2026-12.mdenc",
+            "journals/2026-12.md",
+        ),
+        (
+            Period::Month,
+            month_day,
+            "{}",
+            "journals/2026-12.MDENC",
+            "journals/2026-12.md",
+        ),
+        (
+            Period::Month,
+            month_day,
+            "{}",
+            "journals/2026-12.encrypted",
+            "journals/2026-12.md",
+        ),
+        (
+            Period::Month,
+            month_day,
+            "{}",
+            "Journals/2026-12.mdenc",
+            "journals/2026-12.md",
+        ),
+        (
+            Period::Month,
+            month_day,
+            r#"{"monthlyFolder": "Dziennik/Świąteczny", "monthlyFileFormat": "MMMM yyyy"}"#,
+            "Dziennik/Świąteczny/grudzień 2026.mdenc",
+            "Dziennik/Świąteczny/December 2026.md",
+        ),
+    ] {
+        let mut f = Fixture::open(&[
+            (".brulion/config.json", config),
+            ("templates/weekly.md", "# Tydzień {{week}}\n- \n"),
+            ("templates/monthly.md", "# {{month}}\n- \n"),
+            (encrypted, "{}"),
+        ]);
+        let expected = EncryptedPeriod {
+            period,
+            path: encrypted.to_owned(),
+        };
+        let found = periodic_note(&mut f.vault, period, day);
+        assert_eq!(found, PeriodicNoteFile::Encrypted(expected.clone()));
+        assert_eq!(found.to_open(), encrypted);
+        assert_eq!(found.to_write(), Err(expected.clone()));
+        assert_eq!(
+            existing_periodic_note(&f.vault, period, day),
+            encrypted,
+            "existing_periodic_note({period:?}, {encrypted})"
+        );
+        assert_eq!(
+            periodic_file_for(&mut f.vault, period, day),
+            encrypted,
+            "periodic_file_for({period:?}, {encrypted})"
+        );
+        assert_eq!(
+            ensure_periodic_note(
+                &mut f.vault,
+                period,
+                day,
+                &now(),
+                UiLocale::Polish,
+                ChangeSource::User,
+            ),
+            Err(expected.clone()),
+            "ensure_periodic_note({period:?}, {encrypted})"
+        );
+        assert_eq!(
+            encrypted_periodic_at(&mut f.vault, plain),
+            Some(expected),
+            "encrypted_periodic_at({plain})"
+        );
+        assert!(!f.exists_behind(plain), "{encrypted}: {plain} was made");
+        assert_eq!(f.read_raw(encrypted), b"{}");
+    }
+
+    // Newly arrived on disk before rescan, in case/NFD/legacy spellings.
+    for (period, day, folder_key, folder, arrived) in [
+        (
+            Period::Week,
+            week_day,
+            "weeklyFolder",
+            "journals",
+            "journals/2026-W52.mdenc",
+        ),
+        (
+            Period::Week,
+            week_day,
+            "weeklyFolder",
+            "journals",
+            "journals/2026-W52.MDENC",
+        ),
+        (
+            Period::Week,
+            week_day,
+            "weeklyFolder",
+            "journals",
+            "Journals/2026-W52.encrypted",
+        ),
+        (
+            Period::Week,
+            week_day,
+            "weeklyFolder",
+            "Świąteczny/Dziennik",
+            "S\u{301}wia\u{328}teczny/Dziennik/2026-W52.mdenc",
+        ),
+        (
+            Period::Month,
+            month_day,
+            "monthlyFolder",
+            "journals",
+            "journals/2026-12.mdenc",
+        ),
+        (
+            Period::Month,
+            month_day,
+            "monthlyFolder",
+            "journals",
+            "Journals/2026-12.encrypted",
+        ),
+        (
+            Period::Month,
+            month_day,
+            "monthlyFolder",
+            "Świąteczny/Dziennik",
+            "S\u{301}wia\u{328}teczny/Dziennik/2026-12.mdenc",
+        ),
+    ] {
+        let config = format!(r#"{{"{folder_key}": "{folder}"}}"#);
+        let mut f = Fixture::open(&[(".brulion/config.json", &config)]);
+        f.write_behind(arrived, b"{}");
+        let expected = brulion_util::paths::normalize(arrived);
+        assert_eq!(
+            periodic_file_for(&mut f.vault, period, day),
+            expected,
+            "arrived {arrived}"
+        );
+        assert_eq!(
+            f.vault.read_binary(&expected),
+            Some(b"{}".to_vec()),
+            "readable {expected}"
+        );
+    }
+
+    // A plain note that was listed and then replaced on disk by an encrypted one.
+    let mut f = Fixture::open(&[("journals/2026-W52.md", "- jawne\n")]);
+    f.write_behind("journals/2026-W52.mdenc", b"{}");
+    assert!(f.fs.remove_file(&f.abs("journals/2026-W52.md")));
+    assert_eq!(
+        periodic_file_for(&mut f.vault, Period::Week, week_day),
+        "journals/2026-W52.mdenc"
+    );
+
+    // An encrypted note that was removed from disk is no longer the period's note.
+    let mut f = Fixture::open(&[("journals/2026-W52.mdenc", "{}")]);
+    assert!(f.fs.remove_file(&f.abs("journals/2026-W52.mdenc")));
+    assert_eq!(
+        periodic_file_for(&mut f.vault, Period::Week, week_day),
+        "journals/2026-W52.md"
+    );
+
+    // Case-insensitive filesystem preserves the file's actual casing.
+    let mut f = Fixture::open(&[]);
+    f.fs.set_case_insensitive(true);
+    f.write_behind("Journals/2026-W52.mdenc", b"{}");
+    assert_eq!(
+        periodic_file_for(&mut f.vault, Period::Week, week_day),
+        "Journals/2026-W52.mdenc"
+    );
+    assert!(f.vault.open().is_ok());
+    assert_eq!(
+        periodic_file_for(&mut f.vault, Period::Week, week_day),
+        "Journals/2026-W52.mdenc"
+    );
+
+    // Symlink escape folder is ignored (NFC and NFD).
+    let config = r#"{"weeklyFolder": "Świąteczny"}"#;
+    for name in ["Świąteczny", "S\u{301}wia\u{328}teczny"] {
+        let mut f = Fixture::open(&[(".brulion/config.json", config)]);
+        let root = f.vault.root_path().to_owned();
+        f.fs.mkdir_p("/poza/tydzien");
+        f.fs.write_file("/poza/tydzien/2026-W52.mdenc", b"{}", None);
+        assert!(f.fs.symlink("/poza/tydzien", &format!("{root}/{name}")));
+        assert_eq!(
+            periodic_file_for(&mut f.vault, Period::Week, week_day),
+            "Świąteczny/2026-W52.md",
+            "{name:?}"
+        );
+    }
+
+    // Both plain and encrypted exist: plain wins, matching day_note.
+    let mut f = Fixture::open(&[
+        ("journals/2026-W52.md", "- jawne\n"),
+        ("journals/2026-W52.mdenc", "{}"),
+        ("journals/2026-12.md", "- jawny miesiąc\n"),
+        ("journals/2026-12.mdenc", "{}"),
+    ]);
+    assert_eq!(
+        periodic_file_for(&mut f.vault, Period::Week, week_day),
+        "journals/2026-W52.md"
+    );
+    assert_eq!(
+        periodic_file_for(&mut f.vault, Period::Month, month_day),
+        "journals/2026-12.md"
+    );
 }

@@ -3,9 +3,10 @@
 
 use brulion_dates::{clock_time, format_human, iso_date};
 use brulion_markdown::parse_note;
+use brulion_notebook::periodicnotes::{PeriodicNoteFile, periodic_note};
 use brulion_notebook::{
     CaptureKind, Current, DayNote, append_block, block_from_text, block_json, build_capture_line,
-    capture_kind_name, day_note, dialect_config, periodic_file_for,
+    capture_kind_name, day_note, dialect_config,
 };
 use brulion_periodic::{Period, iso_week, parse_period_phrase, period_end, period_name};
 use brulion_qtjson::{Object, Value};
@@ -200,12 +201,14 @@ pub(super) fn capture(call: &mut Call<'_>) -> CommandResult {
 // ---- Weekly and monthly notes ------------------------------------------------------------------
 
 /// The note of a period phrase ("ten tydzień", "2026-W45", "listopad", "next month"; "" = the
-/// current one): `{period, start, end, path, exists}`.
+/// current one): `{period, start, end, path, exists, encrypted?}`.
 struct PeriodNote {
     period: Period,
     start: Date,
     path: String,
     exists: bool,
+    /// `path` is the period's encrypted page.
+    encrypted: bool,
 }
 
 fn period_note(call: &mut Call<'_>, period: Period, phrase: &str) -> Option<PeriodNote> {
@@ -258,13 +261,16 @@ fn period_note(call: &mut Call<'_>, period: Period, phrase: &str) -> Option<Peri
         call.set_error(EXIT_PARSE, code, &message, details);
         return None;
     };
-    let path = periodic_file_for(vault, period, start);
+    let note = periodic_note(vault, period, start);
+    let encrypted = matches!(note, PeriodicNoteFile::Encrypted(_));
+    let path = note.to_open().to_owned();
     let exists = is_file_on_disk(vault, &path);
     Some(PeriodNote {
         period,
         start,
         path,
         exists,
+        encrypted,
     })
 }
 
@@ -280,6 +286,9 @@ fn period_json(n: &PeriodNote) -> Object {
     );
     o.insert("path", n.path.as_str());
     o.insert("exists", n.exists);
+    if n.encrypted {
+        o.insert("encrypted", true);
+    }
     if n.period == Period::Week {
         let w = iso_week(n.start);
         o.insert("week", w.week);
