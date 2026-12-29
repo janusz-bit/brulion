@@ -43,7 +43,8 @@ test('truncated bookmarks.json stays byte-for-byte intact and shows the error on
     'utf8',
   );
   writeBookmarksRaw(vault, validBytes);
-  await app.waitFor({ text: 'Źdźbło' });
+  await app.waitFor({ text: 'Źdźbło', exact: true });
+  await app.idle();
 
   // Write only the first half of `.brulion/bookmarks.json` (simulating a half-synced or cut file).
   const truncated = validBytes.subarray(0, Math.floor(validBytes.length / 2));
@@ -52,13 +53,14 @@ test('truncated bookmarks.json stays byte-for-byte intact and shows the error on
   // Trigger "New group": either the click reaches `bookmarks.save` before the file watcher fires
   // (refused by the backend with `store_unreadable`), or the watcher already reloaded and disabled
   // the button while showing the inline problem banner.
-  await app.control.call('click', { objectName: 'bookmarks-add-group-btn' }).catch(() => {});
+  await app.click({ objectName: 'bookmarks-add-group-btn' });
 
   const problem = await app.waitFor({ objectName: 'bookmarks-file-problem' });
+  const problemText = problem.item?.text ?? '';
   assert.match(
-    problem.text ?? '',
-    /bookmarks\.json/i,
-    `expected bookmarks.json error banner, got: ${problem.text}`,
+    problemText,
+    /\.brulion\/bookmarks\.json/i,
+    `expected .brulion/bookmarks.json error banner, got: ${JSON.stringify(problem)}`,
   );
   assert.deepEqual(
     fs.readFileSync(bookmarksFile(vault)),
@@ -66,13 +68,24 @@ test('truncated bookmarks.json stays byte-for-byte intact and shows the error on
     'truncated .brulion/bookmarks.json must remain byte-for-byte unchanged',
   );
 
-  // Repairing the file and retrying recovers bookmarks cleanly.
+  // Retrying while the file is still truncated keeps the error and leaves the bytes intact.
+  await app.click({ objectName: 'bookmarks-file-retry-btn' });
+  await app.waitFor({ text: 'Nadal nie udało się odczytać pliku' });
+  assert.equal(await app.exists({ objectName: 'bookmarks-file-problem' }), true);
+  assert.deepEqual(
+    fs.readFileSync(bookmarksFile(vault)),
+    truncated,
+    'retrying on truncated .brulion/bookmarks.json must leave bytes unchanged',
+  );
+
+  // Repairing the file and retrying (or letting the watcher reload) recovers bookmarks cleanly.
   writeBookmarksRaw(vault, validBytes);
-  if (await app.exists({ objectName: 'bookmarks-file-retry-btn' })) {
-    await app.click({ objectName: 'bookmarks-file-retry-btn' });
-  }
+  await app.control.call('click', { objectName: 'bookmarks-file-retry-btn' }).catch((err) => {
+    if (err?.code !== 'not_found' && err?.code !== 'stale_handle') throw err;
+  });
   await app.waitFor({ objectName: 'bookmarks-file-problem', gone: true });
-  await app.waitFor({ text: 'Źdźbło' });
+  await app.waitFor({ text: 'Źdźbło', exact: true });
+  await app.idle();
 });
 
 test('externally added bookmark "Źdźbło" is kept when adding a new group', async () => {
@@ -80,10 +93,18 @@ test('externally added bookmark "Źdźbło" is kept when adding a new group', as
   const vault = await app.vault();
 
   const initial = [
-    { id: 'bm-start', type: 'file', title: 'Start', path: 'Start.md' },
+    {
+      id: 'bm-initial',
+      type: 'file',
+      title: 'Notatka początkowa',
+      path: 'Notatka początkowa.md',
+    },
   ];
   writeBookmarksRaw(vault, Buffer.from(JSON.stringify({ items: initial }, null, 2), 'utf8'));
-  await app.waitFor({ text: 'Start' });
+  await app.waitFor({ objectName: 'bookmarks-file-problem', gone: true });
+  await app.waitFor({ text: 'Notatka początkowa', exact: true });
+  await app.waitFor({ text: 'Źdźbło', exact: true, gone: true });
+  await app.idle();
 
   // Another program adds "Źdźbło" to `.brulion/bookmarks.json` while the notebook is open.
   const external = [
@@ -103,6 +124,11 @@ test('externally added bookmark "Źdźbło" is kept when adding a new group', as
     'the new group is saved alongside the externally added bookmark',
   );
   const titles = savedItems().map((i) => i.title);
-  assert.ok(titles.includes('Start'), `expected Start in ${JSON.stringify(titles)}`);
+  assert.ok(
+    titles.includes('Notatka początkowa'),
+    `expected Notatka początkowa in ${JSON.stringify(titles)}`,
+  );
   assert.ok(titles.includes('Źdźbło'), `expected Źdźbło in ${JSON.stringify(titles)}`);
+  await app.waitFor({ text: 'Źdźbło', exact: true });
+  await app.waitFor({ text: 'Nowa grupa 1', exact: true });
 });
