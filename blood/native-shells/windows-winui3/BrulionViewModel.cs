@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -74,6 +75,46 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
     private string _statusMessage = "Ready";
     private string _focusTargetAutomationId = "editor.body";
     private string _previousFocusAutomationId = "editor.body";
+
+    // Typed interactive domain view state (replaces raw JSON display bindings)
+    private readonly HashSet<string> _expandedFolders = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _knownFolders = new(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyList<string> _rawFolders = [];
+    private IReadOnlyList<string> _rawPages = [];
+    private string _selectedTag = "";
+    private BrulionFlashcardModel? _currentFlashcard;
+    private bool _isFlashcardAnswerRevealed;
+    private BrulionGymSummaryModel _gymSummary = new(0, 0, null, string.Empty, null, [], []);
+    private BrulionCanvasDocModel? _selectedCanvas;
+    private BrulionBaseResultModel? _selectedBaseResult;
+    private BrulionGraphDataModel _graphData = new([], []);
+    private BrulionAgentThreadModel? _selectedAgentThread;
+    private BrulionPdfInfoModel? _pdfInfo;
+    private BrulionWebViewerStatusModel? _webViewerStatus;
+    private string _webViewerUrl = "https://example.invalid/preview.png";
+    private BrulionEngineStatusModel? _engineStatus;
+    private string _scanStatusMessage = "";
+
+    public ObservableCollection<BrulionTreeItemModel> TreeItems { get; } = [];
+    public ObservableCollection<BrulionPageMetaModel> AllPages { get; } = [];
+    public ObservableCollection<BrulionSearchHitModel> SearchHits { get; } = [];
+    public ObservableCollection<BrulionTagItemModel> Tags { get; } = [];
+    public ObservableCollection<string> TagMatchingPages { get; } = [];
+    public ObservableCollection<BrulionCalendarItemModel> CalendarItems { get; } = [];
+    public ObservableCollection<BrulionTaskItemModel> Tasks { get; } = [];
+    public ObservableCollection<BrulionFlashcardModel> Flashcards { get; } = [];
+    public ObservableCollection<BrulionHabitSummaryModel> Habits { get; } = [];
+    public ObservableCollection<BrulionCanvasSummaryModel> Canvases { get; } = [];
+    public ObservableCollection<BrulionBaseSummaryModel> Bases { get; } = [];
+    public ObservableCollection<BrulionAttachmentModel> Attachments { get; } = [];
+    public ObservableCollection<BrulionAgentThreadModel> AgentThreads { get; } = [];
+    public ObservableCollection<BrulionProjectModel> Projects { get; } = [];
+    public ObservableCollection<BrulionExtensionModel> Extensions { get; } = [];
+    public ObservableCollection<BrulionExtensionContributionModel> ExtensionContributions { get; } = [];
+    public ObservableCollection<BrulionBackupItemModel> Backups { get; } = [];
+    public ObservableCollection<BrulionDiagLogModel> DiagLogs { get; } = [];
+    public ObservableCollection<BrulionSettingsEntryModel> SettingsEntries { get; } = [];
+    public ObservableCollection<BrulionEventEntryModel> Events { get; } = [];
 
     /// <summary>Optional test-only hook to simulate transient save errors without faking production handlers.</summary>
     internal Func<string, string, BrulionRpcResponse>? SavePageOverride { get; set; }
@@ -414,6 +455,84 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         private set => SetField(ref _statusMessage, value);
     }
 
+    public string SelectedTag
+    {
+        get => _selectedTag;
+        private set => SetField(ref _selectedTag, value);
+    }
+
+    public BrulionFlashcardModel? CurrentFlashcard
+    {
+        get => _currentFlashcard;
+        private set => SetField(ref _currentFlashcard, value);
+    }
+
+    public bool IsFlashcardAnswerRevealed
+    {
+        get => _isFlashcardAnswerRevealed;
+        private set => SetField(ref _isFlashcardAnswerRevealed, value);
+    }
+
+    public BrulionGymSummaryModel GymSummary
+    {
+        get => _gymSummary;
+        private set => SetField(ref _gymSummary, value);
+    }
+
+    public BrulionCanvasDocModel? SelectedCanvas
+    {
+        get => _selectedCanvas;
+        private set => SetField(ref _selectedCanvas, value);
+    }
+
+    public BrulionBaseResultModel? SelectedBaseResult
+    {
+        get => _selectedBaseResult;
+        private set => SetField(ref _selectedBaseResult, value);
+    }
+
+    public BrulionGraphDataModel GraphData
+    {
+        get => _graphData;
+        private set => SetField(ref _graphData, value);
+    }
+
+    public BrulionAgentThreadModel? SelectedAgentThread
+    {
+        get => _selectedAgentThread;
+        private set => SetField(ref _selectedAgentThread, value);
+    }
+
+    public BrulionPdfInfoModel? PdfInfo
+    {
+        get => _pdfInfo;
+        private set => SetField(ref _pdfInfo, value);
+    }
+
+    public BrulionWebViewerStatusModel? WebViewerStatus
+    {
+        get => _webViewerStatus;
+        private set => SetField(ref _webViewerStatus, value);
+    }
+
+    public string WebViewerUrl
+    {
+        get => _webViewerUrl;
+        set => SetField(ref _webViewerUrl, value ?? string.Empty);
+    }
+
+    public BrulionEngineStatusModel? EngineStatus
+    {
+        get => _engineStatus;
+        private set => SetField(ref _engineStatus, value);
+    }
+
+    public string ScanStatusMessage
+    {
+        get => _scanStatusMessage;
+        private set => SetField(ref _scanStatusMessage, value);
+    }
+
     public string UiStateJson() => _session.UiState();
 
     public string LocalizedString(string key, ulong? count = null) =>
@@ -550,6 +669,7 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
             searchQuery: SearchQuery);
 
         ActiveViewPayloadJson = dataResp.Json;
+        ApplyDestinationData(kind, targetPage, dataResp);
         RecordFailClosedIfAny(desc.Id, dataResp);
 
         if (kind == BrulionDestinationKind.Page && dataResp.IsOk && !string.IsNullOrWhiteSpace(targetPage))
@@ -617,6 +737,7 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
 
         BrulionRpcResponse resp = Auxiliary.OpenAuxiliary(view);
         ActiveViewPayloadJson = resp.Json;
+        ApplyAuxiliaryData(view, resp);
         RecordFailClosedIfAny(desc.Id, resp);
         string title = GetAuxiliaryTitle(view);
         StatusMessage = resp.IsOk
@@ -702,8 +823,13 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         ActiveSectionJson = snap.Response.Json;
         ActiveSectionSummary = snap.DisplaySummary;
         ActiveSectionIsAndroidOnly = snap.IsAndroidOnly;
-        if (!snap.IsAndroidOnly)
+        if (snap.IsAndroidOnly)
         {
+            SettingsEntries.Clear();
+        }
+        else
+        {
+            ReplaceCollection(SettingsEntries, BrulionJsonDecoders.DecodeSettingsEntries(snap.Response.Json));
             RecordFailClosedIfAny($"settings.{snap.Descriptor.Id}", snap.Response);
         }
         string title = GetSettingsSectionTitle(section);
@@ -987,6 +1113,7 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         string payload = $"{{\"query\":\"{EscapeJson(query)}\"}}";
         string json = _session.Rpc("search.query", payload);
         SearchResultsJson = json;
+        ReplaceCollection(SearchHits, BrulionJsonDecoders.DecodeSearchHits(json));
         StatusMessage = $"Search completed for '{query}'";
         return json;
     }
@@ -1159,6 +1286,8 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
             SearchResultsJson = "[]";
             TreeJson = "{}";
             TasksJson = "[]";
+            EventsJson = "[]";
+            ScrubTypedDomainState();
             IsAppLocked = true;
             AppLockErrorText = "";
             FocusTargetAutomationId = "lock.pinInput";
@@ -1395,6 +1524,7 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
     {
         string ev = _session.PollEvents();
         EventsJson = ev;
+        ReplaceCollection(Events, BrulionJsonDecoders.DecodeEvents(ev));
         return ev;
     }
 
@@ -1402,7 +1532,592 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
     {
         TreeJson = _session.Rpc("tree.list", "{}");
         TasksJson = _session.Rpc("tasks.list", "{\"includeDone\":true}");
+        (IReadOnlyList<string> folders, IReadOnlyList<string> pages) = BrulionJsonDecoders.DecodeTreeRaw(TreeJson);
+        _rawFolders = folders;
+        _rawPages = pages;
+        // Auto-expand only newly discovered folders so user collapse choices survive refreshes.
+        foreach (string folder in folders)
+        {
+            if (_knownFolders.Add(folder))
+            {
+                _expandedFolders.Add(folder);
+            }
+        }
+        foreach (string page in pages)
+        {
+            int slash = page.Replace('\\', '/').LastIndexOf('/');
+            if (slash > 0)
+            {
+                string[] parts = page.Replace('\\', '/')[..slash].Split('/', StringSplitOptions.RemoveEmptyEntries);
+                string cur = string.Empty;
+                foreach (string part in parts)
+                {
+                    cur = string.IsNullOrEmpty(cur) ? part : $"{cur}/{part}";
+                    if (_knownFolders.Add(cur))
+                    {
+                        _expandedFolders.Add(cur);
+                    }
+                }
+            }
+        }
+        RebuildTreeItems();
+        ReplaceCollection(Tasks, BrulionJsonDecoders.DecodeTasks(TasksJson));
         PersistenceRev = _session.PersistenceRev();
+    }
+
+    // -------------------------------------------------------------------------
+    // Interactive domain actions backing dedicated WinUI 3 views
+    // -------------------------------------------------------------------------
+
+    public BrulionRpcResponse OpenNote(string pagePath)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("open_note");
+        }
+        return NavigateTo(BrulionDestinationKind.Page, pagePath);
+    }
+
+    public void ToggleFolderExpanded(string folderPath)
+    {
+        if (string.IsNullOrWhiteSpace(folderPath))
+        {
+            return;
+        }
+        string norm = folderPath.Trim().Replace('\\', '/').Trim('/');
+        if (!_expandedFolders.Remove(norm))
+        {
+            _expandedFolders.Add(norm);
+        }
+        RebuildTreeItems();
+    }
+
+    public void SelectTag(string tag)
+    {
+        SelectedTag = tag ?? string.Empty;
+        BrulionTagItemModel? match = Tags.FirstOrDefault(t => string.Equals(t.Tag, SelectedTag, StringComparison.OrdinalIgnoreCase));
+        ReplaceCollection(TagMatchingPages, match?.PageIds ?? []);
+    }
+
+    public void RevealFlashcardAnswer()
+    {
+        if (CurrentFlashcard is not null)
+        {
+            IsFlashcardAnswerRevealed = true;
+        }
+    }
+
+    public BrulionRpcResponse ReviewFlashcard(string cardId, string grade)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("flashcards.review");
+        }
+        BrulionRpcResponse resp = Domain.ReviewFlashcard(cardId, grade);
+        if (resp.IsOk)
+        {
+            BrulionRpcResponse dueResp = Domain.OpenFlashcardsDue();
+            ReplaceCollection(Flashcards, BrulionJsonDecoders.DecodeFlashcards(dueResp.Json));
+            CurrentFlashcard = Flashcards.FirstOrDefault();
+            IsFlashcardAnswerRevealed = false;
+            StatusMessage = $"Reviewed card ({grade})";
+            LiveAnnouncementText = Locale switch
+            {
+                "pl" => $"Oceniono fiszkę ({grade}).",
+                "de" => $"Lernkarte bewertet ({grade}).",
+                _ => $"Flashcard graded ({grade}).",
+            };
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse CreateHabit(string name, string schedule = "daily")
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("habits.create");
+        }
+        BrulionRpcResponse resp = Domain.CreateHabit(name, schedule);
+        if (resp.IsOk)
+        {
+            BrulionRpcResponse sumResp = Domain.OpenHabitsSummary();
+            ReplaceCollection(Habits, BrulionJsonDecoders.DecodeHabits(sumResp.Json));
+            RefreshState();
+            StatusMessage = $"Created habit: {name}";
+            LiveAnnouncementText = Locale switch
+            {
+                "pl" => $"Dodano nawyk: {name}.",
+                "de" => $"Gewohnheit erstellt: {name}.",
+                _ => $"Created habit: {name}.",
+            };
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse ToggleHabit(string name, string? isoDate = null)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("habits.toggle");
+        }
+        BrulionRpcResponse resp = Domain.ToggleHabit(name, isoDate);
+        if (resp.IsOk)
+        {
+            BrulionRpcResponse sumResp = Domain.OpenHabitsSummary();
+            ReplaceCollection(Habits, BrulionJsonDecoders.DecodeHabits(sumResp.Json));
+            RefreshState();
+            StatusMessage = $"Toggled habit: {name}";
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse LogGymSet(
+        string exercise,
+        double weightKg,
+        ulong reps,
+        ulong sets,
+        string? isoDate = null)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("gym.logSet");
+        }
+        BrulionRpcResponse resp = Domain.LogGymSet(exercise, weightKg, reps, sets, isoDate);
+        if (resp.IsOk)
+        {
+            BrulionRpcResponse sumResp = Domain.OpenGymSummary();
+            GymSummary = BrulionJsonDecoders.DecodeGymSummary(sumResp.Json);
+            RefreshState();
+            StatusMessage = $"Logged {sets}×{reps} {exercise} ({weightKg:0.#} kg)";
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse LogGymWeight(double weightKg, string? isoDate = null)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("gym.logWeight");
+        }
+        BrulionRpcResponse resp = Domain.LogGymWeight(weightKg, isoDate);
+        if (resp.IsOk)
+        {
+            BrulionRpcResponse sumResp = Domain.OpenGymSummary();
+            GymSummary = BrulionJsonDecoders.DecodeGymSummary(sumResp.Json);
+            RefreshState();
+            StatusMessage = $"Logged weight {weightKg:0.#} kg";
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse SelectCanvas(string path)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("canvas.read");
+        }
+        BrulionRpcResponse resp = Domain.ReadCanvas(path);
+        if (resp.IsOk)
+        {
+            SelectedCanvas = BrulionJsonDecoders.DecodeCanvasDoc(path, resp.Json);
+            StatusMessage = $"Canvas: {path}";
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse SelectBase(string path, string viewName = "")
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("bases.evaluate");
+        }
+        BrulionRpcResponse resp = Domain.EvaluateBase(path, viewName);
+        if (resp.IsOk)
+        {
+            SelectedBaseResult = BrulionJsonDecoders.DecodeBaseResult(path, resp.Json);
+            StatusMessage = $"Base: {path}";
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse ToggleExtension(string extId, bool enabled)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("extensions.toggle");
+        }
+        BrulionRpcResponse resp = Domain.ToggleExtension(extId, enabled);
+        if (resp.IsOk)
+        {
+            BrulionRpcResponse listResp = Domain.OpenExtensionsList();
+            ReplaceCollection(Extensions, BrulionJsonDecoders.DecodeExtensions(listResp.Json));
+            StatusMessage = enabled ? $"Enabled extension {extId}" : $"Disabled extension {extId}";
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse ActivateContribution(string extId, string kind, string contribId)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("extensions.activateContribution");
+        }
+        BrulionRpcResponse resp = Domain.ActivateExtensionContribution(extId, kind, contribId);
+        RecordFailClosedIfAny("extensions.activateContribution", resp);
+        StatusMessage = resp.IsOk
+            ? $"Activated {contribId}"
+            : $"Contribution failed ({resp.ExtractErrorCode() ?? resp.Status.ToString()})";
+        return resp;
+    }
+
+    public void SelectAgentThread(string threadId)
+    {
+        SelectedAgentThread = AgentThreads.FirstOrDefault(t => string.Equals(t.Id, threadId, StringComparison.Ordinal));
+    }
+
+    public BrulionRpcResponse RecordAgentTurn(string threadId, string content, string role = "user")
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("agents.recordTurn");
+        }
+        BrulionRpcResponse resp = Domain.RecordAgentTurn(
+            threadId,
+            role,
+            content,
+            DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"));
+        if (resp.IsOk)
+        {
+            BrulionRpcResponse listResp = Domain.OpenAgentsList();
+            ReplaceCollection(AgentThreads, BrulionJsonDecoders.DecodeAgentThreads(listResp.Json));
+            SelectedAgentThread = AgentThreads.FirstOrDefault(t => string.Equals(t.Id, threadId, StringComparison.Ordinal))
+                ?? AgentThreads.FirstOrDefault();
+            StatusMessage = $"Recorded turn in {threadId}";
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse InspectPdfDocument(string path)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("pdf_inspect");
+        }
+        BrulionRpcResponse resp = Domain.InspectPdf(path);
+        PdfInfo = BrulionJsonDecoders.DecodePdfInfo(path, resp);
+        RecordFailClosedIfAny("pdf_inspect", resp);
+        return resp;
+    }
+
+    public BrulionRpcResponse CheckWebViewerUrl(string url)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("webpicture_download");
+        }
+        WebViewerUrl = url;
+        BrulionRpcResponse resp = Domain.CheckWebPictureFetch(url);
+        WebViewerStatus = BrulionJsonDecoders.DecodeWebViewerStatus(url, resp);
+        RecordFailClosedIfAny("webpicture_download", resp);
+        return resp;
+    }
+
+    public BrulionRpcResponse RefreshStartStatus()
+    {
+        BrulionRpcResponse engResp = Auxiliary.GetEngineStatus();
+        BrulionRpcResponse bootResp = Auxiliary.GetBootstrapInfo();
+        EngineStatus = BrulionJsonDecoders.DecodeEngineStatus(engResp.Json, bootResp.Json);
+        return engResp;
+    }
+
+    public BrulionRpcResponse RefreshBackups()
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("backups.list");
+        }
+        BrulionRpcResponse resp = Auxiliary.ListBackups();
+        ReplaceCollection(Backups, BrulionJsonDecoders.DecodeBackups(resp.Json));
+        return resp;
+    }
+
+    public BrulionRpcResponse CreateBackup()
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("backups.create");
+        }
+        BrulionRpcResponse resp = Auxiliary.CreateBackup();
+        if (resp.IsOk)
+        {
+            _ = RefreshBackups();
+            StatusMessage = "Backup created";
+            LiveAnnouncementText = Locale switch
+            {
+                "pl" => "Utworzono kopię zapasową.",
+                "de" => "Sicherung erstellt.",
+                _ => "Backup created.",
+            };
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse RestoreBackup(string backupId)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("backups.restore");
+        }
+        BrulionRpcResponse resp = Auxiliary.RestoreBackup(backupId);
+        if (resp.IsOk)
+        {
+            RefreshState();
+            _ = RefreshBackups();
+            StatusMessage = $"Restored backup {backupId}";
+            LiveAnnouncementText = Locale switch
+            {
+                "pl" => $"Przywrócono kopię zapasową {backupId}.",
+                "de" => $"Sicherung wiederhergestellt: {backupId}.",
+                _ => $"Restored backup {backupId}.",
+            };
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse RefreshDiagLogs()
+    {
+        BrulionRpcResponse resp = Auxiliary.GetLogs();
+        ReplaceCollection(DiagLogs, BrulionJsonDecoders.DecodeDiagLogs(resp.Json));
+        return resp;
+    }
+
+    public BrulionRpcResponse ClearDiagLogs()
+    {
+        BrulionRpcResponse resp = Auxiliary.ClearLogs();
+        if (resp.IsOk)
+        {
+            DiagLogs.Clear();
+            StatusMessage = "Diagnostic logs cleared";
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse AppendDiagLog(string level, string source, string message)
+    {
+        BrulionRpcResponse resp = Auxiliary.LogEvent(level, source, message);
+        if (resp.IsOk)
+        {
+            _ = RefreshDiagLogs();
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse RunScanCornerDetection(string imagePath)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("docscan_detect_corners");
+        }
+        BrulionRpcResponse resp = Auxiliary.DetectScanCorners(imagePath);
+        ScanStatusMessage = resp.IsOk
+            ? "Document corners detected."
+            : resp.ExtractErrorMessage() ?? "Document scanning requires an attached host image codec runtime.";
+        RecordFailClosedIfAny("docscan_detect_corners", resp);
+        return resp;
+    }
+
+    public BrulionRpcResponse ExportScanPdf(string outputPath)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("docscan_to_pdf");
+        }
+        BrulionRpcResponse resp = Auxiliary.ExportScanToPdf(outputPath);
+        ScanStatusMessage = resp.IsOk
+            ? $"Exported PDF: {outputPath}"
+            : resp.ExtractErrorMessage() ?? "PDF export from scans requires an attached host codec runtime.";
+        RecordFailClosedIfAny("docscan_to_pdf", resp);
+        return resp;
+    }
+
+    private void RebuildTreeItems()
+    {
+        ReplaceCollection(TreeItems, BrulionJsonDecoders.BuildTreeItems(_rawFolders, _rawPages, _expandedFolders));
+    }
+
+    private void ApplyDestinationData(BrulionDestinationKind kind, string targetPage, BrulionRpcResponse resp)
+    {
+        switch (kind)
+        {
+            case BrulionDestinationKind.AllPages:
+                ReplaceCollection(AllPages, BrulionJsonDecoders.DecodeAllPages(resp.Json));
+                break;
+            case BrulionDestinationKind.Search:
+                ReplaceCollection(SearchHits, BrulionJsonDecoders.DecodeSearchHits(resp.Json));
+                break;
+            case BrulionDestinationKind.Tags:
+                ReplaceCollection(Tags, BrulionJsonDecoders.DecodeTags(resp.Json));
+                if (!string.IsNullOrEmpty(SelectedTag))
+                {
+                    SelectTag(SelectedTag);
+                }
+                else if (Tags.Count > 0)
+                {
+                    SelectTag(Tags[0].Tag);
+                }
+                else
+                {
+                    TagMatchingPages.Clear();
+                }
+                break;
+            case BrulionDestinationKind.Calendar:
+                ReplaceCollection(CalendarItems, BrulionJsonDecoders.DecodeCalendarItems(resp.Json));
+                break;
+            case BrulionDestinationKind.Tasks:
+                ReplaceCollection(Tasks, BrulionJsonDecoders.DecodeTasks(resp.Json));
+                break;
+            case BrulionDestinationKind.Flashcards:
+                ReplaceCollection(Flashcards, BrulionJsonDecoders.DecodeFlashcards(resp.Json));
+                CurrentFlashcard = Flashcards.FirstOrDefault();
+                IsFlashcardAnswerRevealed = false;
+                break;
+            case BrulionDestinationKind.Habits:
+                ReplaceCollection(Habits, BrulionJsonDecoders.DecodeHabits(resp.Json));
+                break;
+            case BrulionDestinationKind.Gym:
+                GymSummary = BrulionJsonDecoders.DecodeGymSummary(resp.Json);
+                break;
+            case BrulionDestinationKind.Canvas:
+                ReplaceCollection(Canvases, BrulionJsonDecoders.DecodeCanvasList(resp.Json));
+                if (Canvases.Count > 0)
+                {
+                    BrulionRpcResponse readResp = Domain.ReadCanvas(Canvases[0].Path);
+                    SelectedCanvas = readResp.IsOk
+                        ? BrulionJsonDecoders.DecodeCanvasDoc(Canvases[0].Path, readResp.Json)
+                        : null;
+                }
+                else
+                {
+                    SelectedCanvas = null;
+                }
+                break;
+            case BrulionDestinationKind.Bases:
+                ReplaceCollection(Bases, BrulionJsonDecoders.DecodeBasesList(resp.Json));
+                if (Bases.Count > 0)
+                {
+                    BrulionRpcResponse evalResp = Domain.EvaluateBase(Bases[0].Path);
+                    SelectedBaseResult = evalResp.IsOk
+                        ? BrulionJsonDecoders.DecodeBaseResult(Bases[0].Path, evalResp.Json)
+                        : null;
+                }
+                else
+                {
+                    SelectedBaseResult = null;
+                }
+                break;
+            case BrulionDestinationKind.Graph:
+                GraphData = BrulionJsonDecoders.DecodeGraphData(resp.Json);
+                break;
+            case BrulionDestinationKind.Attachments:
+                ReplaceCollection(Attachments, BrulionJsonDecoders.DecodeAttachments(resp.Json));
+                break;
+            case BrulionDestinationKind.Agents:
+                ReplaceCollection(AgentThreads, BrulionJsonDecoders.DecodeAgentThreads(resp.Json));
+                SelectedAgentThread = AgentThreads.FirstOrDefault();
+                break;
+            case BrulionDestinationKind.Projects:
+                ReplaceCollection(Projects, BrulionJsonDecoders.DecodeProjects(resp.Json));
+                break;
+            case BrulionDestinationKind.Extensions:
+                ReplaceCollection(Extensions, BrulionJsonDecoders.DecodeExtensions(resp.Json));
+                break;
+            case BrulionDestinationKind.Extension:
+                ReplaceCollection(ExtensionContributions, BrulionJsonDecoders.DecodeExtensionContributions(resp.Json));
+                break;
+            case BrulionDestinationKind.Pdf:
+                PdfInfo = BrulionJsonDecoders.DecodePdfInfo(
+                    string.IsNullOrWhiteSpace(targetPage) ? "document.pdf" : targetPage,
+                    resp);
+                break;
+            case BrulionDestinationKind.WebViewer:
+                WebViewerStatus = BrulionJsonDecoders.DecodeWebViewerStatus(WebViewerUrl, resp);
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void ApplyAuxiliaryData(BrulionAuxiliaryView view, BrulionRpcResponse resp)
+    {
+        switch (view)
+        {
+            case BrulionAuxiliaryView.StartView:
+                BrulionRpcResponse bootResp = Auxiliary.GetBootstrapInfo();
+                EngineStatus = BrulionJsonDecoders.DecodeEngineStatus(resp.Json, bootResp.Json);
+                break;
+            case BrulionAuxiliaryView.BackupsView:
+                ReplaceCollection(Backups, BrulionJsonDecoders.DecodeBackups(resp.Json));
+                break;
+            case BrulionAuxiliaryView.LogsView:
+                ReplaceCollection(DiagLogs, BrulionJsonDecoders.DecodeDiagLogs(resp.Json));
+                break;
+            case BrulionAuxiliaryView.ScanView:
+                ScanStatusMessage = resp.IsOk
+                    ? "Document scan ready."
+                    : resp.ExtractErrorMessage() ?? "Document scanning requires an attached host image codec runtime.";
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void ScrubTypedDomainState()
+    {
+        _knownFolders.Clear();
+        _expandedFolders.Clear();
+        _rawFolders = [];
+        _rawPages = [];
+        TreeItems.Clear();
+        AllPages.Clear();
+        SearchHits.Clear();
+        Tags.Clear();
+        TagMatchingPages.Clear();
+        SelectedTag = "";
+        CalendarItems.Clear();
+        Tasks.Clear();
+        Flashcards.Clear();
+        CurrentFlashcard = null;
+        IsFlashcardAnswerRevealed = false;
+        Habits.Clear();
+        GymSummary = new(0, 0, null, string.Empty, null, [], []);
+        Canvases.Clear();
+        SelectedCanvas = null;
+        Bases.Clear();
+        SelectedBaseResult = null;
+        GraphData = new([], []);
+        Attachments.Clear();
+        AgentThreads.Clear();
+        SelectedAgentThread = null;
+        Projects.Clear();
+        Extensions.Clear();
+        ExtensionContributions.Clear();
+        PdfInfo = null;
+        WebViewerStatus = null;
+        Backups.Clear();
+        DiagLogs.Clear();
+        SettingsEntries.Clear();
+        Events.Clear();
+        EngineStatus = null;
+        ScanStatusMessage = "";
+    }
+
+    private static void ReplaceCollection<T>(ObservableCollection<T> target, IEnumerable<T> items)
+    {
+        target.Clear();
+        foreach (T item in items)
+        {
+            target.Add(item);
+        }
     }
 
     /// <summary>
