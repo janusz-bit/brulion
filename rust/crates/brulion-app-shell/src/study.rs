@@ -12,7 +12,7 @@ use brulion_dates::{
     format_recurrence, iso_date, make_date, parse_iso_date, parse_recurrence, parse_weekday_list,
     polish_plural, sanitize_week_start, start_of_week,
 };
-use brulion_extensions::blockedit::{Placement, insert_block_lines, plain_words};
+use brulion_extensions::blockedit::{Placement, block_line_text, insert_block_lines, plain_words};
 use brulion_extensions::pageextension::page_tags;
 use brulion_fsrsfit::{
     Memory, Options as FsrsFitOptions, Weights, default_weights, fit as fsrs_fit, is_log_path,
@@ -7591,6 +7591,27 @@ fn without_block_id<'a>(line: &'a str, block_id: &str) -> &'a str {
     }
 }
 
+/// Strips an ATX heading prefix/suffix (`1..=6` `#` followed by space/tab, never a leading `#tag`)
+/// and normalizes whitespace while keeping task signifiers and inline comments intact so
+/// `new_check_line` / `read_back` refuses unroundtrippable names (matching `plugins/nawyki`).
+fn clean_block_habit_name(raw_text: &str) -> String {
+    let mut s = raw_text.trim();
+    let hashes = s.bytes().take_while(|&b| b == b'#').count();
+    if (1..=6).contains(&hashes) && matches!(s.as_bytes().get(hashes), Some(b' ' | b'\t')) {
+        s = s[hashes..].trim_start_matches([' ', '\t']);
+        let trimmed = s.trim_end_matches([' ', '\t']);
+        let without_hashes = trimmed.trim_end_matches('#');
+        if without_hashes.len() < trimmed.len()
+            && (without_hashes.is_empty()
+                || without_hashes.ends_with(' ')
+                || without_hashes.ends_with('\t'))
+        {
+            s = without_hashes.trim_end_matches([' ', '\t']);
+        }
+    }
+    simplified(s)
+}
+
 /// Replaces byte ranges of `comments` overlapping `[line_start, line_start + line.len())` with
 /// ASCII spaces while preserving valid UTF-8 boundaries.
 fn mask_line_comments(line: &str, line_start: usize, comments: &[(usize, usize)]) -> String {
@@ -7675,6 +7696,7 @@ fn scan_markdown_habit_defs(
             continue;
         };
 
+        let block_id = block.id.as_str();
         let is_page = block.kind == BlockKind::Frontmatter;
         let (name, shown_name) = if is_page {
             let name = page_title
@@ -7683,23 +7705,32 @@ fn scan_markdown_habit_defs(
                 .join(" ");
             (name.clone(), name)
         } else {
-            let raw_text: &str = match &block.task {
+            let plain_source: &str = match &block.task {
                 Some(task) => &task.text,
                 None => &block.text,
             };
-            let first_line = raw_text.lines().next().unwrap_or_default().trim();
-            let shown_name = plain_words(first_line);
+            let plain_first = plain_source.lines().next().unwrap_or_default().trim();
+            let shown_name = plain_words(plain_first);
             if shown_name.is_empty() {
                 continue;
             }
-            (first_line.to_string(), shown_name)
+            let raw_first = lines
+                .get(block.line)
+                .copied()
+                .map(|raw| {
+                    let unquoted = strip_quote_prefix(raw);
+                    let without_id = without_block_id(unquoted, block_id);
+                    clean_block_habit_name(&block_line_text(without_id))
+                })
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| plain_first.to_string());
+            (raw_first, shown_name)
         };
         let key = fold_key(&name);
         if key.is_empty() {
             continue;
         }
 
-        let block_id = block.id.as_str();
         let mut in_fence = None;
         let mut habit_match: Option<(usize, String)> = None;
         let mut start_lines: Vec<usize> = Vec::new();
@@ -10194,5 +10225,19 @@ mod habit_schedule_tests {
             OldScheduleKind::Daily
         ));
         assert_eq!(parsed.habits[7].id, "invalid");
+    }
+
+    #[test]
+    fn clean_block_habit_name_strips_atx_headings_and_keeps_tags_and_signifiers() {
+        assert_eq!(
+            clean_block_habit_name("## Ćwiczenia żółć ##"),
+            "Ćwiczenia żółć"
+        );
+        assert_eq!(clean_block_habit_name("###   Bieg   ###"), "Bieg");
+        assert_eq!(clean_block_habit_name("#sport"), "#sport");
+        assert_eq!(clean_block_habit_name("Leki #rano"), "Leki #rano");
+        assert_eq!(clean_block_habit_name("Leki ⏫"), "Leki ⏫");
+        assert_eq!(clean_block_habit_name("Joga %%ukryte%%"), "Joga %%ukryte%%");
+        assert_eq!(clean_block_habit_name("##   ##"), "");
     }
 }
