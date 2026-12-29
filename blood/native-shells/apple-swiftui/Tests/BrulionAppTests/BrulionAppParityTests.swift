@@ -1842,6 +1842,324 @@ final class BrulionAppParityTests: XCTestCase {
         XCTAssertEqual(vm.lastVoiceOverAnnouncement, vm.a11y(.announceAppUnlocked))
     }
 
+    @MainActor
+    func testTypedDomainModelsDecodeLiveBloodAndPolishUtf8() throws {
+        let bridge = try BrulionFFIBridge.openMemory()
+        defer { bridge.close() }
+        let vm = BrulionViewModel(bridge: bridge, autoBootstrap: false)
+        _ = try bridge.rpc(method: "vault.create", paramsJson: "{\"path\":\"/brulion-apple-typed\"}")
+
+        // Seed Polish UTF-8 notes across nested folders, links, tags, tasks, flashcards, bases, canvas.
+        _ = try bridge.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"Projekty/Łódź.md\",\"content\":\"# Łódź\\nZażółć gęślą jaźń — ąćęłńóśźż #żółć\\nZobacz [[Projekty/Kraków]].\\n- [ ] Kupić żółtą kredę 📅 2026-12-28\\n\"}"
+        )
+        _ = try bridge.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"Projekty/Kraków.md\",\"content\":\"# Kraków\\nPołączona z [[Projekty/Łódź]] #żółć\\nstatus:: gotowe\\n\"}"
+        )
+        _ = try bridge.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"Fiszki.md\",\"content\":\"#fiszki/swift\\nCo to jest ARC? :: Automatyczne zliczanie referencji ąćęłńóśźż\\n\"}"
+        )
+        _ = try bridge.rpc(
+            method: "bases.save",
+            paramsJson: "{\"path\":\"projekty.base\",\"yaml\":\"views:\\n  - type: table\\n    name: Tabela\\n    order:\\n      - file.name\\n      - status\\n\"}"
+        )
+        _ = try bridge.rpc(
+            method: "canvas.save",
+            paramsJson: "{\"path\":\"Tablica_Łódź.canvas\",\"json\":\"{\\\"nodes\\\":[{\\\"id\\\":\\\"n1\\\",\\\"type\\\":\\\"text\\\",\\\"x\\\":10,\\\"y\\\":20,\\\"width\\\":200,\\\"height\\\":100,\\\"text\\\":\\\"Węzeł żółć\\\"},{\\\"id\\\":\\\"n2\\\",\\\"type\\\":\\\"file\\\",\\\"x\\\":260,\\\"y\\\":20,\\\"width\\\":200,\\\"height\\\":100,\\\"file\\\":\\\"Projekty/Łódź.md\\\"}],\\\"edges\\\":[{\\\"id\\\":\\\"e1\\\",\\\"fromNode\\\":\\\"n1\\\",\\\"toNode\\\":\\\"n2\\\",\\\"label\\\":\\\"łączy\\\"}]}\"}"
+        )
+
+        vm.refreshMetadata()
+        XCTAssertNil(vm.vaultTree.decodeError)
+        XCTAssertTrue(vm.vaultTree.folderPaths.contains("Projekty"))
+        XCTAssertTrue(vm.vaultTree.allPages.contains(where: { $0.path == "Projekty/Łódź.md" && $0.title == "Łódź" }))
+
+        // All Pages
+        vm.loadDestinationData(.allPages)
+        XCTAssertNil(vm.allPagesError)
+        let lodzMeta = try XCTUnwrap(vm.allPages.first(where: { $0.path == "Projekty/Łódź.md" }))
+        XCTAssertEqual(lodzMeta.folder, "Projekty")
+        XCTAssertGreaterThan(lodzMeta.wordCount, 0)
+        XCTAssertEqual(lodzMeta.taskCount, 1)
+
+        // Tags
+        vm.loadDestinationData(.tags)
+        XCTAssertNil(vm.tagsError)
+        let zolcTag = try XCTUnwrap(vm.tags.first(where: { $0.tag.contains("żółć") }))
+        XCTAssertGreaterThanOrEqual(zolcTag.pageCount, 2)
+        XCTAssertTrue(zolcTag.pageIds.contains("Projekty/Łódź.md"))
+
+        // Calendar
+        vm.calendarStartDate = "2026-12-01"
+        vm.calendarEndDate = "2026-12-31"
+        vm.loadDestinationData(.calendar)
+        XCTAssertNil(vm.calendarError)
+        XCTAssertTrue(vm.calendarItems.contains(where: { $0.date == "2026-12-28" && $0.title.contains("żółtą kredę") }))
+
+        // Flashcards
+        vm.loadDestinationData(.flashcards)
+        XCTAssertNil(vm.flashcardsError)
+        let dueCard = try XCTUnwrap(vm.dueFlashcards.first(where: { $0.question.contains("ARC") }))
+        XCTAssertTrue(dueCard.answer.contains("ąćęłńóśźż"))
+
+        // Habits
+        vm.createHabit(name: "Śpiew", schedule: "daily")
+        XCTAssertNil(vm.habitsError)
+        XCTAssertTrue(vm.habits.contains(where: { $0.name == "Śpiew" }))
+
+        // Gym
+        vm.logGymSet(exercise: "Przysiad", weightKg: 100.0, sets: 5, reps: 5, date: "2026-12-26")
+        XCTAssertNil(vm.gymError)
+        XCTAssertGreaterThanOrEqual(vm.gymSummary.sessionCount, 1)
+        XCTAssertGreaterThan(vm.gymSummary.totalTonnageKg, 0)
+
+        // Canvas
+        vm.loadDestinationData(.canvas)
+        XCTAssertNil(vm.canvasError)
+        XCTAssertTrue(vm.canvasFiles.contains(where: { $0.path == "Tablica_Łódź.canvas" }))
+        let doc = try XCTUnwrap(vm.activeCanvasDocument)
+        XCTAssertEqual(doc.nodes.count, 2)
+        XCTAssertEqual(doc.edges.count, 1)
+        XCTAssertTrue(doc.nodes.contains(where: { $0.text.contains("Węzeł żółć") }))
+
+        // Bases
+        vm.loadDestinationData(.bases)
+        XCTAssertNil(vm.basesError)
+        XCTAssertTrue(vm.baseFiles.contains(where: { $0.path == "projekty.base" }))
+        let baseEval = try XCTUnwrap(vm.activeBaseResult)
+        XCTAssertFalse(baseEval.columns.isEmpty)
+        XCTAssertTrue(baseEval.rows.contains(where: { $0.path == "Projekty/Kraków.md" }))
+
+        // Graph
+        vm.loadDestinationData(.graph)
+        XCTAssertNil(vm.graphError)
+        XCTAssertTrue(vm.graphData.nodes.contains(where: { $0.id == "Projekty/Łódź.md" }))
+        XCTAssertTrue(vm.graphData.nodes.contains(where: { $0.id == "Projekty/Kraków.md" }))
+        XCTAssertFalse(vm.graphData.edges.isEmpty)
+
+        // Code & Tools: Attachments, Agents, Projects, Extensions, PDF, WebViewer
+        vm.loadDestinationData(.attachments)
+        XCTAssertNil(vm.attachmentsError)
+        vm.loadDestinationData(.agents)
+        XCTAssertNil(vm.agentsError)
+        _ = vm.agentStartOrQueue(threadId: "t-typed", prompt: "Zapytanie żółć")
+        XCTAssertNil(vm.agentStreamError)
+        XCTAssertEqual(vm.agentStreamState.threadId, "t-typed")
+        XCTAssertEqual(vm.agentStreamState.activePrompt, "Zapytanie żółć")
+        _ = vm.agentEnqueue(threadId: "t-typed", prompt: "Kolejka FIFO")
+        XCTAssertEqual(vm.agentStreamState.queue.count, 1)
+        XCTAssertEqual(vm.agentStreamState.queue.first?.text, "Kolejka FIFO")
+
+        vm.loadDestinationData(.projects)
+        XCTAssertNil(vm.projectsError)
+        vm.loadDestinationData(.extensions)
+        XCTAssertNil(vm.extensionsError)
+        vm.inspectPdf(path: "Dokument_Łódź.pdf")
+        XCTAssertNil(vm.pdfError)
+        XCTAssertTrue(vm.pdfStatus.path.contains("Dokument"))
+        vm.checkWebViewerUrl("https://example.com")
+        XCTAssertNil(vm.webViewerError)
+        XCTAssertEqual(vm.webViewerStatus.errorCode, "host_tls_required")
+
+        // Backups, Logs, IO Formats, Reminders, Vim, Inspector UI State
+        vm.createBackup()
+        XCTAssertNil(vm.backupsError)
+        XCTAssertFalse(vm.backups.isEmpty)
+        vm.fetchDiagnosticLogs()
+        XCTAssertNil(vm.logsError)
+        vm.refreshIoFormats()
+        XCTAssertNil(vm.ioFormatsError)
+        XCTAssertFalse(vm.ioFormats.isEmpty)
+        vm.fetchRemindersStatus()
+        XCTAssertGreaterThanOrEqual(vm.remindersStatus.dismissedCount, 0)
+        vm.openNote(path: "Projekty/Łódź.md")
+        vm.feedVimKeys("jdd")
+        XCTAssertFalse(vm.vimStatus.mode.isEmpty)
+        XCTAssertGreaterThan(vm.vimStatus.lineCount, 0)
+        vm.refreshUiState()
+        XCTAssertFalse(vm.uiStateSummary.surface.isEmpty)
+    }
+
+    @MainActor
+    func testSidebarTreeNoteSelectionTaskToggleAndSearchHitOpening() throws {
+        let bridge = try BrulionFFIBridge.openMemory()
+        defer { bridge.close() }
+        let vm = BrulionViewModel(bridge: bridge, autoBootstrap: false)
+        _ = try bridge.rpc(method: "vault.create", paramsJson: "{\"path\":\"/brulion-apple-interactive\"}")
+        _ = try bridge.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"Praca/Zespół/Plan_Łódź.md\",\"content\":\"# Plan Łódź\\nUnikalne hasło: zażółć gęślą jaźń\\n- [ ] Zakończyć migrację SwiftUI\\n\"}"
+        )
+        _ = try bridge.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"Start.md\",\"content\":\"# Start\\n\"}"
+        )
+
+        // 1. Hierarchical sidebar folder tree decoding & clicking a nested note opens it.
+        vm.refreshMetadata()
+        let pracaFolder = try XCTUnwrap(vm.vaultTree.folders.first(where: { $0.path == "Praca" }))
+        XCTAssertEqual(pracaFolder.totalPageCount, 1)
+        let zespolFolder = try XCTUnwrap(pracaFolder.folders.first(where: { $0.path == "Praca/Zespół" }))
+        let nestedPage = try XCTUnwrap(zespolFolder.pages.first(where: { $0.path == "Praca/Zespół/Plan_Łódź.md" }))
+        XCTAssertEqual(nestedPage.title, "Plan_Łódź")
+
+        let expandedRows = vm.vaultTree.flattenedRows(collapsedFolders: [])
+        XCTAssertTrue(expandedRows.contains(where: { $0.id == "page:Praca/Zespół/Plan_Łódź.md" && $0.depth == 2 }))
+        let collapsedRows = vm.vaultTree.flattenedRows(collapsedFolders: ["Praca"])
+        XCTAssertFalse(collapsedRows.contains(where: { $0.id == "page:Praca/Zespół/Plan_Łódź.md" }))
+
+        vm.openNote(path: nestedPage.path)
+        XCTAssertEqual(vm.selectedDestination, .page)
+        XCTAssertEqual(vm.activePageId, "Praca/Zespół/Plan_Łódź.md")
+        XCTAssertTrue(vm.editorContent.contains("zażółć gęślą jaźń"))
+
+        // 2. Real per-task checkbox toggle wired to tasks.toggle.
+        vm.loadDestinationData(.tasks)
+        let taskBefore = try XCTUnwrap(vm.tasks.first(where: { $0.text.contains("Zakończyć migrację SwiftUI") }))
+        XCTAssertFalse(taskBefore.isDone)
+        vm.toggleTask(pageId: taskBefore.path, lineIdx: taskBefore.lineIdx)
+        let taskAfter = try XCTUnwrap(vm.tasks.first(where: { $0.id == taskBefore.id }))
+        XCTAssertTrue(taskAfter.isDone, "tasks.toggle must flip decoded TaskItem.isDone to true")
+
+        // 3. Search with Polish diacritics -> open selected search hit.
+        vm.openNote(path: "Start.md")
+        XCTAssertEqual(vm.activePageId, "Start.md")
+        vm.searchQuery = "zażółć"
+        vm.runSearch()
+        XCTAssertNil(vm.searchError)
+        let hit = try XCTUnwrap(vm.searchHits.first(where: { $0.path == "Praca/Zespół/Plan_Łódź.md" }))
+        vm.openNote(path: hit.path)
+        XCTAssertEqual(vm.activePageId, "Praca/Zespół/Plan_Łódź.md")
+        XCTAssertTrue(vm.editorContent.contains("zażółć gęślą jaźń"))
+
+        // 4. Interactive habit toggle updates decoded streak cleanly.
+        vm.createHabit(name: "Czytanie", schedule: "daily")
+        let habitBefore = try XCTUnwrap(vm.habits.first(where: { $0.name == "Czytanie" }))
+        XCTAssertEqual(habitBefore.currentStreak, 0)
+        vm.toggleHabit(name: "Czytanie")
+        let habitAfter = try XCTUnwrap(vm.habits.first(where: { $0.name == "Czytanie" }))
+        XCTAssertEqual(habitAfter.currentStreak, 1)
+    }
+
+    @MainActor
+    func testTypedDomainModelsHandleMalformedAndEmptyJsonGracefully() {
+        let vm = BrulionViewModel(bridge: nil, autoBootstrap: false)
+        let malformedInputs = ["{broken", "[not valid", "null", "12345"]
+
+        for bad in malformedInputs {
+            vm.applyTreeJson(bad)
+            XCTAssertNotNil(vm.vaultTree.decodeError)
+            XCTAssertTrue(vm.vaultTree.allPages.isEmpty)
+
+            vm.applyAllPagesJson(bad)
+            XCTAssertNotNil(vm.allPagesError)
+            XCTAssertTrue(vm.allPages.isEmpty)
+
+            vm.applySearchResultsJson(bad)
+            XCTAssertNotNil(vm.searchError)
+            XCTAssertTrue(vm.searchHits.isEmpty)
+
+            vm.applyTagsJson(bad)
+            XCTAssertNotNil(vm.tagsError)
+            XCTAssertTrue(vm.tags.isEmpty)
+
+            vm.applyCalendarJson(bad)
+            XCTAssertNotNil(vm.calendarError)
+            XCTAssertTrue(vm.calendarItems.isEmpty)
+
+            vm.applyTasksJson(bad)
+            XCTAssertNotNil(vm.tasksError)
+            XCTAssertTrue(vm.tasks.isEmpty)
+
+            vm.applyFlashcardsJson(bad)
+            XCTAssertNotNil(vm.flashcardsError)
+            XCTAssertTrue(vm.dueFlashcards.isEmpty)
+
+            vm.applyHabitsJson(bad)
+            XCTAssertNotNil(vm.habitsError)
+            XCTAssertTrue(vm.habits.isEmpty)
+
+            vm.applyGymJson(bad)
+            XCTAssertNotNil(vm.gymError)
+
+            vm.applyCanvasListJson(bad)
+            XCTAssertNotNil(vm.canvasError)
+            vm.applyCanvasDocumentJson(path: "bad.canvas", rawJson: bad)
+            XCTAssertNotNil(vm.activeCanvasError)
+
+            vm.applyBasesListJson(bad)
+            XCTAssertNotNil(vm.basesError)
+            vm.applyBaseEvaluationJson(path: "bad.base", rawJson: bad)
+            XCTAssertNotNil(vm.activeBaseError)
+
+            vm.applyGraphJson(bad)
+            XCTAssertNotNil(vm.graphError)
+
+            vm.applyAttachmentsJson(bad)
+            XCTAssertNotNil(vm.attachmentsError)
+
+            vm.applyAgentsListJson(bad)
+            XCTAssertNotNil(vm.agentsError)
+
+            vm.applyAgentStreamJson(bad)
+            XCTAssertNotNil(vm.agentStreamError)
+
+            vm.applyProjectsJson(bad)
+            XCTAssertNotNil(vm.projectsError)
+
+            vm.applyExtensionsJson(bad)
+            XCTAssertNotNil(vm.extensionsError)
+
+            vm.applyExtensionViewJson(bad)
+            XCTAssertNotNil(vm.extensionRenderError)
+
+            vm.applyPdfStatusJson(bad)
+            XCTAssertNotNil(vm.pdfError)
+
+            vm.applyWebViewerStatusJson(url: "https://example.com", rawJson: bad)
+            XCTAssertNotNil(vm.webViewerError)
+
+            vm.applyBackupsJson(bad)
+            XCTAssertNotNil(vm.backupsError)
+
+            vm.applyLogsJson(bad)
+            XCTAssertNotNil(vm.logsError)
+
+            vm.applyIoFormatsJson(bad)
+            XCTAssertNotNil(vm.ioFormatsError)
+        }
+
+        // Empty / whitespace inputs produce clean empty states with zero errors.
+        for empty in ["", "   \n  "] {
+            vm.applyTreeJson(empty)
+            XCTAssertNil(vm.vaultTree.decodeError)
+            XCTAssertTrue(vm.vaultTree.allPages.isEmpty)
+
+            vm.applyAllPagesJson(empty)
+            XCTAssertNil(vm.allPagesError)
+            vm.applyTasksJson(empty)
+            XCTAssertNil(vm.tasksError)
+            vm.applyLogsJson(empty)
+            XCTAssertNil(vm.logsError)
+        }
+
+        // Human boundary message helper never leaks raw JSON syntax.
+        let extracted = BrulionJsonCodec.humanMessage(
+            from: "{\"ok\":false,\"error_code\":\"host_tls_required\",\"error_message\":\"TLS required\"}",
+            fallback: "Fallback"
+        )
+        XCTAssertEqual(extracted, "TLS required (host_tls_required)")
+        XCTAssertFalse(extracted.contains("{"))
+
+        let opaque = BrulionJsonCodec.humanMessage(
+            from: "{\"raw_only\":true}",
+            fallback: "Fallback message"
+        )
+        XCTAssertEqual(opaque, "Fallback message")
+    }
+
     // MARK: - JSON test helpers
 
     private func extractJsonStringField(_ json: String, key: String) throws -> String {

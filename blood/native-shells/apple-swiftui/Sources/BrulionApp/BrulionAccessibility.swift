@@ -203,6 +203,40 @@ public enum BrulionA11yString: String, CaseIterable, Sendable {
     case announceLocaleChanged
     case announceOverlayClosed
 
+    // MARK: - Interactive Domain Controls & States
+    case emptyStateNoItems
+    case decodeErrorBanner
+    case openNoteAction
+    case filterAll
+    case filterOpenOnly
+    case tasksToggleItem
+    case flashcardsRevealAnswer
+    case flashcardsHideAnswer
+    case flashcardsGradeAgain
+    case flashcardsGradeHard
+    case flashcardsGradeGood
+    case flashcardsGradeEasy
+    case habitsNewNameField
+    case habitsAddButton
+    case habitsToggleTodayButton
+    case gymExerciseField
+    case gymWeightField
+    case gymSetsField
+    case gymRepsField
+    case gymLogSetButton
+    case backupsRestoreButton
+    case logsFilterField
+    case logsLevelPicker
+    case extensionToggleSwitch
+    case pdfPathField
+    case pdfPrevPageButton
+    case pdfNextPageButton
+    case webViewerUrlField
+    case calendarStartField
+    case calendarEndField
+    case agentsFinishTurnButton
+    case graphSelectedNodeOpen
+
     public func localized(for locale: BrulionLocale) -> String {
         switch locale {
         case .en: return english
@@ -392,6 +426,39 @@ public enum BrulionA11yString: String, CaseIterable, Sendable {
         case .announceThemeLight: return "Switched to Papier 2 light theme."
         case .announceLocaleChanged: return "Interface language switched to English."
         case .announceOverlayClosed: return "Dialog closed."
+
+        case .emptyStateNoItems: return "Nothing here yet."
+        case .decodeErrorBanner: return "Could not read structured data from the backend."
+        case .openNoteAction: return "Open note"
+        case .filterAll: return "All"
+        case .filterOpenOnly: return "Open"
+        case .tasksToggleItem: return "Toggle task completion"
+        case .flashcardsRevealAnswer: return "Show answer"
+        case .flashcardsHideAnswer: return "Hide answer"
+        case .flashcardsGradeAgain: return "Again"
+        case .flashcardsGradeHard: return "Hard"
+        case .flashcardsGradeGood: return "Good"
+        case .flashcardsGradeEasy: return "Easy"
+        case .habitsNewNameField: return "New habit name"
+        case .habitsAddButton: return "Add habit"
+        case .habitsToggleTodayButton: return "Toggle today's check"
+        case .gymExerciseField: return "Exercise name"
+        case .gymWeightField: return "Weight in kg"
+        case .gymSetsField: return "Sets"
+        case .gymRepsField: return "Reps"
+        case .gymLogSetButton: return "Log set"
+        case .backupsRestoreButton: return "Restore backup"
+        case .logsFilterField: return "Filter diagnostic logs"
+        case .logsLevelPicker: return "Log severity filter"
+        case .extensionToggleSwitch: return "Enable extension"
+        case .pdfPathField: return "PDF document path"
+        case .pdfPrevPageButton: return "Previous PDF page"
+        case .pdfNextPageButton: return "Next PDF page"
+        case .webViewerUrlField: return "Web page URL"
+        case .calendarStartField: return "Calendar start date"
+        case .calendarEndField: return "Calendar end date"
+        case .agentsFinishTurnButton: return "Finish active turn"
+        case .graphSelectedNodeOpen: return "Open selected note"
         }
     }
 
@@ -576,6 +643,39 @@ public enum BrulionA11yString: String, CaseIterable, Sendable {
         case .announceThemeLight: return "Przełączono na jasny motyw Papier 2."
         case .announceLocaleChanged: return "Zmieniono język interfejsu na polski."
         case .announceOverlayClosed: return "Zamknięto okno."
+
+        case .emptyStateNoItems: return "Brak elementów do wyświetlenia."
+        case .decodeErrorBanner: return "Nie udało się odczytać ustrukturyzowanych danych z silnika."
+        case .openNoteAction: return "Otwórz notatkę"
+        case .filterAll: return "Wszystkie"
+        case .filterOpenOnly: return "Otwarte"
+        case .tasksToggleItem: return "Przełącz stan ukończenia zadania"
+        case .flashcardsRevealAnswer: return "Pokaż odpowiedź"
+        case .flashcardsHideAnswer: return "Ukryj odpowiedź"
+        case .flashcardsGradeAgain: return "Powtórz"
+        case .flashcardsGradeHard: return "Trudne"
+        case .flashcardsGradeGood: return "Dobrze"
+        case .flashcardsGradeEasy: return "Łatwe"
+        case .habitsNewNameField: return "Nazwa nowego nawyku"
+        case .habitsAddButton: return "Dodaj nawyk"
+        case .habitsToggleTodayButton: return "Przełącz dzisiejsze odhaczenie"
+        case .gymExerciseField: return "Nazwa ćwiczenia"
+        case .gymWeightField: return "Ciężar w kg"
+        case .gymSetsField: return "Serie"
+        case .gymRepsField: return "Powtórzenia"
+        case .gymLogSetButton: return "Zapisz serię"
+        case .backupsRestoreButton: return "Przywróć kopię zapasową"
+        case .logsFilterField: return "Filtruj dziennik diagnostyczny"
+        case .logsLevelPicker: return "Filtr poziomu dziennika"
+        case .extensionToggleSwitch: return "Włącz rozszerzenie"
+        case .pdfPathField: return "Ścieżka dokumentu PDF"
+        case .pdfPrevPageButton: return "Poprzednia strona PDF"
+        case .pdfNextPageButton: return "Następna strona PDF"
+        case .webViewerUrlField: return "Adres strony internetowej"
+        case .calendarStartField: return "Data początkowa kalendarza"
+        case .calendarEndField: return "Data końcowa kalendarza"
+        case .agentsFinishTurnButton: return "Zakończ bieżącą odpowiedź"
+        case .graphSelectedNodeOpen: return "Otwórz zaznaczoną notatkę"
         }
     }
 
@@ -760,6 +860,39 @@ public enum BrulionA11yString: String, CaseIterable, Sendable {
         case .announceThemeLight: return "Auf helles Design Papier 2 umgestellt."
         case .announceLocaleChanged: return "Sprache der Oberfläche auf Deutsch umgestellt."
         case .announceOverlayClosed: return "Dialog geschlossen."
+
+        case .emptyStateNoItems: return "Noch keine Einträge vorhanden."
+        case .decodeErrorBanner: return "Strukturierte Backend-Daten konnten nicht gelesen werden."
+        case .openNoteAction: return "Notiz öffnen"
+        case .filterAll: return "Alle"
+        case .filterOpenOnly: return "Offen"
+        case .tasksToggleItem: return "Aufgabenstatus umschalten"
+        case .flashcardsRevealAnswer: return "Antwort anzeigen"
+        case .flashcardsHideAnswer: return "Antwort verbergen"
+        case .flashcardsGradeAgain: return "Nochmal"
+        case .flashcardsGradeHard: return "Schwer"
+        case .flashcardsGradeGood: return "Gut"
+        case .flashcardsGradeEasy: return "Leicht"
+        case .habitsNewNameField: return "Name der neuen Gewohnheit"
+        case .habitsAddButton: return "Gewohnheit hinzufügen"
+        case .habitsToggleTodayButton: return "Heutigen Haken umschalten"
+        case .gymExerciseField: return "Übungsname"
+        case .gymWeightField: return "Gewicht in kg"
+        case .gymSetsField: return "Sätze"
+        case .gymRepsField: return "Wiederholungen"
+        case .gymLogSetButton: return "Satz protokollieren"
+        case .backupsRestoreButton: return "Sicherung wiederherstellen"
+        case .logsFilterField: return "Diagnoseprotokolle filtern"
+        case .logsLevelPicker: return "Protokollstufe filtern"
+        case .extensionToggleSwitch: return "Erweiterung aktivieren"
+        case .pdfPathField: return "Pfad zum PDF-Dokument"
+        case .pdfPrevPageButton: return "Vorherige PDF-Seite"
+        case .pdfNextPageButton: return "Nächste PDF-Seite"
+        case .webViewerUrlField: return "Webseiten-URL"
+        case .calendarStartField: return "Startdatum des Kalenders"
+        case .calendarEndField: return "Enddatum des Kalenders"
+        case .agentsFinishTurnButton: return "Aktiven Schritt abschließen"
+        case .graphSelectedNodeOpen: return "Ausgewählte Notiz öffnen"
         }
     }
 }

@@ -37,14 +37,14 @@ public final class BrulionViewModel: ObservableObject {
     @Published public var vimKeyInput: String = "jdd"
     @Published public var vimOutputJson: String = "{}"
 
-    // MARK: - Live Backend Snapshots
+    // MARK: - Live Backend Snapshots (Raw Diagnostic Buffers)
     @Published public var treeJson: String = "{}"
     @Published public var allPagesJson: String = "[]"
     @Published public var searchResultsJson: String = "[]"
     @Published public var tasksJson: String = "[]"
-    @Published public var calendarJson: String = "{}"
+    @Published public var calendarJson: String = "[]"
     @Published public var flashcardsJson: String = "[]"
-    @Published public var habitsJson: String = "{}"
+    @Published public var habitsJson: String = "[]"
     @Published public var gymJson: String = "{}"
     @Published public var canvasJson: String = "[]"
     @Published public var basesJson: String = "[]"
@@ -64,6 +64,84 @@ public final class BrulionViewModel: ObservableObject {
     @Published public var remindersStatusJson: String = "{}"
     @Published public var latestEventsJson: String = "[]"
     @Published public var uiStateJson: String = "{}"
+
+    // MARK: - Typed Decoded Domain Models
+    @Published public private(set) var vaultTree: VaultTreeSnapshot = .empty
+    @Published public private(set) var allPages: [PageMetaItem] = []
+    @Published public private(set) var allPagesError: String?
+    @Published public private(set) var searchHits: [SearchHitItem] = []
+    @Published public private(set) var searchError: String?
+    @Published public private(set) var tags: [TagSummaryItem] = []
+    @Published public private(set) var tagsError: String?
+    @Published public private(set) var calendarItems: [CalendarEntryItem] = []
+    @Published public private(set) var calendarError: String?
+    @Published public private(set) var tasks: [TaskItem] = []
+    @Published public private(set) var tasksError: String?
+    @Published public private(set) var dueFlashcards: [FlashcardItem] = []
+    @Published public private(set) var flashcardsError: String?
+    @Published public private(set) var habits: [HabitSummaryItem] = []
+    @Published public private(set) var habitsError: String?
+    @Published public private(set) var gymSummary: GymSummaryData = .empty
+    @Published public private(set) var gymError: String?
+    @Published public private(set) var canvasFiles: [CanvasFileItem] = []
+    @Published public private(set) var canvasError: String?
+    @Published public private(set) var activeCanvasDocument: CanvasDocumentData?
+    @Published public private(set) var activeCanvasError: String?
+    @Published public private(set) var baseFiles: [BaseFileItem] = []
+    @Published public private(set) var basesError: String?
+    @Published public private(set) var activeBaseResult: BaseEvaluationData?
+    @Published public private(set) var activeBaseError: String?
+    @Published public private(set) var graphData: GraphDataModel = .empty
+    @Published public private(set) var graphError: String?
+    @Published public private(set) var attachments: [AttachmentItem] = []
+    @Published public private(set) var attachmentsError: String?
+    @Published public private(set) var agentThreads: [AgentThreadItem] = []
+    @Published public private(set) var agentsError: String?
+    @Published public private(set) var agentStreamState: AgentStreamStateModel = .idle
+    @Published public private(set) var agentStreamError: String?
+    @Published public private(set) var projects: [ProjectItem] = []
+    @Published public private(set) var projectsError: String?
+    @Published public private(set) var extensions: [ExtensionItem] = []
+    @Published public private(set) var extensionsError: String?
+    @Published public private(set) var extensionRenderData: ExtensionRenderData?
+    @Published public private(set) var extensionRenderError: String?
+    @Published public private(set) var pdfStatus: PdfStatusSummary = .empty
+    @Published public private(set) var pdfError: String?
+    @Published public private(set) var webViewerStatus: WebViewerStatusSummary = .empty
+    @Published public private(set) var webViewerError: String?
+    @Published public private(set) var backups: [BackupEntryItem] = []
+    @Published public private(set) var backupsError: String?
+    @Published public private(set) var diagnosticLogs: [DiagnosticLogItem] = []
+    @Published public private(set) var logsError: String?
+    @Published public private(set) var vimStatus: VimStatusSummary = .idle
+    @Published public private(set) var remindersStatus: RemindersStatusSummary = .empty
+    @Published public private(set) var ioFormats: [IoFormatItem] = []
+    @Published public private(set) var ioFormatsError: String?
+    @Published public private(set) var uiStateSummary: UiStateSummary = .empty
+    @Published public private(set) var hostEvents: [HostEventItem] = []
+
+    // MARK: - Interactive Domain Form & Selection State
+    @Published public var calendarStartDate: String = "2026-12-01"
+    @Published public var calendarEndDate: String = "2026-12-31"
+    @Published public var showCompletedTasks: Bool = true
+    @Published public var newHabitName: String = ""
+    @Published public var newHabitSchedule: String = "daily"
+    @Published public var gymExerciseInput: String = ""
+    @Published public var gymWeightInput: String = "60"
+    @Published public var gymSetsInput: String = "3"
+    @Published public var gymRepsInput: String = "8"
+    @Published public var selectedCanvasPath: String?
+    @Published public var selectedBasePath: String?
+    @Published public var selectedGraphNodeId: String?
+    @Published public var selectedTag: String?
+    @Published public var selectedProjectId: String?
+    @Published public var selectedExtensionId: String = "example"
+    @Published public var selectedExtensionViewId: String = "overview"
+    @Published public var pdfDocumentPath: String = "Sample.pdf"
+    @Published public var pdfPageIndex: Int = 0
+    @Published public var webViewerUrl: String = "https://example.com"
+    @Published public var logsSearchQuery: String = ""
+    @Published public var logsLevelFilter: String = "all"
 
     // MARK: - Agent Streaming & Reminders Orchestration
     @Published public var agentThreadId: String = "thread-apple-1"
@@ -366,6 +444,12 @@ public final class BrulionViewModel: ObservableObject {
         showCommandPalette = false
     }
 
+    public func openNote(path: String) {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        navigate(to: .page, pagePath: trimmed)
+    }
+
     public func loadDestinationData(_ destination: DestinationKind) {
         guard let bridge else { return }
         switch destination {
@@ -374,44 +458,52 @@ public final class BrulionViewModel: ObservableObject {
         case .journal:
             openTodayJournal(date: journalDate)
         case .calendar:
-            if let res = try? bridge.rpc(method: "calendar.range", paramsJson: "{\"start\":\"2026-12-01\",\"end\":\"2026-12-31\"}") {
-                calendarJson = res
+            let startEsc = BrulionFFIBridge.jsonEscape(calendarStartDate)
+            let endEsc = BrulionFFIBridge.jsonEscape(calendarEndDate)
+            if let res = try? bridge.rpc(method: "calendar.range", paramsJson: "{\"start\":\"\(startEsc)\",\"end\":\"\(endEsc)\"}") {
+                applyCalendarJson(res)
             }
         case .tasks:
             if let res = try? bridge.rpc(method: "tasks.list", paramsJson: "{\"includeDone\":true}") {
-                tasksJson = res
+                applyTasksJson(res)
             }
         case .flashcards:
             if let res = try? bridge.rpc(method: "flashcards.due", paramsJson: "{}") {
-                flashcardsJson = res
+                applyFlashcardsJson(res)
             }
         case .habits:
             if let res = try? bridge.rpc(method: "habits.summary", paramsJson: "{}") {
-                habitsJson = res
+                applyHabitsJson(res)
             }
         case .gym:
             if let res = try? bridge.rpc(method: "gym.summary", paramsJson: "{}") {
-                gymJson = res
+                applyGymJson(res)
             }
         case .canvas:
             if let res = try? bridge.rpc(method: "canvas.list", paramsJson: "{}") {
-                canvasJson = res
+                applyCanvasListJson(res)
+                if let first = selectedCanvasPath ?? canvasFiles.first?.path {
+                    selectCanvas(path: first)
+                }
             }
         case .bases:
             if let res = try? bridge.rpc(method: "bases.list", paramsJson: "{}") {
-                basesJson = res
+                applyBasesListJson(res)
+                if let first = selectedBasePath ?? baseFiles.first?.path {
+                    selectBase(path: first)
+                }
             }
         case .allPages:
             if let res = try? bridge.rpc(method: "pages.listMeta", paramsJson: "{}") {
-                allPagesJson = res
+                applyAllPagesJson(res)
             }
         case .tags:
             if let res = try? bridge.rpc(method: "tags.list", paramsJson: "{}") {
-                tagsJson = res
+                applyTagsJson(res)
             }
         case .graph:
             if let res = try? bridge.rpc(method: "graph.data", paramsJson: "{}") {
-                graphJson = res
+                applyGraphJson(res)
             }
         case .search:
             if !searchQuery.isEmpty {
@@ -419,33 +511,30 @@ public final class BrulionViewModel: ObservableObject {
             }
         case .attachments:
             if let res = try? bridge.rpc(method: "attachments.list", paramsJson: "{}") {
-                attachmentsJson = res
+                applyAttachmentsJson(res)
             }
         case .agents:
             if let res = try? bridge.rpc(method: "agents.list", paramsJson: "{}") {
-                agentsJson = res
+                applyAgentsListJson(res)
             }
         case .projects:
             if let res = try? bridge.rpc(method: "projects.list", paramsJson: "{}") {
-                projectsJson = res
+                applyProjectsJson(res)
             }
         case .extensions:
             if let res = try? bridge.rpc(method: "extensions.list", paramsJson: "{}") {
-                extensionsJson = res
+                applyExtensionsJson(res)
             }
         case .extension:
-            let outcome = callRpcOutcome(method: "extensions.sandboxRenderView", paramsJson: "{\"id\":\"example\"}")
-            extensionViewJson = outcomeSummaryJson(outcome)
+            renderExtensionView(extId: selectedExtensionId, viewId: selectedExtensionViewId)
         case .settings:
             if let res = try? bridge.rpc(method: "settings.get", paramsJson: "{}") {
                 settingsJson = res
             }
         case .pdf:
-            let outcome = callHost(command: "pdf_inspect", paramsJson: "{\"path\":\"Sample.pdf\"}")
-            pdfStatusJson = outcomeSummaryJson(outcome)
+            inspectPdf(path: pdfDocumentPath)
         case .webViewer:
-            let outcome = callHost(command: "webpicture_download", paramsJson: "{\"url\":\"https://example.com\"}")
-            webViewerStatusJson = outcomeSummaryJson(outcome)
+            checkWebViewerUrl(webViewerUrl)
         }
     }
 
@@ -593,10 +682,11 @@ public final class BrulionViewModel: ObservableObject {
         guard let bridge else { return }
         let escaped = BrulionFFIBridge.jsonEscape(searchQuery)
         do {
-            searchResultsJson = try bridge.rpc(
+            let reply = try bridge.rpc(
                 method: "search.query",
                 paramsJson: "{\"query\":\"\(escaped)\"}"
             )
+            applySearchResultsJson(reply)
             statusMessage = "Search updated"
         } catch {
             statusMessage = "Search error: \(error.localizedDescription)"
@@ -661,17 +751,193 @@ public final class BrulionViewModel: ObservableObject {
         }
     }
 
+    public func reviewFlashcard(cardId: String, grade: String) {
+        guard let bridge else { return }
+        let escId = BrulionFFIBridge.jsonEscape(cardId)
+        let escGrade = BrulionFFIBridge.jsonEscape(grade)
+        do {
+            _ = try bridge.rpc(
+                method: "flashcards.review",
+                paramsJson: "{\"cardId\":\"\(escId)\",\"grade\":\"\(escGrade)\"}"
+            )
+            loadDestinationData(.flashcards)
+            refreshMetadata()
+            statusMessage = "Flashcard graded (\(grade))"
+        } catch {
+            statusMessage = "Flashcard review error: \(error.localizedDescription)"
+            announceVoiceOver(statusMessage, highPriority: true)
+        }
+    }
+
+    public func createHabit(name: String? = nil, schedule: String? = nil) {
+        guard let bridge else { return }
+        let trimmed = (name ?? newHabitName).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let sched = (schedule ?? newHabitSchedule).trimmingCharacters(in: .whitespacesAndNewlines)
+        let escName = BrulionFFIBridge.jsonEscape(trimmed)
+        let escSched = BrulionFFIBridge.jsonEscape(sched.isEmpty ? "daily" : sched)
+        do {
+            _ = try bridge.rpc(
+                method: "habits.create",
+                paramsJson: "{\"name\":\"\(escName)\",\"schedule\":\"\(escSched)\"}"
+            )
+            newHabitName = ""
+            loadDestinationData(.habits)
+            refreshMetadata()
+            statusMessage = "Habit added: \(trimmed)"
+        } catch {
+            statusMessage = "Habit error: \(error.localizedDescription)"
+            announceVoiceOver(statusMessage, highPriority: true)
+        }
+    }
+
+    public func toggleHabit(name: String) {
+        guard let bridge else { return }
+        let escName = BrulionFFIBridge.jsonEscape(name)
+        do {
+            _ = try bridge.rpc(
+                method: "habits.toggle",
+                paramsJson: "{\"name\":\"\(escName)\"}"
+            )
+            loadDestinationData(.habits)
+            refreshMetadata()
+            statusMessage = "Habit toggled: \(name)"
+        } catch {
+            statusMessage = "Habit toggle error: \(error.localizedDescription)"
+            announceVoiceOver(statusMessage, highPriority: true)
+        }
+    }
+
+    public func logGymSet(
+        exercise: String? = nil,
+        weightKg: Double? = nil,
+        sets: Int? = nil,
+        reps: Int? = nil,
+        date: String? = nil
+    ) {
+        guard let bridge else { return }
+        let exName = (exercise ?? gymExerciseInput).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !exName.isEmpty else { return }
+        let parsedWeight = weightKg ?? Double(gymWeightInput.replacingOccurrences(of: ",", with: ".")) ?? 60.0
+        let parsedSets = max(1, sets ?? Int(gymSetsInput) ?? 3)
+        let parsedReps = max(1, reps ?? Int(gymRepsInput) ?? 8)
+        let escEx = BrulionFFIBridge.jsonEscape(exName)
+        var params = "{\"exercise\":\"\(escEx)\",\"weightKg\":\(parsedWeight),\"sets\":\(parsedSets),\"reps\":\(parsedReps)"
+        if let date, !date.isEmpty {
+            params += ",\"date\":\"\(BrulionFFIBridge.jsonEscape(date))\""
+        }
+        params += "}"
+        do {
+            _ = try bridge.rpc(method: "gym.logSet", paramsJson: params)
+            gymExerciseInput = ""
+            loadDestinationData(.gym)
+            refreshMetadata()
+            statusMessage = "Logged \(exName)"
+        } catch {
+            statusMessage = "Gym log error: \(error.localizedDescription)"
+            announceVoiceOver(statusMessage, highPriority: true)
+        }
+    }
+
+    public func selectCanvas(path: String) {
+        selectedCanvasPath = path
+        guard let bridge else { return }
+        let escPath = BrulionFFIBridge.jsonEscape(path)
+        do {
+            let reply = try bridge.rpc(method: "canvas.read", paramsJson: "{\"path\":\"\(escPath)\"}")
+            applyCanvasDocumentJson(path: path, rawJson: reply)
+        } catch {
+            activeCanvasDocument = nil
+            activeCanvasError = error.localizedDescription
+        }
+    }
+
+    public func selectBase(path: String) {
+        selectedBasePath = path
+        guard let bridge else { return }
+        let escPath = BrulionFFIBridge.jsonEscape(path)
+        do {
+            let reply = try bridge.rpc(method: "bases.evaluate", paramsJson: "{\"path\":\"\(escPath)\"}")
+            applyBaseEvaluationJson(path: path, rawJson: reply)
+        } catch {
+            activeBaseResult = nil
+            activeBaseError = error.localizedDescription
+        }
+    }
+
+    public func toggleExtension(id: String, enabled: Bool) {
+        guard let bridge else { return }
+        let escId = BrulionFFIBridge.jsonEscape(id)
+        do {
+            _ = try bridge.rpc(
+                method: "extensions.toggle",
+                paramsJson: "{\"extId\":\"\(escId)\",\"enabled\":\(enabled)}"
+            )
+            loadDestinationData(.extensions)
+            statusMessage = "\(id): \(enabled ? "enabled" : "disabled")"
+        } catch {
+            statusMessage = "Extension toggle error: \(error.localizedDescription)"
+            announceVoiceOver(statusMessage, highPriority: true)
+        }
+    }
+
+    public func renderExtensionView(extId: String? = nil, viewId: String? = nil) {
+        let targetExt = (extId ?? selectedExtensionId).trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetView = (viewId ?? selectedExtensionViewId).trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedExt = targetExt.isEmpty ? "example" : targetExt
+        let resolvedView = targetView.isEmpty ? "overview" : targetView
+        selectedExtensionId = resolvedExt
+        selectedExtensionViewId = resolvedView
+        let escExt = BrulionFFIBridge.jsonEscape(resolvedExt)
+        let escView = BrulionFFIBridge.jsonEscape(resolvedView)
+        let outcome = callRpcOutcome(
+            method: "extensions.sandboxRenderView",
+            paramsJson: "{\"extId\":\"\(escExt)\",\"viewId\":\"\(escView)\"}"
+        )
+        applyExtensionViewJson(outcomeSummaryJson(outcome))
+    }
+
+    public func inspectPdf(path: String? = nil) {
+        let target = (path ?? pdfDocumentPath).trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolved = target.isEmpty ? "Sample.pdf" : target
+        pdfDocumentPath = resolved
+        let esc = BrulionFFIBridge.jsonEscape(resolved)
+        let outcome = callHost(command: "pdf_inspect", paramsJson: "{\"path\":\"\(esc)\"}")
+        applyPdfStatusJson(outcomeSummaryJson(outcome))
+    }
+
+    public func renderPdfPage(path: String? = nil, page: Int? = nil) {
+        let target = (path ?? pdfDocumentPath).trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolved = target.isEmpty ? "Sample.pdf" : target
+        let targetPage = max(0, page ?? pdfPageIndex)
+        pdfDocumentPath = resolved
+        pdfPageIndex = targetPage
+        let esc = BrulionFFIBridge.jsonEscape(resolved)
+        let outcome = callHost(command: "pdf_render_page", paramsJson: "{\"path\":\"\(esc)\",\"page\":\(targetPage)}")
+        applyPdfStatusJson(outcomeSummaryJson(outcome))
+        statusMessage = "pdf_render_page: \(outcome.summaryLabel)"
+    }
+
+    public func checkWebViewerUrl(_ url: String? = nil) {
+        let target = (url ?? webViewerUrl).trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolved = target.isEmpty ? "https://example.com" : target
+        webViewerUrl = resolved
+        let esc = BrulionFFIBridge.jsonEscape(resolved)
+        let outcome = callHost(command: "webpicture_download", paramsJson: "{\"url\":\"\(esc)\"}")
+        applyWebViewerStatusJson(url: resolved, rawJson: outcomeSummaryJson(outcome))
+    }
+
     public func refreshIoFormats() {
         guard let bridge else { return }
         if let res = try? bridge.rpc(method: "io.formats", paramsJson: "{}") {
-            ioFormatsJson = res
+            applyIoFormatsJson(res)
         }
     }
 
     public func refreshBackups() {
         guard let bridge else { return }
         if let res = try? bridge.rpc(method: "backups.list", paramsJson: "{}") {
-            backupsJson = res
+            applyBackupsJson(res)
         }
     }
 
@@ -687,6 +953,21 @@ public final class BrulionViewModel: ObservableObject {
         }
     }
 
+    public func restoreBackup(id: String) {
+        guard let bridge else { return }
+        let escId = BrulionFFIBridge.jsonEscape(id)
+        do {
+            _ = try bridge.rpc(method: "backups.restore", paramsJson: "{\"backupId\":\"\(escId)\"}")
+            refreshBackups()
+            refreshMetadata()
+            _ = reloadActivePageIfClean()
+            statusMessage = "Restored backup \(id)"
+        } catch {
+            statusMessage = "Backup restore error: \(error.localizedDescription)"
+            announceVoiceOver(statusMessage, highPriority: true)
+        }
+    }
+
     // MARK: - Vim Mode (`vim.feed` / `vim.reset`)
 
     public func feedVimKeys(_ keys: String? = nil) {
@@ -699,7 +980,7 @@ public final class BrulionViewModel: ObservableObject {
                 method: "vim.feed",
                 paramsJson: "{\"text\":\"\(escText)\",\"keys\":\"\(escKeys)\"}"
             )
-            vimOutputJson = reply
+            applyVimOutputJson(reply)
             if let data = reply.data(using: .utf8),
                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let lines = obj["lines"] as? [String]
@@ -716,7 +997,7 @@ public final class BrulionViewModel: ObservableObject {
     public func resetVim() {
         guard let bridge else { return }
         _ = try? bridge.rpcRaw(method: "vim.reset", paramsJson: "{}")
-        vimOutputJson = "{}"
+        applyVimOutputJson("{}")
         statusMessage = "Vim reset"
     }
 
@@ -1042,7 +1323,7 @@ public final class BrulionViewModel: ObservableObject {
 
     public func fetchDiagnosticLogs() {
         let outcome = callHost(command: "diag_get_logs", paramsJson: "{}")
-        logsJson = outcomeSummaryJson(outcome)
+        applyLogsJson(outcomeSummaryJson(outcome))
     }
 
     public func clearDiagnosticLogs() {
@@ -1052,7 +1333,7 @@ public final class BrulionViewModel: ObservableObject {
 
     public func fetchRemindersStatus() {
         let outcome = callHost(command: "reminders_status", paramsJson: "{}")
-        remindersStatusJson = outcomeSummaryJson(outcome)
+        applyRemindersStatusJson(outcomeSummaryJson(outcome))
     }
 
     // MARK: - UI Orchestration (`ui_action` / `ui_state`)
@@ -1111,7 +1392,7 @@ public final class BrulionViewModel: ObservableObject {
         let esc = BrulionFFIBridge.jsonEscape(prompt)
         let json = "{\"action\":\"agent_stream_start\",\"thread_id\":\"\(tid)\",\"prompt\":\"\(esc)\"}"
         let reply = (try? bridge.uiActionRaw(actionJson: json))?.json ?? "{\"ok\":false}"
-        agentStreamJson = reply
+        applyAgentStreamJson(reply)
         return reply
     }
 
@@ -1122,7 +1403,7 @@ public final class BrulionViewModel: ObservableObject {
         let esc = BrulionFFIBridge.jsonEscape(delta)
         let json = "{\"action\":\"agent_stream_delta\",\"thread_id\":\"\(tid)\",\"delta\":\"\(esc)\"}"
         let reply = (try? bridge.uiActionRaw(actionJson: json))?.json ?? "{\"ok\":false}"
-        agentStreamJson = reply
+        applyAgentStreamJson(reply)
         return reply
     }
 
@@ -1133,7 +1414,7 @@ public final class BrulionViewModel: ObservableObject {
         let esc = BrulionFFIBridge.jsonEscape(prompt)
         let json = "{\"action\":\"agent_stream_queue\",\"thread_id\":\"\(tid)\",\"prompt\":\"\(esc)\"}"
         let reply = (try? bridge.uiActionRaw(actionJson: json))?.json ?? "{\"ok\":false}"
-        agentStreamJson = reply
+        applyAgentStreamJson(reply)
         return reply
     }
 
@@ -1143,7 +1424,7 @@ public final class BrulionViewModel: ObservableObject {
         let tid = BrulionFFIBridge.jsonEscape(threadId ?? agentThreadId)
         let json = "{\"action\":\"agent_stream_cancel\",\"thread_id\":\"\(tid)\"}"
         let reply = (try? bridge.uiActionRaw(actionJson: json))?.json ?? "{\"ok\":false}"
-        agentStreamJson = reply
+        applyAgentStreamJson(reply)
         return reply
     }
 
@@ -1154,7 +1435,7 @@ public final class BrulionViewModel: ObservableObject {
         let esc = BrulionFFIBridge.jsonEscape(error)
         let json = "{\"action\":\"agent_stream_finish\",\"thread_id\":\"\(tid)\",\"error\":\"\(esc)\"}"
         let reply = (try? bridge.uiActionRaw(actionJson: json))?.json ?? "{\"ok\":false}"
-        agentStreamJson = reply
+        applyAgentStreamJson(reply)
         return reply
     }
 
@@ -1349,37 +1630,430 @@ public final class BrulionViewModel: ObservableObject {
 
     public func refreshUiState() {
         guard let bridge, let raw = try? bridge.uiState() else { return }
-        uiStateJson = raw
-        if let data = raw.data(using: .utf8),
-           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        {
-            if let locked = obj["app_locked"] as? Bool {
-                appLocked = locked
-            }
-            if let holds = obj["window_hold_count"] as? Int {
-                windowHoldCount = holds
-            } else if let holds = obj["window_hold_count"] as? NSNumber {
-                windowHoldCount = holds.intValue
-            }
-            if let fm = obj["focus_mode"] as? Bool {
-                focusMode = fm
-            }
-        }
+        applyUiStateJson(raw)
     }
 
     public func refreshMetadata() {
         guard let bridge else { return }
         if let tree = try? bridge.rpc(method: "tree.list", paramsJson: "{}") {
-            treeJson = tree
+            applyTreeJson(tree)
         }
-        if let tasks = try? bridge.rpc(method: "tasks.list", paramsJson: "{\"includeDone\":true}") {
-            tasksJson = tasks
+        if let tasksReply = try? bridge.rpc(method: "tasks.list", paramsJson: "{\"includeDone\":true}") {
+            applyTasksJson(tasksReply)
         }
         if let events = try? bridge.pollEvents(), events != "[]" {
-            latestEventsJson = events
+            applyHostEventsJson(events)
         }
         if let rev = try? bridge.persistenceRev() {
             persistenceRev = rev
+        }
+    }
+
+    // MARK: - Typed Payload Decoders (Resilient to Empty & Malformed JSON)
+
+    public func applyTreeJson(_ raw: String) {
+        treeJson = raw
+        vaultTree = VaultTreeSnapshot.decode(from: raw)
+    }
+
+    public func applyAllPagesJson(_ raw: String) {
+        allPagesJson = raw
+        switch PageMetaItem.decodeList(from: raw) {
+        case .empty:
+            allPages = []
+            allPagesError = nil
+        case .loaded(let items):
+            allPages = items
+            allPagesError = nil
+        case .malformed(let msg):
+            allPages = []
+            allPagesError = msg
+        }
+    }
+
+    public func applySearchResultsJson(_ raw: String) {
+        searchResultsJson = raw
+        switch SearchHitItem.decodeList(from: raw) {
+        case .empty:
+            searchHits = []
+            searchError = nil
+        case .loaded(let items):
+            searchHits = items
+            searchError = nil
+        case .malformed(let msg):
+            searchHits = []
+            searchError = msg
+        }
+    }
+
+    public func applyTagsJson(_ raw: String) {
+        tagsJson = raw
+        switch TagSummaryItem.decodeList(from: raw) {
+        case .empty:
+            tags = []
+            tagsError = nil
+        case .loaded(let items):
+            tags = items
+            tagsError = nil
+        case .malformed(let msg):
+            tags = []
+            tagsError = msg
+        }
+    }
+
+    public func applyCalendarJson(_ raw: String) {
+        calendarJson = raw
+        switch CalendarEntryItem.decodeList(from: raw) {
+        case .empty:
+            calendarItems = []
+            calendarError = nil
+        case .loaded(let items):
+            calendarItems = items
+            calendarError = nil
+        case .malformed(let msg):
+            calendarItems = []
+            calendarError = msg
+        }
+    }
+
+    public func applyTasksJson(_ raw: String) {
+        tasksJson = raw
+        switch TaskItem.decodeList(from: raw) {
+        case .empty:
+            tasks = []
+            tasksError = nil
+        case .loaded(let items):
+            tasks = items
+            tasksError = nil
+        case .malformed(let msg):
+            tasks = []
+            tasksError = msg
+        }
+    }
+
+    public func applyFlashcardsJson(_ raw: String) {
+        flashcardsJson = raw
+        switch FlashcardItem.decodeList(from: raw) {
+        case .empty:
+            dueFlashcards = []
+            flashcardsError = nil
+        case .loaded(let items):
+            dueFlashcards = items
+            flashcardsError = nil
+        case .malformed(let msg):
+            dueFlashcards = []
+            flashcardsError = msg
+        }
+    }
+
+    public func applyHabitsJson(_ raw: String) {
+        habitsJson = raw
+        switch HabitSummaryItem.decodeList(from: raw) {
+        case .empty:
+            habits = []
+            habitsError = nil
+        case .loaded(let items):
+            habits = items
+            habitsError = nil
+        case .malformed(let msg):
+            habits = []
+            habitsError = msg
+        }
+    }
+
+    public func applyGymJson(_ raw: String) {
+        gymJson = raw
+        switch GymSummaryData.decode(from: raw) {
+        case .empty:
+            gymSummary = .empty
+            gymError = nil
+        case .loaded(let data):
+            gymSummary = data
+            gymError = nil
+        case .malformed(let msg):
+            gymSummary = .empty
+            gymError = msg
+        }
+    }
+
+    public func applyCanvasListJson(_ raw: String) {
+        canvasJson = raw
+        switch CanvasFileItem.decodeList(from: raw) {
+        case .empty:
+            canvasFiles = []
+            canvasError = nil
+        case .loaded(let items):
+            canvasFiles = items
+            canvasError = nil
+        case .malformed(let msg):
+            canvasFiles = []
+            canvasError = msg
+        }
+    }
+
+    public func applyCanvasDocumentJson(path: String, rawJson: String) {
+        switch CanvasDocumentData.decode(path: path, from: rawJson) {
+        case .empty:
+            activeCanvasDocument = nil
+            activeCanvasError = nil
+        case .loaded(let doc):
+            activeCanvasDocument = doc
+            activeCanvasError = nil
+        case .malformed(let msg):
+            activeCanvasDocument = nil
+            activeCanvasError = msg
+        }
+    }
+
+    public func applyBasesListJson(_ raw: String) {
+        basesJson = raw
+        switch BaseFileItem.decodeList(from: raw) {
+        case .empty:
+            baseFiles = []
+            basesError = nil
+        case .loaded(let items):
+            baseFiles = items
+            basesError = nil
+        case .malformed(let msg):
+            baseFiles = []
+            basesError = msg
+        }
+    }
+
+    public func applyBaseEvaluationJson(path: String, rawJson: String) {
+        switch BaseEvaluationData.decode(path: path, from: rawJson) {
+        case .empty:
+            activeBaseResult = nil
+            activeBaseError = nil
+        case .loaded(let eval):
+            activeBaseResult = eval
+            activeBaseError = nil
+        case .malformed(let msg):
+            activeBaseResult = nil
+            activeBaseError = msg
+        }
+    }
+
+    public func applyGraphJson(_ raw: String) {
+        graphJson = raw
+        switch GraphDataModel.decode(from: raw) {
+        case .empty:
+            graphData = .empty
+            graphError = nil
+        case .loaded(let model):
+            graphData = model
+            graphError = nil
+        case .malformed(let msg):
+            graphData = .empty
+            graphError = msg
+        }
+    }
+
+    public func applyAttachmentsJson(_ raw: String) {
+        attachmentsJson = raw
+        switch AttachmentItem.decodeList(from: raw) {
+        case .empty:
+            attachments = []
+            attachmentsError = nil
+        case .loaded(let items):
+            attachments = items
+            attachmentsError = nil
+        case .malformed(let msg):
+            attachments = []
+            attachmentsError = msg
+        }
+    }
+
+    public func applyAgentsListJson(_ raw: String) {
+        agentsJson = raw
+        switch AgentThreadItem.decodeList(from: raw) {
+        case .empty:
+            agentThreads = []
+            agentsError = nil
+        case .loaded(let items):
+            agentThreads = items
+            agentsError = nil
+        case .malformed(let msg):
+            agentThreads = []
+            agentsError = msg
+        }
+    }
+
+    public func applyAgentStreamJson(_ raw: String) {
+        agentStreamJson = raw
+        switch AgentStreamStateModel.decode(from: raw) {
+        case .empty:
+            agentStreamState = .idle
+            agentStreamError = nil
+        case .loaded(let state):
+            agentStreamState = state
+            agentStreamError = nil
+        case .malformed(let msg):
+            agentStreamState = .idle
+            agentStreamError = msg
+        }
+    }
+
+    public func applyProjectsJson(_ raw: String) {
+        projectsJson = raw
+        switch ProjectItem.decodeList(from: raw) {
+        case .empty:
+            projects = []
+            projectsError = nil
+        case .loaded(let items):
+            projects = items
+            projectsError = nil
+        case .malformed(let msg):
+            projects = []
+            projectsError = msg
+        }
+    }
+
+    public func applyExtensionsJson(_ raw: String) {
+        extensionsJson = raw
+        switch ExtensionItem.decodeList(from: raw) {
+        case .empty:
+            extensions = []
+            extensionsError = nil
+        case .loaded(let items):
+            extensions = items
+            extensionsError = nil
+        case .malformed(let msg):
+            extensions = []
+            extensionsError = msg
+        }
+    }
+
+    public func applyExtensionViewJson(_ raw: String) {
+        extensionViewJson = raw
+        switch ExtensionRenderData.decode(from: raw) {
+        case .empty:
+            extensionRenderData = nil
+            extensionRenderError = nil
+        case .loaded(let data):
+            extensionRenderData = data
+            extensionRenderError = nil
+        case .malformed(let msg):
+            extensionRenderData = nil
+            extensionRenderError = msg
+        }
+    }
+
+    public func applyPdfStatusJson(_ raw: String) {
+        pdfStatusJson = raw
+        switch PdfStatusSummary.decode(from: raw) {
+        case .empty:
+            pdfStatus = .empty
+            pdfError = nil
+        case .loaded(let status):
+            pdfStatus = status
+            pdfError = nil
+        case .malformed(let msg):
+            pdfStatus = .empty
+            pdfError = msg
+        }
+    }
+
+    public func applyWebViewerStatusJson(url: String, rawJson: String) {
+        webViewerStatusJson = rawJson
+        switch WebViewerStatusSummary.decode(url: url, from: rawJson) {
+        case .empty:
+            webViewerStatus = .empty
+            webViewerError = nil
+        case .loaded(let status):
+            webViewerStatus = status
+            webViewerError = nil
+        case .malformed(let msg):
+            webViewerStatus = .empty
+            webViewerError = msg
+        }
+    }
+
+    public func applyBackupsJson(_ raw: String) {
+        backupsJson = raw
+        switch BackupEntryItem.decodeList(from: raw) {
+        case .empty:
+            backups = []
+            backupsError = nil
+        case .loaded(let items):
+            backups = items
+            backupsError = nil
+        case .malformed(let msg):
+            backups = []
+            backupsError = msg
+        }
+    }
+
+    public func applyLogsJson(_ raw: String) {
+        logsJson = raw
+        switch DiagnosticLogItem.decodeList(from: raw) {
+        case .empty:
+            diagnosticLogs = []
+            logsError = nil
+        case .loaded(let items):
+            diagnosticLogs = items
+            logsError = nil
+        case .malformed(let msg):
+            diagnosticLogs = []
+            logsError = msg
+        }
+    }
+
+    public func applyVimOutputJson(_ raw: String) {
+        vimOutputJson = raw
+        switch VimStatusSummary.decode(from: raw) {
+        case .empty, .malformed:
+            vimStatus = .idle
+        case .loaded(let summary):
+            vimStatus = summary
+        }
+    }
+
+    public func applyRemindersStatusJson(_ raw: String) {
+        remindersStatusJson = raw
+        switch RemindersStatusSummary.decode(from: raw) {
+        case .empty, .malformed:
+            remindersStatus = .empty
+        case .loaded(let summary):
+            remindersStatus = summary
+        }
+    }
+
+    public func applyIoFormatsJson(_ raw: String) {
+        ioFormatsJson = raw
+        switch IoFormatItem.decodeList(from: raw) {
+        case .empty:
+            ioFormats = []
+            ioFormatsError = nil
+        case .loaded(let items):
+            ioFormats = items
+            ioFormatsError = nil
+        case .malformed(let msg):
+            ioFormats = []
+            ioFormatsError = msg
+        }
+    }
+
+    public func applyUiStateJson(_ raw: String) {
+        uiStateJson = raw
+        switch UiStateSummary.decode(from: raw) {
+        case .loaded(let summary):
+            uiStateSummary = summary
+            appLocked = summary.appLocked
+            windowHoldCount = summary.windowHoldCount
+            focusMode = summary.focusMode
+        case .empty, .malformed:
+            uiStateSummary = .empty
+        }
+    }
+
+    public func applyHostEventsJson(_ raw: String) {
+        latestEventsJson = raw
+        switch HostEventItem.decodeList(from: raw) {
+        case .loaded(let items):
+            hostEvents = items
+        case .empty, .malformed:
+            hostEvents = []
         }
     }
 
