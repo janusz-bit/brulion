@@ -682,7 +682,96 @@ site and release zip:
 
 ```sh
 npm --prefix web run wasm:build               # quick wasm-pack build into web/src/wasm/
+npm --prefix web run wasm:build:node          # debug Node/Vitest build into dist-wasm/node/
 BRULION_BASE=./ bash scripts/wasm-web-pack.sh # relocatable site/ + brulion-web-wasm-<ver>.zip (default base)
+```
+
+### Node Vitest Backend Harness (Phase F5)
+
+`web/src/test/wasmNodeTransport.ts` lets Vitest integration tests run React components and
+`appStore` directly against compiled `brulion-wasm` (`brulion-app-shell` over `MemFs` with
+`BrowserClock::set_fixed_utc_ms` and snapshot resets), reducing drift from
+`web/src/rpc/transports/mock.ts`.
+
+Build the local module (defaults to fast unoptimized `--dev` output in `dist-wasm/node/`, covered
+by `.gitignore`; pass `--release` for much faster PBKDF2-SHA512 encryption tests or `--out-dir DIR`
+to customize):
+
+```sh
+bash scripts/wasm-node-build.sh
+# or via npm script:
+npm --prefix web run wasm:build:node
+```
+
+`scripts/wasm-node-build.sh` uses `wasm-bindgen --target web` because `web/package.json` is
+`"type": "module"`; the helper loads the ES module via Node 22's `createRequire` (`require(esm)`)
+so Vitest's `node:vm` runner never fails on missing dynamic `import()` callbacks, initializes the
+compiled `WebAssembly.Module` synchronously via `initSync({ module })`, and calls
+`install_global_bridge` (saving and restoring `globalThis.__BRULION_WASM__` unless
+`installGlobal: true` is requested) so synchronous `appStore` event listeners (`vault.changed`) can
+re-enter `rpc()` safely without hitting `wasm-bindgen`'s `FnMut` recursion guard.
+
+Artifact lookup order:
+
+1. `BRULION_WASM_NODE_DIR` (explicit override — no silent fallback to other paths)
+2. `dist-wasm/node/` (`npm --prefix web run wasm:build:node`)
+3. `web/src/wasm/` (`npm --prefix web run wasm:build`)
+4. `dist-wasm-web/site/wasm/` (`scripts/wasm-web-pack.sh`)
+
+Skip vs. fail-loud behavior:
+
+- During normal `npm --prefix web run check`, suites using `describeWithNodeWasm(...)` stay green
+  on hosts without a local WASM build by printing an explicit `[brulion-wasm-vitest] SKIPPED ...`
+  notice (with searched paths and the build command) and calling `describe.skip`.
+- Setting `BRULION_REQUIRE_WASM_VITEST=1` makes missing or incomplete artifacts **fail loudly**
+  instead of skipping, so explicit runs and CI lanes never silently pass without running:
+
+```sh
+npm --prefix web run test:wasm
+# equivalent to:
+BRULION_REQUIRE_WASM_VITEST=1 npm --prefix web test -- \
+  src/rpc/wasmNodeBases.test.ts src/store/wasmNodeEncryption.test.ts
+```
+
+Current integration suites wired to the harness:
+
+- `web/src/rpc/wasmNodeBases.test.ts` — real `bases.evaluate`, YAML validation, `onlyNew`
+  (case-insensitive and NFC/NFD Polish diacritics), `expectedHash` CAS, and `bases.saveCells` batch
+  CAS edits over `MemFs` with `Europe/Warsaw` fixed clock and `resetSnapshot`.
+- `web/src/store/wasmNodeEncryption.test.ts` — real `appStore` encrypted-note lifecycle
+  (`encryptNote` → `lockEncryptedNote` → wrong-password rejection & `note_locked` guard →
+  `unlockEncryptedNote` → `decryptNotePermanently`) with Polish diacritics (`ąćęłńóśźż`).
+
+Minimal example:
+
+```ts
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import {
+  buildMinimalSnapshot,
+  createNodeWasmHarness,
+  describeWithNodeWasm,
+  type NodeWasmHarness,
+} from '@/test/wasmNodeTransport';
+
+describeWithNodeWasm('real brulion-wasm integration', () => {
+  let harness: NodeWasmHarness;
+
+  beforeEach(async () => {
+    harness = await createNodeWasmHarness({
+      language: 'pl',
+      fixedClockUtcMs: Date.UTC(2026, 11, 22, 12, 0, 0),
+      fixedClockTz: 'Europe/Warsaw',
+      snapshot: buildMinimalSnapshot({ files: { 'Notatka.md': '# Zażółć\n' } }),
+    });
+  });
+
+  afterEach(() => harness.dispose());
+
+  it('reads note from MemFs', async () => {
+    const page = await harness.client.call('page.read', { pageId: 'Notatka.md' });
+    expect(page.content).toContain('Zażółć');
+  });
+});
 ```
 
 ## Headless Chromium Playwright E2E Suite
