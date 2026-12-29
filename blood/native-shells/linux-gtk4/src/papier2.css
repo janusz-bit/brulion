@@ -124,6 +124,23 @@ window.brulion-window.papier2 .brulion-host-banner.error-danger {
   border-color: alpha(@brulion_p2_danger, 0.35);
 }
 
+window.brulion-window.papier2 banner.brulion-host-banner {
+  background: none;
+  border: none;
+}
+
+window.brulion-window.papier2 banner.brulion-host-banner > revealer > widget {
+  background-color: alpha(@brulion_p2_warning, 0.10);
+  color: @brulion_p2_warning;
+  border-color: alpha(@brulion_p2_warning, 0.32);
+}
+
+window.brulion-window.papier2 banner.brulion-host-banner.error-danger > revealer > widget {
+  background-color: alpha(@brulion_p2_danger, 0.10);
+  color: @brulion_p2_danger;
+  border-color: alpha(@brulion_p2_danger, 0.35);
+}
+
 window.brulion-window.papier2 .brulion-agent-badge {
   color: @brulion_p2_agent;
   background-color: alpha(@brulion_p2_agent, 0.10);

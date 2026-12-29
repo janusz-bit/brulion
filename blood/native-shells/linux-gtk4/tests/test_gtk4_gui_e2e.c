@@ -33,6 +33,30 @@ static void pump_events(void) {
     }
 }
 
+static void flush_parent_layout(GtkWidget *child) {
+    pump_events();
+    GtkWidget *parent = child != NULL ? gtk_widget_get_parent(child) : NULL;
+    if (parent == NULL) {
+        return;
+    }
+    int w = gtk_widget_get_width(parent);
+    int h = gtk_widget_get_height(parent);
+    if (w <= 0 || h <= 0) {
+        return;
+    }
+    int min_h = 0;
+    int nat_h = 0;
+    gtk_widget_measure(parent, GTK_ORIENTATION_VERTICAL, w, &min_h, &nat_h, NULL, NULL);
+    gtk_widget_allocate(parent, w, h, -1, NULL);
+}
+
+static int measure_widget_nat_height(GtkWidget *w) {
+    int min_h = 0;
+    int nat_h = 0;
+    gtk_widget_measure(w, GTK_ORIENTATION_VERTICAL, 800, &min_h, &nat_h, NULL, NULL);
+    return nat_h;
+}
+
 static void remove_dir_recursive(const char *path) {
     if (path == NULL || path[0] == '\0') {
         return;
@@ -1070,12 +1094,196 @@ sd_done:
     return rc;
 }
 
+static int run_host_banner_tcb_e2e(AdwApplication *adw_app) {
+    int rc = 0;
+    BrulionAppState hb;
+    brulion_shell_init_state(&hb);
+
+    char *tmp_root = g_dir_make_tmp("brulion-gtk4-hb-XXXXXX", NULL);
+    if (tmp_root == NULL) {
+        fprintf(stderr, "HOST BANNER E2E FAIL: failed to create temp dir\n");
+        return 1;
+    }
+    char *xdg_cfg = g_build_filename(tmp_root, "config", NULL);
+    char *xdg_data = g_build_filename(tmp_root, "data", NULL);
+    char *orig_cfg = g_strdup(g_getenv("XDG_CONFIG_HOME"));
+    char *orig_data = g_strdup(g_getenv("XDG_DATA_HOME"));
+    char *orig_vault = g_strdup(g_getenv("BRULION_VAULT_PATH"));
+    char *orig_mem = g_strdup(g_getenv("BRULION_GTK4_MEMORY_SESSION"));
+
+    g_setenv("XDG_CONFIG_HOME", xdg_cfg, TRUE);
+    g_setenv("XDG_DATA_HOME", xdg_data, TRUE);
+    g_unsetenv("BRULION_VAULT_PATH");
+    g_setenv("BRULION_GTK4_MEMORY_SESSION", "1", TRUE);
+
+    GtkSettings *settings = gtk_settings_get_default();
+    gboolean orig_anim = TRUE;
+    if (settings != NULL) {
+        g_object_get(settings, "gtk-enable-animations", &orig_anim, NULL);
+        g_object_set(settings, "gtk-enable-animations", FALSE, NULL);
+    }
+
+#define HB_CHECK(cond, msg)                                                                  \
+    do {                                                                                     \
+        if (!(cond)) {                                                                       \
+            fprintf(stderr, "HOST BANNER E2E FAIL [%s:%d]: %s\n", __FILE__, __LINE__, (msg)); \
+            rc = 1;                                                                          \
+            goto hb_done;                                                                    \
+        }                                                                                    \
+    } while (0)
+
+    brulion_shell_build_window(adw_app, &hb);
+    gtk_window_present(GTK_WINDOW(hb.window));
+    pump_events();
+
+    HB_CHECK(hb.ctrl.session_open, "host banner test session failed to open");
+    HB_CHECK(hb.ctrl.crypto_tcb_verified, "startup TCB verification must pass");
+    const char *rust_ffi_env = g_getenv("BRULION_RUST_FFI_LIB");
+    bool expect_rust = (rust_ffi_env != NULL && rust_ffi_env[0] != '\0');
+    HB_CHECK(
+        brulion_gtk_controller_rust_ffi_attached(&hb.ctrl) == expect_rust,
+        "rust_ffi_attached mismatch against BRULION_RUST_FFI_LIB"
+    );
+
+    /* Navigate to Journal and Tasks after startup TCB verification. */
+    HB_CHECK(brulion_shell_navigate(&hb, "journal"), "navigate to journal failed");
+    pump_events();
+    HB_CHECK(
+        hb.ctrl.last_host_error_code[0] == '\0' && hb.ctrl.last_host_error_detail[0] == '\0',
+        "startup TCB verification must clear last_host_error_* (no stale lock.status -> delegate_rust_ffi)"
+    );
+    HB_CHECK(
+        !adw_banner_get_revealed(hb.host_banner),
+        "host_banner must remain unrevealed on Journal after startup TCB pass"
+    );
+    HB_CHECK(
+        !gtk_widget_get_visible(GTK_WIDGET(hb.host_banner)),
+        "host_banner must be hidden (visible=FALSE) on Journal when no host error is active"
+    );
+    HB_CHECK(
+        gtk_widget_get_height(GTK_WIDGET(hb.host_banner)) == 0,
+        "host_banner allocated height must be 0 on Journal when no host error is active"
+    );
+
+    HB_CHECK(brulion_shell_navigate(&hb, "tasks"), "navigate to tasks failed");
+    pump_events();
+    HB_CHECK(
+        !adw_banner_get_revealed(hb.host_banner)
+            && !gtk_widget_get_visible(GTK_WIDGET(hb.host_banner))
+            && gtk_widget_get_height(GTK_WIDGET(hb.host_banner)) == 0,
+        "host_banner must stay hidden with 0 px height on Tasks when no host error is active"
+    );
+
+    /* Even if outer AdwBanner is made visible while revealed=FALSE, CSS must not draw an empty box. */
+    gtk_widget_set_visible(GTK_WIDGET(hb.host_banner), TRUE);
+    flush_parent_layout(GTK_WIDGET(hb.host_banner));
+    HB_CHECK(
+        !adw_banner_get_revealed(hb.host_banner)
+            && measure_widget_nat_height(GTK_WIDGET(hb.host_banner)) == 0
+            && gtk_widget_get_height(GTK_WIDGET(hb.host_banner)) == 0,
+        "AdwBanner with revealed=FALSE must measure and allocate 0 px height (no empty bordered amber box)"
+    );
+    brulion_shell_apply_theme(&hb, false);
+    flush_parent_layout(GTK_WIDGET(hb.host_banner));
+    HB_CHECK(
+        measure_widget_nat_height(GTK_WIDGET(hb.host_banner)) == 0
+            && gtk_widget_get_height(GTK_WIDGET(hb.host_banner)) == 0,
+        "Papier 2 AdwBanner with revealed=FALSE must measure and allocate 0 px height"
+    );
+    brulion_shell_apply_theme(&hb, true);
+    brulion_shell_update_host_banner(&hb);
+    flush_parent_layout(GTK_WIDGET(hb.host_banner));
+
+    /* Real runtime fail-closed host error must reveal banner with its text and non-zero height. */
+    BrulionRpcResult host_res;
+    uint32_t hst = brulion_gtk_controller_host_call(&hb.ctrl, "github_sync_now", "{}", &host_res);
+    HB_CHECK(hst == BRULION_BLOOD_STATUS_RPC_ERROR, "github_sync_now must fail closed");
+    brulion_rpc_result_free(&host_res);
+    brulion_shell_update_host_banner(&hb);
+    flush_parent_layout(GTK_WIDGET(hb.host_banner));
+
+    HB_CHECK(adw_banner_get_revealed(hb.host_banner), "real host error must reveal host_banner");
+    HB_CHECK(gtk_widget_get_visible(GTK_WIDGET(hb.host_banner)), "real host error must show host_banner");
+    const char *banner_title = adw_banner_get_title(hb.host_banner);
+    HB_CHECK(
+        banner_title != NULL && strstr(banner_title, "host_tls_required") != NULL,
+        "real host error banner must display host_tls_required text"
+    );
+    HB_CHECK(
+        measure_widget_nat_height(GTK_WIDGET(hb.host_banner)) > 0
+            && gtk_widget_get_height(GTK_WIDGET(hb.host_banner)) > 0,
+        "revealed real host error banner must have non-zero measured and allocated height"
+    );
+
+    /* Verify AdwBanner child CSS node hierarchy matches banner.brulion-host-banner > revealer > widget. */
+    GtkWidget *rev = gtk_widget_get_first_child(GTK_WIDGET(hb.host_banner));
+    GtkWidget *inner = rev != NULL ? gtk_widget_get_first_child(rev) : NULL;
+    HB_CHECK(
+        rev != NULL && strcmp(gtk_widget_get_css_name(rev), "revealer") == 0
+            && inner != NULL && strcmp(gtk_widget_get_css_name(inner), "widget") == 0,
+        "unexpected AdwBanner internal CSS node hierarchy"
+    );
+
+    /* Re-running TCB verification while a real host error is active must preserve it. */
+    HB_CHECK(brulion_shell_verify_tcb(&hb), "repeat brulion_shell_verify_tcb must pass");
+    flush_parent_layout(GTK_WIDGET(hb.host_banner));
+    HB_CHECK(
+        strcmp(hb.ctrl.last_host_error_code, "host_tls_required") == 0
+            && adw_banner_get_revealed(hb.host_banner)
+            && gtk_widget_get_height(GTK_WIDGET(hb.host_banner)) > 0,
+        "passing TCB verification must preserve an active real runtime host error banner"
+    );
+
+    /* Clearing host error collapses banner back to hidden / 0 px height. */
+    brulion_gtk_controller_clear_host_error(&hb.ctrl);
+    brulion_shell_update_host_banner(&hb);
+    flush_parent_layout(GTK_WIDGET(hb.host_banner));
+    HB_CHECK(!adw_banner_get_revealed(hb.host_banner), "clearing host error must unreveal host_banner");
+    HB_CHECK(!gtk_widget_get_visible(GTK_WIDGET(hb.host_banner)), "clearing host error must hide host_banner");
+    HB_CHECK(
+        measure_widget_nat_height(GTK_WIDGET(hb.host_banner)) == 0
+            && gtk_widget_get_height(GTK_WIDGET(hb.host_banner)) == 0,
+        "clearing host error must collapse host_banner measured and allocated height to 0"
+    );
+    HB_CHECK(
+        strcmp(adw_banner_get_title(hb.host_banner), "") == 0,
+        "clearing host error must clear stale host_banner title"
+    );
+
+    printf(
+        "PASS: test_gtk4_gui_e2e host banner & TCB (rust_ffi=%s, Journal/Tasks hidden 0px, CSS guard, real error reveal & clear)\n",
+        expect_rust ? "attached" : "standalone"
+    );
+
+#undef HB_CHECK
+
+hb_done:
+    if (settings != NULL) {
+        g_object_set(settings, "gtk-enable-animations", orig_anim, NULL);
+    }
+    shutdown_session_window(&hb);
+    if (orig_cfg != NULL) { g_setenv("XDG_CONFIG_HOME", orig_cfg, TRUE); } else { g_unsetenv("XDG_CONFIG_HOME"); }
+    if (orig_data != NULL) { g_setenv("XDG_DATA_HOME", orig_data, TRUE); } else { g_unsetenv("XDG_DATA_HOME"); }
+    if (orig_vault != NULL) { g_setenv("BRULION_VAULT_PATH", orig_vault, TRUE); } else { g_unsetenv("BRULION_VAULT_PATH"); }
+    if (orig_mem != NULL) { g_setenv("BRULION_GTK4_MEMORY_SESSION", orig_mem, TRUE); } else { g_unsetenv("BRULION_GTK4_MEMORY_SESSION"); }
+    g_free(orig_cfg);
+    g_free(orig_data);
+    g_free(orig_vault);
+    g_free(orig_mem);
+    g_free(xdg_cfg);
+    g_free(xdg_data);
+    remove_dir_recursive(tmp_root);
+    g_free(tmp_root);
+    return rc;
+}
+
 static void on_e2e_activate(GtkApplication *gtk_app, gpointer user_data) {
     BrulionAppState *app = (BrulionAppState *)user_data;
 
     if (run_disk_persistence_e2e(ADW_APPLICATION(gtk_app)) != 0
         || run_interactive_views_e2e(ADW_APPLICATION(gtk_app)) != 0
-        || run_system_date_journal_and_calendar_e2e(ADW_APPLICATION(gtk_app)) != 0) {
+        || run_system_date_journal_and_calendar_e2e(ADW_APPLICATION(gtk_app)) != 0
+        || run_host_banner_tcb_e2e(ADW_APPLICATION(gtk_app)) != 0) {
         g_test_rc = 1;
         g_application_quit(G_APPLICATION(gtk_app));
         return;

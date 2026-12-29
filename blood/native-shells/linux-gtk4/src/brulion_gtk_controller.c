@@ -2851,6 +2851,13 @@ bool brulion_gtk_controller_verify_crypto_tcb(
         return false;
     }
 
+    /* Preserve any prior runtime host error so the expected raw-Blood fail-closed probe
+     * neither leaves a stale `lock.status -> delegate_rust_ffi` error nor hides a real error. */
+    char prev_code[sizeof(ctrl->last_host_error_code)];
+    char prev_detail[sizeof(ctrl->last_host_error_detail)];
+    copy_cstr_bounded(prev_code, sizeof(prev_code), ctrl->last_host_error_code);
+    copy_cstr_bounded(prev_detail, sizeof(prev_detail), ctrl->last_host_error_detail);
+
     /* Always verify raw Blood itself refuses crypto & lock RPCs (fail-closed TCB boundary). */
     BrulionRpcResult enc_res;
     brulion_rpc_result_init(&enc_res);
@@ -2882,6 +2889,10 @@ bool brulion_gtk_controller_verify_crypto_tcb(
     }
 
     ctrl->crypto_tcb_verified = ok;
+    if (ok) {
+        copy_cstr_bounded(ctrl->last_host_error_code, sizeof(ctrl->last_host_error_code), prev_code);
+        copy_cstr_bounded(ctrl->last_host_error_detail, sizeof(ctrl->last_host_error_detail), prev_detail);
+    }
 
     if (out_detail != NULL) {
         /* Transfer ownership of raw Blood enc_res to caller for banner / diagnostics. */

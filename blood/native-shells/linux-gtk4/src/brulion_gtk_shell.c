@@ -135,9 +135,12 @@ void brulion_shell_update_host_banner(BrulionAppState *app) {
     }
     if (app->ctrl.last_host_error_code[0] != '\0') {
         adw_banner_set_title(app->host_banner, app->ctrl.last_host_error_detail);
+        gtk_widget_set_visible(GTK_WIDGET(app->host_banner), TRUE);
         adw_banner_set_revealed(app->host_banner, TRUE);
     } else {
+        adw_banner_set_title(app->host_banner, "");
         adw_banner_set_revealed(app->host_banner, FALSE);
+        gtk_widget_set_visible(GTK_WIDGET(app->host_banner), FALSE);
     }
 }
 
@@ -1033,6 +1036,7 @@ bool brulion_shell_verify_tcb(BrulionAppState *app) {
             brulion_shell_append_log(app, "Crypto TCB verification FAILED");
         }
     }
+    brulion_shell_update_host_banner(app);
     brulion_rpc_result_free(&tcb_detail);
     return tcb_ok;
 }
@@ -2277,6 +2281,7 @@ void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
 
     app->host_banner = ADW_BANNER(adw_banner_new(""));
     adw_banner_set_revealed(app->host_banner, FALSE);
+    gtk_widget_set_visible(GTK_WIDGET(app->host_banner), FALSE);
     gtk_widget_add_css_class(GTK_WIDGET(app->host_banner), "brulion-host-banner");
     gtk_box_append(GTK_BOX(center_vbox), GTK_WIDGET(app->host_banner));
 

@@ -179,6 +179,32 @@ button:focus-visible {
   border-color: alpha(@brulion_danger, 0.40);
 }
 
+/* AdwBanner keeps its outer `banner` node allocated when revealed=FALSE;
+ * keep chrome strictly on the inner revealer child so a hidden banner never
+ * draws an empty bordered amber strip. */
+banner.brulion-host-banner {
+  background: none;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  min-height: 0;
+}
+
+banner.brulion-host-banner > revealer > widget {
+  background-color: alpha(@brulion_warning, 0.12);
+  color: @brulion_warning;
+  border: 1px solid alpha(@brulion_warning, 0.35);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+}
+
+banner.brulion-host-banner.error-danger > revealer > widget {
+  background-color: alpha(@brulion_danger, 0.14);
+  color: @brulion_danger;
+  border-color: alpha(@brulion_danger, 0.40);
+}
+
 .brulion-agent-badge {
   color: @brulion_agent;
   background-color: alpha(@brulion_agent, 0.14);
