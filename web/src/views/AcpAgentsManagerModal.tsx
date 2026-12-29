@@ -1,11 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { createPortal } from 'react-dom';
 import { Plus, Square, Terminal, Trash2, X } from 'lucide-react';
-import { Badge, Button } from '@/components';
+import { Badge, Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { acpAgentsManage, type AcpAgentInfoDto } from '@/rpc';
-import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
-import { useOverlay } from '@/shell/overlayStack';
 import { useAppStore } from '@/store/appStore';
 
 const BUILTIN_ACP_AGENT_IDS = new Set([
@@ -75,7 +72,6 @@ export function AcpAgentsManagerModal({
   const { t } = useI18n();
   const pushToast = useAppStore((s) => s.pushToast);
   const titleId = useId();
-  const dialogRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
@@ -90,27 +86,10 @@ export function AcpAgentsManagerModal({
     onCloseRef.current();
   }, []);
 
-  useAndroidBackHandler(open, BACK_PRIORITY.MODAL, handleClose);
-  useOverlay(open, {
-    blocking: true,
-    onEscape: handleClose,
-  });
-
   useEffect(() => {
     if (!open) {
       setError(null);
-      return;
     }
-    const dialog = dialogRef.current;
-    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    if (dialog && (!prev || !dialog.contains(prev))) {
-      dialog.focus();
-    }
-    return () => {
-      if (prev && prev.isConnected) {
-        prev.focus();
-      }
-    };
   }, [open]);
 
   if (!open) return null;
@@ -174,25 +153,16 @@ export function AcpAgentsManagerModal({
     }
   };
 
-  const node = (
-    <div
-      className="b-modal-backdrop acp-manager-backdrop"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          handleClose();
-        }
-      }}
+  return (
+    <Modal
+      open={open}
+      onClose={handleClose}
+      ariaLabel={t('agentsAcpManagerTitle')}
+      ariaLabelledBy={titleId}
+      backdropClassName="acp-manager-backdrop"
+      className="acp-manager-modal"
+      testId="acp-agents-manager-modal"
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        className="b-modal acp-manager-modal"
-        data-testid="acp-agents-manager-modal"
-      >
         <header className="b-modal__header acp-manager-modal__header">
           <div className="acp-manager-modal__heading">
             <h2 id={titleId} className="b-modal__title acp-manager-modal__title">
@@ -416,12 +386,6 @@ export function AcpAgentsManagerModal({
             )}
           </section>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
-
-  if (typeof document !== 'undefined' && document.body) {
-    return createPortal(node, document.body);
-  }
-  return node;
 }

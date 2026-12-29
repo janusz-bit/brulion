@@ -1,9 +1,8 @@
 import { AlertTriangle, Check, ChevronLeft, ChevronRight, Flame, Minus, Pencil, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Button, Chip, EmptyState, SegmentedControl } from '@/components';
+import { Badge, Button, Chip, EmptyState, Popover, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, type HabitEntry, type HabitLogState, type HabitStreakUnit } from '@/rpc';
-import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { ReadAgainButton } from '@/shell/ReadAgainButton';
 import { useAppStore } from '@/store/appStore';
 import { HabitFormModal, type HabitFormPayload } from './HabitFormModal';
@@ -82,6 +81,7 @@ function getNarrowWeekdays(locale: string): string[] {
 interface ValuePopoverState {
   habit: HabitEntry;
   date: string;
+  anchorEl: HTMLElement | null;
 }
 
 export function HabitsView() {
@@ -125,32 +125,13 @@ export function HabitsView() {
   const [valuePopover, setValuePopover] = useState<ValuePopoverState | null>(null);
   const [popoverInput, setPopoverInput] = useState('');
   const [popoverError, setPopoverError] = useState<string | null>(null);
-  const valuePopoverRef = useRef<HTMLDivElement | null>(null);
   const titleRef = useRef<HTMLHeadingElement | null>(null);
-
-  useAndroidBackHandler(Boolean(valuePopover), BACK_PRIORITY.POPOVER, () => {
-    setValuePopover(null);
-  });
+  const valueInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (!valuePopover) return;
-    const onPointerDown = (event: MouseEvent) => {
-      if (valuePopoverRef.current && !valuePopoverRef.current.contains(event.target as Node)) {
-        setValuePopover(null);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setValuePopover(null);
-      }
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
+    if (valuePopover) {
+      valueInputRef.current?.focus();
+    }
   }, [valuePopover]);
 
   const todayDate = useMemo(() => parseIsoDate(today), [today]);
@@ -497,9 +478,10 @@ export function HabitsView() {
 
   const openNumericPopover = (habit: HabitEntry, date: string) => {
     const current = habit.valuesByDate?.[date];
+    const anchorEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setPopoverInput(current != null ? String(current) : String(habit.targetValue ?? 1));
     setPopoverError(null);
-    setValuePopover({ habit, date });
+    setValuePopover({ habit, date, anchorEl });
   };
 
   const handlePopoverAction = async (state: HabitLogState) => {
@@ -1285,89 +1267,95 @@ export function HabitsView() {
         </div>
       )}
 
-      {valuePopover ? (
-        <div
-          ref={valuePopoverRef}
-          className="suite-popover habit-value-popover"
-          data-testid="habit-value-popover"
-          role="dialog"
-          aria-label={`${valuePopover.habit.name} · ${valuePopover.date}`}
-        >
-          <div className="suite-popover__head">
-            <strong className="suite-field-label">
-              {valuePopover.habit.name} · {valuePopover.date}
-            </strong>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setValuePopover(null)}
-            >
-              {t('close')}
-            </Button>
-          </div>
-          <div className="suite-inline-row">
-            <input
-              type="text"
-              inputMode="decimal"
-              className="b-field voice-meta"
-              data-testid="habit-value-input"
-              value={popoverInput}
-              aria-invalid={popoverError ? 'true' : undefined}
-              autoFocus
-              onChange={(e) => {
-                setPopoverInput(e.target.value);
-                if (popoverError) setPopoverError(null);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  void handlePopoverAction('done');
-                } else if (e.key === 'Escape') {
-                  setValuePopover(null);
-                }
-              }}
-            />
-            {valuePopover.habit.unit ? (
-              <span className="habit-row__schedule">{valuePopover.habit.unit}</span>
+      <Popover
+        open={Boolean(valuePopover)}
+        onClose={() => setValuePopover(null)}
+        anchor={
+          valuePopover?.anchorEl ? { element: valuePopover.anchorEl } : { x: 24, y: 120 }
+        }
+        returnFocusTo={valuePopover?.anchorEl ?? null}
+        placement="bottom-start"
+        look="m10a"
+        className="suite-popover habit-value-popover"
+        testId="habit-value-popover"
+        aria-label={valuePopover ? `${valuePopover.habit.name} · ${valuePopover.date}` : ''}
+      >
+        {valuePopover ? (
+          <>
+            <div className="suite-popover__head">
+              <strong className="suite-field-label">
+                {valuePopover.habit.name} · {valuePopover.date}
+              </strong>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setValuePopover(null)}
+              >
+                {t('close')}
+              </Button>
+            </div>
+            <div className="suite-inline-row">
+              <input
+                ref={valueInputRef}
+                type="text"
+                inputMode="decimal"
+                className="b-field voice-meta"
+                data-testid="habit-value-input"
+                value={popoverInput}
+                aria-invalid={popoverError ? 'true' : undefined}
+                onChange={(e) => {
+                  setPopoverInput(e.target.value);
+                  if (popoverError) setPopoverError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handlePopoverAction('done');
+                  }
+                }}
+              />
+              {valuePopover.habit.unit ? (
+                <span className="habit-row__schedule">{valuePopover.habit.unit}</span>
+              ) : null}
+            </div>
+            {popoverError ? (
+              <span className="suite-field-error" role="alert" data-testid="habit-value-error">
+                {popoverError}
+              </span>
             ) : null}
-          </div>
-          {popoverError ? (
-            <span className="suite-field-error" role="alert" data-testid="habit-value-error">
-              {popoverError}
-            </span>
-          ) : null}
-          <div className="suite-inline-row">
-            <Button
-              type="button"
-              variant="primary"
-              size="sm"
-              data-testid="habit-value-save"
-              onClick={() => void handlePopoverAction('done')}
-            >
-              {t('commonSave')}
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              data-testid="habit-value-skip"
-              onClick={() => void handlePopoverAction('skipped')}
-            >
-              {t('habitsValueSkipDay')}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              data-testid="habit-value-clear"
-              onClick={() => void handlePopoverAction('clear')}
-            >
-              {t('habitsValueClear')}
-            </Button>
-          </div>
-        </div>
-      ) : null}
+            <div className="suite-inline-row">
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                data-testid="habit-value-save"
+                onClick={() => void handlePopoverAction('done')}
+              >
+                {t('commonSave')}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="habit-value-skip"
+                onClick={() => void handlePopoverAction('skipped')}
+              >
+                {t('habitsValueSkipDay')}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="habit-value-clear"
+                onClick={() => void handlePopoverAction('clear')}
+              >
+                {t('habitsValueClear')}
+              </Button>
+            </div>
+          </>
+        ) : null}
+      </Popover>
 
       <HabitFormModal
         open={formOpen}

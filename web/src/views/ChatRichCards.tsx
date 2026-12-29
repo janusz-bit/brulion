@@ -13,8 +13,8 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Badge, Button, Kbd, Spinner } from '@/components';
+import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from 'react';
+import { Badge, Button, Kbd, Modal, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   normalizeRpcError,
@@ -22,7 +22,6 @@ import {
   type AgentProposedChange,
   type AgentQuestionCard,
 } from '@/rpc';
-import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { useAppStore, type ActiveAiToolStep } from '@/store/appStore';
 
 export interface DiffLine {
@@ -889,27 +888,9 @@ export function ChatDrawingPreview({
   const [expanded, setExpanded] = useState(false);
   const [savedPage, setSavedPage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const lightboxRef = useRef<HTMLDivElement | null>(null);
 
   const safeSvg = useMemo(() => sanitizeSvgMarkup(drawing.svg), [drawing.svg]);
   const mountSvg = useSafeSvgMount(safeSvg);
-
-  useAndroidBackHandler(expanded, BACK_PRIORITY.MODAL, () => {
-    setExpanded(false);
-  });
-
-  useEffect(() => {
-    if (!expanded) return;
-    lightboxRef.current?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setExpanded(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [expanded]);
 
   if (!safeSvg) return null;
 
@@ -977,36 +958,24 @@ export function ChatDrawingPreview({
         </figcaption>
       </figure>
 
-      {expanded ? (
-        // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog or alert handles its own keys (Escape, Tab, Enter); eslint-plugin-jsx-a11y allows key handlers on them by default, oxlint does not
-        <div
-          ref={lightboxRef}
-          tabIndex={-1}
-          className="ofm-lightbox"
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('aiChatDrawingAria', { caption })}
+      <Modal
+        open={expanded}
+        onClose={() => setExpanded(false)}
+        ariaLabel={t('aiChatDrawingAria', { caption })}
+        bare
+        backdropClassName="ofm-lightbox"
+        className="ofm-lightbox__inner"
+      >
+        <Button
+          type="button"
+          variant="icon"
+          size="sm"
+          aria-label={t('close')}
           onClick={() => setExpanded(false)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              e.stopPropagation();
-              setExpanded(false);
-            }
-          }}
-        >
-          <div role="presentation" className="ofm-lightbox__inner" onClick={(e) => e.stopPropagation()}>
-            <Button
-              type="button"
-              variant="icon"
-              size="sm"
-              aria-label={t('close')}
-              onClick={() => setExpanded(false)}
-              icon={<X size={16} />}
-            />
-            <div className="chat-drawing__frame" ref={mountSvg} />
-          </div>
-        </div>
-      ) : null}
+          icon={<X size={16} />}
+        />
+        <div className="chat-drawing__frame" ref={mountSvg} />
+      </Modal>
     </>
   );
 }

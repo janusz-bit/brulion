@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Button, EmptyState, Modal } from '@/components';
+import { Badge, Button, EmptyState, Modal, Popover } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { PageMetaEntry, TreeFolder } from '@/rpc';
 import { useVirtualList } from '@/shell/useVirtualList';
@@ -73,6 +73,7 @@ export function AllPagesView() {
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const bulkTagBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     void loadPagesMeta();
@@ -524,29 +525,29 @@ export function AllPagesView() {
 
           <div className="ap-bulk__tag-wrap">
             <Button
+              ref={bulkTagBtnRef}
               type="button"
               variant="ghost"
               size="sm"
               data-testid="allpages-bulk-tag"
+              aria-expanded={bulkTagOpen}
               icon={<Tag size={14} />}
               onClick={() => setBulkTagOpen((v) => !v)}
             >
               {t('allPagesBulkAddTag')}
             </Button>
-            {bulkTagOpen ? (
-              // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog or alert handles its own keys (Escape, Tab, Enter); eslint-plugin-jsx-a11y allows key handlers on them by default, oxlint does not
+            <Popover
+              open={bulkTagOpen}
+              onClose={() => setBulkTagOpen(false)}
+              anchor={{ ref: bulkTagBtnRef }}
+              triggerRef={bulkTagBtnRef}
+              placement="top-start"
+              look="m10a"
+              className="rbv-popover ap-bulk__tag-popover"
+              aria-label={t('allPagesBulkAddTag')}
+              testId="allpages-bulk-tag-popover"
+            >
               <form
-                className="rbv-popover ap-bulk__tag-popover"
-                role="dialog"
-                aria-label={t('allPagesBulkAddTag')}
-                data-testid="allpages-bulk-tag-popover"
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setBulkTagOpen(false);
-                  }
-                }}
                 onSubmit={(e) => {
                   e.preventDefault();
                   void handleBulkAddTag();
@@ -555,7 +556,6 @@ export function AllPagesView() {
                 <input
                   type="text"
                   className="b-field"
-                  autoFocus
                   data-testid="allpages-bulk-tag-input"
                   placeholder={t('allPagesBulkTagPlaceholder')}
                   aria-label={t('allPagesBulkTagPlaceholder')}
@@ -566,7 +566,7 @@ export function AllPagesView() {
                   {t('save')}
                 </Button>
               </form>
-            ) : null}
+            </Popover>
           </div>
 
           <Button

@@ -209,6 +209,13 @@ export function SettingsCalDavCard() {
   );
   const [syncing, setSyncing] = useState(false);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const cancelRemoveBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (confirmRemoveId) {
+      cancelRemoveBtnRef.current?.focus();
+    }
+  }, [confirmRemoveId]);
   const [testResult, setTestResult] = useState<CalDavTestResult | null>(null);
   const [syncResult, setSyncResult] = useState<CalDavSyncResult | null>(null);
   const labelInputRef = useRef<HTMLInputElement | null>(null);
@@ -818,25 +825,41 @@ export function SettingsCalDavCard() {
                   data-account-id={acct.id}
                 >
                   {isConfirming ? (
-                    <div className="calendar-confirm" role="alertdialog">
-                      <span>{t('settingsCaldavRemoveConfirm', { name: displayName })}</span>
-                      <div className="calendar-confirm__actions">
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => setConfirmRemoveId(null)}
-                        >
-                          {t('calendarEventCancel')}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="danger"
-                          size="sm"
-                          onClick={() => void handleRemoveAccount(acct.id)}
-                        >
-                          {t('settingsCaldavRemoveShort')}
-                        </Button>
+                    <div
+                      role="presentation"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setConfirmRemoveId(null);
+                        }
+                      }}
+                    >
+                      <div
+                        className="calendar-confirm"
+                        role="group"
+                        aria-label={t('settingsCaldavRemoveConfirm', { name: displayName })}
+                      >
+                        <span>{t('settingsCaldavRemoveConfirm', { name: displayName })}</span>
+                        <div className="calendar-confirm__actions">
+                          <Button
+                            ref={cancelRemoveBtnRef}
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setConfirmRemoveId(null)}
+                          >
+                            {t('calendarEventCancel')}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="danger"
+                            size="sm"
+                            onClick={() => void handleRemoveAccount(acct.id)}
+                          >
+                            {t('settingsCaldavRemoveShort')}
+                          </Button>
+                        </div>
                       </div>
                     </div>
                   ) : (

@@ -1,12 +1,12 @@
 import { ScanLine } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
   BrulionIcon,
   Button,
   Chip,
   EmptyState,
+  Modal,
   SegmentedControl,
   type BrulionIconName,
 } from '@/components';
@@ -35,7 +35,6 @@ import {
   type SpeechSegmentDto,
 } from '@/rpc';
 import { findVaultAttachment, joinVaultPath } from '@/shell/assetUrls';
-import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import {
   copyNotebookImage,
   getImageActionCapabilities,
@@ -51,21 +50,10 @@ import {
   getPdfAttachmentAnnotationDraft,
   setPdfAttachmentAnnotationDraft,
 } from '@/shell/sessionDrafts';
-import { useFocusReturn } from '@/components/overlay/useFocusReturn';
-import { useOverlay } from '@/shell/overlayStack';
 import { InlineConfirm } from './SettingsM7Primitives';
 import { PdfVisualPreview, PDF_ZOOM_LEVELS, type PdfZoomLevel } from './PdfVisualPreview';
 import { useAppStore } from '@/store/appStore';
 import '@/styles/views/AttachmentsView.css';
-
-const DRAWER_FOCUSABLE_SELECTOR = [
-  'a[href]',
-  'button:not([disabled])',
-  'input:not([disabled]):not([type="hidden"])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])',
-].join(', ');
 
 const EMPTY_PDF_OUTLINE: PdfOutlineEntryDto[] = [];
 const EMPTY_PDF_ANNOTATIONS: PdfAnnotationDto[] = [];
@@ -502,58 +490,7 @@ export function AttachmentsView() {
     }
   }, [selectedItem, transcriptPageId, activePageId, availablePages]);
 
-  useAndroidBackHandler(Boolean(selectedItem), BACK_PRIORITY.MODAL, () => {
-    setSelectedId(null);
-  });
-
-  // The preview drawer is a modal sheet: it is drawn in a portal on `document.body` (a fixed
-  // layer inside the scrolled view let the view's overlay scrollbar paint across the page), takes
-  // Escape and Tab as the top of the overlay stack, and gives the focus back to the card that
-  // opened it.
-  const drawerRef = useRef<HTMLElement | null>(null);
   const drawerOpen = Boolean(selectedItem);
-  const handleDrawerTab = useCallback((event: KeyboardEvent) => {
-    const drawer = drawerRef.current;
-    if (!drawer) return;
-    const focusables = Array.from(
-      drawer.querySelectorAll<HTMLElement>(DRAWER_FOCUSABLE_SELECTOR),
-    ).filter((el) => el.offsetParent !== null || el === document.activeElement);
-    if (focusables.length === 0) {
-      event.preventDefault();
-      drawer.focus();
-      return;
-    }
-    const first = focusables[0]!;
-    const last = focusables[focusables.length - 1]!;
-    const current = document.activeElement as HTMLElement | null;
-    if (event.shiftKey) {
-      if (!current || current === first || !drawer.contains(current)) {
-        event.preventDefault();
-        last.focus();
-      }
-    } else if (!current || current === last || !drawer.contains(current)) {
-      event.preventDefault();
-      first.focus();
-    }
-  }, []);
-  useOverlay(drawerOpen, {
-    blocking: true,
-    // The fullscreen picture viewer is on top and takes Escape and Tab for itself.
-    onEscape: () => {
-      if (imageViewerOpen) return false;
-      setSelectedId(null);
-    },
-    onTab: (event) => {
-      if (imageViewerOpen) return;
-      handleDrawerTab(event);
-    },
-  });
-  useFocusReturn(drawerOpen, drawerRef);
-  useEffect(() => {
-    if (!drawerOpen) return;
-    const drawer = drawerRef.current;
-    if (drawer && !drawer.contains(document.activeElement)) drawer.focus();
-  }, [drawerOpen]);
 
   // The viewer belongs to the attachment it was opened for.
   useEffect(() => {
@@ -1410,26 +1347,18 @@ export function AttachmentsView() {
         </div>
       )}
 
-      {selectedItem
-        ? createPortal(
-            <div
-              className="attachment-drawer-backdrop"
-              role="presentation"
-              onMouseDown={(event) => {
-                if (event.target === event.currentTarget) {
-                  setSelectedId(null);
-                }
-              }}
-            >
-              <aside
-                ref={drawerRef}
-                tabIndex={-1}
-                className={`attachment-drawer ${selectedItem.kind === 'pdf' ? 'attachment-drawer--pdf' : ''}`.trim()}
-                role="dialog"
-                aria-modal="true"
-                aria-label={selectedItem.name}
-                data-testid="attachment-preview-drawer"
-              >
+      {selectedItem ? (
+        <Modal
+          open={drawerOpen}
+          onClose={() => setSelectedId(null)}
+          onEscape={() => imageViewerOpen}
+          active={!imageViewerOpen}
+          bare
+          backdropClassName="attachment-drawer-backdrop"
+          className={`attachment-drawer ${selectedItem.kind === 'pdf' ? 'attachment-drawer--pdf' : ''}`.trim()}
+          ariaLabel={selectedItem.name}
+          testId="attachment-preview-drawer"
+        >
                 <header className="modal-header">
                   <div className="modal-header__title-group">
                     <BrulionIcon name="paperclip" size={17} className="modal-header__icon" />
@@ -2273,11 +2202,8 @@ export function AttachmentsView() {
                     )}
                   </section>
                 </div>
-              </aside>
-            </div>,
-            document.body,
-          )
-        : null}
+        </Modal>
+      ) : null}
     </div>
   );
 }

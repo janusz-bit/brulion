@@ -795,7 +795,7 @@ export function CalendarEventDialog({
               confirmDelete ? (
                 <div
                   className="calendar-confirm"
-                  role="alertdialog"
+                  role="group"
                   aria-label={t('calendarEventDeleteConfirm')}
                   data-testid="calendar-delete-confirm"
                 >

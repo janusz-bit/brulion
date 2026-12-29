@@ -22,6 +22,7 @@ import {
 } from 'react';
 import { useI18n } from '@/i18n/useI18n';
 import type { BaseColumnDto, BaseMapConfigDto, BaseRowDto } from '@/rpc';
+import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import '@/styles/views/BasesMapView.css';
 
 export const MAP_WIDTH = 1000;
@@ -404,6 +405,10 @@ export function BasesMapView({
       setSelectedPath(null);
     }
   }, [pinnedRows, selectedPath]);
+
+  useAndroidBackHandler(selectedPath !== null, BACK_PRIORITY.POPOVER, () => {
+    setSelectedPath(null);
+  });
 
   const selectedPin = useMemo(
     () => (selectedPath ? pinnedRows.find((p) => p.row.path === selectedPath) ?? null : null),
@@ -811,7 +816,7 @@ export function BasesMapView({
         {selectedPin ? (
           <div
             className="base-map__popup"
-            role="dialog"
+            role="region"
             aria-label={selectedPin.row.title}
             data-testid="base-map-popup"
             onPointerDown={(e) => e.stopPropagation()}

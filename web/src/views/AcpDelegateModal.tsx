@@ -1,11 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
-import { createPortal } from 'react-dom';
 import { GitBranch, GitFork, Terminal, X } from 'lucide-react';
-import { Badge, Button } from '@/components';
+import { Badge, Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { AcpAgentInfoDto, AgentThread } from '@/rpc';
-import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
-import { useOverlay } from '@/shell/overlayStack';
 import { DiscardConfirm, useDiscardConfirm } from '@/shell/useDiscardConfirm';
 import { AgentsNotesAccessToggle, threadHasVaultAccess } from './agentsUnified';
 
@@ -156,29 +153,14 @@ export function AcpDelegateModal({
     fallbackFocusRef: textareaRef,
     onDiscard: onClose,
   });
-  const handleEscape = () => {
-    if (!discard.handleEscape()) onClose();
-  };
-
-  useAndroidBackHandler(open, BACK_PRIORITY.MODAL, handleEscape);
-  useOverlay(open, {
-    blocking: true,
-    onEscape: handleEscape,
-  });
 
   useEffect(() => {
     if (!open) return;
-    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (textareaRef.current) {
       textareaRef.current.focus();
     } else if (dialogRef.current) {
       dialogRef.current.focus();
     }
-    return () => {
-      if (prev && prev.isConnected) {
-        prev.focus();
-      }
-    };
   }, [open]);
 
   if (!open) return null;
@@ -210,27 +192,19 @@ export function AcpDelegateModal({
     void submitTask();
   };
 
-  const node = (
-    <div
-      className="b-modal-backdrop acp-delegate-backdrop"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          // (The press would take the focus from the answer to the question.)
-          event.preventDefault();
-          handleEscape();
-        }
-      }}
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      onEscape={() => discard.handleEscape()}
+      ariaLabel={t('agentsDelegateTitle')}
+      ariaLabelledBy={titleId}
+      backdropClassName="acp-delegate-backdrop"
+      className="acp-delegate-modal"
+      testId="acp-delegate-modal"
+      dialogRef={dialogRef}
+      initialFocus="none"
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        className="b-modal acp-delegate-modal"
-        data-testid="acp-delegate-modal"
-      >
         <header className="b-modal__header acp-delegate-modal__header">
           <div className="acp-delegate-modal__heading">
             <h2 id={titleId} className="b-modal__title acp-delegate-modal__title">
@@ -411,12 +385,6 @@ export function AcpDelegateModal({
             )}
           </footer>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
-
-  if (typeof document !== 'undefined' && document.body) {
-    return createPortal(node, document.body);
-  }
-  return node;
 }
