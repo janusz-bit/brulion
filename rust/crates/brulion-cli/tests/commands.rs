@@ -470,6 +470,140 @@ fn an_encrypted_day_is_refused_by_name() {
 }
 
 #[test]
+fn an_encrypted_week_and_month_are_refused_by_name() {
+    const CIPHER: &str = r#"{"version": "2.0", "encodedData": "AAAA"}"#;
+    let mut sandbox = Sandbox::new("encrypted-periodic");
+
+    for (kind, when, config, encrypted, plain) in [
+        (
+            "week",
+            "2026-W52",
+            "{}",
+            "journals/2026-W52.mdenc",
+            "journals/2026-W52.md",
+        ),
+        (
+            "week",
+            "2026-W52",
+            "{}",
+            "journals/2026-W52.MDENC",
+            "journals/2026-W52.md",
+        ),
+        (
+            "week",
+            "2026-W52",
+            "{}",
+            "Journals/2026-W52.encrypted",
+            "journals/2026-W52.md",
+        ),
+        (
+            "week",
+            "2026-W52",
+            r#"{"weeklyFolder": "Świąteczny/Dziennik"}"#,
+            "S\u{301}wia\u{328}teczny/Dziennik/2026-W52.mdenc",
+            "Świąteczny/Dziennik/2026-W52.md",
+        ),
+        (
+            "month",
+            "2026-12",
+            "{}",
+            "journals/2026-12.mdenc",
+            "journals/2026-12.md",
+        ),
+        (
+            "month",
+            "2026-12",
+            "{}",
+            "journals/2026-12.MDENC",
+            "journals/2026-12.md",
+        ),
+        (
+            "month",
+            "2026-12",
+            "{}",
+            "Journals/2026-12.encrypted",
+            "journals/2026-12.md",
+        ),
+        (
+            "month",
+            "2026-12",
+            r#"{"monthlyFolder": "Świąteczny/Dziennik"}"#,
+            "S\u{301}wia\u{328}teczny/Dziennik/2026-12.mdenc",
+            "Świąteczny/Dziennik/2026-12.md",
+        ),
+    ] {
+        let dir = sandbox.vault(&[
+            (".brulion/config.json", config),
+            (encrypted, CIPHER),
+            ("templates/weekly.md", "# Tydzień {{week}}\n- \n"),
+            ("templates/monthly.md", "# {{month}}\n- \n"),
+        ]);
+        let expected_path = brulion_util::paths::normalize(encrypted);
+        let r = sandbox.run(&dir, &[kind, "path", when]);
+        assert_eq!(r.code, 0, "{kind} {encrypted}: {}", r.describe());
+        assert_eq!(r.text("path"), expected_path, "{kind} {encrypted}");
+        assert!(r.flag("exists"), "{kind} {encrypted}");
+        assert!(r.flag("encrypted"), "{kind} {encrypted}");
+
+        for args in [
+            vec![kind, "read", when],
+            vec![kind, "append", "tajne ąćęłńóśźż", "--when", when],
+            vec![
+                "--dry-run",
+                kind,
+                "append",
+                "tajne ąćęłńóśźż",
+                "--when",
+                when,
+            ],
+        ] {
+            let r = sandbox.run(&dir, &args);
+            assert_eq!(r.code, 4, "{args:?} ({encrypted}): {}", r.describe());
+            assert_eq!(r.error_code(), "note_encrypted", "{args:?} ({encrypted})");
+            let detail_path = r
+                .json
+                .value("error")
+                .get("details")
+                .get("path")
+                .to_qstring();
+            assert_eq!(detail_path, expected_path, "{args:?}: {}", r.describe());
+            assert!(
+                !exists(&dir, plain),
+                "{args:?}: plain sibling {plain} was created"
+            );
+            assert_eq!(read_text(&dir, encrypted), CIPHER, "{args:?}");
+        }
+    }
+
+    // Plain + encrypted: plain wins, encrypted untouched.
+    let dir = sandbox.vault(&[
+        ("journals/2026-W52.mdenc", CIPHER),
+        ("journals/2026-W52.md", "- jawny\n"),
+        ("journals/2026-12.mdenc", CIPHER),
+        ("journals/2026-12.md", "- jawny\n"),
+    ]);
+    for (kind, when, plain, enc) in [
+        (
+            "week",
+            "2026-W52",
+            "journals/2026-W52.md",
+            "journals/2026-W52.mdenc",
+        ),
+        (
+            "month",
+            "2026-12",
+            "journals/2026-12.md",
+            "journals/2026-12.mdenc",
+        ),
+    ] {
+        let r = sandbox.run(&dir, &[kind, "append", "dopisane", "--when", when]);
+        assert_eq!(r.code, 0, "{kind}: {}", r.describe());
+        assert_eq!(read_text(&dir, plain), "- jawny\n- dopisane\n");
+        assert_eq!(read_text(&dir, enc), CIPHER);
+    }
+}
+
+#[test]
 fn capture_and_journals() {
     let mut sandbox = Sandbox::new("capture");
     let dir = sandbox.vault(&[("templates/journal.md", "## {{weekday}}\n- \n")]);

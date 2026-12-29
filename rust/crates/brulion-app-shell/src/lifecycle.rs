@@ -14,7 +14,7 @@ use brulion_index::{VaultIndex, content_key, is_indexable};
 use brulion_markdown::templates::{TemplateVars, apply_template};
 use brulion_markdown::{TaskStatus, find_frontmatter, is_encrypted_note_path};
 use brulion_notebook::cleanup::is_in_templates_folder;
-use brulion_notebook::periodicnotes::periodic_file_for;
+use brulion_notebook::periodicnotes::{period_of_encrypted, periodic_file_for};
 use brulion_notebook::{
     CleanupHost, CleanupScan, OpenSecrets, UnreadReason, create_page, scan_cleanup,
     trash_unreferenced,
@@ -492,9 +492,15 @@ pub fn build_periodic_list(
 
     let mut weekly_raw: Vec<(Date, PeriodicNoteSummary)> = Vec::new();
     let mut monthly_raw: Vec<(Date, PeriodicNoteSummary)> = Vec::new();
+    let mut plain_weeks: HashSet<Date> = HashSet::new();
+    let mut plain_months: HashSet<Date> = HashSet::new();
 
     for file in vault.markdown_files() {
+        if !crate::unwritten::on_disk(vault, &file.path) {
+            continue;
+        }
         if let Some(start) = date_from_path(Period::Week, &file.path, &settings) {
+            plain_weeks.insert(start);
             weekly_raw.push((
                 start,
                 PeriodicNoteSummary {
@@ -507,6 +513,42 @@ pub fn build_periodic_list(
                 },
             ));
         } else if let Some(start) = date_from_path(Period::Month, &file.path, &settings) {
+            plain_months.insert(start);
+            monthly_raw.push((
+                start,
+                PeriodicNoteSummary {
+                    period: PeriodicKind::Monthly,
+                    date: iso_date(start),
+                    label: period_label(Period::Month, start, locale),
+                    path: file.path.clone(),
+                    exists: true,
+                    page_id: Some(file.path),
+                },
+            ));
+        }
+    }
+
+    for file in vault.files_where(|f| !f.is_dir && is_encrypted_note_path(&f.path)) {
+        if !crate::unwritten::on_disk(vault, &file.path) {
+            continue;
+        }
+        if let Some(start) = period_of_encrypted(Period::Week, &file.path, &settings) {
+            if !plain_weeks.contains(&start) {
+                weekly_raw.push((
+                    start,
+                    PeriodicNoteSummary {
+                        period: PeriodicKind::Weekly,
+                        date: iso_date(start),
+                        label: period_label(Period::Week, start, locale),
+                        path: file.path.clone(),
+                        exists: true,
+                        page_id: Some(file.path),
+                    },
+                ));
+            }
+        } else if let Some(start) = period_of_encrypted(Period::Month, &file.path, &settings)
+            && !plain_months.contains(&start)
+        {
             monthly_raw.push((
                 start,
                 PeriodicNoteSummary {
@@ -605,7 +647,8 @@ fn build_current_periodic_summary(
 ) -> PeriodicNoteSummary {
     let start = period_start(period, today).unwrap_or(today);
     let path = periodic_file_for(vault, period, today);
-    let exists = !path.is_empty() && vault.exists(&path);
+    let exists =
+        !path.is_empty() && (vault.exists(&path) || crate::unwritten::on_disk(vault, &path));
     PeriodicNoteSummary {
         period: from_core_period(period),
         date: iso_date(start),

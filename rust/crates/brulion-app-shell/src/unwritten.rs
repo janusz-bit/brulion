@@ -13,7 +13,7 @@ use brulion_dates::{Now, UiLocale};
 use brulion_markdown::journal_date_from_path;
 use brulion_notebook::dialect_config;
 use brulion_notebook::journals::{day_note, encrypted_day_at, new_journal_text};
-use brulion_notebook::periodicnotes::{new_periodic_text, periodic_file_for};
+use brulion_notebook::periodicnotes::{encrypted_periodic_at, new_periodic_text, periodic_note};
 use brulion_periodic::{Period, date_from_path, template_path};
 use brulion_util::paths;
 use brulion_vault::Vault;
@@ -58,7 +58,7 @@ impl Kind {
     fn file(self, vault: &mut Vault) -> String {
         match self {
             Self::Day(day) => day_note(vault, day).to_open().to_owned(),
-            Self::Period(period, day) => periodic_file_for(vault, period, day),
+            Self::Period(period, day) => periodic_note(vault, period, day).to_open().to_owned(),
         }
     }
 
@@ -208,10 +208,13 @@ impl UnwrittenNotes {
 /// was open before it had a note, and whose encrypted page came meanwhile (a sync), is told as
 /// that: nothing plain goes beside the encrypted page.
 pub(crate) fn no_note_at(vault: &mut Vault, path: &str) -> RpcError {
-    match encrypted_day_at(vault, path) {
-        Some(day) => RpcError::new("note_encrypted", format!("Cannot write {path}: {day}")),
-        None => RpcError::not_found(format!("Page not found: {path}")),
+    if let Some(day) = encrypted_day_at(vault, path) {
+        return RpcError::new("note_encrypted", format!("Cannot write {path}: {day}"));
     }
+    if let Some(period) = encrypted_periodic_at(vault, path) {
+        return RpcError::new("note_encrypted", format!("Cannot write {path}: {period}"));
+    }
+    RpcError::not_found(format!("Page not found: {path}"))
 }
 
 /// The text in `bytes`, the file at `path`, for an edit that writes it back.
