@@ -8,6 +8,8 @@
 #include "brulion_gtk_shell.h"
 #include "views/brulion_views.h"
 
+#include <locale.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -122,6 +124,39 @@ static int count_total_page_rows(GtkListBox *list) {
         if (GTK_IS_LIST_BOX_ROW(c) && g_object_get_data(G_OBJECT(c), "brulion-page-id") != NULL) {
             count++;
         }
+    }
+    return count;
+}
+
+static GtkButton *find_button_by_label(GtkWidget *root, const char *label) {
+    if (root == NULL || label == NULL) {
+        return NULL;
+    }
+    if (GTK_IS_BUTTON(root)) {
+        const char *lbl = gtk_button_get_label(GTK_BUTTON(root));
+        if (lbl != NULL && strcmp(lbl, label) == 0) {
+            return GTK_BUTTON(root);
+        }
+    }
+    for (GtkWidget *c = gtk_widget_get_first_child(root); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+        GtkButton *found = find_button_by_label(c, label);
+        if (found != NULL) {
+            return found;
+        }
+    }
+    return NULL;
+}
+
+static size_t count_substring(const char *haystack, const char *needle) {
+    if (haystack == NULL || needle == NULL || needle[0] == '\0') {
+        return 0u;
+    }
+    size_t count = 0u;
+    size_t nlen = strlen(needle);
+    const char *p = haystack;
+    while ((p = strstr(p, needle)) != NULL) {
+        count++;
+        p += nlen;
     }
     return count;
 }
@@ -498,11 +533,118 @@ static void on_e2e_activate(GtkApplication *gtk_app, gpointer user_data) {
         E2E_CHECK(strcmp(app->ctrl.active_aux_view, aspecs[i].id) == 0, "active_aux_view mismatch");
 
         if (strcmp(aspecs[i].id, "DrawingBoard") == 0) {
-            brulion_views_draw_add_point(app, 20.0, 20.0, true);
-            brulion_views_draw_add_point(app, 90.0, 60.0, false);
-            brulion_views_draw_add_point(app, 140.0, 45.0, false);
+            GtkButton *coral_btn = find_button_by_label(GTK_WIDGET(app->active_aux_dialog), "Coral");
+            GtkButton *blue_btn = find_button_by_label(GTK_WIDGET(app->active_aux_dialog), "Blue");
+            GtkButton *ink_btn = find_button_by_label(GTK_WIDGET(app->active_aux_dialog), "Ink");
+            GtkButton *save_btn = find_button_by_label(GTK_WIDGET(app->active_aux_dialog), "Save drawing");
+            E2E_CHECK(coral_btn != NULL && blue_btn != NULL && ink_btn != NULL && save_btn != NULL,
+                      "DrawingBoard tool buttons missing");
+
+            /* Stroke 1: Coral (#ff7a66), width 3.25, fractional coords */
+            g_signal_emit_by_name(coral_btn, "clicked");
+            app->draw_width = 3.25;
+            brulion_views_draw_add_point(app, 20.25, 20.5, true);
+            brulion_views_draw_add_point(app, 90.75, 60.125, false);
+            brulion_views_draw_add_point(app, 140.5, 45.25, false);
+
+            /* Stroke 2: Blue (#87b8ff), width 5.5, reversed direction (p1 < p0) */
+            g_signal_emit_by_name(blue_btn, "clicked");
+            app->draw_width = 5.5;
+            brulion_views_draw_add_point(app, 200.5, 110.75, true);
+            brulion_views_draw_add_point(app, 160.25, 80.5, false);
+
+            /* Stroke 3: Ink (#ededf0 in dark theme), width 2.5, 100 points (> fixed stack buffer) */
+            g_signal_emit_by_name(ink_btn, "clicked");
+            app->draw_width = 2.5;
+            for (int p = 0; p < 100; ++p) {
+                brulion_views_draw_add_point(
+                    app,
+                    (double)p * 2.5,
+                    10.25 + (double)(p % 4) * 0.5,
+                    p == 0
+                );
+            }
             pump_events();
-            E2E_CHECK(app->draw_stroke_count == 1u && app->draw_point_count == 3u, "DrawingBoard stroke recording failed");
+            E2E_CHECK(app->draw_stroke_count == 3u && app->draw_point_count == 105u,
+                      "DrawingBoard stroke recording failed");
+
+            /* Exercise comma-decimal LC_NUMERIC locale if installed on host */
+            char *orig_num_locale = g_strdup(setlocale(LC_NUMERIC, NULL));
+            const char *comma_locale = setlocale(LC_NUMERIC, "pl_PL.UTF-8");
+            if (comma_locale == NULL) {
+                comma_locale = setlocale(LC_NUMERIC, "de_DE.UTF-8");
+            }
+            g_signal_emit_by_name(save_btn, "clicked");
+            pump_events();
+            if (orig_num_locale != NULL) {
+                (void)setlocale(LC_NUMERIC, orig_num_locale);
+            }
+            g_free(orig_num_locale);
+
+            const char *draw_status = gtk_label_get_text(app->draw_status_label);
+            E2E_CHECK(draw_status != NULL && strstr(draw_status, "Saved 3 stroke(s) (105 pts)") != NULL,
+                      "DrawingBoard Save drawing status did not report saved strokes/points");
+
+            /* Read back via Blood drawing.read and verify every stroke, color, width, and point */
+            BrulionRpcResult draw_read;
+            uint32_t rst = brulion_gtk_controller_rpc(
+                &app->ctrl,
+                "drawing.read",
+                "{\"path\":\"Rysunki/Sketch.drawing.json\"}",
+                &draw_read
+            );
+            bool read_ok = (rst == BRULION_BLOOD_STATUS_OK && !draw_read.is_rpc_error && draw_read.json != NULL);
+            if (!read_ok) {
+                fprintf(stderr, "drawing.read failed (status=%u): %s\n", rst, draw_read.json != NULL ? draw_read.json : "null");
+            } else {
+                size_t elem_count = count_substring(draw_read.json, "\"id\":");
+                size_t pressure_count = count_substring(draw_read.json, "\"pressure\":");
+                if (elem_count != 3u || pressure_count != 105u
+                    || strstr(draw_read.json, "\"stroke-1\"") == NULL
+                    || strstr(draw_read.json, "\"stroke-2\"") == NULL
+                    || strstr(draw_read.json, "\"stroke-3\"") == NULL
+                    || strstr(draw_read.json, "\"#ff7a66\"") == NULL
+                    || strstr(draw_read.json, "\"#87b8ff\"") == NULL
+                    || strstr(draw_read.json, "\"#ededf0\"") == NULL
+                    || strstr(draw_read.json, "3.25") == NULL
+                    || strstr(draw_read.json, "5.5") == NULL
+                    || strstr(draw_read.json, "2.5") == NULL
+                    || strstr(draw_read.json, "20.25") == NULL
+                    || strstr(draw_read.json, "20.5") == NULL
+                    || strstr(draw_read.json, "120.25") == NULL
+                    || strstr(draw_read.json, "39.625") == NULL
+                    || strstr(draw_read.json, "70.5") == NULL
+                    || strstr(draw_read.json, "24.75") == NULL
+                    || strstr(draw_read.json, "160.25") == NULL
+                    || strstr(draw_read.json, "80.5") == NULL
+                    || strstr(draw_read.json, "40.25") == NULL
+                    || strstr(draw_read.json, "30.25") == NULL
+                    || strstr(draw_read.json, "247.5") == NULL) {
+                    fprintf(stderr, "drawing.read mismatch (elements=%zu, points=%zu): %.600s\n",
+                            elem_count, pressure_count, draw_read.json);
+                    read_ok = false;
+                }
+            }
+            brulion_rpc_result_free(&draw_read);
+            E2E_CHECK(read_ok, "drawing.read did not return all serialized Cairo strokes accurately");
+
+            /* Verify invalid stroke width refuses honestly instead of faking Saved status */
+            app->draw_strokes[0].width = -1.0;
+            g_signal_emit_by_name(save_btn, "clicked");
+            pump_events();
+            const char *bad_w_status = gtk_label_get_text(app->draw_status_label);
+            E2E_CHECK(bad_w_status != NULL && strstr(bad_w_status, "Saved ") == NULL,
+                      "DrawingBoard Save drawing must not claim Saved for invalid stroke width");
+
+            /* Verify non-finite point coordinate refuses honestly */
+            app->draw_strokes[0].width = 3.25;
+            app->draw_points[0].x = NAN;
+            g_signal_emit_by_name(save_btn, "clicked");
+            pump_events();
+            const char *bad_pt_status = gtk_label_get_text(app->draw_status_label);
+            E2E_CHECK(bad_pt_status != NULL && strstr(bad_pt_status, "Saved ") == NULL,
+                      "DrawingBoard Save drawing must not claim Saved for non-finite coordinates");
+
             brulion_views_draw_clear(app);
             E2E_CHECK(app->draw_stroke_count == 0u && app->draw_point_count == 0u, "DrawingBoard clear failed");
         }
