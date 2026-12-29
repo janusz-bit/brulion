@@ -579,26 +579,157 @@ public final class BrulionViewModel: ObservableObject {
         drawingSaveStatus = "Cleared"
     }
 
-    public func saveDrawing(path: String = "Drawings/Sketch.json") {
+    private static let posixLocale = Locale(identifier: "en_US_POSIX")
+    private static let drawingCoordLimit: Double = 1_000_000.0
+    private static let drawingMaxStrokeWidth: Double = 200.0
+
+    private struct DrawingSaveReply: Decodable {
+        let path: String
+        let element_count: Int
+        let ok: Bool?
+        let error: String?
+        let error_code: String?
+    }
+
+    private static func formatDrawingDouble(_ value: Double) -> String? {
+        guard value.isFinite, abs(value) <= drawingCoordLimit else {
+            return nil
+        }
+        let normalized = value == 0.0 ? 0.0 : value
+        var formatted = String(format: "%.6f", locale: posixLocale, normalized)
+        if formatted.contains(".") {
+            while formatted.hasSuffix("0") {
+                formatted.removeLast()
+            }
+            if formatted.hasSuffix(".") {
+                formatted.removeLast()
+            }
+        }
+        if formatted == "-0" {
+            formatted = "0"
+        }
+        return formatted
+    }
+
+    public func saveDrawing(path: String = "Drawings/Sketch.drawing.json") {
         guard let bridge else {
             drawingSaveStatus = "Cannot save: no active session"
             return
         }
-        let strokesPayload = drawingStrokes.map { stroke -> String in
-            let pts = stroke.points.map { pt in
-                String(format: "[%.1f,%.1f]", Double(pt.x), Double(pt.y))
-            }.joined(separator: ",")
-            return "{\"colorHex\":\"\(String(format: "#%06x", stroke.colorHex))\",\"width\":\(Double(stroke.lineWidth)),\"points\":[\(pts)]}"
-        }.joined(separator: ",")
-        let content = "{\"strokes\":[\(strokesPayload)]}"
+        guard !path.isEmpty else {
+            drawingSaveStatus = "Save error: path must not be empty"
+            return
+        }
+
+        let background = isDarkMode ? "#141417" : "#fcfcff"
+        var elementsJson: [String] = []
+        elementsJson.reserveCapacity(drawingStrokes.count)
+        var emitted = 0
+        var totalPoints = 0
+
+        for (index, stroke) in drawingStrokes.enumerated() {
+            if stroke.points.isEmpty {
+                continue
+            }
+
+            let width = Double(stroke.lineWidth)
+            guard width.isFinite,
+                  width > 0.0,
+                  width <= Self.drawingMaxStrokeWidth,
+                  let widthStr = Self.formatDrawingDouble(width),
+                  widthStr != "0"
+            else {
+                drawingSaveStatus = "Save error: stroke \(index + 1) has invalid width"
+                return
+            }
+
+            let firstX = Double(stroke.points[0].x)
+            let firstY = Double(stroke.points[0].y)
+            guard firstX.isFinite,
+                  firstY.isFinite,
+                  abs(firstX) <= Self.drawingCoordLimit,
+                  abs(firstY) <= Self.drawingCoordLimit
+            else {
+                drawingSaveStatus = "Save error: stroke \(index + 1) has invalid point"
+                return
+            }
+
+            var minX = firstX
+            var minY = firstY
+            var maxX = firstX
+            var maxY = firstY
+            for pt in stroke.points.dropFirst() {
+                let px = Double(pt.x)
+                let py = Double(pt.y)
+                guard px.isFinite,
+                      py.isFinite,
+                      abs(px) <= Self.drawingCoordLimit,
+                      abs(py) <= Self.drawingCoordLimit
+                else {
+                    drawingSaveStatus = "Save error: stroke \(index + 1) has invalid point"
+                    return
+                }
+                if px < minX { minX = px }
+                if py < minY { minY = py }
+                if px > maxX { maxX = px }
+                if py > maxY { maxY = py }
+            }
+
+            guard let xStr = Self.formatDrawingDouble(minX),
+                  let yStr = Self.formatDrawingDouble(minY),
+                  let wStr = Self.formatDrawingDouble(maxX - minX),
+                  let hStr = Self.formatDrawingDouble(maxY - minY)
+            else {
+                drawingSaveStatus = "Save error: stroke \(index + 1) coordinates out of bounds"
+                return
+            }
+
+            var pointsJson: [String] = []
+            pointsJson.reserveCapacity(stroke.points.count)
+            for pt in stroke.points {
+                let dx = Double(pt.x) - minX
+                let dy = Double(pt.y) - minY
+                guard let dxStr = Self.formatDrawingDouble(dx),
+                      let dyStr = Self.formatDrawingDouble(dy)
+                else {
+                    drawingSaveStatus = "Save error: stroke \(index + 1) coordinates out of bounds"
+                    return
+                }
+                pointsJson.append("{\"x\":\(dxStr),\"y\":\(dyStr),\"pressure\":0.5}")
+            }
+
+            emitted += 1
+            totalPoints += stroke.points.count
+            let colorHex = String(format: "#%06x", locale: Self.posixLocale, stroke.colorHex & 0x00ff_ffff)
+            let elem = "{\"id\":\"stroke-\(emitted)\",\"type\":\"freedraw\",\"x\":\(xStr),\"y\":\(yStr),\"width\":\(wStr),\"height\":\(hStr),\"strokeColor\":\"\(colorHex)\",\"backgroundColor\":\"transparent\",\"strokeWidth\":\(widthStr),\"opacity\":100,\"points\":[\(pointsJson.joined(separator: ","))]}"
+            elementsJson.append(elem)
+        }
+
         let escPath = BrulionFFIBridge.jsonEscape(path)
-        let escContent = BrulionFFIBridge.jsonEscape(content)
+        let paramsJson = "{\"path\":\"\(escPath)\",\"doc\":{\"version\":1,\"background\":\"\(background)\",\"elements\":[\(elementsJson.joined(separator: ","))]}}"
+
         do {
-            _ = try bridge.rpc(
-                method: "drawing.save",
-                paramsJson: "{\"path\":\"\(escPath)\",\"data\":\"\(escContent)\"}"
-            )
-            drawingSaveStatus = "Saved \(drawingStrokes.count) stroke(s) to \(path)"
+            let resp = try bridge.rpcRaw(method: "drawing.save", paramsJson: paramsJson)
+            guard resp.status == .ok,
+                  !resp.json.isEmpty,
+                  let data = resp.json.data(using: .utf8)
+            else {
+                drawingSaveStatus = "Save error: \(resp.json)"
+                return
+            }
+            guard let reply = try? JSONDecoder().decode(DrawingSaveReply.self, from: data),
+                  reply.ok != false,
+                  reply.error == nil,
+                  reply.error_code == nil
+            else {
+                drawingSaveStatus = "Save error: invalid drawing.save reply: \(resp.json)"
+                return
+            }
+            guard reply.element_count == emitted else {
+                drawingSaveStatus = "Save error: saved \(reply.element_count) of \(emitted) stroke(s) to \(reply.path)"
+                return
+            }
+            drawingSaveStatus = "Saved \(emitted) stroke(s) (\(totalPoints) pts) to \(reply.path)"
         } catch {
             drawingSaveStatus = "Save error: \(error.localizedDescription)"
         }

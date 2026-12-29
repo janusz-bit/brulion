@@ -167,6 +167,212 @@ final class BrulionAppParityTests: XCTestCase {
     }
 
     @MainActor
+    func testDrawingBoardSaveRoundTripsCanonicalSchemaAndRejectsInvalidInputs() throws {
+        struct DrawingPointDto: Decodable {
+            let x: Double
+            let y: Double
+            let pressure: Double
+        }
+        struct DrawingElementDto: Decodable {
+            let id: String
+            let kind: String
+            let x: Double
+            let y: Double
+            let width: Double
+            let height: Double
+            let points: [DrawingPointDto]
+            let stroke_color: String
+            let background_color: String
+            let stroke_width: Double
+            let opacity: Int
+        }
+        struct DrawingDocDto: Decodable {
+            let version: Int
+            let background: String
+            let elements: [DrawingElementDto]
+        }
+
+        let bridge = try BrulionFFIBridge.openMemory()
+        defer { bridge.close() }
+        let created = try bridge.rpc(
+            method: "vault.create",
+            paramsJson: "{\"path\":\"/brulion-drawing-test\"}"
+        )
+        XCTAssertTrue(created.contains("\"open\":true"))
+
+        let vm = BrulionViewModel(bridge: bridge, autoBootstrap: false)
+        vm.isDarkMode = true
+
+        // Include an empty stroke (must be skipped) plus 2 strokes with distinct colors,
+        // widths, and fractional coordinates (stroke 2 uses reversed direction p1 < p0).
+        vm.addDrawingStroke(DrawingStroke(points: []))
+        vm.addDrawingStroke(DrawingStroke(
+            points: [
+                CGPoint(x: 20.25, y: 20.5),
+                CGPoint(x: 90.75, y: 60.125),
+                CGPoint(x: 140.5, y: 45.25),
+            ],
+            colorHex: 0xff7a66,
+            lineWidth: 3.25
+        ))
+        vm.addDrawingStroke(DrawingStroke(
+            points: [
+                CGPoint(x: 200.5, y: 110.75),
+                CGPoint(x: 160.25, y: 80.5),
+            ],
+            colorHex: 0x0087ff,
+            lineWidth: 5.5
+        ))
+
+        vm.saveDrawing()
+        XCTAssertTrue(
+            vm.drawingSaveStatus.contains("Saved 2 stroke(s) (5 pts)"),
+            "Expected saved stroke/point status, got: \(vm.drawingSaveStatus)"
+        )
+        XCTAssertTrue(
+            vm.drawingSaveStatus.contains("Drawings/Sketch.drawing.json"),
+            "Expected canonical .drawing.json default path, got: \(vm.drawingSaveStatus)"
+        )
+
+        let readJson = try bridge.rpc(
+            method: "drawing.read",
+            paramsJson: "{\"path\":\"Drawings/Sketch.drawing.json\"}"
+        )
+        let readData = try XCTUnwrap(readJson.data(using: .utf8))
+        let doc = try JSONDecoder().decode(DrawingDocDto.self, from: readData)
+        XCTAssertEqual(doc.version, 1)
+        XCTAssertEqual(doc.background, "#141417")
+        XCTAssertEqual(doc.elements.count, 2)
+
+        let el1 = doc.elements[0]
+        XCTAssertEqual(el1.id, "stroke-1")
+        XCTAssertEqual(el1.kind, "Freedraw")
+        XCTAssertEqual(el1.stroke_color, "#ff7a66")
+        XCTAssertEqual(el1.background_color, "transparent")
+        XCTAssertEqual(el1.stroke_width, 3.25, accuracy: 1e-6)
+        XCTAssertEqual(el1.opacity, 100)
+        XCTAssertEqual(el1.x, 20.25, accuracy: 1e-6)
+        XCTAssertEqual(el1.y, 20.5, accuracy: 1e-6)
+        XCTAssertEqual(el1.width, 120.25, accuracy: 1e-6)
+        XCTAssertEqual(el1.height, 39.625, accuracy: 1e-6)
+        XCTAssertEqual(el1.points.count, 3)
+        XCTAssertEqual(el1.points[0].x, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(el1.points[0].y, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(el1.points[0].pressure, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(el1.points[1].x, 70.5, accuracy: 1e-6)
+        XCTAssertEqual(el1.points[1].y, 39.625, accuracy: 1e-6)
+        XCTAssertEqual(el1.points[1].pressure, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(el1.points[2].x, 120.25, accuracy: 1e-6)
+        XCTAssertEqual(el1.points[2].y, 24.75, accuracy: 1e-6)
+        XCTAssertEqual(el1.points[2].pressure, 0.5, accuracy: 1e-6)
+
+        let el2 = doc.elements[1]
+        XCTAssertEqual(el2.id, "stroke-2")
+        XCTAssertEqual(el2.kind, "Freedraw")
+        XCTAssertEqual(el2.stroke_color, "#0087ff")
+        XCTAssertEqual(el2.background_color, "transparent")
+        XCTAssertEqual(el2.stroke_width, 5.5, accuracy: 1e-6)
+        XCTAssertEqual(el2.opacity, 100)
+        XCTAssertEqual(el2.x, 160.25, accuracy: 1e-6)
+        XCTAssertEqual(el2.y, 80.5, accuracy: 1e-6)
+        XCTAssertEqual(el2.width, 40.25, accuracy: 1e-6)
+        XCTAssertEqual(el2.height, 30.25, accuracy: 1e-6)
+        XCTAssertEqual(el2.points.count, 2)
+        XCTAssertEqual(el2.points[0].x, 40.25, accuracy: 1e-6)
+        XCTAssertEqual(el2.points[0].y, 30.25, accuracy: 1e-6)
+        XCTAssertEqual(el2.points[0].pressure, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(el2.points[1].x, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(el2.points[1].y, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(el2.points[1].pressure, 0.5, accuracy: 1e-6)
+
+        // Light theme background and Polish UTF-8 filename round-trip.
+        vm.isDarkMode = false
+        let polishPath = "Drawings/Szkic-Łódź.drawing.json"
+        vm.saveDrawing(path: polishPath)
+        XCTAssertTrue(
+            vm.drawingSaveStatus.contains("Saved 2 stroke(s) (5 pts)")
+                && vm.drawingSaveStatus.contains(polishPath),
+            "Expected light-theme Polish save status, got: \(vm.drawingSaveStatus)"
+        )
+        let lightReadJson = try bridge.rpc(
+            method: "drawing.read",
+            paramsJson: "{\"path\":\"\(BrulionFFIBridge.jsonEscape(polishPath))\"}"
+        )
+        let lightReadData = try XCTUnwrap(lightReadJson.data(using: .utf8))
+        let lightDoc = try JSONDecoder().decode(DrawingDocDto.self, from: lightReadData)
+        XCTAssertEqual(lightDoc.background, "#fcfcff")
+        XCTAssertEqual(lightDoc.elements.count, 2)
+
+        // Invalid extension must surface an honest error status (never "Saved ...").
+        vm.saveDrawing(path: "Drawings/bad.json")
+        XCTAssertFalse(
+            vm.drawingSaveStatus.contains("Saved "),
+            "saveDrawing must not claim Saved for invalid extension: \(vm.drawingSaveStatus)"
+        )
+        XCTAssertTrue(
+            vm.drawingSaveStatus.contains("Save error:")
+                && vm.drawingSaveStatus.contains("invalid_extension"),
+            "Expected honest invalid_extension error status, got: \(vm.drawingSaveStatus)"
+        )
+
+        // Empty path must refuse honestly.
+        vm.saveDrawing(path: "")
+        XCTAssertFalse(vm.drawingSaveStatus.contains("Saved "))
+        XCTAssertTrue(vm.drawingSaveStatus.contains("Save error:"))
+
+        // Invalid stroke width (negative, zero, > 200, non-finite) must refuse honestly.
+        for badWidth: CGFloat in [-1.0, 0.0, 200.5, .nan, .infinity] {
+            vm.clearDrawingStrokes()
+            vm.addDrawingStroke(DrawingStroke(
+                points: [CGPoint(x: 1, y: 2), CGPoint(x: 3, y: 4)],
+                colorHex: 0xff7a66,
+                lineWidth: badWidth
+            ))
+            vm.saveDrawing()
+            XCTAssertFalse(
+                vm.drawingSaveStatus.contains("Saved "),
+                "saveDrawing must not claim Saved for invalid width \(badWidth): \(vm.drawingSaveStatus)"
+            )
+            XCTAssertTrue(vm.drawingSaveStatus.contains("Save error:"))
+        }
+
+        // Non-finite and out-of-bounds point coordinates must refuse honestly.
+        for badPoint in [
+            CGPoint(x: CGFloat.nan, y: 10),
+            CGPoint(x: 10, y: CGFloat.infinity),
+            CGPoint(x: 1_000_000.5, y: 10),
+            CGPoint(x: -1_000_000.5, y: 10),
+        ] {
+            vm.clearDrawingStrokes()
+            vm.addDrawingStroke(DrawingStroke(
+                points: [badPoint, CGPoint(x: 10, y: 10)],
+                colorHex: 0xff7a66,
+                lineWidth: 2.0
+            ))
+            vm.saveDrawing()
+            XCTAssertFalse(
+                vm.drawingSaveStatus.contains("Saved "),
+                "saveDrawing must not claim Saved for invalid point \(badPoint): \(vm.drawingSaveStatus)"
+            )
+            XCTAssertTrue(vm.drawingSaveStatus.contains("Save error:"))
+        }
+
+        // Span exceeding coordinate limit (each point in bounds, width = 1_200_000 > 1_000_000).
+        vm.clearDrawingStrokes()
+        vm.addDrawingStroke(DrawingStroke(
+            points: [CGPoint(x: -600_000, y: 0), CGPoint(x: 600_000, y: 0)],
+            colorHex: 0xff7a66,
+            lineWidth: 2.0
+        ))
+        vm.saveDrawing()
+        XCTAssertFalse(
+            vm.drawingSaveStatus.contains("Saved "),
+            "saveDrawing must not claim Saved for out-of-bounds span: \(vm.drawingSaveStatus)"
+        )
+        XCTAssertTrue(vm.drawingSaveStatus.contains("Save error:"))
+    }
+
+    @MainActor
     func testHybridRouterClassificationAndFailClosed() throws {
         // Exact registry of all 12 encryption.* (7) and lock.* (5) RPCs.
         XCTAssertEqual(BrulionHybridRouter.auditedRustCryptoMethods.count, 12)
