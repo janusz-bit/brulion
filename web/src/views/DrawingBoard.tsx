@@ -741,6 +741,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
       }));
       const res = await saveDrawing({
         ...drawingSaveTarget(sketchPath(saveFormat, savePath, savedFile), savedFile),
+        ...(vaultPath ? { vaultPath } : {}),
         width: SKETCH_WIDTH,
         height: SKETCH_HEIGHT,
         darkBacking: dark,

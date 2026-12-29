@@ -5877,6 +5877,7 @@ export const de: TranslationDict = {
     drawingReasonChanged: 'Die Datei hat sich geändert, seit du sie geöffnet hast, und wurde nicht ersetzt. Speichere deine Zeichnung unter einem anderen Namen.',
     drawingReasonExists: 'Im Notizbuch gibt es schon eine Datei mit diesem Namen; sie wurde nicht ersetzt. Wähle einen anderen Namen.',
     drawingReasonBaseGone: 'Die Version, die du geöffnet hast, lässt sich nicht mehr lesen. Ihre Bilder und Rahmen gingen verloren, in einer Excalidraw-Notiz auch Text und Links um die Zeichnung herum. Speichere noch einmal, um die Zeichnung ohne sie zu speichern.',
+    drawingReasonNotebook: 'Das Notizbuch, zu dem sie gehört, ist nicht geöffnet, daher wurde nichts geschrieben.',
     drawingUnsavedBadge: 'Nicht gespeichert',
     pdfPageJumpAria: 'Seitenzahl',
     pdfPageOfTotal: '/ {total}',

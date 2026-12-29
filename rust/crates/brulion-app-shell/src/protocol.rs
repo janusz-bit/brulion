@@ -6025,6 +6025,11 @@ pub struct DrawingSaveParams {
     /// call fails with code `exists`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub only_new: bool,
+    /// The notebook the drawing was begun in. When another one is open, nothing is written and the
+    /// call fails with code `other_vault`, as `page.write` and `canvas.save` do: a board may still
+    /// save a drawing of the notebook that was open before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault_path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -5866,6 +5866,7 @@ export const en: TranslationDict = {
     drawingReasonChanged: 'The file changed since you opened it, so it was not replaced. Save your drawing under another name.',
     drawingReasonExists: 'The notebook already has a file with this name, so it was not replaced. Choose another name.',
     drawingReasonBaseGone: 'The version you opened can no longer be read. Its pictures and frames would be lost, and in an Excalidraw note also the text and links around the drawing. Save again to save the drawing without them.',
+    drawingReasonNotebook: 'The notebook it belongs to is not open, so nothing was written.',
     drawingUnsavedBadge: 'Unsaved',
     pdfPageJumpAria: 'Page number',
     pdfPageOfTotal: '/ {total}',

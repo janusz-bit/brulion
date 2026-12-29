@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "en",
-  "keyCount": 6249,
+  "keyCount": 6250,
   "messages": {
     "a11yCopyCode": "Copy code",
     "a11yDiagramZoomIn": "Zoom in diagram",
@@ -1946,6 +1946,7 @@
     "drawingReasonMissing": "The file is no longer in the notebook.",
     "drawingReasonNameTaken": "The notebook already has a file with this name that cannot be read as a drawing, so it was not replaced.",
     "drawingReasonNoDrawing": "It holds no drawing that can be edited.",
+    "drawingReasonNotebook": "The notebook it belongs to is not open, so nothing was written.",
     "drawingReasonOther": "The file could not be read: {error}",
     "drawingReasonOutside": "The drawing board opens SVG files from the “assets” folder and Excalidraw files.",
     "drawingReasonReadOnly": "The file is in the oldest format of the Excalidraw plugin, which Brulion can only read. Save your drawing under another name.",

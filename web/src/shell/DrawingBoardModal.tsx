@@ -772,6 +772,7 @@ export function DrawingBoardModal() {
     hash: null as string | null,
     reading: false,
     startedNew: false,
+    vaultPath: '',
   });
 
   const elements = history[historyIndex] ?? EMPTY_DRAWING_ELEMENTS;
@@ -972,6 +973,7 @@ export function DrawingBoardModal() {
       hash: draft?.diskHash ?? null,
       reading: !draft && store.activeDrawingPath !== null,
       startedNew: draft ? draft.startedNew : store.activeDrawingPath === null,
+      vaultPath: draft ? draft.vaultPath : store.vaultPath,
     };
 
     if (draft) {
@@ -1124,7 +1126,7 @@ export function DrawingBoardModal() {
     if (boardFileRef.current.path !== activeDrawingPath) return;
     const work = {
       draftId: boardId,
-      vaultPath,
+      vaultPath: boardFileRef.current.vaultPath,
       activeDrawingPath,
       startedNew: boardFileRef.current.startedNew,
       insertTargetPageId,
@@ -1868,8 +1870,10 @@ export function DrawingBoardModal() {
         opacity: toProtocolOpacity(el.opacity),
       }));
       const from = diskPath && diskHash ? { path: diskPath, hash: diskHash } : null;
+      const boardVaultPath = boardFileRef.current.vaultPath;
       const res = await saveDrawing({
         ...drawingSaveTarget(drawingPathIn(format, filePath, diskPath), from),
+        ...(boardVaultPath ? { vaultPath: boardVaultPath } : {}),
         width,
         height,
         darkBacking,

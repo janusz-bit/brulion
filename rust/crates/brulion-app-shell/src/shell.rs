@@ -3716,6 +3716,7 @@ impl AppShell {
             }
             "drawing.save" => {
                 let p: DrawingSaveParams = parse_params::<rpc_method::DrawingSave>(method, params)?;
+                self.require_notebook(p.vault_path.as_deref())?;
                 let now_ms = self.clock.now_utc_ms();
                 let (result, inserted_page, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;

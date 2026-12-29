@@ -2706,6 +2706,7 @@ mod tests {
             backdrop_opacity: None,
             expected_hash: None,
             only_new: false,
+            vault_path: None,
         };
         let (saved_opaque, _) = save_drawing_scene(
             &mut vault,
@@ -2770,6 +2771,7 @@ mod tests {
             backdrop_opacity: None,
             expected_hash: None,
             only_new: false,
+            vault_path: None,
         };
         let (saved_half, _) = save_drawing_scene(
             &mut vault,
@@ -2820,6 +2822,7 @@ mod tests {
                 backdrop_opacity: None,
                 expected_hash: None,
                 only_new: false,
+                vault_path: None,
             },
             3_000,
             None,
@@ -2900,6 +2903,7 @@ mod tests {
             backdrop_opacity: None,
             expected_hash: None,
             only_new: false,
+            vault_path: None,
         }
     }
 

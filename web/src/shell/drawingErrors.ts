@@ -39,6 +39,7 @@ const SAVE_REASONS: Partial<Record<string, TranslationKey>> = {
   drawing_misplaced: 'drawingReasonMisplaced',
   drawing_too_large: 'drawingReasonTooLarge',
   drawing_base_unknown: 'drawingReasonBaseGone',
+  other_vault: 'drawingReasonNotebook',
 };
 
 /** The shell no longer has the version a drawing was made from: the next save goes without it. */
