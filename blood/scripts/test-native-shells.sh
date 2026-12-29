@@ -24,10 +24,15 @@ trap cleanup EXIT
 
 mkdir -p "$BUILD_DIR"
 
-echo "==> 1. Building libbrulion_blood.so (cdylib) + header..."
-(cd "$BLOOD_DIR" && blood build brulion_cabi --emit cdylib --opt=2 \
-  --emit-header "$BLOOD_DIR/cabi/brulion_blood_ffi.h" \
-  -o "$BUILD_DIR/libbrulion_blood.so")
+if [[ -n "${BRULION_BLOOD_SO:-}" && -f "$BRULION_BLOOD_SO" ]]; then
+  echo "==> 1. Reusing prebuilt libbrulion_blood.so from $BRULION_BLOOD_SO..."
+  cp "$BRULION_BLOOD_SO" "$BUILD_DIR/libbrulion_blood.so"
+else
+  echo "==> 1. Building libbrulion_blood.so (cdylib) + header..."
+  (cd "$BLOOD_DIR" && blood build brulion_cabi --emit cdylib --opt=2 \
+    --emit-header "$BLOOD_DIR/cabi/brulion_blood_ffi.h" \
+    -o "$BUILD_DIR/libbrulion_blood.so")
+fi
 ls -lh "$BUILD_DIR/libbrulion_blood.so"
 
 echo "==> 2. Linux GTK4 C11 controller (clang -std=c11 -Wall -Wextra -Werror -Wpedantic)..."
