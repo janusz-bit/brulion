@@ -18,7 +18,14 @@ use crate::paths::{AiProviderKind, PersistedAiConfig};
 use crate::rpc::{RpcError, SHELL_EVENT};
 
 use super::EnabledMap;
-use super::app_bridge::{PendingAppAction, apply_pending_app_actions};
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
+    test,
+    feature = "e2e"
+))]
+use super::app_bridge::PendingAppAction;
+use super::app_bridge::apply_pending_app_actions;
 use super::calls::{CallDone, CallStep, WaitingReaction, call_given_up};
 use super::convert::normalize_locale;
 use super::dto::{
