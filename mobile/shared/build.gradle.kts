@@ -56,6 +56,8 @@ kotlin {
             dependencies {
                 implementation(kotlin("test"))
                 implementation(compose.desktop.currentOs)
+                @OptIn(org.jetbrains.compose.ExperimentalComposeLibrary::class)
+                implementation(compose.uiTest)
                 implementation("org.json:json:20240303")
             }
         }
@@ -84,7 +86,10 @@ tasks.withType<Test>().configureEach {
     systemProperty("brulion.jni.dir", jniBuildDir)
     systemProperty("brulion.screenshots.dir", shotsDir)
     systemProperty("brulion.fonts.dir", fontsDir)
-    environment("LD_LIBRARY_PATH", jniBuildDir)
+    systemProperty("brulion.repo.root", rootProject.projectDir.parentFile.absolutePath)
+    val existingLdPath = System.getenv("LD_LIBRARY_PATH").orEmpty()
+    val mergedLdPath = if (existingLdPath.isBlank()) jniBuildDir else "$jniBuildDir:$existingLdPath"
+    environment("LD_LIBRARY_PATH", mergedLdPath)
     testLogging {
         events("passed", "skipped", "failed", "standardOut", "standardError")
         showStandardStreams = true

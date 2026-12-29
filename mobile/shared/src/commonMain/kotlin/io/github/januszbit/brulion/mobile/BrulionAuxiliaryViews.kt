@@ -39,6 +39,14 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 /**
@@ -82,6 +90,7 @@ internal fun AuxiliaryViewOverlay(
                     text = BrulionMobileI18n.auxiliaryViewLabel(loc, view),
                     color = p.ink,
                     style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.semantics { heading() },
                 )
                 IconButton(
                     onClick = controller::closeAuxiliaryView,
@@ -209,7 +218,11 @@ private fun DrawingBoardBody(
                     color = if (selected) p.coral else p.layer3,
                     modifier = Modifier
                         .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
-                        .clickable { controller.selectDrawingTool(tool) },
+                        .semantics {
+                            this.selected = selected
+                            role = Role.Tab
+                        }
+                        .clickable(role = Role.Tab) { controller.selectDrawingTool(tool) },
                 ) {
                     Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
                         Text(
@@ -223,6 +236,7 @@ private fun DrawingBoardBody(
             }
         }
 
+        val canvasLabel = "${BrulionMobileI18n.t(loc, "a11y.drawing_canvas")} (${state.drawingStrokes.size})"
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -231,6 +245,7 @@ private fun DrawingBoardBody(
                 .background(p.ground)
                 .border(1.dp, p.borderStrong, RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
                 .testTag("drawing-board-canvas")
+                .semantics { contentDescription = canvasLabel }
                 .pointerInput(state.drawingTool, activeColor) {
                     detectDragGestures(
                         onDragStart = { offset ->
@@ -306,7 +321,12 @@ private fun DrawingBoardBody(
             }
         }
         if (state.drawingSavedNotice.isNotEmpty()) {
-            Text(state.drawingSavedNotice, color = p.inkMuted, style = MaterialTheme.typography.labelSmall)
+            Text(
+                state.drawingSavedNotice,
+                color = p.inkMuted,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
         }
     }
 }
@@ -341,7 +361,12 @@ private fun ScanViewBody(
             }
         }
         if (state.scanStatusMessage.isNotEmpty()) {
-            Text(state.scanStatusMessage, color = p.amber, style = MaterialTheme.typography.labelMedium)
+            Text(
+                state.scanStatusMessage,
+                color = p.amber,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
         }
     }
 }

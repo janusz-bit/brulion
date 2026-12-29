@@ -17,6 +17,23 @@ sealed interface PendingMobileLeave {
     data object CreateNewPage : PendingMobileLeave
 }
 
+/**
+ * Non-secret lifecycle snapshot persisted across Android process recreation (`onSaveInstanceState`).
+ * Never contains PINs, passphrases, or encrypted `.mdenc` note titles/bodies.
+ */
+data class MobileSessionSnapshot(
+    val darkTheme: Boolean,
+    val locale: MobileLocale,
+    val destination: MobileDestination,
+    val activeSettingsSection: MobileSettingsSection,
+    val explicitScreenProtection: Boolean,
+    val activePagePath: String? = null,
+    val dirtyPagePath: String? = null,
+    val dirtyTitle: String = "",
+    val dirtyLines: List<String> = emptyList(),
+    val dirtyActiveLineIdx: Int = 0,
+)
+
 data class MobileUiState(
     val darkTheme: Boolean = true,
     val locale: MobileLocale = MobileLocale.En,
@@ -1097,6 +1114,90 @@ class BrulionMobileController(
 
     fun setExplicitScreenProtection(enabled: Boolean) {
         state = state.copy(explicitScreenProtection = enabled)
+    }
+
+    /** Clears transient PIN/passphrase fields when the Activity moves to the background. */
+    fun clearSecretInputs() {
+        if (state.lockPinInput.isEmpty() &&
+            state.lockConfigNewPin.isEmpty() &&
+            state.lockConfigCurrentPin.isEmpty() &&
+            state.encryptionPasswordInput.isEmpty()
+        ) {
+            return
+        }
+        state = state.copy(
+            lockPinInput = "",
+            lockConfigNewPin = "",
+            lockConfigCurrentPin = "",
+            encryptionPasswordInput = "",
+        )
+    }
+
+    /**
+     * Exports safe, non-secret UI and unsaved plaintext draft state for Android `onSaveInstanceState`.
+     * Refuses to export active page paths, titles, or drafts whenever App Lock is active or the
+     * active note is encrypted (`.mdenc`).
+     */
+    fun exportSessionSnapshot(): MobileSessionSnapshot {
+        val active = state.activePage
+        val isProtectedNote = state.activeNoteEncrypted ||
+            active?.encrypted == true ||
+            active?.path?.trim()?.lowercase()?.endsWith(".mdenc") == true
+        val canExportPage = !state.appLocked && active != null && !isProtectedNote
+        val canExportDirty = canExportPage && state.isCurrentPageDirty
+        return MobileSessionSnapshot(
+            darkTheme = state.darkTheme,
+            locale = state.locale,
+            destination = state.destination,
+            activeSettingsSection = state.activeSettingsSection,
+            explicitScreenProtection = state.explicitScreenProtection,
+            activePagePath = if (canExportPage) active!!.path else null,
+            dirtyPagePath = if (canExportDirty) active!!.path else null,
+            dirtyTitle = if (canExportDirty) state.editorTitle else "",
+            dirtyLines = if (canExportDirty) state.editorLines.toList() else emptyList(),
+            dirtyActiveLineIdx = if (canExportDirty) state.activeLineIdx else 0,
+        )
+    }
+
+    /**
+     * Restores safe UI preferences and (only when unlocked and not encrypted) unsaved plaintext
+     * drafts across Android process recreation.
+     */
+    fun restoreSessionSnapshot(snapshot: MobileSessionSnapshot) {
+        state = state.copy(
+            darkTheme = snapshot.darkTheme,
+            locale = snapshot.locale,
+            journalDays = localizeJournalDays(state.journalDays, snapshot.locale),
+            activeSettingsSection = snapshot.activeSettingsSection,
+            explicitScreenProtection = snapshot.explicitScreenProtection,
+        )
+        // Never bypass App Lock or restore note drafts while locked.
+        if (state.appLocked) return
+
+        val dirtyPath = snapshot.dirtyPagePath?.takeIf {
+            it.isNotBlank() && !it.trim().lowercase().endsWith(".mdenc")
+        }
+        val activePath = snapshot.activePagePath?.takeIf {
+            it.isNotBlank() && !it.trim().lowercase().endsWith(".mdenc")
+        }
+        if (dirtyPath != null) {
+            openPageImmediate(dirtyPath)
+            if (state.activePage?.path == dirtyPath && !state.activeNoteEncrypted) {
+                val safeLines = if (snapshot.dirtyLines.isNotEmpty()) snapshot.dirtyLines else listOf("- ")
+                state = state.copy(
+                    editorTitle = snapshot.dirtyTitle,
+                    editorLines = safeLines,
+                    activeLineIdx = snapshot.dirtyActiveLineIdx.coerceIn(0, safeLines.lastIndex),
+                    dirtyPaths = state.dirtyPaths + dirtyPath,
+                )
+            }
+            return
+        }
+        if (snapshot.destination == MobileDestination.Page && activePath != null) {
+            openPageImmediate(activePath)
+        } else if (snapshot.destination != MobileDestination.Page) {
+            navigateImmediate(snapshot.destination)
+        }
     }
 
     /** Reconciles real vault reminders in Blood and returns next due item (redacted when `appLocked == true`). */

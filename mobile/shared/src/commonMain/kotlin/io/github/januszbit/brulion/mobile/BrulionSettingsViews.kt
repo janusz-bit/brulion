@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -29,6 +30,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.password
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -54,13 +64,14 @@ internal fun FullSettingsScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = bottomInsetPadding)
-            .testTag("settings-screen"),
+            .testTag("settings-view"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // Horizontal scrollable section chip strip covering ALL 20 canonical SettingsSectionId entries
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .testTag("settings-screen")
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -71,10 +82,19 @@ internal fun FullSettingsScreen(
                     color = if (selected) p.coral else p.layer2,
                     modifier = Modifier
                         .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
-                        .testTag("settings-sec-${entry.id}")
-                        .clickable { controller.selectSettingsSection(entry) },
+                        .testTag("settings-nav-${entry.id}")
+                        .semantics {
+                            this.selected = selected
+                            role = Role.Tab
+                        }
+                        .clickable(role = Role.Tab) { controller.selectSettingsSection(entry) },
                 ) {
-                    Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier
+                            .padding(horizontal = 12.dp)
+                            .testTag("settings-sec-${entry.id}"),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Text(
                             text = BrulionMobileI18n.settingsSectionLabel(loc, entry),
                             color = if (selected) p.onCoral else p.inkMuted,
@@ -126,7 +146,12 @@ internal fun FullSettingsScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
-                                    .clickable { controller.setLocale(option) },
+                                    .testTag("settings-lang-${option.code}")
+                                    .semantics {
+                                        this.selected = selected
+                                        role = Role.RadioButton
+                                    }
+                                    .clickable(role = Role.RadioButton) { controller.setLocale(option) },
                             ) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
                                     Text(
@@ -313,15 +338,25 @@ private fun ToggleCard(
             .defaultMinSize(minHeight = BrulionMobileMetrics.ComfortableTouchTarget)
             .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
             .background(p.layer2)
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = { onToggle() },
+            )
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = p.ink, style = MaterialTheme.typography.titleMedium)
+            Text(
+                title,
+                color = p.ink,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
             Text(subtitle, color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
         }
-        Switch(checked = checked, onCheckedChange = { onToggle() })
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -442,7 +477,14 @@ private fun AppLockSettingsCard(
             tag = "settings-lock-new-pin",
         )
         if (state.lockError.isNotEmpty()) {
-            Text(state.lockError, color = p.crimsonText, style = MaterialTheme.typography.labelSmall)
+            Text(
+                state.lockError,
+                color = p.crimsonText,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier
+                    .testTag("settings-lock-error")
+                    .semantics { liveRegion = LiveRegionMode.Assertive },
+            )
         }
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
@@ -508,9 +550,23 @@ private fun EncryptedNoteSettingsCard(
                 tag = "settings-e2ee-password",
             )
             if (state.encryptionError.isNotEmpty()) {
-                Text(state.encryptionError, color = p.crimsonText, style = MaterialTheme.typography.labelSmall)
+                Text(
+                    state.encryptionError,
+                    color = p.crimsonText,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier
+                        .testTag("settings-e2ee-error")
+                        .semantics { liveRegion = LiveRegionMode.Assertive },
+                )
             } else if (state.encryptionStatusMessage.isNotEmpty()) {
-                Text(state.encryptionStatusMessage, color = p.green, style = MaterialTheme.typography.labelSmall)
+                Text(
+                    state.encryptionStatusMessage,
+                    color = p.green,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier
+                        .testTag("settings-e2ee-status")
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
             }
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -568,7 +624,11 @@ private fun MaskedInputField(
             cursorBrush = SolidColor(p.coral),
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag(tag),
+                .testTag(tag)
+                .semantics {
+                    password()
+                    contentDescription = placeholder
+                },
         )
     }
 }

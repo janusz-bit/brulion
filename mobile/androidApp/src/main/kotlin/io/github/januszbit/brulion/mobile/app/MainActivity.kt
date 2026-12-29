@@ -15,15 +15,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.compose.runtime.LaunchedEffect
 import io.github.januszbit.brulion.mobile.BrulionHybridJni
 import io.github.januszbit.brulion.mobile.BrulionMobileApp
 import io.github.januszbit.brulion.mobile.BrulionMobileController
 import io.github.januszbit.brulion.mobile.JniBrulionEngine
 import io.github.januszbit.brulion.mobile.MobileDestination
+import io.github.januszbit.brulion.mobile.MobileLocale
+import io.github.januszbit.brulion.mobile.MobileSessionSnapshot
+import io.github.januszbit.brulion.mobile.MobileSettingsSection
 import io.github.januszbit.brulion.mobile.Nocny2Palette
 import io.github.januszbit.brulion.mobile.Papier2Palette
 import java.io.File
@@ -39,7 +43,17 @@ import java.util.concurrent.RejectedExecutionException
  * and permission-free [ActivityResultContracts.OpenDocument] scanning via [BrulionDocumentScannerBridge].
  */
 class MainActivity : ComponentActivity() {
+    internal class SessionViewModel(
+        val engine: JniBrulionEngine,
+        val controller: BrulionMobileController,
+    ) : ViewModel() {
+        override fun onCleared() {
+            engine.close()
+        }
+    }
+
     private var activeController: BrulionMobileController? = null
+    private lateinit var platformServices: AndroidPlatformServices
     private val importExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "brulion-doc-import").apply { isDaemon = true }
     }
@@ -168,8 +182,65 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val snapshot = activeController?.exportSessionSnapshot() ?: return
+        outState.putBoolean(STATE_DARK_THEME, snapshot.darkTheme)
+        outState.putString(STATE_LOCALE, snapshot.locale.code)
+        outState.putString(STATE_DESTINATION, snapshot.destination.id)
+        outState.putString(STATE_SETTINGS_SECTION, snapshot.activeSettingsSection.id)
+        outState.putBoolean(STATE_EXPLICIT_SCREEN_PROTECT, snapshot.explicitScreenProtection)
+        if (snapshot.activePagePath != null) {
+            outState.putString(STATE_ACTIVE_PAGE_PATH, snapshot.activePagePath)
+        }
+        if (snapshot.dirtyPagePath != null) {
+            outState.putString(STATE_DIRTY_PAGE_PATH, snapshot.dirtyPagePath)
+            outState.putString(STATE_DIRTY_TITLE, snapshot.dirtyTitle)
+            outState.putStringArrayList(STATE_DIRTY_LINES, ArrayList(snapshot.dirtyLines))
+            outState.putInt(STATE_DIRTY_ACTIVE_LINE, snapshot.dirtyActiveLineIdx)
+        }
+    }
+
+    private fun readSavedSnapshot(savedInstanceState: Bundle?): MobileSessionSnapshot? {
+        if (savedInstanceState == null) return null
+        val localeCode = savedInstanceState.getString(STATE_LOCALE)
+        val locale = MobileLocale.entries.firstOrNull { it.code == localeCode } ?: MobileLocale.En
+        val destId = savedInstanceState.getString(STATE_DESTINATION)
+        val dest = MobileDestination.entries.firstOrNull { it.id == destId } ?: MobileDestination.Journal
+        val secId = savedInstanceState.getString(STATE_SETTINGS_SECTION)
+        val sec = MobileSettingsSection.entries.firstOrNull { it.id == secId } ?: MobileSettingsSection.Appearance
+        return MobileSessionSnapshot(
+            darkTheme = savedInstanceState.getBoolean(STATE_DARK_THEME, true),
+            locale = locale,
+            destination = dest,
+            activeSettingsSection = sec,
+            explicitScreenProtection = savedInstanceState.getBoolean(STATE_EXPLICIT_SCREEN_PROTECT, false),
+            activePagePath = savedInstanceState.getString(STATE_ACTIVE_PAGE_PATH),
+            dirtyPagePath = savedInstanceState.getString(STATE_DIRTY_PAGE_PATH),
+            dirtyTitle = savedInstanceState.getString(STATE_DIRTY_TITLE).orEmpty(),
+            dirtyLines = savedInstanceState.getStringArrayList(STATE_DIRTY_LINES).orEmpty(),
+            dirtyActiveLineIdx = savedInstanceState.getInt(STATE_DIRTY_ACTIVE_LINE, 0),
+        )
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val ctrl = activeController
+        if (ctrl != null) {
+            ctrl.refreshLockStatus()
+            platformServices.applyActivityPrivacy(this, locked = ctrl.state.shouldEnableFlagSecure)
+            BrulionAlarmReceiver.persistLockState(applicationContext, ctrl.state.appLocked)
+        }
+    }
+
+    override fun onPause() {
+        activeController?.clearSecretInputs()
+        super.onPause()
+    }
+
     override fun onDestroy() {
         importExecutor.shutdown()
+        activeController = null
         super.onDestroy()
     }
 
@@ -178,6 +249,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val services = AndroidPlatformServices(applicationContext)
+        platformServices = services
         BrulionAlarmReceiver.ensureNotificationChannel(applicationContext)
         val configDir = File(filesDir, "brulion-config").apply { mkdirs() }
         val dataDir = File(filesDir, "brulion-data").apply { mkdirs() }
@@ -185,36 +257,39 @@ class MainActivity : ComponentActivity() {
         val seedStore = SharedPreferencesSampleSeedFlagStore(
             applicationContext.getSharedPreferences(SampleNotebookSeeder.PREFS_NAME, Context.MODE_PRIVATE),
         )
+        val savedSnapshot = readSavedSnapshot(savedInstanceState)
+        val session = ViewModelProvider(
+            this,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    val engine = JniBrulionEngine.openDisk(
+                        configDir = configDir.absolutePath,
+                        dataDir = dataDir.absolutePath,
+                        vaultDir = vaultDir.absolutePath,
+                        platform = BrulionHybridJni.PLATFORM_ANDROID,
+                    ).also { eng ->
+                        SampleNotebookSeeder.seedOnceIfFreshInstall(
+                            store = seedStore,
+                            hasExistingNotes = {
+                                eng.listPages().isNotEmpty() ||
+                                    SampleNotebookSeeder.vaultDirectoryHasNotes(vaultDir)
+                            },
+                            seedSampleNotebook = { eng.seedSampleNotebook() },
+                        )
+                    }
+                    val controller = BrulionMobileController(engine)
+                    savedSnapshot?.let { controller.restoreSessionSnapshot(it) }
+                    return SessionViewModel(engine, controller) as T
+                }
+            },
+        )[SessionViewModel::class.java]
+        activeController = session.controller
+        // Synchronously apply FLAG_SECURE before the first frame paints when locked/encrypted.
+        services.applyActivityPrivacy(this, locked = session.controller.state.shouldEnableFlagSecure)
 
         setContent {
-            val engine = remember {
-                JniBrulionEngine.openDisk(
-                    configDir = configDir.absolutePath,
-                    dataDir = dataDir.absolutePath,
-                    vaultDir = vaultDir.absolutePath,
-                    platform = BrulionHybridJni.PLATFORM_ANDROID,
-                ).also { eng ->
-                    SampleNotebookSeeder.seedOnceIfFreshInstall(
-                        store = seedStore,
-                        hasExistingNotes = {
-                            eng.listPages().isNotEmpty() ||
-                                SampleNotebookSeeder.vaultDirectoryHasNotes(vaultDir)
-                        },
-                        seedSampleNotebook = { eng.seedSampleNotebook() },
-                    )
-                }
-            }
-            val controller = remember(engine) { BrulionMobileController(engine) }
-
-            DisposableEffect(engine, controller) {
-                activeController = controller
-                onDispose {
-                    if (activeController === controller) {
-                        activeController = null
-                    }
-                    engine.close()
-                }
-            }
+            val controller = remember(session) { session.controller }
 
             BackHandler(enabled = controller.canNavigateBack()) {
                 controller.navigateBack()
@@ -239,7 +314,7 @@ class MainActivity : ComponentActivity() {
                         SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
                     },
                 )
-                services.applyWindowSecurity(window, locked = flagSecure)
+                services.applyActivityPrivacy(this@MainActivity, locked = flagSecure)
             }
             LaunchedEffect(appLocked, pages, tasks) {
                 BrulionAlarmReceiver.persistLockState(applicationContext, appLocked)
@@ -284,6 +359,19 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    companion object {
+        private const val STATE_DARK_THEME = "brulion_dark_theme"
+        private const val STATE_LOCALE = "brulion_locale"
+        private const val STATE_DESTINATION = "brulion_destination"
+        private const val STATE_SETTINGS_SECTION = "brulion_settings_section"
+        private const val STATE_EXPLICIT_SCREEN_PROTECT = "brulion_explicit_screen_protect"
+        private const val STATE_ACTIVE_PAGE_PATH = "brulion_active_page_path"
+        private const val STATE_DIRTY_PAGE_PATH = "brulion_dirty_page_path"
+        private const val STATE_DIRTY_TITLE = "brulion_dirty_title"
+        private const val STATE_DIRTY_LINES = "brulion_dirty_lines"
+        private const val STATE_DIRTY_ACTIVE_LINE = "brulion_dirty_active_line"
     }
 }
 

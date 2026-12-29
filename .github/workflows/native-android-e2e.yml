@@ -1,0 +1,190 @@
+# Native Android Kotlin / Jetpack Compose emulator E2E (arm64-v8a).
+#
+# Blood v0.0.24 supports only `android-arm64` (`arm64-v8a`) for Android (no `android-x86_64`),
+# so the build job packages the arm64-v8a debug APK + androidTest APK on `ubuntu-24.04` and the
+# emulator job runs the Compose UI instrumentation tests on Apple Silicon (`macos-15`, HVF arm64).
+#
+# Triggered manually (`workflow_dispatch`) or on PRs carrying the `e2e-native-android` label so
+# ordinary PRs do not consume macOS emulator minutes.
+name: Native Android Compose E2E
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled, synchronize]
+    paths:
+      - mobile/**
+      - blood/**
+      - rust/crates/brulion-platform-ffi/**
+      - scripts/native-android-build.sh
+      - tests/android/mobile-surface-manifest.json
+      - .github/workflows/native-android-e2e.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-android-e2e-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'e2e-native-android') && '-noop' || '' }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_VERSION: v0.0.24
+  NDK_VERSION: 27.2.12479018
+  API_LEVEL: 35
+  SYSTEM_IMAGE: system-images;android-35;default;arm64-v8a
+
+jobs:
+  build:
+    name: Build native arm64-v8a debug & androidTest APKs
+    if: >-
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'e2e-native-android')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK (API 35)
+        uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+
+      - name: Install Android platform 35, build-tools 35.0.0 & NDK
+        run: |
+          set -euo pipefail
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" >/dev/null
+          ndk=${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}
+          if [[ -z $ndk || ! -f $ndk/source.properties ]]; then
+            ndk=$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          if [[ -z $ndk || ! -f $ndk/source.properties ]]; then
+            sdkmanager --install "ndk;$NDK_VERSION" >/dev/null
+            ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+          fi
+          test -f "$ndk/source.properties"
+          echo "NDK_HOME=$ndk" >> "$GITHUB_ENV"
+
+      - name: Setup Gradle 8.8
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.8'
+
+      - name: Set up pinned Rust toolchain (aarch64-linux-android)
+        run: scripts/rust-setup.sh aarch64-linux-android
+
+      - name: Install Blood v0.0.24 Linux x86_64 (SHA-256 verified)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BLOOD_ASSET: blood-0.0.24-linux-x86_64.tar.gz
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          gh release download "$BLOOD_VERSION" --repo anomalyco/blood \
+            -p "$BLOOD_ASSET" -p SHA256SUMS.txt -D "$tmp"
+          (cd "$tmp" && sha256sum -c --ignore-missing SHA256SUMS.txt)
+          mkdir -p "$HOME/.local/blood"
+          tar -xzf "$tmp/$BLOOD_ASSET" -C "$HOME/.local/blood"
+          echo "$HOME/.local/blood" >> "$GITHUB_PATH"
+          "$HOME/.local/blood/blood" --version
+
+      - name: Build arm64-v8a debug APK & androidTest APK
+        run: |
+          set -euo pipefail
+          (cd blood && blood pkg fetch)
+          scripts/native-android-build.sh --debug --abi arm64-v8a --out dist-native-android-e2e
+          (cd mobile && gradle --no-daemon :androidApp:assembleDebugAndroidTest -PbrulionAbiFilters=arm64-v8a)
+          test_apk=$(find mobile/androidApp/build/outputs/apk/androidTest/debug -name '*.apk' | head -n 1)
+          test -s "$test_apk"
+          cp "$test_apk" dist-native-android-e2e/brulion-native-androidTest.apk
+          ls -lh dist-native-android-e2e/
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v7
+        with:
+          name: brulion-native-android-e2e-apks
+          path: dist-native-android-e2e/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  emulator:
+    name: Compose instrumentation tests (API 35, arm64-v8a)
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+
+      - name: Download APKs
+        uses: actions/download-artifact@v8
+        with:
+          name: brulion-native-android-e2e-apks
+          path: dist-native-android-e2e
+
+      - name: Boot arm64-v8a emulator (HVF) and run instrumentation tests
+        env:
+          SERIAL: emulator-5554
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          sdkmanager --install emulator platform-tools "$SYSTEM_IMAGE" >/dev/null
+          echo no | avdmanager create avd --force -n brulion-native-e2e -k "$SYSTEM_IMAGE" -d pixel_6
+          cat >> ~/.android/avd/brulion-native-e2e.avd/config.ini <<'EOF'
+          hw.ramSize=3072
+          hw.cpu.ncore=4
+          hw.keyboard=yes
+          disk.dataPartition.size=4G
+          EOF
+          nohup "$sdk/emulator/emulator" -avd brulion-native-e2e -port 5554 -no-window -no-audio \
+            -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none \
+            > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          adb -s "$SERIAL" wait-for-device
+          for _ in $(seq 1 180); do
+            if [ "$(adb -s "$SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
+              break
+            fi
+            sleep 2
+          done
+          [ "$(adb -s "$SERIAL" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]
+          for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+            adb -s "$SERIAL" shell settings put global "$scale" 0
+          done
+
+          app_apk=$(ls dist-native-android-e2e/brulion-native-*-android-arm64-v8a.apk)
+          test_apk=dist-native-android-e2e/brulion-native-androidTest.apk
+          adb -s "$SERIAL" install -r "$app_apk"
+          adb -s "$SERIAL" install -r "$test_apk"
+          output=$(adb -s "$SERIAL" shell am instrument -w -e debug false \
+            io.github.januszbit.brulion.mobile.test/androidx.test.runner.AndroidJUnitRunner)
+          echo "$output"
+          grep -qE 'OK \([0-9]+ tests?\)' <<<"$output"
+
+      - name: Stop emulator
+        if: always()
+        run: adb -s emulator-5554 emu kill || true
+
+      - name: Upload emulator log on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-android-e2e-log
+          path: ${{ runner.temp }}/emulator.log
+          if-no-files-found: warn
+          retention-days: 7

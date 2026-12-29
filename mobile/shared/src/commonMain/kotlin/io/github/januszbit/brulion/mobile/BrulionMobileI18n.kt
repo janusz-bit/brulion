@@ -618,6 +618,18 @@ object BrulionMobileI18n {
         "drawer.auxiliary" to "Tools",
         "drawer.more" to "More",
         "common.untitled" to "Untitled",
+        "a11y.inspector_handle" to "Open inspector",
+        "a11y.task_done" to "Done",
+        "a11y.task_open" to "Open",
+        "a11y.note_title_field" to "Note title",
+        "a11y.active_block_field" to "Block text",
+        "a11y.agent_prompt_field" to "Agent prompt",
+        "a11y.drawing_canvas" to "Drawing canvas",
+        "a11y.close_drawer" to "Close menu",
+        "a11y.close_modal" to "Close dialog",
+        "a11y.overdue_badge" to "has overdue tasks",
+        "a11y.new_agent_badge" to "agent activity available",
+        "e2ee.locked_body" to "Unlock this note to view or edit its contents.",
     )
 
     private val PL: Map<String, String> = mapOf(
@@ -826,6 +838,18 @@ object BrulionMobileI18n {
         "drawer.auxiliary" to "Narzędzia",
         "drawer.more" to "Więcej",
         "common.untitled" to "Bez tytułu",
+        "a11y.inspector_handle" to "Otwórz inspektora",
+        "a11y.task_done" to "Ukończone",
+        "a11y.task_open" to "Otwarte",
+        "a11y.note_title_field" to "Tytuł notatki",
+        "a11y.active_block_field" to "Tekst bloku",
+        "a11y.agent_prompt_field" to "Polecenie agenta",
+        "a11y.drawing_canvas" to "Obszar rysowania",
+        "a11y.close_drawer" to "Zamknij menu",
+        "a11y.close_modal" to "Zamknij okno",
+        "a11y.overdue_badge" to "ma zaległe zadania",
+        "a11y.new_agent_badge" to "dostępna aktywność agenta",
+        "e2ee.locked_body" to "Odblokuj tę notatkę, aby zobaczyć lub edytować jej treść.",
     )
 
     private val DE: Map<String, String> = mapOf(
@@ -1034,5 +1058,17 @@ object BrulionMobileI18n {
         "drawer.auxiliary" to "Werkzeuge",
         "drawer.more" to "Mehr",
         "common.untitled" to "Ohne Titel",
+        "a11y.inspector_handle" to "Inspektor öffnen",
+        "a11y.task_done" to "Erledigt",
+        "a11y.task_open" to "Offen",
+        "a11y.note_title_field" to "Notiztitel",
+        "a11y.active_block_field" to "Blocktext",
+        "a11y.agent_prompt_field" to "Agenten-Eingabe",
+        "a11y.drawing_canvas" to "Zeichenfläche",
+        "a11y.close_drawer" to "Menü schließen",
+        "a11y.close_modal" to "Dialog schließen",
+        "a11y.overdue_badge" to "hat überfällige Aufgaben",
+        "a11y.new_agent_badge" to "Agentenaktivität verfügbar",
+        "e2ee.locked_body" to "Entsperre diese Notiz, um ihren Inhalt anzuzeigen oder zu bearbeiten.",
     )
 }

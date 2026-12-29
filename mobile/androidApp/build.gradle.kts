@@ -28,7 +28,7 @@ val brulionAbiFilters: List<String> =
         ?.map { it.trim() }
         ?.filter { it.isNotEmpty() }
         ?.takeIf { it.isNotEmpty() }
-        ?: listOf("arm64-v8a", "x86_64")
+        ?: listOf("arm64-v8a")
 
 val releaseKeystorePath: String? = System.getenv("BRULION_ANDROID_KEYSTORE")?.trim()?.takeIf { it.isNotEmpty() }
 val releaseKeystorePass: String? = System.getenv("BRULION_ANDROID_KEYSTORE_PASS")?.takeIf { it.isNotEmpty() }
@@ -59,9 +59,23 @@ android {
         targetSdk = 35
         versionCode = brulionVersionCode
         versionName = brulionVersionName
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
             abiFilters += brulionAbiFilters
+        }
+    }
+
+    // Omit Google's encrypted DependencyInfoBlock for reproducible F-Droid builds.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
+    packaging {
+        jniLibs {
+            // Keep native .so libraries uncompressed and 16 KB page-aligned (Android 15+).
+            useLegacyPackaging = false
         }
     }
 
@@ -115,4 +129,8 @@ dependencies {
     implementation(compose.ui)
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.7.3")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    debugImplementation("androidx.compose.ui:ui-test-manifest:1.7.3")
 }
