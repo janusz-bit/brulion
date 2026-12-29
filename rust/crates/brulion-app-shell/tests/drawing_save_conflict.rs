@@ -453,3 +453,90 @@ fn a_file_with_a_decomposed_name_is_saved_in_place_and_embedded_once() {
     assert_eq!(ids(&file(&fs, DRAWING_NFD).expect("there")), ["moja"]);
     assert_eq!(file(&fs, NOTE).as_deref(), Some(note.as_bytes()));
 }
+
+/// Two notebooks, each with `assets/` and a note of the same name: a drawing begun in the one that
+/// was open before is never written into the one that is open now.
+#[test]
+fn a_drawing_of_another_notebook_is_not_written_into_the_open_one() {
+    let original = drawn_elsewhere("stary");
+    let other_drawing = drawn_elsewhere("obcy");
+    let (fs, mut shell) = shell_with(&[(DRAWING, &original), (NOTE, NOTE_TEXT.as_bytes())]);
+    let hash = read_hash(&mut shell, DRAWING);
+
+    fs.mkdir_p("/drugi/assets");
+    let other_existing = format!("/drugi/{DRAWING}");
+    let other_new = "/drugi/assets/Nowy żółw.svg";
+    let other_note = format!("/drugi/{NOTE}");
+    assert!(fs.write_file(&other_existing, &other_drawing, None));
+    assert!(fs.write_file(&other_note, "- obcy\n".as_bytes(), None));
+
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/drugi" }))
+        .expect("open drugi");
+    let _ = shell.drain_events();
+
+    let new_save = json!({
+        "path": "assets/Nowy żółw.svg",
+        "onlyNew": true,
+        "insertIntoPageId": NOTE,
+        "vaultPath": "/vault",
+    });
+    let update_save = json!({
+        "path": DRAWING,
+        "expectedHash": hash,
+        "insertIntoPageId": NOTE,
+        "vaultPath": "/vault",
+    });
+    let bare_save = json!({
+        "path": DRAWING,
+        "vaultPath": "/vault",
+    });
+    for params in [&new_save, &update_save, &bare_save] {
+        let err = save(&mut shell, "moja", params.clone()).expect_err("must refuse other vault");
+        assert_eq!(err.code, "other_vault", "{params}: {err:?}");
+    }
+    assert_eq!(fs.file(other_new), None);
+    assert_eq!(
+        fs.file(&other_existing).as_deref(),
+        Some(other_drawing.as_slice())
+    );
+    assert_eq!(
+        fs.file(&other_note).as_deref(),
+        Some(b"- obcy\n".as_slice())
+    );
+    assert_eq!(file(&fs, DRAWING).as_deref(), Some(original.as_slice()));
+    assert_eq!(file(&fs, NOTE).as_deref(), Some(NOTE_TEXT.as_bytes()));
+    assert_eq!(shell.drain_events(), []);
+
+    // Its own notebook is open again (however its path is written): the same call writes.
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault/" }))
+        .expect("reopen vault");
+    let _ = shell.drain_events();
+    save(&mut shell, "moja", new_save).expect("new save in matching vault");
+    assert_eq!(
+        ids(&file(&fs, "assets/Nowy żółw.svg").expect("created")),
+        ["moja"]
+    );
+    save(&mut shell, "zaktualizowany", update_save).expect("update save in matching vault");
+    assert_eq!(
+        ids(&file(&fs, DRAWING).expect("updated")),
+        ["zaktualizowany"]
+    );
+    assert_eq!(
+        fs.file(&other_existing).as_deref(),
+        Some(other_drawing.as_slice())
+    );
+    assert_eq!(fs.file(other_new), None);
+    // Omitting vaultPath remains backwards compatible.
+    save(
+        &mut shell,
+        "bez-vault",
+        json!({ "path": "assets/Bez.svg", "onlyNew": true }),
+    )
+    .expect("save without vaultPath");
+    assert_eq!(
+        ids(&file(&fs, "assets/Bez.svg").expect("created without vaultPath")),
+        ["bez-vault"]
+    );
+}

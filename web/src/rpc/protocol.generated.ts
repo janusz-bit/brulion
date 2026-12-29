@@ -1368,6 +1368,12 @@ export interface DrawingSaveParams {
    * note of the Obsidian Excalidraw plugin (both in any folder that is not hidden).
    */
   path?: string;
+  /**
+   * The notebook the drawing was begun in. When another one is open, nothing is written and the
+   * call fails with code `other_vault`, as `page.write` and `canvas.save` do: a board may still
+   * save a drawing of the notebook that was open before.
+   */
+  vaultPath?: string;
   width: number;
 }
 

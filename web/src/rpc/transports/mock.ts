@@ -8854,6 +8854,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'drawing.save': {
         const p = params as RpcParams<'drawing.save'>;
+        if (p.vaultPath !== undefined && p.vaultPath !== vaultPath) {
+          throw new RpcCallError(
+            'The notebook this drawing is in is not open: nothing was written',
+            'other_vault',
+          );
+        }
         // Whole percent (`Option<i32>`), as the shell takes it.
         const odd = p.elements.find((el) => el.opacity !== undefined && !Number.isInteger(el.opacity));
         if (odd) {

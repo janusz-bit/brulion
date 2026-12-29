@@ -2744,6 +2744,13 @@
             "null"
           ]
         },
+        "vaultPath": {
+          "description": "The notebook the drawing was begun in. When another one is open, nothing is written and the\ncall fails with code `other_vault`, as `page.write` and `canvas.save` do: a board may still\nsave a drawing of the notebook that was open before.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "width": {
           "format": "double",
           "type": "number"

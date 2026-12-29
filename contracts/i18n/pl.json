@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "pl",
-  "keyCount": 6249,
+  "keyCount": 6250,
   "messages": {
     "a11yCopyCode": "Kopiuj kod",
     "a11yDiagramZoomIn": "Powiększ diagram",
@@ -1946,6 +1946,7 @@
     "drawingReasonMissing": "Pliku nie ma już w notatniku.",
     "drawingReasonNameTaken": "W notatniku jest już plik o tej nazwie, którego nie da się odczytać jako rysunku, więc nie został zastąpiony.",
     "drawingReasonNoDrawing": "Nie ma w nim rysunku, który da się edytować.",
+    "drawingReasonNotebook": "Notatnik, z którego pochodzi, nie jest otwarty, więc nic nie zostało zapisane.",
     "drawingReasonOther": "Nie udało się odczytać pliku: {error}",
     "drawingReasonOutside": "Tablica rysunkowa otwiera pliki SVG z folderu „assets” i pliki Excalidraw.",
     "drawingReasonReadOnly": "Plik jest w najstarszym formacie wtyczki Excalidraw, który Brulion umie tylko odczytać. Zapisz swój rysunek pod inną nazwą.",

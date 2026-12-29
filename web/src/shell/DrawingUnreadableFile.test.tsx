@@ -1096,4 +1096,60 @@ describe('A drawing file the board does not replace', () => {
     expect(saves).toEqual([COPY, COPY, OTHER]);
     expect(strokesIn(FILE)).toEqual(['stary']);
   });
+
+  it('names the notebook it was begun in and stays unsaved on other_vault (open or closed)', async () => {
+    const home = useAppStore.getState().vaultPath;
+    await openBoard({ insertIntoPageId: null });
+    drawStroke();
+
+    // Case A: backend refuses with other_vault while the board is still open.
+    const client = useAppStore.getState().client!;
+    const spy = vi.spyOn(client, 'call');
+    const prevImpl = spy.getMockImplementation()! as (m: string, p: unknown) => Promise<unknown>;
+    let arrive = () => {};
+    heldSave = new Promise((resolve) => {
+      arrive = resolve;
+    });
+    spy.mockImplementation((async (method: string, params: unknown) => {
+      if (method === 'drawing.save') {
+        sent.push(params as Record<string, unknown>);
+        await heldSave;
+        throw new RpcCallError(
+          'The notebook this note is in is not open: nothing was written',
+          'other_vault',
+        );
+      }
+      return prevImpl(method, params);
+    }) as typeof client.call);
+
+    fireEvent.click(screen.getByTestId('drawing-save-btn'));
+    expect(sent.at(-1)).toMatchObject({ vaultPath: home });
+    arrive();
+    await settle();
+
+    expect(unsaved()).toBe(true);
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Could not save the drawing: The notebook it belongs to is not open, so nothing was written.',
+    );
+    expect(listDrawingDrafts(home)).toHaveLength(1);
+    expect(useAppStore.getState().toasts.filter((toast) => toast.tone === 'success')).toEqual([]);
+
+    // Case B: notebook switches while a save is on its way and board closes.
+    heldSave = new Promise((resolve) => {
+      arrive = resolve;
+    });
+    fireEvent.click(screen.getByTestId('drawing-save-btn'));
+    expect(sent.at(-1)).toMatchObject({ vaultPath: home });
+    act(() => useAppStore.setState({ vaultPath: '/other/notebook', drawingBoardOpen: false }));
+    arrive();
+    await settle();
+
+    expect(listDrawingDrafts(home)).toHaveLength(1);
+    expect(useAppStore.getState().toasts.at(-1)).toMatchObject({
+      tone: 'danger',
+      message:
+        'Could not save the drawing: The notebook it belongs to is not open, so nothing was written.',
+    });
+    expect(useAppStore.getState().toasts.filter((toast) => toast.tone === 'success')).toEqual([]);
+  });
 });

@@ -58,13 +58,14 @@ function leave() {
   cleanup();
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   clearAllSessionDrafts();
   resetOverlayStackForTests();
   sent = [];
   heldSave = null;
   failure = null;
   client = new BrulionClient(createMockTransport({ language: 'en' }));
+  await client.call('vault.open', { path: HOME });
   const call = client.call.bind(client) as (m: string, p: unknown) => Promise<unknown>;
   vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
     if (method === 'drawing.save') {
@@ -241,6 +242,33 @@ describe('a sketch that is not saved', () => {
     await click('drawing-sketch-save-btn');
     expect(useAppStore.getState().toasts.at(-1)?.message).toContain('No space left on device');
     leave();
+    expect(asked()).toEqual([['sketch', HOME, null]]);
+  });
+
+  it('names its notebook and stays unsaved when another notebook opens while saving', async () => {
+    let arrive = () => {};
+    heldSave = new Promise((resolve) => {
+      arrive = resolve;
+    });
+    failure = new RpcCallError(
+      'The notebook this note is in is not open: nothing was written',
+      'other_vault',
+    );
+    render(<DrawingBoard />);
+    drag('freedraw', [10, 10], [60, 40]);
+    fireEvent.click(screen.getByTestId('drawing-sketch-save-btn'));
+    expect(sent[0]).toMatchObject({ vaultPath: HOME });
+
+    act(() => useAppStore.setState({ vaultPath: OTHER }));
+    arrive();
+    await settle();
+
+    expect(useAppStore.getState().toasts.map((toast) => [toast.tone, toast.message])).toEqual([
+      [
+        'danger',
+        'Could not save the drawing: The notebook it belongs to is not open, so nothing was written.',
+      ],
+    ]);
     expect(asked()).toEqual([['sketch', HOME, null]]);
   });
 });

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "de",
-  "keyCount": 6249,
+  "keyCount": 6250,
   "messages": {
     "a11yCopyCode": "Code kopieren",
     "a11yDiagramZoomIn": "Diagramm vergrößern",
@@ -1946,6 +1946,7 @@
     "drawingReasonMissing": "Die Datei ist nicht mehr im Notizbuch.",
     "drawingReasonNameTaken": "Im Notizbuch gibt es schon eine Datei mit diesem Namen, die sich nicht als Zeichnung lesen lässt; sie wurde nicht ersetzt.",
     "drawingReasonNoDrawing": "Sie enthält keine Zeichnung, die sich bearbeiten lässt.",
+    "drawingReasonNotebook": "Das Notizbuch, zu dem sie gehört, ist nicht geöffnet, daher wurde nichts geschrieben.",
     "drawingReasonOther": "Die Datei konnte nicht gelesen werden: {error}",
     "drawingReasonOutside": "Das Zeichenbrett öffnet SVG-Dateien aus dem Ordner „assets“ und Excalidraw-Dateien.",
     "drawingReasonReadOnly": "Die Datei hat das älteste Format des Excalidraw-Plugins, das Brulion nur lesen kann. Speichere deine Zeichnung unter einem anderen Namen.",

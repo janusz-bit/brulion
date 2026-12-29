@@ -5896,6 +5896,7 @@ export const pl = {
     drawingReasonChanged: 'Plik zmienił się, odkąd go otwarto, więc nie został zastąpiony. Zapisz swój rysunek pod inną nazwą.',
     drawingReasonExists: 'W notatniku jest już plik o tej nazwie, więc nie został zastąpiony. Podaj inną nazwę.',
     drawingReasonBaseGone: 'Nie da się już odczytać wersji, którą otwarto. Przepadłyby jej obrazki i ramki, a w notatce Excalidraw także tekst i linki wokół rysunku. Zapisz jeszcze raz, żeby zapisać rysunek bez nich.',
+    drawingReasonNotebook: 'Notatnik, z którego pochodzi, nie jest otwarty, więc nic nie zostało zapisane.',
     drawingUnsavedBadge: 'Niezapisane',
     pdfPageJumpAria: 'Numer strony',
     pdfPageOfTotal: '/ {total}',
