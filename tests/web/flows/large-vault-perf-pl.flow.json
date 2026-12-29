@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "id": "large-vault-perf-pl",
+  "description": "Verifies large-vault-perf fixture loads journal, search, all pages, and graph within latency budgets",
+  "domain": "knowledge",
+  "fixture": "large-vault-perf",
+  "clockUtcMs": 1797933600000,
+  "timeZone": "UTC",
+  "viewport": "1280x800",
+  "appearance": {
+    "theme": "dark",
+    "language": "pl",
+    "density": "comfortable",
+    "borderlessSheet": true,
+    "editorMode": "outliner",
+    "vimMode": false
+  },
+  "budgets": { "maxStepMs": 4000, "maxLongTaskMs": 1500 },
+  "steps": [
+    { "action": "assertVisible", "objectName": "journal-view" },
+    { "action": "navigate", "to": "allPages" },
+    { "action": "assertVisible", "objectName": "all-pages-view" },
+    { "action": "navigate", "to": "search" },
+    { "action": "assertVisible", "objectName": "search-view" },
+    { "action": "navigate", "to": "graph" },
+    { "action": "assertVisible", "objectName": "graph-view" }
+  ]
+}

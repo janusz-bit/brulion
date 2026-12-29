@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "id": "empty-vault-onboarding-pl",
+  "description": "Verifies empty notebook renders clean empty states with zero errors or object leaks",
+  "domain": "editor",
+  "fixture": "empty",
+  "clockUtcMs": 1797933600000,
+  "timeZone": "UTC",
+  "viewport": "1280x800",
+  "appearance": {
+    "theme": "light",
+    "language": "pl",
+    "density": "comfortable",
+    "borderlessSheet": true,
+    "editorMode": "outliner",
+    "vimMode": false
+  },
+  "budgets": { "maxStepMs": 2000, "maxLongTaskMs": 600 },
+  "steps": [
+    { "action": "assertVisible", "objectName": "journal-view" },
+    { "action": "navigate", "to": "tasks" },
+    { "action": "assertVisible", "objectName": "tasks-view" },
+    { "action": "navigate", "to": "allPages" },
+    { "action": "assertVisible", "objectName": "allpages-empty" }
+  ]
+}

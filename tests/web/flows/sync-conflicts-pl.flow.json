@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "id": "sync-conflicts-pl",
+  "description": "Opens the conflict resolver modal on sync-conflicts fixture and verifies Polish conflict paths",
+  "domain": "settings",
+  "fixture": "sync-conflicts",
+  "clockUtcMs": 1797933600000,
+  "timeZone": "UTC",
+  "viewport": "1280x800",
+  "appearance": {
+    "theme": "dark",
+    "language": "pl",
+    "density": "comfortable",
+    "borderlessSheet": true,
+    "editorMode": "outliner",
+    "vimMode": false
+  },
+  "budgets": { "maxStepMs": 2500, "maxLongTaskMs": 800 },
+  "steps": [
+    { "action": "assertVisible", "objectName": "journal-view" },
+    { "action": "assertText", "objectName": "journal-view", "contains": "Plan wdrożenia" },
+    { "action": "assertVaultFile", "path": "Projekty/Plan wdrożenia.md", "contains": "ąćęłńóśźż" },
+    { "action": "click", "objectName": "statusbar-conflicts-btn" },
+    { "action": "assertVisible", "objectName": "conflict-resolver-modal" },
+    { "action": "key", "sequence": "Escape" },
+    { "action": "assertHidden", "objectName": "conflict-resolver-modal" }
+  ]
+}

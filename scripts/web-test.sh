@@ -4,6 +4,8 @@
 #     wasm-app.config.mjs, headless Chromium across Desktop + Mobile viewports; set
 #     BRULION_WEB_WORKERS=N or pass `-- --workers=N` to override worker count). GitHub Actions
 #     runs it in .github/workflows/web-e2e.yml.
+#   - --flows: declarative flow-spec.v1 warm-tab UI flow suite (tests/web/flow-runner.mjs against
+#     the built Rust+WASM site; set BRULION_WEB_WORKERS=N or pass `-- --workers N`).
 #   - --clipper: the Web Clipper's shipped Chrome package (scripts/clipper-pack.sh; $BRULION_CLIPPER_ZIP
 #     names one already made) in Chromium with brulion-cli as its native
 #     messaging host (tests/web/clipper.e2e.mjs, docs/CLIPPER.md "Tests"), in English, Polish and
@@ -14,30 +16,33 @@
 #
 # Usage:
 #   scripts/web-test.sh [--dist DIR] [--install] [-- <playwright test arguments>]
+#   scripts/web-test.sh --flows [--dist DIR] [--install] [-- <flow-runner arguments>]
 #   scripts/web-test.sh --clipper [--cli FILE] [--install] [-- …]
 #   scripts/web-test.sh --publish [--cli FILE] [--install] [-- …]
 #
 #   --dist DIR   the built Rust+WASM site (default dist-wasm-web/site, scripts/wasm-web-pack.sh)
 #   --install    npm ci and Playwright's Chromium (plus Firefox with --publish; on Ubuntu/Debian
 #                with sudo also their system libraries)
+#   --flows      run the declarative flow-spec.v1 warm-tab runner (Chromium)
 #   --clipper    run the Web Clipper extension E2E tests (Chromium)
 #   --publish    run the password-protected published pages E2E tests (Chromium + Firefox)
 #   --cli FILE   brulion-cli binary for --clipper and --publish (default:
 #                rust/target/release/brulion-cli-rs, rust/target/debug/brulion-cli-rs,
 #                or brulion-cli / brulion-cli-rs on PATH)
-#   -- …         passed to `playwright test` (e.g. -- --project=mobile)
+#   -- …         passed to `playwright test` (e.g. -- --project=mobile) or `flow-runner.mjs`
 #
 # NixOS: Node.js comes from nixpkgs (a `nix shell`); Playwright's prebuilt browsers run through
 # nix-ld (programs.nix-ld) with their libraries from nixpkgs (NIX_LD_LIBRARY_PATH). Reports:
-# tests/web/playwright-report-{wasm-app,clipper,publish}/ (`npx playwright show-report …`);
-# failure traces and screenshots: tests/web/test-results-{wasm-app,clipper,publish}/.
-# The exit code is Playwright's.
+# tests/web/playwright-report-{wasm-app,clipper,publish}/ (`npx playwright show-report …`) and
+# tests/web/flow-report/; failure traces and screenshots: tests/web/test-results-{wasm-app,clipper,publish}/.
+# The exit code is Playwright's (or flow-runner.mjs's).
 set -euo pipefail
 script=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")
 root=$(cd "$(dirname "$script")/.." && pwd)
 
 dist="$root/dist-wasm-web/site"
 install=0
+flows=0
 clipper=0
 publish=0
 cli=""
@@ -50,6 +55,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --install) install=1; shift ;;
+    --flows) flows=1; shift ;;
     --clipper) clipper=1; shift ;;
     --publish) publish=1; shift ;;
     --cli)
@@ -63,8 +69,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if ((clipper && publish)); then
-  echo "web-test: use either --clipper or --publish, not both" >&2
+if ((flows + clipper + publish > 1)); then
+  echo "web-test: use only one of --flows, --clipper, or --publish" >&2
   exit 2
 fi
 
@@ -96,6 +102,7 @@ if [[ -e /etc/NIXOS && -z ${BRULION_WEB_IN_NIX_SHELL:-} ]]; then
   export BRULION_WEB_IN_NIX_SHELL=1
   again=(--dist "$dist")
   if ((install)); then again+=(--install); fi
+  if ((flows)); then again+=(--flows); fi
   if ((clipper)); then again+=(--clipper); fi
   if ((publish)); then again+=(--publish); fi
   if [[ -n $cli ]]; then again+=(--cli "$cli"); fi
@@ -147,6 +154,11 @@ fi
 [[ -d node_modules/@playwright/test ]] || { log "tests/web/node_modules missing: run with --install"; exit 2; }
 
 status=0
+if ((flows)); then
+  node flow-runner.mjs ${pw_args[@]+"${pw_args[@]}"} || status=$?
+  log "report: $root/tests/web/flow-report/flow-report.md (exit code $status)"
+  exit "$status"
+fi
 if ((clipper)); then
   # Chromium only (Firefox cannot load an unpacked extension in Playwright), headless.
   npx playwright test -c clipper.config.mjs ${pw_args[@]+"${pw_args[@]}"} || status=$?

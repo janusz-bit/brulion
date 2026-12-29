@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "id": "destinations-mobile-pl",
+  "description": "Visits core phone-width destinations on qa-vault-pl checking overflow and touch layout health",
+  "domain": "editor",
+  "fixture": "qa-vault-pl",
+  "clockUtcMs": 1797933600000,
+  "timeZone": "Europe/Warsaw",
+  "viewport": "390x844",
+  "appearance": {
+    "theme": "dark",
+    "language": "pl",
+    "density": "comfortable",
+    "borderlessSheet": true,
+    "editorMode": "outliner",
+    "vimMode": false
+  },
+  "budgets": { "maxStepMs": 3000, "maxLongTaskMs": 1000 },
+  "steps": [
+    { "action": "assertVisible", "objectName": "journal-view" },
+    { "action": "assertText", "objectName": "journal-view", "contains": "zażółć gęślą jaźń" },
+    { "action": "navigate", "to": "tasks" },
+    { "action": "assertVisible", "objectName": "tasks-view" },
+    { "action": "navigate", "to": "calendar" },
+    { "action": "assertVisible", "objectName": "calendar-view" },
+    { "action": "navigate", "to": "search" },
+    { "action": "assertVisible", "objectName": "search-view" },
+    { "action": "navigate", "to": "allPages" },
+    { "action": "assertVisible", "objectName": "all-pages-view" },
+    { "action": "navigate", "to": "settings" },
+    { "action": "assertVisible", "objectName": "settings-view" },
+    { "action": "captureFrame", "label": "mobile-settings-pl" }
+  ]
+}
