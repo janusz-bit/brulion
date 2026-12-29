@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "id": "pairwise-02-light-en-1280x800",
+  "description": "2-way pairwise appearance profile #02: light, en, compact, borderless=false, source, 1280x800",
+  "domain": "settings",
+  "fixture": "qa-vault-en",
+  "clockUtcMs": 1797933600000,
+  "timeZone": "Europe/Warsaw",
+  "viewport": "1280x800",
+  "appearance": {
+    "theme": "light",
+    "language": "en",
+    "density": "compact",
+    "borderlessSheet": false,
+    "editorMode": "source",
+    "vimMode": false
+  },
+  "budgets": {
+    "maxStepMs": 3000,
+    "maxLongTaskMs": 1000
+  },
+  "steps": [
+    {
+      "action": "assertVisible",
+      "objectName": "journal-view"
+    },
+    {
+      "action": "assertState",
+      "theme": "light",
+      "language": "en",
+      "density": "compact",
+      "borderlessSheet": false
+    },
+    {
+      "action": "navigate",
+      "to": "tasks"
+    },
+    {
+      "action": "assertVisible",
+      "objectName": "tasks-view"
+    },
+    {
+      "action": "navigate",
+      "to": "calendar"
+    },
+    {
+      "action": "assertVisible",
+      "objectName": "calendar-view"
+    },
+    {
+      "action": "navigate",
+      "to": "settings"
+    },
+    {
+      "action": "assertVisible",
+      "objectName": "settings-view"
+    },
+    {
+      "action": "captureFrame",
+      "label": "pairwise-02"
+    }
+  ]
+}

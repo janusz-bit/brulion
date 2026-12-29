@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "id": "tasks-create-and-filter-pl",
+  "description": "Creates a task with Polish diacritics, filters for it, and verifies MemFs persistence",
+  "domain": "planning",
+  "fixture": "qa-vault-pl",
+  "clockUtcMs": 1797933600000,
+  "timeZone": "Europe/Warsaw",
+  "viewport": "1280x800",
+  "appearance": {
+    "theme": "dark",
+    "language": "pl",
+    "density": "comfortable",
+    "borderlessSheet": true,
+    "editorMode": "outliner",
+    "vimMode": false
+  },
+  "budgets": { "maxStepMs": 2000, "maxLongTaskMs": 600 },
+  "steps": [
+    { "action": "navigate", "to": "tasks" },
+    { "action": "assertVisible", "objectName": "tasks-view" },
+    { "action": "type", "selector": ".task-add-bar input[type=\"text\"]", "text": "Sprawdź żółty plik #pilne" },
+    { "action": "key", "sequence": "Enter" },
+    { "action": "click", "objectName": "tasks-filter-toggle" },
+    { "action": "type", "objectName": "tasks-filter-search", "text": "żółty" },
+    { "action": "assertText", "objectName": "tasks-view", "contains": "Sprawdź żółty plik" },
+    { "action": "assertVaultFile", "path": "journals/2026-12-22.md", "contains": "Sprawdź żółty plik" },
+    { "action": "captureFrame", "label": "task-added-and-filtered" }
+  ]
+}

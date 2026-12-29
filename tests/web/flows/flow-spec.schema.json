@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/janusz-bit/brulion/schemas/flow-spec.v1.json",
+  "title": "Brulion UI Flow Specification (flow-spec.v1)",
+  "description": "Schema-validated declarative UI flow spec executed against compiled brulion-wasm over MemFs (docs/UI-FLOW-SPEC.md §4.3).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "id", "domain", "fixture", "viewport", "steps"],
+  "properties": {
+    "schema": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$" },
+    "description": { "type": "string" },
+    "domain": {
+      "enum": [
+        "editor",
+        "planning",
+        "knowledge",
+        "settings",
+        "ai-extensions",
+        "android-native",
+        "desktop-native",
+        "menus"
+      ]
+    },
+    "fixture": {
+      "enum": [
+        "empty",
+        "qa-vault-pl",
+        "qa-vault-en",
+        "qa-vault-de",
+        "encrypted-locked",
+        "encrypted-unlocked",
+        "sync-conflicts",
+        "long-history-habits",
+        "large-vault-perf"
+      ]
+    },
+    "clockUtcMs": { "type": "integer" },
+    "timeZone": { "type": ["string", "null"], "minLength": 1, "maxLength": 64 },
+    "viewport": {
+      "enum": ["1280x800", "412x915", "390x844", "360x800", "844x390"]
+    },
+    "appearance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "theme": { "enum": ["dark", "light"] },
+        "language": { "enum": ["pl", "en", "de"] },
+        "density": { "enum": ["comfortable", "compact", "spacious"] },
+        "borderlessSheet": { "type": "boolean" },
+        "editorMode": { "enum": ["outliner", "source"] },
+        "vimMode": { "type": "boolean" }
+      }
+    },
+    "budgets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxStepMs": { "type": "number", "exclusiveMinimum": 0 },
+        "maxLongTaskMs": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["action"],
+        "properties": {
+          "action": {
+            "enum": [
+              "navigate",
+              "openSettingsSection",
+              "click",
+              "doubleClick",
+              "type",
+              "paste",
+              "key",
+              "scroll",
+              "waitFor",
+              "assertVisible",
+              "assertHidden",
+              "assertText",
+              "assertAttribute",
+              "assertVaultFile",
+              "assertState",
+              "setAppearance",
+              "captureFrame"
+            ]
+          },
+          "expectError": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

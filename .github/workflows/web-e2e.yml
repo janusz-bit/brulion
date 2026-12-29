@@ -22,7 +22,11 @@ on:
       - scripts/web-test.sh
       - tests/web/wasm-app.config.mjs
       - tests/web/wasm-app*.e2e.mjs
+      - tests/web/flow-runner.mjs
+      - tests/web/flows/**
       - tests/web/lib/**
+      - tests/android/mobile-surface-manifest.json
+      - tests/android/layout-health-allow.json
       - tests/desktop/lib/jpeg.mjs
       - tests/web/package.json
       - tests/web/package-lock.json
@@ -40,7 +44,11 @@ on:
       - scripts/web-test.sh
       - tests/web/wasm-app.config.mjs
       - tests/web/wasm-app*.e2e.mjs
+      - tests/web/flow-runner.mjs
+      - tests/web/flows/**
       - tests/web/lib/**
+      - tests/android/mobile-surface-manifest.json
+      - tests/android/layout-health-allow.json
       - tests/desktop/lib/jpeg.mjs
       - tests/web/package.json
       - tests/web/package-lock.json
@@ -116,6 +124,13 @@ jobs:
           BRULION_WEB_WORKERS: '4'
         run: npx playwright test -c wasm-app.config.mjs
 
+      - name: Run declarative UI flow suite (flow-spec.v1)
+        working-directory: tests/web
+        env:
+          BRULION_WASM_SITE: ${{ github.workspace }}/dist-wasm-web/site
+          BRULION_WEB_WORKERS: '4'
+        run: node flow-runner.mjs --workers 4 --report flow-report
+
       - name: Upload Playwright report and failure traces
         if: always()
         uses: actions/upload-artifact@v7
@@ -124,5 +139,6 @@ jobs:
           path: |
             tests/web/playwright-report-wasm-app/
             tests/web/test-results-wasm-app/
+            tests/web/flow-report/
           if-no-files-found: ignore
           retention-days: 7

@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "id": "long-history-habits-pl",
+  "description": "Verifies 365-day habit and gym history opens cleanly within step latency budgets",
+  "domain": "knowledge",
+  "fixture": "long-history-habits",
+  "clockUtcMs": 1797933600000,
+  "timeZone": "Europe/Warsaw",
+  "viewport": "1280x800",
+  "appearance": {
+    "theme": "dark",
+    "language": "pl",
+    "density": "comfortable",
+    "borderlessSheet": true,
+    "editorMode": "outliner",
+    "vimMode": false
+  },
+  "budgets": { "maxStepMs": 3500, "maxLongTaskMs": 1200 },
+  "steps": [
+    { "action": "assertVisible", "objectName": "journal-view" },
+    { "action": "assertVaultFile", "path": "Nawyki.md", "contains": "habit::" },
+    { "action": "navigate", "to": "habits" },
+    { "action": "assertVisible", "objectName": "habits-view" },
+    { "action": "navigate", "to": "gym" },
+    { "action": "assertVisible", "objectName": "gym-view" }
+  ]
+}
