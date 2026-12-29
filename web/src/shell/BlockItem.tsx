@@ -2494,6 +2494,9 @@ function BlockItemInner({
       // (A step may wait for others still, and leaves the text to this. Sent already, it is that save.)
       else if (keptRef.current?.isOfStep) void saveDraft(draft);
       else lastCommittedRef.current = draft;
+    } else if (lastCommittedRef.current === draft) {
+      // Already committed this exact text (e.g. via `flushActiveEdits()` before React re-rendered
+      // `block.text`); do not send a duplicate `editor.command`.
     } else if (draft !== block.text || isTyped(draft)) {
       void saveDraft(draft);
     }

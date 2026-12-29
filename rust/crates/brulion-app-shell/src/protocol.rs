@@ -7428,6 +7428,28 @@ pub struct SpellCheckResult {
     pub dictionary_words: Vec<String>,
 }
 
+/// `spell.checkBatch`: checks multiple block texts in one RPC call, sharing the compiled
+/// dictionaries, cached notebook vocabulary, and per-word lookup verdicts across all items.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SpellCheckBatchParams {
+    pub texts: Vec<String>,
+    #[serde(default)]
+    pub languages: Option<Vec<String>>,
+}
+
+/// Batched spelling marks corresponding 1:1 with `SpellCheckBatchParams.texts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SpellCheckBatchResult {
+    pub enabled: bool,
+    pub languages: Vec<String>,
+    pub results: Vec<Vec<SpellMarkDto>>,
+    pub dictionary_words: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]

@@ -48,11 +48,17 @@ describe('runEditorCommand RPC storm elimination & refreshCoreData coalescing', 
   it('issues at most one stats.summary and zero duplicate tree/tasks/tags/page.read RPCs per runEditorCommand on a page (sync event-first transport)', async () => {
     const base = createMockTransport({ language: 'pl' });
     const calls: RecordedCall[] = [];
+    let bumpTreeOpenTasks = false;
     const transport: RpcTransport = {
       kind: base.kind,
       call: async <M extends RpcMethodName>(method: M, params: RpcParams<M>) => {
         calls.push({ method, params });
-        return base.call(method, params);
+        const result = await base.call(method, params);
+        if (method === 'tree.list' && bumpTreeOpenTasks) {
+          const treeRes = result as RpcResult<'tree.list'>;
+          return { ...treeRes, openTasks: treeRes.openTasks + 1 } as RpcResult<M>;
+        }
+        return result;
       },
       subscribe: (listener) => base.subscribe(listener),
       dispose: () => base.dispose?.(),
@@ -75,7 +81,7 @@ describe('runEditorCommand RPC storm elimination & refreshCoreData coalescing', 
       text: 'Zażółć gęślą jaźń #test',
       indent: 0,
     });
-    await flushAsync();
+    await flushAsync(240);
 
     expect(res).not.toBeNull();
     expect(useAppStore.getState().activePage?.blocks.some((b) => b.text.includes('Zażółć'))).toBe(
@@ -170,8 +176,8 @@ describe('runEditorCommand RPC storm elimination & refreshCoreData coalescing', 
       text: 'Edycja Tauri ąćęłńóśźż',
       indent: 0,
     });
-    // Wait past the 5ms delayed IPC event delivery.
-    await flushAsync(40);
+    // Wait past the 5ms delayed IPC event delivery and derived refresh debounce.
+    await flushAsync(240);
 
     expect(countByMethod(calls, 'stats.summary')).toBe(1);
     expect(countByMethod(calls, 'tree.list')).toBe(1);
@@ -432,11 +438,17 @@ describe('runEditorCommand RPC storm elimination & refreshCoreData coalescing', 
   it('preserves split pane updates, journal day updates, and clears unwritten flag on first edit without duplicate page.read', async () => {
     const base = createMockTransport({ language: 'pl' });
     const calls: RecordedCall[] = [];
+    let bumpTreeOpenTasks = false;
     const transport: RpcTransport = {
       kind: base.kind,
       call: async <M extends RpcMethodName>(method: M, params: RpcParams<M>) => {
         calls.push({ method, params });
-        return base.call(method, params);
+        const result = await base.call(method, params);
+        if (method === 'tree.list' && bumpTreeOpenTasks) {
+          const treeRes = result as RpcResult<'tree.list'>;
+          return { ...treeRes, openTasks: treeRes.openTasks + 1 } as RpcResult<M>;
+        }
+        return result;
       },
       subscribe: (listener) => base.subscribe(listener),
       dispose: () => base.dispose?.(),
@@ -465,7 +477,7 @@ describe('runEditorCommand RPC storm elimination & refreshCoreData coalescing', 
       text: 'Pierwszy wpis w dniu: żółw',
       indent: 0,
     });
-    await flushAsync();
+    await flushAsync(240);
 
     expect(useAppStore.getState().activePage?.unwritten).toBeFalsy();
     expect(useAppStore.getState().splitPage?.unwritten).toBeFalsy();
@@ -488,7 +500,7 @@ describe('runEditorCommand RPC storm elimination & refreshCoreData coalescing', 
       text: 'Wpis w dzienniku: gęś',
       indent: 0,
     });
-    await flushAsync();
+    await flushAsync(240);
 
     const updatedToday = useAppStore
       .getState()
@@ -591,7 +603,7 @@ describe('runEditorCommand RPC storm elimination & refreshCoreData coalescing', 
         text: `Zadzwonić do Łucji ⏰ ${futureDate} ${futureTime}`,
         indent: 0,
       });
-      await flushAsync();
+      await flushAsync(240);
 
       expect(countByMethod(calls, 'calendar.range')).toBe(1);
       expect(scheduledBatches.length).toBeGreaterThanOrEqual(1);
@@ -602,5 +614,303 @@ describe('runEditorCommand RPC storm elimination & refreshCoreData coalescing', 
       delete (window as { __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown })
         .__TAURI_EVENT_PLUGIN_INTERNALS__;
     }
+  });
+
+  it('coalesces a rapid burst of 5 runEditorCommand edits into a single derived refresh pass and preserves unchanged tree/tags references', async () => {
+    const base = createMockTransport({ language: 'pl' });
+    const calls: RecordedCall[] = [];
+    let bumpTreeOpenTasks = false;
+    const transport: RpcTransport = {
+      kind: base.kind,
+      call: async <M extends RpcMethodName>(method: M, params: RpcParams<M>) => {
+        calls.push({ method, params });
+        const result = await base.call(method, params);
+        if (method === 'tree.list' && bumpTreeOpenTasks) {
+          const treeRes = result as RpcResult<'tree.list'>;
+          return { ...treeRes, openTasks: treeRes.openTasks + 1 } as RpcResult<M>;
+        }
+        return result;
+      },
+      subscribe: (listener) => base.subscribe(listener),
+      dispose: () => base.dispose?.(),
+    };
+
+    const client = new BrulionClient(transport);
+    await useAppStore.getState().bootstrap(client);
+    const page = useAppStore
+      .getState()
+      .tree!.folders.flatMap((f) => f.pages)
+      .find((p) => !p.isJournal)!;
+    await useAppStore.getState().openPage(page.id);
+    await flushAsync();
+
+    // Stabilize initial tree/tags references after one edit without changing tags or tasks.
+    await useAppStore.getState().runEditorCommand(page.id, {
+      type: 'appendBlock',
+      text: 'Pierwszy wiersz bazowy zażółć',
+      indent: 0,
+    });
+    await flushAsync(260);
+
+    const treeBefore = useAppStore.getState().tree;
+    const tagsBefore = useAppStore.getState().tags;
+    expect(treeBefore).not.toBeNull();
+    calls.length = 0;
+
+    // Rapid burst of 5 edits that do NOT add new pages, tasks, or tags.
+    for (let i = 0; i < 5; i += 1) {
+      await useAppStore.getState().runEditorCommand(page.id, {
+        type: 'appendBlock',
+        text: `Szybki wpis numer ${i} bez nowych tagów`,
+        indent: 0,
+      });
+    }
+    await flushAsync(260);
+
+    expect(countByMethod(calls, 'editor.command')).toBe(5);
+    // Derived RPCs MUST be coalesced to 1 pass, NOT 5 passes!
+    expect(countByMethod(calls, 'tree.list')).toBe(1);
+    expect(countByMethod(calls, 'tasks.list')).toBe(1);
+    expect(countByMethod(calls, 'tags.list')).toBe(1);
+    expect(countByMethod(calls, 'page.backlinks')).toBe(1);
+    expect(countByMethod(calls, 'page.outline')).toBe(1);
+    expect(countByMethod(calls, 'page.richBlocks')).toBe(1);
+    expect(countByMethod(calls, 'stats.summary')).toBe(1);
+
+    // Because tree and tags are structurally identical, their references MUST stay identical!
+    expect(useAppStore.getState().tree).toBe(treeBefore);
+    expect(useAppStore.getState().tags).toBe(tagsBefore);
+
+    // Now make an edit that DOES add a new tag and changes tree counts -> tree and tags MUST update!
+    bumpTreeOpenTasks = true;
+    await useAppStore.getState().runEditorCommand(page.id, {
+      type: 'appendBlock',
+      text: 'Nowe zadanie z tagiem #żółw_wave_b',
+      indent: 0,
+      isTask: true,
+    });
+    await flushAsync(260);
+
+    expect(useAppStore.getState().tags).not.toBe(tagsBefore);
+    expect(useAppStore.getState().tags.some((t) => t.name === 'żółw_wave_b')).toBe(true);
+    expect(useAppStore.getState().tree).not.toBe(treeBefore);
+    expect(useAppStore.getState().tree?.openTasks).toBe(treeBefore!.openTasks + 1);
+  });
+
+  it('cancels and discards stale derived refreshes on page switch and App Lock so old page data never overwrites current state', async () => {
+    const base = createMockTransport({ language: 'pl' });
+    const calls: RecordedCall[] = [];
+    const staleBacklinksGate = createDeferred();
+    let holdBacklinksForPageId: string | null = null;
+
+    const transport: RpcTransport = {
+      kind: base.kind,
+      call: async <M extends RpcMethodName>(method: M, params: RpcParams<M>) => {
+        calls.push({ method, params });
+        if (
+          method === 'page.backlinks' &&
+          holdBacklinksForPageId &&
+          (params as RpcParams<'page.backlinks'>).pageId === holdBacklinksForPageId
+        ) {
+          holdBacklinksForPageId = null;
+          await staleBacklinksGate.promise;
+          return {
+            linked: [
+              {
+                blockId: 'blk-stale',
+                pageId: 'stale-page.md',
+                pageTitle: 'STALE BACKLINK',
+                snippet: 'never should land on page B',
+                updatedAt: '2026-12-29',
+              },
+            ],
+            unlinked: [],
+            outgoing: [],
+            outgoingUnlinked: [],
+          } as RpcResult<M>;
+        }
+        return base.call(method, params);
+      },
+      subscribe: (listener) => base.subscribe(listener),
+      dispose: () => base.dispose?.(),
+    };
+
+    const client = new BrulionClient(transport);
+    await useAppStore.getState().bootstrap(client);
+    const nonJournalPages = useAppStore
+      .getState()
+      .tree!.folders.flatMap((f) => f.pages)
+      .filter((p) => !p.isJournal);
+    const pageA = nonJournalPages[0]!;
+    const pageB = nonJournalPages[1]!;
+
+    // 1. Edit pageA and immediately switch to pageB BEFORE the debounce fires:
+    //    pageA's page-scoped derived RPCs (backlinks/outline/richBlocks/stats) MUST NOT fire!
+    await useAppStore.getState().openPage(pageA.id);
+    await flushAsync();
+    calls.length = 0;
+
+    await useAppStore.getState().runEditorCommand(pageA.id, {
+      type: 'appendBlock',
+      text: 'Edycja tuż przed zmianą strony',
+      indent: 0,
+    });
+    await useAppStore.getState().openPage(pageB.id);
+    await flushAsync(260);
+
+    const stalePageABacklinks = calls.filter(
+      (c) =>
+        c.method === 'page.backlinks' &&
+        (c.params as RpcParams<'page.backlinks'>).pageId === pageA.id,
+    );
+    expect(stalePageABacklinks).toHaveLength(0);
+    expect(useAppStore.getState().activePageId).toBe(pageB.id);
+
+    // 2. Edit pageA, let derived refresh start and stall on page.backlinks, then switch to pageB:
+    //    when stale page.backlinks resolves late, pageB's backlinks MUST NOT be overwritten!
+    await useAppStore.getState().openPage(pageA.id);
+    await flushAsync();
+    holdBacklinksForPageId = pageA.id;
+    await useAppStore.getState().runEditorCommand(pageA.id, {
+      type: 'appendBlock',
+      text: 'Edycja z opóźnionym backlinks',
+      indent: 0,
+    });
+    await flushAsync(260);
+    await useAppStore.getState().openPage(pageB.id);
+    staleBacklinksGate.resolve();
+    await flushAsync(50);
+
+    expect(
+      useAppStore
+        .getState()
+        .activePageBacklinks.linked.some((b) => b.pageTitle === 'STALE BACKLINK'),
+    ).toBe(false);
+
+    // 3. Edit pageB, then immediately simulate a vault switch BEFORE the debounce fires:
+    //    derived RPCs for the previous vault MUST NOT fire!
+    calls.length = 0;
+    await useAppStore.getState().runEditorCommand(pageB.id, {
+      type: 'appendBlock',
+      text: 'Edycja tuż przed zmianą notatnika',
+      indent: 0,
+    });
+    useAppStore.setState({ vaultPath: '/vault/other-notebook' });
+    await flushAsync(260);
+
+    expect(countByMethod(calls, 'tree.list')).toBe(0);
+    expect(countByMethod(calls, 'page.backlinks')).toBe(0);
+    expect(countByMethod(calls, 'stats.summary')).toBe(0);
+
+    // Restore original vaultPath for App Lock check.
+    const originalVault = (await client.call('vault.status', {})).path ?? '';
+    useAppStore.setState({ vaultPath: originalVault });
+
+    // 4. Edit pageB, then immediately lock the app BEFORE the debounce fires:
+    //    derived RPCs MUST NOT fire while locked!
+    calls.length = 0;
+    await useAppStore.getState().runEditorCommand(pageB.id, {
+      type: 'appendBlock',
+      text: 'Edycja tuż przed blokadą',
+      indent: 0,
+    });
+    await useAppStore.getState().lockVault();
+    await flushAsync(260);
+
+    expect(countByMethod(calls, 'page.backlinks')).toBe(0);
+    expect(countByMethod(calls, 'page.outline')).toBe(0);
+    expect(countByMethod(calls, 'stats.summary')).toBe(0);
+  });
+
+  it('does not discard in-flight refreshCoreData tree/tags/tasks updates when navigate() runs with no pending editor.command derived refresh', async () => {
+    const base = createMockTransport({ language: 'pl' });
+    const treeGate = createDeferred();
+    let holdNextTreeList = false;
+    let injectSeededPage = false;
+
+    const transport: RpcTransport = {
+      kind: base.kind,
+      call: async <M extends RpcMethodName>(method: M, params: RpcParams<M>) => {
+        if (method === 'tree.list' && holdNextTreeList) {
+          holdNextTreeList = false;
+          const res = (await base.call(method, params)) as RpcResult<'tree.list'>;
+          await treeGate.promise;
+          if (injectSeededPage) {
+            const extraPage = {
+              id: 'Projekty/Brulion QA Przegląd.md',
+              title: 'Brulion QA Przegląd',
+              folderId: 'Projekty',
+              folderName: 'Projekty',
+              openTasks: 2,
+              overdueTasks: 0,
+              updatedAt: '2026-12-29 16:00',
+            };
+            return {
+              ...res,
+              totalPages: res.totalPages + 1,
+              openTasks: res.openTasks + 2,
+              folders: [
+                ...res.folders,
+                {
+                  id: 'Projekty',
+                  name: 'Projekty',
+                  pageCount: 1,
+                  pages: [extraPage],
+                },
+              ],
+            } as RpcResult<M>;
+          }
+          return res as RpcResult<M>;
+        }
+        if (method === 'tags.list' && injectSeededPage) {
+          const res = (await base.call(method, params)) as RpcResult<'tags.list'>;
+          return {
+            tags: [
+              ...res.tags,
+              {
+                name: 'qa-baza',
+                count: 1,
+                pageIds: ['Projekty/Brulion QA Przegląd.md'],
+              },
+            ],
+          } as RpcResult<M>;
+        }
+        return base.call(method, params);
+      },
+      subscribe: (listener) => base.subscribe(listener),
+      dispose: () => base.dispose?.(),
+    };
+
+    const client = new BrulionClient(transport);
+    await useAppStore.getState().bootstrap(client);
+    await flushAsync();
+
+    // Start on a non-journal destination, then trigger refreshCoreData (as the watcher does
+    // after files are written on disk) and navigate to journal before tree.list resolves.
+    await useAppStore.getState().navigate({ destination: 'allPages' });
+    await flushAsync();
+
+    holdNextTreeList = true;
+    injectSeededPage = true;
+    const refreshPromise = useAppStore.getState().refreshCoreData();
+    await flushAsync(20);
+
+    // No pending editor.command derived refresh exists — navigating must not invalidate
+    // the in-flight refreshCoreData derived ticket.
+    await useAppStore.getState().navigate({ destination: 'journal' });
+
+    treeGate.resolve();
+    await refreshPromise;
+    await flushAsync(20);
+
+    const tree = useAppStore.getState().tree;
+    expect(
+      tree?.folders.some(
+        (f) =>
+          f.id === 'Projekty' &&
+          f.pages.some((p) => p.title === 'Brulion QA Przegląd'),
+      ),
+    ).toBe(true);
+    expect(useAppStore.getState().tags.some((t) => t.name === 'qa-baza')).toBe(true);
   });
 });

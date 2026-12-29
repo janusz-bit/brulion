@@ -112,6 +112,7 @@ useAppStore.subscribe((state, prev) => {
     (!state.spellEnabled && prev.spellEnabled) ||
     state.spellRevision !== prev.spellRevision ||
     state.checkSpelling !== prev.checkSpelling ||
+    state.checkSpellingBatch !== prev.checkSpellingBatch ||
     !sameStringList(state.spellLanguages, prev.spellLanguages) ||
     !sameStringList(state.spellDictionary, prev.spellDictionary)
   ) {

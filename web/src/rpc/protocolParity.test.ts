@@ -1347,6 +1347,14 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(Array.isArray(res.marks)).toBe(true);
     },
   },
+  'spell.checkBatch': {
+    params: { texts: ['Hello wrold', 'Zażółć gęślą jaźń'], languages: ['en', 'pl'] },
+    validate: (res) => {
+      expect(typeof res.enabled).toBe('boolean');
+      expect(Array.isArray(res.results)).toBe(true);
+      expect(res.results).toHaveLength(2);
+    },
+  },
   'spell.suggest': {
     params: { word: 'wrold' },
     validate: (res) => {
@@ -1746,17 +1754,17 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   webViewer: 'web-viewer-view',
 };
 
-describe('RPC protocol parity (229/229) & DestinationKind render contract', () => {
+describe('RPC protocol parity (230/230) & DestinationKind render contract', () => {
   // `RpcMethods` and `RPC_METHOD_NAMES` are generated from Rust's typed method table
   // (protocol.generated.ts), and the matrix's mapped type makes tsc demand an entry per method.
   it('covers every RPC method of the generated table', () => {
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(RPC_METHOD_NAMES).toHaveLength(229);
+    expect(RPC_METHOD_NAMES).toHaveLength(230);
     expect(matrixMethods).toEqual([...RPC_METHOD_NAMES].sort());
   });
 
-  it('handles every single one of the 229 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 230 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {

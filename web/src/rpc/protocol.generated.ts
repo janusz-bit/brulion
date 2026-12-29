@@ -4477,6 +4477,23 @@ export interface SnippetsToggleParams {
   name: string;
 }
 
+/**
+ * `spell.checkBatch`: checks multiple block texts in one RPC call, sharing the compiled
+ * dictionaries, cached notebook vocabulary, and per-word lookup verdicts across all items.
+ */
+export interface SpellCheckBatchParams {
+  languages?: string[];
+  texts: string[];
+}
+
+/** Batched spelling marks corresponding 1:1 with `SpellCheckBatchParams.texts`. */
+export interface SpellCheckBatchResult {
+  dictionaryWords: string[];
+  enabled: boolean;
+  languages: string[];
+  results: SpellMarkDto[][];
+}
+
 export interface SpellCheckParams {
   languages?: string[];
   text: string;
@@ -5659,6 +5676,7 @@ export interface RpcMethods {
   'snippets.toggle': { params: SnippetsToggleParams; result: SnippetsListResult };
   'spell.addWord': { params: SpellWordParams; result: SpellConfigResult };
   'spell.check': { params: SpellCheckParams; result: SpellCheckResult };
+  'spell.checkBatch': { params: SpellCheckBatchParams; result: SpellCheckBatchResult };
   'spell.getConfig': { params: NoParams; result: SpellConfigResult };
   'spell.ignoreWord': { params: SpellWordParams; result: SpellConfigResult };
   'spell.setConfig': { params: SpellSetConfigParams; result: SpellConfigResult };
@@ -5892,6 +5910,7 @@ export const RPC_METHOD_NAMES = [
   'snippets.toggle',
   'spell.addWord',
   'spell.check',
+  'spell.checkBatch',
   'spell.getConfig',
   'spell.ignoreWord',
   'spell.setConfig',

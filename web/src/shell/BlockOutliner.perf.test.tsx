@@ -1,7 +1,16 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { EditorBlock, SpellCheckResult, TreeListResult } from '@/rpc';
+import {
+  BrulionClient,
+  createMockTransport,
+  type EditorBlock,
+  type RpcMethodName,
+  type RpcParams,
+  type RpcTransport,
+  type SpellCheckBatchResult,
+  type TreeListResult,
+} from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import type { InlineMarkdownProps } from './InlineMarkdown';
 
@@ -63,14 +72,16 @@ function makeBlocks(count: number): EditorBlock[] {
   }));
 }
 
-function makeSpellCheckSpy() {
-  return vi.fn(async (text: string): Promise<SpellCheckResult> => {
-    const idx = text.indexOf('bląd');
+function makeSpellCheckBatchSpy() {
+  return vi.fn(async (texts: string[]): Promise<SpellCheckBatchResult> => {
     return {
       enabled: true,
       languages: ['pl'],
       dictionaryWords: [],
-      marks: idx >= 0 ? [{ from: idx, to: idx + 4, word: 'bląd' }] : [],
+      results: texts.map((text) => {
+        const idx = text.indexOf('bląd');
+        return idx >= 0 ? [{ from: idx, to: idx + 4, word: 'bląd' }] : [];
+      }),
     };
   });
 }
@@ -138,8 +149,8 @@ describe('BlockOutliner Wave A performance regressions', () => {
     expect(siblingRerenders).toBe(0);
   });
 
-  it('caches spell.check results across single-block edits and clears cache on App Lock', async () => {
-    const checkSpelling = makeSpellCheckSpy();
+  it('caches spell.checkBatch results across single-block edits and clears cache on App Lock', async () => {
+    const checkSpellingBatch = makeSpellCheckBatchSpy();
     const blocks220 = makeBlocks(220);
 
     useAppStore.setState({
@@ -151,7 +162,7 @@ describe('BlockOutliner Wave A performance regressions', () => {
       vaultPath: '/vault/perf',
       lockStatus: { ...initialState.lockStatus, locked: false },
       encryptionLockRevision: 0,
-      checkSpelling,
+      checkSpellingBatch,
     });
 
     let updateBlocks!: (next: EditorBlock[]) => void;
@@ -163,16 +174,16 @@ describe('BlockOutliner Wave A performance regressions', () => {
 
     render(<Harness />);
 
-    // Initial pass runs after the 120ms debounce.
+    // Initial pass runs after the 120ms debounce in ONE batched IPC call.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(200);
     });
-    const initialCalls = checkSpelling.mock.calls.length;
-    expect(initialCalls).toBeGreaterThan(0);
+    expect(checkSpellingBatch).toHaveBeenCalledTimes(1);
+    expect(checkSpellingBatch.mock.calls[0]![0]!.length).toBeGreaterThan(0);
 
-    checkSpelling.mockClear();
+    checkSpellingBatch.mockClear();
 
-    // Edit ONLY block 0: unchanged sibling blocks MUST NOT trigger spell.check IPC again!
+    // Edit ONLY block 0: unchanged sibling blocks MUST NOT trigger spellcheck IPC again!
     act(() => {
       updateBlocks(
         blocks220.map((b, idx) =>
@@ -185,11 +196,11 @@ describe('BlockOutliner Wave A performance regressions', () => {
       await vi.advanceTimersByTimeAsync(200);
     });
 
-    expect(checkSpelling).toHaveBeenCalledTimes(1);
-    expect(checkSpelling).toHaveBeenCalledWith('Tajny bląd w notatce żółwia');
+    expect(checkSpellingBatch).toHaveBeenCalledTimes(1);
+    expect(checkSpellingBatch).toHaveBeenCalledWith(['Tajny bląd w notatce żółwia']);
 
     // Trigger App Lock: spell cache MUST be cleared so encrypted words do not linger in cache.
-    checkSpelling.mockClear();
+    checkSpellingBatch.mockClear();
     act(() => {
       useAppStore.setState({
         lockStatus: { ...useAppStore.getState().lockStatus, locked: true },
@@ -199,7 +210,7 @@ describe('BlockOutliner Wave A performance regressions', () => {
       await vi.advanceTimersByTimeAsync(200);
     });
     // Nothing should be spell-checked while locked.
-    expect(checkSpelling).toHaveBeenCalledTimes(0);
+    expect(checkSpellingBatch).toHaveBeenCalledTimes(0);
 
     // Unlock again: because cache was cleared on lock, previously cached text must miss and re-check.
     act(() => {
@@ -210,12 +221,12 @@ describe('BlockOutliner Wave A performance regressions', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(200);
     });
-    expect(checkSpelling).toHaveBeenCalled();
-    expect(checkSpelling).toHaveBeenCalledWith('Tajny bląd w notatce żółwia');
+    expect(checkSpellingBatch).toHaveBeenCalledTimes(1);
+    expect(checkSpellingBatch.mock.calls[0]![0]).toContain('Tajny bląd w notatce żółwia');
   });
 
-  it('invalidates spell.check cache when dictionary revision, language, or vault changes', async () => {
-    const checkSpelling = makeSpellCheckSpy();
+  it('invalidates spell.checkBatch cache when dictionary revision, language, or vault changes', async () => {
+    const checkSpellingBatch = makeSpellCheckBatchSpy();
     const blocks = makeBlocks(5);
 
     useAppStore.setState({
@@ -225,34 +236,37 @@ describe('BlockOutliner Wave A performance regressions', () => {
       spellRevision: 1,
       spellDictionary: [],
       vaultPath: '/vault/a',
-      checkSpelling,
+      checkSpellingBatch,
     });
 
     render(<BlockOutliner pageId="Notatka.md" pageTitle="Notatka" blocks={blocks} />);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(200);
     });
-    expect(checkSpelling).toHaveBeenCalledTimes(5);
+    expect(checkSpellingBatch).toHaveBeenCalledTimes(1);
+    expect(checkSpellingBatch.mock.calls[0]![0]).toHaveLength(5);
 
-    // Dictionary word added -> spellRevision bumps -> cache invalidates and re-checks.
-    checkSpelling.mockClear();
+    // Dictionary word added -> spellRevision bumps -> cache invalidates and re-checks in 1 batch.
+    checkSpellingBatch.mockClear();
     act(() => {
       useAppStore.setState({ spellRevision: 2, spellDictionary: ['żółwiu'] });
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(200);
     });
-    expect(checkSpelling).toHaveBeenCalledTimes(5);
+    expect(checkSpellingBatch).toHaveBeenCalledTimes(1);
+    expect(checkSpellingBatch.mock.calls[0]![0]).toHaveLength(5);
 
-    // Spell language changed -> cache invalidates and re-checks.
-    checkSpelling.mockClear();
+    // Spell language changed -> cache invalidates and re-checks in 1 batch.
+    checkSpellingBatch.mockClear();
     act(() => {
       useAppStore.setState({ spellLanguages: ['pl', 'en'] });
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(200);
     });
-    expect(checkSpelling).toHaveBeenCalledTimes(5);
+    expect(checkSpellingBatch).toHaveBeenCalledTimes(1);
+    expect(checkSpellingBatch.mock.calls[0]![0]).toHaveLength(5);
   });
 
   it('refreshes only media-bearing blocks when attachments hydrate while keeping non-media siblings un-rerendered', () => {
@@ -310,5 +324,73 @@ describe('BlockOutliner Wave A performance regressions', () => {
       nonMediaRerenders += inlineRenderCounts.get(blocks[i]!.text) ?? 0;
     }
     expect(nonMediaRerenders).toBe(0);
+  });
+
+  it('sends ONE batched spell.checkBatch RPC for N uncached visible blocks and 0 calls for unchanged siblings on single-block edit', async () => {
+    const base = createMockTransport({ language: 'pl' });
+    const recorded: Array<{ method: string; params: unknown }> = [];
+    const transport: RpcTransport = {
+      kind: base.kind,
+      call: async <M extends RpcMethodName>(method: M, params: RpcParams<M>) => {
+        recorded.push({ method, params });
+        return base.call(method, params);
+      },
+      subscribe: (listener) => base.subscribe(listener),
+      dispose: () => base.dispose?.(),
+    };
+    const client = new BrulionClient(transport);
+    const blocks = makeBlocks(12);
+
+    useAppStore.setState({
+      client,
+      tree: TREE,
+      spellEnabled: true,
+      spellLanguages: ['pl'],
+      spellRevision: 1,
+      spellDictionary: [],
+      vaultPath: '/vault/batch-perf',
+      lockStatus: { ...initialState.lockStatus, locked: false },
+      encryptionLockRevision: 0,
+    });
+
+    let updateBlocks!: (next: EditorBlock[]) => void;
+    function Harness() {
+      const [current, setCurrent] = useState<EditorBlock[]>(blocks);
+      updateBlocks = setCurrent;
+      return <BlockOutliner pageId="Notatka.md" pageTitle="Notatka" blocks={current} />;
+    }
+
+    render(<Harness />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+
+    const batchCalls = recorded.filter((c) => c.method === 'spell.checkBatch');
+    const singleCalls = recorded.filter((c) => c.method === 'spell.check');
+    expect(batchCalls).toHaveLength(1);
+    expect(singleCalls).toHaveLength(0);
+    const sentTexts = (batchCalls[0]!.params as { texts: string[] }).texts;
+    expect(sentTexts.length).toBe(12);
+
+    // Edit ONLY block 0: only 1 text is checked in 1 batch, 0 unchanged siblings re-checked!
+    recorded.length = 0;
+    act(() => {
+      updateBlocks(
+        blocks.map((b, idx) =>
+          idx === 0 ? { ...b, text: 'Zmieniony wiersz z bląd ąćęłńóśźż' } : { ...b },
+        ),
+      );
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+
+    const editBatchCalls = recorded.filter((c) => c.method === 'spell.checkBatch');
+    const editSingleCalls = recorded.filter((c) => c.method === 'spell.check');
+    expect(editBatchCalls).toHaveLength(1);
+    expect(editSingleCalls).toHaveLength(0);
+    expect((editBatchCalls[0]!.params as { texts: string[] }).texts).toEqual([
+      'Zmieniony wiersz z bląd ąćęłńóśźż',
+    ]);
   });
 });
