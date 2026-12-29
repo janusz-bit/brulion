@@ -16,6 +16,8 @@ import {
   X,
 } from 'lucide-react';
 import {
+  memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -46,9 +48,11 @@ import type {
   SpellMarkDto,
   TagEntry,
   TreePageRef,
+  UserMacroEntry,
   VimFeedParams,
   VimFeedResult,
 } from '@/rpc';
+import { EMPTY_SPELL_MARKS } from './spellCache';
 import { diagLogEvent } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import {
@@ -314,6 +318,12 @@ export interface BlockItemProps {
   onConsumePendingCaret?: () => void;
   editable?: boolean;
   activePageId?: string;
+  /** Precomputed in `BlockOutliner` so rows avoid per-block Zustand subscriptions. */
+  pageIsFlashcardDeck?: boolean;
+  /** Precomputed in `BlockOutliner` so rows avoid per-block `userMacros` subscriptions. */
+  userMacros?: UserMacroEntry[];
+  /** Active vault path forwarded from `BlockOutliner` to avoid per-block store subscriptions. */
+  vaultPath?: string;
   pages?: TreePageRef[];
   tags?: TagEntry[];
   extensions?: ExtensionSummary[];
@@ -464,6 +474,8 @@ export interface BlockItemProps {
   onEscapeBlock?: (blockId: string) => void;
   onLiveDraftChange?: (blockId: string, text: string | null) => void;
   resolveAssetUrl?: (target: string) => string | null;
+  /** Bumped for media-bearing blocks when vault attachment state changes so memoized embeds refresh. */
+  assetRevision?: number;
   footnotes?: Map<string, ParsedFootnoteItem>;
   refLinks?: Map<string, string>;
   onClickFootnote?: (id: string) => void;
@@ -763,7 +775,15 @@ export function isFlashcardDeckPage(
   return !ROOT_FOLDER_IDS.has(folderId) || page.id.includes('/');
 }
 
-export function BlockItem({
+const EMPTY_PAGES: TreePageRef[] = Object.freeze([]) as unknown as TreePageRef[];
+const EMPTY_TAGS: TagEntry[] = Object.freeze([]) as unknown as TagEntry[];
+const EMPTY_EXTENSIONS: ExtensionSummary[] = Object.freeze([]) as unknown as ExtensionSummary[];
+
+interface BlockItemInnerProps extends BlockItemProps {
+  pageIsFlashcardDeck: boolean;
+}
+
+function BlockItemInner({
   block,
   displayIndent,
   documentMode = false,
@@ -772,9 +792,12 @@ export function BlockItem({
   onConsumePendingCaret,
   editable = false,
   activePageId,
-  pages = [],
-  tags = [],
-  extensions = [],
+  pageIsFlashcardDeck,
+  userMacros: userMacrosProp,
+  vaultPath,
+  pages = EMPTY_PAGES,
+  tags = EMPTY_TAGS,
+  extensions = EMPTY_EXTENSIONS,
   todayDate = '2026-12-07',
   onFocusBlock,
   onBlurBlock,
@@ -823,7 +846,7 @@ export function BlockItem({
   isMenuOpen = false,
   mobileSelectionMode = false,
   spellEnabled = false,
-  spellMarks = [],
+  spellMarks = EMPTY_SPELL_MARKS,
   activeSpellWord = null,
   findQuery = '',
   findOptions,
@@ -853,6 +876,7 @@ export function BlockItem({
   onEscapeBlock,
   onLiveDraftChange,
   resolveAssetUrl,
+  assetRevision = 0,
   footnotes,
   refLinks,
   onClickFootnote,
@@ -861,30 +885,17 @@ export function BlockItem({
   pendingDraft = null,
   onConsumePendingDraft,
   visIndex,
-}: BlockItemProps) {
+}: BlockItemInnerProps) {
   const { t, tp } = useI18n();
   // A finger held on the task's checkbox opens its status menu, as a right-click does.
   const taskLongPress = useLongPress<null>(
     (_payload, at) => onOpenTaskStatusMenu?.(block.id, at),
     { disabled: !onOpenTaskStatusMenu },
   );
-  const listBlockRefs = useAppStore((s) => s.listBlockRefs);
-  const listPageHeadings = useAppStore((s) => s.listPageHeadings);
-  const parseNaturalDate = useAppStore((s) => s.parseNaturalDate);
-  const evaluateInputRule = useAppStore((s) => s.evaluateInputRule);
-  const pasteHtml = useAppStore((s) => s.pasteHtml);
-  const pushToast = useAppStore((s) => s.pushToast);
   // Ctrl/Cmd+Shift+V: the paste event that follows pastes plain text (`htmlPaste.ts`).
   const [plainPasteArm] = useState(() => new PlainPasteArm());
-  const userMacros = useAppStore((s) => s.userMacros);
   // `question::answer` is a card only in a flashcard deck note, or a block carrying a deck tag
   // itself (docs/SYNTAX.md §15); elsewhere `key::value` stays text.
-  const pageIsFlashcardDeck = useAppStore(
-    (s) =>
-      !!s.activePage &&
-      (!activePageId || s.activePage.id === activePageId) &&
-      isFlashcardDeckPage(s.activePage, s.flashcardsSettings),
-  );
   const flashcardDeck = pageIsFlashcardDeck || textHasFlashcardTag(block.text);
 
   const [draft, setDraft] = useState(block.text);
@@ -1343,6 +1354,7 @@ export function BlockItem({
   useEffect(() => {
     if (!activeTriggerKind) return;
     let cancelled = false;
+    const { listBlockRefs, listPageHeadings, parseNaturalDate } = useAppStore.getState();
     if (activeTriggerKind === 'blockref') {
       void listBlockRefs({ query: activeTriggerQuery, limit: 24 }).then((items) => {
         if (!cancelled) setRemoteBlockRefs(items);
@@ -1377,14 +1389,7 @@ export function BlockItem({
     return () => {
       cancelled = true;
     };
-  }, [
-    activeTriggerKind,
-    activeTriggerQuery,
-    activeTriggerPageTitle,
-    listBlockRefs,
-    listPageHeadings,
-    parseNaturalDate,
-  ]);
+  }, [activeTriggerKind, activeTriggerQuery, activeTriggerPageTitle]);
 
   const unknownHeadingPage = useMemo(() => {
     if (activeTrigger?.kind !== 'heading') return false;
@@ -1402,6 +1407,7 @@ export function BlockItem({
 
   const autocompleteOptions = useMemo(() => {
     if (!activeTrigger) return [];
+    const effectiveUserMacros = userMacrosProp ?? useAppStore.getState().userMacros;
     return buildAutocompleteOptions({
       trigger: activeTrigger,
       pages,
@@ -1414,7 +1420,7 @@ export function BlockItem({
       headings: remoteHeadings,
       parsedDateIso,
       parsedDateTime,
-      userMacros,
+      userMacros: effectiveUserMacros,
     });
   }, [
     activeTrigger,
@@ -1428,7 +1434,7 @@ export function BlockItem({
     remoteHeadings,
     parsedDateIso,
     parsedDateTime,
-    userMacros,
+    userMacrosProp,
   ]);
 
   useEffect(() => {
@@ -1732,7 +1738,10 @@ export function BlockItem({
       const ch = val[cursor - 1];
       if (ch === '>' || ch === '-' || ch === '=' || ch === '.') {
         const mark = editLog.open();
-        void evaluateInputRule(val, cursor, false).then((hit) => settleInputRule(mark, hit));
+        void useAppStore
+          .getState()
+          .evaluateInputRule(val, cursor, false)
+          .then((hit) => settleInputRule(mark, hit));
       }
     }
   };
@@ -1798,7 +1807,7 @@ export function BlockItem({
   /** Ctrl/Cmd+Shift+V where the engine pasted nothing: the clipboard's text, read through its API. */
   const pastePlainFromClipboard = (el: HTMLTextAreaElement) => {
     const sayUnavailable = () =>
-      pushToast({
+      useAppStore.getState().pushToast({
         id: 'paste-plain-unavailable',
         message: t('pastePlainUnavailable'),
         tone: 'warning',
@@ -1820,7 +1829,9 @@ export function BlockItem({
           return;
         }
         if (text.length > MAX_PASTE_HTML_BYTES && needsBlockPaste(text)) {
-          pushToast({ id: 'paste-html-tooLarge', message: t('pasteHtmlTooLarge'), tone: 'warning' });
+          useAppStore
+            .getState()
+            .pushToast({ id: 'paste-html-tooLarge', message: t('pasteHtmlTooLarge'), tone: 'warning' });
         }
         const current = el.value;
         const start = el.selectionStart ?? current.length;
@@ -1874,7 +1885,7 @@ export function BlockItem({
     });
     const mark = editLog.open();
     const edges = plainEdges(paste.text);
-    void requestHtmlPaste(pasteHtml, paste.html, paste.text).then((answer) =>
+    void requestHtmlPaste(useAppStore.getState().pasteHtml, paste.html, paste.text).then((answer) =>
       settleHtmlPaste(mark, { from: start + edges.lead, to: caretAfter - edges.trail }, answer),
     );
   };
@@ -1886,7 +1897,7 @@ export function BlockItem({
   ) => {
     if (answer.kind !== 'result') {
       editLog.close(mark);
-      pushToast({
+      useAppStore.getState().pushToast({
         id: `paste-html-${answer.kind}`,
         message: t(answer.kind === 'tooLarge' ? 'pasteHtmlTooLarge' : 'pasteHtmlFailed'),
         tone: 'warning',
@@ -1895,7 +1906,7 @@ export function BlockItem({
     }
     const { result } = answer;
     if (result.droppedImages > 0) {
-      pushToast({
+      useAppStore.getState().pushToast({
         id: 'paste-html-images-dropped',
         message: t('pasteHtmlImagesDropped', { count: result.droppedImages }),
         tone: 'neutral',
@@ -2006,7 +2017,9 @@ export function BlockItem({
     const markdown = readPlainBlockPaste(event.clipboardData, plain);
     if (markdown === null) {
       if (isTooLargePlainBlockPaste(event.clipboardData, plain)) {
-        pushToast({ id: 'paste-html-tooLarge', message: t('pasteHtmlTooLarge'), tone: 'warning' });
+        useAppStore
+          .getState()
+          .pushToast({ id: 'paste-html-tooLarge', message: t('pasteHtmlTooLarge'), tone: 'warning' });
       }
       return false;
     }
@@ -2563,18 +2576,50 @@ export function BlockItem({
     );
   }, [editing, draft, selectionSyncSeq, block.id]);
 
+  const lastFittedHeightRef = useRef<number>(0);
+  const lastFittedDraftRef = useRef<string | null>(null);
+
+  const fitTextareaHeight = useCallback(
+    (forceReset: boolean, nextDraft: string) => {
+      const el = textareaRef.current;
+      if (!el) return;
+      const prevDraft = lastFittedDraftRef.current;
+      const isPureAppend =
+        !forceReset &&
+        lastFittedHeightRef.current > 0 &&
+        prevDraft !== null &&
+        nextDraft.startsWith(prevDraft);
+      if (isPureAppend) {
+        const next = el.scrollHeight;
+        if (next > lastFittedHeightRef.current) {
+          el.style.height = `${next}px`;
+          lastFittedHeightRef.current = next;
+        }
+      } else {
+        el.style.height = 'auto';
+        const next = el.scrollHeight;
+        // No layout (jsdom, detached or hidden editor): keep the `rows` fallback.
+        if (next > 0) {
+          el.style.height = `${next}px`;
+          lastFittedHeightRef.current = next;
+        } else {
+          lastFittedHeightRef.current = 0;
+        }
+      }
+      lastFittedDraftRef.current = nextDraft;
+    },
+    [],
+  );
+
+  // Register resize listeners ONCE when entering edit mode (never tear down/recreate per keystroke).
   useLayoutEffect(() => {
-    if (!editing) return;
-    const el = textareaRef.current;
-    if (!el) return;
-    const fit = () => {
-      el.style.height = 'auto';
-      const next = el.scrollHeight;
-      // No layout (jsdom, detached or hidden editor): keep the `rows` fallback.
-      if (next > 0) el.style.height = `${next}px`;
-    };
-    fit();
-    window.addEventListener('resize', fit);
+    if (!editing) {
+      lastFittedHeightRef.current = 0;
+      lastFittedDraftRef.current = null;
+      return;
+    }
+    const refitForWidth = () => fitTextareaHeight(true, draftRef.current);
+    window.addEventListener('resize', refitForWidth);
     let observer: ResizeObserver | undefined;
     const wrap = editorWrapRef.current;
     if (wrap && typeof ResizeObserver !== 'undefined') {
@@ -2583,15 +2628,21 @@ export function BlockItem({
         // Only a width change re-wraps the text; our own height writes must not loop.
         if (wrap.clientWidth === lastWidth) return;
         lastWidth = wrap.clientWidth;
-        fit();
+        refitForWidth();
       });
       observer.observe(wrap);
     }
     return () => {
-      window.removeEventListener('resize', fit);
+      window.removeEventListener('resize', refitForWidth);
       observer?.disconnect();
     };
-  }, [editing, draft]);
+  }, [editing, fitTextareaHeight]);
+
+  // Fit height on entering edit mode and on draft changes without re-registering observers.
+  useLayoutEffect(() => {
+    if (!editing) return;
+    fitTextareaHeight(false, draft);
+  }, [editing, draft, fitTextareaHeight]);
 
   const taskState = normalizeTaskState(block);
   const showStateBadge =
@@ -2740,7 +2791,8 @@ export function BlockItem({
    * several times. A copy the checker did not mark (all capitals, in a macro) is drawn like the
    * marked one, and gets the block's menu as other text does.
    */
-  const handleSpellWordTrigger: SpellWordTrigger = (anchor, element) => {
+  const spellWordTriggerImplRef = useRef<SpellWordTrigger>(() => {});
+  spellWordTriggerImplRef.current = (anchor, element) => {
     const root = element.closest('[data-caret-root]');
     const source = root ? renderedSource() : null;
     const node = element.firstChild;
@@ -2752,6 +2804,39 @@ export function BlockItem({
     if (mark) onOpenSpellPopover?.(block.id, mark, anchor);
     else if (editable) onOpenBlockMenu?.(block.id, anchor);
   };
+  const handleSpellWordTrigger = useCallback<SpellWordTrigger>(
+    (anchor, element) => spellWordTriggerImplRef.current(anchor, element),
+    [],
+  );
+
+  const resizeImageImplRef = useRef<(rawToken: string, width: number | null) => void>(() => {});
+  resizeImageImplRef.current = (rawToken, width) => {
+    if (!onCommitText) return;
+    let rewritten = rawToken;
+    if (rawToken.startsWith('![[') && rawToken.endsWith(']]')) {
+      const parts = rawToken.slice(3, -2).split('|');
+      while (parts.length > 1 && /^\d+(?:x\d+)?$/i.test(parts[parts.length - 1]!.trim())) {
+        parts.pop();
+      }
+      if (width !== null) parts.push(String(width));
+      rewritten = `![[${parts.join('|')}]]`;
+    } else {
+      const m = /^!\[([^\]\n]*)\]\(([^\s)]+)\)$/.exec(rawToken);
+      if (m) {
+        const baseAlt = (m[1] ?? '').replace(/\|\d+(?:x\d+)?$/i, '');
+        const nextAlt = width !== null ? `${baseAlt}|${width}` : baseAlt;
+        rewritten = `![${nextAlt}](${m[2]})`;
+      }
+    }
+    if (rewritten !== rawToken && block.text.includes(rawToken)) {
+      void onCommitText(block.id, block.text.replace(rawToken, rewritten));
+    }
+  };
+  const stableResizeImage = useCallback(
+    (rawToken: string, width: number | null) => resizeImageImplRef.current(rawToken, width),
+    [],
+  );
+  const handleResizeImage = editable && onCommitText ? stableResizeImage : undefined;
 
   // The badge counts what still wants an answer; with every thread resolved it says so.
   const commentsOpen = commentCount?.open ?? 0;
@@ -3083,12 +3168,14 @@ export function BlockItem({
             >
               <InlineMarkdown
                 text={headingMatch[2] ?? ''}
+                vaultPath={vaultPath}
                 flashcardDeck={flashcardDeck}
                 inlineCalcs={pageInlineCalcs}
                 onOpenLink={onOpenLink}
                 onClickTag={onClickTag}
                 onOpenImage={onOpenImage}
                 resolveAssetUrl={resolveAssetUrl}
+                assetRevision={assetRevision}
                 footnotes={footnotes}
                 refLinks={refLinks}
                 onClickFootnote={onClickFootnote}
@@ -3115,12 +3202,14 @@ export function BlockItem({
               <span className="b-footnote-def__body" data-caret-root="">
                 <InlineMarkdown
                   text={footnoteDefMatch[2]!}
+                  vaultPath={vaultPath}
                   flashcardDeck={flashcardDeck}
                   inlineCalcs={pageInlineCalcs}
                   onOpenLink={onOpenLink}
                   onClickTag={onClickTag}
                   onOpenImage={onOpenImage}
                   resolveAssetUrl={resolveAssetUrl}
+                  assetRevision={assetRevision}
                   footnotes={footnotes}
                   refLinks={refLinks}
                   onClickFootnote={onClickFootnote}
@@ -3175,12 +3264,14 @@ export function BlockItem({
               <span data-caret-root="">
                 <InlineMarkdown
                   text={calloutMatch[2] ?? ''}
+                  vaultPath={vaultPath}
                   flashcardDeck={flashcardDeck}
                   inlineCalcs={pageInlineCalcs}
                   onOpenLink={onOpenLink}
                   onClickTag={onClickTag}
                   onOpenImage={onOpenImage}
                   resolveAssetUrl={resolveAssetUrl}
+                  assetRevision={assetRevision}
                   footnotes={footnotes}
                   refLinks={refLinks}
                   onClickFootnote={onClickFootnote}
@@ -3245,40 +3336,15 @@ export function BlockItem({
                 {displayText.length > 0 ? (
                   <InlineMarkdown
                     text={displayText}
+                    vaultPath={vaultPath}
                     flashcardDeck={flashcardDeck}
                     inlineCalcs={pageInlineCalcs}
                     onOpenLink={onOpenLink}
                     onClickTag={onClickTag}
                     onOpenImage={onOpenImage}
-                    onResizeImage={
-                      editable && onCommitText
-                        ? (rawToken, width) => {
-                            let rewritten = rawToken;
-                            if (rawToken.startsWith('![[') && rawToken.endsWith(']]')) {
-                              const parts = rawToken.slice(3, -2).split('|');
-                              while (
-                                parts.length > 1 &&
-                                /^\d+(?:x\d+)?$/i.test(parts[parts.length - 1]!.trim())
-                              ) {
-                                parts.pop();
-                              }
-                              if (width !== null) parts.push(String(width));
-                              rewritten = `![[${parts.join('|')}]]`;
-                            } else {
-                              const m = /^!\[([^\]\n]*)\]\(([^\s)]+)\)$/.exec(rawToken);
-                              if (m) {
-                                const baseAlt = (m[1] ?? '').replace(/\|\d+(?:x\d+)?$/i, '');
-                                const nextAlt = width !== null ? `${baseAlt}|${width}` : baseAlt;
-                                rewritten = `![${nextAlt}](${m[2]})`;
-                              }
-                            }
-                            if (rewritten !== rawToken && block.text.includes(rawToken)) {
-                              void onCommitText(block.id, block.text.replace(rawToken, rewritten));
-                            }
-                          }
-                        : undefined
-                    }
+                    onResizeImage={handleResizeImage}
                     resolveAssetUrl={resolveAssetUrl}
+                    assetRevision={assetRevision}
                     footnotes={footnotes}
                     refLinks={refLinks}
                     onClickFootnote={onClickFootnote}
@@ -3512,3 +3578,21 @@ export function BlockItem({
     </div>
   );
 }
+
+function BlockItemWithStoreDeck(props: BlockItemProps) {
+  const { activePageId } = props;
+  const pageIsFlashcardDeck = useAppStore(
+    (s) =>
+      !!s.activePage &&
+      (!activePageId || s.activePage.id === activePageId) &&
+      isFlashcardDeckPage(s.activePage, s.flashcardsSettings),
+  );
+  return <BlockItemInner {...props} pageIsFlashcardDeck={pageIsFlashcardDeck} />;
+}
+
+export const BlockItem = memo(function BlockItem(props: BlockItemProps) {
+  if (props.pageIsFlashcardDeck === undefined) {
+    return <BlockItemWithStoreDeck {...props} />;
+  }
+  return <BlockItemInner {...props} pageIsFlashcardDeck={props.pageIsFlashcardDeck} />;
+});
