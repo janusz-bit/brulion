@@ -88,6 +88,8 @@ export interface InlineMarkdownProps {
   onClickFootnote?: (id: string) => void;
   resolveAssetUrl?: (target: string) => string | null;
   resolveAssetPath?: (target: string) => string | null;
+  /** Bumped for media-bearing blocks when vault attachment state changes so memoized embeds refresh. */
+  assetRevision?: number;
   footnotes?: Map<string, ParsedFootnoteItem>;
   refLinks?: Map<string, string>;
   mediaTranscript?: TranscriptLine[];
@@ -2064,12 +2066,19 @@ function InlineMarkdownWithClozeSettings(
 
 function InlineMarkdownWithStoreTree(props: InlineMarkdownProps) {
   const tree = useAppStore((s) => s.tree);
+  const storeVaultPath = useAppStore((s) => s.vaultPath);
+  const vaultPath = props.vaultPath ?? storeVaultPath;
   const pageLookup = useMemo(() => getPageLookup(tree), [tree]);
   const content =
     props.flashcardDeck && !props.clozes ? (
-      <InlineMarkdownWithClozeSettings {...props} pageLookup={pageLookup} />
+      <InlineMarkdownWithClozeSettings {...props} vaultPath={vaultPath} pageLookup={pageLookup} />
     ) : (
-      <InlineMarkdownInner {...props} resolvedClozes={props.clozes} pageLookup={pageLookup} />
+      <InlineMarkdownInner
+        {...props}
+        vaultPath={vaultPath}
+        resolvedClozes={props.clozes}
+        pageLookup={pageLookup}
+      />
     );
   return <PageLookupContext.Provider value={pageLookup}>{content}</PageLookupContext.Provider>;
 }

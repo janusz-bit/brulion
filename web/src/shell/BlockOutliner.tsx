@@ -775,6 +775,12 @@ export function wasRenamed(from: string, to: string): boolean {
   return renamed?.from === from && renamed.to === to;
 }
 
+const HTML_MEDIA_TAG_RE = /<(?:img|audio|video)\b/i;
+
+function blockHasEmbeddedMedia(text: string): boolean {
+  return text.includes('![') || HTML_MEDIA_TAG_RE.test(text);
+}
+
 function shallowEqualStrings(a?: readonly string[], b?: readonly string[]): boolean {
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;
@@ -926,6 +932,16 @@ export function BlockOutliner({
   const activeDestination = useAppStore((s) => s.activeDestination);
   const inspectorOpen = useAppStore((s) => s.inspectorOpen);
   const vaultPath = useAppStore((s) => s.vaultPath);
+  const attachments = useAppStore((s) => s.attachments);
+  const attachmentsHydrated = useAppStore((s) => s.attachmentsHydrated);
+  const assetRevisionCounterRef = useRef(0);
+  const assetRevision = useMemo(() => {
+    void attachments;
+    void attachmentsHydrated;
+    void vaultPath;
+    assetRevisionCounterRef.current += 1;
+    return assetRevisionCounterRef.current;
+  }, [attachments, attachmentsHydrated, vaultPath]);
   const runInOpenNotebook = useAppStore((s) => s.runEditorCommand);
   const tRef = useRef(t);
   tRef.current = t;
@@ -6221,6 +6237,7 @@ export function BlockOutliner({
                 onEscapeBlock={stableOnEscapeBlock}
                 onLiveDraftChange={handleLiveDraftChange}
                 resolveAssetUrl={stableResolveAssetUrl}
+                assetRevision={blockHasEmbeddedMedia(block.text) ? assetRevision : 0}
                 footnotes={footnotes}
                 refLinks={refLinks}
                 onClickFootnote={stableOnClickFootnote}

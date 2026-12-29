@@ -474,6 +474,8 @@ export interface BlockItemProps {
   onEscapeBlock?: (blockId: string) => void;
   onLiveDraftChange?: (blockId: string, text: string | null) => void;
   resolveAssetUrl?: (target: string) => string | null;
+  /** Bumped for media-bearing blocks when vault attachment state changes so memoized embeds refresh. */
+  assetRevision?: number;
   footnotes?: Map<string, ParsedFootnoteItem>;
   refLinks?: Map<string, string>;
   onClickFootnote?: (id: string) => void;
@@ -874,6 +876,7 @@ function BlockItemInner({
   onEscapeBlock,
   onLiveDraftChange,
   resolveAssetUrl,
+  assetRevision = 0,
   footnotes,
   refLinks,
   onClickFootnote,
@@ -3172,6 +3175,7 @@ function BlockItemInner({
                 onClickTag={onClickTag}
                 onOpenImage={onOpenImage}
                 resolveAssetUrl={resolveAssetUrl}
+                assetRevision={assetRevision}
                 footnotes={footnotes}
                 refLinks={refLinks}
                 onClickFootnote={onClickFootnote}
@@ -3205,6 +3209,7 @@ function BlockItemInner({
                   onClickTag={onClickTag}
                   onOpenImage={onOpenImage}
                   resolveAssetUrl={resolveAssetUrl}
+                  assetRevision={assetRevision}
                   footnotes={footnotes}
                   refLinks={refLinks}
                   onClickFootnote={onClickFootnote}
@@ -3266,6 +3271,7 @@ function BlockItemInner({
                   onClickTag={onClickTag}
                   onOpenImage={onOpenImage}
                   resolveAssetUrl={resolveAssetUrl}
+                  assetRevision={assetRevision}
                   footnotes={footnotes}
                   refLinks={refLinks}
                   onClickFootnote={onClickFootnote}
@@ -3338,6 +3344,7 @@ function BlockItemInner({
                     onOpenImage={onOpenImage}
                     onResizeImage={handleResizeImage}
                     resolveAssetUrl={resolveAssetUrl}
+                    assetRevision={assetRevision}
                     footnotes={footnotes}
                     refLinks={refLinks}
                     onClickFootnote={onClickFootnote}

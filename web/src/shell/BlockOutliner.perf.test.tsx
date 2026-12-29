@@ -254,4 +254,61 @@ describe('BlockOutliner Wave A performance regressions', () => {
     });
     expect(checkSpelling).toHaveBeenCalledTimes(5);
   });
+
+  it('refreshes only media-bearing blocks when attachments hydrate while keeping non-media siblings un-rerendered', () => {
+    const blocks = makeBlocks(220);
+    blocks[0] = {
+      id: 'blk-0',
+      indent: 0,
+      text: 'Obrazek żółwia ![[zdjęcie-żółw.png]]',
+      hasChildren: false,
+    };
+    useAppStore.setState({
+      tree: TREE,
+      spellEnabled: false,
+      vaultPath: '/vault/perf',
+      attachments: [],
+      attachmentsHydrated: false,
+    });
+
+    render(
+      <BlockOutliner
+        pageId="Notatka.md"
+        pageTitle="Notatka"
+        blocks={blocks}
+        resolveAssetUrl={(target) => {
+          const { attachments, attachmentsHydrated } = useAppStore.getState();
+          if (!attachmentsHydrated) return null;
+          return attachments.find((a) => a.name === target)?.previewUrl ?? `/${target}`;
+        }}
+      />,
+    );
+
+    inlineRenderCounts.clear();
+
+    act(() => {
+      useAppStore.setState({
+        attachmentsHydrated: true,
+        attachments: [
+          {
+            id: 'att-1',
+            path: 'assets/zdjęcie-żółw.png',
+            name: 'zdjęcie-żółw.png',
+            kind: 'image',
+            sizeBytes: 1024,
+            updatedAt: '2026-12-29',
+            referencedBy: [],
+            previewUrl: 'asset://localhost/%2Fvault%2Fassets%2Fzdj%C4%99cie-%C5%BC%C3%B3%C5%82w.png',
+          },
+        ],
+      });
+    });
+
+    expect(inlineRenderCounts.get('Obrazek żółwia ![[zdjęcie-żółw.png]]')).toBe(1);
+    let nonMediaRerenders = 0;
+    for (let i = 1; i < blocks.length; i += 1) {
+      nonMediaRerenders += inlineRenderCounts.get(blocks[i]!.text) ?? 0;
+    }
+    expect(nonMediaRerenders).toBe(0);
+  });
 });
