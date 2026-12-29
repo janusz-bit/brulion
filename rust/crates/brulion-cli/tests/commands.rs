@@ -606,6 +606,227 @@ fn an_encrypted_week_and_month_are_refused_by_name() {
 }
 
 #[test]
+fn an_encrypted_week_and_month_are_refused_by_plain_path() {
+    const CIPHER: &str = r#"{"version": "2.0", "encodedData": "AAAA"}"#;
+    let mut sandbox = Sandbox::new("encrypted-periodic-plain-path");
+
+    for (config, encrypted, plain, plain_no_ext, alt_plain) in [
+        (
+            "{}",
+            "journals/2026-W52.mdenc",
+            "journals/2026-W52.md",
+            "journals/2026-W52",
+            "Journals/2026-w52.md",
+        ),
+        (
+            "{}",
+            "journals/2026-W52.MDENC",
+            "journals/2026-W52.md",
+            "journals/2026-W52",
+            "JOURNALS/2026-W52.md",
+        ),
+        (
+            "{}",
+            "Journals/2026-W52.encrypted",
+            "journals/2026-W52.md",
+            "journals/2026-W52",
+            "Journals/2026-W52.md",
+        ),
+        (
+            r#"{"weeklyFolder": "Świąteczny/Dziennik"}"#,
+            "S\u{301}wia\u{328}teczny/Dziennik/2026-W52.mdenc",
+            "Świąteczny/Dziennik/2026-W52.md",
+            "Świąteczny/Dziennik/2026-W52",
+            "S\u{301}wia\u{328}teczny/Dziennik/2026-W52.md",
+        ),
+        (
+            "{}",
+            "journals/2026-12.mdenc",
+            "journals/2026-12.md",
+            "journals/2026-12",
+            "Journals/2026-12.md",
+        ),
+        (
+            "{}",
+            "journals/2026-12.MDENC",
+            "journals/2026-12.md",
+            "journals/2026-12",
+            "JOURNALS/2026-12.md",
+        ),
+        (
+            "{}",
+            "Journals/2026-12.encrypted",
+            "journals/2026-12.md",
+            "journals/2026-12",
+            "Journals/2026-12.md",
+        ),
+        (
+            r#"{"monthlyFolder": "Świąteczny/Dziennik"}"#,
+            "S\u{301}wia\u{328}teczny/Dziennik/2026-12.mdenc",
+            "Świąteczny/Dziennik/2026-12.md",
+            "Świąteczny/Dziennik/2026-12",
+            "S\u{301}wia\u{328}teczny/Dziennik/2026-12.md",
+        ),
+    ] {
+        let dir = sandbox.vault(&[
+            (".brulion/config.json", config),
+            (encrypted, CIPHER),
+            ("templates/weekly.md", "# Tydzień {{week}}\n- \n"),
+            ("templates/monthly.md", "# {{month}}\n- \n"),
+        ]);
+        let expected_path = brulion_util::paths::normalize(encrypted);
+        for args in [
+            vec!["page", "append", plain, "Zażółć gęślą"],
+            vec!["--dry-run", "page", "append", plain, "Zażółć gęślą"],
+            vec!["page", "append", plain_no_ext, "Zażółć gęślą"],
+            vec!["page", "append", alt_plain, "Zażółć gęślą"],
+            vec!["task", "add", "tajne ąćęłńóśźż", "--page", plain],
+        ] {
+            let r = sandbox.run(&dir, &args);
+            assert_eq!(r.code, 4, "{args:?} ({encrypted}): {}", r.describe());
+            assert_eq!(r.error_code(), "note_encrypted", "{args:?} ({encrypted})");
+            let detail_path = r
+                .json
+                .value("error")
+                .get("details")
+                .get("path")
+                .to_qstring();
+            assert_eq!(detail_path, expected_path, "{args:?}: {}", r.describe());
+            assert!(
+                !exists(&dir, plain),
+                "{args:?}: plain sibling {plain} was created"
+            );
+            assert!(
+                !exists(&dir, alt_plain),
+                "{args:?}: plain sibling {alt_plain} was created"
+            );
+            assert_eq!(read_text(&dir, encrypted), CIPHER, "{args:?}");
+        }
+        // `page read` and `page write` pass `must_exist: true` to `resolve_page`, so they refuse
+        // with `page_not_found` (3) before `Call::is_encrypted` (same as encrypted daily notes),
+        // leaving no plain `.md` sibling on disk.
+        for args in [
+            vec!["page", "read", plain],
+            vec![
+                "--allow-destructive",
+                "page",
+                "write",
+                plain,
+                "--content",
+                "Zażółć gęślą",
+                "--expect-hash",
+                "0000000000000000",
+            ],
+        ] {
+            let r = sandbox.run(&dir, &args);
+            assert_eq!(r.code, 3, "{args:?} ({encrypted}): {}", r.describe());
+            assert_eq!(r.error_code(), "page_not_found", "{args:?} ({encrypted})");
+            assert!(
+                !exists(&dir, plain),
+                "{args:?}: plain sibling {plain} was created"
+            );
+            assert_eq!(read_text(&dir, encrypted), CIPHER, "{args:?}");
+        }
+    }
+
+    // Both plain and encrypted exist: plain wins on page append/read/write, encrypted untouched.
+    let dir = sandbox.vault(&[
+        ("journals/2026-W52.mdenc", CIPHER),
+        ("journals/2026-W52.md", "- jawny\n"),
+        ("journals/2026-12.mdenc", CIPHER),
+        ("journals/2026-12.md", "- jawny\n"),
+    ]);
+    for (plain, enc) in [
+        ("journals/2026-W52.md", "journals/2026-W52.mdenc"),
+        ("journals/2026-12.md", "journals/2026-12.mdenc"),
+    ] {
+        let r = sandbox.run(&dir, &["page", "append", plain, "dopisane ąćęłńóśźż"]);
+        assert_eq!(r.code, 0, "append {plain}: {}", r.describe());
+        assert_eq!(read_text(&dir, plain), "- jawny\n- dopisane ąćęłńóśźż\n");
+        assert_eq!(read_text(&dir, enc), CIPHER);
+
+        let r = sandbox.run(&dir, &["page", "read", plain]);
+        assert_eq!(r.code, 0, "read {plain}: {}", r.describe());
+        assert_eq!(r.text("content"), "- jawny\n- dopisane ąćęłńóśźż\n");
+        let hash = r.text("hash");
+
+        let r = sandbox.run(
+            &dir,
+            &[
+                "--allow-destructive",
+                "page",
+                "write",
+                plain,
+                "--content",
+                "- nowe ąćęłńóśźż\n",
+                "--expect-hash",
+                &hash,
+            ],
+        );
+        assert_eq!(r.code, 0, "write {plain}: {}", r.describe());
+        assert_eq!(read_text(&dir, plain), "- nowe ąćęłńóśźż\n");
+        assert_eq!(read_text(&dir, enc), CIPHER);
+    }
+}
+
+/// `history restore` on an explicit plain path of a periodic note that was later encrypted
+/// calls `Call::read_note` -> `Call::is_encrypted` -> `Call::edit(may_create: true)`.
+/// Without `encrypted_periodic_at` in `Call::is_encrypted`, it succeeds and recreates the plain
+/// `.md` sibling beside the `.mdenc` file.
+#[test]
+fn history_restore_refuses_encrypted_week_and_month() {
+    const CIPHER: &str = r#"{"version": "2.0", "encodedData": "AAAA"}"#;
+    let mut sandbox = Sandbox::new("encrypted-periodic-history-restore");
+    for (plain, enc) in [
+        ("journals/2026-W52.md", "journals/2026-W52.mdenc"),
+        ("journals/2026-12.md", "journals/2026-12.mdenc"),
+    ] {
+        let dir = sandbox.vault(&[(plain, "- przed szyfrowaniem\n")]);
+        let r = sandbox.run(&dir, &["page", "append", plain, "Zażółć gęślą"]);
+        assert_eq!(r.code, 0, "{plain}: {}", r.describe());
+        let r = sandbox.run(&dir, &["history", "list", plain]);
+        assert_eq!(r.code, 0, "{plain}: {}", r.describe());
+        let versions = r.array("versions");
+        assert!(!versions.is_empty(), "{plain}: {}", r.describe());
+        let version_id = versions[0].get("id").to_qstring();
+
+        // Replace the plain periodic note with its encrypted counterpart.
+        std::fs::remove_file(Path::new(&dir).join(plain)).expect("remove plain");
+        write_file(&Path::new(&dir).join(enc), CIPHER.as_bytes());
+
+        let r = sandbox.run(
+            &dir,
+            &[
+                "--allow-destructive",
+                "history",
+                "restore",
+                plain,
+                &version_id,
+            ],
+        );
+        assert_eq!(r.code, 4, "history restore {plain}: {}", r.describe());
+        assert_eq!(r.error_code(), "note_encrypted", "history restore {plain}");
+        let detail_path = r
+            .json
+            .value("error")
+            .get("details")
+            .get("path")
+            .to_qstring();
+        assert_eq!(
+            detail_path,
+            enc,
+            "history restore {plain}: {}",
+            r.describe()
+        );
+        assert!(
+            !exists(&dir, plain),
+            "history restore {plain}: plain sibling was created"
+        );
+        assert_eq!(read_text(&dir, enc), CIPHER);
+    }
+}
+
+#[test]
 fn capture_and_journals() {
     let mut sandbox = Sandbox::new("capture");
     let dir = sandbox.vault(&[("templates/journal.md", "## {{weekday}}\n- \n")]);

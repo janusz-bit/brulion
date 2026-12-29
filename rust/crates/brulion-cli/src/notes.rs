@@ -11,6 +11,7 @@ use brulion_dates::{
     NaturalDate, Now, UiLocale, Weekday, iso_date, parse_iso_date, parse_natural_date,
 };
 use brulion_markdown::{is_encrypted_note_path, journal_date_from_path};
+use brulion_notebook::periodicnotes::encrypted_periodic_at;
 use brulion_notebook::{
     Current, DayNote, EncryptedDay, ItemRef, Notebook, WriteOptions, WriteResult, WriteStatus,
     day_note, dialect_config, encrypted_day_at, format_line_ref, new_page_path, parse_item_ref,
@@ -527,17 +528,24 @@ impl Call<'_> {
         }
     }
 
-    /// Whether the note at `path`, or the day whose plain file `path` would be, is encrypted: the
-    /// command has no key to it and ends with `note_encrypted`. Nothing plain is written into such
-    /// a page or beside it.
+    /// Whether the note at `path`, or the day, week or month whose plain file `path` would be, is
+    /// encrypted: the command has no key to it and ends with `note_encrypted`. Nothing plain is
+    /// written into such a page or beside it.
     pub(crate) fn is_encrypted(&mut self, path: &str) -> bool {
         let encrypted = if is_encrypted_note_path(path) {
             path.to_owned()
         } else {
-            let Some(day) = self.nb().and_then(|nb| encrypted_day_at(nb.vault(), path)) else {
+            let Some(nb) = self.nb() else {
                 return false;
             };
-            day.path
+            let vault = nb.vault();
+            if let Some(day) = encrypted_day_at(vault, path) {
+                day.path
+            } else if let Some(period) = encrypted_periodic_at(vault, path) {
+                period.path
+            } else {
+                return false;
+            }
         };
         let mut details = Object::new();
         details.insert("path", encrypted.as_str());
