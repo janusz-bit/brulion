@@ -87,7 +87,7 @@
 
 .eo-popover {
   position: fixed;
-  z-index: 64;
+  z-index: var(--brulion-z-popover);
   min-width: 220px;
   max-width: 340px;
   max-height: 76vh;
@@ -339,7 +339,7 @@
   box-shadow: var(--brulion-shadow-float);
   transform: scale(1.02);
   border-radius: var(--brulion-radius-md);
-  z-index: 6;
+  z-index: var(--brulion-z-raised);
 }
 
 .block-row--drop-parent .block-bullet-dot,
@@ -356,7 +356,7 @@
 
 .block-drag-ghost {
   position: fixed;
-  z-index: 80;
+  z-index: var(--brulion-z-modal);
   pointer-events: none;
   display: inline-flex;
   align-items: center;
@@ -396,7 +396,7 @@
   background: var(--brulion-accent);
   border-radius: var(--brulion-radius-full);
   pointer-events: none;
-  z-index: 8;
+  z-index: var(--brulion-z-sticky);
   transition:
     left var(--brulion-duration-instant),
     top var(--brulion-duration-instant);
@@ -1567,7 +1567,7 @@
 .vim-bar {
   position: sticky;
   bottom: 0;
-  z-index: 3;
+  z-index: var(--brulion-z-sticky);
   display: flex;
   align-items: center;
   gap: var(--brulion-space-2);
@@ -1733,7 +1733,7 @@
 
 .source-editor--highlighted {
   position: relative;
-  z-index: 1;
+  z-index: var(--brulion-z-raised);
   color: transparent !important;
   caret-color: var(--brulion-fg);
   background: transparent !important;
@@ -1826,7 +1826,7 @@
 .in-file-find-bar {
   position: sticky;
   top: 0;
-  z-index: 12;
+  z-index: var(--brulion-z-sticky);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -2065,7 +2065,7 @@
   right: var(--brulion-space-2);
   bottom: calc(var(--brulion-ime-bottom) + var(--brulion-safe-bottom) + 8px);
   margin-bottom: 0;
-  z-index: 40;
+  z-index: var(--brulion-z-floating);
 }
 
 /* ── Slash menu: room for a whole title and description ───────────────────── */
@@ -2382,7 +2382,7 @@
 
 .split-resize-handle {
   position: absolute;
-  z-index: 15;
+  z-index: var(--brulion-z-sticky);
   touch-action: none;
   user-select: none;
   background: transparent;

@@ -296,7 +296,7 @@
 .calendar-week__head {
   position: sticky;
   top: 0;
-  z-index: 3;
+  z-index: var(--brulion-z-sticky);
   background: var(--brulion-bg-well);
   padding: 4px 0;
 }
@@ -465,7 +465,7 @@
   right: 0;
   height: 1px;
   background: var(--brulion-accent);
-  z-index: 4;
+  z-index: var(--brulion-z-raised);
   pointer-events: none;
 }
 .calendar-now::before {
@@ -486,11 +486,11 @@
   color: var(--brulion-accent-text);
   background: var(--brulion-bg-well);
   padding: 0 3px;
-  z-index: 4;
+  z-index: var(--brulion-z-raised);
 }
 .calendar-event {
   position: absolute;
-  z-index: 2;
+  z-index: auto;
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -921,7 +921,7 @@
   .calendar-timeline__hours {
     position: sticky;
     left: 0;
-    z-index: 2;
+    z-index: var(--brulion-z-raised);
     background: var(--brulion-bg-well);
   }
 }
@@ -934,7 +934,7 @@
   line-height: 1.3;
   white-space: nowrap;
   background: var(--brulion-bg-well, var(--brulion-bg));
-  z-index: 5;
+  z-index: var(--brulion-z-raised);
 }
 /* From rich-blocks-views.css */
 .calendar-cell {

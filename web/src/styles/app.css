@@ -783,7 +783,7 @@ input[type='radio'] {
   position: relative;
   width: var(--brulion-rail-width);
   flex-shrink: 0;
-  z-index: 30;
+  z-index: var(--brulion-z-floating);
   background: var(--brulion-bg-rail);
 }
 
@@ -1420,7 +1420,7 @@ input[type='radio'] {
 .shell-tabs__scroll {
   position: absolute;
   bottom: 0;
-  z-index: 3;
+  z-index: var(--brulion-z-sticky);
   display: inline-flex;
   align-items: center;
   width: 30px;
@@ -1533,7 +1533,7 @@ input[type='radio'] {
 
 .shell-tabs__tools {
   position: relative;
-  z-index: 4;
+  z-index: var(--brulion-z-sticky);
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -1805,7 +1805,7 @@ input[type='radio'] {
   left: 12px;
   right: 12px;
   bottom: max(12px, env(safe-area-inset-bottom));
-  z-index: 45;
+  z-index: var(--brulion-z-floating);
   display: flex;
   justify-content: center;
   pointer-events: none;
@@ -1847,7 +1847,7 @@ input[type='radio'] {
 .mobile-drawer-scrim {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: var(--brulion-z-overlay);
   background: var(--brulion-scrim-drawer);
   display: flex;
 }
@@ -3308,7 +3308,7 @@ button.inline-link,
   position: absolute;
   left: 0;
   top: calc(100% + 6px);
-  z-index: 50;
+  z-index: var(--brulion-z-popover);
   width: min(360px, 100%);
   max-height: 280px;
   overflow-y: auto;
@@ -5414,7 +5414,7 @@ input[type='checkbox'].b-switch:focus-visible {
 .attachment-drawer-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 82;
+  z-index: var(--brulion-z-overlay);
   display: flex;
   justify-content: flex-end;
   background: var(--brulion-scrim-modal);
@@ -7687,7 +7687,7 @@ input[type='checkbox'].b-switch:focus-visible {
   position: absolute;
   top: 100%;
   right: 0;
-  z-index: 20;
+  z-index: var(--brulion-z-popover);
   min-width: 180px;
   margin-top: 4px;
   padding: 4px;
@@ -9952,7 +9952,7 @@ input[type='checkbox'].b-switch:focus-visible {
 .slash-menu__head {
   position: sticky;
   top: -4px;
-  z-index: 2;
+  z-index: var(--brulion-z-raised);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -10923,7 +10923,7 @@ input[type='checkbox'].b-switch:focus-visible {
 /* --- Page tree: right-click menu, New folder and Move page modal (M10) ----------------------- */
 
 .tree-ctx-menu {
-  z-index: 78;
+  z-index: var(--brulion-z-popover);
   min-width: 200px;
   max-width: min(300px, calc(100vw - 16px));
   display: flex;
@@ -11327,7 +11327,7 @@ input[type='checkbox'].b-switch:focus-visible {
 
 .bv-grid-handle {
   position: absolute;
-  z-index: 2;
+  z-index: var(--brulion-z-raised);
   width: 14px;
   height: 14px;
   border-radius: var(--brulion-radius-full);
@@ -11469,7 +11469,7 @@ input[type='checkbox'].b-switch:focus-visible {
   left: var(--brulion-space-4);
   right: var(--brulion-space-4);
   bottom: calc(var(--brulion-statusbar-height) + var(--brulion-space-3));
-  z-index: 88;
+  z-index: var(--brulion-z-overlay);
   display: flex;
   justify-content: center;
   pointer-events: none;

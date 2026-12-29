@@ -27,7 +27,7 @@
 .gym-rest {
   position: sticky;
   top: 0;
-  z-index: 15;
+  z-index: var(--brulion-z-sticky);
   background: var(--brulion-bg-well, var(--brulion-bg-sunken));
   border-radius: var(--brulion-radius-md);
   padding: var(--brulion-space-2) var(--brulion-space-3);

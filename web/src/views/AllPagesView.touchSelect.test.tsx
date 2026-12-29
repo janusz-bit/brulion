@@ -104,7 +104,10 @@ describe('AllPagesView bulk selection without hover (BUG-M3)', () => {
 
     const popoverZ = Number(tokens.match(/--brulion-z-popover:\s*(\d+)/)?.[1]);
     const pillBlock = appCss.match(/\.mobile-pill-wrap\s*\{([^}]*)\}/)?.[1] ?? '';
-    const pillZ = Number(pillBlock.match(/z-index:\s*(\d+)/)?.[1]);
+    const pillRaw = pillBlock.match(/z-index:\s*([^;]+);/)?.[1]?.trim() ?? '';
+    const pillToken = pillRaw.match(/^var\(\s*(--brulion-z-[a-z0-9-]+)\s*\)$/)?.[1];
+    expect(pillToken, `expected canonical --brulion-z-* token on .mobile-pill-wrap, got "${pillRaw}"`).toBeTruthy();
+    const pillZ = Number(tokens.match(new RegExp(`${pillToken}:\\s*(\\d+)`))?.[1]);
     expect(Number.isFinite(popoverZ) && Number.isFinite(pillZ)).toBe(true);
     expect(popoverZ).toBeGreaterThan(pillZ);
 

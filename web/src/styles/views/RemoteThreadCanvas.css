@@ -374,7 +374,7 @@
   right: 0;
   height: 32px;
   pointer-events: none;
-  z-index: 4;
+  z-index: var(--brulion-z-raised);
   background: linear-gradient(to bottom, var(--brulion-bg), transparent);
 }
 
@@ -411,7 +411,7 @@
   left: 50%;
   bottom: 12px;
   transform: translateX(-50%);
-  z-index: 15;
+  z-index: var(--brulion-z-sticky);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2012,7 +2012,7 @@ button.rtc-worklog-row:focus-visible {
 .rtc-canvas .rtc-terminal-dock[data-maximized='true'] {
   position: fixed;
   inset: var(--brulion-space-3);
-  z-index: 65;
+  z-index: var(--brulion-z-popover);
   height: auto;
   max-height: none;
   border: 1px solid var(--brulion-border);

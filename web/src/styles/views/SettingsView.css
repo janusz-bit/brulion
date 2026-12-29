@@ -1179,7 +1179,7 @@
     display: none;
     position: absolute;
     inset: 0;
-    z-index: 2;
+    z-index: var(--brulion-z-raised);
   }
   .git-commit[data-mobile-diff-open='true'] .git-commit__diff {
     display: block;
@@ -1372,7 +1372,7 @@
   position: absolute;
   right: 0;
   top: calc(100% + 4px);
-  z-index: 20;
+  z-index: var(--brulion-z-popover);
   min-width: 180px;
   display: grid;
   gap: 2px;
@@ -1735,7 +1735,7 @@
 .sp-keys-bar {
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: var(--brulion-z-sticky);
   display: flex;
   flex-wrap: wrap;
   align-items: center;

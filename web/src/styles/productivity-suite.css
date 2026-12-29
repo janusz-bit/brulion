@@ -106,7 +106,7 @@
 
 .suite-popover {
   position: absolute;
-  z-index: 40;
+  z-index: var(--brulion-z-popover);
   background: var(--brulion-bg-elevated);
   border: 1px solid var(--brulion-border);
   box-shadow: 0 12px 28px var(--brulion-shadow);

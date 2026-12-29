@@ -258,6 +258,15 @@ describe('Design-system scale tokens and CSS ratchets', () => {
     expect(problems).toEqual([]);
   });
 
+  it('keeps the baseline raw z-index total at 0 across all stylesheets', () => {
+    const baseline = readBaseline(BASELINE_PATH, METRICS);
+    const totalZIndex = Object.values(baseline.files).reduce(
+      (sum, entry) => sum + (entry.zIndex ?? 0),
+      0,
+    );
+    expect(totalZIndex).toBe(0);
+  });
+
   it('holds every stylesheet at its baseline of hard-coded 44 px and 48 px sizes', () => {
     const baseline = readBaseline(BASELINE_PATH, METRICS);
     const { measured } = measureAllStylesheets();

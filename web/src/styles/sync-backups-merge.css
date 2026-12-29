@@ -436,7 +436,7 @@
 .b-merge__toolbar {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: var(--brulion-z-sticky);
   display: flex;
   align-items: center;
   gap: var(--brulion-space-3);

@@ -102,7 +102,7 @@
 .scan-handle[data-dragging='true'] { cursor: grabbing; transform: scale(1.2); }
 .scan-loupe {
   position: absolute;
-  z-index: 3;
+  z-index: var(--brulion-z-raised);
   width: 112px;
   height: 112px;
   overflow: hidden;
@@ -319,7 +319,7 @@
   .scan-side > .m10a-group,
   .scan-side > .scan-side__group { flex-direction: row; align-items: center; flex-shrink: 0; }
   .scan-side__adjust { display: none; }
-  .scan-side__adjust[data-open='true'] { display: flex; position: absolute; left: var(--brulion-space-3); right: var(--brulion-space-3); bottom: var(--brulion-space-3); z-index: 6; flex-direction: column; padding: var(--brulion-space-3); border-radius: var(--brulion-radius-lg); background: var(--brulion-bg-elevated); box-shadow: var(--brulion-shadow-float); }
+  .scan-side__adjust[data-open='true'] { display: flex; position: absolute; left: var(--brulion-space-3); right: var(--brulion-space-3); bottom: var(--brulion-space-3); z-index: var(--brulion-z-sticky); flex-direction: column; padding: var(--brulion-space-3); border-radius: var(--brulion-radius-lg); background: var(--brulion-bg-elevated); box-shadow: var(--brulion-shadow-float); }
 }
 @media (max-width: 599px) {
   .scan-capturebar { min-height: 84px; }

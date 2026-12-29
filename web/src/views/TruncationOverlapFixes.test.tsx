@@ -331,7 +331,7 @@ describe('CalendarView — phone current-time label and day panel', () => {
     expect(base).toMatch(/left:\s*0/);
     expect(base).toMatch(/right:\s*0/);
     expect(base).toMatch(/background:\s*var\(--brulion-bg-well, var\(--brulion-bg\)\)/);
-    expect(base).toMatch(/z-index:\s*5/);
+    expect(base).toMatch(/z-index:\s*var\(--brulion-z-raised\)/);
 
     const phone = rulesFor(
       readCss('android-mobile.css'),
