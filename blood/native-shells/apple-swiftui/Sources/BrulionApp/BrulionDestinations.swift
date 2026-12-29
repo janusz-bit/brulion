@@ -11,11 +11,23 @@ public enum DestinationGroup: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 
     public var title: String {
-        switch self {
-        case .workspace: return "Workspace"
-        case .planning: return "Planning"
-        case .knowledge: return "Knowledge"
-        case .codeAndTools: return "Code & Tools"
+        localizedTitle(for: .en)
+    }
+
+    public func localizedTitle(for locale: BrulionLocale) -> String {
+        switch (self, locale) {
+        case (.workspace, .en): return "Workspace"
+        case (.workspace, .pl): return "Obszar roboczy"
+        case (.workspace, .de): return "Arbeitsbereich"
+        case (.planning, .en): return "Planning"
+        case (.planning, .pl): return "Planowanie"
+        case (.planning, .de): return "Planung"
+        case (.knowledge, .en): return "Knowledge"
+        case (.knowledge, .pl): return "Wiedza"
+        case (.knowledge, .de): return "Wissen"
+        case (.codeAndTools, .en): return "Code & Tools"
+        case (.codeAndTools, .pl): return "Kod i narzędzia"
+        case (.codeAndTools, .de): return "Code & Werkzeuge"
         }
     }
 }
@@ -192,13 +204,29 @@ public enum AuxiliaryViewKind: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 
     public var title: String {
-        switch self {
-        case .startView: return "Start"
-        case .introView: return "Introduction"
-        case .drawingBoard: return "Drawing Board"
-        case .scanView: return "Scan Document"
-        case .backupsView: return "Backups"
-        case .logsView: return "Diagnostic Logs"
+        localizedTitle(for: .en)
+    }
+
+    public func localizedTitle(for locale: BrulionLocale) -> String {
+        switch (self, locale) {
+        case (.startView, .en): return "Start"
+        case (.startView, .pl): return "Start"
+        case (.startView, .de): return "Start"
+        case (.introView, .en): return "Introduction"
+        case (.introView, .pl): return "Wprowadzenie"
+        case (.introView, .de): return "Einführung"
+        case (.drawingBoard, .en): return "Drawing Board"
+        case (.drawingBoard, .pl): return "Tablica rysunkowa"
+        case (.drawingBoard, .de): return "Zeichenfläche"
+        case (.scanView, .en): return "Scan Document"
+        case (.scanView, .pl): return "Skanuj dokument"
+        case (.scanView, .de): return "Dokument scannen"
+        case (.backupsView, .en): return "Backups"
+        case (.backupsView, .pl): return "Kopie zapasowe"
+        case (.backupsView, .de): return "Sicherungen"
+        case (.logsView, .en): return "Diagnostic Logs"
+        case (.logsView, .pl): return "Dziennik diagnostyczny"
+        case (.logsView, .de): return "Diagnoseprotokolle"
         }
     }
 
@@ -255,27 +283,71 @@ public enum SettingsSectionId: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 
     public var title: String {
-        switch self {
-        case .appearance: return "Appearance"
-        case .editor: return "Editor"
-        case .layout: return "Layout"
-        case .shortcuts: return "Shortcuts"
-        case .language: return "Language"
-        case .vault: return "Vault"
-        case .sync: return "Sync"
-        case .ai: return "AI"
-        case .media: return "Media"
-        case .security: return "Security"
-        case .reminders: return "Reminders"
-        case .backups: return "Backups"
-        case .system: return "System"
-        case .about: return "About"
-        case .integrations: return "Integrations"
-        case .automation: return "Automation"
-        case .io: return "Import & Export"
-        case .publish: return "Publish"
-        case .extensions: return "Extensions"
-        case .android: return "Android"
+        localizedTitle(for: .en)
+    }
+
+    public func localizedTitle(for locale: BrulionLocale) -> String {
+        switch (self, locale) {
+        case (.appearance, .en): return "Appearance"
+        case (.appearance, .pl): return "Wygląd"
+        case (.appearance, .de): return "Aussehen"
+        case (.editor, .en): return "Editor"
+        case (.editor, .pl): return "Edytor"
+        case (.editor, .de): return "Editor"
+        case (.layout, .en): return "Layout"
+        case (.layout, .pl): return "Układ"
+        case (.layout, .de): return "Layout"
+        case (.shortcuts, .en): return "Shortcuts"
+        case (.shortcuts, .pl): return "Skróty"
+        case (.shortcuts, .de): return "Tastenkürzel"
+        case (.language, .en): return "Language"
+        case (.language, .pl): return "Język"
+        case (.language, .de): return "Sprache"
+        case (.vault, .en): return "Vault"
+        case (.vault, .pl): return "Notatnik"
+        case (.vault, .de): return "Notizbuch"
+        case (.sync, .en): return "Sync"
+        case (.sync, .pl): return "Synchronizacja"
+        case (.sync, .de): return "Synchronisation"
+        case (.ai, .en): return "AI"
+        case (.ai, .pl): return "AI"
+        case (.ai, .de): return "KI"
+        case (.media, .en): return "Media"
+        case (.media, .pl): return "Media"
+        case (.media, .de): return "Medien"
+        case (.security, .en): return "Security"
+        case (.security, .pl): return "Bezpieczeństwo"
+        case (.security, .de): return "Sicherheit"
+        case (.reminders, .en): return "Reminders"
+        case (.reminders, .pl): return "Przypomnienia"
+        case (.reminders, .de): return "Erinnerungen"
+        case (.backups, .en): return "Backups"
+        case (.backups, .pl): return "Kopie zapasowe"
+        case (.backups, .de): return "Sicherungen"
+        case (.system, .en): return "System"
+        case (.system, .pl): return "System"
+        case (.system, .de): return "System"
+        case (.about, .en): return "About"
+        case (.about, .pl): return "O aplikacji"
+        case (.about, .de): return "Über"
+        case (.integrations, .en): return "Integrations"
+        case (.integrations, .pl): return "Integracje"
+        case (.integrations, .de): return "Integrationen"
+        case (.automation, .en): return "Automation"
+        case (.automation, .pl): return "Automatyzacja"
+        case (.automation, .de): return "Automatisierung"
+        case (.io, .en): return "Import & Export"
+        case (.io, .pl): return "Import i eksport"
+        case (.io, .de): return "Import & Export"
+        case (.publish, .en): return "Publish"
+        case (.publish, .pl): return "Publikacja"
+        case (.publish, .de): return "Veröffentlichen"
+        case (.extensions, .en): return "Extensions"
+        case (.extensions, .pl): return "Rozszerzenia"
+        case (.extensions, .de): return "Erweiterungen"
+        case (.android, .en): return "Android"
+        case (.android, .pl): return "Android"
+        case (.android, .de): return "Android"
         }
     }
 

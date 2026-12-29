@@ -6,9 +6,10 @@ struct StartView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Brulion")
+            Text(AuxiliaryViewKind.startView.localizedTitle(for: viewModel.locale))
                 .font(.largeTitle.weight(.bold))
                 .foregroundStyle(viewModel.palette.fg)
+                .accessibilityAddTraits(.isHeader)
             Text("Active vault: \(viewModel.vaultPath)")
                 .font(.subheadline.monospaced())
                 .foregroundStyle(viewModel.palette.fgMuted)
@@ -21,7 +22,7 @@ struct StartView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(viewModel.palette.accent)
                 .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                .accessibilityLabel("Open today's journal")
+                .accessibilityLabel(viewModel.a11y(.auxStartOpenJournalButton))
                 .accessibilityIdentifier("StartView.openJournal")
 
                 Button("New Polish Note") {
@@ -33,7 +34,7 @@ struct StartView: View {
                 }
                 .buttonStyle(.bordered)
                 .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                .accessibilityLabel("Create Polish UTF-8 sample note")
+                .accessibilityLabel(viewModel.a11y(.auxStartNewPolishNoteButton))
                 .accessibilityIdentifier("StartView.newPolishNote")
 
                 Button("Intro") {
@@ -41,7 +42,7 @@ struct StartView: View {
                 }
                 .buttonStyle(.bordered)
                 .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                .accessibilityLabel("Open introduction walkthrough")
+                .accessibilityLabel(viewModel.a11y(.auxStartOpenIntroButton))
                 .accessibilityIdentifier("StartView.openIntro")
             }
 
@@ -52,16 +53,23 @@ struct StartView: View {
                     .foregroundStyle(viewModel.palette.fgMuted)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .accessibilityLabel(viewModel.a11y(.auxStartVaultTree))
+            .accessibilityIdentifier("StartView.treeJson")
             Spacer()
             HStack {
                 Spacer()
                 Button("Close") { viewModel.closeAuxiliary() }
+                    .keyboardShortcut(.cancelAction)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.auxCloseButton))
+                    .accessibilityHint(viewModel.a11y(.hintDismissEscape))
                     .accessibilityIdentifier("StartView.close")
             }
         }
         .padding(20)
         .background(viewModel.palette.bg)
+        .brulionEscapeDismiss { viewModel.closeAuxiliary() }
+        .accessibilityLabel(AuxiliaryViewKind.startView.localizedTitle(for: viewModel.locale))
         .accessibilityIdentifier("StartView")
     }
 }
@@ -72,9 +80,10 @@ struct IntroView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Welcome to Brulion")
+            Text(AuxiliaryViewKind.introView.localizedTitle(for: viewModel.locale))
                 .font(.title.weight(.bold))
                 .foregroundStyle(viewModel.palette.fg)
+                .accessibilityAddTraits(.isHeader)
 
             VStack(alignment: .leading, spacing: 8) {
                 Label("Offline-first Markdown with Polish UTF-8 support (ąćęłńóśźż).", systemImage: "doc.text")
@@ -90,10 +99,14 @@ struct IntroView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(viewModel.palette.accent)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.auxIntroThemeDarkButton))
+                    .accessibilityAddTraits(viewModel.isDarkMode ? [.isSelected] : [])
                     .accessibilityIdentifier("IntroView.themeDark")
                 Button("Papier 2") { viewModel.setTheme(isDark: false) }
                     .buttonStyle(.bordered)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.auxIntroThemeLightButton))
+                    .accessibilityAddTraits(!viewModel.isDarkMode ? [.isSelected] : [])
                     .accessibilityIdentifier("IntroView.themeLight")
             }
 
@@ -101,14 +114,19 @@ struct IntroView: View {
             HStack {
                 Spacer()
                 Button("Get Started") { viewModel.closeAuxiliary() }
+                    .keyboardShortcut(.cancelAction)
                     .buttonStyle(.borderedProminent)
                     .tint(viewModel.palette.accent)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.auxIntroGetStartedButton))
+                    .accessibilityHint(viewModel.a11y(.hintDismissEscape))
                     .accessibilityIdentifier("IntroView.close")
             }
         }
         .padding(20)
         .background(viewModel.palette.bg)
+        .brulionEscapeDismiss { viewModel.closeAuxiliary() }
+        .accessibilityLabel(AuxiliaryViewKind.introView.localizedTitle(for: viewModel.locale))
         .accessibilityIdentifier("IntroView")
     }
 }
@@ -123,10 +141,12 @@ struct DrawingBoard: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
-                Text("DrawingBoard")
+                Text(AuxiliaryViewKind.drawingBoard.localizedTitle(for: viewModel.locale))
                     .font(.headline)
                     .foregroundStyle(viewModel.palette.fg)
+                    .accessibilityAddTraits(.isHeader)
                 ForEach(paletteSwatches, id: \.self) { hex in
+                    let isSelected = viewModel.activeStrokeColorHex == hex
                     Button {
                         viewModel.activeStrokeColorHex = hex
                     } label: {
@@ -136,30 +156,38 @@ struct DrawingBoard: View {
                             .overlay(
                                 Circle()
                                     .stroke(
-                                        viewModel.activeStrokeColorHex == hex ? viewModel.palette.fg : Color.clear,
+                                        isSelected ? viewModel.palette.fg : Color.clear,
                                         lineWidth: 2
                                     )
                             )
                     }
                     .buttonStyle(.plain)
                     .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel("Stroke color \(String(format: "#%06x", hex))")
+                    .accessibilityLabel("\(AuxiliaryViewKind.drawingBoard.localizedTitle(for: viewModel.locale)) \(String(format: "#%06x", hex))")
+                    .accessibilityValue(isSelected ? viewModel.a11y(.stateSelected) : "")
+                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                     .accessibilityIdentifier("DrawingBoard.color.\(String(format: "%06x", hex))")
                 }
                 Spacer()
                 Button("Undo") { viewModel.undoDrawingStroke() }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.auxDrawingUndoButton))
                     .accessibilityIdentifier("DrawingBoard.undo")
                 Button("Clear") { viewModel.clearDrawingStrokes() }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.auxDrawingClearButton))
                     .accessibilityIdentifier("DrawingBoard.clear")
                 Button("Save") { viewModel.saveDrawing() }
                     .buttonStyle(.borderedProminent)
                     .tint(viewModel.palette.accent)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.auxDrawingSaveButton))
                     .accessibilityIdentifier("DrawingBoard.save")
                 Button("Close") { viewModel.closeAuxiliary() }
+                    .keyboardShortcut(.cancelAction)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.auxCloseButton))
+                    .accessibilityHint(viewModel.a11y(.hintDismissEscape))
                     .accessibilityIdentifier("DrawingBoard.close")
             }
 
@@ -196,13 +224,15 @@ struct DrawingBoard: View {
                         }
                     }
             )
-            .accessibilityLabel("Freehand drawing canvas")
+            .accessibilityLabel(viewModel.a11y(.auxDrawingCanvas))
+            .accessibilityValue("\(viewModel.drawingStrokes.count)")
             .accessibilityIdentifier("DrawingBoard.canvas")
 
             HStack {
                 Slider(value: $viewModel.activeStrokeWidth, in: 1...12)
                     .frame(maxWidth: 200)
-                    .accessibilityLabel("Brush width")
+                    .accessibilityLabel(viewModel.a11y(.auxDrawingBrushWidthSlider))
+                    .accessibilityValue("\(Int(viewModel.activeStrokeWidth.rounded()))")
                     .accessibilityIdentifier("DrawingBoard.widthSlider")
                 Text("\(viewModel.drawingStrokes.count) strokes")
                     .font(.caption.monospaced())
@@ -217,6 +247,8 @@ struct DrawingBoard: View {
         }
         .padding(16)
         .background(viewModel.palette.bg)
+        .brulionEscapeDismiss { viewModel.closeAuxiliary() }
+        .accessibilityLabel(AuxiliaryViewKind.drawingBoard.localizedTitle(for: viewModel.locale))
         .accessibilityIdentifier("DrawingBoard")
     }
 
@@ -241,9 +273,10 @@ struct ScanView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("ScanView")
+            Text(AuxiliaryViewKind.scanView.localizedTitle(for: viewModel.locale))
                 .font(.title2.weight(.bold))
                 .foregroundStyle(viewModel.palette.fg)
+                .accessibilityAddTraits(.isHeader)
             Text("Document scanning invokes `docscan_to_pdf` on the host. When no native Vision/OCR runtime is attached, it fails closed with `host_runtime_required`.")
                 .font(.body)
                 .foregroundStyle(viewModel.palette.fgMuted)
@@ -254,11 +287,15 @@ struct ScanView: View {
             .buttonStyle(.borderedProminent)
             .tint(viewModel.palette.accent)
             .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-            .accessibilityLabel("Run document scan to PDF")
+            .accessibilityLabel(viewModel.a11y(.auxScanRunButton))
             .accessibilityIdentifier("ScanView.runButton")
 
             if let outcome = viewModel.lastHostBoundaryOutcome {
-                HostBoundaryBanner(outcome: outcome, palette: viewModel.palette) {
+                HostBoundaryBanner(
+                    outcome: outcome,
+                    locale: viewModel.locale,
+                    palette: viewModel.palette
+                ) {
                     viewModel.lastHostBoundaryOutcome = nil
                 }
             }
@@ -267,12 +304,17 @@ struct ScanView: View {
             HStack {
                 Spacer()
                 Button("Close") { viewModel.closeAuxiliary() }
+                    .keyboardShortcut(.cancelAction)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.auxCloseButton))
+                    .accessibilityHint(viewModel.a11y(.hintDismissEscape))
                     .accessibilityIdentifier("ScanView.close")
             }
         }
         .padding(20)
         .background(viewModel.palette.bg)
+        .brulionEscapeDismiss { viewModel.closeAuxiliary() }
+        .accessibilityLabel(AuxiliaryViewKind.scanView.localizedTitle(for: viewModel.locale))
         .accessibilityIdentifier("ScanView")
     }
 }
@@ -284,20 +326,26 @@ struct BackupsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("BackupsView")
+                Text(AuxiliaryViewKind.backupsView.localizedTitle(for: viewModel.locale))
                     .font(.title2.weight(.bold))
                     .foregroundStyle(viewModel.palette.fg)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Create Backup") { viewModel.createBackup() }
                     .buttonStyle(.borderedProminent)
                     .tint(viewModel.palette.accent)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.auxBackupsCreateButton))
                     .accessibilityIdentifier("BackupsView.createButton")
                 Button("Refresh") { viewModel.refreshBackups() }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.auxBackupsRefreshButton))
                     .accessibilityIdentifier("BackupsView.refreshButton")
                 Button("Close") { viewModel.closeAuxiliary() }
+                    .keyboardShortcut(.cancelAction)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.auxCloseButton))
+                    .accessibilityHint(viewModel.a11y(.hintDismissEscape))
                     .accessibilityIdentifier("BackupsView.close")
             }
             ScrollView {
@@ -307,10 +355,13 @@ struct BackupsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
+            .accessibilityLabel(viewModel.a11y(.auxBackupsList))
             .accessibilityIdentifier("BackupsView.json")
         }
         .padding(20)
         .background(viewModel.palette.bg)
+        .brulionEscapeDismiss { viewModel.closeAuxiliary() }
+        .accessibilityLabel(AuxiliaryViewKind.backupsView.localizedTitle(for: viewModel.locale))
         .accessibilityIdentifier("BackupsView")
     }
 }
@@ -322,18 +373,24 @@ struct LogsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("LogsView")
+                Text(AuxiliaryViewKind.logsView.localizedTitle(for: viewModel.locale))
                     .font(.title2.weight(.bold))
                     .foregroundStyle(viewModel.palette.fg)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Refresh") { viewModel.fetchDiagnosticLogs() }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.auxLogsRefreshButton))
                     .accessibilityIdentifier("LogsView.refreshButton")
                 Button("Clear") { viewModel.clearDiagnosticLogs() }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.auxLogsClearButton))
                     .accessibilityIdentifier("LogsView.clearButton")
                 Button("Close") { viewModel.closeAuxiliary() }
+                    .keyboardShortcut(.cancelAction)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.auxCloseButton))
+                    .accessibilityHint(viewModel.a11y(.hintDismissEscape))
                     .accessibilityIdentifier("LogsView.close")
             }
             ScrollView {
@@ -343,10 +400,13 @@ struct LogsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
+            .accessibilityLabel(viewModel.a11y(.auxLogsOutput))
             .accessibilityIdentifier("LogsView.json")
         }
         .padding(20)
         .background(viewModel.palette.bg)
+        .brulionEscapeDismiss { viewModel.closeAuxiliary() }
+        .accessibilityLabel(AuxiliaryViewKind.logsView.localizedTitle(for: viewModel.locale))
         .accessibilityIdentifier("LogsView")
     }
 }

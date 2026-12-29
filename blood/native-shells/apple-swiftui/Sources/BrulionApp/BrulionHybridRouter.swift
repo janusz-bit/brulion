@@ -11,9 +11,18 @@ import Glibc
 public enum BrulionBackendRoute: String, Sendable, Equatable {
     /// Routed to the formally verified Blood engine (`libbrulion_blood.a`).
     case bloodCore
-    /// Routed strictly to audited Rust FFI (`libbrulion_platform_ffi.{dylib,so}`),
-    /// or failed closed with `delegate_rust_ffi` when Rust FFI is not loaded.
+    /// Routed strictly to audited Rust FFI (`libbrulion_platform_ffi.{dylib,so}` or
+    /// statically linked `BrulionFFI.xcframework` on iOS), or failed closed with
+    /// `delegate_rust_ffi` when Rust FFI is not loaded.
     case auditedRustCrypto
+}
+
+/// How the audited Rust FFI runtime symbols were resolved into the current process.
+public enum BrulionRustLinkMode: String, Sendable, Equatable {
+    /// Dynamically loaded from `libbrulion_platform_ffi.{dylib,so}` via `dlopen`/`dlsym`.
+    case dynamicLibrary
+    /// Statically linked into the app / `BrulionFFI.xcframework` and resolved via `RTLD_DEFAULT`.
+    case staticLinked
 }
 
 /// Errors thrown while dynamically binding or invoking audited Rust FFI (`contracts/brulion_ffi.h`).
@@ -79,11 +88,13 @@ private typealias BrulionSessionHostEffectCFn = @convention(c) (
     UnsafeMutablePointer<BrulionBytes>?
 ) -> UInt32
 
-/// RAII wrapper owning a `dlopen` handle and an optional `BrulionSession *` from
-/// `libbrulion_platform_ffi.{dylib,so}`. Frees the session BEFORE calling `dlclose`.
+/// RAII wrapper owning an optional `dlopen` handle and a `BrulionSession *` from
+/// `libbrulion_platform_ffi.{dylib,so}` (dynamic) or statically linked `BrulionFFI.xcframework`
+/// (`RTLD_DEFAULT` on iOS/macOS). Frees the session BEFORE calling `dlclose` when owned.
 private final class RustFfiRuntime {
     private let stateLock = NSLock()
-    private let libraryHandle: UnsafeMutableRawPointer
+    private let libraryHandle: UnsafeMutableRawPointer?
+    private let ownsLibraryHandle: Bool
     private let bytesFreeFn: BrulionBytesFreeFn
     private let sessionFreeFn: BrulionSessionFreeFn
     private var session: OpaquePointer?
@@ -91,9 +102,34 @@ private final class RustFfiRuntime {
     private let sessionHostEffectFn: BrulionSessionHostEffectCFn
 
     let libraryPath: String
+    let linkMode: BrulionRustLinkMode
     let abiVersion: UInt32
 
-    init(
+    /// Platform `RTLD_DEFAULT` handle for resolving statically linked symbols in the current
+    /// executable / `BrulionFFI.xcframework` without loading an external `.dylib` file.
+    /// Swift's Clang importer does not import Darwin's `((void *)-2)` pointer-cast macro,
+    /// so we construct the exact handle explicitly.
+    private static var defaultStaticLookupHandle: UnsafeMutableRawPointer? {
+        #if canImport(Darwin)
+        return UnsafeMutableRawPointer(bitPattern: -2)
+        #else
+        return nil
+        #endif
+    }
+
+    static func hasStaticLinkedSymbols() -> Bool {
+        if dlsym(defaultStaticLookupHandle, "brulion_ffi_abi_version") != nil {
+            return true
+        }
+        if let mainHandle = dlopen(nil, RTLD_NOW) {
+            let found = dlsym(mainHandle, "brulion_ffi_abi_version") != nil
+            _ = dlclose(mainHandle)
+            return found
+        }
+        return false
+    }
+
+    convenience init(
         libraryPath: String,
         configDir: String?,
         dataDir: String?,
@@ -103,32 +139,91 @@ private final class RustFfiRuntime {
             let reason = dlerror().map { String(cString: $0) } ?? "unknown dlopen error"
             throw BrulionHybridRouterError.libraryLoadFailed(path: libraryPath, reason: reason)
         }
+        try self.init(
+            lookupHandle: handle,
+            ownsHandle: true,
+            libraryPath: libraryPath,
+            linkMode: .dynamicLibrary,
+            configDir: configDir,
+            dataDir: dataDir,
+            platform: platform
+        )
+    }
+
+    /// Resolves audited Rust FFI symbols statically linked into the current process image
+    /// (such as iOS `BrulionFFI.xcframework` combining `libbrulion_blood.a` + `libbrulion_platform_ffi.a`)
+    /// via `RTLD_DEFAULT`, falling back to `dlopen(nil, RTLD_NOW)` if needed.
+    convenience init(
+        staticLinkedWithConfigDir configDir: String?,
+        dataDir: String?,
+        platform: BrulionPlatform
+    ) throws {
+        let rtldDefault = Self.defaultStaticLookupHandle
+        if dlsym(rtldDefault, "brulion_ffi_abi_version") != nil {
+            try self.init(
+                lookupHandle: rtldDefault,
+                ownsHandle: false,
+                libraryPath: BrulionHybridRouter.staticLinkedSentinelPath,
+                linkMode: .staticLinked,
+                configDir: configDir,
+                dataDir: dataDir,
+                platform: platform
+            )
+            return
+        }
+        if let mainHandle = dlopen(nil, RTLD_NOW) {
+            if dlsym(mainHandle, "brulion_ffi_abi_version") != nil {
+                try self.init(
+                    lookupHandle: mainHandle,
+                    ownsHandle: true,
+                    libraryPath: BrulionHybridRouter.staticLinkedSentinelPath,
+                    linkMode: .staticLinked,
+                    configDir: configDir,
+                    dataDir: dataDir,
+                    platform: platform
+                )
+                return
+            }
+            _ = dlclose(mainHandle)
+        }
+        throw BrulionHybridRouterError.missingSymbol("brulion_ffi_abi_version")
+    }
+
+    private init(
+        lookupHandle: UnsafeMutableRawPointer?,
+        ownsHandle: Bool,
+        libraryPath: String,
+        linkMode: BrulionRustLinkMode,
+        configDir: String?,
+        dataDir: String?,
+        platform: BrulionPlatform
+    ) throws {
         var ownershipTransferred = false
         defer {
-            if !ownershipTransferred {
+            if ownsHandle, !ownershipTransferred, let handle = lookupHandle {
                 _ = dlclose(handle)
             }
         }
 
-        guard let abiSym = dlsym(handle, "brulion_ffi_abi_version") else {
+        guard let abiSym = dlsym(lookupHandle, "brulion_ffi_abi_version") else {
             throw BrulionHybridRouterError.missingSymbol("brulion_ffi_abi_version")
         }
-        guard let freeBytesSym = dlsym(handle, "brulion_bytes_free") else {
+        guard let freeBytesSym = dlsym(lookupHandle, "brulion_bytes_free") else {
             throw BrulionHybridRouterError.missingSymbol("brulion_bytes_free")
         }
-        guard let newMemSym = dlsym(handle, "brulion_session_new_memory") else {
+        guard let newMemSym = dlsym(lookupHandle, "brulion_session_new_memory") else {
             throw BrulionHybridRouterError.missingSymbol("brulion_session_new_memory")
         }
-        guard let newDiskSym = dlsym(handle, "brulion_session_new") else {
+        guard let newDiskSym = dlsym(lookupHandle, "brulion_session_new") else {
             throw BrulionHybridRouterError.missingSymbol("brulion_session_new")
         }
-        guard let freeSessSym = dlsym(handle, "brulion_session_free") else {
+        guard let freeSessSym = dlsym(lookupHandle, "brulion_session_free") else {
             throw BrulionHybridRouterError.missingSymbol("brulion_session_free")
         }
-        guard let rpcCallSym = dlsym(handle, "brulion_session_rpc_call") else {
+        guard let rpcCallSym = dlsym(lookupHandle, "brulion_session_rpc_call") else {
             throw BrulionHybridRouterError.missingSymbol("brulion_session_rpc_call")
         }
-        guard let hostEffectSym = dlsym(handle, "brulion_session_host_effect") else {
+        guard let hostEffectSym = dlsym(lookupHandle, "brulion_session_host_effect") else {
             throw BrulionHybridRouterError.missingSymbol("brulion_session_host_effect")
         }
 
@@ -172,13 +267,15 @@ private final class RustFfiRuntime {
             throw BrulionHybridRouterError.rustSessionOpenFailed(status: openStatus)
         }
 
-        self.libraryHandle = handle
+        self.libraryHandle = lookupHandle
+        self.ownsLibraryHandle = ownsHandle
         self.bytesFreeFn = resolvedFreeBytes
         self.sessionFreeFn = resolvedFreeSess
         self.sessionRpcCallFn = resolvedRpcCall
         self.sessionHostEffectFn = resolvedHostEffect
         self.session = validSession
         self.libraryPath = libraryPath
+        self.linkMode = linkMode
         self.abiVersion = actualAbi
         ownershipTransferred = true
     }
@@ -188,7 +285,9 @@ private final class RustFfiRuntime {
             sessionFreeFn(sess)
             session = nil
         }
-        _ = dlclose(libraryHandle)
+        if ownsLibraryHandle, let handle = libraryHandle {
+            _ = dlclose(handle)
+        }
     }
 
     var isSessionOpen: Bool {
@@ -290,6 +389,9 @@ public final class BrulionHybridRouter: @unchecked Sendable {
     public static let rustLibEnvVar = "BRULION_RUST_FFI_LIB"
     /// Relative bundle location inside `Brulion.app/Contents/MacOS/BrulionApp`.
     public static let bundledRustLibRelativePath = "../Frameworks/libbrulion_platform_ffi.dylib"
+    /// Sentinel path reported when Rust FFI symbols are resolved from a statically linked
+    /// `BrulionFFI.xcframework` binary via `RTLD_DEFAULT`.
+    public static let staticLinkedSentinelPath = "<static-linked:RTLD_DEFAULT>"
     /// Matches `BRULION_HYBRID_MAX_PAYLOAD_BYTES` (4 MiB) in the C hybrid adapter.
     public static let maxCryptoPayloadBytes = 4 * 1024 * 1024
 
@@ -356,6 +458,22 @@ public final class BrulionHybridRouter: @unchecked Sendable {
         return BrulionHybridRouter(bloodBridge: bloodBridge, rustRuntime: runtime)
     }
 
+    /// Resolves audited Rust FFI symbols statically linked into the running process image
+    /// (for iOS / macOS `BrulionFFI.xcframework` static linking via `RTLD_DEFAULT`).
+    public static func loadStaticLinkedRust(
+        configDir: String? = nil,
+        dataDir: String? = nil,
+        platform: BrulionPlatform = .currentApplePlatform,
+        bloodBridge: BrulionFFIBridge? = nil
+    ) throws -> BrulionHybridRouter {
+        let runtime = try RustFfiRuntime(
+            staticLinkedWithConfigDir: configDir,
+            dataDir: dataDir,
+            platform: platform
+        )
+        return BrulionHybridRouter(bloodBridge: bloodBridge, rustRuntime: runtime)
+    }
+
     /// Auto-discovers `../Frameworks/libbrulion_platform_ffi.dylib` relative to
     /// `Bundle.main.executableURL` (primary) or `CommandLine.arguments[0]` (fallback).
     public static func discoverBundledRustLibraryPath(
@@ -396,8 +514,10 @@ public final class BrulionHybridRouter: @unchecked Sendable {
     }
 
     /// Loads audited Rust FFI from `BRULION_RUST_FFI_LIB` when set to a non-empty path;
-    /// otherwise auto-discovers `../Frameworks/libbrulion_platform_ffi.dylib` relative to
-    /// the app executable; otherwise returns an unattached fail-closed router.
+    /// on iOS resolves statically linked `BrulionFFI.xcframework` symbols via `RTLD_DEFAULT`;
+    /// on macOS auto-discovers `../Frameworks/libbrulion_platform_ffi.dylib` (falling back to
+    /// statically linked in-process symbols if linked); otherwise returns an unattached
+    /// fail-closed router.
     public static func fromEnvironment(
         bloodBridge: BrulionFFIBridge? = nil,
         configDir: String? = nil,
@@ -418,6 +538,16 @@ public final class BrulionHybridRouter: @unchecked Sendable {
                 bloodBridge: bloodBridge
             )
         }
+        #if os(iOS)
+        if RustFfiRuntime.hasStaticLinkedSymbols() {
+            return try loadStaticLinkedRust(
+                configDir: configDir,
+                dataDir: dataDir,
+                platform: platform,
+                bloodBridge: bloodBridge
+            )
+        }
+        #else
         if let bundledPath = discoverBundledRustLibraryPath(
             executableURL: executableURL,
             argv0: argv0
@@ -430,6 +560,15 @@ public final class BrulionHybridRouter: @unchecked Sendable {
                 bloodBridge: bloodBridge
             )
         }
+        if RustFfiRuntime.hasStaticLinkedSymbols() {
+            return try loadStaticLinkedRust(
+                configDir: configDir,
+                dataDir: dataDir,
+                platform: platform,
+                bloodBridge: bloodBridge
+            )
+        }
+        #endif
         return BrulionHybridRouter(bloodBridge: bloodBridge)
     }
 
@@ -450,6 +589,19 @@ public final class BrulionHybridRouter: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return rustRuntime?.isSessionOpen ?? false
+    }
+
+    public var isRustStaticLinked: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return rustRuntime?.isSessionOpen == true && rustRuntime?.linkMode == .staticLinked
+    }
+
+    public var rustLinkMode: BrulionRustLinkMode? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard rustRuntime?.isSessionOpen == true else { return nil }
+        return rustRuntime?.linkMode
     }
 
     public var loadedRustLibraryPath: String? {
@@ -480,6 +632,23 @@ public final class BrulionHybridRouter: @unchecked Sendable {
         let runtime = try RustFfiRuntime(
             libraryPath: libraryPath,
             configDir: configDir,
+            dataDir: dataDir,
+            platform: platform
+        )
+        lock.lock()
+        self.rustRuntime?.closeSession()
+        self.rustRuntime = runtime
+        lock.unlock()
+    }
+
+    /// Resolves and attaches statically linked audited Rust FFI (`BrulionFFI.xcframework` / `RTLD_DEFAULT`).
+    public func attachStaticLinkedRust(
+        configDir: String? = nil,
+        dataDir: String? = nil,
+        platform: BrulionPlatform = .currentApplePlatform
+    ) throws {
+        let runtime = try RustFfiRuntime(
+            staticLinkedWithConfigDir: configDir,
             dataDir: dataDir,
             platform: platform
         )
