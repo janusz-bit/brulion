@@ -217,7 +217,9 @@ describe('Extension input rules, tag styles, and replaceView', () => {
     rerender(<BlockItem block={makeBlock('Remont #projekt/kuchnia')} editable isFocused />);
     const editedBody = container.querySelector('.block-body') as HTMLElement;
     expect(editedBody.getAttribute('data-tag-style')).toBe('#8e6cd8');
-    expect(editedBody.style.backgroundColor).toContain('rgba(142, 108, 216, 0.14)');
+    expect(editedBody.style.backgroundColor).toContain(
+      'color-mix(in srgb, rgb(142, 108, 216) 14%, transparent)',
+    );
     expect(editedBody.style.borderLeft).toBe('');
 
     // Inline code tag must NOT tint
@@ -340,7 +342,7 @@ describe('Extension input rules, tag styles, and replaceView', () => {
 
     const shortHex = resolveBlockTagStyle('Kolor #short', styles);
     expect(tagStyleCss(shortHex)).toEqual({
-      backgroundColor: 'rgba(255, 0, 170, 0.14)',
+      backgroundColor: 'color-mix(in srgb, #ff00aa 14%, transparent)',
       borderRadius: 'var(--brulion-radius-xs, 4px)',
       borderLeft: '3px solid #ff00aa',
       paddingLeft: '8px',

@@ -311,20 +311,14 @@ export function tagStyleCss(
   } else {
     const m6 = HEX_TINT_6.exec(tint);
     if (m6) {
-      const r = Number.parseInt(m6[1]!, 16);
-      const g = Number.parseInt(m6[2]!, 16);
-      const b = Number.parseInt(m6[3]!, 16);
-      bg = `rgba(${r}, ${g}, ${b}, 0.14)`;
       bar = tint.toLowerCase();
+      bg = `color-mix(in srgb, ${bar} 14%, transparent)`;
     } else {
       const m3 = HEX_TINT_3.exec(tint);
       if (m3) {
         const chars = m3[1]!;
-        const r = Number.parseInt(chars[0]! + chars[0]!, 16);
-        const g = Number.parseInt(chars[1]! + chars[1]!, 16);
-        const b = Number.parseInt(chars[2]! + chars[2]!, 16);
-        bg = `rgba(${r}, ${g}, ${b}, 0.14)`;
         bar = `#${chars[0]}${chars[0]}${chars[1]}${chars[1]}${chars[2]}${chars[2]}`.toLowerCase();
+        bg = `color-mix(in srgb, ${bar} 14%, transparent)`;
       }
     }
   }
