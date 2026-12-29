@@ -236,6 +236,8 @@ pub fn classify_host_command_effect(command: str) -> Option<HostEffectKind> {
         "ext_vm_eval"
         | "ext_vm_eval_macro"
         | "ext_vm_unload_live"
+        | "ext_vm_list_timers"
+        | "ext_vm_stop_timer"
         | "wasm_plugin_exec" => .Some(.HostSandboxVmRequired)
 
         "code_pty_open"

@@ -390,7 +390,7 @@ priv fn dispatch_code_media_os(
         }
 
         // --- blood_engine (1) ---
-        "blood_engine_status" => .Some(h_ok(command, "{\"available\":true,\"engine\":\"pure-blood\",\"rpcCount\":229,\"hostCommandCount\":272,\"cryptoTcb\":\"delegate_rust_ffi\"}"))
+        "blood_engine_status" => .Some(h_ok(command, "{\"available\":true,\"engine\":\"pure-blood\",\"rpcCount\":229,\"hostCommandCount\":274,\"cryptoTcb\":\"delegate_rust_ffi\"}"))
 
         // --- retired WebView commands (2) ---
         "notebook_window_saved"

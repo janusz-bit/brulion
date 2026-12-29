@@ -201,6 +201,8 @@ priv fn dispatch_automation_ai(
             }
         }
         "ext_vm_unload_live" => .Some(fail_runtime(mut hs, command, p, "host_sandbox_vm_required", "sandbox_vm_unload", "Unloading a live Luau/WASM VM instance requires host sandbox runtime"))
+        "ext_vm_list_timers"
+        | "ext_vm_stop_timer" => .Some(fail_runtime(mut hs, command, p, "host_sandbox_vm_required", "sandbox_vm_timers", "Extension timer management requires host Luau/WASM sandbox runtime"))
         "ext_vm_exercises_search" => {
             let q = brulion_vault.fold_case(h_str_or(p, "query", ""))
             let all = brulion_gym.builtin_catalog()
