@@ -16767,10 +16767,37 @@
           "format": "double",
           "type": "number"
         },
+        "sets": {
+          "items": {
+            "$ref": "#/$defs/GymSetDto"
+          },
+          "type": "array"
+        },
+        "setsSummary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "suggestedWeight": {
           "format": "double",
           "type": [
             "number",
+            "null"
+          ]
+        },
+        "targetDistanceKm": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "targetDurationSec": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
