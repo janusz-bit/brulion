@@ -139,9 +139,35 @@ public final class BrulionViewModel: ObservableObject {
     @Published public var selectedExtensionViewId: String = "overview"
     @Published public var pdfDocumentPath: String = "Sample.pdf"
     @Published public var pdfPageIndex: Int = 0
+    @Published public var pdfZoomPercent: Int = 100
+    @Published public var pdfPageCount: Int = 0
+    @Published public private(set) var pdfRenderedPage: PdfRenderedPage?
+    @Published public private(set) var pdfRenderError: String?
     @Published public var webViewerUrl: String = "https://example.com"
     @Published public var logsSearchQuery: String = ""
     @Published public var logsLevelFilter: String = "all"
+
+    // MARK: - Wave 1 Interactive Block Outliner State
+    @Published public var isOutlinerMode: Bool = false
+    @Published public var collapsedBlockIds: Set<String> = []
+    @Published public var activeBlockIndex: Int = 0
+    @Published public var editingBlockIndex: Int?
+    @Published public var blockEditDraft: String = ""
+    @Published public private(set) var outlinerStatusError: String?
+
+    // MARK: - Wave 1 Editable Bases State
+    @Published public var baseFilterQuery: String = ""
+    @Published public var baseSortColumnId: String?
+    @Published public var baseSortDirection: BaseSortDirection = .none
+    @Published public private(set) var baseEditableRows: [BaseEditableRow] = []
+    @Published public var baseNewRowPath: String = ""
+    @Published public var baseSourceYaml: String = ""
+    @Published public var baseExpectedHash: String?
+    @Published public private(set) var basePendingAddedPaths: [String] = []
+    @Published public private(set) var basePendingDeletedPaths: Set<String> = []
+    @Published public private(set) var basePendingCellEdits: [String: [String: BaseCellEdit]] = [:]
+    @Published public private(set) var isBaseDirty: Bool = false
+    @Published public private(set) var baseSaveError: String?
 
     // MARK: - Agent Streaming & Reminders Orchestration
     @Published public var agentThreadId: String = "thread-apple-1"
@@ -173,6 +199,7 @@ public final class BrulionViewModel: ObservableObject {
     public let voiceOverAnnouncer = BrulionVoiceOverAnnouncer()
     private var bridge: BrulionFFIBridge?
     private var hybridRouter: BrulionHybridRouter?
+    private let hostEffectHandler: ((String, String) -> BrulionRpcResponse)?
 
     public var palette: BrulionPalette {
         isDarkMode ? .nocny2 : .papier2
@@ -186,13 +213,20 @@ public final class BrulionViewModel: ObservableObject {
         hybridRouter?.isRustFfiLoaded ?? false
     }
 
+    public var pdfDpi: Int {
+        let clampedZoom = min(max(pdfZoomPercent, 50), 300)
+        return min(max(Int((Double(clampedZoom) * 1.5).rounded()), 36), 300)
+    }
+
     public init(
         bridge: BrulionFFIBridge? = nil,
         hybridRouter: BrulionHybridRouter? = nil,
-        autoBootstrap: Bool = true
+        autoBootstrap: Bool = true,
+        hostEffectHandler: ((String, String) -> BrulionRpcResponse)? = nil
     ) {
         self.bridge = bridge
         self.hybridRouter = hybridRouter
+        self.hostEffectHandler = hostEffectHandler
         if let bridge {
             hybridRouter?.setBloodBridge(bridge)
             rustCryptoBackendLoaded = hybridRouter?.isRustFfiLoaded ?? false
@@ -573,6 +607,7 @@ public final class BrulionViewModel: ObservableObject {
         } else {
             editorContent = reply
         }
+        resetOutlinerSelection()
         return true
     }
 
@@ -616,6 +651,7 @@ public final class BrulionViewModel: ObservableObject {
             newNoteTitle = ""
             isDirty = false
             isImeComposing = false
+            resetOutlinerSelection()
             selectedDestination = .page
             refreshMetadata()
             statusMessage = "Created \(noteName)"
@@ -670,6 +706,7 @@ public final class BrulionViewModel: ObservableObject {
             }
             isDirty = false
             isImeComposing = false
+            resetOutlinerSelection()
             refreshMetadata()
             statusMessage = "Journal \(target)"
         } catch {
@@ -853,7 +890,20 @@ public final class BrulionViewModel: ObservableObject {
     }
 
     public func selectBase(path: String) {
+        let changed = selectedBasePath != path
         selectedBasePath = path
+        if changed {
+            baseFilterQuery = ""
+            baseSortColumnId = nil
+            baseSortDirection = .none
+            basePendingAddedPaths = []
+            basePendingDeletedPaths = []
+            basePendingCellEdits = [:]
+            isBaseDirty = false
+            baseSaveError = nil
+            baseExpectedHash = nil
+            baseSourceYaml = ""
+        }
         guard let bridge else { return }
         let escPath = BrulionFFIBridge.jsonEscape(path)
         do {
@@ -862,6 +912,660 @@ public final class BrulionViewModel: ObservableObject {
         } catch {
             activeBaseResult = nil
             activeBaseError = error.localizedDescription
+            baseEditableRows = []
+        }
+    }
+
+    // MARK: - Wave 1 Interactive Block Outliner
+
+    public var outlineDocument: BrulionParsedDocument {
+        guard !appLocked else { return .empty }
+        return BrulionBlockParser.parse(editorContent, collapsedIds: collapsedBlockIds)
+    }
+
+    public var outlineBlocks: [BrulionBlockNode] {
+        outlineDocument.blocks
+    }
+
+    public var visibleOutlineBlocks: [BrulionBlockNode] {
+        guard !appLocked else { return [] }
+        let blocks = outlineDocument.blocks
+        var visible: [BrulionBlockNode] = []
+        visible.reserveCapacity(blocks.count)
+        for idx in 0..<blocks.count {
+            if !BrulionBlockParser.isBlockHiddenByFold(blocks: blocks, index: idx) {
+                visible.append(blocks[idx])
+            }
+        }
+        return visible
+    }
+
+    public func resetOutlinerSelection() {
+        collapsedBlockIds.removeAll()
+        editingBlockIndex = nil
+        blockEditDraft = ""
+        outlinerStatusError = nil
+        activeBlockIndex = appLocked ? 0 : outlineDocument.firstEditableBodyIndex
+    }
+
+    public func setOutlinerMode(_ enabled: Bool) {
+        if enabled && appLocked {
+            outlinerStatusError = a11y(.outlinerLockedRedacted)
+            return
+        }
+        isOutlinerMode = enabled
+        outlinerStatusError = nil
+        if enabled {
+            editingBlockIndex = nil
+            blockEditDraft = ""
+            activeBlockIndex = outlineDocument.firstEditableBodyIndex
+        }
+    }
+
+    public func toggleOutlinerMode() {
+        setOutlinerMode(!isOutlinerMode)
+    }
+
+    public func toggleBlockFold(id: String) {
+        guard !appLocked else { return }
+        if collapsedBlockIds.contains(id) {
+            collapsedBlockIds.remove(id)
+        } else {
+            collapsedBlockIds.insert(id)
+        }
+    }
+
+    @discardableResult
+    public func toggleBlockTask(at index: Int, persistNow: Bool = false) -> Bool {
+        guard !appLocked else {
+            outlinerStatusError = a11y(.outlinerLockedRedacted)
+            return false
+        }
+        let updated = BrulionBlockParser.toggleTask(markdown: editorContent, blockIndex: index)
+        guard updated != editorContent else { return false }
+        editorContent = updated
+        activeBlockIndex = index
+        outlinerStatusError = nil
+        markEditorDirty()
+        if persistNow && isBridgeConnected {
+            saveActiveNote()
+        }
+        return true
+    }
+
+    @discardableResult
+    public func indentOutlineBlock(at index: Int) -> Bool {
+        guard !appLocked else { return false }
+        let updated = BrulionBlockParser.indentBlock(markdown: editorContent, blockIndex: index)
+        guard updated != editorContent else { return false }
+        editorContent = updated
+        activeBlockIndex = index
+        outlinerStatusError = nil
+        markEditorDirty()
+        return true
+    }
+
+    @discardableResult
+    public func outdentOutlineBlock(at index: Int) -> Bool {
+        guard !appLocked else { return false }
+        let updated = BrulionBlockParser.outdentBlock(markdown: editorContent, blockIndex: index)
+        guard updated != editorContent else { return false }
+        editorContent = updated
+        activeBlockIndex = index
+        outlinerStatusError = nil
+        markEditorDirty()
+        return true
+    }
+
+    @discardableResult
+    public func moveOutlineBlockUp(at index: Int) -> Bool {
+        guard !appLocked else { return false }
+        let updated = BrulionBlockParser.moveBlockUp(markdown: editorContent, blockIndex: index)
+        guard updated != editorContent else { return false }
+        editorContent = updated
+        activeBlockIndex = max(outlineDocument.firstEditableBodyIndex, index - 1)
+        outlinerStatusError = nil
+        markEditorDirty()
+        return true
+    }
+
+    @discardableResult
+    public func moveOutlineBlockDown(at index: Int) -> Bool {
+        guard !appLocked else { return false }
+        let updated = BrulionBlockParser.moveBlockDown(markdown: editorContent, blockIndex: index)
+        guard updated != editorContent else { return false }
+        editorContent = updated
+        let maxIdx = max(0, outlineBlocks.count - 1)
+        activeBlockIndex = min(maxIdx, index + 1)
+        outlinerStatusError = nil
+        markEditorDirty()
+        return true
+    }
+
+    public func beginEditingBlock(at index: Int) {
+        guard !appLocked else { return }
+        let blocks = outlineBlocks
+        guard index >= 0 && index < blocks.count else { return }
+        let node = blocks[index]
+        guard node.isEditableSingleLine else {
+            if node.kind == .frontmatter {
+                outlinerStatusError = a11y(.outlinerFrontmatterLocked)
+            }
+            return
+        }
+        activeBlockIndex = index
+        editingBlockIndex = index
+        blockEditDraft = node.content
+        outlinerStatusError = nil
+    }
+
+    public func cancelBlockEdit() {
+        editingBlockIndex = nil
+        blockEditDraft = ""
+    }
+
+    @discardableResult
+    public func commitBlockEdit() -> Bool {
+        guard let idx = editingBlockIndex else { return false }
+        let ok = updateOutlineBlock(at: idx, content: blockEditDraft)
+        editingBlockIndex = nil
+        blockEditDraft = ""
+        return ok
+    }
+
+    @discardableResult
+    public func updateOutlineBlock(at index: Int, content: String) -> Bool {
+        guard !appLocked else { return false }
+        let updated = BrulionBlockParser.updateBlockContent(
+            markdown: editorContent,
+            blockIndex: index,
+            newContent: content
+        )
+        guard updated != editorContent else { return false }
+        editorContent = updated
+        activeBlockIndex = index
+        outlinerStatusError = nil
+        markEditorDirty()
+        return true
+    }
+
+    @discardableResult
+    public func insertOutlineBlockAfter(
+        at index: Int,
+        kind: BrulionBlockKind = .bullet,
+        content: String = ""
+    ) -> Bool {
+        guard !appLocked else { return false }
+        let updated = BrulionBlockParser.insertBlockAfter(
+            markdown: editorContent,
+            blockIndex: index,
+            kind: kind,
+            content: content
+        )
+        guard updated != editorContent else { return false }
+        editorContent = updated
+        let doc = outlineDocument
+        activeBlockIndex = min(max(index + 1, doc.firstEditableBodyIndex), max(0, doc.blocks.count - 1))
+        outlinerStatusError = nil
+        markEditorDirty()
+        return true
+    }
+
+    @discardableResult
+    public func deleteOutlineBlock(at index: Int) -> Bool {
+        guard !appLocked else { return false }
+        let blocks = outlineBlocks
+        guard index >= 0 && index < blocks.count else { return false }
+        if blocks[index].kind == .frontmatter {
+            outlinerStatusError = a11y(.outlinerFrontmatterLocked)
+            return false
+        }
+        let updated = BrulionBlockParser.deleteBlock(markdown: editorContent, blockIndex: index)
+        guard updated != editorContent else { return false }
+        editorContent = updated
+        let nextDoc = outlineDocument
+        if nextDoc.blocks.isEmpty {
+            activeBlockIndex = 0
+        } else {
+            activeBlockIndex = min(max(index, nextDoc.firstEditableBodyIndex), nextDoc.blocks.count - 1)
+        }
+        editingBlockIndex = nil
+        blockEditDraft = ""
+        outlinerStatusError = nil
+        markEditorDirty()
+        return true
+    }
+
+    /// Handles clicking a parsed inline span (`[[wikilink]]`, `#tag`, `[label](url)`, `((block-ref))`).
+    /// Enforces vault-jail checks on wikilinks and safe URL schemes on external links.
+    @discardableResult
+    public func activateInlineSpan(_ span: BrulionInlineSpan) -> Bool {
+        guard !appLocked else {
+            outlinerStatusError = a11y(.outlinerLockedRedacted)
+            return false
+        }
+        outlinerStatusError = nil
+        switch span.kind {
+        case .wikilink:
+            let baseTarget = span.target
+                .components(separatedBy: "#")
+                .first?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard let normalized = BrulionVaultPathValidator.normalizeRelativePath(baseTarget) else {
+                outlinerStatusError = a11y(.outlinerInvalidWikilink)
+                statusMessage = a11y(.outlinerInvalidWikilink)
+                return false
+            }
+            let resolved = resolveWikilinkTarget(normalized)
+            openNote(path: resolved)
+            return true
+        case .tag:
+            let clean = span.target.hasPrefix("#") ? String(span.target.dropFirst()) : span.target
+            guard !clean.isEmpty else { return false }
+            searchQuery = "#\(clean)"
+            navigate(to: .search)
+            runSearch()
+            return true
+        case .link:
+            guard BrulionUrlSafety.isSafeLinkUrl(span.target) else {
+                outlinerStatusError = a11y(.outlinerUnsafeUrlBlocked)
+                statusMessage = a11y(.outlinerUnsafeUrlBlocked)
+                return false
+            }
+            statusMessage = span.target
+            return true
+        case .blockRef:
+            let clean = span.target.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { return false }
+            searchQuery = clean
+            navigate(to: .search)
+            runSearch()
+            return true
+        case .text, .bold, .italic, .code:
+            return false
+        }
+    }
+
+    private func resolveWikilinkTarget(_ normalized: String) -> String {
+        let withExt = normalized.lowercased().hasSuffix(".md") || normalized.lowercased().hasSuffix(".mdenc")
+            ? normalized
+            : "\(normalized).md"
+        let pages = vaultTree.allPages
+        if let exact = pages.first(where: { $0.path == normalized || $0.path == withExt }) {
+            return exact.path
+        }
+        let targetLower = normalized.lowercased()
+        let withExtLower = withExt.lowercased()
+        if let ciMatch = pages.first(where: {
+            let p = $0.path.lowercased()
+            return p == targetLower || p == withExtLower
+        }) {
+            return ciMatch.path
+        }
+        if let baseMatch = pages.first(where: {
+            $0.title.lowercased() == targetLower || ($0.path as NSString).lastPathComponent.lowercased() == withExtLower
+        }) {
+            return baseMatch.path
+        }
+        return withExt
+    }
+
+    // MARK: - Wave 1 Editable Bases Table
+
+    public var filteredAndSortedBaseRows: [BaseEditableRow] {
+        let query = baseFilterQuery
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        var rows = baseEditableRows
+        if !query.isEmpty {
+            rows = rows.filter { row in
+                if row.title.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current).contains(query) {
+                    return true
+                }
+                if row.path.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current).contains(query) {
+                    return true
+                }
+                return row.valuesByColumn.values.contains {
+                    $0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current).contains(query)
+                }
+            }
+        }
+        guard let sortCol = baseSortColumnId, baseSortDirection != .none else {
+            return rows
+        }
+        let ascending = baseSortDirection == .asc
+        return rows.sorted { lhs, rhs in
+            let lv = baseSortValue(for: lhs, columnId: sortCol)
+            let rv = baseSortValue(for: rhs, columnId: sortCol)
+            if let ln = Double(lv.replacingOccurrences(of: ",", with: ".")),
+               let rn = Double(rv.replacingOccurrences(of: ",", with: ".")),
+               ln.isFinite, rn.isFinite, ln != rn
+            {
+                return ascending ? ln < rn : ln > rn
+            }
+            let cmp = lv.localizedCaseInsensitiveCompare(rv)
+            if cmp == .orderedSame {
+                return lhs.path.localizedCaseInsensitiveCompare(rhs.path) == .orderedAscending
+            }
+            return ascending ? cmp == .orderedAscending : cmp == .orderedDescending
+        }
+    }
+
+    private func baseSortValue(for row: BaseEditableRow, columnId: String) -> String {
+        if let val = row.valuesByColumn[columnId] {
+            return val
+        }
+        if let val = row.valuesByColumn["note.\(columnId)"] {
+            return val
+        }
+        let lower = columnId.lowercased()
+        if lower == "file.name" { return row.title }
+        if lower == "file.path" { return row.path }
+        if lower == "file.folder" { return row.folder }
+        return ""
+    }
+
+    public func setBaseFilter(_ query: String) {
+        baseFilterQuery = query
+    }
+
+    public func cycleBaseSort(columnId: String) {
+        if baseSortColumnId != columnId {
+            baseSortColumnId = columnId
+            baseSortDirection = .asc
+        } else {
+            baseSortDirection = baseSortDirection.next
+            if baseSortDirection == .none {
+                baseSortColumnId = nil
+            }
+        }
+    }
+
+    @discardableResult
+    public func addBaseRow(path rawPath: String? = nil) -> Bool {
+        guard !appLocked else {
+            baseSaveError = a11y(.bannerCryptoLocked)
+            return false
+        }
+        let candidate = (rawPath ?? baseNewRowPath).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let normalized = BrulionVaultPathValidator.normalizeRelativePath(candidate) else {
+            baseSaveError = a11y(.basesInvalidRowPath)
+            return false
+        }
+        let finalPath = normalized.lowercased().hasSuffix(".md") ? normalized : "\(normalized).md"
+        let lowerFinal = finalPath.lowercased()
+        if baseEditableRows.contains(where: { $0.path.lowercased() == lowerFinal }) {
+            baseSaveError = a11y(.basesDuplicateRowPath)
+            return false
+        }
+        let entry = VaultPageEntry(path: finalPath)
+        var values: [String: String] = [:]
+        if let cols = activeBaseResult?.columns {
+            for col in cols {
+                switch col.id.lowercased() {
+                case "file.name": values[col.id] = entry.title
+                case "file.path": values[col.id] = entry.path
+                case "file.folder": values[col.id] = entry.folder
+                default: values[col.id] = ""
+                }
+            }
+        }
+        baseEditableRows.append(
+            BaseEditableRow(
+                path: finalPath,
+                title: entry.title,
+                folder: entry.folder,
+                valuesByColumn: values,
+                originalValuesByColumn: values,
+                isNew: true
+            )
+        )
+        basePendingAddedPaths.append(finalPath)
+        basePendingDeletedPaths.remove(finalPath)
+        baseNewRowPath = ""
+        baseSaveError = nil
+        isBaseDirty = true
+        return true
+    }
+
+    @discardableResult
+    public func updateBaseCell(rowPath: String, columnId: String, value: String) -> Bool {
+        guard !appLocked else {
+            baseSaveError = a11y(.bannerCryptoLocked)
+            return false
+        }
+        let isFormula = activeBaseResult?.columns.first(where: { $0.id == columnId })?.isFormula ?? false
+        guard !BrulionBaseYamlHelper.isReadOnlyColumn(id: columnId, isFormula: isFormula) else {
+            return false
+        }
+        guard let rowIdx = baseEditableRows.firstIndex(where: { $0.path == rowPath }) else {
+            return false
+        }
+        let original = baseEditableRows[rowIdx].originalValuesByColumn[columnId] ?? ""
+        baseEditableRows[rowIdx].valuesByColumn[columnId] = value
+        var rowEdits = basePendingCellEdits[rowPath] ?? [:]
+        if value == original {
+            rowEdits.removeValue(forKey: columnId)
+        } else {
+            rowEdits[columnId] = BaseCellEdit(expectedValue: original, newValue: value)
+        }
+        if rowEdits.isEmpty {
+            basePendingCellEdits.removeValue(forKey: rowPath)
+        } else {
+            basePendingCellEdits[rowPath] = rowEdits
+        }
+        baseSaveError = nil
+        recomputeBaseDirty()
+        return true
+    }
+
+    public func deleteBaseRow(path rowPath: String) {
+        guard !appLocked else {
+            baseSaveError = a11y(.bannerCryptoLocked)
+            return
+        }
+        guard let rowIdx = baseEditableRows.firstIndex(where: { $0.path == rowPath }) else {
+            return
+        }
+        let removed = baseEditableRows.remove(at: rowIdx)
+        basePendingCellEdits.removeValue(forKey: rowPath)
+        if removed.isNew {
+            basePendingAddedPaths.removeAll { $0 == rowPath }
+        } else {
+            basePendingDeletedPaths.insert(rowPath)
+        }
+        baseSaveError = nil
+        recomputeBaseDirty()
+    }
+
+    public func discardBaseEdits() {
+        basePendingAddedPaths = []
+        basePendingDeletedPaths = []
+        basePendingCellEdits = [:]
+        baseSaveError = nil
+        isBaseDirty = false
+        syncEditableRowsFromActiveBase()
+    }
+
+    /// Saves pending Bases edits via `page.create` (new rows), `bases.saveCells` (with `expectedValue`
+    /// CAS guard), `cleanup.trash` (deleted rows), and optionally `bases.save` (with `expectedHash`
+    /// CAS guard). On ANY failure, preserves `isBaseDirty = true` and all pending edits while
+    /// surfacing the real backend error honestly.
+    @discardableResult
+    public func saveBaseChanges(saveSchemaYaml: Bool = false) -> Bool {
+        guard !appLocked else {
+            baseSaveError = a11y(.bannerCryptoLocked)
+            return false
+        }
+        guard let bridge else {
+            baseSaveError = a11y(.basesSaveFailed)
+            isBaseDirty = true
+            return false
+        }
+        guard let basePath = selectedBasePath ?? activeBaseResult?.path, !basePath.isEmpty else {
+            baseSaveError = a11y(.basesSaveFailed)
+            return false
+        }
+
+        baseSaveError = nil
+
+        // 1. Create notes for newly added rows.
+        var createdPaths: [String] = []
+        for addedPath in basePendingAddedPaths {
+            guard let row = baseEditableRows.first(where: { $0.path == addedPath }) else { continue }
+            var fmLines: [String] = []
+            for (colId, colVal) in row.valuesByColumn.sorted(by: { $0.key < $1.key }) {
+                if BrulionBaseYamlHelper.isReadOnlyColumn(id: colId, isFormula: false) || colVal.isEmpty {
+                    continue
+                }
+                let propKey = BrulionBaseYamlHelper.propertyKey(forColumnId: colId)
+                fmLines.append("\(propKey): \(colVal)")
+            }
+            let content: String
+            if fmLines.isEmpty {
+                content = "# \(row.title)\n"
+            } else {
+                content = "---\n\(fmLines.joined(separator: "\n"))\n---\n\n# \(row.title)\n"
+            }
+            do {
+                _ = try bridge.rpc(
+                    method: "page.create",
+                    paramsJson: encodePageCreate(path: addedPath, content: content)
+                )
+                createdPaths.append(addedPath)
+            } catch {
+                // Keep unsaved rows & dirty flag intact.
+                basePendingAddedPaths.removeAll { createdPaths.contains($0) }
+                isBaseDirty = true
+                baseSaveError = formatBridgeError(error, fallback: a11y(.basesSaveFailed))
+                return false
+            }
+        }
+        basePendingAddedPaths.removeAll { createdPaths.contains($0) }
+
+        // 2. Persist modified cell values with `expectedValue` CAS check.
+        let editEntries = basePendingCellEdits.sorted { $0.key < $1.key }
+        for (rowPath, colEdits) in editEntries {
+            for (colId, edit) in colEdits.sorted(by: { $0.key < $1.key }) {
+                let propKey = BrulionBaseYamlHelper.propertyKey(forColumnId: colId)
+                let escPage = BrulionFFIBridge.jsonEscape(rowPath)
+                let escKey = BrulionFFIBridge.jsonEscape(propKey)
+                let escVal = BrulionFFIBridge.jsonEscape(edit.newValue)
+                let escExp = BrulionFFIBridge.jsonEscape(edit.expectedValue)
+                let params = "{\"pageId\":\"\(escPage)\",\"key\":\"\(escKey)\",\"value\":\"\(escVal)\",\"expectedValue\":\"\(escExp)\"}"
+                do {
+                    _ = try bridge.rpc(method: "bases.saveCells", paramsJson: params)
+                    basePendingCellEdits[rowPath]?.removeValue(forKey: colId)
+                    if basePendingCellEdits[rowPath]?.isEmpty == true {
+                        basePendingCellEdits.removeValue(forKey: rowPath)
+                    }
+                } catch {
+                    isBaseDirty = true
+                    baseSaveError = formatBridgeError(error, fallback: a11y(.basesSaveFailed))
+                    return false
+                }
+            }
+        }
+
+        // 3. Trash deleted rows via `cleanup.trash` (never silently dropped).
+        let deletedSorted = Array(basePendingDeletedPaths).sorted()
+        for delPath in deletedSorted {
+            let escPath = BrulionFFIBridge.jsonEscape(delPath)
+            do {
+                _ = try bridge.rpc(method: "cleanup.trash", paramsJson: "{\"path\":\"\(escPath)\"}")
+                basePendingDeletedPaths.remove(delPath)
+            } catch {
+                isBaseDirty = true
+                baseSaveError = formatBridgeError(error, fallback: a11y(.basesSaveFailed))
+                return false
+            }
+        }
+
+        // 4. Persist base YAML schema via `bases.save` with `expectedHash` CAS guard when requested.
+        if saveSchemaYaml {
+            let yaml: String
+            if !baseSourceYaml.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                yaml = baseSourceYaml
+            } else {
+                let colIds = activeBaseResult?.columns.map(\.id) ?? ["file.name"]
+                yaml = BrulionBaseYamlHelper.buildBaseYaml(
+                    viewName: activeBaseResult?.viewName ?? "Table",
+                    columns: colIds
+                )
+            }
+            let escBase = BrulionFFIBridge.jsonEscape(basePath)
+            let escYaml = BrulionFFIBridge.jsonEscape(yaml)
+            var params = "{\"path\":\"\(escBase)\",\"yaml\":\"\(escYaml)\""
+            if let expected = baseExpectedHash, !expected.isEmpty {
+                params += ",\"expectedHash\":\"\(BrulionFFIBridge.jsonEscape(expected))\""
+            }
+            params += "}"
+            do {
+                let saveReply = try bridge.rpc(method: "bases.save", paramsJson: params)
+                if let obj = BrulionJsonCodec.parseObject(saveReply),
+                   let newHash = BrulionJsonCodec.optionalString(obj, keys: ["hash"])
+                {
+                    baseExpectedHash = newHash
+                } else {
+                    baseExpectedHash = BrulionBaseYamlHelper.fnv1a64Hex(yaml)
+                }
+                baseSourceYaml = yaml
+            } catch {
+                isBaseDirty = true
+                baseSaveError = formatBridgeError(error, fallback: a11y(.basesSaveFailed))
+                return false
+            }
+        }
+
+        isBaseDirty = false
+        baseSaveError = nil
+        refreshMetadata()
+        selectBase(path: basePath)
+        statusMessage = "Saved base \(basePath)"
+        return true
+    }
+
+    private func formatBridgeError(_ error: Error, fallback: String) -> String {
+        if case BrulionBridgeError.rpcError(let rawJson) = error {
+            return BrulionJsonCodec.humanMessage(from: rawJson, fallback: fallback)
+        }
+        return BrulionJsonCodec.humanMessage(from: error.localizedDescription, fallback: fallback)
+    }
+
+    private func recomputeBaseDirty() {
+        isBaseDirty = !basePendingAddedPaths.isEmpty
+            || !basePendingDeletedPaths.isEmpty
+            || !basePendingCellEdits.isEmpty
+    }
+
+    private func syncEditableRowsFromActiveBase() {
+        guard let eval = activeBaseResult else {
+            baseEditableRows = []
+            return
+        }
+        baseEditableRows = eval.rows.map { row in
+            var map = row.valuesByColumn
+            for col in eval.columns {
+                if map[col.id] == nil {
+                    switch col.id.lowercased() {
+                    case "file.name": map[col.id] = row.title
+                    case "file.path": map[col.id] = row.path
+                    case "file.folder": map[col.id] = row.folder
+                    default: map[col.id] = ""
+                    }
+                }
+            }
+            return BaseEditableRow(
+                path: row.path,
+                title: row.title,
+                folder: row.folder,
+                valuesByColumn: map,
+                originalValuesByColumn: map,
+                isNew: false
+            )
+        }
+        if let hash = eval.yamlHash, !hash.isEmpty {
+            baseExpectedHash = hash
         }
     }
 
@@ -897,25 +1601,208 @@ public final class BrulionViewModel: ObservableObject {
         applyExtensionViewJson(outcomeSummaryJson(outcome))
     }
 
+    public func setPdfDocumentPath(_ path: String) {
+        if path != pdfDocumentPath {
+            pdfRenderedPage = nil
+            pdfRenderError = nil
+            pdfPageIndex = 0
+            pdfPageCount = 0
+        }
+        pdfDocumentPath = path
+    }
+
     public func inspectPdf(path: String? = nil) {
         let target = (path ?? pdfDocumentPath).trimmingCharacters(in: .whitespacesAndNewlines)
         let resolved = target.isEmpty ? "Sample.pdf" : target
+        if resolved != pdfDocumentPath {
+            pdfRenderedPage = nil
+            pdfRenderError = nil
+        }
         pdfDocumentPath = resolved
         let esc = BrulionFFIBridge.jsonEscape(resolved)
         let outcome = callHost(command: "pdf_inspect", paramsJson: "{\"path\":\"\(esc)\"}")
-        applyPdfStatusJson(outcomeSummaryJson(outcome))
+        let summaryJson = outcomeSummaryJson(outcome)
+        applyPdfStatusJson(summaryJson)
+        if let obj = BrulionJsonCodec.parseObject(summaryJson) {
+            let count = BrulionJsonCodec.intValue(obj, keys: ["pageCount", "page_count"], default: 0)
+            if count > 0 {
+                pdfPageCount = count
+            }
+        }
     }
 
-    public func renderPdfPage(path: String? = nil, page: Int? = nil) {
-        let target = (path ?? pdfDocumentPath).trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolved = target.isEmpty ? "Sample.pdf" : target
-        let targetPage = max(0, page ?? pdfPageIndex)
+    /// Renders one PDF page through `brulion_session_host_effect` (`host_pdf_codec_required`,
+    /// `op = "pdf_render_page"`) with strict vault-jail path validation and 8-byte PNG signature
+    /// + IHDR verification. Fails closed honestly and clears any stale preview on error or App Lock.
+    @discardableResult
+    public func renderPdfPage(
+        path: String? = nil,
+        page: Int? = nil,
+        dpi: Int? = nil,
+        pdfBase64: String? = nil
+    ) -> BrulionBoundaryOutcome {
+        if appLocked {
+            pdfRenderedPage = nil
+            let msg = a11y(.pdfErrorAppLocked)
+            pdfRenderError = msg
+            statusMessage = msg
+            return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"app_locked\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+
+        let targetRaw = (path ?? pdfDocumentPath).trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolved = targetRaw.isEmpty ? "Sample.pdf" : targetRaw
+        if resolved != pdfDocumentPath {
+            pdfRenderedPage = nil
+            pdfRenderError = nil
+        }
         pdfDocumentPath = resolved
-        pdfPageIndex = targetPage
-        let esc = BrulionFFIBridge.jsonEscape(resolved)
-        let outcome = callHost(command: "pdf_render_page", paramsJson: "{\"path\":\"\(esc)\",\"page\":\(targetPage)}")
-        applyPdfStatusJson(outcomeSummaryJson(outcome))
-        statusMessage = "pdf_render_page: \(outcome.summaryLabel)"
+
+        guard let normalizedRel = BrulionVaultPathValidator.normalizeRelativePath(resolved) else {
+            pdfRenderedPage = nil
+            let msg = a11y(.pdfErrorInvalidPath)
+            pdfRenderError = msg
+            statusMessage = msg
+            return .failed(status: .invalidArgument, rawJson: "{\"ok\":false,\"code\":\"pdf_invalid_path\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+
+        var targetPageZeroBased = max(0, page ?? pdfPageIndex)
+        if pdfPageCount > 0 {
+            targetPageZeroBased = min(targetPageZeroBased, pdfPageCount - 1)
+        }
+        let targetPageOneBased = targetPageZeroBased + 1
+        let targetDpi = min(max(dpi ?? pdfDpi, 36), 300)
+        pdfPageIndex = targetPageZeroBased
+
+        let resolvedBase64: String
+        if let explicitB64 = pdfBase64, !explicitB64.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            resolvedBase64 = explicitB64.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            guard let fileURL = BrulionVaultPathValidator.resolveInsideVault(
+                vaultRoot: vaultPath,
+                relativePath: normalizedRel
+            ),
+                  FileManager.default.fileExists(atPath: fileURL.path),
+                  let bytes = try? Data(contentsOf: fileURL),
+                  !bytes.isEmpty
+            else {
+                pdfRenderedPage = nil
+                let msg = a11y(.pdfErrorNotFound)
+                pdfRenderError = msg
+                statusMessage = msg
+                return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"pdf_not_found\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+            }
+            resolvedBase64 = bytes.base64EncodedString()
+        }
+
+        let escB64 = BrulionFFIBridge.jsonEscape(resolvedBase64)
+        let payload = "{\"op\":\"pdf_render_page\",\"pdfBase64\":\"\(escB64)\",\"page\":\(targetPageOneBased),\"dpi\":\(targetDpi)}"
+        let outcome = callHostEffect(effectKind: "host_pdf_codec_required", payloadJson: payload)
+
+        guard case .succeeded(let responseJson) = outcome else {
+            pdfRenderedPage = nil
+            let errRaw = outcomeSummaryJson(outcome)
+            let code = extractErrorCode(from: errRaw, fallback: outcome.summaryLabel)
+            let msg = localizedPdfErrorMessage(code: code, rawJson: errRaw)
+            pdfRenderError = msg
+            statusMessage = msg
+            return outcome
+        }
+
+        guard let obj = BrulionJsonCodec.parseObject(responseJson) else {
+            pdfRenderedPage = nil
+            let msg = a11y(.pdfErrorInvalidPng)
+            pdfRenderError = msg
+            statusMessage = msg
+            return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"invalid_png_output\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+
+        let pngB64 = BrulionJsonCodec.stringValue(obj, keys: ["pngBase64", "png_base64"])
+        guard let validated = BrulionPngValidator.decodeAndValidatePng(base64: pngB64) else {
+            pdfRenderedPage = nil
+            let msg = a11y(.pdfErrorInvalidPng)
+            pdfRenderError = msg
+            statusMessage = msg
+            return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"invalid_png_output\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+
+        let renderer = BrulionJsonCodec.stringValue(obj, keys: ["renderer"], default: "host")
+        let width = max(validated.width, BrulionJsonCodec.intValue(obj, keys: ["width"], default: validated.width))
+        let height = max(validated.height, BrulionJsonCodec.intValue(obj, keys: ["height"], default: validated.height))
+        let byteLen = max(validated.data.count, BrulionJsonCodec.intValue(obj, keys: ["byteLen", "byte_len"], default: validated.data.count))
+        pdfRenderedPage = PdfRenderedPage(
+            path: normalizedRel,
+            page: targetPageOneBased,
+            dpi: targetDpi,
+            width: width,
+            height: height,
+            renderer: renderer,
+            byteLen: byteLen,
+            pngData: validated.data
+        )
+        pdfRenderError = nil
+        statusMessage = "\(a11y(.pdfRenderedOk)) (\(targetPageOneBased), \(width)×\(height))"
+        return outcome
+    }
+
+    @discardableResult
+    public func pdfPrevPage(path: String? = nil, pdfBase64: String? = nil) -> BrulionBoundaryOutcome {
+        let next = max(0, pdfPageIndex - 1)
+        return renderPdfPage(path: path, page: next, dpi: pdfDpi, pdfBase64: pdfBase64)
+    }
+
+    @discardableResult
+    public func pdfNextPage(path: String? = nil, pdfBase64: String? = nil) -> BrulionBoundaryOutcome {
+        var next = pdfPageIndex + 1
+        if pdfPageCount > 0 {
+            next = min(next, pdfPageCount - 1)
+        }
+        return renderPdfPage(path: path, page: next, dpi: pdfDpi, pdfBase64: pdfBase64)
+    }
+
+    @discardableResult
+    public func pdfZoomIn(path: String? = nil, pdfBase64: String? = nil) -> BrulionBoundaryOutcome {
+        pdfZoomPercent = min(300, pdfZoomPercent + 25)
+        return renderPdfPage(path: path, page: pdfPageIndex, dpi: pdfDpi, pdfBase64: pdfBase64)
+    }
+
+    @discardableResult
+    public func pdfZoomOut(path: String? = nil, pdfBase64: String? = nil) -> BrulionBoundaryOutcome {
+        pdfZoomPercent = max(50, pdfZoomPercent - 25)
+        return renderPdfPage(path: path, page: pdfPageIndex, dpi: pdfDpi, pdfBase64: pdfBase64)
+    }
+
+    private func extractErrorCode(from rawJson: String, fallback: String) -> String {
+        if let env = BrulionJsonCodec.unwrapEnvelope(rawJson), !env.errorCode.isEmpty {
+            return env.errorCode
+        }
+        if let obj = BrulionJsonCodec.parseObject(rawJson) {
+            let code = BrulionJsonCodec.stringValue(obj, keys: ["code", "error_code"])
+            if !code.isEmpty {
+                return code
+            }
+        }
+        return fallback
+    }
+
+    private func localizedPdfErrorMessage(code: String, rawJson: String) -> String {
+        switch code {
+        case "delegate_rust_ffi", "host_pdf_codec_required", "host_runtime_required":
+            return a11y(.pdfErrorCodecRequired)
+        case "host_pdf_renderer_unavailable":
+            return a11y(.pdfErrorRendererUnavailable)
+        case "invalid_png_output":
+            return a11y(.pdfErrorInvalidPng)
+        case "pdf_invalid_path":
+            return a11y(.pdfErrorInvalidPath)
+        case "pdf_not_found":
+            return a11y(.pdfErrorNotFound)
+        case "invalid_pdf":
+            return a11y(.pdfErrorInvalidPdf)
+        case "app_locked":
+            return a11y(.pdfErrorAppLocked)
+        default:
+            return BrulionJsonCodec.humanMessage(from: rawJson, fallback: a11y(.pdfErrorCodecRequired))
+        }
     }
 
     public func checkWebViewerUrl(_ url: String? = nil) {
@@ -1250,6 +2137,9 @@ public final class BrulionViewModel: ObservableObject {
     /// Executes an audited native `HostEffect` via `hybridRouter` (`brulion_session_host_effect`).
     /// Fails closed with `delegate_rust_ffi` when audited Rust FFI is not attached.
     public func hostEffectRaw(effectKind: String, payloadJson: String = "{}") throws -> BrulionRpcResponse {
+        if let hostEffectHandler {
+            return hostEffectHandler(effectKind, payloadJson)
+        }
         if let hybridRouter {
             return try hybridRouter.hostEffectRaw(effectKind: effectKind, payloadJson: payloadJson)
         }
@@ -1457,7 +2347,13 @@ public final class BrulionViewModel: ObservableObject {
     }
 
     public func lockApp() {
-        guard let bridge else { return }
+        appLocked = true
+        scrubSensitiveWave1State()
+        guard let bridge else {
+            statusMessage = a11y(.announceAppLocked)
+            announceVoiceOver(a11y(.announceAppLocked), highPriority: true)
+            return
+        }
         if isRustCryptoAttached {
             _ = callRpcOutcome(method: "lock.lock", paramsJson: "{}")
         }
@@ -1465,6 +2361,16 @@ public final class BrulionViewModel: ObservableObject {
         refreshUiState()
         statusMessage = a11y(.announceAppLocked)
         announceVoiceOver(a11y(.announceAppLocked), highPriority: true)
+    }
+
+    private func scrubSensitiveWave1State() {
+        collapsedBlockIds.removeAll()
+        editingBlockIndex = nil
+        blockEditDraft = ""
+        activeBlockIndex = 0
+        outlinerStatusError = nil
+        pdfRenderedPage = nil
+        pdfRenderError = nil
     }
 
     public func unlockApp() {
@@ -1825,12 +2731,17 @@ public final class BrulionViewModel: ObservableObject {
         case .empty:
             activeBaseResult = nil
             activeBaseError = nil
+            baseEditableRows = []
         case .loaded(let eval):
             activeBaseResult = eval
             activeBaseError = nil
+            if !isBaseDirty {
+                syncEditableRowsFromActiveBase()
+            }
         case .malformed(let msg):
             activeBaseResult = nil
             activeBaseError = msg
+            baseEditableRows = []
         }
     }
 
@@ -2040,6 +2951,9 @@ public final class BrulionViewModel: ObservableObject {
         case .loaded(let summary):
             uiStateSummary = summary
             appLocked = summary.appLocked
+            if summary.appLocked {
+                scrubSensitiveWave1State()
+            }
             windowHoldCount = summary.windowHoldCount
             focusMode = summary.focusMode
         case .empty, .malformed:

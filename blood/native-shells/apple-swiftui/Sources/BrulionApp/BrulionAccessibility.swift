@@ -237,6 +237,56 @@ public enum BrulionA11yString: String, CaseIterable, Sendable {
     case agentsFinishTurnButton
     case graphSelectedNodeOpen
 
+    // MARK: - Wave 1 Outliner, Editable Bases & PDF Render
+    case editorModeSource
+    case editorModeOutliner
+    case editorModeToggle
+    case outlinerEmptyNote
+    case outlinerFoldBlock
+    case outlinerUnfoldBlock
+    case outlinerToggleTask
+    case outlinerIndentBlock
+    case outlinerOutdentBlock
+    case outlinerMoveUp
+    case outlinerMoveDown
+    case outlinerEditBlock
+    case outlinerSaveBlock
+    case outlinerCancelEdit
+    case outlinerInsertBlock
+    case outlinerDeleteBlock
+    case outlinerBlockEditor
+    case outlinerFrontmatterLocked
+    case outlinerUnsafeUrlBlocked
+    case outlinerInvalidWikilink
+    case outlinerLockedRedacted
+    case basesFilterField
+    case basesSortAsc
+    case basesSortDesc
+    case basesSortNone
+    case basesNewRowField
+    case basesAddRowButton
+    case basesDeleteRowButton
+    case basesSaveButton
+    case basesDiscardButton
+    case basesUnsavedBadge
+    case basesReadOnlyBadge
+    case basesCellLabel
+    case basesInvalidRowPath
+    case basesDuplicateRowPath
+    case basesSaveFailed
+    case pdfZoomOutButton
+    case pdfZoomInButton
+    case pdfZoomLabel
+    case pdfRenderedPreview
+    case pdfErrorCodecRequired
+    case pdfErrorRendererUnavailable
+    case pdfErrorInvalidPng
+    case pdfErrorInvalidPath
+    case pdfErrorNotFound
+    case pdfErrorInvalidPdf
+    case pdfErrorAppLocked
+    case pdfRenderedOk
+
     public func localized(for locale: BrulionLocale) -> String {
         switch locale {
         case .en: return english
@@ -459,6 +509,55 @@ public enum BrulionA11yString: String, CaseIterable, Sendable {
         case .calendarEndField: return "Calendar end date"
         case .agentsFinishTurnButton: return "Finish active turn"
         case .graphSelectedNodeOpen: return "Open selected note"
+
+        case .editorModeSource: return "Source"
+        case .editorModeOutliner: return "Outliner"
+        case .editorModeToggle: return "Editor display mode"
+        case .outlinerEmptyNote: return "No blocks yet. Insert a block or switch to Source."
+        case .outlinerFoldBlock: return "Collapse block"
+        case .outlinerUnfoldBlock: return "Expand block"
+        case .outlinerToggleTask: return "Toggle task checkbox"
+        case .outlinerIndentBlock: return "Indent block"
+        case .outlinerOutdentBlock: return "Outdent block"
+        case .outlinerMoveUp: return "Move block up"
+        case .outlinerMoveDown: return "Move block down"
+        case .outlinerEditBlock: return "Edit block"
+        case .outlinerSaveBlock: return "Save block"
+        case .outlinerCancelEdit: return "Cancel block edit"
+        case .outlinerInsertBlock: return "Insert block below"
+        case .outlinerDeleteBlock: return "Delete block"
+        case .outlinerBlockEditor: return "Block Markdown text"
+        case .outlinerFrontmatterLocked: return "Frontmatter stays anchored at the top."
+        case .outlinerUnsafeUrlBlocked: return "Blocked unsafe link scheme."
+        case .outlinerInvalidWikilink: return "Wikilink target rejected by vault jail."
+        case .outlinerLockedRedacted: return "Note outline hidden while app is locked."
+        case .basesFilterField: return "Filter rows"
+        case .basesSortAsc: return "Sorted ascending"
+        case .basesSortDesc: return "Sorted descending"
+        case .basesSortNone: return "Unsorted"
+        case .basesNewRowField: return "New note path (e.g. Folder/Item.md)"
+        case .basesAddRowButton: return "Add row"
+        case .basesDeleteRowButton: return "Delete row"
+        case .basesSaveButton: return "Save changes"
+        case .basesDiscardButton: return "Discard"
+        case .basesUnsavedBadge: return "Unsaved base edits"
+        case .basesReadOnlyBadge: return "Read-only"
+        case .basesCellLabel: return "Base cell"
+        case .basesInvalidRowPath: return "Invalid note path rejected by vault jail."
+        case .basesDuplicateRowPath: return "A row with that path already exists."
+        case .basesSaveFailed: return "Failed to save base changes. Edits were preserved."
+        case .pdfZoomOutButton: return "Zoom out PDF"
+        case .pdfZoomInButton: return "Zoom in PDF"
+        case .pdfZoomLabel: return "PDF zoom"
+        case .pdfRenderedPreview: return "Rendered PDF page preview"
+        case .pdfErrorCodecRequired: return "PDF rendering requires the audited Rust FFI host runtime."
+        case .pdfErrorRendererUnavailable: return "No PDF renderer (pdftoppm or mutool) is available on this host."
+        case .pdfErrorInvalidPng: return "Host returned invalid or spoofed PNG bytes."
+        case .pdfErrorInvalidPath: return "PDF path rejected by vault jail."
+        case .pdfErrorNotFound: return "PDF file not found in the active vault."
+        case .pdfErrorInvalidPdf: return "Selected file is not a valid PDF document."
+        case .pdfErrorAppLocked: return "PDF preview is locked while app is locked."
+        case .pdfRenderedOk: return "PDF page rendered."
         }
     }
 
@@ -676,6 +775,55 @@ public enum BrulionA11yString: String, CaseIterable, Sendable {
         case .calendarEndField: return "Data końcowa kalendarza"
         case .agentsFinishTurnButton: return "Zakończ bieżącą odpowiedź"
         case .graphSelectedNodeOpen: return "Otwórz zaznaczoną notatkę"
+
+        case .editorModeSource: return "Źródło"
+        case .editorModeOutliner: return "Konspekt"
+        case .editorModeToggle: return "Tryb wyświetlania edytora"
+        case .outlinerEmptyNote: return "Brak bloków. Dodaj blok lub przełącz na źródło."
+        case .outlinerFoldBlock: return "Zwiń blok"
+        case .outlinerUnfoldBlock: return "Rozwiń blok"
+        case .outlinerToggleTask: return "Przełącz pole wyboru zadania"
+        case .outlinerIndentBlock: return "Zwiększ wcięcie bloku"
+        case .outlinerOutdentBlock: return "Zmniejsz wcięcie bloku"
+        case .outlinerMoveUp: return "Przenieś blok wyżej"
+        case .outlinerMoveDown: return "Przenieś blok niżej"
+        case .outlinerEditBlock: return "Edytuj blok"
+        case .outlinerSaveBlock: return "Zapisz blok"
+        case .outlinerCancelEdit: return "Anuluj edycję bloku"
+        case .outlinerInsertBlock: return "Wstaw blok poniżej"
+        case .outlinerDeleteBlock: return "Usuń blok"
+        case .outlinerBlockEditor: return "Treść bloku Markdown"
+        case .outlinerFrontmatterLocked: return "Nagłówek YAML pozostaje zakotwiczony na górze."
+        case .outlinerUnsafeUrlBlocked: return "Zablokowano niebezpieczny schemat odnośnika."
+        case .outlinerInvalidWikilink: return "Cel linku wiki odrzucony przez granicę notatnika."
+        case .outlinerLockedRedacted: return "Konspekt notatki jest ukryty, gdy aplikacja jest zablokowana."
+        case .basesFilterField: return "Filtruj wiersze"
+        case .basesSortAsc: return "Sortowanie rosnące"
+        case .basesSortDesc: return "Sortowanie malejące"
+        case .basesSortNone: return "Bez sortowania"
+        case .basesNewRowField: return "Ścieżka nowej notatki (np. Folder/Element.md)"
+        case .basesAddRowButton: return "Dodaj wiersz"
+        case .basesDeleteRowButton: return "Usuń wiersz"
+        case .basesSaveButton: return "Zapisz zmiany"
+        case .basesDiscardButton: return "Odrzuć"
+        case .basesUnsavedBadge: return "Niezapisane zmiany w bazie"
+        case .basesReadOnlyBadge: return "Tylko do odczytu"
+        case .basesCellLabel: return "Komórka bazy"
+        case .basesInvalidRowPath: return "Nieprawidłowa ścieżka notatki odrzucona przez granicę notatnika."
+        case .basesDuplicateRowPath: return "Wiersz o takiej ścieżce już istnieje."
+        case .basesSaveFailed: return "Nie udało się zapisać zmian w bazie. Edycje zostały zachowane."
+        case .pdfZoomOutButton: return "Pomniejsz PDF"
+        case .pdfZoomInButton: return "Powiększ PDF"
+        case .pdfZoomLabel: return "Powiększenie PDF"
+        case .pdfRenderedPreview: return "Podgląd wyrenderowanej strony PDF"
+        case .pdfErrorCodecRequired: return "Renderowanie PDF wymaga zweryfikowanego środowiska hosta Rust FFI."
+        case .pdfErrorRendererUnavailable: return "Brak renderera PDF (pdftoppm lub mutool) na tym hoście."
+        case .pdfErrorInvalidPng: return "Host zwrócił nieprawidłowe lub sfałszowane bajty PNG."
+        case .pdfErrorInvalidPath: return "Ścieżka PDF odrzucona przez granicę notatnika."
+        case .pdfErrorNotFound: return "Nie znaleziono pliku PDF w aktywnym notatniku."
+        case .pdfErrorInvalidPdf: return "Wybrany plik nie jest prawidłowym dokumentem PDF."
+        case .pdfErrorAppLocked: return "Podgląd PDF jest ukryty, gdy aplikacja jest zablokowana."
+        case .pdfRenderedOk: return "Wyrenderowano stronę PDF."
         }
     }
 
@@ -893,6 +1041,55 @@ public enum BrulionA11yString: String, CaseIterable, Sendable {
         case .calendarEndField: return "Enddatum des Kalenders"
         case .agentsFinishTurnButton: return "Aktiven Schritt abschließen"
         case .graphSelectedNodeOpen: return "Ausgewählte Notiz öffnen"
+
+        case .editorModeSource: return "Quelltext"
+        case .editorModeOutliner: return "Gliederung"
+        case .editorModeToggle: return "Editor-Anzeigemodus"
+        case .outlinerEmptyNote: return "Noch keine Blöcke. Block einfügen oder zu Quelltext wechseln."
+        case .outlinerFoldBlock: return "Block einklappen"
+        case .outlinerUnfoldBlock: return "Block ausklappen"
+        case .outlinerToggleTask: return "Aufgabenkontrollkästchen umschalten"
+        case .outlinerIndentBlock: return "Block einrücken"
+        case .outlinerOutdentBlock: return "Block ausrücken"
+        case .outlinerMoveUp: return "Block nach oben verschieben"
+        case .outlinerMoveDown: return "Block nach unten verschieben"
+        case .outlinerEditBlock: return "Block bearbeiten"
+        case .outlinerSaveBlock: return "Block speichern"
+        case .outlinerCancelEdit: return "Blockbearbeitung abbrechen"
+        case .outlinerInsertBlock: return "Block darunter einfügen"
+        case .outlinerDeleteBlock: return "Block löschen"
+        case .outlinerBlockEditor: return "Markdown-Text des Blocks"
+        case .outlinerFrontmatterLocked: return "Frontmatter bleibt oben verankert."
+        case .outlinerUnsafeUrlBlocked: return "Unsicheres Link-Schema blockiert."
+        case .outlinerInvalidWikilink: return "Wikilink-Ziel durch Notizbuch-Grenze abgelehnt."
+        case .outlinerLockedRedacted: return "Notizgliederung ist bei gesperrter App ausgeblendet."
+        case .basesFilterField: return "Zeilen filtern"
+        case .basesSortAsc: return "Aufsteigend sortiert"
+        case .basesSortDesc: return "Absteigend sortiert"
+        case .basesSortNone: return "Unsortiert"
+        case .basesNewRowField: return "Neuer Notizpfad (z. B. Ordner/Eintrag.md)"
+        case .basesAddRowButton: return "Zeile hinzufügen"
+        case .basesDeleteRowButton: return "Zeile löschen"
+        case .basesSaveButton: return "Änderungen speichern"
+        case .basesDiscardButton: return "Verwerfen"
+        case .basesUnsavedBadge: return "Ungespeicherte Datenbankänderungen"
+        case .basesReadOnlyBadge: return "Schreibgeschützt"
+        case .basesCellLabel: return "Datenbankzelle"
+        case .basesInvalidRowPath: return "Ungültiger Notizpfad durch Notizbuch-Grenze abgelehnt."
+        case .basesDuplicateRowPath: return "Eine Zeile mit diesem Pfad existiert bereits."
+        case .basesSaveFailed: return "Datenbankänderungen konnten nicht gespeichert werden. Änderungen bleiben erhalten."
+        case .pdfZoomOutButton: return "PDF verkleinern"
+        case .pdfZoomInButton: return "PDF vergrößern"
+        case .pdfZoomLabel: return "PDF-Zoom"
+        case .pdfRenderedPreview: return "Gerenderte PDF-Seitenvorschau"
+        case .pdfErrorCodecRequired: return "PDF-Rendering erfordert die geprüfte Rust-FFI-Host-Laufzeit."
+        case .pdfErrorRendererUnavailable: return "Auf diesem Host ist kein PDF-Renderer (pdftoppm oder mutool) verfügbar."
+        case .pdfErrorInvalidPng: return "Host hat ungültige oder gefälschte PNG-Bytes zurückgegeben."
+        case .pdfErrorInvalidPath: return "PDF-Pfad durch Notizbuch-Grenze abgelehnt."
+        case .pdfErrorNotFound: return "PDF-Datei wurde im aktiven Notizbuch nicht gefunden."
+        case .pdfErrorInvalidPdf: return "Die ausgewählte Datei ist kein gültiges PDF-Dokument."
+        case .pdfErrorAppLocked: return "PDF-Vorschau ist bei gesperrter App ausgeblendet."
+        case .pdfRenderedOk: return "PDF-Seite gerendert."
         }
     }
 }

@@ -271,7 +271,7 @@ private struct VaultPageRowButton: View {
     }
 }
 
-/// Primary Markdown note workspace (`page`).
+/// Primary Markdown note workspace (`page`) supporting both Source and interactive Block Outliner modes.
 struct PageWorkspaceView: View {
     @ObservedObject var viewModel: BrulionViewModel
 
@@ -292,6 +292,33 @@ struct PageWorkspaceView: View {
                         .accessibilityIdentifier("page.dirtyBadge")
                 }
                 Spacer()
+                HStack(spacing: 4) {
+                    Button(viewModel.a11y(.editorModeSource)) {
+                        viewModel.setOutlinerMode(false)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(!viewModel.isOutlinerMode ? viewModel.palette.accent : viewModel.palette.fgMuted)
+                    .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.editorModeSource))
+                    .accessibilityValue(!viewModel.isOutlinerMode ? viewModel.a11y(.stateSelected) : viewModel.a11y(.stateOff))
+                    .accessibilityAddTraits(!viewModel.isOutlinerMode ? [.isSelected] : [])
+                    .accessibilityIdentifier("page.mode.source")
+
+                    Button(viewModel.a11y(.editorModeOutliner)) {
+                        viewModel.setOutlinerMode(true)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(viewModel.isOutlinerMode ? viewModel.palette.accent : viewModel.palette.fgMuted)
+                    .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.editorModeOutliner))
+                    .accessibilityValue(viewModel.isOutlinerMode ? viewModel.a11y(.stateSelected) : viewModel.a11y(.stateOff))
+                    .accessibilityAddTraits(viewModel.isOutlinerMode ? [.isSelected] : [])
+                    .accessibilityIdentifier("page.mode.outliner")
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(viewModel.a11y(.editorModeToggle))
+                .accessibilityIdentifier("page.modeToggle")
+
                 Button("Save") { viewModel.saveActiveNote() }
                     .buttonStyle(.borderedProminent)
                     .tint(viewModel.palette.accent)
@@ -305,7 +332,20 @@ struct PageWorkspaceView: View {
             .padding(.vertical, 8)
             .background(viewModel.palette.bgPane)
 
-            if viewModel.vimEnabled {
+            if let outlinerErr = viewModel.outlinerStatusError {
+                BrulionDomainStatusCard(
+                    icon: "exclamationmark.triangle",
+                    message: outlinerErr,
+                    isError: true,
+                    palette: viewModel.palette
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .accessibilityLabel(outlinerErr)
+                .accessibilityIdentifier("outliner.statusError")
+            }
+
+            if viewModel.vimEnabled && !viewModel.isOutlinerMode {
                 HStack(spacing: 8) {
                     Text("VIM")
                         .font(.caption.monospaced().weight(.bold))
@@ -330,27 +370,373 @@ struct PageWorkspaceView: View {
                 .background(viewModel.palette.bgSunken)
             }
 
-            TextEditor(
-                text: Binding(
-                    get: { viewModel.editorContent },
-                    set: { updated in
-                        viewModel.editorContent = updated
-                        viewModel.markEditorDirty()
-                    }
+            if viewModel.isOutlinerMode {
+                OutlinerBlockListView(viewModel: viewModel)
+            } else {
+                TextEditor(
+                    text: Binding(
+                        get: { viewModel.editorContent },
+                        set: { updated in
+                            viewModel.editorContent = updated
+                            viewModel.markEditorDirty()
+                        }
+                    )
                 )
-            )
-            .font(.system(size: 16, design: .serif))
-            .foregroundStyle(viewModel.palette.fg)
-            .autocorrectionDisabled(false)
-            .scrollContentBackground(.hidden)
-            .background(viewModel.palette.bg)
-            .padding(16)
-            .accessibilityLabel(viewModel.a11y(.pageEditor))
-            .accessibilityHint(viewModel.a11y(.hintEditorIme))
-            .accessibilityValue(viewModel.isDirty ? viewModel.a11y(.pageUnsavedValue) : viewModel.a11y(.pageSavedValue))
-            .accessibilityIdentifier("page.editor")
+                .font(.system(size: 16, design: .serif))
+                .foregroundStyle(viewModel.palette.fg)
+                .autocorrectionDisabled(false)
+                .scrollContentBackground(.hidden)
+                .background(viewModel.palette.bg)
+                .padding(16)
+                .accessibilityLabel(viewModel.a11y(.pageEditor))
+                .accessibilityHint(viewModel.a11y(.hintEditorIme))
+                .accessibilityValue(viewModel.isDirty ? viewModel.a11y(.pageUnsavedValue) : viewModel.a11y(.pageSavedValue))
+                .accessibilityIdentifier("page.editor")
+            }
         }
         .background(viewModel.palette.bg)
+    }
+}
+
+private struct OutlinerBlockListView: View {
+    @ObservedObject var viewModel: BrulionViewModel
+
+    var body: some View {
+        ScrollView {
+            if viewModel.appLocked {
+                BrulionDomainStatusCard(
+                    icon: "lock.fill",
+                    message: viewModel.a11y(.outlinerLockedRedacted),
+                    isError: false,
+                    palette: viewModel.palette
+                )
+                .padding(16)
+                .accessibilityLabel(viewModel.a11y(.outlinerLockedRedacted))
+                .accessibilityIdentifier("outliner.lockedCard")
+            } else {
+                let blocks = viewModel.visibleOutlineBlocks
+                if blocks.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        BrulionDomainStatusCard(
+                            icon: "list.bullet.indent",
+                            message: viewModel.a11y(.outlinerEmptyNote),
+                            isError: false,
+                            palette: viewModel.palette
+                        )
+                        Button(viewModel.a11y(.outlinerInsertBlock)) {
+                            _ = viewModel.insertOutlineBlockAfter(at: -1, kind: .bullet, content: "")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(viewModel.palette.accent)
+                        .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                        .accessibilityLabel(viewModel.a11y(.outlinerInsertBlock))
+                        .accessibilityIdentifier("outliner.insertFirstButton")
+                    }
+                    .padding(16)
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(blocks) { block in
+                            OutlinerBlockRowView(block: block, viewModel: viewModel)
+                        }
+                    }
+                    .padding(16)
+                }
+            }
+        }
+        .background(viewModel.palette.bg)
+        .accessibilityLabel(viewModel.a11y(.editorModeOutliner))
+        .accessibilityIdentifier("outliner.list")
+    }
+}
+
+private struct OutlinerBlockRowView: View {
+    let block: BrulionBlockNode
+    @ObservedObject var viewModel: BrulionViewModel
+
+    private var isActive: Bool {
+        viewModel.activeBlockIndex == block.index
+    }
+
+    private var isEditing: Bool {
+        viewModel.editingBlockIndex == block.index
+    }
+
+    private var isFrontmatter: Bool {
+        block.kind == .frontmatter
+    }
+
+    private var clickableSpans: [BrulionInlineSpan] {
+        block.inlineSpans.filter(\.isClickable)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                if block.isFoldable {
+                    Button {
+                        viewModel.toggleBlockFold(id: block.id)
+                    } label: {
+                        Image(systemName: block.isCollapsed ? "chevron.right" : "chevron.down")
+                            .font(.caption)
+                            .foregroundStyle(viewModel.palette.fgMuted)
+                            .frame(minWidth: 28, minHeight: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(
+                        block.isCollapsed
+                            ? viewModel.a11y(.outlinerUnfoldBlock)
+                            : viewModel.a11y(.outlinerFoldBlock)
+                    )
+                    .accessibilityValue(
+                        block.isCollapsed
+                            ? viewModel.a11y(.stateOff)
+                            : viewModel.a11y(.stateOn)
+                    )
+                    .accessibilityIdentifier("outliner.fold.\(block.index)")
+                } else {
+                    Color.clear
+                        .frame(width: 28, height: 28)
+                }
+
+                if block.isTask {
+                    Button {
+                        _ = viewModel.toggleBlockTask(at: block.index, persistNow: true)
+                    } label: {
+                        Image(systemName: block.isChecked ? "checkmark.square.fill" : "square")
+                            .font(.body)
+                            .foregroundStyle(block.isChecked ? viewModel.palette.success : viewModel.palette.accent)
+                            .frame(minWidth: 28, minHeight: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(viewModel.a11y(.outlinerToggleTask)): \(block.content)")
+                    .accessibilityValue(
+                        block.isChecked
+                            ? viewModel.a11y(.stateOn)
+                            : viewModel.a11y(.stateOff)
+                    )
+                    .accessibilityIdentifier("outliner.taskToggle.\(block.index)")
+                } else if block.kind != .blank {
+                    Text(block.kindGlyph)
+                        .font(.caption.monospaced().weight(.semibold))
+                        .foregroundStyle(isFrontmatter ? viewModel.palette.fgFaint : viewModel.palette.accent)
+                        .frame(minWidth: 24, alignment: .center)
+                        .padding(.top, 4)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    if isEditing {
+                        TextField(viewModel.a11y(.outlinerBlockEditor), text: $viewModel.blockEditDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .onSubmit { _ = viewModel.commitBlockEdit() }
+                            .accessibilityLabel(viewModel.a11y(.outlinerBlockEditor))
+                            .accessibilityHint(viewModel.a11y(.hintEditorIme))
+                            .accessibilityIdentifier("outliner.editField.\(block.index)")
+                        HStack(spacing: 8) {
+                            Button(viewModel.a11y(.outlinerSaveBlock)) {
+                                _ = viewModel.commitBlockEdit()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(viewModel.palette.accent)
+                            .accessibilityLabel(viewModel.a11y(.outlinerSaveBlock))
+                            .accessibilityIdentifier("outliner.saveEdit.\(block.index)")
+                            Button(viewModel.a11y(.outlinerCancelEdit)) {
+                                viewModel.cancelBlockEdit()
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityLabel(viewModel.a11y(.outlinerCancelEdit))
+                            .accessibilityIdentifier("outliner.cancelEdit.\(block.index)")
+                        }
+                    } else {
+                        Button {
+                            viewModel.activeBlockIndex = block.index
+                        } label: {
+                            blockDisplayContent
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(block.displayText.isEmpty ? block.kind.rawValue : block.displayText)
+                        .accessibilityAddTraits(isActive ? [.isSelected] : [])
+                        .accessibilityIdentifier(block.accessibilityIdentifier)
+                    }
+
+                    if !block.isCollapsed && !clickableSpans.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(clickableSpans) { span in
+                                    Button(span.chipLabel) {
+                                        _ = viewModel.activateInlineSpan(span)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .font(.caption2)
+                                    .tint(spanTint(for: span))
+                                    .accessibilityLabel(span.chipLabel)
+                                    .accessibilityIdentifier("outliner.span.\(span.id)")
+                                }
+                            }
+                        }
+                    }
+
+                    if isActive && !isEditing {
+                        HStack(spacing: 6) {
+                            if block.isEditableSingleLine {
+                                Button {
+                                    viewModel.beginEditingBlock(at: block.index)
+                                } label: {
+                                    Image(systemName: "pencil")
+                                }
+                                .buttonStyle(.bordered)
+                                .accessibilityLabel(viewModel.a11y(.outlinerEditBlock))
+                                .accessibilityIdentifier("outliner.edit.\(block.index)")
+                            }
+                            if !isFrontmatter {
+                                Button {
+                                    _ = viewModel.outdentOutlineBlock(at: block.index)
+                                } label: {
+                                    Image(systemName: "decrease.indent")
+                                }
+                                .buttonStyle(.bordered)
+                                .disabled(block.indentLevel == 0)
+                                .accessibilityLabel(viewModel.a11y(.outlinerOutdentBlock))
+                                .accessibilityIdentifier("outliner.outdent.\(block.index)")
+
+                                Button {
+                                    _ = viewModel.indentOutlineBlock(at: block.index)
+                                } label: {
+                                    Image(systemName: "increase.indent")
+                                }
+                                .buttonStyle(.bordered)
+                                .accessibilityLabel(viewModel.a11y(.outlinerIndentBlock))
+                                .accessibilityIdentifier("outliner.indent.\(block.index)")
+
+                                Button {
+                                    _ = viewModel.moveOutlineBlockUp(at: block.index)
+                                } label: {
+                                    Image(systemName: "arrow.up")
+                                }
+                                .buttonStyle(.bordered)
+                                .disabled(block.index <= viewModel.outlineDocument.firstEditableBodyIndex)
+                                .accessibilityLabel(viewModel.a11y(.outlinerMoveUp))
+                                .accessibilityIdentifier("outliner.moveUp.\(block.index)")
+
+                                Button {
+                                    _ = viewModel.moveOutlineBlockDown(at: block.index)
+                                } label: {
+                                    Image(systemName: "arrow.down")
+                                }
+                                .buttonStyle(.bordered)
+                                .disabled(block.index >= viewModel.outlineBlocks.count - 1)
+                                .accessibilityLabel(viewModel.a11y(.outlinerMoveDown))
+                                .accessibilityIdentifier("outliner.moveDown.\(block.index)")
+                            }
+
+                            Button {
+                                _ = viewModel.insertOutlineBlockAfter(at: block.index, kind: .bullet, content: "")
+                            } label: {
+                                Image(systemName: "plus")
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityLabel(viewModel.a11y(.outlinerInsertBlock))
+                            .accessibilityIdentifier("outliner.insert.\(block.index)")
+
+                            if !isFrontmatter {
+                                Button {
+                                    _ = viewModel.deleteOutlineBlock(at: block.index)
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .foregroundStyle(viewModel.palette.danger)
+                                }
+                                .buttonStyle(.bordered)
+                                .accessibilityLabel(viewModel.a11y(.outlinerDeleteBlock))
+                                .accessibilityIdentifier("outliner.delete.\(block.index)")
+                            }
+                        }
+                        .font(.caption)
+                    }
+                }
+            }
+        }
+        .padding(.leading, block.indentPoints)
+        .padding(8)
+        .background(isActive ? viewModel.palette.bgElevated : viewModel.palette.bgPane)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    @ViewBuilder
+    private var blockDisplayContent: some View {
+        switch block.kind {
+        case .blank:
+            Spacer().frame(height: 6)
+        case .horizontalRule:
+            Divider().background(viewModel.palette.border)
+        case .codeFence, .frontmatter, .math:
+            Text(block.displayText)
+                .font(.caption.monospaced())
+                .foregroundStyle(isFrontmatter ? viewModel.palette.fgFaint : viewModel.palette.fgMuted)
+        case .heading:
+            Text(inlineAttributedText)
+                .font(headingFont(for: block.headingLevel))
+                .foregroundStyle(viewModel.palette.fg)
+        case .task:
+            Text(inlineAttributedText)
+                .font(.body)
+                .strikethrough(block.isChecked)
+                .foregroundStyle(block.isChecked ? viewModel.palette.fgMuted : viewModel.palette.fg)
+        default:
+            Text(inlineAttributedText)
+                .font(.body)
+                .foregroundStyle(viewModel.palette.fg)
+        }
+    }
+
+    private var inlineAttributedText: AttributedString {
+        var result = AttributedString()
+        if block.isCollapsed {
+            result.append(AttributedString(block.displayText))
+            return result
+        }
+        for span in block.inlineSpans {
+            var segment = AttributedString(span.displayText)
+            switch span.kind {
+            case .bold:
+                segment.inlinePresentationIntent = .stronglyEmphasized
+            case .italic:
+                segment.inlinePresentationIntent = .emphasized
+            case .code:
+                segment.inlinePresentationIntent = .code
+                segment.foregroundColor = viewModel.palette.accent
+            case .wikilink:
+                segment.foregroundColor = viewModel.palette.info
+            case .tag:
+                segment.foregroundColor = viewModel.palette.agent
+            case .link:
+                segment.foregroundColor = span.isSafeUrl ? viewModel.palette.info : viewModel.palette.danger
+            case .blockRef:
+                segment.foregroundColor = viewModel.palette.warning
+            case .text:
+                break
+            }
+            result.append(segment)
+        }
+        return result
+    }
+
+    private func headingFont(for level: Int) -> Font {
+        switch level {
+        case 1: return .title2.weight(.bold)
+        case 2: return .title3.weight(.bold)
+        case 3: return .headline.weight(.semibold)
+        default: return .subheadline.weight(.semibold)
+        }
+    }
+
+    private func spanTint(for span: BrulionInlineSpan) -> Color {
+        switch span.kind {
+        case .wikilink: return viewModel.palette.info
+        case .tag: return viewModel.palette.agent
+        case .link: return span.isSafeUrl ? viewModel.palette.info : viewModel.palette.danger
+        case .blockRef: return viewModel.palette.warning
+        default: return viewModel.palette.fgMuted
+        }
     }
 }
 

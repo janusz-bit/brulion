@@ -2160,6 +2160,483 @@ final class BrulionAppParityTests: XCTestCase {
         XCTAssertEqual(opaque, "Fallback message")
     }
 
+    // MARK: - Wave 1 Parity Tests (Outliner, Editable Bases & Host-Wired PDF)
+
+    func testWave1BlockParserRoundTripsPolishFrontmatterCrlfAndMalformedFences() {
+        // Empty and newline-only documents
+        let emptyDoc = BrulionBlockParser.parse("")
+        XCTAssertTrue(emptyDoc.blocks.isEmpty)
+        XCTAssertEqual(BrulionBlockParser.serialize(emptyDoc), "")
+
+        XCTAssertEqual(BrulionBlockParser.serialize(BrulionBlockParser.parse("\n")), "\n")
+        XCTAssertEqual(BrulionBlockParser.serialize(BrulionBlockParser.parse("\r\n")), "\r\n")
+
+        // Rich LF document covering frontmatter, H1-H6, bullets, ordered, tasks, quote, callout,
+        // code fence, table, math block, horizontal rule, blank lines, and Polish diacritics.
+        let richLf = [
+            "---",
+            "title: Łódź — ąćęłńóśźż",
+            "status: aktywny",
+            "---",
+            "# Nagłówek 1",
+            "## Nagłówek 2",
+            "### Nagłówek 3",
+            "#### Nagłówek 4",
+            "##### Nagłówek 5",
+            "###### Nagłówek 6",
+            "",
+            "- Element główny",
+            "  - Zagnieżdżony element ąćęłńóśźż",
+            "1. Pierwszy krok",
+            "2) Drugi krok",
+            "- [ ] Otwarte zadanie",
+            "- [x] Zamknięte zadanie",
+            "* [X] Wielka litera X",
+            "> Zwykły cytat",
+            "> [!NOTE] Uwaga",
+            "> Kontynuacja uwagi",
+            "```swift",
+            "let x = \"zażółć gęślą jaźń\"",
+            "```",
+            "~~~bash",
+            "echo ok",
+            "~~~",
+            "| Kolumna | Wartość |",
+            "| --- | --- |",
+            "| A | 10 |",
+            "$$",
+            "a^2 + b^2 = c^2",
+            "$$",
+            "---",
+            "Zwykły akapit na końcu.",
+        ].joined(separator: "\n") + "\n"
+
+        let parsedLf = BrulionBlockParser.parse(richLf)
+        XCTAssertEqual(parsedLf.lineEnding, "\n")
+        XCTAssertTrue(parsedLf.endsWithNewline)
+        XCTAssertEqual(parsedLf.blocks.first?.kind, .frontmatter)
+        XCTAssertEqual(parsedLf.firstEditableBodyIndex, 1)
+        XCTAssertEqual(BrulionBlockParser.serialize(parsedLf), richLf)
+
+        let kinds = Set(parsedLf.blocks.map(\.kind))
+        for expectedKind in BrulionBlockKind.allCases {
+            XCTAssertTrue(kinds.contains(expectedKind), "Missing parsed block kind: \(expectedKind.rawValue)")
+        }
+
+        // CRLF round-trip (with and without trailing newline)
+        let crlfNoTrail = "---\r\nkey: wartość\r\n---\r\n# Tytuł\r\n- [ ] Zrobić test\r\n```txt\r\nlinia 1\r\nlinia 2\r\n```"
+        let parsedCrlf = BrulionBlockParser.parse(crlfNoTrail)
+        XCTAssertEqual(parsedCrlf.lineEnding, "\r\n")
+        XCTAssertFalse(parsedCrlf.endsWithNewline)
+        XCTAssertEqual(BrulionBlockParser.serialize(parsedCrlf), crlfNoTrail)
+
+        let crlfTrail = crlfNoTrail + "\r\n"
+        XCTAssertEqual(BrulionBlockParser.serialize(BrulionBlockParser.parse(crlfTrail)), crlfTrail)
+
+        // Unclosed code fence and unclosed math block consume cleanly without crashing or dropping lines.
+        let unclosed = "# Start\n```rust\nfn main() {}\nlet z = \"żółć\";"
+        let parsedUnclosed = BrulionBlockParser.parse(unclosed)
+        XCTAssertEqual(parsedUnclosed.blocks.count, 2)
+        XCTAssertEqual(parsedUnclosed.blocks[1].kind, .codeFence)
+        XCTAssertEqual(BrulionBlockParser.serialize(parsedUnclosed), unclosed)
+
+        let unclosedMath = "$$\nx + y = z"
+        let parsedMath = BrulionBlockParser.parse(unclosedMath)
+        XCTAssertEqual(parsedMath.blocks.count, 1)
+        XCTAssertEqual(parsedMath.blocks[0].kind, .math)
+        XCTAssertEqual(BrulionBlockParser.serialize(parsedMath), unclosedMath)
+    }
+
+    func testWave1InlineSpanParserHandlesWikilinksTagsFormattingLinksAndUnsafeSchemes() {
+        let line = "See [[Projekty/Łódź|Łódź]] and [[Kraków]] `#not-a-tag` #żółć/test foo#mid #123 &#123; **bold** __strong__ *italic* _em_ snake_case [safe](https://example.com) [evil](javascript:alert(1)) [data](data:text/html,hi) [proto](//evil.example/x) ((blk-1)) ^my-id"
+        let spans = BrulionBlockParser.parseInlineSpans(line)
+
+        XCTAssertTrue(spans.contains(where: { $0.kind == .wikilink && $0.target == "Projekty/Łódź" && $0.displayText == "Łódź" }))
+        XCTAssertTrue(spans.contains(where: { $0.kind == .wikilink && $0.target == "Kraków" && $0.displayText == "Kraków" }))
+        XCTAssertTrue(spans.contains(where: { $0.kind == .code && $0.displayText == "#not-a-tag" }))
+        XCTAssertTrue(spans.contains(where: { $0.kind == .tag && $0.target == "żółć/test" }))
+        XCTAssertFalse(spans.contains(where: { $0.kind == .tag && $0.target == "mid" }))
+        XCTAssertFalse(spans.contains(where: { $0.kind == .tag && $0.target == "123" }))
+        XCTAssertTrue(spans.contains(where: { $0.kind == .bold && $0.displayText == "bold" }))
+        XCTAssertTrue(spans.contains(where: { $0.kind == .bold && $0.displayText == "strong" }))
+        XCTAssertTrue(spans.contains(where: { $0.kind == .italic && $0.displayText == "italic" }))
+        XCTAssertTrue(spans.contains(where: { $0.kind == .italic && $0.displayText == "em" }))
+        XCTAssertFalse(spans.contains(where: { $0.kind == .italic && $0.displayText == "case" }))
+        XCTAssertTrue(spans.contains(where: { $0.kind == .link && $0.target == "https://example.com" && $0.isSafeUrl && $0.isClickable }))
+        XCTAssertTrue(spans.contains(where: { $0.kind == .link && $0.target == "javascript:alert(1)" && !$0.isSafeUrl && !$0.isClickable }))
+        XCTAssertTrue(spans.contains(where: { $0.kind == .link && $0.target == "data:text/html,hi" && !$0.isSafeUrl && !$0.isClickable }))
+        XCTAssertTrue(spans.contains(where: { $0.kind == .link && $0.target == "//evil.example/x" && !$0.isSafeUrl && !$0.isClickable }))
+        XCTAssertTrue(spans.contains(where: { $0.kind == .blockRef && $0.target == "blk-1" }))
+        XCTAssertTrue(spans.contains(where: { $0.kind == .blockRef && $0.target == "my-id" }))
+
+        // Unclosed syntax falls back cleanly to literal text without dropping characters.
+        let unclosed = "Prefix [[broken **bold `code"
+        let fallback = BrulionBlockParser.parseInlineSpans(unclosed)
+        XCTAssertEqual(fallback.map(\.rawText).joined(), unclosed)
+        XCTAssertTrue(fallback.allSatisfy { $0.kind == .text })
+
+        // Direct URL safety assertions
+        XCTAssertTrue(BrulionUrlSafety.isSafeLinkUrl("https://brulion.app/docs"))
+        XCTAssertTrue(BrulionUrlSafety.isSafeLinkUrl("mailto:test@example.com"))
+        XCTAssertTrue(BrulionUrlSafety.isSafeLinkUrl("#heading"))
+        XCTAssertFalse(BrulionUrlSafety.isSafeLinkUrl("javascript:void(0)"))
+        XCTAssertFalse(BrulionUrlSafety.isSafeLinkUrl("file:///etc/passwd"))
+        XCTAssertFalse(BrulionUrlSafety.isSafeLinkUrl("vbscript:msgbox(1)"))
+    }
+
+    @MainActor
+    func testWave1OutlinerOperationsFoldTaskToggleIndentMoveAnchorLinksAndLockScrub() throws {
+        let bridge = try BrulionFFIBridge.openMemory()
+        defer { bridge.close() }
+        _ = try bridge.rpc(method: "vault.create", paramsJson: "{\"path\":\"/brulion-apple-wave1-outliner\"}")
+        let noteBody = "---\ntitle: Główna\n---\n# Sekcja\n- [ ] Kupić żółtą kredę\n- Drugi punkt\nZobacz [[Kraków]] i #żółć\n"
+        _ = try bridge.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"Glowna.md\",\"content\":\"\(BrulionFFIBridge.jsonEscape(noteBody))\"}"
+        )
+        _ = try bridge.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"Projekty/Kraków.md\",\"content\":\"# Kraków\\nNotatka docelowa #żółć\\n\"}"
+        )
+
+        let vm = BrulionViewModel(bridge: bridge, autoBootstrap: false)
+        vm.activePageId = "Glowna.md"
+        XCTAssertTrue(vm.reloadActivePageIfClean())
+        vm.refreshMetadata()
+
+        // Outliner mode toggle shares single editorContent buffer and lands after frontmatter.
+        vm.setOutlinerMode(true)
+        XCTAssertTrue(vm.isOutlinerMode)
+        XCTAssertEqual(vm.activeBlockIndex, 1)
+        XCTAssertEqual(vm.outlineBlocks[0].kind, .frontmatter)
+
+        // Fold/unfold heading hides/shows child blocks.
+        let headingId = vm.outlineBlocks[1].id
+        let visibleBeforeFold = vm.visibleOutlineBlocks.count
+        vm.toggleBlockFold(id: headingId)
+        XCTAssertLessThan(vm.visibleOutlineBlocks.count, visibleBeforeFold)
+        vm.toggleBlockFold(id: headingId)
+        XCTAssertEqual(vm.visibleOutlineBlocks.count, visibleBeforeFold)
+
+        // Frontmatter anchor guards: cannot move down, cannot delete, body cannot move above frontmatter.
+        XCTAssertFalse(vm.moveOutlineBlockDown(at: 0))
+        XCTAssertFalse(vm.moveOutlineBlockUp(at: 1))
+        XCTAssertFalse(vm.deleteOutlineBlock(at: 0))
+        XCTAssertEqual(vm.outlineBlocks[0].kind, .frontmatter)
+
+        // Task toggle marks dirty & persists cleanly when persistNow == true.
+        XCTAssertTrue(vm.toggleBlockTask(at: 2, persistNow: true))
+        XCTAssertFalse(vm.isDirty)
+        XCTAssertTrue(vm.editorContent.contains("- [x] Kupić żółtą kredę"))
+        let readAfterToggle = try bridge.rpc(method: "page.read", paramsJson: "{\"pageId\":\"Glowna.md\"}")
+        XCTAssertTrue(readAfterToggle.contains("- [x] Kupić żółtą kredę"))
+
+        // Indent / outdent / move up / move down
+        XCTAssertTrue(vm.indentOutlineBlock(at: 3))
+        XCTAssertTrue(vm.editorContent.contains("  - Drugi punkt"))
+        XCTAssertTrue(vm.outdentOutlineBlock(at: 3))
+        XCTAssertTrue(vm.moveOutlineBlockUp(at: 3))
+        XCTAssertEqual(vm.outlineBlocks[2].content, "Drugi punkt")
+        XCTAssertTrue(vm.moveOutlineBlockDown(at: 2))
+        XCTAssertEqual(vm.outlineBlocks[3].content, "Drugi punkt")
+
+        // Edit / save / insert / delete
+        vm.beginEditingBlock(at: 3)
+        XCTAssertEqual(vm.editingBlockIndex, 3)
+        vm.blockEditDraft = "Zmieniony punkt ąćęłńóśźż"
+        XCTAssertTrue(vm.commitBlockEdit())
+        XCTAssertTrue(vm.editorContent.contains("Zmieniony punkt ąćęłńóśźż"))
+        XCTAssertTrue(vm.insertOutlineBlockAfter(at: 3, kind: .bullet, content: "Nowy wiersz"))
+        XCTAssertTrue(vm.editorContent.contains("- Nowy wiersz"))
+        XCTAssertTrue(vm.deleteOutlineBlock(at: 4))
+        XCTAssertFalse(vm.editorContent.contains("- Nowy wiersz"))
+
+        // Clickable wikilink resolves basename against vault tree; traversal fails closed.
+        let unsafeLink = BrulionInlineSpan(id: "u1", kind: .link, rawText: "[x](javascript:alert(1))", displayText: "x", target: "javascript:alert(1)", isSafeUrl: false)
+        XCTAssertFalse(vm.activateInlineSpan(unsafeLink))
+        XCTAssertNotNil(vm.outlinerStatusError)
+
+        let traversalWiki = BrulionInlineSpan(id: "w0", kind: .wikilink, rawText: "[[../escape]]", displayText: "escape", target: "../escape")
+        XCTAssertFalse(vm.activateInlineSpan(traversalWiki))
+        XCTAssertEqual(vm.outlinerStatusError, vm.a11y(.outlinerInvalidWikilink))
+
+        let validWiki = BrulionInlineSpan(id: "w1", kind: .wikilink, rawText: "[[Kraków]]", displayText: "Kraków", target: "Kraków")
+        XCTAssertTrue(vm.activateInlineSpan(validWiki))
+        XCTAssertEqual(vm.activePageId, "Projekty/Kraków.md")
+
+        let tagSpan = BrulionInlineSpan(id: "t1", kind: .tag, rawText: "#żółć", displayText: "#żółć", target: "żółć")
+        XCTAssertTrue(vm.activateInlineSpan(tagSpan))
+        XCTAssertEqual(vm.selectedDestination, .search)
+        XCTAssertEqual(vm.searchQuery, "#żółć")
+
+        // App Lock scrubs outline blocks, edit drafts, and folded state; refuses mutations while locked.
+        vm.openNote(path: "Glowna.md")
+        vm.beginEditingBlock(at: 2)
+        vm.toggleBlockFold(id: vm.outlineBlocks[1].id)
+        vm.lockApp()
+        XCTAssertTrue(vm.outlineBlocks.isEmpty)
+        XCTAssertTrue(vm.visibleOutlineBlocks.isEmpty)
+        XCTAssertNil(vm.editingBlockIndex)
+        XCTAssertEqual(vm.blockEditDraft, "")
+        XCTAssertTrue(vm.collapsedBlockIds.isEmpty)
+        XCTAssertFalse(vm.toggleBlockTask(at: 2))
+        vm.unlockApp()
+    }
+
+    @MainActor
+    func testWave1EditableBasesFilterSortAddEditDeleteGuardsAndFailedSavePreservesDirty() throws {
+        let bridge = try BrulionFFIBridge.openMemory()
+        defer { bridge.close() }
+        _ = try bridge.rpc(method: "vault.create", paramsJson: "{\"path\":\"/brulion-apple-wave1-bases\"}")
+        _ = try bridge.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"Zadania/A.md\",\"content\":\"---\\nstatus: todo\\npriority: 10\\n---\\n# A\\n\"}"
+        )
+        _ = try bridge.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"Zadania/B.md\",\"content\":\"---\\nstatus: done\\npriority: 2\\n---\\n# B\\n\"}"
+        )
+        _ = try bridge.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"Zadania/C.md\",\"content\":\"---\\nstatus: todo\\npriority: 1\\n---\\n# C\\n\"}"
+        )
+        let baseYaml = "views:\n  - type: table\n    name: Tabela\n    order:\n      - file.name\n      - status\n      - priority\n"
+        let saveBaseResp = try bridge.rpc(
+            method: "bases.save",
+            paramsJson: "{\"path\":\"zadania.base\",\"yaml\":\"\(BrulionFFIBridge.jsonEscape(baseYaml))\"}"
+        )
+        let initialHash = try extractJsonStringField(saveBaseResp, key: "hash")
+
+        let vm = BrulionViewModel(bridge: bridge, autoBootstrap: false)
+        vm.loadDestinationData(.bases)
+        vm.selectBase(path: "zadania.base")
+        vm.baseSourceYaml = baseYaml
+        vm.baseExpectedHash = initialHash
+        XCTAssertEqual(vm.baseEditableRows.count, 3)
+
+        // Verify Blood normalizes YAML property names to `note.*` and strips `note.` on save.
+        XCTAssertEqual(BrulionBaseYamlHelper.propertyKey(forColumnId: "note.status"), "status")
+        XCTAssertEqual(BrulionBaseYamlHelper.propertyKey(forColumnId: "priority"), "priority")
+        XCTAssertTrue(BrulionBaseYamlHelper.isReadOnlyColumn(id: "formula.total", isFormula: false))
+        XCTAssertTrue(BrulionBaseYamlHelper.isReadOnlyColumn(id: "file", isFormula: false))
+        let statusColId = vm.activeBaseResult?.columns.first(where: { $0.id.lowercased().hasSuffix("status") })?.id ?? "note.status"
+        let priorityColId = vm.activeBaseResult?.columns.first(where: { $0.id.lowercased().hasSuffix("priority") })?.id ?? "note.priority"
+
+        // Filter (case-insensitive)
+        vm.setBaseFilter("DONE")
+        XCTAssertEqual(vm.filteredAndSortedBaseRows.map(\.path), ["Zadania/B.md"])
+        vm.setBaseFilter("")
+
+        // Numeric-aware sort: asc (1, 2, 10) -> desc (10, 2, 1) -> none
+        vm.cycleBaseSort(columnId: priorityColId)
+        XCTAssertEqual(vm.baseSortDirection, .asc)
+        XCTAssertEqual(vm.filteredAndSortedBaseRows.map(\.path), ["Zadania/C.md", "Zadania/B.md", "Zadania/A.md"])
+        vm.cycleBaseSort(columnId: priorityColId)
+        XCTAssertEqual(vm.baseSortDirection, .desc)
+        XCTAssertEqual(vm.filteredAndSortedBaseRows.map(\.path), ["Zadania/A.md", "Zadania/B.md", "Zadania/C.md"])
+        vm.cycleBaseSort(columnId: priorityColId)
+        XCTAssertEqual(vm.baseSortDirection, .none)
+
+        // Add row guards: traversal rejected, case-insensitive duplicate rejected, valid Polish path accepted.
+        XCTAssertFalse(vm.addBaseRow(path: "../escape.md"))
+        XCTAssertNotNil(vm.baseSaveError)
+        XCTAssertFalse(vm.addBaseRow(path: "zadania/a.md"))
+        XCTAssertEqual(vm.baseSaveError, vm.a11y(.basesDuplicateRowPath))
+        XCTAssertTrue(vm.addBaseRow(path: "Zadania/Łódź"))
+        XCTAssertTrue(vm.isBaseDirty)
+        XCTAssertTrue(vm.baseEditableRows.contains(where: { $0.path == "Zadania/Łódź.md" }))
+
+        // Read-only column guard (`file.*` and formula)
+        XCTAssertFalse(vm.updateBaseCell(rowPath: "Zadania/A.md", columnId: "file.name", value: "Hack"))
+        XCTAssertFalse(vm.updateBaseCell(rowPath: "Zadania/A.md", columnId: "file.path", value: "Hack"))
+        XCTAssertFalse(vm.updateBaseCell(rowPath: "Zadania/A.md", columnId: "formula.total", value: "99"))
+        XCTAssertTrue(BrulionBaseYamlHelper.isReadOnlyColumn(id: "calc.total", isFormula: true))
+
+        // Delete row + Discard restores exact pre-edit rows.
+        vm.deleteBaseRow(path: "Zadania/C.md")
+        vm.discardBaseEdits()
+        XCTAssertFalse(vm.isBaseDirty)
+        XCTAssertEqual(vm.baseEditableRows.count, 3)
+
+        // Valid cell edit + save persists to Blood backend (writing `status: doing`, NOT `note.status: doing`).
+        XCTAssertTrue(vm.updateBaseCell(rowPath: "Zadania/A.md", columnId: statusColId, value: "doing"))
+        XCTAssertTrue(vm.isBaseDirty)
+        XCTAssertTrue(vm.saveBaseChanges())
+        XCTAssertFalse(vm.isBaseDirty)
+        XCTAssertNil(vm.baseSaveError)
+        let readA = try bridge.rpc(method: "page.read", paramsJson: "{\"pageId\":\"Zadania/A.md\"}")
+        XCTAssertTrue(readA.contains("status: doing"), "Expected updated status property in Zadania/A.md, got: \(readA)")
+        XCTAssertFalse(readA.contains("note.status:"), "note. prefix must be stripped before writing frontmatter: \(readA)")
+
+        // Failed CAS save (`expectedValue` mismatch from external edit) MUST preserve dirty state & error!
+        XCTAssertTrue(vm.updateBaseCell(rowPath: "Zadania/A.md", columnId: statusColId, value: "review"))
+        _ = try bridge.rpc(
+            method: "page.write",
+            paramsJson: "{\"pageId\":\"Zadania/A.md\",\"content\":\"---\\nstatus: external_change\\npriority: 10\\n---\\n# A\\n\"}"
+        )
+        XCTAssertFalse(vm.saveBaseChanges())
+        XCTAssertTrue(vm.isBaseDirty, "Failed bases.saveCells must preserve isBaseDirty == true")
+        XCTAssertNotNil(vm.baseSaveError, "Failed bases.saveCells must surface backend error")
+        XCTAssertEqual(vm.basePendingCellEdits["Zadania/A.md"]?[statusColId]?.newValue, "review")
+
+        // Stale expectedHash on bases.save also fails closed while preserving dirty state.
+        vm.discardBaseEdits()
+        XCTAssertTrue(vm.updateBaseCell(rowPath: "Zadania/B.md", columnId: statusColId, value: "archived"))
+        vm.baseExpectedHash = "0000000000000000"
+        XCTAssertFalse(vm.saveBaseChanges(saveSchemaYaml: true))
+        XCTAssertTrue(vm.isBaseDirty, "Failed bases.save CAS must preserve isBaseDirty == true")
+        XCTAssertNotNil(vm.baseSaveError)
+    }
+
+    @MainActor
+    func testWave1PdfHostEffectVaultJailPngValidationHonestErrorsAndLockClear() throws {
+        // Real 1x1 PNG (#ff7a66) generated with valid signature, IHDR, IDAT, and IEND CRCs.
+        let validPngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4X5UGAARbAeAdPHK0AAAAAElFTkSuQmCC"
+        let fakePdfBase64 = Data("%PDF-1.4\n%%EOF\n".utf8).base64EncodedString()
+
+        // 1. Direct PNG signature validator checks
+        XCTAssertNotNil(BrulionPngValidator.decodeAndValidatePng(base64: validPngBase64))
+        XCTAssertNil(BrulionPngValidator.decodeAndValidatePng(base64: ""))
+        XCTAssertNil(BrulionPngValidator.decodeAndValidatePng(base64: "not-valid-base64!!!"))
+        XCTAssertNil(BrulionPngValidator.decodeAndValidatePng(base64: Data("NOT_A_PNG_AT_ALL_01234567890123456789".utf8).base64EncodedString()))
+        // Spoofed 8-byte signature with bogus IHDR chunk
+        var spoofedBytes = BrulionPngValidator.pngSignature
+        spoofedBytes.append(contentsOf: [UInt8](repeating: 0, count: 32))
+        XCTAssertNil(BrulionPngValidator.decodeAndValidatePng(base64: Data(spoofedBytes).base64EncodedString()))
+
+        // 2. Unattached router fails closed honestly with localized codec-required message.
+        let unattachedVm = BrulionViewModel(bridge: nil, hybridRouter: nil, autoBootstrap: false)
+        let unattachedOutcome = unattachedVm.renderPdfPage(path: "Docs/Report.pdf", page: 0, pdfBase64: fakePdfBase64)
+        XCTAssertFalse(unattachedOutcome.isSuccess)
+        XCTAssertNil(unattachedVm.pdfRenderedPage)
+        XCTAssertEqual(unattachedVm.pdfRenderError, unattachedVm.a11y(.pdfErrorCodecRequired))
+
+        // 3. Vault-jail rejects traversal & absolute paths.
+        XCTAssertFalse(unattachedVm.renderPdfPage(path: "../secret.pdf", pdfBase64: fakePdfBase64).isSuccess)
+        XCTAssertEqual(unattachedVm.pdfRenderError, unattachedVm.a11y(.pdfErrorInvalidPath))
+        XCTAssertFalse(unattachedVm.renderPdfPage(path: "/etc/passwd", pdfBase64: fakePdfBase64).isSuccess)
+        XCTAssertEqual(unattachedVm.pdfRenderError, unattachedVm.a11y(.pdfErrorInvalidPath))
+
+        // 4. Mocked host_pdf_codec_required executor verifying invocation, valid PNG, spoofed PNG,
+        //    unavailable renderer, zoom/page clamping, path-change clear, and App Lock clear.
+        var capturedCalls: [(kind: String, payload: String)] = []
+        var nextResponse = BrulionRpcResponse(
+            status: .ok,
+            json: "{\"renderer\":\"pdftoppm\",\"page\":1,\"dpi\":150,\"width\":1,\"height\":1,\"byteLen\":69,\"pngBase64\":\"\(validPngBase64)\"}"
+        )
+
+        let vm = BrulionViewModel(
+            bridge: nil,
+            hybridRouter: nil,
+            autoBootstrap: false,
+            hostEffectHandler: { kind, payload in
+                capturedCalls.append((kind: kind, payload: payload))
+                return nextResponse
+            }
+        )
+        vm.pdfPageCount = 2
+
+        let okOutcome = vm.renderPdfPage(path: "Docs/Łódź.pdf", page: 0, pdfBase64: fakePdfBase64)
+        XCTAssertTrue(okOutcome.isSuccess)
+        XCTAssertEqual(capturedCalls.last?.kind, "host_pdf_codec_required")
+        XCTAssertTrue(capturedCalls.last?.payload.contains("\"op\":\"pdf_render_page\"") == true)
+        XCTAssertNotNil(vm.pdfRenderedPage)
+        XCTAssertEqual(vm.pdfRenderedPage?.width, 1)
+        XCTAssertEqual(vm.pdfRenderedPage?.height, 1)
+        XCTAssertEqual(vm.pdfRenderedPage?.page, 1)
+        XCTAssertNil(vm.pdfRenderError)
+
+        // Page clamping & zoom clamping
+        _ = vm.pdfNextPage(path: "Docs/Łódź.pdf", pdfBase64: fakePdfBase64)
+        XCTAssertEqual(vm.pdfPageIndex, 1)
+        _ = vm.pdfNextPage(path: "Docs/Łódź.pdf", pdfBase64: fakePdfBase64)
+        XCTAssertEqual(vm.pdfPageIndex, 1)
+        _ = vm.pdfPrevPage(path: "Docs/Łódź.pdf", pdfBase64: fakePdfBase64)
+        XCTAssertEqual(vm.pdfPageIndex, 0)
+        _ = vm.pdfZoomIn(path: "Docs/Łódź.pdf", pdfBase64: fakePdfBase64)
+        XCTAssertEqual(vm.pdfZoomPercent, 125)
+        _ = vm.pdfZoomOut(path: "Docs/Łódź.pdf", pdfBase64: fakePdfBase64)
+        XCTAssertEqual(vm.pdfZoomPercent, 100)
+
+        // Spoofed non-PNG response must fail closed and clear stale image.
+        let spoofedB64 = Data("spoofed-not-png-bytes-at-all-0123456789".utf8).base64EncodedString()
+        nextResponse = BrulionRpcResponse(
+            status: .ok,
+            json: "{\"renderer\":\"pdftoppm\",\"page\":1,\"dpi\":150,\"width\":1,\"height\":1,\"pngBase64\":\"\(spoofedB64)\"}"
+        )
+        let spoofOutcome = vm.renderPdfPage(path: "Docs/Łódź.pdf", page: 0, pdfBase64: fakePdfBase64)
+        XCTAssertFalse(spoofOutcome.isSuccess)
+        XCTAssertNil(vm.pdfRenderedPage, "Spoofed non-PNG output must clear stale rendered image")
+        XCTAssertEqual(vm.pdfRenderError, vm.a11y(.pdfErrorInvalidPng))
+
+        // Unavailable renderer binary surfaces honest EN/PL/DE error.
+        nextResponse = BrulionRpcResponse(
+            status: .rpcError,
+            json: "{\"ok\":false,\"code\":\"host_pdf_renderer_unavailable\",\"message\":\"pdftoppm missing\"}"
+        )
+        let unavailOutcome = vm.renderPdfPage(path: "Docs/Łódź.pdf", page: 0, pdfBase64: fakePdfBase64)
+        XCTAssertFalse(unavailOutcome.isSuccess)
+        XCTAssertNil(vm.pdfRenderedPage)
+        XCTAssertEqual(vm.pdfRenderError, vm.a11y(.pdfErrorRendererUnavailable))
+
+        // Re-render valid, then verify path change clears stale image immediately.
+        nextResponse = BrulionRpcResponse(
+            status: .ok,
+            json: "{\"renderer\":\"mutool\",\"page\":1,\"dpi\":150,\"width\":1,\"height\":1,\"pngBase64\":\"\(validPngBase64)\"}"
+        )
+        XCTAssertTrue(vm.renderPdfPage(path: "Docs/Łódź.pdf", page: 0, pdfBase64: fakePdfBase64).isSuccess)
+        XCTAssertNotNil(vm.pdfRenderedPage)
+        vm.setPdfDocumentPath("Docs/Other.pdf")
+        XCTAssertNil(vm.pdfRenderedPage, "Changing PDF path must clear stale rendered page")
+
+        // Re-render valid, then verify App Lock clears stale image and blocks rendering.
+        XCTAssertTrue(vm.renderPdfPage(path: "Docs/Other.pdf", page: 0, pdfBase64: fakePdfBase64).isSuccess)
+        XCTAssertNotNil(vm.pdfRenderedPage)
+        vm.lockApp()
+        XCTAssertNil(vm.pdfRenderedPage, "App Lock must clear rendered PDF preview")
+        XCTAssertFalse(vm.renderPdfPage(path: "Docs/Other.pdf", page: 0, pdfBase64: fakePdfBase64).isSuccess)
+        XCTAssertEqual(vm.pdfRenderError, vm.a11y(.pdfErrorAppLocked))
+    }
+
+    func testWave1TrilingualAccessibilityLabelsAndPolishDiacritics() {
+        let wave1Keys: [BrulionA11yString] = [
+            .editorModeSource, .editorModeOutliner, .editorModeToggle,
+            .outlinerEmptyNote, .outlinerFoldBlock, .outlinerUnfoldBlock,
+            .outlinerToggleTask, .outlinerIndentBlock, .outlinerOutdentBlock,
+            .outlinerMoveUp, .outlinerMoveDown, .outlinerEditBlock,
+            .outlinerSaveBlock, .outlinerCancelEdit, .outlinerInsertBlock,
+            .outlinerDeleteBlock, .outlinerBlockEditor, .outlinerFrontmatterLocked,
+            .outlinerUnsafeUrlBlocked, .outlinerInvalidWikilink, .outlinerLockedRedacted,
+            .basesFilterField, .basesSortAsc, .basesSortDesc, .basesSortNone,
+            .basesNewRowField, .basesAddRowButton, .basesDeleteRowButton,
+            .basesSaveButton, .basesDiscardButton, .basesUnsavedBadge,
+            .basesReadOnlyBadge, .basesCellLabel, .basesInvalidRowPath,
+            .basesDuplicateRowPath, .basesSaveFailed,
+            .pdfZoomOutButton, .pdfZoomInButton, .pdfZoomLabel, .pdfRenderedPreview,
+            .pdfErrorCodecRequired, .pdfErrorRendererUnavailable, .pdfErrorInvalidPng,
+            .pdfErrorInvalidPath, .pdfErrorNotFound, .pdfErrorInvalidPdf,
+            .pdfErrorAppLocked, .pdfRenderedOk,
+        ]
+        var polishCombined = ""
+        for locale in BrulionLocale.allCases {
+            for key in wave1Keys {
+                let text = key.localized(for: locale)
+                XCTAssertFalse(text.isEmpty, "Empty text for \(key.rawValue) (\(locale.rawValue))")
+                XCTAssertNotEqual(text, key.rawValue, "Raw key leak for \(key.rawValue) (\(locale.rawValue))")
+                XCTAssertFalse(text.contains("{"), "Unresolved placeholder in \(key.rawValue) (\(locale.rawValue))")
+                if locale == .pl {
+                    polishCombined.append(text.lowercased())
+                }
+            }
+        }
+        for diacritic in ["ą", "ć", "ę", "ł", "ń", "ó", "ś", "ź", "ż"] {
+            XCTAssertTrue(
+                polishCombined.contains(diacritic),
+                "Wave 1 Polish strings missing diacritic '\(diacritic)'"
+            )
+        }
+    }
+
     // MARK: - JSON test helpers
 
     private func extractJsonStringField(_ json: String, key: String) throws -> String {
