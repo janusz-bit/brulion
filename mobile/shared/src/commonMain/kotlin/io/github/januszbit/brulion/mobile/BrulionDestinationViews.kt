@@ -138,7 +138,7 @@ internal fun CanonicalDomainDestinationView(
                             buttonLabel = BrulionMobileI18n.t(loc, "dest.pdf_inspect"),
                             onSubmit = { controller.refreshDestinationData(MobileDestination.Pdf) },
                         )
-                        PdfDomainContent(state = state)
+                        PdfDomainContent(state = state, controller = controller)
                         ActionCard(
                             title = BrulionMobileI18n.t(loc, "dest.pdf_render_title"),
                             description = BrulionMobileI18n.t(loc, "dest.pdf_render_desc"),

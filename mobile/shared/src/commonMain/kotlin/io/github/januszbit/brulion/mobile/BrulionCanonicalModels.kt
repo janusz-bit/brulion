@@ -186,6 +186,7 @@ data class BaseListItem(
 data class BaseColumnItem(
     val key: String,
     val label: String,
+    val readOnly: Boolean = false,
 )
 
 data class BaseRowItem(
@@ -197,6 +198,8 @@ data class BaseEvaluationItem(
     val path: String,
     val columns: List<BaseColumnItem>,
     val rows: List<BaseRowItem>,
+    val hash: String = "",
+    val rawYaml: String = "",
 )
 
 data class AttachmentItem(
@@ -609,18 +612,33 @@ object BrulionDomainDecoders {
 
     fun decodeBaseEvaluation(path: String, raw: String): BaseEvaluationItem? {
         val obj = unwrapObject(raw) ?: return null
-        val columns = obj.arr("columns").mapNotNull { entry ->
+        val hash = obj.str("hash").orEmpty()
+        val rawYaml = obj.str("yaml").orEmpty()
+        val evalObj = obj.obj("result") ?: obj
+        val columns = evalObj.arr("columns").mapNotNull { entry ->
             when (entry) {
                 is BrulionJsonValue.Obj -> {
                     val key = entry.str("key", "id", "property", "name")?.trim().orEmpty()
                     if (key.isEmpty()) return@mapNotNull null
-                    BaseColumnItem(key = key, label = entry.str("label", "name", "display_name", "displayName")?.ifBlank { key } ?: key)
+                    val colType = entry.str("type", "kind").orEmpty().lowercase()
+                    val isReadOnly = (entry.bool("readOnly", "read_only") == true) ||
+                        key.startsWith("file.", ignoreCase = true) ||
+                        key.startsWith("formula.", ignoreCase = true) ||
+                        colType == "formula"
+                    BaseColumnItem(
+                        key = key,
+                        label = entry.str("label", "name", "display_name", "displayName")?.ifBlank { key } ?: key,
+                        readOnly = isReadOnly,
+                    )
                 }
-                is BrulionJsonValue.Str -> entry.value.trim().takeIf { it.isNotEmpty() }?.let { BaseColumnItem(it, it) }
+                is BrulionJsonValue.Str -> entry.value.trim().takeIf { it.isNotEmpty() }?.let {
+                    val isReadOnly = it.startsWith("file.", ignoreCase = true) || it.startsWith("formula.", ignoreCase = true)
+                    BaseColumnItem(it, it, readOnly = isReadOnly)
+                }
                 else -> null
             }
         }
-        val rows = obj.arr("rows").mapNotNull { entry ->
+        val rows = evalObj.arr("rows").mapNotNull { entry ->
             val r = entry as? BrulionJsonValue.Obj ?: return@mapNotNull null
             val rowPath = r.str("path", "page_path", "pagePath", "id").orEmpty()
             val cells = r.arr("cells").mapNotNull { c ->
@@ -636,7 +654,7 @@ object BrulionDomainDecoders {
             }
             BaseRowItem(path = rowPath, cells = cells)
         }
-        return BaseEvaluationItem(path = path, columns = columns, rows = rows)
+        return BaseEvaluationItem(path = path, columns = columns, rows = rows, hash = hash, rawYaml = rawYaml)
     }
 
     fun decodeAttachments(raw: String): List<AttachmentItem> =

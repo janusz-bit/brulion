@@ -1,5 +1,6 @@
 package io.github.januszbit.brulion.mobile
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,11 +19,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -587,6 +590,7 @@ internal fun CanvasDomainContent(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BasesDomainContent(
     controller: BrulionMobileController,
@@ -630,46 +634,237 @@ internal fun BasesDomainContent(
         return
     }
 
+    val visibleRows = controller.visibleBaseRows()
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
             .background(p.layer2)
             .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             DomainBadge("${BrulionMobileI18n.t(loc, "bases.columns")}: ${eval.columns.size}", p.violetTint, p.violet)
-            DomainBadge("${BrulionMobileI18n.t(loc, "bases.rows")}: ${eval.rows.size}", p.greenTint, p.green)
+            DomainBadge("${BrulionMobileI18n.t(loc, "bases.rows")}: ${visibleRows.size}", p.greenTint, p.green)
+            if (state.baseDirty) {
+                Box(modifier = Modifier.testTag("bases-dirty-badge")) {
+                    DomainBadge(BrulionMobileI18n.t(loc, "bases.dirty"), p.amberTint, p.amber)
+                }
+            }
         }
+
+        if (state.baseSaveError.isNotBlank()) {
+            Box(modifier = Modifier.testTag("bases-save-error")) {
+                DomainErrorCard(state.baseSaveError)
+            }
+        }
+        if (state.baseSaveNotice.isNotBlank()) {
+            Text(
+                text = state.baseSaveNotice,
+                color = p.green,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier
+                    .testTag("bases-save-notice")
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+
+        // Filter input
+        DomainTextField(
+            value = state.baseFilterQuery,
+            onValueChange = controller::updateBaseFilterQuery,
+            placeholder = BrulionMobileI18n.t(loc, "bases.filter_placeholder"),
+            accessibilityLabel = BrulionMobileI18n.t(loc, "bases.filter_placeholder"),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("bases-filter-input"),
+        )
+
+        // Sortable column header chips
+        if (eval.columns.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                eval.columns.forEach { col ->
+                    val isSorted = state.baseSortColumn == col.key
+                    val arrow = when {
+                        !isSorted -> ""
+                        state.baseSortAscending -> " ↑"
+                        else -> " ↓"
+                    }
+                    val sortA11y = if (isSorted && state.baseSortAscending) {
+                        "${col.label}, ${BrulionMobileI18n.t(loc, "bases.sort_asc")}"
+                    } else if (isSorted) {
+                        "${col.label}, ${BrulionMobileI18n.t(loc, "bases.sort_desc")}"
+                    } else {
+                        col.label
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(BrulionMobileMetrics.RadiusSm),
+                        color = if (isSorted) p.coralTint else p.layer3,
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
+                            .testTag("bases-sort-${col.key}")
+                            .semantics {
+                                selected = isSorted
+                                contentDescription = sortA11y
+                            }
+                            .clickable(role = Role.Button) { controller.toggleBaseSort(col.key) },
+                    ) {
+                        Box(Modifier.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "${col.label}$arrow",
+                                color = if (isSorted) p.coralText else p.inkMuted,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Save / discard controls
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CompactActionButton(
+                label = BrulionMobileI18n.t(loc, if (state.baseSaving) "bases.saving" else "bases.save"),
+                primary = state.baseDirty,
+                modifier = Modifier.testTag("bases-save-btn"),
+            ) {
+                controller.saveBaseChanges()
+            }
+            if (state.baseDirty) {
+                CompactActionButton(
+                    label = BrulionMobileI18n.t(loc, "bases.discard_edits"),
+                    primary = false,
+                    modifier = Modifier.testTag("bases-discard-btn"),
+                ) {
+                    controller.discardBaseEdits()
+                }
+            }
+        }
+
         val labelByKey = eval.columns.associate { it.key to it.label }
-        if (eval.rows.isEmpty()) {
+        val colByKey = eval.columns.associateBy { it.key }
+        if (visibleRows.isEmpty()) {
             Text(BrulionMobileI18n.t(loc, "common.no_data"), color = p.inkMuted, style = MaterialTheme.typography.bodyMedium)
         } else {
-            eval.rows.forEach { row ->
+            visibleRows.forEachIndexed { rowIdx, row ->
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusSm))
                         .background(p.layer3)
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                        .padding(10.dp)
+                        .testTag("bases-row-$rowIdx"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (row.path.isNotBlank()) {
-                        Text(
-                            BrulionFormatters.fileDisplayName(row.path),
-                            color = p.linkBlue,
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.clickable(role = Role.Button) { controller.openPage(row.path) },
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (row.path.isNotBlank()) {
+                            Text(
+                                BrulionFormatters.fileDisplayName(row.path),
+                                color = p.linkBlue,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable(role = Role.Button) { controller.openPage(row.path) },
+                            )
+                        } else {
+                            Box(Modifier.weight(1f))
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(BrulionMobileMetrics.RadiusSm),
+                            color = p.crimsonTint,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
+                                .testTag("bases-delete-row-$rowIdx")
+                                .semantics {
+                                    contentDescription = "${BrulionMobileI18n.t(loc, "bases.delete_row")}: ${row.path}"
+                                }
+                                .clickable(role = Role.Button) { controller.deleteBaseRow(row.path) },
+                        ) {
+                            Box(Modifier.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+                                Text(
+                                    BrulionMobileI18n.t(loc, "bases.delete_row"),
+                                    color = p.crimsonText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
                     }
-                    row.cells.forEach { (k, v) ->
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(labelByKey[k] ?: k, color = p.inkMuted, style = MaterialTheme.typography.labelSmall)
-                            Text(v, color = p.ink, style = MaterialTheme.typography.bodyMedium)
+                    val renderedKeys = if (eval.columns.isNotEmpty()) eval.columns.map { it.key } else row.cells.map { it.first }
+                    val cellMap = row.cells.toMap()
+                    renderedKeys.forEach { k ->
+                        val v = cellMap[k].orEmpty()
+                        val colMeta = colByKey[k]
+                        val colLabel = labelByKey[k] ?: k
+                        val isReadOnly = colMeta?.readOnly == true ||
+                            k.startsWith("file.", ignoreCase = true) ||
+                            k.startsWith("formula.", ignoreCase = true)
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = colLabel,
+                                color = p.inkMuted,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                            if (isReadOnly) {
+                                Text(
+                                    text = v.ifBlank { "—" },
+                                    color = p.inkFaint,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.testTag("bases-cell-ro-$rowIdx-$k"),
+                                )
+                            } else {
+                                DomainTextField(
+                                    value = v,
+                                    onValueChange = { updated -> controller.editBaseCell(row.path, k, updated) },
+                                    placeholder = colLabel,
+                                    accessibilityLabel = "${BrulionFormatters.fileDisplayName(row.path)} $colLabel: $v",
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("bases-cell-$rowIdx-$k"),
+                                )
+                            }
                         }
                     }
                 }
+            }
+        }
+
+        // Add row input + button
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            DomainTextField(
+                value = state.baseNewRowPathInput,
+                onValueChange = controller::updateBaseNewRowPathInput,
+                placeholder = BrulionMobileI18n.t(loc, "bases.add_row_placeholder"),
+                accessibilityLabel = BrulionMobileI18n.t(loc, "bases.add_row_placeholder"),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("bases-add-row-input"),
+            )
+            CompactActionButton(
+                label = BrulionMobileI18n.t(loc, "bases.add_row"),
+                primary = false,
+                modifier = Modifier.testTag("bases-add-row-btn"),
+            ) {
+                controller.addBaseRow()
             }
         }
     }
@@ -975,6 +1170,7 @@ private fun ExtensionCard(
 @Composable
 internal fun PdfDomainContent(
     state: MobileUiState,
+    controller: BrulionMobileController? = null,
 ) {
     val p = LocalBrulionPalette.current
     val loc = state.locale
@@ -982,34 +1178,172 @@ internal fun PdfDomainContent(
     state.domainErrors["pdf"]?.let { DomainErrorCard(it) }
     val info = state.pdfInfo
     if (info == null || (info.path.isBlank() && state.pdfViewerPath.isBlank() && info.annotationCount == 0)) {
-        DomainEmptyCard(BrulionMobileI18n.t(loc, "pdf.empty"))
-        return
+        if (state.pdfViewerPath.isBlank()) {
+            DomainEmptyCard(BrulionMobileI18n.t(loc, "pdf.empty"))
+            return
+        }
     }
+
+    if (info != null) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
+                .background(p.layer2)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = BrulionFormatters.fileDisplayName(info.path.ifBlank { state.pdfViewerPath })
+                    .ifBlank { BrulionMobileI18n.t(loc, "nav.pdf") },
+                color = p.ink,
+                style = MaterialTheme.typography.titleMedium,
+            )
+            if (info.path.isNotBlank()) {
+                Text(info.path, color = p.inkFaint, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                DomainBadge("${BrulionMobileI18n.t(loc, "pdf.annotations")}: ${info.annotationCount}", p.violetTint, p.violet)
+                info.pageCount?.let { pages ->
+                    DomainBadge("${BrulionMobileI18n.t(loc, "pdf.pages")}: $pages", p.layer3, p.inkMuted)
+                }
+                info.sizeBytes?.let { sz ->
+                    DomainBadge("${BrulionMobileI18n.t(loc, "pdf.file_size")}: ${BrulionFormatters.byteSize(sz)}", p.layer3, p.linkBlue)
+                }
+            }
+        }
+    }
+
+    // Host-wired PDF rendering controls (prev/next page, zoom, render via host_pdf_codec_required)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
             .background(p.layer2)
             .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = BrulionFormatters.fileDisplayName(info.path.ifBlank { state.pdfViewerPath })
-                .ifBlank { BrulionMobileI18n.t(loc, "nav.pdf") },
-            color = p.ink,
-            style = MaterialTheme.typography.titleMedium,
-        )
-        if (info.path.isNotBlank()) {
-            Text(info.path, color = p.inkFaint, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val pageLabel = buildString {
+            append(BrulionMobileI18n.t(loc, "pdf.page_indicator"))
+            append(' ')
+            append(state.pdfCurrentPage)
+            info?.pageCount?.takeIf { it > 0 }?.let { total ->
+                append(" / ")
+                append(total)
+            }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            DomainBadge("${BrulionMobileI18n.t(loc, "pdf.annotations")}: ${info.annotationCount}", p.violetTint, p.violet)
-            info.pageCount?.let { pages ->
-                DomainBadge("${BrulionMobileI18n.t(loc, "pdf.pages")}: $pages", p.layer3, p.inkMuted)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CompactActionButton(
+                label = BrulionMobileI18n.t(loc, "pdf.prev_page"),
+                primary = false,
+                modifier = Modifier.testTag("pdf-prev-page-btn"),
+            ) {
+                controller?.pdfPrevPage()
             }
-            info.sizeBytes?.let { sz ->
-                DomainBadge("${BrulionMobileI18n.t(loc, "pdf.file_size")}: ${BrulionFormatters.byteSize(sz)}", p.layer3, p.linkBlue)
+            Box(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
+                    .testTag("pdf-page-indicator"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = pageLabel,
+                    color = p.ink,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
+            CompactActionButton(
+                label = BrulionMobileI18n.t(loc, "pdf.next_page"),
+                primary = false,
+                modifier = Modifier.testTag("pdf-next-page-btn"),
+            ) {
+                controller?.pdfNextPage()
+            }
+            CompactActionButton(
+                label = BrulionMobileI18n.t(loc, "pdf.zoom_out"),
+                primary = false,
+                modifier = Modifier.testTag("pdf-zoom-out-btn"),
+            ) {
+                controller?.pdfZoomOut()
+            }
+            Box(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
+                    .testTag("pdf-zoom-label"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "${state.pdfZoomPercent}%",
+                    color = p.inkMuted,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            CompactActionButton(
+                label = BrulionMobileI18n.t(loc, "pdf.zoom_in"),
+                primary = false,
+                modifier = Modifier.testTag("pdf-zoom-in-btn"),
+            ) {
+                controller?.pdfZoomIn()
+            }
+            CompactActionButton(
+                label = BrulionMobileI18n.t(loc, "pdf.render_page"),
+                primary = true,
+                modifier = Modifier.testTag("pdf-render-effect-btn"),
+            ) {
+                controller?.renderPdfPageWithHostEffect()
+            }
+        }
+
+        if (state.pdfRenderError.isNotBlank()) {
+            Box(modifier = Modifier.testTag("pdf-render-error")) {
+                DomainErrorCard(state.pdfRenderError)
+            }
+        }
+
+        if (state.pdfRenderStatus.isNotBlank()) {
+            Text(
+                text = state.pdfRenderStatus,
+                color = p.green,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier
+                    .testTag("pdf-render-status")
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+
+        val pngBytes = state.pdfRenderedPngBytes
+        val bitmap = remember(pngBytes, state.appLocked) {
+            if (pngBytes != null && !state.appLocked && BrulionPdfPngValidator.validatePngBytes(pngBytes) != null) {
+                decodePngImageBitmap(pngBytes)
+            } else {
+                null
+            }
+        }
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = "$pageLabel (${state.pdfRenderedWidth}×${state.pdfRenderedHeight})",
+                contentScale = ContentScale.FillWidth,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusSm))
+                    .background(p.layer3)
+                    .testTag("pdf-rendered-image"),
+            )
+        } else if (state.pdfRenderError.isBlank()) {
+            Text(
+                text = BrulionMobileI18n.t(loc, "pdf.no_preview"),
+                color = p.inkMuted,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("pdf-no-preview"),
+            )
         }
     }
 }
