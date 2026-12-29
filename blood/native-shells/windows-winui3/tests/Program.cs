@@ -299,6 +299,61 @@ static string LocateMainWindowXaml()
             !System.Text.RegularExpressions.Regex.IsMatch(src, @"\bunsafe\b"),
             $"Forbidden 'unsafe' keyword found in {Path.GetFileName(csFile)}");
     }
+
+    // 2c. Automated No-Raw-JSON Display Audit (MainWindow.xaml + MainWindow.xaml.cs)
+    var rawJsonBindings = new List<string>();
+    var rawJsonBindingRegex = new System.Text.RegularExpressions.Regex(@"\b[A-Za-z0-9_]*Json\b");
+    foreach (XElement el in allElements)
+    {
+        foreach (XAttribute attr in el.Attributes())
+        {
+            if (rawJsonBindingRegex.IsMatch(attr.Value))
+            {
+                rawJsonBindings.Add($"{el.Name.LocalName}.{attr.Name.LocalName}=\"{attr.Value}\"");
+            }
+        }
+    }
+    Require(
+        rawJsonBindings.Count == 0,
+        $"Raw *Json binding(s) forbidden in MainWindow.xaml: {string.Join("; ", rawJsonBindings)}");
+
+    Require(
+        !elementsByAutoId.ContainsKey("panel.activeViewPayload"),
+        "Single raw payload TextBlock 'panel.activeViewPayload' must be replaced with dedicated domain views");
+    Require(
+        !elementsByAutoId.ContainsKey("settings.sectionJson"),
+        "Raw settings JSON dump 'settings.sectionJson' must be replaced with structured controls");
+
+    foreach (string interactiveListId in new[] { "pane.pageTree", "inspector.tasks", "inspector.events" })
+    {
+        Require(
+            elementsByAutoId.TryGetValue(interactiveListId, out XElement? listEl)
+                && listEl!.Name.LocalName != "TextBlock",
+            $"'{interactiveListId}' must be an interactive list/tree control, not a raw TextBlock");
+    }
+
+    string[] requiredDomainPanelIds =
+    [
+        "view.allPages", "view.search", "view.tags", "view.calendar", "view.tasks",
+        "view.flashcards", "view.habits", "view.gym", "view.bases", "view.canvas",
+        "view.graph", "view.attachments", "view.agents", "view.projects",
+        "view.extensions", "view.extension", "view.pdf", "view.webViewer", "view.settings",
+    ];
+    foreach (string panelId in requiredDomainPanelIds)
+    {
+        Require(
+            elementsByAutoId.ContainsKey(panelId),
+            $"Missing dedicated interactive domain view panel '{panelId}' in MainWindow.xaml");
+    }
+
+    string mainCsPath = Path.Combine(winUiDir, "MainWindow.xaml.cs");
+    string mainCsSrc = File.ReadAllText(mainCsPath);
+    Require(
+        !System.Text.RegularExpressions.Regex.IsMatch(mainCsSrc, @"\bresp\.Json\b"),
+        "MainWindow.xaml.cs must not dump raw resp.Json into ContentDialogs or UI controls");
+    Require(
+        !System.Text.RegularExpressions.Regex.IsMatch(mainCsSrc, @"Content\s*=\s*.*Json\b"),
+        "MainWindow.xaml.cs must not assign raw *Json content into ContentDialog.Content");
 }
 
 // 3. Live ViewModel + Polish UTF-8 round-trips + CRUD across Notes, Journal, Tasks, Habits,
@@ -1325,8 +1380,14 @@ if (!string.IsNullOrWhiteSpace(rustFfiEnv))
         string.IsNullOrEmpty(hybridVmLive.EditorContent)
             && hybridVmLive.TreeJson == "{}"
             && hybridVmLive.ActiveViewPayloadJson == "{}"
-            && hybridVmLive.SearchResultsJson == "[]",
-        "LockApp MUST scrub all visible plaintext buffers while locked");
+            && hybridVmLive.SearchResultsJson == "[]"
+            && hybridVmLive.TreeItems.Count == 0
+            && hybridVmLive.Tasks.Count == 0
+            && hybridVmLive.AllPages.Count == 0
+            && hybridVmLive.SearchHits.Count == 0
+            && hybridVmLive.Events.Count == 0
+            && hybridVmLive.SettingsEntries.Count == 0,
+        "LockApp MUST scrub all visible plaintext buffers and typed collections while locked");
     Require(hybridVmLive.FocusTargetAutomationId == "lock.pinInput",
         $"LockApp must focus lock.pinInput, got '{hybridVmLive.FocusTargetAutomationId}'");
     Require(!hybridVmLive.OpenCommandPalette(), "Command palette must be refused while locked");
@@ -1579,6 +1640,160 @@ string eventsJson = vm.PollEvents();
 Require(eventsJson.StartsWith("[", StringComparison.Ordinal), $"pollEvents must return JSON array: {eventsJson}");
 Require(vm.PersistenceRev >= 1UL, $"Expected persistenceRev >= 1, got {vm.PersistenceRev}");
 using (JsonDocument _ = JsonDocument.Parse(eventsJson)) { }
+
+// 17b. Typed domain models, resilient decoders & interactive ViewModel workflows (Polish UTF-8 ąćęłńóśźż)
+{
+    // (a) Resilient decoding: empty, whitespace, malformed JSON never throws
+    foreach (string badJson in new[] { "", "   ", "{broken", "null", "42" })
+    {
+        Require(BrulionJsonDecoders.DecodeTreeRaw(badJson).Pages.Count == 0, $"Malformed tree should yield empty: '{badJson}'");
+        Require(BrulionJsonDecoders.DecodeTasks(badJson).Count == 0, $"Malformed tasks should yield empty: '{badJson}'");
+        Require(BrulionJsonDecoders.DecodeAllPages(badJson).Count == 0, $"Malformed pages should yield empty: '{badJson}'");
+        Require(BrulionJsonDecoders.DecodeSearchHits(badJson).Count == 0, $"Malformed search should yield empty: '{badJson}'");
+        Require(BrulionJsonDecoders.DecodeTags(badJson).Count == 0, $"Malformed tags should yield empty: '{badJson}'");
+        Require(BrulionJsonDecoders.DecodeCalendarItems(badJson).Count == 0, $"Malformed calendar should yield empty: '{badJson}'");
+        Require(BrulionJsonDecoders.DecodeFlashcards(badJson).Count == 0, $"Malformed flashcards should yield empty: '{badJson}'");
+        Require(BrulionJsonDecoders.DecodeHabits(badJson).Count == 0, $"Malformed habits should yield empty: '{badJson}'");
+        Require(BrulionJsonDecoders.DecodeBackups(badJson).Count == 0, $"Malformed backups should yield empty: '{badJson}'");
+        Require(BrulionJsonDecoders.DecodeDiagLogs(badJson).Count == 0, $"Malformed logs should yield empty: '{badJson}'");
+        Require(BrulionJsonDecoders.DecodeSettingsEntries(badJson).Count == 0, $"Malformed settings should yield empty: '{badJson}'");
+        Require(BrulionJsonDecoders.DecodeEvents(badJson).Count == 0, $"Malformed events should yield empty: '{badJson}'");
+    }
+
+    // (b) Nested result_json string envelope & Blood Date/DateTime struct decoding with Polish UTF-8
+    const string nestedTasksEnvelope =
+        "{\"ok\":true,\"result_json\":\"[{\\\"path\\\":\\\"Projekty/Łódź.md\\\",\\\"line_idx\\\":3,\\\"status\\\":{\\\"Open\\\":{}},\\\"priority\\\":{\\\"High\\\":{}},\\\"text\\\":\\\"Zażółć gęślą jaźń ąćęłńóśźż\\\",\\\"due\\\":{\\\"date\\\":{\\\"year\\\":2026,\\\"month\\\":12,\\\"day\\\":31}}}]\"}";
+    List<BrulionTaskItemModel> decodedNestedTasks = BrulionJsonDecoders.DecodeTasks(nestedTasksEnvelope);
+    Require(decodedNestedTasks.Count == 1, $"Expected 1 nested task, got {decodedNestedTasks.Count}");
+    Require(decodedNestedTasks[0].Path == "Projekty/Łódź.md", "Nested task lost Polish path");
+    Require(decodedNestedTasks[0].Text.Contains("ąćęłńóśźż", StringComparison.Ordinal), "Nested task lost Polish diacritics");
+    Require(decodedNestedTasks[0].LineIdx == 3, "Nested task line_idx mismatch");
+    Require(decodedNestedTasks[0].DueDate == "2026-12-31", $"Blood DateTime struct mismatch: '{decodedNestedTasks[0].DueDate}'");
+    Require(!decodedNestedTasks[0].IsDone, "Open task should not be marked done");
+    Require(decodedNestedTasks[0].Priority == "High", $"Expected priority High, got '{decodedNestedTasks[0].Priority}'");
+
+    // (c) Nested Canvas & Base & Extension & Agent decoding
+    const string canvasJson =
+        "{\"nodes\":[{\"id\":\"n1\",\"kind\":\"text\",\"text\":\"Węzeł żółć\",\"x\":10,\"y\":20,\"width\":200,\"height\":100}],\"edges\":[{\"id\":\"e1\",\"from_node\":\"n1\",\"to_node\":\"n2\",\"label\":\"łączy\"}]}";
+    BrulionCanvasDocModel canvasDoc = BrulionJsonDecoders.DecodeCanvasDoc("Tablica/Plan.canvas", canvasJson);
+    Require(canvasDoc.Nodes.Count == 1 && canvasDoc.Nodes[0].DisplayLabel == "Węzeł żółć", "Canvas node decode mismatch");
+    Require(canvasDoc.Edges.Count == 1 && canvasDoc.Edges[0].DisplayLabel.Contains("łączy", StringComparison.Ordinal), "Canvas edge decode mismatch");
+
+    const string baseEvalJson =
+        "{\"view_name\":\"Projekty\",\"view_type\":\"Table\",\"notice\":\"\",\"total_matched\":1,\"columns\":[{\"id\":\"title\",\"label\":\"Tytuł\",\"is_formula\":false}],\"rows\":[{\"path\":\"Łódź.md\",\"title\":\"Łódź\",\"folder\":\"Projekty\",\"cells\":[{\"display\":\"Aktywny\"}]}]}";
+    BrulionBaseResultModel baseRes = BrulionJsonDecoders.DecodeBaseResult("projekty.base", baseEvalJson);
+    Require(baseRes.Rows.Count == 1 && baseRes.Rows[0].CellsSummary == "Aktywny", "Base row decode mismatch");
+
+    const string extJson =
+        "[{\"id\":\"nawyki\",\"name\":\"Nawyki\",\"description\":\"Śledzenie nawyków\",\"path\":\"Plugins/Nawyki.md\",\"kind\":{\"WasmPlugin\":{}},\"enabled\":true,\"approved\":true,\"overridden\":false,\"declared_permissions\":[\"notes:read\"]}]";
+    List<BrulionExtensionModel> exts = BrulionJsonDecoders.DecodeExtensions(extJson);
+    Require(exts.Count == 1 && exts[0].Enabled && exts[0].Approved && exts[0].Kind == "WasmPlugin", "Extension decode mismatch");
+
+    // (d) Live ViewModel typed workflows in pure Blood in-memory session
+    using var domainVm = BrulionViewModel.CreateInMemory(BrulionPlatform.Windows);
+    _ = domainVm.CreateVault("/winui-interactive-łódź");
+    _ = domainVm.CreatePage("Projekty/Łódź-Plan.md", "# Łódź Plan\nPowiązane z [[Kraków-Żółw]] #łódź\n- [ ] Napisać testy ąćęłńóśźż\n");
+    _ = domainVm.CreatePage("Projekty/Kraków-Żółw.md", "# Kraków Żółw\nNotatka testowa\n");
+    _ = domainVm.CreatePage("Fiszki.md", "# Fiszki\nCzym jest Brulion? :: Prywatny notatnik offline-first ąćęłńóśźż #flashcard\n");
+
+    // Collapsible tree items
+    Require(domainVm.TreeItems.Any(t => t.IsFolder && t.Path == "Projekty"), "TreeItems missing folder 'Projekty'");
+    Require(domainVm.TreeItems.Any(t => !t.IsFolder && t.Path == "Projekty/Łódź-Plan.md"), "TreeItems missing Polish note");
+    domainVm.ToggleFolderExpanded("Projekty");
+    Require(!domainVm.TreeItems.Any(t => !t.IsFolder && t.Path == "Projekty/Łódź-Plan.md"), "Collapsing folder must hide children");
+    domainVm.RefreshState();
+    Require(!domainVm.TreeItems.Any(t => !t.IsFolder && t.Path == "Projekty/Łódź-Plan.md"), "Collapsed folder must stay collapsed after RefreshState");
+    domainVm.ToggleFolderExpanded("Projekty");
+    Require(domainVm.TreeItems.Any(t => !t.IsFolder && t.Path == "Projekty/Łódź-Plan.md"), "Re-expanding folder must restore children");
+
+    // OpenNote via tree
+    BrulionRpcResponse openResp = domainVm.OpenNote("Projekty/Kraków-Żółw.md");
+    Require(openResp.IsOk && domainVm.ActivePageId == "Projekty/Kraków-Żółw.md", "OpenNote failed to load Polish note");
+    Require(domainVm.EditorContent.Contains("Kraków Żółw", StringComparison.Ordinal), "OpenNote content mismatch");
+
+    // AllPages, Search, Tags, Graph
+    _ = domainVm.NavigateTo(BrulionDestinationKind.AllPages);
+    Require(domainVm.AllPages.Count >= 3, $"Expected >=3 AllPages entries, got {domainVm.AllPages.Count}");
+    _ = domainVm.Search("ąćęłńóśźż");
+    Require(domainVm.SearchHits.Count >= 1 && domainVm.SearchHits.Any(h => h.Path == "Projekty/Łódź-Plan.md"), "SearchHits missing Polish hit");
+    _ = domainVm.NavigateTo(BrulionDestinationKind.Tags);
+    Require(domainVm.Tags.Any(t => t.Tag.Contains("łódź", StringComparison.OrdinalIgnoreCase)), "Tags missing #łódź");
+    domainVm.SelectTag(domainVm.Tags.First(t => t.Tag.Contains("łódź", StringComparison.OrdinalIgnoreCase)).Tag);
+    Require(domainVm.TagMatchingPages.Contains("Projekty/Łódź-Plan.md"), "TagMatchingPages missing matching note");
+    _ = domainVm.NavigateTo(BrulionDestinationKind.Graph);
+    Require(domainVm.GraphData.Nodes.Count >= 2 && domainVm.GraphData.Edges.Count >= 1, "GraphData missing nodes/edges");
+
+    // Interactive Tasks toggle
+    _ = domainVm.NavigateTo(BrulionDestinationKind.Tasks);
+    BrulionTaskItemModel polishTask = domainVm.Tasks.First(t => t.Text.Contains("Napisać testy", StringComparison.Ordinal));
+    Require(!polishTask.IsDone, "Expected initial Polish task to be open");
+    _ = domainVm.ToggleTask(polishTask.Path, polishTask.LineIdx);
+    Require(domainVm.Tasks.First(t => t.Path == polishTask.Path && t.LineIdx == polishTask.LineIdx).IsDone,
+        "ToggleTask must update typed Tasks collection to IsDone=true");
+
+    // Habits create & toggle
+    BrulionRpcResponse habitCreate = domainVm.CreateHabit("Ćwiczenia poranne", "daily");
+    Require(habitCreate.IsOk && domainVm.Habits.Any(h => h.Name.Contains("Ćwiczenia", StringComparison.Ordinal)), "CreateHabit failed");
+    BrulionRpcResponse habitToggle = domainVm.ToggleHabit("Ćwiczenia poranne");
+    Require(habitToggle.IsOk, "ToggleHabit failed");
+
+    // Gym set & weight logging
+    BrulionRpcResponse gymSetResp = domainVm.LogGymSet("Przysiad", 100.0, 5, 3);
+    Require(gymSetResp.IsOk && domainVm.GymSummary.SessionCount >= 1 && domainVm.GymSummary.TotalTonnageKg > 0, "LogGymSet failed to update GymSummary");
+    BrulionRpcResponse gymWeightResp = domainVm.LogGymWeight(82.5);
+    Require(gymWeightResp.IsOk && domainVm.GymSummary.LatestWeightKg is >= 82.0 and <= 83.0, "LogGymWeight failed to update GymSummary");
+
+    // Flashcards decode & review (reveal + grade)
+    _ = domainVm.NavigateTo(BrulionDestinationKind.Flashcards);
+    if (domainVm.CurrentFlashcard is BrulionFlashcardModel card)
+    {
+        Require(!domainVm.IsFlashcardAnswerRevealed, "Flashcard answer must start hidden");
+        domainVm.RevealFlashcardAnswer();
+        Require(domainVm.IsFlashcardAnswerRevealed, "RevealFlashcardAnswer must expose answer");
+        BrulionRpcResponse revResp = domainVm.ReviewFlashcard(card.Id, "good");
+        Require(revResp.IsOk, $"ReviewFlashcard failed: {revResp}");
+    }
+
+    // WebViewer fail-closed boundary & honest status
+    BrulionRpcResponse wvResp = domainVm.CheckWebViewerUrl("https://example.invalid/test.png");
+    Require(!wvResp.IsOk && domainVm.WebViewerStatus is { IsAllowed: false }, "WebViewer must fail closed without TLS host");
+
+    // Auxiliary structured dialogs: StartView, BackupsView (create + restore), LogsView (append + refresh + clear), ScanView (fail-closed)
+    _ = domainVm.OpenAuxiliary(BrulionAuxiliaryView.StartView);
+    Require(domainVm.EngineStatus is { Available: true, RpcCount: > 0 }, "StartView EngineStatus decode failed");
+    domainVm.CloseAuxiliary();
+
+    _ = domainVm.OpenAuxiliary(BrulionAuxiliaryView.BackupsView);
+    BrulionRpcResponse bkCreate = domainVm.CreateBackup();
+    Require(bkCreate.IsOk && domainVm.Backups.Count >= 1, "BackupsView CreateBackup failed to populate Backups collection");
+    domainVm.CloseAuxiliary();
+
+    _ = domainVm.AppendDiagLog("info", "winui3-test", "Sprawdzenie logów ąćęłńóśźż");
+    _ = domainVm.OpenAuxiliary(BrulionAuxiliaryView.LogsView);
+    Require(domainVm.DiagLogs.Any(l => l.Message.Contains("ąćęłńóśźż", StringComparison.Ordinal)), "LogsView missing Polish diagnostic log");
+    _ = domainVm.ClearDiagLogs();
+    Require(domainVm.DiagLogs.Count == 0, "ClearDiagLogs must empty DiagLogs");
+    domainVm.CloseAuxiliary();
+
+    _ = domainVm.OpenAuxiliary(BrulionAuxiliaryView.ScanView);
+    Require(!string.IsNullOrWhiteSpace(domainVm.ScanStatusMessage), "ScanView must populate honest fail-closed message");
+    domainVm.CloseAuxiliary();
+
+    // Structured Settings entries (no raw JSON braces/brackets)
+    _ = domainVm.SelectSettingsSection(BrulionSettingsSectionId.About);
+    Require(domainVm.SettingsEntries.Count > 0, "About settings section must decode structured entries");
+    Require(domainVm.SettingsEntries.All(e => !e.DisplayLine.Contains('{') && !e.DisplayLine.Contains('}')),
+        "SettingsEntries must never expose raw JSON braces");
+    _ = domainVm.SelectSettingsSection(BrulionSettingsSectionId.Android);
+    Require(domainVm.SettingsEntries.Count == 0 && domainVm.ActiveSectionIsAndroidOnly,
+        "Android-only section must clear structured entries cleanly");
+
+    // Structured Events decoded from live PollEvents
+    _ = domainVm.PollEvents();
+    Require(domainVm.Events.Count > 0, "PollEvents must populate typed Events collection");
+    Require(domainVm.Events.All(ev => !string.IsNullOrWhiteSpace(ev.Summary) && !ev.Summary.Contains('{')),
+        "Events summaries must not expose raw JSON braces");
+}
 
 // 18. Double-dispose safety & post-dispose guard on BrulionSession
 n3.Dispose();

@@ -161,6 +161,83 @@ public sealed class BrulionWorkspaceDomainViewModel
             "sync.trigger",
             $"{{\"backend\":\"local\",\"target\":\"{BrulionViewModel.EscapeJson(BrulionViewModel.NormalizeVaultRootPath(targetDir))}\",\"enabled\":true}}");
 
+    public BrulionRpcResponse ToggleTask(string pageId, ulong lineIdx) =>
+        _session.RpcRaw(
+            "tasks.toggle",
+            $"{{\"pageId\":\"{BrulionViewModel.EscapeJson(pageId)}\",\"lineIdx\":{lineIdx}}}");
+
+    public BrulionRpcResponse ReviewFlashcard(string cardId, string grade) =>
+        _session.RpcRaw(
+            "flashcards.review",
+            $"{{\"cardId\":\"{BrulionViewModel.EscapeJson(cardId)}\",\"grade\":\"{BrulionViewModel.EscapeJson(grade)}\"}}");
+
+    public BrulionRpcResponse CreateHabit(string name, string schedule = "daily", string path = "Nawyki.md") =>
+        _session.RpcRaw(
+            "habits.create",
+            $"{{\"name\":\"{BrulionViewModel.EscapeJson(name)}\",\"schedule\":\"{BrulionViewModel.EscapeJson(schedule)}\",\"path\":\"{BrulionViewModel.EscapeJson(path)}\"}}");
+
+    public BrulionRpcResponse ToggleHabit(string name, string? isoDate = null) =>
+        string.IsNullOrWhiteSpace(isoDate)
+            ? _session.RpcRaw("habits.toggle", $"{{\"name\":\"{BrulionViewModel.EscapeJson(name)}\"}}")
+            : _session.RpcRaw(
+                "habits.toggle",
+                $"{{\"name\":\"{BrulionViewModel.EscapeJson(name)}\",\"date\":\"{BrulionViewModel.EscapeJson(isoDate)}\"}}");
+
+    public BrulionRpcResponse LogGymSet(
+        string exercise,
+        double weightKg,
+        ulong reps,
+        ulong sets,
+        string? isoDate = null)
+    {
+        string w = weightKg.ToString(CultureInfo.InvariantCulture);
+        return string.IsNullOrWhiteSpace(isoDate)
+            ? _session.RpcRaw(
+                "gym.logSet",
+                $"{{\"exercise\":\"{BrulionViewModel.EscapeJson(exercise)}\",\"weightKg\":{w},\"reps\":{reps},\"sets\":{sets}}}")
+            : _session.RpcRaw(
+                "gym.logSet",
+                $"{{\"exercise\":\"{BrulionViewModel.EscapeJson(exercise)}\",\"weightKg\":{w},\"reps\":{reps},\"sets\":{sets},\"date\":\"{BrulionViewModel.EscapeJson(isoDate)}\"}}");
+    }
+
+    public BrulionRpcResponse LogGymWeight(double weightKg, string? isoDate = null)
+    {
+        string w = weightKg.ToString(CultureInfo.InvariantCulture);
+        return string.IsNullOrWhiteSpace(isoDate)
+            ? _session.RpcRaw("gym.logWeight", $"{{\"weightKg\":{w}}}")
+            : _session.RpcRaw(
+                "gym.logWeight",
+                $"{{\"weightKg\":{w},\"date\":\"{BrulionViewModel.EscapeJson(isoDate)}\"}}");
+    }
+
+    public BrulionRpcResponse ReadCanvas(string path) =>
+        _session.RpcRaw("canvas.read", $"{{\"path\":\"{BrulionViewModel.EscapeJson(path)}\"}}");
+
+    public BrulionRpcResponse EvaluateBase(string path, string viewName = "") =>
+        string.IsNullOrWhiteSpace(viewName)
+            ? _session.RpcRaw("bases.evaluate", $"{{\"path\":\"{BrulionViewModel.EscapeJson(path)}\"}}")
+            : _session.RpcRaw(
+                "bases.evaluate",
+                $"{{\"path\":\"{BrulionViewModel.EscapeJson(path)}\",\"viewName\":\"{BrulionViewModel.EscapeJson(viewName)}\"}}");
+
+    public BrulionRpcResponse ToggleExtension(string extId, bool enabled) =>
+        _session.RpcRaw(
+            "extensions.toggle",
+            $"{{\"extId\":\"{BrulionViewModel.EscapeJson(extId)}\",\"enabled\":{(enabled ? "true" : "false")}}}");
+
+    public BrulionRpcResponse ActivateExtensionContribution(string extId, string kind, string contribId) =>
+        _session.RpcRaw(
+            "extensions.activateContribution",
+            $"{{\"extId\":\"{BrulionViewModel.EscapeJson(extId)}\",\"kind\":\"{BrulionViewModel.EscapeJson(kind)}\",\"contribId\":\"{BrulionViewModel.EscapeJson(contribId)}\"}}");
+
+    public BrulionRpcResponse RecordAgentTurn(string threadId, string role, string content, string nowIso) =>
+        _session.RpcRaw(
+            "agents.recordTurn",
+            $"{{\"threadId\":\"{BrulionViewModel.EscapeJson(threadId)}\"," +
+            $"\"role\":\"{BrulionViewModel.EscapeJson(role)}\"," +
+            $"\"content\":\"{BrulionViewModel.EscapeJson(content)}\"," +
+            $"\"nowIso\":\"{BrulionViewModel.EscapeJson(nowIso)}\"}}");
+
     public BrulionRpcResponse InspectPdf(string path) =>
         _session.HostCallRaw("pdf_inspect", $"{{\"path\":\"{BrulionViewModel.EscapeJson(path)}\"}}");
 

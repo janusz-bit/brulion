@@ -1,9 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
-using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -33,7 +34,9 @@ public sealed partial class MainWindow : Window
 
         InitializeComponent();
         _initialized = true;
+        ApplyThemeBrushes();
         ApplyLocalizedUiAndAccessibility();
+        SyncActiveDestinationView();
         SyncStatusBanners();
         SyncAppLockOverlay();
 
@@ -59,10 +62,175 @@ public sealed partial class MainWindow : Window
         ViewModel.Dispose();
     }
 
+    private void ApplyThemeBrushes()
+    {
+        bool dark = ViewModel.IsDarkTheme;
+        RootGrid.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
+        var bg = BrushFromHex(ViewModel.SurfaceBackgroundHex);
+        var rail = BrushFromHex(ViewModel.RailBackgroundHex);
+        var pane = BrushFromHex(ViewModel.PaneBackgroundHex);
+        var fg = BrushFromHex(ViewModel.ForegroundHex);
+        var accent = BrushFromHex(ViewModel.AccentHex);
+
+        RootGrid.Background = bg;
+        WorkspaceGrid.Background = bg;
+        GroundPane.Background = bg;
+        EditorBox.Background = bg;
+        EditorBox.Foreground = fg;
+        NavView.Background = rail;
+        StatusBarGrid.Background = rail;
+        SidebarPane.Background = pane;
+        PageTreeList.Background = pane;
+        InspectorPane.Background = pane;
+        SettingsSectionList.Background = pane;
+        AppLockCoverOverlay.Background = bg;
+        SaveButton.Background = accent;
+        SaveButton.Foreground = dark ? BrushFromHex("#1a0703") : BrushFromHex("#ffffff");
+        AppLockUnlockButton.Background = accent;
+        AppLockUnlockButton.Foreground = dark ? BrushFromHex("#1a0703") : BrushFromHex("#ffffff");
+    }
+
+    private static SolidColorBrush BrushFromHex(string hex)
+    {
+        string clean = hex.TrimStart('#');
+        if (clean.Length == 6
+            && byte.TryParse(clean[0..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte r)
+            && byte.TryParse(clean[2..4], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte g)
+            && byte.TryParse(clean[4..6], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte b))
+        {
+            return new SolidColorBrush(Color.FromArgb(255, r, g, b));
+        }
+        return new SolidColorBrush(Color.FromArgb(255, 0, 0, 0));
+    }
+
     private void SyncStatusBanners()
     {
         FailClosedInfoBar.IsOpen = !string.IsNullOrEmpty(ViewModel.LastFailClosedNotice);
         StatusAnnouncementInfoBar.IsOpen = !string.IsNullOrEmpty(ViewModel.LiveAnnouncementText);
+    }
+
+    private void SyncActiveDestinationView()
+    {
+        BrulionDestinationKind kind = ViewModel.ActiveDestinationKind;
+        PanelEditor.Visibility = kind is BrulionDestinationKind.Page or BrulionDestinationKind.Journal
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        PanelAllPages.Visibility = kind == BrulionDestinationKind.AllPages ? Visibility.Visible : Visibility.Collapsed;
+        PanelSearch.Visibility = kind == BrulionDestinationKind.Search ? Visibility.Visible : Visibility.Collapsed;
+        PanelTags.Visibility = kind == BrulionDestinationKind.Tags ? Visibility.Visible : Visibility.Collapsed;
+        PanelCalendar.Visibility = kind == BrulionDestinationKind.Calendar ? Visibility.Visible : Visibility.Collapsed;
+        PanelTasks.Visibility = kind == BrulionDestinationKind.Tasks ? Visibility.Visible : Visibility.Collapsed;
+        PanelFlashcards.Visibility = kind == BrulionDestinationKind.Flashcards ? Visibility.Visible : Visibility.Collapsed;
+        PanelHabits.Visibility = kind == BrulionDestinationKind.Habits ? Visibility.Visible : Visibility.Collapsed;
+        PanelGym.Visibility = kind == BrulionDestinationKind.Gym ? Visibility.Visible : Visibility.Collapsed;
+        PanelBases.Visibility = kind == BrulionDestinationKind.Bases ? Visibility.Visible : Visibility.Collapsed;
+        PanelCanvas.Visibility = kind == BrulionDestinationKind.Canvas ? Visibility.Visible : Visibility.Collapsed;
+        PanelGraph.Visibility = kind == BrulionDestinationKind.Graph ? Visibility.Visible : Visibility.Collapsed;
+        PanelAttachments.Visibility = kind == BrulionDestinationKind.Attachments ? Visibility.Visible : Visibility.Collapsed;
+        PanelAgents.Visibility = kind == BrulionDestinationKind.Agents ? Visibility.Visible : Visibility.Collapsed;
+        PanelProjects.Visibility = kind == BrulionDestinationKind.Projects ? Visibility.Visible : Visibility.Collapsed;
+        PanelExtensions.Visibility = kind == BrulionDestinationKind.Extensions ? Visibility.Visible : Visibility.Collapsed;
+        PanelExtension.Visibility = kind == BrulionDestinationKind.Extension ? Visibility.Visible : Visibility.Collapsed;
+        PanelPdf.Visibility = kind == BrulionDestinationKind.Pdf ? Visibility.Visible : Visibility.Collapsed;
+        PanelWebViewer.Visibility = kind == BrulionDestinationKind.WebViewer ? Visibility.Visible : Visibility.Collapsed;
+        PanelSettingsOverview.Visibility = kind == BrulionDestinationKind.Settings ? Visibility.Visible : Visibility.Collapsed;
+
+        SyncDomainPanelDetails();
+    }
+
+    private void SyncDomainPanelDetails()
+    {
+        // Flashcards
+        BrulionFlashcardModel? card = ViewModel.CurrentFlashcard;
+        if (card is null)
+        {
+            FlashcardMetaText.Text = ViewModel.Locale switch
+            {
+                "pl" => "Brak fiszek do powtórki.",
+                "de" => "Keine fälligen Lernkarten.",
+                _ => "No due flashcards.",
+            };
+            FlashcardQuestionText.Text = string.Empty;
+            FlashcardAnswerText.Text = string.Empty;
+            FlashcardAnswerText.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            FlashcardMetaText.Text = card.MetaLine;
+            FlashcardQuestionText.Text = card.Question;
+            FlashcardAnswerText.Text = card.Answer;
+            FlashcardAnswerText.Visibility = ViewModel.IsFlashcardAnswerRevealed
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
+        // Gym
+        GymHeadlineText.Text = ViewModel.GymSummary.HeadlineStats;
+        GymPrsList.ItemsSource = ViewModel.GymSummary.PersonalRecords;
+        GymVolumeList.ItemsSource = ViewModel.GymSummary.MuscleVolume;
+
+        // Bases
+        if (ViewModel.SelectedBaseResult is BrulionBaseResultModel baseRes)
+        {
+            BasesHeaderSummaryText.Text = string.IsNullOrWhiteSpace(baseRes.Notice)
+                ? baseRes.HeaderSummary
+                : $"{baseRes.HeaderSummary} — {baseRes.Notice}";
+            BaseRowsList.ItemsSource = baseRes.Rows;
+        }
+        else
+        {
+            BasesHeaderSummaryText.Text = ViewModel.Bases.Count == 0 ? "No database files found." : "Select a database.";
+            BaseRowsList.ItemsSource = null;
+        }
+
+        // Canvas
+        if (ViewModel.SelectedCanvas is BrulionCanvasDocModel canvasDoc)
+        {
+            CanvasSummaryText.Text = $"{canvasDoc.Path} · {canvasDoc.Summary}";
+            CanvasNodesList.ItemsSource = canvasDoc.Nodes;
+            CanvasEdgesList.ItemsSource = canvasDoc.Edges;
+        }
+        else
+        {
+            CanvasSummaryText.Text = ViewModel.Canvases.Count == 0 ? "No canvas boards found." : "Select a canvas board.";
+            CanvasNodesList.ItemsSource = null;
+            CanvasEdgesList.ItemsSource = null;
+        }
+
+        // Graph
+        GraphSummaryText.Text = ViewModel.GraphData.Summary;
+        GraphNodesList.ItemsSource = ViewModel.GraphData.Nodes;
+        GraphEdgesList.ItemsSource = ViewModel.GraphData.Edges;
+
+        // Agents
+        AgentTurnsList.ItemsSource = ViewModel.SelectedAgentThread?.Turns;
+
+        // PDF
+        if (ViewModel.PdfInfo is BrulionPdfInfoModel pdf)
+        {
+            PdfTitleText.Text = pdf.Title;
+            PdfSummaryText.Text = pdf.Summary;
+            if (string.IsNullOrWhiteSpace(PdfPathBox.Text))
+            {
+                PdfPathBox.Text = pdf.Path;
+            }
+        }
+        else
+        {
+            PdfTitleText.Text = string.Empty;
+            PdfSummaryText.Text = string.Empty;
+        }
+
+        // Web viewer
+        if (ViewModel.WebViewerStatus is BrulionWebViewerStatusModel wv)
+        {
+            WebViewerStatusTitleText.Text = wv.IsAllowed ? "HTTPS allowed" : "External media boundary";
+            WebViewerStatusMessageText.Text = wv.StatusMessage;
+        }
+        else
+        {
+            WebViewerStatusMessageText.Text = string.Empty;
+        }
     }
 
     private void SyncAppLockOverlay()
@@ -73,6 +241,11 @@ public sealed partial class MainWindow : Window
         if (locked)
         {
             AppLockPinBox.Password = string.Empty;
+            NewTaskBox.Text = string.Empty;
+            NewHabitBox.Text = string.Empty;
+            AgentPromptBox.Text = string.Empty;
+            PdfPathBox.Text = string.Empty;
+            SyncDomainPanelDetails();
             AppLockBanner.Title = ViewModel.LocalizedString("lock.app_locked_title");
             _ = AppLockPinBox.Focus(FocusState.Programmatic);
         }
@@ -109,13 +282,12 @@ public sealed partial class MainWindow : Window
 
     private void ApplyLocalizedUiAndAccessibility()
     {
-        // Root landmarks & live banners
         ApplyControlAccessibility(RootGrid, "shell.root");
         ApplyControlAccessibility(NavView, "shell.nav");
         ApplyControlAccessibility(StatusBarGrid, "shell.statusBar");
         ApplyControlAccessibility(StatusDestinationText, "status.destination");
         ApplyControlAccessibility(StatusMessageText, "status.message");
-        ApplyControlAccessibility(PageTreeText, "pane.pageTree");
+        ApplyControlAccessibility(PageTreeList, "pane.pageTree");
         ApplyControlAccessibility(SettingsSectionList, "settings.sectionList");
         ApplyControlAccessibility(AppLockCoverOverlay, "overlay.appLock");
         ApplyControlAccessibility(AppLockErrorText, "lock.errorStatus");
@@ -136,7 +308,6 @@ public sealed partial class MainWindow : Window
         ApplyControlAccessibility(AppLockBanner, "banner.appLock");
         AutomationProperties.SetLiveSetting(AppLockBanner, AutomationLiveSetting.Assertive);
 
-        // Search, Editor, Toolbar, Close-to-tray, and App Lock inputs
         SearchBoxLabel.Text = ViewModel.LocalizedString("common.search");
         SearchBox.PlaceholderText = ViewModel.GetControlLabel("pane.searchBox");
         ApplyControlAccessibility(SearchBox, "pane.searchBox");
@@ -146,22 +317,16 @@ public sealed partial class MainWindow : Window
 
         SaveButton.Content = ViewModel.GetControlLabel("action.save");
         ApplyControlAccessibility(SaveButton, "action.save");
-
         NewNoteButton.Content = ViewModel.GetControlLabel("action.newNote");
         ApplyControlAccessibility(NewNoteButton, "action.newNote");
-
         JournalButton.Content = ViewModel.GetControlLabel("action.journalToday");
         ApplyControlAccessibility(JournalButton, "action.journalToday");
-
         FocusModeButton.Content = ViewModel.GetControlLabel("action.focusMode");
         ApplyControlAccessibility(FocusModeButton, "action.focusMode");
-
         ThemeButton.Content = ViewModel.GetControlLabel("action.toggleTheme");
         ApplyControlAccessibility(ThemeButton, "action.toggleTheme");
-
         LockNowButton.Content = ViewModel.GetControlLabel("action.lockNow");
         ApplyControlAccessibility(LockNowButton, "action.lockNow");
-
         ApplyControlAccessibility(LocaleCombo, "action.localePicker");
 
         CloseToTrayToggle.Header = ViewModel.GetControlLabel("settings.closeToTrayToggle");
@@ -170,14 +335,46 @@ public sealed partial class MainWindow : Window
         AppLockPinLabel.Text = ViewModel.LocalizedString("lock.app_locked_body");
         AppLockPinBox.PlaceholderText = ViewModel.GetControlLabel("lock.pinInput");
         ApplyControlAccessibility(AppLockPinBox, "lock.pinInput");
-
         AppLockUnlockButton.Content = ViewModel.LocalizedString("lock.unlock_button");
         ApplyControlAccessibility(AppLockUnlockButton, "lock.unlockButton");
 
         SettingsHeaderText.Text = ViewModel.GetControlLabel("settings.sectionList");
         PagesHeaderText.Text = ViewModel.GetControlLabel("pane.pageTree");
 
-        // All 21 NavigationView destinations (menu + footer Settings)
+        // Localized domain headings
+        AllPagesTitleText.Text = ViewModel.GetDestinationLabel(BrulionDestinationKind.AllPages);
+        SearchViewTitleText.Text = ViewModel.GetDestinationLabel(BrulionDestinationKind.Search);
+        TagsViewTitleText.Text = ViewModel.GetDestinationLabel(BrulionDestinationKind.Tags);
+        CalendarViewTitleText.Text = ViewModel.GetDestinationLabel(BrulionDestinationKind.Calendar);
+        TasksViewTitleText.Text = ViewModel.GetDestinationLabel(BrulionDestinationKind.Tasks);
+        FlashcardsViewTitleText.Text = ViewModel.GetDestinationLabel(BrulionDestinationKind.Flashcards);
+        HabitsViewTitleText.Text = ViewModel.GetDestinationLabel(BrulionDestinationKind.Habits);
+        GymViewTitleText.Text = ViewModel.GetDestinationLabel(BrulionDestinationKind.Gym);
+        BasesViewTitleText.Text = ViewModel.GetDestinationLabel(BrulionDestinationKind.Bases);
+        CanvasViewTitleText.Text = ViewModel.GetDestinationLabel(BrulionDestinationKind.Canvas);
+        GraphViewTitleText.Text = ViewModel.GetDestinationLabel(BrulionDestinationKind.Graph);
+        AttachmentsViewTitleText.Text = ViewModel.GetDestinationLabel(BrulionDestinationKind.Attachments);
+        AgentsViewTitleText.Text = ViewModel.GetDestinationLabel(BrulionDestinationKind.Agents);
+        ProjectsViewTitleText.Text = ViewModel.GetDestinationLabel(BrulionDestinationKind.Projects);
+        ExtensionsViewTitleText.Text = ViewModel.GetDestinationLabel(BrulionDestinationKind.Extensions);
+        ExtensionViewTitleText.Text = ViewModel.GetDestinationLabel(BrulionDestinationKind.Extension);
+        PdfViewTitleText.Text = ViewModel.GetDestinationLabel(BrulionDestinationKind.Pdf);
+        WebViewerTitleText.Text = ViewModel.GetDestinationLabel(BrulionDestinationKind.WebViewer);
+        SettingsOverviewTitleText.Text = ViewModel.GetDestinationLabel(BrulionDestinationKind.Settings);
+        TasksHeaderText.Text = ViewModel.GetDestinationLabel(BrulionDestinationKind.Tasks);
+        EventsHeaderText.Text = ViewModel.Locale switch
+        {
+            "pl" => "Zdarzenia",
+            "de" => "Ereignisse",
+            _ => "Events",
+        };
+        AuxHeaderText.Text = ViewModel.Locale switch
+        {
+            "pl" => "Narzędzia i okna",
+            "de" => "Werkzeuge & Dialoge",
+            _ => "Tools & dialogs",
+        };
+
         foreach (object item in NavView.MenuItems)
         {
             ApplyDestinationItemLocalization(item as NavigationViewItem);
@@ -187,7 +384,6 @@ public sealed partial class MainWindow : Window
             ApplyDestinationItemLocalization(item as NavigationViewItem);
         }
 
-        // All 6 auxiliary dialog buttons
         ApplyAuxiliaryButtonLocalization(AuxStartButton, BrulionAuxiliaryView.StartView);
         ApplyAuxiliaryButtonLocalization(AuxIntroButton, BrulionAuxiliaryView.IntroView);
         ApplyAuxiliaryButtonLocalization(AuxDrawingButton, BrulionAuxiliaryView.DrawingBoard);
@@ -195,7 +391,6 @@ public sealed partial class MainWindow : Window
         ApplyAuxiliaryButtonLocalization(AuxBackupsButton, BrulionAuxiliaryView.BackupsView);
         ApplyAuxiliaryButtonLocalization(AuxLogsButton, BrulionAuxiliaryView.LogsView);
 
-        // All 20 Settings sections
         foreach (object item in SettingsSectionList.Items)
         {
             if (item is ListBoxItem { Tag: string tag } listItem)
@@ -256,6 +451,7 @@ public sealed partial class MainWindow : Window
         if (args.IsSettingsSelected)
         {
             _ = ViewModel.NavigateTo(BrulionDestinationKind.Settings);
+            SyncActiveDestinationView();
             SyncStatusBanners();
             return;
         }
@@ -264,8 +460,324 @@ public sealed partial class MainWindow : Window
         {
             _ = ViewModel.NavigateTo(desc.Kind);
             _ = ViewModel.PollEvents();
+            SyncActiveDestinationView();
             SyncStatusBanners();
         }
+    }
+
+    private void PageTreeList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_initialized || ViewModel.IsAppLocked)
+        {
+            return;
+        }
+        if (PageTreeList.SelectedItem is not BrulionTreeItemModel item)
+        {
+            return;
+        }
+        if (item.IsFolder)
+        {
+            ViewModel.ToggleFolderExpanded(item.Path);
+            PageTreeList.SelectedItem = null;
+            return;
+        }
+        try
+        {
+            _ = ViewModel.OpenNote(item.Path);
+            _ = ViewModel.PollEvents();
+            SyncActiveDestinationView();
+        }
+        catch (Exception)
+        {
+            // ViewModel already preserves unsaved changes and announces failure.
+        }
+        SyncStatusBanners();
+    }
+
+    private void AllPagesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (AllPagesList.SelectedItem is BrulionPageMetaModel page)
+        {
+            AllPagesList.SelectedItem = null;
+            _ = ViewModel.OpenNote(page.Path);
+            SyncActiveDestinationView();
+            SyncStatusBanners();
+        }
+    }
+
+    private void SearchRunButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked)
+        {
+            return;
+        }
+        _ = ViewModel.Search(ViewModel.SearchQuery);
+        SyncStatusBanners();
+    }
+
+    private void SearchHitsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (SearchHitsList.SelectedItem is BrulionSearchHitModel hit)
+        {
+            SearchHitsList.SelectedItem = null;
+            _ = ViewModel.OpenNote(hit.Path);
+            SyncActiveDestinationView();
+            SyncStatusBanners();
+        }
+    }
+
+    private void TagsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (TagsList.SelectedItem is BrulionTagItemModel tag)
+        {
+            ViewModel.SelectTag(tag.Tag);
+        }
+    }
+
+    private void TagPagesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (TagPagesList.SelectedItem is string pagePath && !string.IsNullOrWhiteSpace(pagePath))
+        {
+            TagPagesList.SelectedItem = null;
+            _ = ViewModel.OpenNote(pagePath);
+            SyncActiveDestinationView();
+            SyncStatusBanners();
+        }
+    }
+
+    private void CalendarItemsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (CalendarItemsList.SelectedItem is BrulionCalendarItemModel item && !string.IsNullOrWhiteSpace(item.Path))
+        {
+            CalendarItemsList.SelectedItem = null;
+            _ = ViewModel.OpenNote(item.Path);
+            SyncActiveDestinationView();
+            SyncStatusBanners();
+        }
+    }
+
+    private void AddTaskButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked)
+        {
+            return;
+        }
+        string text = NewTaskBox.Text.Trim();
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+        BrulionRpcResponse resp = ViewModel.AddTask(text);
+        if (resp.IsOk)
+        {
+            NewTaskBox.Text = string.Empty;
+        }
+        SyncStatusBanners();
+    }
+
+    private void TaskCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked || sender is not CheckBox { Tag: BrulionTaskItemModel task })
+        {
+            return;
+        }
+        try
+        {
+            _ = ViewModel.ToggleTask(task.Path, task.LineIdx);
+            _ = ViewModel.PollEvents();
+        }
+        catch (Exception)
+        {
+            // ViewModel keeps dirty state intact on failure.
+        }
+        SyncStatusBanners();
+    }
+
+    private void FlashcardRevealButton_Click(object sender, RoutedEventArgs e)
+    {
+        ViewModel.RevealFlashcardAnswer();
+        SyncDomainPanelDetails();
+    }
+
+    private void FlashcardGradeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked
+            || ViewModel.CurrentFlashcard is not BrulionFlashcardModel card
+            || sender is not Button { Tag: string grade })
+        {
+            return;
+        }
+        _ = ViewModel.ReviewFlashcard(card.Id, grade);
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
+    }
+
+    private void AddHabitButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked)
+        {
+            return;
+        }
+        string name = NewHabitBox.Text.Trim();
+        if (string.IsNullOrEmpty(name))
+        {
+            return;
+        }
+        BrulionRpcResponse resp = ViewModel.CreateHabit(name);
+        if (resp.IsOk)
+        {
+            NewHabitBox.Text = string.Empty;
+        }
+        SyncStatusBanners();
+    }
+
+    private void HabitToggleButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked || sender is not Button { Tag: string name })
+        {
+            return;
+        }
+        _ = ViewModel.ToggleHabit(name);
+        SyncStatusBanners();
+    }
+
+    private void GymLogSetButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked)
+        {
+            return;
+        }
+        string exercise = GymExerciseBox.Text.Trim();
+        if (string.IsNullOrEmpty(exercise))
+        {
+            return;
+        }
+        double weight = double.TryParse(GymWeightBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double w) ? w : 60.0;
+        ulong reps = ulong.TryParse(GymRepsBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong r) ? r : 8;
+        ulong sets = ulong.TryParse(GymSetsBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong s) ? s : 3;
+        _ = ViewModel.LogGymSet(exercise, weight, reps, sets);
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
+    }
+
+    private void BasesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (BasesList.SelectedItem is BrulionBaseSummaryModel b)
+        {
+            _ = ViewModel.SelectBase(b.Path);
+            SyncDomainPanelDetails();
+            SyncStatusBanners();
+        }
+    }
+
+    private void BaseRowsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (BaseRowsList.SelectedItem is BrulionBaseRowModel row && !string.IsNullOrWhiteSpace(row.Path))
+        {
+            BaseRowsList.SelectedItem = null;
+            _ = ViewModel.OpenNote(row.Path);
+            SyncActiveDestinationView();
+            SyncStatusBanners();
+        }
+    }
+
+    private void CanvasList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (CanvasList.SelectedItem is BrulionCanvasSummaryModel canvas)
+        {
+            _ = ViewModel.SelectCanvas(canvas.Path);
+            SyncDomainPanelDetails();
+            SyncStatusBanners();
+        }
+    }
+
+    private void GraphNodesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (GraphNodesList.SelectedItem is BrulionGraphNodeModel node && !string.IsNullOrWhiteSpace(node.Id))
+        {
+            GraphNodesList.SelectedItem = null;
+            _ = ViewModel.OpenNote(node.Id);
+            SyncActiveDestinationView();
+            SyncStatusBanners();
+        }
+    }
+
+    private void AgentThreadsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (AgentThreadsList.SelectedItem is BrulionAgentThreadModel thread)
+        {
+            ViewModel.SelectAgentThread(thread.Id);
+            SyncDomainPanelDetails();
+        }
+    }
+
+    private void AgentSendButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked)
+        {
+            return;
+        }
+        string prompt = AgentPromptBox.Text.Trim();
+        if (string.IsNullOrEmpty(prompt))
+        {
+            return;
+        }
+        string threadId = ViewModel.SelectedAgentThread?.Id ?? "default";
+        BrulionRpcResponse resp = ViewModel.RecordAgentTurn(threadId, prompt);
+        if (resp.IsOk)
+        {
+            AgentPromptBox.Text = string.Empty;
+        }
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
+    }
+
+    private void ExtensionToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (!_initialized || ViewModel.IsAppLocked || sender is not ToggleSwitch { Tag: string extId } toggle)
+        {
+            return;
+        }
+        BrulionExtensionModel? existing = ViewModel.Extensions.FirstOrDefault(x => string.Equals(x.Id, extId, StringComparison.Ordinal));
+        if (existing is not null && existing.Enabled == toggle.IsOn)
+        {
+            return;
+        }
+        _ = ViewModel.ToggleExtension(extId, toggle.IsOn);
+        SyncStatusBanners();
+    }
+
+    private void ExtensionContributionRunButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked || sender is not Button { Tag: BrulionExtensionContributionModel contrib })
+        {
+            return;
+        }
+        _ = ViewModel.ActivateContribution(contrib.ExtId, contrib.Kind, contrib.Id);
+        SyncStatusBanners();
+    }
+
+    private void PdfInspectButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked)
+        {
+            return;
+        }
+        string path = string.IsNullOrWhiteSpace(PdfPathBox.Text) ? "document.pdf" : PdfPathBox.Text.Trim();
+        _ = ViewModel.InspectPdfDocument(path);
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
+    }
+
+    private void WebViewerCheckButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked)
+        {
+            return;
+        }
+        _ = ViewModel.CheckWebViewerUrl(WebViewerUrlBox.Text.Trim());
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
     }
 
     private void SettingsSectionList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -299,7 +811,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        BrulionRpcResponse resp = ViewModel.OpenAuxiliary(view);
+        _ = ViewModel.OpenAuxiliary(view);
         SyncStatusBanners();
 
         BrulionAuxiliaryDescriptor desc = BrulionRegistries.GetAuxiliary(view);
@@ -311,10 +823,20 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        UIElement body = view switch
+        {
+            BrulionAuxiliaryView.StartView => BuildStartDialogBody(desc),
+            BrulionAuxiliaryView.IntroView => BuildIntroDialogBody(desc),
+            BrulionAuxiliaryView.ScanView => BuildScanDialogBody(desc),
+            BrulionAuxiliaryView.BackupsView => BuildBackupsDialogBody(desc),
+            BrulionAuxiliaryView.LogsView => BuildLogsDialogBody(desc),
+            _ => new TextBlock { Text = desc.Description, TextWrapping = TextWrapping.Wrap },
+        };
+
         var dialog = new ContentDialog
         {
             Title = ViewModel.GetAuxiliaryTitle(view),
-            Content = $"{desc.Description}\n\n{resp.Json}",
+            Content = body,
             CloseButtonText = ViewModel.LocalizedString("common.close"),
             XamlRoot = RootGrid.XamlRoot,
         };
@@ -333,13 +855,294 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private string LocText(string en, string pl, string de) => ViewModel.Locale switch
+    {
+        "pl" => pl,
+        "de" => de,
+        _ => en,
+    };
+
+    private UIElement BuildStartDialogBody(BrulionAuxiliaryDescriptor desc)
+    {
+        BrulionEngineStatusModel? status = ViewModel.EngineStatus;
+        var panel = new StackPanel { Spacing = 8, MinWidth = 360 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = BrulionRegistries.GetLocalizedAuxiliaryHelpText(desc.View, ViewModel.Locale),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        if (status is not null)
+        {
+            string readyLabel = status.Available
+                ? LocText("ready", "gotowy", "bereit")
+                : LocText("initializing", "uruchamianie", "wird gestartet");
+            panel.Children.Add(new TextBlock
+            {
+                Text = $"{LocText("Engine", "Silnik", "Engine")}: {status.Engine} ({readyLabel})",
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            });
+            panel.Children.Add(new TextBlock
+            {
+                Text = LocText(
+                    $"Contracts: {status.RpcCount} RPCs · {status.HostCommandCount} host commands",
+                    $"Kontrakty: {status.RpcCount} RPC · {status.HostCommandCount} poleceń hosta",
+                    $"Verträge: {status.RpcCount} RPCs · {status.HostCommandCount} Host-Befehle"),
+            });
+            panel.Children.Add(new TextBlock
+            {
+                Text = $"{LocText("Crypto TCB", "Kryptografia TCB", "Krypto-TCB")}: {status.CryptoTcb}",
+            });
+            panel.Children.Add(new TextBlock
+            {
+                Text = status.VaultOpen
+                    ? LocText(
+                        $"Notebook: {status.VaultRoot} ({status.PageCount} pages)",
+                        $"Notatnik: {status.VaultRoot} ({status.PageCount} stron)",
+                        $"Notizbuch: {status.VaultRoot} ({status.PageCount} Seiten)")
+                    : LocText("Notebook: none open", "Notatnik: brak otwartego", "Notizbuch: keines geöffnet"),
+            });
+            if (status.RecentVaults.Count > 0)
+            {
+                panel.Children.Add(new TextBlock
+                {
+                    Text = LocText("Recent notebooks", "Ostatnie notatniki", "Zuletzt verwendete Notizbücher"),
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Margin = new Thickness(0, 6, 0, 0),
+                });
+                foreach (string recent in status.RecentVaults)
+                {
+                    var btn = new Button { Content = recent, HorizontalAlignment = HorizontalAlignment.Stretch };
+                    AutomationProperties.SetAutomationId(btn, $"aux.start.recent.{BrulionJsonDecoders.SanitizeId(recent)}");
+                    AutomationProperties.SetName(btn, LocText(
+                        $"Open recent notebook {recent}",
+                        $"Otwórz ostatni notatnik {recent}",
+                        $"Zuletzt verwendetes Notizbuch öffnen {recent}"));
+                    btn.Click += (_, _) =>
+                    {
+                        _ = ViewModel.OpenVault(recent);
+                        _activeDialog?.Hide();
+                    };
+                    panel.Children.Add(btn);
+                }
+            }
+        }
+        return panel;
+    }
+
+    private UIElement BuildIntroDialogBody(BrulionAuxiliaryDescriptor desc)
+    {
+        var panel = new StackPanel { Spacing = 8, MinWidth = 360 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = ViewModel.LocalizedString("app.name"),
+            FontSize = 18,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+        });
+        panel.Children.Add(new TextBlock
+        {
+            Text = BrulionRegistries.GetLocalizedAuxiliaryHelpText(desc.View, ViewModel.Locale),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        panel.Children.Add(new TextBlock { Text = $"• {LocText("Language", "Język", "Sprache")}: {ViewModel.Locale.ToUpperInvariant()}" });
+        panel.Children.Add(new TextBlock { Text = $"• {LocText("Theme", "Motyw", "Design")}: {ViewModel.ThemeName}" });
+        panel.Children.Add(new TextBlock
+        {
+            Text = LocText(
+                "• Shortcuts: Ctrl+K switcher, Ctrl+N new note, Ctrl+S save, Ctrl+Shift+F search, F11 focus",
+                "• Skróty: Ctrl+K paleta, Ctrl+N nowa notatka, Ctrl+S zapisz, Ctrl+Shift+F szukaj, F11 skupienie",
+                "• Kürzel: Ctrl+K Palette, Ctrl+N neue Notiz, Ctrl+S speichern, Ctrl+Shift+F Suche, F11 Fokus"),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        return panel;
+    }
+
+    private UIElement BuildScanDialogBody(BrulionAuxiliaryDescriptor desc)
+    {
+        var panel = new StackPanel { Spacing = 8, MinWidth = 360 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = BrulionRegistries.GetLocalizedAuxiliaryHelpText(desc.View, ViewModel.Locale),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        var statusText = new TextBlock
+        {
+            Text = string.IsNullOrWhiteSpace(ViewModel.ScanStatusMessage)
+                ? LocText(
+                    "Document corner detection requires an attached host image codec runtime.",
+                    "Wykrywanie narożników dokumentu wymaga podłączonego kodeka obrazów hosta.",
+                    "Die Dokumentecken-Erkennung erfordert eine verbundene Bildcodec-Laufzeit.")
+                : ViewModel.ScanStatusMessage,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var detectBtn = new Button
+        {
+            Content = LocText("Detect corners", "Wykryj narożniki", "Ecken erkennen"),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        AutomationProperties.SetAutomationId(detectBtn, "aux.scan.detect");
+        AutomationProperties.SetName(detectBtn, LocText("Detect document corners", "Wykryj narożniki dokumentu", "Dokumentecken erkennen"));
+        detectBtn.Click += (_, _) =>
+        {
+            _ = ViewModel.RunScanCornerDetection("scan-input.png");
+            statusText.Text = ViewModel.ScanStatusMessage;
+            SyncStatusBanners();
+        };
+        var exportBtn = new Button
+        {
+            Content = LocText("Export scan to PDF", "Eksportuj skan do PDF", "Scan als PDF exportieren"),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        AutomationProperties.SetAutomationId(exportBtn, "aux.scan.exportPdf");
+        AutomationProperties.SetName(exportBtn, LocText("Export scanned pages to PDF", "Eksportuj zeskanowane strony do PDF", "Gescannte Seiten als PDF exportieren"));
+        exportBtn.Click += (_, _) =>
+        {
+            _ = ViewModel.ExportScanPdf("scan-output.pdf");
+            statusText.Text = ViewModel.ScanStatusMessage;
+            SyncStatusBanners();
+        };
+        panel.Children.Add(statusText);
+        panel.Children.Add(detectBtn);
+        panel.Children.Add(exportBtn);
+        return panel;
+    }
+
+    private UIElement BuildBackupsDialogBody(BrulionAuxiliaryDescriptor desc)
+    {
+        var panel = new StackPanel { Spacing = 8, MinWidth = 400 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = BrulionRegistries.GetLocalizedAuxiliaryHelpText(desc.View, ViewModel.Locale),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        var listPanel = new StackPanel { Spacing = 6 };
+
+        void RebuildBackupRows()
+        {
+            listPanel.Children.Clear();
+            if (ViewModel.Backups.Count == 0)
+            {
+                listPanel.Children.Add(new TextBlock
+                {
+                    Text = LocText("No backups yet.", "Brak kopii zapasowych.", "Noch keine Sicherungen."),
+                });
+                return;
+            }
+            foreach (BrulionBackupItemModel bk in ViewModel.Backups)
+            {
+                var row = new Grid { ColumnSpacing = 8 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var info = new StackPanel { Spacing = 2 };
+                info.Children.Add(new TextBlock { Text = bk.Id, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+                info.Children.Add(new TextBlock { Text = bk.Summary, FontSize = 12 });
+                Grid.SetColumn(info, 0);
+                var restoreBtn = new Button
+                {
+                    Content = LocText("Restore", "Przywróć", "Wiederherstellen"),
+                    Tag = bk.Id,
+                };
+                AutomationProperties.SetAutomationId(restoreBtn, $"aux.backups.restore.{BrulionJsonDecoders.SanitizeId(bk.Id)}");
+                AutomationProperties.SetName(restoreBtn, LocText(
+                    $"Restore backup {bk.Id}",
+                    $"Przywróć kopię zapasową {bk.Id}",
+                    $"Sicherung wiederherstellen {bk.Id}"));
+                restoreBtn.Click += (_, _) =>
+                {
+                    _ = ViewModel.RestoreBackup(bk.Id);
+                    RebuildBackupRows();
+                    SyncStatusBanners();
+                };
+                Grid.SetColumn(restoreBtn, 1);
+                row.Children.Add(info);
+                row.Children.Add(restoreBtn);
+                listPanel.Children.Add(row);
+            }
+        }
+
+        var createBtn = new Button
+        {
+            Content = LocText("Create backup", "Utwórz kopię zapasową", "Sicherung erstellen"),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        AutomationProperties.SetAutomationId(createBtn, "aux.backups.create");
+        AutomationProperties.SetName(createBtn, LocText("Create notebook backup", "Utwórz kopię zapasową notatnika", "Notizbuchsicherung erstellen"));
+        createBtn.Click += (_, _) =>
+        {
+            _ = ViewModel.CreateBackup();
+            RebuildBackupRows();
+            SyncStatusBanners();
+        };
+        panel.Children.Add(createBtn);
+        panel.Children.Add(new ScrollViewer { MaxHeight = 240, Content = listPanel });
+        RebuildBackupRows();
+        return panel;
+    }
+
+    private UIElement BuildLogsDialogBody(BrulionAuxiliaryDescriptor desc)
+    {
+        var panel = new StackPanel { Spacing = 8, MinWidth = 420 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = BrulionRegistries.GetLocalizedAuxiliaryHelpText(desc.View, ViewModel.Locale),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        var listPanel = new StackPanel { Spacing = 4 };
+
+        void RebuildLogRows()
+        {
+            listPanel.Children.Clear();
+            if (ViewModel.DiagLogs.Count == 0)
+            {
+                listPanel.Children.Add(new TextBlock
+                {
+                    Text = LocText("No diagnostic log entries.", "Brak wpisów w dzienniku diagnostycznym.", "Keine Diagnoseprotokolleinträge."),
+                });
+                return;
+            }
+            foreach (BrulionDiagLogModel entry in ViewModel.DiagLogs)
+            {
+                listPanel.Children.Add(new TextBlock
+                {
+                    Text = entry.FormattedLine,
+                    TextWrapping = TextWrapping.Wrap,
+                    FontSize = 12,
+                });
+            }
+        }
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var refreshBtn = new Button { Content = LocText("Refresh", "Odśwież", "Aktualisieren") };
+        AutomationProperties.SetAutomationId(refreshBtn, "aux.logs.refresh");
+        AutomationProperties.SetName(refreshBtn, LocText("Refresh diagnostic logs", "Odśwież dziennik diagnostyczny", "Diagnoseprotokolle aktualisieren"));
+        refreshBtn.Click += (_, _) =>
+        {
+            _ = ViewModel.RefreshDiagLogs();
+            RebuildLogRows();
+        };
+        var clearBtn = new Button { Content = LocText("Clear logs", "Wyczyść dziennik", "Protokolle leeren") };
+        AutomationProperties.SetAutomationId(clearBtn, "aux.logs.clear");
+        AutomationProperties.SetName(clearBtn, LocText("Clear diagnostic logs", "Wyczyść dziennik diagnostyczny", "Diagnoseprotokolle leeren"));
+        clearBtn.Click += (_, _) =>
+        {
+            _ = ViewModel.ClearDiagLogs();
+            RebuildLogRows();
+            SyncStatusBanners();
+        };
+        actions.Children.Add(refreshBtn);
+        actions.Children.Add(clearBtn);
+        panel.Children.Add(actions);
+        panel.Children.Add(new ScrollViewer { MaxHeight = 260, Content = listPanel });
+        RebuildLogRows();
+        return panel;
+    }
+
     private async System.Threading.Tasks.Task ShowDrawingBoardDialogAsync(BrulionAuxiliaryDescriptor desc)
     {
         var strokes = new List<BrulionDrawingStroke>();
         List<BrulionStrokePoint>? activePoints = null;
         Polyline? activeLine = null;
-        var accentBrush = new SolidColorBrush(Color.FromArgb(255, 0xff, 0x7a, 0x66));
-        var surfaceBrush = new SolidColorBrush(Color.FromArgb(255, 0x0e, 0x0e, 0x11));
+        var accentBrush = BrushFromHex(ViewModel.AccentHex);
+        var surfaceBrush = BrushFromHex(ViewModel.PaneBackgroundHex);
 
         var canvas = new Canvas
         {
@@ -374,7 +1177,7 @@ public sealed partial class MainWindow : Window
             {
                 strokes.Add(new BrulionDrawingStroke(
                     $"stroke-{strokes.Count + 1}",
-                    BrulionThemeTokens.Nocny2Accent,
+                    ViewModel.AccentHex,
                     2.0,
                     activePoints));
             }
@@ -437,6 +1240,7 @@ public sealed partial class MainWindow : Window
             _ = ViewModel.CreatePage(path, "# New Note\n\n");
             _ = ViewModel.NavigateTo(BrulionDestinationKind.Page, path);
             _ = ViewModel.PollEvents();
+            SyncActiveDestinationView();
         }
         catch (Exception)
         {
@@ -455,6 +1259,7 @@ public sealed partial class MainWindow : Window
         {
             _ = ViewModel.OpenJournal(DateTime.UtcNow.ToString("yyyy-MM-dd"));
             _ = ViewModel.PollEvents();
+            SyncActiveDestinationView();
         }
         catch (Exception)
         {
@@ -472,7 +1277,7 @@ public sealed partial class MainWindow : Window
     private void ThemeButton_Click(object sender, RoutedEventArgs e)
     {
         ViewModel.IsDarkTheme = !ViewModel.IsDarkTheme;
-        RootGrid.RequestedTheme = ViewModel.IsDarkTheme ? ElementTheme.Dark : ElementTheme.Light;
+        ApplyThemeBrushes();
         SyncStatusBanners();
     }
 
@@ -526,6 +1331,7 @@ public sealed partial class MainWindow : Window
         {
             _ = ViewModel.SetLocale(locale);
             ApplyLocalizedUiAndAccessibility();
+            SyncDomainPanelDetails();
             SyncStatusBanners();
         }
     }
@@ -539,6 +1345,8 @@ public sealed partial class MainWindow : Window
         if (e.Key == VirtualKey.Enter)
         {
             _ = ViewModel.Search(ViewModel.SearchQuery);
+            _ = ViewModel.NavigateTo(BrulionDestinationKind.Search);
+            SyncActiveDestinationView();
             SyncStatusBanners();
         }
         else if (e.Key == VirtualKey.Escape)
@@ -578,6 +1386,7 @@ public sealed partial class MainWindow : Window
         if (!ViewModel.IsAppLocked)
         {
             _ = ViewModel.NavigateTo(BrulionDestinationKind.Search);
+            SyncActiveDestinationView();
             RestoreFocusToTarget("pane.searchBox");
             SyncStatusBanners();
         }

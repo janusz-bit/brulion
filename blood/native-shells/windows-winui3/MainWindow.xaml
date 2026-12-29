@@ -66,18 +66,27 @@
                 <NavigationViewItem x:Name="NavSettingsItem" Content="Settings" Tag="settings" Icon="Setting" AutomationProperties.AutomationId="nav.settings" AutomationProperties.Name="Settings destination" AutomationProperties.HelpText="Open application and notebook settings" />
             </NavigationView.FooterMenuItems>
 
-            <Grid Background="#000000">
+            <Grid x:Name="WorkspaceGrid" Background="#000000">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="248" />
+                    <ColumnDefinition Width="260" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="320" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Layer 1: Page Tree & Quick Search -->
-                <StackPanel Grid.Column="0" Background="#0e0e11" Padding="12" Spacing="8">
-                    <TextBlock x:Name="SearchBoxLabel" Text="Search" Foreground="#ededf0" FontWeight="SemiBold" />
+                <!-- Layer 1: Interactive Folder/Page Tree & Quick Search -->
+                <Grid x:Name="SidebarPane" Grid.Column="0" Background="#0e0e11" Padding="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock x:Name="SearchBoxLabel" Grid.Row="0" Text="Search" Foreground="#ededf0" FontWeight="SemiBold" Margin="0,0,0,4" />
                     <TextBox
                         x:Name="SearchBox"
+                        Grid.Row="1"
                         PlaceholderText="Search vault (Ctrl+Shift+F)…"
                         Text="{x:Bind ViewModel.SearchQuery, Mode=TwoWay}"
                         AutomationProperties.AutomationId="pane.searchBox"
@@ -85,36 +94,47 @@
                         AutomationProperties.LabeledBy="{Binding ElementName=SearchBoxLabel}"
                         AutomationProperties.HelpText="Type a search query and press Enter, or press Escape to return to the editor"
                         KeyDown="SearchBox_KeyDown" />
-                    <TextBlock x:Name="PagesHeaderText" Text="Pages" Foreground="#ededf0" FontWeight="SemiBold" />
-                    <TextBlock
-                        x:Name="PageTreeText"
-                        Text="{x:Bind ViewModel.TreeJson, Mode=OneWay}"
-                        Foreground="#a9a9b1"
-                        TextWrapping="Wrap"
-                        FontFamily="Cascadia Mono"
-                        FontSize="12"
+                    <TextBlock x:Name="PagesHeaderText" Grid.Row="2" Text="Pages" Foreground="#ededf0" FontWeight="SemiBold" Margin="0,10,0,4" />
+                    <ListBox
+                        x:Name="PageTreeList"
+                        Grid.Row="3"
+                        Background="#0e0e11"
+                        ItemsSource="{x:Bind ViewModel.TreeItems, Mode=OneWay}"
+                        SelectionChanged="PageTreeList_SelectionChanged"
                         AutomationProperties.AutomationId="pane.pageTree"
-                        AutomationProperties.Name="Vault page tree" />
-                    <TextBlock x:Name="AuxHeaderText" Text="Auxiliary dialogs" Foreground="#ededf0" FontWeight="SemiBold" Margin="0,12,0,0" />
-                    <StackPanel Spacing="4">
-                        <Button x:Name="AuxStartButton" Content="Start" Tag="StartView" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="36" AutomationProperties.AutomationId="aux.start" AutomationProperties.Name="Start view dialog" AutomationProperties.HelpText="Open or create a notebook and inspect engine status" />
-                        <Button x:Name="AuxIntroButton" Content="Introduction" Tag="IntroView" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="36" AutomationProperties.AutomationId="aux.intro" AutomationProperties.Name="Introduction dialog" AutomationProperties.HelpText="Open onboarding overview and localization preview" />
-                        <Button x:Name="AuxDrawingButton" Content="Drawing board" Tag="DrawingBoard" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="36" AutomationProperties.AutomationId="aux.drawing" AutomationProperties.Name="Drawing board dialog" AutomationProperties.HelpText="Draw and save vector sketches in the notebook" />
-                        <Button x:Name="AuxScanButton" Content="Document scan" Tag="ScanView" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="36" AutomationProperties.AutomationId="aux.scan" AutomationProperties.Name="Document scan dialog" AutomationProperties.HelpText="Detect document corners and export scanned pages to PDF" />
-                        <Button x:Name="AuxBackupsButton" Content="Backups" Tag="BackupsView" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="36" AutomationProperties.AutomationId="aux.backups" AutomationProperties.Name="Backups dialog" AutomationProperties.HelpText="Create, inspect, and restore local notebook backups" />
-                        <Button x:Name="AuxLogsButton" Content="Diagnostic logs" Tag="LogsView" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="36" AutomationProperties.AutomationId="aux.logs" AutomationProperties.Name="Diagnostic logs dialog" AutomationProperties.HelpText="Inspect and clear structured engine diagnostic logs" />
-                    </StackPanel>
-                </StackPanel>
+                        AutomationProperties.Name="Vault page tree"
+                        AutomationProperties.LabeledBy="{Binding ElementName=PagesHeaderText}"
+                        AutomationProperties.HelpText="Select a folder to toggle or a note to open it in the editor">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock
+                                    Text="{Binding DisplayLabel}"
+                                    Foreground="#ededf0"
+                                    TextTrimming="CharacterEllipsis"
+                                    FontSize="13" />
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
 
-                <!-- Ground: Editor, Domain Payload, Settings (20 sections) & Live Status Banners -->
-                <Grid Grid.Column="1" Background="#000000" Padding="16">
+                    <StackPanel Grid.Row="4" Spacing="4" Margin="0,12,0,0">
+                        <TextBlock x:Name="AuxHeaderText" Text="Auxiliary dialogs" Foreground="#ededf0" FontWeight="SemiBold" Margin="0,0,0,2" />
+                        <Button x:Name="AuxStartButton" Content="Start" Tag="StartView" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="34" AutomationProperties.AutomationId="aux.start" AutomationProperties.Name="Start view dialog" AutomationProperties.HelpText="Open or create a notebook and inspect engine status" />
+                        <Button x:Name="AuxIntroButton" Content="Introduction" Tag="IntroView" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="34" AutomationProperties.AutomationId="aux.intro" AutomationProperties.Name="Introduction dialog" AutomationProperties.HelpText="Open onboarding overview and localization preview" />
+                        <Button x:Name="AuxDrawingButton" Content="Drawing board" Tag="DrawingBoard" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="34" AutomationProperties.AutomationId="aux.drawing" AutomationProperties.Name="Drawing board dialog" AutomationProperties.HelpText="Draw and save vector sketches in the notebook" />
+                        <Button x:Name="AuxScanButton" Content="Document scan" Tag="ScanView" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="34" AutomationProperties.AutomationId="aux.scan" AutomationProperties.Name="Document scan dialog" AutomationProperties.HelpText="Detect document corners and export scanned pages to PDF" />
+                        <Button x:Name="AuxBackupsButton" Content="Backups" Tag="BackupsView" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="34" AutomationProperties.AutomationId="aux.backups" AutomationProperties.Name="Backups dialog" AutomationProperties.HelpText="Create, inspect, and restore local notebook backups" />
+                        <Button x:Name="AuxLogsButton" Content="Diagnostic logs" Tag="LogsView" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="34" AutomationProperties.AutomationId="aux.logs" AutomationProperties.Name="Diagnostic logs dialog" AutomationProperties.HelpText="Inspect and clear structured engine diagnostic logs" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Ground: Editor & Dedicated Interactive Domain Views -->
+                <Grid x:Name="GroundPane" Grid.Column="1" Background="#000000" Padding="16">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <InfoBar
@@ -155,7 +175,7 @@
                         AutomationProperties.Name="Workspace status announcement"
                         AutomationProperties.LiveSetting="Polite" />
 
-                    <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" Margin="0,8,0,8">
+                    <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" Margin="0,8,0,10">
                         <Button x:Name="SaveButton" Content="Save (Ctrl+S)" Click="SaveButton_Click" MinHeight="36" Background="#ff7a66" Foreground="#1a0703" AutomationProperties.AutomationId="action.save" AutomationProperties.Name="Save active note" AutomationProperties.HelpText="Save pending edits to the active note (Ctrl+S)" />
                         <Button x:Name="NewNoteButton" Content="New (Ctrl+N)" Click="NewNoteButton_Click" MinHeight="36" AutomationProperties.AutomationId="action.newNote" AutomationProperties.Name="Create new note" AutomationProperties.HelpText="Flush unsaved changes and create a new Markdown note (Ctrl+N)" />
                         <Button x:Name="JournalButton" Content="Today" Click="JournalButton_Click" MinHeight="36" AutomationProperties.AutomationId="action.journalToday" AutomationProperties.Name="Open today's journal" AutomationProperties.HelpText="Open today's daily journal page" />
@@ -176,45 +196,715 @@
                         </ComboBox>
                     </StackPanel>
 
+                    <!-- Destination host: Editor (Page/Journal) + 19 dedicated interactive domain views -->
                     <Grid Grid.Row="4">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-                        <TextBlock x:Name="EditorHeaderText" Grid.Row="0" Text="Note editor" Foreground="#a9a9b1" FontSize="12" Margin="0,0,0,4" />
-                        <TextBox
-                            x:Name="EditorBox"
-                            Grid.Row="1"
-                            AcceptsReturn="True"
-                            TextWrapping="Wrap"
-                            Background="#000000"
-                            Foreground="#ededf0"
-                            FontFamily="Georgia"
-                            FontSize="16"
-                            Text="{x:Bind ViewModel.EditorContent, Mode=TwoWay}"
-                            AutomationProperties.AutomationId="editor.body"
-                            AutomationProperties.Name="Markdown note editor"
-                            AutomationProperties.LabeledBy="{Binding ElementName=EditorHeaderText}"
-                            AutomationProperties.HelpText="Edit Markdown content for the active note; press Ctrl+S to save" />
-                    </Grid>
+                        <!-- Page & Journal Editor -->
+                        <Grid x:Name="PanelEditor" Visibility="Visible" AutomationProperties.AutomationId="view.editor" AutomationProperties.Name="Note editor view">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8" Margin="0,0,0,6">
+                                <TextBlock x:Name="EditorHeaderText" Text="Note editor" Foreground="#a9a9b1" FontSize="12" />
+                                <TextBlock x:Name="ActivePagePathText" Text="{x:Bind ViewModel.ActivePageId, Mode=OneWay}" Foreground="#ff7a66" FontSize="12" FontFamily="Cascadia Mono" />
+                            </StackPanel>
+                            <TextBox
+                                x:Name="EditorBox"
+                                Grid.Row="1"
+                                AcceptsReturn="True"
+                                TextWrapping="Wrap"
+                                Background="#000000"
+                                Foreground="#ededf0"
+                                FontFamily="Georgia"
+                                FontSize="16"
+                                Text="{x:Bind ViewModel.EditorContent, Mode=TwoWay}"
+                                AutomationProperties.AutomationId="editor.body"
+                                AutomationProperties.Name="Markdown note editor"
+                                AutomationProperties.LabeledBy="{Binding ElementName=EditorHeaderText}"
+                                AutomationProperties.HelpText="Edit Markdown content for the active note; press Ctrl+S to save" />
+                        </Grid>
 
-                    <!-- Active view / auxiliary JSON & DrawingBoard canvas preview -->
-                    <StackPanel Grid.Row="5" Margin="0,8,0,0" Spacing="4">
-                        <TextBlock x:Name="ActiveViewDataHeaderText" Text="Active view data" Foreground="#ededf0" FontWeight="SemiBold" FontSize="12" />
-                        <TextBlock
-                            Text="{x:Bind ViewModel.ActiveViewPayloadJson, Mode=OneWay}"
-                            Foreground="#94949c"
-                            TextWrapping="Wrap"
-                            MaxLines="6"
-                            FontFamily="Cascadia Mono"
-                            FontSize="11"
-                            AutomationProperties.AutomationId="panel.activeViewPayload"
-                            AutomationProperties.Name="Active destination data payload" />
-                    </StackPanel>
+                        <!-- All Pages -->
+                        <Grid x:Name="PanelAllPages" Visibility="Collapsed" AutomationProperties.AutomationId="view.allPages" AutomationProperties.Name="All pages view">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock x:Name="AllPagesTitleText" Grid.Row="0" Text="All pages" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,10" />
+                            <ListBox
+                                x:Name="AllPagesList"
+                                Grid.Row="1"
+                                Background="#0e0e11"
+                                ItemsSource="{x:Bind ViewModel.AllPages, Mode=OneWay}"
+                                SelectionChanged="AllPagesList_SelectionChanged"
+                                AutomationProperties.AutomationId="allPages.list"
+                                AutomationProperties.Name="All notebook pages list">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Spacing="2" Padding="4,4">
+                                            <TextBlock Text="{Binding DisplayTitle}" Foreground="#ededf0" FontWeight="SemiBold" />
+                                            <TextBlock Text="{Binding SummaryText}" Foreground="#a9a9b1" FontSize="12" />
+                                            <TextBlock Text="{Binding TagsSummary}" Foreground="#ff7a66" FontSize="11" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+
+                        <!-- Search -->
+                        <Grid x:Name="PanelSearch" Visibility="Collapsed" AutomationProperties.AutomationId="view.search" AutomationProperties.Name="Search results view">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock x:Name="SearchViewTitleText" Grid.Row="0" Text="Search" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,8" />
+                            <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+                                <TextBox
+                                    x:Name="SearchViewQueryBox"
+                                    Width="320"
+                                    PlaceholderText="Search notes…"
+                                    Text="{x:Bind ViewModel.SearchQuery, Mode=TwoWay}"
+                                    KeyDown="SearchBox_KeyDown"
+                                    AutomationProperties.AutomationId="search.queryInput"
+                                    AutomationProperties.Name="Search query input" />
+                                <Button
+                                    x:Name="SearchRunButton"
+                                    Content="Search"
+                                    Click="SearchRunButton_Click"
+                                    AutomationProperties.AutomationId="search.runButton"
+                                    AutomationProperties.Name="Run search" />
+                            </StackPanel>
+                            <ListBox
+                                x:Name="SearchHitsList"
+                                Grid.Row="2"
+                                Background="#0e0e11"
+                                ItemsSource="{x:Bind ViewModel.SearchHits, Mode=OneWay}"
+                                SelectionChanged="SearchHitsList_SelectionChanged"
+                                AutomationProperties.AutomationId="search.hitsList"
+                                AutomationProperties.Name="Search results list">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Spacing="2" Padding="4,4">
+                                            <TextBlock Text="{Binding DisplayTitle}" Foreground="#ededf0" FontWeight="SemiBold" />
+                                            <TextBlock Text="{Binding Subtitle}" Foreground="#a9a9b1" FontSize="12" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+
+                        <!-- Tags -->
+                        <Grid x:Name="PanelTags" Visibility="Collapsed" AutomationProperties.AutomationId="view.tags" AutomationProperties.Name="Tags view">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="TagsViewTitleText" Grid.Row="0" Grid.ColumnSpan="2" Text="Tags" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,10" />
+                            <ListBox
+                                x:Name="TagsList"
+                                Grid.Row="1"
+                                Grid.Column="0"
+                                Margin="0,0,8,0"
+                                Background="#0e0e11"
+                                ItemsSource="{x:Bind ViewModel.Tags, Mode=OneWay}"
+                                SelectionChanged="TagsList_SelectionChanged"
+                                AutomationProperties.AutomationId="tags.list"
+                                AutomationProperties.Name="Notebook tags list">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <TextBlock Text="{Binding DisplayLabel}" Foreground="#ededf0" FontWeight="SemiBold" />
+                                            <TextBlock Text="{Binding CountLabel}" Foreground="#a9a9b1" FontSize="12" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <ListBox
+                                x:Name="TagPagesList"
+                                Grid.Row="1"
+                                Grid.Column="1"
+                                Background="#0e0e11"
+                                ItemsSource="{x:Bind ViewModel.TagMatchingPages, Mode=OneWay}"
+                                SelectionChanged="TagPagesList_SelectionChanged"
+                                AutomationProperties.AutomationId="tags.pagesList"
+                                AutomationProperties.Name="Pages matching selected tag" />
+                        </Grid>
+
+                        <!-- Calendar -->
+                        <Grid x:Name="PanelCalendar" Visibility="Collapsed" AutomationProperties.AutomationId="view.calendar" AutomationProperties.Name="Calendar view">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock x:Name="CalendarViewTitleText" Grid.Row="0" Text="Calendar" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,10" />
+                            <ListBox
+                                x:Name="CalendarItemsList"
+                                Grid.Row="1"
+                                Background="#0e0e11"
+                                ItemsSource="{x:Bind ViewModel.CalendarItems, Mode=OneWay}"
+                                SelectionChanged="CalendarItemsList_SelectionChanged"
+                                AutomationProperties.AutomationId="calendar.itemsList"
+                                AutomationProperties.Name="Calendar dated items list">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Spacing="2" Padding="4,4">
+                                            <TextBlock Text="{Binding Title}" Foreground="#ededf0" FontWeight="SemiBold" />
+                                            <TextBlock Text="{Binding Subtitle}" Foreground="#a9a9b1" FontSize="12" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+
+                        <!-- Tasks -->
+                        <Grid x:Name="PanelTasks" Visibility="Collapsed" AutomationProperties.AutomationId="view.tasks" AutomationProperties.Name="Tasks view">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock x:Name="TasksViewTitleText" Grid.Row="0" Text="Tasks" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,8" />
+                            <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,10">
+                                <TextBox
+                                    x:Name="NewTaskBox"
+                                    Width="300"
+                                    PlaceholderText="Add a task…"
+                                    AutomationProperties.AutomationId="tasks.newInput"
+                                    AutomationProperties.Name="New task text" />
+                                <Button
+                                    x:Name="AddTaskButton"
+                                    Content="Add task"
+                                    Click="AddTaskButton_Click"
+                                    Background="#ff7a66"
+                                    Foreground="#1a0703"
+                                    AutomationProperties.AutomationId="tasks.addButton"
+                                    AutomationProperties.Name="Add task" />
+                            </StackPanel>
+                            <ScrollViewer Grid.Row="2" Background="#0e0e11" Padding="8">
+                                <ItemsControl
+                                    x:Name="TasksViewList"
+                                    ItemsSource="{x:Bind ViewModel.Tasks, Mode=OneWay}"
+                                    AutomationProperties.AutomationId="tasks.list"
+                                    AutomationProperties.Name="Interactive tasks list">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Spacing="2" Margin="0,0,0,8">
+                                                <CheckBox
+                                                    IsChecked="{Binding IsDone, Mode=OneWay}"
+                                                    Content="{Binding Text}"
+                                                    Tag="{Binding}"
+                                                    Click="TaskCheckBox_Click"
+                                                    Foreground="#ededf0"
+                                                    AutomationProperties.AutomationId="tasks.itemCheckBox"
+                                                    AutomationProperties.Name="Toggle task completion" />
+                                                <TextBlock Text="{Binding Subtitle}" Foreground="#a9a9b1" FontSize="11" Margin="28,0,0,0" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Grid>
+
+                        <!-- Flashcards -->
+                        <StackPanel x:Name="PanelFlashcards" Visibility="Collapsed" Spacing="12" AutomationProperties.AutomationId="view.flashcards" AutomationProperties.Name="Flashcards review view">
+                            <TextBlock x:Name="FlashcardsViewTitleText" Text="Flashcards" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" />
+                            <Border Background="#141417" Padding="16" CornerRadius="8">
+                                <StackPanel Spacing="8">
+                                    <TextBlock x:Name="FlashcardMetaText" Foreground="#a9a9b1" FontSize="12" Text="No due cards" />
+                                    <TextBlock x:Name="FlashcardQuestionText" Foreground="#ededf0" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="FlashcardAnswerText" Foreground="#ff7a66" FontSize="16" TextWrapping="Wrap" Visibility="Collapsed" />
+                                </StackPanel>
+                            </Border>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button x:Name="FlashcardRevealButton" Content="Show answer" Click="FlashcardRevealButton_Click" AutomationProperties.AutomationId="flashcards.reveal" AutomationProperties.Name="Show flashcard answer" />
+                                <Button x:Name="FlashcardAgainButton" Content="Again" Tag="again" Click="FlashcardGradeButton_Click" AutomationProperties.AutomationId="flashcards.gradeAgain" AutomationProperties.Name="Grade card Again" />
+                                <Button x:Name="FlashcardHardButton" Content="Hard" Tag="hard" Click="FlashcardGradeButton_Click" AutomationProperties.AutomationId="flashcards.gradeHard" AutomationProperties.Name="Grade card Hard" />
+                                <Button x:Name="FlashcardGoodButton" Content="Good" Tag="good" Click="FlashcardGradeButton_Click" Background="#ff7a66" Foreground="#1a0703" AutomationProperties.AutomationId="flashcards.gradeGood" AutomationProperties.Name="Grade card Good" />
+                                <Button x:Name="FlashcardEasyButton" Content="Easy" Tag="easy" Click="FlashcardGradeButton_Click" AutomationProperties.AutomationId="flashcards.gradeEasy" AutomationProperties.Name="Grade card Easy" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- Habits -->
+                        <Grid x:Name="PanelHabits" Visibility="Collapsed" AutomationProperties.AutomationId="view.habits" AutomationProperties.Name="Habits view">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock x:Name="HabitsViewTitleText" Grid.Row="0" Text="Habits" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,8" />
+                            <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,10">
+                                <TextBox
+                                    x:Name="NewHabitBox"
+                                    Width="260"
+                                    PlaceholderText="New habit name…"
+                                    AutomationProperties.AutomationId="habits.newInput"
+                                    AutomationProperties.Name="New habit name" />
+                                <Button
+                                    x:Name="AddHabitButton"
+                                    Content="Add habit"
+                                    Click="AddHabitButton_Click"
+                                    Background="#ff7a66"
+                                    Foreground="#1a0703"
+                                    AutomationProperties.AutomationId="habits.addButton"
+                                    AutomationProperties.Name="Add habit" />
+                            </StackPanel>
+                            <ScrollViewer Grid.Row="2" Background="#0e0e11" Padding="8">
+                                <ItemsControl
+                                    x:Name="HabitsList"
+                                    ItemsSource="{x:Bind ViewModel.Habits, Mode=OneWay}"
+                                    AutomationProperties.AutomationId="habits.list"
+                                    AutomationProperties.Name="Habits streak list">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,0,0,8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Spacing="2">
+                                                    <TextBlock Text="{Binding Name}" Foreground="#ededf0" FontWeight="SemiBold" />
+                                                    <TextBlock Text="{Binding StreakSummary}" Foreground="#a9a9b1" FontSize="12" />
+                                                </StackPanel>
+                                                <Button
+                                                    Grid.Column="1"
+                                                    Content="Toggle today"
+                                                    Tag="{Binding Name}"
+                                                    Click="HabitToggleButton_Click"
+                                                    AutomationProperties.AutomationId="habits.toggleButton"
+                                                    AutomationProperties.Name="Toggle habit completion for today" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Grid>
+
+                        <!-- Gym -->
+                        <ScrollViewer x:Name="PanelGym" Visibility="Collapsed" AutomationProperties.AutomationId="view.gym" AutomationProperties.Name="Gym view">
+                            <StackPanel Spacing="12">
+                                <TextBlock x:Name="GymViewTitleText" Text="Gym" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" />
+                                <Border Background="#141417" Padding="12" CornerRadius="8">
+                                    <TextBlock x:Name="GymHeadlineText" Foreground="#ededf0" FontSize="14" FontWeight="SemiBold" />
+                                </Border>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBox x:Name="GymExerciseBox" Width="180" PlaceholderText="Exercise" AutomationProperties.AutomationId="gym.exerciseInput" AutomationProperties.Name="Exercise name" />
+                                    <TextBox x:Name="GymWeightBox" Width="90" PlaceholderText="Weight kg" AutomationProperties.AutomationId="gym.weightInput" AutomationProperties.Name="Weight in kilograms" />
+                                    <TextBox x:Name="GymRepsBox" Width="70" PlaceholderText="Reps" AutomationProperties.AutomationId="gym.repsInput" AutomationProperties.Name="Repetitions" />
+                                    <TextBox x:Name="GymSetsBox" Width="70" PlaceholderText="Sets" AutomationProperties.AutomationId="gym.setsInput" AutomationProperties.Name="Number of sets" />
+                                    <Button x:Name="GymLogSetButton" Content="Log set" Click="GymLogSetButton_Click" Background="#ff7a66" Foreground="#1a0703" AutomationProperties.AutomationId="gym.logSetButton" AutomationProperties.Name="Log workout set" />
+                                </StackPanel>
+                                <TextBlock x:Name="GymPrsHeaderText" Text="Personal records" Foreground="#ededf0" FontWeight="SemiBold" />
+                                <ItemsControl x:Name="GymPrsList" AutomationProperties.AutomationId="gym.prsList" AutomationProperties.Name="Gym personal records list">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Summary}" Foreground="#a9a9b1" Margin="0,2" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock x:Name="GymVolumeHeaderText" Text="Weekly muscle volume" Foreground="#ededf0" FontWeight="SemiBold" />
+                                <ItemsControl x:Name="GymVolumeList" AutomationProperties.AutomationId="gym.volumeList" AutomationProperties.Name="Weekly muscle volume list">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Summary}" Foreground="#a9a9b1" Margin="0,2" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <!-- Bases -->
+                        <Grid x:Name="PanelBases" Visibility="Collapsed" AutomationProperties.AutomationId="view.bases" AutomationProperties.Name="Bases database view">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="220" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="BasesViewTitleText" Grid.Row="0" Grid.ColumnSpan="2" Text="Bases" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,8" />
+                            <TextBlock x:Name="BasesHeaderSummaryText" Grid.Row="1" Grid.Column="1" Foreground="#a9a9b1" FontSize="12" Margin="0,0,0,6" />
+                            <ListBox
+                                x:Name="BasesList"
+                                Grid.Row="1"
+                                Grid.RowSpan="2"
+                                Grid.Column="0"
+                                Margin="0,0,8,0"
+                                Background="#0e0e11"
+                                ItemsSource="{x:Bind ViewModel.Bases, Mode=OneWay}"
+                                SelectionChanged="BasesList_SelectionChanged"
+                                AutomationProperties.AutomationId="bases.list"
+                                AutomationProperties.Name="Database files list">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Title}" Foreground="#ededf0" />
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <ListBox
+                                x:Name="BaseRowsList"
+                                Grid.Row="2"
+                                Grid.Column="1"
+                                Background="#0e0e11"
+                                SelectionChanged="BaseRowsList_SelectionChanged"
+                                AutomationProperties.AutomationId="bases.rowsList"
+                                AutomationProperties.Name="Evaluated base table rows">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Spacing="2" Padding="4,4">
+                                            <TextBlock Text="{Binding DisplayTitle}" Foreground="#ededf0" FontWeight="SemiBold" />
+                                            <TextBlock Text="{Binding CellsSummary}" Foreground="#a9a9b1" FontSize="12" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+
+                        <!-- Canvas -->
+                        <Grid x:Name="PanelCanvas" Visibility="Collapsed" AutomationProperties.AutomationId="view.canvas" AutomationProperties.Name="Canvas boards view">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="220" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="CanvasViewTitleText" Grid.Row="0" Grid.ColumnSpan="2" Text="Canvas" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,8" />
+                            <TextBlock x:Name="CanvasSummaryText" Grid.Row="1" Grid.Column="1" Foreground="#a9a9b1" FontSize="12" Margin="0,0,0,6" />
+                            <ListBox
+                                x:Name="CanvasList"
+                                Grid.Row="1"
+                                Grid.RowSpan="2"
+                                Grid.Column="0"
+                                Margin="0,0,8,0"
+                                Background="#0e0e11"
+                                ItemsSource="{x:Bind ViewModel.Canvases, Mode=OneWay}"
+                                SelectionChanged="CanvasList_SelectionChanged"
+                                AutomationProperties.AutomationId="canvas.list"
+                                AutomationProperties.Name="Canvas boards list">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Title}" Foreground="#ededf0" />
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <ScrollViewer Grid.Row="2" Grid.Column="1" Background="#0e0e11" Padding="8">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="Nodes" Foreground="#ededf0" FontWeight="SemiBold" />
+                                    <ItemsControl x:Name="CanvasNodesList" AutomationProperties.AutomationId="canvas.nodesList" AutomationProperties.Name="Canvas nodes list">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Spacing="2" Margin="0,0,0,6">
+                                                    <TextBlock Text="{Binding DisplayLabel}" Foreground="#ededf0" FontWeight="SemiBold" />
+                                                    <TextBlock Text="{Binding MetaLine}" Foreground="#a9a9b1" FontSize="11" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock Text="Edges" Foreground="#ededf0" FontWeight="SemiBold" Margin="0,6,0,0" />
+                                    <ItemsControl x:Name="CanvasEdgesList" AutomationProperties.AutomationId="canvas.edgesList" AutomationProperties.Name="Canvas edges list">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding DisplayLabel}" Foreground="#a9a9b1" FontSize="12" Margin="0,2" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Grid>
+
+                        <!-- Graph -->
+                        <Grid x:Name="PanelGraph" Visibility="Collapsed" AutomationProperties.AutomationId="view.graph" AutomationProperties.Name="Knowledge graph view">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="GraphViewTitleText" Grid.Row="0" Grid.ColumnSpan="2" Text="Graph" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,6" />
+                            <TextBlock x:Name="GraphSummaryText" Grid.Row="1" Grid.ColumnSpan="2" Foreground="#a9a9b1" FontSize="12" Margin="0,0,0,8" />
+                            <ListBox
+                                x:Name="GraphNodesList"
+                                Grid.Row="2"
+                                Grid.Column="0"
+                                Margin="0,0,8,0"
+                                Background="#0e0e11"
+                                SelectionChanged="GraphNodesList_SelectionChanged"
+                                AutomationProperties.AutomationId="graph.nodesList"
+                                AutomationProperties.Name="Graph note nodes list">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="{Binding DisplayTitle}" Foreground="#ededf0" FontWeight="SemiBold" />
+                                            <TextBlock Text="{Binding DegreeLabel}" Foreground="#a9a9b1" FontSize="11" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <ListBox
+                                x:Name="GraphEdgesList"
+                                Grid.Row="2"
+                                Grid.Column="1"
+                                Background="#0e0e11"
+                                AutomationProperties.AutomationId="graph.edgesList"
+                                AutomationProperties.Name="Graph connections list">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding DisplayLabel}" Foreground="#a9a9b1" FontSize="12" />
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+
+                        <!-- Attachments -->
+                        <Grid x:Name="PanelAttachments" Visibility="Collapsed" AutomationProperties.AutomationId="view.attachments" AutomationProperties.Name="Attachments view">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock x:Name="AttachmentsViewTitleText" Grid.Row="0" Text="Attachments" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,10" />
+                            <ListBox
+                                x:Name="AttachmentsList"
+                                Grid.Row="1"
+                                Background="#0e0e11"
+                                ItemsSource="{x:Bind ViewModel.Attachments, Mode=OneWay}"
+                                AutomationProperties.AutomationId="attachments.list"
+                                AutomationProperties.Name="Notebook attachments list">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Spacing="2" Padding="4,4">
+                                            <TextBlock Text="{Binding FileName}" Foreground="#ededf0" FontWeight="SemiBold" />
+                                            <TextBlock Text="{Binding Subtitle}" Foreground="#a9a9b1" FontSize="12" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+
+                        <!-- Agents -->
+                        <Grid x:Name="PanelAgents" Visibility="Collapsed" AutomationProperties.AutomationId="view.agents" AutomationProperties.Name="AI agents view">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="240" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="AgentsViewTitleText" Grid.Row="0" Grid.ColumnSpan="2" Text="Agents" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,8" />
+                            <ListBox
+                                x:Name="AgentThreadsList"
+                                Grid.Row="1"
+                                Grid.RowSpan="2"
+                                Grid.Column="0"
+                                Margin="0,0,8,0"
+                                Background="#0e0e11"
+                                ItemsSource="{x:Bind ViewModel.AgentThreads, Mode=OneWay}"
+                                SelectionChanged="AgentThreadsList_SelectionChanged"
+                                AutomationProperties.AutomationId="agents.threadsList"
+                                AutomationProperties.Name="Agent conversation threads">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="{Binding DisplayTitle}" Foreground="#ededf0" FontWeight="SemiBold" />
+                                            <TextBlock Text="{Binding Subtitle}" Foreground="#a9a9b1" FontSize="11" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <ScrollViewer Grid.Row="1" Grid.Column="1" Background="#0e0e11" Padding="10">
+                                <ItemsControl x:Name="AgentTurnsList" AutomationProperties.AutomationId="agents.turnsList" AutomationProperties.Name="Agent thread messages">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Spacing="2" Margin="0,0,0,8">
+                                                <TextBlock Text="{Binding DisplayHeader}" Foreground="#ff7a66" FontSize="11" FontWeight="SemiBold" />
+                                                <TextBlock Text="{Binding Content}" Foreground="#ededf0" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                            <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
+                                <TextBox x:Name="AgentPromptBox" Width="320" PlaceholderText="Send message to thread…" AutomationProperties.AutomationId="agents.promptInput" AutomationProperties.Name="Agent prompt input" />
+                                <Button x:Name="AgentSendButton" Content="Send" Click="AgentSendButton_Click" Background="#ff7a66" Foreground="#1a0703" AutomationProperties.AutomationId="agents.sendButton" AutomationProperties.Name="Send message to agent thread" />
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Projects -->
+                        <Grid x:Name="PanelProjects" Visibility="Collapsed" AutomationProperties.AutomationId="view.projects" AutomationProperties.Name="Projects view">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock x:Name="ProjectsViewTitleText" Grid.Row="0" Text="Projects" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,10" />
+                            <ListBox
+                                x:Name="ProjectsList"
+                                Grid.Row="1"
+                                Background="#0e0e11"
+                                ItemsSource="{x:Bind ViewModel.Projects, Mode=OneWay}"
+                                AutomationProperties.AutomationId="projects.list"
+                                AutomationProperties.Name="Code projects list">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Spacing="2" Padding="4,4">
+                                            <TextBlock Text="{Binding DisplayTitle}" Foreground="#ededf0" FontWeight="SemiBold" />
+                                            <TextBlock Text="{Binding Subtitle}" Foreground="#a9a9b1" FontSize="12" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+
+                        <!-- Extensions -->
+                        <Grid x:Name="PanelExtensions" Visibility="Collapsed" AutomationProperties.AutomationId="view.extensions" AutomationProperties.Name="Extensions view">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock x:Name="ExtensionsViewTitleText" Grid.Row="0" Text="Extensions" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,10" />
+                            <ScrollViewer Grid.Row="1" Background="#0e0e11" Padding="8">
+                                <ItemsControl
+                                    x:Name="ExtensionsList"
+                                    ItemsSource="{x:Bind ViewModel.Extensions, Mode=OneWay}"
+                                    AutomationProperties.AutomationId="extensions.list"
+                                    AutomationProperties.Name="Installed extensions list">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,0,0,10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Spacing="2">
+                                                    <TextBlock Text="{Binding DisplayTitle}" Foreground="#ededf0" FontWeight="SemiBold" />
+                                                    <TextBlock Text="{Binding Description}" Foreground="#a9a9b1" FontSize="12" TextWrapping="Wrap" />
+                                                    <TextBlock Text="{Binding MetaLine}" Foreground="#ff7a66" FontSize="11" />
+                                                </StackPanel>
+                                                <ToggleSwitch
+                                                    Grid.Column="1"
+                                                    IsOn="{Binding Enabled, Mode=OneWay}"
+                                                    Tag="{Binding Id}"
+                                                    Toggled="ExtensionToggle_Toggled"
+                                                    AutomationProperties.AutomationId="extensions.itemToggle"
+                                                    AutomationProperties.Name="Enable or disable extension" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Grid>
+
+                        <!-- Extension contributions -->
+                        <Grid x:Name="PanelExtension" Visibility="Collapsed" AutomationProperties.AutomationId="view.extension" AutomationProperties.Name="Extension contributions view">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock x:Name="ExtensionViewTitleText" Grid.Row="0" Text="Extension" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,10" />
+                            <ScrollViewer Grid.Row="1" Background="#0e0e11" Padding="8">
+                                <ItemsControl
+                                    x:Name="ExtensionContribsList"
+                                    ItemsSource="{x:Bind ViewModel.ExtensionContributions, Mode=OneWay}"
+                                    AutomationProperties.AutomationId="extension.contributionsList"
+                                    AutomationProperties.Name="Active extension contributions list">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,0,0,8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Spacing="2">
+                                                    <TextBlock Text="{Binding DisplayLabel}" Foreground="#ededf0" FontWeight="SemiBold" />
+                                                    <TextBlock Text="{Binding Subtitle}" Foreground="#a9a9b1" FontSize="12" />
+                                                </StackPanel>
+                                                <Button
+                                                    Grid.Column="1"
+                                                    Content="Run"
+                                                    Tag="{Binding}"
+                                                    Click="ExtensionContributionRunButton_Click"
+                                                    AutomationProperties.AutomationId="extension.runContributionButton"
+                                                    AutomationProperties.Name="Activate extension contribution" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Grid>
+
+                        <!-- PDF viewer -->
+                        <StackPanel x:Name="PanelPdf" Visibility="Collapsed" Spacing="10" AutomationProperties.AutomationId="view.pdf" AutomationProperties.Name="PDF viewer">
+                            <TextBlock x:Name="PdfViewTitleText" Text="PDF" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBox x:Name="PdfPathBox" Width="320" PlaceholderText="document.pdf" AutomationProperties.AutomationId="pdf.pathInput" AutomationProperties.Name="PDF file path" />
+                                <Button x:Name="PdfInspectButton" Content="Inspect" Click="PdfInspectButton_Click" AutomationProperties.AutomationId="pdf.inspectButton" AutomationProperties.Name="Inspect PDF metadata" />
+                            </StackPanel>
+                            <Border Background="#141417" Padding="14" CornerRadius="8">
+                                <StackPanel Spacing="4">
+                                    <TextBlock x:Name="PdfTitleText" Foreground="#ededf0" FontWeight="SemiBold" Text="No document selected" />
+                                    <TextBlock x:Name="PdfSummaryText" Foreground="#a9a9b1" FontSize="12" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Web viewer -->
+                        <StackPanel x:Name="PanelWebViewer" Visibility="Collapsed" Spacing="10" AutomationProperties.AutomationId="view.webViewer" AutomationProperties.Name="Web viewer">
+                            <TextBlock x:Name="WebViewerTitleText" Text="Web viewer" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBox
+                                    x:Name="WebViewerUrlBox"
+                                    Width="360"
+                                    Text="{x:Bind ViewModel.WebViewerUrl, Mode=TwoWay}"
+                                    PlaceholderText="https://…"
+                                    AutomationProperties.AutomationId="webViewer.urlInput"
+                                    AutomationProperties.Name="External web URL" />
+                                <Button x:Name="WebViewerCheckButton" Content="Check URL" Click="WebViewerCheckButton_Click" AutomationProperties.AutomationId="webViewer.checkButton" AutomationProperties.Name="Verify URL against TLS and SSRF policy" />
+                            </StackPanel>
+                            <Border Background="#141417" Padding="14" CornerRadius="8">
+                                <StackPanel Spacing="4">
+                                    <TextBlock x:Name="WebViewerStatusTitleText" Foreground="#ff7a66" FontWeight="SemiBold" Text="External media boundary" />
+                                    <TextBlock x:Name="WebViewerStatusMessageText" Foreground="#a9a9b1" FontSize="12" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Settings Overview (main ground surface when Settings destination is active) -->
+                        <ScrollViewer x:Name="PanelSettingsOverview" Visibility="Collapsed" AutomationProperties.AutomationId="view.settings" AutomationProperties.Name="Settings details view">
+                            <StackPanel Spacing="10">
+                                <TextBlock x:Name="SettingsOverviewTitleText" Text="Settings" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" />
+                                <TextBlock Text="{x:Bind ViewModel.ActiveSectionSummary, Mode=OneWay}" Foreground="#ff7a66" TextWrapping="Wrap" FontSize="13" />
+                                <ItemsControl
+                                    x:Name="SettingsOverviewEntriesList"
+                                    ItemsSource="{x:Bind ViewModel.SettingsEntries, Mode=OneWay}"
+                                    AutomationProperties.AutomationId="settings.overviewEntries"
+                                    AutomationProperties.Name="Structured settings details">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="#141417" Padding="10,6" Margin="0,0,0,4" CornerRadius="6">
+                                                <TextBlock Text="{Binding DisplayLine}" Foreground="#ededf0" TextWrapping="Wrap" FontSize="13" />
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
                 </Grid>
 
-                <!-- Layer 1: Inspector, 20 Settings Sections & Events -->
-                <ScrollViewer Grid.Column="2" Background="#0e0e11">
+                <!-- Layer 1: Inspector, 20 Settings Sections, Interactive Tasks & Structured Events -->
+                <ScrollViewer x:Name="InspectorPane" Grid.Column="2" Background="#0e0e11">
                     <StackPanel Padding="12" Spacing="8">
                         <TextBlock x:Name="SettingsHeaderText" Text="Settings sections" Foreground="#ededf0" FontWeight="SemiBold" />
                         <ListBox
@@ -260,33 +950,51 @@
                             FontSize="11"
                             AutomationProperties.AutomationId="settings.sectionSummary"
                             AutomationProperties.Name="Selected settings section platform note" />
-                        <TextBlock
-                            Text="{x:Bind ViewModel.ActiveSectionJson, Mode=OneWay}"
-                            Foreground="#94949c"
-                            TextWrapping="Wrap"
-                            MaxLines="6"
-                            FontFamily="Cascadia Mono"
-                            FontSize="11"
-                            AutomationProperties.AutomationId="settings.sectionJson"
-                            AutomationProperties.Name="Selected settings section payload" />
+                        <ItemsControl
+                            x:Name="SettingsEntriesList"
+                            ItemsSource="{x:Bind ViewModel.SettingsEntries, Mode=OneWay}"
+                            AutomationProperties.AutomationId="settings.sectionDetails"
+                            AutomationProperties.Name="Selected settings section details">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding DisplayLine}" Foreground="#a9a9b1" TextWrapping="Wrap" FontSize="11" Margin="0,1" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
 
-                        <TextBlock x:Name="TasksEventsHeaderText" Text="Tasks and events" Foreground="#ededf0" FontWeight="SemiBold" Margin="0,8,0,0" />
-                        <TextBlock
-                            Text="{x:Bind ViewModel.TasksJson, Mode=OneWay}"
-                            Foreground="#a9a9b1"
-                            TextWrapping="Wrap"
-                            FontFamily="Cascadia Mono"
-                            FontSize="11"
+                        <TextBlock x:Name="TasksHeaderText" Text="Tasks" Foreground="#ededf0" FontWeight="SemiBold" Margin="0,8,0,0" />
+                        <ItemsControl
+                            x:Name="InspectorTasksList"
+                            ItemsSource="{x:Bind ViewModel.Tasks, Mode=OneWay}"
                             AutomationProperties.AutomationId="inspector.tasks"
-                            AutomationProperties.Name="Tasks inspector" />
-                        <TextBlock
-                            Text="{x:Bind ViewModel.EventsJson, Mode=OneWay}"
-                            Foreground="#94949c"
-                            TextWrapping="Wrap"
-                            FontFamily="Cascadia Mono"
-                            FontSize="11"
+                            AutomationProperties.Name="Tasks inspector">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <CheckBox
+                                        IsChecked="{Binding IsDone, Mode=OneWay}"
+                                        Content="{Binding Text}"
+                                        Tag="{Binding}"
+                                        Click="TaskCheckBox_Click"
+                                        Foreground="#a9a9b1"
+                                        FontSize="12"
+                                        AutomationProperties.AutomationId="inspector.taskCheckBox"
+                                        AutomationProperties.Name="Toggle task in inspector" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <TextBlock x:Name="EventsHeaderText" Text="Events" Foreground="#ededf0" FontWeight="SemiBold" Margin="0,8,0,0" />
+                        <ItemsControl
+                            x:Name="InspectorEventsList"
+                            ItemsSource="{x:Bind ViewModel.Events, Mode=OneWay}"
                             AutomationProperties.AutomationId="inspector.events"
-                            AutomationProperties.Name="Engine events inspector" />
+                            AutomationProperties.Name="Engine events inspector">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Summary}" Foreground="#94949c" TextWrapping="Wrap" FontSize="11" Margin="0,1" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                     </StackPanel>
                 </ScrollViewer>
             </Grid>
