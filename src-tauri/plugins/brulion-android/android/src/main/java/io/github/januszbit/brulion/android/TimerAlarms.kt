@@ -43,8 +43,8 @@ internal data class TimerAlarm(
   fun putInto(intent: Intent): Intent = intent.putExtra(Extras.TIMER_ALARM, toJson().toString())
 
   companion object {
-    fun fromJson(json: JSONObject): TimerAlarm? =
-      try {
+    fun fromJson(json: JSONObject): TimerAlarm? {
+      return try {
         val key = json.optString("key", "")
         if (key.isEmpty()) return null
         TimerAlarm(
@@ -59,6 +59,7 @@ internal data class TimerAlarm(
       } catch (_: JSONException) {
         null
       }
+    }
 
     fun fromIntent(intent: Intent?): TimerAlarm? {
       val raw = intent?.getStringExtra(Extras.TIMER_ALARM) ?: return null
@@ -222,8 +223,8 @@ internal object TimerAlarms {
     context: Context,
     alarm: TimerAlarm,
     now: Long = System.currentTimeMillis()
-  ): AlarmScheduler.Result =
-    synchronized(lock) {
+  ): AlarmScheduler.Result {
+    return synchronized(lock) {
       val store = TimerAlarmStore(context)
       val previous = store.load()
       val next = TimerAlarmPlan.upsert(previous, alarm, now)
@@ -240,6 +241,7 @@ internal object TimerAlarms {
       val armedExact = arm(context, alarm, exact)
       AlarmScheduler.Result(if (armedExact != null) 1 else 0, armedExact == true)
     }
+  }
 
   fun cancel(context: Context, id: Int) {
     synchronized(lock) {
