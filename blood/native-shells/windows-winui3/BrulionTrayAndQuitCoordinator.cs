@@ -76,6 +76,45 @@ public sealed class BrulionTrayAndQuitCoordinator
         return _session.UiActionRaw($"{{\"action\":\"request_quit\",\"force_discard\":{forceToken}}}");
     }
 
+    /// <summary>
+    /// Guards window close when unsaved editor edits are present: ensures the hold is registered
+    /// before checking close eligibility unless <paramref name="forceDiscard"/> is explicitly set.
+    /// </summary>
+    public BrulionRpcResponse RequestWindowCloseWithDirtyGuard(
+        string windowId,
+        bool isDirty,
+        string dirtyPath,
+        bool forceDiscard = false)
+    {
+        if (isDirty && !forceDiscard)
+        {
+            _ = HoldWindow(windowId, "unsaved", dirtyPath);
+        }
+        return RequestWindowClose(windowId, forceDiscard);
+    }
+
+    /// <summary>
+    /// Guards full application quit when unsaved editor edits are present so quit never silently
+    /// discards dirty buffers.
+    /// </summary>
+    public BrulionRpcResponse RequestAppQuitWithDirtyGuard(
+        string windowId,
+        bool isDirty,
+        string dirtyPath,
+        bool forceDiscard = false)
+    {
+        if (isDirty && !forceDiscard)
+        {
+            _ = HoldWindow(windowId, "unsaved", dirtyPath);
+        }
+        return RequestAppQuit(forceDiscard);
+    }
+
+    public static bool IsCloseConfirmationRequired(BrulionRpcResponse response) =>
+        response.IsOk
+        && (response.ExtractResultJson()?.Contains("NeedsConfirmation", StringComparison.Ordinal) == true
+            || response.Json.Contains("NeedsConfirmation", StringComparison.Ordinal));
+
     public BrulionRpcResponse SetCloseToTray(bool enabled)
     {
         string token = enabled ? "true" : "false";

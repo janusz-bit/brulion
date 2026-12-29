@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Json;
 
 namespace Brulion.WinUI;
 
@@ -29,8 +30,9 @@ public static class BrulionThemeTokens
 /// <summary>
 /// Observable MVVM shell ViewModel driving all 21 <see cref="BrulionDestinationKind"/> views,
 /// 6 auxiliary dialogs, 20 <see cref="BrulionSettingsSectionId"/> sections, EN/PL/DE localization,
-/// Focus Mode, Nocny 2 / Papier 2 theme tokens, tray/quit-guard coordination, and fail-closed
-/// Rust Crypto TCB verification over <see cref="BrulionSession"/>.
+/// dirty-buffer protection, overlay/Escape focus tracking, Focus Mode, Nocny 2 / Papier 2 theme
+/// tokens, tray/quit-guard coordination, and fail-closed Rust Crypto TCB + App Lock integration
+/// over <see cref="BrulionSession"/>.
 /// </summary>
 public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
 {
@@ -41,6 +43,7 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
     private BrulionDestinationKind _activeDestinationKind = BrulionDestinationKind.Page;
     private string _activeDestination = "page";
     private BrulionAuxiliaryView? _activeAuxiliaryView;
+    private bool _isCommandPaletteOpen;
     private BrulionSettingsSectionId _activeSettingsSection = BrulionSettingsSectionId.Appearance;
     private string _activeSectionJson = "{}";
     private string _activeSectionSummary = "Supported on Windows";
@@ -49,6 +52,9 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
     private string _activeVaultPath = "";
     private string _activePageId = "";
     private string _editorContent = "";
+    private string _lastSavedEditorContent = "";
+    private bool _isEditorDirty;
+    private bool _mainWindowDirtyHold;
     private string _treeJson = "{}";
     private string _searchQuery = "";
     private string _searchResultsJson = "[]";
@@ -57,10 +63,20 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
     private ulong _persistenceRev;
     private bool _isDarkTheme = true;
     private bool _isFocusMode;
+    private bool _isAppLocked;
+    private bool _closeToTray;
     private string _locale = "en";
     private bool _cryptoTcbVerified;
     private string _lastFailClosedNotice = "";
+    private string _liveAnnouncementText = "";
+    private string _appLockAnnouncement = "";
+    private string _appLockErrorText = "";
     private string _statusMessage = "Ready";
+    private string _focusTargetAutomationId = "editor.body";
+    private string _previousFocusAutomationId = "editor.body";
+
+    /// <summary>Optional test-only hook to simulate transient save errors without faking production handlers.</summary>
+    internal Func<string, string, BrulionRpcResponse>? SavePageOverride { get; set; }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -111,6 +127,29 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
             BrulionHybridRouter.TryOpenMemory(platform, rustFfiLibPath),
             ownsRouter: true);
 
+    public static BrulionViewModel CreateDisk(
+        string configDir,
+        string dataDir,
+        BrulionPlatform platform = BrulionPlatform.Windows) =>
+        new(BrulionSession.OpenDisk(
+            NormalizeVaultRootPath(configDir),
+            NormalizeVaultRootPath(dataDir),
+            platform));
+
+    public static BrulionViewModel CreateHybridDisk(
+        string configDir,
+        string dataDir,
+        BrulionPlatform platform = BrulionPlatform.Windows,
+        string? rustFfiLibPath = null)
+    {
+        string cfgAbi = NormalizeVaultRootPath(configDir);
+        string dataAbi = NormalizeVaultRootPath(dataDir);
+        return new(
+            BrulionSession.OpenDisk(cfgAbi, dataAbi, platform),
+            BrulionHybridRouter.TryOpenDisk(cfgAbi, dataAbi, platform, rustFfiLibPath),
+            ownsRouter: true);
+    }
+
     public BrulionDestinationKind ActiveDestinationKind
     {
         get => _activeDestinationKind;
@@ -138,6 +177,12 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
     {
         get => _activeAuxiliaryView;
         private set => SetField(ref _activeAuxiliaryView, value);
+    }
+
+    public bool IsCommandPaletteOpen
+    {
+        get => _isCommandPaletteOpen;
+        private set => SetField(ref _isCommandPaletteOpen, value);
     }
 
     public BrulionSettingsSectionId ActiveSettingsSection
@@ -185,7 +230,20 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
     public string EditorContent
     {
         get => _editorContent;
-        set => SetField(ref _editorContent, value);
+        set
+        {
+            string normalized = value ?? string.Empty;
+            if (SetField(ref _editorContent, normalized))
+            {
+                SyncDirtyBufferState();
+            }
+        }
+    }
+
+    public bool IsEditorDirty
+    {
+        get => _isEditorDirty;
+        private set => SetField(ref _isEditorDirty, value);
     }
 
     public string TreeJson
@@ -241,6 +299,7 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
                 OnPropertyChanged(nameof(ForegroundHex));
                 OnPropertyChanged(nameof(AccentHex));
                 OnPropertyChanged(nameof(ThemeName));
+                LiveAnnouncementText = FormatLocalizedThemeAnnouncement();
             }
         }
     }
@@ -251,10 +310,34 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         private set => SetField(ref _isFocusMode, value);
     }
 
+    public bool IsAppLocked
+    {
+        get => _isAppLocked;
+        private set => SetField(ref _isAppLocked, value);
+    }
+
+    public bool CloseToTray
+    {
+        get => _closeToTray;
+        private set => SetField(ref _closeToTray, value);
+    }
+
     public string Locale
     {
         get => _locale;
         private set => SetField(ref _locale, value);
+    }
+
+    public string FocusTargetAutomationId
+    {
+        get => _focusTargetAutomationId;
+        private set => SetField(ref _focusTargetAutomationId, value);
+    }
+
+    public string PreviousFocusAutomationId
+    {
+        get => _previousFocusAutomationId;
+        private set => SetField(ref _previousFocusAutomationId, value);
     }
 
     public string ThemeName => IsDarkTheme ? "Nocny 2" : "Papier 2";
@@ -276,18 +359,53 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    public string CryptoTcbBannerText => IsRustCryptoAttached
-        ? IsRustHostEffectAttached
-            ? "E2EE, App Lock & native HostEffects routed directly to audited Rust FFI (ABI v1)."
-            : "E2EE & App Lock routed directly to audited Rust FFI (ABI v1)."
-        : CryptoTcbVerified
-            ? "E2EE & App Lock routed fail-closed to audited Rust FFI (contracts/brulion_ffi.h)."
-            : "Crypto TCB verification pending — encrypted note actions stay fail-closed.";
+    public string CryptoTcbBannerText => Locale switch
+    {
+        "pl" => IsRustCryptoAttached
+            ? IsRustHostEffectAttached
+                ? "Szyfrowanie E2EE, blokada aplikacji i HostEffects działają przez zweryfikowany moduł Rust FFI (ABI v1)."
+                : "Szyfrowanie E2EE i blokada aplikacji działają przez zweryfikowany moduł Rust FFI (ABI v1)."
+            : CryptoTcbVerified
+                ? "Szyfrowanie E2EE i blokada aplikacji działają w trybie fail-closed przez Rust FFI (contracts/brulion_ffi.h)."
+                : "Weryfikacja kryptografii w toku — akcje szyfrowanych notatek pozostają bezpiecznie zablokowane.",
+        "de" => IsRustCryptoAttached
+            ? IsRustHostEffectAttached
+                ? "E2EE, App-Sperre und native HostEffects laufen direkt über geprüftes Rust-FFI (ABI v1)."
+                : "E2EE und App-Sperre laufen direkt über geprüftes Rust-FFI (ABI v1)."
+            : CryptoTcbVerified
+                ? "E2EE und App-Sperre werden Fail-Closed an geprüftes Rust-FFI delegiert (contracts/brulion_ffi.h)."
+                : "Krypto-TCB-Prüfung ausstehend — verschlüsselte Notizaktionen bleiben gesperrt.",
+        _ => IsRustCryptoAttached
+            ? IsRustHostEffectAttached
+                ? "E2EE, App Lock & native HostEffects routed directly to audited Rust FFI (ABI v1)."
+                : "E2EE & App Lock routed directly to audited Rust FFI (ABI v1)."
+            : CryptoTcbVerified
+                ? "E2EE & App Lock routed fail-closed to audited Rust FFI (contracts/brulion_ffi.h)."
+                : "Crypto TCB verification pending — encrypted note actions stay fail-closed.",
+    };
 
     public string LastFailClosedNotice
     {
         get => _lastFailClosedNotice;
         private set => SetField(ref _lastFailClosedNotice, value);
+    }
+
+    public string LiveAnnouncementText
+    {
+        get => _liveAnnouncementText;
+        private set => SetField(ref _liveAnnouncementText, value);
+    }
+
+    public string AppLockAnnouncement
+    {
+        get => _appLockAnnouncement;
+        private set => SetField(ref _appLockAnnouncement, value);
+    }
+
+    public string AppLockErrorText
+    {
+        get => _appLockErrorText;
+        private set => SetField(ref _appLockErrorText, value);
     }
 
     public string StatusMessage
@@ -307,17 +425,47 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         return BrulionNative.I18nTranslate(Locale, desc.I18nKey);
     }
 
+    public string GetDestinationAutomationName(BrulionDestinationKind kind) =>
+        BrulionRegistries.GetLocalizedDestinationAutomationName(kind, Locale);
+
+    public string GetAuxiliaryTitle(BrulionAuxiliaryView view) =>
+        BrulionRegistries.GetLocalizedAuxiliaryTitle(view, Locale);
+
+    public string GetAuxiliaryAutomationName(BrulionAuxiliaryView view) =>
+        BrulionRegistries.GetLocalizedAuxiliaryAutomationName(view, Locale);
+
+    public string GetSettingsSectionTitle(BrulionSettingsSectionId section) =>
+        BrulionRegistries.GetLocalizedSettingsSectionTitle(section, Locale);
+
+    public string GetSettingsSectionAutomationName(BrulionSettingsSectionId section) =>
+        BrulionRegistries.GetLocalizedSettingsSectionAutomationName(section, Locale);
+
+    public string GetControlLabel(string automationId) =>
+        BrulionRegistries.GetLocalizedControlLabel(automationId, Locale);
+
+    public string GetControlAutomationName(string automationId) =>
+        BrulionRegistries.GetLocalizedControlAutomationName(automationId, Locale);
+
+    public string GetControlHelpText(string automationId) =>
+        BrulionRegistries.GetLocalizedControlHelpText(automationId, Locale);
+
     public BrulionRpcResponse SetLocale(string locale)
     {
         BrulionRpcResponse resp = _session.UiActionRaw(
             $"{{\"action\":\"set_locale\",\"locale\":\"{EscapeJson(locale)}\"}}");
         if (resp.IsOk)
         {
-            Locale = locale.Trim().ToLowerInvariant() switch
+            Locale = BrulionRegistries.NormalizeLocale(locale);
+            OnPropertyChanged(nameof(CryptoTcbBannerText));
+            if (IsAppLocked)
             {
-                var l when l.StartsWith("pl", StringComparison.Ordinal) => "pl",
-                var l when l.StartsWith("de", StringComparison.Ordinal) => "de",
-                _ => "en",
+                AppLockAnnouncement = LocalizedString("lock.app_locked_title");
+            }
+            LiveAnnouncementText = Locale switch
+            {
+                "pl" => $"Język interfejsu: Polski ({GetDestinationLabel(ActiveDestinationKind)})",
+                "de" => $"Oberflächensprache: Deutsch ({GetDestinationLabel(ActiveDestinationKind)})",
+                _ => $"Interface language: English ({GetDestinationLabel(ActiveDestinationKind)})",
             };
             StatusMessage = $"Locale: {Locale} ({GetDestinationLabel(ActiveDestinationKind)})";
         }
@@ -326,26 +474,65 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
 
     public BrulionRpcResponse SetFocusMode(bool enabled)
     {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("set_focus_mode");
+        }
         string token = enabled ? "true" : "false";
         BrulionRpcResponse resp = _session.UiActionRaw($"{{\"action\":\"set_focus_mode\",\"enabled\":{token}}}");
         if (resp.IsOk)
         {
             IsFocusMode = enabled;
-            StatusMessage = enabled
+            string label = enabled
                 ? LocalizedString("shell.focus_mode")
                 : LocalizedString("shell.exit_focus_mode");
+            StatusMessage = label;
+            LiveAnnouncementText = label;
         }
         return resp;
     }
 
     public BrulionRpcResponse ToggleFocusMode() => SetFocusMode(!IsFocusMode);
 
+    public BrulionRpcResponse SetCloseToTray(bool enabled)
+    {
+        BrulionRpcResponse resp = TrayAndQuit.SetCloseToTray(enabled);
+        if (resp.IsOk)
+        {
+            CloseToTray = enabled;
+            LiveAnnouncementText = Locale switch
+            {
+                "pl" => enabled ? "Zamykanie do zasobnika włączone." : "Zamykanie do zasobnika wyłączone.",
+                "de" => enabled ? "In den Infobereich schließen aktiviert." : "In den Infobereich schließen deaktiviert.",
+                _ => enabled ? "Close to system tray enabled." : "Close to system tray disabled.",
+            };
+        }
+        return resp;
+    }
+
     public BrulionRpcResponse NavigateTo(BrulionDestinationKind kind, string? pagePath = null)
     {
+        if (IsAppLocked)
+        {
+            FocusTargetAutomationId = "lock.pinInput";
+            return AppLockedResponse("navigate");
+        }
+
+        string? normalizedPagePath = string.IsNullOrWhiteSpace(pagePath)
+            ? null
+            : NormalizeNotePath(pagePath);
+
+        if (kind == BrulionDestinationKind.Page
+            && normalizedPagePath is not null
+            && !string.Equals(normalizedPagePath, ActivePageId, StringComparison.Ordinal))
+        {
+            FlushDirtyEditorIfNeeded();
+        }
+
         BrulionDestinationDescriptor desc = BrulionRegistries.GetDestination(kind);
-        string navPayload = string.IsNullOrWhiteSpace(pagePath)
+        string navPayload = normalizedPagePath is null
             ? $"{{\"action\":\"navigate\",\"destination\":\"{desc.Id}\"}}"
-            : $"{{\"action\":\"navigate\",\"destination\":\"{desc.Id}\",\"page_path\":\"{EscapeJson(pagePath)}\"}}";
+            : $"{{\"action\":\"navigate\",\"destination\":\"{desc.Id}\",\"page_path\":\"{EscapeJson(normalizedPagePath)}\"}}";
         BrulionRpcResponse navResp = _session.UiActionRaw(navPayload);
         if (!navResp.IsOk)
         {
@@ -356,17 +543,28 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         SetField(ref _activeDestination, desc.Id, nameof(ActiveDestination));
         LastFailClosedNotice = "";
 
+        string targetPage = normalizedPagePath ?? ActivePageId;
         BrulionRpcResponse dataResp = Domain.LoadDestinationData(
             kind,
-            string.IsNullOrWhiteSpace(pagePath) ? ActivePageId : pagePath,
+            targetPage,
             searchQuery: SearchQuery);
 
         ActiveViewPayloadJson = dataResp.Json;
         RecordFailClosedIfAny(desc.Id, dataResp);
 
-        if (kind == BrulionDestinationKind.Settings)
+        if (kind == BrulionDestinationKind.Page && dataResp.IsOk && !string.IsNullOrWhiteSpace(targetPage))
+        {
+            ApplyLoadedPageContent(targetPage, dataResp.Json);
+            FocusTargetAutomationId = "editor.body";
+        }
+        else if (kind == BrulionDestinationKind.Search)
+        {
+            FocusTargetAutomationId = "pane.searchBox";
+        }
+        else if (kind == BrulionDestinationKind.Settings)
         {
             _ = SelectSettingsSection(ActiveSettingsSection);
+            FocusTargetAutomationId = "settings.sectionList";
         }
 
         StatusMessage = dataResp.IsOk
@@ -375,20 +573,55 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         return dataResp;
     }
 
+    public bool OpenCommandPalette()
+    {
+        if (IsAppLocked)
+        {
+            FocusTargetAutomationId = "lock.pinInput";
+            return false;
+        }
+        if (!IsCommandPaletteOpen)
+        {
+            PreviousFocusAutomationId = string.IsNullOrWhiteSpace(FocusTargetAutomationId)
+                ? "editor.body"
+                : FocusTargetAutomationId;
+        }
+        _ = _session.UiActionRaw(
+            "{\"action\":\"push_overlay\",\"id\":\"command.palette\",\"kind\":\"palette\",\"blocking\":true}");
+        IsCommandPaletteOpen = true;
+        FocusTargetAutomationId = "pane.searchBox";
+        StatusMessage = LocalizedString("shell.quick_open");
+        return true;
+    }
+
     public BrulionRpcResponse OpenAuxiliary(BrulionAuxiliaryView view)
     {
+        if (IsAppLocked)
+        {
+            FocusTargetAutomationId = "lock.pinInput";
+            return AppLockedResponse($"open_auxiliary.{view}");
+        }
+
         BrulionAuxiliaryDescriptor desc = BrulionRegistries.GetAuxiliary(view);
+        if (ActiveAuxiliaryView is null && !IsCommandPaletteOpen)
+        {
+            PreviousFocusAutomationId = string.IsNullOrWhiteSpace(FocusTargetAutomationId)
+                ? "editor.body"
+                : FocusTargetAutomationId;
+        }
         _ = _session.UiActionRaw(
             $"{{\"action\":\"push_overlay\",\"id\":\"{desc.Id}\",\"kind\":\"modal\",\"blocking\":true}}");
         ActiveAuxiliaryView = view;
+        FocusTargetAutomationId = desc.AutomationId;
         LastFailClosedNotice = "";
 
         BrulionRpcResponse resp = Auxiliary.OpenAuxiliary(view);
         ActiveViewPayloadJson = resp.Json;
         RecordFailClosedIfAny(desc.Id, resp);
+        string title = GetAuxiliaryTitle(view);
         StatusMessage = resp.IsOk
-            ? $"{desc.Title} opened"
-            : $"{desc.Title}: fail-closed ({resp.ExtractErrorCode() ?? resp.Status.ToString()})";
+            ? $"{title} opened"
+            : $"{title}: fail-closed ({resp.ExtractErrorCode() ?? resp.Status.ToString()})";
         return resp;
     }
 
@@ -400,7 +633,65 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
             _ = _session.UiActionRaw($"{{\"action\":\"remove_overlay\",\"id\":\"{desc.Id}\"}}");
         }
         ActiveAuxiliaryView = null;
+        if (!IsAppLocked)
+        {
+            FocusTargetAutomationId = string.IsNullOrWhiteSpace(PreviousFocusAutomationId)
+                ? "editor.body"
+                : PreviousFocusAutomationId;
+        }
         StatusMessage = $"Returned to {GetDestinationLabel(ActiveDestinationKind)}";
+    }
+
+    /// <summary>
+    /// Handles <c>Escape</c> accelerator dismissal: closes command palette, active auxiliary
+    /// dialog, or Focus Mode and restores focus cleanly. Never dismisses an active App Lock cover.
+    /// </summary>
+    public bool DismissActiveOverlay()
+    {
+        if (IsAppLocked)
+        {
+            FocusTargetAutomationId = "lock.pinInput";
+            return false;
+        }
+
+        if (IsCommandPaletteOpen)
+        {
+            _ = _session.UiActionRaw("{\"action\":\"remove_overlay\",\"id\":\"command.palette\"}");
+            IsCommandPaletteOpen = false;
+            FocusTargetAutomationId = string.IsNullOrWhiteSpace(PreviousFocusAutomationId)
+                ? "editor.body"
+                : PreviousFocusAutomationId;
+            LiveAnnouncementText = Locale switch
+            {
+                "pl" => "Zamknięto paletę poleceń.",
+                "de" => "Befehlspalette geschlossen.",
+                _ => "Command palette dismissed.",
+            };
+            StatusMessage = LiveAnnouncementText;
+            return true;
+        }
+
+        if (ActiveAuxiliaryView is BrulionAuxiliaryView aux)
+        {
+            string title = GetAuxiliaryTitle(aux);
+            CloseAuxiliary();
+            LiveAnnouncementText = Locale switch
+            {
+                "pl" => $"Zamknięto okno: {title}.",
+                "de" => $"Dialog geschlossen: {title}.",
+                _ => $"Closed dialog: {title}.",
+            };
+            return true;
+        }
+
+        if (IsFocusMode)
+        {
+            _ = SetFocusMode(false);
+            FocusTargetAutomationId = "editor.body";
+            return true;
+        }
+
+        return false;
     }
 
     public BrulionSettingsSectionSnapshot SelectSettingsSection(BrulionSettingsSectionId section)
@@ -415,71 +706,272 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         {
             RecordFailClosedIfAny($"settings.{snap.Descriptor.Id}", snap.Response);
         }
+        string title = GetSettingsSectionTitle(section);
         StatusMessage = snap.IsAndroidOnly
-            ? "Android settings are Android-only on Windows."
-            : $"Settings: {snap.Descriptor.Title}";
+            ? Locale switch
+            {
+                "pl" => "Ustawienia Androida są dostępne tylko na Androidzie.",
+                "de" => "Android-Einstellungen gelten nur unter Android.",
+                _ => "Android settings are Android-only on Windows.",
+            }
+            : $"Settings: {title}";
         return snap;
     }
 
     public string CreateVault(string vaultPath)
     {
-        string payload = $"{{\"path\":\"{EscapeJson(vaultPath)}\"}}";
+        string normalized = NormalizeVaultRootPath(vaultPath);
+        string payload = $"{{\"path\":\"{EscapeJson(normalized)}\"}}";
         string json = _session.Rpc("vault.create", payload);
-        ActiveVaultPath = vaultPath;
+        ActiveVaultPath = normalized;
         RefreshState();
-        StatusMessage = $"Vault created: {vaultPath}";
+        StatusMessage = $"Vault created: {normalized}";
         return json;
     }
 
     public string OpenVault(string vaultPath)
     {
-        string payload = $"{{\"path\":\"{EscapeJson(vaultPath)}\"}}";
+        string normalized = NormalizeVaultRootPath(vaultPath);
+        string payload = $"{{\"path\":\"{EscapeJson(normalized)}\"}}";
         string json = _session.Rpc("vault.open", payload);
-        ActiveVaultPath = vaultPath;
+        ActiveVaultPath = normalized;
         RefreshState();
-        StatusMessage = $"Vault opened: {vaultPath}";
+        StatusMessage = $"Vault opened: {normalized}";
         return json;
     }
 
     public string CreatePage(string pagePath, string content)
     {
-        string payload = $"{{\"path\":\"{EscapeJson(pagePath)}\",\"content\":\"{EscapeJson(content)}\"}}";
+        if (IsAppLocked)
+        {
+            throw new InvalidOperationException("Cannot create page while Brulion is locked.");
+        }
+        string normalized = NormalizeNotePath(pagePath);
+        FlushDirtyEditorIfNeeded();
+
+        string payload = $"{{\"path\":\"{EscapeJson(normalized)}\",\"content\":\"{EscapeJson(content)}\"}}";
         string json = _session.Rpc("page.create", payload);
-        ActivePageId = pagePath;
-        EditorContent = content;
+        SetCleanEditorState(normalized, content);
         RefreshState();
-        StatusMessage = $"Created {pagePath}";
+        StatusMessage = $"Created {normalized}";
+        LiveAnnouncementText = Locale switch
+        {
+            "pl" => $"Utworzono stronę {normalized}.",
+            "de" => $"Seite erstellt: {normalized}.",
+            _ => $"Created page {normalized}.",
+        };
         return json;
     }
 
     public string ReadPage(string pageId)
     {
-        string payload = $"{{\"pageId\":\"{EscapeJson(pageId)}\"}}";
+        if (IsAppLocked)
+        {
+            throw new InvalidOperationException("Cannot read page while Brulion is locked.");
+        }
+        string normalized = NormalizeNotePath(pageId);
+        if (!string.Equals(normalized, ActivePageId, StringComparison.Ordinal))
+        {
+            FlushDirtyEditorIfNeeded();
+        }
+
+        string payload = $"{{\"pageId\":\"{EscapeJson(normalized)}\"}}";
         string json = _session.Rpc("page.read", payload);
-        ActivePageId = pageId;
-        StatusMessage = $"Loaded {pageId}";
+        ApplyLoadedPageContent(normalized, json);
+        StatusMessage = $"Loaded {normalized}";
         return json;
     }
 
     public string SaveActivePage()
     {
+        if (IsAppLocked)
+        {
+            throw new InvalidOperationException("Cannot save active page while Brulion is locked.");
+        }
         if (string.IsNullOrWhiteSpace(ActivePageId))
         {
             throw new InvalidOperationException("No active page selected.");
         }
-        string payload = $"{{\"pageId\":\"{EscapeJson(ActivePageId)}\",\"content\":\"{EscapeJson(EditorContent)}\"}}";
-        string json = _session.Rpc("page.write", payload);
+
+        BrulionRpcResponse resp = SavePageOverride is not null
+            ? SavePageOverride(ActivePageId, EditorContent)
+            : _session.RpcRaw(
+                "page.write",
+                $"{{\"pageId\":\"{EscapeJson(ActivePageId)}\",\"content\":\"{EscapeJson(EditorContent)}\"}}");
+
+        if (!resp.IsOk)
+        {
+            // Refuse silent data loss: keep dirty state, buffer text, and main window hold intact!
+            SyncDirtyBufferState();
+            LiveAnnouncementText = Locale switch
+            {
+                "pl" => $"Nie udało się zapisać strony {ActivePageId}. Niezapisane zmiany zostały zachowane.",
+                "de" => $"Seite {ActivePageId} konnte nicht gespeichert werden. Ungespeicherte Änderungen bleiben erhalten.",
+                _ => $"Could not save {ActivePageId}. Unsaved changes were kept in the editor.",
+            };
+            StatusMessage = LiveAnnouncementText;
+            throw new BrulionFfiException(resp.Status, $"RPC 'page.write' failed: {resp.Json}", resp.Json);
+        }
+
+        _lastSavedEditorContent = _editorContent;
+        SyncDirtyBufferState();
         RefreshState();
         StatusMessage = $"Saved {ActivePageId}";
-        return json;
+        LiveAnnouncementText = Locale switch
+        {
+            "pl" => $"Zapisano {ActivePageId}.",
+            "de" => $"Gespeichert: {ActivePageId}.",
+            _ => $"Saved {ActivePageId}.",
+        };
+        return resp.Json;
+    }
+
+    /// <summary>
+    /// Flushes dirty editor edits to the active page before destructive transitions (page switch,
+    /// new note, rename/move, or active-note task append). Throws without clearing dirty state if
+    /// persistence fails so unsaved work is never silently discarded.
+    /// </summary>
+    public void FlushDirtyEditorIfNeeded()
+    {
+        if (!IsEditorDirty || string.IsNullOrWhiteSpace(ActivePageId))
+        {
+            return;
+        }
+        _ = SaveActivePage();
+    }
+
+    /// <summary>
+    /// Guards closing the main window or quitting the application when unsaved editor edits exist.
+    /// </summary>
+    public BrulionRpcResponse RequestQuitWithGuard(bool forceDiscard = false)
+    {
+        BrulionRpcResponse decision = TrayAndQuit.RequestWindowCloseWithDirtyGuard(
+            "main",
+            IsEditorDirty,
+            ActivePageId,
+            forceDiscard);
+        if (BrulionTrayAndQuitCoordinator.IsCloseConfirmationRequired(decision))
+        {
+            LiveAnnouncementText = LocalizedString("unsaved.title");
+            StatusMessage = LocalizedString("unsaved.quit_body");
+        }
+        else if (forceDiscard)
+        {
+            _mainWindowDirtyHold = false;
+        }
+        return decision;
+    }
+
+    public BrulionRpcResponse RenamePage(string pageId, string newPath)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("page.rename");
+        }
+        string normFrom = NormalizeNotePath(pageId);
+        string normTo = NormalizeNotePath(newPath);
+        if (string.Equals(normFrom, ActivePageId, StringComparison.Ordinal))
+        {
+            FlushDirtyEditorIfNeeded();
+        }
+        BrulionRpcResponse resp = Domain.RenamePage(normFrom, normTo);
+        if (resp.IsOk)
+        {
+            if (string.Equals(normFrom, ActivePageId, StringComparison.Ordinal))
+            {
+                ActivePageId = normTo;
+            }
+            RefreshState();
+            StatusMessage = $"Renamed {normFrom} -> {normTo}";
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse MovePage(string pageId, string targetFolder)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("page.move");
+        }
+        string normPage = NormalizeNotePath(pageId);
+        string normFolder = NormalizeRelativeFolderPath(targetFolder);
+        if (string.Equals(normPage, ActivePageId, StringComparison.Ordinal))
+        {
+            FlushDirtyEditorIfNeeded();
+        }
+        BrulionRpcResponse resp = Domain.MovePage(normPage, normFolder);
+        if (resp.IsOk)
+        {
+            if (string.Equals(normPage, ActivePageId, StringComparison.Ordinal))
+            {
+                string fileName = normPage.Contains('/')
+                    ? normPage[(normPage.LastIndexOf('/') + 1)..]
+                    : normPage;
+                ActivePageId = string.IsNullOrEmpty(normFolder) ? fileName : $"{normFolder}/{fileName}";
+            }
+            RefreshState();
+            StatusMessage = $"Moved {normPage} -> {normFolder}";
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse TrashPage(string path)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("cleanup.trash");
+        }
+        string normalized = NormalizeNotePath(path);
+        if (string.Equals(normalized, ActivePageId, StringComparison.Ordinal))
+        {
+            FlushDirtyEditorIfNeeded();
+        }
+        BrulionRpcResponse resp = Domain.TrashPage(normalized);
+        if (resp.IsOk)
+        {
+            if (string.Equals(normalized, ActivePageId, StringComparison.Ordinal))
+            {
+                SetCleanEditorState("", "");
+            }
+            RefreshState();
+            StatusMessage = $"Moved to trash: {normalized}";
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse ListTrash() => Domain.ListTrash();
+
+    public BrulionRpcResponse RestoreTrash(string entryId)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("trash.restore");
+        }
+        BrulionRpcResponse resp = Domain.RestoreTrash(entryId);
+        if (resp.IsOk)
+        {
+            RefreshState();
+            StatusMessage = $"Restored trash entry {entryId}";
+        }
+        return resp;
     }
 
     public string OpenJournal(string isoDate)
     {
+        if (IsAppLocked)
+        {
+            throw new InvalidOperationException("Cannot open journal while Brulion is locked.");
+        }
+        FlushDirtyEditorIfNeeded();
         ActiveDestinationKind = BrulionDestinationKind.Journal;
         SetField(ref _activeDestination, "journal", nameof(ActiveDestination));
         string payload = $"{{\"date\":\"{EscapeJson(isoDate)}\"}}";
         string json = _session.Rpc("journal.dayPage", payload);
+        if (TryExtractJournalPage(json, out string? pageId, out string? content)
+            && !string.IsNullOrWhiteSpace(pageId))
+        {
+            SetCleanEditorState(pageId, content ?? string.Empty);
+        }
         RefreshState();
         StatusMessage = $"Opened journal {isoDate}";
         return json;
@@ -487,6 +979,10 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
 
     public string Search(string query)
     {
+        if (IsAppLocked)
+        {
+            throw new InvalidOperationException("Cannot search while Brulion is locked.");
+        }
         SearchQuery = query;
         string payload = $"{{\"query\":\"{EscapeJson(query)}\"}}";
         string json = _session.Rpc("search.query", payload);
@@ -497,11 +993,343 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
 
     public string ToggleTask(string pageId, ulong lineIdx)
     {
-        string payload = $"{{\"pageId\":\"{EscapeJson(pageId)}\",\"lineIdx\":{lineIdx}}}";
+        if (IsAppLocked)
+        {
+            throw new InvalidOperationException("Cannot toggle task while Brulion is locked.");
+        }
+        string normalized = NormalizeNotePath(pageId);
+        if (string.Equals(normalized, ActivePageId, StringComparison.Ordinal))
+        {
+            FlushDirtyEditorIfNeeded();
+        }
+        string payload = $"{{\"pageId\":\"{EscapeJson(normalized)}\",\"lineIdx\":{lineIdx}}}";
         string json = _session.Rpc("tasks.toggle", payload);
+        if (string.Equals(normalized, ActivePageId, StringComparison.Ordinal))
+        {
+            BrulionRpcResponse reload = _session.RpcRaw("page.read", $"{{\"pageId\":\"{EscapeJson(normalized)}\"}}");
+            if (reload.IsOk)
+            {
+                ApplyLoadedPageContent(normalized, reload.Json);
+            }
+        }
         RefreshState();
-        StatusMessage = $"Toggled task {pageId}:{lineIdx}";
+        StatusMessage = $"Toggled task {normalized}:{lineIdx}";
         return json;
+    }
+
+    /// <summary>
+    /// Adds a task to <paramref name="pageId"/> (or today's journal when null/empty).
+    /// When targeting the active dirty page, flushes dirty edits first and reloads the combined
+    /// content so neither unsaved text nor the new task is lost. When targeting another page
+    /// (such as today's journal), preserves the active dirty buffer completely untouched.
+    /// </summary>
+    public BrulionRpcResponse AddTask(string text, string? pageId = null)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("tasks.add");
+        }
+        string? normalizedTarget = string.IsNullOrWhiteSpace(pageId)
+            ? null
+            : NormalizeNotePath(pageId);
+        bool targetsActivePage = normalizedTarget is not null
+            && string.Equals(normalizedTarget, ActivePageId, StringComparison.Ordinal);
+
+        if (targetsActivePage && IsEditorDirty)
+        {
+            FlushDirtyEditorIfNeeded();
+        }
+
+        BrulionRpcResponse resp = Domain.AddTask(text, normalizedTarget);
+        if (resp.IsOk)
+        {
+            if (targetsActivePage)
+            {
+                BrulionRpcResponse reload = _session.RpcRaw(
+                    "page.read",
+                    $"{{\"pageId\":\"{EscapeJson(normalizedTarget!)}\"}}");
+                if (reload.IsOk)
+                {
+                    ApplyLoadedPageContent(normalizedTarget!, reload.Json);
+                }
+            }
+            RefreshState();
+            StatusMessage = "Added task";
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse ListTasks(bool includeDone = true) => Domain.OpenTasks(includeDone);
+
+    public BrulionRpcResponse SaveTemplateFromPage(string sourcePath, string templateName)
+    {
+        string normalized = NormalizeNotePath(sourcePath);
+        if (string.Equals(normalized, ActivePageId, StringComparison.Ordinal))
+        {
+            FlushDirtyEditorIfNeeded();
+        }
+        return Domain.SaveTemplateFromPage(normalized, templateName);
+    }
+
+    public BrulionRpcResponse ListTemplates() => Domain.ListTemplates();
+
+    public BrulionRpcResponse CreatePageFromTemplate(string templatePath, string targetPath, string title)
+    {
+        FlushDirtyEditorIfNeeded();
+        string normTemplate = NormalizeNotePath(templatePath);
+        string normTarget = NormalizeNotePath(targetPath);
+        BrulionRpcResponse resp = Domain.CreatePageFromTemplate(normTemplate, normTarget, title);
+        if (resp.IsOk)
+        {
+            RefreshState();
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse InsertTemplate(string templatePath, string title) =>
+        Domain.InsertTemplate(NormalizeNotePath(templatePath), title);
+
+    public BrulionRpcResponse GetLocalSyncStatus(string targetDir) =>
+        Domain.GetLocalSyncStatus(targetDir);
+
+    public BrulionRpcResponse TriggerLocalSync(string targetDir) =>
+        Domain.TriggerLocalSync(targetDir);
+
+    // -------------------------------------------------------------------------
+    // App Lock & Encrypted Notes (strictly audited Rust FFI or fail-closed)
+    // Never echoes PIN/password text in any banner, status, or UIA announcement.
+    // -------------------------------------------------------------------------
+
+    public BrulionRpcResponse ConfigureAppLock(string newPassphrase, uint idleTimeoutMinutes = 5)
+    {
+        BrulionRpcResponse resp = CallCryptoRpc(
+            "lock.configure",
+            $"{{\"newPassphrase\":\"{EscapeJson(newPassphrase)}\",\"idleTimeoutMinutes\":{idleTimeoutMinutes}}}");
+        if (resp.IsDelegatedToRustFfi)
+        {
+            RecordFailClosedIfAny("lock.configure", resp);
+            AppLockAnnouncement = FormatFailClosedCryptoAnnouncement();
+            AppLockErrorText = AppLockAnnouncement;
+            return resp;
+        }
+        if (resp.IsOk)
+        {
+            AppLockErrorText = "";
+            AppLockAnnouncement = Locale switch
+            {
+                "pl" => "Zapisano ustawienia blokady aplikacji.",
+                "de" => "App-Sperre-Einstellungen gespeichert.",
+                _ => "App lock settings saved.",
+            };
+            LiveAnnouncementText = AppLockAnnouncement;
+            StatusMessage = AppLockAnnouncement;
+        }
+        else
+        {
+            AppLockErrorText = Locale switch
+            {
+                "pl" => "Nie udało się zapisać ustawień blokady aplikacji.",
+                "de" => "App-Sperre-Einstellungen konnten nicht gespeichert werden.",
+                _ => "Could not save app lock settings.",
+            };
+            AppLockAnnouncement = AppLockErrorText;
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse LockApp()
+    {
+        BrulionRpcResponse resp = CallCryptoRpc("lock.lock", "{}");
+        if (resp.IsDelegatedToRustFfi)
+        {
+            RecordFailClosedIfAny("lock.lock", resp);
+            AppLockAnnouncement = FormatFailClosedCryptoAnnouncement();
+            AppLockErrorText = AppLockAnnouncement;
+            return resp;
+        }
+
+        if (resp.IsOk && JsonContainsTrueProperty(resp.Json, "locked"))
+        {
+            _ = TrayAndQuit.LockApp();
+            IsCommandPaletteOpen = false;
+            ActiveAuxiliaryView = null;
+            // Scrub all visible plaintext immediately so zero note data leaks while locked.
+            SetCleanEditorState(ActivePageId, string.Empty);
+            ActiveViewPayloadJson = "{}";
+            SearchResultsJson = "[]";
+            TreeJson = "{}";
+            TasksJson = "[]";
+            IsAppLocked = true;
+            AppLockErrorText = "";
+            FocusTargetAutomationId = "lock.pinInput";
+            AppLockAnnouncement = LocalizedString("lock.app_locked_title");
+            LiveAnnouncementText = AppLockAnnouncement;
+            StatusMessage = AppLockAnnouncement;
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse UnlockApp(string passphrase)
+    {
+        BrulionRpcResponse resp = CallCryptoRpc(
+            "lock.unlock",
+            $"{{\"passphrase\":\"{EscapeJson(passphrase)}\"}}");
+        if (resp.IsDelegatedToRustFfi)
+        {
+            RecordFailClosedIfAny("lock.unlock", resp);
+            AppLockAnnouncement = FormatFailClosedCryptoAnnouncement();
+            AppLockErrorText = AppLockAnnouncement;
+            return resp;
+        }
+
+        if (resp.IsOk && JsonContainsTrueProperty(resp.Json, "unlocked"))
+        {
+            _ = TrayAndQuit.UnlockApp();
+            IsAppLocked = false;
+            AppLockErrorText = "";
+            FocusTargetAutomationId = "editor.body";
+            AppLockAnnouncement = Locale switch
+            {
+                "pl" => "Brulion został odblokowany.",
+                "de" => "Brulion wurde entsperrt.",
+                _ => "Brulion unlocked.",
+            };
+            LiveAnnouncementText = AppLockAnnouncement;
+            StatusMessage = AppLockAnnouncement;
+            if (!string.IsNullOrWhiteSpace(ActiveVaultPath))
+            {
+                RefreshState();
+            }
+        }
+        else
+        {
+            // Never echo entered passphrase/PIN!
+            AppLockErrorText = Locale switch
+            {
+                "pl" => "Nieprawidłowy PIN lub hasło. Spróbuj ponownie.",
+                "de" => "Ungültige PIN oder falsches Passwort. Erneut versuchen.",
+                _ => "Incorrect PIN or passphrase. Try again.",
+            };
+            AppLockAnnouncement = AppLockErrorText;
+            FocusTargetAutomationId = "lock.pinInput";
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse EncryptNote(string pageId, string password, string hint = "")
+    {
+        string normalized = NormalizeNotePath(pageId);
+        BrulionRpcResponse resp = CallCryptoRpc(
+            "encryption.encryptNote",
+            $"{{\"pageId\":\"{EscapeJson(normalized)}\",\"password\":\"{EscapeJson(password)}\",\"hint\":\"{EscapeJson(hint)}\"}}");
+        if (resp.IsDelegatedToRustFfi)
+        {
+            RecordFailClosedIfAny("encryption.encryptNote", resp);
+            LiveAnnouncementText = FormatFailClosedCryptoAnnouncement();
+            return resp;
+        }
+        if (resp.IsOk)
+        {
+            LiveAnnouncementText = Locale switch
+            {
+                "pl" => "Notatka została zaszyfrowana (.mdenc).",
+                "de" => "Notiz wurde verschlüsselt (.mdenc).",
+                _ => "Note encrypted (.mdenc).",
+            };
+            StatusMessage = LiveAnnouncementText;
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse LockNote(string pageId)
+    {
+        string normalized = NormalizeNotePath(pageId);
+        BrulionRpcResponse resp = CallCryptoRpc(
+            "encryption.lockNote",
+            $"{{\"pageId\":\"{EscapeJson(normalized)}\"}}");
+        if (resp.IsDelegatedToRustFfi)
+        {
+            RecordFailClosedIfAny("encryption.lockNote", resp);
+            LiveAnnouncementText = FormatFailClosedCryptoAnnouncement();
+            return resp;
+        }
+        if (resp.IsOk)
+        {
+            if (string.Equals(normalized, ActivePageId, StringComparison.Ordinal))
+            {
+                SetCleanEditorState(normalized, string.Empty);
+            }
+            LiveAnnouncementText = LocalizedString("lock.note_encrypted_title");
+            StatusMessage = LiveAnnouncementText;
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse UnlockNote(string pageId, string password)
+    {
+        string normalized = NormalizeNotePath(pageId);
+        BrulionRpcResponse resp = CallCryptoRpc(
+            "encryption.unlockNote",
+            $"{{\"pageId\":\"{EscapeJson(normalized)}\",\"password\":\"{EscapeJson(password)}\"}}");
+        if (resp.IsDelegatedToRustFfi)
+        {
+            RecordFailClosedIfAny("encryption.unlockNote", resp);
+            LiveAnnouncementText = FormatFailClosedCryptoAnnouncement();
+            return resp;
+        }
+        if (resp.IsOk && !JsonContainsFalseProperty(resp.Json, "ok"))
+        {
+            if (TryExtractPageContent(resp.Json, out string? unlockedBody, out bool isLockedEnc)
+                && !isLockedEnc
+                && unlockedBody is not null)
+            {
+                SetCleanEditorState(normalized, unlockedBody);
+            }
+            LiveAnnouncementText = Locale switch
+            {
+                "pl" => "Zaszyfrowana notatka została odblokowana.",
+                "de" => "Verschlüsselte Notiz wurde entsperrt.",
+                _ => "Encrypted note unlocked.",
+            };
+            StatusMessage = LiveAnnouncementText;
+        }
+        else
+        {
+            // Never echo password!
+            LiveAnnouncementText = Locale switch
+            {
+                "pl" => "Nie udało się odblokować zaszyfrowanej notatki.",
+                "de" => "Verschlüsselte Notiz konnte nicht entsperrt werden.",
+                _ => "Could not unlock encrypted note.",
+            };
+            StatusMessage = LiveAnnouncementText;
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse DecryptNotePermanently(string pageId, string password)
+    {
+        string normalized = NormalizeNotePath(pageId);
+        BrulionRpcResponse resp = CallCryptoRpc(
+            "encryption.decryptNotePermanently",
+            $"{{\"pageId\":\"{EscapeJson(normalized)}\",\"password\":\"{EscapeJson(password)}\"}}");
+        if (resp.IsDelegatedToRustFfi)
+        {
+            RecordFailClosedIfAny("encryption.decryptNotePermanently", resp);
+            LiveAnnouncementText = FormatFailClosedCryptoAnnouncement();
+            return resp;
+        }
+        if (resp.IsOk)
+        {
+            LiveAnnouncementText = Locale switch
+            {
+                "pl" => "Notatka została trwale odszyfrowana.",
+                "de" => "Notiz wurde dauerhaft entschlüsselt.",
+                _ => "Note permanently decrypted.",
+            };
+            StatusMessage = LiveAnnouncementText;
+        }
+        return resp;
     }
 
     public bool VerifyCryptoTcb()
@@ -577,6 +1405,66 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         PersistenceRev = _session.PersistenceRev();
     }
 
+    /// <summary>
+    /// Normalizes a Windows or POSIX root directory path for the Blood C11 ABI (<c>\</c> -&gt; <c>/</c>).
+    /// </summary>
+    public static string NormalizeVaultRootPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            throw new ArgumentException("Vault path must be non-empty.", nameof(path));
+        }
+        if (path.IndexOf('\0') >= 0)
+        {
+            throw new ArgumentException("Vault path must not contain null bytes.", nameof(path));
+        }
+        return path.Trim().Replace('\\', '/');
+    }
+
+    /// <summary>
+    /// Normalizes a relative vault note path (<c>\</c> -&gt; <c>/</c>), preserving vault jail invariants
+    /// by rejecting <c>..</c> traversal segments and null bytes.
+    /// </summary>
+    public static string NormalizeNotePath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            throw new ArgumentException("Note path must be non-empty.", nameof(path));
+        }
+        if (path.IndexOf('\0') >= 0)
+        {
+            throw new ArgumentException("Note path must not contain null bytes.", nameof(path));
+        }
+        string replaced = path.Trim().Replace('\\', '/');
+        while (replaced.StartsWith("./", StringComparison.Ordinal))
+        {
+            replaced = replaced[2..];
+        }
+        replaced = replaced.TrimStart('/');
+        string[] segments = replaced.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0)
+        {
+            throw new ArgumentException("Note path must resolve to a non-empty relative path.", nameof(path));
+        }
+        foreach (string seg in segments)
+        {
+            if (seg == ".." || seg == ".")
+            {
+                throw new ArgumentException($"Note path '{path}' contains forbidden traversal segment '{seg}'.", nameof(path));
+            }
+        }
+        return string.Join('/', segments);
+    }
+
+    private static string NormalizeRelativeFolderPath(string folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder))
+        {
+            return string.Empty;
+        }
+        return NormalizeNotePath(folder);
+    }
+
     public static string EscapeJson(string input)
     {
         if (string.IsNullOrEmpty(input))
@@ -624,6 +1512,192 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         }
         _session.Dispose();
     }
+
+    private void SetCleanEditorState(string pageId, string content)
+    {
+        ActivePageId = pageId;
+        _lastSavedEditorContent = content;
+        SetField(ref _editorContent, content, nameof(EditorContent));
+        SyncDirtyBufferState();
+    }
+
+    private void ApplyLoadedPageContent(string pageId, string readJson)
+    {
+        if (TryExtractPageContent(readJson, out string? content, out bool isLockedEncrypted))
+        {
+            SetCleanEditorState(pageId, isLockedEncrypted ? string.Empty : (content ?? string.Empty));
+        }
+        else
+        {
+            ActivePageId = pageId;
+        }
+    }
+
+    private void SyncDirtyBufferState()
+    {
+        bool dirty = !string.IsNullOrWhiteSpace(ActivePageId)
+            && !string.Equals(_editorContent, _lastSavedEditorContent, StringComparison.Ordinal);
+        IsEditorDirty = dirty;
+
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (dirty && !_mainWindowDirtyHold)
+        {
+            _ = TrayAndQuit.HoldWindow("main", "unsaved", ActivePageId);
+            _mainWindowDirtyHold = true;
+        }
+        else if (!dirty && _mainWindowDirtyHold)
+        {
+            _ = TrayAndQuit.ReleaseWindow("main");
+            _mainWindowDirtyHold = false;
+        }
+    }
+
+    private static bool TryExtractPageContent(string json, out string? content, out bool isLockedEncrypted)
+    {
+        content = null;
+        isLockedEncrypted = false;
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return false;
+        }
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json);
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+            if (root.TryGetProperty("page", out JsonElement pageObj) && pageObj.ValueKind == JsonValueKind.Object)
+            {
+                root = pageObj;
+            }
+            bool encrypted = root.TryGetProperty("encrypted", out JsonElement encEl) && encEl.ValueKind == JsonValueKind.True;
+            bool unlocked = root.TryGetProperty("unlocked", out JsonElement unlEl) && unlEl.ValueKind == JsonValueKind.True;
+            if (encrypted && !unlocked)
+            {
+                isLockedEncrypted = true;
+                content = string.Empty;
+                return true;
+            }
+            if (root.TryGetProperty("content", out JsonElement contentEl) && contentEl.ValueKind == JsonValueKind.String)
+            {
+                content = contentEl.GetString() ?? string.Empty;
+                return true;
+            }
+            if (root.TryGetProperty("body", out JsonElement bodyEl) && bodyEl.ValueKind == JsonValueKind.String)
+            {
+                content = bodyEl.GetString() ?? string.Empty;
+                return true;
+            }
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+        return false;
+    }
+
+    private static bool TryExtractJournalPage(string json, out string? pageId, out string? content)
+    {
+        pageId = null;
+        content = null;
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return false;
+        }
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json);
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+            if (root.TryGetProperty("page", out JsonElement pageObj) && pageObj.ValueKind == JsonValueKind.Object)
+            {
+                root = pageObj;
+            }
+            if (root.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String)
+            {
+                pageId = idEl.GetString();
+            }
+            else if (root.TryGetProperty("path", out JsonElement pathEl) && pathEl.ValueKind == JsonValueKind.String)
+            {
+                pageId = pathEl.GetString();
+            }
+            if (root.TryGetProperty("content", out JsonElement contentEl) && contentEl.ValueKind == JsonValueKind.String)
+            {
+                content = contentEl.GetString();
+            }
+            return !string.IsNullOrWhiteSpace(pageId);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static bool JsonContainsTrueProperty(string json, string propertyName)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return false;
+        }
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty(propertyName, out JsonElement prop)
+                && prop.ValueKind == JsonValueKind.True;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static bool JsonContainsFalseProperty(string json, string propertyName)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return false;
+        }
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty(propertyName, out JsonElement prop)
+                && prop.ValueKind == JsonValueKind.False;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private BrulionRpcResponse AppLockedResponse(string action) =>
+        new(
+            BrulionStatus.RpcError,
+            $"{{\"code\":\"app_locked\",\"error_code\":\"app_locked\",\"message\":\"Action '{EscapeJson(action)}' is blocked while Brulion is locked.\"}}");
+
+    private string FormatLocalizedThemeAnnouncement() => Locale switch
+    {
+        "pl" => $"Motyw: {ThemeName}",
+        "de" => $"Design: {ThemeName}",
+        _ => $"Theme: {ThemeName}",
+    };
+
+    private string FormatFailClosedCryptoAnnouncement() => Locale switch
+    {
+        "pl" => "Wymagany zweryfikowany moduł Rust FFI (delegate_rust_ffi).",
+        "de" => "Geprüftes Rust-FFI erforderlich (delegate_rust_ffi).",
+        _ => "Audited Rust FFI is required (delegate_rust_ffi).",
+    };
 
     private void RecordFailClosedIfAny(string operation, BrulionRpcResponse response)
     {
