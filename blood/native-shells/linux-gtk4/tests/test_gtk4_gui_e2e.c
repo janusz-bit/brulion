@@ -493,10 +493,377 @@ persist_done:
     return rc;
 }
 
+static bool is_raw_json_dump(const char *txt) {
+    if (txt == NULL || txt[0] == '\0') {
+        return false;
+    }
+    return txt[0] == '{'
+        || txt[0] == '['
+        || strstr(txt, "\"items\":") != NULL
+        || strstr(txt, "\"line_idx\":") != NULL
+        || strstr(txt, "\"page_count\":") != NULL
+        || strstr(txt, "\"word_count\":") != NULL
+        || strstr(txt, "\"snippet\":") != NULL
+        || strstr(txt, "\"nodes\":[") != NULL;
+}
+
+static GtkCheckButton *find_check_button_containing(GtkWidget *root, const char *needle) {
+    if (root == NULL || needle == NULL) {
+        return NULL;
+    }
+    if (GTK_IS_CHECK_BUTTON(root)) {
+        const char *lbl = gtk_check_button_get_label(GTK_CHECK_BUTTON(root));
+        if (lbl != NULL && strstr(lbl, needle) != NULL) {
+            return GTK_CHECK_BUTTON(root);
+        }
+        GtkWidget *child = gtk_check_button_get_child(GTK_CHECK_BUTTON(root));
+        if (GTK_IS_LABEL(child)) {
+            const char *clbl = gtk_label_get_text(GTK_LABEL(child));
+            if (clbl != NULL && strstr(clbl, needle) != NULL) {
+                return GTK_CHECK_BUTTON(root);
+            }
+        }
+    }
+    for (GtkWidget *c = gtk_widget_get_first_child(root); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+        GtkCheckButton *found = find_check_button_containing(c, needle);
+        if (found != NULL) {
+            return found;
+        }
+    }
+    return NULL;
+}
+
+static GtkListBoxRow *find_row_with_page_id(GtkWidget *root, const char *page_id, GtkListBox **out_list) {
+    if (root == NULL || page_id == NULL) {
+        return NULL;
+    }
+    if (GTK_IS_LIST_BOX(root)) {
+        for (GtkWidget *c = gtk_widget_get_first_child(root); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+            if (!GTK_IS_LIST_BOX_ROW(c)) {
+                continue;
+            }
+            const char *pid = (const char *)g_object_get_data(G_OBJECT(c), "brulion-page-id");
+            if (pid != NULL && strcmp(pid, page_id) == 0) {
+                if (out_list != NULL) {
+                    *out_list = GTK_LIST_BOX(root);
+                }
+                return GTK_LIST_BOX_ROW(c);
+            }
+        }
+    }
+    for (GtkWidget *c = gtk_widget_get_first_child(root); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+        GtkListBoxRow *found = find_row_with_page_id(c, page_id, out_list);
+        if (found != NULL) {
+            return found;
+        }
+    }
+    return NULL;
+}
+
+static int run_interactive_views_e2e(AdwApplication *adw_app) {
+    int rc = 0;
+    char *tmp_root = g_dir_make_tmp("brulion-gtk4-iv-XXXXXX", NULL);
+    if (tmp_root == NULL) {
+        fprintf(stderr, "INTERACTIVE E2E FAIL: g_dir_make_tmp failed\n");
+        return 1;
+    }
+
+    char *orig_cfg = g_strdup(g_getenv("XDG_CONFIG_HOME"));
+    char *orig_data = g_strdup(g_getenv("XDG_DATA_HOME"));
+    char *orig_vault = g_strdup(g_getenv("BRULION_VAULT_PATH"));
+    char *orig_mem = g_strdup(g_getenv("BRULION_GTK4_MEMORY_SESSION"));
+
+    char *xdg_cfg = g_build_filename(tmp_root, "config", NULL);
+    char *xdg_data = g_build_filename(tmp_root, "data", NULL);
+    char *vault_dir = g_build_filename(xdg_data, "brulion", "vault", NULL);
+
+    g_setenv("XDG_CONFIG_HOME", xdg_cfg, TRUE);
+    g_setenv("XDG_DATA_HOME", xdg_data, TRUE);
+    g_unsetenv("BRULION_VAULT_PATH");
+    g_unsetenv("BRULION_GTK4_MEMORY_SESSION");
+
+    BrulionAppState iv;
+    brulion_shell_init_state(&iv);
+    iv.seed_vault_on_activate = false;
+
+#define IV_CHECK(cond, msg)                                                                \
+    do {                                                                                   \
+        if (!(cond)) {                                                                     \
+            fprintf(stderr, "INTERACTIVE E2E FAIL [%s:%d]: %s\n", __FILE__, __LINE__, (msg)); \
+            rc = 1;                                                                        \
+            goto iv_done;                                                                  \
+        }                                                                                  \
+    } while (0)
+
+    brulion_shell_build_window(adw_app, &iv);
+    gtk_window_present(GTK_WINDOW(iv.window));
+    pump_events();
+    IV_CHECK(iv.ctrl.session_open && iv.ctrl.is_disk_session, "iv session must open on disk");
+
+    /* 1. Create two notes and verify sidebar tree.list rows switch between them cleanly */
+    const char *alpha_md = "# Alpha\n- [ ] Task alpha\nLink to [[Beta]]\n#alpha\n";
+    const char *beta_md = "# Beta\n- [x] Task beta\nUniqueSearchTokenBeta\n#beta\n";
+    brulion_shell_new_note(&iv, "Alpha.md", alpha_md);
+    pump_events();
+    brulion_shell_new_note(&iv, "Beta.md", beta_md);
+    pump_events();
+
+    IV_CHECK(count_total_page_rows(iv.page_list) == 2, "iv page_list must have exactly 2 rows");
+    GtkListBoxRow *alpha_row = NULL;
+    GtkListBoxRow *beta_row = NULL;
+    IV_CHECK(count_page_rows_matching(iv.page_list, "Alpha.md", &alpha_row) == 1 && alpha_row != NULL,
+             "iv page_list missing Alpha.md row");
+    IV_CHECK(count_page_rows_matching(iv.page_list, "Beta.md", &beta_row) == 1 && beta_row != NULL,
+             "iv page_list missing Beta.md row");
+
+    g_signal_emit_by_name(iv.page_list, "row-activated", alpha_row);
+    pump_events();
+    IV_CHECK(strcmp(iv.ctrl.active_page_id, "Alpha.md") == 0, "clicking Alpha.md row must open Alpha.md");
+    char *ed_txt = read_editor_text(iv.editor_buffer);
+    IV_CHECK(ed_txt != NULL && strstr(ed_txt, "Task alpha") != NULL, "editor must show Alpha.md content");
+    g_free(ed_txt);
+
+    g_signal_emit_by_name(iv.page_list, "row-activated", beta_row);
+    pump_events();
+    IV_CHECK(strcmp(iv.ctrl.active_page_id, "Beta.md") == 0, "clicking Beta.md row must open Beta.md");
+    ed_txt = read_editor_text(iv.editor_buffer);
+    IV_CHECK(ed_txt != NULL && strstr(ed_txt, "UniqueSearchTokenBeta") != NULL, "editor must show Beta.md content");
+    g_free(ed_txt);
+
+    /* Create a real .base file and a real .canvas file on disk */
+    char *base_path = g_build_filename(vault_dir, "Notes.base", NULL);
+    const char *base_yaml = "views:\n  - type: table\n    name: All\n";
+    IV_CHECK(g_file_set_contents(base_path, base_yaml, -1, NULL), "failed to write Notes.base");
+    g_free(base_path);
+
+    char *canvas_path = g_build_filename(vault_dir, "Board.canvas", NULL);
+    const char *canvas_json =
+        "{\"nodes\":["
+        "{\"id\":\"n1\",\"type\":\"text\",\"x\":10,\"y\":20,\"width\":160,\"height\":80,\"text\":\"LiveNodeOne\"},"
+        "{\"id\":\"n2\",\"type\":\"text\",\"x\":240,\"y\":60,\"width\":160,\"height\":80,\"text\":\"LiveNodeTwo\"}"
+        "],\"edges\":[{\"id\":\"e1\",\"fromNode\":\"n1\",\"toNode\":\"n2\",\"label\":\"rel\"}]}";
+    IV_CHECK(g_file_set_contents(canvas_path, canvas_json, -1, NULL), "failed to write Board.canvas");
+    g_free(canvas_path);
+
+    /* 2. Tasks view: interactive GtkCheckButton checkboxes wired to tasks.toggle */
+    IV_CHECK(brulion_shell_navigate(&iv, "tasks"), "navigate to tasks failed");
+    pump_events();
+    const char *tasks_txt = gtk_label_get_text(iv.tasks_output);
+    IV_CHECK(tasks_txt != NULL && !is_raw_json_dump(tasks_txt),
+             "tasks_output must not dump raw JSON");
+    GtkWidget *tasks_page = gtk_stack_get_child_by_name(iv.view_stack, "tasks");
+    GtkCheckButton *cb_alpha = find_check_button_containing(tasks_page, "Task alpha");
+    GtkCheckButton *cb_beta = find_check_button_containing(tasks_page, "Task beta");
+    IV_CHECK(cb_alpha != NULL, "Tasks view missing GtkCheckButton for 'Task alpha'");
+    IV_CHECK(cb_beta != NULL, "Tasks view missing GtkCheckButton for 'Task beta'");
+    IV_CHECK(!gtk_check_button_get_active(cb_alpha), "Task alpha checkbox must start unchecked");
+    IV_CHECK(gtk_check_button_get_active(cb_beta), "Task beta checkbox must start checked");
+
+    /* Toggle Task alpha ON and verify persisted state via Blood RPC and disk */
+    gtk_check_button_set_active(cb_alpha, TRUE);
+    pump_events();
+    BrulionRpcResult read_res;
+    IV_CHECK(brulion_gtk_controller_page_read(&iv.ctrl, "Alpha.md", &read_res) == BRULION_BLOOD_STATUS_OK
+             && read_res.json != NULL
+             && strstr(read_res.json, "[x] Task alpha") != NULL,
+             "toggling Task alpha checkbox must persist [x] via tasks.toggle");
+    brulion_rpc_result_free(&read_res);
+
+    /* Navigate away and back to tasks to verify persisted state renders back */
+    IV_CHECK(brulion_shell_navigate(&iv, "page"), "navigate to page failed");
+    IV_CHECK(brulion_shell_navigate(&iv, "tasks"), "navigate back to tasks failed");
+    pump_events();
+    cb_alpha = find_check_button_containing(tasks_page, "Task alpha");
+    IV_CHECK(cb_alpha != NULL && gtk_check_button_get_active(cb_alpha),
+             "Task alpha checkbox must remain checked after revisiting tasks view");
+
+    /* Toggle Task alpha back OFF */
+    gtk_check_button_set_active(cb_alpha, FALSE);
+    pump_events();
+    IV_CHECK(brulion_gtk_controller_page_read(&iv.ctrl, "Alpha.md", &read_res) == BRULION_BLOOD_STATUS_OK
+             && read_res.json != NULL
+             && strstr(read_res.json, "[ ] Task alpha") != NULL,
+             "untoggling Task alpha checkbox must persist [ ] via tasks.toggle");
+    brulion_rpc_result_free(&read_res);
+
+    /* 3. Search view: clickable hit row switches active note cleanly */
+    IV_CHECK(brulion_shell_navigate(&iv, "search"), "navigate to search failed");
+    gtk_editable_set_text(GTK_EDITABLE(iv.main_search_entry), "UniqueSearchTokenBeta");
+    g_signal_emit_by_name(iv.main_search_entry, "search-changed");
+    pump_events();
+    const char *search_txt = gtk_label_get_text(iv.search_output);
+    IV_CHECK(search_txt != NULL && !is_raw_json_dump(search_txt),
+             "search_output must not dump raw JSON");
+    GtkWidget *search_page = gtk_stack_get_child_by_name(iv.view_stack, "search");
+    GtkListBox *search_list = NULL;
+    GtkListBoxRow *hit_row = find_row_with_page_id(search_page, "Beta.md", &search_list);
+    IV_CHECK(hit_row != NULL && search_list != NULL, "Search view missing clickable row for Beta.md");
+    g_signal_emit_by_name(search_list, "row-activated", hit_row);
+    pump_events();
+    IV_CHECK(strcmp(iv.ctrl.active_page_id, "Beta.md") == 0,
+             "clicking search hit row must switch active note to Beta.md");
+
+    /* Verify search no-hits empty state */
+    IV_CHECK(brulion_shell_navigate(&iv, "search"), "navigate to search for empty check failed");
+    gtk_editable_set_text(GTK_EDITABLE(iv.main_search_entry), "NoSuchTokenAnywhereXYZ");
+    g_signal_emit_by_name(iv.main_search_entry, "search-changed");
+    pump_events();
+    search_txt = gtk_label_get_text(iv.search_output);
+    IV_CHECK(search_txt != NULL && strstr(search_txt, "No matches") != NULL && !is_raw_json_dump(search_txt),
+             "search empty state must show clean 'No matches' message");
+
+    /* Sidebar quick search populates clickable page_list rows and non-JSON inspector */
+    gtk_editable_set_text(GTK_EDITABLE(iv.sidebar_search), "UniqueSearchTokenBeta");
+    g_signal_emit_by_name(iv.sidebar_search, "search-changed");
+    pump_events();
+    IV_CHECK(count_total_page_rows(iv.page_list) == 1
+             && count_page_rows_matching(iv.page_list, "Beta.md", NULL) == 1,
+             "sidebar search must filter page_list to clickable matching Beta.md row");
+    const char *insp_txt = gtk_label_get_text(iv.inspector_label);
+    IV_CHECK(insp_txt != NULL && !is_raw_json_dump(insp_txt),
+             "sidebar search inspector summary must not dump raw JSON");
+    gtk_editable_set_text(GTK_EDITABLE(iv.sidebar_search), "");
+    g_signal_emit_by_name(iv.sidebar_search, "search-changed");
+    pump_events();
+    IV_CHECK(count_total_page_rows(iv.page_list) == 2,
+             "clearing sidebar search must restore all 2 page_list rows");
+
+    /* 4. All Pages view: clickable rows switch active note cleanly */
+    IV_CHECK(brulion_shell_navigate(&iv, "allPages"), "navigate to allPages failed");
+    pump_events();
+    const char *all_txt = gtk_label_get_text(iv.all_pages_output);
+    IV_CHECK(all_txt != NULL && !is_raw_json_dump(all_txt),
+             "all_pages_output must not dump raw JSON");
+    GtkWidget *all_page = gtk_stack_get_child_by_name(iv.view_stack, "allPages");
+    GtkListBox *all_list = NULL;
+    GtkListBoxRow *all_alpha_row = find_row_with_page_id(all_page, "Alpha.md", &all_list);
+    IV_CHECK(all_alpha_row != NULL && all_list != NULL, "All Pages view missing clickable row for Alpha.md");
+    g_signal_emit_by_name(all_list, "row-activated", all_alpha_row);
+    pump_events();
+    IV_CHECK(strcmp(iv.ctrl.active_page_id, "Alpha.md") == 0,
+             "clicking All Pages row must switch active note to Alpha.md");
+
+    /* 5. Journal, Tags, Bases, Calendar, Habits, Flashcards, Gym, Attachments, Code & Ext must NOT dump raw JSON */
+    const char *const kNoJsonDests[] = {
+        "journal", "calendar", "flashcards", "habits", "gym",
+        "bases", "tags", "attachments", "pdf", "webViewer",
+        "agents", "projects", "extensions", "extension"
+    };
+    GtkLabel *const kNoJsonLabels[] = {
+        iv.journal_output, iv.calendar_output, iv.flashcards_output, iv.habits_output, iv.gym_output,
+        iv.bases_output, iv.tags_output, iv.attachments_output, iv.pdf_output, iv.web_viewer_output,
+        iv.agents_output, iv.projects_output, iv.extensions_output, iv.extension_output
+    };
+    for (size_t i = 0u; i < G_N_ELEMENTS(kNoJsonDests); ++i) {
+        IV_CHECK(brulion_shell_navigate(&iv, kNoJsonDests[i]), "navigate to domain view failed");
+        pump_events();
+        const char *lbl_txt = gtk_label_get_text(kNoJsonLabels[i]);
+        if (is_raw_json_dump(lbl_txt)) {
+            fprintf(stderr, "INTERACTIVE E2E FAIL: view '%s' dumped raw JSON: %.120s\n",
+                    kNoJsonDests[i], lbl_txt != NULL ? lbl_txt : "");
+            rc = 1;
+            goto iv_done;
+        }
+    }
+
+    /* 6. Graph view: live node/edge counts from graph.data (NOT hardcoded 5) */
+    BrulionRpcResult gres;
+    IV_CHECK(brulion_gtk_controller_rpc(&iv.ctrl, "graph.data", "{}", &gres) == BRULION_BLOOD_STATUS_OK
+             && gres.json != NULL,
+             "graph.data RPC failed");
+    size_t live_nodes = count_substring(gres.json, "\"degree\":");
+    size_t live_edges = count_substring(gres.json, "\"source\":");
+    brulion_rpc_result_free(&gres);
+    IV_CHECK(live_nodes != 5u && live_nodes >= 2u, "expected non-5 live graph nodes for Alpha/Beta");
+
+    IV_CHECK(brulion_shell_navigate(&iv, "graph"), "navigate to graph failed");
+    pump_events();
+    const char *graph_txt = gtk_label_get_text(iv.graph_output);
+    IV_CHECK(graph_txt != NULL && !is_raw_json_dump(graph_txt),
+             "graph_output must not dump raw JSON");
+    IV_CHECK(iv.graph_node_count == live_nodes && iv.graph_edge_count == live_edges,
+             "Graph draw cache node/edge counts must exactly match live graph.data");
+    char expected_graph_summary[64];
+    (void)snprintf(expected_graph_summary, sizeof(expected_graph_summary), "%zu node", live_nodes);
+    IV_CHECK(strstr(graph_txt, expected_graph_summary) != NULL,
+             "graph_output must report live node count from graph.data");
+    char expected_edge_summary[64];
+    (void)snprintf(expected_edge_summary, sizeof(expected_edge_summary), "%zu edge", live_edges);
+    IV_CHECK(strstr(graph_txt, expected_edge_summary) != NULL,
+             "graph_output must report live edge count from graph.data");
+
+    /* Click a node row in Graph view to open its note */
+    GtkWidget *graph_page = gtk_stack_get_child_by_name(iv.view_stack, "graph");
+    GtkListBox *graph_list = NULL;
+    GtkListBoxRow *graph_beta_row = find_row_with_page_id(graph_page, "Beta.md", &graph_list);
+    IV_CHECK(graph_beta_row != NULL && graph_list != NULL, "Graph view missing clickable node row for Beta.md");
+    g_signal_emit_by_name(graph_list, "row-activated", graph_beta_row);
+    pump_events();
+    IV_CHECK(strcmp(iv.ctrl.active_page_id, "Beta.md") == 0,
+             "clicking Graph node row must open Beta.md");
+
+    /* 7. Canvas view: live boards/nodes/edges from canvas.list + canvas.read */
+    IV_CHECK(brulion_shell_navigate(&iv, "canvas"), "navigate to canvas failed");
+    pump_events();
+    const char *canvas_txt = gtk_label_get_text(iv.canvas_output);
+    IV_CHECK(canvas_txt != NULL && !is_raw_json_dump(canvas_txt),
+             "canvas_output must not dump raw JSON");
+    IV_CHECK(iv.canvas_board_count == 1u && iv.canvas_node_count == 2u && iv.canvas_edge_count == 1u,
+             "Canvas draw cache must hold exact live Board.canvas counts (1 board, 2 nodes, 1 edge)");
+    IV_CHECK(strstr(canvas_txt, "Board.canvas") != NULL && strstr(canvas_txt, "2 node") != NULL,
+             "canvas_output must reflect live Board.canvas node count");
+
+    /* 8. Empty vault states: zero fake placeholder nodes/boards/tasks */
+    char *empty_vault = g_build_filename(tmp_root, "empty-vault", NULL);
+    char err_buf[256];
+    err_buf[0] = '\0';
+    IV_CHECK(brulion_shell_open_or_create_disk_vault(&iv, empty_vault, false, NULL, err_buf, sizeof(err_buf)),
+             "failed to open empty vault for empty-state checks");
+    g_free(empty_vault);
+    IV_CHECK(brulion_shell_navigate(&iv, "graph"), "empty vault graph nav failed");
+    pump_events();
+    IV_CHECK(iv.graph_node_count == 0u && iv.graph_edge_count == 0u,
+             "empty vault graph must have 0 nodes and 0 edges");
+    IV_CHECK(strstr(gtk_label_get_text(iv.graph_output), "0 node") != NULL,
+             "empty vault graph_output must report 0 nodes");
+    IV_CHECK(brulion_shell_navigate(&iv, "canvas"), "empty vault canvas nav failed");
+    pump_events();
+    IV_CHECK(iv.canvas_board_count == 0u && iv.canvas_node_count == 0u && iv.canvas_edge_count == 0u,
+             "empty vault canvas must have 0 boards/nodes/edges");
+    IV_CHECK(strstr(gtk_label_get_text(iv.canvas_output), "No canvas boards") != NULL,
+             "empty vault canvas_output must show honest empty state");
+    IV_CHECK(brulion_shell_navigate(&iv, "tasks"), "empty vault tasks nav failed");
+    pump_events();
+    IV_CHECK(strstr(gtk_label_get_text(iv.tasks_output), "No tasks") != NULL,
+             "empty vault tasks_output must show honest empty state");
+
+    printf("PASS: test_gtk4_gui_e2e interactive views (sidebar switching/search, task checkboxes, clickable search/allPages/graph, structured domain views, live Graph/Canvas, empty states)\n");
+
+#undef IV_CHECK
+
+iv_done:
+    shutdown_session_window(&iv);
+    if (orig_cfg != NULL) { g_setenv("XDG_CONFIG_HOME", orig_cfg, TRUE); } else { g_unsetenv("XDG_CONFIG_HOME"); }
+    if (orig_data != NULL) { g_setenv("XDG_DATA_HOME", orig_data, TRUE); } else { g_unsetenv("XDG_DATA_HOME"); }
+    if (orig_vault != NULL) { g_setenv("BRULION_VAULT_PATH", orig_vault, TRUE); } else { g_unsetenv("BRULION_VAULT_PATH"); }
+    if (orig_mem != NULL) { g_setenv("BRULION_GTK4_MEMORY_SESSION", orig_mem, TRUE); } else { g_unsetenv("BRULION_GTK4_MEMORY_SESSION"); }
+    g_free(orig_cfg);
+    g_free(orig_data);
+    g_free(orig_vault);
+    g_free(orig_mem);
+    g_free(xdg_cfg);
+    g_free(xdg_data);
+    g_free(vault_dir);
+    remove_dir_recursive(tmp_root);
+    g_free(tmp_root);
+    return rc;
+}
+
 static void on_e2e_activate(GtkApplication *gtk_app, gpointer user_data) {
     BrulionAppState *app = (BrulionAppState *)user_data;
 
-    if (run_disk_persistence_e2e(ADW_APPLICATION(gtk_app)) != 0) {
+    if (run_disk_persistence_e2e(ADW_APPLICATION(gtk_app)) != 0
+        || run_interactive_views_e2e(ADW_APPLICATION(gtk_app)) != 0) {
         g_test_rc = 1;
         g_application_quit(G_APPLICATION(gtk_app));
         return;

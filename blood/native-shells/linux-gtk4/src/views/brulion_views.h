@@ -38,5 +38,56 @@ GtkWidget *brulion_view_make_scrolled_shell(
 );
 GtkWidget *brulion_view_make_output_card(const char *initial_text, GtkLabel **out_label);
 GtkWidget *brulion_view_make_banner(const char *text, const char *extra_css);
+void brulion_view_clear_box(GtkWidget *box);
+void brulion_view_clear_list(GtkListBox *list);
+GtkWidget *brulion_view_make_list_card(GtkListBox **out_list, const char *a11y_label, const char *a11y_desc);
+GtkWidget *brulion_view_make_item_row(const char *title, const char *subtitle, const char *badge);
+void brulion_view_append_empty_row(GtkListBox *list, const char *message);
+void brulion_view_on_page_row_activated(GtkListBox *box, GtkListBoxRow *row, gpointer user_data);
+void brulion_views_clear_cached_data(BrulionAppState *app);
+char *brulion_view_format_bytes(uint64_t bytes);
+char *brulion_view_extract_rpc_error(const char *json);
+
+/* Minimal leak-free C11 JSON DOM parser for structured Blood RPC responses */
+typedef enum BrulionJsonKind {
+    BRULION_JSON_NULL = 0,
+    BRULION_JSON_BOOL,
+    BRULION_JSON_NUMBER,
+    BRULION_JSON_STRING,
+    BRULION_JSON_ARRAY,
+    BRULION_JSON_OBJECT
+} BrulionJsonKind;
+
+typedef struct BrulionJsonValue BrulionJsonValue;
+
+typedef struct BrulionJsonPair {
+    char *key;
+    BrulionJsonValue *value;
+} BrulionJsonPair;
+
+struct BrulionJsonValue {
+    BrulionJsonKind kind;
+    union {
+        bool bool_val;
+        double num_val;
+        char *str_val;
+        struct {
+            BrulionJsonValue **items;
+            size_t len;
+        } arr;
+        struct {
+            BrulionJsonPair *pairs;
+            size_t len;
+        } obj;
+    } u;
+};
+
+BrulionJsonValue *brulion_json_parse(const char *src);
+void brulion_json_free(BrulionJsonValue *val);
+const BrulionJsonValue *brulion_json_get(const BrulionJsonValue *obj, const char *key);
+const char *brulion_json_as_string(const BrulionJsonValue *val, const char *fallback);
+double brulion_json_as_number(const BrulionJsonValue *val, double fallback);
+uint64_t brulion_json_as_u64(const BrulionJsonValue *val, uint64_t fallback);
+bool brulion_json_as_bool(const BrulionJsonValue *val, bool fallback);
 
 #endif /* BRULION_GTK_VIEWS_H */

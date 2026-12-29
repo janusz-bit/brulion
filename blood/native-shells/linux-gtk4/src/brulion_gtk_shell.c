@@ -409,6 +409,522 @@ static char *decode_next_json_array_string(const char **cursor) {
     return g_string_free(out, FALSE);
 }
 
+#define BRULION_JSON_MAX_DEPTH 64
+
+typedef struct BrulionJsonParser {
+    const char *p;
+    int depth;
+} BrulionJsonParser;
+
+static void json_skip_ws_p(BrulionJsonParser *ps) {
+    ps->p = skip_json_ws(ps->p);
+}
+
+static BrulionJsonValue *json_alloc(BrulionJsonKind kind) {
+    BrulionJsonValue *v = (BrulionJsonValue *)calloc(1u, sizeof(BrulionJsonValue));
+    if (v != NULL) {
+        v->kind = kind;
+    }
+    return v;
+}
+
+static char *json_parse_string_raw(BrulionJsonParser *ps) {
+    json_skip_ws_p(ps);
+    if (ps->p == NULL || *ps->p != '"') {
+        return NULL;
+    }
+    const char *scan = ps->p + 1;
+    bool closed = false;
+    while (*scan != '\0') {
+        if (*scan == '\\') {
+            if (scan[1] == '\0') {
+                return NULL;
+            }
+            scan += 2;
+            continue;
+        }
+        if (*scan == '"') {
+            closed = true;
+            break;
+        }
+        scan++;
+    }
+    if (!closed) {
+        return NULL;
+    }
+    const char *cur = ps->p;
+    char *s = decode_next_json_array_string(&cur);
+    if (s == NULL) {
+        return NULL;
+    }
+    ps->p = cur;
+    return s;
+}
+
+static BrulionJsonValue *json_parse_value(BrulionJsonParser *ps);
+
+static BrulionJsonValue *json_parse_array(BrulionJsonParser *ps) {
+    if (ps->depth >= BRULION_JSON_MAX_DEPTH) {
+        return NULL;
+    }
+    ps->p++; /* skip '[' */
+    ps->depth++;
+    BrulionJsonValue *arr = json_alloc(BRULION_JSON_ARRAY);
+    if (arr == NULL) {
+        ps->depth--;
+        return NULL;
+    }
+    size_t cap = 0u;
+    json_skip_ws_p(ps);
+    if (*ps->p == ']') {
+        ps->p++;
+        ps->depth--;
+        return arr;
+    }
+    for (;;) {
+        BrulionJsonValue *item = json_parse_value(ps);
+        if (item == NULL) {
+            brulion_json_free(arr);
+            ps->depth--;
+            return NULL;
+        }
+        if (arr->u.arr.len >= cap) {
+            size_t next_cap = cap == 0u ? 8u : cap * 2u;
+            BrulionJsonValue **next = (BrulionJsonValue **)realloc(
+                arr->u.arr.items,
+                next_cap * sizeof(BrulionJsonValue *)
+            );
+            if (next == NULL) {
+                brulion_json_free(item);
+                brulion_json_free(arr);
+                ps->depth--;
+                return NULL;
+            }
+            arr->u.arr.items = next;
+            cap = next_cap;
+        }
+        arr->u.arr.items[arr->u.arr.len++] = item;
+        json_skip_ws_p(ps);
+        if (*ps->p == ',') {
+            ps->p++;
+            continue;
+        }
+        if (*ps->p == ']') {
+            ps->p++;
+            ps->depth--;
+            return arr;
+        }
+        brulion_json_free(arr);
+        ps->depth--;
+        return NULL;
+    }
+}
+
+static BrulionJsonValue *json_parse_object(BrulionJsonParser *ps) {
+    if (ps->depth >= BRULION_JSON_MAX_DEPTH) {
+        return NULL;
+    }
+    ps->p++; /* skip '{' */
+    ps->depth++;
+    BrulionJsonValue *obj = json_alloc(BRULION_JSON_OBJECT);
+    if (obj == NULL) {
+        ps->depth--;
+        return NULL;
+    }
+    size_t cap = 0u;
+    json_skip_ws_p(ps);
+    if (*ps->p == '}') {
+        ps->p++;
+        ps->depth--;
+        return obj;
+    }
+    for (;;) {
+        char *key = json_parse_string_raw(ps);
+        if (key == NULL) {
+            brulion_json_free(obj);
+            ps->depth--;
+            return NULL;
+        }
+        json_skip_ws_p(ps);
+        if (*ps->p != ':') {
+            g_free(key);
+            brulion_json_free(obj);
+            ps->depth--;
+            return NULL;
+        }
+        ps->p++;
+        BrulionJsonValue *val = json_parse_value(ps);
+        if (val == NULL) {
+            g_free(key);
+            brulion_json_free(obj);
+            ps->depth--;
+            return NULL;
+        }
+        if (obj->u.obj.len >= cap) {
+            size_t next_cap = cap == 0u ? 8u : cap * 2u;
+            BrulionJsonPair *next = (BrulionJsonPair *)realloc(
+                obj->u.obj.pairs,
+                next_cap * sizeof(BrulionJsonPair)
+            );
+            if (next == NULL) {
+                g_free(key);
+                brulion_json_free(val);
+                brulion_json_free(obj);
+                ps->depth--;
+                return NULL;
+            }
+            obj->u.obj.pairs = next;
+            cap = next_cap;
+        }
+        obj->u.obj.pairs[obj->u.obj.len].key = key;
+        obj->u.obj.pairs[obj->u.obj.len].value = val;
+        obj->u.obj.len++;
+        json_skip_ws_p(ps);
+        if (*ps->p == ',') {
+            ps->p++;
+            continue;
+        }
+        if (*ps->p == '}') {
+            ps->p++;
+            ps->depth--;
+            return obj;
+        }
+        brulion_json_free(obj);
+        ps->depth--;
+        return NULL;
+    }
+}
+
+static BrulionJsonValue *json_parse_value(BrulionJsonParser *ps) {
+    json_skip_ws_p(ps);
+    if (ps->p == NULL || *ps->p == '\0') {
+        return NULL;
+    }
+    char c = *ps->p;
+    if (c == '{') {
+        return json_parse_object(ps);
+    }
+    if (c == '[') {
+        return json_parse_array(ps);
+    }
+    if (c == '"') {
+        char *s = json_parse_string_raw(ps);
+        if (s == NULL) {
+            return NULL;
+        }
+        BrulionJsonValue *v = json_alloc(BRULION_JSON_STRING);
+        if (v == NULL) {
+            g_free(s);
+            return NULL;
+        }
+        v->u.str_val = s;
+        return v;
+    }
+    if (strncmp(ps->p, "true", 4) == 0) {
+        ps->p += 4;
+        BrulionJsonValue *v = json_alloc(BRULION_JSON_BOOL);
+        if (v != NULL) {
+            v->u.bool_val = true;
+        }
+        return v;
+    }
+    if (strncmp(ps->p, "false", 5) == 0) {
+        ps->p += 5;
+        BrulionJsonValue *v = json_alloc(BRULION_JSON_BOOL);
+        if (v != NULL) {
+            v->u.bool_val = false;
+        }
+        return v;
+    }
+    if (strncmp(ps->p, "null", 4) == 0) {
+        ps->p += 4;
+        return json_alloc(BRULION_JSON_NULL);
+    }
+    if (c == '-' || (c >= '0' && c <= '9')) {
+        char *end = NULL;
+        double num = g_ascii_strtod(ps->p, &end);
+        if (end == ps->p) {
+            return NULL;
+        }
+        ps->p = end;
+        BrulionJsonValue *v = json_alloc(BRULION_JSON_NUMBER);
+        if (v != NULL) {
+            v->u.num_val = num;
+        }
+        return v;
+    }
+    return NULL;
+}
+
+BrulionJsonValue *brulion_json_parse(const char *src) {
+    if (src == NULL || src[0] == '\0') {
+        return NULL;
+    }
+    BrulionJsonParser ps = { src, 0 };
+    BrulionJsonValue *root = json_parse_value(&ps);
+    if (root == NULL) {
+        return NULL;
+    }
+    json_skip_ws_p(&ps);
+    if (*ps.p != '\0') {
+        brulion_json_free(root);
+        return NULL;
+    }
+    return root;
+}
+
+void brulion_json_free(BrulionJsonValue *val) {
+    if (val == NULL) {
+        return;
+    }
+    switch (val->kind) {
+        case BRULION_JSON_STRING:
+            g_free(val->u.str_val);
+            break;
+        case BRULION_JSON_ARRAY:
+            for (size_t i = 0u; i < val->u.arr.len; ++i) {
+                brulion_json_free(val->u.arr.items[i]);
+            }
+            free(val->u.arr.items);
+            break;
+        case BRULION_JSON_OBJECT:
+            for (size_t i = 0u; i < val->u.obj.len; ++i) {
+                g_free(val->u.obj.pairs[i].key);
+                brulion_json_free(val->u.obj.pairs[i].value);
+            }
+            free(val->u.obj.pairs);
+            break;
+        default:
+            break;
+    }
+    free(val);
+}
+
+const BrulionJsonValue *brulion_json_get(const BrulionJsonValue *obj, const char *key) {
+    if (obj == NULL || obj->kind != BRULION_JSON_OBJECT || key == NULL) {
+        return NULL;
+    }
+    for (size_t i = 0u; i < obj->u.obj.len; ++i) {
+        if (obj->u.obj.pairs[i].key != NULL && strcmp(obj->u.obj.pairs[i].key, key) == 0) {
+            return obj->u.obj.pairs[i].value;
+        }
+    }
+    return NULL;
+}
+
+const char *brulion_json_as_string(const BrulionJsonValue *val, const char *fallback) {
+    if (val != NULL && val->kind == BRULION_JSON_STRING && val->u.str_val != NULL) {
+        return val->u.str_val;
+    }
+    return fallback;
+}
+
+double brulion_json_as_number(const BrulionJsonValue *val, double fallback) {
+    if (val != NULL && val->kind == BRULION_JSON_NUMBER) {
+        return val->u.num_val;
+    }
+    return fallback;
+}
+
+uint64_t brulion_json_as_u64(const BrulionJsonValue *val, uint64_t fallback) {
+    if (val != NULL && val->kind == BRULION_JSON_NUMBER && val->u.num_val >= 0.0) {
+        return (uint64_t)val->u.num_val;
+    }
+    return fallback;
+}
+
+bool brulion_json_as_bool(const BrulionJsonValue *val, bool fallback) {
+    if (val != NULL && val->kind == BRULION_JSON_BOOL) {
+        return val->u.bool_val;
+    }
+    return fallback;
+}
+
+void brulion_view_clear_box(GtkWidget *box) {
+    if (box == NULL) {
+        return;
+    }
+    GtkWidget *child = gtk_widget_get_first_child(box);
+    while (child != NULL) {
+        GtkWidget *next = gtk_widget_get_next_sibling(child);
+        gtk_box_remove(GTK_BOX(box), child);
+        child = next;
+    }
+}
+
+void brulion_view_clear_list(GtkListBox *list) {
+    if (list == NULL) {
+        return;
+    }
+    GtkWidget *child = gtk_widget_get_first_child(GTK_WIDGET(list));
+    while (child != NULL) {
+        GtkWidget *next = gtk_widget_get_next_sibling(child);
+        gtk_list_box_remove(list, child);
+        child = next;
+    }
+}
+
+GtkWidget *brulion_view_make_list_card(GtkListBox **out_list, const char *a11y_label, const char *a11y_desc) {
+    GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_add_css_class(card, "brulion-view-card");
+
+    GtkListBox *list = GTK_LIST_BOX(gtk_list_box_new());
+    gtk_list_box_set_selection_mode(list, GTK_SELECTION_NONE);
+    gtk_list_box_set_activate_on_single_click(list, TRUE);
+    if (a11y_label != NULL) {
+        brulion_shell_set_a11y(GTK_WIDGET(list), a11y_label, a11y_desc != NULL ? a11y_desc : a11y_label);
+    }
+    gtk_box_append(GTK_BOX(card), GTK_WIDGET(list));
+    if (out_list != NULL) {
+        *out_list = list;
+    }
+    return card;
+}
+
+GtkWidget *brulion_view_make_item_row(const char *title, const char *subtitle, const char *badge) {
+    GtkWidget *row_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_widget_set_margin_top(row_box, 6);
+    gtk_widget_set_margin_bottom(row_box, 6);
+    gtk_widget_set_margin_start(row_box, 6);
+    gtk_widget_set_margin_end(row_box, 6);
+
+    GtkWidget *text_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    gtk_widget_set_hexpand(text_box, TRUE);
+
+    GtkWidget *title_lbl = gtk_label_new(title != NULL ? title : "");
+    gtk_label_set_xalign(GTK_LABEL(title_lbl), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(title_lbl), TRUE);
+    gtk_box_append(GTK_BOX(text_box), title_lbl);
+
+    if (subtitle != NULL && subtitle[0] != '\0') {
+        GtkWidget *sub_lbl = gtk_label_new(subtitle);
+        gtk_label_set_xalign(GTK_LABEL(sub_lbl), 0.0f);
+        gtk_label_set_wrap(GTK_LABEL(sub_lbl), TRUE);
+        gtk_widget_add_css_class(sub_lbl, "brulion-muted");
+        gtk_box_append(GTK_BOX(text_box), sub_lbl);
+    }
+
+    gtk_box_append(GTK_BOX(row_box), text_box);
+
+    if (badge != NULL && badge[0] != '\0') {
+        GtkWidget *badge_lbl = gtk_label_new(badge);
+        gtk_widget_add_css_class(badge_lbl, "brulion-agent-badge");
+        gtk_widget_set_valign(badge_lbl, GTK_ALIGN_CENTER);
+        gtk_box_append(GTK_BOX(row_box), badge_lbl);
+    }
+    return row_box;
+}
+
+void brulion_view_append_empty_row(GtkListBox *list, const char *message) {
+    if (list == NULL) {
+        return;
+    }
+    GtkWidget *lbl = gtk_label_new(message != NULL ? message : "Nothing here yet.");
+    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(lbl), TRUE);
+    gtk_widget_add_css_class(lbl, "brulion-muted");
+    gtk_widget_set_margin_top(lbl, 6);
+    gtk_widget_set_margin_bottom(lbl, 6);
+    gtk_widget_set_margin_start(lbl, 6);
+    gtk_widget_set_margin_end(lbl, 6);
+    GtkListBoxRow *row = GTK_LIST_BOX_ROW(gtk_list_box_row_new());
+    gtk_list_box_row_set_activatable(row, FALSE);
+    gtk_list_box_row_set_child(row, lbl);
+    gtk_list_box_append(list, GTK_WIDGET(row));
+}
+
+void brulion_view_on_page_row_activated(GtkListBox *box, GtkListBoxRow *row, gpointer user_data) {
+    (void)box;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || row == NULL) {
+        return;
+    }
+    const char *page_id = (const char *)g_object_get_data(G_OBJECT(row), "brulion-page-id");
+    if (page_id != NULL && page_id[0] != '\0') {
+        (void)brulion_shell_open_page(app, page_id);
+    }
+}
+
+char *brulion_view_format_bytes(uint64_t bytes) {
+    if (bytes < 1024u) {
+        return g_strdup_printf("%" PRIu64 " B", bytes);
+    }
+    if (bytes < 1024u * 1024u) {
+        return g_strdup_printf("%.1f KiB", (double)bytes / 1024.0);
+    }
+    return g_strdup_printf("%.1f MiB", (double)bytes / (1024.0 * 1024.0));
+}
+
+char *brulion_view_extract_rpc_error(const char *json) {
+    if (json == NULL || json[0] == '\0') {
+        return g_strdup("Request failed.");
+    }
+    BrulionJsonValue *root = brulion_json_parse(json);
+    if (root == NULL) {
+        return g_strdup("Request failed.");
+    }
+    const char *code = brulion_json_as_string(brulion_json_get(root, "code"), NULL);
+    const char *msg = brulion_json_as_string(brulion_json_get(root, "message"), NULL);
+    if (msg == NULL) {
+        msg = brulion_json_as_string(brulion_json_get(root, "error"), NULL);
+    }
+    char *out = NULL;
+    if (code != NULL && msg != NULL && msg[0] != '\0') {
+        out = g_strdup_printf("%s (%s)", msg, code);
+    } else if (msg != NULL && msg[0] != '\0') {
+        out = g_strdup(msg);
+    } else if (code != NULL && code[0] != '\0') {
+        out = g_strdup_printf("Error: %s", code);
+    } else {
+        out = g_strdup("Request failed.");
+    }
+    brulion_json_free(root);
+    return out;
+}
+
+void brulion_views_clear_cached_data(BrulionAppState *app) {
+    if (app == NULL) {
+        return;
+    }
+    for (size_t i = 0u; i < app->graph_node_count; ++i) {
+        g_free(app->graph_nodes[i].id);
+        g_free(app->graph_nodes[i].title);
+    }
+    free(app->graph_nodes);
+    app->graph_nodes = NULL;
+    app->graph_node_count = 0u;
+
+    for (size_t i = 0u; i < app->graph_edge_count; ++i) {
+        g_free(app->graph_edges[i].source);
+        g_free(app->graph_edges[i].target);
+    }
+    free(app->graph_edges);
+    app->graph_edges = NULL;
+    app->graph_edge_count = 0u;
+
+    for (size_t i = 0u; i < app->canvas_node_count; ++i) {
+        g_free(app->canvas_nodes[i].id);
+        g_free(app->canvas_nodes[i].kind);
+        g_free(app->canvas_nodes[i].label);
+        g_free(app->canvas_nodes[i].color);
+    }
+    free(app->canvas_nodes);
+    app->canvas_nodes = NULL;
+    app->canvas_node_count = 0u;
+
+    for (size_t i = 0u; i < app->canvas_edge_count; ++i) {
+        g_free(app->canvas_edges[i].id);
+        g_free(app->canvas_edges[i].from_node);
+        g_free(app->canvas_edges[i].to_node);
+        g_free(app->canvas_edges[i].label);
+    }
+    free(app->canvas_edges);
+    app->canvas_edges = NULL;
+    app->canvas_edge_count = 0u;
+    app->canvas_board_count = 0u;
+    app->canvas_active_path[0] = '\0';
+}
+
 void brulion_shell_clear_editor_buffer(BrulionAppState *app) {
     if (app == NULL || app->editor_buffer == NULL) {
         return;
@@ -662,6 +1178,7 @@ bool brulion_shell_open_or_create_disk_vault(
         (void)brulion_gtk_controller_rpc(&app->ctrl, "lock.status", "{}", &lock_st);
         brulion_rpc_result_free(&lock_st);
     }
+    brulion_views_clear_cached_data(app);
     if (!app->ctrl.app_locked) {
         (void)brulion_shell_load_first_page(app);
         brulion_shell_refresh_tree(app);
@@ -682,6 +1199,16 @@ bool brulion_shell_open_or_create_disk_vault(
     return true;
 }
 
+bool brulion_shell_open_page(BrulionAppState *app, const char *page_id) {
+    if (app == NULL || page_id == NULL || page_id[0] == '\0') {
+        return false;
+    }
+    if (load_page_into_editor(app, page_id)) {
+        return brulion_shell_navigate(app, "page");
+    }
+    return false;
+}
+
 static void on_tree_row_activated(GtkListBox *box, GtkListBoxRow *row, gpointer user_data) {
     (void)box;
     BrulionAppState *app = (BrulionAppState *)user_data;
@@ -692,9 +1219,7 @@ static void on_tree_row_activated(GtkListBox *box, GtkListBoxRow *row, gpointer 
     if (page_id == NULL) {
         return;
     }
-    if (load_page_into_editor(app, page_id)) {
-        (void)brulion_shell_navigate(app, "page");
-    }
+    (void)brulion_shell_open_page(app, page_id);
 }
 
 void brulion_shell_refresh_tree(BrulionAppState *app) {
@@ -1037,6 +1562,7 @@ void brulion_shell_apply_lock_state(BrulionAppState *app, bool locked) {
     app->ctrl.app_locked = locked;
 
     if (locked) {
+        brulion_views_clear_cached_data(app);
         /* Close any dialogs that might display titles or content over the lock screen. */
         if (app->active_quit_dialog != NULL) {
             gtk_window_destroy(app->active_quit_dialog);
@@ -1454,7 +1980,45 @@ static void on_sidebar_search_changed(GtkSearchEntry *entry, gpointer user_data)
     }
     BrulionRpcResult res;
     if (brulion_gtk_controller_search(&app->ctrl, q, &res) == BRULION_BLOOD_STATUS_OK && res.json != NULL) {
-        gtk_label_set_text(app->inspector_label, res.json);
+        BrulionJsonValue *root = brulion_json_parse(res.json);
+        brulion_view_clear_list(app->page_list);
+        GString *summary = g_string_new(NULL);
+        size_t hits = 0u;
+        if (root != NULL && root->kind == BRULION_JSON_ARRAY) {
+            hits = root->u.arr.len;
+            g_string_append_printf(summary, "%zu match(es) for \"%s\"", hits, q);
+            for (size_t i = 0u; i < hits; ++i) {
+                const BrulionJsonValue *item = root->u.arr.items[i];
+                const char *path = brulion_json_as_string(brulion_json_get(item, "path"), NULL);
+                const char *title = brulion_json_as_string(brulion_json_get(item, "title"), path);
+                if (path == NULL || path[0] == '\0') {
+                    continue;
+                }
+                GtkWidget *row_lbl = gtk_label_new(path);
+                gtk_label_set_wrap(GTK_LABEL(row_lbl), TRUE);
+                gtk_label_set_xalign(GTK_LABEL(row_lbl), 0.0f);
+                gtk_widget_add_css_class(row_lbl, "brulion-mono");
+
+                GtkListBoxRow *row = GTK_LIST_BOX_ROW(gtk_list_box_row_new());
+                gtk_list_box_row_set_child(row, row_lbl);
+                g_object_set_data_full(G_OBJECT(row), "brulion-page-id", g_strdup(path), g_free);
+                gtk_list_box_append(app->page_list, GTK_WIDGET(row));
+
+                if (i < 12u) {
+                    g_string_append_printf(summary, "\n• %s", title != NULL ? title : path);
+                }
+            }
+        }
+        if (hits == 0u) {
+            brulion_view_append_empty_row(app->page_list, "No matching notes");
+            g_string_truncate(summary, 0u);
+            g_string_append_printf(summary, "No matches for \"%s\".", q);
+        }
+        if (app->inspector_label != NULL) {
+            gtk_label_set_text(app->inspector_label, summary->str);
+        }
+        g_string_free(summary, TRUE);
+        brulion_json_free(root);
         adw_overlay_split_view_set_show_sidebar(app->inspector_split, TRUE);
     }
     brulion_rpc_result_free(&res);
@@ -1914,5 +2478,6 @@ void brulion_shell_shutdown(BrulionAppState *app) {
         gtk_window_destroy(app->active_aux_dialog);
         app->active_aux_dialog = NULL;
     }
+    brulion_views_clear_cached_data(app);
     (void)brulion_gtk_controller_close(&app->ctrl);
 }
