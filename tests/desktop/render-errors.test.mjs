@@ -51,6 +51,28 @@ async function selectedTab(app) {
 }
 
 /**
+ * Waits for `recovery-screen` after injecting a `root` fault: `AppShell` unmounts its IPC UI
+ * listener right as `RootRecoveryScreen` registers its replacement via async Tauri `listen()`, so
+ * a single long `waitFor` sent during that handoff window can miss the listener and wait out its
+ * entire timeout on slower WKWebView runners. Polling `find` with a short timeout rides cleanly
+ * over the handoff.
+ */
+async function waitForRecoveryScreen(app) {
+  await until(
+    async () => {
+      try {
+        const found = await app.control.call('find', { objectName: 'recovery-screen' }, 5_000);
+        return found.items.length > 0;
+      } catch {
+        return false;
+      }
+    },
+    'the recovery screen is shown',
+    30_000,
+  );
+}
+
+/**
  * Clicks the recovery screen's "Odśwież" and waits until the page loaded after it shows the
  * app's window again (the click's own answer goes down with the old page).
  */
@@ -69,6 +91,7 @@ async function reload(app) {
     'the app\'s window is shown again',
     90_000,
   );
+  await app.idle(30_000);
 }
 
 /** The rail's button for a destination, by its name. */
@@ -181,7 +204,7 @@ test('the app failing as a whole shows the recovery screen, and "Odśwież" load
   await app.type('przed awarią całego okna: źdźbło');
 
   await fault(app, 'root');
-  await app.waitFor({ objectName: 'recovery-screen' });
+  await waitForRecoveryScreen(app);
   const [screen] = await app.find({ objectName: 'recovery-screen' });
   assert.match(screen.text, /Brulion napotkał błąd/);
   assert.match(screen.text, /Notatki są zapisane na dysku/);
@@ -223,7 +246,7 @@ test('"Odśwież" comes back to the view of the selected tab, not to the journal
   assert.equal(await selectedTab(app), 'Zadania');
 
   await fault(app, 'root');
-  await app.waitFor({ objectName: 'recovery-screen' });
+  await waitForRecoveryScreen(app);
   await reload(app);
   await app.waitFor({ objectName: 'tasks-view' });
   assert.equal(await app.exists({ objectName: 'recovery-screen' }), false);
@@ -240,7 +263,7 @@ test('"Odśwież" comes back to the view of the selected tab, not to the journal
   assert.equal(await selectedTab(app), 'Żółta łódź');
 
   await fault(app, 'root');
-  await app.waitFor({ objectName: 'recovery-screen' });
+  await waitForRecoveryScreen(app);
   await reload(app);
   await app.waitFor({ text: 'Wiosła: sześć, żagiel: jeden', exact: true });
   state = await app.state();
