@@ -1,5 +1,6 @@
 package io.github.januszbit.brulion.mobile.app
 
+import android.app.Activity
 import android.app.AlarmManager
 import android.content.Context
 import android.os.Build
@@ -38,6 +39,14 @@ class AndroidPlatformServices(private val appContext: Context) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    /** Applies both `FLAG_SECURE` and Android 13+ recents screenshot hiding consistently. */
+    fun applyActivityPrivacy(activity: Activity, locked: Boolean) {
+        applyWindowSecurity(activity.window, locked = locked)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            activity.setRecentsScreenshotEnabled(!locked)
         }
     }
 

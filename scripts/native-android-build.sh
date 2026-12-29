@@ -3,17 +3,24 @@
 #
 # Build and package the native Brulion Compose Multiplatform Android APK (arm64-v8a).
 #
+# Blood v0.0.24 supports ONLY `android-arm64` (`arm64-v8a`) on Android; unsupported ABIs
+# (including `x86_64` / `android-x86_64` / `armeabi-v7a`) fail explicitly instead of stubbing.
+#
 # Stages the native shared libraries into mobile/androidApp/src/main/jniLibs/arm64-v8a/:
 #   1. libbrulion_blood.so        (pure Blood core via `blood build brulion_cabi --target android-arm64`)
 #   2. libbrulion_platform_ffi.so (audited Rust FFI via `cargo --target aarch64-linux-android` or $BRULION_RUST_ANDROID_LIB)
 #   3. libbrulion_mobile_jni.so   (C11 hybrid JNI bridge compiled with NDK `aarch64-linux-android26-clang`)
 #   4. libc++_shared.so           (copied from NDK sysroot whenever any staged .so requires it in DT_NEEDED)
 #
-# Then invokes Gradle `:androidApp:assembleRelease` (or `:androidApp:assembleDebug` with `--debug`),
-# copies `brulion-native-<ver>-android-arm64-v8a.apk` into `--out`, asserts strictly ZERO
-# forbidden permissions (`RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, `CAMERA`, `ACCESS_NETWORK_STATE`)
-# via `aapt2` or `apkanalyzer` when available, and audits every `lib/<abi>/*.so` inside the APK
-# so every `DT_NEEDED` resolves to a sibling `.so` or an Android public NDK system library.
+# Then audits mobile/androidApp/src/main/AndroidManifest.xml, invokes Gradle `:androidApp:assembleRelease`
+# (or `:androidApp:assembleDebug` with `--debug`), copies `brulion-native-<ver>-android-arm64-v8a.apk`
+# into `--out`, fails closed unless `aapt2` or `apkanalyzer` verifies strictly ZERO forbidden
+# permissions (`RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, `CAMERA`, `ACCESS_NETWORK_STATE`) and
+# matching `--application-id`, and audits every `lib/<abi>/*.so` inside the APK so every `DT_NEEDED`
+# resolves to a sibling `.so` or an Android public NDK system library.
+#
+# Note: Blood v0.0.24 requires an Android NDK providing clang, ld.lld, sysroot/usr/include, and
+# API 28+ crtbegin_so.o (e.g. NDK 27.2.12479018 used in CI).
 #
 # Optional signing environment variables (forwarded to mobile/androidApp/build.gradle.kts):
 #   BRULION_ANDROID_KEYSTORE
@@ -21,11 +28,13 @@
 #   BRULION_ANDROID_KEY_ALIAS
 #   BRULION_ANDROID_KEY_PASS
 #
-# Optional prebuilt library overrides:
+# Optional prebuilt library and tool overrides:
 #   BRULION_BLOOD_ANDROID_LIB     path to prebuilt arm64-v8a libbrulion_blood.so
 #   BRULION_RUST_ANDROID_LIB      path to prebuilt arm64-v8a libbrulion_platform_ffi.so
 #   BRULION_RUST_TARGET_DIR       Cargo target dir for Android Rust build (default: /tmp/brulion-native-android-rust)
 #   READELF                       override path to readelf / llvm-readelf for ELF auditing
+#   AAPT2                         override path to aapt2 for APK permission/package auditing
+#   APKANALYZER                   override path to apkanalyzer for APK permission auditing
 
 set -euo pipefail
 
@@ -33,32 +42,57 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MOBILE_DIR="$ROOT/mobile"
 BLOOD_DIR="$ROOT/blood"
 RUST_DIR="$ROOT/rust"
-JNILIBS_DIR="$MOBILE_DIR/androidApp/src/main/jniLibs/arm64-v8a"
+
+ABI="arm64-v8a"
+BLOOD_TARGET="android-arm64"
+RUST_TARGET="aarch64-linux-android"
+JNILIBS_DIR="$MOBILE_DIR/androidApp/src/main/jniLibs/$ABI"
 
 OUT_DIR="$ROOT/dist-native-android"
 VERSION=""
 VERSION_CODE=""
 APPLICATION_ID="io.github.januszbit.brulion.mobile"
+APPLICATION_ID_EXPLICIT=0
 BUILD_TYPE="release"
 AUDIT_APK=""
+AUDIT_MANIFEST=""
+AUDIT_APK_PERMISSIONS=""
+PRINT_BUILD_PLAN=0
+
+FORBIDDEN_PERMS=(
+  "android.permission.RECORD_AUDIO"
+  "android.permission.MODIFY_AUDIO_SETTINGS"
+  "android.permission.CAMERA"
+  "android.permission.ACCESS_NETWORK_STATE"
+)
 
 usage() {
   cat <<'EOF'
 Usage: scripts/native-android-build.sh [options]
 
 Options:
-  --out DIR             Output directory for packaged APK (default: dist-native-android)
-  --version VER         Version name (default: version in rust/Cargo.toml, fallback 0.56.0)
-  --version-code CODE   Positive integer versionCode (default: derived from --version)
-  --application-id ID   Android applicationId (default: io.github.januszbit.brulion.mobile)
-  --debug               Build debug APK (:androidApp:assembleDebug) instead of release
-  --audit-apk APK       Run only the ELF DT_NEEDED closure audit on an existing APK and exit
-  -h, --help            Show this help message
+  --abi ABI                     Android ABI (only arm64-v8a supported by Blood v0.0.24 android-arm64)
+  --out DIR                     Output directory for packaged APK (default: dist-native-android)
+  --version VER                 Version name X.Y.Z (default: version in rust/Cargo.toml, fallback 0.58.0)
+  --version-code CODE           Positive integer versionCode (default: canonical per-ABI F-Droid formula)
+  --application-id ID           Android applicationId (default: io.github.januszbit.brulion.mobile;
+                                use io.github.januszbit.brulion for F-Droid cutover)
+  --debug                       Build debug APK (:androidApp:assembleDebug) instead of release
+  --print-build-plan            Validate flags and print deterministic build plan without compiling
+  --audit-manifest XML          Audit an AndroidManifest.xml for strictly zero forbidden permissions
+  --audit-apk-permissions APK   Audit an APK's binary permissions (and --application-id if supplied)
+  --audit-apk APK               Run only the ELF DT_NEEDED closure audit on an existing APK and exit
+  -h, --help                    Show this help message
 EOF
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --abi)
+      [[ $# -ge 2 ]] || { echo "error: --abi requires a value" >&2; exit 2; }
+      ABI="$2"
+      shift 2
+      ;;
     --out)
       [[ $# -ge 2 ]] || { echo "error: --out requires a directory" >&2; exit 2; }
       OUT_DIR="$2"
@@ -77,11 +111,26 @@ while [[ $# -gt 0 ]]; do
     --application-id)
       [[ $# -ge 2 ]] || { echo "error: --application-id requires a value" >&2; exit 2; }
       APPLICATION_ID="$2"
+      APPLICATION_ID_EXPLICIT=1
       shift 2
       ;;
     --debug)
       BUILD_TYPE="debug"
       shift
+      ;;
+    --print-build-plan)
+      PRINT_BUILD_PLAN=1
+      shift
+      ;;
+    --audit-manifest)
+      [[ $# -ge 2 ]] || { echo "error: --audit-manifest requires an XML path" >&2; exit 2; }
+      AUDIT_MANIFEST="$2"
+      shift 2
+      ;;
+    --audit-apk-permissions)
+      [[ $# -ge 2 ]] || { echo "error: --audit-apk-permissions requires an APK path" >&2; exit 2; }
+      AUDIT_APK_PERMISSIONS="$2"
+      shift 2
       ;;
     --audit-apk)
       [[ $# -ge 2 ]] || { echo "error: --audit-apk requires an APK path" >&2; exit 2; }
@@ -99,6 +148,24 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+# Enforce honest ABI support verified directly against Blood v0.0.24.
+case "$ABI" in
+  arm64-v8a)
+    BLOOD_TARGET="android-arm64"
+    RUST_TARGET="aarch64-linux-android"
+    JNILIBS_DIR="$MOBILE_DIR/androidApp/src/main/jniLibs/arm64-v8a"
+    ;;
+  *)
+    echo "error: unsupported --abi '$ABI'. Blood v0.0.24 supports only 'android-arm64' (Android ABI 'arm64-v8a')." >&2
+    exit 2
+    ;;
+esac
+
+if ! [[ "$APPLICATION_ID" =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ ]]; then
+  echo "error: invalid --application-id '$APPLICATION_ID' (must be a valid Java/Android package name)" >&2
+  exit 2
+fi
 
 find_readelf() {
   if [[ -n "${READELF:-}" ]]; then
@@ -269,6 +336,152 @@ with zf:
 PY
 }
 
+audit_manifest_xml() {
+  local manifest_path="$1"
+  [[ -f "$manifest_path" ]] || { echo "error: manifest not found: $manifest_path" >&2; return 1; }
+  python3 - "$manifest_path" "${FORBIDDEN_PERMS[@]}" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+manifest_path = sys.argv[1]
+forbidden = set(sys.argv[2:])
+ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
+PERM_TAGS = {"uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"}
+
+try:
+    tree = ET.parse(manifest_path)
+except ET.ParseError as exc:
+    print(f"error: malformed AndroidManifest.xml ({manifest_path}): {exc}", file=sys.stderr)
+    sys.exit(1)
+
+root = tree.getroot()
+found_forbidden: list[str] = []
+declared: list[str] = []
+
+for elem in root.iter():
+    local = elem.tag.split("}", 1)[-1]
+    if local in PERM_TAGS:
+        name = elem.attrib.get(f"{ANDROID_NS}name") or elem.attrib.get("name") or ""
+        if name:
+            declared.append(name)
+            if name in forbidden:
+                found_forbidden.append(f"<{local} android:name=\"{name}\">")
+
+if found_forbidden:
+    print(f"error: FORBIDDEN permission(s) declared in {manifest_path}:", file=sys.stderr)
+    for item in found_forbidden:
+        print(f"  - {item}", file=sys.stderr)
+    sys.exit(1)
+
+print(f"==> Manifest permission audit PASSED: {manifest_path} (declared={declared})")
+PY
+}
+
+find_aapt2() {
+  if [[ -n "${AAPT2:-}" ]]; then
+    if [[ -x "$AAPT2" ]]; then
+      printf '%s\n' "$AAPT2"
+      return 0
+    fi
+    return 1
+  fi
+  if command -v aapt2 >/dev/null 2>&1; then
+    command -v aapt2
+    return 0
+  fi
+  if [[ -d "${ANDROID_SDK:-}/build-tools" ]]; then
+    find "$ANDROID_SDK/build-tools" -name aapt2 -type f 2>/dev/null | sort -r | head -n 1
+    return 0
+  fi
+  return 1
+}
+
+find_apkanalyzer() {
+  if [[ -n "${APKANALYZER:-}" ]]; then
+    if [[ -x "$APKANALYZER" ]]; then
+      printf '%s\n' "$APKANALYZER"
+      return 0
+    fi
+    return 1
+  fi
+  if command -v apkanalyzer >/dev/null 2>&1; then
+    command -v apkanalyzer
+    return 0
+  fi
+  return 1
+}
+
+audit_apk_permissions() {
+  local apk_path="$1"
+  local expected_app_id="${2:-}"
+  [[ -f "$apk_path" ]] || { echo "error: APK not found: $apk_path" >&2; return 1; }
+
+  local aapt2_bin=""
+  local apkanalyzer_bin=""
+  local perms_out=""
+  aapt2_bin="$(find_aapt2 || true)"
+  apkanalyzer_bin="$(find_apkanalyzer || true)"
+
+  if [[ -n "$aapt2_bin" && -x "$aapt2_bin" ]]; then
+    perms_out="$("$aapt2_bin" dump permissions "$apk_path")"
+    if [[ -n "$expected_app_id" ]]; then
+      local badging_out pkg_name
+      badging_out="$("$aapt2_bin" dump badging "$apk_path")"
+      pkg_name="$(python3 - "$badging_out" <<'PY'
+import re, sys
+m = re.search(r"package:\s+name='([^']+)'", sys.argv[1])
+print(m.group(1) if m else "")
+PY
+)"
+      if [[ -z "$pkg_name" ]]; then
+        echo "error: could not read package name from aapt2 dump badging ($apk_path)" >&2
+        return 1
+      fi
+      if [[ "$pkg_name" != "$expected_app_id" ]]; then
+        echo "error: APK package name '$pkg_name' does not match expected --application-id '$expected_app_id'" >&2
+        return 1
+      fi
+    fi
+  elif [[ -n "$apkanalyzer_bin" && -x "$apkanalyzer_bin" ]]; then
+    perms_out="$("$apkanalyzer_bin" manifest permissions "$apk_path")"
+    if [[ -n "$expected_app_id" ]]; then
+      local pkg_name
+      pkg_name="$("$apkanalyzer_bin" manifest application-id "$apk_path" | tr -d '[:space:]')"
+      if [[ "$pkg_name" != "$expected_app_id" ]]; then
+        echo "error: APK application-id '$pkg_name' does not match expected --application-id '$expected_app_id'" >&2
+        return 1
+      fi
+    fi
+  else
+    echo "error: neither aapt2 nor apkanalyzer available; refusing to skip APK permission audit" >&2
+    return 1
+  fi
+
+  echo "$perms_out"
+  for perm in "${FORBIDDEN_PERMS[@]}"; do
+    if grep -qF "$perm" <<<"$perms_out"; then
+      echo "error: FORBIDDEN permission found in $apk_path: $perm" >&2
+      return 1
+    fi
+  done
+  echo "==> Permission audit PASSED: zero forbidden permissions in $apk_path"
+}
+
+if [[ -n "$AUDIT_MANIFEST" ]]; then
+  audit_manifest_xml "$AUDIT_MANIFEST"
+  exit 0
+fi
+
+if [[ -n "$AUDIT_APK_PERMISSIONS" ]]; then
+  ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/android-sdk}}"
+  expected_id=""
+  if [[ "$APPLICATION_ID_EXPLICIT" -eq 1 ]]; then
+    expected_id="$APPLICATION_ID"
+  fi
+  audit_apk_permissions "$AUDIT_APK_PERMISSIONS" "$expected_id"
+  exit 0
+fi
+
 if [[ -n "$AUDIT_APK" ]]; then
   audit_apk_elf_deps "$AUDIT_APK"
   exit 0
@@ -280,19 +493,29 @@ import re, sys
 from pathlib import Path
 text = Path(sys.argv[1]).read_text(encoding="utf-8")
 m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.MULTILINE)
-print(m.group(1) if m else "0.56.0")
+print(m.group(1) if m else "0.58.0")
 PY
 )"
 fi
 
 if [[ -z "$VERSION_CODE" ]]; then
-  VERSION_CODE="$(python3 - "$VERSION" <<'PY'
+  # Canonical F-Droid per-ABI formula (docs/ANDROID.md, scripts/tauri-android-helpers.py):
+  #   (major * 1_000_000 + minor * 1_000 + patch) * 10 + abi_digit
+  # where arm64-v8a has abi_digit = 2 (e.g. 0.58.0 -> 580002, strictly above Tauri v2 48000 / 540002).
+  VERSION_CODE="$(python3 - "$VERSION" "$ABI" <<'PY'
 import re, sys
-parts = [int(p) for p in re.findall(r'\d+', sys.argv[1])[:3]]
-while len(parts) < 3:
-    parts.append(0)
-code = parts[0] * 10000 + parts[1] * 100 + parts[2]
-print(code if code > 0 else 1)
+ver, abi = sys.argv[1], sys.argv[2]
+m = re.match(r'^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$', ver.strip())
+if not m:
+    print(f"error: invalid semantic version '{ver}'", file=sys.stderr)
+    sys.exit(2)
+major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
+if major >= 210 or minor >= 1000 or patch >= 1000:
+    print(f"error: version '{ver}' exceeds Android versionCode bounds (major<210, minor/patch<1000)", file=sys.stderr)
+    sys.exit(2)
+abi_digits = {"arm64-v8a": 2}
+code = (major * 1_000_000 + minor * 1_000 + patch) * 10 + abi_digits[abi]
+print(code if code > 0 else 2)
 PY
 )"
 fi
@@ -300,6 +523,29 @@ fi
 if ! [[ "$VERSION_CODE" =~ ^[1-9][0-9]*$ ]]; then
   echo "error: --version-code must be a positive integer, got '$VERSION_CODE'" >&2
   exit 2
+fi
+
+GRADLE_TASK=":androidApp:assembleRelease"
+APK_GLOB="$MOBILE_DIR/androidApp/build/outputs/apk/release"
+if [[ "$BUILD_TYPE" == "debug" ]]; then
+  GRADLE_TASK=":androidApp:assembleDebug"
+  APK_GLOB="$MOBILE_DIR/androidApp/build/outputs/apk/debug"
+fi
+
+if [[ "$PRINT_BUILD_PLAN" -eq 1 ]]; then
+  cat <<EOF
+abi=$ABI
+blood_target=$BLOOD_TARGET
+rust_target=$RUST_TARGET
+application_id=$APPLICATION_ID
+version_name=$VERSION
+version_code=$VERSION_CODE
+build_type=$BUILD_TYPE
+gradle_task=$GRADLE_TASK
+gradle_args=-PbrulionVersionName=$VERSION -PbrulionVersionCode=$VERSION_CODE -PbrulionApplicationId=$APPLICATION_ID -PbrulionAbiFilters=$ABI
+apk_name=brulion-native-${VERSION}-android-${ABI}.apk
+EOF
+  exit 0
 fi
 
 export PATH="$HOME/.local/blood:$PATH"
@@ -418,9 +664,12 @@ else:
 PY
 }
 
+echo "==> 0. Auditing source AndroidManifest.xml (strict zero forbidden permissions)..."
+audit_manifest_xml "$MOBILE_DIR/androidApp/src/main/AndroidManifest.xml"
+
 mkdir -p "$JNILIBS_DIR" "$OUT_DIR"
 
-echo "==> 1. Building/staging libbrulion_blood.so (arm64-v8a)..."
+echo "==> 1. Building/staging libbrulion_blood.so ($ABI / $BLOOD_TARGET)..."
 if [[ -n "${BRULION_BLOOD_ANDROID_LIB:-}" ]]; then
   [[ -f "$BRULION_BLOOD_ANDROID_LIB" ]] || { echo "error: BRULION_BLOOD_ANDROID_LIB not found: $BRULION_BLOOD_ANDROID_LIB" >&2; exit 1; }
   cp "$BRULION_BLOOD_ANDROID_LIB" "$JNILIBS_DIR/libbrulion_blood.so"
@@ -543,46 +792,8 @@ DEST_APK="$OUT_DIR/brulion-native-${VERSION}-android-arm64-v8a.apk"
 cp "$BUILT_APK" "$DEST_APK"
 echo "==> Packaged APK: $DEST_APK"
 
-FORBIDDEN_PERMS=(
-  "android.permission.RECORD_AUDIO"
-  "android.permission.MODIFY_AUDIO_SETTINGS"
-  "android.permission.CAMERA"
-  "android.permission.ACCESS_NETWORK_STATE"
-)
-
-find_aapt2() {
-  if command -v aapt2 >/dev/null 2>&1; then
-    command -v aapt2
-    return 0
-  fi
-  if [[ -d "$ANDROID_SDK/build-tools" ]]; then
-    find "$ANDROID_SDK/build-tools" -name aapt2 -type f 2>/dev/null | sort -r | head -n 1
-    return 0
-  fi
-  return 1
-}
-
-echo "==> 5. Auditing APK permissions (strict zero forbidden permissions)..."
-PERMS_OUT=""
-AAPT2_BIN="$(find_aapt2 || true)"
-if [[ -n "$AAPT2_BIN" && -x "$AAPT2_BIN" ]]; then
-  PERMS_OUT="$("$AAPT2_BIN" dump permissions "$DEST_APK")"
-elif command -v apkanalyzer >/dev/null 2>&1; then
-  PERMS_OUT="$(apkanalyzer manifest permissions "$DEST_APK")"
-else
-  echo "warning: neither aapt2 nor apkanalyzer available; skipping APK binary permission check" >&2
-fi
-
-if [[ -n "$PERMS_OUT" ]]; then
-  echo "$PERMS_OUT"
-  for perm in "${FORBIDDEN_PERMS[@]}"; do
-    if grep -qF "$perm" <<<"$PERMS_OUT"; then
-      echo "error: FORBIDDEN permission found in $DEST_APK: $perm" >&2
-      exit 1
-    fi
-  done
-  echo "==> Permission audit PASSED: zero forbidden permissions in $DEST_APK"
-fi
+echo "==> 5. Auditing APK permissions and package ID (fail-closed)..."
+audit_apk_permissions "$DEST_APK" "$APPLICATION_ID"
 
 echo "==> 6. Auditing APK ELF DT_NEEDED closure..."
 audit_apk_elf_deps "$DEST_APK"

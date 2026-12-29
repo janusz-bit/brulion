@@ -50,10 +50,10 @@ gcc -shared -fPIC -std=c11 -Wall -Wextra -Werror -Wpedantic \
   -lbrulion_blood -lbrulion_platform_ffi \
   -o "$JNI_BUILD/libbrulion_mobile_jni.so"
 
-echo "==> 4. Running Compose Multiplatform JNI/E2EE integration tests + Phone/Tablet PNG renders..."
+echo "==> 4. Running Compose Multiplatform JNI/E2EE integration tests + Phone/Tablet PNG renders + androidTest compile check..."
 (
   cd "$MOBILE_DIR"
-  gradle --no-daemon :shared:desktopTest :androidApp:testDebugUnitTest :androidApp:compileDebugKotlin
+  gradle --no-daemon :shared:desktopTest :androidApp:testDebugUnitTest :androidApp:compileDebugKotlin :androidApp:compileDebugAndroidTestKotlin
 )
 
 echo "==> Rendered Phone & Tablet screenshots:"

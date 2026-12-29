@@ -24,6 +24,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -58,22 +66,40 @@ internal fun CanonicalDomainDestinationView(
     }
     val payload = state.domainPayloads[payloadKey] ?: "[]"
 
+    val manifestTag = when (destination) {
+        MobileDestination.Flashcards -> "flashcards-view"
+        MobileDestination.Habits -> "habits-view"
+        MobileDestination.Gym -> "gym-view"
+        MobileDestination.Canvas -> "canvas-view"
+        MobileDestination.Bases -> "bases-view"
+        MobileDestination.Attachments -> "attachments-view"
+        MobileDestination.Projects -> "projects-view"
+        MobileDestination.Extensions -> "extensions-view"
+        MobileDestination.Extension -> "extension-host-view"
+        MobileDestination.Pdf -> "pdf-view"
+        MobileDestination.WebViewer -> "web-viewer-view"
+        else -> "${destination.id}-view"
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(p.ground)
-            .testTag("dest-${destination.id}"),
+            .testTag("dest-${destination.id}")
+            .semantics { contentDescription = BrulionMobileI18n.destinationLabel(loc, destination) },
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = bottomInsetPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            DomainHeaderCard(
-                title = BrulionMobileI18n.destinationLabel(loc, destination),
-                subtitle = BrulionMobileI18n.t(loc, "dest.refresh_subtitle"),
-                badgeText = if (destination == MobileDestination.Extension) state.activeExtensionId else BrulionMobileI18n.destinationLabel(loc, destination),
-                refreshLabel = BrulionMobileI18n.t(loc, "common.refresh"),
-                onRefresh = { controller.refreshDestinationData(destination) },
-            )
+            Box(modifier = Modifier.testTag(manifestTag)) {
+                DomainHeaderCard(
+                    title = BrulionMobileI18n.destinationLabel(loc, destination),
+                    subtitle = BrulionMobileI18n.t(loc, "dest.refresh_subtitle"),
+                    badgeText = if (destination == MobileDestination.Extension) state.activeExtensionId else BrulionMobileI18n.destinationLabel(loc, destination),
+                    refreshLabel = BrulionMobileI18n.t(loc, "common.refresh"),
+                    onRefresh = { controller.refreshDestinationData(destination) },
+                )
+            }
         }
 
         state.hostStatusBanner?.let { banner ->
@@ -98,7 +124,11 @@ internal fun CanonicalDomainDestinationView(
                                 color = if (state.activeExtensionId == extId) p.coral else p.layer3,
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
-                                    .clickable { controller.selectExtension(extId) },
+                                    .semantics {
+                                        selected = state.activeExtensionId == extId
+                                        role = Role.Button
+                                    }
+                                    .clickable(role = Role.Button) { controller.selectExtension(extId) },
                             ) {
                                 Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
                                     Text(
@@ -226,13 +256,17 @@ internal fun AgentStreamQueueCard(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
+            val promptLabel = BrulionMobileI18n.t(state.locale, "a11y.agent_prompt_field")
             BasicTextField(
                 value = state.agentPromptInput,
                 onValueChange = controller::updateAgentPromptInput,
                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = p.ink),
                 cursorBrush = SolidColor(p.coral),
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("agent-prompt-input")
+                    .semantics { contentDescription = promptLabel },
                 decorationBox = { inner ->
                     if (state.agentPromptInput.isEmpty()) {
                         Text("Queue prompt…", color = p.inkFaint, style = MaterialTheme.typography.bodyMedium)
@@ -272,12 +306,15 @@ internal fun HostStatusBannerCard(
         HostStatusKind.HostTlsRequired, HostStatusKind.HostRuntimeRequired -> p.amberTint to p.amber
         HostStatusKind.Error -> p.crimsonTint to p.crimsonText
     }
+    val regionMode = if (banner.kind == HostStatusKind.Error) LiveRegionMode.Assertive else LiveRegionMode.Polite
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
             .background(bg)
-            .padding(12.dp),
+            .padding(12.dp)
+            .testTag("host-status-banner")
+            .semantics { liveRegion = regionMode },
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
@@ -298,7 +335,7 @@ internal fun HostStatusBannerCard(
                 color = fg,
                 style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier
-                    .clickable(onClick = onDismiss)
+                    .clickable(role = Role.Button, onClick = onDismiss)
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
@@ -328,7 +365,14 @@ private fun DomainHeaderCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(title, color = p.ink, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            Text(
+                title,
+                color = p.ink,
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { heading() },
+            )
             Surface(shape = CircleShape, color = p.violetTint) {
                 Text(
                     badgeText,
@@ -399,7 +443,9 @@ private fun DomainInputCard(
                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = p.ink),
                 cursorBrush = SolidColor(p.coral),
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { contentDescription = label },
             )
         }
         CompactActionButton(label = buttonLabel, primary = true, onClick = onSubmit)
@@ -418,7 +464,7 @@ internal fun CompactActionButton(
         color = if (primary) p.coral else p.layer3,
         modifier = Modifier
             .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
-            .clickable(onClick = onClick),
+            .clickable(role = Role.Button, onClick = onClick),
     ) {
         Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
             Text(
