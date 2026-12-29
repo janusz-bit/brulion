@@ -209,14 +209,14 @@ mod linux {
     #[cfg(test)]
     type SettingsNewFn = unsafe extern "C" fn() -> *mut c_void;
 
-    struct FeatureApi {
-        get_all_features: GetAllFeaturesFn,
-        list_get_length: FeatureListGetLengthFn,
-        list_get: FeatureListGetFn,
-        list_unref: FeatureListUnrefFn,
-        feature_get_identifier: FeatureGetIdentifierFn,
-        set_feature_enabled: SettingsSetFeatureEnabledFn,
-        get_feature_enabled: SettingsGetFeatureEnabledFn,
+    pub(super) struct FeatureApi {
+        pub(super) get_all_features: GetAllFeaturesFn,
+        pub(super) list_get_length: FeatureListGetLengthFn,
+        pub(super) list_get: FeatureListGetFn,
+        pub(super) list_unref: FeatureListUnrefFn,
+        pub(super) feature_get_identifier: FeatureGetIdentifierFn,
+        pub(super) set_feature_enabled: SettingsSetFeatureEnabledFn,
+        pub(super) get_feature_enabled: SettingsGetFeatureEnabledFn,
     }
 
     struct WebKitRuntime {
@@ -339,20 +339,22 @@ mod linux {
         }
     }
 
-    /// Queries whether `identifier` is enabled on raw `WebKitSettings*`.
+    /// Queries whether `identifier` is enabled on raw `WebKitSettings*` using an explicit
+    /// [`FeatureApi`] table.
     ///
     /// # Safety
-    /// `raw_settings` must be a valid non-null `WebKitSettings*`.
-    pub(super) unsafe fn query_raw_feature_enabled(
+    /// When `raw_settings` is non-null, it and every function pointer in `api` must satisfy the
+    /// WebKitGTK `WebKitFeature` C ABI contract.
+    pub(super) unsafe fn query_raw_feature_enabled_with_api(
+        api: &FeatureApi,
         raw_settings: *mut c_void,
         identifier: &str,
     ) -> Option<bool> {
         if raw_settings.is_null() {
             return None;
         }
-        let api = runtime()?.feature_api.as_ref()?;
-        // SAFETY: `api` holds validated 2.42+ function pointers and `FeatureListGuard` guarantees
-        // `webkit_feature_list_unref` is called even on early return or panic.
+        // SAFETY: caller guarantees `api` and `raw_settings` obey the `WebKitFeature` C ABI;
+        // `FeatureListGuard` guarantees `list_unref` is called even on early return or panic.
         unsafe {
             let list = (api.get_all_features)();
             if list.is_null() {
@@ -380,21 +382,45 @@ mod linux {
         }
     }
 
+    /// Queries whether `identifier` is enabled on raw `WebKitSettings*`.
+    ///
+    /// # Safety
+    /// `raw_settings` must be a valid non-null `WebKitSettings*` (or null, which returns `None`).
+    pub(super) unsafe fn query_raw_feature_enabled(
+        raw_settings: *mut c_void,
+        identifier: &str,
+    ) -> Option<bool> {
+        if raw_settings.is_null() {
+            return None;
+        }
+        let api = runtime()?.feature_api.as_ref()?;
+        // SAFETY: `runtime()` holds validated process-lifetime 2.42+ function pointers and
+        // caller guarantees `raw_settings` is a valid `WebKitSettings*`.
+        unsafe { query_raw_feature_enabled_with_api(api, raw_settings, identifier) }
+    }
+
     pub fn query_feature_enabled(settings: &Settings, identifier: &str) -> Option<bool> {
         let raw_settings = settings.as_ptr().cast::<c_void>();
         // SAFETY: `settings` is a live `webkit2gtk::Settings` GObject.
         unsafe { query_raw_feature_enabled(raw_settings, identifier) }
     }
 
-    /// Applies feature toggles to a raw `WebKitSettings*`.
+    /// Core feature-matching and toggling loop parameterized by a lazy [`FeatureApi`] resolver
+    /// so `runtime()` is not touched when tuning is skipped or `raw_settings` is null, and unit
+    /// tests can drive the exact loop deterministically without a live GTK display.
     ///
     /// # Safety
-    /// `raw_settings` must be a valid non-null `WebKitSettings*`.
-    pub(super) unsafe fn apply_to_raw_settings_for_version(
+    /// When `raw_settings` is non-null and `resolve_api` returns `Some(api)`, `raw_settings` and
+    /// every function pointer in `api` must satisfy the WebKitGTK `WebKitFeature` C ABI contract.
+    unsafe fn apply_to_raw_settings_lazy<'a, F>(
+        resolve_api: F,
         raw_settings: *mut c_void,
         version: WebKitVersion,
         env: PresentationEnv,
-    ) -> ApplyOutcome {
+    ) -> ApplyOutcome
+    where
+        F: FnOnce() -> Option<&'a FeatureApi>,
+    {
         let toggles = match plan_feature_toggles(version, env) {
             PresentationPlan::DisabledByEnv => return ApplyOutcome::DisabledByEnv,
             PresentationPlan::UnsupportedVersion(ver) => {
@@ -412,11 +438,12 @@ mod linux {
         if raw_settings.is_null() {
             return ApplyOutcome::MissingSymbols;
         }
-        let Some(api) = runtime().and_then(|rt| rt.feature_api.as_ref()) else {
+        let Some(api) = resolve_api() else {
             return ApplyOutcome::MissingSymbols;
         };
-        // SAFETY: `api` holds validated WebKitGTK 2.42+ function pointers, `raw_settings` is a
-        // valid `WebKitSettings*`, and `FeatureListGuard` ensures `webkit_feature_list_unref` runs.
+        // SAFETY: caller guarantees `api` holds validated WebKitGTK 2.42+ function pointers,
+        // `raw_settings` is a valid `WebKitSettings*`, and `FeatureListGuard` ensures
+        // `list_unref` runs on all exit paths.
         unsafe {
             let list = (api.get_all_features)();
             if list.is_null() {
@@ -474,6 +501,44 @@ mod linux {
                 applied,
                 missing_features,
             }
+        }
+    }
+
+    /// Applies feature toggles to a raw `WebKitSettings*` using an explicit [`FeatureApi`] table.
+    ///
+    /// # Safety
+    /// When `api` is `Some` and `raw_settings` is non-null, `raw_settings` and every function
+    /// pointer in `api` must satisfy the WebKitGTK `WebKitFeature` C ABI contract.
+    #[cfg(test)]
+    pub(super) unsafe fn apply_to_raw_settings_with_api(
+        api: Option<&FeatureApi>,
+        raw_settings: *mut c_void,
+        version: WebKitVersion,
+        env: PresentationEnv,
+    ) -> ApplyOutcome {
+        // SAFETY: delegated directly to `apply_to_raw_settings_lazy` with identical invariants.
+        unsafe { apply_to_raw_settings_lazy(|| api, raw_settings, version, env) }
+    }
+
+    /// Applies feature toggles to a raw `WebKitSettings*`.
+    ///
+    /// # Safety
+    /// `raw_settings` must be a valid non-null `WebKitSettings*` (or null, which returns
+    /// [`ApplyOutcome::MissingSymbols`]).
+    pub(super) unsafe fn apply_to_raw_settings_for_version(
+        raw_settings: *mut c_void,
+        version: WebKitVersion,
+        env: PresentationEnv,
+    ) -> ApplyOutcome {
+        // SAFETY: `runtime()` returns validated process-lifetime 2.42+ function pointers and
+        // caller guarantees `raw_settings` is valid or null.
+        unsafe {
+            apply_to_raw_settings_lazy(
+                || runtime().and_then(|rt| rt.feature_api.as_ref()),
+                raw_settings,
+                version,
+                env,
+            )
         }
     }
 
@@ -548,16 +613,74 @@ mod linux {
     }
 
     #[cfg(test)]
+    pub(super) fn enumerate_live_feature_identifiers() -> Option<Vec<String>> {
+        let api = runtime()?.feature_api.as_ref()?;
+        // SAFETY: `runtime()` holds validated process-lifetime WebKitGTK 2.42+ function pointers;
+        // `FeatureListGuard` guarantees `webkit_feature_list_unref` runs on all exit paths.
+        unsafe {
+            let list = (api.get_all_features)();
+            if list.is_null() {
+                return None;
+            }
+            let _guard = FeatureListGuard {
+                list,
+                unref: api.list_unref,
+            };
+            let n = (api.list_get_length)(list);
+            let mut identifiers = Vec::with_capacity(n);
+            for i in 0..n {
+                let feature = (api.list_get)(list, i);
+                if feature.is_null() {
+                    continue;
+                }
+                let id_ptr = (api.feature_get_identifier)(feature);
+                if id_ptr.is_null() {
+                    continue;
+                }
+                if let Ok(ident) = CStr::from_ptr(id_ptr).to_str() {
+                    identifiers.push(ident.to_owned());
+                }
+            }
+            Some(identifiers)
+        }
+    }
+
+    /// Returns `true` only when a display server (`DISPLAY` or `WAYLAND_DISPLAY`) is present and
+    /// GTK3 can initialize against it.
+    ///
+    /// On WebKitGTK 2.48+, `webkit_settings_new()` touches GTK3's `GtkStyleContext` and aborts
+    /// (`Gtk-ERROR` / `SIGTRAP` or `SIGSEGV`) if no display connection exists.
+    #[cfg(test)]
+    pub(super) fn has_live_display_for_test() -> bool {
+        let has_display_env = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
+            || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+        if !has_display_env {
+            return false;
+        }
+        // SAFETY: `gtk_init_check(NULL, NULL)` is idempotent, accepts null pointers, returns
+        // `FALSE` cleanly if the display cannot be opened, and callers hold `WEBKIT_TEST_LOCK`.
+        unsafe { gtk::ffi::gtk_init_check(std::ptr::null_mut(), std::ptr::null_mut()) != 0 }
+    }
+
+    #[cfg(test)]
     pub(super) struct OwnedTestSettings {
         raw: *mut c_void,
     }
 
     #[cfg(test)]
     impl OwnedTestSettings {
-        pub(super) fn new() -> Self {
+        /// Allocates a live `WebKitSettings` GObject when a GTK display connection is available.
+        /// Returns `None` on headless runners (neither `DISPLAY` nor `WAYLAND_DISPLAY`, or when
+        /// `gtk_init_check` fails) so callers skip live `WebKitSettings` mutation cleanly instead
+        /// of crashing inside GTK3's `GtkStyleContext`.
+        pub(super) fn try_new() -> Option<Self> {
+            if !has_live_display_for_test() {
+                return None;
+            }
             let rt = runtime().expect("libwebkit2gtk-4.1 must be loaded");
-            // SAFETY: `webkit_settings_new` allocates a fresh `GObject` (`WebKitSettings`)
-            // without requiring `gtk_init` or a display server; `Drop` calls `g_object_unref`.
+            // SAFETY: `has_live_display_for_test()` verified GTK3 initialized a display
+            // connection; `webkit_settings_new` returns a fresh owned `WebKitSettings*` released
+            // via `g_object_unref` in `Drop`.
             let raw = unsafe {
                 let ctor = *rt
                     .library
@@ -566,7 +689,7 @@ mod linux {
                 ctor()
             };
             assert!(!raw.is_null(), "webkit_settings_new returned null");
-            Self { raw }
+            Some(Self { raw })
         }
 
         pub(super) fn query(&self, identifier: &str) -> Option<bool> {
@@ -750,11 +873,706 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
+    #[allow(unsafe_code)]
+    mod fake_feature_api {
+        use std::cell::Cell;
+        use std::ffi::{c_char, c_int, c_void};
+        use std::ptr;
+
+        use super::linux::FeatureApi;
+
+        pub(super) struct FakeFeatureEntry {
+            is_null_feature: bool,
+            /// Nul-terminated identifier bytes (`None` simulates a null identifier pointer).
+            identifier_bytes: Option<Vec<u8>>,
+            slot_index: Option<usize>,
+        }
+
+        impl FakeFeatureEntry {
+            pub(super) fn null_feature() -> Self {
+                Self {
+                    is_null_feature: true,
+                    identifier_bytes: None,
+                    slot_index: None,
+                }
+            }
+
+            pub(super) fn null_identifier() -> Self {
+                Self {
+                    is_null_feature: false,
+                    identifier_bytes: None,
+                    slot_index: None,
+                }
+            }
+
+            pub(super) fn invalid_utf8() -> Self {
+                Self {
+                    is_null_feature: false,
+                    identifier_bytes: Some(vec![0xff, 0xfe, 0x00]),
+                    slot_index: None,
+                }
+            }
+
+            pub(super) fn named(identifier: &str, slot_index: usize) -> Self {
+                let mut bytes = identifier.as_bytes().to_vec();
+                bytes.push(0);
+                Self {
+                    is_null_feature: false,
+                    identifier_bytes: Some(bytes),
+                    slot_index: Some(slot_index),
+                }
+            }
+        }
+
+        pub(super) struct FakeFeatureList {
+            entries: Vec<FakeFeatureEntry>,
+            return_null_list: bool,
+            get_all_calls: Cell<usize>,
+            unref_calls: Cell<usize>,
+        }
+
+        impl FakeFeatureList {
+            pub(super) fn new(entries: Vec<FakeFeatureEntry>) -> Self {
+                Self {
+                    entries,
+                    return_null_list: false,
+                    get_all_calls: Cell::new(0),
+                    unref_calls: Cell::new(0),
+                }
+            }
+
+            pub(super) fn returning_null() -> Self {
+                Self {
+                    entries: Vec::new(),
+                    return_null_list: true,
+                    get_all_calls: Cell::new(0),
+                    unref_calls: Cell::new(0),
+                }
+            }
+
+            pub(super) fn get_all_calls(&self) -> usize {
+                self.get_all_calls.get()
+            }
+
+            pub(super) fn unref_calls(&self) -> usize {
+                self.unref_calls.get()
+            }
+        }
+
+        pub(super) struct FakeSettings {
+            pub(super) states: Vec<bool>,
+            pub(super) set_calls: Vec<(usize, bool)>,
+        }
+
+        impl FakeSettings {
+            pub(super) fn new(states: Vec<bool>) -> Self {
+                Self {
+                    states,
+                    set_calls: Vec::new(),
+                }
+            }
+
+            pub(super) fn as_raw_mut(&mut self) -> *mut c_void {
+                std::ptr::from_mut(self).cast::<c_void>()
+            }
+        }
+
+        thread_local! {
+            static ACTIVE_LIST: Cell<*const FakeFeatureList> = const { Cell::new(ptr::null()) };
+        }
+
+        struct ActiveListGuard {
+            previous: *const FakeFeatureList,
+        }
+
+        impl Drop for ActiveListGuard {
+            fn drop(&mut self) {
+                ACTIVE_LIST.with(|cell| cell.set(self.previous));
+            }
+        }
+
+        pub(super) fn with_list<R>(list: &FakeFeatureList, f: impl FnOnce(&FeatureApi) -> R) -> R {
+            let previous = ACTIVE_LIST.with(|cell| cell.replace(std::ptr::from_ref(list)));
+            let _guard = ActiveListGuard { previous };
+            let api = FeatureApi {
+                get_all_features: fake_get_all_features,
+                list_get_length: fake_list_get_length,
+                list_get: fake_list_get,
+                list_unref: fake_list_unref,
+                feature_get_identifier: fake_feature_get_identifier,
+                set_feature_enabled: fake_set_feature_enabled,
+                get_feature_enabled: fake_get_feature_enabled,
+            };
+            f(&api)
+        }
+
+        unsafe extern "C" fn fake_get_all_features() -> *mut c_void {
+            let ptr = ACTIVE_LIST.with(Cell::get);
+            assert!(
+                !ptr.is_null(),
+                "fake_get_all_features called without active list"
+            );
+            // SAFETY: `ptr` points to a live `FakeFeatureList` pinned on the caller's stack for
+            // the duration of `with_list`.
+            let list = unsafe { &*ptr };
+            list.get_all_calls.set(list.get_all_calls.get() + 1);
+            if list.return_null_list {
+                ptr::null_mut()
+            } else {
+                ptr.cast_mut().cast::<c_void>()
+            }
+        }
+
+        unsafe extern "C" fn fake_list_get_length(list: *mut c_void) -> usize {
+            assert!(!list.is_null());
+            // SAFETY: `list` came from `fake_get_all_features`.
+            unsafe { &*list.cast::<FakeFeatureList>() }.entries.len()
+        }
+
+        unsafe extern "C" fn fake_list_get(list: *mut c_void, index: usize) -> *mut c_void {
+            assert!(!list.is_null());
+            // SAFETY: `list` came from `fake_get_all_features` and `entries` is immutable during
+            // `with_list`.
+            let entry = &unsafe { &*list.cast::<FakeFeatureList>() }.entries[index];
+            if entry.is_null_feature {
+                ptr::null_mut()
+            } else {
+                std::ptr::from_ref(entry).cast_mut().cast::<c_void>()
+            }
+        }
+
+        unsafe extern "C" fn fake_list_unref(list: *mut c_void) {
+            assert!(
+                !list.is_null(),
+                "FeatureListGuard must never unref a null list"
+            );
+            // SAFETY: `list` came from `fake_get_all_features`.
+            let list = unsafe { &*list.cast::<FakeFeatureList>() };
+            list.unref_calls.set(list.unref_calls.get() + 1);
+        }
+
+        unsafe extern "C" fn fake_feature_get_identifier(feature: *mut c_void) -> *const c_char {
+            assert!(!feature.is_null());
+            // SAFETY: `feature` points to a `FakeFeatureEntry` owned by the active list.
+            let entry = unsafe { &*feature.cast::<FakeFeatureEntry>() };
+            match entry.identifier_bytes.as_deref() {
+                Some(bytes) => bytes.as_ptr().cast::<c_char>(),
+                None => ptr::null(),
+            }
+        }
+
+        unsafe extern "C" fn fake_set_feature_enabled(
+            settings: *mut c_void,
+            feature: *mut c_void,
+            enabled: c_int,
+        ) {
+            assert!(!settings.is_null() && !feature.is_null());
+            // SAFETY: `settings` is a live `FakeSettings` and `feature` is a live named entry.
+            let settings = unsafe { &mut *settings.cast::<FakeSettings>() };
+            // SAFETY: `feature` points to a `FakeFeatureEntry` owned by the active list.
+            let entry = unsafe { &*feature.cast::<FakeFeatureEntry>() };
+            let slot = entry
+                .slot_index
+                .expect("named feature must have slot index");
+            let flag = enabled != 0;
+            settings.states[slot] = flag;
+            settings.set_calls.push((slot, flag));
+        }
+
+        unsafe extern "C" fn fake_get_feature_enabled(
+            settings: *mut c_void,
+            feature: *mut c_void,
+        ) -> c_int {
+            assert!(!settings.is_null() && !feature.is_null());
+            // SAFETY: `settings` is a live `FakeSettings` and `feature` is a live named entry.
+            let settings = unsafe { &*settings.cast::<FakeSettings>() };
+            // SAFETY: `feature` points to a `FakeFeatureEntry` owned by the active list.
+            let entry = unsafe { &*feature.cast::<FakeFeatureEntry>() };
+            let slot = entry
+                .slot_index
+                .expect("named feature must have slot index");
+            c_int::from(settings.states[slot])
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[allow(unsafe_code)]
+    fn feature_api_applies_default_toggles_and_unrefs_list_once() {
+        use fake_feature_api::{FakeFeatureEntry, FakeFeatureList, FakeSettings, with_list};
+
+        let version = WebKitVersion::new(2, 50, 1);
+        let list = FakeFeatureList::new(vec![
+            FakeFeatureEntry::named(FEATURE_PREFER_60FPS, 0),
+            FakeFeatureEntry::named(FEATURE_ACCELERATED_FIXED_POSITION, 1),
+            FakeFeatureEntry::named(FEATURE_LAYER_BASED_SVG_ENGINE, 2),
+        ]);
+        let mut settings = FakeSettings::new(vec![true, false, false]);
+
+        with_list(&list, |api| {
+            let outcome = unsafe {
+                linux::apply_to_raw_settings_with_api(
+                    Some(api),
+                    settings.as_raw_mut(),
+                    version,
+                    PresentationEnv::default(),
+                )
+            };
+            assert_eq!(
+                outcome,
+                ApplyOutcome::Applied {
+                    version,
+                    applied: vec![
+                        FeatureToggle {
+                            identifier: FEATURE_PREFER_60FPS,
+                            enabled: false,
+                        },
+                        FeatureToggle {
+                            identifier: FEATURE_ACCELERATED_FIXED_POSITION,
+                            enabled: true,
+                        },
+                    ],
+                    missing_features: vec![],
+                }
+            );
+            assert_eq!(list.get_all_calls(), 1);
+            assert_eq!(
+                list.unref_calls(),
+                1,
+                "FeatureListGuard must call list_unref exactly once"
+            );
+            assert_eq!(settings.states, vec![false, true, false]);
+            assert_eq!(settings.set_calls, vec![(0, false), (1, true)]);
+
+            assert_eq!(
+                unsafe {
+                    linux::query_raw_feature_enabled_with_api(
+                        api,
+                        settings.as_raw_mut(),
+                        FEATURE_PREFER_60FPS,
+                    )
+                },
+                Some(false)
+            );
+            assert_eq!(
+                unsafe {
+                    linux::query_raw_feature_enabled_with_api(
+                        api,
+                        settings.as_raw_mut(),
+                        FEATURE_ACCELERATED_FIXED_POSITION,
+                    )
+                },
+                Some(true)
+            );
+            assert_eq!(
+                unsafe {
+                    linux::query_raw_feature_enabled_with_api(
+                        api,
+                        settings.as_raw_mut(),
+                        FEATURE_LAYER_BASED_SVG_ENGINE,
+                    )
+                },
+                Some(false)
+            );
+            assert_eq!(
+                list.unref_calls(),
+                4,
+                "each apply/query call must unref its WebKitFeatureList exactly once"
+            );
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[allow(unsafe_code)]
+    fn feature_api_records_missing_features_honestly() {
+        use fake_feature_api::{FakeFeatureEntry, FakeFeatureList, FakeSettings, with_list};
+
+        let version = WebKitVersion::new(2, 42, 0);
+
+        // Partial match: only PreferPageRenderingUpdatesNear60FPS exists in the runtime.
+        let partial_list = FakeFeatureList::new(vec![
+            FakeFeatureEntry::named(FEATURE_PREFER_60FPS, 0),
+            FakeFeatureEntry::named("SomeOtherFeature", 1),
+        ]);
+        let mut partial_settings = FakeSettings::new(vec![true, false]);
+        with_list(&partial_list, |api| {
+            let outcome = unsafe {
+                linux::apply_to_raw_settings_with_api(
+                    Some(api),
+                    partial_settings.as_raw_mut(),
+                    version,
+                    PresentationEnv::default(),
+                )
+            };
+            assert_eq!(
+                outcome,
+                ApplyOutcome::Applied {
+                    version,
+                    applied: vec![FeatureToggle {
+                        identifier: FEATURE_PREFER_60FPS,
+                        enabled: false,
+                    }],
+                    missing_features: vec![FEATURE_ACCELERATED_FIXED_POSITION],
+                }
+            );
+            assert_eq!(partial_settings.states, vec![false, false]);
+            assert_eq!(partial_list.unref_calls(), 1);
+        });
+
+        // Complete miss: neither target feature is present.
+        let empty_list = FakeFeatureList::new(vec![FakeFeatureEntry::named("Unrelated", 0)]);
+        let mut empty_settings = FakeSettings::new(vec![true]);
+        with_list(&empty_list, |api| {
+            let outcome = unsafe {
+                linux::apply_to_raw_settings_with_api(
+                    Some(api),
+                    empty_settings.as_raw_mut(),
+                    version,
+                    PresentationEnv::default(),
+                )
+            };
+            assert_eq!(
+                outcome,
+                ApplyOutcome::Applied {
+                    version,
+                    applied: vec![],
+                    missing_features: vec![
+                        FEATURE_PREFER_60FPS,
+                        FEATURE_ACCELERATED_FIXED_POSITION,
+                    ],
+                }
+            );
+            assert_eq!(empty_settings.states, vec![true]);
+            assert!(empty_settings.set_calls.is_empty());
+            assert_eq!(empty_list.unref_calls(), 1);
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[allow(unsafe_code)]
+    fn feature_api_handles_env_version_missing_symbols_and_null_pointers() {
+        use std::ptr;
+
+        use fake_feature_api::{FakeFeatureEntry, FakeFeatureList, FakeSettings, with_list};
+
+        let v_new = WebKitVersion::new(2, 50, 0);
+        let v_old = WebKitVersion::new(2, 40, 0);
+        let list = FakeFeatureList::new(vec![
+            FakeFeatureEntry::named(FEATURE_PREFER_60FPS, 0),
+            FakeFeatureEntry::named(FEATURE_ACCELERATED_FIXED_POSITION, 1),
+        ]);
+        let mut settings = FakeSettings::new(vec![true, false]);
+
+        with_list(&list, |api| {
+            // DisabledByEnv must skip without invoking FFI.
+            assert_eq!(
+                unsafe {
+                    linux::apply_to_raw_settings_with_api(
+                        Some(api),
+                        settings.as_raw_mut(),
+                        v_new,
+                        PresentationEnv {
+                            cap_60fps: false,
+                            disable_tuning: true,
+                            disable_compositing: false,
+                        },
+                    )
+                },
+                ApplyOutcome::DisabledByEnv
+            );
+
+            // UnsupportedVersion (< 2.42) must skip without invoking FFI.
+            assert_eq!(
+                unsafe {
+                    linux::apply_to_raw_settings_with_api(
+                        Some(api),
+                        settings.as_raw_mut(),
+                        v_old,
+                        PresentationEnv::default(),
+                    )
+                },
+                ApplyOutcome::UnsupportedVersion(v_old)
+            );
+
+            // Empty toggle list (both overrides active) must succeed without touching FFI.
+            assert_eq!(
+                unsafe {
+                    linux::apply_to_raw_settings_with_api(
+                        Some(api),
+                        settings.as_raw_mut(),
+                        v_new,
+                        PresentationEnv {
+                            cap_60fps: true,
+                            disable_tuning: false,
+                            disable_compositing: true,
+                        },
+                    )
+                },
+                ApplyOutcome::Applied {
+                    version: v_new,
+                    applied: vec![],
+                    missing_features: vec![],
+                }
+            );
+
+            // Missing FeatureApi symbols must return MissingSymbols.
+            assert_eq!(
+                unsafe {
+                    linux::apply_to_raw_settings_with_api(
+                        None,
+                        settings.as_raw_mut(),
+                        v_new,
+                        PresentationEnv::default(),
+                    )
+                },
+                ApplyOutcome::MissingSymbols
+            );
+
+            // Null WebKitSettings* must return MissingSymbols for apply and None for query.
+            assert_eq!(
+                unsafe {
+                    linux::apply_to_raw_settings_with_api(
+                        Some(api),
+                        ptr::null_mut(),
+                        v_new,
+                        PresentationEnv::default(),
+                    )
+                },
+                ApplyOutcome::MissingSymbols
+            );
+            assert_eq!(
+                unsafe {
+                    linux::query_raw_feature_enabled_with_api(
+                        api,
+                        ptr::null_mut(),
+                        FEATURE_PREFER_60FPS,
+                    )
+                },
+                None
+            );
+
+            // None of the early-exit paths above should have called get_all_features or unref.
+            assert_eq!(list.get_all_calls(), 0);
+            assert_eq!(list.unref_calls(), 0);
+            assert_eq!(settings.states, vec![true, false]);
+            assert!(settings.set_calls.is_empty());
+        });
+
+        // Null WebKitFeatureList* returned by get_all_features must return MissingSymbols/None
+        // and must NOT pass null to list_unref.
+        let null_list = FakeFeatureList::returning_null();
+        with_list(&null_list, |api| {
+            assert_eq!(
+                unsafe {
+                    linux::apply_to_raw_settings_with_api(
+                        Some(api),
+                        settings.as_raw_mut(),
+                        v_new,
+                        PresentationEnv::default(),
+                    )
+                },
+                ApplyOutcome::MissingSymbols
+            );
+            assert_eq!(
+                unsafe {
+                    linux::query_raw_feature_enabled_with_api(
+                        api,
+                        settings.as_raw_mut(),
+                        FEATURE_PREFER_60FPS,
+                    )
+                },
+                None
+            );
+            assert_eq!(null_list.get_all_calls(), 2);
+            assert_eq!(null_list.unref_calls(), 0);
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[allow(unsafe_code)]
+    fn feature_api_skips_null_entries_and_invalid_utf8_and_unrefs_once() {
+        use fake_feature_api::{FakeFeatureEntry, FakeFeatureList, FakeSettings, with_list};
+
+        let version = WebKitVersion::new(2, 54, 2);
+        let list = FakeFeatureList::new(vec![
+            FakeFeatureEntry::null_feature(),
+            FakeFeatureEntry::null_identifier(),
+            FakeFeatureEntry::invalid_utf8(),
+            FakeFeatureEntry::named(FEATURE_PREFER_60FPS, 0),
+            FakeFeatureEntry::null_feature(),
+            FakeFeatureEntry::null_identifier(),
+            FakeFeatureEntry::named(FEATURE_ACCELERATED_FIXED_POSITION, 1),
+            FakeFeatureEntry::named(FEATURE_LAYER_BASED_SVG_ENGINE, 2),
+        ]);
+        let mut settings = FakeSettings::new(vec![true, false, false]);
+
+        with_list(&list, |api| {
+            let outcome = unsafe {
+                linux::apply_to_raw_settings_with_api(
+                    Some(api),
+                    settings.as_raw_mut(),
+                    version,
+                    PresentationEnv::default(),
+                )
+            };
+            assert_eq!(
+                outcome,
+                ApplyOutcome::Applied {
+                    version,
+                    applied: vec![
+                        FeatureToggle {
+                            identifier: FEATURE_PREFER_60FPS,
+                            enabled: false,
+                        },
+                        FeatureToggle {
+                            identifier: FEATURE_ACCELERATED_FIXED_POSITION,
+                            enabled: true,
+                        },
+                    ],
+                    missing_features: vec![],
+                }
+            );
+            assert_eq!(settings.states, vec![false, true, false]);
+            assert_eq!(list.unref_calls(), 1);
+
+            // Unknown feature (including Polish UTF-8) safely traverses null/invalid entries,
+            // returns None, and unrefs once.
+            assert_eq!(
+                unsafe {
+                    linux::query_raw_feature_enabled_with_api(
+                        api,
+                        settings.as_raw_mut(),
+                        "NieistniejącaFunkcjaZażółć",
+                    )
+                },
+                None
+            );
+            assert_eq!(list.unref_calls(), 2);
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[allow(unsafe_code)]
+    fn feature_api_honors_cap_60fps_and_disable_compositing_overrides() {
+        use fake_feature_api::{FakeFeatureEntry, FakeFeatureList, FakeSettings, with_list};
+
+        let version = WebKitVersion::new(2, 50, 1);
+        let list = FakeFeatureList::new(vec![
+            FakeFeatureEntry::named(FEATURE_PREFER_60FPS, 0),
+            FakeFeatureEntry::named(FEATURE_ACCELERATED_FIXED_POSITION, 1),
+        ]);
+
+        // cap_60fps keeps 60 FPS cap at default `true` and only enables fixed-pos compositing.
+        let mut s_cap = FakeSettings::new(vec![true, false]);
+        with_list(&list, |api| {
+            let outcome = unsafe {
+                linux::apply_to_raw_settings_with_api(
+                    Some(api),
+                    s_cap.as_raw_mut(),
+                    version,
+                    PresentationEnv {
+                        cap_60fps: true,
+                        disable_tuning: false,
+                        disable_compositing: false,
+                    },
+                )
+            };
+            assert_eq!(
+                outcome,
+                ApplyOutcome::Applied {
+                    version,
+                    applied: vec![FeatureToggle {
+                        identifier: FEATURE_ACCELERATED_FIXED_POSITION,
+                        enabled: true,
+                    }],
+                    missing_features: vec![],
+                }
+            );
+        });
+        assert_eq!(s_cap.states, vec![true, true]);
+        assert_eq!(s_cap.set_calls, vec![(1, true)]);
+
+        // disable_compositing keeps fixed-pos at default `false` and only lifts 60 FPS cap.
+        let mut s_nocomp = FakeSettings::new(vec![true, false]);
+        with_list(&list, |api| {
+            let outcome = unsafe {
+                linux::apply_to_raw_settings_with_api(
+                    Some(api),
+                    s_nocomp.as_raw_mut(),
+                    version,
+                    PresentationEnv {
+                        cap_60fps: false,
+                        disable_tuning: false,
+                        disable_compositing: true,
+                    },
+                )
+            };
+            assert_eq!(
+                outcome,
+                ApplyOutcome::Applied {
+                    version,
+                    applied: vec![FeatureToggle {
+                        identifier: FEATURE_PREFER_60FPS,
+                        enabled: false,
+                    }],
+                    missing_features: vec![],
+                }
+            );
+        });
+        assert_eq!(s_nocomp.states, vec![false, false]);
+        assert_eq!(s_nocomp.set_calls, vec![(0, false)]);
+        assert_eq!(list.unref_calls(), 2);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn live_webkitgtk_version_and_feature_enumeration_headless_safe() {
+        let _guard = linux::lock_webkit_for_test();
+        let version = runtime_webkit_version().expect("libwebkit2gtk-4.1 version must be readable");
+        assert!(
+            version.major >= 2,
+            "unexpected WebKitGTK runtime version: {version}"
+        );
+
+        if !version.supports_feature_api() {
+            return;
+        }
+
+        let features = linux::enumerate_live_feature_identifiers()
+            .expect("WebKitGTK 2.42+ must expose webkit_settings_get_all_features()");
+        assert!(
+            !features.is_empty(),
+            "WebKitGTK {version} feature list must not be empty"
+        );
+        assert!(
+            features.iter().any(|id| id == FEATURE_PREFER_60FPS),
+            "WebKitGTK {version} feature list must contain {FEATURE_PREFER_60FPS}"
+        );
+        assert!(
+            features
+                .iter()
+                .any(|id| id == FEATURE_ACCELERATED_FIXED_POSITION),
+            "WebKitGTK {version} feature list must contain {FEATURE_ACCELERATED_FIXED_POSITION}"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn live_webkitgtk_disables_60fps_cap_and_enables_fixed_compositing() {
         let _guard = linux::lock_webkit_for_test();
         let version = runtime_webkit_version().expect("libwebkit2gtk-4.1 version must be readable");
-        let settings = linux::OwnedTestSettings::new();
+        let Some(settings) = linux::OwnedTestSettings::try_new() else {
+            eprintln!(
+                "skipping live WebKitSettings mutation test: no GTK display connection \
+                 (DISPLAY/WAYLAND_DISPLAY unset or unavailable); headless FeatureApi and live \
+                 feature-enumeration tests still verified"
+            );
+            return;
+        };
         if !version.supports_feature_api() {
             // On Linux distros with WebKitGTK < 2.42, applying must fall back cleanly.
             assert_eq!(
@@ -823,7 +1641,14 @@ mod tests {
         }
 
         // 1. BRULION_WEBKIT_CAP_60FPS keeps 60 FPS cap enabled while still tuning fixed-pos.
-        let s_cap = linux::OwnedTestSettings::new();
+        let Some(s_cap) = linux::OwnedTestSettings::try_new() else {
+            eprintln!(
+                "skipping live WebKitSettings overrides test: no GTK display connection \
+                 (DISPLAY/WAYLAND_DISPLAY unset or unavailable); headless FeatureApi tests still \
+                 verified"
+            );
+            return;
+        };
         let out_cap = s_cap.apply(PresentationEnv {
             cap_60fps: true,
             disable_tuning: false,
@@ -844,7 +1669,7 @@ mod tests {
         assert_eq!(s_cap.query(FEATURE_ACCELERATED_FIXED_POSITION), Some(true));
 
         // 2. BRULION_WEBKIT_DISABLE_PRESENTATION_TUNING leaves all defaults untouched.
-        let s_off = linux::OwnedTestSettings::new();
+        let s_off = linux::OwnedTestSettings::try_new().expect("live display remained available");
         assert_eq!(
             s_off.apply(PresentationEnv {
                 cap_60fps: false,
@@ -857,7 +1682,8 @@ mod tests {
         assert_eq!(s_off.query(FEATURE_ACCELERATED_FIXED_POSITION), Some(false));
 
         // 3. WEBKIT_DISABLE_COMPOSITING_MODE skips compositing toggle, still lifts 60 FPS cap.
-        let s_nocomp = linux::OwnedTestSettings::new();
+        let s_nocomp =
+            linux::OwnedTestSettings::try_new().expect("live display remained available");
         let out_nocomp = s_nocomp.apply(PresentationEnv {
             cap_60fps: false,
             disable_tuning: false,
@@ -881,7 +1707,7 @@ mod tests {
         );
 
         // 4. Older WebKitGTK (< 2.42) gracefully skips without touching settings or panicking.
-        let s_old = linux::OwnedTestSettings::new();
+        let s_old = linux::OwnedTestSettings::try_new().expect("live display remained available");
         let old_ver = WebKitVersion::new(2, 40, 5);
         assert_eq!(
             s_old.apply_for_version(old_ver, PresentationEnv::default()),
