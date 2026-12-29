@@ -213,6 +213,11 @@ public sealed class BrulionWorkspaceDomainViewModel
     public BrulionRpcResponse ReadCanvas(string path) =>
         _session.RpcRaw("canvas.read", $"{{\"path\":\"{BrulionViewModel.EscapeJson(path)}\"}}");
 
+    public BrulionRpcResponse SaveCanvas(string path, string canvasJson) =>
+        _session.RpcRaw(
+            "canvas.save",
+            $"{{\"path\":\"{BrulionViewModel.EscapeJson(path)}\",\"json\":\"{BrulionViewModel.EscapeJson(canvasJson)}\"}}");
+
     public BrulionRpcResponse EvaluateBase(string path, string viewName = "") =>
         string.IsNullOrWhiteSpace(viewName)
             ? _session.RpcRaw("bases.evaluate", $"{{\"path\":\"{BrulionViewModel.EscapeJson(path)}\"}}")
@@ -239,6 +244,16 @@ public sealed class BrulionWorkspaceDomainViewModel
         _session.RpcRaw(
             "extensions.activateContribution",
             $"{{\"extId\":\"{BrulionViewModel.EscapeJson(extId)}\",\"kind\":\"{BrulionViewModel.EscapeJson(kind)}\",\"contribId\":\"{BrulionViewModel.EscapeJson(contribId)}\"}}");
+
+    public BrulionRpcResponse SandboxRenderExtensionView(string extId, string viewId) =>
+        _session.RpcRaw(
+            "extensions.sandboxRenderView",
+            $"{{\"extId\":\"{BrulionViewModel.EscapeJson(extId)}\",\"viewId\":\"{BrulionViewModel.EscapeJson(viewId)}\"}}");
+
+    public BrulionRpcResponse RunExtensionCommand(string extId, string commandId, string args = "") =>
+        _session.RpcRaw(
+            "extensions.runCommand",
+            $"{{\"extId\":\"{BrulionViewModel.EscapeJson(extId)}\",\"commandId\":\"{BrulionViewModel.EscapeJson(commandId)}\",\"args\":\"{BrulionViewModel.EscapeJson(args)}\"}}");
 
     public BrulionRpcResponse RecordAgentTurn(string threadId, string role, string content, string nowIso) =>
         _session.RpcRaw(
@@ -329,6 +344,23 @@ public sealed class BrulionAuxiliaryDomainViewModel
         string json = SerializeDrawingJson(backgroundHex, strokes);
         return SaveDrawing(path, json);
     }
+
+    public BrulionRpcResponse SaveDrawingDocument(string path, BrulionDrawingDocument doc)
+    {
+        ArgumentNullException.ThrowIfNull(doc);
+        string json = doc.SerializeBrulionDrawingJson();
+        BrulionRpcResponse resp = SaveDrawing(path, json);
+        if (resp.IsOk)
+        {
+            doc.MarkClean();
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse ImportExcalidraw(string excalidrawJson) =>
+        _session.RpcRaw(
+            "drawing.importExcalidraw",
+            $"{{\"json\":\"{BrulionViewModel.EscapeJson(excalidrawJson)}\"}}");
 
     public static string SerializeDrawingJson(string backgroundHex, IReadOnlyList<BrulionDrawingStroke> strokes)
     {

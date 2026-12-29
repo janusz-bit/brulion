@@ -237,21 +237,33 @@ public sealed partial class MainWindow : Window
         // Canvas
         if (ViewModel.SelectedCanvas is BrulionCanvasDocModel canvasDoc)
         {
-            CanvasSummaryText.Text = $"{canvasDoc.Path} · {canvasDoc.Summary}";
-            CanvasNodesList.ItemsSource = canvasDoc.Nodes;
-            CanvasEdgesList.ItemsSource = canvasDoc.Edges;
+            string dirtyMarker = ViewModel.IsCanvasDirty ? " *" : string.Empty;
+            CanvasSummaryText.Text = $"{canvasDoc.Path} · {canvasDoc.Summary}{dirtyMarker}";
         }
         else
         {
-            CanvasSummaryText.Text = ViewModel.Canvases.Count == 0 ? "No canvas boards found." : "Select a canvas board.";
-            CanvasNodesList.ItemsSource = null;
-            CanvasEdgesList.ItemsSource = null;
+            CanvasSummaryText.Text = ViewModel.Canvases.Count == 0
+                ? LocText("No canvas boards found.", "Nie znaleziono tablic Canvas.", "Keine Canvas-Boards gefunden.")
+                : LocText("Select a canvas board.", "Wybierz tablicę Canvas.", "Canvas-Board auswählen.");
         }
+        CanvasErrorInfoBar.IsOpen = !string.IsNullOrEmpty(ViewModel.CanvasErrorMessage);
+        RenderCanvasInteractiveSurface();
 
         // Graph
         GraphSummaryText.Text = ViewModel.GraphData.Summary;
         GraphNodesList.ItemsSource = ViewModel.GraphData.Nodes;
         GraphEdgesList.ItemsSource = ViewModel.GraphData.Edges;
+        RenderGraphInteractiveSurface();
+
+        // Extension ViewTree
+        ExtensionViewErrorInfoBar.IsOpen = !string.IsNullOrEmpty(ViewModel.ExtensionViewErrorMessage);
+        RenderExtensionViewTreeHost();
+
+        // Code Mode Git Diff & PTY
+        CodeDiffStatusInfoBar.IsOpen = !string.IsNullOrEmpty(ViewModel.CodeDiffStatusMessage)
+            || !string.IsNullOrEmpty(ViewModel.CodeDiffErrorMessage);
+        PtyStatusInfoBar.IsOpen = !string.IsNullOrEmpty(ViewModel.PtyBannerMessage);
+        PtyStatusInfoBar.Severity = ViewModel.PtyHasError ? InfoBarSeverity.Warning : InfoBarSeverity.Success;
 
         // Agents
         AgentTurnsList.ItemsSource = ViewModel.SelectedAgentThread?.Turns;
@@ -338,6 +350,16 @@ public sealed partial class MainWindow : Window
             BasesCellValueBox.Text = string.Empty;
             BasesErrorInfoBar.IsOpen = false;
             PdfRenderStatusInfoBar.IsOpen = false;
+            CanvasAddNodeBox.Text = string.Empty;
+            CanvasErrorInfoBar.IsOpen = false;
+            CanvasInteractiveSurface.Children.Clear();
+            GraphInteractiveSurface.Children.Clear();
+            ExtensionViewActionBox.Text = string.Empty;
+            ExtensionViewErrorInfoBar.IsOpen = false;
+            ExtensionViewTreeHost.Children.Clear();
+            CodeDiffStatusInfoBar.IsOpen = false;
+            PtyInputBox.Text = string.Empty;
+            PtyStatusInfoBar.IsOpen = false;
             _renderedPdfPngCache = string.Empty;
             PdfRenderImage.Source = null;
             SyncDomainPanelDetails();
@@ -472,6 +494,77 @@ public sealed partial class MainWindow : Window
         ApplyControlAccessibility(PdfRenderStatusInfoBar, "pdf.renderStatus");
         AutomationProperties.SetLiveSetting(PdfRenderStatusInfoBar, AutomationLiveSetting.Polite);
         ApplyControlAccessibility(PdfRenderImage, "pdf.renderSurface");
+
+        // Wave 2: Interactive Canvas & Graph controls
+        CanvasZoomOutButton.Content = ViewModel.GetControlLabel("canvas.zoomOutButton");
+        ApplyControlAccessibility(CanvasZoomOutButton, "canvas.zoomOutButton");
+        CanvasZoomInButton.Content = ViewModel.GetControlLabel("canvas.zoomInButton");
+        ApplyControlAccessibility(CanvasZoomInButton, "canvas.zoomInButton");
+        CanvasResetViewportButton.Content = ViewModel.GetControlLabel("canvas.resetViewportButton");
+        ApplyControlAccessibility(CanvasResetViewportButton, "canvas.resetViewportButton");
+        ApplyControlAccessibility(CanvasPanLeftButton, "canvas.panLeftButton");
+        ApplyControlAccessibility(CanvasPanRightButton, "canvas.panRightButton");
+        ApplyControlAccessibility(CanvasPanUpButton, "canvas.panUpButton");
+        ApplyControlAccessibility(CanvasPanDownButton, "canvas.panDownButton");
+        CanvasAddNodeBox.PlaceholderText = ViewModel.GetControlLabel("canvas.addNodeInput");
+        ApplyControlAccessibility(CanvasAddNodeBox, "canvas.addNodeInput");
+        CanvasAddNodeButton.Content = ViewModel.GetControlLabel("canvas.addNodeButton");
+        ApplyControlAccessibility(CanvasAddNodeButton, "canvas.addNodeButton");
+        CanvasMoveSelectedButton.Content = ViewModel.GetControlLabel("canvas.moveSelectedButton");
+        ApplyControlAccessibility(CanvasMoveSelectedButton, "canvas.moveSelectedButton");
+        CanvasDeleteSelectedButton.Content = ViewModel.GetControlLabel("canvas.deleteSelectedButton");
+        ApplyControlAccessibility(CanvasDeleteSelectedButton, "canvas.deleteSelectedButton");
+        CanvasActivateSelectedButton.Content = ViewModel.GetControlLabel("canvas.activateSelectedButton");
+        ApplyControlAccessibility(CanvasActivateSelectedButton, "canvas.activateSelectedButton");
+        CanvasSaveButton.Content = ViewModel.GetControlLabel("canvas.saveButton");
+        ApplyControlAccessibility(CanvasSaveButton, "canvas.saveButton");
+        CanvasErrorInfoBar.Title = ViewModel.GetControlLabel("canvas.errorBanner");
+        ApplyControlAccessibility(CanvasErrorInfoBar, "canvas.errorBanner");
+        ApplyControlAccessibility(CanvasInteractiveSurface, "canvas.surface");
+        ApplyControlAccessibility(CanvasZoomLabelText, "canvas.zoomLabel");
+
+        GraphZoomOutButton.Content = ViewModel.GetControlLabel("graph.zoomOutButton");
+        ApplyControlAccessibility(GraphZoomOutButton, "graph.zoomOutButton");
+        GraphZoomInButton.Content = ViewModel.GetControlLabel("graph.zoomInButton");
+        ApplyControlAccessibility(GraphZoomInButton, "graph.zoomInButton");
+        GraphResetViewportButton.Content = ViewModel.GetControlLabel("graph.resetViewportButton");
+        ApplyControlAccessibility(GraphResetViewportButton, "graph.resetViewportButton");
+        GraphActivateNodeButton.Content = ViewModel.GetControlLabel("graph.activateNodeButton");
+        ApplyControlAccessibility(GraphActivateNodeButton, "graph.activateNodeButton");
+        ApplyControlAccessibility(GraphInteractiveSurface, "graph.surface");
+        ApplyControlAccessibility(GraphZoomLabelText, "graph.zoomLabel");
+
+        // Wave 2: Extension ViewTree controls
+        ExtensionRenderViewButton.Content = ViewModel.GetControlLabel("extension.renderViewButton");
+        ApplyControlAccessibility(ExtensionRenderViewButton, "extension.renderViewButton");
+        ExtensionViewActionBox.PlaceholderText = ViewModel.GetControlLabel("extension.viewActionInput");
+        ApplyControlAccessibility(ExtensionViewActionBox, "extension.viewActionInput");
+        ExtensionViewActionButton.Content = ViewModel.GetControlLabel("extension.viewActionButton");
+        ApplyControlAccessibility(ExtensionViewActionButton, "extension.viewActionButton");
+        ExtensionViewErrorInfoBar.Title = ViewModel.GetControlLabel("extension.viewErrorBanner");
+        ApplyControlAccessibility(ExtensionViewErrorInfoBar, "extension.viewErrorBanner");
+        ApplyControlAccessibility(ExtensionViewTreeHost, "extension.viewSurface");
+
+        // Wave 2: Code mode Git-Diff & PTY controls
+        CodeDiffHeaderText.Text = LocText("Git diff", "Diff Git", "Git-Diff");
+        PtyHeaderText.Text = LocText("Terminal (PTY)", "Terminal (PTY)", "Terminal (PTY)");
+        ApplyControlAccessibility(CodeDiffFilePicker, "projects.diffFilePicker");
+        ApplyControlAccessibility(CodeDiffLinesList, "projects.diffList");
+        CodeDiffStatusInfoBar.Title = ViewModel.GetControlLabel("projects.diffErrorBanner");
+        ApplyControlAccessibility(CodeDiffStatusInfoBar, "projects.diffErrorBanner");
+        PtyOpenButton.Content = ViewModel.GetControlLabel("projects.ptyOpenButton");
+        ApplyControlAccessibility(PtyOpenButton, "projects.ptyOpenButton");
+        PtyResizeButton.Content = ViewModel.GetControlLabel("projects.ptyResizeButton");
+        ApplyControlAccessibility(PtyResizeButton, "projects.ptyResizeButton");
+        PtyCloseButton.Content = ViewModel.GetControlLabel("projects.ptyCloseButton");
+        ApplyControlAccessibility(PtyCloseButton, "projects.ptyCloseButton");
+        PtyInputBox.PlaceholderText = ViewModel.GetControlLabel("projects.ptyInput");
+        ApplyControlAccessibility(PtyInputBox, "projects.ptyInput");
+        PtySendButton.Content = ViewModel.GetControlLabel("projects.ptySendButton");
+        ApplyControlAccessibility(PtySendButton, "projects.ptySendButton");
+        ApplyControlAccessibility(PtyOutputList, "projects.ptyOutputList");
+        PtyStatusInfoBar.Title = ViewModel.GetControlLabel("projects.ptyStatusBanner");
+        ApplyControlAccessibility(PtyStatusInfoBar, "projects.ptyStatusBanner");
 
         SaveButton.Content = ViewModel.GetControlLabel("action.save");
         ApplyControlAccessibility(SaveButton, "action.save");
@@ -1034,15 +1127,597 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void RenderCanvasInteractiveSurface()
+    {
+        CanvasInteractiveSurface.Children.Clear();
+        BrulionCanvasDocModel? doc = ViewModel.SelectedCanvas;
+        if (doc is null || ViewModel.IsAppLocked)
+        {
+            return;
+        }
+        var nodeMap = doc.Nodes.ToDictionary(n => n.Id, StringComparer.Ordinal);
+        var edgeBrush = BrushFromHex("#52525c");
+        var nodeBg = BrushFromHex(ViewModel.PaneBackgroundHex);
+        var fgBrush = BrushFromHex(ViewModel.ForegroundHex);
+        var accentBrush = BrushFromHex(ViewModel.AccentHex);
+        var borderBrush = BrushFromHex("#2f2f37");
+
+        foreach (BrulionCanvasEdgeModel edge in doc.Edges)
+        {
+            if (!nodeMap.TryGetValue(edge.FromNode, out BrulionCanvasNodeModel? from)
+                || !nodeMap.TryGetValue(edge.ToNode, out BrulionCanvasNodeModel? to))
+            {
+                continue;
+            }
+            (double x1, double y1) = ViewModel.CanvasViewport.WorldToScreen(from.X + (from.Width > 0 ? from.Width : 200) * 0.5, from.Y + (from.Height > 0 ? from.Height : 96) * 0.5);
+            (double x2, double y2) = ViewModel.CanvasViewport.WorldToScreen(to.X + (to.Width > 0 ? to.Width : 200) * 0.5, to.Y + (to.Height > 0 ? to.Height : 96) * 0.5);
+            CanvasInteractiveSurface.Children.Add(new Line
+            {
+                X1 = x1,
+                Y1 = y1,
+                X2 = x2,
+                Y2 = y2,
+                Stroke = edgeBrush,
+                StrokeThickness = 1.5,
+            });
+        }
+
+        foreach (BrulionCanvasNodeModel node in doc.Nodes)
+        {
+            bool selected = string.Equals(node.Id, ViewModel.SelectedCanvasNodeId, StringComparison.Ordinal);
+            double w = Math.Max(60.0, (node.Width > 0 ? node.Width : 200.0) * ViewModel.CanvasViewport.Zoom);
+            double h = Math.Max(36.0, (node.Height > 0 ? node.Height : 96.0) * ViewModel.CanvasViewport.Zoom);
+            (double sx, double sy) = ViewModel.CanvasViewport.WorldToScreen(node.X, node.Y);
+
+            var card = new Border
+            {
+                Width = w,
+                Height = h,
+                Background = nodeBg,
+                BorderBrush = selected ? accentBrush : borderBrush,
+                BorderThickness = new Thickness(selected ? 2.0 : 1.0),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8),
+                Child = new TextBlock
+                {
+                    Text = node.DisplayLabel,
+                    Foreground = fgBrush,
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.Wrap,
+                },
+            };
+            Canvas.SetLeft(card, sx);
+            Canvas.SetTop(card, sy);
+            CanvasInteractiveSurface.Children.Add(card);
+        }
+    }
+
+    private void RenderGraphInteractiveSurface()
+    {
+        GraphInteractiveSurface.Children.Clear();
+        if (ViewModel.IsAppLocked || ViewModel.GraphLayoutNodes.Count == 0)
+        {
+            return;
+        }
+        var nodeMap = ViewModel.GraphLayoutNodes.ToDictionary(n => n.Id, StringComparer.Ordinal);
+        var edgeBrush = BrushFromHex("#3d3d46");
+        var nodeBg = BrushFromHex(ViewModel.PaneBackgroundHex);
+        var fgBrush = BrushFromHex(ViewModel.ForegroundHex);
+        var accentBrush = BrushFromHex(ViewModel.AccentHex);
+
+        foreach (BrulionGraphEdgeModel edge in ViewModel.GraphData.Edges)
+        {
+            if (!nodeMap.TryGetValue(edge.Source, out BrulionGraphLayoutNode? src)
+                || !nodeMap.TryGetValue(edge.Target, out BrulionGraphLayoutNode? dst))
+            {
+                continue;
+            }
+            (double x1, double y1) = ViewModel.GraphViewport.WorldToScreen(src.X, src.Y);
+            (double x2, double y2) = ViewModel.GraphViewport.WorldToScreen(dst.X, dst.Y);
+            GraphInteractiveSurface.Children.Add(new Line
+            {
+                X1 = x1,
+                Y1 = y1,
+                X2 = x2,
+                Y2 = y2,
+                Stroke = edgeBrush,
+                StrokeThickness = 1.25,
+            });
+        }
+
+        foreach (BrulionGraphLayoutNode node in ViewModel.GraphLayoutNodes)
+        {
+            bool selected = string.Equals(node.Id, ViewModel.SelectedGraphNodeId, StringComparison.Ordinal);
+            (double sx, double sy) = ViewModel.GraphViewport.WorldToScreen(node.X, node.Y);
+            double r = 14.0 + Math.Min(10.0, node.Degree * 1.5);
+            var dot = new Ellipse
+            {
+                Width = r * 2.0,
+                Height = r * 2.0,
+                Fill = selected ? accentBrush : nodeBg,
+                Stroke = accentBrush,
+                StrokeThickness = selected ? 2.5 : 1.5,
+            };
+            Canvas.SetLeft(dot, sx - r);
+            Canvas.SetTop(dot, sy - r);
+            GraphInteractiveSurface.Children.Add(dot);
+
+            var label = new TextBlock
+            {
+                Text = node.DisplayTitle,
+                Foreground = fgBrush,
+                FontSize = 11,
+            };
+            Canvas.SetLeft(label, sx + r + 4.0);
+            Canvas.SetTop(label, sy - 8.0);
+            GraphInteractiveSurface.Children.Add(label);
+        }
+    }
+
+    private void RenderExtensionViewTreeHost()
+    {
+        ExtensionViewTreeHost.Children.Clear();
+        if (ViewModel.IsAppLocked)
+        {
+            return;
+        }
+        if (ViewModel.ExtensionViewNodes.Count == 0)
+        {
+            ExtensionViewTreeHost.Children.Add(new TextBlock
+            {
+                Text = LocText("No extension view rendered yet.", "Nie wyrenderowano jeszcze widoku rozszerzenia.", "Noch keine Erweiterungsansicht gerendert."),
+                Foreground = BrushFromHex("#a9a9b1"),
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+            });
+            return;
+        }
+
+        var fgBrush = BrushFromHex(ViewModel.ForegroundHex);
+        var mutedBrush = BrushFromHex("#a9a9b1");
+        var accentBrush = BrushFromHex(ViewModel.AccentHex);
+        var cardBg = BrushFromHex(ViewModel.PaneBackgroundHex);
+
+        foreach (BrulionViewTreeNode node in ViewModel.ExtensionViewNodes)
+        {
+            var indent = new Thickness(node.IndentPixels, 0, 0, 0);
+            if (node.IsDivider)
+            {
+                ExtensionViewTreeHost.Children.Add(new Microsoft.UI.Xaml.Shapes.Rectangle
+                {
+                    Height = 1,
+                    Fill = BrushFromHex("#2f2f37"),
+                    Margin = new Thickness(node.IndentPixels, 4, 0, 4),
+                });
+                continue;
+            }
+            if (node.IsHeading)
+            {
+                ExtensionViewTreeHost.Children.Add(new TextBlock
+                {
+                    Text = node.DisplayLabel,
+                    Foreground = fgBrush,
+                    FontSize = 16,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Margin = indent,
+                });
+                continue;
+            }
+            if (node.IsBadge)
+            {
+                ExtensionViewTreeHost.Children.Add(new Border
+                {
+                    Background = cardBg,
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(8, 4, 8, 4),
+                    Margin = indent,
+                    Child = new TextBlock { Text = node.DisplayLabel, Foreground = accentBrush, FontSize = 12 },
+                });
+                continue;
+            }
+            if (node.IsButton)
+            {
+                var btn = new Button
+                {
+                    Content = node.DisplayLabel,
+                    Margin = indent,
+                    Tag = node,
+                };
+                AutomationProperties.SetAutomationId(btn, node.AutomationId);
+                AutomationProperties.SetName(btn, node.DisplayLabel);
+                btn.Click += (_, _) =>
+                {
+                    if (ViewModel.IsAppLocked) return;
+                    if (node.Kind == BrulionViewTreeNodeKind.Open && !string.IsNullOrWhiteSpace(node.Target))
+                    {
+                        _ = ViewModel.ActivateExtensionViewLink(node.Target);
+                        SyncActiveDestinationView();
+                    }
+                    else
+                    {
+                        _ = ViewModel.InvokeExtensionViewAction(node.ExtId, node.ActionId, node.ArgsJson);
+                    }
+                    SyncDomainPanelDetails();
+                    SyncStatusBanners();
+                };
+                ExtensionViewTreeHost.Children.Add(btn);
+                continue;
+            }
+            if (node.IsLink)
+            {
+                var linkBtn = new HyperlinkButton
+                {
+                    Content = node.DisplayLabel,
+                    Margin = indent,
+                };
+                AutomationProperties.SetAutomationId(linkBtn, node.AutomationId);
+                AutomationProperties.SetName(linkBtn, node.DisplayLabel);
+                linkBtn.Click += (_, _) =>
+                {
+                    if (ViewModel.IsAppLocked) return;
+                    BrulionRpcResponse lr = ViewModel.ActivateExtensionViewLink(node.Target);
+                    if (lr.IsOk && !node.Target.Contains(':', StringComparison.Ordinal))
+                    {
+                        SyncActiveDestinationView();
+                    }
+                    SyncDomainPanelDetails();
+                    SyncStatusBanners();
+                };
+                ExtensionViewTreeHost.Children.Add(linkBtn);
+                continue;
+            }
+            if (node.IsToggle)
+            {
+                var toggle = new ToggleSwitch
+                {
+                    Header = node.DisplayLabel,
+                    IsOn = ViewModel.ExtensionViewToggles.TryGetValue(node.Id, out bool curOn) ? curOn : node.Checked,
+                    Margin = indent,
+                };
+                AutomationProperties.SetAutomationId(toggle, node.AutomationId);
+                AutomationProperties.SetName(toggle, node.DisplayLabel);
+                toggle.Toggled += (_, _) =>
+                {
+                    if (ViewModel.IsAppLocked) return;
+                    ViewModel.ToggleExtensionViewControl(node.Id, toggle.IsOn);
+                    if (!string.IsNullOrWhiteSpace(node.ActionId))
+                    {
+                        _ = ViewModel.InvokeExtensionViewAction(node.ExtId, node.ActionId, toggle.IsOn ? "true" : "false");
+                        SyncStatusBanners();
+                    }
+                };
+                ExtensionViewTreeHost.Children.Add(toggle);
+                continue;
+            }
+            if (node.IsInput)
+            {
+                var box = new TextBox
+                {
+                    Header = node.DisplayLabel,
+                    PlaceholderText = node.Placeholder,
+                    Text = ViewModel.ExtensionViewInputs.TryGetValue(node.Id, out string? curVal) ? curVal : node.Value,
+                    Margin = indent,
+                };
+                AutomationProperties.SetAutomationId(box, node.AutomationId);
+                AutomationProperties.SetName(box, node.DisplayLabel);
+                box.TextChanged += (_, _) =>
+                {
+                    if (ViewModel.IsAppLocked) return;
+                    ViewModel.SetExtensionViewInput(node.Id, box.Text);
+                };
+                ExtensionViewTreeHost.Children.Add(box);
+                continue;
+            }
+
+            ExtensionViewTreeHost.Children.Add(new TextBlock
+            {
+                Text = node.DisplayLabel,
+                Foreground = node.Kind == BrulionViewTreeNodeKind.Empty ? mutedBrush : fgBrush,
+                FontSize = 13,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = indent,
+            });
+        }
+    }
+
+    private void CanvasZoomOutButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        ViewModel.CanvasZoomBy(-BrulionViewportState.ZoomStep);
+        RenderCanvasInteractiveSurface();
+    }
+
+    private void CanvasZoomInButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        ViewModel.CanvasZoomBy(BrulionViewportState.ZoomStep);
+        RenderCanvasInteractiveSurface();
+    }
+
+    private void CanvasResetViewportButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        ViewModel.CanvasResetViewport();
+        RenderCanvasInteractiveSurface();
+    }
+
+    private void CanvasPanLeftButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        ViewModel.CanvasPanBy(-40, 0);
+        RenderCanvasInteractiveSurface();
+    }
+
+    private void CanvasPanRightButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        ViewModel.CanvasPanBy(40, 0);
+        RenderCanvasInteractiveSurface();
+    }
+
+    private void CanvasPanUpButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        ViewModel.CanvasPanBy(0, -40);
+        RenderCanvasInteractiveSurface();
+    }
+
+    private void CanvasPanDownButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        ViewModel.CanvasPanBy(0, 40);
+        RenderCanvasInteractiveSurface();
+    }
+
+    private void CanvasAddNodeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        string text = CanvasAddNodeBox.Text.Trim();
+        if (string.IsNullOrEmpty(text)) return;
+        string kind = text.EndsWith(".md", StringComparison.OrdinalIgnoreCase) ? "file" : "text";
+        double offset = (ViewModel.CanvasNodes.Count % 6) * 28.0;
+        if (ViewModel.AddCanvasNode(kind, text, 40 + offset, 40 + offset))
+        {
+            CanvasAddNodeBox.Text = string.Empty;
+        }
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
+    }
+
+    private void CanvasMoveSelectedButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        _ = ViewModel.NudgeSelectedCanvasNode(24, 24);
+        SyncDomainPanelDetails();
+    }
+
+    private void CanvasDeleteSelectedButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        _ = ViewModel.DeleteCanvasNode(ViewModel.SelectedCanvasNodeId);
+        SyncDomainPanelDetails();
+    }
+
+    private void CanvasActivateSelectedButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked || string.IsNullOrWhiteSpace(ViewModel.SelectedCanvasNodeId)) return;
+        BrulionRpcResponse resp = ViewModel.ActivateCanvasNode(ViewModel.SelectedCanvasNodeId);
+        if (resp.IsOk && ViewModel.ActiveDestinationKind == BrulionDestinationKind.Page)
+        {
+            SyncActiveDestinationView();
+        }
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
+    }
+
+    private void CanvasSaveButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        _ = ViewModel.SaveActiveCanvas();
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
+    }
+
+    private void CanvasInteractiveSurface_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        Point pt = e.GetCurrentPoint(CanvasInteractiveSurface).Position;
+        _ = ViewModel.HitTestAndSelectCanvasNode(pt.X, pt.Y);
+        RenderCanvasInteractiveSurface();
+    }
+
+    private void CanvasInteractiveSurface_DoubleTapped(object sender, Microsoft.UI.Xaml.Input.DoubleTappedRoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        Point pt = e.GetPosition(CanvasInteractiveSurface);
+        BrulionCanvasNodeModel? hit = ViewModel.HitTestAndSelectCanvasNode(pt.X, pt.Y);
+        if (hit is not null)
+        {
+            _ = ViewModel.ActivateCanvasNode(hit.Id);
+            if (ViewModel.ActiveDestinationKind == BrulionDestinationKind.Page)
+            {
+                SyncActiveDestinationView();
+            }
+            SyncDomainPanelDetails();
+            SyncStatusBanners();
+        }
+    }
+
+    private void CanvasInteractiveSurface_PointerWheelChanged(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        int delta = e.GetCurrentPoint(CanvasInteractiveSurface).Properties.MouseWheelDelta;
+        ViewModel.CanvasZoomBy(delta > 0 ? BrulionViewportState.ZoomStep : -BrulionViewportState.ZoomStep);
+        RenderCanvasInteractiveSurface();
+    }
+
+    private void CanvasNodesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        if (CanvasNodesList.SelectedItem is BrulionCanvasNodeModel node)
+        {
+            ViewModel.SelectCanvasNode(node.Id);
+            RenderCanvasInteractiveSurface();
+        }
+    }
+
+    private void CanvasNodesList_DoubleTapped(object sender, Microsoft.UI.Xaml.Input.DoubleTappedRoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        if (CanvasNodesList.SelectedItem is BrulionCanvasNodeModel node)
+        {
+            _ = ViewModel.ActivateCanvasNode(node.Id);
+            if (ViewModel.ActiveDestinationKind == BrulionDestinationKind.Page)
+            {
+                SyncActiveDestinationView();
+            }
+            SyncDomainPanelDetails();
+            SyncStatusBanners();
+        }
+    }
+
+    private void GraphZoomOutButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        ViewModel.GraphZoomBy(-BrulionViewportState.ZoomStep);
+        RenderGraphInteractiveSurface();
+    }
+
+    private void GraphZoomInButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        ViewModel.GraphZoomBy(BrulionViewportState.ZoomStep);
+        RenderGraphInteractiveSurface();
+    }
+
+    private void GraphResetViewportButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        ViewModel.GraphResetViewport();
+        RenderGraphInteractiveSurface();
+    }
+
+    private void GraphActivateNodeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked || string.IsNullOrWhiteSpace(ViewModel.SelectedGraphNodeId)) return;
+        _ = ViewModel.ActivateGraphNode(ViewModel.SelectedGraphNodeId);
+        SyncActiveDestinationView();
+        SyncStatusBanners();
+    }
+
+    private void GraphInteractiveSurface_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        Point pt = e.GetCurrentPoint(GraphInteractiveSurface).Position;
+        _ = ViewModel.HitTestAndSelectGraphNode(pt.X, pt.Y);
+        RenderGraphInteractiveSurface();
+    }
+
+    private void GraphInteractiveSurface_DoubleTapped(object sender, Microsoft.UI.Xaml.Input.DoubleTappedRoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        Point pt = e.GetPosition(GraphInteractiveSurface);
+        BrulionGraphLayoutNode? hit = ViewModel.HitTestAndSelectGraphNode(pt.X, pt.Y);
+        if (hit is not null)
+        {
+            _ = ViewModel.ActivateGraphNode(hit.Id);
+            SyncActiveDestinationView();
+            SyncStatusBanners();
+        }
+    }
+
+    private void GraphInteractiveSurface_PointerWheelChanged(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        int delta = e.GetCurrentPoint(GraphInteractiveSurface).Properties.MouseWheelDelta;
+        ViewModel.GraphZoomBy(delta > 0 ? BrulionViewportState.ZoomStep : -BrulionViewportState.ZoomStep);
+        RenderGraphInteractiveSurface();
+    }
+
     private void GraphNodesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (GraphNodesList.SelectedItem is BrulionGraphNodeModel node && !string.IsNullOrWhiteSpace(node.Id))
         {
             GraphNodesList.SelectedItem = null;
-            _ = ViewModel.OpenNote(node.Id);
+            _ = ViewModel.ActivateGraphNode(node.Id);
             SyncActiveDestinationView();
             SyncStatusBanners();
         }
+    }
+
+    private void ExtensionRenderViewButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        BrulionExtensionContributionModel? contrib = ViewModel.ExtensionContributions.FirstOrDefault();
+        string extId = !string.IsNullOrWhiteSpace(ViewModel.ActiveExtensionViewExtId)
+            ? ViewModel.ActiveExtensionViewExtId
+            : contrib?.ExtId ?? "nawyki";
+        string viewId = !string.IsNullOrWhiteSpace(ViewModel.ActiveExtensionViewId)
+            ? ViewModel.ActiveExtensionViewId
+            : "overview";
+        _ = ViewModel.RenderExtensionView(extId, viewId);
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
+    }
+
+    private void ExtensionViewActionButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        string cmd = ExtensionViewActionBox.Text.Trim();
+        if (string.IsNullOrEmpty(cmd)) return;
+        string extId = !string.IsNullOrWhiteSpace(ViewModel.ActiveExtensionViewExtId)
+            ? ViewModel.ActiveExtensionViewExtId
+            : ViewModel.ExtensionContributions.FirstOrDefault()?.ExtId ?? "nawyki";
+        _ = ViewModel.InvokeExtensionViewAction(extId, cmd);
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
+    }
+
+    private void CodeDiffFilePicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        if (CodeDiffFilePicker.SelectedItem is BrulionDiffFile file)
+        {
+            ViewModel.SelectCodeDiffFile(file.DisplayPath);
+        }
+    }
+
+    private void PtyOpenButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        _ = ViewModel.OpenPtySession();
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
+    }
+
+    private void PtyResizeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        _ = ViewModel.ResizePtySession(120, 36);
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
+    }
+
+    private void PtyCloseButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        _ = ViewModel.ClosePtySession();
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
+    }
+
+    private void PtySendButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        string data = PtyInputBox.Text;
+        if (string.IsNullOrEmpty(data)) return;
+        BrulionRpcResponse resp = ViewModel.SendPtyInput(data);
+        if (resp.IsOk)
+        {
+            PtyInputBox.Text = string.Empty;
+        }
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
     }
 
     private void AgentThreadsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1526,57 +2201,268 @@ public sealed partial class MainWindow : Window
 
     private async System.Threading.Tasks.Task ShowDrawingBoardDialogAsync(BrulionAuxiliaryDescriptor desc)
     {
-        var strokes = new List<BrulionDrawingStroke>();
+        BrulionDrawingDocument doc = ViewModel.DrawingBoard;
+        doc.BackgroundHex = ViewModel.PaneBackgroundHex;
+        doc.StrokeColor = ViewModel.AccentHex;
+
         List<BrulionStrokePoint>? activePoints = null;
-        Polyline? activeLine = null;
-        var accentBrush = BrushFromHex(ViewModel.AccentHex);
+        Point dragStart = default;
+        bool isDragging = false;
+        Point lastDragPoint = default;
+
         var surfaceBrush = BrushFromHex(ViewModel.PaneBackgroundHex);
+        var accentBrush = BrushFromHex(ViewModel.AccentHex);
 
         var canvas = new Canvas
         {
-            Width = 420,
-            Height = 240,
+            Width = 560,
+            Height = 320,
             Background = surfaceBrush,
         };
         AutomationProperties.SetAutomationId(canvas, "aux.drawing.canvas");
         AutomationProperties.SetName(canvas, ViewModel.GetAuxiliaryAutomationName(BrulionAuxiliaryView.DrawingBoard));
 
+        void RedrawBoard()
+        {
+            canvas.Children.Clear();
+            foreach (BrulionDrawingElement el in doc.Elements)
+            {
+                bool selected = string.Equals(el.Id, doc.SelectedElementId, StringComparison.Ordinal);
+                var strokeBrush = BrushFromHex(el.StrokeColor);
+                var fillBrush = string.Equals(el.BackgroundColor, "transparent", StringComparison.OrdinalIgnoreCase)
+                    ? null
+                    : BrushFromHex(el.BackgroundColor);
+                double sw = selected ? el.StrokeWidth + 1.5 : el.StrokeWidth;
+
+                switch (el.Kind)
+                {
+                    case BrulionDrawingElementKind.Freedraw:
+                    {
+                        var poly = new Polyline { Stroke = strokeBrush, StrokeThickness = sw };
+                        foreach (BrulionDrawingPoint pt in el.Points)
+                        {
+                            poly.Points.Add(new Point(el.X + pt.X, el.Y + pt.Y));
+                        }
+                        canvas.Children.Add(poly);
+                        break;
+                    }
+                    case BrulionDrawingElementKind.Rectangle:
+                    {
+                        var rect = new Microsoft.UI.Xaml.Shapes.Rectangle
+                        {
+                            Width = Math.Max(4.0, el.Width),
+                            Height = Math.Max(4.0, el.Height),
+                            Stroke = strokeBrush,
+                            StrokeThickness = sw,
+                            Fill = fillBrush,
+                        };
+                        Canvas.SetLeft(rect, el.X);
+                        Canvas.SetTop(rect, el.Y);
+                        canvas.Children.Add(rect);
+                        break;
+                    }
+                    case BrulionDrawingElementKind.Ellipse:
+                    {
+                        var ell = new Ellipse
+                        {
+                            Width = Math.Max(4.0, el.Width),
+                            Height = Math.Max(4.0, el.Height),
+                            Stroke = strokeBrush,
+                            StrokeThickness = sw,
+                            Fill = fillBrush,
+                        };
+                        Canvas.SetLeft(ell, el.X);
+                        Canvas.SetTop(ell, el.Y);
+                        canvas.Children.Add(ell);
+                        break;
+                    }
+                    case BrulionDrawingElementKind.Arrow:
+                    case BrulionDrawingElementKind.Line:
+                    {
+                        double x1 = el.Points.Count > 0 ? el.X + el.Points[0].X : el.X;
+                        double y1 = el.Points.Count > 0 ? el.Y + el.Points[0].Y : el.Y;
+                        double x2 = el.Points.Count > 1 ? el.X + el.Points[^1].X : el.X + el.Width;
+                        double y2 = el.Points.Count > 1 ? el.Y + el.Points[^1].Y : el.Y + el.Height;
+                        canvas.Children.Add(new Line
+                        {
+                            X1 = x1,
+                            Y1 = y1,
+                            X2 = x2,
+                            Y2 = y2,
+                            Stroke = strokeBrush,
+                            StrokeThickness = sw,
+                        });
+                        break;
+                    }
+                    case BrulionDrawingElementKind.Text:
+                    {
+                        var tb = new TextBlock
+                        {
+                            Text = el.Text,
+                            Foreground = strokeBrush,
+                            FontSize = 15,
+                        };
+                        Canvas.SetLeft(tb, el.X);
+                        Canvas.SetTop(tb, el.Y);
+                        canvas.Children.Add(tb);
+                        break;
+                    }
+                }
+            }
+        }
+
+        var toolPicker = new ComboBox
+        {
+            MinWidth = 120,
+            SelectedIndex = 1,
+        };
+        toolPicker.Items.Add("Select");
+        toolPicker.Items.Add("Pen");
+        toolPicker.Items.Add("Rect");
+        toolPicker.Items.Add("Ellipse");
+        toolPicker.Items.Add("Arrow");
+        toolPicker.Items.Add("Text");
+        ApplyControlAccessibility(toolPicker, "aux.drawing.toolPicker");
+        toolPicker.SelectionChanged += (_, _) =>
+        {
+            doc.ActiveTool = toolPicker.SelectedIndex switch
+            {
+                0 => BrulionDrawingTool.Select,
+                2 => BrulionDrawingTool.Rect,
+                3 => BrulionDrawingTool.Ellipse,
+                4 => BrulionDrawingTool.Arrow,
+                5 => BrulionDrawingTool.Text,
+                _ => BrulionDrawingTool.Pen,
+            };
+        };
+
+        var labelBox = new TextBox
+        {
+            Width = 140,
+            PlaceholderText = ViewModel.GetControlLabel("aux.drawing.textInput"),
+        };
+        ApplyControlAccessibility(labelBox, "aux.drawing.textInput");
+
+        var undoBtn = new Button { Content = ViewModel.GetControlLabel("aux.drawing.undoButton") };
+        ApplyControlAccessibility(undoBtn, "aux.drawing.undoButton");
+        undoBtn.Click += (_, _) => { _ = doc.Undo(); RedrawBoard(); };
+
+        var redoBtn = new Button { Content = ViewModel.GetControlLabel("aux.drawing.redoButton") };
+        ApplyControlAccessibility(redoBtn, "aux.drawing.redoButton");
+        redoBtn.Click += (_, _) => { _ = doc.Redo(); RedrawBoard(); };
+
+        var deleteBtn = new Button { Content = ViewModel.GetControlLabel("aux.drawing.deleteButton") };
+        ApplyControlAccessibility(deleteBtn, "aux.drawing.deleteButton");
+        deleteBtn.Click += (_, _) => { _ = doc.DeleteSelected(); RedrawBoard(); };
+
+        var swatchRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        IReadOnlyList<string> palette = ViewModel.IsDarkTheme
+            ? BrulionDrawingPalette.Nocny2Swatches
+            : BrulionDrawingPalette.Papier2Swatches;
+        foreach (string hex in palette)
+        {
+            var swatchBtn = new Button
+            {
+                Width = 24,
+                Height = 24,
+                Padding = new Thickness(0),
+                Background = BrushFromHex(hex),
+                Tag = hex,
+            };
+            AutomationProperties.SetAutomationId(swatchBtn, $"aux.drawing.swatch.{hex.TrimStart('#')}");
+            AutomationProperties.SetName(swatchBtn, $"Stroke color {hex}");
+            swatchBtn.Click += (_, _) => { doc.StrokeColor = hex; };
+            swatchRow.Children.Add(swatchBtn);
+        }
+
+        var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        toolbar.Children.Add(toolPicker);
+        toolbar.Children.Add(labelBox);
+        toolbar.Children.Add(undoBtn);
+        toolbar.Children.Add(redoBtn);
+        toolbar.Children.Add(deleteBtn);
+
         canvas.PointerPressed += (_, args) =>
         {
             Point pt = args.GetCurrentPoint(canvas).Position;
-            activePoints = [new BrulionStrokePoint(pt.X, pt.Y)];
-            activeLine = new Polyline { Stroke = accentBrush, StrokeThickness = 2.0 };
-            activeLine.Points.Add(pt);
-            canvas.Children.Add(activeLine);
+            dragStart = pt;
+            lastDragPoint = pt;
+            isDragging = true;
+
+            switch (doc.ActiveTool)
+            {
+                case BrulionDrawingTool.Select:
+                    _ = doc.SelectElementAt(pt.X, pt.Y);
+                    RedrawBoard();
+                    break;
+                case BrulionDrawingTool.Pen:
+                    activePoints = [new BrulionStrokePoint(pt.X, pt.Y)];
+                    break;
+                case BrulionDrawingTool.Text:
+                    string text = string.IsNullOrWhiteSpace(labelBox.Text) ? "Note" : labelBox.Text.Trim();
+                    _ = doc.AddText(pt.X, pt.Y, text);
+                    isDragging = false;
+                    RedrawBoard();
+                    break;
+            }
         };
+
         canvas.PointerMoved += (_, args) =>
         {
-            if (activePoints is null || activeLine is null)
-            {
-                return;
-            }
+            if (!isDragging) return;
             Point pt = args.GetCurrentPoint(canvas).Position;
-            activePoints.Add(new BrulionStrokePoint(pt.X, pt.Y));
-            activeLine.Points.Add(pt);
-        };
-        canvas.PointerReleased += (_, _) =>
-        {
-            if (activePoints is not null && activePoints.Count > 0)
+            if (doc.ActiveTool == BrulionDrawingTool.Pen && activePoints is not null)
             {
-                strokes.Add(new BrulionDrawingStroke(
-                    $"stroke-{strokes.Count + 1}",
-                    ViewModel.AccentHex,
-                    2.0,
-                    activePoints));
+                activePoints.Add(new BrulionStrokePoint(pt.X, pt.Y));
             }
-            activePoints = null;
-            activeLine = null;
+            else if (doc.ActiveTool == BrulionDrawingTool.Select && doc.SelectedElement is not null)
+            {
+                _ = doc.MoveSelected(pt.X - lastDragPoint.X, pt.Y - lastDragPoint.Y);
+                lastDragPoint = pt;
+                RedrawBoard();
+            }
         };
+
+        canvas.PointerReleased += (_, args) =>
+        {
+            if (!isDragging) return;
+            isDragging = false;
+            Point endPt = args.GetCurrentPoint(canvas).Position;
+            switch (doc.ActiveTool)
+            {
+                case BrulionDrawingTool.Pen when activePoints is { Count: > 0 }:
+                    _ = doc.AddFreehandStroke(activePoints);
+                    activePoints = null;
+                    break;
+                case BrulionDrawingTool.Rect:
+                    _ = doc.AddRect(dragStart.X, dragStart.Y, endPt.X - dragStart.X, endPt.Y - dragStart.Y);
+                    break;
+                case BrulionDrawingTool.Ellipse:
+                    _ = doc.AddEllipse(dragStart.X, dragStart.Y, endPt.X - dragStart.X, endPt.Y - dragStart.Y);
+                    break;
+                case BrulionDrawingTool.Arrow:
+                    _ = doc.AddArrow(dragStart.X, dragStart.Y, endPt.X, endPt.Y);
+                    break;
+            }
+            RedrawBoard();
+        };
+
+        var rootPanel = new StackPanel { Spacing = 8 };
+        rootPanel.Children.Add(toolbar);
+        rootPanel.Children.Add(swatchRow);
+        rootPanel.Children.Add(new Border
+        {
+            BorderBrush = accentBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Child = canvas,
+        });
+        RedrawBoard();
 
         var dialog = new ContentDialog
         {
             Title = ViewModel.GetAuxiliaryTitle(BrulionAuxiliaryView.DrawingBoard),
-            Content = canvas,
+            Content = rootPanel,
             PrimaryButtonText = ViewModel.LocalizedString("common.save"),
             CloseButtonText = ViewModel.LocalizedString("common.close"),
             XamlRoot = RootGrid.XamlRoot,
@@ -1587,9 +2473,9 @@ public sealed partial class MainWindow : Window
         try
         {
             ContentDialogResult result = await dialog.ShowAsync();
-            if (result == ContentDialogResult.Primary && strokes.Count > 0)
+            if (result == ContentDialogResult.Primary && doc.Elements.Count > 0)
             {
-                _ = ViewModel.Auxiliary.SaveStrokes("WinUISketch.drawing.json", ViewModel.SurfaceBackgroundHex, strokes);
+                _ = ViewModel.SaveDrawingBoard("WinUISketch.drawing.json");
             }
         }
         finally

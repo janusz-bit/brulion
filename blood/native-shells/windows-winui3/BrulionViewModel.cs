@@ -123,6 +123,42 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
     private bool _pdfRenderHasError;
     private string _pdfRenderErrorCode = "";
 
+    // Wave 2: Interactive Canvas & Graph Viewport
+    private string _selectedCanvasNodeId = "";
+    private bool _isCanvasDirty;
+    private string _canvasStatusMessage = "";
+    private string _canvasErrorMessage = "";
+    private string _selectedGraphNodeId = "";
+    private int _canvasNextNodeSeq = 1;
+
+    // Wave 2: Declarative Extension ViewTree Renderer
+    private string _activeExtensionViewExtId = "";
+    private string _activeExtensionViewId = "";
+    private string _extensionViewTitle = "";
+    private string _extensionViewStatusMessage = "";
+    private string _extensionViewErrorMessage = "";
+    private readonly Dictionary<string, string> _extensionViewInputs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, bool> _extensionViewToggles = new(StringComparer.Ordinal);
+
+    // Wave 2: Code Mode Git-Diff Viewer & Host-Wired PTY Panel
+    private BrulionDiffFile? _selectedCodeDiffFile;
+    private string _codeDiffStatusMessage = "";
+    private string _codeDiffErrorMessage = "";
+    private string _ptySessionId = "";
+    private BrulionPtySessionState _ptyState = BrulionPtySessionState.Closed;
+    private int _ptyCols = 80;
+    private int _ptyRows = 24;
+    private string _ptyInputText = "";
+    private string _ptyStatusMessage = "";
+    private string _ptyErrorMessage = "";
+    private bool _ptyHasError;
+    private ulong _ptyNextSeq = 1;
+    private const int MaxPtyOutputLines = 500;
+
+    public BrulionViewportState CanvasViewport { get; } = new();
+    public BrulionViewportState GraphViewport { get; } = new();
+    public BrulionDrawingDocument DrawingBoard { get; } = new();
+
     public ObservableCollection<BrulionTreeItemModel> TreeItems { get; } = [];
     public ObservableCollection<BrulionPageMetaModel> AllPages { get; } = [];
     public ObservableCollection<BrulionSearchHitModel> SearchHits { get; } = [];
@@ -133,6 +169,9 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
     public ObservableCollection<BrulionFlashcardModel> Flashcards { get; } = [];
     public ObservableCollection<BrulionHabitSummaryModel> Habits { get; } = [];
     public ObservableCollection<BrulionCanvasSummaryModel> Canvases { get; } = [];
+    public ObservableCollection<BrulionCanvasNodeModel> CanvasNodes { get; } = [];
+    public ObservableCollection<BrulionCanvasEdgeModel> CanvasEdges { get; } = [];
+    public ObservableCollection<BrulionGraphLayoutNode> GraphLayoutNodes { get; } = [];
     public ObservableCollection<BrulionBaseSummaryModel> Bases { get; } = [];
     public ObservableCollection<BrulionBaseColumnModel> BaseColumns { get; } = [];
     public ObservableCollection<BrulionBaseEditableRowModel> BaseEditableRows { get; } = [];
@@ -141,6 +180,10 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
     public ObservableCollection<BrulionProjectModel> Projects { get; } = [];
     public ObservableCollection<BrulionExtensionModel> Extensions { get; } = [];
     public ObservableCollection<BrulionExtensionContributionModel> ExtensionContributions { get; } = [];
+    public ObservableCollection<BrulionViewTreeNode> ExtensionViewNodes { get; } = [];
+    public ObservableCollection<BrulionDiffFile> CodeDiffFiles { get; } = [];
+    public ObservableCollection<BrulionDiffLine> CodeDiffLines { get; } = [];
+    public ObservableCollection<BrulionPtyLine> PtyOutputLines { get; } = [];
     public ObservableCollection<BrulionBackupItemModel> Backups { get; } = [];
     public ObservableCollection<BrulionDiagLogModel> DiagLogs { get; } = [];
     public ObservableCollection<BrulionSettingsEntryModel> SettingsEntries { get; } = [];
@@ -158,7 +201,10 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>Optional test-only hook to simulate backend bases.saveCells rejections.</summary>
     internal Func<string, string, string, BrulionRpcResponse>? SaveBaseCellOverride { get; set; }
 
-    /// <summary>Optional test-only hook to exercise host-effect response decoding without a platform PDF binary.</summary>
+    /// <summary>Optional test-only hook to simulate backend canvas.save rejections.</summary>
+    internal Func<string, string, BrulionRpcResponse>? SaveCanvasOverride { get; set; }
+
+    /// <summary>Optional test-only hook to exercise host-effect response decoding without a platform PDF/PTY binary.</summary>
     internal Func<string, string, BrulionRpcResponse>? HostEffectOverride { get; set; }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -729,6 +775,163 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
     public string PdfPageLabel => PdfInfo is { PageCount: > 0 } info
         ? $"{PdfCurrentPage} / {info.PageCount}"
         : $"{PdfCurrentPage}";
+
+    // Wave 2: Canvas & Graph Viewport properties
+    public string CanvasZoomLabel => CanvasViewport.ZoomLabel;
+    public string CanvasPanLabel => CanvasViewport.PanLabel;
+    public string SelectedCanvasNodeId
+    {
+        get => _selectedCanvasNodeId;
+        private set
+        {
+            if (SetField(ref _selectedCanvasNodeId, value))
+            {
+                OnPropertyChanged(nameof(SelectedCanvasNode));
+            }
+        }
+    }
+    public BrulionCanvasNodeModel? SelectedCanvasNode =>
+        SelectedCanvas?.Nodes.FirstOrDefault(n => string.Equals(n.Id, _selectedCanvasNodeId, StringComparison.Ordinal));
+    public bool IsCanvasDirty
+    {
+        get => _isCanvasDirty;
+        private set => SetField(ref _isCanvasDirty, value);
+    }
+    public string CanvasStatusMessage
+    {
+        get => _canvasStatusMessage;
+        private set => SetField(ref _canvasStatusMessage, value);
+    }
+    public string CanvasErrorMessage
+    {
+        get => _canvasErrorMessage;
+        private set => SetField(ref _canvasErrorMessage, value);
+    }
+    public string GraphZoomLabel => GraphViewport.ZoomLabel;
+    public string GraphPanLabel => GraphViewport.PanLabel;
+    public string SelectedGraphNodeId
+    {
+        get => _selectedGraphNodeId;
+        private set => SetField(ref _selectedGraphNodeId, value);
+    }
+
+    // Wave 2: Extension ViewTree properties
+    public string ActiveExtensionViewExtId
+    {
+        get => _activeExtensionViewExtId;
+        private set => SetField(ref _activeExtensionViewExtId, value);
+    }
+    public string ActiveExtensionViewId
+    {
+        get => _activeExtensionViewId;
+        private set => SetField(ref _activeExtensionViewId, value);
+    }
+    public string ExtensionViewTitle
+    {
+        get => _extensionViewTitle;
+        private set => SetField(ref _extensionViewTitle, value);
+    }
+    public string ExtensionViewStatusMessage
+    {
+        get => _extensionViewStatusMessage;
+        private set => SetField(ref _extensionViewStatusMessage, value);
+    }
+    public string ExtensionViewErrorMessage
+    {
+        get => _extensionViewErrorMessage;
+        private set => SetField(ref _extensionViewErrorMessage, value);
+    }
+    public IReadOnlyDictionary<string, string> ExtensionViewInputs => _extensionViewInputs;
+    public IReadOnlyDictionary<string, bool> ExtensionViewToggles => _extensionViewToggles;
+
+    // Wave 2: Code Mode Git-Diff & PTY properties
+    public BrulionDiffFile? SelectedCodeDiffFile
+    {
+        get => _selectedCodeDiffFile;
+        private set => SetField(ref _selectedCodeDiffFile, value);
+    }
+    public string CodeDiffStatusMessage
+    {
+        get => _codeDiffStatusMessage;
+        private set => SetField(ref _codeDiffStatusMessage, value);
+    }
+    public string CodeDiffErrorMessage
+    {
+        get => _codeDiffErrorMessage;
+        private set => SetField(ref _codeDiffErrorMessage, value);
+    }
+    public string PtySessionId
+    {
+        get => _ptySessionId;
+        private set
+        {
+            if (SetField(ref _ptySessionId, value))
+            {
+                OnPropertyChanged(nameof(PtyIsOpen));
+            }
+        }
+    }
+    public BrulionPtySessionState PtyState
+    {
+        get => _ptyState;
+        private set
+        {
+            if (SetField(ref _ptyState, value))
+            {
+                OnPropertyChanged(nameof(PtyIsOpen));
+            }
+        }
+    }
+    public bool PtyIsOpen => PtyState == BrulionPtySessionState.Open && !string.IsNullOrEmpty(PtySessionId);
+    public int PtyCols
+    {
+        get => _ptyCols;
+        private set => SetField(ref _ptyCols, value);
+    }
+    public int PtyRows
+    {
+        get => _ptyRows;
+        private set => SetField(ref _ptyRows, value);
+    }
+    public string PtyInputText
+    {
+        get => _ptyInputText;
+        set => SetField(ref _ptyInputText, value ?? string.Empty);
+    }
+    public string PtyStatusMessage
+    {
+        get => _ptyStatusMessage;
+        private set
+        {
+            if (SetField(ref _ptyStatusMessage, value))
+            {
+                OnPropertyChanged(nameof(PtyBannerMessage));
+            }
+        }
+    }
+    public string PtyErrorMessage
+    {
+        get => _ptyErrorMessage;
+        private set
+        {
+            if (SetField(ref _ptyErrorMessage, value))
+            {
+                OnPropertyChanged(nameof(PtyBannerMessage));
+            }
+        }
+    }
+    public bool PtyHasError
+    {
+        get => _ptyHasError;
+        private set
+        {
+            if (SetField(ref _ptyHasError, value))
+            {
+                OnPropertyChanged(nameof(PtyBannerMessage));
+            }
+        }
+    }
+    public string PtyBannerMessage => PtyHasError ? PtyErrorMessage : PtyStatusMessage;
 
     public string UiStateJson() => _session.UiState();
 
@@ -1919,8 +2122,12 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         BrulionRpcResponse resp = Domain.ReadCanvas(path);
         if (resp.IsOk)
         {
-            SelectedCanvas = BrulionJsonDecoders.DecodeCanvasDoc(path, resp.Json);
+            ApplyLoadedCanvasDoc(BrulionJsonDecoders.DecodeCanvasDoc(path, resp.Json));
             StatusMessage = $"Canvas: {path}";
+        }
+        else
+        {
+            CanvasErrorMessage = resp.ExtractErrorMessage() ?? $"Failed to load canvas '{path}'.";
         }
         return resp;
     }
@@ -1973,6 +2180,818 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
             ? $"Activated {contribId}"
             : $"Contribution failed ({resp.ExtractErrorCode() ?? resp.Status.ToString()})";
         return resp;
+    }
+
+    // ── Wave 2: Interactive Canvas & Graph ───────────────────────────────────
+
+    public void CanvasPanBy(double dx, double dy)
+    {
+        if (IsAppLocked) return;
+        CanvasViewport.PanBy(dx, dy);
+        OnPropertyChanged(nameof(CanvasPanLabel));
+    }
+
+    public void CanvasZoomBy(double delta)
+    {
+        if (IsAppLocked) return;
+        CanvasViewport.ZoomBy(delta);
+        OnPropertyChanged(nameof(CanvasZoomLabel));
+    }
+
+    public void CanvasSetZoom(double zoom)
+    {
+        if (IsAppLocked) return;
+        CanvasViewport.SetZoom(zoom);
+        OnPropertyChanged(nameof(CanvasZoomLabel));
+    }
+
+    public void CanvasResetViewport()
+    {
+        if (IsAppLocked) return;
+        CanvasViewport.Reset();
+        OnPropertyChanged(nameof(CanvasZoomLabel));
+        OnPropertyChanged(nameof(CanvasPanLabel));
+    }
+
+    public void SelectCanvasNode(string? nodeId)
+    {
+        if (IsAppLocked) return;
+        if (string.IsNullOrWhiteSpace(nodeId) || SelectedCanvas is null)
+        {
+            SelectedCanvasNodeId = string.Empty;
+            return;
+        }
+        SelectedCanvasNodeId = SelectedCanvas.Nodes.Any(n => string.Equals(n.Id, nodeId, StringComparison.Ordinal))
+            ? nodeId
+            : string.Empty;
+    }
+
+    public BrulionCanvasNodeModel? HitTestAndSelectCanvasNode(double screenX, double screenY)
+    {
+        if (IsAppLocked) return null;
+        BrulionCanvasNodeModel? hit = BrulionCanvasHelpers.HitTestNode(SelectedCanvas, CanvasViewport, screenX, screenY);
+        SelectedCanvasNodeId = hit?.Id ?? string.Empty;
+        return hit;
+    }
+
+    public bool AddCanvasNode(string kind, string labelOrFile, double x, double y, double width = 200.0, double height = 96.0)
+    {
+        if (IsAppLocked)
+        {
+            return false;
+        }
+        if (SelectedCanvas is null)
+        {
+            CanvasErrorMessage = Locale switch
+            {
+                "pl" => "Najpierw otwórz tablicę Canvas.",
+                "de" => "Öffnen Sie zuerst ein Canvas-Board.",
+                _ => "Open a Canvas board first.",
+            };
+            return false;
+        }
+        if (!double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(width) || !double.IsFinite(height) || width <= 0.0 || height <= 0.0)
+        {
+            CanvasErrorMessage = "Canvas node geometry must be finite and positive.";
+            return false;
+        }
+
+        string normKind = BrulionCanvasHelpers.NormalizeNodeKind(kind);
+        string textOrFile = (labelOrFile ?? string.Empty).Trim();
+        string file = string.Empty;
+        if (normKind == "file")
+        {
+            try
+            {
+                file = NormalizeNotePath(textOrFile);
+            }
+            catch (ArgumentException ex)
+            {
+                CanvasErrorMessage = BrulionWave2Errors.FormatUnsafeLinkError(textOrFile, Locale);
+                StatusMessage = ex.Message;
+                return false;
+            }
+        }
+        else if (normKind == "link" && !BrulionCanvasHelpers.IsSafeCanvasUrl(textOrFile))
+        {
+            CanvasErrorMessage = BrulionWave2Errors.FormatUnsafeLinkError(textOrFile, Locale);
+            return false;
+        }
+
+        string newId;
+        do
+        {
+            newId = $"n{_canvasNextNodeSeq++}";
+        }
+        while (SelectedCanvas.Nodes.Any(n => string.Equals(n.Id, newId, StringComparison.Ordinal)));
+
+        var newNode = new BrulionCanvasNodeModel(newId, normKind, textOrFile, file, x, y, width, height);
+        var updatedNodes = SelectedCanvas.Nodes.ToList();
+        updatedNodes.Add(newNode);
+        SelectedCanvas = SelectedCanvas with { Nodes = updatedNodes };
+        ReplaceCollection(CanvasNodes, updatedNodes);
+        SelectedCanvasNodeId = newId;
+        IsCanvasDirty = true;
+        CanvasErrorMessage = string.Empty;
+        CanvasStatusMessage = $"Added node {newId}";
+        return true;
+    }
+
+    public bool MoveCanvasNode(string nodeId, double newX, double newY)
+    {
+        if (IsAppLocked || SelectedCanvas is null || string.IsNullOrWhiteSpace(nodeId)
+            || !double.IsFinite(newX) || !double.IsFinite(newY))
+        {
+            return false;
+        }
+        var nodes = SelectedCanvas.Nodes.ToList();
+        int idx = nodes.FindIndex(n => string.Equals(n.Id, nodeId, StringComparison.Ordinal));
+        if (idx < 0)
+        {
+            return false;
+        }
+        nodes[idx] = nodes[idx] with { X = newX, Y = newY };
+        SelectedCanvas = SelectedCanvas with { Nodes = nodes };
+        ReplaceCollection(CanvasNodes, nodes);
+        OnPropertyChanged(nameof(SelectedCanvasNode));
+        IsCanvasDirty = true;
+        CanvasErrorMessage = string.Empty;
+        return true;
+    }
+
+    public bool NudgeSelectedCanvasNode(double dx, double dy)
+    {
+        BrulionCanvasNodeModel? node = SelectedCanvasNode;
+        if (node is null)
+        {
+            return false;
+        }
+        return MoveCanvasNode(node.Id, node.X + dx, node.Y + dy);
+    }
+
+    public bool DeleteCanvasNode(string nodeId)
+    {
+        if (IsAppLocked || SelectedCanvas is null || string.IsNullOrWhiteSpace(nodeId))
+        {
+            return false;
+        }
+        var nodes = SelectedCanvas.Nodes.ToList();
+        int removed = nodes.RemoveAll(n => string.Equals(n.Id, nodeId, StringComparison.Ordinal));
+        if (removed == 0)
+        {
+            return false;
+        }
+        // Remove incident edges to preserve JSON Canvas referential integrity (no dangling edges).
+        var edges = SelectedCanvas.Edges
+            .Where(e => !string.Equals(e.FromNode, nodeId, StringComparison.Ordinal)
+                && !string.Equals(e.ToNode, nodeId, StringComparison.Ordinal))
+            .ToList();
+        SelectedCanvas = SelectedCanvas with { Nodes = nodes, Edges = edges };
+        ReplaceCollection(CanvasNodes, nodes);
+        ReplaceCollection(CanvasEdges, edges);
+        if (string.Equals(SelectedCanvasNodeId, nodeId, StringComparison.Ordinal))
+        {
+            SelectedCanvasNodeId = string.Empty;
+        }
+        IsCanvasDirty = true;
+        CanvasErrorMessage = string.Empty;
+        return true;
+    }
+
+    public BrulionRpcResponse ActivateCanvasNode(string nodeId)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("canvas.activateNode");
+        }
+        BrulionCanvasNodeModel? node = SelectedCanvas?.Nodes.FirstOrDefault(
+            n => string.Equals(n.Id, nodeId, StringComparison.Ordinal));
+        if (node is null)
+        {
+            return new BrulionRpcResponse(
+                BrulionStatus.RpcError,
+                "{\"code\":\"not_found\",\"error_message\":\"Canvas node not found.\"}");
+        }
+
+        SelectedCanvasNodeId = node.Id;
+        if (string.Equals(node.Kind, "file", StringComparison.OrdinalIgnoreCase)
+            || !string.IsNullOrWhiteSpace(node.File))
+        {
+            string rawPath = !string.IsNullOrWhiteSpace(node.File) ? node.File : node.Label;
+            string safePath;
+            try
+            {
+                safePath = NormalizeNotePath(rawPath);
+            }
+            catch (ArgumentException)
+            {
+                string msg = BrulionWave2Errors.FormatUnsafeLinkError(rawPath, Locale);
+                CanvasErrorMessage = msg;
+                StatusMessage = msg;
+                return new BrulionRpcResponse(
+                    BrulionStatus.RpcError,
+                    $"{{\"code\":\"invalid_path\",\"error_code\":\"invalid_path\",\"message\":\"{EscapeJson(msg)}\"}}");
+            }
+            CanvasErrorMessage = string.Empty;
+            return NavigateTo(BrulionDestinationKind.Page, safePath);
+        }
+
+        if (string.Equals(node.Kind, "link", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!BrulionCanvasHelpers.IsSafeCanvasUrl(node.Label))
+            {
+                string msg = BrulionWave2Errors.FormatUnsafeLinkError(node.Label, Locale);
+                CanvasErrorMessage = msg;
+                StatusMessage = msg;
+                return new BrulionRpcResponse(
+                    BrulionStatus.RpcError,
+                    $"{{\"code\":\"unsafe_url\",\"error_code\":\"unsafe_url\",\"message\":\"{EscapeJson(msg)}\"}}");
+            }
+            CanvasErrorMessage = string.Empty;
+            CanvasStatusMessage = $"Link ready: {node.Label}";
+            return new BrulionRpcResponse(
+                BrulionStatus.Ok,
+                $"{{\"kind\":\"link\",\"url\":\"{EscapeJson(node.Label)}\"}}");
+        }
+
+        CanvasStatusMessage = node.DisplayLabel;
+        return new BrulionRpcResponse(
+            BrulionStatus.Ok,
+            $"{{\"kind\":\"{EscapeJson(node.Kind)}\",\"id\":\"{EscapeJson(node.Id)}\"}}");
+    }
+
+    public BrulionRpcResponse SaveActiveCanvas()
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("canvas.save");
+        }
+        if (SelectedCanvas is null || string.IsNullOrWhiteSpace(SelectedCanvas.Path))
+        {
+            return new BrulionRpcResponse(
+                BrulionStatus.RpcError,
+                "{\"code\":\"no_canvas\",\"error_message\":\"No active canvas board selected.\"}");
+        }
+
+        string canvasJson;
+        try
+        {
+            canvasJson = BrulionCanvasHelpers.SerializeCanvasJson(SelectedCanvas);
+        }
+        catch (ArgumentException ex)
+        {
+            string msg = BrulionWave2Errors.FormatCanvasSaveError(ex.Message, Locale);
+            CanvasErrorMessage = msg;
+            StatusMessage = msg;
+            LiveAnnouncementText = msg;
+            return new BrulionRpcResponse(
+                BrulionStatus.RpcError,
+                $"{{\"code\":\"invalid_canvas\",\"error_code\":\"invalid_canvas\",\"message\":\"{EscapeJson(msg)}\"}}");
+        }
+
+        BrulionRpcResponse resp = SaveCanvasOverride is not null
+            ? SaveCanvasOverride(SelectedCanvas.Path, canvasJson)
+            : Domain.SaveCanvas(SelectedCanvas.Path, canvasJson);
+
+        if (!resp.IsOk)
+        {
+            // Preserve IsCanvasDirty = true and surface honest error message.
+            string rawErr = resp.ExtractErrorMessage() ?? resp.ExtractErrorCode() ?? resp.Status.ToString();
+            string msg = BrulionWave2Errors.FormatCanvasSaveError(rawErr, Locale);
+            CanvasErrorMessage = msg;
+            StatusMessage = msg;
+            LiveAnnouncementText = msg;
+            return resp;
+        }
+
+        IsCanvasDirty = false;
+        CanvasErrorMessage = string.Empty;
+        CanvasStatusMessage = Locale switch
+        {
+            "pl" => $"Zapisano {SelectedCanvas.Path}.",
+            "de" => $"Gespeichert: {SelectedCanvas.Path}.",
+            _ => $"Saved {SelectedCanvas.Path}.",
+        };
+        StatusMessage = CanvasStatusMessage;
+        LiveAnnouncementText = CanvasStatusMessage;
+        _ = PollEvents();
+        return resp;
+    }
+
+    public void GraphPanBy(double dx, double dy)
+    {
+        if (IsAppLocked) return;
+        GraphViewport.PanBy(dx, dy);
+        OnPropertyChanged(nameof(GraphPanLabel));
+    }
+
+    public void GraphZoomBy(double delta)
+    {
+        if (IsAppLocked) return;
+        GraphViewport.ZoomBy(delta);
+        OnPropertyChanged(nameof(GraphZoomLabel));
+    }
+
+    public void GraphSetZoom(double zoom)
+    {
+        if (IsAppLocked) return;
+        GraphViewport.SetZoom(zoom);
+        OnPropertyChanged(nameof(GraphZoomLabel));
+    }
+
+    public void GraphResetViewport()
+    {
+        if (IsAppLocked) return;
+        GraphViewport.Reset();
+        OnPropertyChanged(nameof(GraphZoomLabel));
+        OnPropertyChanged(nameof(GraphPanLabel));
+    }
+
+    public void SelectGraphNode(string? nodeId)
+    {
+        if (IsAppLocked) return;
+        SelectedGraphNodeId = !string.IsNullOrWhiteSpace(nodeId)
+            && GraphData.Nodes.Any(n => string.Equals(n.Id, nodeId, StringComparison.Ordinal))
+            ? nodeId
+            : string.Empty;
+    }
+
+    public BrulionGraphLayoutNode? HitTestAndSelectGraphNode(double screenX, double screenY)
+    {
+        if (IsAppLocked) return null;
+        BrulionGraphLayoutNode? hit = BrulionCanvasHelpers.HitTestGraphNode(GraphLayoutNodes, GraphViewport, screenX, screenY);
+        SelectedGraphNodeId = hit?.Id ?? string.Empty;
+        return hit;
+    }
+
+    public BrulionRpcResponse ActivateGraphNode(string nodeId)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("graph.activateNode");
+        }
+        string safePath;
+        try
+        {
+            safePath = NormalizeNotePath(nodeId);
+        }
+        catch (ArgumentException)
+        {
+            string msg = BrulionWave2Errors.FormatUnsafeLinkError(nodeId, Locale);
+            StatusMessage = msg;
+            return new BrulionRpcResponse(
+                BrulionStatus.RpcError,
+                $"{{\"code\":\"invalid_path\",\"error_code\":\"invalid_path\",\"message\":\"{EscapeJson(msg)}\"}}");
+        }
+        SelectedGraphNodeId = safePath;
+        return NavigateTo(BrulionDestinationKind.Page, safePath);
+    }
+
+    // ── Wave 2: Declarative Extension ViewTree Renderer ──────────────────────
+
+    public BrulionRpcResponse RenderExtensionView(string extId, string viewId)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("extensions.sandboxRenderView");
+        }
+        ActiveExtensionViewExtId = (extId ?? string.Empty).Trim();
+        ActiveExtensionViewId = (viewId ?? string.Empty).Trim();
+        BrulionRpcResponse resp = Domain.SandboxRenderExtensionView(ActiveExtensionViewExtId, ActiveExtensionViewId);
+        if (!resp.IsOk)
+        {
+            ExtensionViewNodes.Clear();
+            ExtensionViewTitle = string.Empty;
+            string code = resp.ExtractErrorCode() ?? resp.Status.ToString();
+            string rawMsg = resp.ExtractErrorMessage() ?? string.Empty;
+            string msg = BrulionWave2Errors.FormatExtensionError(code, rawMsg, Locale);
+            ExtensionViewErrorMessage = msg;
+            ExtensionViewStatusMessage = string.Empty;
+            StatusMessage = msg;
+            RecordFailClosedIfAny("extensions.sandboxRenderView", resp);
+            return resp;
+        }
+
+        _ = LoadExtensionViewTreeJson(resp.Json, ActiveExtensionViewExtId, ActiveExtensionViewId);
+        return resp;
+    }
+
+    public BrulionViewTreeDecodeResult LoadExtensionViewTreeJson(string viewTreeJson, string extId = "", string viewId = "")
+    {
+        if (IsAppLocked)
+        {
+            return new BrulionViewTreeDecodeResult(false, extId, viewId, string.Empty, null, [], "app_locked", "Brulion is locked.");
+        }
+        BrulionViewTreeDecodeResult decoded = BrulionViewTreeDecoder.Decode(viewTreeJson, extId, viewId);
+        if (!decoded.IsOk)
+        {
+            ExtensionViewNodes.Clear();
+            ExtensionViewTitle = string.Empty;
+            string msg = BrulionWave2Errors.FormatExtensionError(decoded.ErrorCode, decoded.ErrorMessage, Locale);
+            ExtensionViewErrorMessage = msg;
+            ExtensionViewStatusMessage = string.Empty;
+            StatusMessage = msg;
+            return decoded;
+        }
+
+        ActiveExtensionViewExtId = decoded.ExtId;
+        ActiveExtensionViewId = decoded.ViewId;
+        ExtensionViewTitle = decoded.Title;
+        ReplaceCollection(ExtensionViewNodes, decoded.FlatNodes);
+        _extensionViewInputs.Clear();
+        _extensionViewToggles.Clear();
+        foreach (BrulionViewTreeNode node in decoded.FlatNodes)
+        {
+            if (node.IsInput) _extensionViewInputs[node.Id] = node.Value;
+            if (node.IsToggle) _extensionViewToggles[node.Id] = node.Checked;
+        }
+        ExtensionViewErrorMessage = string.Empty;
+        ExtensionViewStatusMessage = Locale switch
+        {
+            "pl" => $"Wyrenderowano widok: {decoded.Title} ({decoded.FlatNodes.Count} elem.)",
+            "de" => $"Ansicht gerendert: {decoded.Title} ({decoded.FlatNodes.Count} Elem.)",
+            _ => $"Rendered view: {decoded.Title} ({decoded.FlatNodes.Count} items)",
+        };
+        StatusMessage = ExtensionViewStatusMessage;
+        return decoded;
+    }
+
+    public BrulionRpcResponse InvokeExtensionViewAction(string extId, string actionId, string args = "")
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("extensions.runCommand");
+        }
+        string cleanExt = string.IsNullOrWhiteSpace(extId) ? ActiveExtensionViewExtId : extId.Trim();
+        string cleanAction = (actionId ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(cleanExt) || string.IsNullOrWhiteSpace(cleanAction))
+        {
+            string msg = "Extension ID and command ID are required.";
+            ExtensionViewErrorMessage = msg;
+            return new BrulionRpcResponse(
+                BrulionStatus.RpcError,
+                $"{{\"code\":\"invalid_params\",\"error_code\":\"invalid_params\",\"message\":\"{EscapeJson(msg)}\"}}");
+        }
+        BrulionRpcResponse resp = Domain.RunExtensionCommand(cleanExt, cleanAction, args);
+        if (!resp.IsOk)
+        {
+            string code = resp.ExtractErrorCode() ?? resp.Status.ToString();
+            string rawMsg = resp.ExtractErrorMessage() ?? string.Empty;
+            string msg = BrulionWave2Errors.FormatExtensionError(code, rawMsg, Locale);
+            ExtensionViewErrorMessage = msg;
+            StatusMessage = msg;
+            RecordFailClosedIfAny("extensions.runCommand", resp);
+            return resp;
+        }
+
+        ExtensionViewErrorMessage = string.Empty;
+        ExtensionViewStatusMessage = Locale switch
+        {
+            "pl" => $"Wykonano polecenie {cleanAction}.",
+            "de" => $"Befehl {cleanAction} ausgeführt.",
+            _ => $"Executed command {cleanAction}.",
+        };
+        StatusMessage = ExtensionViewStatusMessage;
+        return resp;
+    }
+
+    public void SetExtensionViewInput(string controlId, string value)
+    {
+        if (IsAppLocked || string.IsNullOrWhiteSpace(controlId)) return;
+        _extensionViewInputs[controlId] = value ?? string.Empty;
+        OnPropertyChanged(nameof(ExtensionViewInputs));
+    }
+
+    public void ToggleExtensionViewControl(string controlId, bool value)
+    {
+        if (IsAppLocked || string.IsNullOrWhiteSpace(controlId)) return;
+        _extensionViewToggles[controlId] = value;
+        OnPropertyChanged(nameof(ExtensionViewToggles));
+    }
+
+    public BrulionRpcResponse ActivateExtensionViewLink(string target)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("extension.openLink");
+        }
+        if (!BrulionViewTreeDecoder.IsSafeExtensionLink(target))
+        {
+            string msg = BrulionWave2Errors.FormatUnsafeLinkError(target, Locale);
+            ExtensionViewErrorMessage = msg;
+            StatusMessage = msg;
+            return new BrulionRpcResponse(
+                BrulionStatus.RpcError,
+                $"{{\"code\":\"view_tree_unsafe_link\",\"error_code\":\"view_tree_unsafe_link\",\"message\":\"{EscapeJson(msg)}\"}}");
+        }
+
+        string trimmed = target.Trim();
+        if (trimmed.Contains(':', StringComparison.Ordinal))
+        {
+            ExtensionViewErrorMessage = string.Empty;
+            ExtensionViewStatusMessage = $"Safe external link: {trimmed}";
+            return new BrulionRpcResponse(BrulionStatus.Ok, $"{{\"url\":\"{EscapeJson(trimmed)}\"}}");
+        }
+
+        string safePath = NormalizeNotePath(trimmed);
+        ExtensionViewErrorMessage = string.Empty;
+        return NavigateTo(BrulionDestinationKind.Page, safePath);
+    }
+
+    // ── Wave 2: Excalidraw-Compatible DrawingBoard ───────────────────────────
+
+    public BrulionRpcResponse SaveDrawingBoard(string path)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("drawing.save");
+        }
+        string safePath;
+        try
+        {
+            safePath = NormalizeNotePath(path);
+        }
+        catch (ArgumentException ex)
+        {
+            return new BrulionRpcResponse(
+                BrulionStatus.RpcError,
+                $"{{\"code\":\"invalid_path\",\"error_code\":\"invalid_path\",\"message\":\"{EscapeJson(ex.Message)}\"}}");
+        }
+        return Auxiliary.SaveDrawingDocument(safePath, DrawingBoard);
+    }
+
+    // ── Wave 2: Code Mode Git-Diff Viewer & Host-Wired PTY Panel ─────────────
+
+    public void LoadCodeDiff(string? unifiedDiff)
+    {
+        if (IsAppLocked)
+        {
+            return;
+        }
+        List<BrulionDiffFile> parsed = BrulionGitDiffParser.Parse(unifiedDiff);
+        ReplaceCollection(CodeDiffFiles, parsed);
+        if (parsed.Count == 0)
+        {
+            SelectedCodeDiffFile = null;
+            CodeDiffLines.Clear();
+            CodeDiffErrorMessage = string.Empty;
+            CodeDiffStatusMessage = Locale switch
+            {
+                "pl" => "Brak zmian w diffie Git.",
+                "de" => "Keine Änderungen im Git-Diff.",
+                _ => "No changes in git diff.",
+            };
+            return;
+        }
+
+        CodeDiffErrorMessage = string.Empty;
+        SelectCodeDiffFile(parsed[0].DisplayPath);
+        int totalAdd = parsed.Sum(f => f.Additions);
+        int totalDel = parsed.Sum(f => f.Deletions);
+        CodeDiffStatusMessage = Locale switch
+        {
+            "pl" => $"{parsed.Count} plików (+{totalAdd} −{totalDel})",
+            "de" => $"{parsed.Count} Dateien (+{totalAdd} −{totalDel})",
+            _ => $"{parsed.Count} file(s) (+{totalAdd} −{totalDel})",
+        };
+    }
+
+    public void SelectCodeDiffFile(string? path)
+    {
+        if (IsAppLocked)
+        {
+            return;
+        }
+        BrulionDiffFile? match = string.IsNullOrWhiteSpace(path)
+            ? CodeDiffFiles.FirstOrDefault()
+            : CodeDiffFiles.FirstOrDefault(f => string.Equals(f.DisplayPath, path, StringComparison.Ordinal));
+        SelectedCodeDiffFile = match;
+        if (match is null)
+        {
+            CodeDiffLines.Clear();
+            return;
+        }
+        ReplaceCollection(CodeDiffLines, match.AllLines);
+    }
+
+    public BrulionRpcResponse OpenPtySession(int cols = 80, int rows = 24, string cwd = "")
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("pty.open");
+        }
+        int clampedCols = Math.Clamp(cols, 10, 500);
+        int clampedRows = Math.Clamp(rows, 4, 200);
+        PtyCols = clampedCols;
+        PtyRows = clampedRows;
+
+        string payload =
+            $"{{\"op\":\"pty_open\",\"cols\":{clampedCols},\"rows\":{clampedRows},\"cwd\":\"{EscapeJson(cwd ?? string.Empty)}\"}}";
+        BrulionRpcResponse resp = CallHostEffect("host_pty_required", payload);
+        if (!resp.IsOk)
+        {
+            ApplyPtyFailure(resp, isUnavailable: resp.RequiresHostRuntime || resp.IsFailClosedBoundary);
+            return resp;
+        }
+
+        string sessionId = ExtractJsonStringField(resp.Json, "sessionId", "session_id", "id");
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            var invalid = new BrulionRpcResponse(
+                BrulionStatus.RpcError,
+                "{\"code\":\"invalid_pty_response\",\"error_code\":\"invalid_pty_response\",\"message\":\"Host PTY runtime did not return a sessionId.\"}");
+            ApplyPtyFailure(invalid, isUnavailable: false);
+            return invalid;
+        }
+
+        PtySessionId = sessionId;
+        PtyState = BrulionPtySessionState.Open;
+        PtyHasError = false;
+        PtyErrorMessage = string.Empty;
+        PtyStatusMessage = Locale switch
+        {
+            "pl" => $"Sesja PTY otwarta ({clampedCols}×{clampedRows}).",
+            "de" => $"PTY-Sitzung geöffnet ({clampedCols}×{clampedRows}).",
+            _ => $"PTY session open ({clampedCols}×{clampedRows}).",
+        };
+        StatusMessage = PtyStatusMessage;
+        return resp;
+    }
+
+    public BrulionRpcResponse SendPtyInput(string data)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("pty.write");
+        }
+        if (!PtyIsOpen)
+        {
+            string msg = BrulionWave2Errors.FormatPtyError("pty_not_open", string.Empty, Locale);
+            var closedResp = new BrulionRpcResponse(
+                BrulionStatus.RpcError,
+                $"{{\"code\":\"pty_not_open\",\"error_code\":\"pty_not_open\",\"message\":\"{EscapeJson(msg)}\"}}");
+            PtyHasError = true;
+            PtyErrorMessage = msg;
+            StatusMessage = msg;
+            return closedResp;
+        }
+
+        string payload =
+            $"{{\"op\":\"pty_write\",\"sessionId\":\"{EscapeJson(PtySessionId)}\",\"data\":\"{EscapeJson(data ?? string.Empty)}\"}}";
+        BrulionRpcResponse resp = CallHostEffect("host_pty_required", payload);
+        if (!resp.IsOk)
+        {
+            ApplyPtyFailure(resp, isUnavailable: resp.RequiresHostRuntime || resp.IsFailClosedBoundary);
+            return resp;
+        }
+
+        PtyHasError = false;
+        PtyErrorMessage = string.Empty;
+        string output = ExtractJsonStringField(resp.Json, "output", "data");
+        if (!string.IsNullOrEmpty(output))
+        {
+            AppendPtyOutput("stdout", output);
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse ResizePtySession(int cols, int rows)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("pty.resize");
+        }
+        int clampedCols = Math.Clamp(cols, 10, 500);
+        int clampedRows = Math.Clamp(rows, 4, 200);
+        PtyCols = clampedCols;
+        PtyRows = clampedRows;
+
+        if (!PtyIsOpen)
+        {
+            string msg = BrulionWave2Errors.FormatPtyError("pty_not_open", string.Empty, Locale);
+            PtyHasError = true;
+            PtyErrorMessage = msg;
+            return new BrulionRpcResponse(
+                BrulionStatus.RpcError,
+                $"{{\"code\":\"pty_not_open\",\"error_code\":\"pty_not_open\",\"message\":\"{EscapeJson(msg)}\"}}");
+        }
+
+        string payload =
+            $"{{\"op\":\"pty_resize\",\"sessionId\":\"{EscapeJson(PtySessionId)}\",\"cols\":{clampedCols},\"rows\":{clampedRows}}}";
+        BrulionRpcResponse resp = CallHostEffect("host_pty_required", payload);
+        if (!resp.IsOk)
+        {
+            ApplyPtyFailure(resp, isUnavailable: resp.RequiresHostRuntime || resp.IsFailClosedBoundary);
+            return resp;
+        }
+
+        PtyHasError = false;
+        PtyErrorMessage = string.Empty;
+        PtyStatusMessage = $"PTY resized ({clampedCols}×{clampedRows})";
+        return resp;
+    }
+
+    public BrulionRpcResponse ClosePtySession()
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("pty.close");
+        }
+        if (string.IsNullOrEmpty(PtySessionId))
+        {
+            PtyState = BrulionPtySessionState.Closed;
+            return new BrulionRpcResponse(BrulionStatus.Ok, "{\"closed\":true}");
+        }
+
+        string sid = PtySessionId;
+        string payload = $"{{\"op\":\"pty_close\",\"sessionId\":\"{EscapeJson(sid)}\"}}";
+        BrulionRpcResponse resp = CallHostEffect("host_pty_required", payload);
+        PtySessionId = string.Empty;
+        PtyState = BrulionPtySessionState.Closed;
+        if (!resp.IsOk)
+        {
+            ApplyPtyFailure(resp, isUnavailable: resp.RequiresHostRuntime || resp.IsFailClosedBoundary);
+            return resp;
+        }
+        PtyHasError = false;
+        PtyErrorMessage = string.Empty;
+        PtyStatusMessage = Locale switch
+        {
+            "pl" => "Sesja PTY zamknięta.",
+            "de" => "PTY-Sitzung geschlossen.",
+            _ => "PTY session closed.",
+        };
+        return resp;
+    }
+
+    private void ApplyPtyFailure(BrulionRpcResponse resp, bool isUnavailable)
+    {
+        string code = resp.ExtractErrorCode() ?? resp.Status.ToString();
+        string rawMsg = resp.ExtractErrorMessage() ?? string.Empty;
+        string msg = BrulionWave2Errors.FormatPtyError(code, rawMsg, Locale);
+        PtyState = isUnavailable ? BrulionPtySessionState.Unavailable : BrulionPtySessionState.Error;
+        PtyHasError = true;
+        PtyErrorMessage = msg;
+        PtyStatusMessage = string.Empty;
+        StatusMessage = msg;
+        LiveAnnouncementText = msg;
+        RecordFailClosedIfAny("host_pty_required", resp);
+    }
+
+    private void AppendPtyOutput(string stream, string text)
+    {
+        string[] lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
+        foreach (string line in lines)
+        {
+            if (PtyOutputLines.Count >= MaxPtyOutputLines)
+            {
+                PtyOutputLines.RemoveAt(0);
+            }
+            PtyOutputLines.Add(new BrulionPtyLine(_ptyNextSeq++, stream, line));
+        }
+    }
+
+    private static string ExtractJsonStringField(string? json, params string[] keys)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return string.Empty;
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return string.Empty;
+            foreach (string key in keys)
+            {
+                if (doc.RootElement.TryGetProperty(key, out JsonElement p) && p.ValueKind == JsonValueKind.String)
+                {
+                    return p.GetString() ?? string.Empty;
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            return string.Empty;
+        }
+        return string.Empty;
+    }
+
+    private void ApplyLoadedCanvasDoc(BrulionCanvasDocModel? doc)
+    {
+        SelectedCanvas = doc;
+        CanvasViewport.Reset();
+        OnPropertyChanged(nameof(CanvasZoomLabel));
+        OnPropertyChanged(nameof(CanvasPanLabel));
+        SelectedCanvasNodeId = string.Empty;
+        IsCanvasDirty = false;
+        CanvasErrorMessage = string.Empty;
+        if (doc is null)
+        {
+            CanvasNodes.Clear();
+            CanvasEdges.Clear();
+            CanvasStatusMessage = string.Empty;
+            return;
+        }
+        ReplaceCollection(CanvasNodes, doc.Nodes);
+        ReplaceCollection(CanvasEdges, doc.Edges);
+        CanvasStatusMessage = doc.Summary;
     }
 
     public void SelectAgentThread(string threadId)
@@ -2934,13 +3953,13 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
                 if (Canvases.Count > 0)
                 {
                     BrulionRpcResponse readResp = Domain.ReadCanvas(Canvases[0].Path);
-                    SelectedCanvas = readResp.IsOk
+                    ApplyLoadedCanvasDoc(readResp.IsOk
                         ? BrulionJsonDecoders.DecodeCanvasDoc(Canvases[0].Path, readResp.Json)
-                        : null;
+                        : null);
                 }
                 else
                 {
-                    SelectedCanvas = null;
+                    ApplyLoadedCanvasDoc(null);
                 }
                 break;
             case BrulionDestinationKind.Bases:
@@ -2969,6 +3988,11 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
                 break;
             case BrulionDestinationKind.Graph:
                 GraphData = BrulionJsonDecoders.DecodeGraphData(resp.Json);
+                GraphViewport.Reset();
+                OnPropertyChanged(nameof(GraphZoomLabel));
+                OnPropertyChanged(nameof(GraphPanLabel));
+                SelectedGraphNodeId = string.Empty;
+                ReplaceCollection(GraphLayoutNodes, BrulionCanvasHelpers.ComputeGraphLayout(GraphData));
                 break;
             case BrulionDestinationKind.Attachments:
                 ReplaceCollection(Attachments, BrulionJsonDecoders.DecodeAttachments(resp.Json));
@@ -3245,6 +4269,9 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
+    /// <summary>Internal test hook allowing unit verification of Wave 2 App Lock scrubbing without weakening fail-closed LockApp().</summary>
+    internal void ScrubTypedDomainStateForTest() => ScrubTypedDomainState();
+
     private void ScrubTypedDomainState()
     {
         _knownFolders.Clear();
@@ -3295,6 +4322,43 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         PdfRenderHasError = false;
         PdfRenderErrorCode = string.Empty;
         PdfRenderStatusMessage = string.Empty;
+        // Wave 2 App Lock scrub
+        CanvasNodes.Clear();
+        CanvasEdges.Clear();
+        CanvasViewport.Reset();
+        OnPropertyChanged(nameof(CanvasZoomLabel));
+        OnPropertyChanged(nameof(CanvasPanLabel));
+        SelectedCanvasNodeId = string.Empty;
+        IsCanvasDirty = false;
+        CanvasStatusMessage = string.Empty;
+        CanvasErrorMessage = string.Empty;
+        GraphLayoutNodes.Clear();
+        GraphViewport.Reset();
+        OnPropertyChanged(nameof(GraphZoomLabel));
+        OnPropertyChanged(nameof(GraphPanLabel));
+        SelectedGraphNodeId = string.Empty;
+        ExtensionViewNodes.Clear();
+        ActiveExtensionViewExtId = string.Empty;
+        ActiveExtensionViewId = string.Empty;
+        ExtensionViewTitle = string.Empty;
+        ExtensionViewStatusMessage = string.Empty;
+        ExtensionViewErrorMessage = string.Empty;
+        _extensionViewInputs.Clear();
+        _extensionViewToggles.Clear();
+        DrawingBoard.Reset();
+        CodeDiffFiles.Clear();
+        CodeDiffLines.Clear();
+        SelectedCodeDiffFile = null;
+        CodeDiffStatusMessage = string.Empty;
+        CodeDiffErrorMessage = string.Empty;
+        PtySessionId = string.Empty;
+        PtyState = BrulionPtySessionState.Closed;
+        PtyInputText = string.Empty;
+        PtyOutputLines.Clear();
+        PtyStatusMessage = string.Empty;
+        PtyErrorMessage = string.Empty;
+        PtyHasError = false;
+        _ptyNextSeq = 1;
     }
 
     private static void ReplaceCollection<T>(ObservableCollection<T> target, IEnumerable<T> items)

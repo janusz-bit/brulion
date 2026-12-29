@@ -763,6 +763,8 @@
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
@@ -770,11 +772,42 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Name="CanvasViewTitleText" Grid.Row="0" Grid.ColumnSpan="2" Text="Canvas" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,8" />
-                            <TextBlock x:Name="CanvasSummaryText" Grid.Row="1" Grid.Column="1" Foreground="#a9a9b1" FontSize="12" Margin="0,0,0,6" />
+                            <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="0,0,0,6">
+                                <Button x:Name="CanvasZoomOutButton" Content="Zoom −" Click="CanvasZoomOutButton_Click" AutomationProperties.AutomationId="canvas.zoomOutButton" AutomationProperties.Name="Zoom out canvas board" />
+                                <TextBlock x:Name="CanvasZoomLabelText" Text="{x:Bind ViewModel.CanvasZoomLabel, Mode=OneWay}" Foreground="#ededf0" FontFamily="Cascadia Mono" VerticalAlignment="Center" AutomationProperties.AutomationId="canvas.zoomLabel" AutomationProperties.Name="Canvas zoom percentage" />
+                                <Button x:Name="CanvasZoomInButton" Content="Zoom +" Click="CanvasZoomInButton_Click" AutomationProperties.AutomationId="canvas.zoomInButton" AutomationProperties.Name="Zoom in canvas board" />
+                                <Button x:Name="CanvasResetViewportButton" Content="Reset view" Click="CanvasResetViewportButton_Click" AutomationProperties.AutomationId="canvas.resetViewportButton" AutomationProperties.Name="Reset canvas pan and zoom" />
+                                <Button x:Name="CanvasPanLeftButton" Content="←" Click="CanvasPanLeftButton_Click" AutomationProperties.AutomationId="canvas.panLeftButton" AutomationProperties.Name="Pan canvas left" />
+                                <Button x:Name="CanvasPanRightButton" Content="→" Click="CanvasPanRightButton_Click" AutomationProperties.AutomationId="canvas.panRightButton" AutomationProperties.Name="Pan canvas right" />
+                                <Button x:Name="CanvasPanUpButton" Content="↑" Click="CanvasPanUpButton_Click" AutomationProperties.AutomationId="canvas.panUpButton" AutomationProperties.Name="Pan canvas up" />
+                                <Button x:Name="CanvasPanDownButton" Content="↓" Click="CanvasPanDownButton_Click" AutomationProperties.AutomationId="canvas.panDownButton" AutomationProperties.Name="Pan canvas down" />
+                                <TextBlock x:Name="CanvasSummaryText" Foreground="#a9a9b1" FontSize="12" VerticalAlignment="Center" Margin="8,0,0,0" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="0,0,0,6">
+                                <TextBox x:Name="CanvasAddNodeBox" Width="210" PlaceholderText="Node text or note path…" AutomationProperties.AutomationId="canvas.addNodeInput" AutomationProperties.Name="New canvas node label" />
+                                <Button x:Name="CanvasAddNodeButton" Content="Add node" Click="CanvasAddNodeButton_Click" AutomationProperties.AutomationId="canvas.addNodeButton" AutomationProperties.Name="Add node to active canvas" />
+                                <Button x:Name="CanvasMoveSelectedButton" Content="Nudge +24" Click="CanvasMoveSelectedButton_Click" AutomationProperties.AutomationId="canvas.moveSelectedButton" AutomationProperties.Name="Move selected canvas node" />
+                                <Button x:Name="CanvasDeleteSelectedButton" Content="Delete node" Click="CanvasDeleteSelectedButton_Click" AutomationProperties.AutomationId="canvas.deleteSelectedButton" AutomationProperties.Name="Delete selected canvas node" />
+                                <Button x:Name="CanvasActivateSelectedButton" Content="Open link" Click="CanvasActivateSelectedButton_Click" AutomationProperties.AutomationId="canvas.activateSelectedButton" AutomationProperties.Name="Activate selected canvas node" />
+                                <Button x:Name="CanvasSaveButton" Content="Save canvas" Click="CanvasSaveButton_Click" Background="#ff7a66" Foreground="#1a0703" AutomationProperties.AutomationId="canvas.saveButton" AutomationProperties.Name="Save active canvas board" />
+                            </StackPanel>
+                            <InfoBar
+                                x:Name="CanvasErrorInfoBar"
+                                Grid.Row="3"
+                                Grid.Column="1"
+                                Margin="0,0,0,6"
+                                IsOpen="False"
+                                IsClosable="False"
+                                Severity="Warning"
+                                Title="Canvas status"
+                                Message="{x:Bind ViewModel.CanvasErrorMessage, Mode=OneWay}"
+                                AutomationProperties.AutomationId="canvas.errorBanner"
+                                AutomationProperties.Name="Canvas error or save status"
+                                AutomationProperties.LiveSetting="Polite" />
                             <ListBox
                                 x:Name="CanvasList"
                                 Grid.Row="1"
-                                Grid.RowSpan="2"
+                                Grid.RowSpan="4"
                                 Grid.Column="0"
                                 Margin="0,0,8,0"
                                 Background="#0e0e11"
@@ -788,29 +821,52 @@
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
-                            <ScrollViewer Grid.Row="2" Grid.Column="1" Background="#0e0e11" Padding="8">
-                                <StackPanel Spacing="8">
-                                    <TextBlock Text="Nodes" Foreground="#ededf0" FontWeight="SemiBold" />
-                                    <ItemsControl x:Name="CanvasNodesList" AutomationProperties.AutomationId="canvas.nodesList" AutomationProperties.Name="Canvas nodes list">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <StackPanel Spacing="2" Margin="0,0,0,6">
-                                                    <TextBlock Text="{Binding DisplayLabel}" Foreground="#ededf0" FontWeight="SemiBold" />
-                                                    <TextBlock Text="{Binding MetaLine}" Foreground="#a9a9b1" FontSize="11" />
-                                                </StackPanel>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                    <TextBlock Text="Edges" Foreground="#ededf0" FontWeight="SemiBold" Margin="0,6,0,0" />
-                                    <ItemsControl x:Name="CanvasEdgesList" AutomationProperties.AutomationId="canvas.edgesList" AutomationProperties.Name="Canvas edges list">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <TextBlock Text="{Binding DisplayLabel}" Foreground="#a9a9b1" FontSize="12" Margin="0,2" />
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </StackPanel>
-                            </ScrollViewer>
+                            <Grid Grid.Row="4" Grid.Column="1">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="140" />
+                                </Grid.RowDefinitions>
+                                <Border Grid.Row="0" Background="#08080a" BorderBrush="#1c1c21" BorderThickness="1" CornerRadius="6" Margin="0,0,0,6">
+                                    <Canvas
+                                        x:Name="CanvasInteractiveSurface"
+                                        Background="#08080a"
+                                        PointerPressed="CanvasInteractiveSurface_PointerPressed"
+                                        DoubleTapped="CanvasInteractiveSurface_DoubleTapped"
+                                        PointerWheelChanged="CanvasInteractiveSurface_PointerWheelChanged"
+                                        AutomationProperties.AutomationId="canvas.surface"
+                                        AutomationProperties.Name="Interactive canvas drawing surface" />
+                                </Border>
+                                <ScrollViewer Grid.Row="1" Background="#0e0e11" Padding="8">
+                                    <StackPanel Spacing="6">
+                                        <TextBlock Text="Nodes" Foreground="#ededf0" FontWeight="SemiBold" />
+                                        <ListBox
+                                            x:Name="CanvasNodesList"
+                                            Background="#0e0e11"
+                                            ItemsSource="{x:Bind ViewModel.CanvasNodes, Mode=OneWay}"
+                                            SelectionChanged="CanvasNodesList_SelectionChanged"
+                                            DoubleTapped="CanvasNodesList_DoubleTapped"
+                                            AutomationProperties.AutomationId="canvas.nodesList"
+                                            AutomationProperties.Name="Canvas nodes list">
+                                            <ListBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <StackPanel Spacing="2" Margin="0,0,0,4">
+                                                        <TextBlock Text="{Binding DisplayLabel}" Foreground="#ededf0" FontWeight="SemiBold" />
+                                                        <TextBlock Text="{Binding MetaLine}" Foreground="#a9a9b1" FontSize="11" />
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ListBox.ItemTemplate>
+                                        </ListBox>
+                                        <TextBlock Text="Edges" Foreground="#ededf0" FontWeight="SemiBold" Margin="0,4,0,0" />
+                                        <ItemsControl x:Name="CanvasEdgesList" ItemsSource="{x:Bind ViewModel.CanvasEdges, Mode=OneWay}" AutomationProperties.AutomationId="canvas.edgesList" AutomationProperties.Name="Canvas edges list">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding DisplayLabel}" Foreground="#a9a9b1" FontSize="12" Margin="0,2" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </Grid>
                         </Grid>
 
                         <!-- Graph -->
@@ -819,16 +875,34 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
+                                <RowDefinition Height="180" />
                             </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Name="GraphViewTitleText" Grid.Row="0" Grid.ColumnSpan="2" Text="Graph" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,6" />
-                            <TextBlock x:Name="GraphSummaryText" Grid.Row="1" Grid.ColumnSpan="2" Foreground="#a9a9b1" FontSize="12" Margin="0,0,0,8" />
+                            <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+                                <Button x:Name="GraphZoomOutButton" Content="Zoom −" Click="GraphZoomOutButton_Click" AutomationProperties.AutomationId="graph.zoomOutButton" AutomationProperties.Name="Zoom out knowledge graph" />
+                                <TextBlock x:Name="GraphZoomLabelText" Text="{x:Bind ViewModel.GraphZoomLabel, Mode=OneWay}" Foreground="#ededf0" FontFamily="Cascadia Mono" VerticalAlignment="Center" AutomationProperties.AutomationId="graph.zoomLabel" AutomationProperties.Name="Graph zoom percentage" />
+                                <Button x:Name="GraphZoomInButton" Content="Zoom +" Click="GraphZoomInButton_Click" AutomationProperties.AutomationId="graph.zoomInButton" AutomationProperties.Name="Zoom in knowledge graph" />
+                                <Button x:Name="GraphResetViewportButton" Content="Reset view" Click="GraphResetViewportButton_Click" AutomationProperties.AutomationId="graph.resetViewportButton" AutomationProperties.Name="Reset graph pan and zoom" />
+                                <Button x:Name="GraphActivateNodeButton" Content="Open node" Click="GraphActivateNodeButton_Click" Background="#ff7a66" Foreground="#1a0703" AutomationProperties.AutomationId="graph.activateNodeButton" AutomationProperties.Name="Open selected graph note node" />
+                                <TextBlock x:Name="GraphSummaryText" Foreground="#a9a9b1" FontSize="12" VerticalAlignment="Center" Margin="8,0,0,0" />
+                            </StackPanel>
+                            <Border Grid.Row="2" Grid.ColumnSpan="2" Background="#08080a" BorderBrush="#1c1c21" BorderThickness="1" CornerRadius="6" Margin="0,0,0,8">
+                                <Canvas
+                                    x:Name="GraphInteractiveSurface"
+                                    Background="#08080a"
+                                    PointerPressed="GraphInteractiveSurface_PointerPressed"
+                                    DoubleTapped="GraphInteractiveSurface_DoubleTapped"
+                                    PointerWheelChanged="GraphInteractiveSurface_PointerWheelChanged"
+                                    AutomationProperties.AutomationId="graph.surface"
+                                    AutomationProperties.Name="Interactive knowledge graph surface" />
+                            </Border>
                             <ListBox
                                 x:Name="GraphNodesList"
-                                Grid.Row="2"
+                                Grid.Row="3"
                                 Grid.Column="0"
                                 Margin="0,0,8,0"
                                 Background="#0e0e11"
@@ -846,7 +920,7 @@
                             </ListBox>
                             <ListBox
                                 x:Name="GraphEdgesList"
-                                Grid.Row="2"
+                                Grid.Row="3"
                                 Grid.Column="1"
                                 Background="#0e0e11"
                                 AutomationProperties.AutomationId="graph.edgesList"
@@ -934,10 +1008,11 @@
                             </StackPanel>
                         </Grid>
 
-                        <!-- Projects -->
+                        <!-- Projects (Code mode: projects, Git diff viewer & host-wired PTY panel) -->
                         <Grid x:Name="PanelProjects" Visibility="Collapsed" AutomationProperties.AutomationId="view.projects" AutomationProperties.Name="Projects view">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="140" />
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
                             <TextBlock x:Name="ProjectsViewTitleText" Grid.Row="0" Text="Projects" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,10" />
@@ -945,6 +1020,7 @@
                                 x:Name="ProjectsList"
                                 Grid.Row="1"
                                 Background="#0e0e11"
+                                Margin="0,0,0,8"
                                 ItemsSource="{x:Bind ViewModel.Projects, Mode=OneWay}"
                                 AutomationProperties.AutomationId="projects.list"
                                 AutomationProperties.Name="Code projects list">
@@ -957,6 +1033,106 @@
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
+                            <Grid Grid.Row="2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <!-- Git Diff Viewer -->
+                                <Grid Grid.Column="0" Margin="0,0,8,0">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="*" />
+                                    </Grid.RowDefinitions>
+                                    <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8" Margin="0,0,0,6">
+                                        <TextBlock x:Name="CodeDiffHeaderText" Text="Git diff" Foreground="#ededf0" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <ComboBox
+                                            x:Name="CodeDiffFilePicker"
+                                            MinWidth="180"
+                                            ItemsSource="{x:Bind ViewModel.CodeDiffFiles, Mode=OneWay}"
+                                            DisplayMemberPath="SummaryLine"
+                                            SelectionChanged="CodeDiffFilePicker_SelectionChanged"
+                                            AutomationProperties.AutomationId="projects.diffFilePicker"
+                                            AutomationProperties.Name="Select file in git diff viewer" />
+                                    </StackPanel>
+                                    <InfoBar
+                                        x:Name="CodeDiffStatusInfoBar"
+                                        Grid.Row="1"
+                                        Margin="0,0,0,6"
+                                        IsOpen="False"
+                                        IsClosable="False"
+                                        Severity="Informational"
+                                        Title="Diff status"
+                                        Message="{x:Bind ViewModel.CodeDiffStatusMessage, Mode=OneWay}"
+                                        AutomationProperties.AutomationId="projects.diffErrorBanner"
+                                        AutomationProperties.Name="Git diff viewer status or error message"
+                                        AutomationProperties.LiveSetting="Polite" />
+                                    <ListBox
+                                        x:Name="CodeDiffLinesList"
+                                        Grid.Row="2"
+                                        Background="#08080a"
+                                        ItemsSource="{x:Bind ViewModel.CodeDiffLines, Mode=OneWay}"
+                                        AutomationProperties.AutomationId="projects.diffList"
+                                        AutomationProperties.Name="Structured unified git diff lines">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding FormattedLine}" Foreground="#ededf0" FontFamily="Cascadia Mono" FontSize="11" TextWrapping="NoWrap" />
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                </Grid>
+                                <!-- Host-Wired PTY Panel -->
+                                <Grid Grid.Column="1">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="*" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="6" Margin="0,0,0,6">
+                                        <TextBlock x:Name="PtyHeaderText" Text="Terminal (PTY)" Foreground="#ededf0" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <Button x:Name="PtyOpenButton" Content="Open PTY" Click="PtyOpenButton_Click" AutomationProperties.AutomationId="projects.ptyOpenButton" AutomationProperties.Name="Open host-wired PTY terminal session" />
+                                        <Button x:Name="PtyResizeButton" Content="Resize 120×36" Click="PtyResizeButton_Click" AutomationProperties.AutomationId="projects.ptyResizeButton" AutomationProperties.Name="Resize active PTY terminal session" />
+                                        <Button x:Name="PtyCloseButton" Content="Close PTY" Click="PtyCloseButton_Click" AutomationProperties.AutomationId="projects.ptyCloseButton" AutomationProperties.Name="Close active PTY terminal session" />
+                                    </StackPanel>
+                                    <InfoBar
+                                        x:Name="PtyStatusInfoBar"
+                                        Grid.Row="1"
+                                        Margin="0,0,0,6"
+                                        IsOpen="False"
+                                        IsClosable="False"
+                                        Severity="Warning"
+                                        Title="PTY status"
+                                        Message="{x:Bind ViewModel.PtyBannerMessage, Mode=OneWay}"
+                                        AutomationProperties.AutomationId="projects.ptyStatusBanner"
+                                        AutomationProperties.Name="Host PTY runtime status notice"
+                                        AutomationProperties.LiveSetting="Polite" />
+                                    <ListBox
+                                        x:Name="PtyOutputList"
+                                        Grid.Row="2"
+                                        Background="#08080a"
+                                        ItemsSource="{x:Bind ViewModel.PtyOutputLines, Mode=OneWay}"
+                                        AutomationProperties.AutomationId="projects.ptyOutputList"
+                                        AutomationProperties.Name="Terminal PTY output buffer">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding FormattedLine}" Foreground="#a9a9b1" FontFamily="Cascadia Mono" FontSize="11" TextWrapping="Wrap" />
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                    <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="6" Margin="0,6,0,0">
+                                        <TextBox
+                                            x:Name="PtyInputBox"
+                                            Width="240"
+                                            Text="{x:Bind ViewModel.PtyInputText, Mode=TwoWay}"
+                                            PlaceholderText="Terminal command…"
+                                            AutomationProperties.AutomationId="projects.ptyInput"
+                                            AutomationProperties.Name="PTY terminal command input" />
+                                        <Button x:Name="PtySendButton" Content="Send" Click="PtySendButton_Click" Background="#ff7a66" Foreground="#1a0703" AutomationProperties.AutomationId="projects.ptySendButton" AutomationProperties.Name="Send input to PTY session" />
+                                    </StackPanel>
+                                </Grid>
+                            </Grid>
                         </Grid>
 
                         <!-- Extensions -->
@@ -998,14 +1174,38 @@
                             </ScrollViewer>
                         </Grid>
 
-                        <!-- Extension contributions -->
+                        <!-- Extension contributions & declarative ViewTree renderer -->
                         <Grid x:Name="PanelExtension" Visibility="Collapsed" AutomationProperties.AutomationId="view.extension" AutomationProperties.Name="Extension contributions view">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
-                            <TextBlock x:Name="ExtensionViewTitleText" Grid.Row="0" Text="Extension" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,10" />
-                            <ScrollViewer Grid.Row="1" Background="#0e0e11" Padding="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="ExtensionViewTitleText" Grid.Row="0" Grid.ColumnSpan="2" Text="Extension" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,8" />
+                            <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+                                <Button x:Name="ExtensionRenderViewButton" Content="Render view" Click="ExtensionRenderViewButton_Click" AutomationProperties.AutomationId="extension.renderViewButton" AutomationProperties.Name="Render extension declarative ViewTree" />
+                                <TextBox x:Name="ExtensionViewActionBox" Width="260" PlaceholderText="Command ID (e.g. nawyki.summary)…" AutomationProperties.AutomationId="extension.viewActionInput" AutomationProperties.Name="Extension action command ID" />
+                                <Button x:Name="ExtensionViewActionButton" Content="Run command" Click="ExtensionViewActionButton_Click" Background="#ff7a66" Foreground="#1a0703" AutomationProperties.AutomationId="extension.viewActionButton" AutomationProperties.Name="Invoke extension command action" />
+                            </StackPanel>
+                            <InfoBar
+                                x:Name="ExtensionViewErrorInfoBar"
+                                Grid.Row="2"
+                                Grid.ColumnSpan="2"
+                                Margin="0,0,0,8"
+                                IsOpen="False"
+                                IsClosable="False"
+                                Severity="Warning"
+                                Title="Extension view status"
+                                Message="{x:Bind ViewModel.ExtensionViewErrorMessage, Mode=OneWay}"
+                                AutomationProperties.AutomationId="extension.viewErrorBanner"
+                                AutomationProperties.Name="Extension ViewTree error or status notice"
+                                AutomationProperties.LiveSetting="Polite" />
+                            <ScrollViewer Grid.Row="3" Grid.Column="0" Background="#0e0e11" Padding="8" Margin="0,0,8,0">
                                 <ItemsControl
                                     x:Name="ExtensionContribsList"
                                     ItemsSource="{x:Bind ViewModel.ExtensionContributions, Mode=OneWay}"
@@ -1033,6 +1233,13 @@
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
+                            </ScrollViewer>
+                            <ScrollViewer Grid.Row="3" Grid.Column="1" Background="#08080a" Padding="10">
+                                <StackPanel
+                                    x:Name="ExtensionViewTreeHost"
+                                    Spacing="8"
+                                    AutomationProperties.AutomationId="extension.viewSurface"
+                                    AutomationProperties.Name="Rendered declarative extension ViewTree" />
                             </ScrollViewer>
                         </Grid>
 

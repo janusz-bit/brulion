@@ -394,6 +394,47 @@ static string LocateMainWindowXaml()
         elementsByAutoId.TryGetValue("pdf.renderStatus", out XElement? pdfStatEl)
             && string.Equals(GetAttr(pdfStatEl!, "AutomationProperties.LiveSetting"), "Polite", StringComparison.Ordinal),
         "pdf.renderStatus InfoBar must use Polite LiveSetting");
+
+    // 2e. Wave 2 UIA & EN/PL/DE Control Catalog Audit
+    string[] wave2XamlControlIds =
+    [
+        "canvas.zoomOutButton", "canvas.zoomInButton", "canvas.resetViewportButton",
+        "canvas.panLeftButton", "canvas.panRightButton", "canvas.panUpButton", "canvas.panDownButton",
+        "canvas.addNodeInput", "canvas.addNodeButton", "canvas.moveSelectedButton",
+        "canvas.deleteSelectedButton", "canvas.activateSelectedButton", "canvas.saveButton",
+        "canvas.errorBanner", "canvas.surface", "canvas.zoomLabel",
+        "graph.zoomOutButton", "graph.zoomInButton", "graph.resetViewportButton",
+        "graph.activateNodeButton", "graph.surface", "graph.zoomLabel",
+        "extension.renderViewButton", "extension.viewActionInput", "extension.viewActionButton",
+        "extension.viewErrorBanner", "extension.viewSurface",
+        "projects.diffFilePicker", "projects.diffList", "projects.diffErrorBanner",
+        "projects.ptyOpenButton", "projects.ptyResizeButton", "projects.ptyCloseButton",
+        "projects.ptyInput", "projects.ptySendButton", "projects.ptyOutputList", "projects.ptyStatusBanner",
+    ];
+    string[] wave2DialogControlIds =
+    [
+        "aux.drawing.toolPicker", "aux.drawing.textInput", "aux.drawing.undoButton",
+        "aux.drawing.redoButton", "aux.drawing.deleteButton",
+    ];
+    foreach (string id in wave2XamlControlIds)
+    {
+        Require(elementsByAutoId.ContainsKey(id), $"Missing Wave 2 control AutomationId='{id}' in MainWindow.xaml");
+    }
+    foreach (string id in wave2XamlControlIds.Concat(wave2DialogControlIds))
+    {
+        Require(
+            BrulionRegistries.TryGetControlCopy(id, out BrulionLocalizedControlCopy? copy)
+                && !string.IsNullOrWhiteSpace(copy.Label.En)
+                && !string.IsNullOrWhiteSpace(copy.Label.Pl)
+                && !string.IsNullOrWhiteSpace(copy.Label.De)
+                && !string.IsNullOrWhiteSpace(copy.AutomationName.En)
+                && !string.IsNullOrWhiteSpace(copy.AutomationName.Pl)
+                && !string.IsNullOrWhiteSpace(copy.AutomationName.De)
+                && !string.IsNullOrWhiteSpace(copy.HelpText.En)
+                && !string.IsNullOrWhiteSpace(copy.HelpText.Pl)
+                && !string.IsNullOrWhiteSpace(copy.HelpText.De),
+            $"Wave 2 control '{id}' missing complete EN/PL/DE localized copy in BrulionRegistries");
+    }
 }
 
 // 3. Live ViewModel + Polish UTF-8 round-trips + CRUD across Notes, Journal, Tasks, Habits,
@@ -2087,6 +2128,261 @@ using (JsonDocument _ = JsonDocument.Parse(eventsJson)) { }
     w1Vm.HostEffectOverride = null;
 }
 
+// 18f. Wave 2 Tests: Interactive Canvas/Graph, Declarative Extension ViewTree,
+//      Excalidraw DrawingBoard Tools, Code Mode Git-Diff/PTY, and App Lock Scrubbing
+using (var w2Vm = BrulionViewModel.CreateInMemory())
+{
+    w2Vm.CreateVault("/w2-vault");
+    w2Vm.CreatePage("Notatki/Gdańsk.md", "# Gdańsk — ąćęłńóśźż\nLink do [[Plan.md]]");
+    w2Vm.CreatePage("Plan.md", "# Plan\nTreść planu.");
+
+    // Seed a Canvas 1.0 board with text + file + edge
+    string seedCanvas = "{\"nodes\":[{\"id\":\"n-file\",\"type\":\"file\",\"x\":20,\"y\":20,\"width\":180,\"height\":80,\"file\":\"Notatki/Gdańsk.md\"},{\"id\":\"n-text\",\"type\":\"text\",\"x\":260,\"y\":20,\"width\":180,\"height\":80,\"text\":\"Zażółć gęślą jaźń\"}],\"edges\":[{\"id\":\"e1\",\"fromNode\":\"n-file\",\"toNode\":\"n-text\",\"label\":\"powiązanie\"}]}";
+    BrulionRpcResponse seedC = w2Vm.CallRawRpc("canvas.save", $"{{\"path\":\"Mapa.canvas\",\"json\":\"{BrulionViewModel.EscapeJson(seedCanvas)}\"}}");
+    Require(seedC.IsOk, $"Wave 2 canvas seed failed: {seedC}");
+
+    // 1. Interactive Canvas pan/zoom clamping, NaN rejection, reset, hit-test & node activation
+    _ = w2Vm.NavigateTo(BrulionDestinationKind.Canvas);
+    Require(w2Vm.SelectedCanvas is not null && w2Vm.CanvasNodes.Count == 2 && w2Vm.CanvasEdges.Count == 1,
+        "Wave 2 Canvas did not load seeded nodes and edges");
+
+    w2Vm.CanvasSetZoom(99.0);
+    Require(Math.Abs(w2Vm.CanvasViewport.Zoom - BrulionViewportState.MaxZoom) < 0.0001 && w2Vm.CanvasZoomLabel == "400%",
+        $"Canvas zoom must clamp to 4.0 (400%), got {w2Vm.CanvasViewport.Zoom}");
+    w2Vm.CanvasSetZoom(0.01);
+    Require(Math.Abs(w2Vm.CanvasViewport.Zoom - BrulionViewportState.MinZoom) < 0.0001 && w2Vm.CanvasZoomLabel == "25%",
+        $"Canvas zoom must clamp to 0.25 (25%), got {w2Vm.CanvasViewport.Zoom}");
+    w2Vm.CanvasSetZoom(double.NaN);
+    Require(Math.Abs(w2Vm.CanvasViewport.Zoom - BrulionViewportState.MinZoom) < 0.0001,
+        "Canvas zoom must ignore NaN");
+    w2Vm.CanvasPanBy(50.0, -30.0);
+    Require(Math.Abs(w2Vm.CanvasViewport.PanX - 50.0) < 0.0001 && Math.Abs(w2Vm.CanvasViewport.PanY - (-30.0)) < 0.0001,
+        "CanvasPanBy failed");
+    w2Vm.CanvasResetViewport();
+    Require(w2Vm.CanvasViewport.PanX == 0.0 && w2Vm.CanvasViewport.PanY == 0.0 && w2Vm.CanvasViewport.Zoom == 1.0,
+        "CanvasResetViewport failed");
+
+    BrulionCanvasNodeModel? hit = w2Vm.HitTestAndSelectCanvasNode(50.0, 40.0);
+    Require(hit is { Id: "n-file" } && w2Vm.SelectedCanvasNodeId == "n-file",
+        $"Canvas hit-test expected n-file, got {hit?.Id ?? "null"}");
+
+    // Activating file node navigates inside vault jail
+    BrulionRpcResponse actFile = w2Vm.ActivateCanvasNode("n-file");
+    Require(actFile.IsOk && w2Vm.ActiveDestinationKind == BrulionDestinationKind.Page && w2Vm.ActivePageId == "Notatki/Gdańsk.md",
+        $"Activating canvas file node must open Notatki/Gdańsk.md, got dest={w2Vm.ActiveDestinationKind} page={w2Vm.ActivePageId}");
+
+    // Unsafe traversal file node & javascript: link node MUST be blocked!
+    _ = w2Vm.NavigateTo(BrulionDestinationKind.Canvas);
+    Require(!w2Vm.AddCanvasNode("file", "../outside.md", 0, 0), "Canvas AddCanvasNode must reject path traversal");
+    Require(!w2Vm.AddCanvasNode("link", "javascript:alert(1)", 0, 0), "Canvas AddCanvasNode must reject javascript: URL");
+
+    // Add, move, delete (incident edge removed cleanly), failed save keeps dirty, live save persists
+    Require(w2Vm.AddCanvasNode("text", "Nowa karta łódź", 100, 140), "AddCanvasNode failed");
+    string addedId = w2Vm.SelectedCanvasNodeId;
+    Require(w2Vm.IsCanvasDirty && w2Vm.MoveCanvasNode(addedId, 160, 190), "MoveCanvasNode failed");
+    Require(w2Vm.SelectedCanvasNode is { X: 160, Y: 190 }, "Moved canvas node coordinates mismatch");
+    Require(w2Vm.DeleteCanvasNode("n-text") && w2Vm.CanvasEdges.Count == 0,
+        "Deleting a canvas node must also drop incident edges so JSON Canvas stays valid");
+
+    // Failed canvas.save MUST preserve IsCanvasDirty and surface honest localized error
+    _ = w2Vm.SetLocale("pl");
+    w2Vm.SaveCanvasOverride = (_, _) => new BrulionRpcResponse(BrulionStatus.RpcError, "{\"code\":\"io_error\",\"error_message\":\"Brak miejsca na dysku\"}");
+    BrulionRpcResponse failedCanvasSave = w2Vm.SaveActiveCanvas();
+    Require(!failedCanvasSave.IsOk && w2Vm.IsCanvasDirty && w2Vm.CanvasErrorMessage.Contains("Brak miejsca na dysku", StringComparison.Ordinal),
+        $"Failed canvas.save must preserve dirty flag and error message: dirty={w2Vm.IsCanvasDirty} err={w2Vm.CanvasErrorMessage}");
+    w2Vm.SaveCanvasOverride = null;
+    _ = w2Vm.SetLocale("en");
+
+    // Live canvas.save round-trip against libbrulion_blood.so preserving Polish UTF-8
+    BrulionRpcResponse okCanvasSave = w2Vm.SaveActiveCanvas();
+    Require(okCanvasSave.IsOk && !w2Vm.IsCanvasDirty && string.IsNullOrEmpty(w2Vm.CanvasErrorMessage),
+        $"Live canvas.save failed: {okCanvasSave} err={w2Vm.CanvasErrorMessage}");
+    BrulionRpcResponse reReadCanvas = w2Vm.SelectCanvas("Mapa.canvas");
+    Require(reReadCanvas.IsOk && w2Vm.CanvasNodes.Any(n => n.Label == "Nowa karta łódź") && !w2Vm.CanvasNodes.Any(n => n.Id == "n-text"),
+        "Canvas round-trip did not persist Polish UTF-8 node and deletion");
+
+    // Graph pan/zoom clamping, deterministic layout hit-testing, and vault-jail node activation
+    _ = w2Vm.NavigateTo(BrulionDestinationKind.Graph);
+    Require(w2Vm.GraphLayoutNodes.Count >= 2, $"Expected >=2 graph layout nodes, got {w2Vm.GraphLayoutNodes.Count}");
+    w2Vm.GraphSetZoom(10.0);
+    Require(Math.Abs(w2Vm.GraphViewport.Zoom - 4.0) < 0.0001, "Graph zoom must clamp to 4.0");
+    w2Vm.GraphSetZoom(0.05);
+    Require(Math.Abs(w2Vm.GraphViewport.Zoom - 0.25) < 0.0001, "Graph zoom must clamp to 0.25");
+    w2Vm.GraphResetViewport();
+    BrulionGraphLayoutNode gFirst = w2Vm.GraphLayoutNodes[0];
+    BrulionGraphLayoutNode? gHit = w2Vm.HitTestAndSelectGraphNode(gFirst.X, gFirst.Y);
+    Require(gHit is not null && gHit.Id == gFirst.Id, "Graph hit-test missed layout node center");
+    BrulionRpcResponse badGraphNav = w2Vm.ActivateGraphNode("../../etc/passwd");
+    Require(!badGraphNav.IsOk && badGraphNav.Json.Contains("invalid_path", StringComparison.Ordinal),
+        "Graph node activation must reject path traversal");
+    BrulionRpcResponse okGraphNav = w2Vm.ActivateGraphNode("Notatki/Gdańsk.md");
+    Require(okGraphNav.IsOk && w2Vm.ActivePageId == "Notatki/Gdańsk.md",
+        "Graph node activation must open target page");
+
+    // 2. Declarative Extension ViewTree Renderer (bounded depth, all node kinds, live RPC dispatch)
+    string richViewTree = "{\"type\":\"col\",\"title\":\"Panel testowy ąćę\",\"children\":[{\"type\":\"heading\",\"text\":\"Nagłówek\"},{\"type\":\"badge\",\"text\":\"Seria\",\"value\":\"7d\"},{\"type\":\"divider\"},{\"type\":\"input\",\"id\":\"inp1\",\"title\":\"Filtr\",\"placeholder\":\"Szukaj…\",\"value\":\"łódź\"},{\"type\":\"toggle\",\"id\":\"tog1\",\"text\":\"Aktywne\",\"checked\":true},{\"type\":\"button\",\"id\":\"btn1\",\"text\":\"Odśwież\",\"action\":\"nawyki.summary\"},{\"type\":\"link\",\"id\":\"lnk1\",\"text\":\"Otwórz Gdańsk\",\"target\":\"Notatki/Gdańsk.md\"},{\"type\":\"card\",\"title\":\"Karta\",\"children\":[{\"type\":\"list\",\"items\":[\"Pozycja 1\",\"Pozycja 2\"]}]},{\"type\":\"row\",\"children\":[{\"type\":\"text\",\"text\":\"Stopka\"}]}]}";
+    BrulionViewTreeDecodeResult richDecoded = w2Vm.LoadExtensionViewTreeJson(richViewTree, "nawyki", "overview");
+    Require(richDecoded.IsOk && richDecoded.FlatNodes.Count >= 10 && w2Vm.ExtensionViewNodes.Count >= 10,
+        $"Rich ViewTree decode failed: ok={richDecoded.IsOk} count={richDecoded.FlatNodes.Count} err={richDecoded.ErrorMessage}");
+    Require(w2Vm.ExtensionViewInputs["inp1"] == "łódź" && w2Vm.ExtensionViewToggles["tog1"],
+        "Extension ViewTree initial input/toggle state not preserved");
+
+    // Bounded recursion depth MUST reject deeply nested hostile JSON (depth 20 > MaxDepth 16)
+    string deepOpen = string.Concat(Enumerable.Repeat("{\"type\":\"col\",\"children\":[", 20));
+    string deepClose = string.Concat(Enumerable.Repeat("]}", 20));
+    string hostileDeepJson = $"{deepOpen}{{\"type\":\"text\",\"text\":\"boom\"}}{deepClose}";
+    BrulionViewTreeDecodeResult deepRes = w2Vm.LoadExtensionViewTreeJson(hostileDeepJson, "evil", "deep");
+    Require(!deepRes.IsOk && deepRes.ErrorCode == "view_tree_max_depth_exceeded" && w2Vm.ExtensionViewNodes.Count == 0,
+        $"Deeply nested ViewTree MUST fail closed with view_tree_max_depth_exceeded: {deepRes.ErrorCode}");
+
+    // Unsafe javascript: link in ViewTree MUST be rejected!
+    string unsafeLinkTree = "{\"type\":\"col\",\"children\":[{\"type\":\"link\",\"text\":\"bad\",\"target\":\"javascript:alert(1)\"}]}";
+    BrulionViewTreeDecodeResult unsafeRes = w2Vm.LoadExtensionViewTreeJson(unsafeLinkTree, "evil", "xss");
+    Require(!unsafeRes.IsOk && unsafeRes.ErrorCode == "view_tree_unsafe_link",
+        $"Unsafe ViewTree link must be rejected: {unsafeRes.ErrorCode}");
+
+    // Safe page link navigation + vault-jail rejection
+    Require(!w2Vm.ActivateExtensionViewLink("../secret.md").IsOk, "Extension link must enforce vault jail");
+    BrulionRpcResponse extPageNav = w2Vm.ActivateExtensionViewLink("Notatki/Gdańsk.md");
+    Require(extPageNav.IsOk && w2Vm.ActivePageId == "Notatki/Gdańsk.md", "Safe extension page link failed to navigate");
+
+    // Live Blood extensions.sandboxRenderView & extensions.runCommand
+    BrulionRpcResponse liveExtView = w2Vm.RenderExtensionView("nawyki", "overview");
+    Require(liveExtView.IsOk && w2Vm.ExtensionViewNodes.Count >= 1 && string.IsNullOrEmpty(w2Vm.ExtensionViewErrorMessage),
+        $"Live extensions.sandboxRenderView failed: {liveExtView} err={w2Vm.ExtensionViewErrorMessage}");
+    BrulionRpcResponse liveExtCmd = w2Vm.InvokeExtensionViewAction("nawyki", "nawyki.summary");
+    Require(liveExtCmd.IsOk, $"Live extensions.runCommand failed: {liveExtCmd}");
+    BrulionRpcResponse missingExtCmd = w2Vm.InvokeExtensionViewAction("nawyki", "no.such.command");
+    Require(!missingExtCmd.IsOk && !string.IsNullOrEmpty(w2Vm.ExtensionViewErrorMessage),
+        "Unknown extension command must fail honestly");
+
+    // 3. Excalidraw-Compatible Vector DrawingBoard Tools & Lossless Polish UTF-8 Round-Trip
+    BrulionDrawingDocument draw = w2Vm.DrawingBoard;
+    draw.Reset(BrulionThemeTokens.Nocny2BgPane);
+    draw.StrokeColor = BrulionDrawingPalette.Nocny2Swatches[1];
+    draw.FillColor = BrulionDrawingPalette.FillSwatches[2];
+    BrulionDrawingElement penEl = draw.AddFreehandStroke([new(10, 10), new(25, 30), new(40, 20)]);
+    BrulionDrawingElement rectEl = draw.AddRect(60, 40, 120, 70);
+    BrulionDrawingElement ellEl = draw.AddEllipse(200, 50, 90, 60);
+    BrulionDrawingElement arrEl = draw.AddArrow(10, 120, 140, 160);
+    BrulionDrawingElement txtEl = draw.AddText(30, 200, "Zażółć gęślą jaźń ąćęłńóśźż");
+    Require(draw.Elements.Count == 5 && draw.IsDirty && draw.CanUndo, "DrawingBoard tool creation failed");
+
+    // Select, move, undo, redo, delete
+    Require(draw.SelectElementAt(70, 50)?.Id == rectEl.Id, "SelectElementAt missed rectangle");
+    Require(draw.MoveSelected(15, 25), "MoveSelected failed");
+    Require(draw.SelectedElement is { X: 75, Y: 65 }, "Rectangle did not move by (15, 25)");
+    Require(draw.Undo() && draw.SelectedElement is { X: 60, Y: 40 }, "Undo did not revert move");
+    Require(draw.Redo() && draw.SelectedElement is { X: 75, Y: 65 }, "Redo did not reapply move");
+    Require(draw.DeleteSelected() && draw.Elements.Count == 4, "DeleteSelected failed");
+    Require(draw.Undo() && draw.Elements.Count == 5, "Undo did not restore deleted rectangle");
+    Require(penEl.Id.Length > 0 && ellEl.Id.Length > 0 && arrEl.Id.Length > 0 && txtEl.Id.Length > 0, "Expected non-empty drawing element IDs");
+
+    // Excalidraw v2 round-trip + Polish UTF-8 preservation
+    string excalidrawJson = draw.SerializeExcalidrawJson();
+    Require(excalidrawJson.Contains("Zażółć gęślą jaźń ąćęłńóśźż", StringComparison.Ordinal)
+        && excalidrawJson.Contains("\"type\":\"excalidraw\"", StringComparison.Ordinal),
+        "Excalidraw export missing Polish UTF-8 or header");
+    var imported = new BrulionDrawingDocument();
+    (bool impOk, string impErr) = imported.LoadFromJson(excalidrawJson);
+    Require(impOk && imported.Elements.Count == 5 && imported.Elements.Any(e => e.Text == "Zażółć gęślą jaźń ąćęłńóśźż"),
+        $"Excalidraw reload failed: ok={impOk} err={impErr} count={imported.Elements.Count}");
+
+    // Live Blood drawing.save & drawing.importExcalidraw validation
+    BrulionRpcResponse drawSaveResp = w2Vm.SaveDrawingBoard("Szkic.drawing.json");
+    Require(drawSaveResp.IsOk && !draw.IsDirty, $"Live drawing.save failed: {drawSaveResp}");
+    BrulionRpcResponse impExResp = w2Vm.Auxiliary.ImportExcalidraw(excalidrawJson);
+    Require(impExResp.IsOk, $"Live drawing.importExcalidraw failed: {impExResp}");
+
+    // 4. Code Mode Git-Diff Parser + Host-Wired PTY Panel (fail-closed)
+    string sampleDiff = string.Join("\n",
+    [
+        "diff --git a/src/witaj.rs b/src/witaj.rs",
+        "index 1111111..2222222 100644",
+        "--- a/src/witaj.rs",
+        "+++ b/src/witaj.rs",
+        "@@ -1,3 +1,4 @@ fn main()",
+        " fn main() {",
+        "-    println!(\"stary\");",
+        "+    println!(\"Zażółć gęślą jaźń\");",
+        "+    println!(\"nowy\");",
+        " }",
+        "diff --git a/docs/nowy.md b/docs/nowy.md",
+        "new file mode 100644",
+        "--- /dev/null",
+        "+++ b/docs/nowy.md",
+        "@@ -0,0 +1 @@",
+        "+# Łódź",
+    ]);
+    w2Vm.LoadCodeDiff(sampleDiff);
+    Require(w2Vm.CodeDiffFiles.Count == 2, $"Expected 2 diff files, got {w2Vm.CodeDiffFiles.Count}");
+    Require(w2Vm.CodeDiffFiles[0] is { DisplayPath: "src/witaj.rs", Additions: 2, Deletions: 1 },
+        "First diff file stats mismatch");
+    Require(w2Vm.CodeDiffLines.Any(l => l.Kind == BrulionDiffLineKind.Added && l.NewLine == 2 && l.Text.Contains("Zażółć gęślą jaźń", StringComparison.Ordinal)),
+        "Diff parser lost Polish UTF-8 added line or line number");
+    w2Vm.SelectCodeDiffFile("docs/nowy.md");
+    Require(w2Vm.SelectedCodeDiffFile?.Status == "added" && w2Vm.CodeDiffLines.Any(l => l.Text == "# Łódź"),
+        "Diff file switcher failed");
+
+    // Empty diff honest status
+    w2Vm.LoadCodeDiff("");
+    Require(w2Vm.CodeDiffFiles.Count == 0 && w2Vm.CodeDiffLines.Count == 0 && !string.IsNullOrEmpty(w2Vm.CodeDiffStatusMessage),
+        "Empty git diff must report honest empty state");
+    w2Vm.LoadCodeDiff(sampleDiff);
+
+    // Unattached PTY MUST fail closed honestly with localized EN/PL/DE host_pty_required message
+    _ = w2Vm.SetLocale("pl");
+    BrulionRpcResponse ptyUnattachedPl = w2Vm.OpenPtySession(80, 24, "/w2-vault");
+    Require(!ptyUnattachedPl.IsOk && w2Vm.PtyHasError && w2Vm.PtyState == BrulionPtySessionState.Unavailable
+        && w2Vm.PtyErrorMessage.Contains("host_pty_required", StringComparison.Ordinal)
+        && w2Vm.PtyErrorMessage.Contains("Rust FFI", StringComparison.Ordinal),
+        $"Unattached PTY open (PL) must fail closed honestly: {ptyUnattachedPl} msg={w2Vm.PtyErrorMessage}");
+    _ = w2Vm.SetLocale("de");
+    BrulionRpcResponse ptyUnattachedDe = w2Vm.OpenPtySession(80, 24, "/w2-vault");
+    Require(!ptyUnattachedDe.IsOk && w2Vm.PtyErrorMessage.Contains("Hostlaufzeit", StringComparison.Ordinal),
+        $"Unattached PTY open (DE) missing localized error: {w2Vm.PtyErrorMessage}");
+    _ = w2Vm.SetLocale("en");
+
+    // Mocked host-effect PTY open/send/resize/close round-trip
+    string? lastPtyOp = null;
+    w2Vm.HostEffectOverride = (kind, payload) =>
+    {
+        Require(kind == "host_pty_required", $"Unexpected PTY host effect kind: {kind}");
+        lastPtyOp = payload;
+        if (payload.Contains("\"op\":\"pty_open\"", StringComparison.Ordinal))
+            return new BrulionRpcResponse(BrulionStatus.Ok, "{\"sessionId\":\"pty-42\"}");
+        if (payload.Contains("\"op\":\"pty_write\"", StringComparison.Ordinal))
+            return new BrulionRpcResponse(BrulionStatus.Ok, "{\"output\":\"witaj-łódź\"}");
+        if (payload.Contains("\"op\":\"pty_resize\"", StringComparison.Ordinal))
+            return new BrulionRpcResponse(BrulionStatus.Ok, "{\"resized\":true}");
+        return new BrulionRpcResponse(BrulionStatus.Ok, "{\"closed\":true}");
+    };
+    Require(w2Vm.OpenPtySession(100, 30, "/w2-vault").IsOk && w2Vm.PtyIsOpen && w2Vm.PtySessionId == "pty-42",
+        "PTY open via host effect failed");
+    Require(w2Vm.SendPtyInput("echo hi\n").IsOk && w2Vm.PtyOutputLines.Any(l => l.Text == "witaj-łódź"),
+        "PTY send/output failed");
+    Require(w2Vm.ResizePtySession(120, 36).IsOk && w2Vm.PtyCols == 120 && w2Vm.PtyRows == 36,
+        "PTY resize failed");
+    Require(lastPtyOp!.Contains("\"cols\":120", StringComparison.Ordinal), "PTY resize payload missing cols");
+
+    // 5. Standalone LockApp must fail closed; App Lock scrub MUST clear all Wave 2 sensitive state
+    w2Vm.PtyInputText = "secret-token";
+    Require(w2Vm.LockApp().IsDelegatedToRustFfi && !w2Vm.IsAppLocked,
+        "Standalone LockApp must remain fail-closed when Rust FFI is unattached");
+    w2Vm.ScrubTypedDomainStateForTest();
+    Require(w2Vm.PtyOutputLines.Count == 0 && !w2Vm.PtyIsOpen && string.IsNullOrEmpty(w2Vm.PtySessionId) && string.IsNullOrEmpty(w2Vm.PtyInputText),
+        "App Lock must scrub PTY output buffer, session ID, and input text");
+    Require(w2Vm.CodeDiffFiles.Count == 0 && w2Vm.CodeDiffLines.Count == 0 && w2Vm.SelectedCodeDiffFile is null,
+        "App Lock must scrub git diff state");
+    Require(w2Vm.ExtensionViewNodes.Count == 0 && w2Vm.ExtensionViewInputs.Count == 0 && w2Vm.ExtensionViewToggles.Count == 0,
+        "App Lock must scrub Extension ViewTree state");
+    Require(w2Vm.CanvasNodes.Count == 0 && w2Vm.CanvasEdges.Count == 0 && !w2Vm.IsCanvasDirty && w2Vm.GraphLayoutNodes.Count == 0,
+        "App Lock must scrub Canvas and Graph state");
+    Require(w2Vm.DrawingBoard.Elements.Count == 0 && !w2Vm.DrawingBoard.CanUndo && !w2Vm.DrawingBoard.CanRedo,
+        "App Lock must scrub DrawingBoard elements and undo/redo history");
+    w2Vm.HostEffectOverride = null;
+}
+
 // 19. Double-dispose safety & post-dispose guard on BrulionSession
 n3.Dispose();
 n3.Dispose();
@@ -2111,4 +2407,4 @@ Console.WriteLine(
     $"eventsBytes={eventsJson.Length} cryptoTcb=delegate_rust_ffi " +
     $"rustFfiRoundTrip={(rustRoundTripVerified ? "LIVE_OK" : "skipped_unset")} " +
     $"hostEffectRoundTrip={(hostEffectRoundTripVerified ? "LIVE_OK" : "skipped_unset")} " +
-    $"diskPersistence=OK hostCall=host_tls_required+host_runtime_required i18n='23 zadania' trayLockRedacted=true wave1=OK)");
+    $"diskPersistence=OK hostCall=host_tls_required+host_runtime_required i18n='23 zadania' trayLockRedacted=true wave1=OK wave2=OK)");
