@@ -998,23 +998,31 @@ static bool load_page_into_editor(BrulionAppState *app, const char *page_id) {
         brulion_rpc_result_free(&res);
         return true;
     }
-    size_t cap = res.len + 1u;
-    char *body = (char *)malloc(cap);
-    if (body == NULL) {
-        brulion_rpc_result_free(&res);
-        return false;
-    }
-    bool ok = brulion_gtk_json_extract_string(res.json, "content", body, cap);
-    if (ok) {
+    char *body = NULL;
+    size_t body_len = 0u;
+    bool ok = brulion_gtk_json_extract_string_alloc(res.json, "content", &body, &body_len);
+    if (ok && body != NULL) {
         app->suppress_editor_dirty = true;
         gtk_text_buffer_set_text(app->editor_buffer, body, -1);
         app->suppress_editor_dirty = false;
         app->editor_dirty = false;
     }
-    brulion_gtk_secure_zero(body, cap);
-    free(body);
+    if (body != NULL) {
+        brulion_gtk_secure_zero(body, body_len);
+        free(body);
+    }
     brulion_rpc_result_free(&res);
     return ok;
+}
+
+void brulion_shell_reload_active_page_if_clean(BrulionAppState *app) {
+    if (app == NULL || !app->ctrl.session_open || app->editor_dirty
+        || app->ctrl.active_page_id[0] == '\0') {
+        return;
+    }
+    char page_copy[sizeof(app->ctrl.active_page_id)];
+    (void)snprintf(page_copy, sizeof(page_copy), "%s", app->ctrl.active_page_id);
+    (void)load_page_into_editor(app, page_copy);
 }
 
 bool brulion_shell_load_first_page(BrulionAppState *app) {

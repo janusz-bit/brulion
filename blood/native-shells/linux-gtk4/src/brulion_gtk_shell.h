@@ -261,6 +261,7 @@ void brulion_shell_update_host_banner(BrulionAppState *app);
 void brulion_shell_drain_events(BrulionAppState *app);
 void brulion_shell_refresh_tree(BrulionAppState *app);
 bool brulion_shell_open_page(BrulionAppState *app, const char *page_id);
+void brulion_shell_reload_active_page_if_clean(BrulionAppState *app);
 
 bool brulion_shell_navigate(BrulionAppState *app, const char *dest_id);
 bool brulion_shell_select_settings(BrulionAppState *app, const char *section_id);

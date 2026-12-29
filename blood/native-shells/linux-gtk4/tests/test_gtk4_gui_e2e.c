@@ -3434,12 +3434,411 @@ static int run_symbolic_icons_e2e(BrulionAppState *app) {
     return failures == 0 ? 0 : 1;
 }
 
+static int run_tasks_add_and_large_note_e2e(AdwApplication *adw_app) {
+    int rc = 0;
+    char *tmp_root = g_dir_make_tmp("brulion-gtk4-tasks-large-XXXXXX", NULL);
+    if (tmp_root == NULL) {
+        fprintf(stderr, "TASKS/LARGE E2E FAIL: g_dir_make_tmp failed\n");
+        return 1;
+    }
+
+    char *orig_cfg = g_strdup(g_getenv("XDG_CONFIG_HOME"));
+    char *orig_data = g_strdup(g_getenv("XDG_DATA_HOME"));
+    char *orig_vault = g_strdup(g_getenv("BRULION_VAULT_PATH"));
+    char *orig_mem = g_strdup(g_getenv("BRULION_GTK4_MEMORY_SESSION"));
+
+    char *xdg_cfg = g_build_filename(tmp_root, "config", NULL);
+    char *xdg_data = g_build_filename(tmp_root, "data", NULL);
+    char *vault_dir = g_build_filename(xdg_data, "brulion", "vault", NULL);
+    char *welcome_disk = g_build_filename(vault_dir, "Welcome.md", NULL);
+
+    g_setenv("XDG_CONFIG_HOME", xdg_cfg, TRUE);
+    g_setenv("XDG_DATA_HOME", xdg_data, TRUE);
+    g_unsetenv("BRULION_VAULT_PATH");
+    g_unsetenv("BRULION_GTK4_MEMORY_SESSION");
+
+    BrulionAppState tl;
+    brulion_shell_init_state(&tl);
+    tl.seed_vault_on_activate = false;
+
+    GDateTime *now_local = g_date_time_new_now_local();
+    char today_iso[16];
+    (void)snprintf(
+        today_iso,
+        sizeof(today_iso),
+        "%04d-%02d-%02d",
+        g_date_time_get_year(now_local),
+        g_date_time_get_month(now_local),
+        g_date_time_get_day_of_month(now_local)
+    );
+    g_date_time_unref(now_local);
+
+    char today_journal_rel[48];
+    (void)snprintf(today_journal_rel, sizeof(today_journal_rel), "journals/%s.md", today_iso);
+    char *today_journal_disk = g_build_filename(vault_dir, "journals", NULL);
+    char *today_journal_file = g_strdup_printf("%s/%s.md", today_journal_disk, today_iso);
+    char *override_journal_file = g_strdup_printf("%s/2026-12-30.md", today_journal_disk);
+    char *plan_disk = g_build_filename(vault_dir, "Projekty", "Plan żółć.md", NULL);
+    char *large16_disk = g_build_filename(vault_dir, "Projekty", "Długa żółć.md", NULL);
+    char *large72_disk = g_build_filename(vault_dir, "Projekty", "Wielka 72KB żółć.md", NULL);
+
+    GString *note16 = NULL;
+    GString *note16_edited = NULL;
+    GString *note72 = NULL;
+    GString *note72_edited = NULL;
+    char *disk_text = NULL;
+    char *ed_text = NULL;
+
+#define TL_CHECK(cond, msg)                                                                   \
+    do {                                                                                      \
+        if (!(cond)) {                                                                        \
+            fprintf(stderr, "TASKS/LARGE E2E FAIL [%s:%d]: %s\n", __FILE__, __LINE__, (msg)); \
+            rc = 1;                                                                           \
+            goto tl_done;                                                                     \
+        }                                                                                     \
+    } while (0)
+
+    brulion_shell_build_window(adw_app, &tl);
+    gtk_window_present(GTK_WINDOW(tl.window));
+    pump_events();
+
+    TL_CHECK(tl.ctrl.session_open && tl.ctrl.is_disk_session, "tl session must open on disk");
+    TL_CHECK(tl.ctrl.active_page_id[0] == '\0', "empty unseeded vault must have empty active_page_id");
+    TL_CHECK(!g_file_test(welcome_disk, G_FILE_TEST_EXISTS), "unseeded vault must not contain Welcome.md");
+
+    /* Part A1: tasks.add with NO active note open must fall back to today's journal, never Welcome.md */
+    TL_CHECK(brulion_shell_navigate(&tl, "tasks"), "navigate to tasks failed");
+    pump_events();
+    GtkWidget *tasks_page = gtk_stack_get_child_by_name(tl.view_stack, "tasks");
+    GtkButton *add_task_btn = find_button_by_label(tasks_page, "Add task");
+    TL_CHECK(add_task_btn != NULL, "Tasks Add task button not found");
+
+    const char *task_today = "Zadanie żółć ąćęłńóśźż \"cytat\" \\ koniec";
+    gtk_editable_set_text(GTK_EDITABLE(tl.task_add_entry), task_today);
+    g_signal_emit_by_name(add_task_btn, "clicked");
+    pump_events();
+
+    TL_CHECK(
+        !g_file_test(welcome_disk, G_FILE_TEST_EXISTS),
+        "tasks.add without active note must NEVER create Welcome.md"
+    );
+    TL_CHECK(
+        g_file_test(today_journal_file, G_FILE_TEST_IS_REGULAR),
+        "tasks.add without active note must create/append today's journal journals/YYYY-MM-DD.md"
+    );
+    TL_CHECK(
+        g_file_get_contents(today_journal_file, &disk_text, NULL, NULL)
+            && strstr(disk_text, task_today) != NULL,
+        "today's journal file missing newly added Polish task with quotes/backslash"
+    );
+    g_free(disk_text);
+    disk_text = NULL;
+
+    TL_CHECK(
+        count_page_rows_matching(tl.page_list, today_journal_rel, NULL) == 1,
+        "sidebar page_list must refresh to show newly created today's journal"
+    );
+    TL_CHECK(
+        count_page_rows_matching(tl.page_list, "Welcome.md", NULL) == 0,
+        "sidebar page_list must not contain Welcome.md"
+    );
+    TL_CHECK(
+        widget_tree_contains_text(GTK_WIDGET(tl.tasks_list), task_today),
+        "tasks_list must display newly added Polish task"
+    );
+
+    /* Part A2: tasks.add with NO active note + date override must use override journal, not hardcoded date */
+    TL_CHECK(
+        brulion_gtk_controller_set_today_iso_override(&tl.ctrl, "2026-12-30"),
+        "setting today_iso_override to 2026-12-30 failed"
+    );
+    const char *task_override = "Zadanie sylwestrowe ĄĆĘŁŃÓŚŹŻ \"plan\" \\ 2026";
+    gtk_editable_set_text(GTK_EDITABLE(tl.task_add_entry), task_override);
+    g_signal_emit_by_name(add_task_btn, "clicked");
+    pump_events();
+    TL_CHECK(
+        brulion_gtk_controller_set_today_iso_override(&tl.ctrl, NULL),
+        "clearing today_iso_override failed"
+    );
+    TL_CHECK(
+        !g_file_test(welcome_disk, G_FILE_TEST_EXISTS),
+        "tasks.add with override must NEVER create Welcome.md"
+    );
+    TL_CHECK(
+        g_file_test(override_journal_file, G_FILE_TEST_IS_REGULAR)
+            && g_file_get_contents(override_journal_file, &disk_text, NULL, NULL)
+            && strstr(disk_text, task_override) != NULL,
+        "tasks.add with today override must target journals/2026-12-30.md"
+    );
+    g_free(disk_text);
+    disk_text = NULL;
+
+    /* Part A3: tasks.add with active note Projekty/Plan żółć.md open must target active note */
+    brulion_shell_new_note(&tl, "Projekty/Plan żółć.md", "# Plan żółć\nWstęp notatki.\n");
+    pump_events();
+    TL_CHECK(
+        strcmp(tl.ctrl.active_page_id, "Projekty/Plan żółć.md") == 0,
+        "active_page_id must be Projekty/Plan żółć.md"
+    );
+    TL_CHECK(brulion_shell_navigate(&tl, "tasks"), "navigate to tasks with active note failed");
+    pump_events();
+
+    const char *task_active = "Zadanie aktywne żółć ąćęłńóśźż \"alfa\" \\ beta";
+    gtk_editable_set_text(GTK_EDITABLE(tl.task_add_entry), task_active);
+    g_signal_emit_by_name(add_task_btn, "clicked");
+    pump_events();
+
+    TL_CHECK(
+        !g_file_test(welcome_disk, G_FILE_TEST_EXISTS),
+        "tasks.add with active note must NEVER create Welcome.md"
+    );
+    TL_CHECK(
+        g_file_get_contents(plan_disk, &disk_text, NULL, NULL)
+            && strstr(disk_text, task_active) != NULL,
+        "active note Projekty/Plan żółć.md on disk missing added Polish task"
+    );
+    g_free(disk_text);
+    disk_text = NULL;
+
+    /* Clean active editor buffer must stay in sync so saving does not clobber the added task */
+    ed_text = read_editor_text(tl.editor_buffer);
+    TL_CHECK(
+        ed_text != NULL && strstr(ed_text, task_active) != NULL && !tl.editor_dirty,
+        "clean editor_buffer must refresh with task added to active note"
+    );
+    g_free(ed_text);
+    ed_text = NULL;
+
+    /* Part A4: JSON-escaped quotes, backslashes, and newlines via tasks.add RPC */
+    {
+        const char *nl_task = "Zadanie wieloliniowe żółć \"q\" \\ linia1\nlinia2";
+        char *esc_page = brulion_gtk_json_escape("Projekty/Plan żółć.md");
+        char *esc_text = brulion_gtk_json_escape(nl_task);
+        TL_CHECK(esc_page != NULL && esc_text != NULL, "brulion_gtk_json_escape failed");
+        TL_CHECK(strstr(esc_text, "\\n") != NULL && strstr(esc_text, "\\\"") != NULL && strstr(esc_text, "\\\\") != NULL,
+                 "brulion_gtk_json_escape must escape newline, quote, and backslash");
+        size_t pcap = strlen(esc_page) + strlen(esc_text) + 64u;
+        char *payload = (char *)malloc(pcap);
+        TL_CHECK(payload != NULL, "malloc failed");
+        (void)snprintf(payload, pcap, "{\"pageId\":\"%s\",\"text\":\"%s\"}", esc_page, esc_text);
+        BrulionRpcResult tres;
+        uint32_t tst = brulion_gtk_controller_rpc(&tl.ctrl, "tasks.add", payload, &tres);
+        free(payload);
+        free(esc_page);
+        free(esc_text);
+        TL_CHECK(tst == BRULION_BLOOD_STATUS_OK && !tres.is_rpc_error, "tasks.add RPC with escaped newline failed");
+        brulion_rpc_result_free(&tres);
+        TL_CHECK(!g_file_test(welcome_disk, G_FILE_TEST_EXISTS), "Welcome.md must never exist after escaped tasks.add");
+    }
+
+    /* Part B1: > 16 KB Polish UTF-8 note loaded via on_tree_row_activated & saved back intact */
+    note16 = g_string_new("# START_MARKER_ŻÓŁĆ_16KB\n\n");
+    for (int i = 0; i < 200; ++i) {
+        if (i == 100) {
+            g_string_append(note16, "## MIDDLE_MARKER_8192_ŻÓŁĆ \"cytat\" \\ środek\n");
+        }
+        g_string_append_printf(
+            note16,
+            "- Wiersz %03d: ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ \"cytat_%03d\" \\ ścieżka\\plik_%03d.md — tekst kontrolny\n",
+            i,
+            i,
+            i
+        );
+    }
+    g_string_append(note16, "\nTAIL_MARKER_16KB_ŻÓŁĆ \"koniec\" \\ 😀\n");
+    TL_CHECK(note16->len > 16000u, "test fixture note16 must exceed 16 KB");
+
+    {
+        BrulionRpcResult cres;
+        uint32_t cst = brulion_gtk_controller_page_create(&tl.ctrl, "Projekty/Długa żółć.md", note16->str, &cres);
+        brulion_rpc_result_free(&cres);
+        TL_CHECK(cst == BRULION_BLOOD_STATUS_OK, "page.create failed for 16 KB note");
+    }
+    brulion_shell_refresh_tree(&tl);
+    pump_events();
+
+    /* Open small note first so editor_buffer holds different content before row-activated */
+    TL_CHECK(brulion_shell_open_page(&tl, "Projekty/Plan żółć.md"), "opening small note before large test failed");
+    pump_events();
+
+    GtkListBoxRow *row16 = NULL;
+    TL_CHECK(
+        count_page_rows_matching(tl.page_list, "Projekty/Długa żółć.md", &row16) == 1 && row16 != NULL,
+        "16 KB note row missing in page_list"
+    );
+    g_signal_emit_by_name(tl.page_list, "row-activated", row16);
+    pump_events();
+
+    TL_CHECK(
+        strcmp(tl.ctrl.active_page_id, "Projekty/Długa żółć.md") == 0,
+        "activating 16 KB note row must set active_page_id"
+    );
+    TL_CHECK(!tl.editor_dirty, "freshly loaded 16 KB note must not be dirty");
+
+    ed_text = read_editor_text(tl.editor_buffer);
+    TL_CHECK(
+        ed_text != NULL
+            && strlen(ed_text) == note16->len
+            && strcmp(ed_text, note16->str) == 0
+            && strstr(ed_text, "START_MARKER_ŻÓŁĆ_16KB") != NULL
+            && strstr(ed_text, "MIDDLE_MARKER_8192_ŻÓŁĆ") != NULL
+            && strstr(ed_text, "TAIL_MARKER_16KB_ŻÓŁĆ") != NULL,
+        "16 KB Polish note was truncated or corrupted when opened via on_tree_row_activated"
+    );
+    g_free(ed_text);
+    ed_text = NULL;
+
+    /* Edit and save 16 KB note back to disk; assert 100% byte preservation on disk & reload */
+    note16_edited = g_string_new_len(note16->str, (gssize)note16->len);
+    g_string_append(note16_edited, "SAVED_TAIL_16KB_ĄĆĘŁŃÓŚŹŻ \"zapis\" \\ koniec\n");
+    gtk_text_buffer_set_text(tl.editor_buffer, note16_edited->str, -1);
+    pump_events();
+    TL_CHECK(tl.editor_dirty, "editing 16 KB note must set editor_dirty");
+    brulion_shell_save_active_note(&tl);
+    pump_events();
+    TL_CHECK(!tl.editor_dirty, "saving 16 KB note must clear editor_dirty");
+
+    {
+        gsize disk_len = 0u;
+        TL_CHECK(
+            g_file_get_contents(large16_disk, &disk_text, &disk_len, NULL)
+                && disk_len == note16_edited->len
+                && memcmp(disk_text, note16_edited->str, disk_len) == 0,
+            "saved 16 KB note on disk does not match edited content byte-for-byte"
+        );
+        g_free(disk_text);
+        disk_text = NULL;
+    }
+
+    /* Switch away and re-activate via row-activated to prove round-trip reload */
+    TL_CHECK(brulion_shell_open_page(&tl, "Projekty/Plan żółć.md"), "switch away from 16 KB note failed");
+    pump_events();
+    g_signal_emit_by_name(tl.page_list, "row-activated", row16);
+    pump_events();
+    ed_text = read_editor_text(tl.editor_buffer);
+    TL_CHECK(
+        ed_text != NULL
+            && strlen(ed_text) == note16_edited->len
+            && strcmp(ed_text, note16_edited->str) == 0,
+        "reloading saved 16 KB note via row-activated truncated or altered content"
+    );
+    g_free(ed_text);
+    ed_text = NULL;
+
+    /* Part B2: > 64 KB (72 KB) Polish UTF-8 note exercises two-phase BUFFER_TOO_SMALL RPC growth */
+    note72 = g_string_new("# START_MARKER_72KB_ŻÓŁĆ\n\n");
+    for (int i = 0; i < 820; ++i) {
+        if (i == 720) {
+            g_string_append(note72, "## PAST_64KB_MARKER_ŻÓŁĆ \"quote\" \\ backslash\n");
+        }
+        g_string_append_printf(
+            note72,
+            "- Linia %04d: ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ \"w_%04d\" \\ katalog\\plik_%04d.md — dane testowe 72KB\n",
+            i,
+            i,
+            i
+        );
+    }
+    g_string_append(note72, "\nTAIL_MARKER_72KB_ŻÓŁĆ \"koniec72\" \\ 😀\n");
+    TL_CHECK(note72->len > 72000u, "test fixture note72 must exceed 72 KB (> 64 KiB initial RPC cap)");
+
+    {
+        BrulionRpcResult cres;
+        uint32_t cst = brulion_gtk_controller_page_create(&tl.ctrl, "Projekty/Wielka 72KB żółć.md", note72->str, &cres);
+        brulion_rpc_result_free(&cres);
+        TL_CHECK(cst == BRULION_BLOOD_STATUS_OK, "page.create failed for 72 KB note");
+    }
+    brulion_shell_refresh_tree(&tl);
+    pump_events();
+
+    TL_CHECK(brulion_shell_open_page(&tl, "Projekty/Plan żółć.md"), "switch before 72 KB load failed");
+    pump_events();
+
+    GtkListBoxRow *row72 = NULL;
+    TL_CHECK(
+        count_page_rows_matching(tl.page_list, "Projekty/Wielka 72KB żółć.md", &row72) == 1 && row72 != NULL,
+        "72 KB note row missing in page_list"
+    );
+    g_signal_emit_by_name(tl.page_list, "row-activated", row72);
+    pump_events();
+
+    ed_text = read_editor_text(tl.editor_buffer);
+    TL_CHECK(
+        ed_text != NULL
+            && strlen(ed_text) == note72->len
+            && strcmp(ed_text, note72->str) == 0
+            && strstr(ed_text, "PAST_64KB_MARKER_ŻÓŁĆ") != NULL
+            && strstr(ed_text, "TAIL_MARKER_72KB_ŻÓŁĆ") != NULL,
+        "72 KB Polish note was truncated or corrupted when opened via on_tree_row_activated"
+    );
+    g_free(ed_text);
+    ed_text = NULL;
+
+    note72_edited = g_string_new_len(note72->str, (gssize)note72->len);
+    g_string_append(note72_edited, "SAVED_TAIL_72KB_ŻÓŁĆ \"ok\" \\ end\n");
+    gtk_text_buffer_set_text(tl.editor_buffer, note72_edited->str, -1);
+    pump_events();
+    brulion_shell_save_active_note(&tl);
+    pump_events();
+    TL_CHECK(!tl.editor_dirty, "saving 72 KB note must clear editor_dirty");
+
+    {
+        gsize disk_len = 0u;
+        TL_CHECK(
+            g_file_get_contents(large72_disk, &disk_text, &disk_len, NULL)
+                && disk_len == note72_edited->len
+                && memcmp(disk_text, note72_edited->str, disk_len) == 0,
+            "saved 72 KB note on disk does not match edited content byte-for-byte"
+        );
+        g_free(disk_text);
+        disk_text = NULL;
+    }
+
+    printf(
+        "PASS: test_gtk4_gui_e2e tasks.add + large notes (no Welcome.md fallback, active/today journal targeting, %zu B & %zu B round-trip)\n",
+        note16_edited->len,
+        note72_edited->len
+    );
+
+#undef TL_CHECK
+tl_done:
+    shutdown_session_window(&tl);
+    g_free(disk_text);
+    g_free(ed_text);
+    if (note16 != NULL) { g_string_free(note16, TRUE); }
+    if (note16_edited != NULL) { g_string_free(note16_edited, TRUE); }
+    if (note72 != NULL) { g_string_free(note72, TRUE); }
+    if (note72_edited != NULL) { g_string_free(note72_edited, TRUE); }
+    g_free(today_journal_disk);
+    g_free(today_journal_file);
+    g_free(override_journal_file);
+    g_free(plan_disk);
+    g_free(large16_disk);
+    g_free(large72_disk);
+    g_free(welcome_disk);
+    g_free(vault_dir);
+    if (orig_cfg != NULL) { g_setenv("XDG_CONFIG_HOME", orig_cfg, TRUE); } else { g_unsetenv("XDG_CONFIG_HOME"); }
+    if (orig_data != NULL) { g_setenv("XDG_DATA_HOME", orig_data, TRUE); } else { g_unsetenv("XDG_DATA_HOME"); }
+    if (orig_vault != NULL) { g_setenv("BRULION_VAULT_PATH", orig_vault, TRUE); } else { g_unsetenv("BRULION_VAULT_PATH"); }
+    if (orig_mem != NULL) { g_setenv("BRULION_GTK4_MEMORY_SESSION", orig_mem, TRUE); } else { g_unsetenv("BRULION_GTK4_MEMORY_SESSION"); }
+    g_free(orig_cfg);
+    g_free(orig_data);
+    g_free(orig_vault);
+    g_free(orig_mem);
+    g_free(xdg_cfg);
+    g_free(xdg_data);
+    remove_dir_recursive(tmp_root);
+    g_free(tmp_root);
+    return rc;
+}
+
 static void on_e2e_activate(GtkApplication *gtk_app, gpointer user_data) {
     BrulionAppState *app = (BrulionAppState *)user_data;
 
     if (run_disk_persistence_e2e(ADW_APPLICATION(gtk_app)) != 0
         || run_interactive_views_e2e(ADW_APPLICATION(gtk_app)) != 0
         || run_system_date_journal_and_calendar_e2e(ADW_APPLICATION(gtk_app)) != 0
+        || run_tasks_add_and_large_note_e2e(ADW_APPLICATION(gtk_app)) != 0
         || run_host_banner_tcb_e2e(ADW_APPLICATION(gtk_app)) != 0
         || run_inspector_below_headerbar_e2e(ADW_APPLICATION(gtk_app)) != 0
         || run_locale_retranslate_and_quit_guard_e2e(ADW_APPLICATION(gtk_app)) != 0) {
