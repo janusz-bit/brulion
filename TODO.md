@@ -80,17 +80,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
     - Pages: the word count comes about 0.1 s after the text; in a window of 1200×800 with the side
       panel open it takes another line of the toolbar and pushes the text 41 px down. Keeping room for
       it is a choice of look: ask the owner.
-    - Agents (#1058): an approval answered from the phone or the command line stays in the thread's
-      view until the turn ends: no event tells of it.
-    - Agents (#1057): in a thread of another computer the text field loses the keyboard when the
-      first message turns its start into the conversation (`RemoteNewThreadComposer` and
-      `RemoteThreadCanvas` in `web/src/views/AgentsView.tsx`; for the threads here `ThreadCanvas`
-      mended it).
-    - Agents (#1057): a message sent in the moment between an answer's end and the next one of the
-      queue is refused ("A turn is already in progress…") and comes back to the field; it could join
-      the queue.
-    - Agents (#1057): when the app ends in the moment in which a turn ends, the message just taken
-      from the queue can be in neither place (`next_queued` in `src-tauri/src/acp_agents.rs`).
     - Windows (#1057): when the process that draws a window dies while the app asks about a quit, the
       other windows keep the answer "Discard" and do not ask again (`subscribeQuitRequested` in
       `nativeBridge.ts`).
@@ -115,9 +104,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
     - Log: every start says that the previous session "ended without closing", after a proper quit too:
       nothing calls `Logger::end_session` (`rust/crates/brulion-log/src/logger.rs`; its place is
       `cleanup_on_exit` in `src-tauri/src/lib.rs`).
-    - Agents: while an agent takes long to start, the field is empty and the start screen stays, and
-      nothing says that the prompt is on its way (`submitComposerMessage` in
-      `web/src/views/AgentsView.tsx`; a start that fails puts the text back).
     - Forms (#1063): what is typed in a form of the calendar or the habits, in the title of a quick capture
       or in another dialog that asks before it closes (`useDiscardConfirm`) is not asked about at a quit.
   - **Acceptance criteria:** the point taken no longer happens, and its line here goes.
