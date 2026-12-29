@@ -4,6 +4,7 @@
  */
 
 #include "brulion_views.h"
+#include "brulion_block_outliner.h"
 
 #include <inttypes.h>
 #include <math.h>
@@ -100,6 +101,8 @@ static void on_editor_preedit_changed(GtkTextView *tv, const char *preedit, gpoi
     app->editor_ime_preedit_active = (preedit != NULL && preedit[0] != '\0');
 }
 
+static void outliner_schedule_rebuild(BrulionAppState *app);
+
 static void on_editor_buffer_changed(GtkTextBuffer *buf, gpointer user_data) {
     (void)buf;
     BrulionAppState *app = (BrulionAppState *)user_data;
@@ -118,6 +121,9 @@ static void on_editor_buffer_changed(GtkTextBuffer *buf, gpointer user_data) {
         );
         brulion_rpc_result_free(&hold);
         brulion_shell_update_status_bar(app, "Unsaved");
+    }
+    if (app->editor_outliner_mode && !app->outliner_suppress_rebuild && !app->editor_ime_preedit_active) {
+        outliner_schedule_rebuild(app);
     }
 }
 
@@ -1416,10 +1422,1303 @@ static void on_refresh_dest_clicked(GtkButton *btn, gpointer user_data) {
     }
 }
 
+/* ------------------------------------------------------------------------- */
+/* Wave 2: Interactive Block Outliner over single editor_buffer source       */
+/* ------------------------------------------------------------------------- */
+
+static bool outliner_is_collapsed(const BrulionAppState *app, size_t block_idx) {
+    if (app == NULL || app->outliner_collapsed_blocks == NULL) {
+        return false;
+    }
+    for (size_t i = 0u; i < app->outliner_collapsed_count; ++i) {
+        if (app->outliner_collapsed_blocks[i] == block_idx) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void outliner_toggle_collapsed(BrulionAppState *app, size_t block_idx) {
+    if (app == NULL) {
+        return;
+    }
+    for (size_t i = 0u; i < app->outliner_collapsed_count; ++i) {
+        if (app->outliner_collapsed_blocks[i] == block_idx) {
+            app->outliner_collapsed_blocks[i] =
+                app->outliner_collapsed_blocks[app->outliner_collapsed_count - 1u];
+            app->outliner_collapsed_count--;
+            return;
+        }
+    }
+    if (app->outliner_collapsed_count == app->outliner_collapsed_cap) {
+        size_t new_cap = app->outliner_collapsed_cap == 0u ? 16u : app->outliner_collapsed_cap * 2u;
+        size_t *next = (size_t *)realloc(app->outliner_collapsed_blocks, new_cap * sizeof(size_t));
+        if (next == NULL) {
+            return;
+        }
+        app->outliner_collapsed_blocks = next;
+        app->outliner_collapsed_cap = new_cap;
+    }
+    app->outliner_collapsed_blocks[app->outliner_collapsed_count++] = block_idx;
+}
+
+static void outliner_set_error(BrulionAppState *app, const char *msg) {
+    if (app == NULL) {
+        return;
+    }
+    if (msg != NULL && msg[0] != '\0') {
+        (void)snprintf(app->outliner_status_msg, sizeof(app->outliner_status_msg), "%s", msg);
+        if (app->outliner_error_lbl != NULL) {
+            gtk_label_set_text(app->outliner_error_lbl, msg);
+            gtk_widget_set_visible(GTK_WIDGET(app->outliner_error_lbl), TRUE);
+        }
+    } else {
+        app->outliner_status_msg[0] = '\0';
+        if (app->outliner_error_lbl != NULL) {
+            gtk_label_set_text(app->outliner_error_lbl, "");
+            gtk_widget_set_visible(GTK_WIDGET(app->outliner_error_lbl), FALSE);
+        }
+    }
+}
+
+static gboolean outliner_rebuild_idle_cb(gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL) {
+        return G_SOURCE_REMOVE;
+    }
+    app->outliner_rebuild_idle_id = 0u;
+    if (!app->app_locked && app->editor_outliner_mode && !app->editor_ime_preedit_active) {
+        brulion_views_refresh_outliner(app);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static void outliner_schedule_rebuild(BrulionAppState *app) {
+    if (app == NULL || app->outliner_rebuild_idle_id != 0u) {
+        return;
+    }
+    app->outliner_rebuild_idle_id = g_idle_add(outliner_rebuild_idle_cb, app);
+}
+
+static char *outliner_read_editor_text(const BrulionAppState *app) {
+    if (app == NULL || app->editor_buffer == NULL) {
+        return g_strdup("");
+    }
+    GtkTextIter start, end;
+    gtk_text_buffer_get_bounds(app->editor_buffer, &start, &end);
+    return gtk_text_buffer_get_text(app->editor_buffer, &start, &end, FALSE);
+}
+
+static bool outliner_apply_markdown_edit(
+    BrulionAppState *app,
+    const char *new_md,
+    const char *announce_msg,
+    bool persist_immediately
+) {
+    if (app == NULL || new_md == NULL || app->editor_buffer == NULL || app->app_locked) {
+        return false;
+    }
+    if (app->editor_ime_preedit_active) {
+        const char *msg = brulion_gtk_ui_text(
+            app->ctrl.locale,
+            "Finish composing text before reorganizing blocks.",
+            "Zakończ wpisywanie znaku przed zmianą kolejności bloków.",
+            "Zeicheneingabe beenden, bevor Blöcke geändert werden."
+        );
+        outliner_set_error(app, msg);
+        brulion_shell_announce(app, msg, true);
+        return false;
+    }
+
+    if (app->editor_view != NULL) {
+        gtk_text_view_reset_im_context(app->editor_view);
+    }
+    outliner_set_error(app, NULL);
+    app->outliner_suppress_rebuild = true;
+    gtk_text_buffer_set_text(app->editor_buffer, new_md, -1);
+    app->outliner_suppress_rebuild = false;
+
+    /* Ensure dirty state + window hold even when active_page_id matches. */
+    if (app->ctrl.session_open && app->ctrl.active_page_id[0] != '\0' && !app->editor_dirty) {
+        app->editor_dirty = true;
+        BrulionRpcResult hold;
+        (void)brulion_gtk_controller_window_hold(
+            &app->ctrl,
+            "main",
+            "unsaved_note",
+            app->ctrl.active_page_id,
+            &hold
+        );
+        brulion_rpc_result_free(&hold);
+        brulion_shell_update_status_bar(app, "Unsaved");
+    }
+
+    bool ok = true;
+    if (persist_immediately && app->ctrl.session_open && app->ctrl.active_page_id[0] != '\0') {
+        brulion_shell_save_active_note(app);
+        if (app->editor_dirty) {
+            ok = false;
+            outliner_set_error(
+                app,
+                brulion_gtk_ui_text(
+                    app->ctrl.locale,
+                    "Could not persist change to disk. Edits are kept unsaved.",
+                    "Nie udało się zapisać zmiany na dysku. Edycja pozostaje niezapisana.",
+                    "Änderung konnte nicht gespeichert werden. Entwurf bleibt ungespeichert."
+                )
+            );
+        }
+    }
+
+    if (app->editor_outliner_mode) {
+        brulion_views_refresh_outliner(app);
+    }
+    if (ok && announce_msg != NULL && announce_msg[0] != '\0') {
+        brulion_shell_announce(app, announce_msg, false);
+    }
+    return ok;
+}
+
+static char *outliner_format_block_count(const char *locale, size_t count) {
+    if (locale != NULL && strncmp(locale, "pl", 2) == 0) {
+        if (count == 1u) {
+            return g_strdup("1 blok");
+        }
+        size_t mod10 = count % 10u;
+        size_t mod100 = count % 100u;
+        if (mod10 >= 2u && mod10 <= 4u && !(mod100 >= 12u && mod100 <= 14u)) {
+            return g_strdup_printf("%zu bloki", count);
+        }
+        return g_strdup_printf("%zu bloków", count);
+    }
+    if (locale != NULL && strncmp(locale, "de", 2) == 0) {
+        return g_strdup_printf("%zu %s", count, count == 1u ? "Block" : "Blöcke");
+    }
+    return g_strdup_printf("%zu %s", count, count == 1u ? "block" : "blocks");
+}
+
+static char *outliner_spans_to_pango(
+    const BrulionInlineSpan *spans,
+    size_t span_count,
+    bool dark_theme
+) {
+    const char *c_accent = dark_theme ? "#ff7a66" : "#b8461c";
+    const char *c_agent = dark_theme ? "#b9a2ff" : "#5f3fc9";
+    const char *c_info = dark_theme ? "#86b7ff" : "#2a5fc0";
+    const char *c_danger = dark_theme ? "#ff5d7a" : "#c01f43";
+    const char *c_muted = dark_theme ? "#a9a9b1" : "#4c5361";
+    const char *c_code_bg = dark_theme ? "#1c1c20" : "#e9ecf0";
+
+    GString *g = g_string_new("");
+    for (size_t i = 0u; i < span_count; ++i) {
+        const BrulionInlineSpan *sp = &spans[i];
+        char *esc_disp = g_markup_escape_text(sp->display_text != NULL ? sp->display_text : "", -1);
+        switch (sp->kind) {
+        case BRULION_INLINE_BOLD:
+            g_string_append_printf(g, "<b>%s</b>", esc_disp);
+            break;
+        case BRULION_INLINE_ITALIC:
+            g_string_append_printf(g, "<i>%s</i>", esc_disp);
+            break;
+        case BRULION_INLINE_CODE:
+            g_string_append_printf(g, "<tt><span background=\"%s\"> %s </span></tt>", c_code_bg, esc_disp);
+            break;
+        case BRULION_INLINE_WIKILINK:
+            g_string_append_printf(g, "<span underline=\"single\" foreground=\"%s\">[[%s]]</span>", c_accent, esc_disp);
+            break;
+        case BRULION_INLINE_TAG:
+            g_string_append_printf(g, "<span weight=\"semibold\" foreground=\"%s\">%s</span>", c_agent, esc_disp);
+            break;
+        case BRULION_INLINE_LINK:
+            if (sp->is_safe_url) {
+                g_string_append_printf(g, "<span underline=\"single\" foreground=\"%s\">%s</span>", c_info, esc_disp);
+            } else {
+                g_string_append_printf(g, "<span strikethrough=\"true\" foreground=\"%s\">%s</span>", c_danger, esc_disp);
+            }
+            break;
+        case BRULION_INLINE_BLOCK_REF:
+            g_string_append_printf(g, "<span foreground=\"%s\">%s</span>", c_muted, esc_disp);
+            break;
+        case BRULION_INLINE_TEXT:
+        default:
+            g_string_append(g, esc_disp);
+            break;
+        }
+        g_free(esc_disp);
+    }
+    return g_string_free(g, FALSE);
+}
+
+static size_t outliner_widget_block_idx(GtkWidget *w) {
+    return (size_t)GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(w), "brulion-block-index"));
+}
+
+static void outliner_set_widget_block_idx(GtkWidget *w, size_t idx) {
+    g_object_set_data(G_OBJECT(w), "brulion-block-index", GSIZE_TO_POINTER(idx));
+}
+
+static void outliner_trigger_search(BrulionAppState *app, const char *query) {
+    if (app == NULL || query == NULL || query[0] == '\0') {
+        return;
+    }
+    (void)brulion_shell_navigate(app, "search");
+    if (app->main_search_entry != NULL) {
+        gtk_editable_set_text(GTK_EDITABLE(app->main_search_entry), query);
+        brulion_views_refresh_knowledge_dest(app, "search");
+    }
+    char *msg = g_strdup_printf(
+        brulion_gtk_ui_text(
+            app->ctrl.locale,
+            "Filtering vault for %s",
+            "Filtrowanie skarbca dla %s",
+            "Tresor wird nach %s gefiltert"
+        ),
+        query
+    );
+    brulion_shell_announce(app, msg, false);
+    g_free(msg);
+}
+
+static void on_outliner_wikilink_clicked(GtkButton *btn, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    const char *raw_target = (const char *)g_object_get_data(G_OBJECT(btn), "brulion-wikilink-target");
+    if (app == NULL || app->app_locked || raw_target == NULL) {
+        return;
+    }
+    char *norm = brulion_outliner_normalize_wikilink_path(raw_target);
+    if (norm == NULL) {
+        const char *msg = brulion_gtk_ui_text(
+            app->ctrl.locale,
+            "Blocked unsafe wikilink path outside vault.",
+            "Zablokowano niebezpieczny odnośnik poza skarbcem.",
+            "Unsicherer Wikilink-Pfad außerhalb des Tresors blockiert."
+        );
+        outliner_set_error(app, msg);
+        brulion_shell_announce(app, msg, true);
+        return;
+    }
+
+    BrulionRpcResult tree;
+    char *resolved = NULL;
+    if (brulion_gtk_controller_tree_list(&app->ctrl, &tree) == BRULION_BLOOD_STATUS_OK && tree.json != NULL) {
+        BrulionJsonValue *root = brulion_json_parse(tree.json);
+        const BrulionJsonValue *pages_arr = brulion_json_get(root, "pages");
+        if (pages_arr != NULL && pages_arr->kind == BRULION_JSON_ARRAY && pages_arr->u.arr.len > 0u) {
+            const char **list = (const char **)g_new0(const char *, pages_arr->u.arr.len);
+            size_t count = 0u;
+            for (size_t i = 0u; i < pages_arr->u.arr.len; ++i) {
+                const char *p = brulion_json_as_string(pages_arr->u.arr.items[i], NULL);
+                if (p != NULL && p[0] != '\0') {
+                    list[count++] = p;
+                }
+            }
+            resolved = brulion_outliner_resolve_wikilink_page(raw_target, list, count);
+            g_free(list);
+        }
+        brulion_json_free(root);
+    }
+    brulion_rpc_result_free(&tree);
+    free(norm);
+
+    if (resolved != NULL) {
+        outliner_set_error(app, NULL);
+        bool opened = brulion_shell_open_page(app, resolved);
+        if (!opened) {
+            outliner_set_error(
+                app,
+                brulion_gtk_ui_text(
+                    app->ctrl.locale,
+                    "Failed to open linked note.",
+                    "Nie udało się otworzyć powiązanej notatki.",
+                    "Verknüpfte Notiz konnte nicht geöffnet werden."
+                )
+            );
+        }
+        free(resolved);
+    } else {
+        char *msg = g_strdup_printf(
+            brulion_gtk_ui_text(
+                app->ctrl.locale,
+                "Linked note not found: %s",
+                "Nie znaleziono powiązanej notatki: %s",
+                "Verknüpfte Notiz nicht gefunden: %s"
+            ),
+            raw_target
+        );
+        outliner_set_error(app, msg);
+        brulion_shell_announce(app, msg, true);
+        g_free(msg);
+    }
+}
+
+static void on_outliner_tag_clicked(GtkButton *btn, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    const char *tag = (const char *)g_object_get_data(G_OBJECT(btn), "brulion-tag-name");
+    if (app == NULL || app->app_locked || tag == NULL || tag[0] == '\0') {
+        return;
+    }
+    outliner_set_error(app, NULL);
+    outliner_trigger_search(app, tag);
+}
+
+static void on_outliner_block_ref_clicked(GtkButton *btn, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    const char *ref_id = (const char *)g_object_get_data(G_OBJECT(btn), "brulion-block-ref");
+    if (app == NULL || app->app_locked || ref_id == NULL || ref_id[0] == '\0') {
+        return;
+    }
+    outliner_set_error(app, NULL);
+    outliner_trigger_search(app, ref_id);
+}
+
+static void on_outliner_link_clicked(GtkButton *btn, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    const char *url = (const char *)g_object_get_data(G_OBJECT(btn), "brulion-link-url");
+    if (app == NULL || app->app_locked || url == NULL) {
+        return;
+    }
+    if (!brulion_outliner_is_safe_url(url)) {
+        const char *msg = brulion_gtk_ui_text(
+            app->ctrl.locale,
+            "Blocked unsafe URL scheme.",
+            "Zablokowano niebezpieczny schemat URL.",
+            "Unsicheres URL-Schema blockiert."
+        );
+        outliner_set_error(app, msg);
+        brulion_shell_announce(app, msg, true);
+        return;
+    }
+    if (brulion_gtk_controller_rust_host_effect_available(&app->ctrl)) {
+        char *esc = brulion_gtk_json_escape(url);
+        char *payload = g_strdup_printf("{\"url\":\"%s\"}", esc != NULL ? esc : "");
+        BrulionRpcResult res;
+        uint32_t st = brulion_gtk_controller_host_effect(&app->ctrl, "open_url", payload, &res);
+        g_free(payload);
+        free(esc);
+        if (st == BRULION_BLOOD_STATUS_OK && !res.is_rpc_error) {
+            outliner_set_error(app, NULL);
+            brulion_shell_announce(
+                app,
+                brulion_gtk_ui_text(
+                    app->ctrl.locale,
+                    "Opened external link.",
+                    "Otwarto odnośnik zewnętrzny.",
+                    "Externer Link geöffnet."
+                ),
+                false
+            );
+            brulion_rpc_result_free(&res);
+            return;
+        }
+        brulion_rpc_result_free(&res);
+    }
+    char *msg = g_strdup_printf(
+        brulion_gtk_ui_text(
+            app->ctrl.locale,
+            "Safe external link verified: %s",
+            "Zweryfikowano bezpieczny odnośnik: %s",
+            "Sicherer externer Link geprüft: %s"
+        ),
+        url
+    );
+    outliner_set_error(app, msg);
+    brulion_shell_announce(app, msg, false);
+    g_free(msg);
+}
+
+static void on_outliner_fold_clicked(GtkButton *btn, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || app->app_locked) {
+        return;
+    }
+    size_t idx = outliner_widget_block_idx(GTK_WIDGET(btn));
+    outliner_toggle_collapsed(app, idx);
+    brulion_views_refresh_outliner(app);
+    brulion_shell_announce(
+        app,
+        outliner_is_collapsed(app, idx)
+            ? brulion_gtk_ui_text(app->ctrl.locale, "Block folded", "Blok zwinięty", "Block eingeklappt")
+            : brulion_gtk_ui_text(app->ctrl.locale, "Block unfolded", "Blok rozwinięty", "Block ausgeklappt"),
+        false
+    );
+}
+
+static void on_outliner_task_toggled(GtkCheckButton *btn, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || app->app_locked || app->outliner_suppress_toggle) {
+        return;
+    }
+    size_t idx = outliner_widget_block_idx(GTK_WIDGET(btn));
+    char *src = outliner_read_editor_text(app);
+    char *next_md = NULL;
+    bool changed = brulion_outliner_toggle_task(src, idx, &next_md);
+    g_free(src);
+    if (!changed || next_md == NULL) {
+        free(next_md);
+        return;
+    }
+    bool ok = outliner_apply_markdown_edit(
+        app,
+        next_md,
+        brulion_gtk_ui_text(app->ctrl.locale, "Task updated", "Zadanie zaktualizowane", "Aufgabe aktualisiert"),
+        true
+    );
+    if (!ok && app->editor_ime_preedit_active) {
+        app->outliner_suppress_toggle = true;
+        gtk_check_button_set_active(btn, !gtk_check_button_get_active(btn));
+        app->outliner_suppress_toggle = false;
+    }
+    free(next_md);
+}
+
+static void on_outliner_indent_clicked(GtkButton *btn, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || app->app_locked) {
+        return;
+    }
+    size_t idx = outliner_widget_block_idx(GTK_WIDGET(btn));
+    int delta = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(btn), "brulion-indent-delta"));
+    char *src = outliner_read_editor_text(app);
+    char *next_md = NULL;
+    bool changed = brulion_outliner_indent_block(src, idx, delta, &next_md);
+    g_free(src);
+    if (!changed || next_md == NULL) {
+        free(next_md);
+        return;
+    }
+    (void)outliner_apply_markdown_edit(
+        app,
+        next_md,
+        delta > 0
+            ? brulion_gtk_ui_text(app->ctrl.locale, "Block indented", "Zwiększono wcięcie bloku", "Block eingerückt")
+            : brulion_gtk_ui_text(app->ctrl.locale, "Block outdented", "Zmniejszono wcięcie bloku", "Block ausgerückt"),
+        false
+    );
+    free(next_md);
+}
+
+static void on_outliner_move_clicked(GtkButton *btn, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || app->app_locked) {
+        return;
+    }
+    size_t idx = outliner_widget_block_idx(GTK_WIDGET(btn));
+    int dir = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(btn), "brulion-move-dir"));
+    char *src = outliner_read_editor_text(app);
+    char *next_md = NULL;
+    bool changed = brulion_outliner_move_block(src, idx, dir, &next_md);
+    g_free(src);
+    if (!changed || next_md == NULL) {
+        free(next_md);
+        outliner_set_error(
+            app,
+            brulion_gtk_ui_text(
+                app->ctrl.locale,
+                "Cannot move block across document boundary or YAML frontmatter.",
+                "Nie można przenieść bloku poza granice dokumentu lub przed nagłówek YAML.",
+                "Block kann nicht über Dokumentgrenze oder YAML-Header verschoben werden."
+            )
+        );
+        return;
+    }
+    if (app->outliner_editing_idx == idx) {
+        app->outliner_editing_idx = (dir < 0) ? (idx - 1u) : (idx + 1u);
+    }
+    (void)outliner_apply_markdown_edit(
+        app,
+        next_md,
+        dir < 0
+            ? brulion_gtk_ui_text(app->ctrl.locale, "Block moved up", "Przeniesiono blok w górę", "Block nach oben verschoben")
+            : brulion_gtk_ui_text(app->ctrl.locale, "Block moved down", "Przeniesiono blok w dół", "Block nach unten verschoben"),
+        false
+    );
+    free(next_md);
+}
+
+static void on_outliner_edit_clicked(GtkButton *btn, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || app->app_locked) {
+        return;
+    }
+    app->outliner_editing_idx = outliner_widget_block_idx(GTK_WIDGET(btn));
+    outliner_set_error(app, NULL);
+    brulion_views_refresh_outliner(app);
+}
+
+static void outliner_commit_edit_entry(BrulionAppState *app, size_t idx, GtkEntry *entry) {
+    if (app == NULL || entry == NULL || app->app_locked) {
+        return;
+    }
+    const char *text = gtk_editable_get_text(GTK_EDITABLE(entry));
+    char *src = outliner_read_editor_text(app);
+    char *next_md = NULL;
+    bool ok = brulion_outliner_update_block_content(src, idx, text != NULL ? text : "", &next_md);
+    g_free(src);
+    if (!ok || next_md == NULL) {
+        free(next_md);
+        outliner_set_error(
+            app,
+            brulion_gtk_ui_text(
+                app->ctrl.locale,
+                "Could not update block text.",
+                "Nie udało się zaktualizować treści bloku.",
+                "Blocktext konnte nicht aktualisiert werden."
+            )
+        );
+        return;
+    }
+    app->outliner_editing_idx = SIZE_MAX;
+    (void)outliner_apply_markdown_edit(
+        app,
+        next_md,
+        brulion_gtk_ui_text(app->ctrl.locale, "Block updated", "Blok zaktualizowany", "Block aktualisiert"),
+        false
+    );
+    free(next_md);
+}
+
+static void on_outliner_edit_entry_activate(GtkEntry *entry, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL) {
+        return;
+    }
+    outliner_commit_edit_entry(app, outliner_widget_block_idx(GTK_WIDGET(entry)), entry);
+}
+
+static void on_outliner_edit_save_clicked(GtkButton *btn, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    GtkEntry *entry = (GtkEntry *)g_object_get_data(G_OBJECT(btn), "brulion-edit-entry");
+    if (app == NULL || entry == NULL) {
+        return;
+    }
+    outliner_commit_edit_entry(app, outliner_widget_block_idx(GTK_WIDGET(btn)), entry);
+}
+
+static void on_outliner_edit_cancel_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL) {
+        return;
+    }
+    app->outliner_editing_idx = SIZE_MAX;
+    brulion_views_refresh_outliner(app);
+}
+
+static gboolean on_outliner_edit_key_pressed(
+    GtkEventControllerKey *ctrl,
+    guint keyval,
+    guint keycode,
+    GdkModifierType state,
+    gpointer user_data
+) {
+    (void)ctrl;
+    (void)keycode;
+    (void)state;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app != NULL && keyval == GDK_KEY_Escape) {
+        app->outliner_editing_idx = SIZE_MAX;
+        brulion_views_refresh_outliner(app);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void on_outliner_insert_clicked(GtkButton *btn, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || app->app_locked) {
+        return;
+    }
+    size_t idx = outliner_widget_block_idx(GTK_WIDGET(btn));
+    char *src = outliner_read_editor_text(app);
+    char *next_md = NULL;
+    bool ok = brulion_outliner_insert_block_below(src, idx, "", &next_md);
+    bool was_empty = (src == NULL || src[0] == '\0');
+    g_free(src);
+    if (!ok || next_md == NULL) {
+        free(next_md);
+        return;
+    }
+    app->outliner_editing_idx = was_empty ? 0u : (idx + 1u);
+    (void)outliner_apply_markdown_edit(
+        app,
+        next_md,
+        brulion_gtk_ui_text(app->ctrl.locale, "Block inserted", "Dodano nowy blok", "Neuer Block eingefügt"),
+        false
+    );
+    free(next_md);
+}
+
+static void on_outliner_delete_clicked(GtkButton *btn, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || app->app_locked) {
+        return;
+    }
+    size_t idx = outliner_widget_block_idx(GTK_WIDGET(btn));
+    char *src = outliner_read_editor_text(app);
+    char *next_md = NULL;
+    bool ok = brulion_outliner_delete_block(src, idx, &next_md);
+    g_free(src);
+    if (!ok || next_md == NULL) {
+        free(next_md);
+        outliner_set_error(
+            app,
+            brulion_gtk_ui_text(
+                app->ctrl.locale,
+                "YAML frontmatter cannot be deleted from the outliner.",
+                "Nagłówka YAML nie można usunąć z konspektu.",
+                "YAML-Header kann nicht aus der Gliederung gelöscht werden."
+            )
+        );
+        return;
+    }
+    app->outliner_editing_idx = SIZE_MAX;
+    app->outliner_collapsed_count = 0u;
+    (void)outliner_apply_markdown_edit(
+        app,
+        next_md,
+        brulion_gtk_ui_text(app->ctrl.locale, "Block deleted", "Blok usunięty", "Block gelöscht"),
+        false
+    );
+    free(next_md);
+}
+
+static void on_outliner_add_root_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || app->app_locked) {
+        return;
+    }
+    char *src = outliner_read_editor_text(app);
+    BrulionParsedDocument *doc = brulion_doc_parse(src);
+    size_t target_idx = (doc != NULL && doc->block_count > 0u) ? (doc->block_count - 1u) : 0u;
+    bool was_empty = (doc == NULL || doc->block_count == 0u);
+    brulion_doc_free(doc);
+    char *next_md = NULL;
+    bool ok = brulion_outliner_insert_block_below(src, target_idx, "", &next_md);
+    g_free(src);
+    if (!ok || next_md == NULL) {
+        free(next_md);
+        return;
+    }
+    if (!app->editor_outliner_mode) {
+        brulion_views_set_editor_outliner_mode(app, true);
+    }
+    app->outliner_editing_idx = was_empty ? 0u : (target_idx + 1u);
+    (void)outliner_apply_markdown_edit(
+        app,
+        next_md,
+        brulion_gtk_ui_text(app->ctrl.locale, "Block added", "Dodano blok", "Block hinzugefügt"),
+        false
+    );
+    free(next_md);
+}
+
+static void on_editor_mode_toggle(GtkToggleButton *btn, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || app->outliner_suppress_toggle) {
+        return;
+    }
+    bool want_outliner = (btn == app->editor_outliner_toggle_btn);
+    if (!gtk_toggle_button_get_active(btn)) {
+        /* Radio-style guard: keep one mode always active. */
+        app->outliner_suppress_toggle = true;
+        gtk_toggle_button_set_active(btn, TRUE);
+        app->outliner_suppress_toggle = false;
+        return;
+    }
+    brulion_views_set_editor_outliner_mode(app, want_outliner);
+}
+
+void brulion_views_clear_outliner_state(BrulionAppState *app) {
+    if (app == NULL) {
+        return;
+    }
+    if (app->outliner_rebuild_idle_id != 0u) {
+        g_source_remove(app->outliner_rebuild_idle_id);
+        app->outliner_rebuild_idle_id = 0u;
+    }
+    free(app->outliner_collapsed_blocks);
+    app->outliner_collapsed_blocks = NULL;
+    app->outliner_collapsed_count = 0u;
+    app->outliner_collapsed_cap = 0u;
+    app->outliner_editing_idx = SIZE_MAX;
+    app->outliner_last_page_id[0] = '\0';
+    outliner_set_error(app, NULL);
+    if (app->outliner_list_box != NULL) {
+        brulion_view_clear_box(app->outliner_list_box);
+    }
+    if (app->editor_outliner_count_lbl != NULL) {
+        char *cnt = outliner_format_block_count(app->ctrl.locale, 0u);
+        gtk_label_set_text(app->editor_outliner_count_lbl, cnt);
+        g_free(cnt);
+    }
+}
+
+void brulion_views_set_editor_outliner_mode(BrulionAppState *app, bool outliner_mode) {
+    if (app == NULL) {
+        return;
+    }
+    app->editor_outliner_mode = outliner_mode;
+    app->outliner_suppress_toggle = true;
+    if (app->editor_outliner_toggle_btn != NULL) {
+        gtk_toggle_button_set_active(app->editor_outliner_toggle_btn, outliner_mode);
+        brulion_shell_set_a11y_pressed(GTK_WIDGET(app->editor_outliner_toggle_btn), outliner_mode);
+    }
+    if (app->editor_source_toggle_btn != NULL) {
+        gtk_toggle_button_set_active(app->editor_source_toggle_btn, !outliner_mode);
+        brulion_shell_set_a11y_pressed(GTK_WIDGET(app->editor_source_toggle_btn), !outliner_mode);
+    }
+    app->outliner_suppress_toggle = false;
+
+    if (app->editor_mode_stack != NULL) {
+        gtk_stack_set_visible_child_name(app->editor_mode_stack, outliner_mode ? "outliner" : "source");
+    }
+    if (outliner_mode) {
+        brulion_views_refresh_outliner(app);
+    } else {
+        app->outliner_editing_idx = SIZE_MAX;
+        outliner_set_error(app, NULL);
+    }
+    brulion_shell_announce(
+        app,
+        outliner_mode
+            ? brulion_gtk_ui_text(app->ctrl.locale, "Outliner view active", "Tryb konspektu aktywny", "Gliederungsansicht aktiv")
+            : brulion_gtk_ui_text(app->ctrl.locale, "Source view active", "Tryb źródłowy aktywny", "Quelltextansicht aktiv"),
+        false
+    );
+}
+
+static GtkWidget *outliner_make_action_btn(
+    const char *glyph,
+    const char *a11y_label,
+    const char *tooltip,
+    size_t block_idx,
+    GCallback cb,
+    BrulionAppState *app
+) {
+    GtkWidget *btn = gtk_button_new_with_label(glyph);
+    gtk_widget_add_css_class(btn, "flat");
+    gtk_widget_add_css_class(btn, "brulion-outliner-btn");
+    gtk_widget_set_tooltip_text(btn, tooltip);
+    brulion_shell_set_a11y(btn, a11y_label, tooltip);
+    outliner_set_widget_block_idx(btn, block_idx);
+    g_signal_connect(btn, "clicked", cb, app);
+    return btn;
+}
+
+void brulion_views_refresh_outliner(BrulionAppState *app) {
+    if (app == NULL || app->outliner_list_box == NULL) {
+        return;
+    }
+    if (app->app_locked) {
+        brulion_views_clear_outliner_state(app);
+        return;
+    }
+    if (strcmp(app->outliner_last_page_id, app->ctrl.active_page_id) != 0) {
+        app->outliner_collapsed_count = 0u;
+        app->outliner_editing_idx = SIZE_MAX;
+        (void)snprintf(app->outliner_last_page_id, sizeof(app->outliner_last_page_id), "%s", app->ctrl.active_page_id);
+        outliner_set_error(app, NULL);
+    }
+
+    const char *loc = app->ctrl.locale;
+    char *src = outliner_read_editor_text(app);
+    BrulionParsedDocument *doc = brulion_doc_parse(src);
+    g_free(src);
+
+    brulion_view_clear_box(app->outliner_list_box);
+
+    if (doc == NULL) {
+        return;
+    }
+
+    if (app->editor_outliner_count_lbl != NULL) {
+        char *cnt = outliner_format_block_count(loc, doc->block_count);
+        gtk_label_set_text(app->editor_outliner_count_lbl, cnt);
+        g_free(cnt);
+    }
+
+    if (doc->block_count == 0u) {
+        GtkWidget *empty_lbl = gtk_label_new(
+            brulion_gtk_ui_text(
+                loc,
+                "Empty note. Use Add block or switch to Source to start writing.",
+                "Pusta notatka. Użyj przycisku Dodaj blok lub przełącz na Źródło.",
+                "Leere Notiz. Nutze Block hinzufügen oder wechsle zum Quelltext."
+            )
+        );
+        gtk_widget_add_css_class(empty_lbl, "brulion-muted");
+        gtk_label_set_wrap(GTK_LABEL(empty_lbl), TRUE);
+        gtk_label_set_xalign(GTK_LABEL(empty_lbl), 0.0f);
+        gtk_widget_set_margin_top(empty_lbl, 12);
+        gtk_widget_set_margin_bottom(empty_lbl, 12);
+        gtk_box_append(GTK_BOX(app->outliner_list_box), empty_lbl);
+        brulion_doc_free(doc);
+        return;
+    }
+
+    bool *hidden = (bool *)g_new0(bool, doc->block_count);
+    brulion_doc_compute_hidden_mask(
+        doc,
+        app->outliner_collapsed_blocks,
+        app->outliner_collapsed_count,
+        hidden
+    );
+    size_t first_body = brulion_doc_first_body_index(doc);
+
+    app->outliner_suppress_toggle = true;
+    for (size_t i = 0u; i < doc->block_count; ++i) {
+        if (hidden[i]) {
+            continue;
+        }
+        const BrulionBlockNode *b = &doc->blocks[i];
+        bool collapsed = outliner_is_collapsed(app, i);
+
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+        gtk_widget_add_css_class(row, "brulion-outliner-row");
+        outliner_set_widget_block_idx(row, i);
+        g_object_set_data(G_OBJECT(row), "brulion-block-kind", GINT_TO_POINTER((int)b->kind));
+
+        if (b->kind == BRULION_BLOCK_HEADING) {
+            gtk_widget_add_css_class(row, "is-heading");
+        } else if (b->kind == BRULION_BLOCK_FRONTMATTER) {
+            gtk_widget_add_css_class(row, "is-frontmatter");
+        } else if (b->kind == BRULION_BLOCK_CALLOUT) {
+            gtk_widget_add_css_class(row, "is-callout");
+        } else if (b->kind == BRULION_BLOCK_CODE_FENCE) {
+            gtk_widget_add_css_class(row, "is-code");
+        } else if (b->kind == BRULION_BLOCK_MATH) {
+            gtk_widget_add_css_class(row, "is-math");
+        } else if (b->kind == BRULION_BLOCK_TABLE) {
+            gtk_widget_add_css_class(row, "is-table");
+        } else if (b->kind == BRULION_BLOCK_TASK && b->is_checked) {
+            gtk_widget_add_css_class(row, "is-task-done");
+        } else if (b->kind == BRULION_BLOCK_BLANK) {
+            gtk_widget_add_css_class(row, "is-blank");
+        }
+
+        int visual_indent = b->indent_level;
+        if (visual_indent > 6) {
+            visual_indent = 6;
+        }
+        if (visual_indent > 0) {
+            gtk_widget_set_margin_start(row, visual_indent * 14);
+        }
+
+        if (b->kind == BRULION_BLOCK_BLANK) {
+            gtk_widget_set_size_request(row, -1, 8);
+            gtk_box_append(GTK_BOX(app->outliner_list_box), row);
+            continue;
+        }
+
+        GtkWidget *main_line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        gtk_widget_set_hexpand(main_line, TRUE);
+
+        /* Fold button for foldable blocks */
+        if (brulion_block_is_foldable(b)) {
+            const char *f_lbl = collapsed
+                ? brulion_gtk_ui_text(loc, "Unfold block", "Rozwiń blok", "Block ausklappen")
+                : brulion_gtk_ui_text(loc, "Fold block", "Zwiń blok", "Block einklappen");
+            GtkWidget *fold_btn = outliner_make_action_btn(
+                collapsed ? "▸" : "▾",
+                f_lbl,
+                f_lbl,
+                i,
+                G_CALLBACK(on_outliner_fold_clicked),
+                app
+            );
+            gtk_widget_set_valign(fold_btn, GTK_ALIGN_START);
+            brulion_shell_set_a11y_expanded(fold_btn, !collapsed);
+            g_object_set_data(G_OBJECT(fold_btn), "brulion-block-action", (gpointer)"fold");
+            gtk_box_append(GTK_BOX(main_line), fold_btn);
+        }
+
+        /* Task checkbox OR kind glyph */
+        if (b->kind == BRULION_BLOCK_TASK) {
+            GtkWidget *chk = gtk_check_button_new();
+            gtk_check_button_set_active(GTK_CHECK_BUTTON(chk), b->is_checked);
+            gtk_widget_set_valign(chk, GTK_ALIGN_START);
+            char *chk_lbl = g_strdup_printf(
+                brulion_gtk_ui_text(
+                    loc,
+                    "Toggle task: %s",
+                    "Przełącz zadanie: %s",
+                    "Aufgabe umschalten: %s"
+                ),
+                b->content != NULL && b->content[0] != '\0' ? b->content : "..."
+            );
+            brulion_shell_set_a11y(chk, chk_lbl, chk_lbl);
+            g_free(chk_lbl);
+            outliner_set_widget_block_idx(chk, i);
+            g_object_set_data(G_OBJECT(chk), "brulion-block-action", (gpointer)"task");
+            g_signal_connect(chk, "toggled", G_CALLBACK(on_outliner_task_toggled), app);
+            gtk_box_append(GTK_BOX(main_line), chk);
+        } else {
+            GtkWidget *glyph = gtk_label_new(brulion_block_kind_glyph(b));
+            gtk_widget_add_css_class(glyph, "brulion-outliner-glyph");
+            gtk_widget_set_valign(glyph, GTK_ALIGN_START);
+            gtk_box_append(GTK_BOX(main_line), glyph);
+        }
+
+        GtkWidget *body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+        gtk_widget_set_hexpand(body, TRUE);
+
+        if (app->outliner_editing_idx == i && brulion_block_is_editable_single_line(b)) {
+            GtkWidget *edit_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+            GtkEntry *entry = GTK_ENTRY(gtk_entry_new());
+            gtk_editable_set_text(GTK_EDITABLE(entry), b->content != NULL ? b->content : "");
+            gtk_widget_set_hexpand(GTK_WIDGET(entry), TRUE);
+            brulion_shell_configure_editable_ime(
+                GTK_WIDGET(entry),
+                GTK_INPUT_PURPOSE_FREE_FORM,
+                (GtkInputHints)(GTK_INPUT_HINT_SPELLCHECK | GTK_INPUT_HINT_WORD_COMPLETION)
+            );
+            const char *e_lbl = brulion_gtk_ui_text(
+                loc,
+                "Edit block text",
+                "Edytuj treść bloku",
+                "Blocktext bearbeiten"
+            );
+            brulion_shell_set_a11y(GTK_WIDGET(entry), e_lbl, e_lbl);
+            outliner_set_widget_block_idx(GTK_WIDGET(entry), i);
+            g_signal_connect(entry, "activate", G_CALLBACK(on_outliner_edit_entry_activate), app);
+
+            GtkEventController *key_ctrl = gtk_event_controller_key_new();
+            g_signal_connect(key_ctrl, "key-pressed", G_CALLBACK(on_outliner_edit_key_pressed), app);
+            gtk_widget_add_controller(GTK_WIDGET(entry), key_ctrl);
+
+            const char *s_lbl = brulion_gtk_ui_text(loc, "Save block", "Zapisz blok", "Block speichern");
+            GtkWidget *save_btn = outliner_make_action_btn("✓", s_lbl, s_lbl, i, G_CALLBACK(on_outliner_edit_save_clicked), app);
+            g_object_set_data(G_OBJECT(save_btn), "brulion-edit-entry", entry);
+            g_object_set_data(G_OBJECT(save_btn), "brulion-block-action", (gpointer)"save-edit");
+
+            const char *c_lbl = brulion_gtk_ui_text(loc, "Cancel edit", "Anuluj edycję", "Bearbeitung abbrechen");
+            GtkWidget *cancel_btn = outliner_make_action_btn("✕", c_lbl, c_lbl, i, G_CALLBACK(on_outliner_edit_cancel_clicked), app);
+            g_object_set_data(G_OBJECT(cancel_btn), "brulion-block-action", (gpointer)"cancel-edit");
+
+            gtk_box_append(GTK_BOX(edit_box), GTK_WIDGET(entry));
+            gtk_box_append(GTK_BOX(edit_box), save_btn);
+            gtk_box_append(GTK_BOX(edit_box), cancel_btn);
+            gtk_box_append(GTK_BOX(body), edit_box);
+        } else if (b->kind == BRULION_BLOCK_FRONTMATTER) {
+            GtkWidget *hdr = gtk_label_new(
+                brulion_gtk_ui_text(
+                    loc,
+                    "YAML frontmatter (anchored)",
+                    "Nagłówek YAML (zakotwiczony)",
+                    "YAML-Header (verankert)"
+                )
+            );
+            gtk_widget_add_css_class(hdr, "brulion-muted");
+            gtk_label_set_xalign(GTK_LABEL(hdr), 0.0f);
+            gtk_label_set_wrap(GTK_LABEL(hdr), TRUE);
+            gtk_box_append(GTK_BOX(body), hdr);
+            if (!collapsed && b->content != NULL && b->content[0] != '\0') {
+                GtkWidget *pre = gtk_label_new(b->content);
+                gtk_widget_add_css_class(pre, "brulion-mono");
+                gtk_label_set_xalign(GTK_LABEL(pre), 0.0f);
+                gtk_label_set_wrap(GTK_LABEL(pre), TRUE);
+                gtk_label_set_wrap_mode(GTK_LABEL(pre), PANGO_WRAP_WORD_CHAR);
+                gtk_box_append(GTK_BOX(body), pre);
+            }
+        } else if (b->kind == BRULION_BLOCK_CODE_FENCE) {
+            char *hdr_txt = g_strdup_printf(
+                "%s%s%s",
+                brulion_gtk_ui_text(loc, "Code", "Kod", "Code"),
+                (b->marker != NULL && b->marker[0] != '\0') ? " · " : "",
+                (b->marker != NULL && b->marker[0] != '\0') ? b->marker : ""
+            );
+            GtkWidget *hdr = gtk_label_new(hdr_txt);
+            g_free(hdr_txt);
+            gtk_widget_add_css_class(hdr, "brulion-muted");
+            gtk_label_set_xalign(GTK_LABEL(hdr), 0.0f);
+            gtk_box_append(GTK_BOX(body), hdr);
+            if (!collapsed) {
+                GtkWidget *pre = gtk_label_new(b->content != NULL ? b->content : "");
+                gtk_widget_add_css_class(pre, "brulion-mono");
+                gtk_label_set_xalign(GTK_LABEL(pre), 0.0f);
+                gtk_label_set_wrap(GTK_LABEL(pre), TRUE);
+                gtk_label_set_wrap_mode(GTK_LABEL(pre), PANGO_WRAP_WORD_CHAR);
+                gtk_box_append(GTK_BOX(body), pre);
+            }
+        } else if (b->kind == BRULION_BLOCK_MATH) {
+            GtkWidget *hdr = gtk_label_new(brulion_gtk_ui_text(loc, "Math block", "Blok wzoru", "Matheblock"));
+            gtk_widget_add_css_class(hdr, "brulion-muted");
+            gtk_label_set_xalign(GTK_LABEL(hdr), 0.0f);
+            gtk_box_append(GTK_BOX(body), hdr);
+            if (!collapsed) {
+                GtkWidget *pre = gtk_label_new(b->content != NULL ? b->content : "");
+                gtk_widget_add_css_class(pre, "brulion-mono");
+                gtk_label_set_xalign(GTK_LABEL(pre), 0.0f);
+                gtk_label_set_wrap(GTK_LABEL(pre), TRUE);
+                gtk_label_set_wrap_mode(GTK_LABEL(pre), PANGO_WRAP_WORD_CHAR);
+                gtk_box_append(GTK_BOX(body), pre);
+            }
+        } else if (b->kind == BRULION_BLOCK_TABLE) {
+            GtkWidget *hdr = gtk_label_new(brulion_gtk_ui_text(loc, "Table", "Tabela", "Tabelle"));
+            gtk_widget_add_css_class(hdr, "brulion-muted");
+            gtk_label_set_xalign(GTK_LABEL(hdr), 0.0f);
+            gtk_box_append(GTK_BOX(body), hdr);
+            if (!collapsed) {
+                GtkWidget *pre = gtk_label_new(b->content != NULL ? b->content : "");
+                gtk_widget_add_css_class(pre, "brulion-mono");
+                gtk_label_set_xalign(GTK_LABEL(pre), 0.0f);
+                gtk_label_set_wrap(GTK_LABEL(pre), TRUE);
+                gtk_label_set_wrap_mode(GTK_LABEL(pre), PANGO_WRAP_WORD_CHAR);
+                gtk_box_append(GTK_BOX(body), pre);
+            }
+        } else if (b->kind == BRULION_BLOCK_HORIZONTAL_RULE) {
+            GtkWidget *sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+            gtk_widget_set_margin_top(sep, 6);
+            gtk_widget_set_margin_bottom(sep, 6);
+            gtk_box_append(GTK_BOX(body), sep);
+        } else if (b->kind == BRULION_BLOCK_CALLOUT && collapsed) {
+            char *hdr_txt = g_strdup_printf(
+                "%s · %s",
+                brulion_gtk_ui_text(loc, "Callout", "Ramka", "Hinweis"),
+                b->marker != NULL ? b->marker : ""
+            );
+            GtkWidget *hdr = gtk_label_new(hdr_txt);
+            g_free(hdr_txt);
+            gtk_widget_add_css_class(hdr, "brulion-muted");
+            gtk_label_set_xalign(GTK_LABEL(hdr), 0.0f);
+            gtk_box_append(GTK_BOX(body), hdr);
+        } else {
+            char *markup = outliner_spans_to_pango(b->spans, b->span_count, app->ctrl.dark_theme);
+            GtkWidget *lbl = gtk_label_new(NULL);
+            gtk_label_set_markup(GTK_LABEL(lbl), markup);
+            g_free(markup);
+            gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+            gtk_label_set_wrap(GTK_LABEL(lbl), TRUE);
+            gtk_label_set_wrap_mode(GTK_LABEL(lbl), PANGO_WRAP_WORD_CHAR);
+            gtk_label_set_max_width_chars(GTK_LABEL(lbl), 64);
+            if (b->kind == BRULION_BLOCK_HEADING) {
+                gtk_widget_add_css_class(lbl, "brulion-view-title");
+            }
+            if (b->kind == BRULION_BLOCK_TASK && b->is_checked) {
+                gtk_widget_add_css_class(lbl, "brulion-muted");
+            }
+            gtk_box_append(GTK_BOX(body), lbl);
+
+            /* Clickable inline chips (wikilinks, #tags, safe links, block refs) */
+            GtkWidget *chips = NULL;
+            for (size_t s = 0u; s < b->span_count; ++s) {
+                const BrulionInlineSpan *sp = &b->spans[s];
+                bool clickable = (sp->kind == BRULION_INLINE_WIKILINK)
+                    || (sp->kind == BRULION_INLINE_TAG)
+                    || (sp->kind == BRULION_INLINE_BLOCK_REF)
+                    || (sp->kind == BRULION_INLINE_LINK && sp->is_safe_url);
+                if (!clickable) {
+                    continue;
+                }
+                if (chips == NULL) {
+                    chips = gtk_flow_box_new();
+                    gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(chips), GTK_SELECTION_NONE);
+                    gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(chips), FALSE);
+                    gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(chips), 4);
+                    gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(chips), 4);
+                }
+                GtkWidget *chip = NULL;
+                if (sp->kind == BRULION_INLINE_WIKILINK) {
+                    char *text = g_strdup_printf("[[%s]]", sp->display_text);
+                    chip = gtk_button_new_with_label(text);
+                    gtk_widget_add_css_class(chip, "brulion-outliner-chip");
+                    gtk_widget_add_css_class(chip, "is-wikilink");
+                    char *a11y = g_strdup_printf(
+                        brulion_gtk_ui_text(loc, "Open linked note %s", "Otwórz powiązaną notatkę %s", "Verknüpfte Notiz öffnen: %s"),
+                        sp->target
+                    );
+                    brulion_shell_set_a11y(chip, a11y, a11y);
+                    g_free(a11y);
+                    g_free(text);
+                    g_object_set_data_full(G_OBJECT(chip), "brulion-wikilink-target", g_strdup(sp->target), g_free);
+                    g_signal_connect(chip, "clicked", G_CALLBACK(on_outliner_wikilink_clicked), app);
+                } else if (sp->kind == BRULION_INLINE_TAG) {
+                    chip = gtk_button_new_with_label(sp->display_text);
+                    gtk_widget_add_css_class(chip, "brulion-outliner-chip");
+                    gtk_widget_add_css_class(chip, "is-tag");
+                    char *a11y = g_strdup_printf(
+                        brulion_gtk_ui_text(loc, "Filter by tag %s", "Filtruj według tagu %s", "Nach Tag filtern: %s"),
+                        sp->display_text
+                    );
+                    brulion_shell_set_a11y(chip, a11y, a11y);
+                    g_free(a11y);
+                    g_object_set_data_full(G_OBJECT(chip), "brulion-tag-name", g_strdup(sp->target), g_free);
+                    g_signal_connect(chip, "clicked", G_CALLBACK(on_outliner_tag_clicked), app);
+                } else if (sp->kind == BRULION_INLINE_LINK) {
+                    chip = gtk_button_new_with_label(sp->display_text);
+                    gtk_widget_add_css_class(chip, "brulion-outliner-chip");
+                    gtk_widget_add_css_class(chip, "is-link");
+                    char *a11y = g_strdup_printf(
+                        brulion_gtk_ui_text(loc, "Open link %s", "Otwórz odnośnik %s", "Link öffnen: %s"),
+                        sp->target
+                    );
+                    brulion_shell_set_a11y(chip, a11y, a11y);
+                    g_free(a11y);
+                    g_object_set_data_full(G_OBJECT(chip), "brulion-link-url", g_strdup(sp->target), g_free);
+                    g_signal_connect(chip, "clicked", G_CALLBACK(on_outliner_link_clicked), app);
+                } else {
+                    chip = gtk_button_new_with_label(sp->raw_text);
+                    gtk_widget_add_css_class(chip, "brulion-outliner-chip");
+                    gtk_widget_add_css_class(chip, "is-block-ref");
+                    char *a11y = g_strdup_printf(
+                        brulion_gtk_ui_text(loc, "Find block reference %s", "Znajdź odniesienie do bloku %s", "Blockverweis suchen: %s"),
+                        sp->target
+                    );
+                    brulion_shell_set_a11y(chip, a11y, a11y);
+                    g_free(a11y);
+                    g_object_set_data_full(G_OBJECT(chip), "brulion-block-ref", g_strdup(sp->target), g_free);
+                    g_signal_connect(chip, "clicked", G_CALLBACK(on_outliner_block_ref_clicked), app);
+                }
+                gtk_flow_box_insert(GTK_FLOW_BOX(chips), chip, -1);
+            }
+            if (chips != NULL) {
+                gtk_box_append(GTK_BOX(body), chips);
+            }
+        }
+
+        gtk_box_append(GTK_BOX(main_line), body);
+        gtk_box_append(GTK_BOX(row), main_line);
+
+        /* Wrapping per-block action strip (omitted for anchored frontmatter) */
+        if (b->kind != BRULION_BLOCK_FRONTMATTER) {
+            GtkWidget *actions = gtk_flow_box_new();
+            gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(actions), GTK_SELECTION_NONE);
+            gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(actions), FALSE);
+            gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(actions), 2);
+            gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(actions), 2);
+            gtk_widget_add_css_class(actions, "brulion-outliner-actions");
+
+            if (brulion_block_is_editable_single_line(b) && app->outliner_editing_idx != i) {
+                const char *lbl = brulion_gtk_ui_text(loc, "Edit block", "Edytuj blok", "Block bearbeiten");
+                GtkWidget *eb = outliner_make_action_btn("✎", lbl, lbl, i, G_CALLBACK(on_outliner_edit_clicked), app);
+                g_object_set_data(G_OBJECT(eb), "brulion-block-action", (gpointer)"edit");
+                gtk_flow_box_insert(GTK_FLOW_BOX(actions), eb, -1);
+            }
+            if (b->kind == BRULION_BLOCK_PARAGRAPH
+                || b->kind == BRULION_BLOCK_BULLET
+                || b->kind == BRULION_BLOCK_ORDERED
+                || b->kind == BRULION_BLOCK_TASK
+                || b->kind == BRULION_BLOCK_QUOTE) {
+                const char *olbl = brulion_gtk_ui_text(loc, "Outdent block", "Zmniejsz wcięcie", "Ausrücken");
+                GtkWidget *ob = outliner_make_action_btn("←", olbl, olbl, i, G_CALLBACK(on_outliner_indent_clicked), app);
+                g_object_set_data(G_OBJECT(ob), "brulion-indent-delta", GINT_TO_POINTER(-1));
+                g_object_set_data(G_OBJECT(ob), "brulion-block-action", (gpointer)"outdent");
+                gtk_widget_set_sensitive(ob, b->indent_prefix != NULL && b->indent_prefix[0] != '\0');
+                gtk_flow_box_insert(GTK_FLOW_BOX(actions), ob, -1);
+
+                const char *ilbl = brulion_gtk_ui_text(loc, "Indent block", "Zwiększ wcięcie", "Einrücken");
+                GtkWidget *ib = outliner_make_action_btn("→", ilbl, ilbl, i, G_CALLBACK(on_outliner_indent_clicked), app);
+                g_object_set_data(G_OBJECT(ib), "brulion-indent-delta", GINT_TO_POINTER(1));
+                g_object_set_data(G_OBJECT(ib), "brulion-block-action", (gpointer)"indent");
+                gtk_flow_box_insert(GTK_FLOW_BOX(actions), ib, -1);
+            }
+
+            const char *ulbl = brulion_gtk_ui_text(loc, "Move block up", "Przenieś w górę", "Nach oben");
+            GtkWidget *ub = outliner_make_action_btn("↑", ulbl, ulbl, i, G_CALLBACK(on_outliner_move_clicked), app);
+            g_object_set_data(G_OBJECT(ub), "brulion-move-dir", GINT_TO_POINTER(-1));
+            g_object_set_data(G_OBJECT(ub), "brulion-block-action", (gpointer)"move-up");
+            gtk_widget_set_sensitive(ub, i > first_body);
+            gtk_flow_box_insert(GTK_FLOW_BOX(actions), ub, -1);
+
+            const char *dlbl = brulion_gtk_ui_text(loc, "Move block down", "Przenieś w dół", "Nach unten");
+            GtkWidget *db = outliner_make_action_btn("↓", dlbl, dlbl, i, G_CALLBACK(on_outliner_move_clicked), app);
+            g_object_set_data(G_OBJECT(db), "brulion-move-dir", GINT_TO_POINTER(1));
+            g_object_set_data(G_OBJECT(db), "brulion-block-action", (gpointer)"move-down");
+            gtk_widget_set_sensitive(db, i + 1u < doc->block_count);
+            gtk_flow_box_insert(GTK_FLOW_BOX(actions), db, -1);
+
+            const char *albl = brulion_gtk_ui_text(loc, "Insert block below", "Wstaw blok poniżej", "Block darunter einfügen");
+            GtkWidget *ab = outliner_make_action_btn("+", albl, albl, i, G_CALLBACK(on_outliner_insert_clicked), app);
+            g_object_set_data(G_OBJECT(ab), "brulion-block-action", (gpointer)"insert-below");
+            gtk_flow_box_insert(GTK_FLOW_BOX(actions), ab, -1);
+
+            const char *xlbl = brulion_gtk_ui_text(loc, "Delete block", "Usuń blok", "Block löschen");
+            GtkWidget *xb = outliner_make_action_btn("×", xlbl, xlbl, i, G_CALLBACK(on_outliner_delete_clicked), app);
+            g_object_set_data(G_OBJECT(xb), "brulion-block-action", (gpointer)"delete");
+            gtk_flow_box_insert(GTK_FLOW_BOX(actions), xb, -1);
+
+            gtk_box_append(GTK_BOX(row), actions);
+        }
+
+        gtk_box_append(GTK_BOX(app->outliner_list_box), row);
+    }
+    app->outliner_suppress_toggle = false;
+
+    g_free(hidden);
+    brulion_doc_free(doc);
+}
+
 static void build_page_editor_view(BrulionAppState *app) {
     GtkWidget *page_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_vexpand(page_vbox, TRUE);
     gtk_widget_set_hexpand(page_vbox, TRUE);
+
+    /* Wave 2 compact Outliner | Source mode bar (wraps cleanly on 412x915 phone width) */
+    app->editor_mode_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_widget_add_css_class(app->editor_mode_bar, "brulion-outliner-bar");
+
+    GtkWidget *mode_group = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_add_css_class(mode_group, "linked");
+
+    app->editor_outliner_toggle_btn = GTK_TOGGLE_BUTTON(gtk_toggle_button_new_with_label("Outliner"));
+    brulion_shell_set_a11y(
+        GTK_WIDGET(app->editor_outliner_toggle_btn),
+        "Outliner mode",
+        "Switch editor to interactive block outliner"
+    );
+    brulion_shell_set_a11y_pressed(GTK_WIDGET(app->editor_outliner_toggle_btn), FALSE);
+    g_signal_connect(app->editor_outliner_toggle_btn, "toggled", G_CALLBACK(on_editor_mode_toggle), app);
+    gtk_box_append(GTK_BOX(mode_group), GTK_WIDGET(app->editor_outliner_toggle_btn));
+
+    app->editor_source_toggle_btn = GTK_TOGGLE_BUTTON(gtk_toggle_button_new_with_label("Source"));
+    gtk_toggle_button_set_active(app->editor_source_toggle_btn, TRUE);
+    brulion_shell_set_a11y(
+        GTK_WIDGET(app->editor_source_toggle_btn),
+        "Source mode",
+        "Switch editor to raw Markdown source"
+    );
+    brulion_shell_set_a11y_pressed(GTK_WIDGET(app->editor_source_toggle_btn), TRUE);
+    g_signal_connect(app->editor_source_toggle_btn, "toggled", G_CALLBACK(on_editor_mode_toggle), app);
+    gtk_box_append(GTK_BOX(mode_group), GTK_WIDGET(app->editor_source_toggle_btn));
+    gtk_box_append(GTK_BOX(app->editor_mode_bar), mode_group);
+
+    app->editor_outliner_count_lbl = GTK_LABEL(gtk_label_new("0 blocks"));
+    gtk_widget_add_css_class(GTK_WIDGET(app->editor_outliner_count_lbl), "brulion-muted");
+    gtk_label_set_ellipsize(app->editor_outliner_count_lbl, PANGO_ELLIPSIZE_END);
+    gtk_widget_set_hexpand(GTK_WIDGET(app->editor_outliner_count_lbl), TRUE);
+    gtk_label_set_xalign(app->editor_outliner_count_lbl, 0.0f);
+    gtk_box_append(GTK_BOX(app->editor_mode_bar), GTK_WIDGET(app->editor_outliner_count_lbl));
+
+    app->editor_outliner_add_btn = GTK_BUTTON(gtk_button_new_with_label("+"));
+    gtk_widget_add_css_class(GTK_WIDGET(app->editor_outliner_add_btn), "flat");
+    gtk_widget_add_css_class(GTK_WIDGET(app->editor_outliner_add_btn), "brulion-outliner-btn");
+    brulion_shell_set_a11y(
+        GTK_WIDGET(app->editor_outliner_add_btn),
+        "Add block",
+        "Append a new Markdown block in the outliner"
+    );
+    g_signal_connect(app->editor_outliner_add_btn, "clicked", G_CALLBACK(on_outliner_add_root_clicked), app);
+    gtk_box_append(GTK_BOX(app->editor_mode_bar), GTK_WIDGET(app->editor_outliner_add_btn));
+
+    gtk_box_append(GTK_BOX(page_vbox), app->editor_mode_bar);
+
+    app->outliner_error_lbl = GTK_LABEL(gtk_label_new(""));
+    gtk_widget_add_css_class(GTK_WIDGET(app->outliner_error_lbl), "brulion-error-label");
+    gtk_label_set_wrap(app->outliner_error_lbl, TRUE);
+    gtk_label_set_wrap_mode(app->outliner_error_lbl, PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_xalign(app->outliner_error_lbl, 0.0f);
+    gtk_widget_set_margin_start(GTK_WIDGET(app->outliner_error_lbl), 12);
+    gtk_widget_set_margin_end(GTK_WIDGET(app->outliner_error_lbl), 12);
+    gtk_widget_set_margin_top(GTK_WIDGET(app->outliner_error_lbl), 6);
+    gtk_widget_set_visible(GTK_WIDGET(app->outliner_error_lbl), FALSE);
+    gtk_box_append(GTK_BOX(page_vbox), GTK_WIDGET(app->outliner_error_lbl));
+
+    /* Single source of truth stack: Source (GtkTextView) | Outliner (interactive blocks) */
+    app->editor_mode_stack = GTK_STACK(gtk_stack_new());
+    gtk_stack_set_transition_type(app->editor_mode_stack, GTK_STACK_TRANSITION_TYPE_NONE);
+    gtk_widget_set_vexpand(GTK_WIDGET(app->editor_mode_stack), TRUE);
+    gtk_widget_set_hexpand(GTK_WIDGET(app->editor_mode_stack), TRUE);
 
     app->editor_view = GTK_TEXT_VIEW(gtk_text_view_new());
     gtk_widget_add_css_class(GTK_WIDGET(app->editor_view), "brulion-editor");
@@ -1441,7 +2740,24 @@ static void build_page_editor_view(BrulionAppState *app) {
     GtkWidget *scroll = gtk_scrolled_window_new();
     gtk_widget_set_vexpand(scroll, TRUE);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), GTK_WIDGET(app->editor_view));
-    gtk_box_append(GTK_BOX(page_vbox), scroll);
+    gtk_stack_add_named(app->editor_mode_stack, scroll, "source");
+
+    app->outliner_list_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_widget_add_css_class(app->outliner_list_box, "brulion-outliner-list");
+    gtk_widget_set_margin_start(app->outliner_list_box, 12);
+    gtk_widget_set_margin_end(app->outliner_list_box, 12);
+    gtk_widget_set_margin_top(app->outliner_list_box, 10);
+    gtk_widget_set_margin_bottom(app->outliner_list_box, 16);
+
+    app->outliner_scroll = gtk_scrolled_window_new();
+    gtk_widget_add_css_class(app->outliner_scroll, "brulion-outliner-scroll");
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(app->outliner_scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_widget_set_vexpand(app->outliner_scroll, TRUE);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(app->outliner_scroll), app->outliner_list_box);
+    gtk_stack_add_named(app->editor_mode_stack, app->outliner_scroll, "outliner");
+
+    gtk_stack_set_visible_child_name(app->editor_mode_stack, "source");
+    gtk_box_append(GTK_BOX(page_vbox), GTK_WIDGET(app->editor_mode_stack));
 
     /* Vim command bar (hidden unless Vim mode enabled) */
     app->vim_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -2698,6 +4014,51 @@ void brulion_views_retranslate_notes(BrulionAppState *app) {
             brulion_gtk_ui_text(loc, "Plan exercises", "Ćwiczenia w planie", "Planübungen"),
             brulion_gtk_ui_text(loc, "Optional comma-separated exercises", "Opcjonalna lista ćwiczeń oddzielona przecinkami", "Optionale kommagetrennte Übungen")
         );
+    }
+    if (app->editor_outliner_toggle_btn != NULL) {
+        const char *lbl = brulion_gtk_ui_text(loc, "Outliner", "Konspekt", "Gliederung");
+        const char *a11y = brulion_gtk_ui_text(loc, "Outliner mode", "Tryb konspektu", "Gliederungsmodus");
+        const char *desc = brulion_gtk_ui_text(
+            loc,
+            "Switch editor to interactive block outliner",
+            "Przełącz edytor na interaktywny konspekt blokowy",
+            "Editor zur interaktiven Blockgliederung wechseln"
+        );
+        gtk_button_set_label(GTK_BUTTON(app->editor_outliner_toggle_btn), lbl);
+        brulion_shell_set_a11y(GTK_WIDGET(app->editor_outliner_toggle_btn), a11y, desc);
+    }
+    if (app->editor_source_toggle_btn != NULL) {
+        const char *lbl = brulion_gtk_ui_text(loc, "Source", "Źródło", "Quelltext");
+        const char *a11y = brulion_gtk_ui_text(loc, "Source mode", "Tryb źródłowy", "Quelltextmodus");
+        const char *desc = brulion_gtk_ui_text(
+            loc,
+            "Switch editor to raw Markdown source",
+            "Przełącz edytor na surowy kod Markdown",
+            "Editor zum rohen Markdown-Quelltext wechseln"
+        );
+        gtk_button_set_label(GTK_BUTTON(app->editor_source_toggle_btn), lbl);
+        brulion_shell_set_a11y(GTK_WIDGET(app->editor_source_toggle_btn), a11y, desc);
+    }
+    if (app->editor_outliner_add_btn != NULL) {
+        const char *lbl = brulion_gtk_ui_text(loc, "Add block", "Dodaj blok", "Block hinzufügen");
+        const char *desc = brulion_gtk_ui_text(
+            loc,
+            "Append a new Markdown block in the outliner",
+            "Dodaje nowy blok Markdown w konspekcie",
+            "Fügt in der Gliederung einen neuen Markdown-Block hinzu"
+        );
+        brulion_shell_set_a11y(GTK_WIDGET(app->editor_outliner_add_btn), lbl, desc);
+    }
+    if (app->editor_outliner_mode) {
+        brulion_views_refresh_outliner(app);
+    } else if (app->editor_outliner_count_lbl != NULL) {
+        char *src = outliner_read_editor_text(app);
+        BrulionParsedDocument *doc = brulion_doc_parse(src);
+        g_free(src);
+        char *cnt = outliner_format_block_count(loc, doc != NULL ? doc->block_count : 0u);
+        gtk_label_set_text(app->editor_outliner_count_lbl, cnt);
+        g_free(cnt);
+        brulion_doc_free(doc);
     }
     if (app->gym_start_plan_btn != NULL) {
         const char *lbl = brulion_gtk_ui_text(loc, "Start plan", "Rozpocznij plan", "Plan starten");

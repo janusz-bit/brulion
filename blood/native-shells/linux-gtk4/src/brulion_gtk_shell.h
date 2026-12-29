@@ -146,6 +146,27 @@ typedef struct BrulionAppState {
     bool editor_dirty;
     bool editor_ime_preedit_active;
 
+    /* Wave 2 interactive block outliner over the single editor_buffer source of truth */
+    bool editor_outliner_mode;
+    GtkWidget *editor_mode_bar;
+    GtkToggleButton *editor_outliner_toggle_btn;
+    GtkToggleButton *editor_source_toggle_btn;
+    GtkLabel *editor_outliner_count_lbl;
+    GtkButton *editor_outliner_add_btn;
+    GtkLabel *outliner_error_lbl;
+    GtkStack *editor_mode_stack;
+    GtkWidget *outliner_scroll;
+    GtkWidget *outliner_list_box;
+    size_t *outliner_collapsed_blocks;
+    size_t outliner_collapsed_count;
+    size_t outliner_collapsed_cap;
+    size_t outliner_editing_idx;
+    bool outliner_suppress_toggle;
+    bool outliner_suppress_rebuild;
+    unsigned int outliner_rebuild_idle_id;
+    char outliner_last_page_id[512];
+    char outliner_status_msg[256];
+
     /* Destination view live readout widgets */
     GtkLabel *dest_title_labels[BRULION_DESTINATION_COUNT];
     GtkLabel *journal_output;

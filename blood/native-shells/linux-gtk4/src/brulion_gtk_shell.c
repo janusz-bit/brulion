@@ -250,6 +250,7 @@ void brulion_shell_init_state(BrulionAppState *app) {
     app->bases_sort_col = -1;
     app->pdf_current_page = 1u;
     app->pdf_current_dpi = 150u;
+    app->outliner_editing_idx = SIZE_MAX;
     app->seed_vault_on_activate = true;
 }
 
@@ -1157,6 +1158,7 @@ void brulion_views_clear_cached_data(BrulionAppState *app) {
 
     brulion_views_clear_flashcards_cache(app);
     brulion_views_clear_knowledge_wave1_caches(app);
+    brulion_views_clear_outliner_state(app);
 }
 
 void brulion_shell_clear_editor_buffer(BrulionAppState *app) {
@@ -1171,6 +1173,7 @@ void brulion_shell_clear_editor_buffer(BrulionAppState *app) {
     gtk_text_buffer_set_text(app->editor_buffer, "", -1);
     app->suppress_editor_dirty = false;
     app->editor_dirty = false;
+    brulion_views_clear_outliner_state(app);
 }
 
 static bool load_page_into_editor(BrulionAppState *app, const char *page_id) {
@@ -1208,6 +1211,7 @@ static bool load_page_into_editor(BrulionAppState *app, const char *page_id) {
         gtk_text_buffer_set_text(app->editor_buffer, body, -1);
         app->suppress_editor_dirty = false;
         app->editor_dirty = false;
+        brulion_views_refresh_outliner(app);
     }
     if (body != NULL) {
         brulion_gtk_secure_zero(body, body_len);
@@ -2448,6 +2452,7 @@ void brulion_shell_new_note(BrulionAppState *app, const char *path_or_null, cons
         gtk_text_buffer_set_text(app->editor_buffer, body, -1);
         app->suppress_editor_dirty = false;
         app->editor_dirty = false;
+        brulion_views_refresh_outliner(app);
         (void)brulion_shell_navigate(app, "page");
         brulion_shell_refresh_tree(app);
         brulion_shell_drain_events(app);
@@ -4187,6 +4192,15 @@ void brulion_shell_shutdown(BrulionAppState *app) {
     app->pdf_status_label = NULL;
     app->pdf_picture = NULL;
     app->pdf_preview_scroll = NULL;
+    app->editor_mode_bar = NULL;
+    app->editor_outliner_toggle_btn = NULL;
+    app->editor_source_toggle_btn = NULL;
+    app->editor_outliner_count_lbl = NULL;
+    app->editor_outliner_add_btn = NULL;
+    app->outliner_error_lbl = NULL;
+    app->editor_mode_stack = NULL;
+    app->outliner_scroll = NULL;
+    app->outliner_list_box = NULL;
     if (app->active_quit_dialog != NULL) {
         gtk_window_destroy(app->active_quit_dialog);
         app->active_quit_dialog = NULL;

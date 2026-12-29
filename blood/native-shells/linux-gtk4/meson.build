@@ -51,6 +51,12 @@ if gtk4_dep.found() and adw_dep.found()
     extra_args: ['--manual-register'],
   )
 
+  outliner_lib = static_library(
+    'brulion_block_outliner',
+    sources: ['src/views/brulion_block_outliner.c'],
+    include_directories: include_directories('src/views'),
+  )
+
   shell_sources = [
     'src/brulion_gtk_shell.c',
     'src/views/views_notes.c',
@@ -65,7 +71,7 @@ if gtk4_dep.found() and adw_dep.found()
     'brulion_gtk_shell',
     sources: shell_sources,
     include_directories: include_directories('src', 'src/views'),
-    link_with: [controller_lib],
+    link_with: [controller_lib, outliner_lib],
     dependencies: [gtk4_dep, adw_dep, brulion_blood_dep, math_dep, dl_dep],
     override_options: ['warning_level=2'],
   )
@@ -74,7 +80,7 @@ if gtk4_dep.found() and adw_dep.found()
     'brulion-gtk4',
     sources: ['src/main.c'],
     include_directories: include_directories('src', 'src/views'),
-    link_with: [shell_lib, controller_lib],
+    link_with: [shell_lib, controller_lib, outliner_lib],
     dependencies: [gtk4_dep, adw_dep, brulion_blood_dep, math_dep, dl_dep],
     override_options: ['warning_level=2'],
     install: true,
@@ -90,7 +96,7 @@ if gtk4_dep.found() and adw_dep.found()
     'test_gtk4_gui_e2e',
     sources: ['tests/test_gtk4_gui_e2e.c'],
     include_directories: include_directories('src', 'src/views'),
-    link_with: [shell_lib, controller_lib],
+    link_with: [shell_lib, controller_lib, outliner_lib],
     dependencies: [gtk4_dep, adw_dep, brulion_blood_dep, math_dep, dl_dep],
     override_options: ['warning_level=2'],
   )
@@ -110,7 +116,7 @@ if gtk4_dep.found() and adw_dep.found()
     'test_gtk4_desktop_parity_e2e',
     sources: ['tests/test_gtk4_desktop_parity_e2e.c'],
     include_directories: include_directories('src', 'src/views'),
-    link_with: [shell_lib, controller_lib],
+    link_with: [shell_lib, controller_lib, outliner_lib],
     dependencies: [gtk4_dep, adw_dep, brulion_blood_dep, math_dep, dl_dep],
     override_options: ['warning_level=2'],
   )
@@ -130,7 +136,7 @@ if gtk4_dep.found() and adw_dep.found()
     'test_gtk4_ime_atspi_e2e',
     sources: ['tests/test_gtk4_ime_atspi_e2e.c'],
     include_directories: include_directories('src', 'src/views'),
-    link_with: [shell_lib, controller_lib],
+    link_with: [shell_lib, controller_lib, outliner_lib],
     dependencies: [gtk4_dep, adw_dep, brulion_blood_dep, math_dep, dl_dep],
     override_options: ['warning_level=2'],
   )
@@ -150,7 +156,7 @@ if gtk4_dep.found() and adw_dep.found()
     'test_gtk4_wave1_e2e',
     sources: ['tests/test_gtk4_wave1_e2e.c'],
     include_directories: include_directories('src', 'src/views'),
-    link_with: [shell_lib, controller_lib],
+    link_with: [shell_lib, controller_lib, outliner_lib],
     dependencies: [gtk4_dep, adw_dep, brulion_blood_dep, math_dep, dl_dep],
     override_options: ['warning_level=2'],
   )
@@ -158,6 +164,26 @@ if gtk4_dep.found() and adw_dep.found()
   test(
     'gtk4_wave1_e2e',
     wave1_e2e_exe,
+    env: {
+      'G_DEBUG': 'fatal-criticals',
+      'GTK_A11Y': 'test',
+      'BRULION_GTK4_CSS_DIR': meson.current_source_dir() / 'src',
+    },
+    timeout: 90,
+  )
+
+  wave2_e2e_exe = executable(
+    'test_gtk4_wave2_outliner_e2e',
+    sources: ['tests/test_gtk4_wave2_outliner_e2e.c'],
+    include_directories: include_directories('src', 'src/views'),
+    link_with: [shell_lib, controller_lib, outliner_lib],
+    dependencies: [gtk4_dep, adw_dep, brulion_blood_dep, math_dep, dl_dep],
+    override_options: ['warning_level=2'],
+  )
+
+  test(
+    'gtk4_wave2_outliner_e2e',
+    wave2_e2e_exe,
     env: {
       'G_DEBUG': 'fatal-criticals',
       'GTK_A11Y': 'test',

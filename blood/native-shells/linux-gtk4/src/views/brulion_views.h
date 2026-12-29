@@ -72,6 +72,11 @@ void brulion_bases_rebuild_grid(BrulionAppState *app);
 void brulion_views_clear_flashcards_cache(BrulionAppState *app);
 void brulion_views_clear_knowledge_wave1_caches(BrulionAppState *app);
 
+/* Wave 2 helpers: interactive block outliner over editor_buffer */
+void brulion_views_clear_outliner_state(BrulionAppState *app);
+void brulion_views_refresh_outliner(BrulionAppState *app);
+void brulion_views_set_editor_outliner_mode(BrulionAppState *app, bool outliner_mode);
+
 /* Minimal leak-free C11 JSON DOM parser for structured Blood RPC responses */
 typedef enum BrulionJsonKind {
     BRULION_JSON_NULL = 0,
