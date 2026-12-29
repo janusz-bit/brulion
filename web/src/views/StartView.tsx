@@ -197,7 +197,8 @@ export function StartView() {
     setErrorMsg('');
     setBusyAction(`recent:${rv.path}`);
     try {
-      await openVault(rv.path);
+      const opened = await openVault(rv.path);
+      if (opened !== true) return;
       await saveDesktopSettings({ onboardingCompleted: true });
       setStartScreenOpen(false);
     } catch (err) {
@@ -214,10 +215,10 @@ export function StartView() {
       const picked = await pickVaultDirectory({ title: t('startRecentsLocate') });
       if (!picked) return;
       setBusyAction(`locate:${missingPath}`);
-      if (await openVault(picked)) {
-        moveCaptureDrafts(missingPath, useAppStore.getState().vaultPath);
-        await deleteVault(missingPath, false).catch(() => {});
-      }
+      const opened = await openVault(picked);
+      if (opened !== true) return;
+      moveCaptureDrafts(missingPath, useAppStore.getState().vaultPath);
+      await deleteVault(missingPath, false).catch(() => {});
       await saveDesktopSettings({ onboardingCompleted: true });
       setStartScreenOpen(false);
     } catch (err) {

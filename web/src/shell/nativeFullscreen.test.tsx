@@ -155,6 +155,49 @@ describe('the browser’s full screen', () => {
     expect(screen.getByTestId('media-fs-fullscreen')).toHaveAccessibleName('Włącz pełny ekran');
   });
 
+  it('hides the Full screen button when document.fullscreenEnabled is false', () => {
+    Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, get: () => false });
+    try {
+      render(<MediaFullscreen />);
+      expect(screen.queryByTestId('media-fs-fullscreen')).toBeNull();
+
+      // Double-click and 'f' must not attempt requestFullscreen when fullscreen is unavailable.
+      fireEvent.doubleClick(screen.getByTestId('media-fs-video'));
+      fireEvent.keyDown(window, { key: 'f' });
+      expect(Element.prototype.requestFullscreen).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(document, 'fullscreenEnabled');
+    }
+  });
+
+  it('hides the Full screen button when webkitFullscreenEnabled is false and fullscreenEnabled is undefined', () => {
+    Reflect.deleteProperty(document, 'fullscreenEnabled');
+    Object.defineProperty(document, 'webkitFullscreenEnabled', {
+      configurable: true,
+      get: () => false,
+    });
+    try {
+      render(<MediaFullscreen />);
+      expect(screen.queryByTestId('media-fs-fullscreen')).toBeNull();
+    } finally {
+      Reflect.deleteProperty(document, 'webkitFullscreenEnabled');
+    }
+  });
+
+  it('renders and toggles the Full screen button when document.fullscreenEnabled is true', () => {
+    Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, get: () => true });
+    try {
+      render(<MediaFullscreen />);
+      const toggle = screen.getByTestId('media-fs-fullscreen');
+      expect(toggle).toHaveAccessibleName('Włącz pełny ekran');
+      fireEvent.click(toggle);
+      expect(Element.prototype.requestFullscreen).toHaveBeenCalledTimes(1);
+      expect(toggle).toHaveAccessibleName('Wyłącz pełny ekran');
+    } finally {
+      Reflect.deleteProperty(document, 'fullscreenEnabled');
+    }
+  });
+
   it('that is not left is in the log, with the reason', async () => {
     document.exitFullscreen = vi.fn(async () => {
       throw new TypeError('Not in fullscreen mode');

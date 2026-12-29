@@ -24,6 +24,16 @@ import { useUnsavedSources } from './sourceSaves';
 
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
 
+function canUseNativeFullscreen(): boolean {
+  if (typeof document === 'undefined') return false;
+  const doc = document as Document & { webkitFullscreenEnabled?: boolean };
+  if (doc.fullscreenEnabled === false || doc.webkitFullscreenEnabled === false) return false;
+  if (doc.fullscreenEnabled === true) return true;
+  return (
+    typeof Element !== 'undefined' && typeof Element.prototype.requestFullscreen === 'function'
+  );
+}
+
 export function MediaFullscreen() {
   const { t } = useI18n();
   const track = useAppStore((s) => s.mediaPlayer);
@@ -48,6 +58,7 @@ export function MediaFullscreen() {
   const [transcriptOpen, setTranscriptOpen] = useState(true);
   const [followPlayback, setFollowPlayback] = useState(true);
   const nativeFs = useNativeFullscreen();
+  const fullscreenSupported = canUseNativeFullscreen();
   const [transcribing, setTranscribing] = useState(false);
   const [announcement, setAnnouncement] = useState('');
   // A WebView without a media backend gets no `<video>` at all: loading a file there ends the
@@ -122,10 +133,10 @@ export function MediaFullscreen() {
     if (typeof document === 'undefined') return;
     if (document.fullscreenElement) {
       void document.exitFullscreen?.().catch(() => {});
-    } else {
+    } else if (fullscreenSupported) {
       void containerRef.current?.requestFullscreen?.().catch(() => {});
     }
-  }, []);
+  }, [fullscreenSupported]);
 
   // Keyboard shortcuts per spec §6.2
   useEffect(() => {
@@ -338,7 +349,7 @@ export function MediaFullscreen() {
             src={track.src}
             data-testid="media-fs-video"
             onClick={togglePlay}
-            onDoubleClick={toggleNativeFullscreen}
+            onDoubleClick={fullscreenSupported ? toggleNativeFullscreen : undefined}
             onLoadedMetadata={(e) => {
               setDuration(e.currentTarget.duration || 0);
               if (track.startSeconds && track.startSeconds > 0) {
@@ -466,17 +477,19 @@ export function MediaFullscreen() {
               }}
             />
 
-            <button
-              type="button"
-              className="asm-icon-btn"
-              aria-label={
-                nativeFs ? t('mediaFsExitFullscreen') : t('mediaFsEnterFullscreen')
-              }
-              data-testid="media-fs-fullscreen"
-              onClick={toggleNativeFullscreen}
-            >
-              {nativeFs ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
-            </button>
+            {fullscreenSupported ? (
+              <button
+                type="button"
+                className="asm-icon-btn"
+                aria-label={
+                  nativeFs ? t('mediaFsExitFullscreen') : t('mediaFsEnterFullscreen')
+                }
+                data-testid="media-fs-fullscreen"
+                onClick={toggleNativeFullscreen}
+              >
+                {nativeFs ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
+              </button>
+            ) : null}
           </div>
         </footer>
       </div>
