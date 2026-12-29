@@ -271,6 +271,85 @@ describe('Deep Audit RPC & Browser Parity Regressions', () => {
     );
   });
 
+  it('startWebReminderWatcher redacts reminder title and time while App Lock is engaged', async () => {
+    const notifSpy = vi.fn();
+    const origNotification = globalThis.Notification;
+    const origUa = navigator.userAgent;
+    Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0', configurable: true });
+    vi.stubGlobal(
+      'Notification',
+      class FakeNotification {
+        static permission: NotificationPermission = 'granted';
+        onclick: (() => void) | null = null;
+        constructor(title: string, opts?: NotificationOptions) {
+          notifSpy(title, opts);
+        }
+        close() {}
+      },
+    );
+
+    const RealDate = Date;
+    class FixedLocalDate extends RealDate {
+      override getFullYear() {
+        return 2026;
+      }
+      override getMonth() {
+        return 11;
+      }
+      override getDate() {
+        return 13;
+      }
+      override getHours() {
+        return 9;
+      }
+      override getMinutes() {
+        return 30;
+      }
+    }
+    vi.stubGlobal('Date', FixedLocalDate);
+
+    const client = {
+      call: vi.fn(async (method: string) => {
+        if (method === 'lock.status') {
+          return { locked: true, pinConfigured: true };
+        }
+        if (method === 'calendar.range') {
+          return {
+            items: [
+              {
+                id: 'rem-secret',
+                kind: 'reminder',
+                date: '2026-12-13',
+                time: '09:15',
+                title: 'Tajne spotkanie ąćęłńóśźż',
+                done: false,
+              },
+            ],
+          };
+        }
+        return {};
+      }),
+    } as unknown as BrulionClient;
+
+    __resetPwaRuntimeForTests({ notificationsEnabled: true });
+    const stop = startWebReminderWatcher(client, 60_000);
+    await new Promise((r) => setTimeout(r, 20));
+    stop();
+
+    Object.defineProperty(navigator, 'userAgent', { value: origUa, configurable: true });
+    vi.stubGlobal('Notification', origNotification);
+    vi.stubGlobal('Date', RealDate);
+
+    for (const [title, opts] of notifSpy.mock.calls) {
+      expect(String(title)).not.toContain('Tajne spotkanie');
+      expect(String(title)).not.toContain('ąćęłńóśźż');
+      expect(String((opts as NotificationOptions | undefined)?.body ?? '')).not.toContain(
+        'Tajne spotkanie',
+      );
+      expect(String((opts as NotificationOptions | undefined)?.body ?? '')).not.toContain('09:15');
+    }
+  });
+
   it('nativeBridge M10A exports return safe browser fallbacks without throwing in non-Tauri runtime', async () => {
     await expect(codePtySpawn({ projectId: 'p1' })).resolves.toMatchObject({
       running: false,

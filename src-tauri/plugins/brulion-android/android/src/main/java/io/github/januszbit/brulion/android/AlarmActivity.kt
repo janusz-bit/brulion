@@ -184,9 +184,16 @@ class AlarmActivity : Activity() {
     clock.gravity = Gravity.CENTER
     root.addView(clock, wrap(topMargin = dp(20)))
 
-    // 3. Serif title (28 sp bold, max 3 lines)
+    // 3. Serif title (28 sp bold, max 3 lines) — redacted when App Lock is engaged
+    val (displayTitle, displayBody) =
+      ReminderRedaction.alarmScreenCopy(
+        reminder = reminder,
+        locked = ReminderRedaction.isLocked(this),
+        defaultTitle = getString(R.string.brulion_reminder_default_title),
+        lockedAlarmText = getString(R.string.brulion_alarm_locked)
+      )
     val title = TextView(this)
-    title.text = reminder.title.ifBlank { getString(R.string.brulion_reminder_default_title) }
+    title.text = displayTitle
     title.typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
     title.setTextColor(color(R.color.brulion_ink))
     title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
@@ -196,9 +203,9 @@ class AlarmActivity : Activity() {
     root.addView(title, wrap(topMargin = dp(16)))
 
     // 4. Body (16 sp muted, max 4 lines)
-    if (reminder.body.isNotBlank() && reminder.body != reminder.title) {
+    if (displayBody.isNotBlank()) {
       val body = TextView(this)
-      body.text = reminder.body
+      body.text = displayBody
       body.setTextColor(color(R.color.brulion_ink_muted))
       body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
       body.gravity = Gravity.CENTER

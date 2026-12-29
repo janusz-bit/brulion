@@ -19,6 +19,7 @@
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 #[cfg(not(target_os = "android"))]
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, RwLock};
@@ -319,6 +320,34 @@ fn test_notification_payload(
     n
 }
 
+fn localized_locked_notification(language: UiLanguage, alarm: bool) -> (String, String) {
+    let body = match (alarm, language) {
+        (true, UiLanguage::Pl) => "Alarm — odblokuj Brulion, aby zobaczyć",
+        (true, UiLanguage::De) => "Wecker — Brulion entsperren, um anzuzeigen",
+        (true, UiLanguage::En) => "Alarm — unlock Brulion to view",
+        (false, UiLanguage::Pl) => "Przypomnienie — odblokuj Brulion, aby zobaczyć",
+        (false, UiLanguage::De) => "Erinnerung — Brulion entsperren, um anzuzeigen",
+        (false, UiLanguage::En) => "Reminder — unlock Brulion to view",
+    };
+    ("Brulion".to_owned(), body.to_owned())
+}
+
+fn ui_language_to_code(language: UiLanguage) -> u8 {
+    match language {
+        UiLanguage::En => 0,
+        UiLanguage::Pl => 1,
+        UiLanguage::De => 2,
+    }
+}
+
+fn ui_language_from_code(code: u8) -> UiLanguage {
+    match code {
+        1 => UiLanguage::Pl,
+        2 => UiLanguage::De,
+        _ => UiLanguage::En,
+    }
+}
+
 #[cfg(not(target_os = "android"))]
 fn localized_snooze_toast(language: UiLanguage, minutes: i32) -> String {
     match language {
@@ -457,6 +486,8 @@ pub struct ReminderEngine {
     last_ring_at: Instant,
     pending_refresh_since: Option<Instant>,
     known_missed_count: usize,
+    lock_flag: Arc<AtomicBool>,
+    language_code: Arc<AtomicU8>,
 }
 
 impl ReminderEngine {
@@ -483,7 +514,22 @@ impl ReminderEngine {
         let clock_for_sched = Arc::clone(&clock);
         let clock_for_notifier = Arc::clone(&clock);
         let scheduler = ReminderScheduler::new(Box::new(move || (clock_for_sched)()), tz.clone());
-        let notifier = DesktopNotifier::new(bus, Box::new(move || (clock_for_notifier)()));
+        let mut notifier = DesktopNotifier::new(bus, Box::new(move || (clock_for_notifier)()));
+        let lock_flag = Arc::new(AtomicBool::new(false));
+        let language_code = Arc::new(AtomicU8::new(ui_language_to_code(UiLanguage::En)));
+        {
+            let lf = Arc::clone(&lock_flag);
+            let lc = Arc::clone(&language_code);
+            notifier.set_redactor(Some(Box::new(move |n| {
+                if !lf.load(Ordering::Acquire) || n.id.starts_with(TEST_NOTIFICATION_PREFIX) {
+                    return None;
+                }
+                Some(localized_locked_notification(
+                    ui_language_from_code(lc.load(Ordering::Acquire)),
+                    n.alarm,
+                ))
+            })));
+        }
         let now_mono = Instant::now();
         Self {
             scheduler,
@@ -508,7 +554,20 @@ impl ReminderEngine {
             last_ring_at: now_mono,
             pending_refresh_since: None,
             known_missed_count: 0,
+            lock_flag,
+            language_code,
         }
+    }
+
+    /// Updates the live App Lock flag consulted right before dispatching any OS notification,
+    /// alarm re-ring, tray fallback, or notification action callback.
+    pub fn set_locked(&self, locked: bool) {
+        self.lock_flag.store(locked, Ordering::Release);
+    }
+
+    /// Returns whether App Lock redaction is currently active in this engine.
+    pub fn is_locked(&self) -> bool {
+        self.lock_flag.load(Ordering::Acquire)
     }
 
     pub fn set_tray_available(&mut self, available: bool) {
@@ -551,6 +610,10 @@ impl ReminderEngine {
         }
 
         self.settings = settings;
+        self.language_code.store(
+            ui_language_to_code(self.settings.language),
+            Ordering::Release,
+        );
         self.notifier
             .set_snooze_minutes(self.settings.snooze_minutes);
         self.notifier.set_sounds(
@@ -1703,6 +1766,7 @@ impl ReminderRuntime {
                     {
                         let state = app_for_thread.state::<Mutex<AppBackend>>();
                         let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                        engine.set_locked(backend.is_locked());
                         let followed = engine.follow_time_zone(&mut backend, Instant::now(), true);
                         let outcome = followed.then(engine.sync_state(
                             backend.active_vault_path(),
@@ -1723,6 +1787,7 @@ impl ReminderRuntime {
                                         let state = app_for_thread.state::<Mutex<AppBackend>>();
                                         let mut backend =
                                             state.lock().unwrap_or_else(|e| e.into_inner());
+                                        engine.set_locked(backend.is_locked());
                                         let followed = engine.follow_time_zone(
                                             &mut backend,
                                             Instant::now(),
@@ -1758,6 +1823,9 @@ impl ReminderRuntime {
                                     let _ = reply.send(dto);
                                 }
                                 RuntimeMsg::SendTest { alarm, reply } => {
+                                    engine.set_locked(crate::ipc_server::backend_is_locked(
+                                        &app_for_thread,
+                                    ));
                                     let (dto, events) = engine.send_test(alarm);
                                     dispatch_notifier_events(
                                         &app_for_thread,
@@ -1772,6 +1840,7 @@ impl ReminderRuntime {
                                         let state = app_for_thread.state::<Mutex<AppBackend>>();
                                         let backend =
                                             state.lock().unwrap_or_else(|e| e.into_inner());
+                                        engine.set_locked(backend.is_locked());
                                         engine
                                             .dismiss_missed(id.as_deref(), backend.active_index());
                                     }
@@ -1779,6 +1848,9 @@ impl ReminderRuntime {
                                 }
                                 #[cfg(target_os = "linux")]
                                 RuntimeMsg::DBus(dbus_msg) => {
+                                    engine.set_locked(crate::ipc_server::backend_is_locked(
+                                        &app_for_thread,
+                                    ));
                                     let bus_events = linux_bus.apply_inbound(dbus_msg);
                                     for ev in bus_events {
                                         let n_events = engine.handle_bus_event(ev);
@@ -1792,6 +1864,9 @@ impl ReminderRuntime {
                                 }
                                 #[cfg(target_os = "windows")]
                                 RuntimeMsg::WinToast(win_msg) => {
+                                    engine.set_locked(crate::ipc_server::backend_is_locked(
+                                        &app_for_thread,
+                                    ));
                                     let bus_events = win_bus.apply_inbound(win_msg);
                                     for ev in bus_events {
                                         let n_events = engine.handle_bus_event(ev);
@@ -1809,6 +1884,7 @@ impl ReminderRuntime {
                                     let state = app_for_thread.state::<Mutex<AppBackend>>();
                                     let mut backend =
                                         state.lock().unwrap_or_else(|e| e.into_inner());
+                                    engine.set_locked(backend.is_locked());
                                     let now_mono = Instant::now();
                                     let followed =
                                         engine.follow_time_zone(&mut backend, now_mono, false);
@@ -1900,11 +1976,15 @@ fn dispatch_engine_outcome<R: Runtime>(
         );
     }
 
-    if should_emit_upcoming {
+    if should_emit_upcoming && !engine.is_locked() {
         let upcoming = {
             let state = app.state::<Mutex<AppBackend>>();
             let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-            backend.current_upcoming_reminder()
+            if backend.is_locked() {
+                None
+            } else {
+                backend.current_upcoming_reminder()
+            }
         };
         if let Some(reminder) = upcoming {
             let _ = app.emit(SHELL_EVENT, ShellEvent::ReminderUpcoming { reminder });
@@ -1935,6 +2015,9 @@ fn dispatch_notifier_events<R: Runtime>(
             NotifierEvent::Activated { path, .. } => {
                 #[cfg(desktop)]
                 crate::tray::reveal_main_window(app);
+                if crate::ipc_server::backend_is_locked(app) {
+                    continue;
+                }
                 if let Some(day) = path.strip_prefix("calendar:") {
                     let target = NavigateTarget {
                         destination: DestinationKind::Calendar,
@@ -1970,9 +2053,15 @@ fn dispatch_notifier_events<R: Runtime>(
                     );
                     continue;
                 }
+                if crate::ipc_server::backend_is_locked(app) {
+                    continue;
+                }
                 let res = {
                     let state = app.state::<Mutex<AppBackend>>();
                     let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                    if backend.is_locked() {
+                        continue;
+                    }
                     backend.snooze_reminder(&notification, minutes)
                 };
                 match res {
@@ -2022,9 +2111,15 @@ fn dispatch_notifier_events<R: Runtime>(
                     );
                     continue;
                 }
+                if crate::ipc_server::backend_is_locked(app) {
+                    continue;
+                }
                 let res = {
                     let state = app.state::<Mutex<AppBackend>>();
                     let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                    if backend.is_locked() {
+                        continue;
+                    }
                     backend.complete_task(&notification, day)
                 };
                 match res {
@@ -3873,5 +3968,253 @@ mod tests {
                 .expect("open_notebook_caldav_alarms");
         assert_eq!(alarms.len(), 1, "{alarms:?}");
         assert_eq!(alarms[0].title, "Wizyta u dentysty ąę");
+    }
+
+    #[test]
+    fn locked_app_redacts_reminder_and_alarm_notifications_in_en_pl_de() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("vault");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        std::fs::write(
+            vault_dir.join("Sekret.md"),
+            concat!(
+                "- TODO Tajne spotkanie ąćęłńóśźż ⏰ 2026-12-07 14:00\n",
+                "- TODO Prywatny alarm żółw ⏰! 2026-12-07 14:05\n",
+            ),
+        )
+        .unwrap();
+
+        let clock_state = Arc::new(Mutex::new(zoned(2026, 12, 7, 13, 55)));
+        let clock_for_engine = Arc::clone(&clock_state);
+        let engine_clock: Arc<dyn Fn() -> ZonedDateTime + Send + Sync> =
+            Arc::new(move || clock_for_engine.lock().unwrap().clone());
+
+        let fake_bus = FakeBus::new();
+        let mut engine = ReminderEngine::new(
+            Some(Box::new(fake_bus.clone())),
+            Arc::new(StdFs::new()),
+            Some(tmp.path().join("state")),
+            Some(tmp.path().join("state")),
+            Arc::new(|| TimeZone::UTC),
+            engine_clock,
+        );
+
+        let fixed_host_clock = Arc::new(FixedClock::new(
+            jiff::civil::date(2026, 12, 7).at(13, 55, 0, 0),
+            1_796_651_700_000,
+        ));
+        let mut backend = AppBackend::with_shell_config(
+            Arc::new(StdFs::new()),
+            fixed_host_clock,
+            brulion_app_shell::ShellConfig {
+                vault_path: Some(vault_dir.to_string_lossy().into_owned()),
+                time_zone: TimeZone::UTC,
+                language: UiLanguage::Pl,
+                ..brulion_app_shell::ShellConfig::default()
+            },
+            None,
+        );
+        backend
+            .dispatch("lock.configure", json!({ "newPassphrase": "źdźbło" }))
+            .unwrap();
+        backend.dispatch("lock.lock", json!({})).unwrap();
+        assert!(backend.is_locked());
+        engine.set_locked(backend.is_locked());
+
+        let settings_pl = backend.settings_snapshot();
+        let _ = engine.sync_state(
+            backend.active_vault_path(),
+            backend.active_index(),
+            settings_pl.clone(),
+            true,
+        );
+
+        // PL locked reminder: no title/body leak, generic Brulion title, safe action set.
+        *clock_state.lock().unwrap() = zoned(2026, 12, 7, 14, 0);
+        let _ = engine.tick(backend.active_index(), Instant::now());
+        assert_eq!(fake_bus.borrow().sent.len(), 1);
+        let rem_notif = fake_bus.borrow().sent[0].clone();
+        assert!(!rem_notif.summary.contains("Tajne spotkanie"));
+        assert!(!rem_notif.summary.contains("ąćęłńóśźż"));
+        assert!(!rem_notif.body.contains("Tajne spotkanie"));
+        assert!(!rem_notif.body.contains("ąćęłńóśźż"));
+        assert_eq!(rem_notif.summary, "Brulion");
+        assert_eq!(
+            rem_notif.body,
+            "Przypomnienie — odblokuj Brulion, aby zobaczyć"
+        );
+        assert_eq!(rem_notif.actions[0], "ok");
+        assert!(!rem_notif.actions.iter().any(|a| a == "snooze"));
+        assert!(!rem_notif.actions.iter().any(|a| a == "done"));
+        assert!(!rem_notif.actions.iter().any(|a| a == "default"));
+
+        // Action callbacks while locked strip path/line and suppress snooze/done mutations.
+        let rem_id = fake_bus.borrow().next_id;
+        assert_eq!(
+            engine.handle_bus_event(BusEvent::ActionInvoked {
+                id: rem_id,
+                action: "default".to_owned(),
+            }),
+            vec![NotifierEvent::Activated {
+                path: String::new(),
+                line: 0,
+            }]
+        );
+
+        // DE locked alarm: alarm fires redacted with sound/urgency/resident hints preserved.
+        let mut settings_de = settings_pl.clone();
+        settings_de.language = UiLanguage::De;
+        let _ = engine.sync_state(
+            backend.active_vault_path(),
+            backend.active_index(),
+            settings_de,
+            false,
+        );
+        *clock_state.lock().unwrap() = zoned(2026, 12, 7, 14, 5);
+        let _ = engine.tick(backend.active_index(), Instant::now());
+        assert_eq!(fake_bus.borrow().sent.len(), 2);
+        let alarm_de = fake_bus.borrow().sent[1].clone();
+        assert_eq!(alarm_de.summary, "Brulion");
+        assert_eq!(alarm_de.body, "Wecker — Brulion entsperren, um anzuzeigen");
+        assert!(!alarm_de.summary.contains("Prywatny"));
+        assert!(!alarm_de.body.contains("żółw"));
+        assert_eq!(alarm_de.hints.get("urgency"), Some(&HintValue::Byte(2)));
+        assert_eq!(alarm_de.hints.get("resident"), Some(&HintValue::Bool(true)));
+        assert_eq!(alarm_de.expire_timeout, 0);
+
+        // EN locked alarm re-ring: stays redacted after switching language and firing ring timer.
+        let mut settings_en = settings_pl.clone();
+        settings_en.language = UiLanguage::En;
+        let _ = engine.sync_state(
+            backend.active_vault_path(),
+            backend.active_index(),
+            settings_en,
+            false,
+        );
+        engine.notifier.fire_ring_timer();
+        assert_eq!(fake_bus.borrow().sent.len(), 3);
+        let alarm_en = fake_bus.borrow().sent[2].clone();
+        assert_eq!(alarm_en.summary, "Brulion");
+        assert_eq!(alarm_en.body, "Alarm — unlock Brulion to view");
+        let xml = build_toast_xml(&alarm_en, 102);
+        assert!(!xml.contains("Prywatny"));
+        assert!(!xml.contains("żółw"));
+        assert!(xml.contains("Alarm — unlock Brulion to view"));
+
+        // send_test still works while locked and leaks no note content.
+        let (test_res, _) = engine.send_test(false);
+        assert!(test_res.ok);
+        let test_notif = fake_bus.borrow().sent.last().unwrap().clone();
+        assert_eq!(test_notif.summary, "Test reminder");
+        assert_eq!(
+            test_notif.body,
+            "Brulion notifications are working on this device."
+        );
+        assert!(!test_notif.summary.contains("Tajne"));
+        assert!(!test_notif.body.contains("Tajne"));
+
+        // Unlock: full reminder title & actions are restored on subsequent notification.
+        backend
+            .dispatch("lock.unlock", json!({ "passphrase": "źdźbło" }))
+            .unwrap();
+        assert!(!backend.is_locked());
+        engine.set_locked(backend.is_locked());
+        engine.notifier.fire_ring_timer();
+        let alarm_unlocked = fake_bus.borrow().sent.last().unwrap().clone();
+        assert!(alarm_unlocked.summary.contains("Prywatny alarm żółw"));
+        assert!(alarm_unlocked.actions.iter().any(|a| a == "snooze"));
+        assert!(alarm_unlocked.actions.iter().any(|a| a == "done"));
+    }
+
+    #[test]
+    fn locked_app_redacts_tray_fallback_and_mid_alarm_lock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("vault");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        std::fs::write(
+            vault_dir.join("Poufne.md"),
+            "- TODO Poufne zadanie ąćęłńóśźż ⏰! 2026-12-07 14:00\n",
+        )
+        .unwrap();
+
+        let clock_state = Arc::new(Mutex::new(zoned(2026, 12, 7, 13, 55)));
+        let clock_for_engine = Arc::clone(&clock_state);
+        let engine_clock: Arc<dyn Fn() -> ZonedDateTime + Send + Sync> =
+            Arc::new(move || clock_for_engine.lock().unwrap().clone());
+
+        let mut backend = AppBackend::with_shell_config(
+            Arc::new(StdFs::new()),
+            Arc::new(FixedClock::new(
+                jiff::civil::date(2026, 12, 7).at(13, 55, 0, 0),
+                1_796_651_700_000,
+            )),
+            brulion_app_shell::ShellConfig {
+                vault_path: Some(vault_dir.to_string_lossy().into_owned()),
+                time_zone: TimeZone::UTC,
+                language: UiLanguage::Pl,
+                ..brulion_app_shell::ShellConfig::default()
+            },
+            None,
+        );
+
+        // Start unlocked -> alarm fires with real title -> lock app -> re-ring is redacted.
+        let fake_bus = FakeBus::new();
+        let mut engine = ReminderEngine::new(
+            Some(Box::new(fake_bus.clone())),
+            Arc::new(StdFs::new()),
+            Some(tmp.path().join("state")),
+            Some(tmp.path().join("state")),
+            Arc::new(|| TimeZone::UTC),
+            Arc::clone(&engine_clock),
+        );
+        let _ = engine.sync_state(
+            backend.active_vault_path(),
+            backend.active_index(),
+            backend.settings_snapshot(),
+            true,
+        );
+        *clock_state.lock().unwrap() = zoned(2026, 12, 7, 14, 0);
+        let _ = engine.tick(backend.active_index(), Instant::now());
+        assert!(fake_bus.borrow().sent[0].summary.contains("Poufne zadanie"));
+
+        backend
+            .dispatch("lock.configure", json!({ "newPassphrase": "hasło" }))
+            .unwrap();
+        backend.dispatch("lock.lock", json!({})).unwrap();
+        engine.set_locked(true);
+        engine.notifier.fire_ring_timer();
+        assert_eq!(fake_bus.borrow().sent.len(), 2);
+        let rering = &fake_bus.borrow().sent[1];
+        assert_eq!(rering.summary, "Brulion");
+        assert_eq!(rering.body, "Alarm — odblokuj Brulion, aby zobaczyć");
+        assert!(!rering.summary.contains("Poufne"));
+
+        // Tray fallback (no OS bus) while locked emits redacted TrayMessageRequested.
+        let mut tray_engine = ReminderEngine::new(
+            None,
+            Arc::new(StdFs::new()),
+            Some(tmp.path().join("tray-state")),
+            Some(tmp.path().join("tray-state")),
+            Arc::new(|| TimeZone::UTC),
+            engine_clock,
+        );
+        tray_engine.set_tray_available(true);
+        tray_engine.set_locked(true);
+        *clock_state.lock().unwrap() = zoned(2026, 12, 7, 13, 55);
+        let _ = tray_engine.sync_state(
+            backend.active_vault_path(),
+            backend.active_index(),
+            backend.settings_snapshot(),
+            true,
+        );
+        *clock_state.lock().unwrap() = zoned(2026, 12, 7, 14, 0);
+        let tray_out = tray_engine.tick(backend.active_index(), Instant::now());
+        assert_eq!(
+            tray_out.notifier_events,
+            vec![NotifierEvent::TrayMessageRequested {
+                title: "Brulion".to_owned(),
+                body: "Alarm — odblokuj Brulion, aby zobaczyć".to_owned(),
+            }]
+        );
     }
 }

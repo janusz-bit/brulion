@@ -2015,3 +2015,123 @@ fn dst_spring_forward_and_fall_back_wall_clock() {
     assert_eq!(parsed[0].notification.at, overlap);
     assert_eq!(parsed[0].day, Some(date(2026, 10, 25)));
 }
+
+#[test]
+fn desktop_notifier_redacts_when_locked_including_rering_fallback_and_actions() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let bus = FakeBus::new();
+    let clock = FakeClock::new(dt(2026, 10, 14, 18, 0));
+    let mut notifier = DesktopNotifier::new(Some(bus.boxed()), clock.clock());
+    let locked = Rc::new(Cell::new(false));
+    let locked_for_cb = Rc::clone(&locked);
+    notifier.set_redactor(Some(Box::new(move |n| {
+        if !locked_for_cb.get() {
+            return None;
+        }
+        let body = if n.alarm {
+            "Alarm — unlock Brulion to view"
+        } else {
+            "Reminder — unlock Brulion to view"
+        };
+        Some(("Brulion".to_owned(), body.to_owned()))
+    })));
+
+    // Unlocked: full content and actions appear.
+    let mut n = task_reminder();
+    n.title = "Tajne zadanie ąćęłńóśźż".to_owned();
+    n.body = "Ważna treść <ok>".to_owned();
+    n.alarm = true;
+    n.ring_minutes = 5;
+    notifier.show_now(&n);
+    let first_id = {
+        let b = bus.borrow();
+        assert_eq!(b.sent.len(), 1);
+        let shown_unlocked = &b.sent[0];
+        assert!(shown_unlocked.summary.contains("Tajne zadanie ąćęłńóśźż"));
+        assert!(shown_unlocked.actions.iter().any(|a| a == "snooze"));
+        assert!(shown_unlocked.actions.iter().any(|a| a == "done"));
+        b.next_id
+    };
+
+    // Lock mid-alarm: the next ring replaces the notification with redacted content & sound hints.
+    locked.set(true);
+    notifier.fire_ring_timer();
+    assert_eq!(bus.borrow().sent.len(), 2);
+    let rering = bus.borrow().sent[1].clone();
+    assert_eq!(rering.replaces_id, first_id);
+    assert_eq!(rering.summary, "Brulion");
+    assert_eq!(rering.body, "Alarm — unlock Brulion to view");
+    assert!(!rering.summary.contains("Tajne"));
+    assert!(!rering.body.contains("Ważna"));
+    assert_eq!(rering.hints.get("urgency"), Some(&HintValue::Byte(2)));
+    assert_eq!(rering.hints.get("resident"), Some(&HintValue::Bool(true)));
+    assert_eq!(rering.expire_timeout, 0);
+    assert_eq!(rering.actions[0], "ok");
+    assert!(!rering.actions.iter().any(|a| a == "snooze"));
+    assert!(!rering.actions.iter().any(|a| a == "done"));
+    assert!(!rering.actions.iter().any(|a| a == "default"));
+
+    // Windows toast XML built from the redacted notification leaks nothing.
+    let xml = build_toast_xml(&rering, first_id);
+    assert!(!xml.contains("Tajne"));
+    assert!(!xml.contains("Ważna"));
+    assert!(xml.contains("Alarm — unlock Brulion to view"));
+
+    // While locked, snooze/done are blocked and default activation strips path & line.
+    notifier.on_action_invoked(first_id, "snooze");
+    assert!(notifier.take_events().is_empty());
+
+    notifier.show_now(&n);
+    let id2 = bus.borrow().next_id;
+    notifier.on_action_invoked(id2, "done");
+    assert!(notifier.take_events().is_empty());
+
+    notifier.show_now(&n);
+    let id3 = bus.borrow().next_id;
+    notifier.on_action_invoked(id3, "default");
+    assert_eq!(
+        notifier.take_events(),
+        vec![NotifierEvent::Activated {
+            path: String::new(),
+            line: 0,
+        }]
+    );
+
+    // Tray fallback (no OS bus) also redacts title and body when locked.
+    let mut tray_notifier = DesktopNotifier::new(None, clock.clock());
+    tray_notifier.set_tray_available(true);
+    tray_notifier.set_redactor(Some(Box::new(|_| {
+        Some((
+            "Brulion".to_owned(),
+            "Reminder — unlock Brulion to view".to_owned(),
+        ))
+    })));
+    let mut rem = reminder();
+    rem.title = "Poufne spotkanie żółw".to_owned();
+    rem.body = "Hasło 123".to_owned();
+    tray_notifier.show_now(&rem);
+    assert_eq!(
+        tray_notifier.take_events(),
+        vec![NotifierEvent::TrayMessageRequested {
+            title: "Brulion".to_owned(),
+            body: "Reminder — unlock Brulion to view".to_owned(),
+        }]
+    );
+
+    // Direct helper HTML-escapes body when body-markup is advertised.
+    let escaped = build_redacted_desktop_notification(
+        &rem,
+        &["body-markup".to_owned(), "actions".to_owned()],
+        "  Brulion  ",
+        "Reminder <locked> & private",
+        7,
+        &SoundChoice::default(),
+    );
+    assert_eq!(escaped.summary, "Brulion");
+    assert_eq!(escaped.body, "Reminder &lt;locked&gt; &amp; private");
+    assert_eq!(escaped.replaces_id, 7);
+    assert_eq!(escaped.actions.len(), 2);
+    assert_eq!(escaped.actions[0], "ok");
+}
