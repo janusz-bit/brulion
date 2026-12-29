@@ -35,10 +35,10 @@ permissions:
   contents: read
 
 jobs:
-  web:
-    name: Web frontend (typecheck, lint, test, build)
+  check:
+    name: Web frontend (typecheck, lint, build)
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: web
@@ -66,5 +66,28 @@ jobs:
               npm run build
               npm run bundle:check
 
-          - name: Test
-            run: npx vitest run --maxWorkers=4
+  test:
+    name: Web frontend tests (shard ${{ matrix.shard }}/3)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test (shard ${{ matrix.shard }}/3)
+        run: npx vitest run --maxWorkers=4 --shard=${{ matrix.shard }}/3
