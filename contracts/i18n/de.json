@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "de",
-  "keyCount": 6271,
+  "keyCount": 6272,
   "messages": {
     "a11yCopyCode": "Code kopieren",
     "a11yDiagramZoomIn": "Diagramm vergrößern",
@@ -1931,6 +1931,7 @@
     "drawingInsertIntoNote": "In aktuelle Notiz einbetten",
     "drawingNotInsertedToast": "Die Zeichnung ist gespeichert, wurde aber nicht in die Notiz eingefügt: {error}",
     "drawingOpacityLabel": "Deckkraft",
+    "drawingOpenAsNote": "Als Notiz öffnen",
     "drawingOpenButton": "Zeichnen",
     "drawingPalmRejection": "Nur Stift",
     "drawingPalmRejectionHint": "Finger und Handballen zeichnen nicht; ein Finger verschiebt die Fläche.",
