@@ -10,7 +10,7 @@
 
 # Brulion — privacy policy
 
-Effective date: 21 December 2026. [Polska wersja poniżej.](#polityka-prywatnosci)
+Effective date: 29 December 2026. [Polska wersja poniżej.](#polityka-prywatnosci)
 
 Brulion is a notes app that works offline: your notes are plain Markdown files on your device. It
 is free software (MIT License) made by an individual developer, janusz-bit
@@ -86,6 +86,12 @@ your notes anywhere on its own.
 * **Pictures from the internet in notes**: a picture linked in a note is downloaded only when you
   tap "Show", or automatically if you turn that on. Its server sees your IP address; Brulion
   sends no cookies and no referrer.
+* **Embedded X posts and YouTube videos** (off until you turn them on in Settings → Editor):
+  embedded posts and videos render as offline cards with zero network requests. Loading a card —
+  or turning on automatic loading when a card scrolls into view — contacts `platform.twitter.com`
+  (with `dnt=true`) or `youtube-nocookie.com` (never starting playback automatically), and that
+  server sees your IP address. Nothing auto-loads while App Lock is active, inside locked
+  encrypted notes, or in static HTML/PDF exports.
 * **Imports** (when you start one): importing from Microsoft To Do or OneNote, Todoist or
   Airtable signs in with your account or token, which is kept only in memory during the import.
 * **Checking for a new version**: not in the app from Google Play. The app from GitHub or F-Droid
@@ -171,7 +177,7 @@ address shown on Brulion's page in Google Play.
 
 # Polityka prywatności
 
-Obowiązuje od 21 grudnia 2026 r.
+Obowiązuje od 29 grudnia 2026 r.
 
 Brulion to aplikacja do notatek, która działa offline: notatki są zwykłymi plikami Markdown na
 Twoim urządzeniu. To wolne oprogramowanie (licencja MIT) tworzone przez jedną osobę, janusz-bit
@@ -248,6 +254,13 @@ nigdy sam z siebie nie wysyła nigdzie Twoich notatek.
 * **Obrazy z internetu w notatkach**: obraz podlinkowany w notatce jest pobierany dopiero po
   stuknięciu „Pokaż” albo automatycznie, jeśli to włączysz. Jego serwer widzi Twój adres IP;
   Brulion nie wysyła ciasteczek ani adresu strony odsyłającej.
+* **Osadzone wpisy z X i filmy z YouTube** (wyłączone, dopóki nie włączysz ich w Ustawieniach →
+  Edytor): osadzone wpisy i filmy pokazują się jako karty offline bez żadnych zapytań sieciowych.
+  Wczytanie karty — albo włączenie automatycznego wczytywania, gdy karta pojawi się na ekranie —
+  łączy się z `platform.twitter.com` (z `dnt=true`) albo `youtube-nocookie.com` (filmy nigdy nie
+  uruchamiają się automatycznie), a ten serwer widzi Twój adres IP. Nic nie wczytuje się
+  automatycznie, gdy aktywna jest blokada aplikacji, w zablokowanych zaszyfrowanych notatkach ani
+  w statycznym eksporcie HTML/PDF.
 * **Importy** (gdy je uruchomisz): import z Microsoft To Do lub OneNote, Todoist albo Airtable
   loguje się Twoim kontem albo tokenem, trzymanym tylko w pamięci na czas importu.
 * **Sprawdzanie nowej wersji**: nie w aplikacji z Google Play. Aplikacja z GitHuba lub F-Droid i

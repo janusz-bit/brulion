@@ -711,6 +711,20 @@
             "null"
           ]
         },
+        "autoLoadXEmbeds": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "autoLoadYouTubeEmbeds": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "backgroundCheckMinutes": {
           "default": null,
           "format": "int32",
@@ -10624,6 +10638,14 @@
           "default": "journal",
           "type": "string"
         },
+        "autoLoadXEmbeds": {
+          "default": false,
+          "type": "boolean"
+        },
+        "autoLoadYouTubeEmbeds": {
+          "default": false,
+          "type": "boolean"
+        },
         "backgroundCheckMinutes": {
           "default": 30,
           "format": "int32",
@@ -10868,6 +10890,8 @@
         "lightPictureBacking",
         "codeLineNumbers",
         "webPicturesShown",
+        "autoLoadXEmbeds",
+        "autoLoadYouTubeEmbeds",
         "propertiesExpanded",
         "vimMode",
         "ocrEnabled",

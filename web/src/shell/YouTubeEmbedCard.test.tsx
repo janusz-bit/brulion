@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createMockTransport, type EditorBlock, type PageRichBlocksResult } from '@/rpc';
+import { createMockTransport, mockAppSettings, type EditorBlock, type PageRichBlocksResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { groupReadingBlocks } from '@/views/PageView';
 import { journalDayRichSignature } from '@/views/journalRichBlocks';
@@ -195,5 +195,199 @@ describe('YouTube embed integration across InlineRichBlock, InlineMarkdown, Rich
     expect(rb.youtubeEmbeds?.[0]?.startSeconds).toBe(83);
     expect(rb.youtubeEmbeds?.[1]?.isShorts).toBe(true);
     expect(rb.youtubeEmbeds?.[2]?.sourceKind).toBe('macro');
+  });
+});
+
+function installMockIntersectionObserver() {
+  const observers: Array<{
+    callback: IntersectionObserverCallback;
+    elements: Set<Element>;
+    disconnect: ReturnType<typeof vi.fn>;
+  }> = [];
+
+  class MockIntersectionObserver {
+    callback: IntersectionObserverCallback;
+    elements = new Set<Element>();
+    disconnect = vi.fn(() => {
+      this.elements.clear();
+    });
+    observe = vi.fn((el: Element) => {
+      this.elements.add(el);
+    });
+    unobserve = vi.fn((el: Element) => {
+      this.elements.delete(el);
+    });
+    takeRecords = vi.fn(() => []);
+    root = null;
+    rootMargin = '';
+    thresholds: number[] = [];
+
+    constructor(callback: IntersectionObserverCallback) {
+      this.callback = callback;
+      observers.push(this);
+    }
+  }
+
+  vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
+
+  return {
+    observers,
+    triggerAll(isIntersecting: boolean) {
+      for (const obs of observers) {
+        const entries = Array.from(obs.elements).map(
+          (target) => ({ target, isIntersecting }) as IntersectionObserverEntry,
+        );
+        if (entries.length > 0) {
+          act(() => {
+            obs.callback(entries, obs as unknown as IntersectionObserver);
+          });
+        }
+      }
+    },
+  };
+}
+
+describe('YouTubeEmbedCard — opt-in lazy auto-load', () => {
+  const initialState = useAppStore.getState();
+
+  beforeEach(() => {
+    useAppStore.setState({
+      language: 'pl',
+      settings: mockAppSettings({ language: 'pl', autoLoadYouTubeEmbeds: false }),
+      lockStatus: { ...initialState.lockStatus, locked: false },
+      activeDestination: 'journal',
+      activePage: null,
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    cleanup();
+    useAppStore.setState(initialState, true);
+  });
+
+  it('keeps zero iframe when autoLoadYouTubeEmbeds is off even if intersecting', () => {
+    const io = installMockIntersectionObserver();
+    const embed = parseYouTubeEmbedFallback('![Wykład — ąćęłńóśźż](https://youtu.be/dQw4w9WgXcQ)')!;
+
+    render(<YouTubeEmbedCard embed={embed} />);
+    io.triggerAll(true);
+
+    expect(screen.getByTestId('youtube-embed-card')).toHaveAttribute('data-live', 'false');
+    expect(screen.queryByTestId('youtube-embed-iframe')).toBeNull();
+  });
+
+  it('lazily mounts sandboxed youtube-nocookie iframe without autoplay=1, allows per-card offline override, and unmounts when turned off', () => {
+    const io = installMockIntersectionObserver();
+    useAppStore.setState({
+      settings: mockAppSettings({ language: 'pl', autoLoadYouTubeEmbeds: true }),
+    });
+    const embed = parseYouTubeEmbedFallback(
+      '![Wykład o bezpieczeństwie — ąćęłńóśźż](https://youtu.be/dQw4w9WgXcQ?t=1m23s)',
+    )!;
+
+    render(<YouTubeEmbedCard embed={embed} />);
+    // Not intersecting yet -> offline card with intact Polish caption and zero iframe.
+    expect(screen.getByTestId('youtube-embed-card')).toHaveAttribute('data-live', 'false');
+    expect(screen.getAllByText('Wykład o bezpieczeństwie — ąćęłńóśźż').length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByTestId('youtube-embed-iframe')).toBeNull();
+
+    // Enters viewport -> mounts privacy-enhanced nocookie iframe with NO autoplay=1.
+    io.triggerAll(true);
+    expect(screen.getByTestId('youtube-embed-card')).toHaveAttribute('data-live', 'true');
+    const iframe = screen.getByTestId('youtube-embed-iframe') as HTMLIFrameElement;
+    expect(iframe.src).toBe('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0&start=83');
+    expect(iframe.src).not.toContain('autoplay=1');
+    expect(iframe.getAttribute('loading')).toBe('lazy');
+    expect(iframe.getAttribute('referrerpolicy')).toBe('strict-origin-when-cross-origin');
+    expect(iframe.getAttribute('sandbox')).toContain('allow-scripts');
+    expect(iframe.getAttribute('sandbox')).toContain('allow-same-origin');
+
+    // Per-card collapse back to Offline card overrides auto-load cleanly.
+    fireEvent.click(screen.getByTestId('youtube-embed-toggle-player'));
+    expect(screen.getByTestId('youtube-embed-card')).toHaveAttribute('data-live', 'false');
+    expect(screen.queryByTestId('youtube-embed-iframe')).toBeNull();
+
+    // Fresh card auto-loads, then turning setting off immediately unmounts the iframe.
+    cleanup();
+    render(<YouTubeEmbedCard embed={embed} />);
+    io.triggerAll(true);
+    expect(screen.getByTestId('youtube-embed-iframe')).toBeInTheDocument();
+
+    act(() => {
+      useAppStore.setState({
+        settings: mockAppSettings({ language: 'pl', autoLoadYouTubeEmbeds: false }),
+      });
+    });
+    expect(screen.getByTestId('youtube-embed-card')).toHaveAttribute('data-live', 'false');
+    expect(screen.queryByTestId('youtube-embed-iframe')).toBeNull();
+  });
+
+  it('never auto-loads while App Lock is active or inside a locked encrypted note', () => {
+    const io = installMockIntersectionObserver();
+    useAppStore.setState({
+      settings: mockAppSettings({ language: 'en', autoLoadYouTubeEmbeds: true }),
+      lockStatus: { ...initialState.lockStatus, locked: true },
+    });
+    const embed = parseYouTubeEmbedFallback('![Demo](https://youtu.be/dQw4w9WgXcQ)')!;
+
+    render(<YouTubeEmbedCard embed={embed} />);
+    io.triggerAll(true);
+    expect(screen.getByTestId('youtube-embed-card')).toHaveAttribute('data-live', 'false');
+    expect(screen.queryByTestId('youtube-embed-iframe')).toBeNull();
+
+    // Unlock App Lock while activePage is a locked encrypted .mdenc note.
+    act(() => {
+      useAppStore.setState({
+        lockStatus: { ...initialState.lockStatus, locked: false },
+        activeDestination: 'page',
+        activePage: {
+          id: 'Secret.mdenc',
+          title: 'Secret',
+          path: 'Secret.mdenc',
+          encrypted: true,
+          unlocked: false,
+          blocks: [],
+          tags: [],
+          aliases: [],
+          frontmatter: {},
+          mode: 'outline',
+          hash: 'h',
+        } as never,
+      });
+    });
+    io.triggerAll(true);
+    expect(screen.getByTestId('youtube-embed-card')).toHaveAttribute('data-live', 'false');
+    expect(screen.queryByTestId('youtube-embed-iframe')).toBeNull();
+
+    // Unlocking encrypted note lets it auto-load on intersection.
+    act(() => {
+      useAppStore.setState({
+        activePage: {
+          id: 'Secret.mdenc',
+          title: 'Secret',
+          path: 'Secret.mdenc',
+          encrypted: true,
+          unlocked: true,
+          blocks: [],
+          tags: [],
+          aliases: [],
+          frontmatter: {},
+          mode: 'outline',
+          hash: 'h',
+        } as never,
+      });
+    });
+    io.triggerAll(true);
+    expect(screen.getByTestId('youtube-embed-iframe')).toBeInTheDocument();
+
+    // Re-engaging App Lock immediately unmounts the iframe.
+    act(() => {
+      useAppStore.setState({
+        lockStatus: { ...initialState.lockStatus, locked: true },
+      });
+    });
+    expect(screen.getByTestId('youtube-embed-card')).toHaveAttribute('data-live', 'false');
+    expect(screen.queryByTestId('youtube-embed-iframe')).toBeNull();
   });
 });

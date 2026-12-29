@@ -4652,6 +4652,12 @@ export const pl = {
   editorSetCodeLines: 'Numery linii w kodzie',
   editorSetWebPictures: 'Pokazuj obrazy z sieci',
   editorSetWebPicturesDesc: 'Wczytanie obrazu ujawnia jego serwerowi Twój adres IP.',
+  editorSetAutoLoadXEmbeds: 'Automatycznie wczytuj osadzone wpisy z X',
+  editorSetAutoLoadXEmbedsDesc:
+    'Łączy się z platform.twitter.com, gdy wpis pojawi się na ekranie, i ujawnia Twój adres IP.',
+  editorSetAutoLoadYouTubeEmbeds: 'Automatycznie wczytuj osadzone filmy z YouTube',
+  editorSetAutoLoadYouTubeEmbedsDesc:
+    'Łączy się z youtube-nocookie.com, gdy film pojawi się na ekranie, i ujawnia Twój adres IP. Filmy nigdy nie uruchamiają się automatycznie.',
   editorSetSpellTitle: 'Sprawdzanie pisowni',
   editorSetSpellCheck: 'Sprawdzaj pisownię',
   editorSetSpellLangs: 'Języki',

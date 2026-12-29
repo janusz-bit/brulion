@@ -8248,6 +8248,12 @@ impl AppShell {
         if let Some(v) = patch.web_pictures_shown {
             self.settings.web_pictures_shown = v;
         }
+        if let Some(v) = patch.auto_load_x_embeds {
+            self.settings.auto_load_x_embeds = v;
+        }
+        if let Some(v) = patch.auto_load_youtube_embeds {
+            self.settings.auto_load_youtube_embeds = v;
+        }
         if let Some(v) = patch.properties_expanded {
             self.settings.properties_expanded = v;
         }
