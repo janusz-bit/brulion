@@ -7,7 +7,7 @@ import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
 import { until, useApp } from './lib/app.mjs';
 
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 const ORIGINAL = '# Zakupy\r\n\r\n- [ ] Kupić żółty ser\r\n- zwykły blok: gęś\r\n  - dziecko z tabulacją\tźdźbło\r\n';
 

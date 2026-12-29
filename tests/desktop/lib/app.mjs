@@ -9,10 +9,17 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { Control, ControlError } from './control.mjs';
 import { assertJsErrorsShape, formatJsErrors, freshJsErrors } from './js-errors.mjs';
+import { AppPool, MANAGED_ENV, poolEnabled } from './pool.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..');
 const isWindows = process.platform === 'win32';
 const IDENTIFIER = 'io.github.januszbit.brulion';
+
+/**
+ * What a pooled app is started with: it then takes `command test-pool-reset` (the app refuses it
+ * otherwise; src-tauri/src/ipc_server.rs). Only the process that starts the app can set it.
+ */
+export const POOL_APP_ENV = 'BRULION_E2E_POOL';
 
 /** The test build's loopback port instead of the app's socket: Windows has no socket. */
 export const usesPort = isWindows || process.env.BRULION_E2E_TRANSPORT === 'tcp';
@@ -575,6 +582,26 @@ export class App {
     }
   }
 
+  /**
+   * Gives an app that is already running to the next suite as one that has just started
+   * (`command test-pool-reset`, which needs the app to have been started with `POOL_APP_ENV`):
+   * the app leaves its notebook for the new, empty folder `vaultDir`, gets back the settings it
+   * had, forgets what the last suite left in its window and reloads the page, and this waits until
+   * the page shows the new notebook. A pooled suite's `finishSetup` follows, as after a start.
+   */
+  async resetForPool(vaultDir) {
+    fs.mkdirSync(vaultDir, { recursive: true });
+    await this.control.call('command', { id: 'test-pool-reset', arg: vaultDir }, 120_000);
+    // The page that was there has gone with its errors: a new one counts from its first.
+    this.seenJsErrors = null;
+    await until(async () => (await this.state()).window, 'the window answers after a reset', 60_000);
+    await this.idle(60_000);
+    const shown = await this.vault();
+    if (fs.realpathSync(shown) !== fs.realpathSync(vaultDir)) {
+      throw new Error(`the app shows ${shown} after a reset, not ${vaultDir}`);
+    }
+  }
+
   /** A PNG of the window where the app can take one; "" elsewhere. */
   async screenshot(file) {
     if (!canScreenshot) {
@@ -715,6 +742,125 @@ export function appAfterEach(getApp, { extraArtifacts } = {}) {
   };
 }
 
+/** The one pool of a process that runs pooled suites (`pool()`). */
+let sharedPool = null;
+
+/**
+ * The pool of this process: its app is started with a profile of its own, and each lease gives it
+ * a new notebook folder inside that profile (the app deletes the last one; a folder it leaves,
+ * Windows' real `~/Brulion`, is removed here).
+ */
+export function pool() {
+  sharedPool ??= new AppPool({
+    start: async (key) => {
+      const profile = new Profile({ env: JSON.parse(key) });
+      try {
+        const app = await App.start(profile, [], { env: { [POOL_APP_ENV]: '1' } });
+        app.poolVault = profile.vault;
+        app.poolResets = 0;
+        return app;
+      } catch (err) {
+        profile.remove();
+        throw err;
+      }
+    },
+    reset: async (app) => {
+      app.poolResets += 1;
+      const next = path.join(app.profile.base, 'pool', `notebook-${app.poolResets}`);
+      const previous = app.poolVault;
+      await app.resetForPool(next);
+      app.poolVault = next;
+      removeFolder(previous);
+    },
+    stop: async (app) => {
+      try {
+        await app.stop();
+      } finally {
+        app.profile.remove();
+      }
+    },
+  });
+  return sharedPool;
+}
+
+/** Ends the pool's app, if a pooled suite started one. */
+export async function shutdownPool() {
+  const ended = sharedPool?.shutdown();
+  sharedPool = null;
+  await ended;
+}
+
+/** The profile a pooled suite sees: the app's, with the notebook of the lease as its `vault`. */
+function pooledProfile(app) {
+  return Object.create(app.profile, { vault: { get: () => app.poolVault, enumerable: true } });
+}
+
+/**
+ * The pooled app for a suite — the pool's one app, moved to a new empty notebook and, with
+ * `setup`, taken through the first-run setup — as `{ app, profile, release() }`. `env`: more of
+ * the app's environment, which an app of the pool shares only with the suites that ask for the
+ * same.
+ */
+export async function acquirePooledApp({ env = {}, setup = false } = {}) {
+  const lease = await pool().acquire(JSON.stringify(env));
+  let released = false;
+  const release = async () => {
+    if (released) {
+      return;
+    }
+    released = true;
+    try {
+      await lease.app.assertNoJsErrors();
+    } finally {
+      lease.release();
+    }
+  };
+  try {
+    if (setup) {
+      await lease.app.finishSetup();
+    }
+  } catch (err) {
+    lease.release();
+    throw err;
+  }
+  return { app: lease.app, profile: pooledProfile(lease.app), release };
+}
+
+/** `useApp` for a suite that shares the pool's app (see `useApp`'s `pooled`). */
+function usePooledApp({ after, afterEach }, { setup, env }) {
+  let lease;
+  let starting;
+  const start = () => {
+    starting ??= (async () => {
+      lease = await acquirePooledApp({ env, setup });
+      return lease.app;
+    })();
+    return starting;
+  };
+  afterEach(appAfterEach(() => lease?.app));
+  after(async () => {
+    try {
+      await lease?.release();
+    } finally {
+      // Run alone (not through the pool's runner, which ends the app when it is done), a suite
+      // ends the app it started itself.
+      if (process.env[MANAGED_ENV] !== '1') {
+        await shutdownPool();
+      }
+    }
+  });
+  return {
+    app: start,
+    profile: () => lease?.profile,
+    async restart() {
+      throw new Error(
+        'a pooled suite cannot restart the app: a test of a restart needs an app of its own ' +
+          '(drop `pooled: true`)',
+      );
+    },
+  };
+}
+
 /**
  * For a test file: `await app()` gives the running app — started with a new profile the first
  * time a test asks for it (and, with `setup`, taken through the first-run setup) —, `restart()`
@@ -725,8 +871,18 @@ export function appAfterEach(getApp, { extraArtifacts } = {}) {
  * (Started on demand, not in a `before` hook: a run that filters this file's tests out by name
  * then starts nothing, and the test runner does not wait for one `before` of a file before it
  * runs the next.)
+ *
+ * `pooled: true` is the file's own word that it is *stateless*: that it needs nothing of a start
+ * of the app — no restart, no App Lock, no profile of its own, no quit — and leaves nothing a
+ * later file must not find. With `BRULION_DESKTOP_POOL=1` (`scripts/desktop-test.sh --pool`) such
+ * a file gets the running app of the pool, moved to a new empty notebook with the settings of
+ * a start (`pool()`); otherwise, and for every file that does not say so, the app is started
+ * for the file alone. `tests/desktop/lib/pool.mjs` names what may never be pooled.
  */
-export function useApp({ after, afterEach }, { setup = false, env = {} } = {}) {
+export function useApp({ after, afterEach }, { setup = false, env = {}, pooled = false } = {}) {
+  if (pooled && poolEnabled()) {
+    return usePooledApp({ after, afterEach }, { setup, env });
+  }
   let profile;
   let app;
   let starting;

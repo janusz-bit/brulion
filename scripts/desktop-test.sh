@@ -8,7 +8,7 @@
 #
 # Usage:
 #   scripts/desktop-test.sh [--app FILE] [--cli FILE] [--tcp] [--artifacts DIR] [--screen WxH]
-#                           [--workers N] [-- <node --test arguments>]
+#                           [--workers N] [--pool] [--reverse] [-- <node --test arguments>]
 #
 #   --app FILE        the app's binary (default: src-tauri/target/debug/brulion[.exe]; build it
 #                     with `npm --prefix web run build` and
@@ -27,6 +27,12 @@
 #   --workers N       Linux: run N parallel workers, each with its own Xvfb display and D-Bus
 #                     session, partitioning tests/desktop/*.test.mjs into load-balanced buckets
 #                     (default: BRULION_E2E_WORKERS or 1)
+#   --pool            opt in to warm-process pooling (tests/desktop/lib/pool.mjs): the suites
+#                     that say `pooled: true` (stateless ones; never cold-start, App Lock, restart,
+#                     profile-migration or quit tests) share one running app, moved to a new empty
+#                     notebook between them, instead of starting one each (BRULION_DESKTOP_POOL=1)
+#   --reverse         run the test files in reverse order, to show that no suite leans on what the
+#                     one before it left (BRULION_DESKTOP_REVERSE=1)
 #   -- …              passed to `node --test` (e.g. -- --test-name-pattern 'journal')
 #
 # Linux: the app gets a display nobody sees (Xvfb) and a session bus of its own
@@ -59,6 +65,8 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --tcp) export BRULION_E2E_TRANSPORT=tcp; shift ;;
+    --pool) export BRULION_DESKTOP_POOL=1; shift ;;
+    --reverse) export BRULION_DESKTOP_REVERSE=1; shift ;;
     --) shift; node_args=("$@"); break ;;
     -h | --help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$script"; exit 0 ;;
     *) echo "desktop-test: unknown option $1" >&2; exit 2 ;;
@@ -110,7 +118,13 @@ BRULION_E2E_ARTIFACTS=$(full_path "$artifacts")
 export BRULION_E2E_ARTIFACTS
 
 # (`${a[@]+"${a[@]}"}`: an empty array is "unbound" to the bash 3.2 of macOS.)
-run=(node --test --test-concurrency=1 --test-reporter=spec ${node_args[@]+"${node_args[@]}"})
+# --pool and --reverse (or their variables) go through tests/desktop/lib/pool-run.mjs, which takes the
+# same arguments, orders the files and runs the pooled suites together; without them node does.
+if [[ ${BRULION_DESKTOP_POOL:-} == 1 || ${BRULION_DESKTOP_REVERSE:-} == 1 ]]; then
+  run=(node "$root/tests/desktop/lib/pool-run.mjs" --test-concurrency=1 --test-reporter=spec ${node_args[@]+"${node_args[@]}"})
+else
+  run=(node --test --test-concurrency=1 --test-reporter=spec ${node_args[@]+"${node_args[@]}"})
+fi
 cd "$root/tests/desktop"
 
 if [[ $(uname -s) != Linux ]]; then
