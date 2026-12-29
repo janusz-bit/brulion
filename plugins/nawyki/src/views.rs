@@ -8,7 +8,7 @@ use crate::i18n::{
     UiStrings, fmt_str, fmt_two_ints, plural, simplify, ui as ui_strings, ui_for, ui_language,
 };
 use crate::model::{DayState, Habit, Mark, Stats, days_of, stats_of};
-use crate::notebook::{LowerCache, NotebookCache, set_check};
+use crate::notebook::{Habits, LowerCache, NotebookCache, set_check};
 use crate::schedule::{Period, ScheduleKind, format_schedule_in};
 
 fn next_mark(mark: Mark) -> Mark {
@@ -20,7 +20,7 @@ fn next_mark(mark: Mark) -> Mark {
 
 fn set_args(h: &Habit, date: &str, state: Mark) -> Value {
     let mut m = Map::new();
-    m.insert("name".into(), Value::String(h.name.clone()));
+    m.insert("name".into(), Value::String(h.write_name.clone()));
     m.insert("page".into(), Value::Bool(h.is_page));
     m.insert("date".into(), Value::String(date.to_string()));
     m.insert("state".into(), Value::String(state.as_str().to_string()));
@@ -159,6 +159,7 @@ fn habit_card(
     lang: &str,
     t: &UiStrings,
     nb: &NotebookCache,
+    idx: usize,
     h: &Habit,
     st: &Stats,
     today: i64,
@@ -166,7 +167,7 @@ fn habit_card(
     last: i64,
     week_start: i64,
 ) -> ApiResult<Value> {
-    let m = nb.marks_of(h);
+    let m = nb.marks_of(idx);
     let today_date = date_of(today);
     let mark = if st.today_recorded {
         st.today_mark
@@ -295,20 +296,20 @@ pub fn month_view(nb: &NotebookCache, params: &Value) -> ApiResult<Value> {
     let mut due = 0;
     let mut problems = 0;
     let mut cards = Vec::with_capacity(nb.habits.len());
-    for h in &nb.habits {
+    for (idx, h) in nb.habits.iter().enumerate() {
         if !h.valid() {
             problems += 1;
             cards.push(problem_card(t, h));
             continue;
         }
-        let st = stats_of(h, nb.marks_of(h), today, week_start);
+        let st = stats_of(h, nb.marks_of(idx), today, week_start);
         if st.today_recorded && st.today_mark == Mark::Done {
             done += 1;
         } else if st.due_today {
             due += 1;
         }
         cards.push(habit_card(
-            lang, t, nb, h, &st, today, first, last, week_start,
+            lang, t, nb, idx, h, &st, today, first, last, week_start,
         )?);
     }
     let mut summary = fmt_two_ints(t.done_of, done, done + due);
@@ -334,11 +335,11 @@ pub fn day_panel(nb: &NotebookCache, params: &Value) -> ApiResult<Value> {
     let today = day_of(&today_str).ok_or_else(|| format!("invalid today date: {today_str}"))?;
     let week_start = brulion::week_start()?;
     let mut rows = Vec::new();
-    for h in &nb.habits {
+    for (idx, h) in nb.habits.iter().enumerate() {
         if !h.valid() {
             continue;
         }
-        let m = nb.marks_of(h);
+        let m = nb.marks_of(idx);
         let mark = m.days.get(&day).copied().unwrap_or(Mark::Open);
         let st = stats_of(h, m, today, week_start);
         rows.push(ui::row(vec![
@@ -362,7 +363,7 @@ pub fn day_panel(nb: &NotebookCache, params: &Value) -> ApiResult<Value> {
 }
 
 /// View action `set` (used by both `month` and `dzien` views).
-pub fn action_set(lower: &mut LowerCache, args: &Value) -> ApiResult<Value> {
+pub fn action_set(lower: &mut LowerCache, habits: &Habits, args: &Value) -> ApiResult<Value> {
     let name = args.get("name").and_then(Value::as_str).unwrap_or("");
     let date = match args.get("date").and_then(Value::as_str) {
         Some(d) => d.to_string(),
@@ -370,12 +371,28 @@ pub fn action_set(lower: &mut LowerCache, args: &Value) -> ApiResult<Value> {
     };
     let state = lower.state_of(args.get("state"))?.unwrap_or(Mark::Done);
     let is_page = args.get("page").and_then(Value::as_bool) == Some(true);
-    match set_check(lower, name, is_page, &date, state) {
+    let target_idx = habits.find_habit(lower, name)?;
+    let (write_name, shown_name, effective_page) = match target_idx {
+        Some(idx) => {
+            let h = &habits.habits[idx];
+            (h.write_name.as_str(), h.name.as_str(), h.is_page)
+        }
+        None => (name, name, is_page),
+    };
+    match set_check(
+        lower,
+        Some(habits),
+        target_idx,
+        write_name,
+        effective_page,
+        &date,
+        state,
+    ) {
         Ok(Some(res)) => {
             if !res.changed {
                 Ok(Value::Null)
             } else {
-                check_message(name, is_page, &date, state, res.before)
+                check_message(shown_name, effective_page, &date, state, res.before)
             }
         }
         Ok(None) => Ok(json!({ "message": ui_strings().not_saved, "tone": "error" })),
@@ -396,14 +413,17 @@ pub fn macro_seria(lower: &mut LowerCache, nb: &NotebookCache, ctx: &Value) -> A
         .and_then(Value::as_str)
         .unwrap_or("");
     let name = simplify(raw_name);
-    let key = lower.key_of(&name)?;
-    let Some(h) = nb.habit_by_key(&key).filter(|h| h.valid()) else {
+    let Some(idx) = nb
+        .find_habit(lower, raw_name)?
+        .filter(|&i| nb.habits[i].valid())
+    else {
         return Ok(ui::muted_text(fmt_str(t.macro_unknown, &name)));
     };
+    let h = &nb.habits[idx];
     let today_str = brulion::today()?;
     let today = day_of(&today_str).ok_or_else(|| format!("invalid today date: {today_str}"))?;
     let week_start = brulion::week_start()?;
-    let st = stats_of(h, nb.marks_of(h), today, week_start);
+    let st = stats_of(h, nb.marks_of(idx), today, week_start);
     let tone = if st.current > 0 {
         Some("success")
     } else {

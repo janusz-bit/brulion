@@ -8,6 +8,7 @@ mod i18n;
 mod model;
 mod notebook;
 mod schedule;
+mod syntax;
 mod views;
 
 use std::rc::Rc;
@@ -47,8 +48,12 @@ impl NawykiPlugin {
             .as_ref()
             .is_some_and(|c| c.revision == defined.revision);
         if !fresh {
-            let marks = scan_marks(&mut self.lower)?;
-            self.cache = Some(NotebookCache { defined, marks });
+            let (marks, undefined) = scan_marks(&mut self.lower, &defined)?;
+            self.cache = Some(NotebookCache {
+                defined,
+                marks,
+                undefined,
+            });
         }
         Ok(())
     }
@@ -109,7 +114,10 @@ impl Plugin for NawykiPlugin {
                 let nb = self.notebook()?;
                 views::day_panel(nb, &req.params)
             }
-            ("action", "month" | "dzien", "set") => views::action_set(&mut self.lower, &req.params),
+            ("action", "month" | "dzien", "set") => {
+                let habits = current_habits(&mut self.habits, &mut self.lower)?;
+                views::action_set(&mut self.lower, &habits, &req.params)
+            }
             ("macro", "seria", _) => {
                 self.ensure_cache()?;
                 let nb = self.cache.as_ref().expect("cache populated");

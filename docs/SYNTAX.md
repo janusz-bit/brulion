@@ -1503,13 +1503,14 @@ real definition goes before it.
 Several checks of one habit on one day (also in two notes of one day): done wins over skipped over
 open. Checks on other pages, untagged tasks and blocks that define a habit are no checks. A journal
 template may list the habits as `- [ ] Medytacja #nawyk` lines: each day starts with them open.
-Two habits of the Habits view may differ in their tags alone (`Leki #rano`, `Leki #wieczór`): there
-a check belongs to the habit with its very tags, else to the first of them — but one with the name
-and tags of a habit deleted or renamed in the view to none of the others. This holds when an
-untagged habit (`Bieg`) is deleted or renamed beside a tagged one (`Bieg #sport`): in the Habits
-view `- [x] Bieg #nawyk` belongs to none of the others, because past checks of the deleted habit
-cannot be told from new untagged checks, while the extension `nawyki` and `brulion-cli habit` ignore
-tags and `.brulion/habits.json`.
+Two habits may differ in their tags alone (`Leki #rano`, `Leki #wieczór`, or `Bieg` beside
+`Bieg #sport`): a check belongs to the habit with its very tags, else to the first of them — in
+the Habits view, one with the name and tags of a habit deleted or renamed there belongs to none of
+the others. This holds when an untagged habit (`Bieg`) is deleted or renamed beside a tagged one
+(`Bieg #sport`): in the Habits view `- [x] Bieg #nawyk` belongs to none of the others, because past
+checks of the deleted habit cannot be told from new untagged checks (the extension `nawyki` and
+`brulion-cli habit` do not read `.brulion/habits.json`, so they know only the definitions in the
+notes).
 
 **Days in `.brulion/habits.json`** (the Habits view; the extension `nawyki` and `brulion-cli habit`
 read the daily notes alone). The file has days of its own: those ticked in the view of an older
@@ -1533,32 +1534,36 @@ wrote there stays. A file that is damaged, over 4 MiB or cannot be read is never
 change of a habit, and encrypting a daily note with ticks, is refused until it is restored or
 renamed.
 
-**What Brulion writes** (the Habits view, `brulion-cli habit set`): it looks at the day's checks in
-every daily note of that day (two notes of one day, files named both ways, are one day here too).
-A check of the habit with the status asked for already: nothing is written. Else the day's first
-check of the habit gets the status (§5 `setTaskStatus`: `✅ today` / `❌ today`, a Logseq keyword
-stays one); without one, a new line — one line, `- [x] Name #nawyk ✅ today` (`- [-] Name #nawyk ❌
-today` for a skipped day; `#habit` when notes are written in English; a page habit as `[[Name]]`) —
-goes right after the last check of any habit in the first of those notes that has one, with that
-line's indentation, else as the day's note's last block (a template's empty last bullet is filled);
-the daily note is created from the journal template only then. "Not done" sets the day's done and
-skipped checks back to `[ ]`, in all of its notes, and writes nothing when there is none. Every
-other byte stays.
+**What Brulion writes** (the Habits view, `brulion-cli habit set`, the `nawyki` extension): it
+looks at the day's checks in every daily note of that day (two notes of one day, files named both
+ways, are one day here too). "Skipped" with a done check on that day sets every done check to `[-]`
+(as done would win), leaving open checks untouched; "Not done" sets every done and skipped check
+back to `[ ]` across the day's notes and writes nothing when there is none. Otherwise, if a check
+already has the status asked for, nothing is written; else the day's first check of the habit gets
+the status (§5 `setTaskStatus`: `✅ today` / `❌ today`, a Logseq keyword stays one). Without one,
+a new line — one line, `- [x] Name #nawyk ✅ today` (`- [-] Name #nawyk ❌ today` for a skipped
+day; `#habit` when notes are written in English; a page habit as `[[Name]]`) — goes right after the
+last check of any habit in the first of those notes that has one, with that line's indentation,
+else as the day's note's last block (a template's empty last bullet is filled). The daily note is
+created from the journal template only then, and a template that already lists the habit has its
+own line ticked rather than a second line added (or a new line inserted after the template's other
+habit checks). No note is changed or created when a new line would not be read back as a check — at
+the end of an unclosed code block or comment, for a name containing a task sign or comment
+(`Leki ⏫` is a task "Leki" of high priority), or for a page whose title a link cannot say
+(`Bieg #sport`, `C# nauka`, `A|B`) — nor beside an encrypted daily note (a check already standing
+in a plain note of that day is still set). Every other byte stays.
 
-The Habits view does four things more, which `brulion-cli habit set` does not do yet:
+Two further capabilities are specific to the Habits view because the sandboxed plugin host API
+exposes only indexed Markdown notes (not `.brulion/habits.json` or unindexed conflict copies):
 
 * A conflict copy that a sync left of the day's note (`….sync-conflict-….md`) counts like a second
   note of that day until the two are put into one, as the tick may be in the copy alone. Its checks
   are taken back or skipped with the others; a new line goes into the day's note, never into the
   copy.
-* The day made from the journal template has the template's own line of the habit ticked, not a
-  second one added.
-* "Skipped" with a done check on that day sets every done check to `[-]`, as done would win.
-* A day with no place for its check goes to `.brulion/habits.json`, and no note is changed or made:
-  a day whose note is encrypted gets no plain line or note beside it (a check in a plain note of
-  that day is still set); a line at the end of an unclosed code block or comment, or of a name that
-  is not read back (`Leki ⏫` is a task "Leki" of high priority), would be no check — as would the
-  link to a page whose title a link cannot say (`Bieg #sport`, `C# nauka`, `A|B`).
+* When a day has no place for its check in a note (encrypted day, unclosed code block or comment,
+  or a name that cannot be read back as a check), the Habits view records the day in
+  `.brulion/habits.json` without changing or creating a note, whereas `brulion-cli habit set` and
+  the `nawyki` extension refuse the write (`bad_name` / error toast) without modifying any note.
 
 **Counting** (local calendar days — no times, no time zones, so DST and year boundaries change
 nothing; at most the last 3660 days):
