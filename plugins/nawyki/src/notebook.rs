@@ -6,7 +6,7 @@ use std::ops::Deref;
 use std::rc::Rc;
 
 use brulion_plugin_sdk::brulion::{self, ApiResult};
-use brulion_plugin_sdk::ffi::{call_host, call_host_text};
+use brulion_plugin_sdk::ffi::call_host_text;
 use brulion_plugin_sdk::{Map, Value, json, serde_json};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -29,9 +29,47 @@ const CACHE_LIMIT: usize = 4096;
 static EMPTY_MARKS: Marks = Marks {
     days: BTreeMap::new(),
 };
+static EMPTY_TAGS: BTreeSet<String> = BTreeSet::new();
 
 /// Unique identity of a habit: `(folded plain name, sorted lower-cased non-check tags)`.
 pub type HabitIdentity = (String, BTreeSet<String>);
+
+/// Calls a host op that takes `{ "text": text }` and returns a JSON string, without allocating an
+/// intermediate `serde_json::Value`.
+fn host_text_op(op: &str, text: &str) -> ApiResult<String> {
+    let answer = call_host_text(op, &json!({ "text": text }))?;
+    let decoded: Option<String> =
+        serde_json::from_str(&answer).map_err(|e| format!("decode host response: {e}"))?;
+    Ok(decoded.unwrap_or_default())
+}
+
+fn is_simplified_unicode(s: &str) -> bool {
+    let mut prev_space = true;
+    for ch in s.chars() {
+        if ch == ' ' {
+            if prev_space {
+                return false;
+            }
+            prev_space = true;
+        } else if ch.is_whitespace() {
+            return false;
+        } else {
+            prev_space = false;
+        }
+    }
+    !prev_space || s.is_empty()
+}
+
+fn simplify_unicode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for word in s.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
+}
 
 /// Memoizes pure host text/schedule helpers (`brulion::lower` and `parse_schedule`)
 /// with an ASCII fast path to minimize WASM <-> host boundary crossings.
@@ -39,14 +77,6 @@ pub type HabitIdentity = (String, BTreeSet<String>);
 pub struct LowerCache {
     lower_map: BTreeMap<String, String>,
     schedule_map: BTreeMap<String, Option<Schedule>>,
-}
-
-/// Calls `brulion.blocks` directly via `ffi::call_host` without cloning the returned `Vec<Value>`.
-fn blocks_owned(query: Value) -> ApiResult<Vec<Value>> {
-    match call_host("blocks", &query)? {
-        Value::Array(arr) => Ok(arr),
-        _ => Ok(Vec::new()),
-    }
 }
 
 impl LowerCache {
@@ -57,11 +87,25 @@ impl LowerCache {
         if let Some(cached) = self.lower_map.get(text) {
             return Ok(cached.clone());
         }
-        let lowered = brulion::lower(text)?;
+        let lowered = host_text_op("lower", text)?;
         if self.lower_map.len() < CACHE_LIMIT {
             self.lower_map.insert(text.to_string(), lowered.clone());
         }
         Ok(lowered)
+    }
+
+    /// Fast path for `brulion::plain`: host `plain_words` takes the first line (`\n`), strips
+    /// inline `#tag`s, replaces `[[wiki]]`/`![[embed]]` links with labels, and collapses Unicode
+    /// whitespace. When `text` contains none of `#`, `[`, `\n`, no host call is needed.
+    pub fn plain_cow<'a>(&self, text: &'a str) -> ApiResult<Cow<'a, str>> {
+        if !text.contains(['#', '[', '\n']) {
+            return Ok(if is_simplified_unicode(text) {
+                Cow::Borrowed(text)
+            } else {
+                Cow::Owned(simplify_unicode(text))
+            });
+        }
+        Ok(Cow::Owned(host_text_op("plain", text)?))
     }
 
     pub fn parse_schedule_cached(&mut self, text: &str) -> ApiResult<Option<Schedule>> {
@@ -97,6 +141,9 @@ impl LowerCache {
 
     /// Lower-cased non-check tags extracted from inline `#tag` tokens in `text`.
     pub fn non_check_tags_in(&mut self, text: &str) -> ApiResult<BTreeSet<String>> {
+        if !text.contains('#') {
+            return Ok(BTreeSet::new());
+        }
         let raw = extract_inline_tags(text);
         self.non_check_tags(&raw)
     }
@@ -172,7 +219,8 @@ impl Habits {
     /// `{{ext:nawyki/seria ...}}`): matches exact `(plain_key, tags)` first, then unique displayed
     /// `name` or unique `plain_key` when no tags were given.
     pub fn find_habit(&self, lower: &mut LowerCache, raw_name: &str) -> ApiResult<Option<usize>> {
-        let plain_key = lower.key_of(&brulion::plain(raw_name)?)?;
+        let plain = lower.plain_cow(raw_name)?;
+        let plain_key = lower.key_of(&plain)?;
         if plain_key.is_empty() {
             return Ok(None);
         }
@@ -203,40 +251,189 @@ impl Habits {
     }
 }
 
-fn defines_habit(props: Option<&Map<String, Value>>) -> bool {
-    props.is_some_and(|p| {
-        p.get("habit").is_some_and(|v| !v.is_null()) || p.get("nawyk").is_some_and(|v| !v.is_null())
-    })
-}
+/// A borrowed string element inside a `Vec`, avoiding per-element heap allocation during serde
+/// deserialization when the JSON string has no escapes.
+#[derive(Deserialize)]
+#[serde(transparent)]
+struct BorrowedStr<'a>(#[serde(borrow)] Cow<'a, str>);
 
-fn prop_str<'a>(props: Option<&'a Map<String, Value>>, key: &str) -> Option<&'a str> {
-    props.and_then(|p| p.get(key)).and_then(Value::as_str)
-}
-
-/// `start::` as written: `2026-10-01`, `[[2026-10-01]]`, a YAML date.
-fn start_of(props: Option<&Map<String, Value>>) -> Option<i64> {
-    let value = prop_str(props, "start").or_else(|| prop_str(props, "od"))?;
-    let mut s = simplify(value);
-    if let Some(inner) = s
-        .strip_prefix("[[")
-        .and_then(|rest| rest.strip_suffix("]]"))
-    {
-        s = simplify(inner);
+impl AsRef<str> for BorrowedStr<'_> {
+    fn as_ref(&self) -> &str {
+        self.0.as_ref()
     }
-    day_of(&s)
 }
 
-fn block_tags_vec(block: &Value) -> Vec<String> {
-    block
-        .get("tags")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
+/// A property value that borrows strings directly from the JSON response and ignores any other
+/// non-null JSON type without allocating a `serde_json::Value`.
+enum PropVal<'a> {
+    Str(Cow<'a, str>),
+    Other,
+}
+
+impl PropVal<'_> {
+    fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::Str(s) => Some(s.as_ref()),
+            Self::Other => None,
+        }
+    }
+}
+
+impl<'de: 'a, 'a> Deserialize<'de> for PropVal<'a> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct PropValVisitor<'a>(std::marker::PhantomData<&'a ()>);
+
+        impl<'de: 'a, 'a> serde::de::Visitor<'de> for PropValVisitor<'a> {
+            type Value = PropVal<'a>;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a property value")
+            }
+
+            fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Self::Value, E> {
+                Ok(PropVal::Str(Cow::Borrowed(v)))
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(PropVal::Str(Cow::Owned(v.to_string())))
+            }
+
+            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+                Ok(PropVal::Str(Cow::Owned(v)))
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(PropVal::Other)
+            }
+
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(PropVal::Other)
+            }
+
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(PropVal::Other)
+            }
+
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(PropVal::Other)
+            }
+
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(PropVal::Other)
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(PropVal::Other)
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(PropVal::Other)
+            }
+        }
+
+        deserializer.deserialize_any(PropValVisitor(std::marker::PhantomData))
+    }
+}
+
+#[derive(Default, Deserialize)]
+struct HabitProps<'a> {
+    #[serde(default, borrow)]
+    habit: Option<PropVal<'a>>,
+    #[serde(default, borrow)]
+    nawyk: Option<PropVal<'a>>,
+    #[serde(default, borrow)]
+    start: Option<PropVal<'a>>,
+    #[serde(default, borrow)]
+    od: Option<PropVal<'a>>,
+}
+
+impl HabitProps<'_> {
+    fn defines_habit(&self) -> bool {
+        self.habit.is_some() || self.nawyk.is_some()
+    }
+
+    fn schedule_raw(&self) -> &str {
+        self.habit
+            .as_ref()
+            .and_then(PropVal::as_str)
+            .or_else(|| self.nawyk.as_ref().and_then(PropVal::as_str))
+            .unwrap_or("")
+    }
+
+    /// `start::` as written: `2026-10-01`, `[[2026-10-01]]`, a YAML date.
+    fn start(&self) -> Option<i64> {
+        let value = self
+            .start
+            .as_ref()
+            .and_then(PropVal::as_str)
+            .or_else(|| self.od.as_ref().and_then(PropVal::as_str))?;
+        let mut s = simplify(value);
+        if let Some(inner) = s
+            .strip_prefix("[[")
+            .and_then(|rest| rest.strip_suffix("]]"))
+        {
+            s = simplify(inner);
+        }
+        day_of(&s)
+    }
+}
+
+#[derive(Deserialize)]
+struct HabitPage<'a> {
+    #[serde(default, borrow)]
+    name: Cow<'a, str>,
+    #[serde(default, borrow)]
+    props: Option<HabitProps<'a>>,
+}
+
+#[derive(Deserialize)]
+struct HabitDefBlock<'a> {
+    #[serde(default, borrow)]
+    plain: Cow<'a, str>,
+    #[serde(default, borrow)]
+    text: Option<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    path: Cow<'a, str>,
+    #[serde(default)]
+    line: Option<i64>,
+    #[serde(rename = "ref", default, borrow)]
+    reference: Cow<'a, str>,
+    #[serde(default, borrow)]
+    tags: Vec<BorrowedStr<'a>>,
+    #[serde(default, borrow)]
+    props: Option<HabitProps<'a>>,
+}
+
+#[derive(Deserialize)]
+struct CheckBlock<'a> {
+    #[serde(rename = "ref", default, borrow)]
+    reference: Cow<'a, str>,
+    #[serde(default, borrow)]
+    plain: Cow<'a, str>,
+    #[serde(default, borrow)]
+    task: Option<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    path: Cow<'a, str>,
+    #[serde(default)]
+    line: Option<i64>,
+    #[serde(default, borrow)]
+    tags: Vec<BorrowedStr<'a>>,
+    #[serde(default)]
+    props: Option<DefiningProps>,
+}
+
+#[derive(Deserialize)]
+struct PathBlock<'a> {
+    #[serde(default, borrow)]
+    path: Cow<'a, str>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -246,18 +443,16 @@ fn make_habit(
     write_name: String,
     key: String,
     tags: BTreeSet<String>,
-    props: Option<&Map<String, Value>>,
+    props: Option<&HabitProps<'_>>,
     path: String,
     line: i64,
     reference: String,
     is_page: bool,
 ) -> ApiResult<Habit> {
-    let raw_sched = prop_str(props, "habit")
-        .or_else(|| prop_str(props, "nawyk"))
-        .unwrap_or("");
+    let raw_sched = props.map_or("", HabitProps::schedule_raw);
     let schedule_text = trim_ascii_ws(raw_sched).to_string();
     let schedule = lower.parse_schedule_cached(&schedule_text)?;
-    let start = start_of(props);
+    let start = props.and_then(HabitProps::start);
     Ok(Habit {
         name: shown_plain,
         write_name,
@@ -284,8 +479,8 @@ struct MarkBlock<'a> {
     date: Cow<'a, str>,
     #[serde(default, borrow)]
     task: Cow<'a, str>,
-    #[serde(default)]
-    tags: Vec<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    tags: Vec<BorrowedStr<'a>>,
     #[serde(default)]
     props: DefiningProps,
 }
@@ -334,47 +529,48 @@ fn tagged_blocks(tag: &str, mut visit: impl FnMut(&MarkBlock) -> ApiResult<()>) 
 
 /// A check of a daily note's block, or `None`: a task tagged `#nawyk` / `#habit` that defines
 /// no habit, with a non-empty name.
-fn check_of(lower: &mut LowerCache, block: &Value) -> ApiResult<Option<Check>> {
-    let Some(task) = block.get("task").and_then(Value::as_str) else {
+fn check_of(lower: &mut LowerCache, block: &CheckBlock<'_>) -> ApiResult<Option<Check>> {
+    let Some(task) = block.task.as_deref() else {
         return Ok(None);
     };
-    let props = block.get("props").and_then(Value::as_object);
-    if defines_habit(props) {
+    if block
+        .props
+        .as_ref()
+        .is_some_and(|p| p.habit.is_some() || p.nawyk.is_some())
+    {
         return Ok(None);
     }
-    let plain = block.get("plain").and_then(Value::as_str).unwrap_or("");
-    let key = lower.key_of(plain)?;
+    let key = lower.key_of(&block.plain)?;
     if key.is_empty() {
         return Ok(None);
     }
-    let raw_tags = block_tags_vec(block);
-    let tags = lower.non_check_tags(&raw_tags)?;
+    let tags = lower.non_check_tags(&block.tags)?;
     Ok(Some(Check {
-        reference: block
-            .get("ref")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
+        reference: block.reference.to_string(),
         key,
         tags,
         mark: Mark::from_task(task),
-        path: block
-            .get("path")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
-        line: block.get("line").and_then(Value::as_i64).unwrap_or(1),
+        path: block.path.to_string(),
+        line: block.line.unwrap_or(1),
     }))
 }
 
 pub fn scan_habits(lower: &mut LowerCache, revision: i64) -> ApiResult<Habits> {
     let mut habits: Vec<Habit> = Vec::new();
-    for path in brulion::pages(Some(json!({ "prop": DEFINING_PROPS, "paths": true })))? {
-        if let Some(page) = brulion::page(&path)? {
-            let name = simplify(page.get("name").and_then(Value::as_str).unwrap_or(""));
-            let props = page.get("props").and_then(Value::as_object);
-            if !name.is_empty() && defines_habit(props) {
-                let key = lower.key_of(&brulion::plain(&name)?)?;
+    let pages_answer = call_host_text("pages", &json!({ "prop": DEFINING_PROPS, "paths": true }))?;
+    let page_paths: Vec<String> = serde_json::from_str::<Option<Vec<String>>>(&pages_answer)
+        .map_err(|e| format!("decode host response: {e}"))?
+        .unwrap_or_default();
+    for path in page_paths {
+        let page_answer = call_host_text("page", &json!({ "name": &path }))?;
+        let page: Option<HabitPage<'_>> =
+            serde_json::from_str(&page_answer).map_err(|e| format!("decode host response: {e}"))?;
+        if let Some(page) = page {
+            let name = simplify(&page.name);
+            let props = page.props.as_ref();
+            if !name.is_empty() && props.is_some_and(HabitProps::defines_habit) {
+                let plain = lower.plain_cow(&name)?;
+                let key = lower.key_of(&plain)?;
                 if !key.is_empty() {
                     let tags = lower.non_check_tags_in(&name)?;
                     let h = make_habit(
@@ -395,49 +591,53 @@ pub fn scan_habits(lower: &mut LowerCache, revision: i64) -> ApiResult<Habits> {
         }
     }
 
-    for block in blocks_owned(json!({ "prop": DEFINING_PROPS }))? {
-        let shown_plain = block.get("plain").and_then(Value::as_str).unwrap_or("");
+    let blocks_answer = call_host_text("blocks", &json!({ "prop": DEFINING_PROPS }))?;
+    let def_blocks: Vec<HabitDefBlock<'_>> =
+        serde_json::from_str::<Option<Vec<HabitDefBlock<'_>>>>(&blocks_answer)
+            .map_err(|e| format!("decode host response: {e}"))?
+            .unwrap_or_default();
+    for block in &def_blocks {
+        let shown_plain = block.plain.as_ref();
         if !shown_plain.is_empty() {
             // Leading `habit::` lines of a page have empty plain text: the page itself is the habit.
-            let path = block
-                .get("path")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let line = block.get("line").and_then(Value::as_i64).unwrap_or(1) - 1;
-            let reference = block
-                .get("ref")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let props = block.get("props").and_then(Value::as_object);
-            let raw_text = block
-                .get("text")
-                .and_then(Value::as_str)
-                .unwrap_or(shown_plain);
-            let cleaned = clean_block_def_name(raw_text);
-            let write_name = if cleaned.is_empty() {
-                shown_plain.to_string()
-            } else {
-                cleaned
-            };
-            let raw_tags = block_tags_vec(&block);
-            let tags = lower.non_check_tags(&raw_tags)?;
+            let path = block.path.to_string();
+            let line = block.line.unwrap_or(1) - 1;
+            let reference = block.reference.to_string();
+            let props = block.props.as_ref();
+            let raw_text = block.text.as_deref().unwrap_or(shown_plain);
+            let write_name =
+                if raw_text == shown_plain && !raw_text.contains(['#', '^', '\n', '\r']) {
+                    shown_plain.to_string()
+                } else {
+                    let cleaned = clean_block_def_name(raw_text);
+                    if cleaned.is_empty() {
+                        shown_plain.to_string()
+                    } else {
+                        cleaned
+                    }
+                };
+            let tags = lower.non_check_tags(&block.tags)?;
             // Compute the check-matching key from `write_name` (so task signifiers like `Leki ⏫`
             // keep their signifier in `key`, matching `study.rs::habit_check_key`).
-            let write_plain = brulion::plain(&write_name)?;
+            let write_plain = if write_name == shown_plain && !write_name.contains(['#', '[', '\n'])
+            {
+                Cow::Borrowed(shown_plain)
+            } else {
+                lower.plain_cow(&write_name)?
+            };
             let key = lower.key_of(if write_plain.is_empty() {
                 shown_plain
             } else {
-                &write_plain
+                write_plain.as_ref()
             })?;
             // If the definition block only had `#nawyk`/`#habit` (no other tags) and no task
             // syntax, write the plain name so we never emit duplicate `#nawyk #nawyk`.
             let write_name = if tags.is_empty()
-                && !has_stripped_task_syntax(&write_name)
+                && write_name.contains('#')
                 && extract_inline_tags(&write_name)
                     .iter()
                     .any(|t| is_check_tag(t))
+                && !has_stripped_task_syntax(&write_name)
             {
                 shown_plain.to_string()
             } else {
@@ -506,9 +706,10 @@ pub fn scan_marks(
 ) -> ApiResult<(Vec<Marks>, BTreeSet<String>)> {
     let mut marks = vec![Marks::default(); habits.habits.len()];
     let mut undefined: BTreeSet<String> = BTreeSet::new();
-    // Memoize `(plain, sorted raw tags)` -> `Result<owner_idx, undefined_key>` across years of checks.
-    type CacheKey = (String, Vec<String>);
-    let mut resolved: BTreeMap<CacheKey, Result<usize, Option<String>>> = BTreeMap::new();
+    // Memoize plain checks (no extra tags) without allocating on cache hits, and tagged checks
+    // separately. Undefined keys are recorded once on cache miss.
+    let mut plain_only: BTreeMap<String, Option<usize>> = BTreeMap::new();
+    let mut with_tags: BTreeMap<(String, Vec<String>), Option<usize>> = BTreeMap::new();
 
     for tag in CHECK_TAGS {
         tagged_blocks(tag, |block| {
@@ -518,35 +719,55 @@ pub fn scan_marks(
             let Some(day) = day_of(&block.date) else {
                 return Ok(());
             };
-            let raw_non_check: Vec<String> = block
+            let has_non_check = block
                 .tags
                 .iter()
-                .filter(|t| !t.is_empty() && !is_check_tag(t))
-                .map(|t| t.to_string())
-                .collect();
-            let cache_key = (block.plain.to_string(), raw_non_check);
-            let target = if let Some(cached) = resolved.get(&cache_key) {
-                cached.clone()
-            } else {
-                let key = lower.key_of(&cache_key.0)?;
-                let outcome = if key.is_empty() {
-                    Err(None)
+                .any(|t| !t.as_ref().is_empty() && !is_check_tag(t.as_ref()));
+            let owner = if !has_non_check {
+                if let Some(&cached) = plain_only.get(block.plain.as_ref()) {
+                    cached
                 } else {
-                    let tags = lower.non_check_tags(&cache_key.1)?;
-                    match habits.owner_of(&key, &tags) {
-                        Some(owner) => Ok(owner),
-                        None => Err(Some(key)),
-                    }
-                };
-                resolved.insert(cache_key, outcome.clone());
-                outcome
-            };
-            match target {
-                Ok(owner) => marks[owner].record(day, Mark::from_task(&block.task)),
-                Err(Some(undef_key)) => {
-                    undefined.insert(undef_key);
+                    let key = lower.key_of(&block.plain)?;
+                    let resolved = if key.is_empty() {
+                        None
+                    } else if let Some(owner) = habits.owner_of(&key, &EMPTY_TAGS) {
+                        Some(owner)
+                    } else {
+                        undefined.insert(key);
+                        None
+                    };
+                    plain_only.insert(block.plain.to_string(), resolved);
+                    resolved
                 }
-                Err(None) => {}
+            } else {
+                let raw_non_check: Vec<String> = block
+                    .tags
+                    .iter()
+                    .filter(|t| !t.as_ref().is_empty() && !is_check_tag(t.as_ref()))
+                    .map(|t| t.as_ref().to_string())
+                    .collect();
+                let cache_key = (block.plain.to_string(), raw_non_check);
+                if let Some(&cached) = with_tags.get(&cache_key) {
+                    cached
+                } else {
+                    let key = lower.key_of(&cache_key.0)?;
+                    let resolved = if key.is_empty() {
+                        None
+                    } else {
+                        let tags = lower.non_check_tags(&cache_key.1)?;
+                        if let Some(owner) = habits.owner_of(&key, &tags) {
+                            Some(owner)
+                        } else {
+                            undefined.insert(key);
+                            None
+                        }
+                    };
+                    with_tags.insert(cache_key, resolved);
+                    resolved
+                }
+            };
+            if let Some(owner) = owner {
+                marks[owner].record(day, Mark::from_task(&block.task));
             }
             Ok(())
         })?;
@@ -559,12 +780,16 @@ fn checks_on(lower: &mut LowerCache, date: &str) -> ApiResult<Vec<Check>> {
     let mut out: Vec<Check> = Vec::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
     for tag in CHECK_TAGS {
-        let blocks = blocks_owned(json!({ "tag": tag, "from": date, "to": date }))?;
+        let answer = call_host_text("blocks", &json!({ "tag": tag, "from": date, "to": date }))?;
+        let blocks: Vec<CheckBlock<'_>> =
+            serde_json::from_str::<Option<Vec<CheckBlock<'_>>>>(&answer)
+                .map_err(|e| format!("decode host response: {e}"))?
+                .unwrap_or_default();
         for block in &blocks {
-            let reference = block.get("ref").and_then(Value::as_str).unwrap_or("");
-            if seen.insert(reference.to_string())
+            if !seen.contains(block.reference.as_ref())
                 && let Some(c) = check_of(lower, block)?
             {
+                seen.insert(c.reference.clone());
                 out.push(c);
             }
         }
@@ -626,11 +851,14 @@ fn existing_journal_paths(date: &str) -> ApiResult<Vec<String>> {
             }
         }
     }
-    for block in blocks_owned(json!({ "from": date, "to": date }))? {
-        if let Some(path) = block.get("path").and_then(Value::as_str)
-            && !path.is_empty()
-        {
-            paths.insert(path.to_string());
+    let blocks_answer = call_host_text("blocks", &json!({ "from": date, "to": date }))?;
+    let path_blocks: Vec<PathBlock<'_>> =
+        serde_json::from_str::<Option<Vec<PathBlock<'_>>>>(&blocks_answer)
+            .map_err(|e| format!("decode host response: {e}"))?
+            .unwrap_or_default();
+    for block in &path_blocks {
+        if !block.path.is_empty() {
+            paths.insert(block.path.to_string());
         }
     }
     let folder = app_get_str("journalsFolder").unwrap_or_else(|| "journals".to_string());
@@ -775,11 +1003,24 @@ pub fn set_check(
     date: &str,
     state: Mark,
 ) -> ApiResult<Option<SetCheckResult>> {
-    let key = lower.key_of(&brulion::plain(name)?)?;
-    if key.is_empty() || day_of(date).is_none() {
+    if day_of(date).is_none() {
         return Ok(None);
     }
-    let tags = lower.non_check_tags_in(name)?;
+    let (key, tags) = if let (Some(h_list), Some(idx)) = (habits, target_idx) {
+        let h = &h_list.habits[idx];
+        (Cow::Borrowed(h.key.as_str()), Cow::Borrowed(&h.tags))
+    } else {
+        let plain = lower.plain_cow(name)?;
+        let k = lower.key_of(&plain)?;
+        if k.is_empty() {
+            return Ok(None);
+        }
+        let t = lower.non_check_tags_in(name)?;
+        (Cow::Owned(k), Cow::Owned(t))
+    };
+    if key.is_empty() {
+        return Ok(None);
+    }
     let all = checks_on(lower, date)?;
     let mut mine: Vec<&Check> = Vec::new();
     let mut before: Option<Mark> = None;
@@ -818,8 +1059,9 @@ pub fn set_check(
     }
     let tag = written().tag;
     let candidate = format!("{shown} #{tag}");
-    let read_back_key = lower.key_of(&brulion::plain(&candidate)?)?;
-    if read_back_key != key {
+    let read_back_plain = lower.plain_cow(&candidate)?;
+    let read_back_key = lower.key_of(&read_back_plain)?;
+    if read_back_key != key.as_ref() {
         return Ok(None);
     }
     if is_page {
@@ -828,7 +1070,7 @@ pub fn set_check(
         }
     } else {
         let read_back_tags = lower.non_check_tags_in(&candidate)?;
-        if read_back_tags != tags {
+        if read_back_tags != *tags {
             return Ok(None);
         }
     }
@@ -875,7 +1117,8 @@ pub fn set_check(
         let raw_tpl_checks = scan_template_checks(&tpl, date);
         let mut tpl_checks: Vec<(usize, String, String, BTreeSet<String>, Mark)> = Vec::new();
         for c in raw_tpl_checks {
-            let ck = lower.key_of(&brulion::plain(&c.task_text)?)?;
+            let plain = lower.plain_cow(&c.task_text)?;
+            let ck = lower.key_of(&plain)?;
             if ck.is_empty() {
                 continue;
             }
@@ -1007,5 +1250,112 @@ mod tests {
         assert_eq!(habits.owner_of("bieg", &sport), Some(2));
         assert_eq!(habits.owner_of("bieg", &empty), Some(3));
         assert_eq!(habits.owner_of("nieznany", &empty), None);
+    }
+
+    #[test]
+    fn plain_cow_fast_path_borrows_simplified_and_normalizes_whitespace() {
+        let lower = LowerCache::default();
+
+        let borrowed = lower.plain_cow("Ćwiczenie żółwia 3").unwrap();
+        assert!(matches!(borrowed, Cow::Borrowed("Ćwiczenie żółwia 3")));
+
+        let empty = lower.plain_cow("").unwrap();
+        assert!(matches!(empty, Cow::Borrowed("")));
+
+        let spaces = lower
+            .plain_cow("  Ćwiczenie\t\u{00A0}żółwia  3 \r")
+            .unwrap();
+        assert_eq!(spaces.as_ref(), "Ćwiczenie żółwia 3");
+        assert!(matches!(spaces, Cow::Owned(_)));
+
+        let blank = lower.plain_cow("   \t\u{00A0}").unwrap();
+        assert_eq!(blank.as_ref(), "");
+
+        // Strings with `#`, `[`, or `\n` must delegate to the host `plain` op.
+        for needs_host in ["Leki #rano", "[[Strona|Etykieta]]", "linia 1\nlinia 2"] {
+            assert!(
+                lower.plain_cow(needs_host).is_err(),
+                "expected host delegation for {needs_host:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn borrowed_block_deserializers_borrow_strings_and_tolerate_non_string_props() {
+        let def_json = r#"[
+            {
+                "ref": "Nawyki.md#L1@12345678",
+                "page": "Nawyki",
+                "path": "Nawyki.md",
+                "line": 1,
+                "text": "Ćwiczenie żółwia",
+                "plain": "Ćwiczenie żółwia",
+                "tags": ["rano", "nawyk"],
+                "props": {
+                    "habit": "codziennie",
+                    "start": "[[2026-10-01]]",
+                    "extra_num": 42,
+                    "extra_obj": {"nested": [1, true, null]}
+                },
+                "children": [{"plain": "ignored child", "text": "very long note"}]
+            },
+            {
+                "ref": "Nawyki.md#L3@abcdef01",
+                "path": "Nawyki.md",
+                "line": 3,
+                "plain": "Escaped \"quote\"",
+                "tags": [],
+                "props": {
+                    "habit": null,
+                    "nawyk": true,
+                    "od": 20261001
+                }
+            }
+        ]"#;
+
+        let defs: Vec<HabitDefBlock<'_>> = serde_json::from_str(def_json).unwrap();
+        assert_eq!(defs.len(), 2);
+        assert!(matches!(defs[0].plain, Cow::Borrowed("Ćwiczenie żółwia")));
+        assert!(matches!(defs[0].tags[0].0, Cow::Borrowed("rano")));
+        let props0 = defs[0].props.as_ref().unwrap();
+        assert!(props0.defines_habit());
+        assert_eq!(props0.schedule_raw(), "codziennie");
+        assert_eq!(props0.start(), day_of("2026-10-01"));
+
+        assert_eq!(defs[1].plain.as_ref(), "Escaped \"quote\"");
+        let props1 = defs[1].props.as_ref().unwrap();
+        assert!(props1.defines_habit());
+        assert_eq!(props1.schedule_raw(), "");
+        assert_eq!(props1.start(), None);
+
+        let check_json = r#"[{
+            "ref": "journals/2026-12-30.md#L1@deadbeef",
+            "path": "journals/2026-12-30.md",
+            "line": 1,
+            "plain": "Ćwiczenie żółwia",
+            "task": "x",
+            "tags": ["nawyk"],
+            "props": {},
+            "children": [{"text": "Notatka: zażółć gęślą jaźń"}]
+        }]"#;
+        let checks: Vec<CheckBlock<'_>> = serde_json::from_str(check_json).unwrap();
+        assert_eq!(checks.len(), 1);
+        assert!(matches!(checks[0].plain, Cow::Borrowed("Ćwiczenie żółwia")));
+        assert!(matches!(checks[0].tags[0].0, Cow::Borrowed("nawyk")));
+        assert_eq!(checks[0].task.as_deref(), Some("x"));
+
+        let mark_json = r#"[{
+            "plain": "Ćwiczenie żółwia",
+            "date": "2026-12-30",
+            "task": "x",
+            "tags": ["nawyk", "rano"],
+            "props": {},
+            "children": [{"text": "Notatka"}]
+        }]"#;
+        let marks: Vec<MarkBlock<'_>> = serde_json::from_str(mark_json).unwrap();
+        assert_eq!(marks.len(), 1);
+        assert!(matches!(marks[0].plain, Cow::Borrowed("Ćwiczenie żółwia")));
+        assert!(matches!(marks[0].tags[0].0, Cow::Borrowed("nawyk")));
+        assert!(matches!(marks[0].tags[1].0, Cow::Borrowed("rano")));
     }
 }
