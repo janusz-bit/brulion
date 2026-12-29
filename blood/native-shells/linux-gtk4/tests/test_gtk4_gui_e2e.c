@@ -859,11 +859,223 @@ iv_done:
     return rc;
 }
 
+static void select_calendar_ymd(GtkCalendar *cal, int year, int month, int day) {
+    GDateTime *dt = g_date_time_new_local(year, month, day, 12, 0, 0.0);
+    if (dt == NULL) {
+        return;
+    }
+#if GTK_CHECK_VERSION(4, 20, 0)
+    gtk_calendar_set_date(cal, dt);
+#else
+    gtk_calendar_select_day(cal, dt);
+#endif
+    g_date_time_unref(dt);
+    g_signal_emit_by_name(cal, "day-selected");
+}
+
+static bool widget_tree_contains_text(GtkWidget *root, const char *needle) {
+    if (root == NULL || needle == NULL || needle[0] == '\0') {
+        return false;
+    }
+    if (GTK_IS_LABEL(root)) {
+        const char *txt = gtk_label_get_text(GTK_LABEL(root));
+        if (txt != NULL && strstr(txt, needle) != NULL) {
+            return true;
+        }
+    }
+    for (GtkWidget *c = gtk_widget_get_first_child(root); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+        if (widget_tree_contains_text(c, needle)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static int run_system_date_journal_and_calendar_e2e(AdwApplication *adw_app) {
+    int rc = 0;
+    char *tmp_root = g_dir_make_tmp("brulion-gtk4-sysdate-XXXXXX", NULL);
+    if (tmp_root == NULL) {
+        fprintf(stderr, "SYSDATE E2E FAIL: g_dir_make_tmp failed\n");
+        return 1;
+    }
+
+    char *orig_cfg = g_strdup(g_getenv("XDG_CONFIG_HOME"));
+    char *orig_data = g_strdup(g_getenv("XDG_DATA_HOME"));
+    char *orig_vault = g_strdup(g_getenv("BRULION_VAULT_PATH"));
+    char *orig_mem = g_strdup(g_getenv("BRULION_GTK4_MEMORY_SESSION"));
+
+    char *xdg_cfg = g_build_filename(tmp_root, "config", NULL);
+    char *xdg_data = g_build_filename(tmp_root, "data", NULL);
+
+    g_setenv("XDG_CONFIG_HOME", xdg_cfg, TRUE);
+    g_setenv("XDG_DATA_HOME", xdg_data, TRUE);
+    g_unsetenv("BRULION_VAULT_PATH");
+    g_unsetenv("BRULION_GTK4_MEMORY_SESSION");
+
+    BrulionAppState sd;
+    brulion_shell_init_state(&sd);
+    sd.seed_vault_on_activate = false;
+
+    GDateTime *now_local = g_date_time_new_now_local();
+    char today_iso[16];
+    char today_month_start[16];
+    (void)snprintf(
+        today_iso,
+        sizeof(today_iso),
+        "%04d-%02d-%02d",
+        g_date_time_get_year(now_local),
+        g_date_time_get_month(now_local),
+        g_date_time_get_day_of_month(now_local)
+    );
+    (void)snprintf(
+        today_month_start,
+        sizeof(today_month_start),
+        "%04d-%02d-01",
+        g_date_time_get_year(now_local),
+        g_date_time_get_month(now_local)
+    );
+    g_date_time_unref(now_local);
+
+#define SD_CHECK(cond, msg)                                                                  \
+    do {                                                                                     \
+        if (!(cond)) {                                                                       \
+            fprintf(stderr, "SYSDATE E2E FAIL [%s:%d]: %s\n", __FILE__, __LINE__, (msg));    \
+            rc = 1;                                                                          \
+            goto sd_done;                                                                    \
+        }                                                                                    \
+    } while (0)
+
+    brulion_shell_build_window(adw_app, &sd);
+    gtk_window_present(GTK_WINDOW(sd.window));
+    pump_events();
+    SD_CHECK(sd.ctrl.session_open && sd.ctrl.is_disk_session, "sd session must open on disk");
+
+    /* 1. Journal capture on real system date must appear immediately in Journal view */
+    SD_CHECK(brulion_shell_navigate(&sd, "journal"), "navigate to journal failed");
+    pump_events();
+    const char *polish_capture = "Wpis dzisiejszy ąćęłńóśźż";
+    GtkWidget *journal_page = gtk_stack_get_child_by_name(sd.view_stack, "journal");
+    GtkButton *capture_btn = find_button_by_label(journal_page, "Capture");
+    SD_CHECK(capture_btn != NULL, "Journal Capture button missing");
+
+    gtk_editable_set_text(GTK_EDITABLE(sd.journal_capture_entry), polish_capture);
+    g_signal_emit_by_name(capture_btn, "clicked");
+    pump_events();
+
+    const char *journal_hdr = gtk_label_get_text(sd.journal_output);
+    SD_CHECK(
+        journal_hdr != NULL
+            && (strcmp(today_iso, "2026-12-27") == 0 || strstr(journal_hdr, "2026-12-27") == NULL),
+        "Journal header must not be hardcoded to 2026-12-27"
+    );
+    SD_CHECK(
+        widget_tree_contains_text(sd.journal_entries_box, polish_capture),
+        "Newly captured Polish entry must appear immediately in Journal view"
+    );
+
+    /* 1b. Test-only date injection seam for deterministic non-2026-12-27 Journal view */
+    brulion_shell_new_note(&sd, "journals/2026-12-28.md", "# 2026-12-28\n- Wpis wstrzyknięty ąćęłńóśźż\n");
+    pump_events();
+    SD_CHECK(brulion_gtk_controller_set_today_iso_override(&sd.ctrl, "2026-12-28"), "today_iso override failed");
+    SD_CHECK(brulion_shell_navigate(&sd, "journal"), "navigate to journal with override failed");
+    pump_events();
+    const char *ov_hdr = gtk_label_get_text(sd.journal_output);
+    SD_CHECK(ov_hdr != NULL && strstr(ov_hdr, "2026-12-28") != NULL, "Journal header must reflect injected 2026-12-28");
+    SD_CHECK(
+        widget_tree_contains_text(sd.journal_entries_box, "Wpis wstrzyknięty ąćęłńóśźż"),
+        "Journal body must display injected 2026-12-28 Polish entry"
+    );
+    SD_CHECK(brulion_gtk_controller_set_today_iso_override(&sd.ctrl, NULL), "clearing today_iso override failed");
+
+    /* 2. Calendar: initial load uses current month, and selecting another date queries that month */
+    brulion_shell_new_note(&sd, "journals/2026-12-27.md", "# 2026-12-27\n- [ ] Grudzień stary 📅 2026-12-27\n");
+    brulion_shell_new_note(&sd, "journals/2027-01-15.md", "# 2027-01-15\n- [ ] Styczeń 📅 2027-01-15\n");
+    brulion_shell_new_note(&sd, "journals/2027-03-15.md", "# 2027-03-15\n- [ ] Marzec ąćęłńóśźż 📅 2027-03-15\n");
+    pump_events();
+
+    SD_CHECK(brulion_shell_navigate(&sd, "calendar"), "navigate to calendar failed");
+    pump_events();
+
+    const char *cal_initial = gtk_label_get_text(sd.calendar_output);
+    SD_CHECK(
+        cal_initial != NULL && strstr(cal_initial, today_month_start) != NULL,
+        "Initial Calendar view must query the current month range"
+    );
+    SD_CHECK(
+        find_row_with_page_id(GTK_WIDGET(sd.calendar_list), "journals/2027-01-15.md", NULL) == NULL,
+        "Initial December Calendar view must not include January 2027 from old hardcoded 2026-12-01..2027-01-31 range"
+    );
+
+    /* Selecting 2027-03-15 in GtkCalendar must query 2027-03-01..2027-03-31 */
+    select_calendar_ymd(sd.calendar_widget, 2027, 3, 15);
+    pump_events();
+    const char *cal_march = gtk_label_get_text(sd.calendar_output);
+    SD_CHECK(
+        cal_march != NULL && strstr(cal_march, "2027-03-01") != NULL && strstr(cal_march, "2027-03-31") != NULL,
+        "Selecting 2027-03-15 in GtkCalendar must query 2027-03-01..2027-03-31"
+    );
+    SD_CHECK(
+        find_row_with_page_id(GTK_WIDGET(sd.calendar_list), "journals/2027-03-15.md", NULL) != NULL,
+        "Calendar list must display journals/2027-03-15.md after selecting March 2027"
+    );
+    SD_CHECK(
+        widget_tree_contains_text(GTK_WIDGET(sd.calendar_list), "Marzec ąćęłńóśźż"),
+        "Calendar list must display Polish task text from March 2027"
+    );
+    SD_CHECK(
+        find_row_with_page_id(GTK_WIDGET(sd.calendar_list), "journals/2026-12-27.md", NULL) == NULL,
+        "Calendar list must not show December 2026 items when March 2027 is selected"
+    );
+
+    /* Selecting non-leap Feb 2025 (no items) -> 2025-02-01..2025-02-28 */
+    select_calendar_ymd(sd.calendar_widget, 2025, 2, 14);
+    pump_events();
+    const char *cal_feb25 = gtk_label_get_text(sd.calendar_output);
+    SD_CHECK(
+        cal_feb25 != NULL && strstr(cal_feb25, "2025-02-01") != NULL && strstr(cal_feb25, "2025-02-28") != NULL,
+        "Selecting 2025-02-14 must query non-leap range 2025-02-01..2025-02-28"
+    );
+    SD_CHECK(
+        count_total_page_rows(sd.calendar_list) == 0,
+        "Empty February 2025 range must show zero page rows"
+    );
+
+    /* Selecting leap Feb 2028 -> 2028-02-01..2028-02-29 */
+    select_calendar_ymd(sd.calendar_widget, 2028, 2, 10);
+    pump_events();
+    const char *cal_feb28 = gtk_label_get_text(sd.calendar_output);
+    SD_CHECK(
+        cal_feb28 != NULL && strstr(cal_feb28, "2028-02-01") != NULL && strstr(cal_feb28, "2028-02-29") != NULL,
+        "Selecting 2028-02-10 must query leap-year range 2028-02-01..2028-02-29"
+    );
+
+    printf("PASS: test_gtk4_gui_e2e system date (live Journal capture visibility + GtkCalendar selection & leap-year ranges)\n");
+
+#undef SD_CHECK
+
+sd_done:
+    shutdown_session_window(&sd);
+    if (orig_cfg != NULL) { g_setenv("XDG_CONFIG_HOME", orig_cfg, TRUE); } else { g_unsetenv("XDG_CONFIG_HOME"); }
+    if (orig_data != NULL) { g_setenv("XDG_DATA_HOME", orig_data, TRUE); } else { g_unsetenv("XDG_DATA_HOME"); }
+    if (orig_vault != NULL) { g_setenv("BRULION_VAULT_PATH", orig_vault, TRUE); } else { g_unsetenv("BRULION_VAULT_PATH"); }
+    if (orig_mem != NULL) { g_setenv("BRULION_GTK4_MEMORY_SESSION", orig_mem, TRUE); } else { g_unsetenv("BRULION_GTK4_MEMORY_SESSION"); }
+    g_free(orig_cfg);
+    g_free(orig_data);
+    g_free(orig_vault);
+    g_free(orig_mem);
+    g_free(xdg_cfg);
+    g_free(xdg_data);
+    remove_dir_recursive(tmp_root);
+    g_free(tmp_root);
+    return rc;
+}
+
 static void on_e2e_activate(GtkApplication *gtk_app, gpointer user_data) {
     BrulionAppState *app = (BrulionAppState *)user_data;
 
     if (run_disk_persistence_e2e(ADW_APPLICATION(gtk_app)) != 0
-        || run_interactive_views_e2e(ADW_APPLICATION(gtk_app)) != 0) {
+        || run_interactive_views_e2e(ADW_APPLICATION(gtk_app)) != 0
+        || run_system_date_journal_and_calendar_e2e(ADW_APPLICATION(gtk_app)) != 0) {
         g_test_rc = 1;
         g_application_quit(G_APPLICATION(gtk_app));
         return;

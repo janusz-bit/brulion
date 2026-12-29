@@ -1822,7 +1822,8 @@ private fun NoteEditorScreen(
                         .clickable { onSelectBlock(idx) },
                 )
             } else {
-                val blk = BrulionBlockParser.parseBlock(idx, raw, "2026-12-27", isEditing = isActive)
+                val effectiveToday = state.todayIso.ifBlank { systemBrulionClock().todayIso() }
+                val blk = BrulionBlockParser.parseBlock(idx, raw, effectiveToday, isEditing = isActive)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

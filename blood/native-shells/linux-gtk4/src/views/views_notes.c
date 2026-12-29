@@ -444,6 +444,31 @@ static void on_vim_entry_activate(GtkEntry *entry, gpointer user_data) {
     brulion_rpc_result_free(&res);
 }
 
+static void refresh_journal_view_for_date(BrulionAppState *app, const char *date_override_or_null);
+
+static bool extract_iso_date_from_journal_path(const char *path, char *out_buf, size_t out_cap) {
+    if (path == NULL || out_buf == NULL || out_cap < 11u) {
+        return false;
+    }
+    const char *slash = strrchr(path, '/');
+    const char *base = slash != NULL ? slash + 1 : path;
+    size_t blen = strlen(base);
+    if (blen < 13u || strcmp(base + (blen - 3u), ".md") != 0) {
+        return false;
+    }
+    if (blen - 3u != 10u) {
+        return false;
+    }
+    char candidate[16];
+    memcpy(candidate, base, 10u);
+    candidate[10] = '\0';
+    if (!brulion_gtk_is_valid_iso_date(candidate)) {
+        return false;
+    }
+    (void)snprintf(out_buf, out_cap, "%s", candidate);
+    return true;
+}
+
 static void on_journal_capture_clicked(GtkButton *btn, gpointer user_data) {
     (void)btn;
     BrulionAppState *app = (BrulionAppState *)user_data;
@@ -455,18 +480,35 @@ static void on_journal_capture_clicked(GtkButton *btn, gpointer user_data) {
     if (esc == NULL) {
         return;
     }
+    char today_iso[16];
+    if (!brulion_gtk_controller_today_iso(&app->ctrl, today_iso, sizeof(today_iso))) {
+        free(esc);
+        return;
+    }
+    char refresh_date[16];
+    (void)snprintf(refresh_date, sizeof(refresh_date), "%s", today_iso);
+
     size_t cap = strlen(esc) + 64u;
     char *payload = (char *)malloc(cap);
     if (payload != NULL) {
-        (void)snprintf(payload, cap, "{\"date\":\"2026-12-27\",\"text\":\"%s\"}", esc);
+        (void)snprintf(payload, cap, "{\"date\":\"%s\",\"text\":\"%s\"}", today_iso, esc);
         BrulionRpcResult res;
-        (void)brulion_gtk_controller_rpc(&app->ctrl, "journal.capture", payload, &res);
+        uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "journal.capture", payload, &res);
+        if (st == BRULION_BLOOD_STATUS_OK && !res.is_rpc_error && res.json != NULL
+            && app->ctrl.today_iso_override[0] == '\0') {
+            char jpath[256];
+            char captured_iso[16];
+            if (brulion_gtk_json_extract_string(res.json, "journal_path", jpath, sizeof(jpath))
+                && extract_iso_date_from_journal_path(jpath, captured_iso, sizeof(captured_iso))) {
+                (void)snprintf(refresh_date, sizeof(refresh_date), "%s", captured_iso);
+            }
+        }
         brulion_rpc_result_free(&res);
         free(payload);
     }
     free(esc);
     gtk_editable_set_text(GTK_EDITABLE(app->journal_capture_entry), "");
-    brulion_views_refresh_notes_dest(app, "journal");
+    refresh_journal_view_for_date(app, refresh_date);
     brulion_shell_drain_events(app);
     brulion_shell_refresh_tree(app);
 }
@@ -528,9 +570,23 @@ static void on_habit_add_clicked(GtkButton *btn, gpointer user_data) {
     brulion_shell_drain_events(app);
 }
 
+static void update_calendar_selection_from_widget(BrulionAppState *app, GtkCalendar *cal) {
+    if (app == NULL || cal == NULL) {
+        return;
+    }
+    GDateTime *dt = gtk_calendar_get_date(cal);
+    if (dt != NULL) {
+        app->calendar_selected_year = g_date_time_get_year(dt);
+        app->calendar_selected_month = g_date_time_get_month(dt);
+        app->calendar_selected_day = g_date_time_get_day_of_month(dt);
+        app->calendar_has_selection = true;
+        g_date_time_unref(dt);
+    }
+}
+
 static void on_calendar_day_selected(GtkCalendar *cal, gpointer user_data) {
-    (void)cal;
     BrulionAppState *app = (BrulionAppState *)user_data;
+    update_calendar_selection_from_widget(app, cal);
     brulion_views_refresh_notes_dest(app, "calendar");
 }
 
@@ -620,6 +676,10 @@ void brulion_views_build_notes(BrulionAppState *app) {
         app->calendar_widget = GTK_CALENDAR(gtk_calendar_new());
         brulion_shell_set_a11y(GTK_WIDGET(app->calendar_widget), "Calendar picker", "Select date to query calendar.range");
         g_signal_connect(app->calendar_widget, "day-selected", G_CALLBACK(on_calendar_day_selected), app);
+        g_signal_connect(app->calendar_widget, "next-month", G_CALLBACK(on_calendar_day_selected), app);
+        g_signal_connect(app->calendar_widget, "prev-month", G_CALLBACK(on_calendar_day_selected), app);
+        g_signal_connect(app->calendar_widget, "next-year", G_CALLBACK(on_calendar_day_selected), app);
+        g_signal_connect(app->calendar_widget, "prev-year", G_CALLBACK(on_calendar_day_selected), app);
         gtk_box_append(GTK_BOX(box), GTK_WIDGET(app->calendar_widget));
         gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading calendar items…", &app->calendar_output));
         gtk_box_append(GTK_BOX(box), brulion_view_make_list_card(&app->calendar_list, "Calendar items", "Lists journal pages, tasks, and reminders in range"));
@@ -759,13 +819,22 @@ static bool task_status_is_done(const BrulionJsonValue *task) {
     return brulion_json_as_bool(brulion_json_get(task, "completed"), false);
 }
 
-static void refresh_journal_view(BrulionAppState *app) {
+static void refresh_journal_view_for_date(BrulionAppState *app, const char *date_override_or_null) {
     if (!app->ctrl.session_open || app->journal_output == NULL) {
         return;
     }
     brulion_view_clear_box(app->journal_entries_box);
+    char date_iso[16];
+    if (date_override_or_null != NULL && brulion_gtk_is_valid_iso_date(date_override_or_null)) {
+        (void)snprintf(date_iso, sizeof(date_iso), "%s", date_override_or_null);
+    } else if (!brulion_gtk_controller_today_iso(&app->ctrl, date_iso, sizeof(date_iso))) {
+        gtk_label_set_text(app->journal_output, "Could not determine current date.");
+        return;
+    }
+    char params[64];
+    (void)snprintf(params, sizeof(params), "{\"date\":\"%s\"}", date_iso);
     BrulionRpcResult res;
-    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "journal.dayPage", "{\"date\":\"2026-12-27\"}", &res);
+    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "journal.dayPage", params, &res);
     if (st != BRULION_BLOOD_STATUS_OK || res.is_rpc_error || res.json == NULL) {
         char *err = brulion_view_extract_rpc_error(res.json);
         gtk_label_set_text(app->journal_output, err);
@@ -811,16 +880,60 @@ static void refresh_journal_view(BrulionAppState *app) {
     brulion_shell_update_host_banner(app);
 }
 
+static void refresh_journal_view(BrulionAppState *app) {
+    refresh_journal_view_for_date(app, NULL);
+}
+
 static void refresh_calendar_view(BrulionAppState *app) {
     if (!app->ctrl.session_open || app->calendar_output == NULL) {
         return;
     }
     brulion_view_clear_list(app->calendar_list);
+
+    int year = 0;
+    int month = 0;
+    int day = 0;
+    bool have_ym = false;
+    if (app->calendar_has_selection) {
+        year = app->calendar_selected_year;
+        month = app->calendar_selected_month;
+        have_ym = (year >= 1 && year <= 9999 && month >= 1 && month <= 12);
+    } else if (app->ctrl.today_iso_override[0] != '\0'
+               && brulion_gtk_parse_iso_date(app->ctrl.today_iso_override, &year, &month, &day)) {
+        have_ym = true;
+    } else if (app->calendar_widget != NULL) {
+        GDateTime *dt = gtk_calendar_get_date(app->calendar_widget);
+        if (dt != NULL) {
+            year = g_date_time_get_year(dt);
+            month = g_date_time_get_month(dt);
+            g_date_time_unref(dt);
+            have_ym = (year >= 1 && year <= 9999 && month >= 1 && month <= 12);
+        }
+    }
+    if (!have_ym) {
+        char today_iso[16];
+        if (brulion_gtk_controller_today_iso(&app->ctrl, today_iso, sizeof(today_iso))
+            && brulion_gtk_parse_iso_date(today_iso, &year, &month, &day)) {
+            have_ym = true;
+        }
+    }
+
+    char start_iso[16];
+    char end_iso[16];
+    if (!have_ym
+        || !brulion_gtk_format_month_range(year, month, start_iso, sizeof(start_iso), end_iso, sizeof(end_iso))) {
+        gtk_label_set_text(app->calendar_output, "Could not determine calendar range.");
+        return;
+    }
+
+    char params[96];
+    (void)snprintf(params, sizeof(params), "{\"start\":\"%s\",\"end\":\"%s\"}", start_iso, end_iso);
+
     BrulionRpcResult res;
     uint32_t st = brulion_gtk_controller_rpc(
         &app->ctrl,
         "calendar.range",
-        "{\"start\":\"2026-12-01\",\"end\":\"2027-01-31\"}",
+        params,
         &res
     );
     if (st != BRULION_BLOOD_STATUS_OK || res.is_rpc_error || res.json == NULL) {
@@ -857,10 +970,12 @@ static void refresh_calendar_view(BrulionAppState *app) {
         }
     }
     if (count == 0u) {
-        gtk_label_set_text(app->calendar_output, "No calendar items in this range.");
+        char *empty_msg = g_strdup_printf("No calendar items in %s..%s.", start_iso, end_iso);
+        gtk_label_set_text(app->calendar_output, empty_msg);
+        g_free(empty_msg);
         brulion_view_append_empty_row(app->calendar_list, "No journal entries, tasks, or reminders scheduled.");
     } else {
-        char *msg = g_strdup_printf("%zu calendar item(s) — click a row to open.", count);
+        char *msg = g_strdup_printf("%zu calendar item(s) in %s..%s — click a row to open.", count, start_iso, end_iso);
         gtk_label_set_text(app->calendar_output, msg);
         g_free(msg);
     }

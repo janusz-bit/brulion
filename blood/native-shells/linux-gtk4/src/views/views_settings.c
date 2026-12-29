@@ -4,6 +4,7 @@
 
 #include "brulion_views.h"
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -851,11 +852,15 @@ static void on_reminders_probe_clicked(GtkButton *btn, gpointer user_data) {
     (void)btn;
     BrulionAppState *app = (BrulionAppState *)user_data;
     BrulionRpcResult res;
-    (void)brulion_gtk_controller_ui_action(
-        &app->ctrl,
-        "{\"action\":\"reminders_next_due\",\"now_epoch_sec\":1766879000}",
-        &res
+    int64_t now_epoch = brulion_gtk_controller_now_epoch_sec(&app->ctrl);
+    char payload[96];
+    (void)snprintf(
+        payload,
+        sizeof(payload),
+        "{\"action\":\"reminders_next_due\",\"now_epoch_sec\":%" PRId64 "}",
+        now_epoch
     );
+    (void)brulion_gtk_controller_ui_action(&app->ctrl, payload, &res);
     if (app->settings_status_labels[10] != NULL && res.json != NULL) {
         gtk_label_set_text(app->settings_status_labels[10], res.json);
     }

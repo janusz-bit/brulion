@@ -20,6 +20,7 @@ sealed interface PendingMobileLeave {
 data class MobileUiState(
     val darkTheme: Boolean = true,
     val locale: MobileLocale = MobileLocale.En,
+    val todayIso: String = "",
     val vaultName: String = "Brulion",
     val destination: MobileDestination = MobileDestination.Journal,
     val drawerOpen: Boolean = false,
@@ -120,6 +121,7 @@ class BrulionMobileController(
     initialDarkTheme: Boolean = true,
     initialDestination: MobileDestination = MobileDestination.Journal,
     initialLocale: MobileLocale = MobileLocale.En,
+    private val clock: BrulionClock = systemBrulionClock(),
 ) {
     private var newPageSeq = 1
     private val backStack = ArrayDeque<MobileDestination>()
@@ -128,6 +130,7 @@ class BrulionMobileController(
         MobileUiState(
             darkTheme = initialDarkTheme,
             locale = initialLocale,
+            todayIso = engine.todayIso,
             destination = initialDestination,
             statusMessage = BrulionMobileI18n.t(initialLocale, "status.local_ready"),
         ),
@@ -155,12 +158,14 @@ class BrulionMobileController(
         }
 
     fun refreshAll() {
+        val currentToday = engine.todayIso
         val pages = engine.listPages()
         val journals = localizeJournalDays(engine.listJournalDays(), state.locale)
         val tasks = engine.listTasks()
         val tcb = engine.verifyCryptoTcb()
         val rev = engine.persistenceRev()
         state = state.copy(
+            todayIso = currentToday,
             pages = pages,
             journalDays = journals,
             tasks = tasks,
@@ -714,7 +719,7 @@ class BrulionMobileController(
     }
 
     /** Queries audited Rust `lock.status` and strictly syncs Blood's reminder redaction gate. */
-    fun refreshLockStatus(nowEpochSec: Long = 1_766_840_500L): RpcResponse {
+    fun refreshLockStatus(nowEpochSec: Long = clock.nowEpochSec()): RpcResponse {
         val rep = engine.callRpc("lock.status", "{}")
         if (!rep.ok || rep.json.isBlank()) {
             state = state.copy(
@@ -796,7 +801,7 @@ class BrulionMobileController(
     }
 
     /** Locks the session immediately in audited Rust (`lock.lock`) and redacts Blood reminders. */
-    fun lockAppNow(nowEpochSec: Long = 1_766_840_500L): RpcResponse {
+    fun lockAppNow(nowEpochSec: Long = clock.nowEpochSec()): RpcResponse {
         val rep = engine.callRpc("lock.lock", "{}")
         // Fail closed: even if lock.lock returns an unexpected payload, check Rust status and clear secrets.
         state = state.copy(
@@ -826,7 +831,7 @@ class BrulionMobileController(
     /** Verifies PIN/passphrase through audited Rust `lock.unlock`. Never bypasses a configured PIN. */
     fun unlockAppWithPin(
         passphrase: String = state.lockPinInput,
-        nowEpochSec: Long = 1_766_840_500L,
+        nowEpochSec: Long = clock.nowEpochSec(),
     ): RpcResponse {
         val payload = "{\"passphrase\":\"${escapeJson(passphrase)}\"}"
         val rep = engine.callRpc("lock.unlock", payload)
@@ -867,7 +872,7 @@ class BrulionMobileController(
      * Backward-compatible convenience routed strictly through audited Rust `lock.lock` / `lock.unlock`.
      * When a PIN is configured in Rust, `setAppLocked(false)` fails closed and stays locked.
      */
-    fun setAppLocked(locked: Boolean, nowEpochSec: Long = 1_766_840_500L) {
+    fun setAppLocked(locked: Boolean, nowEpochSec: Long = clock.nowEpochSec()) {
         if (locked) {
             lockAppNow(nowEpochSec)
         } else {
@@ -1076,7 +1081,7 @@ class BrulionMobileController(
     }
 
     /** Reconciles reminders in Blood and returns next due item (redacted when `appLocked == true`). */
-    fun reconcileSampleReminders(nowEpochSec: Long = 1_766_840_500L): ReconciledReminderView? {
+    fun reconcileSampleReminders(nowEpochSec: Long = clock.nowEpochSec()): ReconciledReminderView? {
         val itemsJson = "[{\"id\":\"rem-1\",\"source\":\"vault\",\"title\":\"Spotkanie w Łodzi\",\"body\":\"Przejrzeć szyfrowaną notatkę\",\"due_epoch_sec\":${nowEpochSec - 60L},\"snoozed_until_sec\":0,\"dismissed\":false,\"redacted\":false}]"
         engine.uiAction("{\"action\":\"reminders_reconcile\",\"items_json\":\"${escapeJson(itemsJson)}\"}")
         val nextRem = queryNextDueReminder(nowEpochSec)

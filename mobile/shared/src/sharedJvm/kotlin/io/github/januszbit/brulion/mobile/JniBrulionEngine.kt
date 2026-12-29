@@ -15,18 +15,30 @@ import org.json.JSONObject
 class JniBrulionEngine(
     private val bloodHandle: Long,
     private val rustHandle: Long,
-    override val todayIso: String = "2026-12-27",
+    private val clock: BrulionClock = systemBrulionClock(),
     private val isDiskSession: Boolean = false,
     private val diskVaultDir: String? = null,
 ) : BrulionEngine {
 
+    override val todayIso: String
+        get() = clock.todayIso()
+
     private var closed = false
 
     companion object {
+        private fun resolveClock(clock: BrulionClock, todayIsoOverride: String?): BrulionClock =
+            if (todayIsoOverride.isNullOrBlank()) {
+                clock
+            } else {
+                FixedBrulionClock(todayIsoOverride, clock.nowEpochSec())
+            }
+
         fun openMemory(
             platform: Int = BrulionHybridJni.PLATFORM_ANDROID,
             seedSample: Boolean = true,
             vaultPath: String = "/brulion-mobile",
+            clock: BrulionClock = systemBrulionClock(),
+            todayIso: String? = null,
         ): JniBrulionEngine {
             val blood = BrulionHybridJni.bloodOpenMemory(platform)
             val rust = try {
@@ -35,7 +47,11 @@ class JniBrulionEngine(
                 BrulionHybridJni.bloodClose(blood)
                 throw t
             }
-            val engine = JniBrulionEngine(blood, rust)
+            val engine = JniBrulionEngine(
+                bloodHandle = blood,
+                rustHandle = rust,
+                clock = resolveClock(clock, todayIso),
+            )
             val rootJson = JSONObject()
                 .put("name", "Brulion Mobile")
                 .put("path", vaultPath)
@@ -54,6 +70,8 @@ class JniBrulionEngine(
             dataDir: String,
             vaultDir: String,
             platform: Int = BrulionHybridJni.PLATFORM_ANDROID,
+            clock: BrulionClock = systemBrulionClock(),
+            todayIso: String? = null,
         ): JniBrulionEngine {
             val blood = BrulionHybridJni.bloodOpenDisk(configDir, dataDir, platform)
             val rust = try {
@@ -65,6 +83,7 @@ class JniBrulionEngine(
             val engine = JniBrulionEngine(
                 bloodHandle = blood,
                 rustHandle = rust,
+                clock = resolveClock(clock, todayIso),
                 isDiskSession = true,
                 diskVaultDir = vaultDir,
             )
@@ -98,21 +117,26 @@ class JniBrulionEngine(
     }
 
     fun seedSampleNotebook() {
+        val today = todayIso
+        val yesterday = BrulionIsoDates.addDays(today, -1L) ?: today
+        val twoDaysAgo = BrulionIsoDates.addDays(today, -2L) ?: today
+        val tomorrow = BrulionIsoDates.addDays(today, 1L) ?: today
+
         val todayMd = """
-            # 2026-12-27
+            # $today
 
             - Review [[Mobile Compose Roadmap]] touch targets and pill navigation #mobile
-            - [ ] Verify exact alarm handoff with brulion-android ⏰ 17:30 📅 2026-12-27
-            - [ ] Audit E2EE JNI delegation to Rust ChaCha20-Poly1305 📅 2026-12-25
-            - [x] Link libbrulion_blood.so + libbrulion_platform_ffi.so via C11 JNI ✅ 2026-12-27
+            - [ ] Verify exact alarm handoff with brulion-android ⏰ 17:30 📅 $today
+            - [ ] Audit E2EE JNI delegation to Rust ChaCha20-Poly1305 📅 $twoDaysAgo
+            - [x] Link libbrulion_blood.so + libbrulion_platform_ffi.so via C11 JNI ✅ $today
             - Agent checked Nocny 2 contrast thresholds on 412dp phone layout #agent
         """.trimIndent() + "\n"
 
         val yesterdayMd = """
-            # 2026-12-26
+            # $yesterday
 
             - Chose Kotlin / Jetpack Compose Multiplatform for Mobile over WebView.
-            - [x] Verified BrulionJniBridge live JVM integration ✅ 2026-12-26
+            - [x] Verified BrulionJniBridge live JVM integration ✅ $yesterday
             - Linked [[Nocny 2 Mobile Tokens]] and [[Offline E2EE Vault]].
         """.trimIndent() + "\n"
 
@@ -124,7 +148,7 @@ class JniBrulionEngine(
             ## Phase 1 — Shell & Note Editor
             - Floating 60 dp pill bar with Journal, Tasks, Search, and Agents
             - Single-column flat menu drawer for secondary destinations and pages
-            - [ ] Test offline note editing & DirtyDraft unsaved confirmation ⏰ 19:00 📅 2026-12-27
+            - [ ] Test offline note editing & DirtyDraft unsaved confirmation ⏰ 19:00 📅 $today
             - [ ] Verify Papier 2 light surface and 1.3x Android font scale
 
             ## Phase 2 — Native Android Services
@@ -152,12 +176,12 @@ class JniBrulionEngine(
             ## Trusted Computing Base
             - All 12 encryption.* and lock.* RPCs route exclusively to audited Rust FFI.
             - ChaCha20-Poly1305 AEAD, Argon2id KDF, and rustls TLS stay in pure Rust.
-            - [ ] Verify whole-note .mdenc encrypt/unlock roundtrip over JNI 📅 2026-12-28
+            - [ ] Verify whole-note .mdenc encrypt/unlock roundtrip over JNI 📅 $tomorrow
         """.trimIndent() + "\n"
 
         val notes = listOf(
-            "journals/2026-12-27.md" to todayMd,
-            "journals/2026-12-26.md" to yesterdayMd,
+            "journals/$today.md" to todayMd,
+            "journals/$yesterday.md" to yesterdayMd,
             "Projects/Mobile Compose Roadmap.md" to roadmapMd,
             "Notes/Nocny 2 Mobile Tokens.md" to tokensMd,
             "Notes/Offline E2EE Vault.md" to e2eeMd,

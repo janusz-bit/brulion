@@ -183,27 +183,54 @@ object BrulionMobileI18n {
         }
     }
 
+    private val EN_WEEKDAYS = arrayOf("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")
+    private val PL_WEEKDAYS = arrayOf("Niedziela", "Poniedziałek", "Wtorek", "Środa", "Czwartek", "Piątek", "Sobota")
+    private val DE_WEEKDAYS = arrayOf("Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag")
+
+    private val EN_MONTHS = arrayOf(
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December",
+    )
+    private val PL_MONTHS_GEN = arrayOf(
+        "stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca",
+        "lipca", "sierpnia", "września", "października", "listopada", "grudnia",
+    )
+    private val DE_MONTHS = arrayOf(
+        "Januar", "Februar", "März", "April", "Mai", "Juni",
+        "Juli", "August", "September", "Oktober", "November", "Dezember",
+    )
+
     fun formatDayEyebrowHeadingBadge(
         locale: MobileLocale,
         iso: String,
         todayIso: String,
-    ): Triple<String, String, String> = when (iso) {
-        todayIso -> when (locale) {
-            MobileLocale.En -> Triple("Today · Sunday", "December 27, 2026", "Today")
-            MobileLocale.Pl -> Triple("Dziś · Niedziela", "27 grudnia 2026", "Dziś")
-            MobileLocale.De -> Triple("Heute · Sonntag", "27. Dezember 2026", "Heute")
+    ): Triple<String, String, String> {
+        val parts = BrulionIsoDates.parse(iso) ?: return Triple(t(locale, "nav.journal"), iso, "")
+        val dow = BrulionIsoDates.dayOfWeek(parts)
+        val weekday = when (locale) {
+            MobileLocale.En -> EN_WEEKDAYS[dow]
+            MobileLocale.Pl -> PL_WEEKDAYS[dow]
+            MobileLocale.De -> DE_WEEKDAYS[dow]
         }
-        "2026-12-26" -> when (locale) {
-            MobileLocale.En -> Triple("Yesterday · Saturday", "December 26, 2026", "Yesterday")
-            MobileLocale.Pl -> Triple("Wczoraj · Sobota", "26 grudnia 2026", "Wczoraj")
-            MobileLocale.De -> Triple("Gestern · Samstag", "26. Dezember 2026", "Gestern")
+        val heading = when (locale) {
+            MobileLocale.En -> "${EN_MONTHS[parts.month - 1]} ${parts.day}, ${parts.year}"
+            MobileLocale.Pl -> "${parts.day} ${PL_MONTHS_GEN[parts.month - 1]} ${parts.year}"
+            MobileLocale.De -> "${parts.day}. ${DE_MONTHS[parts.month - 1]} ${parts.year}"
         }
-        "2026-12-25" -> when (locale) {
-            MobileLocale.En -> Triple("Friday", "December 25, 2026", "")
-            MobileLocale.Pl -> Triple("Piątek", "25 grudnia 2026", "")
-            MobileLocale.De -> Triple("Freitag", "25. Dezember 2026", "")
+        val yesterdayIso = BrulionIsoDates.addDays(todayIso, -1L)
+        return when (iso) {
+            todayIso -> when (locale) {
+                MobileLocale.En -> Triple("Today · $weekday", heading, "Today")
+                MobileLocale.Pl -> Triple("Dziś · $weekday", heading, "Dziś")
+                MobileLocale.De -> Triple("Heute · $weekday", heading, "Heute")
+            }
+            yesterdayIso -> when (locale) {
+                MobileLocale.En -> Triple("Yesterday · $weekday", heading, "Yesterday")
+                MobileLocale.Pl -> Triple("Wczoraj · $weekday", heading, "Wczoraj")
+                MobileLocale.De -> Triple("Gestern · $weekday", heading, "Gestern")
+            }
+            else -> Triple(weekday, heading, "")
         }
-        else -> Triple(t(locale, "nav.journal"), iso, "")
     }
 
     fun tickLabel(locale: MobileLocale, kind: MarginTickKind, rawLabel: String): String = when (kind) {
