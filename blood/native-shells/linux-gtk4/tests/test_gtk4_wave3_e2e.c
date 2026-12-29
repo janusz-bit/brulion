@@ -602,28 +602,45 @@ static void on_activate(AdwApplication *adw_app, gpointer user_data) {
             "Git diff lines must apply Nocny 2 / Papier 2 added/removed/hunk CSS classes");
     W3CHECK(brulion_code_select_diff_file(app, 1u), "Selecting second diff file failed");
 
-    /* Host-wired PTY fails closed honestly in EN/PL/DE when Rust FFI is unattached */
-    W3CHECK(!brulion_code_pty_open(app, 80, 24, vault_dir),
-            "PTY open must fail closed when host executor is unattached");
-    W3CHECK(!app->code_pty_open && app->code_pty_session_id[0] == '\0',
-            "PTY state must remain closed on fail-closed refusal");
-    const char *pty_err_en = gtk_label_get_text(app->code_pty_error_label);
-    W3CHECK(pty_err_en != NULL && strstr(pty_err_en, "host_pty_required") != NULL,
-            "PTY fail-closed error must mention host_pty_required");
+    /* Host-wired PTY: fail closed honestly in EN/PL/DE when standalone (unattached),
+     * or exercise a real live PTY session round-trip when audited Rust FFI is attached. */
+    const bool host_fx_available = brulion_gtk_controller_rust_host_effect_available(&app->ctrl);
+    if (!host_fx_available) {
+        W3CHECK(!brulion_code_pty_open(app, 80, 24, vault_dir),
+                "PTY open must fail closed when host executor is unattached");
+        W3CHECK(!app->code_pty_open && app->code_pty_session_id[0] == '\0',
+                "PTY state must remain closed on fail-closed refusal");
+        const char *pty_err_en = gtk_label_get_text(app->code_pty_error_label);
+        W3CHECK(pty_err_en != NULL && strstr(pty_err_en, "host_pty_required") != NULL,
+                "PTY fail-closed error must mention host_pty_required");
 
-    W3CHECK(brulion_shell_apply_locale(app, "pl"), "Switch to Polish locale failed");
-    W3CHECK(!brulion_code_pty_open(app, 80, 24, vault_dir), "PTY open in PL must fail closed");
-    const char *pty_err_pl = gtk_label_get_text(app->code_pty_error_label);
-    W3CHECK(pty_err_pl != NULL && strstr(pty_err_pl, "host_pty_required") != NULL
-            && strstr(pty_err_pl, "terminal") != NULL,
-            "Polish PTY fail-closed error must be localized");
+        W3CHECK(brulion_shell_apply_locale(app, "pl"), "Switch to Polish locale failed");
+        W3CHECK(!brulion_code_pty_open(app, 80, 24, vault_dir), "PTY open in PL must fail closed");
+        const char *pty_err_pl = gtk_label_get_text(app->code_pty_error_label);
+        W3CHECK(pty_err_pl != NULL && strstr(pty_err_pl, "host_pty_required") != NULL
+                && strstr(pty_err_pl, "terminal") != NULL,
+                "Polish PTY fail-closed error must be localized");
 
-    W3CHECK(brulion_shell_apply_locale(app, "de"), "Switch to German locale failed");
-    W3CHECK(!brulion_code_pty_open(app, 80, 24, vault_dir), "PTY open in DE must fail closed");
-    const char *pty_err_de = gtk_label_get_text(app->code_pty_error_label);
-    W3CHECK(pty_err_de != NULL && strstr(pty_err_de, "host_pty_required") != NULL,
-            "German PTY fail-closed error must cite host_pty_required");
-    W3CHECK(brulion_shell_apply_locale(app, "en"), "Switch back to EN failed");
+        W3CHECK(brulion_shell_apply_locale(app, "de"), "Switch to German locale failed");
+        W3CHECK(!brulion_code_pty_open(app, 80, 24, vault_dir), "PTY open in DE must fail closed");
+        const char *pty_err_de = gtk_label_get_text(app->code_pty_error_label);
+        W3CHECK(pty_err_de != NULL && strstr(pty_err_de, "host_pty_required") != NULL,
+                "German PTY fail-closed error must cite host_pty_required");
+        W3CHECK(brulion_shell_apply_locale(app, "en"), "Switch back to EN failed");
+    } else {
+        W3CHECK(brulion_code_pty_open(app, 80, 24, vault_dir),
+                "Live hybrid PTY open must succeed when Rust host executor is attached");
+        W3CHECK(app->code_pty_open && app->code_pty_session_id[0] != '\0',
+                "Live hybrid PTY open must populate active session id");
+        W3CHECK(brulion_code_pty_resize(app, 100, 30), "Live hybrid PTY resize failed");
+        W3CHECK(brulion_code_pty_write(app, "echo brulion-wave3\n"), "Live hybrid PTY write failed");
+        W3CHECK(brulion_code_pty_close(app), "Live hybrid PTY close failed");
+        W3CHECK(!app->code_pty_open && app->code_pty_session_id[0] == '\0',
+                "Live hybrid PTY close must clear active session state");
+        W3CHECK(brulion_shell_apply_locale(app, "pl"), "Switch to Polish locale failed");
+        W3CHECK(brulion_shell_apply_locale(app, "de"), "Switch to German locale failed");
+        W3CHECK(brulion_shell_apply_locale(app, "en"), "Switch back to EN failed");
+    }
 
     /* =====================================================================
      * 4. Excalidraw-Compatible Vector DrawingBoard + Disk Round-Trip
