@@ -28,6 +28,9 @@
 #   - tests/scripts/tst_extensions_manifest.py: tests/scripts/extensions-api-manifest.json stays in
 #     1:1 sync with the Rust extension engine, desktop smoke tests, TODO.md, and docs/EXTENSIONS.md
 #     + docs/guide/{en,pl,de}/ (and docs/EXTENSIONS.md contains no stale Qt/C++/QML paths);
+#   - tests/scripts/tst_docs_integrity.py: docs/ARCHITECTURE.md cited headings and zero stale
+#     C++/Qt paths, docs/THREAT_MODEL.md path validity and reconciled Section 4, docs/CODE.md zero
+#     removed-crate refs, and docs/guide/{en,pl,de} Drawings guides zero stale Qt claims;
 #   - tests/android/unit/*.test.mjs: the Android E2E lane's own helpers (index cache probes, the
 #     report summary; docs/TAURI.md "Android end-to-end tests") — android-e2e.yml runs only nightly
 #     and for labelled pull requests, and its glob does not reach unit/.
@@ -102,10 +105,11 @@ on:
       - web/src/**/*.tsx
       - rust/crates/brulion-extensions/src/**
       - tests/scripts/extensions-api-manifest.json
+      - docs/ARCHITECTURE.md
+      - docs/THREAT_MODEL.md
+      - docs/CODE.md
       - docs/EXTENSIONS.md
-      - docs/guide/en/Extension API.md
-      - docs/guide/pl/API rozszerzeń.md
-      - docs/guide/de/Erweiterungs-API.md
+      - docs/guide/**
       - contracts/**
       - scripts/export-i18n-contracts.mjs
       - rust/crates/brulion-platform-ffi/src/lib.rs
@@ -179,10 +183,11 @@ on:
       - web/src/**/*.tsx
       - rust/crates/brulion-extensions/src/**
       - tests/scripts/extensions-api-manifest.json
+      - docs/ARCHITECTURE.md
+      - docs/THREAT_MODEL.md
+      - docs/CODE.md
       - docs/EXTENSIONS.md
-      - docs/guide/en/Extension API.md
-      - docs/guide/pl/API rozszerzeń.md
-      - docs/guide/de/Erweiterungs-API.md
+      - docs/guide/**
       - contracts/**
       - scripts/export-i18n-contracts.mjs
       - rust/crates/brulion-platform-ffi/src/lib.rs
@@ -234,6 +239,7 @@ jobs:
               python3 tests/scripts/tst_design_tokens.py
               python3 tests/scripts/tst_ipc_parity.py
               python3 tests/scripts/tst_extensions_manifest.py
+              python3 tests/scripts/tst_docs_integrity.py
               python3 tests/scripts/tst_native_contracts.py
               python3 tests/scripts/tst_blood_host_parity.py
 

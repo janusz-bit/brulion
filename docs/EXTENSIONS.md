@@ -977,7 +977,7 @@ end, { description = "Open tasks, of a tag or all of them", args = { "tag" }, ex
   dialog, `brulion.setSetting`), the macro is computed again and the text shows its new value — the old
   one meanwhile. Only the rows whose
   macro shows something else are drawn again.
-* **Bounded.** A call has 250 ms (a command's 2 s); one that runs out twice in a row is not run
+* **Bounded.** A macro call has 250 ms in the design target (`run_macro` currently enforces 2 s in `src-tauri/src/extensions_vm.rs`; a command has 5 s in the app and 2 s in the console); one that runs out twice in a row is not run
   again until its extension loads again. The macros of one note have 2 s together in a round of
   changes (the rest show "the page's macros took too long" until the next change) and at most 200
   of them are computed ("more than 200 macros on this page"). A macro cannot ask (`brulion.ask`,
@@ -2539,7 +2539,7 @@ Word count:9: brulion.replaceBlock: stale: the block changed since it was read (
 | `brulion.setSetting: "rest" is a number`, `brulion.setSetting: the extension's settings are full (64 KB)` | a value of another kind than its setting; too much kept |
 | `brulion.choose: at most 500 options`, `brulion.choose: option 3 is longer than 500 characters`, `brulion.form: at most 50 fields` | a question a dialog cannot show: page through, ask in steps |
 | `brulion.timer: label must be a text` | `brulion.timer(60, { label = 5 })` |
-| `timeout: the extension ran too long` | more than 2 s in one call |
+| `timeout: the extension ran too long` | more than 5 s in one call in the app (2 s in the console or CLI) |
 | `not enough memory` | more than 64 MB |
 
 ## Recipes
@@ -2828,7 +2828,7 @@ Home:7
 | What happens | Why, and what to do |
 |---|---|
 | The command is not in the palette | The page's state line says why: an error (the version before it still runs, without the new command), "new or changed elsewhere" (press **Read and run**), off on this device, or another page with the same title. A command with `block = true` shows only while the caret is in an editor |
-| "new or changed elsewhere" after every sync | The code was changed on another device: each device approves what it runs. Text around the code never asks again |
+| "new or changed elsewhere" after every sync | The file changed on another device or in the note editor: each device approves what it runs. Because the approval hash covers the entire page (and any companion `.wasm`), editing text around the code also asks for approval via **Read and run** |
 | It asks for approval after I added `permissions` | More permissions are a new approval, also on the device that wrote them |
 | `permission denied: write` | `permissions: [write]` is missing in the page's properties (frontmatter or a `permissions::` line), or misspelt: Settings → Extensions shows "May: change notes" when it is understood |
 | `attempt to index nil with …` | Something was not there: `brulion.read`, `brulion.page` and `ctx.block` are `nil` for what does not exist, a block has no `task` when it is no task, `ctx.page` is `""` outside a page |
@@ -2837,7 +2837,7 @@ Home:7
 | "The view could not be drawn: … returned nothing" | `render` ended without `return`, or returned a text: return `brulion.ui.column({ … })` |
 | The view shows old numbers | `render` reads variables a hook or a command filled: read the notebook in `render` instead |
 | Polish letters sort or match wrongly | `table.sort`, `%a` and `string.lower` are ASCII: `brulion.sorted`, `brulion.fold`, `utf8.len` |
-| "The extension took too long" | One call has 2 s. Ask the index for less (`brulion.query` with filters and a limit instead of reading every page), do not read long text with backtracking patterns |
+| "The extension took too long" | One call has 5 s in the app (2 s in the console or CLI). Ask the index for less (`brulion.query` with filters and a limit instead of reading every page), do not read long text with backtracking patterns |
 | Nothing is printed | `print` writes to the Luau console (the palette), not to a message; a command's message is the text it returns |
 | A variable is gone | Variables live until the code is loaded again — every save of the page. Keep what must stay in a note (or in a setting: `brulion.setSetting`) |
 | "waits for approval" from `brulion.require` | The page of shared code changed on another device (or is new): read it and run it (Settings → Extensions); the extensions using it load again by themselves |

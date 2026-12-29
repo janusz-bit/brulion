@@ -5,7 +5,7 @@ brulion: document
 ---
 # Drawings
 
-In a note you can draw and write by hand — with a stylus on a tablet, a finger on a phone or the mouse on a computer — and also draw diagrams: rectangles, ellipses, diamonds, lines, arrows, triangles, stars, speech bubbles, clouds and other shapes, plus text. A drawing is an ordinary picture in the notebook, so you can also see it in Obsidian, in a web browser and in a file manager, and Syncthing syncs it like any other file.
+In a note you can draw and write by hand — with a stylus on a tablet, a finger on a phone or the mouse on a computer — and also draw diagrams with rectangles, ellipses, lines, arrows, and text. A drawing is an ordinary picture in the notebook, so you can also see it in Obsidian, in a web browser and in a file manager, and Syncthing syncs it like any other file.
 
 ## New drawing
 Type `/Drawing` in a block and press Enter, or choose **Insert drawing** in the block menu (right click or a long press on the bullet). On a phone there is also a **Drawing** button in the toolbar above the keyboard. The drawing board opens. **Save drawing** puts the drawing into the `assets` folder and, with **Embed in current note** ticked, into the note as `![[…svg]]`.
@@ -13,34 +13,32 @@ Type `/Drawing` in a block and press Enter, or choose **Insert drawing** in the 
 A note shows the drawing as its picture. To go on drawing, open the drawing board and choose the drawing under **Saved SVGs**, or click a link to its file (`[[…svg]]`): the link opens the board with the drawing on it.
 
 ## Tools
-- **Pen** (key P) — the line gets thicker when you press the stylus harder. With the mouse and a finger the line gets thinner when you move faster, like real ink.
-- **Highlighter** (H) — a wide, semi-transparent line, e.g. for marking parts of lecture notes.
-- **Eraser** (E) — removes every line, shape or text it touches (a shape together with the text inside it). The other end of the stylus (the eraser on the stylus) or a pressed stylus button always erases, without switching tools.
-- **Select** (V, a lasso or dashed square icon) — with a lasso or a rectangle, see [[#Lasso selection|Lasso selection]] below.
-- **Shapes** — rectangle (R), ellipse (O), diamond (D), line (L), arrow (A) and eleven more in the list, see [[#Shapes and arrows|Shapes and arrows]] below.
+- **Select** (V) — choose **Rectangle selection** or **Lasso** in the submode toggle, see [[#Lasso selection|Lasso selection]] below.
+- **Hand** (H) — pan the sheet without drawing.
+- **Pen** (P) — the line gets thicker when you press the stylus harder. With the mouse and a finger the line responds to stroke dynamics, like real ink.
+- **Highlighter** (M) — a wide, semi-transparent line, e.g. for marking parts of lecture notes.
+- **Shapes** — **Rectangle** (R), **Ellipse** (O), **Line** (L), and **Arrow** (A), see [[#Shapes and arrows|Shapes and arrows]] below.
 - **Text** (T) — see [[#Text|Text]] below.
-- **Colors and thicknesses** — six pen colors (ink, blue, red, green, orange, violet), five highlighter colors and three thicknesses of each; for text four sizes: small, medium, large and extra large. On a phone they are under the circle with the current color. Brulion remembers the last choice on this device.
-- **Paper** — plain, lined or squared (on a phone in the **More** menu).
-- **Drawing background** — light or dark, see [[#Light and dark background|Light and dark background]] below (on a phone in the **More** menu).
-- **Undo** and **Redo** (`Ctrl+Z`, `Ctrl+Shift+Z`) — undo lines, shapes, text, erasing, every change of a selection (moving, size, rotation, flipping, color, style, copy, grouping, deleting) and changes of paper and background.
-- **Show the whole drawing** (`Ctrl+0`) and **Done** — back to the note.
-
-On a phone the toolbar is at the bottom of the screen. When you hold the phone upright, the toolbar has two rows: the tools and the color circle at the top, **Undo**, **Redo**, **More** and **Done** below — all buttons are on the screen.
+- **Eraser** (E) — removes every line, shape or text it touches. The other end of the stylus (the eraser on the stylus) or a pressed stylus button always erases, without switching tools.
+- **Style panel** (sliders button) — stroke and fill colors, stroke width presets and slider (1–24 px), line style (solid, dashed, dotted), opacity (5–100%), pressure sensitivity, and palm rejection (stylus-only mode).
+- **Paper** — blank, dots, grid, ruled, or isometric, with adjustable spacing.
+- **Drawing background** — light or dark sheet, see [[#Light and dark background|Light and dark background]] below.
+- **Undo** and **Redo** (`Ctrl+Z`, `Ctrl+Shift+Z`) — undo lines, shapes, text, erasing, selection changes (moving, resizing, rotation, style, grouping, duplicating, deleting), and paper/background changes.
+- **Fit / zoom** and **Done** — return to the note.
 
 ## Shapes and arrows
-The shape button in the toolbar shows the last used shape (the small arrow in its corner marks the list behind it); click it again while the shape is selected and the list unfolds: **Rectangle** (R), **Ellipse** (O), **Diamond** (D), **Line** (L), **Arrow** (A), and below them **Triangle**, **Right triangle**, **Parallelogram**, **Trapezoid**, **Pentagon**, **Hexagon**, **Star**, **Block arrow**, **Speech bubble**, **Heart** and **Cloud**.
-- Drag across the paper — the shape grows with the movement of the stylus, finger or mouse. With `Shift` held down a rectangle becomes a square, an ellipse a circle, and a line or arrow turns in 15° steps; the other shapes are then drawn within a square.
-- A shape has the pen's color and twice its thickness (fine, medium, thick). Rectangles have rounded corners, as in Excalidraw.
-- The tool stays selected, so you can draw several shapes in a row. You pick the pen with the P key.
-- The shapes from the lower part of the list are ordinary closed Excalidraw lines in the file, so excalidraw.com and Obsidian show them too and let you edit them. They can have text inside, just like a rectangle (see [[#Text|Text]]): excalidraw.com knows text only inside a rectangle, ellipse, diamond and on arrows, so Brulion saves the text in a triangle or star as text grouped with the shape — in excalidraw.com it shows in the same place and moves with the shape.
+Pick **Rectangle** (R), **Ellipse** (O), **Line** (L), or **Arrow** (A) from the tool dock:
+- Drag across the paper — the shape grows with the movement of the stylus, finger or mouse. With `Shift` held down a rectangle becomes a square, an ellipse a circle, and a line or arrow snaps to angles.
+- Stroke color, fill color, line width, dash pattern, and opacity come from the style panel.
+- The tool stays selected so you can draw several shapes in a row; pick the pen again with P.
+- Existing Excalidraw drawings that contain diamonds or closed polygon shapes still open, display, and save intact in Brulion.
 
 ## Text
 - Choose **Text** (T) and tap the paper — a field for typing appears. `Enter` starts a new line.
-- A click next to the field, `Esc`, `Ctrl+Enter` or the ✓ button (on a touch screen) ends typing. Empty text disappears.
-- Tap existing text to correct it. Tap the middle of a rectangle, ellipse or diamond to write a label in it: centered and wrapped as in Excalidraw — narrower in an ellipse and a diamond so that it fits inside. The same in a triangle, star, speech bubble and the other shapes in the list: the text goes where the shape is widest (lower down in a triangle, in the “bubble” of a speech bubble). When the text doesn't fit, the shape grows. The label moves, rotates and is deleted together with the shape.
-- A field closed without changes changes nothing in the drawing — text from Excalidraw stays exactly as it was.
-- With the **Select** tool a double click (or two taps) does the same.
-- On a phone the paper moves so that the text you are writing is above the keyboard.
+- A click next to the field, `Esc`, or `Ctrl+Enter` ends typing. Empty text disappears.
+- Tap existing text to edit it (or double-click with **Select**).
+- A field closed without changes changes nothing in the drawing — text from Excalidraw stays as it was.
+- On a phone the view adjusts so the text you are writing stays above the keyboard.
 
 ## Lasso selection
 Choose **Select** (V) and draw around what you want to select with the stylus, finger or mouse — everything that is at least half inside gets selected. Click **Select** again while it is already chosen (it has the small arrow in its corner too) to pick the way: **Lasso** or **Rectangle selection** (you drag a rectangle instead of drawing around). Brulion remembers the choice on this device. A tap selects a single element, a tap on an empty spot clears the selection, and `Shift` adds to the selection (with the mouse).
@@ -69,9 +67,7 @@ The **Drawing background** button (sun with moon, sun or moon in the toolbar) ha
 
 The choice is saved in the drawing file, so every device shows it the same way. It works in the drawing editor, in the preview in a note and in the view of the picture alone.
 
-On a dark sheet the colors are adjusted just as in Excalidraw's dark mode: ink is light grey, blue, red and violet are lighter, paper lines darker. The highlighter keeps its color, only a bit stronger, so that it is visible on the dark background and the writing under it stays readable. The colors in the file don't change: switching back to the light background shows exactly what you drew. The color circles in the toolbar show the colors as they look on the current sheet.
-
-**Your own background color.** In the same menu, **Background colour…** (on a phone under **More**) lets you pick the sheet's color from a grid or type any color, e.g. `#fff9db`; white brings back the ordinary sheet. The preview shows ink on that color, and when the ink would be hard to see, the dialog warns you — lines already drawn don't change color, but you can choose another pen color. Paper lines and squares adapt to the color of the sheet. On a dark sheet (**Dark**, or **Like the app** in the dark theme) the background color changes just like the other colors, e.g. cream becomes dark brown; to see exactly the chosen color, set **Light**. The background color is saved in the drawing and can be undone; Excalidraw and Obsidian see it too.
+On a dark sheet the colors are adjusted just as in Excalidraw's dark mode: ink is light grey, blue, red and violet are lighter, paper lines darker. The highlighter keeps its color, only a bit stronger, so that it is visible on the dark background and the writing under it stays readable. The colors in the file don't change: switching back to the light background shows exactly what you drew.
 
 In other apps:
 - a drawing with the **Dark** background is dark everywhere;
@@ -89,24 +85,14 @@ A drawing can lie on top of a picture, a slide exported as a picture or a PDF pa
 
 A file from outside the notebook is copied by Brulion to the attachments folder, like pictures. A file that is already in the notebook (e.g. a PDF synced into the lecture's folder) stays where it is — on Android too, when you pick it in the phone's storage, on a memory card or in Downloads — and the same file picked a second time isn't copied again. If no drawing is created from the chosen file (you cancel the page choice, the PDF is password-protected or damaged, the picture can't be shown), the copied file is removed from the attachments.
 
-**Backdrop in the drawing editor.** In the **Paper** menu (on a phone under **More**):
-- **Backdrop from a picture or PDF…** — puts a picture or a PDF page under an existing drawing (or changes the backdrop that is already there);
-- **Another PDF page…** — another page of the same PDF (when the backdrop is a PDF page); if the file is no longer in the notebook (moved, deleted), Brulion says so — the drawing still contains the page's picture, though, and keeps looking the same;
-- **Previous PDF page** and **Next PDF page** (`PgUp`, `PgDown`) — go to the drawing on the neighboring page of the same PDF, without going back to the note. Brulion looks for it in the note that holds the current drawing: if the note already has a drawing on that page, it opens it; if not, it makes a new one (“lecture 3 p. 5.svg”) and inserts it into the note in a separate block right after the current drawing (next page) or right before it (previous page), so the drawings stand in order in the note. The current drawing is saved first, and **Back** returns to the note. For a drawing that isn't in any note, the new one is added to today's journal;
-- **Remove backdrop** — leaves only the writing.
+**Backdrop in the drawing editor.** Open the **Backdrop** button in the toolbar to pick an image or PDF attachment from the notebook, choose the PDF page number, adjust backdrop opacity, toggle visibility, or clear the backdrop.
 
-You can undo every change of the backdrop. The backdrop is locked: the eraser doesn't erase it, the lasso and `Ctrl+A` don't select it, and **Send to back** puts elements just above it.
+The backdrop stays behind your strokes and is locked: the eraser does not erase it, selection does not pick it, and **Send to back** puts elements above it.
 
-**Dark background.** On a dark sheet the backdrop darkens too — like the night mode of a PDF reader: a white page becomes dark grey, black text light — so light writing stays easy to see. A drawing on a PDF page starts with the **Like the app** background (it darkens together with Brulion), a drawing on a picture with **Light**; you can change both with the **Drawing background** button. A drawing with the **Dark** background has a dark backdrop in Obsidian and in a web browser too.
+**Where PDF works.** Rendering PDF pages as a backdrop works in the desktop and Android app. The browser edition does not render PDF pages inline (a PDF opens in a new browser tab) — there a backdrop can be an image, while drawings created on another device keep their saved scene and edit normally.
 
-**Where PDF works.** You insert PDF pages — from the page picker and with the **Draw on this page** button in the PDF viewer — in the app for Android, Windows and Linux (the Nix package and the AppImage). The browser version has no PDFs (the browser build of Qt can't draw them; there a PDF opens in a new tab) — there a backdrop can be a picture, and drawings on PDF pages made on another device look and edit normally, because the page's picture is inside the drawing file.
-
-**In the file.** The backdrop picture is inside the drawing itself (at most 2400 pixels on the longer side and 4 MB), so the drawing looks the same on every device, in Obsidian, in a web browser and in excalidraw.com — there the backdrop is an ordinary locked picture at the bottom. The picture is in the file twice (in the scene and in the picture itself), so a drawing with a slide usually weighs between 0.5 and 1.7 MB.
-
-## Copy and paste (also with excalidraw.com)
-You copy a selection with `Ctrl+C` (or **Copy** under **More** above the selection), cut it with `Ctrl+X`, and paste with `Ctrl+V` or **Paste** in the **Paper** menu (on a phone under **More**). Pasted elements appear under the mouse pointer (or in the middle of the view), already selected — you can move them; a single `Ctrl+Z` undoes the whole paste.
-
-Brulion copies in the same format as Excalidraw, so it works both ways: elements copied in Brulion paste into **excalidraw.com** (and into another Brulion drawing), and elements copied in excalidraw.com paste into Brulion. You can also paste the whole content of an `.excalidraw` file copied as text. Brulion doesn't draw Excalidraw's frames and embedded web pages — when pasting, it skips them and tells you how many there were. Plain text from the clipboard is pasted as new text in the drawing.
+## Duplicating elements and Excalidraw files
+Use **Duplicate** (`Ctrl+D` or the duplicate button in the selection bar) to copy selected elements inside the drawing. To exchange drawings with **excalidraw.com** or Obsidian's Excalidraw plugin, open or import `.svg` (with embedded scene), `.excalidraw`, or `.excalidraw.md` files directly in the notebook — see [[#Drawings and other apps|Drawings and other apps]] below.
 
 ## Stylus, finger and mouse
 - The **stylus** draws. **Fingers** then don't draw, they only move the paper (one finger) and zoom it (two fingers) — so you can rest your hand on the screen. While the stylus touches the screen, your hand changes nothing: it doesn't move the paper and doesn't break the line.

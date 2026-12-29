@@ -5,7 +5,7 @@ brulion: document
 ---
 # Zeichnungen
 
-In einer Notiz kannst du zeichnen und von Hand schreiben — mit einem Eingabestift auf dem Tablet, mit dem Finger auf dem Telefon oder mit der Maus am Computer — und auch Diagramme zeichnen: Rechtecke, Ellipsen, Rauten, Linien, Pfeile, Dreiecke, Sterne, Sprechblasen, Wolken und andere Formen, dazu Text. Eine Zeichnung ist ein ganz normales Bild im Notizbuch, du siehst sie also auch in Obsidian, im Webbrowser und im Dateimanager, und Syncthing synchronisiert sie wie jede andere Datei.
+In einer Notiz kannst du zeichnen und von Hand schreiben — mit einem Eingabestift auf dem Tablet, mit dem Finger auf dem Telefon oder mit der Maus am Computer — und auch Diagramme aus Rechtecken, Ellipsen, Linien, Pfeilen und Text zeichnen. Eine Zeichnung ist ein ganz normales Bild im Notizbuch, du siehst sie also auch in Obsidian, im Webbrowser und im Dateimanager, und Syncthing synchronisiert sie wie jede andere Datei.
 
 ## Neue Zeichnung
 Gib in einem Block `/Zeichnung` ein und drück Enter, oder wähle **Zeichnung einfügen** im Blockmenü (Rechtsklick oder langes Drücken auf den Aufzählungspunkt). Auf dem Telefon gibt es außerdem die Schaltfläche **Zeichnung** in der Leiste über der Tastatur. Das Zeichenbrett öffnet sich. **Zeichnung speichern** legt die Zeichnung in den Ordner `assets` und fügt sie, wenn **In aktuelle Notiz einbetten** angehakt ist, als `![[…svg]]` in die Notiz ein.
@@ -13,34 +13,32 @@ Gib in einem Block `/Zeichnung` ein und drück Enter, oder wähle **Zeichnung ei
 Eine Notiz zeigt die Zeichnung als Bild. Um weiterzuzeichnen, öffne das Zeichenbrett und wähle die Zeichnung unter **Gespeicherte SVGs**, oder klicke auf einen Link zu ihrer Datei (`[[…svg]]`): Der Link öffnet das Zeichenbrett mit der Zeichnung.
 
 ## Werkzeuge
-- **Stift** (Taste P) — die Linie wird dicker, je fester du den Eingabestift aufdrückst. Mit der Maus und dem Finger wird die Linie dünner, je schneller du ziehst, wie bei echter Tinte.
-- **Textmarker** (H) — eine breite, halbtransparente Linie, z. B. um Stellen in Vorlesungsnotizen zu markieren.
-- **Radierer** (E) — entfernt jede Linie, Form oder jeden Text, den er berührt (eine Form samt dem Text darin). Das andere Ende des Eingabestifts (der Radierer am Stift) oder eine gedrückte Stifttaste radiert immer, ohne dass du das Werkzeug wechselst.
-- **Auswählen** (V, ein Symbol mit Lasso oder gestricheltem Quadrat) — mit einem Lasso oder einem Rechteck, siehe unten [[#Lasso-Auswahl|Lasso-Auswahl]].
-- **Formen** — Rechteck (R), Ellipse (O), Raute (D), Linie (L), Pfeil (A) und elf weitere in der Liste, siehe unten [[#Formen und Pfeile|Formen und Pfeile]].
+- **Auswählen** (V) — wähle **Rechteckauswahl** oder **Lasso** im Modus-Umschalter, siehe unten [[#Lasso-Auswahl|Lasso-Auswahl]].
+- **Hand** (H) — verschiebt das Blatt ohne zu zeichnen.
+- **Stift** (P) — die Linie wird dicker, je fester du den Eingabestift aufdrückst. Mit Maus und Finger reagiert die Linie dynamisch wie echte Tinte.
+- **Textmarker** (M) — eine breite, halbtransparente Linie, z. B. um Stellen in Vorlesungsnotizen zu markieren.
+- **Formen** — **Rechteck** (R), **Ellipse** (O), **Linie** (L) und **Pfeil** (A), siehe unten [[#Formen und Pfeile|Formen und Pfeile]].
 - **Text** (T) — siehe unten [[#Text|Text]].
-- **Farben und Stärken** — sechs Stiftfarben (Tinte, Blau, Rot, Grün, Orange, Violett), fünf Textmarkerfarben und jeweils drei Stärken; für Text vier Größen: klein, mittel, groß und sehr groß. Auf dem Telefon findest du sie unter dem Kreis mit der aktuellen Farbe. Brulion merkt sich die letzte Wahl auf diesem Gerät.
-- **Papier** — blanko, liniert oder kariert (auf dem Telefon im Menü **Mehr**).
-- **Zeichnungshintergrund** — hell oder dunkel, siehe unten [[#Heller und dunkler Hintergrund|Heller und dunkler Hintergrund]] (auf dem Telefon im Menü **Mehr**).
-- **Rückgängig** und **Wiederholen** (`Ctrl+Z`, `Ctrl+Shift+Z`) — für Linien, Formen, Text, Radieren, jede Änderung einer Auswahl (Verschieben, Größe, Drehung, Spiegeln, Farbe, Stil, Kopie, Gruppieren, Löschen) und Änderungen an Papier und Hintergrund.
-- **Ganze Zeichnung anzeigen** (`Ctrl+0`) und **Fertig** — zurück zur Notiz.
-
-Auf dem Telefon liegt die Werkzeugleiste unten am Bildschirm. Hältst du das Telefon hochkant, hat die Leiste zwei Zeilen: oben die Werkzeuge und den Farbkreis, darunter **Rückgängig**, **Wiederholen**, **Mehr** und **Fertig** — so sind alle Schaltflächen auf dem Bildschirm.
+- **Radierer** (E) — entfernt jede Linie, Form oder jeden Text, den er berührt. Das andere Ende des Eingabestifts (der Radierer am Stift) oder eine gedrückte Stifttaste radiert immer, ohne dass du das Werkzeug wechselst.
+- **Stilbereich** (Schaltfläche mit Schiebereglern) — Kontur- und Füllfarben, Strichstärke (1–24 px), Linienart (durchgezogen, gestrichelt, gepunktet), Deckkraft (5–100 %), Druckempfindlichkeit und Handballenerkennung (Nur-Stift-Modus).
+- **Papier** — blanko, gepunktet, kariert, liniert oder isometrisch, mit einstellbarem Abstand.
+- **Zeichnungshintergrund** — helles oder dunkles Blatt, siehe unten [[#Heller und dunkler Hintergrund|Heller und dunkler Hintergrund]].
+- **Rückgängig** und **Wiederholen** (`Ctrl+Z`, `Ctrl+Shift+Z`) — für Linien, Formen, Text, Radieren, Änderungen an der Auswahl (Verschieben, Größe, Drehung, Stil, Gruppieren, Duplizieren, Löschen) sowie Papier- und Hintergrundwechsel.
+- **Ansicht / Zoom** und **Fertig** — zurück zur Notiz.
 
 ## Formen und Pfeile
-Die Formen-Schaltfläche in der Werkzeugleiste zeigt die zuletzt verwendete Form (der kleine Pfeil in ihrer Ecke zeigt, dass dahinter eine Liste liegt); klickst du sie noch einmal an, während die Form ausgewählt ist, klappt die Liste auf: **Rechteck** (R), **Ellipse** (O), **Raute** (D), **Linie** (L), **Pfeil** (A) und darunter **Dreieck**, **Rechtwinkliges Dreieck**, **Parallelogramm**, **Trapez**, **Fünfeck**, **Sechseck**, **Stern**, **Blockpfeil**, **Sprechblase**, **Herz** und **Wolke**.
-- Zieh über das Papier — die Form wächst mit der Bewegung von Eingabestift, Finger oder Maus. Mit gedrückter `Shift`-Taste wird ein Rechteck zum Quadrat, eine Ellipse zum Kreis, und eine Linie oder ein Pfeil dreht sich in 15°-Schritten; die übrigen Formen werden dann in einem Quadrat gezeichnet.
-- Eine Form hat die Farbe des Stifts und die doppelte Stärke (fein, mittel, dick). Rechtecke haben abgerundete Ecken, wie in Excalidraw.
-- Das Werkzeug bleibt ausgewählt, du kannst also mehrere Formen nacheinander zeichnen. Den Stift wählst du mit der Taste P.
-- Die Formen aus dem unteren Teil der Liste sind in der Datei gewöhnliche geschlossene Excalidraw-Linien, daher zeigen excalidraw.com und Obsidian sie ebenfalls an und lassen dich sie bearbeiten. Sie können Text enthalten, genau wie ein Rechteck (siehe [[#Text|Text]]): excalidraw.com kennt Text nur in einem Rechteck, einer Ellipse, einer Raute und an Pfeilen, deshalb speichert Brulion den Text in einem Dreieck oder Stern als Text, der mit der Form gruppiert ist — in excalidraw.com erscheint er an derselben Stelle und bewegt sich mit der Form.
+Wähle **Rechteck** (R), **Ellipse** (O), **Linie** (L) oder **Pfeil** (A) in der Werkzeugleiste:
+- Zieh über das Papier — die Form wächst mit der Bewegung von Eingabestift, Finger oder Maus. Mit gedrückter `Shift`-Taste wird ein Rechteck zum Quadrat, eine Ellipse zum Kreis, und eine Linie oder ein Pfeil rastet in Winkeln ein.
+- Konturfarbe, Füllfarbe, Strichstärke, Linienart und Deckkraft kommen aus dem Stilbereich.
+- Das Werkzeug bleibt ausgewählt, du kannst also mehrere Formen nacheinander zeichnen; den Stift wählst du wieder mit P.
+- Vorhandene Excalidraw-Zeichnungen mit Rauten oder geschlossenen Polygonen lassen sich weiterhin verlustfrei öffnen, anzeigen und speichern.
 
 ## Text
 - Wähle **Text** (T) und tippe auf das Papier — ein Eingabefeld erscheint. `Enter` beginnt eine neue Zeile.
-- Ein Klick neben das Feld, `Esc`, `Ctrl+Enter` oder die Schaltfläche ✓ (auf einem Touchscreen) beendet die Eingabe. Leerer Text verschwindet.
-- Tippe auf vorhandenen Text, um ihn zu korrigieren. Tippe in die Mitte eines Rechtecks, einer Ellipse oder einer Raute, um eine Beschriftung hineinzuschreiben: zentriert und umbrochen wie in Excalidraw — in einer Ellipse und einer Raute schmaler, damit sie hineinpasst. Genauso in einem Dreieck, einem Stern, einer Sprechblase und den übrigen Formen der Liste: Der Text steht dort, wo die Form am breitesten ist (in einem Dreieck weiter unten, in einer Sprechblase in ihrer „Blase“). Passt der Text nicht hinein, wächst die Form. Die Beschriftung wird zusammen mit der Form verschoben, gedreht und gelöscht.
+- Ein Klick neben das Feld, `Esc` oder `Ctrl+Enter` beendet die Eingabe. Leerer Text verschwindet.
+- Tippe auf vorhandenen Text, um ihn zu korrigieren (oder doppelklicke mit **Auswählen**).
 - Ein Feld, das du ohne Änderungen schließt, ändert nichts an der Zeichnung — Text aus Excalidraw bleibt genau so, wie er war.
-- Mit dem Werkzeug **Auswählen** erreichst du dasselbe mit einem Doppelklick (oder zweimal Tippen).
-- Auf dem Telefon verschiebt sich das Papier so, dass der Text, den du schreibst, über der Tastatur liegt.
+- Auf dem Telefon passt sich die Ansicht so an, dass der Text über der Tastatur bleibt.
 
 ## Lasso-Auswahl
 Wähle **Auswählen** (V) und umkreise mit Eingabestift, Finger oder Maus, was du auswählen willst — ausgewählt wird alles, was mindestens zur Hälfte innerhalb liegt. Klicke noch einmal auf **Auswählen**, wenn es schon gewählt ist (auch hier zeigt ein kleiner Pfeil in der Ecke die Liste), um die Art zu wählen: **Lasso** oder **Rechteckauswahl** (du ziehst ein Rechteck auf, statt zu umkreisen). Brulion merkt sich die Wahl auf diesem Gerät. Ein Tippen wählt ein einzelnes Element aus, ein Tippen auf eine leere Stelle hebt die Auswahl auf, und `Shift` erweitert die Auswahl (mit der Maus).
@@ -69,9 +67,7 @@ Die Schaltfläche **Zeichnungshintergrund** (Sonne mit Mond, Sonne oder Mond in 
 
 Die Wahl wird in der Zeichnungsdatei gespeichert, daher zeigt jedes Gerät die Zeichnung gleich an. Sie gilt im Zeichnungseditor, in der Vorschau in einer Notiz und in der Ansicht des Bildes allein.
 
-Auf einem dunklen Blatt werden die Farben genauso angepasst wie im dunklen Modus von Excalidraw: Tinte wird hellgrau, Blau, Rot und Violett werden heller, die Papierlinien dunkler. Der Textmarker behält seine Farbe, nur etwas kräftiger, damit er auf dem dunklen Hintergrund sichtbar ist und die Schrift darunter lesbar bleibt. Die Farben in der Datei ändern sich nicht: Schaltest du zurück auf den hellen Hintergrund, siehst du genau das, was du gezeichnet hast. Die Farbkreise in der Werkzeugleiste zeigen die Farben so, wie sie auf dem aktuellen Blatt aussehen.
-
-**Eigene Hintergrundfarbe.** Im selben Menü kannst du mit **Hintergrundfarbe…** (auf dem Telefon unter **Mehr**) die Farbe des Blatts aus einem Raster wählen oder eine beliebige Farbe eingeben, z. B. `#fff9db`; Weiß bringt das gewöhnliche Blatt zurück. Die Vorschau zeigt Tinte auf dieser Farbe, und wäre die Tinte schlecht zu sehen, warnt dich das Fenster — schon gezeichnete Linien ändern ihre Farbe nicht, aber du kannst eine andere Stiftfarbe wählen. Linien und Karos des Papiers passen sich der Farbe des Blatts an. Auf einem dunklen Blatt (**Dunkel** oder **Wie die App** im dunklen Design) ändert sich die Hintergrundfarbe genauso wie die anderen Farben, z. B. wird Creme zu Dunkelbraun; um genau die gewählte Farbe zu sehen, stell **Hell** ein. Die Hintergrundfarbe wird in der Zeichnung gespeichert und lässt sich rückgängig machen; Excalidraw und Obsidian sehen sie ebenfalls.
+Auf einem dunklen Blatt werden die Farben genauso angepasst wie im dunklen Modus von Excalidraw: Tinte wird hellgrau, Blau, Rot und Violett werden heller, die Papierlinien dunkler. Der Textmarker behält seine Farbe, nur etwas kräftiger, damit er auf dem dunklen Hintergrund sichtbar ist und die Schrift darunter lesbar bleibt. Die Farben in der Datei ändern sich nicht: Schaltest du zurück auf den hellen Hintergrund, siehst du genau das, was du gezeichnet hast.
 
 In anderen Apps:
 - eine Zeichnung mit dem Hintergrund **Dunkel** ist überall dunkel;
@@ -89,24 +85,14 @@ Eine Zeichnung kann über einem Bild, einer als Bild exportierten Folie oder ein
 
 Eine Datei von außerhalb des Notizbuchs kopiert Brulion in den Anhangsordner, wie Bilder. Eine Datei, die schon im Notizbuch liegt (z. B. ein PDF, das in den Ordner der Vorlesung synchronisiert wurde), bleibt, wo sie ist — auch auf Android, wenn du sie im Telefonspeicher, auf einer Speicherkarte oder unter Downloads auswählst —, und dieselbe Datei wird beim zweiten Auswählen nicht noch einmal kopiert. Entsteht aus der gewählten Datei keine Zeichnung (du brichst die Seitenauswahl ab, das PDF ist passwortgeschützt oder beschädigt, das Bild lässt sich nicht anzeigen), wird die kopierte Datei wieder aus den Anhängen entfernt.
 
-**Unterlage im Zeichnungseditor.** Im Menü **Papier** (auf dem Telefon unter **Mehr**):
-- **Unterlage aus einem Bild oder PDF…** — legt ein Bild oder eine PDF-Seite unter eine vorhandene Zeichnung (oder ändert die Unterlage, die schon da ist);
-- **Andere PDF-Seite…** — eine andere Seite desselben PDFs (wenn die Unterlage eine PDF-Seite ist); liegt die Datei nicht mehr im Notizbuch (verschoben, gelöscht), sagt Brulion das — die Zeichnung enthält das Bild der Seite aber weiterhin und sieht unverändert aus;
-- **Vorherige PDF-Seite** und **Nächste PDF-Seite** (`PgUp`, `PgDown`) — wechseln zur Zeichnung auf der benachbarten Seite desselben PDFs, ohne zur Notiz zurückzukehren. Brulion sucht sie in der Notiz, die die aktuelle Zeichnung enthält: Hat die Notiz schon eine Zeichnung auf dieser Seite, öffnet es sie; wenn nicht, erstellt es eine neue („Vorlesung 3 S. 5.svg“) und fügt sie in einem eigenen Block direkt nach der aktuellen Zeichnung (nächste Seite) oder direkt davor (vorherige Seite) in die Notiz ein, sodass die Zeichnungen in der Notiz der Reihe nach stehen. Die aktuelle Zeichnung wird zuerst gespeichert, und **Zurück** führt zur Notiz. Bei einer Zeichnung, die in keiner Notiz steht, kommt die neue ins heutige Journal;
-- **Unterlage entfernen** — lässt nur die Schrift übrig.
+**Unterlage im Zeichnungseditor.** Öffne die Schaltfläche **Unterlage** in der Werkzeugleiste, um ein Bild oder einen PDF-Anhang aus dem Notizbuch zu wählen, die PDF-Seitenzahl festzulegen, die Deckkraft einzustellen, die Sichtbarkeit umzuschalten oder die Unterlage zu entfernen.
 
-Jede Änderung der Unterlage lässt sich rückgängig machen. Die Unterlage ist gesperrt: Der Radierer radiert sie nicht weg, das Lasso und `Ctrl+A` wählen sie nicht aus, und **In den Hintergrund** legt Elemente direkt über sie.
+Die Unterlage bleibt hinter deinen Strichen und ist gesperrt: Der Radierer radiert sie nicht weg, die Auswahl erfasst sie nicht, und **In den Hintergrund** legt Elemente darüber.
 
-**Dunkler Hintergrund.** Auf einem dunklen Blatt wird auch die Unterlage dunkel — wie im Nachtmodus eines PDF-Readers: Eine weiße Seite wird dunkelgrau, schwarzer Text hell —, sodass helle Schrift gut zu sehen bleibt. Eine Zeichnung auf einer PDF-Seite beginnt mit dem Hintergrund **Wie die App** (sie wird zusammen mit Brulion dunkel), eine Zeichnung auf einem Bild mit **Hell**; beides kannst du mit der Schaltfläche **Zeichnungshintergrund** ändern. Eine Zeichnung mit dem Hintergrund **Dunkel** hat auch in Obsidian und im Webbrowser eine dunkle Unterlage.
+**Wo PDF funktioniert.** PDF-Seiten als Unterlage funktionieren in der Desktop- und Android-App. Die Browserversion rendert keine PDF-Seiten inline (ein PDF öffnet sich dort in einem neuen Tab) — dort kann eine Unterlage ein Bild sein, während Zeichnungen von anderen Geräten ihre gespeicherte Szene behalten und sich normal bearbeiten lassen.
 
-**Wo PDF funktioniert.** PDF-Seiten fügst du — über die Seitenauswahl und mit der Schaltfläche **Auf dieser Seite zeichnen** im PDF-Betrachter — in der App für Android, Windows und Linux (Nix-Paket und AppImage) ein. Die Browserversion hat keine PDFs (die Browser-Variante von Qt kann sie nicht darstellen; dort öffnet sich ein PDF in einem neuen Tab) — dort kann eine Unterlage ein Bild sein, und Zeichnungen auf PDF-Seiten, die auf einem anderen Gerät erstellt wurden, sehen normal aus und lassen sich normal bearbeiten, weil das Bild der Seite in der Zeichnungsdatei steckt.
-
-**In der Datei.** Das Bild der Unterlage steckt in der Zeichnung selbst (höchstens 2400 Pixel an der längeren Seite und 4 MB), daher sieht die Zeichnung auf jedem Gerät, in Obsidian, im Webbrowser und auf excalidraw.com gleich aus — dort ist die Unterlage ein gewöhnliches gesperrtes Bild ganz unten. Das Bild steht zweimal in der Datei (in der Szene und im Bild selbst), daher ist eine Zeichnung mit einer Folie meist zwischen 0,5 und 1,7 MB groß.
-
-## Kopieren und einfügen (auch mit excalidraw.com)
-Eine Auswahl kopierst du mit `Ctrl+C` (oder **Kopieren** unter **Mehr** über der Auswahl), schneidest sie mit `Ctrl+X` aus und fügst sie mit `Ctrl+V` oder **Einfügen** im Menü **Papier** ein (auf dem Telefon unter **Mehr**). Eingefügte Elemente erscheinen unter dem Mauszeiger (oder in der Mitte der Ansicht), bereits ausgewählt — du kannst sie verschieben; ein einziges `Ctrl+Z` macht das ganze Einfügen rückgängig.
-
-Brulion kopiert im selben Format wie Excalidraw, deshalb klappt es in beide Richtungen: In Brulion kopierte Elemente lassen sich in **excalidraw.com** (und in eine andere Brulion-Zeichnung) einfügen, und in excalidraw.com kopierte Elemente in Brulion. Du kannst auch den ganzen Inhalt einer `.excalidraw`-Datei einfügen, den du als Text kopiert hast. Rahmen und eingebettete Webseiten aus Excalidraw zeichnet Brulion nicht — beim Einfügen lässt es sie aus und sagt dir, wie viele es waren. Reiner Text aus der Zwischenablage wird als neuer Text in die Zeichnung eingefügt.
+## Elemente duplizieren und Excalidraw-Dateien
+Verwende **Duplizieren** (`Ctrl+D` oder die Schaltfläche in der Auswahlleiste), um ausgewählte Elemente innerhalb der Zeichnung zu kopieren. Zum Austausch mit **excalidraw.com** oder dem Excalidraw-Plugin für Obsidian öffne oder importiere `.svg`-Dateien (mit eingebetteter Szene), `.excalidraw`- oder `.excalidraw.md`-Dateien direkt im Notizbuch — siehe unten [[#Zeichnungen und andere Apps|Zeichnungen und andere Apps]].
 
 ## Stift, Finger und Maus
 - Der **Eingabestift** zeichnet. **Finger** zeichnen dann nicht, sie verschieben nur das Papier (ein Finger) und zoomen (zwei Finger) — du kannst also deine Hand auf dem Bildschirm ablegen. Solange der Eingabestift den Bildschirm berührt, ändert deine Hand nichts: Sie verschiebt das Papier nicht und unterbricht die Linie nicht.

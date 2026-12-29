@@ -131,8 +131,8 @@ Pandoc Markdown document for Word, LibreOffice, PDF or EPUB).
   month grid; `brulion-cli habit list` / `habit tick`.
 * **Gym** (Settings → Extensions): workouts written in the journal (`- [[Squat]] 100 kg 5×5`, kg or
   lb, bodyweight, timed sets, runs), plans that add weight when every set was done, today's workout
-  with steppers and a rest timer, records and a chart of each exercise's progress — Brulion's first
-  extension, written in Luau.
+  with steppers and a rest timer, records and a chart of each exercise's progress — shipped as a
+  built-in WebAssembly plugin (customizable via a notebook extension page).
 * **Extensions in the notebook**, as in Emacs and TiddlyWiki: a page tagged `#extension` whose
   ```` ```luau ```` blocks are code adds commands, views and reactions to saves and changes; saved,
   it runs again at once (an error names the page's line, the previous version keeps running). Code
@@ -143,9 +143,9 @@ Pandoc Markdown document for Word, LibreOffice, PDF or EPUB).
   [docs/EXTENSIONS.md](docs/EXTENSIONS.md); the examples there are run by the tests.
 * **AI in extensions**, also on the phone: `brulion.ai` asks Claude, any OpenAI-compatible API, a
   server of your own (Ollama) or a small model that runs **on the device itself** (Liquid AI's
-  LFM3-VL and LFM3, Brulion's own model trained for the assistant, or a GGUF file of your own —
-  Qwen, Llama, Gemma, Phi …: no key, no internet, nothing sent anywhere; Linux — Nix and the
-  AppImage —, Windows and Android, where it goes on with the screen off), with the key kept on the device, and may give the model tools the script runs
+  LFM3-VL and LFM3, or a GGUF file of your own — Qwen, Llama, Gemma, Phi …: no key, no internet,
+  nothing sent anywhere; Linux — Nix and the AppImage —, Windows and Android, where it goes on
+  with the screen off), with the key kept on the device, and may give the model tools the script runs
   and pictures of the notebook to look at; the built-in **AI assistant** is a **chat**, as in a
   messenger: it searches and reads the whole notebook to answer, looks at its pictures, changes
   notes only with your yes (asked in the conversation), and keeps every conversation as a page
@@ -235,15 +235,13 @@ Pandoc Markdown document for Word, LibreOffice, PDF or EPUB).
   colours, nothing from a note ever executed; a click edits the source with a live preview, the
   HTML export has the diagram as SVG. Other Mermaid types stay their source.
 * Handwritten drawings in notes (`/Drawing`): a stylus with pressure (its eraser end erases), a
-  highlighter, an eraser, shapes (rectangle, ellipse, diamond, line, arrow, triangles, polygons,
-  a star, a block arrow, a speech bubble, a heart, a cloud), text and labels in shapes, lasso or
-  rectangle selection (move, resize and rotate by handles, mirror, group, style — fill, lines,
-  opacity, corners, arrowheads, text size —, duplicate, recolour, bring to front / send to back, delete),
-  colours and widths, plain, lined or squared paper, undo; a light or a
-  dark background per drawing, or "Like the app" — it then turns dark and light with the app at
-  once, in the editor and in the previews in notes (colours as in Excalidraw's dark mode); fingers
-  move and zoom the paper while you draw with a stylus (or draw — "Draw with finger"), a mouse
-  draws on the desktop. A drawing is a plain SVG attachment (`![[Drawing ….svg]]`) with an
+  highlighter, an eraser, shapes (rectangle, ellipse, line, arrow), text, lasso or rectangle
+  selection (move, resize and rotate by handles, group, style — stroke, fill, width, dash,
+  opacity —, duplicate, bring to front / send to back, delete), blank/dots/grid/ruled/isometric
+  paper, undo; a light or dark background per drawing, or "Like the app" — it then turns dark and
+  light with the app at once, in the editor and in the previews in notes (colours as in Excalidraw's
+  dark mode); fingers move and zoom the paper while you draw with a stylus (or draw — "Draw with
+  finger"), a mouse draws on the desktop. A drawing is a plain SVG attachment (`![[Drawing ….svg]]`) with an
   embedded Excalidraw scene: Obsidian and browsers show it as a picture (a "Like the app" drawing
   dark in Obsidian's dark theme), excalidraw.com opens it for editing (and Excalidraw drawings
   with shapes and text are edited in Brulion), Syncthing syncs it like any file. Drawings of the
@@ -288,7 +286,9 @@ Pandoc Markdown document for Word, LibreOffice, PDF or EPUB).
   and send it to us — it stays on the device and never contains passwords, tokens or note
   contents.
 * Built with **Rust** (pure-Rust core crates with thousands of unit tests), **Tauri v2** (desktop
-  and Android), **React + TypeScript + Vite**, and **WebAssembly** (browser).
+  and Android), **React + TypeScript + Vite**, **WebAssembly** (browser + built-in plugins), and
+  side-by-side **native platform UI packages** (GTK4/Libadwaita, SwiftUI, WinUI 3, Android Jetpack
+  Compose over the Blood engine + audited Rust E2EE/TLS since `v0.58.0` — [docs/NATIVE-UI.md](docs/NATIVE-UI.md)).
 
 * **The guide inside**: the full user guide is a notebook of its own, "Brulion Documentation" on
   the desktop and Android — switch to it and back with "Switch notebook" (the first letter of the
@@ -352,7 +352,8 @@ Vite frontend (`web/`), packaged via **Tauri v2** (`src-tauri/` for desktop & An
   `dist-wasm-web/brulion-web-wasm-<version>.zip`; run headless Chromium E2E tests with
   `scripts/web-test.sh` ([docs/WASM.md](docs/WASM.md)).
 
-Developer docs: [architecture](docs/ARCHITECTURE.md), [Rust architecture](docs/RUST.md),
+Developer docs: [architecture](docs/ARCHITECTURE.md), [threat model](docs/THREAT_MODEL.md),
+[native platform UIs](docs/NATIVE-UI.md), [Rust architecture](docs/RUST.md),
 [Tauri v2 shell](docs/TAURI.md), [WebAssembly shell](docs/WASM.md),
 [Markdown dialect](docs/SYNTAX.md), [design system](DESIGN.md), [screens and flows](docs/REDESIGN.md),
 [the Qt interface's record](docs/UI.md),
@@ -403,7 +404,8 @@ przykładowym notatnikiem.
   #nawyk`) — z serią, skutecznością i kalendarzem miesiąca. **Siłownia** (Ustawienia → Rozszerzenia):
   treningi zapisane w dzienniku (`- [[Przysiad]] 100 kg 5×5`), plany, które dokładają ciężaru, gdy
   wszystkie serie wyszły, dzisiejszy trening z licznikami i timerem przerwy, rekordy i wykres
-  postępu każdego ćwiczenia — pierwsze rozszerzenie Brulionu, napisane w Luau. **Rozszerzenia w
+  postępu każdego ćwiczenia — wbudowana wtyczka WebAssembly (którą można nadpisać stroną
+  rozszerzenia w notatniku). **Rozszerzenia w
   notatniku**, jak w Emacsie i TiddlyWiki: strona z tagiem `#rozszerzenie`, której bloki
   ```` ```luau ```` są kodem, dodaje polecenia, widoki i reakcje na zapis i zmiany; po zapisie działa od
   razu (błąd wskazuje wiersz strony, a poprzednia wersja działa dalej). Kod, który przyszedł z
@@ -414,10 +416,9 @@ przykładowym notatnikiem.
   w [docs/EXTENSIONS.md](docs/EXTENSIONS.md); tamtejsze przykłady uruchamiają testy.
   **AI w rozszerzeniach**, także na telefonie: `brulion.ai` pyta
   Claude'a, dowolne API zgodne z OpenAI, własny serwer (Ollama) albo mały model działający
-  **na samym urządzeniu** (LFM3-VL i LFM3 firmy Liquid AI, własny model Bruliona wytrenowany
-  dla asystenta albo Twój własny plik GGUF — Qwen, Llama, Gemma, Phi …: bez klucza, bez
-  internetu, nic nigdzie nie jest wysyłane; Linux — Nix i AppImage —, Windows i Android, gdzie
-  pracuje też przy wygaszonym ekranie), klucz zostaje na urządzeniu,
+  **na samym urządzeniu** (LFM3-VL i LFM3 firmy Liquid AI albo Twój własny plik GGUF — Qwen, Llama,
+  Gemma, Phi …: bez klucza, bez internetu, nic nigdzie nie jest wysyłane; Linux — Nix i AppImage —,
+  Windows i Android, gdzie pracuje też przy wygaszonym ekranie), klucz zostaje na urządzeniu,
   a model może dostać narzędzia, które wykonuje skrypt, i obrazki z notatnika do obejrzenia;
   wbudowany **Asystent AI** to **czat** jak w komunikatorze: przeszukuje i czyta cały notatnik,
   żeby odpowiedzieć, ogląda jego obrazki, zmienia notatki tylko za Twoją zgodą (pyta w rozmowie)
@@ -514,9 +515,10 @@ przykładowym notatnikiem.
   a eksport HTML zawiera diagram jako SVG. Inne typy Mermaid zostają źródłem.
 * **Rysunki.** Polecenie `/Rysunek` (albo *Rysunek* na pasku nad klawiaturą) wstawia do notatki
   rysunek odręczny i otwiera go do rysowania: rysik z naciskiem (drugi koniec rysika ściera),
-  zakreślacz, gumka, kształty (prostokąt, elipsa, romb, linia, strzałka), tekst i etykiety
-  w kształtach, zaznaczanie lassem (przesuwanie, kopiowanie, kolor, na wierzch i na spód,
-  usuwanie), kolory i grubości, papier gładki, w linie albo w kratkę, cofanie. Tło
+  zakreślacz, gumka, kształty (prostokąt, elipsa, linia, strzałka), tekst, zaznaczanie prostokątem
+  lub lassem (przesuwanie, zmiana rozmiaru, obrót, grupowanie, duplikowanie, styl kreski i
+  wypełnienia, na wierzch i na spód, usuwanie), kolory i grubości, papier gładki, w kropki, w kratkę,
+  w linie albo izometryczny, cofanie. Tło
   rysunku jasne, ciemne albo „jak motyw” — wtedy rysunek ciemnieje i jaśnieje od razu razem z
   motywem, w edytorze i w podglądach w notatkach (kolory jak w ciemnym trybie Excalidraw). Palec
   przesuwa i powiększa kartkę, gdy rysujesz rysikiem (albo rysuje — „Rysuj palcem”), myszką
@@ -856,7 +858,8 @@ Wiersz poleceń (`nix build .#brulion-cli` albo
 `cargo build --release --manifest-path rust/Cargo.toml -p brulion-cli`) i serwer MCP/ACP:
 [docs/CLI.md](docs/CLI.md).
 
-Dokumentacja: [architektura](docs/ARCHITECTURE.md) · [Rust](docs/RUST.md) ·
+Dokumentacja: [architektura](docs/ARCHITECTURE.md) · [model zagrożeń](docs/THREAT_MODEL.md) ·
+[natywne UI](docs/NATIVE-UI.md) · [Rust](docs/RUST.md) ·
 [Tauri v2](docs/TAURI.md) · [WebAssembly](docs/WASM.md) · [składnia](docs/SYNTAX.md) ·
 [szablony](docs/TEMPLATES.md) · [system wizualny](DESIGN.md) · [ekrany](docs/REDESIGN.md) ·
 [zapis interfejsu Qt](docs/UI.md) ·
