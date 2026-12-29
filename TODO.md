@@ -114,12 +114,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** `"raz"`, Enter, click behind `"r"`, `X` produces `"rXaz"` and an empty block below.
   - **Test plan:** `BlockOutliner.typedOn.test.tsx` with a delayed split response.
 
-- [ ] **P1: CI — PDF desktop test measures a page while it is still taking its width** *(proposed by PR #1066, 2026-12-25)*
-  - **Scope:** `pageBox` in `tests/desktop/pdf-aspect-and-drawer.test.mjs:28`.
-  - **Problem:** seen on macOS CI during #1066 (`the PDF tab draws a portrait page taller than wide`): `pageBox` returns as soon as `width >= 50 && height >= 50`, before the pane finishes laying out.
-  - **Acceptance criteria:** card and canvas boxes are returned only when two consecutive readings match; assertions stay unchanged.
-  - **Test plan:** `tests/desktop/pdf-aspect-and-drawer.test.mjs` with stage width changing between two calls.
-
 - [ ] **P1: cleanup — offers pages and pictures that only a query, a cover or a bookmark shows** *(proposed by PR #1080, 2026-12-25)*
   - **Scope:** `rust/crates/brulion-notebook/src/cleanup.rs:51`, `cleanupscan.rs` (`find_query_names`), `rust/crates/brulion-views/src/cells.rs:453`, `rust/crates/brulion-app-shell/src/obsidian_features.rs:1105`.
   - **Problem:** verified on `main` during #1080 (items moved by clean-up go to `.trash/`): `cleanup.rs:51` and `find_query_names` only know names in ```` ```query ```` blocks. Not recognized: pages named by inline queries (`= [[Góra]].h`), dataview (`FROM "Jezioro"`), or ```` ```base ```` blocks; gallery covers (`cells.rs:453`) whose path is percent-encoded beside a Polish letter (`banner: "[](assets/Góry%201.png)"`) or uses YAML `\u` escapes; and bookmarked pages (`list_bookmarks`, `obsidian_features.rs:1105`), even though favourites are kept.
@@ -641,12 +635,6 @@ Requested and chosen by the owner on 2026-12-27 (`docs/DECISIONS.md`, `docs/NATI
 
 Reproduced live against the published `v0.58.0` release artifacts (`brulion-native-0.58.0-linux-x86_64.{tar.gz,deb}`, `brulion-native-0.58.0-android-arm64-v8a.apk`) and live `openDisk` JVM/JNI runs (`libbrulion_mobile_jni.so` + shipped `libbrulion_blood.so` + `libbrulion_platform_ffi.so`). Line numbers are those of `3d943e61a`.
 
-- [ ] **P1: Android/Mobile — unlocked `.mdenc` notes cannot be saved (trapping the user in the unsaved-changes modal) and vanish from the page list after restart**
-  - **Scope:** `mobile/shared/src/sharedJvm/kotlin/io/github/januszbit/brulion/mobile/JniBrulionEngine.kt:200-305`, `mobile/shared/src/commonMain/kotlin/io/github/januszbit/brulion/mobile/BrulionMobileController.kt:864-975`.
-  - **Problem:** `readPage`, `writePage`, and `listPages` route exclusively to Blood, which does not handle `.mdenc` files. Editing an unlocked `.mdenc` note and saving fails (`saveCurrentPage` returns `false`), trapping the user in `UnsavedChangesModal` until they discard edits. After `openDisk` restart, `.mdenc` files are absent from `listPages()` and `readPage("Notes/Sekret.mdenc")` returns `null`.
-  - **Acceptance criteria:** `listPages()` includes `.mdenc` notes (marked encrypted), opening a locked `.mdenc` note prompts for its password, saving edits to an unlocked `.mdenc` note re-encrypts via audited Rust FFI without writing plaintext to disk, and encrypted notes remain discoverable and unlockable after cold restart.
-  - **Test plan:** Live `:shared:desktopTest` `openDisk` E2E: create -> encrypt -> edit unlocked `.mdenc` -> save -> verify ciphertext on disk -> lock -> restart engine -> verify `.mdenc` appears in `listPages()` -> unlock -> assert edited Polish content persisted.
-
 - [ ] **P1: Linux GTK4 — sidebar page tree and domain views render raw JSON and static placeholder drawings instead of interactive UI**
   - **Scope:** `blood/native-shells/linux-gtk4/src/brulion_gtk_shell.c:187-218`, `blood/native-shells/linux-gtk4/src/views/views_notes.c:385`, `blood/native-shells/linux-gtk4/src/views/views_knowledge.c:65-133,150-309`, `blood/native-shells/linux-gtk4/src/views/views_code_ext.c:55-158`.
   - **Problem:** `brulion_shell_refresh_tree` puts the entire `tree.list` JSON string into one `GtkListBoxRow` bound only to `active_page_id`, so users cannot click to switch back to another note after creating a second one. `Journal`, `Tasks`, `Search`, `All Pages`, `Tags`, `Bases`, etc. dump raw JSON into labels (no clickable search hits, no task checkboxes), and `Graph`/`Canvas` draw hardcoded shapes (`{"Journal","Welcome","Tasks","Canvas","Tags"}`) ignoring live `graph.data`/`canvas.list`.
@@ -665,23 +653,11 @@ Reproduced live against the published `v0.58.0` release artifacts (`brulion-nati
   - **Acceptance criteria:** Saving a drawing from `DrawingBoard` uses a `.drawing.json` path, succeeds via `drawing.save`, writes the drawing file to the vault on disk, and shows a localized confirmation notice.
   - **Test plan:** Live `:shared:desktopTest` `openDisk` test adding a stroke, calling `saveDrawingToVault()` with default arguments, asserting `drawing.save` succeeds and the `.drawing.json` file exists on disk.
 
-- [ ] **P1: Linux GTK4 — `DrawingBoard` `Save drawing` silently discards all drawn Cairo strokes**
-  - **Scope:** `blood/native-shells/linux-gtk4/src/views/views_aux.c:165-190`.
-  - **Problem:** `on_draw_save_clicked` sends the literal payload `{"path":"Rysunki/Sketch.drawing.json"}` without serializing `app->draw_strokes` or `app->draw_points`, while reporting `"Saved N stroke(s) (M pts) via drawing.save."` to the user.
-  - **Acceptance criteria:** `on_draw_save_clicked` serializes every stroke (color, width, points) into the `drawing.save` payload and persists them so reloading the drawing restores all strokes.
-  - **Test plan:** `test_gtk4_gui_e2e` adds strokes via `brulion_views_draw_add_point`, triggers `Save drawing`, calls `drawing.read`, and verifies the saved stroke coordinates are present.
-
 - [ ] **P1: Linux GTK4 — Vim mode (`vim.feed`) never applies modified text back to the note editor**
   - **Scope:** `blood/native-shells/linux-gtk4/src/views/views_notes.c:105-140`.
   - **Problem:** `on_vim_entry_activate` executes `vim.feed` and displays the JSON response in `vim_output_lbl`, but never writes the updated `lines` back into `app->editor_buffer`; running `dd` leaves the deleted line intact in the editor.
   - **Acceptance criteria:** Executing mutating Vim commands (`dd`, `i...`, etc.) updates `app->editor_buffer` with the returned buffer lines and marks the note dirty.
   - **Test plan:** `test_gtk4_gui_e2e` activates Vim mode on a multi-line note, sends `dd`, and asserts the first line is removed from `GtkTextBuffer` and `editor_dirty` becomes true.
-
-- [ ] **P1: Linux GTK4 — `Settings -> Security` has no UI for App Lock (PIN) or `.mdenc` note encryption**
-  - **Scope:** `blood/native-shells/linux-gtk4/src/views/views_settings.c:277-281`, `blood/native-shells/linux-gtk4/src/brulion_gtk_shell.c`.
-  - **Problem:** Even with `libbrulion_platform_ffi.so` attached and the banner reporting active audited Rust FFI, `Settings -> Security` exposes only a diagnostic `"Re-verify Rust TCB fail-closed delegation"` button with no controls to set/remove an App Lock PIN, lock/unlock the window behind a cover, or encrypt/unlock notes.
-  - **Acceptance criteria:** Linux GTK4 provides working App Lock (`lock.configure`, `lock.lock`, `lock.unlock` with full-window lock cover hiding note titles/content) and per-note E2EE controls (`encryption.encryptNote`, `encryption.lockNote`, `encryption.unlockNote`) routed through audited Rust FFI.
-  - **Test plan:** `test_gtk4_desktop_parity_e2e` configures a PIN, locks the shell (asserting note content is hidden), rejects a wrong PIN, unlocks with the correct PIN, and round-trips encrypting/locking/unlocking a Polish note.
 
 - [ ] **P2: Linux GTK4 — stale `lock.status -> delegate_rust_ffi` error banner reveals permanently on first navigation, and hidden `host_banner` still renders an empty amber box**
   - **Scope:** `blood/native-shells/linux-gtk4/src/brulion_gtk_controller.c`, `blood/native-shells/linux-gtk4/src/brulion_gtk_shell.c:135-143,938-942`, `blood/native-shells/linux-gtk4/src/nocny2.css:167-174`.
