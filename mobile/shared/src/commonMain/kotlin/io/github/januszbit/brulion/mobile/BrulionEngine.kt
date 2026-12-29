@@ -102,6 +102,14 @@ data class TaskItem(
     val reminderTime: String,
 )
 
+data class VaultReminderItem(
+    val id: String,
+    val source: String,
+    val title: String,
+    val body: String,
+    val dueEpochSec: Long,
+)
+
 data class SearchHit(
     val path: String,
     val title: String,
@@ -151,6 +159,7 @@ interface BrulionEngine : AutoCloseable {
     fun pageOutline(path: String): List<OutlineHeading>
     fun pageBacklinks(path: String): Pair<List<String>, List<String>>
     fun listTasks(): List<TaskItem>
+    fun listVaultReminders(): List<VaultReminderItem> = emptyList()
     fun toggleTask(path: String, lineIdx: Int): Boolean
     fun search(query: String): List<SearchHit>
     fun verifyCryptoTcb(): CryptoTcbReport
@@ -162,10 +171,10 @@ object BrulionBlockParser {
     fun extractReminderTime(line: String): String {
         val idx = line.indexOf("⏰")
         if (idx < 0) return ""
-        val parts = line.substring(idx).trim().split(" ")
+        val after = line.substring(idx + 1).trimStart('!', ' ', '\t')
+        val parts = after.split(Regex("\\s+"))
         for (tok in parts) {
-            val t = tok.trim()
-            if (t.length == 5 && t.contains(":")) return t
+            if (BrulionIsoDates.parseHourMinute(tok) != null) return tok
         }
         return "alarm"
     }
@@ -183,11 +192,26 @@ object BrulionBlockParser {
 
     fun cleanDisplayText(text: String): String =
         text
-            .replace(Regex("\\s*⏰\\s*\\d{2}:\\d{2}"), "")
+            .replace(Regex("\\s*⏰!?\\s*(?:\\d{4}-\\d{2}-\\d{2}\\s+)?\\d{2}:\\d{2}"), "")
+            .replace(Regex("\\s*⏰!?\\s*\\d{4}-\\d{2}-\\d{2}"), "")
             .replace(Regex("\\s*📅\\s*\\d{4}-\\d{2}-\\d{2}"), "")
             .replace(Regex("\\s*✅\\s*\\d{4}-\\d{2}-\\d{2}"), "")
             .replace(Regex("\\s+#agent\\b"), "")
             .trim()
+
+    fun cleanReminderTitle(rawLine: String): String {
+        val trimmed = rawLine.trim()
+        val stripped = when {
+            trimmed.startsWith("- [ ] ") -> trimmed.drop(6)
+            trimmed.startsWith("- [x] ") -> trimmed.drop(6)
+            trimmed.startsWith("- [X] ") -> trimmed.drop(6)
+            trimmed.startsWith("- [/] ") -> trimmed.drop(6)
+            trimmed.startsWith("- [-] ") -> trimmed.drop(6)
+            trimmed.startsWith("- ") -> trimmed.drop(2)
+            else -> trimmed
+        }
+        return cleanDisplayText(stripped)
+    }
 
     fun parseBlock(lineIdx: Int, raw: String, todayIso: String, isEditing: Boolean): NoteBlock {
         val trimmed = raw.trim()

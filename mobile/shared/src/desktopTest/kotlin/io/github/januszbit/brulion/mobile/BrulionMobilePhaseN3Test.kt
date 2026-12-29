@@ -190,11 +190,17 @@ class BrulionMobilePhaseN3Test {
             assertFalse(syncRep.ok)
             assertEquals(HostStatusKind.HostTlsRequired, ctrl.state.hostStatusBanner?.kind)
 
-            // Reminder reconciliation + locked redaction + FLAG_SECURE policy
-            val unredacted = ctrl.reconcileSampleReminders(nowEpochSec = 1_766_840_500L)
+            // Reminder reconciliation from real vault notes + locked redaction + FLAG_SECURE policy
+            assertNotNull(
+                engine.createPage(
+                    "Notes/Przypomnienia.md",
+                    "# Przypomnienia\n\n- [ ] Przegląd projektu ąćęłńóśźż ⏰ 09:00 📅 2025-12-26\n",
+                ),
+            )
+            val unredacted = ctrl.reconcileVaultReminders(nowEpochSec = 1_766_840_500L)
             assertNotNull(unredacted)
             assertFalse(unredacted.redacted)
-            assertEquals("Spotkanie w Łodzi", unredacted.title)
+            assertTrue(unredacted.title.contains("Przegląd projektu ąćęłńóśźż"))
             assertFalse(ctrl.state.shouldEnableFlagSecure)
 
             ctrl.setAppLocked(true, nowEpochSec = 1_766_840_500L)
@@ -207,7 +213,7 @@ class BrulionMobilePhaseN3Test {
 
             ctrl.setAppLocked(false, nowEpochSec = 1_766_840_500L)
             assertFalse(ctrl.state.shouldEnableFlagSecure)
-            assertEquals("Spotkanie w Łodzi", ctrl.state.nextDueReminder?.title)
+            assertTrue(ctrl.state.nextDueReminder?.title?.contains("Przegląd projektu ąćęłńóśźż") == true)
 
             // Encrypted .mdenc path also enables FLAG_SECURE
             assertTrue(BrulionFlagSecurePolicy.shouldEnableFlagSecure(false, "Notes/Secret.mdenc", false))
@@ -259,7 +265,7 @@ class BrulionMobilePhaseN3Test {
 
             val settingsCtrl = BrulionMobileController(engine, initialDarkTheme = true, initialDestination = MobileDestination.Settings)
             settingsCtrl.selectSettingsSection(MobileSettingsSection.Security)
-            settingsCtrl.reconcileSampleReminders()
+            settingsCtrl.reconcileVaultReminders()
             settingsCtrl.setAppLocked(true)
             renderSimplePng(File(outDir, "phone_n3_settings_security.png"), 412, 915, settingsCtrl)
 

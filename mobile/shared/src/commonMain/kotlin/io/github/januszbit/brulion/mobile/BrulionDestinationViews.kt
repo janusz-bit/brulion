@@ -69,8 +69,9 @@ internal fun CanonicalDomainDestinationView(
         item {
             DomainHeaderCard(
                 title = BrulionMobileI18n.destinationLabel(loc, destination),
-                subtitle = "Route: ${destination.id} · Blood RPC / Host",
-                badgeText = if (destination == MobileDestination.Extension) state.activeExtensionId else destination.id,
+                subtitle = BrulionMobileI18n.t(loc, "dest.refresh_subtitle"),
+                badgeText = if (destination == MobileDestination.Extension) state.activeExtensionId else BrulionMobileI18n.destinationLabel(loc, destination),
+                refreshLabel = BrulionMobileI18n.t(loc, "common.refresh"),
                 onRefresh = { controller.refreshDestinationData(destination) },
             )
         }
@@ -80,6 +81,7 @@ internal fun CanonicalDomainDestinationView(
                 item {
                     HostStatusBannerCard(
                         banner = banner,
+                        locale = loc,
                         onDismiss = controller::dismissHostStatusBanner,
                     )
                 }
@@ -114,9 +116,9 @@ internal fun CanonicalDomainDestinationView(
             MobileDestination.Extension -> {
                 item {
                     ActionCard(
-                        title = "Plugin: ${state.activeExtensionId}",
-                        description = "WASM/Luau guest execution requires an external host sandbox VM runtime; metadata below is read live from Blood.",
-                        actionLabel = "Run sandbox check",
+                        title = state.activeExtensionId,
+                        description = BrulionMobileI18n.t(loc, "dest.extension_desc"),
+                        actionLabel = BrulionMobileI18n.t(loc, "dest.extension_action"),
                         onAction = { controller.runHostCommand("code_pty_spawn", "{}") },
                     )
                 }
@@ -124,8 +126,8 @@ internal fun CanonicalDomainDestinationView(
             MobileDestination.Canvas -> {
                 item {
                     ActionCard(
-                        title = "Drawing & Canvas",
-                        description = "Open the interactive Compose Canvas DrawingBoard to sketch strokes and save to the vault.",
+                        title = BrulionMobileI18n.t(loc, "dest.canvas_title"),
+                        description = BrulionMobileI18n.t(loc, "dest.canvas_desc"),
                         actionLabel = BrulionMobileI18n.t(loc, "aux.drawing_board"),
                         onAction = { controller.openAuxiliaryView(MobileAuxiliaryView.DrawingBoard) },
                     )
@@ -134,18 +136,18 @@ internal fun CanonicalDomainDestinationView(
             MobileDestination.Pdf -> {
                 item {
                     DomainInputCard(
-                        label = "PDF path (vault-relative)",
+                        label = BrulionMobileI18n.t(loc, "dest.pdf_path_label"),
                         value = state.pdfViewerPath,
                         onValueChange = controller::updatePdfViewerPath,
-                        buttonLabel = "Inspect PDF",
+                        buttonLabel = BrulionMobileI18n.t(loc, "dest.pdf_inspect"),
                         onSubmit = { controller.refreshDestinationData(MobileDestination.Pdf) },
                     )
                 }
                 item {
                     ActionCard(
-                        title = "Page rasterizer",
-                        description = "High-DPI PDF page rasterization uses host_runtime_required on Android PDFium/PdfRenderer.",
-                        actionLabel = "Test pdf_render_page",
+                        title = BrulionMobileI18n.t(loc, "dest.pdf_render_title"),
+                        description = BrulionMobileI18n.t(loc, "dest.pdf_render_desc"),
+                        actionLabel = BrulionMobileI18n.t(loc, "dest.pdf_render_action"),
                         onAction = { controller.renderPdfPage() },
                     )
                 }
@@ -153,10 +155,10 @@ internal fun CanonicalDomainDestinationView(
             MobileDestination.WebViewer -> {
                 item {
                     DomainInputCard(
-                        label = "URL (TLS required for remote fetch)",
+                        label = BrulionMobileI18n.t(loc, "dest.web_url_label"),
                         value = state.webViewerUrl,
                         onValueChange = controller::updateWebViewerUrl,
-                        buttonLabel = "Check TLS",
+                        buttonLabel = BrulionMobileI18n.t(loc, "dest.web_check"),
                         onSubmit = { controller.checkWebViewerUrl() },
                     )
                 }
@@ -164,9 +166,9 @@ internal fun CanonicalDomainDestinationView(
             MobileDestination.Projects -> {
                 item {
                     ActionCard(
-                        title = "Code & PTY host boundary",
-                        description = "Local repository threads load from Blood; interactive PTY shells require host_runtime_required.",
-                        actionLabel = "Check PTY runtime",
+                        title = BrulionMobileI18n.t(loc, "dest.projects_title"),
+                        description = BrulionMobileI18n.t(loc, "dest.projects_desc"),
+                        actionLabel = BrulionMobileI18n.t(loc, "dest.projects_action"),
                         onAction = { controller.runHostCommand("code_pty_spawn", "{}") },
                     )
                 }
@@ -183,9 +185,14 @@ internal fun CanonicalDomainDestinationView(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text("Live payload", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+                Text(BrulionMobileI18n.t(loc, "dest.live_data"), color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+                val displayText = if (destination == MobileDestination.WebViewer) {
+                    BrulionMobileI18n.t(loc, "dest.web_ready")
+                } else {
+                    payload.ifBlank { "[]" }.take(1200)
+                }
                 Text(
-                    text = payload.ifBlank { "[]" }.take(1200),
+                    text = displayText,
                     color = p.ink,
                     style = MaterialTheme.typography.labelSmall,
                 )
@@ -255,6 +262,7 @@ internal fun AgentStreamQueueCard(
 @Composable
 internal fun HostStatusBannerCard(
     banner: HostStatusBanner,
+    locale: MobileLocale,
     onDismiss: () -> Unit,
 ) {
     val p = LocalBrulionPalette.current
@@ -278,7 +286,7 @@ internal fun HostStatusBannerCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "${banner.kind.name} · ${banner.command}",
+                text = BrulionMobileI18n.hostStatusHeading(locale, banner.kind),
                 color = fg,
                 style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
@@ -286,7 +294,7 @@ internal fun HostStatusBannerCard(
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = "Dismiss",
+                text = BrulionMobileI18n.t(locale, "common.dismiss"),
                 color = fg,
                 style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier
@@ -303,6 +311,7 @@ private fun DomainHeaderCard(
     title: String,
     subtitle: String,
     badgeText: String,
+    refreshLabel: String,
     onRefresh: () -> Unit,
 ) {
     val p = LocalBrulionPalette.current
@@ -331,7 +340,7 @@ private fun DomainHeaderCard(
             }
         }
         Text(subtitle, color = p.inkMuted, style = MaterialTheme.typography.labelSmall)
-        CompactActionButton(label = "Refresh", primary = false, onClick = onRefresh)
+        CompactActionButton(label = refreshLabel, primary = false, onClick = onRefresh)
     }
 }
 

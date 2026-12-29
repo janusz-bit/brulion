@@ -65,11 +65,17 @@ class BrulionMobileQaParityTest {
                 assertEquals(null, ctrl.state.activeAuxiliaryView)
             }
 
-            // 3. Reconcile reminder with Polish UTF-8 before locking
-            val beforeRem = ctrl.reconcileSampleReminders(nowEpochSec = 1_766_840_500L)
+            // 3. Reconcile real vault reminder with Polish UTF-8 before locking
+            assertNotNull(
+                engine.createPage(
+                    "Notes/Spotkanie.md",
+                    "# Spotkanie\n\n- [ ] Przejrzeć szyfrowaną notatkę ąćęłńóśźż ⏰ 09:00 📅 2025-12-26\n",
+                ),
+            )
+            val beforeRem = ctrl.reconcileVaultReminders(nowEpochSec = 1_766_840_500L)
             assertNotNull(beforeRem)
             assertFalse(beforeRem.redacted)
-            assertEquals("Spotkanie w Łodzi", beforeRem.title)
+            assertTrue(beforeRem.title.contains("Przejrzeć szyfrowaną notatkę ąćęłńóśźż"))
             assertFalse(ctrl.state.shouldEnableFlagSecure)
 
             // 4. Create & encrypt a Polish UTF-8 note through audited Rust ChaCha20-Poly1305
@@ -145,7 +151,7 @@ class BrulionMobileQaParityTest {
             assertTrue(goodPin.ok && JSONObject(goodPin.json).optBoolean("unlocked", false), "Correct PIN failed: $goodPin")
             assertFalse(ctrl.state.appLocked)
             assertFalse(ctrl.state.nextDueReminder?.redacted == true)
-            assertEquals("Spotkanie w Łodzi", ctrl.state.nextDueReminder?.title)
+            assertTrue(ctrl.state.nextDueReminder?.title?.contains("Przejrzeć szyfrowaną notatkę ąćęłńóśźż") == true)
 
             // Active note is still encrypted so FLAG_SECURE stays true
             assertTrue(ctrl.state.shouldEnableFlagSecure)

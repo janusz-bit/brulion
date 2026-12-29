@@ -95,4 +95,21 @@ object BrulionIsoDates {
         val days = toEpochDays(parts)
         return (((days + 4L) % 7L + 7L) % 7L).toInt()
     }
+
+    /** Parses a strict 24-hour `HH:MM` clock string into `(hour, minute)`. */
+    fun parseHourMinute(raw: String): Pair<Int, Int>? {
+        val trimmed = raw.trim()
+        if (trimmed.length != 5 || trimmed[2] != ':') return null
+        val hour = trimmed.substring(0, 2).toIntOrNull() ?: return null
+        val minute = trimmed.substring(3, 5).toIntOrNull() ?: return null
+        if (hour !in 0..23 || minute !in 0..59) return null
+        return hour to minute
+    }
+
+    /** Converts an ISO date (`YYYY-MM-DD`) and 24-hour time into UTC Unix epoch seconds. */
+    fun toEpochSecondsUtc(isoDate: String, hour: Int = 9, minute: Int = 0): Long? {
+        val parts = parse(isoDate) ?: return null
+        if (hour !in 0..23 || minute !in 0..59) return null
+        return toEpochDays(parts) * 86_400L + hour * 3600L + minute * 60L
+    }
 }

@@ -76,6 +76,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /**
  * Default four destinations in the Phone Floating Pill (`docs/REDESIGN.md` "Decided with the author"):
@@ -137,7 +138,7 @@ fun BrulionMobileApp(
                     viewportWidth = maxWidth,
                 )
             } else {
-                TabletShell(controller = controller, state = state)
+                TabletShell(controller = controller, state = state, viewportWidth = maxWidth)
             }
 
             state.activeAuxiliaryView?.let { auxView ->
@@ -291,7 +292,7 @@ private fun AppLockCover(
             }
 
             Text(
-                text = "FLAG_SECURE=${state.shouldEnableFlagSecure} · ${BrulionMobileI18n.t(loc, "reminders.locked_title")}",
+                text = "${BrulionMobileI18n.t(loc, if (state.shouldEnableFlagSecure) "lock.screen_protected_active" else "lock.screen_protected_inactive")} · ${BrulionMobileI18n.t(loc, "reminders.locked_title")}",
                 color = p.inkFaint,
                 style = MaterialTheme.typography.labelSmall,
             )
@@ -427,98 +428,133 @@ private fun PhoneShell(
 private fun TabletShell(
     controller: BrulionMobileController,
     state: MobileUiState,
+    viewportWidth: Dp,
 ) {
     val p = LocalBrulionPalette.current
     val loc = state.locale
+    val treeWidth = when {
+        viewportWidth < 760.dp -> 180.dp
+        viewportWidth < 960.dp -> BrulionMobileMetrics.TreeWidthCompact
+        else -> BrulionMobileMetrics.TreeWidth
+    }
     Row(
         modifier = Modifier
             .fillMaxSize()
             .background(p.ground)
             .testTag("tablet-shell"),
     ) {
-        // 84 dp Navigation Rail (Layer 0)
+        // 188 dp Navigation Rail (Layer 0) — fits full EN/PL/DE labels cleanly in 1024x768
         Column(
             modifier = Modifier
                 .width(BrulionMobileMetrics.RailWidth)
                 .fillMaxHeight()
                 .background(p.layer0)
-                .padding(vertical = 12.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .padding(vertical = 8.dp, horizontal = 8.dp)
+                .testTag("tablet-rail"),
+            horizontalAlignment = Alignment.Start,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Box(
+            Row(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(p.coral),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .height(36.dp)
+                    .padding(start = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    "B",
-                    color = p.onCoral,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(p.coral),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "B",
+                            color = p.onCoral,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Text(
+                        text = state.vaultName,
+                        color = p.ink,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(
+                    onClick = controller::toggleTheme,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = if (state.darkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                        contentDescription = BrulionMobileI18n.t(loc, "appbar.switch_theme"),
+                        tint = p.inkMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
-            Spacer(Modifier.height(6.dp))
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalAlignment = Alignment.Start,
             ) {
                 (PhonePillDestinations + DrawerSecondaryDestinations + MobileDestination.Settings).forEach { dest ->
                     val selected = state.destination == dest ||
                         (dest == MobileDestination.AllPages && state.destination == MobileDestination.Page)
                     val destLbl = BrulionMobileI18n.destinationLabel(loc, dest)
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = BrulionMobileMetrics.ComfortableTouchTarget)
-                            .clip(RoundedCornerShape(10.dp))
+                            .defaultMinSize(minHeight = 32.dp)
+                            .clip(RoundedCornerShape(8.dp))
                             .background(if (selected) p.coralTint else p.layer0)
                             .clickable { controller.navigate(dest) }
-                            .padding(vertical = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("tablet-rail-item-${dest.id}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(
                             imageVector = iconForDestination(dest),
-                            contentDescription = destLbl,
+                            contentDescription = null,
                             tint = if (selected) p.coralText else p.inkMuted,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                         Text(
                             text = destLbl,
                             color = if (selected) p.coralText else p.inkMuted,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            softWrap = false,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                            ),
+                            maxLines = 2,
+                            softWrap = true,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("tablet-rail-label-${dest.id}"),
                         )
                     }
                 }
-            }
-            IconButton(
-                onClick = controller::toggleTheme,
-                modifier = Modifier.defaultMinSize(
-                    minWidth = BrulionMobileMetrics.MinTouchTarget,
-                    minHeight = BrulionMobileMetrics.MinTouchTarget,
-                ),
-            ) {
-                Icon(
-                    imageVector = if (state.darkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                    contentDescription = BrulionMobileI18n.t(loc, "appbar.switch_theme"),
-                    tint = p.inkMuted,
-                )
             }
         }
 
         // Page Tree Column (Layer 1)
         Column(
             modifier = Modifier
-                .width(BrulionMobileMetrics.TreeWidth)
+                .width(treeWidth)
                 .fillMaxHeight()
                 .background(p.layer1)
                 .padding(14.dp),
@@ -920,7 +956,7 @@ private fun PhoneLeftDrawer(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        "${BrulionMobileI18n.tp(loc, "pages", state.pages.size)} · rev ${state.persistenceRev}",
+                        BrulionMobileI18n.tp(loc, "pages", state.pages.size),
                         color = p.inkFaint,
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
@@ -2425,7 +2461,7 @@ private fun SecondaryDestinationOverview(
                             }
                         }
                         Text(
-                            state.cryptoTcb.detail,
+                            BrulionMobileI18n.tcbStatusLine(loc, state.cryptoTcb),
                             color = if (state.cryptoTcb.bloodFailClosedVerified && state.cryptoTcb.rustFfiAvailable) p.green else p.crimsonText,
                             style = MaterialTheme.typography.labelSmall,
                         )
@@ -2702,7 +2738,7 @@ internal fun CryptoTcbCompactPill(
             text = if (ok) BrulionMobileI18n.t(locale, "tcb.verified") else BrulionMobileI18n.t(locale, "tcb.unverified"),
             color = if (ok) p.green else p.crimsonText,
             style = MaterialTheme.typography.labelSmall,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
     }

@@ -69,6 +69,8 @@ data class MobileUiState(
     val backupSummaryJson: String = "[]",
     val scanStatusMessage: String = "",
     val nextDueReminder: ReconciledReminderView? = null,
+    val reconciledReminderCount: Int = 0,
+    val remindersReconciled: Boolean = false,
     val agentThreadId: String = "mobile-default",
     val agentPromptInput: String = "",
     val agentThreadSnapshotJson: String = "{}",
@@ -740,7 +742,7 @@ class BrulionMobileController(
         val rep = engine.callRpc("lock.status", "{}")
         if (!rep.ok || rep.json.isBlank()) {
             state = state.copy(
-                lockError = rep.error.ifBlank { "Could not read lock.status from Rust FFI" },
+                lockError = rep.error.ifBlank { BrulionMobileI18n.t(state.locale, "lock.status_error") },
             )
             return rep
         }
@@ -947,7 +949,7 @@ class BrulionMobileController(
         if (!rep.ok || !okField || !encPageId.endsWith(".mdenc")) {
             val err = extractJsonStringField(rep.json, "error")
                 ?: extractJsonStringField(rep.json, "message")
-                ?: rep.error.ifBlank { "Could not encrypt note" }
+                ?: rep.error.ifBlank { BrulionMobileI18n.t(state.locale, "e2ee.encrypt_error") }
             state = state.copy(encryptionError = err, statusMessage = err)
             return rep
         }
@@ -982,7 +984,7 @@ class BrulionMobileController(
         if (!rep.ok || !okField) {
             val err = extractJsonStringField(rep.json, "error")
                 ?: extractJsonStringField(rep.json, "message")
-                ?: rep.error.ifBlank { "Could not lock encrypted note" }
+                ?: rep.error.ifBlank { BrulionMobileI18n.t(state.locale, "e2ee.lock_error") }
             state = state.copy(encryptionError = err)
             return rep
         }
@@ -1030,7 +1032,7 @@ class BrulionMobileController(
         if (!rep.ok || !okField) {
             val err = extractJsonStringField(rep.json, "error")
                 ?: extractJsonStringField(rep.json, "message")
-                ?: rep.error.ifBlank { "Could not unlock encrypted note" }
+                ?: rep.error.ifBlank { BrulionMobileI18n.t(state.locale, "e2ee.unlock_error") }
             state = state.copy(
                 activeNoteUnlocked = false,
                 encryptionPasswordInput = "",
@@ -1097,22 +1099,36 @@ class BrulionMobileController(
         state = state.copy(explicitScreenProtection = enabled)
     }
 
-    /** Reconciles reminders in Blood and returns next due item (redacted when `appLocked == true`). */
-    fun reconcileSampleReminders(nowEpochSec: Long = clock.nowEpochSec()): ReconciledReminderView? {
-        val itemJson = BrulionJson.objectOf(
-            "id" to "rem-1",
-            "source" to "vault",
-            "title" to "Spotkanie w Łodzi",
-            "body" to "Przejrzeć szyfrowaną notatkę",
-            "due_epoch_sec" to (nowEpochSec - 60L),
-            "snoozed_until_sec" to 0,
-            "dismissed" to false,
-            "redacted" to false,
-        )
-        val itemsJson = "[$itemJson]"
+    /** Reconciles real vault reminders in Blood and returns next due item (redacted when `appLocked == true`). */
+    fun reconcileVaultReminders(nowEpochSec: Long = clock.nowEpochSec()): ReconciledReminderView? {
+        val vaultItems = engine.listVaultReminders()
+        val itemsJson = vaultItems.joinToString(prefix = "[", postfix = "]", separator = ",") { item ->
+            BrulionJson.objectOf(
+                "id" to item.id,
+                "source" to item.source,
+                "title" to item.title,
+                "body" to item.body,
+                "due_epoch_sec" to item.dueEpochSec,
+                "snoozed_until_sec" to 0,
+                "dismissed" to false,
+                "redacted" to false,
+            )
+        }
         engine.uiAction(BrulionJson.objectOf("action" to "reminders_reconcile", "items_json" to itemsJson))
         val nextRem = queryNextDueReminder(nowEpochSec)
-        state = state.copy(nextDueReminder = nextRem)
+        val statusMsg = when {
+            nextRem != null && nextRem.redacted -> BrulionMobileI18n.t(state.locale, "reminders.locked_title")
+            nextRem != null -> nextRem.title
+            vaultItems.isEmpty() -> BrulionMobileI18n.t(state.locale, "reminders.empty")
+            else -> BrulionMobileI18n.remindersUpcomingSummary(state.locale, vaultItems.size)
+        }
+        state = state.copy(
+            tasks = engine.listTasks(),
+            nextDueReminder = nextRem,
+            reconciledReminderCount = vaultItems.size,
+            remindersReconciled = true,
+            statusMessage = statusMsg,
+        )
         return nextRem
     }
 

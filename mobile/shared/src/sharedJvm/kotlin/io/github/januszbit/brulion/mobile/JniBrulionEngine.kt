@@ -574,6 +574,85 @@ class JniBrulionEngine(
         return out
     }
 
+    override fun listVaultReminders(): List<VaultReminderItem> {
+        val allTasks = listTasks()
+        val completedKeys = HashSet<String>()
+        for (task in allTasks) {
+            if (task.done) {
+                completedKeys.add("${task.path}:${task.lineIdx}")
+            }
+        }
+
+        val items = LinkedHashMap<String, VaultReminderItem>()
+        val calRep = callBlood(
+            "calendar.range",
+            JSONObject().put("start", "1970-01-01").put("end", "2100-12-31").toString(),
+        )
+        if (calRep.ok && calRep.json.isNotBlank()) {
+            val arr = JSONArray(calRep.json)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val kind = o.optString("kind", "")
+                if (kind != "reminder" && kind != "alarm") continue
+                val path = o.optString("path", "")
+                val lineIdx = o.optInt("line_idx", 0)
+                val key = "$path:$lineIdx"
+                if (path.isBlank() || key in completedKeys) continue
+                val rawTitle = o.optString("title", "")
+                val trimmedTitle = rawTitle.trim()
+                if (trimmedTitle.startsWith("- [x] ") ||
+                    trimmedTitle.startsWith("- [X] ") ||
+                    trimmedTitle.startsWith("- [-] ")
+                ) {
+                    continue
+                }
+                val date = o.optString("date", "")
+                val timeStr = BrulionBlockParser.extractReminderTime(rawTitle)
+                val hm = BrulionIsoDates.parseHourMinute(timeStr)
+                val (hour, minute) = hm ?: (9 to 0)
+                val dueEpochSec = BrulionIsoDates.toEpochSecondsUtc(date, hour, minute) ?: continue
+                val pageTitle = path.substringAfterLast('/').removeSuffix(".md")
+                val cleanTitle = BrulionBlockParser.cleanReminderTitle(rawTitle).ifBlank { pageTitle }
+                val body = if (hm != null) "$pageTitle · $date $timeStr" else "$pageTitle · $date"
+                items[key] = VaultReminderItem(
+                    id = "vault:$key",
+                    source = "vault",
+                    title = cleanTitle,
+                    body = body,
+                    dueEpochSec = dueEpochSec,
+                )
+            }
+        }
+
+        for (task in allTasks) {
+            if (task.done || (!task.hasReminder && task.due.isEmpty())) continue
+            val key = "${task.path}:${task.lineIdx}"
+            if (key in items) continue
+            val date = when {
+                BrulionIsoDates.parse(task.due) != null -> task.due
+                task.path.startsWith("journals/") && BrulionIsoDates.parse(task.pageTitle) != null -> task.pageTitle
+                else -> todayIso
+            }
+            val hm = BrulionIsoDates.parseHourMinute(task.reminderTime)
+            val (hour, minute) = hm ?: (9 to 0)
+            val dueEpochSec = BrulionIsoDates.toEpochSecondsUtc(date, hour, minute) ?: continue
+            val body = if (hm != null) {
+                "${task.pageTitle} · $date ${task.reminderTime}"
+            } else {
+                "${task.pageTitle} · $date"
+            }
+            items[key] = VaultReminderItem(
+                id = "vault:$key",
+                source = "vault",
+                title = task.text.ifBlank { task.pageTitle },
+                body = body,
+                dueEpochSec = dueEpochSec,
+            )
+        }
+
+        return items.values.sortedBy { it.dueEpochSec }
+    }
+
     override fun toggleTask(path: String, lineIdx: Int): Boolean {
         val rep = callBlood(
             "tasks.toggle",
@@ -618,11 +697,11 @@ class JniBrulionEngine(
             rustFfiAvailable = rustOk,
             rustVersion = rustVer,
             bloodVersion = bloodVer,
-            lockStatusSummary = if (rustOk) "Rust App Lock & ChaCha20-Poly1305 ready" else "Could not reach Rust FFI",
+            lockStatusSummary = if (rustOk) "App Lock and encryption ready" else "Could not reach encryption engine",
             detail = if (bloodFailClosed && rustOk) {
-                "Blood v$bloodVer fails closed (delegate_rust_ffi) → Rust v$rustVer audited E2EE/TLS"
+                "Brulion core v$bloodVer → audited encryption v$rustVer"
             } else {
-                "Could not verify E2EE boundary: bloodFailClosed=$bloodFailClosed rustOk=$rustOk"
+                "Could not verify encryption boundary"
             },
         )
     }
