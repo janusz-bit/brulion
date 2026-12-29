@@ -229,8 +229,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
     - Messages (seen in the pictures of #1067): on a phone a long message with a button is squeezed into a
       column of about 130 px beside it, up to ten lines in a capsule that looks like a blot (`.b-toast` in
       `web/src/styles/app.css`): below 600 px the button belongs under the text, and the corners of a card.
-    - Guide (#1068): the page on drawings still describes what the app does not have (eleven more shapes, copy
-      and paste with excalidraw.com, a background colour of one's own, buttons for the pages of a PDF).
     - Desktop tests: `agents-changes-reload.test.mjs` and `agents-thread-composer-acp.test.mjs` fail on a computer with a real `claude` on the `PATH`; they should bring a `PATH` of their own.
       `unsaved-work-question.test.mjs` presses Escape after the title is typed without waiting until it
       is saved.
@@ -398,9 +396,9 @@ docs, and grandfathered UI ratchet items — now creates measurable CI, rebase, 
 * **Order & gating.**
   * Keep the current **feature freeze** until **Post-UI Independent Live QA** converges: no
     consolidation refactor jumps ahead of P0/P1 live QA defects.
-  * **Wave 1 (low-conflict cleanup & docs):** reconcile `docs/THREAT_MODEL.md` Section 4 and
-    `docs/ARCHITECTURE.md`. (Done: the `brulion-qt*` ratchet in #1043; the unreachable crates but
-    `brulion-app-extensions` in #1048 and #1052.)
+  * **Wave 1 (low-conflict cleanup & docs):** Done — `brulion-qt*` ratchet (#1043), unreachable
+    crates except `brulion-app-extensions` (#1048, #1052), and `docs/THREAT_MODEL.md` /
+    `docs/ARCHITECTURE.md` / `docs/CODE.md` / `docs/EXTENSIONS.md` / user guides reconciliation.
   * **Wave 2 (UI stability ratchets):** burn down the 36 hand-written `role="dialog"` sites outside
     `Modal` and the 104 raw `z-index` literals that directly feed focus and overlay-stacking bugs.
   * **Wave 3 (monolith splits & IPC boundary, after active QA and Stage 1 extension patches land):**
@@ -418,12 +416,6 @@ docs, and grandfathered UI ratchet items — now creates measurable CI, rebase, 
     deleted only afterward as noted above.
   * No "everything a plugin" rewrite (`Extensions as modules`, Stage 3), no weakening of
     `#![forbid(unsafe_code)]`, `cargo-deny`, or the existing UI/IPC ratchets.
-
-- [ ] **P2: docs & security — reconcile `docs/THREAT_MODEL.md` Section 4 and replace the stale C++/Qt body of `docs/ARCHITECTURE.md`**
-  - **Scope:** `docs/THREAT_MODEL.md` (lines 149–158), `docs/ARCHITECTURE.md` (lines 79–1103), cross-references to `ARCHITECTURE.md` across `rust/`, `src-tauri/`, and `docs/`.
-  - **Problem:** (1) Four of the five items listed as open in `docs/THREAT_MODEL.md` Section 4 (claiming to be tracked in `TODO.md`) are already implemented in code and absent from `TODO.md`: Android `allow-copy-image-clipboard` / `allow-share-file` removal (`src-tauri/plugins/brulion-android/permissions/default.toml:47`), `rustls` TLS in `mcp serve` / `acp serve` (`rust/crates/brulion-cli/src/commands/serve_tls.rs`), real `brulion-cli mcp serve` supervision (`src-tauri/src/services.rs`), and static recursion audit + Unicode BiDi warnings (`scripts/recursion-audit.py`, `web/src/views/invisibleChars.ts`). Only Windows named-pipe per-SID DACL / peer-SID verification remains open. (2) Lines 79–1103 of `docs/ARCHITECTURE.md` still describe removed C++/Qt files (`src/core/…`, `QSaveFile`, `QFileSystemWatcher`, CMake targets) while 12 files in `docs/`, `rust/`, and `src-tauri/` cite section titles in it. (3) `docs/CODE.md` still says that the projects, threads, devices and commands of Code mode live in `brulion-app-projects`, `brulion-app-chats`, `brulion-app-ai-devices` and `brulion-app-navigation`, which #1048 took out. (4) `docs/EXTENSIONS.md` gives a reaction 2 s, the app 5 s; its passage on approval and `docs/guide/*/Extensions.md` do not say what the app does.
-  - **Acceptance criteria:** `docs/THREAT_MODEL.md` Section 4 lists only genuinely open items, with the four completed items reflected accurately in Sections 1–2; `docs/ARCHITECTURE.md` documents today's Rust/Tauri/WASM implementation for every section heading cited elsewhere (`Logging`, `Vault threading`, `Data safety`, `Security`, `Build, test, packaging`, `Process memory`, `Sync guards`, `The model on the device`), with no stale `src/core/*.cpp` or CMake claims.
-  - **Test plan:** verify with `rg` / a quick Python check that every `docs/ARCHITECTURE.md` section cited in `rust/`, `src-tauri/`, and `docs/` matches a heading in the updated file, and that every file path and symbol named in `docs/THREAT_MODEL.md` exists in the tree.
 
 - [ ] **P2: UI stability — burn down the 36 hand-written `role="dialog"` sites and 104 raw `z-index` literals**
   - **Scope:** `web/src/components/usageRatchet.baseline.json` (36 `dialogs` across 30 files, led by `CodeModals.tsx`, `SlashMenu.tsx`, `InkControls.tsx`, `MobileChrome.tsx`), `web/src/styles/scaleRatchet.baseline.json` (104 `zIndex` values across 23 stylesheets, led by `app.css`, `rich-blocks-views.css`, `ai-speech-media.css`, `views-polish.css`, `editor-outliner.css`, `AgentsView.css`, `views-parity-m10a.css`), and shared `Modal` / `Popover` / `Menu` primitives.

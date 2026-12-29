@@ -11,17 +11,15 @@ Brulion has two modes (`appMode`, key `ui/mode`, a device setting):
   notifications when an agent answers, fails, asks something or tells the user something itself.
 
 **Where it lives.** Code mode is Rust behind the Tauri v2 shell, drawn by the React frontend:
-projects, `t3.json`, worktrees, clones, "Open in…" and the threads' settling in
-`brulion-app-projects` (over `brulion-gitcli`, `brulion-codethreads`, `brulion-codefiles` and
-`brulion-codeai`), the threads' conversations in `brulion-app-chats`, the Agent Client Protocol in
-`brulion-acp`, the user's devices in `brulion-app-ai-devices`, the terminal in
-`brulion-app-terminal` over `brulion-term`; the native commands in `src-tauri/src/code_mode.rs`,
-`code_tools.rs`, `code_pty.rs`, `acp_agents.rs` and `remote_threads.rs` (docs/TAURI.md); the view
-in `web/src/views/CodeView.tsx`, `AgentsView.tsx` and `web/src/views/m10a/code/`. The functions
-this document names in camelCase (`regenerateTitle`, `keepUndo`, …) are those crates'
-snake_case functions (`regenerate_title`, `keep_undo`, …), ported from the C++/Qt app with the
-same behaviour and tests; `WorkspaceChats` and `WorkspaceAgents` are `brulion-app-chats`'
-`chats.rs` and `agents.rs`, `ComputerChats` is `brulion-app-ai-devices`' `computerchats.rs`.
+core pure-Rust crates `brulion-gitcli`, `brulion-codethreads`, `brulion-codefiles`,
+`brulion-codeai`, `brulion-acp`, `brulion-term`, `brulion-app-code`, and `brulion-app-terminal`;
+the native commands and state orchestration in `src-tauri/src/code_mode.rs`, `code_tools.rs`,
+`code_pty.rs`, `acp_agents.rs`, and `remote_threads.rs` (docs/TAURI.md); and the views in
+`web/src/views/CodeView.tsx`, `AgentsView.tsx`, `RemoteThreadCanvas.tsx`, and
+`web/src/views/m10a/code/`. (Earlier transitional app-layer crates retired in #1048 were
+consolidated directly into `src-tauri/` and the frontend.) Conceptual model names below
+(`CodeProjects`, `WorkspaceChats`, `WorkspaceAgents`, `ComputerChats`, `DeviceThreads`) describe
+the live behavior implemented across those modules.
 
 In the new look the two meet in **Agenci**, the one place of AI (docs/UI.md "Code mode" → "Notes in
 Agenci"): the AI chat's conversations are listed there as **Notes** beside the projects, and a new
@@ -40,8 +38,8 @@ bottom navigation is gone. Reminders, sync, notifications and the rest of the no
 
 ## Projects
 
-`brulion-app-projects` (`CodeProjects`; `projects.rs` the list and settings, `config.rs` t3.json,
-`worktrees.rs` git and gh, `editors.rs` "Open in…"):
+Implemented in `src-tauri/src/code_mode.rs` and `src-tauri/src/code_tools.rs` over `brulion-gitcli`
+(projects list, `t3.json`, worktrees, git/gh, and "Open in…"):
 this device's projects, kept in its settings (`code/projects`, JSON: `{projects: [{id, name, path,
 pinned?, icon?, agent?, env?, scripts?: [{name, command, icon, shortcut?, runOnWorktreeCreate?,
 wait?}]}], worktreesRoot?, clonesRoot?, editor?, preferredEditor?, branchPrefix?, semanticBranches?,
@@ -68,7 +66,7 @@ an agent at a folder.
   backslashes kept) and an editor that is a batch file — VS Code's and Cursor's `code.cmd` — runs
   through `cmd.exe /d /v:off /s /c` with every argument quoted (`batchCommandLine()`, which refuses a
   quote, `%` or a line break; `startEditor()`).
-* **Projects of the user's other computers** (`remote`, `brulion-app-projects`'s `remote.rs`,
+* **Projects of the user's other computers** (`remote`, `src-tauri/src/remote_threads.rs`,
   `RemoteProjects`): listed after this device's — `{id, name, path "", exists false, scripts
   [], remote true, host, remotePath}`, read-only, `folderOf()` "" — when a computer that shares its
   agents with this device offers them ("Threads on the phone" below). `isRemote(id)`; a project id of
@@ -79,7 +77,7 @@ an agent at a folder.
 "Clone a repository…" (T3 Code's Add project → clone; the sidebar's add menu `codeAddProjectMenu`,
 the empty states, the header's project menu, the palette's `code.cloneRepository` — route
 `{view: "code", cloneRepository: true}`) makes a project of a repository that is not on the device
-yet. `brulion-app-projects`'s `clones.rs` over `brulion-gitcli`:
+yet. Handled by `src-tauri/src/code_mode.rs` over `brulion-gitcli`:
 
 * **What is typed** — `gitcli::parseCloneSource()`, T3 Code's rules: `owner/name` is GitHub
   (`https://github.com/owner/name.git`, `shorthand`), `github.com/owner/name`, https / http / ssh /
@@ -180,7 +178,7 @@ mode `shortcut`, `runOnWorktreeCreate` and `wait` (T3 Code's `async: false`), `s
 `runOnSettle`, `previewUrl`, `autoOpenPreview` ("Settling and snoozing" below), its `source` (`device` |
 `t3json`); `scriptFromMap()` / `scriptToMap()` the fields as kept and as the UI gives them. `setupScripts(id)` / `setupList(id, field, waited)`: those that run when a worktree is made.
 
-The project dialog edits them (`brulion-app-projects`'s `scriptsmodel.rs`, docs/UI.md "Code mode"); the palette lists the shown
+The project dialog edits them (`src-tauri/src/code_mode.rs` and `web/src/views/m10a/code/`, docs/UI.md "Code mode"); the palette lists the shown
 project's as "Run: Testy — kalkulator" (`code.script.<project>.<id>`), with their shortcuts
 ("Shortcuts" below).
 
@@ -262,7 +260,7 @@ viewer) call `openInEditor(file, line)`.
 
 ### Shortcuts
 
-Code mode's commands (`brulion-app-navigation`'s `CommandModel`, the shortcut scope `code`: their
+Code mode's commands (`web/src/shell/CommandPalette.tsx` and `web/src/store/appStore.ts`, shortcut scope `code`: their
 shortcuts work in Code mode only, may be keys of commands that are everywhere — they win there, the
 shell turns the other off — and
 keys reserved for what Code mode never shows: drawings, the PDF viewer, the canvas, the tabs' Ctrl+1–9,
@@ -319,7 +317,7 @@ sub-conversations, scheduled conversations, notifications, unread marks, search.
   `agentPartners()` lists the agents. `pullRequest` ("#123 Title") is its page's `pr:` and the
   agent's first context names it ("The branch checked out there is that of the pull request …").
 * **"Regenerate title"** (T3 Code's; the sidebar's thread menu — docs/UI.md "Code mode"):
-  `regenerateTitle(path)` (`brulion-app-chats`'s `titles.rs`) asks the AI of Settings → AI
+  `regenerateTitle(path)` (`src-tauri/src/acp_agents.rs` over `brulion-codeai`) asks the AI of Settings → AI
   (`canRegenerateTitles`) for a title from the thread's messages and its name now —
   `codeai::titleContext()`: "USER:" / "ASSISTANT:" sections, its first question, then the newest
   questions, then the newest answers, each at most 2,000 characters (a longer one keeps its start and
@@ -473,7 +471,7 @@ lines from 0 as the host does, sends a batch again after a lost answer and never
 ## Mentions with #
 
 In a thread's composer "#" (at the start or after a space or "(", `codefiles::hashAt()`) offers, as
-the words after it are typed (`brulion-app-chats`' `hashMentions(path, query, 8)`, the
+the words after it are typed (`src-tauri/src/code_mode.rs` / `brulion-codefiles` `hashMentions`, the
 composer's mention chips): a **pull request** when they are a number (`#42` written — the agent reads
 it as the repository's), the project's **other threads** whose title has them (`#[Title]` written;
 the project of each thread page read once a modification), and the agent's **models** (its `model`
@@ -484,7 +482,7 @@ option's choices: a tap chooses it for the thread, the "#…" is taken out). A m
 ## Settling and snoozing
 
 T3 Code's sidebar sections: **Settle** ("the task is done for now"), **Snooze** ("defer until later").
-`brulion-app-projects`'s `threads.rs` over `brulion-codethreads` (pure: a page's
+Implemented in `src-tauri/src/code_mode.rs` over `brulion-codethreads` (pure: a page's
 frontmatter in, its state out, edits as content in → content out). The thread's page says it —
 synced with the notebook, so every device shows the thread where another put it; the keys the same in
 every language (as `project:`), the times local wall-clock time:
@@ -606,8 +604,7 @@ and starts new ones there.
 
 A turn the **desktop app** runs — a thread started there, any conversation with an agent there — is
 followed on the phone **live** and steered from it, as T3 Code's phone continues what its computer
-runs (`brulion-acp`'s `appchats.rs`, `brulion-app-ai-devices`' `computerchats.rs`,
-`src-tauri/src/remote_threads.rs`; the computer's side: docs/CLI.md "AI agents for
+runs (`brulion-acp`'s `appchats.rs`, `src-tauri/src/remote_threads.rs`; the computer's side: docs/CLI.md "AI agents for
 other devices" → "The app's own conversations").
 
 * **How it reaches the phone**: the desktop app's agent sharing (`acp serve`, "Share agents with the
@@ -715,7 +712,7 @@ first, and nothing needs a phone to accept a connection.
      so a host not reached still lists its devices with their last state — built
      (`DeviceDirectory::setStorage`: each device's last conversations with it, by when it was last
      heard of; a host unpaired meanwhile not listed).
-   * The app's list (`brulion-app-ai-devices`' `devicethreads.rs`, `DeviceThreads`): this device first, then each other
+   * The app's list (`src-tauri/src/remote_threads.rs`, `DeviceThreads`): this device first, then each other
      device once — by its id, whichever host lists it, the one that reached it last winning —, a
      device known only from the notebook's offers (`agentHosts`, `brulion-acp`'s `hostoffer.rs`) or seen in the
      tailnet (tailscaled's peers, `tailscale::Status` extended past Self, probed at `GET
@@ -772,7 +769,7 @@ first, and nothing needs a phone to accept a connection.
    it publishes, with its threads, which devices may see, steer or start there (`allow`, its
    Settings), and the host relays only what both allow. Settings → AI → Devices lists every device
    with its three switches, Unpair per device (today only all at once), and the pairing of a new
-   one (code or tailnet) — built (`brulion-app-ai-devices`' `deviceaccess.rs`; Settings' "Devices"
+   one (code or tailnet) — built (`src-tauri/src/remote_threads.rs`; Settings' "Devices"
    group: a row per device, its kind and connection, "Sees threads",
    "Steers them", "Starts threads" as check boxes, Unpair asked first; a phone's allow kept in the
    notebook's device state, each host given its own). `brulion-cli acp clients` / `acp grant <device> see,steer` /
@@ -798,7 +795,7 @@ first, and nothing needs a phone to accept a connection.
    served onward as its own (`ChatControl::noteTurns`, `chats`), so two computers following each
    other do not list each other's turns twice.
 
-**The app's model** (`DeviceThreads`, `brulion-app-ai-devices`' `devicethreads.rs`, tested without a
+**The app's model** (`DeviceThreads`, `src-tauri/src/remote_threads.rs`, tested without a
 UI; drawn in "Agents" —
 docs/REDESIGN.md "Agents" → "Your devices", the place the lead's —, built behind the new look:
 `AgentsDevices` in Code mode's sidebar, "Czeka na Ciebie" and "Pracują" from `ActiveThreads` with the
@@ -824,7 +821,7 @@ thread row opens the chat view as a remote turn does today (`open()` → `openRe
 **Tests**: `brulion-acp` (`tests/devices.rs`: the JSON of devices, scopes, publications and the
 inbox, bounds and malformed input), `acp serve` (`brulion-cli-serve`'s `tests/acp_host.rs`: devices listed, a publication
 relayed, the inbox round trip, a request to a device asleep, scopes refused, an older client), the
-app's model (`brulion-app-ai-devices`' `tests/devicethreads.rs` over a fake transport: the merged
+app's model (`src-tauri/src/remote_threads.rs` unit tests over a fake transport: the merged
 list, a v0.35.0 host, asleep and offline, notifications on the device in use, no echoes), and end
 to end the desktop app's live threads (`tests/desktop/remote-threads.test.mjs`), then the Android
 emulator.
@@ -980,7 +977,7 @@ changes in this turn" beside "edited 1 file"); the latest turn with no change ye
 progress…", not that the turn changed nothing; each answer written
 refreshes it. The
 panel's review comments go into the thread's composer; its Open in editor uses the project's
-`openInEditor` (`brulion-app-projects`' `editors.rs`) for the file. "Edit from here" on a message of a thread
+`openInEditor` (`src-tauri/src/code_tools.rs`) for the file. "Edit from here" on a message of a thread
 offers to put the files back to the checkpoint of that message's turn (`checkpointOf(path, number)`: the page's message number → the
 turn, `restoreCheckpoint(path, id)` → `checkpointRestored(path, ok, message)`; docs/UI.md "AI chat").
 

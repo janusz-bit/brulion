@@ -1,6 +1,6 @@
 # Brulion — Blood Migration & Verification Report (Waves 1–8 — Full Backend, Auxiliary Domain Crates, 4 Built-in WASM Plugins in `wasmi` & 11 Live Tauri v2 RPCs)
 
-**Branch:** `feat/blood-migration` (Draft PR #1095 against `main`)  
+**Status:** Merged to `main` in PR #1095 (Waves 1–8), followed by Phases N1–N4 four-platform native UI shells (`#1102`–`#1120`, shipped side-by-side in `v0.58.0`; see `docs/NATIVE-UI.md`)  
 **Toolchains:** Blood `v0.0.24` (`store vintage #e480e909`), Rust `1.100.0` (Brulion `0.55.0`), Clang 18, GCC 13, OpenJDK 21 (`javac`/`java`), .NET 10 (`10.0.115`), Node.js `v22.23.5`  
 **Benchmark Host:** Linux `6.18.65` `x86_64` (`x86-64-v3`: AVX2/BMI1/BMI2/FMA/MOVBE), 4 × Intel Xeon @ 2.00 GHz  
 **Repository Baseline (`main`):** 93 active Rust crates (`1,100,741` LOC), Tauri shell (`138,081` LOC), React/TS web (`486,116` LOC) ≈ **1.72M LOC**  

@@ -5,7 +5,7 @@ brulion: document
 ---
 # Rysunki
 
-W notatce możesz rysować i pisać odręcznie — rysikiem na tablecie, palcem na telefonie albo myszką na komputerze — a także rysować schematy: prostokąty, elipsy, romby, linie, strzałki, trójkąty, gwiazdy, dymki, chmurki i inne kształty oraz tekst. Rysunek to zwykły obraz w notatniku, więc widać go także w Obsidianie, w przeglądarce i w menedżerze plików, a Syncthing synchronizuje go jak każdy inny plik.
+W notatce możesz rysować i pisać odręcznie — rysikiem na tablecie, palcem na telefonie albo myszką na komputerze — a także tworzyć schematy z prostokątów, elips, linii, strzałek i tekstu. Rysunek to zwykły obraz w notatniku, więc widać go także w Obsidianie, w przeglądarce i w menedżerze plików, a Syncthing synchronizuje go jak każdy inny plik.
 
 ## Nowy rysunek
 Wpisz w bloku `/Rysunek` i naciśnij Enter albo wybierz **Wstaw rysunek** w menu bloku (prawy przycisk myszy albo przytrzymanie punktora). Na telefonie jest też przycisk **Rysunek** na pasku nad klawiaturą. Otworzy się tablica rysunkowa. **Zapisz rysunek** zapisuje rysunek w folderze `assets`, a gdy zaznaczone jest **Osadź w bieżącej notatce**, wstawia go do notatki jako `![[…svg]]`.
@@ -13,34 +13,32 @@ Wpisz w bloku `/Rysunek` i naciśnij Enter albo wybierz **Wstaw rysunek** w menu
 Notatka pokazuje rysunek jako obraz. Żeby rysować dalej, otwórz tablicę rysunkową i wybierz rysunek z listy **Zapisane SVG** albo kliknij link do jego pliku (`[[…svg]]`): link otwiera tablicę z tym rysunkiem.
 
 ## Narzędzia
-- **Pióro** (klawisz P) — linia grubieje, gdy mocniej naciskasz rysik. Myszką i palcem linia jest cieńsza, gdy prowadzisz szybciej, jak prawdziwy atrament.
-- **Zakreślacz** (H) — szeroka, półprzezroczysta linia, np. do zaznaczania fragmentów notatek z wykładu.
-- **Gumka** (E) — usuwa każdą linię, kształt albo tekst, którego dotknie (kształt razem z napisem w środku). Drugi koniec rysika (gumka na rysiku) albo wciśnięty przycisk na rysiku ściera zawsze, bez przełączania narzędzia.
-- **Zaznacz** (V, ikona lassa albo przerywanego kwadratu) — lassem albo prostokątem, zobacz niżej [[#Zaznaczanie lassem|Zaznaczanie lassem]].
-- **Kształty** — prostokąt (R), elipsa (O), romb (D), linia (L), strzałka (A) i jedenaście kolejnych na liście, zobacz niżej [[#Kształty i strzałki|Kształty i strzałki]].
+- **Zaznacz** (V) — wybierz **Zaznaczanie prostokątem** albo **Lasso** w przełączniku trybu, zobacz niżej [[#Zaznaczanie lassem|Zaznaczanie lassem]].
+- **Rączka** (H) — przesuwa kartkę bez rysowania.
+- **Pióro** (P) — linia grubieje, gdy mocniej naciskasz rysik. Myszką i palcem linia reaguje na dynamikę ruchu jak prawdziwy atrament.
+- **Zakreślacz** (M) — szeroka, półprzezroczysta linia, np. do zaznaczania fragmentów notatek z wykładu.
+- **Kształty** — **Prostokąt** (R), **Elipsa** (O), **Linia** (L) i **Strzałka** (A), zobacz niżej [[#Kształty i strzałki|Kształty i strzałki]].
 - **Tekst** (T) — zobacz niżej [[#Tekst|Tekst]].
-- **Kolory i grubości** — sześć kolorów pióra (atrament, niebieski, czerwony, zielony, pomarańczowy, fioletowy), pięć kolorów zakreślacza i trzy grubości każdego; dla tekstu cztery rozmiary: mały, średni, duży i bardzo duży. Na telefonie są pod kółkiem z bieżącym kolorem. Brulion pamięta ostatni wybór na tym urządzeniu.
-- **Papier** — gładki, w linie albo w kratkę (na telefonie w menu **Więcej**).
-- **Tło rysunku** — jasne albo ciemne, zobacz niżej [[#Jasne i ciemne tło|Jasne i ciemne tło]] (na telefonie w menu **Więcej**).
-- **Cofnij** i **Ponów** (`Ctrl+Z`, `Ctrl+Shift+Z`) — cofają linie, kształty, tekst, starcie gumką, każdą zmianę zaznaczenia (przesunięcie, rozmiar, obrót, odbicie, kolor, styl, kopię, grupowanie, usunięcie) oraz zmianę papieru i tła.
-- **Pokaż cały rysunek** (`Ctrl+0`) i **Gotowe** — powrót do notatki.
-
-Na telefonie pasek narzędzi jest na dole ekranu. Gdy telefon trzymasz pionowo, pasek ma dwa wiersze: u góry narzędzia i kółko koloru, niżej **Cofnij**, **Ponów**, **Więcej** i **Gotowe** — wszystkie przyciski są na ekranie.
+- **Gumka** (E) — usuwa każdą linię, kształt albo tekst, którego dotknie. Drugi koniec rysika (gumka na rysiku) albo wciśnięty przycisk na rysiku ściera zawsze, bez przełączania narzędzia.
+- **Panel stylu** (przycisk z suwakami) — kolory kreski i wypełnienia, grubości (1–24 px), rodzaj linii (ciągła, kreskowana, kropkowana), krycie (5–100%), czułość nacisku i odrzucanie dłoni (tryb samego rysika).
+- **Papier** — gładki, w kropki, w kratkę, w linie albo izometryczny, z regulacją odstępu.
+- **Tło rysunku** — jasna albo ciemna kartka, zobacz niżej [[#Jasne i ciemne tło|Jasne i ciemne tło]].
+- **Cofnij** i **Ponów** (`Ctrl+Z`, `Ctrl+Shift+Z`) — cofają linie, kształty, tekst, starcie gumką, zmiany zaznaczenia (przesunięcie, rozmiar, obrót, styl, grupowanie, duplikowanie, usunięcie) oraz zmianę papieru i tła.
+- **Dopasowanie / powiększenie** i **Gotowe** — powrót do notatki.
 
 ## Kształty i strzałki
-Przycisk kształtu na pasku pokazuje ostatnio używany kształt (mała strzałka w jego rogu oznacza listę pod nim); kliknij go jeszcze raz, gdy kształt jest wybrany, a rozwinie się lista: **Prostokąt** (R), **Elipsa** (O), **Romb** (D), **Linia** (L), **Strzałka** (A), a pod nimi **Trójkąt**, **Trójkąt prostokątny**, **Równoległobok**, **Trapez**, **Pięciokąt**, **Sześciokąt**, **Gwiazda**, **Strzałka blokowa**, **Dymek**, **Serce** i **Chmurka**.
-- Przeciągnij po kartce — kształt rośnie razem z ruchem rysika, palca albo myszy. Z wciśniętym `Shift` prostokąt staje się kwadratem, elipsa kołem, a linia i strzałka obracają się co 15°; pozostałe kształty rysują się wtedy w kwadracie.
-- Kształt ma kolor pióra i dwa razy większą grubość (cienka, średnia, gruba). Prostokąty mają zaokrąglone rogi, jak w Excalidraw.
-- Narzędzie zostaje wybrane, więc możesz narysować kilka kształtów po kolei. Pióro wybierzesz klawiszem P.
-- Kształty z dolnej części listy to w pliku zwykłe zamknięte linie Excalidraw, więc excalidraw.com i Obsidian też je pokażą i pozwolą edytować. Mogą mieć napis w środku, tak jak prostokąt (zobacz [[#Tekst|Tekst]]): excalidraw.com zna napisy tylko w prostokącie, elipsie, rombie i na strzałkach, więc Brulion zapisuje napis w trójkącie czy gwieździe jako tekst zgrupowany z kształtem — w excalidraw.com widać go w tym samym miejscu i przesuwa się razem z kształtem.
+Wybierz **Prostokąt** (R), **Elipsę** (O), **Linię** (L) albo **Strzałkę** (A) z paska narzędzi:
+- Przeciągnij po kartce — kształt rośnie razem z ruchem rysika, palca albo myszy. Z wciśniętym `Shift` prostokąt staje się kwadratem, elipsa kołem, a linia i strzałka przyciągają się do kątów.
+- Kolor kreski, wypełnienie, grubość, styl linii i krycie bierze z panelu stylu.
+- Narzędzie zostaje wybrane, więc możesz narysować kilka kształtów po kolei; pióro wybierzesz klawiszem P.
+- Istniejące rysunki z Excalidraw zawierające romby albo zamknięte wielokąty dalej otwierają się, wyświetlają i zapisują bez straty.
 
 ## Tekst
 - Wybierz **Tekst** (T) i stuknij w kartkę — pojawia się pole do pisania. `Enter` zaczyna nowy wiersz.
-- Kliknięcie obok pola, `Esc`, `Ctrl+Enter` albo przycisk ✓ (na ekranie dotykowym) kończy pisanie. Pusty tekst znika.
-- Stuknij w istniejący tekst, żeby go poprawić. Stuknij w środek prostokąta, elipsy albo rombu, a napiszesz w nim etykietę: wyśrodkowaną i zawiniętą tak jak w Excalidraw — w elipsie i rombie węższą, żeby zmieściła się w środku. Tak samo w trójkącie, gwieździe, dymku i pozostałych kształtach z listy: napis staje w najszerszym miejscu kształtu (w trójkącie niżej, w dymku w jego „chmurce”). Gdy tekst się nie mieści, kształt rośnie. Etykieta przesuwa się, obraca i usuwa razem z kształtem.
-- Pole zamknięte bez zmian niczego w rysunku nie zmienia — tekst z Excalidraw zostaje dokładnie taki, jaki był.
-- Narzędziem **Zaznacz** to samo robi podwójne kliknięcie (albo dwa stuknięcia).
-- Na telefonie kartka przesuwa się tak, żeby pisany tekst był nad klawiaturą.
+- Kliknięcie obok pola, `Esc` albo `Ctrl+Enter` kończy pisanie. Pusty tekst znika.
+- Stuknij w istniejący tekst, żeby go poprawić (albo kliknij dwukrotnie narzędziem **Zaznacz**).
+- Pole zamknięte bez zmian niczego w rysunku nie zmienia — tekst z Excalidraw zostaje taki, jaki był.
+- Na telefonie widok dostosowuje się tak, żeby pisany tekst był nad klawiaturą.
 
 ## Zaznaczanie lassem
 Wybierz **Zaznacz** (V) i obrysuj rysikiem, palcem albo myszką to, co chcesz zaznaczyć — zaznaczy się wszystko, co jest przynajmniej w połowie w środku. Kliknij **Zaznacz** jeszcze raz, gdy jest już wybrane (on też ma małą strzałkę w rogu), a wybierzesz sposób: **Lassem** albo **Prostokątem** (przeciągasz prostokąt zamiast obrysowywać). Brulion pamięta wybór na tym urządzeniu. Stuknięcie zaznacza jeden element, stuknięcie w puste miejsce zdejmuje zaznaczenie, a `Shift` dodaje do zaznaczenia (myszką).
@@ -69,9 +67,7 @@ Przycisk **Tło rysunku** (słońce z księżycem, słońce albo księżyc na pa
 
 Wybór zapisuje się w pliku rysunku, więc każde urządzenie pokaże go tak samo. Działa i w edytorze rysunku, i w podglądzie w notatce, i w widoku samego obrazu.
 
-Na ciemnej kartce kolory są dopasowane tak samo jak w ciemnym trybie Excalidraw: atrament jest jasnoszary, niebieski, czerwony i fioletowy jaśniejsze, linie papieru ciemniejsze. Zakreślacz zostaje w swoim kolorze, tylko trochę mocniejszy, żeby był widoczny na ciemnym tle, a pismo pod nim dało się przeczytać. Same kolory w pliku się nie zmieniają: przełączenie z powrotem na jasne tło pokaże dokładnie to, co narysowałeś. Kółka kolorów na pasku pokazują kolory tak, jak wyglądają na bieżącej kartce.
-
-**Własny kolor tła.** W tym samym menu **Kolor tła…** (na telefonie w **Więcej**) wybierzesz kolor kartki z siatki albo wpiszesz dowolny, np. `#fff9db`; biały przywraca zwykłą kartkę. Podgląd pokazuje atrament na tym kolorze, a gdy atrament byłby słabo widoczny, okno o tym uprzedza — narysowane linie nie zmieniają koloru, ale możesz wybrać inny kolor pisaka. Linie i kratka papieru dopasowują się do koloru kartki. Na ciemnej kartce (**Ciemne** albo **Jak motyw** w ciemnym motywie) kolor tła zmienia się tak samo jak pozostałe kolory, np. kremowy staje się ciemnobrązowy; żeby widzieć dokładnie wybrany kolor, ustaw **Jasne**. Kolor tła zapisuje się w rysunku i można go cofnąć; widzą go też Excalidraw i Obsidian.
+Na ciemnej kartce kolory są dopasowane tak samo jak w ciemnym trybie Excalidraw: atrament jest jasnoszary, niebieski, czerwony i fioletowy jaśniejsze, linie papieru ciemniejsze. Zakreślacz zostaje w swoim kolorze, tylko trochę mocniejszy, żeby był widoczny na ciemnym tle, a pismo pod nim dało się przeczytać. Same kolory w pliku się nie zmieniają: przełączenie z powrotem na jasne tło pokaże dokładnie to, co narysowałeś.
 
 W innych programach:
 - rysunek z tłem **Ciemne** jest ciemny wszędzie;
@@ -89,24 +85,14 @@ Rysunek może leżeć na obrazie, slajdzie wyeksportowanym jako obraz albo stron
 
 Plik spoza notatnika Brulion kopiuje do folderu załączników, jak obrazy. Plik, który już jest w notatniku (np. PDF zsynchronizowany do folderu wykładu), zostaje na swoim miejscu — na Androidzie też, gdy wskażesz go w pamięci telefonu, na karcie pamięci albo w Pobranych — a ten sam plik wybrany drugi raz nie jest kopiowany ponownie. Jeśli z wybranego pliku nie powstanie żaden rysunek (anulujesz wybór stron, PDF jest chroniony hasłem albo uszkodzony, obrazu nie da się pokazać), skopiowany plik znika z załączników.
 
-**Podkład w edytorze rysunku.** W menu **Papier** (na telefonie w **Więcej**):
-- **Podkład z obrazu lub PDF…** — kładzie obraz albo stronę PDF pod istniejący rysunek (albo zmienia podkład, który już jest);
-- **Inna strona PDF…** — inna strona tego samego PDF-a (gdy podkładem jest strona PDF); jeśli pliku nie ma już w notatniku (przeniesiony, usunięty), Brulion to powie — rysunek ma jednak w sobie obraz strony i wygląda dalej tak samo;
-- **Poprzednia strona PDF** i **Następna strona PDF** (`PgUp`, `PgDown`) — przejście do rysunku na sąsiedniej stronie tego samego PDF-a, bez wracania do notatki. Brulion szuka go w notatce, w której jest bieżący rysunek: jeśli notatka ma już rysunek na tej stronie, otwiera go; jeśli nie — robi nowy („wykład 3 s. 5.svg”) i wstawia go do notatki w osobnym bloku zaraz za bieżącym rysunkiem (następna strona) albo tuż przed nim (poprzednia), więc rysunki stoją w notatce po kolei. Bieżący rysunek zapisuje się najpierw, a **Wstecz** wraca do notatki. Rysunek, którego nie ma w żadnej notatce, dodaje nowy do dzisiejszego dziennika;
-- **Usuń podkład** — zostawia samo pismo.
+**Podkład w edytorze rysunku.** Otwórz przycisk **Podkład** na pasku narzędzi, żeby wybrać obraz albo załącznik PDF z notatnika, wskazać numer strony PDF, ustawić przezroczystość, przełączyć widoczność albo usunąć podkład.
 
-Każdą zmianę podkładu cofniesz. Podkład jest zablokowany: gumka go nie ściera, lasso i `Ctrl+A` go nie zaznaczają, a **Na spód** kładzie elementy tuż nad nim.
+Podkład pozostaje pod kreskami i jest zablokowany: gumka go nie ściera, zaznaczenie go nie łapie, a **Na spód** kładzie elementy nad nim.
 
-**Ciemne tło.** Na ciemnej kartce podkład też ciemnieje — jak tryb nocny czytnika PDF: biała strona staje się ciemnoszara, czarny tekst jasny — więc jasne pismo dalej dobrze widać. Rysunek na stronie PDF zaczyna z tłem **Jak motyw** (ciemnieje razem z Brulionem), rysunek na obrazie z tłem **Jasne**; obie możesz zmienić przyciskiem **Tło rysunku**. Rysunek z tłem **Ciemne** ma ciemny podkład także w Obsidianie i w przeglądarce.
+**Gdzie działa PDF.** Renderowanie stron PDF jako podkładu działa w aplikacji na komputer i Androida. Wersja przeglądarkowa nie renderuje stron PDF w środku (PDF otwiera się tam w nowej karcie) — podkładem może być obraz, a rysunki zrobione na innym urządzeniu zachowują swoją scenę i edytują się normalnie.
 
-**Gdzie działa PDF.** Strony PDF wstawisz — z okna wyboru stron i przyciskiem **Rysuj na tej stronie** w przeglądarce PDF — w aplikacji na Androida, Windows i Linuksa (pakiet Nix i AppImage). W wersji w przeglądarce PDF-ów nie ma (przeglądarkowa wersja Qt nie umie ich rysować; PDF otwiera się tam w nowej karcie) — tam podkładem może być obraz, a rysunki na stronach PDF zrobione na innym urządzeniu wyglądają i edytują się normalnie, bo obraz strony jest w pliku rysunku.
-
-**W pliku.** Obraz podkładu jest w samym rysunku (najwyżej 2400 pikseli na dłuższym boku i 4 MB), więc rysunek wygląda tak samo na każdym urządzeniu, w Obsidianie, w przeglądarce i w excalidraw.com — tam podkład jest zwykłym zablokowanym obrazem na spodzie. Obraz jest w pliku dwa razy (w scenie i w samym obrazie), więc rysunek ze slajdem waży zwykle od 0,5 do 1,7 MB.
-
-## Kopiowanie i wklejanie (także z excalidraw.com)
-Zaznaczenie skopiujesz `Ctrl+C` (albo **Kopiuj** w **Więcej** nad zaznaczeniem), wytniesz `Ctrl+X`, a wkleisz `Ctrl+V` albo **Wklej** w menu **Papier** (na telefonie w **Więcej**). Wklejone elementy pojawiają się pod kursorem myszy (albo na środku widoku), od razu zaznaczone — możesz je przesunąć; całe wklejenie cofniesz jednym `Ctrl+Z`.
-
-Brulion kopiuje w tym samym formacie co Excalidraw, więc działa to w obie strony: elementy skopiowane w Brulionie wkleisz w **excalidraw.com** (i w innym rysunku Brulionu), a skopiowane w excalidraw.com — w Brulionie. Wkleisz też całą zawartość pliku `.excalidraw` skopiowaną jako tekst. Ramek i osadzonych stron internetowych z Excalidraw Brulion nie rysuje — przy wklejaniu je pomija i mówi, ile ich było. Zwykły tekst ze schowka wkleja się jako nowy tekst na rysunku.
+## Duplikowanie elementów i pliki Excalidraw
+Użyj **Duplikuj** (`Ctrl+D` albo przycisku duplikowania na pasku zaznaczenia), żeby skopiować zaznaczone elementy wewnątrz rysunku. Do wymiany rysunków z **excalidraw.com** i wtyczką Excalidraw dla Obsidiana otwieraj lub importuj w notatniku pliki `.svg` (z osadzoną sceną), `.excalidraw` albo `.excalidraw.md` — zobacz niżej [[#Rysunki i inne programy|Rysunki i inne programy]].
 
 ## Rysik, palec i mysz
 - **Rysik** rysuje. **Palce** wtedy nie rysują, tylko przesuwają kartkę (jeden palec) i powiększają ją (dwa palce) — możesz więc oprzeć dłoń na ekranie. Dopóki rysik dotyka ekranu, dłoń niczego nie zmienia: nie przesuwa kartki i nie przerywa linii.

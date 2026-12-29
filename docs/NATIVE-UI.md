@@ -1,16 +1,16 @@
-# Brulion — Native Platform UI Preparation
+# Brulion — Native Platform UIs & Hybrid Blood/Rust Architecture
 
-This document records the architecture, coupling audit, language-neutral contracts, and phased
-preparation plan for transitioning Brulion from a single WebView frontend (`web/` inside Tauri v2)
-to **native platform UIs** — **SwiftUI** (macOS / iOS), **Jetpack Compose** (Android),
-**GTK4 / Libadwaita** (Linux), and **WinUI 3** (Windows) — while keeping the browser
-**WebAssembly** edition (`src-wasm/` + `web/`) and keeping the shipped Tauri v2 GUI untouched
-during preparation.
+This document records the architecture, coupling audit, language-neutral contracts (`contracts/`),
+and phased rollout (`N0`–`N4`) for Brulion's **four native platform UIs** — **SwiftUI** (macOS /
+iOS), **Jetpack Compose** (Android), **GTK4 / Libadwaita** (Linux), and **WinUI 3** (Windows) —
+backed by the unified [Blood](https://github.com/anomalyco/blood) (`v0.0.24`) engine
+(`blood/`, `libbrulion_blood`) and audited Rust cryptography/TLS/`HostEffect` executors
+(`rust/crates/brulion-platform-ffi`, `blood/ffi-bridge/`), shipping side by side with Tauri v2
+(`src-tauri/` + `web/`) since `v0.58.0` while keeping the browser **WebAssembly** edition
+(`src-wasm/` + `web/`) intact.
 
-It also evaluates optional interoperability with — or future adoption of — the
-[Blood](https://github.com/anomalyco/blood) systems language (`v0.0.23`), ensuring that the C11
-ABI and machine-readable contracts built here remain directly consumable from Blood without
-forcing premature language coupling.
+Sections below preserve the original Phase N0 coupling baseline and Blood `v0.0.23` evaluation
+notes alongside the implemented Phases N1–N4 status at the end of the document.
 
 ## Principles
 
