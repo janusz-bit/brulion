@@ -1945,3 +1945,87 @@ fn html_media_embeds_vimeo_spotify_soundcloud_loom_render_static_cards_without_i
     let md = zip_of(&export_with("markdown-zip", &input));
     assert_eq!(text_of(&md, "Skarbiec/Media.md"), note);
 }
+
+#[test]
+fn html_social_embeds_bluesky_reddit_codepen_figma_render_static_cards_without_iframe_or_script() {
+    let note = concat!(
+        "# Osadzenia społecznościowe i developerskie ąćęłńóśźż\n\n",
+        "<blockquote class=\"bluesky-embed\" data-bluesky-uri=\"at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3l6oveex3ii2l\" data-bluesky-cid=\"bafyreih123\"><p lang=\"pl\">Zażółć &amp; &lt;gęślą&gt; jaźń!\n\nDrugi akapit z <a href=\"https://example.com/a\">linkiem</a> i <a href=\"javascript:alert(1)\">niebezpiecznym</a>.<script>alert(1)</script></p>&mdash; Łukasz Żółć (<a href=\"https://bsky.app/profile/did:plc:z72i7hdynmk6r22z27h6tvur\">@lukasz.bsky.social</a>) <a href=\"https://bsky.app/profile/lukasz.bsky.social/post/3l6oveex3ii2l?ref_src=embed\">19 gru 2026</a></blockquote>\n",
+        "<script async src=\"https://embed.bsky.app/static/embed.js\" charset=\"utf-8\"></script>\n\n",
+        "![Wpis <Bluesky> ąćęłńóśźż](https://bsky.app/profile/jay.bsky.team/post/3l6oveex3ii2l)\n\n",
+        "<blockquote class=\"reddit-embed-bq\" data-embed-height=\"420\"><a href=\"https://www.reddit.com/r/rust/comments/1abc2de/rust_2024_edition/\">Wydanie Rust 2024 &amp; ąćęłńóśźż</a><br> by<a href=\"https://www.reddit.com/user/jan_kowalski/\">u/jan_kowalski</a> in<a href=\"https://www.reddit.com/r/rust/\">rust</a></blockquote>\n",
+        "<script async=\"\" src=\"https://embed.reddit.com/widgets.js\" charset=\"UTF-8\"></script>\n\n",
+        "![[https://old.reddit.com/r/polska/comments/9xyz8ab/|Wątek ąćęłńóśźż]]\n\n",
+        "![Animacja <CSS> & żółw](https://codepen.io/jan_kowalski/pen/PoZgQWE)\n\n",
+        "<iframe height=\"300\" title=\"Demo &amp; ąćęłńóśźż\" src=\"https://codepen.io/jan_kowalski/embed/AbCdEf1?default-tab=html,result\"></iframe>\n\n",
+        "![Makieta Nocny 2 ąćęłńóśźż](https://www.figma.com/design/LKQ4FJ4bTnCSjedbRpk931/Nocny-2?node-id=1-2)\n\n",
+        "<iframe title=\"Projekt &lt;Figma&gt;\" src=\"https://www.figma.com/embed?embed_host=share&amp;url=https%3A%2F%2Fwww.figma.com%2Fboard%2FLKQ4FJ4bTnCSjedbRpk931%2FTablica\"></iframe>\n\n",
+        "Zobacz ![](https://bsky.app/profile/jay.bsky.team/post/3l6oveex3ii2l) i ![[https://codepen.io/jan_kowalski/pen/PoZgQWE|Kod]] oraz ![](https://example.com/okladka.png)\n\n",
+        "<iframe src=\"https://evil.example/embed/123\"><script>alert(1)</script></iframe>\n",
+    );
+    let input = ExportInput {
+        files: vec![text("Social.md", note)],
+        vault_name: "Skarbiec".to_owned(),
+        ..ExportInput::default()
+    };
+
+    let pics = web_picture_targets(&input);
+    assert_eq!(pics, vec!["https://example.com/okladka.png".to_owned()]);
+
+    let html = html_of("html-single", &input, "");
+    for cls in [
+        "class=\"social-embed social-embed-bluesky\"",
+        "class=\"social-embed social-embed-reddit\"",
+        "class=\"social-embed social-embed-codepen\"",
+        "class=\"social-embed social-embed-figma\"",
+        "class=\"raw-html\"",
+    ] {
+        assert!(html.contains(cls), "missing {cls} in:\n{html}");
+    }
+    for expected in [
+        "Bluesky",
+        "Reddit",
+        "CodePen",
+        "Figma",
+        "Łukasz Żółć",
+        "@lukasz.bsky.social",
+        "Zażółć &amp; &lt;gęślą&gt; jaźń!",
+        "19 gru 2026",
+        "Wpis &lt;Bluesky&gt; ąćęłńóśźż",
+        "Wydanie Rust 2024 &amp; ąćęłńóśźż",
+        "u/jan_kowalski",
+        "r/rust",
+        "Wątek ąćęłńóśźż",
+        "Animacja &lt;CSS&gt; &amp; żółw",
+        "Demo &amp; ąćęłńóśźż",
+        "Makieta Nocny 2 ąćęłńóśźż",
+        "Projekt &lt;Figma&gt;",
+        "href=\"https://bsky.app/profile/lukasz.bsky.social/post/3l6oveex3ii2l\"",
+        "href=\"https://www.reddit.com/r/rust/comments/1abc2de/rust_2024_edition/\"",
+        "href=\"https://codepen.io/jan_kowalski/pen/PoZgQWE\"",
+        "href=\"https://www.figma.com/design/LKQ4FJ4bTnCSjedbRpk931?node-id=1-2\"",
+        "href=\"https://codepen.io/jan_kowalski/pen/PoZgQWE\" rel=\"noopener\">Kod</a>",
+        "href=\"https://bsky.app/profile/jay.bsky.team/post/3l6oveex3ii2l\" rel=\"noopener\">https://bsky.app/profile/jay.bsky.team/post/3l6oveex3ii2l</a>",
+    ] {
+        assert!(html.contains(expected), "missing {expected} in:\n{html}");
+    }
+    for forbidden in [
+        "<iframe",
+        "<script",
+        "javascript:alert",
+        "alert(1)</script>",
+        "<img src=\"https://bsky.app/",
+        "<img src=\"https://www.reddit.com/",
+        "<img src=\"https://old.reddit.com/",
+        "<img src=\"https://codepen.io/",
+        "<img src=\"https://www.figma.com/",
+    ] {
+        assert!(
+            !html.contains(forbidden),
+            "unexpected {forbidden} in:\n{html}"
+        );
+    }
+
+    let md = zip_of(&export_with("markdown-zip", &input));
+    assert_eq!(text_of(&md, "Skarbiec/Social.md"), note);
+}

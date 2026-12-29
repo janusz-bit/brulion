@@ -101,6 +101,7 @@ pub mod pageprops;
 pub mod parse;
 pub mod properties;
 pub mod rename;
+pub mod socialembed;
 pub mod structure;
 pub mod tagstyle;
 pub mod taskdeps;
@@ -212,6 +213,14 @@ pub use properties::{
 pub use rename::{
     LinkEdit, NO_RANGE, TagFilter, rename_links, rename_tags, retarget_links, retarget_tags,
     tags_to_rename,
+};
+pub use socialembed::{
+    SocialEmbed, SocialEmbedProvider, SocialEmbedRun, SocialEmbedSourceKind, SocialEmbedUrl,
+    is_bluesky_embed_blockquote_open, is_bluesky_embed_script_line, is_bluesky_url, is_codepen_url,
+    is_figma_url, is_reddit_embed_blockquote_open, is_reddit_embed_script_line, is_reddit_url,
+    is_social_embed_url, parse_bluesky_url, parse_codepen_url, parse_figma_url, parse_reddit_url,
+    parse_social_embed, parse_social_embed_html, parse_social_embed_markdown_image,
+    parse_social_embed_url,
 };
 pub use tagstyle::{TagStyle, TagStyles, tag_style_of};
 pub use taskdeps::{

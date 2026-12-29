@@ -2985,6 +2985,70 @@ cards showing the provider badge, caption or ID, optional start timestamp, and c
 the original URL (inline embeds inside a paragraph become plain external links). Markdown, Obsidian,
 and Logseq exports preserve the source verbatim.
 
+### Embedded Bluesky, Reddit, CodePen, and Figma content
+
+Bluesky, Reddit, CodePen, and Figma embeds are kept untouched in the Markdown file and parsed
+offline in pure Rust (`brulion-markdown::socialembed`, `#![forbid(unsafe_code)]`, linear-time,
+zero regex, zero recursion, zero new dependencies):
+
+1. **Obsidian-compatible URL embeds** — `![](<url>)`, `![Caption](<url>)`, `![](<<url>>)`,
+   `![[<url>]]`, or `![[<url>|Caption]]` (UTF-8 captions including Polish diacritics `ąćęłńóśźż`
+   are preserved verbatim).
+2. **Official `<blockquote>` snippets (Bluesky and Reddit)** — `<blockquote class="bluesky-embed">`
+   with optional companion `<script async src="https://embed.bsky.app/static/embed.js" …></script>`
+   and `<blockquote class="reddit-embed-bq">` with optional companion
+   `<script async src="https://embed.reddit.com/widgets.js" …></script>`. Like X embeds, the
+   structural parser (`brulion-markdown::structure`) folds internal blank lines inside a closed
+   blockquote and its matching companion `<script>` tag (same line, next line, or after one blank
+   line) into a single atomic `Html` block without ever executing the script; unclosed blockquotes
+   and untrusted or cross-provider `<script>` tags are never folded. Post text, links (`http://`
+   and `https://` only), author name/handle, subreddit, title, and date label are extracted cleanly
+   with `<script>`/`<style>` bodies stripped.
+3. **Official `<iframe>` snippets (CodePen, Figma, Bluesky, and Reddit)** —
+   `<iframe … src="<url>" …></iframe>` (including protocol-relative `//…` sources and self-closing
+   `<iframe … />`). Duplicate `src` attributes, `<script>` markers inside attributes, unclosed
+   `<iframe>` tags, nested tags inside `<iframe>`, trailing markup after `</iframe>`, and oversized
+   snippets (`> 65 536` bytes for `<blockquote>`, `> 8 192` bytes for `<iframe>`, `> 4 096` bytes
+   for URL/Markdown/script lines) are rejected.
+
+Supported hosts, paths, and canonical iframe embed URLs:
+
+* **Bluesky** — hosts `bsky.app` and `www.bsky.app` with `/profile/<handle-or-did>/post/<rkey>`,
+  and `embed.bsky.app` with `/embed/<handle-or-did>/app.bsky.feed.post/<rkey>` (validated ATProto
+  domain handle or `did:plc:`/`did:web:` DID, ASCII record key `[A-Za-z0-9_-]{1,64}`). Official
+  `<blockquote>` embeds also validate `data-bluesky-uri="at://<actor>/app.bsky.feed.post/<rkey>"`
+  and verify its record key against any post anchor. Canonical URL:
+  `https://bsky.app/profile/<actor>/post/<rkey>`. Canonical iframe URL:
+  `https://embed.bsky.app/embed/<actor>/app.bsky.feed.post/<rkey>`.
+* **Reddit** — hosts `reddit.com`, `www.reddit.com`, `old.reddit.com`, and `embed.reddit.com` with
+  `/r/<sub>/comments/<id>[/<slug>[/<comment_id>]]` (subreddit `[A-Za-z0-9][A-Za-z0-9_]{1,31}`,
+  base36 alphanumeric post/comment IDs `1..=16`, optional clean ASCII or percent-encoded UTF-8
+  slug excluding dots/paths). Canonical URL:
+  `https://www.reddit.com/r/<sub>/comments/<id>/[<slug>/]` (or `/comment/<comment_id>/`).
+  Canonical iframe URL: `https://embed.reddit.com/r/<sub>/comments/<id>/…`.
+* **CodePen** — hosts `codepen.io` and `www.codepen.io` with `/<user>/pen/<slug>`,
+  `/<user>/embed/<slug>`, or `/<user>/embed/preview/<slug>` (ASCII `[A-Za-z0-9_-]` user and slug
+  excluding reserved non-user routes). Canonical URL: `https://codepen.io/<user>/pen/<slug>`.
+  Canonical iframe URL: `https://codepen.io/<user>/embed/<slug>?default-tab=result`.
+* **Figma** — hosts `figma.com`, `www.figma.com`, and `embed.figma.com` with
+  `/{file,design,board,proto}/<key>[/<slug>]`, plus legacy wrapper URLs
+  `{www.,}figma.com/embed?embed_host=share&url=<encoded>` (strict single-pass percent-decoding
+  validating an inner `figma.com` URL, never recursive; optional sanitized `node-id`). Canonical
+  URL: `https://www.figma.com/<kind>/<key>[?node-id=<id>]`. Canonical iframe URL:
+  `https://embed.figma.com/<kind>/<key>?embed-host=share[&node-id=<id>]`.
+
+All four parsers enforce `http://`/`https://` schemes only (plus `at://` solely inside Bluesky's
+`data-bluesky-uri` attribute) and reject userinfo credentials (`user@host`), explicit or
+non-standard ports, backslashes, control/whitespace characters, and spoofed or disallowed hosts.
+Matched Bluesky, Reddit, CodePen, and Figma URLs are excluded from web-picture downloading
+(`brulion-app-editor`, `brulion-io`) and page transclusions.
+
+Static HTML exports render standalone Bluesky, Reddit, CodePen, and Figma embeds as escaped,
+zero-`<script>`, zero-`<iframe>` `<figure class="social-embed social-embed-<provider>">` offline
+cards showing the provider badge, author/community metadata, extracted text or caption, and
+canonical link to the source URL (inline embeds inside a paragraph become plain external links).
+Markdown, Obsidian, and Logseq exports preserve the source verbatim.
+
 ### Encrypted text
 
 Text under a password, in the format of Obsidian's **Meld Encrypt** plugin, so one notebook opens

@@ -220,6 +220,52 @@ fn vimeo_spotify_soundcloud_loom_embeds_are_not_web_pictures() {
     );
 }
 
+#[test]
+fn bluesky_reddit_codepen_figma_embeds_are_not_web_pictures() {
+    let urls = [
+        "https://bsky.app/profile/jay.bsky.team/post/3l6oveex3ii2l",
+        "https://bsky.app/profile/did:plc:z72i7hdynmk6r22z27h6tvur/post/3l6oveex3ii2l",
+        "https://embed.bsky.app/embed/did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3l6oveex3ii2l",
+        "https://www.reddit.com/r/rust/comments/1abc2de/rust_2024_edition/",
+        "https://old.reddit.com/r/polska/comments/1abc2de/za%C5%BC%C3%B3%C5%82%C4%87/",
+        "https://reddit.com/r/rust/comments/1abc2de/comment/k123456/",
+        "https://embed.reddit.com/r/rust/comments/1abc2de/rust_2024_edition/",
+        "https://codepen.io/jan_kowalski/pen/PoZgQWE",
+        "https://codepen.io/jan_kowalski/embed/PoZgQWE?default-tab=result",
+        "https://www.figma.com/design/LKQ4FJ4bTnCSjedbRpk931/Nocny-2?node-id=1-2",
+        "https://figma.com/file/LKQ4FJ4bTnCSjedbRpk931/Projekt",
+        "https://www.figma.com/board/LKQ4FJ4bTnCSjedbRpk931/Tablica",
+        "https://www.figma.com/proto/LKQ4FJ4bTnCSjedbRpk931/Prototyp",
+        "https://embed.figma.com/design/LKQ4FJ4bTnCSjedbRpk931?embed-host=share",
+        "https://www.figma.com/embed?embed_host=share&url=https%3A%2F%2Fwww.figma.com%2Fdesign%2FLKQ4FJ4bTnCSjedbRpk931%2FNocny-2",
+    ];
+    let mut pasted = String::new();
+    for url in urls {
+        assert!(embeds_of(&format!("![Opis]({url})")).is_empty(), "md {url}");
+        assert!(
+            embeds_of(&format!("![[{url}|opis ąćęłńóśźż]]")).is_empty(),
+            "wiki {url}"
+        );
+        pasted.push_str(&format!("![]({url})\n![[{url}|opis ąćęłńóśźż]]\n"));
+    }
+    let empty: &[&str] = &[];
+    assert_eq!(
+        brulion_app_editor::blocktext::pasted_web_pictures(&pasted, empty, empty),
+        Vec::<String>::new()
+    );
+
+    let real_pic = "https://example.com/okladka.png";
+    let with_real = format!("{pasted}![Okładka]({real_pic})\n");
+    let found = embeds_of(&with_real);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].target, real_pic);
+    assert!(found[0].web);
+    assert_eq!(
+        brulion_app_editor::blocktext::pasted_web_pictures(&with_real, empty, &[real_pic]),
+        vec![real_pic.to_owned()]
+    );
+}
+
 /// (name, body, is fence, lang, inner, closed)
 const FENCES: &[(&str, &str, bool, &str, &str, bool)] = &[
     (

@@ -644,6 +644,14 @@ impl<'a> HtmlRenderer<'a> {
                     };
                     return external_anchor_tag(&murl.canonical_url, &esc(label));
                 }
+                if let Some(surl) = brulion_markdown::parse_social_embed_url(&l.target) {
+                    let label = if l.display.is_empty() {
+                        surl.canonical_url.as_str()
+                    } else {
+                        &l.display
+                    };
+                    return external_anchor_tag(&surl.canonical_url, &esc(label));
+                }
                 // `![[https://…/kot.jpg]]`: a picture from the internet, like `![](https://…)` —
                 // never a missing attachment for its extension.
                 if is_web_picture_target(&l.target) {
@@ -765,6 +773,14 @@ impl<'a> HtmlRenderer<'a> {
                     &l.display
                 };
                 return external_anchor_tag(&murl.canonical_url, &esc(label));
+            }
+            if image && let Some(surl) = brulion_markdown::parse_social_embed_url(&l.target) {
+                let label = if l.display.is_empty() {
+                    surl.canonical_url.as_str()
+                } else {
+                    &l.display
+                };
+                return external_anchor_tag(&surl.canonical_url, &esc(label));
             }
             if image && is_web_picture_target(&l.target) {
                 return self.web_picture_html(&l.target, &l.display);
@@ -1005,6 +1021,7 @@ impl<'a> HtmlRenderer<'a> {
             || brulion_markdown::is_x_post_url(target)
             || brulion_markdown::is_youtube_url(target)
             || brulion_markdown::is_media_embed_url(target)
+            || brulion_markdown::is_social_embed_url(target)
         {
             return String::new();
         }
@@ -1225,6 +1242,9 @@ impl<'a> HtmlRenderer<'a> {
                 {
                     return render_media_embed_html(&membed, &id);
                 }
+                if let Some(sembed) = brulion_markdown::parse_social_embed_markdown_image(&b.text) {
+                    return render_social_embed_html(&sembed, &id);
+                }
                 format!(
                     "<p{id}>{}{}</p>",
                     self.render_inline(&b.text, false),
@@ -1319,6 +1339,8 @@ impl<'a> HtmlRenderer<'a> {
                     render_youtube_embed_html(&ytembed, &id)
                 } else if let Some(membed) = brulion_markdown::parse_media_embed_html(&b.text) {
                     render_media_embed_html(&membed, &id)
+                } else if let Some(sembed) = brulion_markdown::parse_social_embed_html(&b.text) {
+                    render_social_embed_html(&sembed, &id)
                 } else {
                     format!("<pre class=\"raw-html\"{id}>{}</pre>", esc(&b.text))
                 }
@@ -1458,6 +1480,103 @@ fn render_media_embed_html(embed: &brulion_markdown::MediaEmbed, id: &str) -> St
         "<span class=\"media-embed-meta\">{}</span>",
         esc(&provider_meta)
     ));
+    out.push_str(&external_anchor_tag(&embed.url, &esc(&embed.url)));
+    out.push_str("</figcaption></figure>");
+    out
+}
+
+fn render_social_embed_html(embed: &brulion_markdown::SocialEmbed, id: &str) -> String {
+    let provider_slug = embed.provider.as_str();
+    let provider_label = embed.provider.display_name();
+    let mut out = format!("<figure class=\"social-embed social-embed-{provider_slug}\"{id}>");
+    out.push_str("<div class=\"social-embed-head\">");
+    out.push_str(&format!(
+        "<span class=\"social-embed-badge\">{}</span>",
+        esc(provider_label)
+    ));
+    if let Some(community) = &embed.community {
+        out.push_str(&format!(
+            "<span class=\"social-embed-meta\">{}</span>",
+            esc(community)
+        ));
+    }
+    if let Some(name) = &embed.author_name {
+        out.push_str(&format!(
+            "<span class=\"social-embed-author\">{}</span>",
+            esc(name)
+        ));
+    }
+    if let Some(handle) = &embed.author_handle {
+        let formatted = match embed.provider {
+            brulion_markdown::SocialEmbedProvider::Reddit => format!("u/{handle}"),
+            _ => format!("@{handle}"),
+        };
+        out.push_str(&format!(
+            "<span class=\"social-embed-handle\">{}</span>",
+            esc(&formatted)
+        ));
+    }
+    out.push_str("</div>");
+    if let Some(title) = &embed.title {
+        out.push_str(&format!(
+            "<div class=\"social-embed-title\">{}</div>",
+            esc(title)
+        ));
+    }
+    if !embed.paragraphs.is_empty() {
+        let lang_attr = embed
+            .lang
+            .as_deref()
+            .map(|l| format!(" lang={}", attr(l)))
+            .unwrap_or_default();
+        let dir_attr = embed
+            .dir
+            .as_deref()
+            .map(|d| format!(" dir={}", attr(d)))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "<div class=\"social-embed-body\"{lang_attr}{dir_attr}>"
+        ));
+        for para in &embed.paragraphs {
+            out.push_str("<p>");
+            for run in para {
+                match run {
+                    brulion_markdown::SocialEmbedRun::Text(t) => out.push_str(&esc(t)),
+                    brulion_markdown::SocialEmbedRun::Link { label, href } => {
+                        if safe_external(href) {
+                            out.push_str(&external_anchor_tag(href, &esc(label)));
+                        } else {
+                            out.push_str(&esc(label));
+                        }
+                    }
+                    brulion_markdown::SocialEmbedRun::Break => out.push_str("<br>"),
+                }
+            }
+            out.push_str("</p>");
+        }
+        out.push_str("</div>");
+    } else if let Some(caption) = &embed.caption {
+        out.push_str(&format!(
+            "<div class=\"social-embed-body\"><p>{}</p></div>",
+            esc(caption)
+        ));
+    }
+    out.push_str("<figcaption class=\"social-embed-foot\">");
+    if let Some(date) = &embed.date_label {
+        out.push_str(&format!(
+            "<span class=\"social-embed-meta\">{}</span>",
+            esc(date)
+        ));
+    } else {
+        let provider_meta = format!(
+            "{provider_label} · {} · {}",
+            embed.resource_kind, embed.item_id
+        );
+        out.push_str(&format!(
+            "<span class=\"social-embed-meta\">{}</span>",
+            esc(&provider_meta)
+        ));
+    }
     out.push_str(&external_anchor_tag(&embed.url, &esc(&embed.url)));
     out.push_str("</figcaption></figure>");
     out

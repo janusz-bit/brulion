@@ -934,6 +934,35 @@ fn takes_trailing_id(kind: BlockKind) -> bool {
     )
 }
 
+/// Official embed blockquotes folded atomically with internal blank lines and their matching
+/// companion `<script>` tag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AtomicEmbedBlockquote {
+    X,
+    Bluesky,
+    Reddit,
+}
+
+fn match_atomic_embed_blockquote_open(line: &str) -> Option<AtomicEmbedBlockquote> {
+    if crate::xembed::is_x_embed_blockquote_open(line) {
+        Some(AtomicEmbedBlockquote::X)
+    } else if crate::socialembed::is_bluesky_embed_blockquote_open(line) {
+        Some(AtomicEmbedBlockquote::Bluesky)
+    } else if crate::socialembed::is_reddit_embed_blockquote_open(line) {
+        Some(AtomicEmbedBlockquote::Reddit)
+    } else {
+        None
+    }
+}
+
+fn is_atomic_embed_companion_script(kind: AtomicEmbedBlockquote, line: &str) -> bool {
+    match kind {
+        AtomicEmbedBlockquote::X => crate::xembed::is_x_widgets_script_line(line),
+        AtomicEmbedBlockquote::Bluesky => crate::socialembed::is_bluesky_embed_script_line(line),
+        AtomicEmbedBlockquote::Reddit => crate::socialembed::is_reddit_embed_script_line(line),
+    }
+}
+
 // --- the container parser ------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
@@ -1487,16 +1516,23 @@ impl<'p, 's> ContainerParser<'p, 's> {
     fn parse_html(&mut self, kind: u8) {
         let v = self.views[self.i];
         let idx = self.new_node(BlockKind::Html, v.line);
-        // Official X / Twitter embed (`<blockquote class="twitter-tweet">...</blockquote>` +
-        // optional companion `platform.x.com/widgets.js` script): keep internal blank lines inside
-        // the blockquote and fold the trailing script into the same Html block when a closing
+        // Official X / Bluesky / Reddit embed blockquotes (`<blockquote class="twitter-tweet">`,
+        // `<blockquote class="bluesky-embed">`, `<blockquote class="reddit-embed-bq">`) plus
+        // optional companion embed `<script>` tag: keep internal blank lines inside the blockquote
+        // and fold the trailing companion script into the same Html block when a closing
         // `</blockquote>` exists within a bounded lookahead.
-        if kind == 6 && crate::xembed::is_x_embed_blockquote_open(self.src.text(&v)) {
-            const MAX_X_EMBED_LOOKAHEAD: usize = 200;
-            let search_end = (self.i + MAX_X_EMBED_LOOKAHEAD).min(self.views.len());
+        if kind == 6
+            && let Some(embed_kind) = match_atomic_embed_blockquote_open(self.src.text(&v))
+        {
+            const MAX_EMBED_BLOCKQUOTE_LOOKAHEAD: usize = 200;
+            let search_end = (self.i + MAX_EMBED_BLOCKQUOTE_LOOKAHEAD).min(self.views.len());
             if let Some(close_idx) = (self.i..search_end)
                 .find(|&k| crate::xembed::contains_blockquote_close(self.src.text(&self.views[k])))
             {
+                let close_trailing_empty = crate::socialembed::trailing_after_blockquote_close(
+                    self.src.text(&self.views[close_idx]),
+                )
+                .is_some_and(str::is_empty);
                 while self.i <= close_idx {
                     let w = self.views[self.i];
                     self.node(idx).own.push(OwnLine {
@@ -1506,11 +1542,12 @@ impl<'p, 's> ContainerParser<'p, 's> {
                     });
                     self.i += 1;
                 }
-                // Fold an immediately following X widgets.js `<script>` (optionally separated by
-                // one blank line) into the same block so the pasted embed stays atomic.
-                if self.i < self.views.len() {
+                // Fold an immediately following provider-matched companion `<script>` (optionally
+                // separated by one blank line) into the same block so the pasted embed stays
+                // atomic, unless the closing line already carried a trailing script/text.
+                if close_trailing_empty && self.i < self.views.len() {
                     let next = self.views[self.i];
-                    if crate::xembed::is_x_widgets_script_line(self.src.text(&next)) {
+                    if is_atomic_embed_companion_script(embed_kind, self.src.text(&next)) {
                         self.node(idx).own.push(OwnLine {
                             view: next,
                             start: 0,
@@ -1519,7 +1556,8 @@ impl<'p, 's> ContainerParser<'p, 's> {
                         self.i += 1;
                     } else if is_blank(self.src.masked(&next))
                         && self.i + 1 < self.views.len()
-                        && crate::xembed::is_x_widgets_script_line(
+                        && is_atomic_embed_companion_script(
+                            embed_kind,
                             self.src.text(&self.views[self.i + 1]),
                         )
                     {

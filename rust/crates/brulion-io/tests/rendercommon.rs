@@ -150,6 +150,24 @@ fn small_tests() {
         "https://www.loom.com/share/e5b8c04bca094dd8a5507925ab887002"
     ));
     assert!(is_web_picture_target("https://vimeo.com/logo.png"));
+    assert!(!is_web_picture_target(
+        "https://bsky.app/profile/jay.bsky.team/post/3l6oveex3ii2l"
+    ));
+    assert!(!is_web_picture_target(
+        "https://www.reddit.com/r/rust/comments/1abc2de/rust_2024/"
+    ));
+    assert!(!is_web_picture_target(
+        "https://old.reddit.com/r/rust/comments/1abc2de/"
+    ));
+    assert!(!is_web_picture_target("https://codepen.io/jan/pen/PoZgQWE"));
+    assert!(!is_web_picture_target(
+        "https://www.figma.com/design/LKQ4FJ4bTnCSjedbRpk931/Nocny-2"
+    ));
+    assert!(!is_web_picture_target(
+        "https://embed.figma.com/design/LKQ4FJ4bTnCSjedbRpk931?embed-host=share"
+    ));
+    assert!(is_web_picture_target("https://bsky.app/logo.png"));
+    assert!(is_web_picture_target("https://www.figma.com/logo.png"));
     assert_eq!(media_kind("a/b.PNG"), MediaKind::Image);
     assert_eq!(media_kind("a.mp3"), MediaKind::Audio);
     assert_eq!(media_kind("a.mp4"), MediaKind::Video);
