@@ -1127,21 +1127,194 @@ class BrulionMobileController(
         state = state.copy(drawingStrokes = emptyList(), drawingSavedNotice = "")
     }
 
-    fun saveDrawingToVault(name: String = "Szkic.excalidraw") {
-        val strokeJson = state.drawingStrokes.joinToString(",") { s ->
-            val pts = s.points.joinToString(",") { "{\"x\":${it.x},\"y\":${it.y}}" }
-            "{\"id\":${s.id},\"tool\":\"${s.tool.id}\",\"color\":${s.colorArgb},\"points\":[$pts]}"
+    private data class DrawingSavePayload(
+        val json: String,
+        val strokeCount: Int,
+    )
+
+    private fun appendJsonDouble(out: StringBuilder, raw: Double): Boolean {
+        if (!raw.isFinite() || kotlin.math.abs(raw) > 1_000_000.0) return false
+        val scaled = kotlin.math.round(raw * 1_000_000.0).toLong()
+        if (scaled == 0L) {
+            out.append('0')
+            return true
         }
-        val payload = "{\"path\":\"${escapeJson(name)}\",\"elements\":[$strokeJson]}"
-        val rep = engine.callRpc("drawing.save", payload)
-        state = state.copy(
-            drawingSavedNotice = if (rep.ok) {
-                "${BrulionMobileI18n.t(state.locale, "editor.saved")}: $name (${state.drawingStrokes.size})"
-            } else {
-                rep.error.ifBlank { rep.json }
-            },
+        val absScaled = if (scaled < 0L) {
+            out.append('-')
+            -scaled
+        } else {
+            scaled
+        }
+        val intPart = absScaled / 1_000_000L
+        val fracPart = (absScaled % 1_000_000L).toInt()
+        out.append(intPart)
+        if (fracPart != 0) {
+            val frac = fracPart.toString().padStart(6, '0').trimEnd('0')
+            out.append('.')
+            out.append(frac)
+        }
+        return true
+    }
+
+    private fun formatRgbHex(argb: Long): String {
+        val r = ((argb ushr 16) and 0xFFL).toInt()
+        val g = ((argb ushr 8) and 0xFFL).toInt()
+        val b = (argb and 0xFFL).toInt()
+        val digits = "0123456789abcdef"
+        return buildString(7) {
+            append('#')
+            append(digits[r ushr 4])
+            append(digits[r and 0x0F])
+            append(digits[g ushr 4])
+            append(digits[g and 0x0F])
+            append(digits[b ushr 4])
+            append(digits[b and 0x0F])
+        }
+    }
+
+    private fun buildDrawingSavePayload(
+        path: String,
+        strokes: List<DrawingStroke>,
+        darkTheme: Boolean,
+    ): Pair<DrawingSavePayload?, String> {
+        if (path.isBlank()) {
+            return null to "Could not save drawing: path must not be empty."
+        }
+        if (strokes.size > 10_000) {
+            return null to "Could not save drawing: stroke limit exceeded."
+        }
+        val background = if (darkTheme) "#141417" else "#fcfcff"
+        val out = StringBuilder(256 + strokes.size * 128)
+        out.append("{\"path\":\"")
+        out.append(escapeJson(path))
+        out.append("\",\"doc\":{\"version\":1,\"background\":\"")
+        out.append(background)
+        out.append("\",\"elements\":[")
+
+        var emitted = 0
+        for ((idx, stroke) in strokes.withIndex()) {
+            if (stroke.points.isEmpty()) continue
+            val strokeNum = idx + 1
+            val strokeWidth = stroke.tool.strokeWidthPx.toDouble()
+            if (!strokeWidth.isFinite() || strokeWidth <= 0.0 || strokeWidth > 200.0) {
+                return null to "Could not save drawing: stroke $strokeNum has invalid width."
+            }
+            val p0 = stroke.points[0]
+            if (!p0.x.isFinite() || !p0.y.isFinite()) {
+                return null to "Could not save drawing: stroke $strokeNum has non-finite point."
+            }
+            var minX = p0.x.toDouble()
+            var minY = p0.y.toDouble()
+            var maxX = minX
+            var maxY = minY
+            for (k in 1 until stroke.points.size) {
+                val pt = stroke.points[k]
+                if (!pt.x.isFinite() || !pt.y.isFinite()) {
+                    return null to "Could not save drawing: stroke $strokeNum has non-finite point."
+                }
+                val px = pt.x.toDouble()
+                val py = pt.y.toDouble()
+                if (px < minX) minX = px
+                if (py < minY) minY = py
+                if (px > maxX) maxX = px
+                if (py > maxY) maxY = py
+            }
+            val width = maxX - minX
+            val height = maxY - minY
+            if (!width.isFinite() || !height.isFinite() || width < 0.0 || height < 0.0) {
+                return null to "Could not save drawing: stroke $strokeNum has invalid bounds."
+            }
+
+            if (emitted > 0) out.append(',')
+            emitted++
+            out.append("{\"id\":\"stroke-")
+            out.append(emitted)
+            out.append("\",\"type\":\"freedraw\",\"x\":")
+            if (!appendJsonDouble(out, minX)) {
+                return null to "Could not save drawing: stroke $strokeNum x out of bounds."
+            }
+            out.append(",\"y\":")
+            if (!appendJsonDouble(out, minY)) {
+                return null to "Could not save drawing: stroke $strokeNum y out of bounds."
+            }
+            out.append(",\"width\":")
+            if (!appendJsonDouble(out, width)) {
+                return null to "Could not save drawing: stroke $strokeNum width out of bounds."
+            }
+            out.append(",\"height\":")
+            if (!appendJsonDouble(out, height)) {
+                return null to "Could not save drawing: stroke $strokeNum height out of bounds."
+            }
+            out.append(",\"strokeColor\":\"")
+            out.append(formatRgbHex(stroke.colorArgb))
+            out.append("\",\"backgroundColor\":\"transparent\",\"strokeWidth\":")
+            if (!appendJsonDouble(out, strokeWidth)) {
+                return null to "Could not save drawing: stroke $strokeNum width invalid."
+            }
+            out.append(",\"opacity\":100,\"points\":[")
+            for (k in stroke.points.indices) {
+                if (k > 0) out.append(',')
+                val pt = stroke.points[k]
+                out.append("{\"x\":")
+                if (!appendJsonDouble(out, pt.x.toDouble() - minX)) {
+                    return null to "Could not save drawing: stroke $strokeNum point x out of bounds."
+                }
+                out.append(",\"y\":")
+                if (!appendJsonDouble(out, pt.y.toDouble() - minY)) {
+                    return null to "Could not save drawing: stroke $strokeNum point y out of bounds."
+                }
+                out.append(",\"pressure\":0.5}")
+            }
+            out.append("]}")
+        }
+        out.append("]}}")
+        return DrawingSavePayload(json = out.toString(), strokeCount = emitted) to ""
+    }
+
+    fun saveDrawingToVault(name: String = "Szkic.drawing.json") {
+        val (payload, buildError) = buildDrawingSavePayload(
+            path = name,
+            strokes = state.drawingStrokes,
+            darkTheme = state.darkTheme,
         )
-        if (rep.ok) refreshAll()
+        if (payload == null) {
+            state = state.copy(drawingSavedNotice = buildError)
+            return
+        }
+
+        val rep = engine.callRpc("drawing.save", payload.json)
+        val errorField = extractJsonStringField(rep.json, "error")
+        val errorCode = extractJsonStringField(rep.json, "code")
+        val errorMessage = extractJsonStringField(rep.json, "message")
+        val okField = extractJsonBooleanField(rep.json, "ok")
+        val hasLogicalError = errorField != null ||
+            okField == false ||
+            (errorCode != null && errorMessage != null)
+        val reportedCount = if (rep.ok && !hasLogicalError) {
+            extractJsonLongField(rep.json, "element_count")
+        } else {
+            null
+        }
+        val savedOk = rep.ok &&
+            rep.json.isNotBlank() &&
+            !hasLogicalError &&
+            reportedCount == payload.strokeCount.toLong()
+
+        val notice = when {
+            savedOk -> {
+                val savedPath = extractJsonStringField(rep.json, "path") ?: name
+                "${BrulionMobileI18n.t(state.locale, "editor.saved")}: $savedPath (${payload.strokeCount})"
+            }
+            rep.ok && !hasLogicalError && reportedCount != null -> {
+                "Could not save drawing: saved $reportedCount of ${payload.strokeCount} stroke(s)."
+            }
+            errorCode != null && errorMessage != null -> "$errorCode: $errorMessage"
+            errorField != null -> errorField
+            errorMessage != null -> errorMessage
+            else -> rep.error.ifBlank { rep.json.ifBlank { "Could not save drawing." } }
+        }
+        state = state.copy(drawingSavedNotice = notice)
+        if (savedOk) refreshAll()
     }
 
     fun runScanRuntimeCheck() {
