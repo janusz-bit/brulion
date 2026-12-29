@@ -1,40 +1,129 @@
+import Foundation
 import SwiftUI
 
-/// Calendar range & due reminders view (`calendar`).
+/// Calendar range & due entries view (`calendar`).
 struct CalendarView: View {
     @ObservedObject var viewModel: BrulionViewModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(spacing: 10) {
                 Text(viewModel.a11y(.calendarHeader))
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(viewModel.palette.fg)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
+                TextField("Start", text: $viewModel.calendarStartDate)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled(true)
+                    .frame(maxWidth: 120)
+                    .accessibilityLabel(viewModel.a11y(.calendarStartField))
+                    .accessibilityIdentifier("calendar.startField")
+                TextField("End", text: $viewModel.calendarEndDate)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled(true)
+                    .frame(maxWidth: 120)
+                    .accessibilityLabel(viewModel.a11y(.calendarEndField))
+                    .accessibilityIdentifier("calendar.endField")
                 Button("Refresh") { viewModel.loadDestinationData(.calendar) }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
                     .accessibilityLabel(viewModel.a11y(.calendarRefreshButton))
                     .accessibilityIdentifier("calendar.refreshButton")
             }
+
             ScrollView {
-                Text(viewModel.calendarJson)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(viewModel.palette.fg)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
+                if let err = viewModel.calendarError {
+                    BrulionDomainStatusCard(
+                        icon: "exclamationmark.triangle",
+                        message: err,
+                        isError: true,
+                        palette: viewModel.palette
+                    )
+                } else if viewModel.calendarItems.isEmpty {
+                    BrulionDomainStatusCard(
+                        icon: "calendar",
+                        message: viewModel.a11y(.emptyStateNoItems),
+                        isError: false,
+                        palette: viewModel.palette
+                    )
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(viewModel.calendarItems) { item in
+                            Button {
+                                if item.kind == "journal" && !item.date.isEmpty {
+                                    viewModel.openTodayJournal(date: item.date)
+                                } else if !item.path.isEmpty {
+                                    viewModel.openNote(path: item.path)
+                                }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: calendarIcon(for: item.kind))
+                                        .foregroundStyle(calendarTint(for: item.kind))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.title.isEmpty ? item.path : item.title)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(viewModel.palette.fg)
+                                        Text(item.path)
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(viewModel.palette.fgFaint)
+                                    }
+                                    Spacer()
+                                    Text(item.date)
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(viewModel.palette.fgMuted)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(viewModel.palette.bgElevated)
+                                        .clipShape(Capsule())
+                                }
+                                .padding(12)
+                                .background(viewModel.palette.bgPane)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(.plain)
+                            .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                            .accessibilityLabel("\(item.date) \(item.kind): \(item.title)")
+                            .accessibilityIdentifier("calendar.item.\(item.id)")
+                        }
+                    }
+                }
             }
             .accessibilityLabel(viewModel.a11y(.calendarData))
-            .accessibilityIdentifier("calendar.json")
+            .accessibilityIdentifier("calendar.list")
         }
         .padding(16)
         .background(viewModel.palette.bg)
     }
+
+    private func calendarIcon(for kind: String) -> String {
+        switch kind.lowercased() {
+        case "journal": return "book.closed"
+        case "task": return "checkmark.circle"
+        case "alarm": return "alarm"
+        default: return "bell"
+        }
+    }
+
+    private func calendarTint(for kind: String) -> Color {
+        switch kind.lowercased() {
+        case "journal": return viewModel.palette.accent
+        case "task": return viewModel.palette.info
+        case "alarm": return viewModel.palette.danger
+        default: return viewModel.palette.warning
+        }
+    }
 }
 
-/// Task management workspace (`tasks`).
+/// Interactive task management workspace (`tasks`) wired directly to `tasks.toggle` & `tasks.add`.
 struct TasksView: View {
     @ObservedObject var viewModel: BrulionViewModel
+
+    private var filteredTasks: [TaskItem] {
+        if viewModel.showCompletedTasks {
+            return viewModel.tasks
+        }
+        return viewModel.tasks.filter { !$0.isDone }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -51,29 +140,112 @@ struct TasksView: View {
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
                     .accessibilityLabel(viewModel.a11y(.tasksAddButton))
                     .accessibilityIdentifier("tasks.addButton")
-                Button("Toggle Sample") { viewModel.toggleTask() }
+                Toggle(viewModel.a11y(.filterAll), isOn: $viewModel.showCompletedTasks)
+                    .toggleStyle(.button)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel(viewModel.a11y(.tasksToggleButton))
-                    .accessibilityIdentifier("tasks.toggleButton")
+                    .accessibilityLabel(viewModel.a11y(.filterAll))
+                    .accessibilityValue(viewModel.showCompletedTasks ? viewModel.a11y(.stateOn) : viewModel.a11y(.stateOff))
+                    .accessibilityIdentifier("tasks.filterCompletedToggle")
             }
+
             ScrollView {
-                Text(viewModel.tasksJson)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(viewModel.palette.fg)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
+                if let err = viewModel.tasksError {
+                    BrulionDomainStatusCard(
+                        icon: "exclamationmark.triangle",
+                        message: err,
+                        isError: true,
+                        palette: viewModel.palette
+                    )
+                } else if filteredTasks.isEmpty {
+                    BrulionDomainStatusCard(
+                        icon: "checkmark.circle",
+                        message: viewModel.a11y(.emptyStateNoItems),
+                        isError: false,
+                        palette: viewModel.palette
+                    )
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(filteredTasks) { task in
+                            TaskRowCard(
+                                task: task,
+                                viewModel: viewModel
+                            )
+                        }
+                    }
+                }
             }
             .accessibilityLabel(viewModel.a11y(.tasksList))
-            .accessibilityIdentifier("tasks.json")
+            .accessibilityIdentifier("tasks.list")
         }
         .padding(16)
         .background(viewModel.palette.bg)
     }
 }
 
-/// FSRS flashcards review workspace (`flashcards`).
+private struct TaskRowCard: View {
+    let task: TaskItem
+    @ObservedObject var viewModel: BrulionViewModel
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button {
+                viewModel.toggleTask(pageId: task.path, lineIdx: task.lineIdx)
+            } label: {
+                Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(task.isDone ? viewModel.palette.success : viewModel.palette.accent)
+                    .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(viewModel.a11y(.tasksToggleItem)): \(task.text)")
+            .accessibilityValue(task.isDone ? viewModel.a11y(.stateOn) : viewModel.a11y(.stateOff))
+            .accessibilityIdentifier("tasks.toggle.\(task.id)")
+
+            Button {
+                viewModel.openNote(path: task.path)
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(task.text)
+                        .font(.body)
+                        .strikethrough(task.isDone)
+                        .foregroundStyle(task.isDone ? viewModel.palette.fgMuted : viewModel.palette.fg)
+                    HStack(spacing: 8) {
+                        Text("\(task.path):\(task.lineIdx + 1)")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(viewModel.palette.fgFaint)
+                        if task.priority != "None" && !task.priority.isEmpty {
+                            Text(task.priority)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(viewModel.palette.warning)
+                        }
+                        if let due = task.dueDate {
+                            Text(due)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(viewModel.palette.accent)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(viewModel.palette.accent.opacity(0.14))
+                                .clipShape(Capsule())
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(viewModel.a11y(.openNoteAction)): \(task.path)")
+            .accessibilityIdentifier("tasks.open.\(task.id)")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(viewModel.palette.bgPane)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+/// Interactive FSRS flashcards review workspace (`flashcards`).
 struct FlashcardsView: View {
     @ObservedObject var viewModel: BrulionViewModel
+    @State private var showAnswer: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -83,33 +255,124 @@ struct FlashcardsView: View {
                     .foregroundStyle(viewModel.palette.fg)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("Load Due") { viewModel.loadDestinationData(.flashcards) }
-                    .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel(viewModel.a11y(.flashcardsLoadDueButton))
-                    .accessibilityIdentifier("flashcards.refreshButton")
-            }
-            ScrollView {
-                Text(viewModel.flashcardsJson)
+                Text("\(viewModel.dueFlashcards.count)")
                     .font(.caption.monospaced())
-                    .foregroundStyle(viewModel.palette.fg)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
+                    .foregroundStyle(viewModel.palette.accent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(viewModel.palette.bgElevated)
+                    .clipShape(Capsule())
+                Button("Load Due") {
+                    showAnswer = false
+                    viewModel.loadDestinationData(.flashcards)
+                }
+                .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityLabel(viewModel.a11y(.flashcardsLoadDueButton))
+                .accessibilityIdentifier("flashcards.refreshButton")
+            }
+
+            ScrollView {
+                if let err = viewModel.flashcardsError {
+                    BrulionDomainStatusCard(
+                        icon: "exclamationmark.triangle",
+                        message: err,
+                        isError: true,
+                        palette: viewModel.palette
+                    )
+                } else if let current = viewModel.dueFlashcards.first {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(spacing: 8) {
+                            Text(current.deck)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(viewModel.palette.agent)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(viewModel.palette.agent.opacity(0.14))
+                                .clipShape(Capsule())
+                            Text(current.state)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(viewModel.palette.fgMuted)
+                            Spacer()
+                            if !current.path.isEmpty {
+                                Button(current.path) {
+                                    viewModel.openNote(path: current.path)
+                                }
+                                .buttonStyle(.borderless)
+                                .font(.caption.monospaced())
+                                .accessibilityLabel("\(viewModel.a11y(.openNoteAction)): \(current.path)")
+                                .accessibilityIdentifier("flashcards.openSource")
+                            }
+                        }
+
+                        Text(current.question)
+                            .font(.title3.weight(.medium))
+                            .foregroundStyle(viewModel.palette.fg)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if showAnswer {
+                            Divider()
+                            Text(current.answer)
+                                .font(.body)
+                                .foregroundStyle(viewModel.palette.success)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .accessibilityIdentifier("flashcards.answerText")
+
+                            HStack(spacing: 8) {
+                                gradeButton(title: viewModel.a11y(.flashcardsGradeAgain), grade: "Again", tint: viewModel.palette.danger, cardId: current.id)
+                                gradeButton(title: viewModel.a11y(.flashcardsGradeHard), grade: "Hard", tint: viewModel.palette.warning, cardId: current.id)
+                                gradeButton(title: viewModel.a11y(.flashcardsGradeGood), grade: "Good", tint: viewModel.palette.accent, cardId: current.id)
+                                gradeButton(title: viewModel.a11y(.flashcardsGradeEasy), grade: "Easy", tint: viewModel.palette.success, cardId: current.id)
+                            }
+                        } else {
+                            Button(viewModel.a11y(.flashcardsRevealAnswer)) {
+                                showAnswer = true
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(viewModel.palette.accent)
+                            .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                            .accessibilityLabel(viewModel.a11y(.flashcardsRevealAnswer))
+                            .accessibilityIdentifier("flashcards.revealButton")
+                        }
+                    }
+                    .padding(16)
+                    .background(viewModel.palette.bgPane)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                } else {
+                    BrulionDomainStatusCard(
+                        icon: "rectangle.on.rectangle",
+                        message: viewModel.a11y(.emptyStateNoItems),
+                        isError: false,
+                        palette: viewModel.palette
+                    )
+                }
             }
             .accessibilityLabel(viewModel.a11y(.flashcardsList))
-            .accessibilityIdentifier("flashcards.json")
+            .accessibilityIdentifier("flashcards.list")
         }
         .padding(16)
         .background(viewModel.palette.bg)
     }
+
+    private func gradeButton(title: String, grade: String, tint: Color, cardId: String) -> some View {
+        Button(title) {
+            showAnswer = false
+            viewModel.reviewFlashcard(cardId: cardId, grade: grade)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(tint)
+        .frame(maxWidth: .infinity, minHeight: BrulionLayoutMetrics.minTouchTarget)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("flashcards.grade.\(grade.lowercased())")
+    }
 }
 
-/// Habit tracker view (`habits`).
+/// Interactive habit tracker view (`habits`).
 struct HabitsView: View {
     @ObservedObject var viewModel: BrulionViewModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(spacing: 10) {
                 Text(viewModel.a11y(.habitsHeader))
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(viewModel.palette.fg)
@@ -120,22 +383,81 @@ struct HabitsView: View {
                     .accessibilityLabel(viewModel.a11y(.habitsRefreshButton))
                     .accessibilityIdentifier("habits.refreshButton")
             }
+
+            HStack(spacing: 10) {
+                TextField("New habit...", text: $viewModel.newHabitName)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { viewModel.createHabit() }
+                    .accessibilityLabel(viewModel.a11y(.habitsNewNameField))
+                    .accessibilityHint(viewModel.a11y(.hintEditorIme))
+                    .accessibilityIdentifier("habits.newNameField")
+                Button(viewModel.a11y(.habitsAddButton)) { viewModel.createHabit() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(viewModel.palette.accent)
+                    .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.habitsAddButton))
+                    .accessibilityIdentifier("habits.addButton")
+            }
+
             ScrollView {
-                Text(viewModel.habitsJson)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(viewModel.palette.fg)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
+                if let err = viewModel.habitsError {
+                    BrulionDomainStatusCard(
+                        icon: "exclamationmark.triangle",
+                        message: err,
+                        isError: true,
+                        palette: viewModel.palette
+                    )
+                } else if viewModel.habits.isEmpty {
+                    BrulionDomainStatusCard(
+                        icon: "flame",
+                        message: viewModel.a11y(.emptyStateNoItems),
+                        isError: false,
+                        palette: viewModel.palette
+                    )
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(viewModel.habits) { habit in
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(habit.name)
+                                        .font(.headline)
+                                        .foregroundStyle(viewModel.palette.fg)
+                                    Text("\(habit.schedule) · \(habit.totalChecks) total · best \(habit.longestStreak)")
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(viewModel.palette.fgMuted)
+                                }
+                                Spacer()
+                                Label("\(habit.currentStreak)", systemImage: "flame.fill")
+                                    .font(.subheadline.monospaced().weight(.semibold))
+                                    .foregroundStyle(habit.currentStreak > 0 ? viewModel.palette.accent : viewModel.palette.fgFaint)
+                                Button {
+                                    viewModel.toggleHabit(name: habit.name)
+                                } label: {
+                                    Image(systemName: habit.currentStreak > 0 ? "checkmark.circle.fill" : "circle")
+                                        .font(.title3)
+                                        .foregroundStyle(habit.currentStreak > 0 ? viewModel.palette.success : viewModel.palette.accent)
+                                        .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("\(viewModel.a11y(.habitsToggleTodayButton)): \(habit.name)")
+                                .accessibilityIdentifier("habits.toggle.\(habit.name)")
+                            }
+                            .padding(12)
+                            .background(viewModel.palette.bgPane)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                        }
+                    }
+                }
             }
             .accessibilityLabel(viewModel.a11y(.habitsData))
-            .accessibilityIdentifier("habits.json")
+            .accessibilityIdentifier("habits.list")
         }
         .padding(16)
         .background(viewModel.palette.bg)
     }
 }
 
-/// Gym & strength log view (`gym`).
+/// Interactive gym & strength log view (`gym`).
 struct GymView: View {
     @ObservedObject var viewModel: BrulionViewModel
 
@@ -152,22 +474,141 @@ struct GymView: View {
                     .accessibilityLabel(viewModel.a11y(.gymRefreshButton))
                     .accessibilityIdentifier("gym.refreshButton")
             }
+
+            gymSetForm
+
             ScrollView {
-                Text(viewModel.gymJson)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(viewModel.palette.fg)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
+                if let err = viewModel.gymError {
+                    BrulionDomainStatusCard(
+                        icon: "exclamationmark.triangle",
+                        message: err,
+                        isError: true,
+                        palette: viewModel.palette
+                    )
+                } else {
+                    VStack(alignment: .leading, spacing: 12) {
+                        gymMetricsRow
+                        gymRecordsSection
+                        gymVolumeSection
+                    }
+                }
             }
             .accessibilityLabel(viewModel.a11y(.gymData))
-            .accessibilityIdentifier("gym.json")
+            .accessibilityIdentifier("gym.summary")
         }
         .padding(16)
         .background(viewModel.palette.bg)
     }
+
+    private var gymSetForm: some View {
+        HStack(spacing: 8) {
+            TextField("Exercise...", text: $viewModel.gymExerciseInput)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityLabel(viewModel.a11y(.gymExerciseField))
+                .accessibilityIdentifier("gym.exerciseField")
+            TextField("kg", text: $viewModel.gymWeightInput)
+                .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: 68)
+                .accessibilityLabel(viewModel.a11y(.gymWeightField))
+                .accessibilityIdentifier("gym.weightField")
+            TextField("Sets", text: $viewModel.gymSetsInput)
+                .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: 52)
+                .accessibilityLabel(viewModel.a11y(.gymSetsField))
+                .accessibilityIdentifier("gym.setsField")
+            TextField("Reps", text: $viewModel.gymRepsInput)
+                .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: 52)
+                .accessibilityLabel(viewModel.a11y(.gymRepsField))
+                .accessibilityIdentifier("gym.repsField")
+            Button(viewModel.a11y(.gymLogSetButton)) { viewModel.logGymSet() }
+                .buttonStyle(.borderedProminent)
+                .tint(viewModel.palette.accent)
+                .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityLabel(viewModel.a11y(.gymLogSetButton))
+                .accessibilityIdentifier("gym.logSetButton")
+        }
+    }
+
+    private var gymMetricsRow: some View {
+        HStack(spacing: 10) {
+            metricTile(title: "Sessions", value: "\(viewModel.gymSummary.sessionCount)")
+            metricTile(title: "Tonnage", value: String(format: "%.0f kg", viewModel.gymSummary.totalTonnageKg))
+            if let latest = viewModel.gymSummary.latestWeightKg {
+                metricTile(title: "Bodyweight", value: String(format: "%.1f kg", latest))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var gymRecordsSection: some View {
+        if !viewModel.gymSummary.personalRecords.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Personal Records")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(viewModel.palette.fgMuted)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(viewModel.gymSummary.personalRecords) { pr in
+                    HStack {
+                        Text(pr.exerciseName)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(viewModel.palette.fg)
+                        Spacer()
+                        Text(String(format: "%.1f kg · e1RM %.1f kg", pr.maxWeightKg, pr.maxE1rmKg))
+                            .font(.caption.monospaced())
+                            .foregroundStyle(viewModel.palette.accent)
+                    }
+                    .padding(10)
+                    .background(viewModel.palette.bgPane)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var gymVolumeSection: some View {
+        if !viewModel.gymSummary.muscleVolume.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Weekly Muscle Volume")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(viewModel.palette.fgMuted)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(viewModel.gymSummary.muscleVolume) { vol in
+                    HStack {
+                        Text("\(vol.muscle) (\(vol.weekLabel))")
+                            .font(.subheadline)
+                            .foregroundStyle(viewModel.palette.fg)
+                        Spacer()
+                        Text(String(format: "%.1f sets · %.0f kg", vol.effectiveSets, vol.tonnageKg))
+                            .font(.caption.monospaced())
+                            .foregroundStyle(viewModel.palette.fgMuted)
+                    }
+                    .padding(10)
+                    .background(viewModel.palette.bgPane)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+            }
+        }
+    }
+
+    private func metricTile(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(viewModel.palette.fgMuted)
+            Text(value)
+                .font(.title3.monospaced().weight(.semibold))
+                .foregroundStyle(viewModel.palette.fg)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(viewModel.palette.bgPane)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
 }
 
-/// Spatial canvas view (`canvas`) with shortcut into `DrawingBoard`.
+/// Interactive spatial canvas view (`canvas`) with live board rendering and `DrawingBoard` shortcut.
 struct CanvasView: View {
     @ObservedObject var viewModel: BrulionViewModel
 
@@ -191,22 +632,123 @@ struct CanvasView: View {
                     .accessibilityLabel(viewModel.a11y(.canvasRefreshButton))
                     .accessibilityIdentifier("canvas.refreshButton")
             }
-            ScrollView {
-                Text(viewModel.canvasJson)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(viewModel.palette.fg)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
+
+            if let err = viewModel.canvasError {
+                BrulionDomainStatusCard(icon: "exclamationmark.triangle", message: err, isError: true, palette: viewModel.palette)
+            } else if viewModel.canvasFiles.isEmpty {
+                BrulionDomainStatusCard(icon: "scribble.variable", message: viewModel.a11y(.emptyStateNoItems), isError: false, palette: viewModel.palette)
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(viewModel.canvasFiles) { file in
+                            let selected = viewModel.selectedCanvasPath == file.path
+                            Button(file.name) {
+                                viewModel.selectCanvas(path: file.path)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(selected ? viewModel.palette.accent : viewModel.palette.fgMuted)
+                            .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                            .accessibilityLabel(file.name)
+                            .accessibilityAddTraits(selected ? [.isSelected] : [])
+                            .accessibilityIdentifier("canvas.board.\(file.path)")
+                        }
+                    }
+                }
+                .accessibilityLabel(viewModel.a11y(.canvasList))
+                .accessibilityIdentifier("canvas.list")
+
+                if let doc = viewModel.activeCanvasDocument {
+                    CanvasBoardPreview(doc: doc, palette: viewModel.palette)
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 6) {
+                            ForEach(doc.nodes) { node in
+                                HStack(spacing: 8) {
+                                    Text(node.kind)
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(viewModel.palette.info)
+                                    Text(node.displayTitle)
+                                        .font(.subheadline)
+                                        .foregroundStyle(viewModel.palette.fg)
+                                        .lineLimit(2)
+                                    Spacer()
+                                    if !node.file.isEmpty {
+                                        Button(viewModel.a11y(.openNoteAction)) {
+                                            viewModel.openNote(path: node.file)
+                                        }
+                                        .buttonStyle(.borderless)
+                                        .accessibilityLabel("\(viewModel.a11y(.openNoteAction)): \(node.file)")
+                                    }
+                                }
+                                .padding(8)
+                                .background(viewModel.palette.bgPane)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                            }
+                        }
+                    }
+                } else if let docErr = viewModel.activeCanvasError {
+                    BrulionDomainStatusCard(icon: "exclamationmark.triangle", message: docErr, isError: true, palette: viewModel.palette)
+                }
             }
-            .accessibilityLabel(viewModel.a11y(.canvasList))
-            .accessibilityIdentifier("canvas.json")
         }
         .padding(16)
         .background(viewModel.palette.bg)
     }
 }
 
-/// Structured database/table view (`bases`).
+private struct CanvasBoardPreview: View {
+    let doc: CanvasDocumentData
+    let palette: BrulionPalette
+
+    var body: some View {
+        Canvas { context, size in
+            guard !doc.nodes.isEmpty else { return }
+            let minX = doc.nodes.map(\.x).min() ?? 0
+            let minY = doc.nodes.map(\.y).min() ?? 0
+            let maxX = doc.nodes.map { $0.x + $0.width }.max() ?? 100
+            let maxY = doc.nodes.map { $0.y + $0.height }.max() ?? 100
+            let spanX = max(1, maxX - minX)
+            let spanY = max(1, maxY - minY)
+            let pad: CGFloat = 16
+            let scale = min((size.width - pad * 2) / CGFloat(spanX), (size.height - pad * 2) / CGFloat(spanY))
+
+            var centers: [String: CGPoint] = [:]
+            for node in doc.nodes {
+                let rx = pad + CGFloat(node.x - minX) * scale
+                let ry = pad + CGFloat(node.y - minY) * scale
+                let rw = max(18, CGFloat(node.width) * scale)
+                let rh = max(14, CGFloat(node.height) * scale)
+                centers[node.id] = CGPoint(x: rx + rw / 2, y: ry + rh / 2)
+            }
+
+            for edge in doc.edges {
+                if let p1 = centers[edge.fromNode], let p2 = centers[edge.toNode] {
+                    var line = Path()
+                    line.move(to: p1)
+                    line.addLine(to: p2)
+                    context.stroke(line, with: .color(palette.border), lineWidth: 1.5)
+                }
+            }
+
+            for node in doc.nodes {
+                let rx = pad + CGFloat(node.x - minX) * scale
+                let ry = pad + CGFloat(node.y - minY) * scale
+                let rw = max(18, CGFloat(node.width) * scale)
+                let rh = max(14, CGFloat(node.height) * scale)
+                let rect = CGRect(x: rx, y: ry, width: rw, height: rh)
+                let rounded = Path(roundedRect: rect, cornerRadius: 6)
+                context.fill(rounded, with: .color(palette.bgElevated))
+                context.stroke(rounded, with: .color(palette.accent), lineWidth: 1)
+            }
+        }
+        .frame(height: 180)
+        .background(palette.bgPane)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .accessibilityLabel("\(doc.path) (\(doc.nodes.count) nodes, \(doc.edges.count) edges)")
+        .accessibilityIdentifier("canvas.boardPreview")
+    }
+}
+
+/// Interactive structured database/table view (`bases`).
 struct BasesView: View {
     @ObservedObject var viewModel: BrulionViewModel
 
@@ -223,22 +765,105 @@ struct BasesView: View {
                     .accessibilityLabel(viewModel.a11y(.basesRefreshButton))
                     .accessibilityIdentifier("bases.refreshButton")
             }
-            ScrollView {
-                Text(viewModel.basesJson)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(viewModel.palette.fg)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
+
+            if let err = viewModel.basesError {
+                BrulionDomainStatusCard(icon: "exclamationmark.triangle", message: err, isError: true, palette: viewModel.palette)
+            } else if viewModel.baseFiles.isEmpty {
+                BrulionDomainStatusCard(icon: "tablecells", message: viewModel.a11y(.emptyStateNoItems), isError: false, palette: viewModel.palette)
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(viewModel.baseFiles) { file in
+                            let selected = viewModel.selectedBasePath == file.path
+                            Button(file.name) {
+                                viewModel.selectBase(path: file.path)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(selected ? viewModel.palette.accent : viewModel.palette.fgMuted)
+                            .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                            .accessibilityLabel(file.name)
+                            .accessibilityAddTraits(selected ? [.isSelected] : [])
+                            .accessibilityIdentifier("bases.file.\(file.path)")
+                        }
+                    }
+                }
+                .accessibilityLabel(viewModel.a11y(.basesList))
+                .accessibilityIdentifier("bases.list")
+
+                if let eval = viewModel.activeBaseResult {
+                    BaseTableResultView(eval: eval, viewModel: viewModel)
+                } else if let evalErr = viewModel.activeBaseError {
+                    BrulionDomainStatusCard(icon: "exclamationmark.triangle", message: evalErr, isError: true, palette: viewModel.palette)
+                }
             }
-            .accessibilityLabel(viewModel.a11y(.basesList))
-            .accessibilityIdentifier("bases.json")
         }
         .padding(16)
         .background(viewModel.palette.bg)
     }
 }
 
-/// Knowledge graph view (`graph`) with live SwiftUI `Canvas` topology preview.
+private struct BaseTableResultView: View {
+    let eval: BaseEvaluationData
+    @ObservedObject var viewModel: BrulionViewModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("\(eval.viewName) · \(eval.viewType)")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(viewModel.palette.fg)
+                Spacer()
+                Text("\(eval.totalMatched) rows")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(viewModel.palette.fgMuted)
+            }
+            if !eval.notice.isEmpty {
+                Text(eval.notice)
+                    .font(.caption)
+                    .foregroundStyle(viewModel.palette.warning)
+            }
+            ScrollView([.horizontal, .vertical]) {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 12) {
+                        ForEach(eval.columns) { col in
+                            Text(col.label)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(viewModel.palette.fgMuted)
+                                .frame(minWidth: 120, alignment: .leading)
+                        }
+                    }
+                    .padding(8)
+                    .background(viewModel.palette.bgElevated)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+
+                    ForEach(eval.rows) { row in
+                        Button {
+                            viewModel.openNote(path: row.path)
+                        } label: {
+                            HStack(spacing: 12) {
+                                ForEach(eval.columns) { col in
+                                    Text(row.valuesByColumn[col.id] ?? (col.id == "file.name" ? row.title : "—"))
+                                        .font(.subheadline)
+                                        .foregroundStyle(viewModel.palette.fg)
+                                        .lineLimit(1)
+                                        .frame(minWidth: 120, alignment: .leading)
+                                }
+                            }
+                            .padding(8)
+                            .background(viewModel.palette.bgPane)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(viewModel.a11y(.openNoteAction)): \(row.title)")
+                        .accessibilityIdentifier("bases.row.\(row.path)")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Interactive knowledge graph view (`graph`) rendering decoded nodes & edges with note selection.
 struct GraphView: View {
     @ObservedObject var viewModel: BrulionViewModel
 
@@ -250,56 +875,135 @@ struct GraphView: View {
                     .foregroundStyle(viewModel.palette.fg)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
+                Text("\(viewModel.graphData.nodes.count) nodes · \(viewModel.graphData.edges.count) edges")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(viewModel.palette.fgMuted)
                 Button("Refresh") { viewModel.loadDestinationData(.graph) }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
                     .accessibilityLabel(viewModel.a11y(.graphRefreshButton))
                     .accessibilityIdentifier("graph.refreshButton")
             }
-            Canvas { context, size in
-                let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                let radius = min(size.width, size.height) * 0.34
-                let nodeCount = 5
-                var nodes: [CGPoint] = [center]
-                for i in 0..<nodeCount {
-                    let angle = (Double(i) / Double(nodeCount)) * 2.0 * Double.pi
-                    nodes.append(
-                        CGPoint(
-                            x: center.x + CGFloat(cos(angle)) * radius,
-                            y: center.y + CGFloat(sin(angle)) * radius
-                        )
-                    )
-                }
-                for i in 1..<nodes.count {
-                    var edge = Path()
-                    edge.move(to: center)
-                    edge.addLine(to: nodes[i])
-                    context.stroke(edge, with: .color(viewModel.palette.border), lineWidth: 1.5)
-                }
-                for (idx, pt) in nodes.enumerated() {
-                    let rect = CGRect(x: pt.x - 8, y: pt.y - 8, width: 16, height: 16)
-                    context.fill(
-                        Path(ellipseIn: rect),
-                        with: .color(idx == 0 ? viewModel.palette.accent : viewModel.palette.info)
-                    )
-                }
-            }
-            .frame(height: 180)
-            .background(viewModel.palette.bgPane)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .accessibilityLabel(viewModel.a11y(.graphTopologyCanvas))
-            .accessibilityIdentifier("graph.canvas")
 
-            ScrollView {
-                Text(viewModel.graphJson)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(viewModel.palette.fg)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
+            if let err = viewModel.graphError {
+                BrulionDomainStatusCard(icon: "exclamationmark.triangle", message: err, isError: true, palette: viewModel.palette)
+            } else {
+                GraphTopologyCanvas(
+                    graph: viewModel.graphData,
+                    selectedNodeId: viewModel.selectedGraphNodeId ?? viewModel.activePageId,
+                    palette: viewModel.palette
+                )
+                .frame(height: 190)
+                .background(viewModel.palette.bgPane)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .accessibilityLabel(viewModel.a11y(.graphTopologyCanvas))
+                .accessibilityIdentifier("graph.canvas")
+
+                ScrollView {
+                    if viewModel.graphData.nodes.isEmpty {
+                        BrulionDomainStatusCard(
+                            icon: "point.3.connected.trianglepath.dotted",
+                            message: viewModel.a11y(.emptyStateNoItems),
+                            isError: false,
+                            palette: viewModel.palette
+                        )
+                    } else {
+                        LazyVStack(alignment: .leading, spacing: 6) {
+                            ForEach(viewModel.graphData.nodes) { node in
+                                let isSelected = viewModel.selectedGraphNodeId == node.id
+                                HStack(spacing: 10) {
+                                    Button {
+                                        viewModel.selectedGraphNodeId = node.id
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            Circle()
+                                                .fill(isSelected ? viewModel.palette.accent : viewModel.palette.info)
+                                                .frame(width: 10, height: 10)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(node.title)
+                                                    .font(.subheadline.weight(.medium))
+                                                    .foregroundStyle(viewModel.palette.fg)
+                                                Text(node.id)
+                                                    .font(.caption2.monospaced())
+                                                    .foregroundStyle(viewModel.palette.fgFaint)
+                                            }
+                                            Spacer()
+                                            Text("deg \(node.degree)")
+                                                .font(.caption2.monospaced())
+                                                .foregroundStyle(viewModel.palette.fgMuted)
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("\(node.title), degree \(node.degree)")
+                                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                                    .accessibilityIdentifier("graph.node.\(node.id)")
+
+                                    Button(viewModel.a11y(.openNoteAction)) {
+                                        viewModel.selectedGraphNodeId = node.id
+                                        viewModel.openNote(path: node.id)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                                    .accessibilityLabel("\(viewModel.a11y(.graphSelectedNodeOpen)): \(node.title)")
+                                    .accessibilityIdentifier("graph.open.\(node.id)")
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(viewModel.palette.bgPane)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                            }
+                        }
+                    }
+                }
+                .accessibilityLabel(viewModel.a11y(.graphData))
+                .accessibilityIdentifier("graph.nodesList")
             }
-            .accessibilityLabel(viewModel.a11y(.graphData))
-            .accessibilityIdentifier("graph.json")
         }
         .padding(16)
         .background(viewModel.palette.bg)
+    }
+}
+
+private struct GraphTopologyCanvas: View {
+    let graph: GraphDataModel
+    let selectedNodeId: String
+    let palette: BrulionPalette
+
+    var body: some View {
+        Canvas { context, size in
+            let nodes = graph.nodes
+            guard !nodes.isEmpty else { return }
+            let center = CGPoint(x: size.width / 2, y: size.height / 2)
+            let radius = min(size.width, size.height) * 0.36
+
+            var positions: [String: CGPoint] = [:]
+            for (idx, node) in nodes.enumerated() {
+                if nodes.count == 1 {
+                    positions[node.id] = center
+                } else {
+                    let angle = (Double(idx) / Double(nodes.count)) * 2.0 * Double.pi - Double.pi / 2.0
+                    positions[node.id] = CGPoint(
+                        x: center.x + CGFloat(cos(angle)) * radius,
+                        y: center.y + CGFloat(sin(angle)) * radius
+                    )
+                }
+            }
+
+            for edge in graph.edges {
+                if let p1 = positions[edge.source], let p2 = positions[edge.target] {
+                    var line = Path()
+                    line.move(to: p1)
+                    line.addLine(to: p2)
+                    context.stroke(line, with: .color(palette.border), lineWidth: 1.5)
+                }
+            }
+
+            for node in nodes {
+                guard let pt = positions[node.id] else { continue }
+                let r = CGFloat(min(14, 6 + node.degree))
+                let rect = CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)
+                let fill = node.id == selectedNodeId ? palette.accent : palette.info
+                context.fill(Path(ellipseIn: rect), with: .color(fill))
+            }
+        }
     }
 }

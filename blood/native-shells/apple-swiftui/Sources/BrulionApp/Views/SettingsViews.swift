@@ -87,9 +87,21 @@ struct SettingsView: View {
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
                     .accessibilityLabel(viewModel.a11y(.settingsResetVimButton))
                     .accessibilityIdentifier("settings.editor.resetVimButton")
-                Text(viewModel.vimOutputJson)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(viewModel.palette.fgMuted)
+                VStack(alignment: .leading, spacing: 6) {
+                    LabeledContent("Vim Mode", value: viewModel.vimStatus.mode)
+                    LabeledContent("Cursor", value: "L\(viewModel.vimStatus.cursorLine + 1):C\(viewModel.vimStatus.cursorCol + 1)")
+                    LabeledContent("Buffer Lines", value: "\(viewModel.vimStatus.lineCount)")
+                    if !viewModel.vimStatus.registerText.isEmpty {
+                        LabeledContent("Register", value: viewModel.vimStatus.registerText)
+                    }
+                    if !viewModel.vimStatus.commandOut.isEmpty {
+                        LabeledContent("Last Output", value: viewModel.vimStatus.commandOut)
+                    }
+                }
+                .padding(12)
+                .background(viewModel.palette.bgPane)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .accessibilityIdentifier("settings.editor.vimSummary")
 
             case .layout:
                 Toggle(
@@ -223,9 +235,17 @@ struct SettingsView: View {
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
                     .accessibilityLabel(viewModel.a11y(.settingsRefreshRemindersButton))
                     .accessibilityIdentifier("settings.reminders.refreshButton")
-                Text(viewModel.remindersStatusJson)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(viewModel.palette.fgMuted)
+                VStack(alignment: .leading, spacing: 6) {
+                    LabeledContent("Dismissed Reminders", value: "\(viewModel.remindersStatus.dismissedCount)")
+                    LabeledContent("CalDAV Events", value: "\(viewModel.remindersStatus.caldavEventCount)")
+                    if let msg = viewModel.remindersStatus.statusMessage, !msg.isEmpty {
+                        LabeledContent("Status", value: msg)
+                    }
+                }
+                .padding(12)
+                .background(viewModel.palette.bgPane)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .accessibilityIdentifier("settings.reminders.statusSummary")
                 Text("When App Lock is enabled, `reminders_next_due` redacts titles and bodies to prevent lock-screen leaks.")
                     .font(.caption)
                     .foregroundStyle(viewModel.palette.fgMuted)
@@ -285,9 +305,49 @@ struct SettingsView: View {
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
                     .accessibilityLabel(viewModel.a11y(.settingsLoadIoFormatsButton))
                     .accessibilityIdentifier("settings.io.loadFormatsButton")
-                Text(viewModel.ioFormatsJson)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(viewModel.palette.fgMuted)
+                if let err = viewModel.ioFormatsError {
+                    BrulionDomainStatusCard(icon: "exclamationmark.triangle", message: err, isError: true, palette: viewModel.palette)
+                } else if viewModel.ioFormats.isEmpty {
+                    BrulionDomainStatusCard(icon: "square.and.arrow.up.on.square", message: viewModel.a11y(.emptyStateNoItems), isError: false, palette: viewModel.palette)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(viewModel.ioFormats) { fmt in
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(fmt.name)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(viewModel.palette.fg)
+                                    Text(fmt.extensions.joined(separator: ", "))
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(viewModel.palette.fgFaint)
+                                }
+                                Spacer()
+                                if fmt.canImport {
+                                    Text("Import")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(viewModel.palette.info)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(viewModel.palette.info.opacity(0.14))
+                                        .clipShape(Capsule())
+                                }
+                                if fmt.canExport {
+                                    Text("Export")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(viewModel.palette.success)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(viewModel.palette.success.opacity(0.14))
+                                        .clipShape(Capsule())
+                                }
+                            }
+                            .padding(10)
+                            .background(viewModel.palette.bgPane)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+                    .accessibilityIdentifier("settings.io.formatsList")
+                }
 
             case .publish:
                 Text("Encrypted publishing executes strictly through audited Rust crypto (`delegate_rust_ffi`).")

@@ -96,14 +96,17 @@ struct BrulionRootView: View {
                             .accessibilityHint(viewModel.a11y(.hintSubmitSearch))
                             .accessibilityIdentifier("sidebar.searchField")
                         ScrollView {
-                            Text(viewModel.treeJson)
-                                .font(.caption.monospaced())
-                                .foregroundStyle(viewModel.palette.fgMuted)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .textSelection(.enabled)
+                            VaultFolderTreeView(
+                                tree: viewModel.vaultTree,
+                                activePageId: viewModel.activePageId,
+                                locale: viewModel.locale,
+                                palette: viewModel.palette
+                            ) { path in
+                                viewModel.openNote(path: path)
+                            }
                         }
                         .accessibilityLabel(viewModel.a11y(.sidebarVaultTree))
-                        .accessibilityIdentifier("sidebar.treeJson")
+                        .accessibilityIdentifier("sidebar.vaultTree")
                     }
                     .padding(12)
                     .frame(minWidth: BrulionLayoutMetrics.treeWidth)
@@ -377,11 +380,24 @@ struct BrulionRootView: View {
                 .foregroundStyle(viewModel.palette.fgMuted)
                 .accessibilityAddTraits(.isHeader)
             ScrollView {
-                Text(viewModel.uiStateJson)
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(viewModel.palette.fgMuted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
+                VStack(alignment: .leading, spacing: 6) {
+                    LabeledContent("Vault", value: viewModel.uiStateSummary.activeVault.isEmpty ? viewModel.vaultPath : viewModel.uiStateSummary.activeVault)
+                    LabeledContent("Destination", value: viewModel.label(for: viewModel.selectedDestination))
+                    LabeledContent("Surface", value: viewModel.uiStateSummary.surface)
+                    LabeledContent("Locale", value: viewModel.uiStateSummary.locale.uppercased())
+                    LabeledContent("Active Page", value: viewModel.uiStateSummary.activePage ?? viewModel.activePageId)
+                    LabeledContent("Focus Mode", value: viewModel.uiStateSummary.focusMode ? viewModel.a11y(.stateOn) : viewModel.a11y(.stateOff))
+                    LabeledContent("App Locked", value: viewModel.uiStateSummary.appLocked ? viewModel.a11y(.stateOn) : viewModel.a11y(.stateOff))
+                    LabeledContent("Window Holds", value: "\(viewModel.uiStateSummary.windowHoldCount)")
+                    if !viewModel.uiStateSummary.dirtyPaths.isEmpty {
+                        Text("Dirty: \(viewModel.uiStateSummary.dirtyPaths.joined(separator: ", "))")
+                            .font(.caption2)
+                            .foregroundStyle(viewModel.palette.warning)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(viewModel.palette.fg)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .accessibilityLabel(viewModel.a11y(.inspectorUiState))
             .accessibilityIdentifier("shell.inspector.uiState")
@@ -391,11 +407,37 @@ struct BrulionRootView: View {
                 .foregroundStyle(viewModel.palette.fgMuted)
                 .accessibilityAddTraits(.isHeader)
             ScrollView {
-                Text(viewModel.latestEventsJson)
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(viewModel.palette.fgMuted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
+                if viewModel.hostEvents.isEmpty {
+                    Text(viewModel.a11y(.emptyStateNoItems))
+                        .font(.caption)
+                        .foregroundStyle(viewModel.palette.fgMuted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(viewModel.hostEvents) { event in
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text("#\(event.seq)")
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(viewModel.palette.fgFaint)
+                                    Text(event.kind)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(viewModel.palette.info)
+                                }
+                                if !event.summary.isEmpty {
+                                    Text(event.summary)
+                                        .font(.caption2)
+                                        .foregroundStyle(viewModel.palette.fgMuted)
+                                        .lineLimit(2)
+                                }
+                            }
+                            .padding(6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(viewModel.palette.bgSunken)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+                }
             }
             .accessibilityLabel(viewModel.a11y(.inspectorHostEvents))
             .accessibilityIdentifier("shell.inspector.hostEvents")

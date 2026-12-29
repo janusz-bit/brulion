@@ -114,14 +114,160 @@ struct HostBoundaryBanner: View {
 
     private var detailText: String {
         switch outcome {
-        case .delegateRustFfi(let raw),
-             .hostTlsRequired(let raw),
-             .hostRuntimeRequired(let raw),
-             .failed(_, let raw):
-            return raw
+        case .delegateRustFfi(let raw):
+            return BrulionJsonCodec.humanMessage(
+                from: raw,
+                fallback: BrulionA11yString.bannerBoundaryDelegateRust.localized(for: locale)
+            )
+        case .hostTlsRequired(let raw):
+            return BrulionJsonCodec.humanMessage(
+                from: raw,
+                fallback: BrulionA11yString.bannerBoundaryTlsRequired.localized(for: locale)
+            )
+        case .hostRuntimeRequired(let raw):
+            return BrulionJsonCodec.humanMessage(
+                from: raw,
+                fallback: BrulionA11yString.bannerBoundaryRuntimeRequired.localized(for: locale)
+            )
+        case .failed(_, let raw):
+            return BrulionJsonCodec.humanMessage(
+                from: raw,
+                fallback: BrulionA11yString.bannerBoundaryFailed.localized(for: locale)
+            )
         case .succeeded:
             return ""
         }
+    }
+}
+
+/// Reusable empty/error state card adhering to Nocny 2 / Papier 2 tokens.
+struct BrulionDomainStatusCard: View {
+    let icon: String
+    let message: String
+    let isError: Bool
+    let palette: BrulionPalette
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .foregroundStyle(isError ? palette.danger : palette.fgMuted)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(isError ? palette.danger : palette.fgMuted)
+            Spacer()
+        }
+        .padding(12)
+        .background((isError ? palette.danger.opacity(0.12) : palette.bgPane))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+/// Interactive collapsible folder and page tree shared by the workspace sidebar and `StartView`.
+struct VaultFolderTreeView: View {
+    let tree: VaultTreeSnapshot
+    let activePageId: String
+    let locale: BrulionLocale
+    let palette: BrulionPalette
+    let onSelectPage: (String) -> Void
+    @State private var collapsedFolders: Set<String> = []
+
+    var body: some View {
+        let rows = tree.flattenedRows(collapsedFolders: collapsedFolders)
+        if let err = tree.decodeError {
+            BrulionDomainStatusCard(
+                icon: "exclamationmark.triangle",
+                message: err,
+                isError: true,
+                palette: palette
+            )
+        } else if rows.isEmpty {
+            BrulionDomainStatusCard(
+                icon: "doc.text",
+                message: BrulionA11yString.emptyStateNoItems.localized(for: locale),
+                isError: false,
+                palette: palette
+            )
+        } else {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                ForEach(rows) { row in
+                    switch row.kind {
+                    case .folder(let path, let name, let count, let isExpanded):
+                        Button {
+                            if collapsedFolders.contains(path) {
+                                collapsedFolders.remove(path)
+                            } else {
+                                collapsedFolders.insert(path)
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.fgFaint)
+                                Image(systemName: isExpanded ? "folder.fill" : "folder")
+                                    .foregroundStyle(palette.accent)
+                                Text(name)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(palette.fg)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text("\(count)")
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(palette.fgFaint)
+                            }
+                            .padding(.leading, CGFloat(row.depth) * 14)
+                            .padding(.horizontal, 6)
+                            .frame(minHeight: 34)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(name) (\(count))")
+                        .accessibilityValue(isExpanded ? BrulionA11yString.stateOn.localized(for: locale) : BrulionA11yString.stateOff.localized(for: locale))
+                        .accessibilityIdentifier("sidebar.folder.\(path)")
+
+                    case .page(let page):
+                        VaultPageRowButton(
+                            page: page,
+                            depth: row.depth,
+                            isSelected: page.path == activePageId,
+                            locale: locale,
+                            palette: palette,
+                            onSelect: { onSelectPage(page.path) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct VaultPageRowButton: View {
+    let page: VaultPageEntry
+    let depth: Int
+    let isSelected: Bool
+    let locale: BrulionLocale
+    let palette: BrulionPalette
+    let onSelect: () -> Void
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(spacing: 8) {
+                Image(systemName: page.path.hasSuffix(".mdenc") ? "lock.doc" : "doc.text")
+                    .foregroundStyle(isSelected ? palette.accent : palette.fgMuted)
+                Text(page.title)
+                    .font(.subheadline)
+                    .foregroundStyle(isSelected ? palette.fg : palette.fgMuted)
+                    .lineLimit(1)
+                Spacer()
+            }
+            .padding(.leading, CGFloat(depth) * 14 + 8)
+            .padding(.trailing, 8)
+            .frame(minHeight: 34)
+            .background(isSelected ? palette.bgElevated : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: 7))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(BrulionA11yString.openNoteAction.localized(for: locale)): \(page.title)")
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+        .accessibilityIdentifier("sidebar.page.\(page.path)")
     }
 }
 
@@ -286,14 +432,83 @@ struct AllPagesView: View {
                     .accessibilityIdentifier("allPages.refreshButton")
             }
             ScrollView {
-                Text(viewModel.allPagesJson)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(viewModel.palette.fg)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
+                if let err = viewModel.allPagesError {
+                    BrulionDomainStatusCard(
+                        icon: "exclamationmark.triangle",
+                        message: err,
+                        isError: true,
+                        palette: viewModel.palette
+                    )
+                } else if viewModel.allPages.isEmpty {
+                    BrulionDomainStatusCard(
+                        icon: "doc.on.doc",
+                        message: viewModel.a11y(.emptyStateNoItems),
+                        isError: false,
+                        palette: viewModel.palette
+                    )
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(viewModel.allPages) { page in
+                            Button {
+                                viewModel.openNote(path: page.path)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: page.favorite ? "star.fill" : "doc.text")
+                                            .foregroundStyle(page.favorite ? viewModel.palette.warning : viewModel.palette.accent)
+                                        Text(page.title)
+                                            .font(.headline)
+                                            .foregroundStyle(viewModel.palette.fg)
+                                        Spacer()
+                                        if !page.folder.isEmpty {
+                                            Text(page.folder)
+                                                .font(.caption2.monospaced())
+                                                .foregroundStyle(viewModel.palette.fgMuted)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(viewModel.palette.bgElevated)
+                                                .clipShape(Capsule())
+                                        }
+                                    }
+                                    HStack(spacing: 12) {
+                                        Text(page.path)
+                                            .font(.caption.monospaced())
+                                            .foregroundStyle(viewModel.palette.fgFaint)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text("\(page.wordCount)w · \(page.taskCount)t · \(page.linkCount)l")
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(viewModel.palette.fgMuted)
+                                    }
+                                    if !page.tags.isEmpty {
+                                        HStack(spacing: 6) {
+                                            ForEach(page.tags.prefix(5), id: \.self) { tag in
+                                                Text("#\(tag)")
+                                                    .font(.caption2)
+                                                    .foregroundStyle(viewModel.palette.agent)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(viewModel.palette.agent.opacity(0.14))
+                                                    .clipShape(Capsule())
+                                            }
+                                        }
+                                    }
+                                }
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(viewModel.palette.bgPane)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(.plain)
+                            .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                            .accessibilityLabel("\(viewModel.a11y(.openNoteAction)): \(page.title)")
+                            .accessibilityIdentifier("allPages.row.\(page.path)")
+                        }
+                    }
+                }
             }
             .accessibilityLabel(viewModel.a11y(.allPagesList))
-            .accessibilityIdentifier("allPages.json")
+            .accessibilityIdentifier("allPages.list")
         }
         .padding(16)
         .background(viewModel.palette.bg)
@@ -321,11 +536,60 @@ struct SearchView: View {
                     .accessibilityIdentifier("search.submitButton")
             }
             ScrollView {
-                Text(viewModel.searchResultsJson)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(viewModel.palette.fg)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
+                if let err = viewModel.searchError {
+                    BrulionDomainStatusCard(
+                        icon: "exclamationmark.triangle",
+                        message: err,
+                        isError: true,
+                        palette: viewModel.palette
+                    )
+                } else if viewModel.searchHits.isEmpty {
+                    BrulionDomainStatusCard(
+                        icon: "magnifyingglass",
+                        message: viewModel.a11y(.emptyStateNoItems),
+                        isError: false,
+                        palette: viewModel.palette
+                    )
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(viewModel.searchHits) { hit in
+                            Button {
+                                viewModel.openNote(path: hit.path)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack {
+                                        Image(systemName: "doc.text.magnifyingglass")
+                                            .foregroundStyle(viewModel.palette.accent)
+                                        Text(hit.title)
+                                            .font(.headline)
+                                            .foregroundStyle(viewModel.palette.fg)
+                                        Spacer()
+                                        Text("Score \(hit.score)")
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(viewModel.palette.fgMuted)
+                                    }
+                                    Text(hit.path)
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(viewModel.palette.fgFaint)
+                                    if !hit.snippet.isEmpty {
+                                        Text(hit.snippet)
+                                            .font(.subheadline)
+                                            .foregroundStyle(viewModel.palette.fgMuted)
+                                            .lineLimit(3)
+                                    }
+                                }
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(viewModel.palette.bgPane)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(.plain)
+                            .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                            .accessibilityLabel("\(viewModel.a11y(.openNoteAction)): \(hit.title)")
+                            .accessibilityIdentifier("search.hit.\(hit.path)")
+                        }
+                    }
+                }
             }
             .accessibilityLabel(viewModel.a11y(.searchResults))
             .accessibilityIdentifier("search.results")
@@ -353,14 +617,81 @@ struct TagsView: View {
                     .accessibilityIdentifier("tags.refreshButton")
             }
             ScrollView {
-                Text(viewModel.tagsJson)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(viewModel.palette.fg)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
+                if let err = viewModel.tagsError {
+                    BrulionDomainStatusCard(
+                        icon: "exclamationmark.triangle",
+                        message: err,
+                        isError: true,
+                        palette: viewModel.palette
+                    )
+                } else if viewModel.tags.isEmpty {
+                    BrulionDomainStatusCard(
+                        icon: "tag",
+                        message: viewModel.a11y(.emptyStateNoItems),
+                        isError: false,
+                        palette: viewModel.palette
+                    )
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(viewModel.tags) { item in
+                            let isSelected = viewModel.selectedTag == item.tag
+                            VStack(alignment: .leading, spacing: 6) {
+                                Button {
+                                    viewModel.selectedTag = isSelected ? nil : item.tag
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "tag.fill")
+                                            .foregroundStyle(viewModel.palette.agent)
+                                        Text("#\(item.tag)")
+                                            .font(.headline)
+                                            .foregroundStyle(viewModel.palette.fg)
+                                        Spacer()
+                                        Text("\(item.pageCount)")
+                                            .font(.caption.monospaced())
+                                            .foregroundStyle(viewModel.palette.fgMuted)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 2)
+                                            .background(viewModel.palette.bgElevated)
+                                            .clipShape(Capsule())
+                                    }
+                                    .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("#\(item.tag) (\(item.pageCount))")
+                                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                                .accessibilityIdentifier("tags.row.\(item.tag)")
+
+                                if isSelected && !item.pageIds.isEmpty {
+                                    Divider()
+                                    ForEach(item.pageIds, id: \.self) { pagePath in
+                                        Button {
+                                            viewModel.openNote(path: pagePath)
+                                        } label: {
+                                            HStack(spacing: 8) {
+                                                Image(systemName: "doc.text")
+                                                    .foregroundStyle(viewModel.palette.accent)
+                                                Text(pagePath)
+                                                    .font(.subheadline)
+                                                    .foregroundStyle(viewModel.palette.info)
+                                                Spacer()
+                                            }
+                                            .frame(minHeight: 36)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("\(viewModel.a11y(.openNoteAction)): \(pagePath)")
+                                        .accessibilityIdentifier("tags.page.\(pagePath)")
+                                    }
+                                }
+                            }
+                            .padding(12)
+                            .background(viewModel.palette.bgPane)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                        }
+                    }
+                }
             }
             .accessibilityLabel(viewModel.a11y(.tagsList))
-            .accessibilityIdentifier("tags.json")
+            .accessibilityIdentifier("tags.list")
         }
         .padding(16)
         .background(viewModel.palette.bg)

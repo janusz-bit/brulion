@@ -48,13 +48,18 @@ struct StartView: View {
 
             Divider()
             ScrollView {
-                Text(viewModel.treeJson)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(viewModel.palette.fgMuted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VaultFolderTreeView(
+                    tree: viewModel.vaultTree,
+                    activePageId: viewModel.activePageId,
+                    locale: viewModel.locale,
+                    palette: viewModel.palette
+                ) { path in
+                    viewModel.closeAuxiliary()
+                    viewModel.openNote(path: path)
+                }
             }
             .accessibilityLabel(viewModel.a11y(.auxStartVaultTree))
-            .accessibilityIdentifier("StartView.treeJson")
+            .accessibilityIdentifier("StartView.vaultTree")
             Spacer()
             HStack {
                 Spacer()
@@ -349,14 +354,45 @@ struct BackupsView: View {
                     .accessibilityIdentifier("BackupsView.close")
             }
             ScrollView {
-                Text(viewModel.backupsJson)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(viewModel.palette.fg)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
+                if let err = viewModel.backupsError {
+                    BrulionDomainStatusCard(icon: "exclamationmark.triangle", message: err, isError: true, palette: viewModel.palette)
+                } else if viewModel.backups.isEmpty {
+                    BrulionDomainStatusCard(icon: "externaldrive.badge.timemachine", message: viewModel.a11y(.emptyStateNoItems), isError: false, palette: viewModel.palette)
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(viewModel.backups) { backup in
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(backup.id)
+                                        .font(.headline.monospaced())
+                                        .foregroundStyle(viewModel.palette.fg)
+                                    Text("\(backup.createdAt) · \(backup.noteCount) notes · \(backup.formattedSize)")
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(viewModel.palette.fgMuted)
+                                    if !backup.manifestChecksum.isEmpty {
+                                        Text("SHA \(String(backup.manifestChecksum.prefix(12)))")
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(viewModel.palette.fgFaint)
+                                    }
+                                }
+                                Spacer()
+                                Button(viewModel.a11y(.backupsRestoreButton)) {
+                                    viewModel.restoreBackup(id: backup.id)
+                                }
+                                .buttonStyle(.bordered)
+                                .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                                .accessibilityLabel("\(viewModel.a11y(.backupsRestoreButton)): \(backup.id)")
+                                .accessibilityIdentifier("BackupsView.restore.\(backup.id)")
+                            }
+                            .padding(12)
+                            .background(viewModel.palette.bgPane)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                        }
+                    }
+                }
             }
             .accessibilityLabel(viewModel.a11y(.auxBackupsList))
-            .accessibilityIdentifier("BackupsView.json")
+            .accessibilityIdentifier("BackupsView.list")
         }
         .padding(20)
         .background(viewModel.palette.bg)
@@ -366,9 +402,22 @@ struct BackupsView: View {
     }
 }
 
-/// Auxiliary view 6: `LogsView` — diagnostic host log viewer.
+/// Auxiliary view 6: `LogsView` — filterable diagnostic host log viewer.
 struct LogsView: View {
     @ObservedObject var viewModel: BrulionViewModel
+
+    private var filteredLogs: [DiagnosticLogItem] {
+        let query = viewModel.logsSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let level = viewModel.logsLevelFilter.lowercased()
+        return viewModel.diagnosticLogs.filter { entry in
+            let levelOk = level == "all" || entry.level.lowercased() == level
+            let queryOk = query.isEmpty
+                || entry.message.lowercased().contains(query)
+                || entry.source.lowercased().contains(query)
+                || entry.level.lowercased().contains(query)
+            return levelOk && queryOk
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -393,20 +442,72 @@ struct LogsView: View {
                     .accessibilityHint(viewModel.a11y(.hintDismissEscape))
                     .accessibilityIdentifier("LogsView.close")
             }
+
+            HStack(spacing: 10) {
+                TextField("Filter logs...", text: $viewModel.logsSearchQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel(viewModel.a11y(.logsFilterField))
+                    .accessibilityIdentifier("LogsView.filterField")
+                Picker(viewModel.a11y(.logsLevelPicker), selection: $viewModel.logsLevelFilter) {
+                    Text("All").tag("all")
+                    Text("Info").tag("info")
+                    Text("Warn").tag("warn")
+                    Text("Error").tag("error")
+                }
+                .frame(maxWidth: 130)
+                .accessibilityLabel(viewModel.a11y(.logsLevelPicker))
+                .accessibilityIdentifier("LogsView.levelPicker")
+            }
+
             ScrollView {
-                Text(viewModel.logsJson)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(viewModel.palette.fg)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
+                if let err = viewModel.logsError {
+                    BrulionDomainStatusCard(icon: "exclamationmark.triangle", message: err, isError: true, palette: viewModel.palette)
+                } else if filteredLogs.isEmpty {
+                    BrulionDomainStatusCard(icon: "list.bullet.rectangle", message: viewModel.a11y(.emptyStateNoItems), isError: false, palette: viewModel.palette)
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(filteredLogs) { entry in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 8) {
+                                    Text("#\(entry.seq)")
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(viewModel.palette.fgFaint)
+                                    Text(entry.level.uppercased())
+                                        .font(.caption2.monospaced().weight(.semibold))
+                                        .foregroundStyle(logLevelColor(entry.level))
+                                    Text(entry.source)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(viewModel.palette.fgMuted)
+                                    Spacer()
+                                }
+                                Text(entry.message)
+                                    .font(.caption)
+                                    .foregroundStyle(viewModel.palette.fg)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(10)
+                            .background(viewModel.palette.bgPane)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .accessibilityIdentifier("LogsView.entry.\(entry.seq)")
+                        }
+                    }
+                }
             }
             .accessibilityLabel(viewModel.a11y(.auxLogsOutput))
-            .accessibilityIdentifier("LogsView.json")
+            .accessibilityIdentifier("LogsView.list")
         }
         .padding(20)
         .background(viewModel.palette.bg)
         .brulionEscapeDismiss { viewModel.closeAuxiliary() }
         .accessibilityLabel(AuxiliaryViewKind.logsView.localizedTitle(for: viewModel.locale))
         .accessibilityIdentifier("LogsView")
+    }
+
+    private func logLevelColor(_ level: String) -> Color {
+        switch level.lowercased() {
+        case "error": return viewModel.palette.danger
+        case "warn", "warning": return viewModel.palette.warning
+        default: return viewModel.palette.info
+        }
     }
 }

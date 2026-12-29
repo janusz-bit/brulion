@@ -127,6 +127,21 @@ RUST_FFI_SYMBOLS = [
     "brulion_session_host_effect",
 ]
 
+RAW_JSON_VIEW_PATTERNS = [
+    (
+        re.compile(r"\bText\s*\([^)\n]*[Jj]son\b"),
+        "raw *Json display binding inside SwiftUI Text(...)",
+    ),
+    (
+        re.compile(r'accessibilityIdentifier\s*\(\s*"[^"]*(?:Json|\.json)"\s*\)'),
+        "raw JSON accessibilityIdentifier left over from placeholder dump",
+    ),
+    (
+        re.compile(r'Button\s*\(\s*"Toggle Sample"\s*\)'),
+        "placeholder 'Toggle Sample' stub button in TasksView",
+    ),
+]
+
 STUB_PATTERNS = [
     re.compile(r"TODO\s*:\s*stub", re.IGNORECASE),
     re.compile(r"FIXME\s*:\s*stub", re.IGNORECASE),
@@ -459,6 +474,9 @@ def check_hybrid_router(test_text: str) -> list[str]:
         "testDesktopParityTasksCalendarTemplatesSearchBackupLocalSync",
         "testAuxiliaryOverlayEscapeDismissalAndNavigationRestoration",
         "testVoiceOverAnnouncementHelperRedactsSecretsAndPinPassphrases",
+        "testTypedDomainModelsDecodeLiveBloodAndPolishUtf8",
+        "testSidebarTreeNoteSelectionTaskToggleAndSearchHitOpening",
+        "testTypedDomainModelsHandleMalformedAndEmptyJsonGracefully",
     ):
         if test_token not in test_text:
             errors.append(f"BrulionAppParityTests.swift missing test method: {test_token}")
@@ -613,6 +631,27 @@ def check_accessibility_and_ime() -> list[str]:
     return errors
 
 
+def check_no_raw_json_views() -> list[str]:
+    """Rejects raw `*Json` display bindings and placeholder stubs in production SwiftUI views."""
+    errors: list[str] = []
+    domain_models = SOURCES_DIR / "BrulionDomainModels.swift"
+    if not domain_models.is_file():
+        errors.append(f"Missing typed Swift domain models source: {domain_models}")
+
+    for view_path in VIEW_FILES:
+        if not view_path.is_file():
+            errors.append(f"Missing SwiftUI view file: {view_path}")
+            continue
+        for lineno, line in enumerate(view_path.read_text(encoding="utf-8").splitlines(), start=1):
+            stripped = line.strip()
+            if stripped.startswith("//") or stripped.startswith("/*") or stripped.startswith("*"):
+                continue
+            for pat, reason in RAW_JSON_VIEW_PATTERNS:
+                if pat.search(stripped):
+                    errors.append(f"{view_path.name}:{lineno}: {reason}: {stripped}")
+    return errors
+
+
 def check_macos_pack_script() -> list[str]:
     """Verifies scripts/native-macos-pack.sh exists, is executable, passes bash -n, and preserves packaging invariants."""
     errors: list[str] = []
@@ -654,7 +693,7 @@ def check_macos_pack_script() -> list[str]:
 def main() -> int:
     errors: list[str] = []
 
-    print("==> [1/10] Checking C11 ABI headers with clang -std=c11 -Wall -Wextra -Werror -Wpedantic...")
+    print("==> [1/11] Checking C11 ABI headers with clang -std=c11 -Wall -Wextra -Werror -Wpedantic...")
     errors.extend(check_c_header())
 
     swift_sources = sorted(SOURCES_DIR.rglob("*.swift"))
@@ -667,14 +706,14 @@ def main() -> int:
     bridge_text = BRIDGE.read_text(encoding="utf-8")
     package_text = PACKAGE.read_text(encoding="utf-8")
 
-    print("==> [2/10] Verifying all 13 brulion_blood_* C11 ABI symbols...")
+    print("==> [2/11] Verifying all 13 brulion_blood_* C11 ABI symbols...")
     for sym in CABI_SYMBOLS:
         if sym not in header_text:
             errors.append(f"Header missing C11 ABI symbol: {sym}")
         if sym not in bridge_text:
             errors.append(f"BrulionFFIBridge.swift missing reference to C11 ABI symbol: {sym}")
 
-    print("==> [3/10] Verifying 21 destinations, 20 settings sections, and 6 auxiliary views...")
+    print("==> [3/11] Verifying 21 destinations, 20 settings sections, and 6 auxiliary views...")
     dest_file = SOURCES_DIR / "BrulionDestinations.swift"
     dest_text = dest_file.read_text(encoding="utf-8") if dest_file.is_file() else ""
     for dest in DESTINATIONS:
@@ -706,11 +745,11 @@ def main() -> int:
     if "BrulionAppTests" not in package_text:
         errors.append("Package.swift missing BrulionAppTests target")
 
-    print("==> [4/10] Checking Swift delimiter balance across all .swift files...")
+    print("==> [4/11] Checking Swift delimiter balance across all .swift files...")
     for path in all_swift:
         errors.extend(check_delimiters_exact(path, path.read_text(encoding="utf-8")))
 
-    print("==> [5/10] Checking for fake stubs and dangling UnsafePointer(& expressions...")
+    print("==> [5/11] Checking for fake stubs and dangling UnsafePointer(& expressions...")
     for path in swift_sources:
         text = path.read_text(encoding="utf-8")
         for pat in STUB_PATTERNS:
@@ -718,21 +757,24 @@ def main() -> int:
             if m:
                 errors.append(f"{path.name}: forbidden pattern '{m.group(0)}'")
 
-    print("==> [6/10] Checking #if os(macOS) / #if os(iOS) guards for platform-specific APIs...")
+    print("==> [6/11] Checking #if os(macOS) / #if os(iOS) guards for platform-specific APIs...")
     for path in swift_sources:
         errors.extend(check_platform_guards(path, path.read_text(encoding="utf-8")))
 
-    print("==> [7/10] Verifying BrulionHybridRouter.swift crypto TCB, HostEffect, iOS static linking & dlopen/dlclose ABI guards...")
+    print("==> [7/11] Verifying BrulionHybridRouter.swift crypto TCB, HostEffect, iOS static linking & dlopen/dlclose ABI guards...")
     errors.extend(check_hybrid_router(test_text))
 
-    print("==> [8/10] Verifying scripts/native-macos-pack.sh syntax & packaging invariants...")
+    print("==> [8/11] Verifying scripts/native-macos-pack.sh syntax & packaging invariants...")
     errors.extend(check_macos_pack_script())
 
-    print("==> [9/10] Verifying scripts/build-ios-xcframework.sh syntax & XCFramework invariants...")
+    print("==> [9/11] Verifying scripts/build-ios-xcframework.sh syntax & XCFramework invariants...")
     errors.extend(check_ios_xcframework_script())
 
-    print("==> [10/10] Verifying VoiceOver accessibility, EN/PL/DE localization, Escape dismissal & IME guards...")
+    print("==> [10/11] Verifying VoiceOver accessibility, EN/PL/DE localization, Escape dismissal & IME guards...")
     errors.extend(check_accessibility_and_ime())
+
+    print("==> [11/11] Verifying zero raw *Json display bindings in production SwiftUI views...")
+    errors.extend(check_no_raw_json_views())
 
     if errors:
         print(f"\nFAIL: {len(errors)} parity check failure(s):", file=sys.stderr)
