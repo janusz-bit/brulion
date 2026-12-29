@@ -87,23 +87,23 @@ test('extension inputRule, tagStyle, and replaceView (journals + params) work en
   await app.waitFor({ route: { view: 'page', path: NOTE_FILE } });
   await app.openBlock({ text: 'Wpis:', exact: true });
   await app.key('End');
-  await app.type(' zolw ');
+  await app.type(' zolw i dalej');
   await until(
-    async () => (await app.state()).focusedItem?.text === 'Wpis: żółw ',
-    'extension word inputRule replaced zolw with żółw',
+    async () => (await app.state()).focusedItem?.text === 'Wpis: żółw i dalej',
+    'extension word inputRule replaced zolw with żółw while keeping space',
   );
   await app.key('Escape');
   await app.idle();
   await until(
-    async () => (await app.read(NOTE_FILE)).includes('Wpis: żółw'),
+    async () => (await app.read(NOTE_FILE)).includes('Wpis: żółw i dalej'),
     'replaced word saved to disk',
   );
 
   await app.openBlock({ text: 'Kod:', exact: true });
   await app.key('End');
-  await app.type(' `zolw ');
+  await app.type(' `zolw ok');
   await app.idle();
-  assert.equal((await app.state()).focusedItem?.text, 'Kod: `zolw ');
+  assert.equal((await app.state()).focusedItem?.text, 'Kod: `zolw ok');
   await app.key('Escape');
 
   await app.assertNoJsErrors();
