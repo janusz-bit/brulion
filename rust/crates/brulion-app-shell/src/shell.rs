@@ -34,7 +34,7 @@ use brulion_util::paths;
 use brulion_vault::config::{CHATS_FOLDER, VaultConfig, is_chat_data_file};
 use brulion_vault::{ChangeSource, HistoryPolicy, Replaced, Vault, VaultClock, VaultFs};
 use brulion_wasm_plugins::{
-    WasmEngine, WasmLimits, WasmPayloadSource, WasmPlugin, read_wasm_plugin_page,
+    WasmEngine, WasmLimits, WasmPlugin, is_wasm_plugin_folder, is_wasm_plugin_page,
 };
 use jiff::tz::TimeZone;
 use serde::de::DeserializeOwned;
@@ -64,7 +64,10 @@ use crate::ext_registry::{
     filter_layout_for_extensions, is_extension_enabled_for_vault, required_extension_for_command,
     required_extension_for_rpc, set_extension_enabled_state,
 };
-use crate::extensions_m9b::{SavedSource, approvals_can_be_written, record_device_approval};
+use crate::extensions_m9b::{
+    ExtensionApproval, SavedSource, approvals_can_be_written, record_device_approval,
+    verify_extension_approval,
+};
 use crate::external_changes::{self, ExternalChange, ExternalChangesApplied, FullReloadReason};
 use crate::gym::{
     build_gym_summary, log_gym_set, log_gym_weight, start_gym_plan, toggle_gym_exercise,
@@ -8817,14 +8820,101 @@ impl AppShell {
                 question: None,
             })
         };
-        let list = self.extensions_list_result();
+        let lang = self.settings.language;
         let wanted = canonical_extension_id(extension_id);
+
+        // User WASM plugin notes (`wasm:<rel_path>`) are verified once directly against disk so
+        // companion `.wasm` binaries are read at most once and executed from the exact verified
+        // byte buffer (preventing double-read TOCTOU).
+        if let Some(rel_path) = wanted.strip_prefix("wasm:") {
+            let (vault_root, ext_name, enabled) = {
+                let Some(open) = self.open.as_ref() else {
+                    return Err(RpcError::not_found(format!(
+                        "Extension not found: {extension_id}"
+                    )));
+                };
+                let Some(note) = open.index.note(rel_path) else {
+                    return Err(RpcError::not_found(format!(
+                        "Extension not found: {extension_id}"
+                    )));
+                };
+                let content_arc = open.index.content(rel_path);
+                let content = content_arc.as_deref().unwrap_or("");
+                if !is_wasm_plugin_folder(rel_path) || !is_wasm_plugin_page(rel_path, note, content)
+                {
+                    return Err(RpcError::not_found(format!(
+                        "Extension not found: {extension_id}"
+                    )));
+                }
+                let root = open.vault.root_path().to_string();
+                let enabled = is_extension_enabled_for_vault(
+                    &self.extension_enabled,
+                    Some(&root),
+                    wanted,
+                    Some(&open.index),
+                );
+                let title = paths::page_title(&paths::normalize(rel_path)).to_string();
+                (root, title, enabled)
+            };
+            if !enabled {
+                return refused(match lang {
+                    UiLanguage::Pl => format!("Rozszerzenie {ext_name} jest wyłączone"),
+                    UiLanguage::En => format!("Extension {ext_name} is disabled"),
+                    UiLanguage::De => format!("Erweiterung {ext_name} ist deaktiviert"),
+                });
+            }
+            let approval = {
+                let open = self.open.as_ref().ok_or_else(RpcError::vault_not_open)?;
+                verify_extension_approval(
+                    self.fs.as_ref(),
+                    &vault_root,
+                    rel_path,
+                    Some(&open.index),
+                )
+            };
+            let approved = match approval {
+                ExtensionApproval::Approved(approved) => approved,
+                ExtensionApproval::NotApproved => {
+                    return refused(match lang {
+                        UiLanguage::Pl => {
+                            format!(
+                                "Wtyczka „{ext_name}” wymaga zatwierdzenia przed uruchomieniem."
+                            )
+                        }
+                        UiLanguage::De => {
+                            format!("Plugin „{ext_name}“ muss vor der Ausführung genehmigt werden.")
+                        }
+                        UiLanguage::En => {
+                            format!("Plugin \"{ext_name}\" requires approval before running.")
+                        }
+                    });
+                }
+                ExtensionApproval::Blocked(err) => return refused(err),
+            };
+            let (wp, bytes, hash) = match approved.into_verified_wasm() {
+                Ok(verified) => verified,
+                Err(message) => return refused(message),
+            };
+            let display_name = wp.title.clone();
+            let plugin = WasmPlugin::new(format!("wasm:{rel_path}"), bytes)
+                .permissions(wp.permissions)
+                .named(wp.title);
+            return self.run_wasm_command(
+                CommandPlugin { plugin, hash },
+                &display_name,
+                command_id,
+                page,
+                started,
+                answered,
+            );
+        }
+
+        let list = self.extensions_list_result();
         let ext = list
             .extensions
             .into_iter()
             .find(|e| e.id == extension_id || e.id == wanted)
             .ok_or_else(|| RpcError::not_found(format!("Extension not found: {extension_id}")))?;
-        let lang = self.settings.language;
 
         if !ext.enabled {
             return refused(match lang {
@@ -8835,25 +8925,6 @@ impl AppShell {
         }
         let plugin = if ext.built_in {
             builtin_command_plugin(&ext.id, &ext.name)
-        } else if let Some(rel_path) = ext.id.strip_prefix("wasm:") {
-            if !ext.trusted {
-                return refused(match lang {
-                    UiLanguage::Pl => {
-                        format!(
-                            "Wtyczka „{}” wymaga zatwierdzenia przed uruchomieniem.",
-                            ext.name
-                        )
-                    }
-                    UiLanguage::De => format!(
-                        "Plugin „{}“ muss vor der Ausführung genehmigt werden.",
-                        ext.name
-                    ),
-                    UiLanguage::En => {
-                        format!("Plugin \"{}\" requires approval before running.", ext.name)
-                    }
-                });
-            }
-            Some(self.note_command_plugin(rel_path)?)
         } else {
             None
         };
@@ -8878,42 +8949,6 @@ impl AppShell {
             Err(message) => return refused(message),
         };
         self.run_wasm_command(plugin, &ext.name, command_id, page, started, answered)
-    }
-
-    /// The approved WASM plugin note at `rel_path`, ready to run; `Err` inside: what is wrong
-    /// with its binary.
-    fn note_command_plugin(
-        &mut self,
-        rel_path: &str,
-    ) -> Result<Result<CommandPlugin, String>, RpcError> {
-        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-        let note = open.index.note(rel_path).ok_or_else(|| {
-            RpcError::not_found(format!("WASM plugin note not found: {rel_path}"))
-        })?;
-        let content_arc = open.index.content(rel_path);
-        let content = content_arc.as_deref().unwrap_or("");
-        let wp = read_wasm_plugin_page(rel_path, note, content);
-        let (bytes, hash) = match &wp.payload {
-            WasmPayloadSource::Embedded { bytes, .. } => (bytes.clone(), wp.hash.clone()),
-            WasmPayloadSource::CompanionFile(companion) => {
-                let b = open.vault.read_binary(companion).ok_or_else(|| {
-                    RpcError::not_found(format!("Companion .wasm file not found: {companion}"))
-                })?;
-                let h = brulion_wasm_plugins::wasm_plugin_hash(&b, &wp.permissions);
-                (b, h)
-            }
-            WasmPayloadSource::Missing => {
-                return Ok(Err(wp
-                    .problems
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| "WASM plugin payload is missing".to_string())));
-            }
-        };
-        let plugin = WasmPlugin::new(format!("wasm:{rel_path}"), bytes)
-            .permissions(wp.permissions.clone())
-            .named(wp.title);
-        Ok(Ok(CommandPlugin { plugin, hash }))
     }
 
     /// Executes a command of a WASM extension inside `wasmi`, identically on native hosts

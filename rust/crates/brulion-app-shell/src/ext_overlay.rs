@@ -25,10 +25,9 @@ use brulion_index::VaultIndex;
 use brulion_notebook::build_index;
 use brulion_vault::{ChangeSource, Vault, VaultClock, VaultFs};
 use brulion_wasm_plugins::{
-    WasmEngine, WasmInspectSummary, WasmLimits, WasmPayloadSource, WasmPlugin, WasmiEngine,
-    WasmiModule, builtin_wasm_plugin, compile_module, inspect_wasm_compiled, is_wasm_plugin_folder,
-    is_wasm_plugin_page, new_wasmi_engine, read_wasm_plugin_page, variant_to_json,
-    wasm_plugin_hash,
+    WasmEngine, WasmInspectSummary, WasmLimits, WasmPlugin, WasmiEngine, WasmiModule,
+    builtin_wasm_plugin, compile_module, inspect_wasm_compiled, is_wasm_plugin_folder,
+    is_wasm_plugin_page, new_wasmi_engine, variant_to_json,
 };
 use jiff::tz::TimeZone;
 use serde_json::{Value as JsonValue, json};
@@ -37,7 +36,7 @@ use crate::ext_registry::{
     builtin_extension_title, canonical_extension_id, is_builtin_extension_id,
     is_extension_enabled_for_vault,
 };
-use crate::extensions_m9b::is_extension_approved;
+use crate::extensions_m9b::{ExtensionApproval, is_extension_approved, verify_extension_approval};
 use crate::protocol::{
     ExtensionAppOverlayDto, ExtensionCommandRef, ExtensionContributionDto, ExtensionDestinationDto,
     ExtensionInputRuleDto, ExtensionPaletteCommandDto, ExtensionSandboxRenderViewParams,
@@ -154,6 +153,14 @@ impl VaultClock for OverlayVaultClock {
     fn time_zone(&self) -> TimeZone {
         self.time_zone.clone()
     }
+}
+
+/// Result of verifying and inspecting one enabled user WASM plugin note during overlay
+/// collection, returned to `build_extensions_list` so `extensions.list` reads each companion
+/// `.wasm` binary at most once.
+pub(crate) struct InspectedWasmPlugin {
+    pub trusted: bool,
+    pub summary: Option<WasmInspectSummary>,
 }
 
 /// Cached list of indexed WASM plugin note paths inside special folders (`Plugins/`, `Wtyczki/`,
@@ -367,50 +374,64 @@ impl ExtensionRuntimeState {
         &mut self,
         fs: &dyn VaultFs,
         vault_root: Option<&str>,
-        vault: Option<&mut Vault>,
+        _vault: Option<&mut Vault>,
         index: Option<&VaultIndex>,
         enabled_map: &HashMap<String, bool>,
         lang: UiLanguage,
         dark: bool,
     ) -> ExtensionAppOverlayDto {
+        self.collect_overlay_with_inspected(fs, vault_root, index, enabled_map, lang, dark)
+            .0
+    }
+
+    /// Collect the merged `ExtensionAppOverlayDto` together with per-note approval/inspection
+    /// results so `build_extensions_list` can reuse them without re-reading companion `.wasm`
+    /// binaries.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn collect_overlay_with_inspected(
+        &mut self,
+        fs: &dyn VaultFs,
+        vault_root: Option<&str>,
+        index: Option<&VaultIndex>,
+        enabled_map: &HashMap<String, bool>,
+        lang: UiLanguage,
+        dark: bool,
+    ) -> (ExtensionAppOverlayDto, HashMap<String, InspectedWasmPlugin>) {
         let mut out = ExtensionAppOverlayDto {
             revision: self.revision,
             ..ExtensionAppOverlayDto::default()
         };
+        let mut inspected: HashMap<String, InspectedWasmPlugin> = HashMap::new();
 
         if let (Some(root), Some(idx)) = (vault_root, index) {
             let candidate_paths = self.cached_wasm_plugin_paths(root, idx);
-            let mut vault_ref = vault;
             for rel in &candidate_paths {
                 let rel = rel.as_str();
                 let ext_id = format!("wasm:{rel}");
                 if !is_extension_enabled_for_vault(enabled_map, Some(root), &ext_id, Some(idx)) {
                     continue;
                 }
-                if !is_extension_approved(fs, root, rel, Some(idx)) {
-                    continue;
-                }
-                let Some(note) = idx.note(rel) else {
+                let ExtensionApproval::Approved(approved) =
+                    verify_extension_approval(fs, root, rel, Some(idx))
+                else {
+                    inspected.insert(
+                        rel.to_string(),
+                        InspectedWasmPlugin {
+                            trusted: false,
+                            summary: None,
+                        },
+                    );
                     continue;
                 };
-                let content_arc = idx.content(rel);
-                let content = content_arc.as_deref().unwrap_or("");
-                let wp = read_wasm_plugin_page(rel, note, content);
-                let (bytes, hash) = match &wp.payload {
-                    WasmPayloadSource::Embedded { bytes, .. } => (bytes.clone(), wp.hash.clone()),
-                    WasmPayloadSource::CompanionFile(companion) => {
-                        let maybe = vault_ref
-                            .as_mut()
-                            .and_then(|v| v.read_binary(companion))
-                            .or_else(|| {
-                                let full = format!("{}/{}", root.trim_end_matches('/'), companion);
-                                fs.read(&full, 16 * 1024 * 1024).ok().flatten()
-                            });
-                        let Some(b) = maybe else { continue };
-                        let h = wasm_plugin_hash(&b, &wp.permissions);
-                        (b, h)
-                    }
-                    WasmPayloadSource::Missing => continue,
+                let Ok((wp, bytes, hash)) = approved.into_verified_wasm() else {
+                    inspected.insert(
+                        rel.to_string(),
+                        InspectedWasmPlugin {
+                            trusted: true,
+                            summary: None,
+                        },
+                    );
+                    continue;
                 };
                 let Ok(summary) = self.inspect_wasm_cached(
                     &ext_id,
@@ -420,8 +441,22 @@ impl ExtensionRuntimeState {
                     &bytes,
                     lang,
                 ) else {
+                    inspected.insert(
+                        rel.to_string(),
+                        InspectedWasmPlugin {
+                            trusted: true,
+                            summary: None,
+                        },
+                    );
                     continue;
                 };
+                inspected.insert(
+                    rel.to_string(),
+                    InspectedWasmPlugin {
+                        trusted: true,
+                        summary: Some(summary.clone()),
+                    },
+                );
 
                 out.commands
                     .extend(palette_commands(&ext_id, &wp.title, &summary.commands));
@@ -508,9 +543,15 @@ impl ExtensionRuntimeState {
                     host_ov.live.iter().any(|id| id == ext)
                         || (is_extension_enabled_for_vault(enabled_map, vault_root, ext, index)
                             && (is_builtin_extension_id(ext)
-                                || vault_root.is_some_and(|root| {
-                                    is_extension_approved(fs, root, ext, index)
-                                })))
+                                || ext
+                                    .strip_prefix("wasm:")
+                                    .and_then(|rel| inspected.get(rel))
+                                    .map(|entry| entry.trusted)
+                                    .unwrap_or_else(|| {
+                                        vault_root.is_some_and(|root| {
+                                            is_extension_approved(fs, root, ext, index)
+                                        })
+                                    })))
                 })
                 .collect();
             let may_run = |ext: &str| runnable.contains(ext);
@@ -591,7 +632,7 @@ impl ExtensionRuntimeState {
             out.replaced.clone_from(&host_ov.replaced);
         }
 
-        out
+        (out, inspected)
     }
 
     /// Execute a real compiled WASM plugin's `view` (and optional `action`) over the open vault,
@@ -647,50 +688,67 @@ impl ExtensionRuntimeState {
                 ) {
                     return None;
                 }
-                if !is_extension_approved(fs.as_ref(), vault_root, rel_path, Some(index)) {
-                    let msg = match lang {
-                        UiLanguage::Pl => {
-                            "Wtyczka wymaga zatwierdzenia przed uruchomieniem.".to_string()
+                let approved =
+                    match verify_extension_approval(fs.as_ref(), vault_root, rel_path, Some(index))
+                    {
+                        ExtensionApproval::Approved(approved) => approved,
+                        ExtensionApproval::NotApproved => {
+                            let msg = match lang {
+                                UiLanguage::Pl => {
+                                    "Wtyczka wymaga zatwierdzenia przed uruchomieniem.".to_string()
+                                }
+                                UiLanguage::De => {
+                                    "Plugin muss vor der Ausführung genehmigt werden.".to_string()
+                                }
+                                UiLanguage::En => {
+                                    "Plugin requires approval before running.".to_string()
+                                }
+                            };
+                            return Some((
+                                ExtensionSandboxRenderViewResult {
+                                    ok: false,
+                                    extension_id: full_id,
+                                    view_id: params
+                                        .view_id
+                                        .clone()
+                                        .unwrap_or_else(|| "main".to_string()),
+                                    title: rel_path.to_string(),
+                                    runtime: "wasm".to_string(),
+                                    root: json!({
+                                        "type": "alert",
+                                        "title": rel_path,
+                                        "text": msg,
+                                        "tone": "warning"
+                                    }),
+                                    logs: Vec::new(),
+                                    duration_ms: 0,
+                                    message: Some(msg.clone()),
+                                    error: Some(msg),
+                                    question: None,
+                                },
+                                false,
+                            ));
                         }
-                        UiLanguage::De => {
-                            "Plugin muss vor der Ausführung genehmigt werden.".to_string()
+                        ExtensionApproval::Blocked(err) => {
+                            return Some((
+                                error_view_result(
+                                    &full_id,
+                                    params.view_id.as_deref(),
+                                    rel_path,
+                                    err,
+                                ),
+                                false,
+                            ));
                         }
-                        UiLanguage::En => "Plugin requires approval before running.".to_string(),
                     };
-                    return Some((
-                        ExtensionSandboxRenderViewResult {
-                            ok: false,
-                            extension_id: full_id,
-                            view_id: params.view_id.clone().unwrap_or_else(|| "main".to_string()),
-                            title: rel_path.to_string(),
-                            runtime: "wasm".to_string(),
-                            root: json!({
-                                "type": "alert",
-                                "title": rel_path,
-                                "text": msg,
-                                "tone": "warning"
-                            }),
-                            logs: Vec::new(),
-                            duration_ms: 0,
-                            message: Some(msg.clone()),
-                            error: Some(msg),
-                            question: None,
-                        },
-                        false,
-                    ));
-                }
-                let note = index.note(rel_path)?;
-                let content_arc = index.content(rel_path);
-                let content = content_arc.as_deref().unwrap_or("");
-                let wp = read_wasm_plugin_page(rel_path, note, content);
-                let (bytes, h) = match &wp.payload {
-                    WasmPayloadSource::Embedded { bytes, .. } => (bytes.clone(), wp.hash.clone()),
-                    WasmPayloadSource::CompanionFile(companion) => {
-                        let b = vault.read_binary(companion)?;
-                        let h = wasm_plugin_hash(&b, &wp.permissions);
-                        (b, h)
+                let (wp, bytes, h) = match approved.into_verified_wasm() {
+                    Ok(verified) => verified,
+                    Err(err) => {
+                        return Some((
+                            error_view_result(&full_id, params.view_id.as_deref(), rel_path, err),
+                            false,
+                        ));
                     }
-                    WasmPayloadSource::Missing => return None,
                 };
                 (full_id, wp.title, h, wp.permissions, bytes, BTreeMap::new())
             };

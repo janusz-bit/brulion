@@ -16,7 +16,10 @@ use brulion_index::VaultIndex;
 use brulion_markdown::macro_arguments;
 use brulion_util::paths;
 use brulion_vault::{Vault, VaultFs};
-use brulion_wasm_plugins::{WasmPayloadSource, is_wasm_plugin_page, read_wasm_plugin_page};
+use brulion_wasm_plugins::{
+    MAX_WASM_BYTES, WasmPayloadSource, WasmPluginPage, is_wasm_plugin_page, read_wasm_plugin_page,
+    wasm_plugin_hash,
+};
 use jiff::civil::{Date, Time};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as JsonValue, json};
@@ -81,39 +84,134 @@ pub fn approval_fingerprint_bytes(source: &str, companion_wasm: Option<&[u8]>) -
     hex
 }
 
-/// Reads companion `.wasm` bytes referenced by a WASM plugin note, if any.
-pub(crate) fn resolve_companion_wasm_bytes(
+/// Result of reading an optional companion `.wasm` binary referenced by a WASM plugin note.
+enum CompanionWasmLoad {
+    /// Not a companion-file WASM plugin note (Luau page, `.luau`, embedded WASM, or missing
+    /// payload). Carries the parsed `WasmPluginPage` when the note is a WASM plugin page.
+    NotCompanion(Option<Box<WasmPluginPage>>),
+    /// Companion `.wasm` file was read once (bounded by [`MAX_WASM_BYTES`]).
+    Loaded {
+        bytes: Vec<u8>,
+        page: Box<WasmPluginPage>,
+    },
+    /// Companion `.wasm` file exceeds [`MAX_WASM_BYTES`].
+    Oversized,
+    /// Companion `.wasm` file is missing or unreadable.
+    Missing(String),
+}
+
+/// Verified extension payload returned alongside device approval so callers compile, inspect, or
+/// execute the exact bytes whose digest matched device approval without re-reading from disk
+/// (preventing companion `.wasm` TOCTOU).
+#[derive(Debug)]
+pub(crate) struct ApprovedExtension {
+    /// Verified companion `.wasm` binary bytes (bounded by [`MAX_WASM_BYTES`] and checked against
+    /// [`WasmPluginPage::verify_bytes`]), or `None` for embedded WASM / Luau extensions.
+    pub companion_bytes: Option<Vec<u8>>,
+    /// Parsed `WasmPluginPage` from the exact approved note text on disk (for WASM plugin notes).
+    pub wasm_page: Option<Box<WasmPluginPage>>,
+}
+
+impl ApprovedExtension {
+    /// Extracts the verified `(WasmPluginPage, wasm_bytes, wasm_plugin_hash)` for a WASM plugin
+    /// note without performing any additional filesystem reads.
+    pub(crate) fn into_verified_wasm(self) -> Result<(WasmPluginPage, Vec<u8>, String), String> {
+        let Some(wp) = self.wasm_page else {
+            return Err("WASM plugin payload is missing".to_string());
+        };
+        let wp = *wp;
+        match &wp.payload {
+            WasmPayloadSource::Embedded { bytes, .. } => {
+                let b = bytes.clone();
+                let h = if wp.hash.is_empty() {
+                    wasm_plugin_hash(&b, &wp.permissions)
+                } else {
+                    wp.hash.clone()
+                };
+                Ok((wp, b, h))
+            }
+            WasmPayloadSource::CompanionFile(_) => {
+                let Some(b) = self.companion_bytes else {
+                    return Err("Companion .wasm payload is missing".to_string());
+                };
+                let h = wasm_plugin_hash(&b, &wp.permissions);
+                Ok((wp, b, h))
+            }
+            WasmPayloadSource::Missing => Err(wp
+                .problems
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "WASM plugin payload is missing".to_string())),
+        }
+    }
+}
+
+/// Outcome of checking whether an extension on disk is approved on this device.
+#[derive(Debug)]
+pub(crate) enum ExtensionApproval {
+    /// Extension (and any companion `.wasm` binary) matches a recorded device approval and passes
+    /// size and `sha256` integrity verification.
+    Approved(ApprovedExtension),
+    /// Extension is not approved on this device (or its source/companion changed since approval).
+    NotApproved,
+    /// Companion `.wasm` is missing, exceeds [`MAX_WASM_BYTES`], or fails
+    /// [`WasmPluginPage::verify_bytes`].
+    Blocked(String),
+}
+
+fn parse_note_for_approval<'a>(
+    rel_path: &str,
+    text: &str,
+    index: Option<&'a VaultIndex>,
+    parsed_slot: &'a mut Option<brulion_markdown::ParsedNote>,
+) -> &'a brulion_markdown::ParsedNote {
+    if let Some(idx) = index
+        && let Some(existing) = idx.note(rel_path)
+        && idx.content(rel_path).as_deref().is_some_and(|indexed| {
+            indexed == text || indexed == text.strip_prefix('\u{feff}').unwrap_or(text)
+        })
+    {
+        return existing;
+    }
+    parsed_slot.insert(brulion_markdown::parse_note(
+        rel_path,
+        text,
+        &brulion_markdown::VaultConfig::default(),
+        &jiff::tz::TimeZone::UTC,
+    ))
+}
+
+/// Reads companion `.wasm` bytes referenced by a WASM plugin note once, bounded by
+/// [`MAX_WASM_BYTES`].
+fn load_companion_wasm(
     fs: &dyn VaultFs,
     vault_root: &str,
     rel_path: &str,
     text: &str,
     index: Option<&VaultIndex>,
-) -> Option<Vec<u8>> {
+) -> CompanionWasmLoad {
     if !rel_path.to_ascii_lowercase().ends_with(".md") {
-        return None;
+        return CompanionWasmLoad::NotCompanion(None);
     }
-    let parsed_owned;
-    let note = if let Some(existing) = index.and_then(|idx| idx.note(rel_path)) {
-        existing
-    } else {
-        parsed_owned = brulion_markdown::parse_note(
-            rel_path,
-            text,
-            &brulion_markdown::VaultConfig::default(),
-            &jiff::tz::TimeZone::UTC,
-        );
-        &parsed_owned
-    };
+    let mut parsed_slot = None;
+    let note = parse_note_for_approval(rel_path, text, index, &mut parsed_slot);
     if !is_wasm_plugin_page(rel_path, note, text) {
-        return None;
+        return CompanionWasmLoad::NotCompanion(None);
     }
     let wp = read_wasm_plugin_page(rel_path, note, text);
-    match wp.payload {
+    match &wp.payload {
         WasmPayloadSource::CompanionFile(companion) => {
             let full = format!("{}/{}", vault_root.trim_end_matches('/'), companion);
-            fs.read(&full, 16 * 1024 * 1024).ok().flatten()
+            match fs.read(&full, MAX_WASM_BYTES as u64) {
+                Ok(Some(bytes)) if bytes.len() <= MAX_WASM_BYTES => CompanionWasmLoad::Loaded {
+                    bytes,
+                    page: Box::new(wp),
+                },
+                Ok(Some(_)) | Ok(None) => CompanionWasmLoad::Oversized,
+                Err(_) => CompanionWasmLoad::Missing(companion.clone()),
+            }
         }
-        _ => None,
+        _ => CompanionWasmLoad::NotCompanion(Some(Box::new(wp))),
     }
 }
 
@@ -127,7 +225,7 @@ pub(crate) struct SavedSource<'a> {
 
 /// Records an explicit approval snapshot on this device (used after local `extensions.saveSource`),
 /// hashing both the source text and any referenced companion `.wasm` binary identically to
-/// [`is_extension_approved`].
+/// [`verify_extension_approval`].
 pub(crate) fn record_device_approval(
     fs: &dyn VaultFs,
     vault_root: &str,
@@ -141,7 +239,24 @@ pub(crate) fn record_device_approval(
         id,
         source,
     } = saved;
-    let companion_bytes = resolve_companion_wasm_bytes(fs, vault_root, rel_path, source, index);
+    let companion_bytes = match load_companion_wasm(fs, vault_root, rel_path, source, index) {
+        CompanionWasmLoad::NotCompanion(_) => None,
+        CompanionWasmLoad::Loaded { bytes, page } => {
+            page.verify_bytes(&bytes)
+                .map_err(RpcError::invalid_params)?;
+            Some(bytes)
+        }
+        CompanionWasmLoad::Oversized => {
+            return Err(RpcError::invalid_params(format!(
+                "WASM binary exceeds maximum size ({MAX_WASM_BYTES} bytes)"
+            )));
+        }
+        CompanionWasmLoad::Missing(companion) => {
+            return Err(RpcError::not_found(format!(
+                "Companion .wasm file not found: {companion}"
+            )));
+        }
+    };
     let digest = approval_fingerprint_bytes(source, companion_bytes.as_deref());
     let mut file = load_approvals(fs, vault_root).map_err(|e| e.refusal(lang))?;
     let snap = ApprovedSnapshot {
@@ -1265,28 +1380,47 @@ fn compute_line_diff(old_src: &str, new_src: &str) -> (Vec<ExtensionDiffLineDto>
     (diff, added, removed)
 }
 
-pub(crate) fn is_extension_approved(
+/// Verifies device approval for `path` and returns the exact verified companion `.wasm` byte
+/// buffer (bounded by [`MAX_WASM_BYTES`] and checked against [`WasmPluginPage::verify_bytes`])
+/// so callers never re-read the companion binary from `VaultFs` (TOCTOU).
+pub(crate) fn verify_extension_approval(
     fs: &dyn VaultFs,
     vault_root: &str,
     path: &str,
     index: Option<&VaultIndex>,
-) -> bool {
+) -> ExtensionApproval {
     let rel = path
         .trim()
         .strip_prefix("wasm:")
         .or_else(|| path.trim().strip_prefix("page:"))
         .or_else(|| path.trim().strip_prefix("file:"))
         .unwrap_or_else(|| path.trim());
+    if check_path_in_notebook(rel).is_err() {
+        return ExtensionApproval::NotApproved;
+    }
     let full = format!("{}/{}", vault_root.trim_end_matches('/'), rel);
-    let Some(bytes) = fs.read(&full, 16 * 1024 * 1024).ok().flatten() else {
-        return false;
+    let Some(bytes) = fs.read(&full, MAX_WASM_BYTES as u64).ok().flatten() else {
+        return ExtensionApproval::NotApproved;
     };
     let src = String::from_utf8_lossy(&bytes);
-    let companion_bytes = resolve_companion_wasm_bytes(fs, vault_root, rel, &src, index);
+    let (companion_bytes, wasm_page) = match load_companion_wasm(fs, vault_root, rel, &src, index) {
+        CompanionWasmLoad::NotCompanion(page) => (None, page),
+        CompanionWasmLoad::Loaded { bytes, page } => (Some(bytes), Some(page)),
+        CompanionWasmLoad::Oversized => {
+            return ExtensionApproval::Blocked(format!(
+                "WASM binary exceeds maximum size ({MAX_WASM_BYTES} bytes)"
+            ));
+        }
+        CompanionWasmLoad::Missing(companion) => {
+            return ExtensionApproval::Blocked(format!(
+                "Companion .wasm file not found: {companion}"
+            ));
+        }
+    };
     let current_hash = approval_fingerprint_bytes(&src, companion_bytes.as_deref());
     // Without the file nothing is known to be approved.
     let Ok(file) = load_approvals(fs, vault_root) else {
-        return false;
+        return ExtensionApproval::NotApproved;
     };
     let candidates = [
         rel.to_string(),
@@ -1294,11 +1428,35 @@ pub(crate) fn is_extension_approved(
         format!("page:{rel}"),
         format!("file:{rel}"),
     ];
-    candidates.iter().any(|key| {
+    let approved = candidates.iter().any(|key| {
         file.approvals
             .get(key)
             .is_some_and(|snap| snap.hash == current_hash)
+    });
+    if !approved {
+        return ExtensionApproval::NotApproved;
+    }
+    if let (Some(bytes), Some(page)) = (companion_bytes.as_deref(), wasm_page.as_deref())
+        && let Err(err) = page.verify_bytes(bytes)
+    {
+        return ExtensionApproval::Blocked(err);
+    }
+    ExtensionApproval::Approved(ApprovedExtension {
+        companion_bytes,
+        wasm_page,
     })
+}
+
+pub(crate) fn is_extension_approved(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    path: &str,
+    index: Option<&VaultIndex>,
+) -> bool {
+    matches!(
+        verify_extension_approval(fs, vault_root, path, index),
+        ExtensionApproval::Approved(_)
+    )
 }
 
 pub fn extensions_approval_review(
@@ -1329,9 +1487,16 @@ pub fn extensions_approval_review(
         ));
     };
 
-    let companion_bytes = vault_root.and_then(|root| {
-        resolve_companion_wasm_bytes(fs, root, &resolved_path, &current_src, index)
-    });
+    let (companion_bytes, companion_ok) = match vault_root
+        .map(|root| load_companion_wasm(fs, root, &resolved_path, &current_src, index))
+    {
+        Some(CompanionWasmLoad::Loaded { bytes, page }) => {
+            let ok = page.verify_bytes(&bytes).is_ok();
+            (Some(bytes), ok)
+        }
+        Some(CompanionWasmLoad::Oversized | CompanionWasmLoad::Missing(_)) => (None, false),
+        Some(CompanionWasmLoad::NotCompanion(_)) | None => (None, true),
+    };
     let current_hash = approval_fingerprint_bytes(&current_src, companion_bytes.as_deref());
     let current_perms = parse_declared_permissions(&current_src);
     let approvals = match vault_root {
@@ -1345,7 +1510,7 @@ pub fn extensions_approval_review(
 
     let mut approved_code_gone = false;
     let (base_src, before, prev_perms, approved) = match prev {
-        Some(snap) if snap.hash == current_hash => (
+        Some(snap) if snap.hash == current_hash && companion_ok => (
             current_src.as_str(),
             true,
             snap.permissions.as_slice(),
@@ -1429,7 +1594,24 @@ pub fn extensions_approve_version(
     };
 
     let companion_bytes =
-        resolve_companion_wasm_bytes(fs, vault_root, &resolved_path, &current_src, index);
+        match load_companion_wasm(fs, vault_root, &resolved_path, &current_src, index) {
+            CompanionWasmLoad::NotCompanion(_) => None,
+            CompanionWasmLoad::Loaded { bytes, page } => {
+                page.verify_bytes(&bytes)
+                    .map_err(RpcError::invalid_params)?;
+                Some(bytes)
+            }
+            CompanionWasmLoad::Oversized => {
+                return Err(RpcError::invalid_params(format!(
+                    "WASM binary exceeds maximum size ({MAX_WASM_BYTES} bytes)"
+                )));
+            }
+            CompanionWasmLoad::Missing(companion) => {
+                return Err(RpcError::not_found(format!(
+                    "Companion .wasm file not found: {companion}"
+                )));
+            }
+        };
     let live_hash = approval_fingerprint_bytes(&current_src, companion_bytes.as_deref());
     let expected = params.expected_hash.trim();
     if expected.is_empty() && params.enable == Some(true) {
@@ -1511,7 +1693,16 @@ pub(crate) fn is_version_on_disk(
     ) else {
         return false;
     };
-    let companion = resolve_companion_wasm_bytes(fs, vault_root, &path, &source, index);
+    let companion = match load_companion_wasm(fs, vault_root, &path, &source, index) {
+        CompanionWasmLoad::NotCompanion(_) => None,
+        CompanionWasmLoad::Loaded { bytes, page } => {
+            if page.verify_bytes(&bytes).is_err() {
+                return false;
+            }
+            Some(bytes)
+        }
+        CompanionWasmLoad::Oversized | CompanionWasmLoad::Missing(_) => return false,
+    };
     approval_fingerprint_bytes(&source, companion.as_deref()) == params.expected_hash.trim()
 }
 
