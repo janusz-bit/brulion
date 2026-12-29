@@ -89,7 +89,7 @@ internal fun FullSettingsScreen(
 
         state.hostStatusBanner?.let { banner ->
             if (banner.kind != HostStatusKind.Ok) {
-                HostStatusBannerCard(banner = banner, onDismiss = controller::dismissHostStatusBanner)
+                HostStatusBannerCard(banner = banner, locale = loc, onDismiss = controller::dismissHostStatusBanner)
             }
         }
 
@@ -142,7 +142,7 @@ internal fun FullSettingsScreen(
                     }
                     if (state.i18nEngineSample.isNotEmpty()) {
                         Text(
-                            "Blood i18n: ${state.i18nEngineSample}",
+                            "${BrulionMobileI18n.t(loc, "settings.plural_preview")}: ${state.i18nEngineSample}",
                             color = p.inkFaint,
                             style = MaterialTheme.typography.labelSmall,
                         )
@@ -153,7 +153,13 @@ internal fun FullSettingsScreen(
             MobileSettingsSection.Security -> {
                 ToggleCard(
                     title = BrulionMobileI18n.t(loc, "lock.screen_protect"),
-                    subtitle = "FLAG_SECURE=${state.shouldEnableFlagSecure} (locked=${state.appLocked}, encrypted=${state.activeNoteEncrypted}, explicit=${state.explicitScreenProtection})",
+                    subtitle = BrulionMobileI18n.screenProtectionSummary(
+                        locale = loc,
+                        enabled = state.shouldEnableFlagSecure,
+                        appLocked = state.appLocked,
+                        noteEncrypted = state.activeNoteEncrypted,
+                        alwaysOn = state.explicitScreenProtection,
+                    ),
                     checked = state.explicitScreenProtection,
                     onToggle = { controller.setExplicitScreenProtection(!state.explicitScreenProtection) },
                 )
@@ -173,21 +179,45 @@ internal fun FullSettingsScreen(
                 ) {
                     Text(BrulionMobileI18n.settingsSectionLabel(loc, sec), color = p.ink, style = MaterialTheme.typography.titleMedium)
                     val rem = state.nextDueReminder
-                    if (rem != null) {
-                        Text(
-                            text = if (rem.redacted) {
-                                "${BrulionMobileI18n.t(loc, "reminders.locked_title")} (redacted)"
-                            } else {
-                                "${rem.title} — ${rem.body}"
-                            },
-                            color = if (rem.redacted) p.amber else p.ink,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    } else {
-                        Text("No reconciled reminder loaded yet.", color = p.inkMuted, style = MaterialTheme.typography.bodyMedium)
+                    when {
+                        rem != null && rem.redacted -> {
+                            Text(
+                                text = "${BrulionMobileI18n.t(loc, "reminders.locked_title")} — ${BrulionMobileI18n.t(loc, "reminders.locked_body")}",
+                                color = p.amber,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        rem != null -> {
+                            Text(
+                                text = if (rem.body.isNotBlank()) "${rem.title} — ${rem.body}" else rem.title,
+                                color = p.ink,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        state.remindersReconciled && state.reconciledReminderCount == 0 -> {
+                            Text(
+                                text = BrulionMobileI18n.t(loc, "reminders.empty"),
+                                color = p.inkMuted,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        state.remindersReconciled -> {
+                            Text(
+                                text = BrulionMobileI18n.remindersUpcomingSummary(loc, state.reconciledReminderCount),
+                                color = p.inkMuted,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        else -> {
+                            Text(
+                                text = BrulionMobileI18n.t(loc, "reminders.idle_prompt"),
+                                color = p.inkMuted,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
                     }
                     CompactActionButton(label = BrulionMobileI18n.t(loc, "reminders.reconcile"), primary = true) {
-                        controller.reconcileSampleReminders()
+                        controller.reconcileVaultReminders()
                     }
                 }
             }
@@ -195,8 +225,8 @@ internal fun FullSettingsScreen(
             MobileSettingsSection.Sync -> {
                 SettingsHostTestCard(
                     title = BrulionMobileI18n.settingsSectionLabel(loc, sec),
-                    body = "Remote HTTPS/GitHub sync requires an audited rustls transport adapter; Blood fails closed with host_tls_required.",
-                    commandLabel = "Test github_sync_now",
+                    body = BrulionMobileI18n.t(loc, "settings.sync_body"),
+                    commandLabel = BrulionMobileI18n.t(loc, "settings.sync_check_action"),
                     onClick = { controller.runHostCommand("github_sync_now", "{}") },
                 )
             }
@@ -204,8 +234,8 @@ internal fun FullSettingsScreen(
             MobileSettingsSection.Ai -> {
                 SettingsHostTestCard(
                     title = BrulionMobileI18n.settingsSectionLabel(loc, sec),
-                    body = "LLM inference & streaming require an external host AI runtime; Blood fails closed with host_runtime_required.",
-                    commandLabel = "Test ai_test_connection",
+                    body = BrulionMobileI18n.t(loc, "settings.ai_body"),
+                    commandLabel = BrulionMobileI18n.t(loc, "settings.ai_check_action"),
                     onClick = { controller.runHostCommand("ai_test_connection", "{}") },
                 )
             }
@@ -213,8 +243,8 @@ internal fun FullSettingsScreen(
             MobileSettingsSection.Publish -> {
                 SettingsHostTestCard(
                     title = BrulionMobileI18n.settingsSectionLabel(loc, sec),
-                    body = "Publishing targets require audited HTTPS/TLS host transport (host_tls_required).",
-                    commandLabel = "Test publish_test_target",
+                    body = BrulionMobileI18n.t(loc, "settings.publish_body"),
+                    commandLabel = BrulionMobileI18n.t(loc, "settings.publish_check_action"),
                     onClick = { controller.runHostCommand("publish_test_target", "{}") },
                 )
             }
@@ -222,7 +252,7 @@ internal fun FullSettingsScreen(
             MobileSettingsSection.Backups -> {
                 SettingsHostTestCard(
                     title = BrulionMobileI18n.settingsSectionLabel(loc, sec),
-                    body = "Open BackupsView to create or inspect vault backups via live Blood RPCs.",
+                    body = BrulionMobileI18n.t(loc, "settings.backups_body"),
                     commandLabel = BrulionMobileI18n.t(loc, "aux.backups"),
                     onClick = { controller.openAuxiliaryView(MobileAuxiliaryView.BackupsView) },
                 )
@@ -231,8 +261,8 @@ internal fun FullSettingsScreen(
             MobileSettingsSection.System -> {
                 TcbCard(controller = controller, state = state)
                 SettingsHostTestCard(
-                    title = "Diagnostics",
-                    body = "Open LogsView backed by diag_get_logs / diag_log_event.",
+                    title = BrulionMobileI18n.t(loc, "settings.diagnostics_title"),
+                    body = BrulionMobileI18n.t(loc, "settings.diagnostics_body"),
                     commandLabel = BrulionMobileI18n.t(loc, "aux.logs"),
                     onClick = { controller.openAuxiliaryView(MobileAuxiliaryView.LogsView) },
                 )
@@ -241,21 +271,28 @@ internal fun FullSettingsScreen(
             MobileSettingsSection.About -> {
                 InfoSectionCard(
                     title = BrulionMobileI18n.settingsSectionLabel(loc, sec),
-                    body = "Brulion Compose Multiplatform · Blood core v${state.cryptoTcb.bloodVersion} · Rust crypto v${state.cryptoTcb.rustVersion} · ${MobileDestination.entries.size} views · ${MobileSettingsSection.entries.size} settings sections · ${MobileAuxiliaryView.entries.size} auxiliary views.",
+                    body = BrulionMobileI18n.aboutSummary(
+                        locale = loc,
+                        bloodVersion = state.cryptoTcb.bloodVersion,
+                        rustVersion = state.cryptoTcb.rustVersion,
+                        viewCount = MobileDestination.entries.size,
+                        sectionCount = MobileSettingsSection.entries.size,
+                        toolCount = MobileAuxiliaryView.entries.size,
+                    ),
                 )
             }
 
             MobileSettingsSection.Android -> {
                 InfoSectionCard(
                     title = BrulionMobileI18n.settingsSectionLabel(loc, sec),
-                    body = "Android-only controls: exact alarm permission (SCHEDULE_EXACT_ALARM), notification permission (POST_NOTIFICATIONS), FLAG_SECURE=${state.shouldEnableFlagSecure}, and zero forbidden permissions (no CAMERA, RECORD_AUDIO, MODIFY_AUDIO_SETTINGS, or ACCESS_NETWORK_STATE).",
+                    body = BrulionMobileI18n.androidPrivacySummary(loc, state.shouldEnableFlagSecure),
                 )
             }
 
             else -> {
                 InfoSectionCard(
                     title = BrulionMobileI18n.settingsSectionLabel(loc, sec),
-                    body = "Canonical section '${sec.id}' synchronized with Brulion settings registry (persistence rev ${state.persistenceRev}).",
+                    body = BrulionMobileI18n.settingsSectionReadyBody(loc, BrulionMobileI18n.settingsSectionLabel(loc, sec)),
                 )
             }
         }
@@ -305,12 +342,12 @@ private fun TcbCard(
     ) {
         Text(BrulionMobileI18n.t(loc, "settings.tcb_title"), color = p.ink, style = MaterialTheme.typography.titleMedium)
         Text(
-            state.cryptoTcb.detail,
+            BrulionMobileI18n.tcbStatusLine(loc, state.cryptoTcb),
             color = if (state.cryptoTcb.bloodFailClosedVerified && state.cryptoTcb.rustFfiAvailable) p.green else p.crimsonText,
             style = MaterialTheme.typography.labelMedium,
         )
         Text(
-            "Core: libbrulion_blood v${state.cryptoTcb.bloodVersion} · Crypto: libbrulion_platform_ffi v${state.cryptoTcb.rustVersion}",
+            BrulionMobileI18n.tcbVersionsLine(loc, state.cryptoTcb),
             color = p.inkFaint,
             style = MaterialTheme.typography.labelSmall,
         )
@@ -459,7 +496,7 @@ private fun EncryptedNoteSettingsCard(
             Text(BrulionMobileI18n.t(loc, "e2ee.no_active_note"), color = p.inkMuted, style = MaterialTheme.typography.bodyMedium)
         } else {
             Text(
-                "$activePath · $stateLabel (keys=${state.encryptionKeyringCount})",
+                "$activePath · $stateLabel · ${BrulionMobileI18n.tp(loc, "unlocked_keys", state.encryptionKeyringCount)}",
                 color = if (state.activeNoteEncrypted) p.amber else p.inkMuted,
                 style = MaterialTheme.typography.labelMedium,
             )

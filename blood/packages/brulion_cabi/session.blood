@@ -272,7 +272,7 @@ pub fn abi_version() -> u32 {
     BRULION_BLOOD_ABI_VERSION
 }
 
-/// Copies the UTF-8 Brulion SemVer string (`"0.55.0"`) using two-phase sizing.
+/// Copies the UTF-8 Brulion SemVer string (`"0.58.0"`) using two-phase sizing.
 pub fn write_version(mut out: [u8], mut needed: u64) -> u32 {
     write_out_bytes(BRULION_BLOOD_VERSION, mut out, mut needed)
 }

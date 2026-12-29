@@ -179,6 +179,24 @@ object BrulionMobileI18n {
                 }
                 MobileLocale.De -> if (cat == MobilePluralCategory.One) "$count Tag" else "$count Tags"
             }
+            "unlocked_keys" -> when (locale) {
+                MobileLocale.En -> if (cat == MobilePluralCategory.One) "$count unlocked key" else "$count unlocked keys"
+                MobileLocale.Pl -> when (cat) {
+                    MobilePluralCategory.One -> "$count odblokowany klucz"
+                    MobilePluralCategory.Few -> "$count odblokowane klucze"
+                    else -> "$count odblokowanych kluczy"
+                }
+                MobileLocale.De -> if (cat == MobilePluralCategory.One) "$count entsperrter Schlüssel" else "$count entsperrte Schlüssel"
+            }
+            "scheduled_reminders" -> when (locale) {
+                MobileLocale.En -> if (cat == MobilePluralCategory.One) "$count scheduled reminder" else "$count scheduled reminders"
+                MobileLocale.Pl -> when (cat) {
+                    MobilePluralCategory.One -> "$count zaplanowane przypomnienie"
+                    MobilePluralCategory.Few -> "$count zaplanowane przypomnienia"
+                    else -> "$count zaplanowanych przypomnień"
+                }
+                MobileLocale.De -> if (cat == MobilePluralCategory.One) "$count geplante Erinnerung" else "$count geplante Erinnerungen"
+            }
             else -> "$count"
         }
     }
@@ -271,6 +289,101 @@ object BrulionMobileI18n {
         MobileLocale.De -> "${tp(locale, "tags", tagCount)} in ${tp(locale, "notes", noteCount)}"
     }
 
+    fun screenProtectionSummary(
+        locale: MobileLocale,
+        enabled: Boolean,
+        appLocked: Boolean,
+        noteEncrypted: Boolean,
+        alwaysOn: Boolean,
+    ): String {
+        val status = t(locale, if (enabled) "lock.screen_protected_active" else "lock.screen_protected_inactive")
+        val reasons = buildList {
+            if (appLocked) {
+                add(when (locale) {
+                    MobileLocale.En -> "app locked"
+                    MobileLocale.Pl -> "aplikacja zablokowana"
+                    MobileLocale.De -> "App gesperrt"
+                })
+            }
+            if (noteEncrypted) {
+                add(when (locale) {
+                    MobileLocale.En -> "encrypted note open"
+                    MobileLocale.Pl -> "otwarta szyfrowana notatka"
+                    MobileLocale.De -> "verschlüsselte Notiz geöffnet"
+                })
+            }
+            if (alwaysOn) {
+                add(when (locale) {
+                    MobileLocale.En -> "always on"
+                    MobileLocale.Pl -> "zawsze włączone"
+                    MobileLocale.De -> "immer aktiv"
+                })
+            }
+        }
+        return if (reasons.isEmpty()) status else "$status (${reasons.joinToString(", ")})"
+    }
+
+    fun tcbStatusLine(locale: MobileLocale, report: CryptoTcbReport): String = when {
+        report.bloodFailClosedVerified && report.rustFfiAvailable -> when (locale) {
+            MobileLocale.En -> "Verified · notes routed to audited encryption engine"
+            MobileLocale.Pl -> "Zweryfikowano · notatki kierowane do audytowanego silnika szyfrowania"
+            MobileLocale.De -> "Geprüft · Notizen werden über die auditierte Verschlüsselungs-Engine verarbeitet"
+        }
+        else -> when (locale) {
+            MobileLocale.En -> "Could not verify encryption boundary"
+            MobileLocale.Pl -> "Nie udało się zweryfikować granicy szyfrowania"
+            MobileLocale.De -> "Verschlüsselungsgrenze konnte nicht geprüft werden"
+        }
+    }
+
+    fun tcbVersionsLine(locale: MobileLocale, report: CryptoTcbReport): String = when (locale) {
+        MobileLocale.En -> "Core v${report.bloodVersion} · Encryption v${report.rustVersion}"
+        MobileLocale.Pl -> "Rdzeń v${report.bloodVersion} · Szyfrowanie v${report.rustVersion}"
+        MobileLocale.De -> "Kern v${report.bloodVersion} · Verschlüsselung v${report.rustVersion}"
+    }
+
+    fun aboutSummary(
+        locale: MobileLocale,
+        bloodVersion: String,
+        rustVersion: String,
+        viewCount: Int,
+        sectionCount: Int,
+        toolCount: Int,
+    ): String = when (locale) {
+        MobileLocale.En -> "Brulion Mobile · Core v$bloodVersion · Encryption v$rustVersion · $viewCount views · $sectionCount settings sections · $toolCount tools"
+        MobileLocale.Pl -> "Brulion Mobile · Rdzeń v$bloodVersion · Szyfrowanie v$rustVersion · widoki: $viewCount · sekcje ustawień: $sectionCount · narzędzia: $toolCount"
+        MobileLocale.De -> "Brulion Mobile · Kern v$bloodVersion · Verschlüsselung v$rustVersion · $viewCount Ansichten · $sectionCount Einstellungsbereiche · $toolCount Werkzeuge"
+    }
+
+    fun androidPrivacySummary(locale: MobileLocale, screenProtected: Boolean): String {
+        val screenState = t(locale, if (screenProtected) "lock.screen_protected_active" else "lock.screen_protected_inactive")
+        return when (locale) {
+            MobileLocale.En -> "Uses exact alarms and notifications only when allowed. $screenState. No camera, microphone, or network-state permissions."
+            MobileLocale.Pl -> "Używa dokładnych alarmów i powiadomień tylko po udzieleniu zgody. $screenState. Bez uprawnień aparatu, mikrofonu ani stanu sieci."
+            MobileLocale.De -> "Nutzt exakte Wecker und Benachrichtigungen nur mit Erlaubnis. $screenState. Keine Kamera-, Mikrofon- oder Netzwerkstatus-Berechtigungen."
+        }
+    }
+
+    fun settingsSectionReadyBody(locale: MobileLocale, sectionLabel: String): String = when (locale) {
+        MobileLocale.En -> "Settings section “$sectionLabel” is ready on this device."
+        MobileLocale.Pl -> "Sekcja ustawień „$sectionLabel” jest gotowa na tym urządzeniu."
+        MobileLocale.De -> "Der Einstellungsbereich „$sectionLabel“ ist auf diesem Gerät bereit."
+    }
+
+    fun remindersUpcomingSummary(locale: MobileLocale, scheduledCount: Int): String = when (locale) {
+        MobileLocale.En -> "No reminders due yet. ${tp(locale, "scheduled_reminders", scheduledCount)} in this notebook."
+        MobileLocale.Pl -> "Brak zaległych przypomnień. W tym notatniku: ${tp(locale, "scheduled_reminders", scheduledCount)}."
+        MobileLocale.De -> "Noch keine fälligen Erinnerungen. In diesem Notizbuch: ${tp(locale, "scheduled_reminders", scheduledCount)}."
+    }
+
+    fun hostStatusHeading(locale: MobileLocale, kind: HostStatusKind): String = when (kind) {
+        HostStatusKind.Ok -> t(locale, "status.local_ready")
+        HostStatusKind.DelegateRustFfi -> t(locale, "host.delegate_rust")
+        HostStatusKind.HostTlsRequired -> t(locale, "host.tls_required")
+        HostStatusKind.HostRuntimeRequired -> t(locale, "host.runtime_required")
+        HostStatusKind.Error -> t(locale, "common.error")
+    }
+
     fun t(locale: MobileLocale, key: String): String = when (locale) {
         MobileLocale.En -> EN[key] ?: key
         MobileLocale.Pl -> PL[key] ?: EN[key] ?: key
@@ -280,10 +393,20 @@ object BrulionMobileI18n {
     /** Verifies 100% key parity across EN, PL, and DE and enforces `docs/UI-COPY.md` hygiene. */
     fun verifyTrilingualParity(): Boolean {
         if (EN.keys != PL.keys || EN.keys != DE.keys) return false
+        val forbiddenTokens = listOf(
+            "...",
+            "(s)",
+            "->",
+            "FLAG_SECURE",
+            "delegate_rust_ffi",
+            "host_tls_required",
+            "host_runtime_required",
+            "keys=",
+        )
         for (table in listOf(EN, PL, DE)) {
             for ((_, value) in table) {
                 if (value.isBlank()) return false
-                if (value.contains("...") || value.contains("(s)") || value.contains("->")) return false
+                if (forbiddenTokens.any { value.contains(it) }) return false
             }
         }
         return true
@@ -351,8 +474,8 @@ object BrulionMobileI18n {
         "settings.dark_subtitle" to "Off switches to Papier 2 (Light)",
         "settings.language" to "Language",
         "settings.language_desc" to "Interface text and plural rules for EN, PL, and DE.",
-        "settings.tcb_title" to "Audited E2EE & TLS boundary",
-        "settings.verify_ffi" to "Verify Rust E2EE FFI",
+        "settings.tcb_title" to "Encryption and security",
+        "settings.verify_ffi" to "Verify encryption",
         "agents.header" to "Agents · MCP & ACP",
         "agents.phase1" to "Phase 1",
         "agents.phase2_note" to "Live notebook agent notes below; interactive Code threads arrive in Phase 2.",
@@ -363,8 +486,8 @@ object BrulionMobileI18n {
         "calendar.deadlines" to "Scheduled deadlines",
         "graph.connections" to "Page graph connections",
         "plugin.phase2_note" to "Built-in WASM plugin surface connects to brulion-wasm-plugins in Phase 2. Production Tauri v2 + web/ retains full parity in the meantime.",
-        "tcb.verified" to "E2EE: Rust FFI verified",
-        "tcb.unverified" to "E2EE unverified",
+        "tcb.verified" to "Encryption verified",
+        "tcb.unverified" to "Encryption unverified",
         "unsaved.title" to "Unsaved changes",
         "unsaved.body" to "Save your edits to the notebook before leaving this note?",
         "unsaved.cancel" to "Cancel",
@@ -412,15 +535,21 @@ object BrulionMobileI18n {
         "draw.undo" to "Undo",
         "draw.clear" to "Clear",
         "draw.save" to "Save drawing",
-        "scan.notice" to "Document scanning requires an external host vision runtime and does not request the CAMERA permission here.",
-        "scan.run" to "Check scanner runtime",
+        "scan.notice" to "Import documents from device storage without requesting camera permission.",
+        "scan.run" to "Check scanner support",
         "logs.refresh" to "Refresh logs",
         "logs.clear" to "Clear logs",
         "logs.empty" to "No diagnostic events recorded yet.",
         "backups.create" to "Create backup",
         "reminders.locked_title" to "Locked",
+        "reminders.locked_body" to "Unlock the app to view reminder details.",
         "reminders.reconcile" to "Reconcile reminders",
-        "lock.screen_protect" to "Protect screen (FLAG_SECURE)",
+        "reminders.idle_prompt" to "Tap “Reconcile reminders” to scan reminders in this notebook.",
+        "reminders.empty" to "No reminders found in this notebook.",
+        "lock.screen_protect" to "Block screenshots and previews",
+        "lock.screen_protected_active" to "Screen protection active",
+        "lock.screen_protected_inactive" to "Screen protection off",
+        "lock.status_error" to "Could not read App Lock status.",
         "lock.app_lock" to "Lock app preview",
         "lock.cover_title" to "Brulion is locked",
         "lock.cover_subtitle" to "Enter your PIN or passphrase to unlock this notebook.",
@@ -443,6 +572,9 @@ object BrulionMobileI18n {
         "e2ee.lock_note" to "Lock note",
         "e2ee.unlock_note" to "Unlock note",
         "e2ee.refresh_status" to "Check status",
+        "e2ee.encrypt_error" to "Could not encrypt note.",
+        "e2ee.lock_error" to "Could not lock encrypted note.",
+        "e2ee.unlock_error" to "Could not unlock encrypted note.",
         "e2ee.state_encrypted_locked" to "Encrypted · Locked",
         "e2ee.state_encrypted_unlocked" to "Encrypted · Unlocked",
         "e2ee.state_plaintext" to "Not encrypted",
@@ -450,9 +582,39 @@ object BrulionMobileI18n {
         "e2ee.encrypted_toast" to "Encrypted note with ChaCha20-Poly1305",
         "e2ee.locked_toast" to "Encrypted note locked",
         "e2ee.unlocked_toast" to "Encrypted note unlocked",
-        "host.tls_required" to "HTTPS/TLS host transport required",
-        "host.runtime_required" to "External host runtime required",
-        "host.delegate_rust" to "Routed fail-closed to Rust FFI",
+        "host.tls_required" to "Secure HTTPS connection required",
+        "host.runtime_required" to "Host app support required",
+        "host.delegate_rust" to "Handled by encrypted storage engine",
+        "settings.plural_preview" to "Plural sample",
+        "settings.sync_body" to "Remote sync requires a secure HTTPS connection configured in the host app.",
+        "settings.sync_check_action" to "Check sync connection",
+        "settings.ai_body" to "AI answers require an external provider connected to the host app.",
+        "settings.ai_check_action" to "Check AI connection",
+        "settings.publish_body" to "Publishing requires a secure HTTPS connection configured in the host app.",
+        "settings.publish_check_action" to "Check publish target",
+        "settings.backups_body" to "Open Backups to create or inspect local notebook backups.",
+        "settings.diagnostics_title" to "Diagnostics",
+        "settings.diagnostics_body" to "Open Logs to review or clear diagnostic events.",
+        "common.dismiss" to "Dismiss",
+        "common.refresh" to "Refresh",
+        "common.error" to "Error",
+        "dest.refresh_subtitle" to "Local notebook view",
+        "dest.live_data" to "Notebook data",
+        "dest.extension_desc" to "Plugin metadata loads from this notebook. Running custom plugin code requires host app support.",
+        "dest.extension_action" to "Check plugin support",
+        "dest.canvas_title" to "Drawing board",
+        "dest.canvas_desc" to "Open the drawing board to sketch strokes and save them to this notebook.",
+        "dest.pdf_path_label" to "PDF path in notebook",
+        "dest.pdf_inspect" to "Inspect PDF",
+        "dest.pdf_render_title" to "Page preview",
+        "dest.pdf_render_desc" to "High-resolution PDF rendering requires PDF support from the host app.",
+        "dest.pdf_render_action" to "Check PDF preview",
+        "dest.web_url_label" to "Web address (HTTPS required)",
+        "dest.web_check" to "Check connection",
+        "dest.web_ready" to "Web viewer is ready on this device.",
+        "dest.projects_title" to "Code projects",
+        "dest.projects_desc" to "Local project threads load from this notebook. Interactive terminals require host app support.",
+        "dest.projects_action" to "Check terminal support",
         "drawer.auxiliary" to "Tools",
         "drawer.more" to "More",
         "common.untitled" to "Untitled",
@@ -520,8 +682,8 @@ object BrulionMobileI18n {
         "settings.dark_subtitle" to "Wyłączenie przełącza na Papier 2 (Jasny)",
         "settings.language" to "Język",
         "settings.language_desc" to "Język interfejsu i reguły odmiany dla EN, PL i DE.",
-        "settings.tcb_title" to "Audytowana granica E2EE i TLS",
-        "settings.verify_ffi" to "Sprawdź Rust E2EE FFI",
+        "settings.tcb_title" to "Szyfrowanie i bezpieczeństwo",
+        "settings.verify_ffi" to "Sprawdź szyfrowanie",
         "agents.header" to "Agenci · MCP i ACP",
         "agents.phase1" to "Faza 1",
         "agents.phase2_note" to "Wpisy agentów z notatnika poniżej; interaktywne wątki Code pojawią się w Fazie 2.",
@@ -532,8 +694,8 @@ object BrulionMobileI18n {
         "calendar.deadlines" to "Zaplanowane terminy",
         "graph.connections" to "Połączenia grafu stron",
         "plugin.phase2_note" to "Wbudowane wtyczki WASM podłączą się do brulion-wasm-plugins w Fazie 2. Produkcyjne Tauri v2 + web/ zachowuje pełny parytet.",
-        "tcb.verified" to "E2EE: Rust FFI zweryfikowane",
-        "tcb.unverified" to "E2EE niezweryfikowane",
+        "tcb.verified" to "Szyfrowanie zweryfikowane",
+        "tcb.unverified" to "Szyfrowanie niezweryfikowane",
         "unsaved.title" to "Niezapisane zmiany",
         "unsaved.body" to "Zapisać zmiany w notatniku przed wyjściem z tej notatki?",
         "unsaved.cancel" to "Anuluj",
@@ -581,15 +743,21 @@ object BrulionMobileI18n {
         "draw.undo" to "Cofnij",
         "draw.clear" to "Wyczyść",
         "draw.save" to "Zapisz rysunek",
-        "scan.notice" to "Skanowanie dokumentów wymaga zewnętrznego środowiska wizyjnego i nie żąda tu uprawnienia CAMERA.",
-        "scan.run" to "Sprawdź środowisko skanera",
+        "scan.notice" to "Importuj dokumenty z pamięci urządzenia bez proszenia o uprawnienie aparatu.",
+        "scan.run" to "Sprawdź wsparcie skanera",
         "logs.refresh" to "Odśwież logi",
         "logs.clear" to "Wyczyść logi",
         "logs.empty" to "Brak zapisanych zdarzeń diagnostycznych.",
         "backups.create" to "Utwórz kopię zapasową",
         "reminders.locked_title" to "Zablokowane",
+        "reminders.locked_body" to "Odblokuj aplikację, aby zobaczyć treść przypomnienia.",
         "reminders.reconcile" to "Uzgodnij przypomnienia",
-        "lock.screen_protect" to "Ochrona ekranu (FLAG_SECURE)",
+        "reminders.idle_prompt" to "Kliknij „Uzgodnij przypomnienia”, aby sprawdzić przypomnienia w tym notatniku.",
+        "reminders.empty" to "Brak przypomnień w tym notatniku.",
+        "lock.screen_protect" to "Blokuj zrzuty ekranu i podgląd",
+        "lock.screen_protected_active" to "Ochrona ekranu aktywna",
+        "lock.screen_protected_inactive" to "Ochrona ekranu wyłączona",
+        "lock.status_error" to "Nie udało się odczytać stanu blokady aplikacji.",
         "lock.app_lock" to "Zablokuj podgląd aplikacji",
         "lock.cover_title" to "Brulion jest zablokowany",
         "lock.cover_subtitle" to "Wprowadź kod PIN lub hasło, aby odblokować ten notatnik.",
@@ -612,6 +780,9 @@ object BrulionMobileI18n {
         "e2ee.lock_note" to "Zablokuj notatkę",
         "e2ee.unlock_note" to "Odblokuj notatkę",
         "e2ee.refresh_status" to "Sprawdź stan",
+        "e2ee.encrypt_error" to "Nie udało się zaszyfrować notatki.",
+        "e2ee.lock_error" to "Nie udało się zablokować szyfrowanej notatki.",
+        "e2ee.unlock_error" to "Nie udało się odblokować szyfrowanej notatki.",
         "e2ee.state_encrypted_locked" to "Zaszyfrowana · Zablokowana",
         "e2ee.state_encrypted_unlocked" to "Zaszyfrowana · Odblokowana",
         "e2ee.state_plaintext" to "Nieszyfrowana",
@@ -619,9 +790,39 @@ object BrulionMobileI18n {
         "e2ee.encrypted_toast" to "Zaszyfrowano notatkę (ChaCha20-Poly1305)",
         "e2ee.locked_toast" to "Zaszyfrowana notatka zablokowana",
         "e2ee.unlocked_toast" to "Zaszyfrowana notatka odblokowana",
-        "host.tls_required" to "Wymagany transport HTTPS/TLS hosta",
-        "host.runtime_required" to "Wymagane zewnętrzne środowisko hosta",
-        "host.delegate_rust" to "Przekierowano fail-closed do Rust FFI",
+        "host.tls_required" to "Wymagane bezpieczne połączenie HTTPS",
+        "host.runtime_required" to "Wymagane wsparcie aplikacji hosta",
+        "host.delegate_rust" to "Obsługiwane przez silnik szyfrowania",
+        "settings.plural_preview" to "Przykład odmiany",
+        "settings.sync_body" to "Zdalna synchronizacja wymaga bezpiecznego połączenia HTTPS skonfigurowanego w aplikacji hosta.",
+        "settings.sync_check_action" to "Sprawdź połączenie synchronizacji",
+        "settings.ai_body" to "Odpowiedzi AI wymagają zewnętrznego dostawcy połączonego z aplikacją hosta.",
+        "settings.ai_check_action" to "Sprawdź połączenie AI",
+        "settings.publish_body" to "Publikacja wymaga bezpiecznego połączenia HTTPS skonfigurowanego w aplikacji hosta.",
+        "settings.publish_check_action" to "Sprawdź cel publikacji",
+        "settings.backups_body" to "Otwórz Kopie zapasowe, aby utworzyć lub przejrzeć lokalne kopie notatnika.",
+        "settings.diagnostics_title" to "Diagnostyka",
+        "settings.diagnostics_body" to "Otwórz Logi, aby przejrzeć lub wyczyścić zdarzenia diagnostyczne.",
+        "common.dismiss" to "Zamknij",
+        "common.refresh" to "Odśwież",
+        "common.error" to "Błąd",
+        "dest.refresh_subtitle" to "Widok lokalnego notatnika",
+        "dest.live_data" to "Dane notatnika",
+        "dest.extension_desc" to "Metadane wtyczki pochodzą z tego notatnika. Uruchamianie kodu wtyczki wymaga wsparcia aplikacji hosta.",
+        "dest.extension_action" to "Sprawdź wsparcie wtyczek",
+        "dest.canvas_title" to "Szkicownik",
+        "dest.canvas_desc" to "Otwórz szkicownik, aby rysować i zapisywać szkice w tym notatniku.",
+        "dest.pdf_path_label" to "Ścieżka pliku PDF w notatniku",
+        "dest.pdf_inspect" to "Sprawdź PDF",
+        "dest.pdf_render_title" to "Podgląd strony",
+        "dest.pdf_render_desc" to "Renderowanie PDF w wysokiej rozdzielczości wymaga wsparcia PDF w aplikacji hosta.",
+        "dest.pdf_render_action" to "Sprawdź podgląd PDF",
+        "dest.web_url_label" to "Adres strony (wymagane HTTPS)",
+        "dest.web_check" to "Sprawdź połączenie",
+        "dest.web_ready" to "Przeglądarka WWW jest gotowa na tym urządzeniu.",
+        "dest.projects_title" to "Projekty kodu",
+        "dest.projects_desc" to "Lokalne wątki projektów ładują się z tego notatnika. Interaktywny terminal wymaga wsparcia aplikacji hosta.",
+        "dest.projects_action" to "Sprawdź wsparcie terminala",
         "drawer.auxiliary" to "Narzędzia",
         "drawer.more" to "Więcej",
         "common.untitled" to "Bez tytułu",
@@ -689,8 +890,8 @@ object BrulionMobileI18n {
         "settings.dark_subtitle" to "Aus wechselt zu Papier 2 (Hell)",
         "settings.language" to "Sprache",
         "settings.language_desc" to "Oberflächentext und Pluralformen für EN, PL und DE.",
-        "settings.tcb_title" to "Auditierte E2EE- & TLS-Grenze",
-        "settings.verify_ffi" to "Rust E2EE FFI prüfen",
+        "settings.tcb_title" to "Verschlüsselung und Sicherheit",
+        "settings.verify_ffi" to "Verschlüsselung prüfen",
         "agents.header" to "Agenten · MCP & ACP",
         "agents.phase1" to "Phase 1",
         "agents.phase2_note" to "Agentennotizen aus dem Notizbuch unten; interaktive Code-Threads folgen in Phase 2.",
@@ -701,8 +902,8 @@ object BrulionMobileI18n {
         "calendar.deadlines" to "Geplante Fristen",
         "graph.connections" to "Seitengraph-Verbindungen",
         "plugin.phase2_note" to "Eingebaute WASM-Plugins werden in Phase 2 mit brulion-wasm-plugins verbunden. Tauri v2 + web/ behält bis dahin volle Parität.",
-        "tcb.verified" to "E2EE: Rust FFI geprüft",
-        "tcb.unverified" to "E2EE nicht geprüft",
+        "tcb.verified" to "Verschlüsselung geprüft",
+        "tcb.unverified" to "Verschlüsselung nicht geprüft",
         "unsaved.title" to "Ungespeicherte Änderungen",
         "unsaved.body" to "Änderungen vor dem Verlassen im Notizbuch speichern?",
         "unsaved.cancel" to "Abbrechen",
@@ -710,7 +911,7 @@ object BrulionMobileI18n {
         "tick.editing" to "Bearbeitung",
         "tick.conflict" to "Konflikt",
         "nav.gym" to "Training",
-        "nav.canvas" to "Leinwand",
+        "nav.canvas" to "Canvas",
         "nav.bases" to "Datenbanken",
         "nav.attachments" to "Anhänge",
         "nav.projects" to "Projekte",
@@ -750,15 +951,21 @@ object BrulionMobileI18n {
         "draw.undo" to "Rückgängig",
         "draw.clear" to "Leeren",
         "draw.save" to "Zeichnung speichern",
-        "scan.notice" to "Das Scannen von Dokumenten erfordert eine externe Host-Laufzeit und fragt hier keine CAMERA-Berechtigung an.",
-        "scan.run" to "Scanner-Laufzeit prüfen",
+        "scan.notice" to "Dokumente aus dem Gerätespeicher importieren, ohne Kamera-Berechtigung anzufordern.",
+        "scan.run" to "Scanner-Unterstützung prüfen",
         "logs.refresh" to "Protokolle aktualisieren",
         "logs.clear" to "Protokolle leeren",
         "logs.empty" to "Noch keine Diagnoseereignisse vorhanden.",
         "backups.create" to "Sicherung erstellen",
         "reminders.locked_title" to "Gesperrt",
+        "reminders.locked_body" to "Entsperre die App, um Erinnerungsdetails zu sehen.",
         "reminders.reconcile" to "Erinnerungen abgleichen",
-        "lock.screen_protect" to "Bildschirmschutz (FLAG_SECURE)",
+        "reminders.idle_prompt" to "Tippe auf „Erinnerungen abgleichen“, um Erinnerungen in diesem Notizbuch zu prüfen.",
+        "reminders.empty" to "Keine Erinnerungen in diesem Notizbuch.",
+        "lock.screen_protect" to "Screenshots und Vorschauen blockieren",
+        "lock.screen_protected_active" to "Bildschirmschutz aktiv",
+        "lock.screen_protected_inactive" to "Bildschirmschutz aus",
+        "lock.status_error" to "Status der App-Sperre konnte nicht gelesen werden.",
         "lock.app_lock" to "App-Vorschau sperren",
         "lock.cover_title" to "Brulion ist gesperrt",
         "lock.cover_subtitle" to "Gib deine PIN oder Passphrase ein, um dieses Notizbuch zu entsperren.",
@@ -781,6 +988,9 @@ object BrulionMobileI18n {
         "e2ee.lock_note" to "Notiz sperren",
         "e2ee.unlock_note" to "Notiz entsperren",
         "e2ee.refresh_status" to "Status prüfen",
+        "e2ee.encrypt_error" to "Notiz konnte nicht verschlüsselt werden.",
+        "e2ee.lock_error" to "Verschlüsselte Notiz konnte nicht gesperrt werden.",
+        "e2ee.unlock_error" to "Verschlüsselte Notiz konnte nicht entsperrt werden.",
         "e2ee.state_encrypted_locked" to "Verschlüsselt · Gesperrt",
         "e2ee.state_encrypted_unlocked" to "Verschlüsselt · Entsperrt",
         "e2ee.state_plaintext" to "Nicht verschlüsselt",
@@ -788,9 +998,39 @@ object BrulionMobileI18n {
         "e2ee.encrypted_toast" to "Notiz mit ChaCha20-Poly1305 verschlüsselt",
         "e2ee.locked_toast" to "Verschlüsselte Notiz gesperrt",
         "e2ee.unlocked_toast" to "Verschlüsselte Notiz entsperrt",
-        "host.tls_required" to "HTTPS/TLS-Hosttransport erforderlich",
-        "host.runtime_required" to "Externe Host-Laufzeit erforderlich",
-        "host.delegate_rust" to "Fail-closed an Rust FFI weitergeleitet",
+        "host.tls_required" to "Sichere HTTPS-Verbindung erforderlich",
+        "host.runtime_required" to "Unterstützung durch die Host-App erforderlich",
+        "host.delegate_rust" to "Wird von der Verschlüsselungs-Engine verarbeitet",
+        "settings.plural_preview" to "Pluralbeispiel",
+        "settings.sync_body" to "Die Synchronisierung erfordert eine sichere HTTPS-Verbindung in der Host-App.",
+        "settings.sync_check_action" to "Synchronisierung prüfen",
+        "settings.ai_body" to "KI-Antworten erfordern einen externen Anbieter in der Host-App.",
+        "settings.ai_check_action" to "KI-Verbindung prüfen",
+        "settings.publish_body" to "Das Veröffentlichen erfordert eine sichere HTTPS-Verbindung in der Host-App.",
+        "settings.publish_check_action" to "Veröffentlichungsziel prüfen",
+        "settings.backups_body" to "Öffne Sicherungen, um lokale Sicherungen dieses Notizbuchs zu erstellen oder zu prüfen.",
+        "settings.diagnostics_title" to "Diagnose",
+        "settings.diagnostics_body" to "Öffne Protokolle, um Diagnoseereignisse anzusehen oder zu leeren.",
+        "common.dismiss" to "Schließen",
+        "common.refresh" to "Aktualisieren",
+        "common.error" to "Fehler",
+        "dest.refresh_subtitle" to "Lokale Notizbuch-Ansicht",
+        "dest.live_data" to "Notizbuchdaten",
+        "dest.extension_desc" to "Plugin-Metadaten werden aus diesem Notizbuch geladen. Die Ausführung erfordert Unterstützung durch die Host-App.",
+        "dest.extension_action" to "Plugin-Unterstützung prüfen",
+        "dest.canvas_title" to "Zeichenfläche",
+        "dest.canvas_desc" to "Öffne die Zeichenfläche, um Skizzen zu erstellen und im Notizbuch zu speichern.",
+        "dest.pdf_path_label" to "PDF-Pfad im Notizbuch",
+        "dest.pdf_inspect" to "PDF prüfen",
+        "dest.pdf_render_title" to "Seitenvorschau",
+        "dest.pdf_render_desc" to "Die hochauflösende PDF-Darstellung erfordert PDF-Unterstützung der Host-App.",
+        "dest.pdf_render_action" to "PDF-Vorschau prüfen",
+        "dest.web_url_label" to "Webadresse (HTTPS erforderlich)",
+        "dest.web_check" to "Verbindung prüfen",
+        "dest.web_ready" to "Die Webansicht ist auf diesem Gerät bereit.",
+        "dest.projects_title" to "Code-Projekte",
+        "dest.projects_desc" to "Lokale Projekt-Threads werden aus diesem Notizbuch geladen. Interaktive Terminals erfordern Unterstützung der Host-App.",
+        "dest.projects_action" to "Terminal-Unterstützung prüfen",
         "drawer.auxiliary" to "Werkzeuge",
         "drawer.more" to "Mehr",
         "common.untitled" to "Ohne Titel",

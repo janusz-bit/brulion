@@ -169,12 +169,23 @@ class BrulionMobileSystemDateTest {
                 assertEquals("Przypomnienie ąćęłńóśźż", nextRem.title)
                 assertFalse(nextRem.redacted)
 
-                // Calling reconcileSampleReminders() without explicit nowEpochSec must use live system epoch!
-                val sampleRem = ctrl.reconcileSampleReminders()
-                assertNotNull(sampleRem)
+                // Empty vault has zero reminders after reconciliation.
+                assertEquals(null, ctrl.reconcileVaultReminders())
+
+                // Calling reconcileVaultReminders() without explicit nowEpochSec must use live system epoch!
+                val yesterdayIso = LocalDate.now().minusDays(1).toString()
+                assertNotNull(
+                    engine.createPage(
+                        "Notes/Alarm.md",
+                        "# Alarm\n\n- [ ] Zadanie z przypomnieniem ąćęłńóśźż ⏰ 09:00 📅 $yesterdayIso\n",
+                    ),
+                )
+                val realRem = ctrl.reconcileVaultReminders()
+                assertNotNull(realRem)
+                assertTrue(realRem.title.contains("Zadanie z przypomnieniem ąćęłńóśźż"))
                 assertTrue(
-                    kotlin.math.abs(sampleRem.dueEpochSec - (Instant.now().epochSecond - 60L)) <= 120L,
-                    "reconcileSampleReminders() must compute dueEpochSec from live system clock, got: ${sampleRem.dueEpochSec}",
+                    realRem.dueEpochSec <= Instant.now().epochSecond,
+                    "reconcileVaultReminders() must find reminder due before live system clock, got: ${realRem.dueEpochSec}",
                 )
             }
         } finally {
@@ -253,10 +264,10 @@ class BrulionMobileSystemDateTest {
                 )
                 assertEquals(MarginTickKind.Overdue, parsedOverdue.tick)
 
-                // Injected epoch seconds used by reconcileSampleReminders() and lockAppNow()
-                val rem = ctrl.reconcileSampleReminders()
+                // Injected epoch seconds used by reconcileVaultReminders() and lockAppNow()
+                val rem = ctrl.reconcileVaultReminders()
                 assertNotNull(rem)
-                assertEquals(1_800_000_000L - 60L, rem.dueEpochSec)
+                assertEquals(BrulionIsoDates.toEpochSecondsUtc("2026-12-27", 9, 0), rem.dueEpochSec)
                 assertFalse(rem.redacted)
 
                 ctrl.lockAppNow()

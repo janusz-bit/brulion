@@ -120,12 +120,12 @@ object HostReplyClassifier {
         response.json.contains("delegate_rust_ffi") -> HostStatusBanner(
             kind = HostStatusKind.DelegateRustFfi,
             command = command,
-            message = "Routed fail-closed to audited Rust FFI (libbrulion_platform_ffi)",
+            message = "Handled by encrypted storage engine.",
         )
         response.json.contains("host_tls_required") || response.json.contains("\"route\":\"HostTlsRequired\"") -> HostStatusBanner(
             kind = HostStatusKind.HostTlsRequired,
             command = command,
-            message = "HTTPS/TLS host transport required (rustls adapter not attached on this session)",
+            message = "Secure HTTPS connection is not configured on this device.",
         )
         response.json.contains("host_runtime_required") ||
             response.json.contains("\"route\":\"HostRuntimeRequired\"") ||
@@ -138,7 +138,7 @@ object HostReplyClassifier {
             response.json.contains("host_llm_provider_required") -> HostStatusBanner(
             kind = HostStatusKind.HostRuntimeRequired,
             command = command,
-            message = "External host runtime required (not attached on this session)",
+            message = "This feature requires host app support that is not attached to this session.",
         )
         else -> HostStatusBanner(
             kind = HostStatusKind.Error,

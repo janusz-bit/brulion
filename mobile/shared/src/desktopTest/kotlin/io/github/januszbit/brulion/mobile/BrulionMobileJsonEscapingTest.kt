@@ -200,7 +200,7 @@ class BrulionMobileJsonEscapingTest {
                     val expectedPath = ctrl.state.pdfViewerPath
                     engine.calls.clear()
 
-                    harness.clickButtonByText("Test pdf_render_page")
+                    harness.clickButtonByText(BrulionMobileI18n.t(MobileLocale.En, "dest.pdf_render_action"))
 
                     val renderCall = engine.calls.lastOrNull { it.kind == "hostCall" && it.name == "pdf_render_page" }
                     assertNotNull(renderCall, "Expected pdf_render_page hostCall for path=$rawPath")
@@ -284,7 +284,7 @@ class BrulionMobileJsonEscapingTest {
                     val expectedUrl = ctrl.state.webViewerUrl
                     engine.calls.clear()
 
-                    harness.clickButtonByText("Check TLS")
+                    harness.clickButtonByText(BrulionMobileI18n.t(MobileLocale.En, "dest.web_check"))
 
                     val downloadCall = engine.calls.lastOrNull { it.kind == "hostCall" && it.name == "webpicture_download" }
                     assertNotNull(downloadCall, "Expected webpicture_download hostCall for url=$rawUrl")

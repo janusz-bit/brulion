@@ -76,8 +76,9 @@ object BrulionMobileMetrics {
     val NavPillMargin = 12.dp
     val MinTouchTarget = 44.dp
     val ComfortableTouchTarget = 48.dp
-    val RailWidth = 84.dp
+    val RailWidth = 188.dp
     val TreeWidth = 248.dp
+    val TreeWidthCompact = 220.dp
     val RadiusSm = 7.dp
     val RadiusMd = 10.dp
     val RadiusLg = 14.dp

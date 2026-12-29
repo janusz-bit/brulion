@@ -331,7 +331,7 @@ private fun ScanViewBody(
             style = MaterialTheme.typography.bodyMedium,
         )
         state.hostStatusBanner?.let { banner ->
-            HostStatusBannerCard(banner = banner, onDismiss = controller::dismissHostStatusBanner)
+            HostStatusBannerCard(banner = banner, locale = loc, onDismiss = controller::dismissHostStatusBanner)
         }
         CompactActionButton(label = BrulionMobileI18n.t(loc, "scan.run"), primary = true) {
             if (onPickDocument != null) {
@@ -363,7 +363,7 @@ private fun BackupsViewBody(
             CompactActionButton(label = BrulionMobileI18n.t(loc, "backups.create"), primary = true) {
                 controller.createBackup()
             }
-            CompactActionButton(label = "Refresh", primary = false) {
+            CompactActionButton(label = BrulionMobileI18n.t(loc, "common.refresh"), primary = false) {
                 controller.refreshBackups()
             }
         }
