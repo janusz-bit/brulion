@@ -626,54 +626,192 @@ const stubSkip =
   (spawnSync('sh', ['-c', 'command -v setsid'], { encoding: 'utf8' }).status !== 0 && 'no setsid');
 
 /**
- * Stand-ins for the app, brulion-cli, Xvfb and dbus-run-session. The app writes its arguments into
- * its home; brulion-cli keeps the theme there, answers `app settings` from it and takes a picture
- * of the window's size whose colour is the theme's and the last route's. A step that names FAIL
- * fails; STUB_IGNORE_THEME makes `app set theme` do nothing.
+ * Stand-ins for the app, brulion-cli, Xvfb and dbus-run-session. The app listens on a real Unix
+ * domain socket at `${BRULION_APP_INSTANCE}-control` speaking the Control JSON-lines protocol
+ * (`tests/desktop/lib/control.mjs`), logs every connection/call to `socket-events.jsonl`, keeps
+ * theme/route/popups in memory, and writes PNG screenshots of the requested window size.
+ * `brulion-cli` logs every subprocess invocation to `cli-calls.jsonl` and forwards `app ...`
+ * commands over the same Control socket (used by `app-control.sh up` and `down`).
  */
 function standIns() {
   const folder = fs.mkdtempSync('/tmp/brl-sc-');
   folders.push(folder);
   const bin = path.join(folder, 'bin');
   fs.mkdirSync(bin);
+  const socketLog = path.join(folder, 'socket-events.jsonl');
+  const cliLog = path.join(folder, 'cli-calls.jsonl');
   const stub = (file, body, interpreter = '#!/usr/bin/env bash') => fs.writeFileSync(path.join(bin, file), `${interpreter}\n${body}\n`, { mode: 0o755 });
   stub('Xvfb', 'echo 97 >&3\nexec sleep 300');
   stub('dbus-run-session', '[[ $1 == -- ]] && shift\nexec "$@"');
-  stub('brulion', 'echo "$*" > "$HOME/appargs"\nexec sleep 300');
+  stub(
+    'brulion',
+    `
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { encodePng } from ${JSON.stringify(path.join(root, 'tests/desktop/lib/png.mjs'))};
+
+const args = process.argv.slice(2);
+const home = process.env.HOME;
+fs.writeFileSync(path.join(home, 'appargs'), args.join(' '));
+const sizeIdx = args.indexOf('--size');
+const [w, h] = (sizeIdx >= 0 ? args[sizeIdx + 1] : '1200x800').split('x').map(Number);
+const instance = process.env.BRULION_APP_INSTANCE;
+const socketPath = \`\${instance}-control\`;
+const logFile = ${JSON.stringify(socketLog)};
+const log = (entry) => fs.appendFileSync(logFile, JSON.stringify({ instance, ...entry }) + '\\n');
+
+let theme = 'system';
+let route = 'journal';
+let openPopups = process.env.STUB_OPEN_POPUP ? ['dialog'] : [];
+let nextConnId = 1;
+
+try { fs.unlinkSync(socketPath); } catch {}
+
+const server = net.createServer((socket) => {
+  const connId = nextConnId++;
+  let client = null;
+  let buf = '';
+  log({ event: 'connect', connId });
+  socket.setEncoding('utf8');
+  socket.on('data', (chunk) => {
+    buf += chunk;
+    for (;;) {
+      const nl = buf.indexOf('\\n');
+      if (nl === -1) return;
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      const req = JSON.parse(line);
+      const { id, method, params = {} } = req;
+      const ok = (result = {}) => socket.write(JSON.stringify({ id, ok: true, result }) + '\\n');
+      const err = (code, message) => socket.write(JSON.stringify({ id, ok: false, error: { code, message } }) + '\\n');
+
+      if (method === 'hello') {
+        client = params.client ?? 'unknown';
+        log({ event: 'hello', connId, client });
+        ok({ protocol: 1 });
+        continue;
+      }
+      log({ event: 'call', connId, client, method, params });
+
+      if (JSON.stringify(params).includes('FAIL')) {
+        err('not_found', 'stand-in: this step fails');
+      } else if (method === 'state') {
+        ok({ window: { width: w, height: h }, language: 'pl', openPopups: [...openPopups] });
+      } else if (method === 'settings') {
+        ok({ settings: [{ key: 'themeMode', value: theme }] });
+      } else if (method === 'set' && (params.key === 'theme' || params.key === 'themeMode')) {
+        if (!process.env.STUB_IGNORE_THEME) theme = params.value;
+        ok({ key: params.key, value: params.value });
+      } else if (method === 'navigate') {
+        route = typeof params.route === 'string' ? params.route : JSON.stringify(params.route);
+        if (process.env.STUB_OPEN_POPUP) openPopups = ['dialog'];
+        ok({ route: params.route });
+      } else if (method === 'open') {
+        route = String(params.ref ?? '');
+        ok({ ref: params.ref });
+      } else if (method === 'key') {
+        if (params.sequence === 'Escape') openPopups = [];
+        ok({});
+      } else if (method === 'waitFor') {
+        if (params.objectName === 'intro-view') {
+          err('timeout', 'no intro');
+        } else if (params.idle && Number(params.ms ?? 0) >= 6000 && process.env.STUB_NEVER_IDLE) {
+          err('timeout', 'still changing');
+        } else {
+          ok({});
+        }
+      } else if (method === 'screenshot') {
+        const dark = (theme === 'system' ? 'dark' : theme) === 'dark';
+        const shade = (route.length * 17) % 60;
+        const data = Buffer.alloc(w * h * 3);
+        for (let at = 0; at < data.length; at += 3) {
+          const v = dark ? 20 + shade : 230 - shade;
+          data[at] = v;
+          data[at + 1] = v;
+          data[at + 2] = v;
+        }
+        fs.writeFileSync(params.path, encodePng({ width: w, height: h, channels: 3, data }));
+        ok({ path: params.path, width: w, height: h, devicePixelRatio: 1 });
+      } else if (method === 'quit') {
+        ok({});
+        server.close(() => {
+          try { fs.unlinkSync(socketPath); } catch {}
+          process.exit(0);
+        });
+      } else {
+        ok({});
+      }
+    }
+  });
+});
+
+server.listen(socketPath);
+process.on('SIGTERM', () => {
+  server.close(() => {
+    try { fs.unlinkSync(socketPath); } catch {}
+    process.exit(0);
+  });
+});
+`,
+    '#!/usr/bin/env node',
+  );
   stub(
     'brulion-cli',
     `
 import fs from 'node:fs';
-import path from 'node:path';
-import { encodePng } from ${JSON.stringify(path.join(root, 'tests/desktop/lib/png.mjs'))};
-const home = process.env.HOME;
+import { Control, ControlError } from ${JSON.stringify(path.join(root, 'tests/desktop/lib/control.mjs'))};
+
 const args = process.argv.slice(2);
-const file = (name) => path.join(home, name);
-const read = (name, fallback) => (fs.existsSync(file(name)) ? fs.readFileSync(file(name), 'utf8').trim() : fallback);
-const [w, h] = read('appargs', '--size 1200x800').match(/--size (\\d+)x(\\d+)/).slice(1).map(Number);
-const answer = (result) => console.log(JSON.stringify({ ok: true, result }));
-fs.appendFileSync(file('steps.log'), args.join(' ') + '\\n');
-if (args.join(' ').includes('FAIL')) {
-  console.error('stand-in: this step fails');
+const instance = process.env.BRULION_APP_INSTANCE;
+fs.appendFileSync(${JSON.stringify(cliLog)}, JSON.stringify({ instance, args }) + '\\n');
+
+const [, verb, a, b] = args;
+const ctrl = await Control.connect({ path: \`\${instance}-control\` }, 'brulion-cli');
+try {
+  let method = verb;
+  let params = {};
+  if (verb === 'set') {
+    params = { key: a, value: b };
+  } else if (verb === 'navigate') {
+    params = { route: a && a.startsWith('{') ? JSON.parse(a) : a };
+  } else if (verb === 'open') {
+    params = { ref: a };
+  } else if (verb === 'screenshot') {
+    params = { path: a };
+  } else if (verb === 'key') {
+    params = { sequence: a };
+  } else if (verb === 'type') {
+    params = { text: args.slice(2).join(' ') };
+  } else if (verb === 'click') {
+    params = a === '--type' ? { type: b } : a === '--object-name' ? { objectName: b } : { text: a };
+  } else if (verb === 'wait') {
+    method = 'waitFor';
+    for (let i = 2; i < args.length; i += 1) {
+      if (args[i] === '--idle') params.idle = true;
+      else if (args[i] === '--gone') params.gone = true;
+      else if (args[i] === '--timeout') params.ms = Number(args[++i]);
+      else if (args[i] === '--object-name') params.objectName = args[++i];
+      else if (args[i] === '--type') params.type = args[++i];
+      else if (args[i] === '--route') {
+        const raw = args[++i];
+        params.route = raw.startsWith('{') ? JSON.parse(raw) : raw;
+      }
+    }
+  }
+  const result = await ctrl.call(method, params, 20_000);
+  console.log(JSON.stringify({ ok: true, result }));
+} catch (err) {
+  if (err instanceof ControlError && err.code === 'timeout') {
+    console.error(err.message);
+    process.exit(3);
+  }
+  console.error(err.message);
   process.exit(5);
+} finally {
+  ctrl.close();
 }
-const [app, verb, a, b] = args;
-if (verb === 'state') answer({ window: { width: w, height: h }, language: 'pl', openPopups: [] });
-else if (verb === 'settings') answer({ settings: [{ key: 'themeMode', value: read('theme', 'system') }] });
-else if (verb === 'set' && a === 'theme') {
-  if (!process.env.STUB_IGNORE_THEME) fs.writeFileSync(file('theme'), b);
-  answer({ key: 'theme', value: b });
-} else if (verb === 'navigate') { fs.writeFileSync(file('route'), a); answer({ route: a }); }
-else if (verb === 'wait' && a === '--object-name' && b === 'intro-view') process.exit(3);
-else if (verb === 'wait' && args.includes('--timeout') && process.env.STUB_NEVER_IDLE) process.exit(3);
-else if (verb === 'screenshot') {
-  const dark = read('theme', 'dark') === 'dark';
-  const shade = (read('route', 'journal').length * 17) % 60;
-  const data = Buffer.alloc(w * h * 3);
-  for (let at = 0; at < data.length; at += 3) { const v = dark ? 20 + shade : 230 - shade; data[at] = v; data[at + 1] = v; data[at + 2] = v; }
-  fs.writeFileSync(a, encodePng({ width: w, height: h, channels: 3, data }));
-  answer({ path: a, width: w, height: h, devicePixelRatio: 1 });
-} else answer({});
 `,
     '#!/usr/bin/env node',
   );
@@ -785,7 +923,7 @@ test('scenes fails, naming the scene and the step, when a step fails, and takes 
     'scenes', scenes, '--out', path.join(folder, 'out'), '--app', path.join(bin, 'brulion'), '--cli', path.join(bin, 'brulion-cli'),
   );
   assert.equal(done.status, 1, done.out);
-  assert.match(done.out, /scene dziennik \((dark|light), 412x915\), step \["app","click","FAIL"\] exited 5/);
+  assert.match(done.out, /scene dziennik \((dark|light), 412x915\), step \["app","click","FAIL"\] failed:/);
   assert.match(done.out, /stand-in: this step fails/);
   assert.equal(bash({ XDG_RUNTIME_DIR: folder }, 'status', '--name', 'sc-412x915').status, 1);
 });
@@ -819,4 +957,245 @@ test('scenes refuses a bad scene list, --app with --pr, and options of up', { sk
   assert.equal(bash(env, 'up', '--pr', 'abc').status, 2);
   assert.equal(bash(env, 'up', '--pr', '1', '--app', 'x').status, 2);
   assert.equal(bash(env, 'shot', '--pr', '1', 'a.png').status, 2);
+});
+
+test('scenes reuses one persistent Control socket per instance with zero per-step brulion-cli spawns (popups + Polish text)', { skip: stubSkip }, () => {
+  const folder = standIns();
+  const bin = path.join(folder, 'bin');
+  const scenes = path.join(folder, 'sceny-socket.json');
+  fs.writeFileSync(
+    scenes,
+    JSON.stringify({
+      schema: 1,
+      sizes: ['412x915', '600x700'],
+      themes: ['dark', 'light'],
+      lang: 'pl',
+      scenes: [
+        {
+          name: 'dziennik',
+          steps: [
+            ['app', 'navigate', 'journal'],
+            ['app', 'wait', '--route', 'journal'],
+          ],
+        },
+        {
+          name: 'szukaj',
+          steps: [
+            ['app', 'navigate', 'search'],
+            ['app', 'click', '--type', 'searchbox'],
+            ['app', 'type', 'zażółć gęślą jaźń ąćęłńóśźż'],
+          ],
+        },
+      ],
+    }),
+  );
+  const out = path.join(folder, 'wynik-żółw');
+  const done = bash(
+    { PATH: `${bin}:${process.env.PATH}`, XDG_RUNTIME_DIR: folder, STUB_OPEN_POPUP: '1' },
+    'scenes',
+    scenes,
+    '--out',
+    out,
+    '--app',
+    path.join(bin, 'brulion'),
+    '--cli',
+    path.join(bin, 'brulion-cli'),
+  );
+  assert.equal(done.status, 0, done.out);
+
+  const socketEvents = fs
+    .readFileSync(path.join(folder, 'socket-events.jsonl'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  const cliCalls = fs
+    .readFileSync(path.join(folder, 'cli-calls.jsonl'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+
+  // Exactly one persistent Control connection from `app-control-scenes` per launched instance (2 sizes).
+  const sceneHellos = socketEvents.filter((e) => e.event === 'hello' && e.client === 'app-control-scenes');
+  assert.equal(
+    sceneHellos.length,
+    2,
+    `expected exactly 1 persistent Control socket connection per launched instance (2 total), got ${sceneHellos.length}`,
+  );
+  assert.equal(new Set(sceneHellos.map((e) => e.instance)).size, 2);
+
+  // Every theme/scene/popup/screenshot call ran over the persistent `app-control-scenes` socket.
+  const sceneCalls = socketEvents.filter((e) => e.event === 'call' && e.client === 'app-control-scenes');
+  for (const expectedMethod of ['set', 'settings', 'state', 'key', 'navigate', 'click', 'type', 'waitFor', 'screenshot']) {
+    assert.ok(
+      sceneCalls.some((c) => c.method === expectedMethod),
+      `expected persistent Control call for method ${expectedMethod}`,
+    );
+  }
+  assert.ok(
+    sceneCalls.some((c) => c.method === 'key' && c.params?.sequence === 'Escape'),
+    'expected closePopups to dismiss openPopups via Escape over the persistent Control socket',
+  );
+  assert.ok(
+    sceneCalls.some((c) => c.method === 'type' && c.params?.text === 'zażółć gęślą jaźń ąćęłńóśźż'),
+    'expected Polish diacritics to traverse the persistent Control socket verbatim',
+  );
+
+  // Zero per-step brulion-cli subprocess spawns for Control commands during the scene/theme loop.
+  const forbiddenCliVerbs = new Set(['set', 'settings', 'navigate', 'click', 'type', 'key', 'screenshot']);
+  const leakedCli = cliCalls.filter((entry) => entry.args[0] === 'app' && forbiddenCliVerbs.has(entry.args[1]));
+  assert.deepEqual(
+    leakedCli,
+    [],
+    `expected zero per-step brulion-cli spawns for scene/theme steps, found: ${JSON.stringify(leakedCli)}`,
+  );
+});
+
+test('translateAppStep maps every supported brulion-cli app command to Control JSON-RPC and leaves non-Control commands as null', async () => {
+  const mod = await import(new URL('../../scripts/app-control-scenes.mjs', import.meta.url));
+  assert.equal(typeof mod.translateAppStep, 'function', 'app-control-scenes.mjs must export translateAppStep');
+  const { translateAppStep } = mod;
+
+  // Every step in the shipped core.json translates cleanly.
+  for (const entry of core.scenes) {
+    for (const step of entry.steps) {
+      const mapped = translateAppStep(step);
+      assert.ok(mapped && typeof mapped.method === 'string', `core.json step failed to translate: ${JSON.stringify(step)}`);
+    }
+  }
+
+  assert.deepEqual(translateAppStep(['app', 'state']), { method: 'state', params: {}, timeoutMs: 20_000 });
+  assert.deepEqual(translateAppStep(['app', 'navigate', 'tasks', '--side']), {
+    method: 'navigate',
+    params: { route: 'tasks', side: true },
+    timeoutMs: 20_000,
+  });
+  assert.deepEqual(translateAppStep(['app', 'navigate', '{"view":"page","path":"Żółć.md"}']), {
+    method: 'navigate',
+    params: { route: { view: 'page', path: 'Żółć.md' } },
+    timeoutMs: 20_000,
+  });
+  assert.deepEqual(translateAppStep(['app', 'open', 'Projekty/Brulion QA Przegląd', '--line', '12', '--side']), {
+    method: 'open',
+    params: { ref: 'Projekty/Brulion QA Przegląd', line: 12, side: true },
+    timeoutMs: 20_000,
+  });
+  assert.deepEqual(translateAppStep(['app', 'click', 'h12', '--button', 'right', '--modifiers', 'ctrl+shift']), {
+    method: 'click',
+    params: { handle: 'h12', button: 'right', modifiers: 'ctrl+shift' },
+    timeoutMs: 20_000,
+  });
+  assert.deepEqual(translateAppStep(['app', 'click', '120,340', '--device', 'touch']), {
+    method: 'click',
+    params: { x: 120, y: 340, device: 'touch' },
+    timeoutMs: 20_000,
+  });
+  assert.deepEqual(translateAppStep(['app', 'click', '--object-name=shellPalette', '--exact']), {
+    method: 'click',
+    params: { objectName: 'shellPalette', exact: true },
+    timeoutMs: 20_000,
+  });
+  assert.deepEqual(translateAppStep(['app', 'scroll', '--object-name', 'page-view', '--dy', '240']), {
+    method: 'scroll',
+    params: { objectName: 'page-view', dx: 0, dy: 240 },
+    timeoutMs: 20_000,
+  });
+  assert.deepEqual(translateAppStep(['app', 'drag', '10,20', '30,40', '--hold-ms', '450']), {
+    method: 'drag',
+    params: { from: { x: 10, y: 20 }, to: { x: 30, y: 40 }, holdMs: 450 },
+    timeoutMs: 20_000,
+  });
+  assert.deepEqual(translateAppStep(['app', 'wait', '--route', '{"view":"page"}', '--timeout', '9000']), {
+    method: 'waitFor',
+    params: { route: { view: 'page' }, ms: 9000 },
+    timeoutMs: 19_000,
+  });
+  assert.deepEqual(translateAppStep(['app', 'wait', '--idle', '--gone', '--object-name', 'intro-view']), {
+    method: 'waitFor',
+    params: { idle: true, gone: true, objectName: 'intro-view', ms: 5000 },
+    timeoutMs: 15_000,
+  });
+  assert.deepEqual(translateAppStep(['app', 'type', 'zażółć gęślą jaźń']), {
+    method: 'type',
+    params: { text: 'zażółć gęślą jaźń' },
+    timeoutMs: 30_000 + 'zażółć gęślą jaźń'.length * 30,
+  });
+  assert.deepEqual(translateAppStep(['app', 'key', 'Ctrl+K', '--count', '2']), {
+    method: 'key',
+    params: { sequence: 'Ctrl+K', count: 2 },
+    timeoutMs: 20_000,
+  });
+  assert.deepEqual(translateAppStep(['app', 'set', 'editorFontSize', '16']), {
+    method: 'set',
+    params: { key: 'editorFontSize', value: 16 },
+    timeoutMs: 20_000,
+  });
+  assert.deepEqual(translateAppStep(['app', 'set', 'density', 'compact']), {
+    method: 'set',
+    params: { key: 'density', value: 'compact' },
+    timeoutMs: 20_000,
+  });
+  assert.deepEqual(translateAppStep(['app', 'set', 'vimMode', 'true']), {
+    method: 'set',
+    params: { key: 'vimMode', value: true },
+    timeoutMs: 20_000,
+  });
+  assert.deepEqual(translateAppStep(['app', 'set-property', 'h7', 'opacity', '0.5']), {
+    method: 'setProperty',
+    params: { handle: 'h7', name: 'opacity', value: 0.5 },
+    timeoutMs: 20_000,
+  });
+  assert.deepEqual(translateAppStep(['app', 'eval', 'return 2 + 2']), {
+    method: 'eval',
+    params: { code: 'return 2 + 2' },
+    timeoutMs: 60_000,
+    checkLuauOk: true,
+  });
+
+  // Non-Control CLI subcommands return null so the runner falls back cleanly to brulion-cli.
+  assert.equal(translateAppStep(['app', 'today']), null);
+  assert.equal(translateAppStep(['app', 'open', 'capture']), null);
+  assert.equal(translateAppStep(['app', 'capture']), null);
+  assert.equal(translateAppStep(['app', 'chat', 'list']), null);
+});
+
+test('wasm-app.config.mjs resolves BRULION_WEB_WORKERS safely and matches only wasm-app*.e2e.mjs specs', async () => {
+  const { resolveWasmAppWorkers, matchesWasmAppSpec, WASM_APP_TEST_MATCH } = await import(
+    new URL('../web/lib/wasm-app-config.mjs', import.meta.url),
+  );
+
+  // Conservative local default for constrained hosts (e.g. Raspberry Pi 4), parallel default on CI.
+  assert.equal(resolveWasmAppWorkers({}), 1);
+  assert.equal(resolveWasmAppWorkers({ CI: '' }), 1);
+  assert.equal(resolveWasmAppWorkers({ CI: '0' }), 1);
+  assert.equal(resolveWasmAppWorkers({ CI: 'false' }), 1);
+  assert.equal(resolveWasmAppWorkers({ CI: 'true' }), 4);
+  assert.equal(resolveWasmAppWorkers({ CI: '1' }), 4);
+
+  // Explicit BRULION_WEB_WORKERS overrides defaults and clamps extreme values.
+  assert.equal(resolveWasmAppWorkers({ BRULION_WEB_WORKERS: '4' }), 4);
+  assert.equal(resolveWasmAppWorkers({ CI: 'true', BRULION_WEB_WORKERS: '1' }), 1);
+  assert.equal(resolveWasmAppWorkers({ BRULION_WEB_WORKERS: ' 2 ' }), 2);
+  assert.equal(resolveWasmAppWorkers({ BRULION_WEB_WORKERS: '99' }), 16);
+
+  // Invalid / zero / negative / non-integer values fall back safely to the environment default.
+  for (const bad of ['0', '-1', '-4', '1.5', 'abc', '4px', 'NaN', 'Infinity', '   ']) {
+    assert.equal(resolveWasmAppWorkers({ BRULION_WEB_WORKERS: bad }), 1, `local fallback for ${JSON.stringify(bad)}`);
+    assert.equal(resolveWasmAppWorkers({ CI: 'true', BRULION_WEB_WORKERS: bad }), 4, `CI fallback for ${JSON.stringify(bad)}`);
+  }
+
+  // Test match pattern covers all split wasm-app specs and excludes clipper, publish, and legacy specs.
+  assert.equal(WASM_APP_TEST_MATCH, 'wasm-app*.e2e.mjs');
+  assert.equal(matchesWasmAppSpec('wasm-app.e2e.mjs'), true);
+  assert.equal(matchesWasmAppSpec('wasm-app-scanner.e2e.mjs'), true);
+  assert.equal(matchesWasmAppSpec('wasm-app-żółw.e2e.mjs'), true);
+  assert.equal(matchesWasmAppSpec('clipper.e2e.mjs'), false);
+  assert.equal(matchesWasmAppSpec('publish.e2e.mjs'), false);
+  assert.equal(matchesWasmAppSpec('wasm-app.spec.mjs'), false);
+  assert.equal(matchesWasmAppSpec('lib/wasm-app-helpers.mjs'), false);
+
+  // Config file wires both the resolver and the literal testMatch expected by tst_ci_coverage.py.
+  const configText = fs.readFileSync(path.join(root, 'tests', 'web', 'wasm-app.config.mjs'), 'utf8');
+  assert.match(configText, /testMatch:\s*['"]wasm-app\*\.e2e\.mjs['"]/);
+  assert.match(configText, /resolveWasmAppWorkers/);
+  assert.match(configText, /fullyParallel:\s*true/);
 });

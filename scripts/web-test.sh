@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Browser E2E tests (tests/web: Playwright):
-#   - Default mode: the standalone Rust+WASM + Vite web build (tests/web/wasm-app.e2e.mjs via
-#     wasm-app.config.mjs, headless Chromium across Desktop + Mobile viewports). GitHub Actions
+#   - Default mode: the standalone Rust+WASM + Vite web build (tests/web/wasm-app*.e2e.mjs via
+#     wasm-app.config.mjs, headless Chromium across Desktop + Mobile viewports; set
+#     BRULION_WEB_WORKERS=N or pass `-- --workers=N` to override worker count). GitHub Actions
 #     runs it in .github/workflows/web-e2e.yml.
 #   - --clipper: the Web Clipper's shipped Chrome package (scripts/clipper-pack.sh; $BRULION_CLIPPER_ZIP
 #     names one already made) in Chromium with brulion-cli as its native

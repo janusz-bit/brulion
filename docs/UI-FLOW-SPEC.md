@@ -33,8 +33,8 @@ fidelity gap between fast `jsdom` unit tests and slow full-process E2E suites.
 | --- | --- | --- | --- |
 | **Rust core & shell** | `cargo test --workspace` (`rust/`, `src-wasm/`, `src-tauri/`, `plugins/`) | Fast, real logic over `MemFs` / `FakeClock` | No DOM, CSS, React state, or layout engine |
 | **Frontend unit/integration** | Vitest (`jsdom`) across 440 test files using `web/src/rpc/transports/mock.ts` (11,857 lines) | Fast feedback on React components & store actions | `mock.ts` duplicates Rust backend semantics and can drift from `brulion-app-shell`; `jsdom` has no real CSS layout or paint |
-| **Browser WASM E2E** | Playwright headless Chromium against `dist-wasm-web/site` (`tests/web/wasm-app.e2e.mjs`, 6,108 lines; `tests/web/wasm-app.config.mjs`) | Real Chromium layout/paint + real Rust `brulion-app-shell` over `MemFs` | Pinned to `workers: 1, fullyParallel: false`; monolithic spec reloads pages and rebuilds state instead of resetting in memory |
-| **Desktop Tauri E2E & Scenes** | 113 Node 22 specs in `tests/desktop/` + `scripts/desktop-qa-sweep.mjs` + `scripts/app-control-scenes.mjs` | Real Tauri v2, WebKitGTK/WKWebView/WebView2, `StdFs`, watcher, OS tray/keychain | `tests/desktop/` performs 129 cold app starts (`97` `useApp(` + `32` `App.start(` calls) per run; `scripts/app-control-scenes.mjs` spawns `bash scripts/app-control.sh cli ...` per step |
+| **Browser WASM E2E** | Playwright headless Chromium against `dist-wasm-web/site` (9 focused specs `tests/web/wasm-app*.e2e.mjs`, shared helpers `tests/web/lib/wasm-app-{config,helpers}.mjs`, `tests/web/wasm-app.config.mjs`) | Real Chromium layout/paint + real Rust `brulion-app-shell` over `MemFs`; sharded and parallelized via `BRULION_WEB_WORKERS` (`1` locally, `4` on CI, `fullyParallel: true`) | Tests still reload pages and rebuild state instead of resetting in memory (Phase F1) |
+| **Desktop Tauri E2E & Scenes** | 113 Node 22 specs in `tests/desktop/` + `scripts/desktop-qa-sweep.mjs` + `scripts/app-control-scenes.mjs` | Real Tauri v2, WebKitGTK/WKWebView/WebView2, `StdFs`, watcher, OS tray/keychain; `app-control-scenes.mjs` reuses one persistent `Control` socket per window size | `tests/desktop/` performs 129 cold app starts (`97` `useApp(` + `32` `App.start(` calls) per run (Phase F4) |
 | **Android Emulator E2E** | `tests/android/` + `scripts/mobile-qa-sweep.mjs` over adb + WebView CDP | Real Android WebView, Kotlin plugin, SAF, AlarmManager | Heavy emulator lane (nightly / `e2e-android` label) |
 
 ### Why Brulion Has an Architectural Advantage
@@ -229,12 +229,14 @@ testing an error state (`expectError`):
 The fast WASM runner complements — never replaces — real Tauri testing. Two targeted improvements
 apply the same warm-session principle directly to the real desktop app:
 
-1. **Persistent `Control` socket in `scripts/app-control-scenes.mjs`:** Today `appControl()` and
-   `cliOnce()` (`scripts/app-control-scenes.mjs:79-93`) invoke `spawnSync('bash', [control, 'cli',
-   ...])` for every single step of `scripts/app-control-scenes/core.json`. Connecting once via
-   `Control.connect(...)` (`tests/desktop/lib/control.mjs`, the exact pattern already used by
-   `scripts/desktop-qa-sweep.mjs`) removes per-step shell and CLI process spawns while keeping the
-   same scene schema, PNG labels, and diff reports.
+1. **Persistent `Control` socket in `scripts/app-control-scenes.mjs` (shipped in Phase F0):**
+   `scripts/app-control-scenes.mjs` resolves the instance's control socket via
+   `scripts/app-control.sh env --name <name>`, connects once per launched window size via
+   `Control.connect(...)` (`tests/desktop/lib/control.mjs`, the exact pattern used by
+   `scripts/desktop-qa-sweep.mjs`), translates `app …` steps via `translateAppStep`, and reuses
+   that persistent connection across seeding, theme switches, popup dismissal, scene steps, idle
+   waits, and screenshots while keeping the same CLI flags, scene schema, PNG labels, and diff
+   reports.
 2. **Opt-in shared-process vault reset for stateless `tests/desktop/` suites:** Today 113 desktop
    test files launch Tauri 129 times. Introducing a clean test-only/remote-control vault reset flow
    (switching to a fresh temporary vault directory and clearing transient UI state while reusing
@@ -276,11 +278,13 @@ All implementation work waits behind **Post-UI Independent Live QA** P0/P1 conve
 (matching the active feature freeze for **Maintainer consolidation** and **Obsidian Help parity
 checklist**). Each phase lands as its own small, independently verified PR:
 
-* **Phase F0 — Zero-architecture quick wins:**
-  1. Replace per-step `spawnSync` CLI calls in `scripts/app-control-scenes.mjs` with a persistent
-     `Control` socket session (`tests/desktop/lib/control.mjs`).
-  2. Shard `tests/web/wasm-app.e2e.mjs` into focused spec files and enable parallel workers in
-     `tests/web/wasm-app.config.mjs` (bounded via `BRULION_WEB_WORKERS` for low-RAM hosts).
+* **Phase F0 — Zero-architecture quick wins (shipped):**
+  1. Replaced per-step `spawnSync` CLI calls in `scripts/app-control-scenes.mjs` with a persistent
+     `Control` socket session (`tests/desktop/lib/control.mjs`) per launched instance.
+  2. Sharded `tests/web/wasm-app.e2e.mjs` into 9 independent `tests/web/wasm-app*.e2e.mjs` spec
+     files with shared helpers in `tests/web/lib/wasm-app-{config,helpers}.mjs` and enabled
+     parallel workers (`fullyParallel: true`, `BRULION_WEB_WORKERS` defaulting to `1` locally and
+     `4` on CI in `tests/web/wasm-app.config.mjs` and `.github/workflows/web-e2e.yml`).
 * **Phase F1 — Deterministic WASM reset, fixed clock & fixture library:**
   1. Add opt-in fixed-clock control to `WasmAppShell` (`src-wasm/src/{lib,bridge,clock}.rs`) and
      browser harness `Date` + motion-suppression hooks.
