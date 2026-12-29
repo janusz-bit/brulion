@@ -2,9 +2,9 @@ namespace brulion_shell
 
 /// Total number of canonical JSON-RPC methods in Brulion's typed contract
 /// (`rust/crates/brulion-app-shell/src/methods.rs`).
-pub const CANONICAL_RPC_METHOD_COUNT: u64 = 229u64
+pub const CANONICAL_RPC_METHOD_COUNT: u64 = 230u64
 
-/// Honest execution route for every method in Brulion's 229-method JSON-RPC contract.
+/// Honest execution route for every method in Brulion's 230-method JSON-RPC contract.
 ///
 /// - `NativeBlood`: genuinely implemented in pure Blood inside `AppShell` (`caps: []`, over `std.sys.Fs`).
 /// - `RustCryptoFfi`: E2EE & app-lock TCB methods that MUST delegate to audited Rust via
@@ -30,7 +30,7 @@ priv fn spec(name: str, category: str, route: RpcRoute) -> RpcMethodSpec {
     RpcMethodSpec { name: name.clone(), category: category.clone(), route }
 }
 
-/// Returns all 229 exact canonical RPC methods in table order matching
+/// Returns all 230 exact canonical RPC methods in table order matching
 /// `rust/crates/brulion-app-shell/src/methods.rs`.
 pub fn canonical_rpc_methods() -> Vec<RpcMethodSpec> {
     [
@@ -248,6 +248,7 @@ pub fn canonical_rpc_methods() -> Vec<RpcMethodSpec> {
         spec("io.importFiles", "io", .NativeBlood)
         spec("io.exportPage", "io", .NativeBlood)
         spec("spell.check", "spell", .NativeBlood)
+        spec("spell.checkBatch", "spell", .NativeBlood)
         spec("spell.suggest", "spell", .NativeBlood)
         spec("spell.addWord", "spell", .NativeBlood)
         spec("spell.ignoreWord", "spell", .NativeBlood)
@@ -276,7 +277,7 @@ pub fn canonical_rpc_methods() -> Vec<RpcMethodSpec> {
         spec("search.delete", "search", .NativeBlood)
         spec("vault.getConfig", "vault", .NativeBlood)
         spec("vault.setConfig", "vault", .NativeBlood)
-        // 221..229
+        // 221..230
         spec("layout.get", "layout", .NativeBlood)
         spec("layout.set", "layout", .NativeBlood)
         spec("layout.reset", "layout", .NativeBlood)

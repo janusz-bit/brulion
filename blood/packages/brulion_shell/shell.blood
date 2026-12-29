@@ -80,7 +80,7 @@ pub struct ReplaceUndoRecord {
 }
 
 /// Stateful pure-Blood Brulion `AppShell` session engine (`caps: []`, works over `MemFs` & `Host`
-/// via `needs { std.sys.Fs }`). Implements 217/229 canonical RPCs natively in pure Blood and
+/// via `needs { std.sys.Fs }`). Implements 218/230 canonical RPCs natively in pure Blood and
 /// enforces fail-closed delegation to audited Rust for the 12 `encryption.*` & `lock.*` TCB RPCs.
 pub struct AppShell {
     pub vault_root: Option<str>
@@ -188,7 +188,7 @@ pub fn AppShell.poll_events(mut s: AppShell) -> Vec<HostEvent> {
 /// - Unknown methods fail with `error_code: "method_not_found"`.
 /// - `RustCryptoFfi` methods (`encryption.*`, `lock.*`) fail closed with
 ///   `error_code: "delegate_rust_ffi"` naming `contracts/brulion_ffi.h`.
-/// - `NativeBlood` methods (all 217 non-crypto RPCs) validate `params_json` and execute real
+/// - `NativeBlood` methods (all 218 non-crypto RPCs) validate `params_json` and execute real
 ///   pure-Blood logic over `std.sys.Fs` and session state.
 pub fn AppShell.call(mut s: AppShell, method: str, params_json: str) -> ShellReply needs { std.sys.Fs } {
     let route = match classify_rpc_method(method) {

@@ -921,7 +921,7 @@ pub fn generate_from_contract_json(raw_json: str, options: EmitOptions) -> Gener
     generate_ts_bundle(ir, options)?
 }
 
-/// Generates a complete 229-method TypeScript RPC contract directly from
+/// Generates a complete 230-method TypeScript RPC contract directly from
 /// `brulion_shell.canonical_rpc_methods()` purely in memory.
 pub fn generate_canonical_shell_ts(options: EmitOptions) -> GeneratedTsBundle fails { TsgenError } {
     let ir = build_canonical_shell_contract_ir()

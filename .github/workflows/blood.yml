@@ -11,6 +11,8 @@ on:
       - blood/**
       - mobile/**
       - rust/crates/brulion-platform-ffi/**
+      - contracts/rpc-contract.v1.json
+      - web/src/rpc/protocol.generated.ts
       - tests/scripts/tst_blood_host_parity.py
       - .github/workflows/blood.yml
   pull_request:
@@ -18,6 +20,8 @@ on:
       - blood/**
       - mobile/**
       - rust/crates/brulion-platform-ffi/**
+      - contracts/rpc-contract.v1.json
+      - web/src/rpc/protocol.generated.ts
       - tests/scripts/tst_blood_host_parity.py
       - .github/workflows/blood.yml
   workflow_dispatch:
@@ -58,7 +62,7 @@ jobs:
 
           if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
             if files=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate --jq '.[].filename'); then
-              if grep -qE '^(blood/(packages|cabi|scripts|ffi-bridge)/|blood/[^/]+\.blood$|rust/crates/brulion-platform-ffi/|tests/scripts/tst_blood_host_parity\.py$|\.github/workflows/blood\.yml$)' <<<"$files"; then
+              if grep -qE '^(blood/(packages|cabi|scripts|ffi-bridge)/|blood/[^/]+\.blood$|rust/crates/brulion-platform-ffi/|contracts/rpc-contract\.v1\.json$|web/src/rpc/protocol\.generated\.ts$|tests/scripts/tst_blood_host_parity\.py$|\.github/workflows/blood\.yml$)' <<<"$files"; then
                 echo "Shared Blood/FFI/CI change -> running all 4 platforms"
               else
                 run_blood=false
@@ -338,6 +342,12 @@ jobs:
 
           - name: Run dual-backend C11 hybrid adapter & live HostEffect executor suite
             run: ./blood/ffi-bridge/scripts/test-hybrid-adapter.sh
+
+          - name: Run Rust <-> Blood differential parity suite (data-safety, Polish UTF-8, TCB)
+            run: |
+              python3 blood/scripts/test-differential-parity.py \
+                --rust-lib /tmp/brulion-libs/libbrulion_platform_ffi.so \
+                --blood-lib /tmp/brulion-n3-host-blood/libbrulion_blood.so
 
           - name: Run Linux GTK4 + Libadwaita GUI E2E with live audited Rust FFI
             run: |

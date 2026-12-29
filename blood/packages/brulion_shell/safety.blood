@@ -1,0 +1,573 @@
+namespace brulion_shell
+
+// =============================================================================
+// Data-safety helpers shared across vault, domain, and session RPC handlers:
+//   - FNV-1a 64 content hash matching `rust/crates/brulion-text/src/hash.rs`
+//   - Atomic temp-file + rename persistence (`atomic_write_text`)
+//   - Unicode NFC composition + case folding for cross-platform path collision checks
+//   - Encrypted note (`.mdenc` / `.encrypted` / `.md.encrypted`) sibling detection
+//   - Case/NFC-insensitive on-disk file lookup (used by `bases.save`)
+// =============================================================================
+
+/// Exact match for `brulion_text::hash::content_hash` (FNV-1a 64, 16 lowercase hex digits).
+priv fn fnv1a64_hex(text: str) -> str {
+    let b: [u8] = text
+    let h = 0xcbf29ce484222325u64
+    let prime = 0x0100000001b3u64
+    for i in 0..b.len() {
+        h = (h ^ b[i].to_u64()).wrapping_mul(prime)
+    }
+    let out = std.text.Builder.with_capacity(16u64)
+    out.push_hex(h, 16u64, std.enc.Case.Lower)
+    out.finish()
+}
+
+priv fn remove_tmp_if_present(tmp_path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.remove(tmp_path) catch {
+        std.sys.IoError { .. } => return false
+    }
+    true
+}
+
+/// Writes `content` to `full_path` via a sibling temporary file and atomic rename.
+/// Cleans up the temporary file if writing or renaming fails.
+priv fn atomic_write_text(full_path: str, content: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let slash = find_last_slash(full_path)
+    let leaf = match slash {
+        .Some(idx) => full_path[(idx + 1u64)..full_path.len()].clone()
+        .None => full_path.clone()
+    }
+    let seed = std.sys.Fs.temp_seed(leaf)
+    let tmp_path = "${full_path}.${seed.0}.${seed.1}.tmp"
+    let write_res = try std.sys.write_text(tmp_path, content)
+    match write_res {
+        .Ok(_) => {}
+        .Err(e) => {
+            let _ = remove_tmp_if_present(tmp_path)
+            fail e
+        }
+    }
+    let ren_res = try std.sys.Fs.rename(tmp_path, full_path)
+    match ren_res {
+        .Ok(_) => {}
+        .Err(e) => {
+            let _ = remove_tmp_if_present(tmp_path)
+            fail e
+        }
+    }
+}
+
+priv fn find_last_slash(s: str) -> Option<u64> {
+    let b: [u8] = s
+    let found: Option<u64> = .None
+    for i in 0..b.len() {
+        if b[i] == 47u8 {
+            found = .Some(i)
+        }
+    }
+    found
+}
+
+/// Canonical combining class for common Latin diacritics (covers Polish, German, French, etc.).
+priv fn combining_class(cp: u32) -> u8 {
+    if cp == 0x0323u32 {
+        return 220u8
+    }
+    if cp == 0x0327u32 || cp == 0x0328u32 {
+        return 202u8
+    }
+    if cp >= 0x0300u32 && cp <= 0x0314u32 {
+        return 230u8
+    }
+    if cp == 0x031Bu32 {
+        return 216u8
+    }
+    if cp == 0x0338u32 {
+        return 1u8
+    }
+    0u8
+}
+
+/// Composes `(base, combining)` into its Unicode NFC precomposed scalar value when known.
+priv fn compose_latin_pair(base: u32, comb: u32) -> Option<u32> {
+    // Polish & Latin Extended-A/B + Latin-1 precompositions.
+    if comb == 0x0300u32 {
+        // grave
+        if base == 0x0041u32 { return .Some(0x00C0u32) } // À
+        if base == 0x0061u32 { return .Some(0x00E0u32) } // à
+        if base == 0x0045u32 { return .Some(0x00C8u32) } // È
+        if base == 0x0065u32 { return .Some(0x00E8u32) } // è
+        if base == 0x0049u32 { return .Some(0x00CCu32) } // Ì
+        if base == 0x0069u32 { return .Some(0x00ECu32) } // ì
+        if base == 0x004Fu32 { return .Some(0x00D2u32) } // Ò
+        if base == 0x006Fu32 { return .Some(0x00F2u32) } // ò
+        if base == 0x0055u32 { return .Some(0x00D9u32) } // Ù
+        if base == 0x0075u32 { return .Some(0x00F9u32) } // ù
+        return .None
+    }
+    if comb == 0x0301u32 {
+        // acute (includes Polish ÓóĆćŃńŚśŹź)
+        if base == 0x0041u32 { return .Some(0x00C1u32) } // Á
+        if base == 0x0061u32 { return .Some(0x00E1u32) } // á
+        if base == 0x0043u32 { return .Some(0x0106u32) } // Ć
+        if base == 0x0063u32 { return .Some(0x0107u32) } // ć
+        if base == 0x0045u32 { return .Some(0x00C9u32) } // É
+        if base == 0x0065u32 { return .Some(0x00E9u32) } // é
+        if base == 0x0049u32 { return .Some(0x00CDu32) } // Í
+        if base == 0x0069u32 { return .Some(0x00EDu32) } // í
+        if base == 0x004Cu32 { return .Some(0x0139u32) } // Ĺ
+        if base == 0x006Cu32 { return .Some(0x013Au32) } // ĺ
+        if base == 0x004Eu32 { return .Some(0x0143u32) } // Ń
+        if base == 0x006Eu32 { return .Some(0x0144u32) } // ń
+        if base == 0x004Fu32 { return .Some(0x00D3u32) } // Ó
+        if base == 0x006Fu32 { return .Some(0x00F3u32) } // ó
+        if base == 0x0052u32 { return .Some(0x0154u32) } // Ŕ
+        if base == 0x0072u32 { return .Some(0x0155u32) } // ŕ
+        if base == 0x0053u32 { return .Some(0x015Au32) } // Ś
+        if base == 0x0073u32 { return .Some(0x015Bu32) } // ś
+        if base == 0x0055u32 { return .Some(0x00DAu32) } // Ú
+        if base == 0x0075u32 { return .Some(0x00FAu32) } // ú
+        if base == 0x0059u32 { return .Some(0x00DDu32) } // Ý
+        if base == 0x0079u32 { return .Some(0x00FDu32) } // ý
+        if base == 0x005Au32 { return .Some(0x0179u32) } // Ź
+        if base == 0x007Au32 { return .Some(0x017Au32) } // ź
+        return .None
+    }
+    if comb == 0x0302u32 {
+        // circumflex
+        if base == 0x0041u32 { return .Some(0x00C2u32) } // Â
+        if base == 0x0061u32 { return .Some(0x00E2u32) } // â
+        if base == 0x0045u32 { return .Some(0x00CAu32) } // Ê
+        if base == 0x0065u32 { return .Some(0x00EAu32) } // ê
+        if base == 0x0049u32 { return .Some(0x00CEu32) } // Î
+        if base == 0x0069u32 { return .Some(0x00EEu32) } // î
+        if base == 0x004Fu32 { return .Some(0x00D4u32) } // Ô
+        if base == 0x006Fu32 { return .Some(0x00F4u32) } // ô
+        if base == 0x0055u32 { return .Some(0x00DBu32) } // Û
+        if base == 0x0075u32 { return .Some(0x00FBu32) } // û
+        return .None
+    }
+    if comb == 0x0303u32 {
+        // tilde
+        if base == 0x0041u32 { return .Some(0x00C3u32) } // Ã
+        if base == 0x0061u32 { return .Some(0x00E3u32) } // ã
+        if base == 0x004Eu32 { return .Some(0x00D1u32) } // Ñ
+        if base == 0x006Eu32 { return .Some(0x00F1u32) } // ñ
+        if base == 0x004Fu32 { return .Some(0x00D5u32) } // Õ
+        if base == 0x006Fu32 { return .Some(0x00F5u32) } // õ
+        return .None
+    }
+    if comb == 0x0306u32 {
+        // breve
+        if base == 0x0047u32 { return .Some(0x011Eu32) } // Ğ
+        if base == 0x0067u32 { return .Some(0x011Fu32) } // ğ
+        return .None
+    }
+    if comb == 0x0307u32 {
+        // dot above (includes Polish Żż)
+        if base == 0x005Au32 { return .Some(0x017Bu32) } // Ż
+        if base == 0x007Au32 { return .Some(0x017Cu32) } // ż
+        if base == 0x0049u32 { return .Some(0x0130u32) } // İ
+        return .None
+    }
+    if comb == 0x0308u32 {
+        // diaeresis (German ÄäÖöÜü + French/etc.)
+        if base == 0x0041u32 { return .Some(0x00C4u32) } // Ä
+        if base == 0x0061u32 { return .Some(0x00E4u32) } // ä
+        if base == 0x0045u32 { return .Some(0x00CBu32) } // Ë
+        if base == 0x0065u32 { return .Some(0x00EBu32) } // ë
+        if base == 0x0049u32 { return .Some(0x00CFu32) } // Ï
+        if base == 0x0069u32 { return .Some(0x00EFu32) } // ï
+        if base == 0x004Fu32 { return .Some(0x00D6u32) } // Ö
+        if base == 0x006Fu32 { return .Some(0x00F6u32) } // ö
+        if base == 0x0055u32 { return .Some(0x00DCu32) } // Ü
+        if base == 0x0075u32 { return .Some(0x00FCu32) } // ü
+        if base == 0x0059u32 { return .Some(0x0178u32) } // Ÿ
+        if base == 0x0079u32 { return .Some(0x00FFu32) } // ÿ
+        return .None
+    }
+    if comb == 0x030Au32 {
+        // ring above
+        if base == 0x0041u32 { return .Some(0x00C5u32) } // Å
+        if base == 0x0061u32 { return .Some(0x00E5u32) } // å
+        if base == 0x0055u32 { return .Some(0x016Eu32) } // Ů
+        if base == 0x0075u32 { return .Some(0x016Fu32) } // ů
+        return .None
+    }
+    if comb == 0x030Cu32 {
+        // caron
+        if base == 0x0043u32 { return .Some(0x010Cu32) } // Č
+        if base == 0x0063u32 { return .Some(0x010Du32) } // č
+        if base == 0x0044u32 { return .Some(0x010Eu32) } // Ď
+        if base == 0x0064u32 { return .Some(0x010Fu32) } // ď
+        if base == 0x0045u32 { return .Some(0x011Au32) } // Ě
+        if base == 0x0065u32 { return .Some(0x011Bu32) } // ě
+        if base == 0x004Eu32 { return .Some(0x0147u32) } // Ň
+        if base == 0x006Eu32 { return .Some(0x0148u32) } // ň
+        if base == 0x0052u32 { return .Some(0x0158u32) } // Ř
+        if base == 0x0072u32 { return .Some(0x0159u32) } // ř
+        if base == 0x0053u32 { return .Some(0x0160u32) } // Š
+        if base == 0x0073u32 { return .Some(0x0161u32) } // š
+        if base == 0x0054u32 { return .Some(0x0164u32) } // Ť
+        if base == 0x0074u32 { return .Some(0x0165u32) } // ť
+        if base == 0x005Au32 { return .Some(0x017Du32) } // Ž
+        if base == 0x007Au32 { return .Some(0x017Eu32) } // ž
+        return .None
+    }
+    if comb == 0x0327u32 {
+        // cedilla
+        if base == 0x0043u32 { return .Some(0x00C7u32) } // Ç
+        if base == 0x0063u32 { return .Some(0x00E7u32) } // ç
+        if base == 0x0053u32 { return .Some(0x015Eu32) } // Ş
+        if base == 0x0073u32 { return .Some(0x015Fu32) } // ş
+        return .None
+    }
+    if comb == 0x0328u32 {
+        // ogonek (Polish ĄąĘę)
+        if base == 0x0041u32 { return .Some(0x0104u32) } // Ą
+        if base == 0x0061u32 { return .Some(0x0105u32) } // ą
+        if base == 0x0045u32 { return .Some(0x0118u32) } // Ę
+        if base == 0x0065u32 { return .Some(0x0119u32) } // ę
+        return .None
+    }
+    .None
+}
+
+/// Normalizes common Latin/Polish/German NFD sequences to NFC, reordering combining marks by CCC.
+priv fn nfc_compose(s: str) -> str {
+    let cps: Vec<u32> = []
+    for c in s.chars() {
+        let cp: u32 = c
+        cps.push(cp)
+    }
+    if cps.len() < 2u64 {
+        return s.clone()
+    }
+    // Canonical reordering of consecutive combining marks (ccc > 0).
+    let i = 0u64
+    while i < cps.len() {
+        if combining_class(cps[i]) > 0u8 {
+            let start = i
+            while i < cps.len() && combining_class(cps[i]) > 0u8 {
+                i += 1u64
+            }
+            // Insertion sort on cps[start..i] by combining class (stable).
+            let j = start + 1u64
+            while j < i {
+                let val = cps[j]
+                let vc = combining_class(val)
+                let k = j
+                while k > start && combining_class(cps[k - 1u64]) > vc {
+                    cps[k] = cps[k - 1u64]
+                    k -= 1u64
+                }
+                cps[k] = val
+                j += 1u64
+            }
+        } else {
+            i += 1u64
+        }
+    }
+    // Canonical composition pass.
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let idx = 0u64
+    while idx < cps.len() {
+        let base = cps[idx]
+        idx += 1u64
+        let pending: Vec<u32> = []
+        let last_ccc = 0u8
+        while idx < cps.len() && combining_class(cps[idx]) > 0u8 {
+            let m = cps[idx]
+            let mc = combining_class(m)
+            idx += 1u64
+            let can_compose = pending.is_empty() || last_ccc < mc
+            if can_compose {
+                match compose_latin_pair(base, m) {
+                    .Some(comp) => {
+                        base = comp
+                    }
+                    .None => {
+                        pending.push(m)
+                        last_ccc = mc
+                    }
+                }
+            } else {
+                pending.push(m)
+                last_ccc = mc
+            }
+        }
+        brulion_vault.push_codepoint(mut out, base)
+        for p in pending {
+            brulion_vault.push_codepoint(mut out, p)
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+/// Unicode NFC-composed lowercase key for case- and normalization-insensitive path comparison.
+priv fn nfc_case_key(s: str) -> str {
+    let comp = nfc_compose(s)
+    let out = std.bytes.Bytes.with_capacity(comp.len())
+    for c in comp.chars() {
+        if c >= 0x00C0u32 && c <= 0x00D6u32 {
+            brulion_vault.push_codepoint(mut out, c + 32u32)
+        } else if c >= 0x00D8u32 && c <= 0x00DEu32 {
+            brulion_vault.push_codepoint(mut out, c + 32u32)
+        } else if (c >= 0x0100u32 && c <= 0x012Eu32 && (c % 2u32) == 0u32)
+            || (c >= 0x0132u32 && c <= 0x0136u32 && (c % 2u32) == 0u32)
+            || (c >= 0x0139u32 && c <= 0x0147u32 && (c % 2u32) == 1u32)
+            || (c >= 0x014Au32 && c <= 0x0176u32 && (c % 2u32) == 0u32)
+            || (c >= 0x0179u32 && c <= 0x017Du32 && (c % 2u32) == 1u32)
+        {
+            brulion_vault.push_codepoint(mut out, c + 1u32)
+        } else if c == 0x0178u32 {
+            brulion_vault.push_codepoint(mut out, 0x00FFu32)
+        } else if c == 0x0130u32 {
+            brulion_vault.push_codepoint(mut out, 0x0069u32)
+        } else {
+            brulion_vault.push_codepoint(mut out, c)
+        }
+    }
+    let lowered = out.to_str() ?? comp
+    brulion_vault.fold_case(lowered)
+}
+
+priv fn ends_with_ascii_ci(s: str, suffix: str) -> bool {
+    let sl = s.len()
+    let sufl = suffix.len()
+    if sl < sufl {
+        return false
+    }
+    let sb: [u8] = s
+    let tb: [u8] = suffix
+    let start = sl - sufl
+    for i in 0..sufl {
+        let a = sb[start + i]
+        let b = tb[i]
+        let al = if a >= 65u8 && a <= 90u8 { a + 32u8 } else { a }
+        let bl = if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+        if al != bl {
+            return false
+        }
+    }
+    true
+}
+
+/// Returns `true` for whole encrypted notes (`.mdenc`, `.encrypted`, `.md.encrypted`, `.markdown.encrypted`).
+priv fn is_encrypted_note_path(path: str) -> bool {
+    ends_with_ascii_ci(path, ".mdenc") || ends_with_ascii_ci(path, ".encrypted")
+}
+
+priv fn is_markdown_path_ci(path: str) -> bool {
+    ends_with_ascii_ci(path, ".md") || ends_with_ascii_ci(path, ".markdown")
+}
+
+/// Strips a trailing `.md` or `.markdown` extension (case-insensitive).
+priv fn strip_markdown_ext(path: str) -> str {
+    if ends_with_ascii_ci(path, ".markdown") {
+        return path[0..(path.len() - 9u64)].clone()
+    }
+    if ends_with_ascii_ci(path, ".md") {
+        return path[0..(path.len() - 3u64)].clone()
+    }
+    path.clone()
+}
+
+priv fn basename_rel(rel: str) -> str {
+    match find_last_slash(rel) {
+        .Some(idx) => rel[(idx + 1u64)..rel.len()].clone()
+        .None => rel.clone()
+    }
+}
+
+/// Logical vault path stem of a whole encrypted note (e.g. `"Dom.mdenc"` -> `"Dom"`,
+/// `"Projekty/DOM.md.encrypted"` -> `"Projekty/DOM"`, `".mdenc"` -> `None`).
+priv fn encrypted_note_stem(path: str) -> Option<str> {
+    if !is_encrypted_note_path(path) {
+        return .None
+    }
+    let without_enc = if ends_with_ascii_ci(path, ".mdenc") {
+        path[0..(path.len() - 6u64)].clone()
+    } else if ends_with_ascii_ci(path, ".encrypted") {
+        path[0..(path.len() - 10u64)].clone()
+    } else {
+        return .None
+    }
+    let stem = strip_markdown_ext(without_enc)
+    if basename_rel(stem).is_empty() {
+        return .None
+    }
+    .Some(stem)
+}
+
+priv fn split_rel_segments(rel: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if rel.is_empty() {
+        return out
+    }
+    let b: [u8] = rel
+    let start = 0u64
+    for i in 0..b.len() {
+        if b[i] == 47u8 {
+            if i > start {
+                out.push(rel[start..i].clone())
+            }
+            start = i + 1u64
+        }
+    }
+    if start < b.len() {
+        out.push(rel[start..b.len()].clone())
+    }
+    out
+}
+
+priv fn list_vault_dir(root: str, dir_rel: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
+    if dir_rel.is_empty() {
+        return (try std.sys.Fs.list(root)).ok() ?? []
+    }
+    (try std.sys.Fs.list("${root}/${dir_rel}")).ok() ?? []
+}
+
+/// Resolves all on-disk directory relative paths matching `folder_rel` case- and NFC/NFD-insensitively.
+priv fn matching_dirs_on_disk(root: str, folder_rel: str) -> Vec<str> needs { std.sys.Fs } {
+    let segs = split_rel_segments(folder_rel)
+    let current: Vec<str> = [""]
+    for seg in segs {
+        let want_key = nfc_case_key(seg)
+        let next: Vec<str> = []
+        for prefix in current {
+            let entries = list_vault_dir(root, prefix)
+            for e in entries {
+                if e.kind is .Dir && nfc_case_key(e.name) == want_key {
+                    let child = if prefix.is_empty() {
+                        e.name.clone()
+                    } else {
+                        "${prefix}/${e.name}"
+                    }
+                    next.push(child)
+                }
+            }
+        }
+        current = next
+        if current.is_empty() {
+            break
+        }
+    }
+    current
+}
+
+/// Ranks an encrypted candidate against `wanted_stem` (exact stem > case-folded, `.mdenc` > `.encrypted`, then lexicographical).
+priv fn enc_candidate_better(a: str, b: str, wanted_stem: str) -> bool {
+    let a_exact = match encrypted_note_stem(a) {
+        .Some(s) => nfc_compose(s) == nfc_compose(wanted_stem)
+        .None => false
+    }
+    let b_exact = match encrypted_note_stem(b) {
+        .Some(s) => nfc_compose(s) == nfc_compose(wanted_stem)
+        .None => false
+    }
+    if a_exact != b_exact {
+        return a_exact
+    }
+    let a_mdenc = ends_with_ascii_ci(a, ".mdenc")
+    let b_mdenc = ends_with_ascii_ci(b, ".mdenc")
+    if a_mdenc != b_mdenc {
+        return a_mdenc
+    }
+    a < b
+}
+
+/// Finds an existing encrypted note on disk (`.mdenc`, `.encrypted`, `.md.encrypted`,
+/// `.markdown.encrypted`) whose logical page path collides with `plain_rel` (ignoring case
+/// and NFC/NFD normalization in both folder and basename).
+priv fn find_encrypted_sibling(root: str, plain_rel: str) -> Option<str> needs { std.sys.Fs } {
+    let norm = match (try brulion_vault.normalize_vault_rel(plain_rel)) {
+        .Ok(p) => p
+        .Err(_) => return .None
+    }
+    if !is_markdown_path_ci(norm) {
+        return .None
+    }
+    let wanted_folder = brulion_vault.parent_folder(norm)
+    let wanted_stem = strip_markdown_ext(norm)
+    let wanted_leaf_key = nfc_case_key(basename_rel(wanted_stem))
+    if wanted_leaf_key.is_empty() {
+        return .None
+    }
+    let dirs = matching_dirs_on_disk(root, wanted_folder)
+    let best: Option<str> = .None
+    for dir_rel in dirs {
+        let entries = list_vault_dir(root, dir_rel)
+        for e in entries {
+            if e.kind is .Dir {
+                continue
+            }
+            if !is_encrypted_note_path(e.name) {
+                continue
+            }
+            let stem = match encrypted_note_stem(e.name) {
+                .Some(st) => st
+                .None => continue
+            }
+            if nfc_case_key(stem) != wanted_leaf_key {
+                continue
+            }
+            let cand = if dir_rel.is_empty() {
+                e.name.clone()
+            } else {
+                "${dir_rel}/${e.name}"
+            }
+            match best {
+                .None => { best = .Some(cand) }
+                .Some(cur) => {
+                    if enc_candidate_better(cand, cur, wanted_stem) {
+                        best = .Some(cand)
+                    }
+                }
+            }
+        }
+    }
+    best
+}
+
+/// Finds an existing non-directory file on disk matching `clean_rel` case- and NFC/NFD-insensitively
+/// (preferring exact match, then lexicographical order). Used by `bases.save` for duplicate/CAS checks.
+priv fn find_existing_file_case_nfc(root: str, clean_rel: str) -> Option<str> needs { std.sys.Fs } {
+    let wanted_folder = brulion_vault.parent_folder(clean_rel)
+    let wanted_leaf_key = nfc_case_key(basename_rel(clean_rel))
+    if wanted_leaf_key.is_empty() {
+        return .None
+    }
+    let wanted_nfc = nfc_compose(clean_rel)
+    let dirs = matching_dirs_on_disk(root, wanted_folder)
+    let best: Option<str> = .None
+    for dir_rel in dirs {
+        let entries = list_vault_dir(root, dir_rel)
+        for e in entries {
+            if e.kind is .Dir {
+                continue
+            }
+            if nfc_case_key(e.name) != wanted_leaf_key {
+                continue
+            }
+            let cand = if dir_rel.is_empty() {
+                e.name.clone()
+            } else {
+                "${dir_rel}/${e.name}"
+            }
+            match best {
+                .None => { best = .Some(cand) }
+                .Some(cur) => {
+                    let c_exact = nfc_compose(cand) == wanted_nfc
+                    let cur_exact = nfc_compose(cur) == wanted_nfc
+                    if c_exact && !cur_exact {
+                        best = .Some(cand)
+                    } else if c_exact == cur_exact && cand < cur {
+                        best = .Some(cand)
+                    }
+                }
+            }
+        }
+    }
+    best
+}

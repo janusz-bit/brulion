@@ -344,19 +344,19 @@ test "ref cycle guard terminates on direct/mutual cycles, depth limits, and recu
 }
 
 // =============================================================================
-// 3. Unit Test — Pure-Blood Canonical 229-Method Shell Contract Generation & Parity
+// 3. Unit Test — Pure-Blood Canonical 230-Method Shell Contract Generation & Parity
 // =============================================================================
 
-test "canonical 229-method pure-Blood shell contract emits valid TypeScript and passes 1:1 bijection audit" {
+test "canonical 230-method pure-Blood shell contract emits valid TypeScript and passes 1:1 bijection audit" {
     let ir = build_canonical_shell_contract_ir()
-    assert ir.methods.len() == 229u64
-    assert ir.declared_method_count == 229u64
+    assert ir.methods.len() == 230u64
+    assert ir.declared_method_count == 230u64
 
     let b1 = generate_ts_bundle(ir, EmitOptions.standard())?
     let b2 = generate_ts_bundle(ir, EmitOptions.standard())?
     // Byte-for-byte determinism across repeated generations
     assert b1 == b2
-    assert b1.method_names.len() == 229u64
+    assert b1.method_names.len() == 230u64
     assert b1.typescript.contains("export interface RpcMethods {")
     assert b1.typescript.contains("export const RPC_METHOD_NAMES = [")
     assert b1.typescript.contains("export type RpcMethod = (typeof RPC_METHOD_NAMES)[number];")
@@ -366,10 +366,10 @@ test "canonical 229-method pure-Blood shell contract emits valid TypeScript and 
 
     let report = audit_emitted_parity(b1.typescript, ir)
     assert report.passed
-    assert report.canonical_count == 229u64
-    assert report.contract_count == 229u64
-    assert report.emitted_rpc_methods_count == 229u64
-    assert report.emitted_method_names_count == 229u64
+    assert report.canonical_count == 230u64
+    assert report.contract_count == 230u64
+    assert report.emitted_rpc_methods_count == 230u64
+    assert report.emitted_method_names_count == 230u64
     assert report.missing_methods.is_empty()
     assert report.extra_methods.is_empty()
     assert report.duplicate_methods.is_empty()
@@ -402,7 +402,7 @@ priv fn first_diff_info(a: str, b: str) -> str {
     "lengths differ: emitted=${a.len()} shipped=${b.len()}"
 }
 
-test "LIVE 229/229 parity: real contracts/rpc-contract.v1.json reproduces shipped web/src/rpc/protocol.generated.ts byte-for-byte" {
+test "LIVE 230/230 parity: real contracts/rpc-contract.v1.json reproduces shipped web/src/rpc/protocol.generated.ts byte-for-byte" {
     provide { std.sys.Host } {
         let prefix = if std.sys.Fs.exists("workspace.blood")? { ".." } else { "." }
         let contract_path = "${prefix}/${RPC_CONTRACT_JSON_PATH}"
@@ -418,8 +418,8 @@ test "LIVE 229/229 parity: real contracts/rpc-contract.v1.json reproduces shippe
         let ir = parse_rpc_contract_json(contract_json)?
         assert ir.abi_version == EXPECTED_ABI_VERSION
         assert ir.contract_version == EXPECTED_CONTRACT_VERSION
-        assert ir.methods.len() == 229u64
-        assert ir.declared_method_count == 229u64
+        assert ir.methods.len() == 230u64
+        assert ir.declared_method_count == 230u64
         assert ir.input_defs.len() >= 200u64
         assert ir.output_defs.len() >= 300u64
 
@@ -434,15 +434,15 @@ test "LIVE 229/229 parity: real contracts/rpc-contract.v1.json reproduces shippe
         let compat1 = generate_ts_bundle(ir, EmitOptions.compat_protocol_generated())?
         let compat2 = generate_ts_bundle(ir, EmitOptions.compat_protocol_generated())?
         assert compat1 == compat2
-        assert compat1.method_names.len() == 229u64
+        assert compat1.method_names.len() == 230u64
 
         let compat_report = audit_full_parity(compat1.typescript, ir, shipped_ts)
         assert compat_report.passed
-        assert compat_report.canonical_count == 229u64
-        assert compat_report.contract_count == 229u64
-        assert compat_report.emitted_rpc_methods_count == 229u64
-        assert compat_report.emitted_method_names_count == 229u64
-        assert compat_report.shipped_method_names_count == 229u64
+        assert compat_report.canonical_count == 230u64
+        assert compat_report.contract_count == 230u64
+        assert compat_report.emitted_rpc_methods_count == 230u64
+        assert compat_report.emitted_method_names_count == 230u64
+        assert compat_report.shipped_method_names_count == 230u64
         assert compat_report.missing_methods.is_empty()
         assert compat_report.extra_methods.is_empty()
         assert compat_report.duplicate_methods.is_empty()
@@ -453,7 +453,7 @@ test "LIVE 229/229 parity: real contracts/rpc-contract.v1.json reproduces shippe
         }
         assert compat1.typescript == shipped_ts
 
-        // 4. Standard emission adds RpcMethod/RpcParams/RpcResult while keeping 229/229 live parity
+        // 4. Standard emission adds RpcMethod/RpcParams/RpcResult while keeping 230/230 live parity
         let std_bundle = generate_ts_bundle(ir, EmitOptions.standard())?
         let std_report = audit_full_parity(std_bundle.typescript, ir, shipped_ts)
         assert std_report.passed
@@ -461,7 +461,7 @@ test "LIVE 229/229 parity: real contracts/rpc-contract.v1.json reproduces shippe
         assert std_bundle.typescript.contains("export type RpcParams<M extends RpcMethod> = RpcMethods[M]['params'];")
         assert std_bundle.typescript.contains("export type RpcResult<M extends RpcMethod> = RpcMethods[M]['result'];")
 
-        let _ = dbg("LIVE_PARITY[brulion_tsgen]: 229/229 methods, ${compat1.type_names.len()} TS types, ${compat1.split_input_type_count} Input splits, ${compat1.typescript.len()} bytes — 100% byte-for-byte match with web/src/rpc/protocol.generated.ts")
+        let _ = dbg("LIVE_PARITY[brulion_tsgen]: 230/230 methods, ${compat1.type_names.len()} TS types, ${compat1.split_input_type_count} Input splits, ${compat1.typescript.len()} bytes — 100% byte-for-byte match with web/src/rpc/protocol.generated.ts")
     }
 }
 
@@ -487,7 +487,7 @@ struct TsgenModelState {
     audited_bijection: bool
     checked_cycles: bool
     checked_determinism: bool
-    bijective_229: bool
+    bijective_230: bool
     zero_dup_methods: bool
     zero_dup_types: bool
     cycles_guarded: bool
@@ -503,7 +503,7 @@ priv fn initial_tsgen_state() -> TsgenModelState {
         audited_bijection: false
         checked_cycles: false
         checked_determinism: false
-        bijective_229: true
+        bijective_230: true
         zero_dup_methods: true
         zero_dup_types: true
         cycles_guarded: true
@@ -587,7 +587,7 @@ impl verify.Model<TsgenModelState, TsgenAct> for TsgenSpecModel {
                 }
                 .Some(TsgenModelState {
                     audited_bijection: true
-                    bijective_229: s.bijective_229 && !m.bug_missing_method && !m.bug_extra_method
+                    bijective_230: s.bijective_230 && !m.bug_missing_method && !m.bug_extra_method
                     zero_dup_types: s.zero_dup_types && !m.bug_dup_type
                     ..s
                 })
@@ -616,7 +616,7 @@ impl verify.Model<TsgenModelState, TsgenAct> for TsgenSpecModel {
     }
 
     fn check(_m: TsgenSpecModel, s: TsgenModelState, mut broken: Vec<verify.FailureId>) {
-        if !s.bijective_229 {
+        if !s.bijective_230 {
             broken.push(verify.FailureId.invariant("tsgen", .Custom("rpc_method_bijection_broken")))
         }
         if !s.zero_dup_methods {
@@ -678,11 +678,11 @@ impl verify.Sut<TsgenModelState, TsgenAct> for RealTsgenSut {
                     fail verify.Refused {}
                 }
                 let ir = build_canonical_shell_contract_ir()
-                let ok_count = ir.methods.len() == 229u64
+                let ok_count = ir.methods.len() == 230u64
                 sut.contract = .Some(move ir)
                 sut.observed = TsgenModelState {
                     has_contract: true
-                    bijective_229: s.bijective_229 && ok_count
+                    bijective_230: s.bijective_230 && ok_count
                     ..s
                 }
             }
@@ -753,13 +753,13 @@ impl verify.Sut<TsgenModelState, TsgenAct> for RealTsgenSut {
                 let report = audit_emitted_parity(ts, ir)
                 let ok_bijective = report.missing_methods.is_empty()
                     && report.extra_methods.is_empty()
-                    && report.emitted_rpc_methods_count == 229u64
-                    && report.emitted_method_names_count == 229u64
+                    && report.emitted_rpc_methods_count == 230u64
+                    && report.emitted_method_names_count == 230u64
                 let ok_no_dup_methods = report.duplicate_methods.is_empty()
                 let ok_no_dup_types = report.duplicate_types.is_empty()
                 sut.observed = TsgenModelState {
                     audited_bijection: true
-                    bijective_229: s.bijective_229 && ok_bijective
+                    bijective_230: s.bijective_230 && ok_bijective
                     zero_dup_methods: s.zero_dup_methods && ok_no_dup_methods
                     zero_dup_types: s.zero_dup_types && ok_no_dup_types
                     ..s

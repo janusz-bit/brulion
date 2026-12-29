@@ -706,7 +706,7 @@ pub fn validate_contract_refs(contract: RpcContractIr, max_depth: u64) -> Vec<st
 }
 
 // =============================================================================
-// Canonical 229-Method Pure-Blood Shell Contract IR Builder (Zero External I/O)
+// Canonical 230-Method Pure-Blood Shell Contract IR Builder (Zero External I/O)
 // =============================================================================
 
 priv fn schema_ref(name: str) -> SchemaNode {
@@ -746,7 +746,7 @@ priv fn schema_tagged_event(tag_value: str) -> SchemaNode {
     .Object { obj: move obj }
 }
 
-/// Synthesizes a complete, deterministic 229-method `RpcContractIr` directly from
+/// Synthesizes a complete, deterministic 230-method `RpcContractIr` directly from
 /// `brulion_shell.canonical_rpc_methods()` so pure in-memory generation and formal proofs
 /// operate without touching the filesystem.
 pub fn build_canonical_shell_contract_ir() -> RpcContractIr {
@@ -790,7 +790,7 @@ pub fn build_canonical_shell_contract_ir() -> RpcContractIr {
     ])
     output_defs.push(SchemaDef { name: "ShellEvent", schema: .Object { obj: move ev_obj } })
 
-    // Per-method deterministic typed Params & Result DTO definitions for all 229 canonical RPCs.
+    // Per-method deterministic typed Params & Result DTO definitions for all 230 canonical RPCs.
     for spec in specs {
         let base = brulion_codegen.to_pascal_case(spec.name)
         let params_name = "${base}Params"

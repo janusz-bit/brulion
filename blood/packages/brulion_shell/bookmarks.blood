@@ -1,0 +1,800 @@
+namespace brulion_shell
+
+// =============================================================================
+// Persistent hierarchical bookmarks (`.brulion/bookmarks.json` with
+// `.obsidian/bookmarks.json` read fallback), strict `store_unreadable`
+// validation, unknown-field preservation, and 3-way concurrent merge matching
+// `rust/crates/brulion-app-shell/src/obsidian_features.rs` (#1190).
+// =============================================================================
+
+priv const BOOKMARKS_REL: str = ".brulion/bookmarks.json"
+priv const OBSIDIAN_BOOKMARKS_REL: str = ".obsidian/bookmarks.json"
+priv const MAX_BOOKMARKS_BYTES: u64 = 2097152u64 // 2 MiB
+
+@derive(Eq, Show)
+pub struct BookmarkItemDto {
+    pub id: str
+    pub kind: str
+    pub title: str
+    pub path: Option<str>
+    pub subpath: Option<str>
+    pub query: Option<str>
+    pub items: Vec<BookmarkItemDto>
+}
+
+priv struct RawJsonField {
+    key: str
+    raw_json: str
+}
+
+priv struct LoadedBookmarks {
+    items: Vec<BookmarkItemDto>
+    extra_root: Vec<RawJsonField>
+    extra_item_fields: Map<str, Vec<RawJsonField>>
+    kept_non_object_items: Vec<str>
+}
+
+priv fn is_known_bookmark_key(k: str) -> bool {
+    k == "id"
+        || k == "kind"
+        || k == "type"
+        || k == "title"
+        || k == "path"
+        || k == "subpath"
+        || k == "query"
+        || k == "items"
+}
+
+priv fn empty_loaded_bookmarks() -> LoadedBookmarks {
+    LoadedBookmarks {
+        items: []
+        extra_root: []
+        extra_item_fields: Map.new<str, Vec<RawJsonField>>()
+        kept_non_object_items: []
+    }
+}
+
+priv fn raw_bytes_to_str(bytes: [u8]) -> Option<str> {
+    (try std.text.from_utf8_slice(bytes)).ok()
+}
+
+/// Deterministic bookmark ID matching Rust's `stable_bookmark_id` (`bm-<12 hex>` with collision suffix).
+priv fn stable_bookmark_id(
+    kind: str
+    title: str
+    path: Option<str>
+    subpath: Option<str>
+    query: Option<str>
+    mut seen: Map<str, u64>
+) -> str {
+    let p_s = path ?? ""
+    let sp_s = subpath ?? ""
+    let q_s = query ?? ""
+    let sep = "\u{0000}"
+    let fingerprint = "${kind}${sep}${title}${sep}${p_s}${sep}${sp_s}${sep}${q_s}"
+    let hash = fnv1a64_hex(fingerprint)
+    let short_len = if hash.len() < 12u64 { hash.len() } else { 12u64 }
+    let short = hash[0..short_len].clone()
+    let prev = seen.get_view(short) ?? 0u64
+    let count = prev + 1u64
+    seen.insert(short.clone(), count)
+    if count == 1u64 {
+        "bm-${short}"
+    } else {
+        "bm-${short}-${count}"
+    }
+}
+
+priv fn page_title_for_bookmark(p: str) -> str {
+    let base = basename_rel(p)
+    let stem = strip_markdown_ext(base)
+    if stem.is_empty() {
+        p.clone()
+    } else {
+        stem
+    }
+}
+
+priv fn clone_bookmark_item(it: BookmarkItemDto) -> BookmarkItemDto {
+    let children: Vec<BookmarkItemDto> = []
+    for c in it.items {
+        children.push(clone_bookmark_item(c))
+    }
+    BookmarkItemDto {
+        id: it.id.clone()
+        kind: it.kind.clone()
+        title: it.title.clone()
+        path: it.path.clone()
+        subpath: it.subpath.clone()
+        query: it.query.clone()
+        items: children
+    }
+}
+
+priv fn clone_bookmark_list(xs: Vec<BookmarkItemDto>) -> Vec<BookmarkItemDto> {
+    let out: Vec<BookmarkItemDto> = []
+    for it in xs {
+        out.push(clone_bookmark_item(it))
+    }
+    out
+}
+
+priv fn clone_raw_fields(fs: Vec<RawJsonField>) -> Vec<RawJsonField> {
+    let out: Vec<RawJsonField> = []
+    for f in fs {
+        out.push(RawJsonField { key: f.key.clone(), raw_json: f.raw_json.clone() })
+    }
+    out
+}
+
+priv fn parse_bookmark_items_strict(
+    rel: str
+    arr_raw: str
+    mut seen_ids: Map<str, u64>
+    mut extra_item_fields: Map<str, Vec<RawJsonField>>
+    mut kept_non_object_items: Vec<str>
+    keep_non_objects: bool
+) -> Result<Vec<BookmarkItemDto>, str> {
+    let cur = std.json.Cursor.new(arr_raw)
+    let kind = match (try cur.kind()) {
+        .Ok(k) => k
+        .Err(_) => return .Err("${rel}: malformed JSON array")
+    }
+    if !(kind is .Array) {
+        return .Err("${rel}: expected 'items' array")
+    }
+    let out: Vec<BookmarkItemDto> = []
+    while true {
+        let next_elem = match (try cur.next_elem()) {
+            .Ok(opt) => opt
+            .Err(_) => return .Err("${rel}: malformed element in 'items' array")
+        }
+        let elem = match next_elem {
+            .Some(e) => e
+            .None => break
+        }
+        let ek = match (try elem.kind()) {
+            .Ok(k) => k
+            .Err(_) => return .Err("${rel}: malformed item value")
+        }
+        let elem_raw_bytes = match (try elem.raw()) {
+            .Ok(bs) => bs
+            .Err(_) => return .Err("${rel}: failed reading item JSON")
+        }
+        let elem_raw = match raw_bytes_to_str(elem_raw_bytes) {
+            .Some(s) => s
+            .None => return .Err("${rel}: invalid UTF-8 in item JSON")
+        }
+        if !(ek is .Object) {
+            if keep_non_objects {
+                kept_non_object_items.push(elem_raw)
+            }
+            continue
+        }
+        let item = match parse_bookmark_object_strict(
+            rel
+            elem_raw
+            mut seen_ids
+            mut extra_item_fields
+            mut kept_non_object_items
+        ) {
+            .Ok(it) => it
+            .Err(msg) => return .Err(msg)
+        }
+        out.push(item)
+    }
+    .Ok(out)
+}
+
+priv fn parse_bookmark_object_strict(
+    rel: str
+    obj_raw: str
+    mut seen_ids: Map<str, u64>
+    mut extra_item_fields: Map<str, Vec<RawJsonField>>
+    mut kept_non_object_items: Vec<str>
+) -> Result<BookmarkItemDto, str> {
+    let cur = std.json.Cursor.new(obj_raw)
+    let id_val: Option<str> = .None
+    let kind_val: Option<str> = .None
+    let type_val: Option<str> = .None
+    let title_val: Option<str> = .None
+    let path_val: Option<str> = .None
+    let subpath_val: Option<str> = .None
+    let query_val: Option<str> = .None
+    let children_raw: Option<str> = .None
+    let extra: Vec<RawJsonField> = []
+
+    while true {
+        let next_f = match (try cur.next_field()) {
+            .Ok(opt) => opt
+            .Err(_) => return .Err("${rel}: malformed bookmark object")
+        }
+        let f = match next_f {
+            .Some(v) => v
+            .None => break
+        }
+        let key = match (try f.key_str()) {
+            .Ok(k) => k
+            .Err(_) => return .Err("${rel}: invalid bookmark object key")
+        }
+        if key == "id" {
+            id_val = (try f.value.as_str()).ok()
+        } else if key == "kind" {
+            kind_val = (try f.value.as_str()).ok()
+        } else if key == "type" {
+            type_val = (try f.value.as_str()).ok()
+        } else if key == "title" {
+            title_val = (try f.value.as_str()).ok()
+        } else if key == "path" {
+            path_val = (try f.value.as_str()).ok()
+        } else if key == "subpath" {
+            subpath_val = (try f.value.as_str()).ok()
+        } else if key == "query" {
+            query_val = (try f.value.as_str()).ok()
+        } else if key == "items" {
+            let ck = match (try f.value.kind()) {
+                .Ok(k) => k
+                .Err(_) => return .Err("${rel}: malformed bookmark group 'items'")
+            }
+            if ck is .Null {
+                children_raw = .None
+            } else if ck is .Array {
+                let bs = match (try f.value.raw()) {
+                    .Ok(b) => b
+                    .Err(_) => return .Err("${rel}: failed reading bookmark group 'items'")
+                }
+                children_raw = raw_bytes_to_str(bs)
+            } else {
+                return .Err("${rel}: bookmark group 'items' must be an array")
+            }
+        } else if !is_known_bookmark_key(key) {
+            let bs = match (try f.value.raw()) {
+                .Ok(b) => b
+                .Err(_) => return .Err("${rel}: failed reading unknown bookmark field")
+            }
+            match raw_bytes_to_str(bs) {
+                .Some(raw) => extra.push(RawJsonField { key, raw_json: raw })
+                .None => return .Err("${rel}: invalid UTF-8 in bookmark field")
+            }
+        }
+    }
+
+    let kind = match kind_val {
+        .Some(k) if !k.is_empty() => k
+        _ => match type_val {
+            .Some(t) if !t.is_empty() => t
+            _ => "file"
+        }
+    }
+    let title = match title_val {
+        .Some(t) if !t.is_empty() => t.clone()
+        _ => match path_val {
+            .Some(p) if !p.is_empty() => page_title_for_bookmark(p)
+            _ => match query_val {
+                .Some(q) if !q.is_empty() => q.clone()
+                _ => "Bookmark"
+            }
+        }
+    }
+    let id = match id_val {
+        .Some(i) if !i.is_empty() => i
+        _ => stable_bookmark_id(kind, title, path_val, subpath_val, query_val, mut seen_ids)
+    }
+    if !extra.is_empty() {
+        extra_item_fields.insert(id.clone(), extra)
+    }
+    let children: Vec<BookmarkItemDto> = match children_raw {
+        .Some(cr) => match parse_bookmark_items_strict(
+            rel
+            cr
+            mut seen_ids
+            mut extra_item_fields
+            mut kept_non_object_items
+            false
+        ) {
+            .Ok(cs) => cs
+            .Err(msg) => return .Err(msg)
+        }
+        .None => []
+    }
+    .Ok(BookmarkItemDto {
+        id
+        kind
+        title
+        path: path_val
+        subpath: subpath_val
+        query: query_val
+        items: children
+    })
+}
+
+priv fn parse_bookmarks_root_strict(rel: str, raw_text: str) -> Result<LoadedBookmarks, str> {
+    let trimmed = raw_text.trim()
+    if trimmed.is_empty() {
+        return .Err("${rel}: empty bookmarks file")
+    }
+    // Validate whole document (catches trailing garbage).
+    match (try std.json.Doc.parse(trimmed)) {
+        .Ok(_) => {}
+        .Err(_) => return .Err("${rel}: invalid JSON syntax")
+    }
+    let cur = std.json.Cursor.new(trimmed)
+    let root_kind = match (try cur.kind()) {
+        .Ok(k) => k
+        .Err(_) => return .Err("${rel}: invalid JSON root")
+    }
+    if !(root_kind is .Object) {
+        return .Err("${rel}: expected a JSON object")
+    }
+
+    let extra_root: Vec<RawJsonField> = []
+    let items_raw: Option<str> = .None
+    while true {
+        let next_f = match (try cur.next_field()) {
+            .Ok(opt) => opt
+            .Err(_) => return .Err("${rel}: malformed JSON object")
+        }
+        let f = match next_f {
+            .Some(v) => v
+            .None => break
+        }
+        let key = match (try f.key_str()) {
+            .Ok(k) => k
+            .Err(_) => return .Err("${rel}: invalid JSON object key")
+        }
+        let bs = match (try f.value.raw()) {
+            .Ok(b) => b
+            .Err(_) => return .Err("${rel}: failed reading field JSON")
+        }
+        let raw_v = match raw_bytes_to_str(bs) {
+            .Some(s) => s
+            .None => return .Err("${rel}: invalid UTF-8 in field JSON")
+        }
+        if key == "items" {
+            let ik = match (try f.value.kind()) {
+                .Ok(k) => k
+                .Err(_) => return .Err("${rel}: invalid 'items' value")
+            }
+            if !(ik is .Array) {
+                return .Err("${rel}: expected 'items' array")
+            }
+            items_raw = .Some(raw_v)
+        } else {
+            extra_root.push(RawJsonField { key, raw_json: raw_v })
+        }
+    }
+
+    let seen_ids = Map.new<str, u64>()
+    let extra_item_fields = Map.new<str, Vec<RawJsonField>>()
+    let kept_non_object_items: Vec<str> = []
+    let items: Vec<BookmarkItemDto> = match items_raw {
+        .Some(ir) => match parse_bookmark_items_strict(
+            rel
+            ir
+            mut seen_ids
+            mut extra_item_fields
+            mut kept_non_object_items
+            true
+        ) {
+            .Ok(list) => list
+            .Err(msg) => return .Err(msg)
+        }
+        .None => []
+    }
+    .Ok(LoadedBookmarks {
+        items
+        extra_root
+        extra_item_fields
+        kept_non_object_items
+    })
+}
+
+priv fn read_single_bookmarks_file(root: str, rel: str) -> Result<Option<LoadedBookmarks>, str> needs { std.sys.Fs } {
+    let full = "${root}/${rel}"
+    let exists = match (try std.sys.Fs.exists(full)) {
+        .Ok(b) => b
+        .Err(_) => return .Err("${rel}: cannot inspect bookmarks file")
+    }
+    if !exists {
+        return .Ok(.None)
+    }
+    let st = match (try std.sys.Fs.stat(full)) {
+        .Ok(s) => s
+        .Err(_) => return .Err("${rel}: cannot stat bookmarks file")
+    }
+    if st.len > MAX_BOOKMARKS_BYTES {
+        return .Err("${rel}: bookmarks file exceeds 2 MiB safety limit")
+    }
+    let text = std.sys.Fs.read_text(full) catch {
+        std.sys.IoError { .. } => return .Err("${rel}: cannot read bookmarks file")
+        std.Malformed { .. } => return .Err("${rel}: bookmarks file contains invalid UTF-8")
+    }
+    match parse_bookmarks_root_strict(rel, text) {
+        .Ok(loaded) => .Ok(.Some(loaded))
+        .Err(msg) => .Err(msg)
+    }
+}
+
+priv fn read_bookmarks_store(root: str) -> Result<LoadedBookmarks, str> needs { std.sys.Fs } {
+    match read_single_bookmarks_file(root, BOOKMARKS_REL) {
+        .Ok(.Some(loaded)) => return .Ok(loaded)
+        .Ok(.None) => {}
+        .Err(msg) => return .Err(msg)
+    }
+    match read_single_bookmarks_file(root, OBSIDIAN_BOOKMARKS_REL) {
+        .Ok(.Some(loaded)) => return .Ok(loaded)
+        .Ok(.None) => {}
+        .Err(msg) => return .Err(msg)
+    }
+    .Ok(empty_loaded_bookmarks())
+}
+
+// =============================================================================
+// JSON serialization (disk format uses `"type"`, RPC canonical DTO uses `"kind"`)
+// =============================================================================
+
+priv fn write_bookmark_item(
+    mut w: std.json.Writer
+    item: BookmarkItemDto
+    use_disk_type_key: bool
+    extra_item_fields: Map<str, Vec<RawJsonField>>
+) -> Result<(), str> {
+    w.begin_object()
+    if use_disk_type_key {
+        if extra_item_fields.get_view(item.id) is .Some(extras) {
+            for f in extras {
+                w.field_raw(f.key, f.raw_json) catch {
+                    std.json.Bad { .. } => return .Err("Failed to serialize preserved bookmark field '${f.key}'")
+                }
+            }
+        }
+    }
+    w.field_str("id", item.id)
+    if use_disk_type_key {
+        w.field_str("type", item.kind)
+    } else {
+        w.field_str("kind", item.kind)
+    }
+    w.field_str("title", item.title)
+    if item.path is .Some(p) {
+        w.field_str("path", p)
+    }
+    if item.subpath is .Some(sp) {
+        w.field_str("subpath", sp)
+    }
+    if item.query is .Some(q) {
+        w.field_str("query", q)
+    }
+    if !item.items.is_empty() {
+        w.key("items")
+        w.begin_array()
+        for child in item.items {
+            match write_bookmark_item(mut w, child, use_disk_type_key, extra_item_fields) {
+                .Ok(_) => {}
+                .Err(msg) => return .Err(msg)
+            }
+        }
+        w.end_array()
+    }
+    w.end_object()
+    .Ok(())
+}
+
+priv fn encode_bookmarks_disk_json(
+    items: Vec<BookmarkItemDto>
+    extra_root: Vec<RawJsonField>
+    extra_item_fields: Map<str, Vec<RawJsonField>>
+    kept_non_object_items: Vec<str>
+) -> Result<str, str> {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    for f in extra_root {
+        w.field_raw(f.key, f.raw_json) catch {
+            std.json.Bad { .. } => return .Err("Failed to serialize preserved bookmark root field '${f.key}'")
+        }
+    }
+    w.key("items")
+    w.begin_array()
+    for item in items {
+        match write_bookmark_item(mut w, item, true, extra_item_fields) {
+            .Ok(_) => {}
+            .Err(msg) => return .Err(msg)
+        }
+    }
+    for raw_non_obj in kept_non_object_items {
+        w.raw(raw_non_obj) catch {
+            std.json.Bad { .. } => return .Err("Failed to serialize preserved non-object bookmark entry")
+        }
+    }
+    w.end_array()
+    w.end_object()
+    .Ok(w.finish())
+}
+
+priv fn encode_bookmarks_rpc_result(items: Vec<BookmarkItemDto>) -> str {
+    let empty_extras = Map.new<str, Vec<RawJsonField>>()
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.key("items")
+    w.begin_array()
+    for item in items {
+        let _ = write_bookmark_item(mut w, item, false, empty_extras)
+    }
+    w.end_array()
+    w.end_object()
+    w.finish()
+}
+
+priv fn write_bookmarks_store(
+    root: str
+    items: Vec<BookmarkItemDto>
+    disk: LoadedBookmarks
+) -> Result<(), str> needs { std.sys.Fs } {
+    let dot_dir = "${root}/.brulion"
+    let _ = std.sys.Fs.make_dir_all(dot_dir) catch {
+        std.sys.IoError { .. } => return .Err("Failed to create .brulion directory")
+    }
+    let json = match encode_bookmarks_disk_json(
+        items
+        disk.extra_root
+        disk.extra_item_fields
+        disk.kept_non_object_items
+    ) {
+        .Ok(s) => s
+        .Err(msg) => return .Err(msg)
+    }
+    let full = "${root}/${BOOKMARKS_REL}"
+    atomic_write_text(full, json) catch {
+        std.sys.IoError { .. } => return .Err("Failed to persist .brulion/bookmarks.json")
+    }
+    .Ok(())
+}
+
+// =============================================================================
+// 3-way concurrent bookmark merge (mirrors Rust `merge_bookmark_lists`)
+// =============================================================================
+
+priv fn bookmark_lists_equal(a: Vec<BookmarkItemDto>, b: Vec<BookmarkItemDto>) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0..a.len() {
+        if a[i] != b[i] {
+            return false
+        }
+    }
+    true
+}
+
+priv fn collect_bookmark_map(items: Vec<BookmarkItemDto>, mut out: Map<str, BookmarkItemDto>) {
+    for item in items {
+        out.insert(item.id.clone(), clone_bookmark_item(item))
+        collect_bookmark_map(item.items, mut out)
+    }
+}
+
+priv fn collect_new_descendants(
+    disk_children: Vec<BookmarkItemDto>
+    base_all: Map<str, BookmarkItemDto>
+    mut out: Vec<BookmarkItemDto>
+) {
+    for child in disk_children {
+        if !base_all.contains(child.id) {
+            out.push(clone_bookmark_item(child))
+        } else {
+            collect_new_descendants(child.items, base_all, mut out)
+        }
+    }
+}
+
+priv fn find_item_by_id(items: Vec<BookmarkItemDto>, target_id: str) -> Option<BookmarkItemDto> {
+    for item in items {
+        if item.id == target_id {
+            return .Some(clone_bookmark_item(item))
+        }
+    }
+    .None
+}
+
+priv fn merge_bookmark_lists(
+    base: Vec<BookmarkItemDto>
+    disk: Vec<BookmarkItemDto>
+    next: Vec<BookmarkItemDto>
+) -> Vec<BookmarkItemDto> {
+    if bookmark_lists_equal(disk, base) {
+        return clone_bookmark_list(next)
+    }
+    let base_all = Map.new<str, BookmarkItemDto>()
+    let disk_all = Map.new<str, BookmarkItemDto>()
+    let next_all = Map.new<str, BookmarkItemDto>()
+    collect_bookmark_map(base, mut base_all)
+    collect_bookmark_map(disk, mut disk_all)
+    collect_bookmark_map(next, mut next_all)
+    merge_bookmark_level(base, disk, next, base_all, disk_all, next_all)
+}
+
+priv fn merge_bookmark_level(
+    base: Vec<BookmarkItemDto>
+    disk: Vec<BookmarkItemDto>
+    next: Vec<BookmarkItemDto>
+    base_all: Map<str, BookmarkItemDto>
+    disk_all: Map<str, BookmarkItemDto>
+    next_all: Map<str, BookmarkItemDto>
+) -> Vec<BookmarkItemDto> {
+    if bookmark_lists_equal(disk, base) {
+        return clone_bookmark_list(next)
+    }
+    let merged: Vec<BookmarkItemDto> = []
+    let emitted_ids = Set.new<str>()
+
+    // 1. Walk live disk items in disk order, keeping external additions and applying local edits/removals.
+    for d in disk {
+        let id = d.id.clone()
+        match find_item_by_id(next, id) {
+            .Some(n) => {
+                let item = match find_item_by_id(base, id) {
+                    .Some(b) => merge_bookmark_item(b, d, n, base_all, disk_all, next_all)
+                    .None => {
+                        let synth_base = BookmarkItemDto {
+                            id: d.id.clone()
+                            kind: d.kind.clone()
+                            title: d.title.clone()
+                            path: d.path.clone()
+                            subpath: d.subpath.clone()
+                            query: d.query.clone()
+                            items: []
+                        }
+                        merge_bookmark_item(synth_base, d, n, base_all, disk_all, next_all)
+                    }
+                }
+                let _ = emitted_ids.insert(item.id.clone())
+                merged.push(item)
+            }
+            .None => {
+                if base_all.contains(id) {
+                    if !next_all.contains(id) {
+                        // Deleted locally: rescue descendants that arrived externally after `base`.
+                        let rescued: Vec<BookmarkItemDto> = []
+                        collect_new_descendants(d.items, base_all, mut rescued)
+                        for r in rescued {
+                            if emitted_ids.insert(r.id.clone()) {
+                                merged.push(clone_bookmark_item(r))
+                            }
+                        }
+                    }
+                } else {
+                    // Externally added since `base`: keep intact.
+                    let _ = emitted_ids.insert(d.id.clone())
+                    merged.push(clone_bookmark_item(d))
+                }
+            }
+        }
+    }
+
+    // 2. Append locally added items (or items moved/edited locally).
+    for n in next {
+        let id = n.id.clone()
+        if emitted_ids.contains(id) {
+            continue
+        }
+        match base_all.get_view(id) {
+            .Some(b) => {
+                match disk_all.get_view(id) {
+                    .Some(d) => {
+                        let item = merge_bookmark_item(b, d, n, base_all, disk_all, next_all)
+                        let _ = emitted_ids.insert(item.id.clone())
+                        merged.push(item)
+                    }
+                    .None => {
+                        if n != b {
+                            let _ = emitted_ids.insert(n.id.clone())
+                            merged.push(clone_bookmark_item(n))
+                        }
+                    }
+                }
+            }
+            .None => {
+                let _ = emitted_ids.insert(n.id.clone())
+                merged.push(clone_bookmark_item(n))
+            }
+        }
+    }
+
+    merged
+}
+
+priv fn merge_bookmark_item(
+    base: BookmarkItemDto
+    disk: BookmarkItemDto
+    next: BookmarkItemDto
+    base_all: Map<str, BookmarkItemDto>
+    disk_all: Map<str, BookmarkItemDto>
+    next_all: Map<str, BookmarkItemDto>
+) -> BookmarkItemDto {
+    if disk == base {
+        return clone_bookmark_item(next)
+    }
+    if next == base {
+        return clone_bookmark_item(disk)
+    }
+    let kind = if next.kind != base.kind { next.kind.clone() } else { disk.kind.clone() }
+    let title = if next.title != base.title { next.title.clone() } else { disk.title.clone() }
+    let path = if next.path != base.path { next.path.clone() } else { disk.path.clone() }
+    let subpath = if next.subpath != base.subpath { next.subpath.clone() } else { disk.subpath.clone() }
+    let query = if next.query != base.query { next.query.clone() } else { disk.query.clone() }
+    let items = merge_bookmark_level(base.items, disk.items, next.items, base_all, disk_all, next_all)
+    BookmarkItemDto {
+        id: next.id.clone()
+        kind
+        title
+        path
+        subpath
+        query
+        items
+    }
+}
+
+// =============================================================================
+// Legacy `Vec<str>` <-> canonical `Vec<BookmarkItemDto>` conversion helpers
+// =============================================================================
+
+priv fn legacy_paths_to_items(paths: Vec<str>) -> Vec<BookmarkItemDto> {
+    let out: Vec<BookmarkItemDto> = []
+    let seen_paths = Set.new<str>()
+    let seen_ids = Map.new<str, u64>()
+    for p in paths {
+        let trimmed = p.trim()
+        if trimmed.is_empty() || !seen_paths.insert(trimmed.clone()) {
+            continue
+        }
+        let title = page_title_for_bookmark(trimmed)
+        let path_opt: Option<str> = .Some(trimmed.clone())
+        let id = stable_bookmark_id("file", title, path_opt, .None, .None, mut seen_ids)
+        out.push(BookmarkItemDto {
+            id
+            kind: "file"
+            title
+            path: path_opt
+            subpath: .None
+            query: .None
+            items: []
+        })
+    }
+    out
+}
+
+priv fn items_to_legacy_paths(items: Vec<BookmarkItemDto>) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in items {
+        match item.path {
+            .Some(p) if !p.is_empty() => out.push(p.clone())
+            _ => match item.query {
+                .Some(q) if !q.is_empty() => out.push(q.clone())
+                _ => if !item.title.is_empty() && item.kind != "group" {
+                    out.push(item.title.clone())
+                }
+            }
+        }
+        if !item.items.is_empty() {
+            for child_p in items_to_legacy_paths(item.items) {
+                out.push(child_p.clone())
+            }
+        }
+    }
+    out
+}
+
+priv fn json_array_looks_canonical(raw_arr: str) -> bool {
+    let cur = std.json.Cursor.new(raw_arr)
+    match (try cur.kind()) {
+        .Ok(k) if k is .Array => {}
+        _ => return false
+    }
+    match (try cur.next_elem()) {
+        .Ok(.Some(first)) => match (try first.kind()) {
+            .Ok(ek) => ek is .Object
+            .Err(_) => false
+        }
+        _ => false
+    }
+}

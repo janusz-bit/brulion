@@ -1,15 +1,18 @@
 namespace brulion_shell
 
 // =============================================================================
-// Wave 4 RPC Handlers (Part 2 — 27 NativeBlood methods):
+// Wave 4 RPC Handlers (Part 2 — 28 NativeBlood methods):
 //   - Backups: backups.{list,create,restore,saveConfig,delete,runScheduled,restoreFromFile} (7)
 //   - Import/Export: io.{formats,exportPlan,analyzeCsv,importFiles,exportPage} (5)
 //   - Attachments: attachments.list, page.saveAttachment (2)
 //   - QR Codes: qr.{encode,receive}, page.qr (3)
-//   - Spellcheck: spell.{check,suggest,addWord,ignoreWord,getConfig,setConfig} (6)
+//   - Spellcheck: spell.{check,checkBatch,suggest,addWord,ignoreWord,getConfig,setConfig} (7)
 //   - Widgets: widgets.{snapshot,applyInbox} (2)
 //   - Media Models: media.{modelsStatus,modelAction} (2)
 // =============================================================================
+
+const MAX_SPELL_CHECK_BATCH_ITEMS: u64 = 256u64
+const MAX_SPELL_CHECK_BATCH_BYTES: u64 = 524288u64
 
 @derive(Eq, Show, std.Json)
 pub struct BackupDeleteDto {
@@ -20,6 +23,13 @@ pub struct BackupDeleteDto {
 @derive(Eq, Show, std.Json)
 pub struct SpellWordsDto {
     pub words: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SpellMarkDto {
+    pub from: u64
+    pub to: u64
+    pub word: str
 }
 
 priv fn wave4_io_err(method: str, e: brulion_io.IoEngineError) -> ShellReply {
@@ -48,6 +58,87 @@ priv fn wave4_tools_err(method: str, e: brulion_tools.ToolsError) -> ShellReply 
         .MalformedData(msg) => err_reply(method, .NativeBlood, "malformed_data", msg)
         .IoError(msg) => err_reply(method, .NativeBlood, "io_error", msg)
     }
+}
+
+priv fn spell_issues_to_marks(text: str, issues: Vec<brulion_tools.SpellIssue>) -> Vec<SpellMarkDto> {
+    if issues.is_empty() {
+        return []
+    }
+    let raw_lines = text.split("\n")
+    let line_starts: Vec<u64> = []
+    let acc = 0u64
+    for i in 0..raw_lines.len() {
+        line_starts.push(acc)
+        acc = acc + canon_utf16_len(raw_lines[i]) + 1u64
+    }
+    let marks: Vec<SpellMarkDto> = []
+    for issue in issues {
+        if issue.line == 0u64 || issue.line > raw_lines.len() {
+            continue
+        }
+        let line = raw_lines[issue.line - 1u64]
+        let col_offset = 0u64
+        let cp_idx = 0u64
+        let target_col = if issue.col > 0u64 { issue.col - 1u64 } else { 0u64 }
+        for cp in line.chars() {
+            if cp_idx >= target_col {
+                break
+            }
+            col_offset = col_offset + canon_cp_utf16_len(cp)
+            cp_idx = cp_idx + 1u64
+        }
+        let from_u16 = line_starts[issue.line - 1u64] + col_offset
+        let to_u16 = from_u16 + canon_utf16_len(issue.word)
+        marks.push(SpellMarkDto {
+            from: from_u16
+            to: to_u16
+            word: issue.word.clone()
+        })
+    }
+    marks
+}
+
+priv fn clean_spell_lang_tag(raw: str) -> Option<str> {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+    let bytes: [u8] = trimmed
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
+    for i in 0..bytes.len() {
+        let ch = bytes[i]
+        if ch >= 65u8 && ch <= 90u8 {
+            out.push_byte(ch + 32u8)
+        } else if (ch >= 97u8 && ch <= 122u8) || (ch >= 48u8 && ch <= 57u8) || ch == 45u8 || ch == 95u8 {
+            out.push_byte(if ch == 95u8 { 45u8 } else { ch })
+        } else {
+            return .None
+        }
+    }
+    let s = out.to_str() ?? ""
+    if s.is_empty() { .None } else { .Some(s) }
+}
+
+priv fn encode_spell_check_batch_result(
+    enabled: bool
+    languages: Vec<str>
+    results: Vec<Vec<SpellMarkDto>>
+    dictionary_words: Vec<str>
+) -> Result<str, str> {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_bool("enabled", enabled)
+    w.field_raw("languages", std.json.encode(languages)) catch {
+        std.json.Bad { .. } => return .Err("Failed to encode spellcheck languages")
+    }
+    w.field_raw("results", std.json.encode(results)) catch {
+        std.json.Bad { .. } => return .Err("Failed to encode spellcheck results")
+    }
+    w.field_raw("dictionaryWords", std.json.encode(dictionary_words)) catch {
+        std.json.Bad { .. } => return .Err("Failed to encode spellcheck dictionaryWords")
+    }
+    w.end_object()
+    .Ok(w.finish())
 }
 
 priv fn dispatch_wave4_io_tools(
@@ -136,6 +227,7 @@ priv fn dispatch_wave4_io_tools(
         || method == "attachments.list"
         || method == "page.saveAttachment"
         || method == "spell.check"
+        || method == "spell.checkBatch"
         || method == "spell.suggest"
         || method == "spell.addWord"
         || method == "spell.getConfig"
@@ -355,6 +447,94 @@ priv fn dispatch_wave4_io_tools(
         }
         let issues = brulion_tools.spell_check(md, cfg, custom, s.spell_ignored)
         return .Some(ok_reply(method, std.json.encode(issues)))
+    }
+
+    if method == "spell.checkBatch" {
+        let texts = match param_str_vec(params_json, "texts", "") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing or invalid 'texts' array"))
+        }
+        if texts.len() > MAX_SPELL_CHECK_BATCH_ITEMS {
+            return .Some(err_reply(
+                method
+                .NativeBlood
+                "invalid_params"
+                "Spellcheck batch exceeds maximum of ${MAX_SPELL_CHECK_BATCH_ITEMS} texts"
+            ))
+        }
+        let total_bytes = 0u64
+        for text in texts {
+            let chunk = text.len()
+            if chunk > MAX_SPELL_CHECK_BATCH_BYTES || total_bytes > MAX_SPELL_CHECK_BATCH_BYTES - chunk {
+                return .Some(err_reply(
+                    method
+                    .NativeBlood
+                    "invalid_params"
+                    "Spellcheck batch exceeds maximum size of ${MAX_SPELL_CHECK_BATCH_BYTES} bytes"
+                ))
+            }
+            total_bytes = total_bytes + chunk
+        }
+        let cfg = match (try brulion_tools.spell_get_config(root)) {
+            .Ok(c) => c
+            .Err(_) => brulion_tools.default_spell_config()
+        }
+        let custom = match (try brulion_tools.spell_load_custom_words(root)) {
+            .Ok(v) => v
+            .Err(_) => []
+        }
+        let eff_langs: Vec<str> = cfg.languages.clone()
+        let req_langs_raw = param_field_json(params_json, "languages", "")
+        if req_langs_raw is .Some(raw_l) {
+            let trimmed_l = raw_l.trim()
+            if trimmed_l != "null" {
+                let req_langs = match (try std.json.decode<Vec<str>>(trimmed_l)) {
+                    .Ok(v) => v
+                    .Err(_) => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Invalid 'languages' array"))
+                }
+                if !req_langs.is_empty() {
+                    let cleaned: Vec<str> = []
+                    for raw_tag in req_langs {
+                        if clean_spell_lang_tag(raw_tag) is .Some(tag) {
+                            if !cleaned.contains(tag) {
+                                cleaned.push(tag)
+                            }
+                        }
+                    }
+                    eff_langs = cleaned
+                }
+            }
+        }
+        let eff_cfg = brulion_tools.SpellConfig {
+            enabled: cfg.enabled
+            languages: eff_langs.clone()
+        }
+        let all_blank = for text in texts {
+            if !text.trim().is_empty() {
+                break false
+            }
+        } else {
+            true
+        }
+        let results: Vec<Vec<SpellMarkDto>> = []
+        if !eff_cfg.enabled || texts.is_empty() || all_blank {
+            for _ in 0..texts.len() {
+                results.push([])
+            }
+        } else {
+            for text in texts {
+                if text.trim().is_empty() {
+                    results.push([])
+                } else {
+                    let issues = brulion_tools.spell_check(text, eff_cfg, custom, s.spell_ignored)
+                    results.push(spell_issues_to_marks(text, issues))
+                }
+            }
+        }
+        return match encode_spell_check_batch_result(eff_cfg.enabled, eff_langs, results, custom) {
+            .Ok(json) => .Some(ok_reply(method, json))
+            .Err(msg) => .Some(err_reply(method, .NativeBlood, "internal_error", msg))
+        }
     }
 
     if method == "spell.suggest" {

@@ -1125,7 +1125,7 @@ priv fn draw_agents_view(s: DesktopState, p: DesktopPalette, mut v: ui.View<Msg>
         v.col("ag_status", ui.Box { max_w: READING_MEASURE_PT + 60.0, gap: 6.0, style: card_st }) { mut v =>
             v.text("st_t", ui_t(loc, "agents.boundary_title"), title_st)
             v.text("st_s", s.crypto_tcb.summary, ok_st)
-            v.text("st_m", "${s.vault_name} · ${ui_tp(loc, "pages", s.pages.len())} · ${ui_tp(loc, "open_tasks", s.open_task_count)} · 217 NativeBlood + 12 RustCryptoFfi", mono_st)
+            v.text("st_m", "${s.vault_name} · ${ui_tp(loc, "pages", s.pages.len())} · ${ui_tp(loc, "open_tasks", s.open_task_count)} · 218 NativeBlood + 12 RustCryptoFfi", mono_st)
             v.text("st_d", ui_t(loc, "agents.phase2_note"), sub_st)
         }
 
@@ -1276,7 +1276,7 @@ priv fn draw_settings_view(s: DesktopState, p: DesktopPalette, mut v: ui.View<Ms
 
         v.col("st_engine", ui.Box { max_w: READING_MEASURE_PT + 60.0, gap: 4.0, style: row_st }) { mut v =>
             v.text("t", ui_t(loc, "settings.runtime_title"), lbl_st)
-            v.text("m1", "Core RPC engine: brulion_shell (217 NativeBlood + 12 RustCryptoFfi)", mono_st)
+            v.text("m1", "Core RPC engine: brulion_shell (218 NativeBlood + 12 RustCryptoFfi)", mono_st)
             v.text("m2", "UI state store: brulion_ui_state (DirtyDraftRegistry + RaceGuard + LockState)", mono_st)
             v.text("m3", "Renderer: Blood pkg/ui (Vulkan/wgpu · Metal · Win32/D3D12)", mono_st)
         }
