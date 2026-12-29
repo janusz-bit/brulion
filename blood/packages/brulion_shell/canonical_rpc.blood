@@ -2296,6 +2296,79 @@ priv fn canon_qr_note_text_markdown(markdown: str, title_in: str) -> str {
     canon_qr_trimmed_lines("${head}${sep}# ${title}\n\n${tail}")
 }
 
+@derive(Eq, Show)
+priv struct CanonicalQrSpec {
+    method: str
+    page_id: str
+    title: str
+    payload: str
+}
+
+priv fn canonical_qr_envelope_reply(spec: CanonicalQrSpec) -> ShellReply {
+    let mat = match (try brulion_tools.qr_encode(spec.payload)) {
+        .Ok(m) => m
+        .Err(e) => return wave4_tools_err(spec.method, e)
+    }
+    let sz = mat.size
+    let rows_buf = std.text.Builder.with_capacity(sz * (sz + 3u64) + 16u64)
+    rows_buf.push_str("[")
+    for y in 0..sz {
+        if y > 0u64 {
+            rows_buf.push_str(",")
+        }
+        let row = std.bytes.Bytes.with_capacity(sz)
+        for x in 0..sz {
+            let dark = mat.modules[y * sz + x]
+            row.push_byte(if dark { 49u8 } else { 48u8 })
+        }
+        rows_buf.push_str(std.json.encode(row.to_str() ?? ""))
+    }
+    rows_buf.push_str("]")
+    let pid_json = std.json.encode(spec.page_id)
+    let title_json = std.json.encode(spec.title)
+    let rows_json = rows_buf.finish()
+    ok_reply(
+        spec.method
+        "{\"pageId\":${pid_json},\"title\":${title_json},\"truncated\":false,\"parts\":[{\"index\":1,\"total\":1,\"size\":${sz},\"rows\":${rows_json}}]}"
+    )
+}
+
+priv fn canonical_qr_encode(params_json: str) -> ShellReply {
+    let raw = match param_str(params_json, "text", "data") {
+        .Some(v) => v
+        .None => return err_reply("qr.encode", .NativeBlood, "invalid_params", "QR text cannot be empty")
+    }
+    let payload = canon_trim(raw)
+    if payload.is_empty() {
+        return err_reply("qr.encode", .NativeBlood, "invalid_params", "QR text cannot be empty")
+    }
+    let raw_title = canon_trim(param_str_or(params_json, ["title", ""], ""))
+    let title = if raw_title.is_empty() { "QR" } else { raw_title }
+    // Mirror Rust io_bridge::encode_arbitrary_qr clamp (64..=2953); fail closed when
+    // multi-chunk splitting or >v10 capacity would be required in the single-chunk encoder.
+    let max_part = match param_u64(params_json, "maxPartBytes", "max_part_bytes") {
+        .Some(b) => {
+            if b < 64u64 {
+                64u64
+            } else if b > 2953u64 {
+                2953u64
+            } else {
+                b
+            }
+        }
+        .None => brulion_tools.MAX_QR_BYTES_V10_L
+    }
+    if payload.len() > max_part || payload.len() > brulion_tools.MAX_QR_BYTES_V10_L {
+        return err_reply("qr.encode", .NativeBlood, "payload_too_large", "QR payload exceeds single-chunk bound")
+    }
+    canonical_qr_envelope_reply(CanonicalQrSpec {
+        method: "qr.encode"
+        page_id: "__qr_custom__"
+        title
+        payload
+    })
+}
+
 priv fn canonical_page_qr(s: AppShell, params_json: str) -> ShellReply needs { std.sys.Fs } {
     let root = match s.vault_root {
         .Some(r) => r.clone()
@@ -2330,32 +2403,12 @@ priv fn canonical_page_qr(s: AppShell, params_json: str) -> ShellReply needs { s
     if payload.len() > CANON_QR_SINGLE_CHUNK_MAX_BYTES {
         return err_reply("page.qr", .NativeBlood, "payload_too_large", "Payload exceeds single-chunk QR bound")
     }
-    let mat = match (try brulion_tools.qr_encode(payload)) {
-        .Ok(m) => m
-        .Err(e) => return wave4_tools_err("page.qr", e)
-    }
-    let sz = mat.size
-    let rows_buf = std.text.Builder.with_capacity(sz * (sz + 3u64) + 16u64)
-    rows_buf.push_str("[")
-    for y in 0..sz {
-        if y > 0u64 {
-            rows_buf.push_str(",")
-        }
-        let row = std.bytes.Bytes.with_capacity(sz)
-        for x in 0..sz {
-            let dark = mat.modules[y * sz + x]
-            row.push_byte(if dark { 49u8 } else { 48u8 })
-        }
-        rows_buf.push_str(std.json.encode(row.to_str() ?? ""))
-    }
-    rows_buf.push_str("]")
-    let pid_json = std.json.encode(page_id)
-    let title_json = std.json.encode(title)
-    let rows_json = rows_buf.finish()
-    ok_reply(
-        "page.qr"
-        "{\"pageId\":${pid_json},\"title\":${title_json},\"truncated\":false,\"parts\":[{\"index\":1,\"total\":1,\"size\":${sz},\"rows\":${rows_json}}]}"
-    )
+    canonical_qr_envelope_reply(CanonicalQrSpec {
+        method: "page.qr"
+        page_id
+        title
+        payload
+    })
 }
 
 // =============================================================================

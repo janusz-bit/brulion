@@ -265,6 +265,7 @@ def test_encrypted_siblings(rust_lib: ctypes.CDLL, blood_lib: ctypes.CDLL, tmp: 
         "Leg.encrypted": CIPHER,
         "Double.md.encrypted": CIPHER,
         "Z\u0307o\u0301\u0142w.mdenc": CIPHER,
+        "A\u0328c\u0301e\u0328\u0142n\u0301o\u0301s\u0301z\u0301z\u0307.mdenc": CIPHER,
         "Projekty/Tajny.MDENC": CIPHER,
         f"journals/{today}.mdenc": CIPHER,
         "Zwykla.md": "# Zwykla\nlinia 1\nlinia 2\n",
@@ -272,13 +273,17 @@ def test_encrypted_siblings(rust_lib: ctypes.CDLL, blood_lib: ctypes.CDLL, tmp: 
     }
     rv, bv, rs, bs = open_pair(rust_lib, blood_lib, tmp, "enc_siblings", fixtures)
     try:
-        # 1. Plaintext sibling creation attempts must NEVER create a plain .md file or leak ciphertext.
+        assert rs.call("settings.set", {"patch": {"language": "pl"}}).ok
+        assert bs.call("settings.set", {"patch": {"language": "pl"}}).ok
+        # 1. Plaintext sibling creation attempts must NEVER create a plain .md file or leak ciphertext,
+        #    and both Rust and Blood must return the exact same non-leaking encrypted metadata read-through.
         create_cases = [
             ("Dom", "Dom.md", "Dom.mdenc"),
             ("dom", "dom.md", "Dom.mdenc"),
             ("Leg", "Leg.md", "Leg.encrypted"),
             ("Double", "Double.md", "Double.md.encrypted"),
             ("Żółw", "Żółw.md", "Z\u0307o\u0301\u0142w.mdenc"),
+            ("ąćęłńóśźż", "ąćęłńóśźż.md", "A\u0328c\u0301e\u0328\u0142n\u0301o\u0301s\u0301z\u0301z\u0307.mdenc"),
         ]
         for title, forbidden_plain, enc_rel in create_cases:
             ro = rs.call("page.create", {"title": title, "content": "plain"})
@@ -287,20 +292,31 @@ def test_encrypted_siblings(rust_lib: ctypes.CDLL, blood_lib: ctypes.CDLL, tmp: 
             assert not (bv / forbidden_plain).exists(), f"Blood created forbidden {forbidden_plain}"
             assert (rv / enc_rel).read_text("utf-8") == CIPHER
             assert (bv / enc_rel).read_text("utf-8") == CIPHER
-            # Rust returns existing encrypted metadata (content=""); Blood refuses with already_exists.
-            if ro.ok:
-                assert ro.payload.get("encrypted") is True
-                assert ro.payload.get("content", "") == ""
-            assert not bo.ok and bo.error_code == "already_exists", f"Blood allowed {title}: {bo}"
+            assert ro.ok and bo.ok, f"page.create encrypted read-through failed for {title}: rust={ro} blood={bo}"
+            assert bo.payload.get("existing") is True, f"Blood missing existing=true for {title}: {bo}"
+            assert bo.payload.get("encrypted") is True, f"Blood missing encrypted=true for {title}: {bo}"
+            assert bo.payload.get("unlocked") is False, f"Blood missing unlocked=false for {title}: {bo}"
+            assert bo.payload.get("content") == "", f"Blood leaked content for {title}: {bo}"
+            assert "QUJD" not in bo.raw and "encodedData" not in bo.raw and "plain" not in bo.raw
+            assert_eq(f"page.create encrypted key set ({title})", set(ro.payload.keys()), set(bo.payload.keys()))
+            r_cmp = {k: v for k, v in ro.payload.items() if k not in ("vaultPath", "updatedAt")}
+            b_cmp = {k: v for k, v in bo.payload.items() if k not in ("vaultPath", "updatedAt")}
+            assert_eq(f"page.create encrypted payload ({title})", r_cmp, b_cmp)
+            assert_eq(f"page.create rust vaultPath ({title})", ro.payload.get("vaultPath"), str(rv))
+            assert_eq(f"page.create blood vaultPath ({title})", bo.payload.get("vaultPath"), str(bv))
 
-        # Nested folder case-insensitive encrypted sibling
+        # Nested folder case-insensitive encrypted sibling via canonical folderId
         ro_nest = rs.call("page.create", {"title": "tajny", "folderId": "projekty", "content": "plain"})
-        bo_nest = bs.call("page.create", {"path": "projekty/tajny.md", "content": "plain"})
+        bo_nest = bs.call("page.create", {"title": "tajny", "folderId": "projekty", "content": "plain"})
         assert not (rv / "projekty/tajny.md").exists()
         assert not (bv / "projekty/tajny.md").exists()
-        assert not bo_nest.ok and bo_nest.error_code == "already_exists", f"Blood allowed nested: {bo_nest}"
-        if ro_nest.ok:
-            assert ro_nest.payload.get("encrypted") is True and ro_nest.payload.get("content", "") == ""
+        assert ro_nest.ok and bo_nest.ok, f"nested page.create encrypted read-through failed: rust={ro_nest} blood={bo_nest}"
+        assert_eq("page.create nested key set", set(ro_nest.payload.keys()), set(bo_nest.payload.keys()))
+        r_ncmp = {k: v for k, v in ro_nest.payload.items() if k not in ("vaultPath", "updatedAt")}
+        b_ncmp = {k: v for k, v in bo_nest.payload.items() if k not in ("vaultPath", "updatedAt")}
+        assert_eq("page.create nested encrypted payload", r_ncmp, b_ncmp)
+        assert_eq("page.create nested rust vaultPath", ro_nest.payload.get("vaultPath"), str(rv))
+        assert_eq("page.create nested blood vaultPath", bo_nest.payload.get("vaultPath"), str(bv))
 
         # 2. Rename & move onto encrypted sibling stems MUST fail on both backends.
         ro_ren = rs.call("page.rename", {"pageId": "Zwykla.md", "newTitle": "dom"})
@@ -317,15 +333,16 @@ def test_encrypted_siblings(rust_lib: ctypes.CDLL, blood_lib: ctypes.CDLL, tmp: 
         assert not (rv / "Projekty/Tajny.md").exists() and not (bv / "Projekty/Tajny.md").exists()
         assert (rv / "Tajny.md").exists() and (bv / "Tajny.md").exists()
 
-        # 3. Encrypted journal day must never receive a plain sibling.
-        r_jd = rs.call("journal.dayPage", {"date": today, "create": True})
-        b_jd = bs.call("journal.dayPage", {"date": today, "create": True})
-        assert not (rv / f"journals/{today}.md").exists()
-        assert not (bv / f"journals/{today}.md").exists()
-        assert not b_jd.ok and b_jd.error_code == "already_exists", f"Blood allowed journal.dayPage: {b_jd}"
-        if r_jd.ok:
-            assert r_jd.payload.get("pageId") == f"journals/{today}.mdenc", f"Rust journal.dayPage: {r_jd}"
-            assert r_jd.payload.get("exists") is True, f"Rust journal.dayPage: {r_jd}"
+        # 3. Encrypted journal day must never receive a plain sibling and must return exact read-through parity.
+        for create_flag in (True, False):
+            r_jd = rs.call("journal.dayPage", {"date": today, "create": create_flag})
+            b_jd = bs.call("journal.dayPage", {"date": today, "create": create_flag})
+            assert not (rv / f"journals/{today}.md").exists()
+            assert not (bv / f"journals/{today}.md").exists()
+            assert r_jd.ok and b_jd.ok, f"journal.dayPage (create={create_flag}) failed: rust={r_jd} blood={b_jd}"
+            assert_eq(f"journal.dayPage encrypted payload (create={create_flag})", r_jd.payload, b_jd.payload)
+            assert_eq("journal.dayPage pageId", b_jd.payload.get("pageId"), f"journals/{today}.mdenc")
+            assert_eq("journal.dayPage exists", b_jd.payload.get("exists"), True)
 
         b_jc = bs.call("journal.capture", {"text": "Kupić chleb"})
         assert not b_jc.ok and b_jc.error_code == "already_exists", f"Blood allowed journal.capture: {b_jc}"
@@ -339,10 +356,18 @@ def test_encrypted_siblings(rust_lib: ctypes.CDLL, blood_lib: ctypes.CDLL, tmp: 
         assert not (rv / "Żółw.md").exists() and not (bv / "Żółw.md").exists()
 
         # Verify all ciphertexts untouched on both sides.
-        for enc_rel in ["Dom.mdenc", "Leg.encrypted", "Double.md.encrypted", "Projekty/Tajny.MDENC", f"journals/{today}.mdenc"]:
+        for enc_rel in [
+            "Dom.mdenc",
+            "Leg.encrypted",
+            "Double.md.encrypted",
+            "Z\u0307o\u0301\u0142w.mdenc",
+            "A\u0328c\u0301e\u0328\u0142n\u0301o\u0301s\u0301z\u0301z\u0307.mdenc",
+            "Projekty/Tajny.MDENC",
+            f"journals/{today}.mdenc",
+        ]:
             assert (rv / enc_rel).read_text("utf-8") == CIPHER
             assert (bv / enc_rel).read_text("utf-8") == CIPHER
-        print("PASS [1/4]: encrypted sibling invariants match (Rust & Blood)")
+        print("PASS [1/4]: encrypted sibling invariants and read-through parity exact (Rust & Blood)")
     finally:
         rs.close()
         bs.close()
@@ -537,19 +562,15 @@ def test_core_domain_and_tcb_parity(rust_lib: ctypes.CDLL, blood_lib: ctypes.CDL
             assert ro.ok, f"{method} failed: rust={ro} blood={bo}"
             assert_eq(f"{method} payload", ro.payload, bo.payload)
 
-        # 2. QR encoding matrix parity (bit-for-bit ISO 18004) on Polish UTF-8 payload
-        r_qr = rs.call("qr.encode", {"text": "https://brulion.app/zażółć"})
-        b_qr = bs.call("qr.encode", {"text": "https://brulion.app/zażółć"})
-        assert r_qr.ok and b_qr.ok, f"qr.encode failed: rust={r_qr} blood={b_qr}"
-        r_part = r_qr.payload["parts"][0]
-        b_size = int(b_qr.payload["size"])
-        b_mods = b_qr.payload["modules"]
-        b_rows = [
-            "".join("1" if m else "0" for m in b_mods[y * b_size : (y + 1) * b_size])
-            for y in range(b_size)
-        ]
-        assert_eq("qr.encode size", r_part["size"], b_size)
-        assert_eq("qr.encode matrix rows", r_part["rows"], b_rows)
+        # 2. QR encoding canonical envelope parity (exact PageQrResult + bit-for-bit ISO 18004) on Polish UTF-8 payloads
+        for qr_params in [
+            {"text": "https://brulion.app/zażółć"},
+            {"text": "Zażółć gęślą jaźń ąćęłńóśźż", "title": "  Notatka QR  "},
+        ]:
+            r_qr = rs.call("qr.encode", qr_params)
+            b_qr = bs.call("qr.encode", {"canonical": True, **qr_params})
+            assert r_qr.ok and b_qr.ok, f"qr.encode failed: rust={r_qr} blood={b_qr}"
+            assert_eq(f"qr.encode canonical payload ({qr_params})", r_qr.payload, b_qr.payload)
 
         # 3. Mutating domain RPCs (habits + gym + tasks) with Polish UTF-8 execute cleanly without traps.
         r_hc = rs.call("habits.create", {"name": "Czytanie ąćęłńóśźż", "writeToMarkdown": True})
