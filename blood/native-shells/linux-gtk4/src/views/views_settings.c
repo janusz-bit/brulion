@@ -67,6 +67,33 @@ static void on_locale_btn_clicked(GtkButton *btn, gpointer user_data) {
 
 static void refresh_security_cards(BrulionAppState *app);
 
+static const char *settings_default_status_text(
+    const BrulionSettingsSectionSpec *s,
+    const char *locale
+) {
+    if (s != NULL && s->android_only) {
+        return brulion_gtk_ui_text(
+            locale,
+            "Platform: Linux (Android controls disabled honestly)",
+            "Platforma: Linux (opcje Androida są niedostępne)",
+            "Plattform: Linux (Android-Optionen nicht verfügbar)"
+        );
+    }
+    return brulion_gtk_ui_text(locale, "Ready", "Gotowe", "Bereit");
+}
+
+static const char *settings_android_info_text(const char *locale) {
+    return brulion_gtk_ui_text(
+        locale,
+        "Android-only section: exact AlarmManager alarms, Storage Access Framework (SAF), "
+        "ShareActivity, camera scanning, and home widgets are not available in Linux GTK4.",
+        "Sekcja wyłącznie dla Androida: dokładne alarmy AlarmManager, Storage Access Framework (SAF), "
+        "ShareActivity, skanowanie aparatem i widżety ekranu głównego są niedostępne w Linux GTK4.",
+        "Nur für Android: exakte AlarmManager-Wecker, Storage Access Framework (SAF), "
+        "ShareActivity, Kamerascan und Startbildschirm-Widgets sind unter Linux GTK4 nicht verfügbar."
+    );
+}
+
 static void on_verify_tcb_clicked(GtkButton *btn, gpointer user_data) {
     (void)btn;
     BrulionAppState *app = (BrulionAppState *)user_data;
@@ -74,6 +101,7 @@ static void on_verify_tcb_clicked(GtkButton *btn, gpointer user_data) {
     bool ok = brulion_gtk_controller_verify_crypto_tcb(&app->ctrl, &detail);
     int idx = 9; /* security */
     if (app->settings_status_labels[idx] != NULL) {
+        app->settings_status_is_default[idx] = false;
         if (ok && brulion_gtk_controller_rust_ffi_attached(&app->ctrl)) {
             gtk_label_set_text(
                 app->settings_status_labels[idx],
@@ -841,6 +869,7 @@ static void on_settings_host_probe_clicked(GtkButton *btn, gpointer user_data) {
         (void)snprintf(msg, sizeof(msg), "host_call %s returned status=%u", secs[idx].probe_host_command, st);
     }
     if (app->settings_status_labels[idx] != NULL) {
+        app->settings_status_is_default[idx] = false;
         gtk_label_set_text(app->settings_status_labels[idx], msg);
     }
     brulion_shell_update_host_banner(app);
@@ -862,6 +891,7 @@ static void on_reminders_probe_clicked(GtkButton *btn, gpointer user_data) {
     );
     (void)brulion_gtk_controller_ui_action(&app->ctrl, payload, &res);
     if (app->settings_status_labels[10] != NULL && res.json != NULL) {
+        app->settings_status_is_default[10] = false;
         gtk_label_set_text(app->settings_status_labels[10], res.json);
     }
     brulion_rpc_result_free(&res);
@@ -891,7 +921,16 @@ void brulion_views_build_settings(BrulionAppState *app) {
 
     app->settings_nav = GTK_LIST_BOX(gtk_list_box_new());
     gtk_list_box_set_selection_mode(app->settings_nav, GTK_SELECTION_SINGLE);
-    brulion_shell_set_a11y(GTK_WIDGET(app->settings_nav), "Settings sections", "Navigate all 20 canonical Brulion settings sections");
+    brulion_shell_set_a11y(
+        GTK_WIDGET(app->settings_nav),
+        brulion_gtk_ui_text(app->ctrl.locale, "Settings sections", "Sekcje ustawień", "Einstellungsbereiche"),
+        brulion_gtk_ui_text(
+            app->ctrl.locale,
+            "Navigate all 20 canonical Brulion settings sections",
+            "Przechodź między 20 sekcjami ustawień Bruliona",
+            "Zwischen allen 20 Einstellungsbereichen von Brulion wechseln"
+        )
+    );
     g_signal_connect(app->settings_nav, "row-selected", G_CALLBACK(on_settings_row_selected), app);
 
     app->settings_stack = GTK_STACK(gtk_stack_new());
@@ -908,11 +947,13 @@ void brulion_views_build_settings(BrulionAppState *app) {
         GtkWidget *ico = gtk_image_new_from_icon_name(s->icon_name);
         GtkWidget *row_lbl = gtk_label_new(brulion_gtk_settings_label(s, app->ctrl.locale));
         gtk_label_set_xalign(GTK_LABEL(row_lbl), 0.0f);
+        app->settings_row_labels[i] = GTK_LABEL(row_lbl);
         gtk_box_append(GTK_BOX(row_box), ico);
         gtk_box_append(GTK_BOX(row_box), row_lbl);
 
         GtkListBoxRow *row = GTK_LIST_BOX_ROW(gtk_list_box_row_new());
         gtk_list_box_row_set_child(row, row_box);
+        app->settings_rows[i] = row;
         g_object_set_data(G_OBJECT(row), "brulion-settings-id", (gpointer)s->id);
         brulion_shell_set_a11y(
             GTK_WIDGET(row),
@@ -1163,12 +1204,10 @@ void brulion_views_build_settings(BrulionAppState *app) {
         } else if (s->android_only) {
             GtkWidget *info = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
             gtk_widget_add_css_class(info, "brulion-android-only");
-            GtkWidget *il = gtk_label_new(
-                "Android-only section: exact AlarmManager alarms, Storage Access Framework (SAF), "
-                "ShareActivity, camera scanning, and home widgets are not available in Linux GTK4."
-            );
+            GtkWidget *il = gtk_label_new(settings_android_info_text(app->ctrl.locale));
             gtk_label_set_wrap(GTK_LABEL(il), TRUE);
             gtk_label_set_xalign(GTK_LABEL(il), 0.0f);
+            app->settings_android_info_label = GTK_LABEL(il);
             gtk_box_append(GTK_BOX(info), il);
             gtk_box_append(GTK_BOX(page), info);
         }
@@ -1182,9 +1221,13 @@ void brulion_views_build_settings(BrulionAppState *app) {
             gtk_box_append(GTK_BOX(page), pbtn);
         }
 
+        app->settings_status_is_default[i] = true;
         gtk_box_append(
             GTK_BOX(page),
-            brulion_view_make_output_card(s->android_only ? "Platform: Linux (Android controls disabled honestly)" : "Ready", &app->settings_status_labels[i])
+            brulion_view_make_output_card(
+                settings_default_status_text(s, app->ctrl.locale),
+                &app->settings_status_labels[i]
+            )
         );
 
         gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), page);
@@ -1211,6 +1254,7 @@ void brulion_views_refresh_settings(BrulionAppState *app, const char *section_id
     if (strcmp(section_id, "language") == 0) {
         update_i18n_preview(app);
     } else if (strcmp(section_id, "security") == 0 && app->settings_status_labels[9] != NULL) {
+        app->settings_status_is_default[9] = false;
         if (app->ctrl.crypto_tcb_verified && brulion_gtk_controller_rust_ffi_attached(&app->ctrl)) {
             gtk_label_set_text(
                 app->settings_status_labels[9],
@@ -1229,21 +1273,49 @@ void brulion_views_refresh_settings(BrulionAppState *app, const char *section_id
 }
 
 void brulion_views_retranslate_settings(BrulionAppState *app) {
+    if (app == NULL) {
+        return;
+    }
+    const char *loc = app->ctrl.locale;
+    if (app->settings_nav != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->settings_nav),
+            brulion_gtk_ui_text(loc, "Settings sections", "Sekcje ustawień", "Einstellungsbereiche"),
+            brulion_gtk_ui_text(
+                loc,
+                "Navigate all 20 canonical Brulion settings sections",
+                "Przechodź między 20 sekcjami ustawień Bruliona",
+                "Zwischen allen 20 Einstellungsbereichen von Brulion wechseln"
+            )
+        );
+    }
+
     size_t count = 0u;
     const BrulionSettingsSectionSpec *secs = brulion_gtk_settings_sections(&count);
     for (size_t i = 0u; i < count; ++i) {
+        const char *lbl = brulion_gtk_settings_label(&secs[i], loc);
+        const char *desc = brulion_gtk_settings_desc(&secs[i], loc);
+        if (app->settings_row_labels[i] != NULL) {
+            gtk_label_set_text(app->settings_row_labels[i], lbl);
+        }
+        if (app->settings_rows[i] != NULL) {
+            brulion_shell_set_a11y(GTK_WIDGET(app->settings_rows[i]), lbl, desc);
+        }
         if (app->settings_title_labels[i] != NULL) {
-            gtk_label_set_text(
-                app->settings_title_labels[i],
-                brulion_gtk_settings_label(&secs[i], app->ctrl.locale)
-            );
+            gtk_label_set_text(app->settings_title_labels[i], lbl);
         }
         if (app->settings_desc_labels[i] != NULL) {
+            gtk_label_set_text(app->settings_desc_labels[i], desc);
+        }
+        if (app->settings_status_is_default[i] && app->settings_status_labels[i] != NULL) {
             gtk_label_set_text(
-                app->settings_desc_labels[i],
-                brulion_gtk_settings_desc(&secs[i], app->ctrl.locale)
+                app->settings_status_labels[i],
+                settings_default_status_text(&secs[i], loc)
             );
         }
+    }
+    if (app->settings_android_info_label != NULL) {
+        gtk_label_set_text(app->settings_android_info_label, settings_android_info_text(loc));
     }
     update_i18n_preview(app);
 }
