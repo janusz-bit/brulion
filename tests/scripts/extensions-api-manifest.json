@@ -32,8 +32,8 @@
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
       "match": "brulion.app.contribute",
       "partialGap": {
-        "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-        "reason": "Only 5 of 11 slots render (statusbar, sidebar, pageMenu, blockMenu, keyboardToolbar); railSlotIcon supports all BRULION_ICONS while slotIcon for the other slots maps only 4 icons; items with `run` do not run the palette command and return ok:false ('cannot be run here.')."
+        "todo": "untracked",
+        "reason": "In the desktop and Android app a command run from an item gets only the page it was used on (ctx.page): ext_vm_run_command (src-tauri/src/extensions_vm.rs) takes no block, selection, tree row or share yet; the browser edition's commands get them all (brulion-app-shell CommandContext)."
       }
     },
     {
@@ -766,39 +766,27 @@
   "slots": [
     {
       "name": "toolbar",
-      "status": "gap",
-      "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-      "reason": "No component in web/src renders <ExtensionSlot slot=\"toolbar\" /> / <ShellContributionItems slot=\"toolbar\" />."
+      "status": "tested",
+      "test": "tests/desktop/extension-ui-slots.test.mjs",
+      "match": "ext-contrib-toolbar-s-pasek"
     },
     {
       "name": "statusbar",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "ext-contrib-statusbar-smoke-status",
-      "partialGap": {
-        "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-        "reason": "slotIcon maps only 4 icon names (dumbbell, flame, layers, sparkles), and items with `run` do not run the palette command and return ok:false ('cannot be run here.')."
-      }
+      "match": "ext-contrib-statusbar-smoke-status"
     },
     {
       "name": "sidebar",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "ext-contrib-sidebar-smoke-side",
-      "partialGap": {
-        "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-        "reason": "Side rail accepts every icon in BRULION_ICONS (railSlotIcon), but items with `run` do not run the palette command and return ok:false ('cannot be run here.')."
-      }
+      "match": "ext-contrib-sidebar-smoke-side"
     },
     {
       "name": "pageMenu",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "ext-contrib-pageMenu-smoke-page",
-      "partialGap": {
-        "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-        "reason": "slotIcon maps only 4 icon names (dumbbell, flame, layers, sparkles), and items with `run` do not run the palette command and return ok:false ('cannot be run here.')."
-      }
+      "match": "ext-contrib-pageMenu-smoke-page"
     },
     {
       "name": "blockMenu",
@@ -806,45 +794,53 @@
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
       "match": "ext-contrib-blockMenu-smoke-block",
       "partialGap": {
-        "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-        "reason": "Commands receive only ctx.page, empty ctx.selection, and ctx.args (no ctx.block); slotIcon maps only 4 icons; items with `run` do nothing."
+        "todo": "untracked",
+        "reason": "Rendered with the block's page and line; In the desktop and Android app a command run from an item gets only the page it was used on (ctx.page): ext_vm_run_command (src-tauri/src/extensions_vm.rs) takes no block, selection, tree row or share yet; the browser edition's commands get them all (brulion-app-shell CommandContext)."
       }
     },
     {
       "name": "slash",
-      "status": "gap",
-      "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-      "reason": "No component in web/src renders <ExtensionSlot slot=\"slash\" /> / <ShellContributionItems slot=\"slash\" />."
+      "status": "tested",
+      "test": "tests/desktop/extension-ui-slots.test.mjs",
+      "match": "Wstawka żółwia",
+      "partialGap": {
+        "todo": "untracked",
+        "reason": "A `command` entry runs on the block; In the desktop and Android app a command run from an item gets only the page it was used on (ctx.page): ext_vm_run_command (src-tauri/src/extensions_vm.rs) takes no block, selection, tree row or share yet; the browser edition's commands get them all (brulion-app-shell CommandContext)."
+      }
     },
     {
       "name": "tabMenu",
-      "status": "gap",
-      "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-      "reason": "No component in web/src renders <ExtensionSlot slot=\"tabMenu\" /> / <ShellContributionItems slot=\"tabMenu\" />."
+      "status": "tested",
+      "test": "tests/desktop/extension-ui-slots.test.mjs",
+      "match": "tab-ctx-ext-"
     },
     {
       "name": "folderMenu",
-      "status": "gap",
-      "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-      "reason": "No component in web/src renders <ExtensionSlot slot=\"folderMenu\" /> / <ShellContributionItems slot=\"folderMenu\" />."
+      "status": "tested",
+      "test": "tests/desktop/extension-ui-slots.test.mjs",
+      "match": "pagetree-ctx-ext-",
+      "partialGap": {
+        "todo": "untracked",
+        "reason": "In the desktop and Android app a command run from an item gets only the page it was used on (ctx.page): ext_vm_run_command (src-tauri/src/extensions_vm.rs) takes no block, selection, tree row or share yet; the browser edition's commands get them all (brulion-app-shell CommandContext). The phone drawer's tree has a long-press menu for these items only."
+      }
     },
     {
       "name": "bottomNav",
       "status": "gap",
-      "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-      "reason": "No component in web/src renders <ExtensionSlot slot=\"bottomNav\" /> / <ShellContributionItems slot=\"bottomNav\" />."
+      "todo": "untracked",
+      "reason": "Rendered after the views of the phone's bottom navigation (web/src/shell/MobileChrome.tsx, at most 2, as many as fit at 48 px) and covered by Vitest (web/src/shell/extensionContributionSlots.test.tsx); no running-app test at phone width yet."
     },
     {
       "name": "keyboardToolbar",
       "status": "gap",
-      "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-      "reason": "Rendered only on phone width in web/src/shell/MobileKeyboardBar.tsx; not yet exercised by a running-app test, slotIcon maps only 4 icons, and items with `run` do nothing."
+      "todo": "untracked",
+      "reason": "Rendered on the keyboard's toolbar (web/src/shell/MobileKeyboardBar.tsx, 4 of one extension, 8 in all) with the edited block and selection, covered by Vitest; no running-app test at phone width yet. In the desktop and Android app a command run from an item gets only the page it was used on (ctx.page): ext_vm_run_command (src-tauri/src/extensions_vm.rs) takes no block, selection, tree row or share yet; the browser edition's commands get them all (brulion-app-shell CommandContext)."
     },
     {
       "name": "share",
       "status": "gap",
-      "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-      "reason": "No component in web/src renders <ExtensionSlot slot=\"share\" /> / <ShellContributionItems slot=\"share\" />."
+      "todo": "untracked",
+      "reason": "Rendered in Android's share sheet (web/src/shell/AndroidShareSheet.tsx) and the Export page dialog (web/src/views/ContentExportDialog.tsx), covered by Vitest; no running-app test (an Android share needs the emulator lane). ctx.shared.files is not filled yet, and the browser's share target and \"Open with\" show no share actions. In the desktop and Android app a command run from an item gets only the page it was used on (ctx.page): ext_vm_run_command (src-tauri/src/extensions_vm.rs) takes no block, selection, tree row or share yet; the browser edition's commands get them all (brulion-app-shell CommandContext)."
     }
   ],
   "replaceableViews": [

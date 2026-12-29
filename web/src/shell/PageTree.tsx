@@ -20,7 +20,16 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
-import { Badge, BrulionIcon, Button, Kbd, Menu, Spinner, type MenuItemEntry } from '@/components';
+import {
+  Badge,
+  BrulionIcon,
+  Button,
+  Kbd,
+  Menu,
+  Spinner,
+  type MenuEntry,
+  type MenuItemEntry,
+} from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { diagLogEvent, normalizeRpcError, type BookmarkItemDto, type TreeFolder, type TreePageRef } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -38,6 +47,12 @@ import {
 } from './folderTree';
 import { copyPageLink } from './pageActions';
 import { ReadAgainButton } from './ReadAgainButton';
+import {
+  contributionMenuEntries,
+  treeFolderPath,
+  useContributionRunner,
+  useSlotItems,
+} from './ShellContributionItems';
 
 const DESKTOP_EXPANSION_DEFAULTS: FolderExpansionDefaults = {
   defaultExpandSystemPages: true,
@@ -95,6 +110,8 @@ export function PageTree() {
   const [bookmarksSaving, setBookmarksSaving] = useState(false);
   const [menuTarget, setMenuTarget] = useState<TreeMenuTarget | null>(null);
   const [deleteArmed, setDeleteArmed] = useState(false);
+  const folderMenuItems = useSlotItems('folderMenu');
+  const { run: runContribution } = useContributionRunner();
 
   const bookmarks = bookmarksState.items;
   const bookmarksGuard = useLatestWins();
@@ -160,7 +177,7 @@ export function PageTree() {
     }
   };
 
-  const menuEntries: MenuItemEntry[] = !menuTarget
+  const ownMenuEntries: MenuItemEntry[] = !menuTarget
     ? []
     : menuTarget.kind === 'page'
       ? [
@@ -225,6 +242,21 @@ export function PageTree() {
             },
           },
         ];
+
+  // The extensions' items: a command gets the row (`ctx.path`, and `ctx.folder` or `ctx.page`).
+  const menuEntries: MenuEntry[] = !menuTarget
+    ? []
+    : [
+        ...ownMenuEntries,
+        ...contributionMenuEntries(folderMenuItems, t('extSlotMenuGroup'), (item) => {
+          void runContribution(
+            item,
+            menuTarget.kind === 'page'
+              ? { path: menuTarget.page.id, folder: false }
+              : { path: treeFolderPath(menuTarget.folder), folder: true },
+          );
+        }),
+      ];
 
   const loadBookmarks = useCallback(
     async (options?: { reset?: boolean }) => {

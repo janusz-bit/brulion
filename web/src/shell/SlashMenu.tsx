@@ -59,6 +59,7 @@ import type { DatesParseResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import type { AutocompleteOption, AutocompleteTrigger, SlashSubPicker } from './EditorAutocomplete';
+import { ContributionIcon } from './ShellContributionItems';
 import { useOverlay } from './overlayStack';
 import { recordQaMenu } from './qaCoverage';
 import { pointerMoved } from './pointerMoved';
@@ -108,6 +109,7 @@ function XBrandGlyph({ size = 14 }: { size?: number }) {
 }
 
 function iconForSlashOption(option: AutocompleteOption): ReactNode {
+  if (option.contribution) return <ContributionIcon name={option.contribution.icon} size={14} />;
   switch (option.action) {
     case 'todo':
       return <CheckSquare size={14} />;

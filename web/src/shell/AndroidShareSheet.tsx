@@ -23,9 +23,16 @@ import {
   resolveVaultAssetUrl,
   type AndroidSharedFileDto,
   type AndroidSharePayload,
+  type ExtensionContributionDto,
 } from '@/rpc';
 import { InlineConfirm } from '@/views/SettingsM7Primitives';
 import { useAppStore } from '@/store/appStore';
+import {
+  ContributionIcon,
+  contributionKey,
+  useContributionRunner,
+  useSlotItems,
+} from './ShellContributionItems';
 
 export type AndroidShareTarget = 'journal' | 'newPage' | 'currentPage';
 
@@ -124,6 +131,8 @@ export function AndroidShareSheet({
   const [noteText, setNoteText] = useState(initText);
   const [files, setFiles] = useState<AndroidSharedFileDto[]>(initFiles);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const shareItems = useSlotItems('share');
+  const { busyKey: shareBusyKey, run: runContribution } = useContributionRunner();
 
   useEffect(() => {
     setTarget(initialTarget);
@@ -225,6 +234,19 @@ export function AndroidShareSheet({
         : t('androidShareSaveJournal');
 
   const hasFailedSummary = summaryItems.some((item) => !item.ok);
+
+  // An extension's share action takes the share (docs/EXTENSIONS.md "Items of the UI"): its
+  // command gets what is shared, as edited here, and the dialog closes without saving anything.
+  const takeShare = async (item: ExtensionContributionDto) => {
+    await runContribution(item, {
+      shared: {
+        text: noteText,
+        title: pageTitle.trim() || initTitle,
+        incoming: true,
+      },
+    });
+    onClose();
+  };
 
   // (In the body, where the dialogs are: what is shared while one is open comes over it.)
   return (
@@ -424,6 +446,30 @@ export function AndroidShareSheet({
                 >
                   <AlertCircle size={14} aria-hidden="true" />
                   <span>{t('androidShareSaveFailed', { error })}</span>
+                </div>
+              ) : null}
+
+              {shareItems.length > 0 ? (
+                <div
+                  className="ext-share-actions"
+                  role="group"
+                  aria-label={t('extSlotMenuGroup')}
+                  data-testid="ext-contrib-share"
+                >
+                  {shareItems.map((item) => (
+                    <Button
+                      key={contributionKey(item)}
+                      variant="secondary"
+                      icon={<ContributionIcon name={item.icon} size={16} />}
+                      disabled={saving || shareBusyKey !== null}
+                      loading={shareBusyKey === contributionKey(item)}
+                      title={t('extSlotItemAria', { title: item.label, name: item.extensionTitle })}
+                      data-testid={`ext-contrib-share-${item.id}`}
+                      onClick={() => void takeShare(item)}
+                    >
+                      {item.label}
+                    </Button>
+                  ))}
                 </div>
               ) : null}
             </>

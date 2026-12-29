@@ -20,7 +20,7 @@ import {
   type MobileBlockTarget,
 } from './mobileBlockTarget';
 import { cycleSourceLine } from './mobileListStyle';
-import { ShellContributionItems } from './ShellContributionItems';
+import { editedBlockContext, ShellContributionItems } from './ShellContributionItems';
 import { readCurrentViewport } from './useViewport';
 
 const MOBILE_MAX_WIDTH = 768;
@@ -1174,6 +1174,8 @@ export function MobileKeyboardBar() {
           <ShellContributionItems
             slot="mobileBar"
             pagePath={activePage?.id}
+            // The block being edited and what is selected in it (`ctx.block`, `ctx.selection`).
+            getContext={() => editedBlockContext(getActiveField())}
             onInsertText={(snippet) => {
               const field = getActiveField();
               if (field) insertAtCaret(field, snippet);

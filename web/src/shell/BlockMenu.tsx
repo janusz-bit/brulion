@@ -68,6 +68,10 @@ export interface BlockMenuProps {
   canOutdent: boolean;
   onAction: (action: BlockMenuAction) => void;
   onClose: () => void;
+  /** The block's page: an extension's item of the menu runs on the block (`ctx.block`). */
+  pagePath?: string;
+  /** The block's 0-based line in `pagePath`. */
+  line?: number;
 }
 
 interface MenuEntry {
@@ -97,6 +101,8 @@ export function BlockMenu({
   canOutdent,
   onAction,
   onClose,
+  pagePath,
+  line,
 }: BlockMenuProps) {
   const { t } = useI18n();
   const viewport = useViewport();
@@ -509,7 +515,12 @@ export function BlockMenu({
           </div>
         );
       })}
-      <ShellContributionItems slot="blockMenu" onAfterRun={onClose} />
+      <ShellContributionItems
+        slot="blockMenu"
+        pagePath={pagePath}
+        line={line}
+        onAfterRun={onClose}
+      />
     </div>
   );
 

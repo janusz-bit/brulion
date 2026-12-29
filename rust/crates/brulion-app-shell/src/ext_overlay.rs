@@ -622,8 +622,25 @@ pub fn palette_commands<'a>(
             extension_title: title.clone(),
             command_id: c.name.clone(),
             label: one_line_label(&c.label, &c.name),
+            key: suggested_key(&c.key),
         })
         .collect()
+}
+
+/// The most characters of a suggested shortcut (`brulion.command`'s `key` is cut to as many).
+const MAX_SUGGESTED_KEY_CHARS: usize = 64;
+
+/// A command's suggested shortcut (`key`) as the lists carry it: one chord written without
+/// spaces, control or invisible characters (`"Ctrl+Alt+W"`). Whether the window may take it is
+/// the window's to decide (docs/EXTENSIONS.md "Commands"); anything else is no suggestion.
+pub fn suggested_key(raw: &str) -> Option<String> {
+    let key = raw.trim();
+    let clean = !key.is_empty()
+        && key.chars().count() <= MAX_SUGGESTED_KEY_CHARS
+        && !key
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || is_invisible_format(c));
+    clean.then(|| key.to_owned())
 }
 
 /// Canonical target view key used to deduplicate and guard `replaceView` targets
@@ -1553,6 +1570,7 @@ pub fn summary_commands_to_refs(summary: &WasmInspectSummary) -> Vec<ExtensionCo
             id: c.name.clone(),
             title: one_line_label(&c.label, &c.name),
             description: None,
+            key: suggested_key(&c.key),
         })
         .collect()
 }
@@ -1562,6 +1580,7 @@ fn palette_command_ref(command: &ExtensionPaletteCommandDto) -> ExtensionCommand
         id: command.command_id.clone(),
         title: command.label.clone(),
         description: None,
+        key: command.key.clone(),
     }
 }
 

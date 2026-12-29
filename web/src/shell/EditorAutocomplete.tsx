@@ -28,6 +28,7 @@ import { useI18n } from '@/i18n/useI18n';
 import type {
   EditorBlockRefDto,
   EditorHeadingRefDto,
+  ExtensionContributionDto,
   ExtensionSummary,
   TagEntry,
   TreePageRef,
@@ -35,6 +36,7 @@ import type {
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { fuzzyScore } from './fuzzy';
+import { ContributionIcon } from './ShellContributionItems';
 import { pointerMoved } from './pointerMoved';
 
 export type AutocompleteKind =
@@ -105,7 +107,9 @@ export type SlashActionKind =
   | 'macro'
   | 'encrypt-inline'
   | 'template'
-  | 'extension';
+  | 'extension'
+  /** An extension's item of the `/` menu (`slash`) that runs something: `contribution`. */
+  | 'contribution';
 
 export interface AutocompleteOption {
   id: string;
@@ -117,6 +121,8 @@ export interface AutocompleteOption {
   action?: SlashActionKind;
   extensionId?: string;
   commandId?: string;
+  /** An extension's item of the `/` menu (docs/EXTENSIONS.md "Items of the UI", `slash`). */
+  contribution?: ExtensionContributionDto;
   /** Optional caret offset relative to start of `insertText` after insertion. */
   caretOffset?: number;
   /** Optional selection range `[start, end]` relative to start of `insertText` after insertion. */
@@ -320,6 +326,8 @@ export interface BuildAutocompleteOptionsInput {
   userMacros?: UserMacroEntry[];
   /** The clock "In 1 hour" reads (tests pin it). */
   nowMs?: number;
+  /** The extensions' items of the `/` menu (`slash`), as the place shows them. */
+  slashItems?: readonly ExtensionContributionDto[];
 }
 
 export function buildAutocompleteOptions({
@@ -336,6 +344,7 @@ export function buildAutocompleteOptions({
   parsedDateTime = null,
   userMacros = [],
   nowMs,
+  slashItems = [],
 }: BuildAutocompleteOptionsInput): AutocompleteOption[] {
   const query = trigger.query.trim();
 
@@ -1353,7 +1362,25 @@ export function buildAutocompleteOptions({
       })),
     );
 
-  const all = [...builtIn, ...extCommands];
+  // The extensions' own entries, found by their label as the others: `insert` writes its Markdown
+  // in place of the typed `/…`, anything else is run on the block (`ctx.block`).
+  const contributed: Array<AutocompleteOption & { keywords: string[] }> = slashItems.map(
+    (item) => ({
+      id: `slash-contrib-${item.extension}-${item.id}`,
+      label: item.label,
+      description: item.extensionTitle,
+      kind: 'slash' as const,
+      contribution: item,
+      ...(item.actionKind === 'insert'
+        ? { insertText: item.target ?? '' }
+        : { action: 'contribution' as const }),
+      group: 'extensions',
+      groupLabel: grpExtensions,
+      keywords: [item.label, item.extensionTitle],
+    }),
+  );
+
+  const all = [...builtIn, ...contributed, ...extCommands];
   const filtered = query
     ? all
         .map((item) => ({
@@ -1407,6 +1434,7 @@ function iconForOption(option: AutocompleteOption): ReactNode {
     return option.group === 'dates' ? <Calendar size={14} /> : <AtSign size={14} />;
   }
   if (option.kind === 'tag') return <Hash size={14} />;
+  if (option.contribution) return <ContributionIcon name={option.contribution.icon} size={14} />;
   switch (option.action) {
     case 'todo':
       return <CheckSquare size={14} />;
