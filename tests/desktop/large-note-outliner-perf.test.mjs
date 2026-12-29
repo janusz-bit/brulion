@@ -59,11 +59,12 @@ test('a 500-block note with wikilinks opens, focuses a block, and saves Enter + 
     `state check after open took ${Date.now() - stateStarted} ms`,
   );
 
-  // 2. Click past the end of block 0 to enter edit mode quickly.
+  // 2. Click the first plain-text word of block 0 (away from the trailing wikilink and safely
+  //    inside `.block-content`, not past the text into the centered sheet's right margin).
   const clickStarted = Date.now();
   await app.click({
-    x: firstSpan.x + firstSpan.width + 120,
-    y: firstSpan.y + Math.round(firstSpan.height / 2),
+    x: firstSpan.x + 8,
+    y: firstSpan.y + Math.min(10, Math.round(firstSpan.height / 2)),
   });
   await app.blockEditor(FIRST_BLOCK);
   const clickMs = Date.now() - clickStarted;

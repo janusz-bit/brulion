@@ -821,4 +821,96 @@ describe('runEditorCommand RPC storm elimination & refreshCoreData coalescing', 
     expect(countByMethod(calls, 'page.outline')).toBe(0);
     expect(countByMethod(calls, 'stats.summary')).toBe(0);
   });
+
+  it('does not discard in-flight refreshCoreData tree/tags/tasks updates when navigate() runs with no pending editor.command derived refresh', async () => {
+    const base = createMockTransport({ language: 'pl' });
+    const treeGate = createDeferred();
+    let holdNextTreeList = false;
+    let injectSeededPage = false;
+
+    const transport: RpcTransport = {
+      kind: base.kind,
+      call: async <M extends RpcMethodName>(method: M, params: RpcParams<M>) => {
+        if (method === 'tree.list' && holdNextTreeList) {
+          holdNextTreeList = false;
+          const res = (await base.call(method, params)) as RpcResult<'tree.list'>;
+          await treeGate.promise;
+          if (injectSeededPage) {
+            const extraPage = {
+              id: 'Projekty/Brulion QA Przegląd.md',
+              title: 'Brulion QA Przegląd',
+              folderId: 'Projekty',
+              folderName: 'Projekty',
+              openTasks: 2,
+              overdueTasks: 0,
+              updatedAt: '2026-12-29 16:00',
+            };
+            return {
+              ...res,
+              totalPages: res.totalPages + 1,
+              openTasks: res.openTasks + 2,
+              folders: [
+                ...res.folders,
+                {
+                  id: 'Projekty',
+                  name: 'Projekty',
+                  pageCount: 1,
+                  pages: [extraPage],
+                },
+              ],
+            } as RpcResult<M>;
+          }
+          return res as RpcResult<M>;
+        }
+        if (method === 'tags.list' && injectSeededPage) {
+          const res = (await base.call(method, params)) as RpcResult<'tags.list'>;
+          return {
+            tags: [
+              ...res.tags,
+              {
+                name: 'qa-baza',
+                count: 1,
+                pageIds: ['Projekty/Brulion QA Przegląd.md'],
+              },
+            ],
+          } as RpcResult<M>;
+        }
+        return base.call(method, params);
+      },
+      subscribe: (listener) => base.subscribe(listener),
+      dispose: () => base.dispose?.(),
+    };
+
+    const client = new BrulionClient(transport);
+    await useAppStore.getState().bootstrap(client);
+    await flushAsync();
+
+    // Start on a non-journal destination, then trigger refreshCoreData (as the watcher does
+    // after files are written on disk) and navigate to journal before tree.list resolves.
+    await useAppStore.getState().navigate({ destination: 'allPages' });
+    await flushAsync();
+
+    holdNextTreeList = true;
+    injectSeededPage = true;
+    const refreshPromise = useAppStore.getState().refreshCoreData();
+    await flushAsync(20);
+
+    // No pending editor.command derived refresh exists — navigating must not invalidate
+    // the in-flight refreshCoreData derived ticket.
+    await useAppStore.getState().navigate({ destination: 'journal' });
+
+    treeGate.resolve();
+    await refreshPromise;
+    await flushAsync(20);
+
+    const tree = useAppStore.getState().tree;
+    expect(
+      tree?.folders.some(
+        (f) =>
+          f.id === 'Projekty' &&
+          f.pages.some((p) => p.title === 'Brulion QA Przegląd'),
+      ),
+    ).toBe(true);
+    expect(useAppStore.getState().tags.some((t) => t.name === 'qa-baza')).toBe(true);
+  });
 });

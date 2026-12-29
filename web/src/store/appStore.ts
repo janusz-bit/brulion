@@ -6447,25 +6447,30 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     if (!sameSpot) {
       const pending = pendingDerivedRefresh;
-      cancelPendingDerivedRefresh(true);
-      if (
-        pending &&
-        pending.client === client &&
-        pending.vaultPath === state.vaultPath &&
-        !state.lockStatus.locked &&
-        pending.encryptionLockRevision === state.encryptionLockRevision
-      ) {
-        // Flush vault-level indexes (`tree`, `tasks`, `tags`) without issuing stale page-scoped
-        // RPCs (`page.backlinks`/`outline`/`richBlocks`/`stats`) for the page being left.
-        void executeDerivedRefresh(
-          pending.client,
-          pending.vaultPath,
-          pending.pageId,
-          pending.encryptionLockRevision,
-          false,
-          get,
-          set,
-        );
+      if (pending) {
+        const shouldFlush =
+          pending.client === client &&
+          pending.vaultPath === state.vaultPath &&
+          !state.lockStatus.locked &&
+          pending.encryptionLockRevision === state.encryptionLockRevision;
+        // Only invalidate `derivedRefreshGuard` when dropping a stale pending refresh without
+        // flushing. If no edit refresh is pending, navigating must not discard an in-flight
+        // `refreshCoreData` snapshot (`tree`, `tasks`, `tags`, `journalDayContext`). When
+        // flushing, `executeDerivedRefresh` begins a fresh guard ticket synchronously.
+        cancelPendingDerivedRefresh(!shouldFlush);
+        if (shouldFlush) {
+          // Flush vault-level indexes (`tree`, `tasks`, `tags`) without issuing stale page-scoped
+          // RPCs (`page.backlinks`/`outline`/`richBlocks`/`stats`) for the page being left.
+          void executeDerivedRefresh(
+            pending.client,
+            pending.vaultPath,
+            pending.pageId,
+            pending.encryptionLockRevision,
+            false,
+            get,
+            set,
+          );
+        }
       }
     }
 
