@@ -6,6 +6,7 @@
 #define BRULION_GTK_SHELL_H
 
 #include "brulion_gtk_controller.h"
+#include "views/brulion_wave3_models.h"
 
 #include <adwaita.h>
 #include <gtk/gtk.h>
@@ -47,6 +48,8 @@ typedef struct BrulionCanvasNodeItem {
     double width;
     double height;
     char *label;
+    char *file;
+    char *url;
     char *color;
 } BrulionCanvasNodeItem;
 
@@ -226,11 +229,34 @@ typedef struct BrulionAppState {
     GtkLabel *canvas_output;
     GtkListBox *canvas_list;
     char canvas_active_path[512];
+    char canvas_expected_hash[32];
     size_t canvas_board_count;
     BrulionCanvasNodeItem *canvas_nodes;
     size_t canvas_node_count;
     BrulionCanvasEdgeItem *canvas_edges;
     size_t canvas_edge_count;
+    BrulionViewportState canvas_vp;
+    char canvas_selected_node_id[128];
+    bool canvas_dirty;
+    bool canvas_dragging_node;
+    double canvas_drag_last_x;
+    double canvas_drag_last_y;
+    GtkLabel *canvas_viewport_label;
+    GtkLabel *canvas_error_label;
+    GtkButton *canvas_zoom_in_btn;
+    GtkButton *canvas_zoom_out_btn;
+    GtkButton *canvas_reset_btn;
+    GtkButton *canvas_open_note_btn;
+    GtkButton *canvas_save_btn;
+    GtkDropDown *canvas_node_kind_combo;
+    GtkEntry *canvas_node_label_entry;
+    GtkButton *canvas_add_node_btn;
+    GtkButton *canvas_delete_node_btn;
+    GtkEntry *canvas_edge_from_entry;
+    GtkEntry *canvas_edge_to_entry;
+    GtkEntry *canvas_edge_label_entry;
+    GtkButton *canvas_add_edge_btn;
+    GtkButton *canvas_delete_edge_btn;
     GtkLabel *bases_output;
     GtkListBox *bases_list;
     GtkLabel *bases_detail;
@@ -270,6 +296,15 @@ typedef struct BrulionAppState {
     size_t graph_node_count;
     BrulionGraphEdge *graph_edges;
     size_t graph_edge_count;
+    BrulionViewportState graph_vp;
+    char graph_selected_node_id[512];
+    double graph_drag_last_x;
+    double graph_drag_last_y;
+    GtkLabel *graph_viewport_label;
+    GtkButton *graph_zoom_in_btn;
+    GtkButton *graph_zoom_out_btn;
+    GtkButton *graph_reset_btn;
+    GtkButton *graph_open_note_btn;
     GtkSearchEntry *main_search_entry;
     GtkLabel *search_output;
     GtkListBox *search_results_list;
@@ -298,10 +333,52 @@ typedef struct BrulionAppState {
     GtkButton *projects_probe_btn;
     GtkLabel *projects_output;
     GtkListBox *projects_list;
+
+    /* Wave 3 Code mode: structured unified git-diff viewer & host-wired PTY panel */
+    GtkEntry *code_repo_entry;
+    GtkButton *code_diff_load_btn;
+    GtkCheckButton *code_diff_staged_check;
+    GtkLabel *code_diff_status_label;
+    GtkLabel *code_diff_error_label;
+    GtkListBox *code_diff_files_list;
+    GtkWidget *code_diff_lines_box;
+    BrulionDiffDoc code_diff_doc;
+    size_t code_diff_selected_file;
+
+    GtkEntry *code_pty_cwd_entry;
+    GtkButton *code_pty_open_btn;
+    GtkButton *code_pty_close_btn;
+    GtkButton *code_pty_read_btn;
+    GtkButton *code_pty_resize_btn;
+    GtkEntry *code_pty_input_entry;
+    GtkButton *code_pty_send_btn;
+    GtkLabel *code_pty_status_label;
+    GtkLabel *code_pty_error_label;
+    GtkTextView *code_pty_output_view;
+    GtkTextBuffer *code_pty_output_buffer;
+    char code_pty_session_id[128];
+    bool code_pty_open;
+    int code_pty_cols;
+    int code_pty_rows;
+
     GtkLabel *extensions_output;
     GtkListBox *extensions_list;
     GtkLabel *extension_output;
     GtkListBox *extension_list;
+
+    /* Wave 3 Declarative Extension ViewTree renderer */
+    GtkEntry *ext_id_entry;
+    GtkEntry *ext_view_id_entry;
+    GtkButton *ext_render_btn;
+    GtkLabel *ext_viewtree_title_label;
+    GtkLabel *ext_viewtree_status_label;
+    GtkLabel *ext_viewtree_error_label;
+    GtkWidget *ext_viewtree_container;
+    char ext_active_id[128];
+    char ext_active_view_id[128];
+    size_t ext_viewtree_rendered_nodes;
+    char ext_last_command_id[128];
+    char ext_last_command_result[512];
 
     /* Settings (all 20 sections) */
     GtkListBox *settings_nav;
@@ -341,7 +418,7 @@ typedef struct BrulionAppState {
     GtkWindow *active_palette_dialog;
     GtkWindow *active_quit_dialog;
 
-    /* DrawingBoard Cairo stroke state */
+    /* DrawingBoard Cairo stroke state (legacy + Wave 3 Excalidraw vector document) */
     BrulionDrawPoint draw_points[BRULION_DRAW_MAX_POINTS];
     size_t draw_point_count;
     BrulionDrawStroke draw_strokes[BRULION_DRAW_MAX_STROKES];
@@ -352,6 +429,29 @@ typedef struct BrulionAppState {
     double draw_width;
     GtkDrawingArea *draw_area;
     GtkLabel *draw_status_label;
+    BrulionDrawDoc draw_doc;
+    BrulionDrawTool draw_tool;
+    char draw_stroke_hex[16];
+    char draw_fill_hex[16];
+    bool draw_shape_dragging;
+    double draw_drag_start_x;
+    double draw_drag_start_y;
+    double draw_drag_cur_x;
+    double draw_drag_cur_y;
+    double draw_move_last_x;
+    double draw_move_last_y;
+    BrulionDrawVecPoint *draw_live_pts;
+    size_t draw_live_pt_count;
+    size_t draw_live_pt_cap;
+    GtkWidget *draw_tool_btns[7];
+    GtkEntry *draw_text_entry;
+    GtkEntry *draw_path_entry;
+    GtkButton *draw_undo_btn;
+    GtkButton *draw_redo_btn;
+    GtkButton *draw_delete_btn;
+    GtkButton *draw_load_btn;
+    GtkButton *draw_export_excalidraw_btn;
+    GtkButton *draw_import_excalidraw_btn;
 
     /* Diagnostics ring text for LogsView */
     char log_buffer[8192];

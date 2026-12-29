@@ -457,3 +457,64 @@ banner.brulion-host-banner.error-danger > revealer > widget {
 .brulion-outliner-actions {
   padding-top: 2px;
 }
+
+/* Wave 3: Code mode git-diff viewer, PTY surface & Extension ViewTree */
+.brulion-diff-surface {
+  background-color: @brulion_bg_sunken;
+  border: 1px solid @brulion_border;
+  border-radius: 8px;
+  padding: 6px;
+}
+
+.brulion-diff-line {
+  padding: 1px 6px;
+  border-radius: 3px;
+}
+
+.brulion-diff-added {
+  background-color: alpha(@brulion_success, 0.16);
+  color: @brulion_success;
+}
+
+.brulion-diff-removed {
+  background-color: alpha(@brulion_danger, 0.16);
+  color: @brulion_danger;
+}
+
+.brulion-diff-hunk {
+  background-color: alpha(@brulion_info, 0.14);
+  color: @brulion_info;
+  font-weight: 600;
+}
+
+.brulion-diff-file-hdr {
+  color: @brulion_fg;
+  font-weight: 600;
+}
+
+.brulion-diff-meta {
+  color: @brulion_fg_faint;
+}
+
+.brulion-diff-context {
+  color: @brulion_fg_muted;
+}
+
+.brulion-pty-surface,
+.brulion-pty-surface text {
+  background-color: @brulion_bg_rail;
+  color: @brulion_fg;
+  padding: 8px 10px;
+}
+
+.brulion-ext-viewtree {
+  padding: 12px;
+}
+
+.brulion-ext-card {
+  background-color: @brulion_bg_sunken;
+}
+
+.brulion-ext-badge {
+  padding: 3px 8px;
+}

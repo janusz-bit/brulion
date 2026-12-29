@@ -247,6 +247,14 @@ void brulion_shell_init_state(BrulionAppState *app) {
     app->draw_color_g = 0.48;
     app->draw_color_b = 0.40;
     app->draw_width = 3.0;
+    (void)snprintf(app->draw_stroke_hex, sizeof(app->draw_stroke_hex), "#ff7a66");
+    (void)snprintf(app->draw_fill_hex, sizeof(app->draw_fill_hex), "transparent");
+    app->draw_tool = BRULION_DRAW_TOOL_FREEDRAW;
+    brulion_draw_doc_init(&app->draw_doc, "#141417");
+    brulion_viewport_init(&app->canvas_vp);
+    brulion_viewport_init(&app->graph_vp);
+    app->code_pty_cols = 80;
+    app->code_pty_rows = 24;
     app->bases_sort_col = -1;
     app->pdf_current_page = 1u;
     app->pdf_current_dpi = 150u;
@@ -1138,6 +1146,8 @@ void brulion_views_clear_cached_data(BrulionAppState *app) {
         g_free(app->canvas_nodes[i].id);
         g_free(app->canvas_nodes[i].kind);
         g_free(app->canvas_nodes[i].label);
+        g_free(app->canvas_nodes[i].file);
+        g_free(app->canvas_nodes[i].url);
         g_free(app->canvas_nodes[i].color);
     }
     free(app->canvas_nodes);
@@ -1159,6 +1169,8 @@ void brulion_views_clear_cached_data(BrulionAppState *app) {
     brulion_views_clear_flashcards_cache(app);
     brulion_views_clear_knowledge_wave1_caches(app);
     brulion_views_clear_outliner_state(app);
+    brulion_views_clear_code_ext_caches(app);
+    brulion_views_clear_draw_caches(app);
 }
 
 void brulion_shell_clear_editor_buffer(BrulionAppState *app) {
@@ -4201,6 +4213,63 @@ void brulion_shell_shutdown(BrulionAppState *app) {
     app->editor_mode_stack = NULL;
     app->outliner_scroll = NULL;
     app->outliner_list_box = NULL;
+    app->canvas_viewport_label = NULL;
+    app->canvas_error_label = NULL;
+    app->canvas_zoom_in_btn = NULL;
+    app->canvas_zoom_out_btn = NULL;
+    app->canvas_reset_btn = NULL;
+    app->canvas_open_note_btn = NULL;
+    app->canvas_save_btn = NULL;
+    app->canvas_node_kind_combo = NULL;
+    app->canvas_node_label_entry = NULL;
+    app->canvas_add_node_btn = NULL;
+    app->canvas_delete_node_btn = NULL;
+    app->canvas_edge_from_entry = NULL;
+    app->canvas_edge_to_entry = NULL;
+    app->canvas_edge_label_entry = NULL;
+    app->canvas_add_edge_btn = NULL;
+    app->canvas_delete_edge_btn = NULL;
+    app->graph_viewport_label = NULL;
+    app->graph_zoom_in_btn = NULL;
+    app->graph_zoom_out_btn = NULL;
+    app->graph_reset_btn = NULL;
+    app->graph_open_note_btn = NULL;
+    app->code_repo_entry = NULL;
+    app->code_diff_load_btn = NULL;
+    app->code_diff_staged_check = NULL;
+    app->code_diff_status_label = NULL;
+    app->code_diff_error_label = NULL;
+    app->code_diff_files_list = NULL;
+    app->code_diff_lines_box = NULL;
+    app->code_pty_cwd_entry = NULL;
+    app->code_pty_open_btn = NULL;
+    app->code_pty_close_btn = NULL;
+    app->code_pty_read_btn = NULL;
+    app->code_pty_resize_btn = NULL;
+    app->code_pty_input_entry = NULL;
+    app->code_pty_send_btn = NULL;
+    app->code_pty_status_label = NULL;
+    app->code_pty_error_label = NULL;
+    app->code_pty_output_view = NULL;
+    app->code_pty_output_buffer = NULL;
+    app->ext_id_entry = NULL;
+    app->ext_view_id_entry = NULL;
+    app->ext_render_btn = NULL;
+    app->ext_viewtree_title_label = NULL;
+    app->ext_viewtree_status_label = NULL;
+    app->ext_viewtree_error_label = NULL;
+    app->ext_viewtree_container = NULL;
+    app->draw_text_entry = NULL;
+    app->draw_path_entry = NULL;
+    app->draw_undo_btn = NULL;
+    app->draw_redo_btn = NULL;
+    app->draw_delete_btn = NULL;
+    app->draw_load_btn = NULL;
+    app->draw_export_excalidraw_btn = NULL;
+    app->draw_import_excalidraw_btn = NULL;
+    for (size_t i = 0u; i < 7u; ++i) {
+        app->draw_tool_btns[i] = NULL;
+    }
     if (app->active_quit_dialog != NULL) {
         gtk_window_destroy(app->active_quit_dialog);
         app->active_quit_dialog = NULL;
@@ -4214,5 +4283,6 @@ void brulion_shell_shutdown(BrulionAppState *app) {
         app->active_aux_dialog = NULL;
     }
     brulion_views_clear_cached_data(app);
+    brulion_draw_doc_free(&app->draw_doc);
     (void)brulion_gtk_controller_close(&app->ctrl);
 }
