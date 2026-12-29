@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "en",
-  "keyCount": 6272,
+  "keyCount": 6276,
   "messages": {
     "a11yCopyCode": "Copy code",
     "a11yDiagramZoomIn": "Zoom in diagram",
@@ -2013,6 +2013,10 @@
     "editBlockAria": "Edit block",
     "editorInsertImageBtn": "Insert image",
     "editorRedo": "Redo",
+    "editorSetAutoLoadXEmbeds": "Auto-load embedded X posts",
+    "editorSetAutoLoadXEmbedsDesc": "Contacts platform.twitter.com when a post scrolls into view and reveals your IP address.",
+    "editorSetAutoLoadYouTubeEmbeds": "Auto-load embedded YouTube videos",
+    "editorSetAutoLoadYouTubeEmbedsDesc": "Contacts youtube-nocookie.com when a video scrolls into view and reveals your IP address. Videos never start playing automatically.",
     "editorSetCodeLines": "Line numbers in code",
     "editorSetDictCountFew": "{count} words",
     "editorSetDictCountMany": "{count} words",
