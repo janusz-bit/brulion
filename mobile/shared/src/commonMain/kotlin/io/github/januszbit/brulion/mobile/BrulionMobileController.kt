@@ -79,11 +79,41 @@ data class MobileUiState(
     val drawingSavedNotice: String = "",
     val hostStatusBanner: HostStatusBanner? = null,
     val domainPayloads: Map<String, String> = emptyMap(),
+    val domainErrors: Map<String, String> = emptyMap(),
+    val habits: List<HabitSummaryItem> = emptyList(),
+    val habitNameInput: String = "",
+    val flashcardsDue: List<FlashcardItem> = emptyList(),
+    val flashcardStats: FlashcardStatsItem? = null,
+    val revealedFlashcardIds: Set<String> = emptySet(),
+    val gymSummary: GymSummaryItem? = null,
+    val gymExercises: List<String> = emptyList(),
+    val gymExerciseInput: String = "",
+    val gymWeightInput: String = "60",
+    val gymRepsInput: String = "8",
+    val gymSetsInput: String = "3",
+    val gymBodyweightInput: String = "",
+    val canvases: List<CanvasListItem> = emptyList(),
+    val selectedCanvasSummary: CanvasSummaryInfo? = null,
+    val bases: List<BaseListItem> = emptyList(),
+    val activeBaseEvaluation: BaseEvaluationItem? = null,
+    val attachments: List<AttachmentItem> = emptyList(),
+    val attachmentFilter: String = "",
+    val projectThreads: List<ProjectThreadItem> = emptyList(),
+    val codeProjects: List<ProjectThreadItem> = emptyList(),
+    val extensions: List<ExtensionItem> = emptyList(),
+    val extensionCommandInput: String = "status",
+    val extensionCommandMessage: String = "",
     val activeExtensionId: String = "nawyki",
     val pdfViewerPath: String = "",
+    val pdfInfo: PdfInspectInfo? = null,
     val webViewerUrl: String = "https://github.com/janusz-bit/brulion",
     val diagnosticLogsJson: String = "[]",
+    val diagnosticLogs: List<DiagnosticLogItem> = emptyList(),
+    val logsError: String = "",
+    val logLevelFilter: LogLevelFilter = LogLevelFilter.All,
     val backupSummaryJson: String = "[]",
+    val backups: List<BackupSummaryItem> = emptyList(),
+    val backupsError: String = "",
     val scanStatusMessage: String = "",
     val nextDueReminder: ReconciledReminderView? = null,
     val reconciledReminderCount: Int = 0,
@@ -91,6 +121,7 @@ data class MobileUiState(
     val agentThreadId: String = "mobile-default",
     val agentPromptInput: String = "",
     val agentThreadSnapshotJson: String = "{}",
+    val agentThreadStream: AgentThreadStreamView? = null,
     val windowHoldCount: Int = 0,
     val i18nEngineSample: String = "",
     val lockConfigured: Boolean = false,
@@ -715,27 +746,368 @@ class BrulionMobileController(
         state = state.copy(hostStatusBanner = null)
     }
 
-    /** Fetches real live JSON payloads from Blood RPCs/host commands for secondary destinations. */
+    private fun humanErrorMessage(rep: RpcResponse): String =
+        BrulionJson.extractHumanMessage(rep.error)
+            ?: BrulionJson.extractHumanMessage(rep.json)
+            ?: BrulionMobileI18n.t(state.locale, "common.error")
+
+    /** Fetches live JSON payloads from canonical Blood RPCs/host commands and decodes them into typed models. */
     fun refreshDestinationData(dest: MobileDestination) {
-        val (key, rep) = when (dest) {
-            MobileDestination.Habits -> "habits" to engine.callRpc("habits.list", "{}")
-            MobileDestination.Flashcards -> "flashcards" to engine.callRpc("flashcards.list", "{}")
-            MobileDestination.Gym -> "gym" to engine.callRpc("gym.overview", "{}")
-            MobileDestination.Canvas -> "canvas" to engine.callRpc("canvas.list", "{}")
-            MobileDestination.Bases -> "bases" to engine.callRpc("bases.list", "{}")
-            MobileDestination.Attachments -> "attachments" to engine.callRpc("attachments.list", "{}")
-            MobileDestination.Projects -> "projects" to engine.hostCall("code_threads_list", "{}")
-            MobileDestination.Extensions -> "extensions" to engine.callRpc("extensions.list", "{}")
-            MobileDestination.Extension -> "extension" to engine.callRpc("extensions.list", "{}")
-            MobileDestination.Pdf -> "pdf" to engine.hostCall("pdf_inspect", BrulionJson.objectOf("path" to state.pdfViewerPath))
-            MobileDestination.WebViewer -> "webViewer" to engine.hostCall("blood_engine_status", "{}")
+        when (dest) {
+            MobileDestination.Habits -> {
+                val rep = engine.callRpc("habits.summary", "{}")
+                val habits = if (rep.ok) BrulionDomainDecoders.decodeHabits(rep.json) else emptyList()
+                state = state.copy(
+                    domainPayloads = state.domainPayloads + ("habits" to if (rep.ok) rep.json else ""),
+                    domainErrors = if (rep.ok) state.domainErrors - "habits" else state.domainErrors + ("habits" to humanErrorMessage(rep)),
+                    habits = if (rep.ok) habits else state.habits,
+                    hostStatusBanner = if (rep.ok) state.hostStatusBanner else HostReplyClassifier.classify(dest.id, rep),
+                )
+            }
+            MobileDestination.Flashcards -> {
+                val dueRep = engine.callRpc("flashcards.due", "{}")
+                val statsRep = engine.callRpc("flashcards.stats", "{}")
+                val cards = if (dueRep.ok) BrulionDomainDecoders.decodeFlashcardsDue(dueRep.json) else emptyList()
+                val stats = if (statsRep.ok) BrulionDomainDecoders.decodeFlashcardStats(statsRep.json) else null
+                state = state.copy(
+                    domainPayloads = state.domainPayloads + ("flashcards" to if (dueRep.ok) dueRep.json else ""),
+                    domainErrors = if (dueRep.ok) state.domainErrors - "flashcards" else state.domainErrors + ("flashcards" to humanErrorMessage(dueRep)),
+                    flashcardsDue = if (dueRep.ok) cards else state.flashcardsDue,
+                    flashcardStats = if (statsRep.ok) stats else state.flashcardStats,
+                    revealedFlashcardIds = state.revealedFlashcardIds.intersect(cards.map { it.id }.toSet()),
+                    hostStatusBanner = if (dueRep.ok) state.hostStatusBanner else HostReplyClassifier.classify(dest.id, dueRep),
+                )
+            }
+            MobileDestination.Gym -> {
+                val rep = engine.callRpc("gym.summary", "{}")
+                val exRep = engine.callRpc("gym.exercises", "{}")
+                val summary = if (rep.ok) BrulionDomainDecoders.decodeGymSummary(rep.json) else null
+                val exercises = if (exRep.ok) BrulionDomainDecoders.decodeGymExercises(exRep.json) else state.gymExercises
+                state = state.copy(
+                    domainPayloads = state.domainPayloads + ("gym" to if (rep.ok) rep.json else ""),
+                    domainErrors = if (rep.ok) state.domainErrors - "gym" else state.domainErrors + ("gym" to humanErrorMessage(rep)),
+                    gymSummary = if (rep.ok) summary else state.gymSummary,
+                    gymExercises = exercises,
+                    hostStatusBanner = if (rep.ok) state.hostStatusBanner else HostReplyClassifier.classify(dest.id, rep),
+                )
+            }
+            MobileDestination.Canvas -> {
+                val rep = engine.callRpc("canvas.list", "{}")
+                val items = if (rep.ok) BrulionDomainDecoders.decodeCanvasList(rep.json) else emptyList()
+                state = state.copy(
+                    domainPayloads = state.domainPayloads + ("canvas" to if (rep.ok) rep.json else ""),
+                    domainErrors = if (rep.ok) state.domainErrors - "canvas" else state.domainErrors + ("canvas" to humanErrorMessage(rep)),
+                    canvases = if (rep.ok) items else state.canvases,
+                    hostStatusBanner = if (rep.ok) state.hostStatusBanner else HostReplyClassifier.classify(dest.id, rep),
+                )
+            }
+            MobileDestination.Bases -> {
+                val rep = engine.callRpc("bases.list", "{}")
+                val items = if (rep.ok) BrulionDomainDecoders.decodeBasesList(rep.json) else emptyList()
+                state = state.copy(
+                    domainPayloads = state.domainPayloads + ("bases" to if (rep.ok) rep.json else ""),
+                    domainErrors = if (rep.ok) state.domainErrors - "bases" else state.domainErrors + ("bases" to humanErrorMessage(rep)),
+                    bases = if (rep.ok) items else state.bases,
+                    hostStatusBanner = if (rep.ok) state.hostStatusBanner else HostReplyClassifier.classify(dest.id, rep),
+                )
+            }
+            MobileDestination.Attachments -> {
+                val rep = engine.callRpc("attachments.list", "{}")
+                val items = if (rep.ok) BrulionDomainDecoders.decodeAttachments(rep.json) else emptyList()
+                state = state.copy(
+                    domainPayloads = state.domainPayloads + ("attachments" to if (rep.ok) rep.json else ""),
+                    domainErrors = if (rep.ok) state.domainErrors - "attachments" else state.domainErrors + ("attachments" to humanErrorMessage(rep)),
+                    attachments = if (rep.ok) items else state.attachments,
+                    hostStatusBanner = if (rep.ok) state.hostStatusBanner else HostReplyClassifier.classify(dest.id, rep),
+                )
+            }
+            MobileDestination.Projects -> {
+                val threadsRep = engine.hostCall("code_threads_list", "{}")
+                val projectsRep = engine.hostCall("code_projects_list", "{}")
+                val threads = if (threadsRep.ok) BrulionDomainDecoders.decodeProjectThreads(threadsRep.json, isProject = false) else emptyList()
+                val projects = if (projectsRep.ok) BrulionDomainDecoders.decodeProjectThreads(projectsRep.json, isProject = true) else emptyList()
+                state = state.copy(
+                    domainPayloads = state.domainPayloads + ("projects" to if (threadsRep.ok) threadsRep.json else ""),
+                    domainErrors = if (threadsRep.ok) state.domainErrors - "projects" else state.domainErrors + ("projects" to humanErrorMessage(threadsRep)),
+                    projectThreads = if (threadsRep.ok) threads else state.projectThreads,
+                    codeProjects = if (projectsRep.ok) projects else state.codeProjects,
+                    hostStatusBanner = if (threadsRep.ok) state.hostStatusBanner else HostReplyClassifier.classify(dest.id, threadsRep),
+                )
+            }
+            MobileDestination.Extensions, MobileDestination.Extension -> {
+                val key = if (dest == MobileDestination.Extension) "extension" else "extensions"
+                val rep = engine.callRpc("extensions.list", "{}")
+                val items = if (rep.ok) BrulionDomainDecoders.decodeExtensions(rep.json) else emptyList()
+                state = state.copy(
+                    domainPayloads = state.domainPayloads + (key to if (rep.ok) rep.json else ""),
+                    domainErrors = if (rep.ok) state.domainErrors - key else state.domainErrors + (key to humanErrorMessage(rep)),
+                    extensions = if (rep.ok) items else state.extensions,
+                    hostStatusBanner = if (rep.ok) state.hostStatusBanner else HostReplyClassifier.classify(dest.id, rep),
+                )
+            }
+            MobileDestination.Pdf -> {
+                val rep = engine.hostCall("pdf_inspect", BrulionJson.objectOf("path" to state.pdfViewerPath))
+                val info = if (rep.ok) BrulionDomainDecoders.decodePdfInspect(rep.json, state.pdfViewerPath) else null
+                state = state.copy(
+                    domainPayloads = state.domainPayloads + ("pdf" to if (rep.ok) rep.json else ""),
+                    domainErrors = if (rep.ok) state.domainErrors - "pdf" else state.domainErrors + ("pdf" to humanErrorMessage(rep)),
+                    pdfInfo = if (rep.ok) info else state.pdfInfo,
+                    hostStatusBanner = if (rep.ok) state.hostStatusBanner else HostReplyClassifier.classify(dest.id, rep),
+                )
+            }
+            MobileDestination.WebViewer -> {
+                val rep = engine.hostCall("blood_engine_status", "{}")
+                state = state.copy(
+                    domainPayloads = state.domainPayloads + ("webViewer" to if (rep.ok) rep.json else ""),
+                    hostStatusBanner = if (rep.ok) state.hostStatusBanner else HostReplyClassifier.classify(dest.id, rep),
+                )
+            }
             else -> return
         }
-        val payload = if (rep.ok) rep.json else rep.error.ifBlank { rep.json }
-        state = state.copy(
-            domainPayloads = state.domainPayloads + (key to payload),
-            hostStatusBanner = if (rep.ok) state.hostStatusBanner else HostReplyClassifier.classify(dest.id, rep),
+    }
+
+    fun updateHabitNameInput(name: String) {
+        state = state.copy(habitNameInput = name)
+    }
+
+    fun toggleHabit(name: String, date: String = state.todayIso): RpcResponse {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return RpcResponse(false, "", "Habit name must not be empty")
+        val rep = engine.callRpc(
+            "habits.toggle",
+            BrulionJson.objectOf("name" to trimmed, "date" to date),
         )
+        if (rep.ok) {
+            state = state.copy(statusMessage = BrulionMobileI18n.t(state.locale, "habits.toggled"))
+            refreshDestinationData(MobileDestination.Habits)
+            refreshAll()
+        } else {
+            state = state.copy(
+                domainErrors = state.domainErrors + ("habits" to humanErrorMessage(rep)),
+                statusMessage = humanErrorMessage(rep),
+            )
+        }
+        return rep
+    }
+
+    fun createHabit(name: String = state.habitNameInput, schedule: String = "daily"): RpcResponse {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return RpcResponse(false, "", "Habit name must not be empty")
+        val rep = engine.callRpc(
+            "habits.create",
+            BrulionJson.objectOf("name" to trimmed, "schedule" to schedule),
+        )
+        if (rep.ok) {
+            state = state.copy(
+                habitNameInput = "",
+                statusMessage = BrulionMobileI18n.t(state.locale, "habits.created"),
+            )
+            refreshDestinationData(MobileDestination.Habits)
+            refreshAll()
+        } else {
+            state = state.copy(
+                domainErrors = state.domainErrors + ("habits" to humanErrorMessage(rep)),
+                statusMessage = humanErrorMessage(rep),
+            )
+        }
+        return rep
+    }
+
+    fun flipFlashcard(cardId: String) {
+        val next = if (cardId in state.revealedFlashcardIds) {
+            state.revealedFlashcardIds - cardId
+        } else {
+            state.revealedFlashcardIds + cardId
+        }
+        state = state.copy(revealedFlashcardIds = next)
+    }
+
+    fun reviewFlashcard(cardId: String, grade: String): RpcResponse {
+        val rep = engine.callRpc(
+            "flashcards.review",
+            BrulionJson.objectOf("cardId" to cardId, "grade" to grade),
+        )
+        if (rep.ok) {
+            state = state.copy(
+                revealedFlashcardIds = state.revealedFlashcardIds - cardId,
+                statusMessage = BrulionMobileI18n.t(state.locale, "flashcards.reviewed"),
+            )
+            refreshDestinationData(MobileDestination.Flashcards)
+        } else {
+            state = state.copy(
+                domainErrors = state.domainErrors + ("flashcards" to humanErrorMessage(rep)),
+                statusMessage = humanErrorMessage(rep),
+            )
+        }
+        return rep
+    }
+
+    fun updateGymExerciseInput(value: String) {
+        state = state.copy(gymExerciseInput = value)
+    }
+
+    fun updateGymWeightInput(value: String) {
+        state = state.copy(gymWeightInput = value)
+    }
+
+    fun updateGymRepsInput(value: String) {
+        state = state.copy(gymRepsInput = value)
+    }
+
+    fun updateGymSetsInput(value: String) {
+        state = state.copy(gymSetsInput = value)
+    }
+
+    fun updateGymBodyweightInput(value: String) {
+        state = state.copy(gymBodyweightInput = value)
+    }
+
+    fun logGymSet(
+        exercise: String = state.gymExerciseInput,
+        weightKg: Double? = state.gymWeightInput.trim().replace(',', '.').toDoubleOrNull(),
+        reps: Int? = state.gymRepsInput.trim().toIntOrNull(),
+        sets: Int? = state.gymSetsInput.trim().toIntOrNull(),
+        date: String = state.todayIso,
+    ): RpcResponse {
+        val cleanEx = exercise.trim()
+        if (cleanEx.isEmpty() || weightKg == null || !weightKg.isFinite() || weightKg < 0.0 || reps == null || reps <= 0 || sets == null || sets <= 0) {
+            val err = BrulionMobileI18n.t(state.locale, "common.invalid_number")
+            state = state.copy(domainErrors = state.domainErrors + ("gym" to err), statusMessage = err)
+            return RpcResponse(false, "", err)
+        }
+        val rep = engine.callRpc(
+            "gym.logSet",
+            BrulionJson.objectOf(
+                "exercise" to cleanEx,
+                "weightKg" to weightKg,
+                "reps" to reps,
+                "sets" to sets,
+                "date" to date,
+            ),
+        )
+        if (rep.ok) {
+            state = state.copy(
+                gymExerciseInput = "",
+                statusMessage = BrulionMobileI18n.t(state.locale, "gym.logged_set"),
+            )
+            refreshDestinationData(MobileDestination.Gym)
+            refreshAll()
+        } else {
+            state = state.copy(
+                domainErrors = state.domainErrors + ("gym" to humanErrorMessage(rep)),
+                statusMessage = humanErrorMessage(rep),
+            )
+        }
+        return rep
+    }
+
+    fun logGymWeight(
+        weightKg: Double? = state.gymBodyweightInput.trim().replace(',', '.').toDoubleOrNull(),
+        date: String = state.todayIso,
+    ): RpcResponse {
+        if (weightKg == null || !weightKg.isFinite() || weightKg <= 0.0) {
+            val err = BrulionMobileI18n.t(state.locale, "common.invalid_number")
+            state = state.copy(domainErrors = state.domainErrors + ("gym" to err), statusMessage = err)
+            return RpcResponse(false, "", err)
+        }
+        val rep = engine.callRpc(
+            "gym.logWeight",
+            BrulionJson.objectOf("weightKg" to weightKg, "date" to date),
+        )
+        if (rep.ok) {
+            state = state.copy(
+                gymBodyweightInput = "",
+                statusMessage = BrulionMobileI18n.t(state.locale, "gym.logged_weight"),
+            )
+            refreshDestinationData(MobileDestination.Gym)
+            refreshAll()
+        } else {
+            state = state.copy(
+                domainErrors = state.domainErrors + ("gym" to humanErrorMessage(rep)),
+                statusMessage = humanErrorMessage(rep),
+            )
+        }
+        return rep
+    }
+
+    fun inspectCanvas(path: String): RpcResponse {
+        val rep = engine.callRpc("canvas.read", BrulionJson.objectOf("path" to path))
+        if (rep.ok) {
+            state = state.copy(
+                selectedCanvasSummary = BrulionDomainDecoders.decodeCanvasSummary(path, rep.json),
+                domainErrors = state.domainErrors - "canvas",
+            )
+        } else {
+            state = state.copy(
+                domainErrors = state.domainErrors + ("canvas" to humanErrorMessage(rep)),
+                statusMessage = humanErrorMessage(rep),
+            )
+        }
+        return rep
+    }
+
+    fun evaluateBase(path: String): RpcResponse {
+        val rep = engine.callRpc("bases.evaluate", BrulionJson.objectOf("path" to path))
+        if (rep.ok) {
+            state = state.copy(
+                activeBaseEvaluation = BrulionDomainDecoders.decodeBaseEvaluation(path, rep.json),
+                domainErrors = state.domainErrors - "bases",
+            )
+        } else {
+            state = state.copy(
+                domainErrors = state.domainErrors + ("bases" to humanErrorMessage(rep)),
+                statusMessage = humanErrorMessage(rep),
+            )
+        }
+        return rep
+    }
+
+    fun updateAttachmentFilter(query: String) {
+        state = state.copy(attachmentFilter = query)
+    }
+
+    fun toggleExtension(extId: String, enabled: Boolean): RpcResponse {
+        val rep = engine.callRpc(
+            "extensions.toggle",
+            BrulionJson.objectOf("extId" to extId, "enabled" to enabled),
+        )
+        if (rep.ok) {
+            refreshDestinationData(state.destination)
+        } else {
+            state = state.copy(
+                domainErrors = state.domainErrors + ("extensions" to humanErrorMessage(rep)),
+                statusMessage = humanErrorMessage(rep),
+            )
+        }
+        return rep
+    }
+
+    fun updateExtensionCommandInput(commandId: String) {
+        state = state.copy(extensionCommandInput = commandId)
+    }
+
+    fun runExtensionCommand(
+        extId: String = state.activeExtensionId,
+        commandId: String = state.extensionCommandInput,
+        args: String = "",
+    ): RpcResponse {
+        val cleanCmd = commandId.trim()
+        if (cleanCmd.isEmpty()) return RpcResponse(false, "", "Command ID must not be empty")
+        val rep = engine.callRpc(
+            "extensions.runCommand",
+            BrulionJson.objectOf("extId" to extId, "commandId" to cleanCmd, "args" to args),
+        )
+        val msg = if (rep.ok) {
+            BrulionJson.extractHumanMessage(rep.json) ?: BrulionMobileI18n.t(state.locale, "ext.command_ran")
+        } else {
+            humanErrorMessage(rep)
+        }
+        state = state.copy(
+            extensionCommandMessage = msg,
+            statusMessage = msg,
+            hostStatusBanner = if (rep.ok) state.hostStatusBanner else HostReplyClassifier.classify("extensions.runCommand", rep),
+        )
+        return rep
     }
 
     fun updateLockPinInput(pin: String) {
@@ -1482,20 +1854,56 @@ class BrulionMobileController(
 
     fun refreshBackups() {
         val rep = engine.callRpc("backups.list", "{}")
-        state = state.copy(backupSummaryJson = if (rep.ok) rep.json else rep.error.ifBlank { rep.json })
+        val items = if (rep.ok) BrulionDomainDecoders.decodeBackups(rep.json) else emptyList()
+        state = state.copy(
+            backupSummaryJson = if (rep.ok) rep.json else "",
+            backups = if (rep.ok) items else state.backups,
+            backupsError = if (rep.ok) "" else humanErrorMessage(rep),
+        )
     }
 
     fun createBackup() {
         val rep = engine.callRpc("backups.create", "{}")
         refreshBackups()
         state = state.copy(
-            statusMessage = if (rep.ok) BrulionMobileI18n.t(state.locale, "editor.saved") else rep.error.ifBlank { rep.json },
+            backupsError = if (rep.ok) "" else humanErrorMessage(rep),
+            statusMessage = if (rep.ok) BrulionMobileI18n.t(state.locale, "editor.saved") else humanErrorMessage(rep),
         )
+    }
+
+    fun restoreBackup(backupId: String): RpcResponse {
+        val cleanId = backupId.trim()
+        if (cleanId.isEmpty()) return RpcResponse(false, "", "Backup ID must not be empty")
+        val rep = engine.callRpc(
+            "backups.restore",
+            BrulionJson.objectOf("backupId" to cleanId),
+        )
+        if (rep.ok) {
+            refreshBackups()
+            refreshAll()
+            state = state.copy(
+                backupsError = "",
+                statusMessage = BrulionMobileI18n.t(state.locale, "backups.restored"),
+            )
+        } else {
+            val err = humanErrorMessage(rep)
+            state = state.copy(backupsError = err, statusMessage = err)
+        }
+        return rep
     }
 
     fun refreshLogs() {
         val rep = engine.hostCall("diag_get_logs", "{}")
-        state = state.copy(diagnosticLogsJson = if (rep.ok) rep.json else rep.error.ifBlank { rep.json })
+        val items = if (rep.ok) BrulionDomainDecoders.decodeDiagnosticLogs(rep.json) else emptyList()
+        state = state.copy(
+            diagnosticLogsJson = if (rep.ok) rep.json else "",
+            diagnosticLogs = if (rep.ok) items else state.diagnosticLogs,
+            logsError = if (rep.ok) "" else humanErrorMessage(rep),
+        )
+    }
+
+    fun selectLogLevelFilter(filter: LogLevelFilter) {
+        state = state.copy(logLevelFilter = filter)
     }
 
     fun logDiagnosticEvent(level: String, source: String, message: String) {
@@ -1525,9 +1933,11 @@ class BrulionMobileController(
                 "prompt" to prompt,
             ),
         )
+        val decoded = if (rep.ok) BrulionDomainDecoders.decodeAgentThreadStream(rep.json) else state.agentThreadStream
         state = state.copy(
             agentPromptInput = if (promptOverride == null) "" else state.agentPromptInput,
             agentThreadSnapshotJson = rep.json,
+            agentThreadStream = decoded,
         )
         return rep
     }
@@ -1540,7 +1950,26 @@ class BrulionMobileController(
                 "error" to error,
             ),
         )
-        state = state.copy(agentThreadSnapshotJson = rep.json)
+        val decoded = if (rep.ok) BrulionDomainDecoders.decodeAgentThreadStream(rep.json) else state.agentThreadStream
+        state = state.copy(
+            agentThreadSnapshotJson = rep.json,
+            agentThreadStream = decoded,
+        )
+        return rep
+    }
+
+    fun cancelAgentTurn(): RpcResponse {
+        val rep = engine.uiAction(
+            BrulionJson.objectOf(
+                "action" to "agent_stream_cancel",
+                "thread_id" to state.agentThreadId,
+            ),
+        )
+        val decoded = if (rep.ok) BrulionDomainDecoders.decodeAgentThreadStream(rep.json) else state.agentThreadStream
+        state = state.copy(
+            agentThreadSnapshotJson = rep.json,
+            agentThreadStream = decoded,
+        )
         return rep
     }
 
