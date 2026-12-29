@@ -6561,6 +6561,17 @@ export const pl = {
   gallerySampleSortName: "Nazwa",
   gallerySampleSortDate: "Data zmiany",
   gallerySampleShowHidden: "Pokazuj ukryte strony",
+  basesCreateExistsToast: "Baza o nazwie „{name}” już istnieje. Wybierz inną nazwę.",
+  basesYamlConflictToast:
+    "Plik tej bazy zmienił się poza Brulionem w trakcie edycji. Nic nie zapisano, a Twój YAML zostaje w panelu.",
+  basesYamlDeletedToast:
+    "Plik tej bazy został usunięty poza Brulionem. Nic nie zapisano, a Twój YAML zostaje w panelu.",
+  baseGridCellsConflictOne:
+    "{count} komórka zmieniła się w pliku — nie nadpisano. Twoje wartości nie zostały zapisane.",
+  baseGridCellsConflictFew:
+    "{count} komórki zmieniły się w pliku — nie nadpisano. Twoje wartości nie zostały zapisane.",
+  baseGridCellsConflictMany:
+    "{count} komórek zmieniło się w pliku — nie nadpisano. Twoje wartości nie zostały zapisane.",
 } as const;
 
 export type TranslationKey = keyof typeof pl;

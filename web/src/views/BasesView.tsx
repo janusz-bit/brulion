@@ -41,11 +41,17 @@ import {
 import { createPortal } from 'react-dom';
 import { Button, Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import { normalizeRpcError, type BaseFileSummaryDto, type BaseRowDto, type RichBaseBlock } from '@/rpc';
+import {
+  diagLogEvent,
+  normalizeRpcError,
+  type BaseFileSummaryDto,
+  type BaseRowDto,
+  type RichBaseBlock,
+} from '@/rpc';
 import { createNewPage } from '@/rpc/createNewPage';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from '@/shell/draftFlush';
-import { useTypedField, type Typed } from '@/shell/typedField';
+import { copyNotSaved, useTypedField, type Typed } from '@/shell/typedField';
 import { useAppStore } from '@/store/appStore';
 import { findDropTargetAtPoint, usePointerDrag } from '@/utils/pointerDnd';
 import { PointerDragGhost } from '@/utils/PointerDragGhost';
@@ -75,24 +81,42 @@ export interface BaseCellChange {
   property: string;
   value: string;
   valueType?: string;
+  /** The cell's text when editing began (or prior value for undo/redo). */
+  expectedValue?: string;
+}
+
+/** Per-cell outcome returned from `onCellsSave`. */
+export interface BaseCellSaveOutcome {
+  ok: boolean;
+  code?: string;
+  error?: string;
 }
 
 export interface BaseBlockRendererProps {
   block: RichBaseBlock;
   querySource?: string;
   onSelectView?: (viewIndex: number) => void;
-  onCellSave?: (rowPageId: string, property: string, value: string, valueType?: string) => Promise<void>;
+  onCellSave?: (
+    rowPageId: string,
+    property: string,
+    value: string,
+    valueType?: string,
+    expectedValue?: string,
+  ) => Promise<void>;
   /**
    * Several cells written as one step (a paste, a cleared range, an undo), so that the host
-   * re-evaluates the view once. It answers with one flag per change — `false` for a cell that was
-   * refused — or nothing when every change was written. Without it the table writes the cells one
-   * after another through `onCellSave`.
+   * re-evaluates the view once. It answers with one flag or outcome per change — `false` /
+   * `{ ok: false, code }` for a cell that was refused — or nothing when every change was written.
+   * Without it the table writes the cells one after another through `onCellSave`.
    */
-  onCellsSave?: (changes: BaseCellChange[]) => Promise<boolean[] | void>;
+  onCellsSave?: (changes: BaseCellChange[]) => Promise<Array<boolean | BaseCellSaveOutcome> | void>;
   onCreateCard?: (title: string, groupProperty: string, groupValue: string) => Promise<void>;
   onCreateRow?: (title: string, inheritedTags: string[]) => Promise<void>;
   onRunQuery?: (source: string) => Promise<void>;
   onOpenPage?: (pageId: string) => void;
+  /** Incremented by a parent when `block` updates from an external `vault.changed` refresh so an
+   * edited cell's row stays held if the refresh filters it out mid-typing. */
+  externalRefreshSeq?: number;
 }
 
 const VIEW_KINDS = ['table', 'board', 'gallery', 'calendar', 'list', 'map'] as const;
@@ -422,6 +446,7 @@ export function BaseBlockRenderer({
   onCreateRow,
   onRunQuery,
   onOpenPage,
+  externalRefreshSeq,
 }: BaseBlockRendererProps) {
   const { t, tp, language } = useI18n();
   const client = useAppStore((s) => s.client);
@@ -437,7 +462,45 @@ export function BaseBlockRenderer({
   // into: by its new value the row may be filtered out or stand elsewhere, and the field with it.
   const [held, setHeld] = useState<RichBaseBlock | null>(null);
   const isHeld = held?.path === given.path && held?.activeView === given.activeView;
-  const block = held && isHeld ? held : given;
+  // Hold a row filtered out by an external `vault.changed` refresh only while the user is actively
+  // typing in it on the same base/view. Direct `block` prop changes (view switch or dropped row
+  // without an external refresh or Home hold) close the editor and flush typed text.
+  const [externalHold, setExternalHold] = useState<{
+    block: RichBaseBlock;
+    rowPath: string;
+  } | null>(null);
+  const hasTypedCellRef = useRef(false);
+  const lastBlockRef = useRef<RichBaseBlock>(given);
+  const lastExternalSeqRef = useRef<number | undefined>(externalRefreshSeq);
+  const externalSeqChanged =
+    externalRefreshSeq !== undefined && externalRefreshSeq !== lastExternalSeqRef.current;
+  const isExternalHeld =
+    externalHold !== null &&
+    editingCell !== null &&
+    editingCell.rowPath === externalHold.rowPath &&
+    externalHold.block.path === given.path &&
+    externalHold.block.activeView === given.activeView &&
+    !given.rows.some((row) => row.path === externalHold.rowPath);
+  const shouldStartExternalHold =
+    externalSeqChanged &&
+    editingCell !== null &&
+    hasTypedCellRef.current &&
+    lastBlockRef.current.path === given.path &&
+    lastBlockRef.current.activeView === given.activeView &&
+    !given.rows.some((row) => row.path === editingCell.rowPath);
+  const isRowHeldForEdit = isExternalHeld || shouldStartExternalHold;
+  const block = held && isHeld ? held : isExternalHeld ? externalHold.block : shouldStartExternalHold ? lastBlockRef.current : given;
+  useEffect(() => {
+    lastExternalSeqRef.current = externalRefreshSeq;
+    if (shouldStartExternalHold && editingCell) {
+      setExternalHold({ block: lastBlockRef.current, rowPath: editingCell.rowPath });
+    } else if (externalHold && !isExternalHeld) {
+      setExternalHold(null);
+    }
+    if (!isRowHeldForEdit) {
+      lastBlockRef.current = given;
+    }
+  }, [externalRefreshSeq, shouldStartExternalHold, editingCell, externalHold, isExternalHeld, isRowHeldForEdit, given]);
   const [savingKeys, setSavingKeys] = useState<ReadonlySet<string>>(NO_CELL_KEYS);
   const [cellErrorKeys, setCellErrorKeys] = useState<ReadonlySet<string>>(NO_CELL_KEYS);
 
@@ -826,7 +889,8 @@ export function BaseBlockRenderer({
   });
 
   // A row that went away while its cell was open (a re-evaluation dropped it) takes the editor
-  // with it.
+  // with it, flushing any typed text. During an external `vault.changed` refresh that keeps the
+  // same base/view open, `block` is held above so typed text is not dropped mid-edit.
   useEffect(() => {
     if (editingCell && !gridRows.some((row) => row.path === editingCell.rowPath)) {
       editingRef.current = null;
@@ -870,23 +934,33 @@ export function BaseBlockRenderer({
     };
   };
 
-  const saveCellEdits = async (edits: CellEdit[], backwards: boolean): Promise<CellEdit[]> => {
+  const saveCellEdits = async (
+    edits: CellEdit[],
+    backwards: boolean,
+  ): Promise<{ done: CellEdit[]; outcomes: BaseCellSaveOutcome[] }> => {
     const savers = cellSaversRef.current;
-    if (edits.length === 0 || (!savers.onCellSave && !savers.onCellsSave)) return [];
+    if (edits.length === 0 || (!savers.onCellSave && !savers.onCellsSave)) {
+      return { done: [], outcomes: [] };
+    }
     const changes: BaseCellChange[] = edits.map((edit) => ({
       rowPageId: edit.rowPath,
       property: edit.property,
       value: backwards ? edit.before : edit.after,
       valueType: edit.valueType,
+      expectedValue: backwards ? edit.after : edit.before,
     }));
     const keys = edits.map((edit) => cellStateKey(edit.rowPath, edit.property));
     setSavingKeys(new Set(keys));
     setCellErrorKeys(NO_CELL_KEYS);
-    let ok: boolean[] = [];
+    let outcomes: BaseCellSaveOutcome[] = [];
     try {
       if (savers.onCellsSave) {
         const flags = await savers.onCellsSave(changes);
-        ok = changes.map((_, idx) => flags?.[idx] ?? true);
+        outcomes = changes.map((_, idx) => {
+          const entry = flags?.[idx];
+          if (entry === undefined) return { ok: true };
+          return typeof entry === 'boolean' ? { ok: entry } : entry;
+        });
       } else if (savers.onCellSave) {
         for (const change of changes) {
           try {
@@ -895,22 +969,26 @@ export function BaseBlockRenderer({
               change.property,
               change.value,
               change.valueType,
+              change.expectedValue,
             );
-            ok.push(true);
-          } catch {
-            ok.push(false);
+            outcomes.push({ ok: true });
+          } catch (err) {
+            const rpcErr = normalizeRpcError(err);
+            outcomes.push({ ok: false, code: rpcErr.code, error: rpcErr.message });
           }
         }
       }
-    } catch {
-      ok = changes.map(() => false);
+    } catch (err) {
+      const rpcErr = normalizeRpcError(err);
+      outcomes = changes.map(() => ({ ok: false, code: rpcErr.code, error: rpcErr.message }));
     } finally {
       setSavingKeys(NO_CELL_KEYS);
     }
-    const failed = keys.filter((_, idx) => !ok[idx]);
+    const failed = keys.filter((_, idx) => !outcomes[idx]?.ok);
     if (failed.length > 0) setCellErrorKeys(new Set(failed));
     // The same array when nothing was refused: the step keeps its identity on the undo stack.
-    return failed.length === 0 ? edits : edits.filter((_, idx) => ok[idx]);
+    const done = failed.length === 0 ? edits : edits.filter((_, idx) => outcomes[idx]?.ok);
+    return { done, outcomes };
   };
 
   /** Saves run one after another, so that an undo pressed during a save waits for it. */
@@ -943,13 +1021,53 @@ export function BaseBlockRenderer({
     setGridFocusTick((n) => n + 1);
   };
 
-  const reportRefusedCells = (count: number, of: number) => {
-    if (count <= 0) return;
-    pushToast({
-      id: `base-grid-refused-${Date.now()}`,
-      message: of === 1 ? t('baseViewCellSaveError') : t('baseGridSaveFailed', { count }),
-      tone: 'danger',
+  const reportRefusedCells = (
+    edits: CellEdit[],
+    outcomes: BaseCellSaveOutcome[],
+    backwards: boolean,
+  ) => {
+    const conflicted: CellEdit[] = [];
+    let otherFailed = 0;
+    edits.forEach((edit, idx) => {
+      const outcome = outcomes[idx];
+      if (!outcome || outcome.ok) return;
+      if (outcome.code === 'conflict') {
+        conflicted.push(edit);
+      } else {
+        otherFailed += 1;
+      }
     });
+    if (conflicted.length === 1) {
+      const item = conflicted[0]!;
+      const attempted = backwards ? item.before : item.after;
+      const toastId = `base-grid-conflict-${Date.now()}`;
+      pushToast({
+        id: toastId,
+        tone: 'warning',
+        durationMs: 0,
+        message: t('draftNotSavedChangedToast', { field: item.property, text: attempted }),
+        actionLabel: t('blockMenuGroupCopy'),
+        onAction: () => void copyNotSaved(attempted, toastId),
+      });
+    } else if (conflicted.length > 1) {
+      const copied = conflicted.map((item) => (backwards ? item.before : item.after)).join('\n');
+      const toastId = `base-grid-conflict-${Date.now()}`;
+      pushToast({
+        id: toastId,
+        tone: 'warning',
+        durationMs: 0,
+        message: tp('baseGridCellsConflict', conflicted.length),
+        actionLabel: t('blockMenuGroupCopy'),
+        onAction: () => void copyNotSaved(copied, toastId),
+      });
+    }
+    if (otherFailed > 0) {
+      pushToast({
+        id: `base-grid-refused-${Date.now()}`,
+        message: edits.length === 1 ? t('baseViewCellSaveError') : t('baseGridSaveFailed', { count: otherFailed }),
+        tone: 'danger',
+      });
+    }
   };
 
   /** Takes back the last step — every cell of it. With `only`, just when that step is the last. */
@@ -959,9 +1077,9 @@ export function BaseBlockRenderer({
       const step = stack[stack.length - 1];
       if (!step || (only && step !== only)) return;
       stack.pop();
-      const done = await saveCellEdits(step, true);
+      const { done, outcomes } = await saveCellEdits(step, true);
       if (done.length > 0) redoStackRef.current.push(done);
-      reportRefusedCells(step.length - done.length, step.length);
+      reportRefusedCells(step, outcomes, true);
       setGridLiveMsg(t('baseGridUndone', { count: done.length }));
       restoreGridFocus();
     });
@@ -971,9 +1089,9 @@ export function BaseBlockRenderer({
     void enqueueGridStep(async () => {
       const step = redoStackRef.current.pop();
       if (!step) return;
-      const done = await saveCellEdits(step, false);
+      const { done, outcomes } = await saveCellEdits(step, false);
       if (done.length > 0) undoStackRef.current.push(done);
-      reportRefusedCells(step.length - done.length, step.length);
+      reportRefusedCells(step, outcomes, false);
       setGridLiveMsg(t('baseGridRedone', { count: done.length }));
       restoreGridFocus();
     });
@@ -994,14 +1112,14 @@ export function BaseBlockRenderer({
     let refused = edits.length;
     if (refused === 0) return true;
     await enqueueGridStep(async () => {
-      const done = await saveCellEdits(edits, false);
+      const { done, outcomes } = await saveCellEdits(edits, false);
       refused = edits.length - done.length;
       if (done.length > 0) {
         undoStackRef.current.push(done);
         if (undoStackRef.current.length > GRID_UNDO_LIMIT) undoStackRef.current.shift();
         redoStackRef.current = [];
       }
-      if (!opts.isQuiet) reportRefusedCells(refused, edits.length);
+      if (!opts.isQuiet) reportRefusedCells(edits, outcomes, false);
       if (opts.announce && done.length > 0) {
         const message = t(opts.announce, { count: done.length });
         setGridLiveMsg(message);
@@ -1100,6 +1218,7 @@ export function BaseBlockRenderer({
     },
     isInNote: isCellInNote,
   });
+  hasTypedCellRef.current = typedCell !== null;
   if (held && !typedCell) setHeld(null);
   const typeInCell = (text: string, { rowPath, property, valueType, original }: EditingCell) => {
     isTypedSinceRef.current = true;
@@ -3335,11 +3454,28 @@ export function BasesView() {
   const [activePath, setActivePath] = useState<string | undefined>(undefined);
   const [yaml, setYaml] = useState<string>(DEFAULT_NEW_BASE_YAML);
   const [evaluated, setEvaluated] = useState<RichBaseBlock | null>(null);
+  const [externalRefreshSeq, setExternalRefreshSeq] = useState(0);
   const [viewIndex, setViewIndex] = useState(0);
   const [showYaml, setShowYaml] = useState(false);
   const [newName, setNewName] = useState('');
   const [creating, setCreating] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+
+  const baseHashRef = useRef<string | null>(null);
+  const activePathRef = useRef<string | undefined>(undefined);
+  const yamlRef = useRef<string>(DEFAULT_NEW_BASE_YAML);
+  const viewIndexRef = useRef<number>(0);
+  const yamlDirtyRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    activePathRef.current = activePath;
+  }, [activePath]);
+  useEffect(() => {
+    yamlRef.current = yaml;
+  }, [yaml]);
+  useEffect(() => {
+    viewIndexRef.current = viewIndex;
+  }, [viewIndex]);
 
   useAndroidBackHandler(creating, BACK_PRIORITY.MODAL, () => {
     setCreating(false);
@@ -3378,13 +3514,18 @@ export function BasesView() {
           : undefined;
         const chosen = matched ?? normalizedTarget ?? listRes.bases[0]?.path;
         setActivePath(chosen);
+        activePathRef.current = chosen;
         const evalRes = await client.call('bases.evaluate', {
           ...(chosen ? { path: chosen } : {}),
           viewIndex: nextViewIndex,
         });
         setYaml(evalRes.yaml);
+        yamlRef.current = evalRes.yaml;
+        yamlDirtyRef.current = false;
+        baseHashRef.current = evalRes.hash ?? null;
         setEvaluated(evalRes.result);
         setViewIndex(evalRes.result.activeView);
+        viewIndexRef.current = evalRes.result.activeView;
       } catch (err) {
         reportError(err);
       }
@@ -3395,6 +3536,69 @@ export function BasesView() {
   useEffect(() => {
     void loadListAndEval(activeBasePath ?? undefined);
   }, [loadListAndEval, activeBasePath]);
+
+  useEffect(() => {
+    if (!client) return;
+    let timer: number | null = null;
+    let cancelled = false;
+    let seq = 0;
+
+    const refreshFromOutside = async () => {
+      if (cancelled) return;
+      const mySeq = ++seq;
+      const targetPath = activePathRef.current;
+      const currentViewIndex = viewIndexRef.current;
+      try {
+        const listRes = await client.call('bases.list', {});
+        if (cancelled || mySeq !== seq) return;
+        setBases(listRes.bases);
+
+        const isYamlDirty = yamlDirtyRef.current;
+        const evalRes = await client.call('bases.evaluate', {
+          ...(targetPath ? { path: targetPath } : {}),
+          ...(isYamlDirty ? { yaml: yamlRef.current } : {}),
+          viewIndex: currentViewIndex,
+        });
+        if (cancelled || mySeq !== seq) return;
+        if (!isYamlDirty) {
+          setYaml(evalRes.yaml);
+          yamlRef.current = evalRes.yaml;
+          baseHashRef.current = evalRes.hash ?? baseHashRef.current;
+        }
+        setEvaluated(evalRes.result);
+        setExternalRefreshSeq((n) => n + 1);
+        setViewIndex(evalRes.result.activeView);
+        viewIndexRef.current = evalRes.result.activeView;
+      } catch (err) {
+        if (cancelled || mySeq !== seq) return;
+        const rpcErr = normalizeRpcError(err);
+        void diagLogEvent('bases', 'warning', rpcErr.message);
+      }
+    };
+
+    const unsubscribe = client.on('vault.changed', (event) => {
+      if (
+        event.reason !== 'pages' &&
+        event.reason !== 'created' &&
+        event.reason !== 'deleted' &&
+        event.reason !== 'opened' &&
+        event.reason !== 'tasks' &&
+        event.reason !== 'journal'
+      ) {
+        return;
+      }
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        void refreshFromOutside();
+      }, 60);
+    });
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [client]);
 
   const handleSelectView = async (idx: number) => {
     setViewIndex(idx);
@@ -3415,25 +3619,74 @@ export function BasesView() {
     if (!client) return;
     try {
       const path = activePath ?? 'Database.base';
-      await client.call('bases.save', { path, yaml });
+      const saved = await client.call('bases.save', {
+        path,
+        yaml,
+        ...(activePath && baseHashRef.current
+          ? { expectedHash: baseHashRef.current }
+          : !activePath
+            ? { onlyNew: true }
+            : {}),
+      });
+      if (saved.hash) {
+        baseHashRef.current = saved.hash;
+      }
+      yamlDirtyRef.current = false;
       setSavedNotice(true);
       window.setTimeout(() => setSavedNotice(false), 1800);
-      await loadListAndEval(path, viewIndex);
+      await loadListAndEval(saved.path ?? path, viewIndex);
     } catch (err) {
-      reportError(err);
+      const rpcErr = normalizeRpcError(err);
+      if (rpcErr.code === 'conflict') {
+        pushToast({
+          id: `bases-yaml-conflict-${Date.now()}`,
+          message: t('basesYamlConflictToast'),
+          tone: 'warning',
+          durationMs: 0,
+        });
+      } else if (rpcErr.code === 'not_found') {
+        pushToast({
+          id: `bases-yaml-deleted-${Date.now()}`,
+          message: t('basesYamlDeletedToast'),
+          tone: 'warning',
+          durationMs: 0,
+        });
+      } else if (rpcErr.code === 'exists') {
+        pushToast({
+          id: `bases-yaml-exists-${Date.now()}`,
+          message: t('basesCreateExistsToast', { name: activePath ?? 'Database.base' }),
+          tone: 'warning',
+        });
+      } else {
+        reportError(err);
+      }
     }
   };
 
   const handleCreateBase = async () => {
     if (!client || !newName.trim()) return;
+    const trimmed = newName.trim();
     try {
-      const clean = newName.trim().endsWith('.base') ? newName.trim() : `${newName.trim()}.base`;
-      await client.call('bases.save', { path: clean, yaml: DEFAULT_NEW_BASE_YAML });
+      const clean = /\.base$/i.test(trimmed) ? trimmed : `${trimmed}.base`;
+      const saved = await client.call('bases.save', {
+        path: clean,
+        yaml: DEFAULT_NEW_BASE_YAML,
+        onlyNew: true,
+      });
       setNewName('');
       setCreating(false);
-      await loadListAndEval(clean, 0);
+      await loadListAndEval(saved.path ?? clean, 0);
     } catch (err) {
-      reportError(err);
+      const rpcErr = normalizeRpcError(err);
+      if (rpcErr.code === 'exists') {
+        pushToast({
+          id: `bases-create-exists-${Date.now()}`,
+          message: t('basesCreateExistsToast', { name: trimmed }),
+          tone: 'warning',
+        });
+      } else {
+        reportError(err);
+      }
     }
   };
 
@@ -3442,6 +3695,7 @@ export function BasesView() {
     property: string,
     value: string,
     valueType?: string,
+    expectedValue?: string,
   ) => {
     if (!client) return;
     await client.call('bases.save', {
@@ -3449,6 +3703,7 @@ export function BasesView() {
       property,
       value,
       ...(valueType ? { valueType } : {}),
+      ...(expectedValue !== undefined ? { expectedValue } : {}),
     });
     const res = await client.call('bases.evaluate', {
       ...(activePath ? { path: activePath } : {}),
@@ -3459,11 +3714,11 @@ export function BasesView() {
   };
 
   /** A step of one or more cells (paste, cut, clear, undo, edit): sent in one `bases.saveCells`
-   * batch RPC, then the view is evaluated once if any cell succeeded. The flags say which cells
-   * were written. */
-  const handleCellsSave = async (changes: BaseCellChange[]): Promise<boolean[]> => {
-    if (!client || changes.length === 0) return changes.map(() => false);
-    let written: boolean[];
+   * batch RPC, then the view is evaluated once if any cell succeeded. The outcomes say which cells
+   * were written and why any were refused. */
+  const handleCellsSave = async (changes: BaseCellChange[]): Promise<BaseCellSaveOutcome[]> => {
+    if (!client || changes.length === 0) return changes.map(() => ({ ok: false }));
+    let outcomes: BaseCellSaveOutcome[];
     try {
       const saved = await client.call('bases.saveCells', {
         cells: changes.map((change) => ({
@@ -3471,13 +3726,20 @@ export function BasesView() {
           property: change.property,
           value: change.value,
           ...(change.valueType ? { valueType: change.valueType } : {}),
+          ...(change.expectedValue !== undefined ? { expectedValue: change.expectedValue } : {}),
         })),
       });
-      written = changes.map((_, idx) => saved.results[idx]?.ok ?? false);
-    } catch {
-      return changes.map(() => false);
+      outcomes = changes.map((_, idx) => {
+        const res = saved.results[idx];
+        return res
+          ? { ok: res.ok, code: res.code, error: res.error }
+          : { ok: false };
+      });
+    } catch (err) {
+      const rpcErr = normalizeRpcError(err);
+      return changes.map(() => ({ ok: false, code: rpcErr.code, error: rpcErr.message }));
     }
-    if (written.some(Boolean)) {
+    if (outcomes.some((o) => o.ok)) {
       try {
         const res = await client.call('bases.evaluate', {
           ...(activePath ? { path: activePath } : {}),
@@ -3489,7 +3751,7 @@ export function BasesView() {
         reportError(err);
       }
     }
-    return written;
+    return outcomes;
   };
 
   const handleRunQuery = async (source: string) => {
@@ -3583,6 +3845,7 @@ export function BasesView() {
           <Button
             variant="secondary"
             size="sm"
+            data-testid="bases-new-btn"
             icon={<Plus size={14} />}
             onClick={() => setCreating((c) => !c)}
           >
@@ -3591,6 +3854,7 @@ export function BasesView() {
           <Button
             variant={showYaml ? 'primary' : 'secondary'}
             size="sm"
+            data-testid="bases-yaml-toggle-btn"
             icon={<Code2 size={14} />}
             onClick={() => setShowYaml((s) => !s)}
           >
@@ -3600,6 +3864,7 @@ export function BasesView() {
             <Button
               variant="primary"
               size="sm"
+              data-testid="bases-yaml-save-btn"
               icon={savedNotice ? <Check size={14} /> : <Save size={14} />}
               onClick={() => void handleSaveYaml()}
             >
@@ -3614,6 +3879,7 @@ export function BasesView() {
           <input
             type="text"
             className="bases-input"
+            data-testid="bases-new-input"
             placeholder={t('basesNewPlaceholder')}
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
@@ -3631,9 +3897,13 @@ export function BasesView() {
         <div className="bases-yaml-pane">
           <textarea
             className="bases-yaml-editor"
+            data-testid="bases-yaml-editor"
             aria-label={t('basesYamlAria')}
             value={yaml}
-            onChange={(e) => setYaml(e.target.value)}
+            onChange={(e) => {
+              yamlDirtyRef.current = true;
+              setYaml(e.target.value);
+            }}
             rows={10}
           />
         </div>
@@ -3643,6 +3913,7 @@ export function BasesView() {
         <BaseBlockRenderer
           block={evaluated}
           querySource={yaml}
+          externalRefreshSeq={externalRefreshSeq}
           onSelectView={(idx) => void handleSelectView(idx)}
           onCellSave={handleCellSave}
           onCellsSave={handleCellsSave}

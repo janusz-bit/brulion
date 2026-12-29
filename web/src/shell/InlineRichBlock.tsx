@@ -17,21 +17,27 @@ import {
 } from 'lucide-react';
 import { useEffect, useState, type KeyboardEvent } from 'react';
 import { useI18n } from '@/i18n/useI18n';
-import type {
-  EditorBlock,
-  PageRichBlocksResult,
-  RichBaseBlock,
-  RichCalcBlock,
-  RichChartBlock,
-  RichDataviewBlock,
-  RichDiagramBlock,
-  RichTableBlock,
-  RichTransclusion,
-  RichXEmbedBlock,
-  RichYouTubeEmbedBlock,
+import {
+  diagLogEvent,
+  normalizeRpcError,
+  type EditorBlock,
+  type PageRichBlocksResult,
+  type RichBaseBlock,
+  type RichCalcBlock,
+  type RichChartBlock,
+  type RichDataviewBlock,
+  type RichDiagramBlock,
+  type RichTableBlock,
+  type RichTransclusion,
+  type RichXEmbedBlock,
+  type RichYouTubeEmbedBlock,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
-import { BaseBlockRenderer, type BaseCellChange } from '@/views/BasesView';
+import {
+  BaseBlockRenderer,
+  type BaseCellChange,
+  type BaseCellSaveOutcome,
+} from '@/views/BasesView';
 import { InlineMarkdown } from './InlineMarkdown';
 import { InteractiveTableBlock } from './InteractiveTableBlock';
 import { MathRenderer } from './MathRenderer';
@@ -647,11 +653,50 @@ export function InlineRichBlock({
     window.setTimeout(() => setCopied(false), 1200);
   };
 
+  useEffect(() => {
+    if (detected.kind !== 'base' || !client) return;
+    let timer: number | null = null;
+    const unsubscribe = client.on('vault.changed', (event) => {
+      if (
+        event.reason !== 'pages' &&
+        event.reason !== 'created' &&
+        event.reason !== 'deleted' &&
+        event.reason !== 'opened' &&
+        event.reason !== 'tasks' &&
+        event.reason !== 'journal'
+      ) {
+        return;
+      }
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        const reload = async () => {
+          if (onRichBlocksReload) {
+            await onRichBlocksReload();
+          } else {
+            const targetPageId = pageId ?? useAppStore.getState().activePageId;
+            if (targetPageId) {
+              await loadPageRichBlocks(targetPageId);
+            }
+          }
+        };
+        void reload().catch((err: unknown) => {
+          void diagLogEvent('bases', 'warning', normalizeRpcError(err).message);
+        });
+      }, 60);
+    });
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [detected.kind, client, onRichBlocksReload, pageId, loadPageRichBlocks]);
+
   const handleBaseCellSave = async (
     rowPageId: string,
     property: string,
     value: string,
     valueType?: string,
+    expectedValue?: string,
   ) => {
     if (!client) return;
     await client.call('bases.save', {
@@ -659,6 +704,7 @@ export function InlineRichBlock({
       property,
       value,
       ...(valueType ? { valueType } : {}),
+      ...(expectedValue !== undefined ? { expectedValue } : {}),
     });
     if (onRichBlocksReload) {
       await onRichBlocksReload();
@@ -670,9 +716,9 @@ export function InlineRichBlock({
     }
   };
 
-  const handleBaseCellsSave = async (changes: BaseCellChange[]): Promise<boolean[]> => {
-    if (!client || changes.length === 0) return changes.map(() => false);
-    let written: boolean[];
+  const handleBaseCellsSave = async (changes: BaseCellChange[]): Promise<BaseCellSaveOutcome[]> => {
+    if (!client || changes.length === 0) return changes.map(() => ({ ok: false }));
+    let outcomes: BaseCellSaveOutcome[];
     try {
       const saved = await client.call('bases.saveCells', {
         cells: changes.map((change) => ({
@@ -680,13 +726,18 @@ export function InlineRichBlock({
           property: change.property,
           value: change.value,
           ...(change.valueType ? { valueType: change.valueType } : {}),
+          ...(change.expectedValue !== undefined ? { expectedValue: change.expectedValue } : {}),
         })),
       });
-      written = changes.map((_, idx) => saved.results[idx]?.ok ?? false);
-    } catch {
-      return changes.map(() => false);
+      outcomes = changes.map((_, idx) => {
+        const res = saved.results[idx];
+        return res ? { ok: res.ok, code: res.code, error: res.error } : { ok: false };
+      });
+    } catch (err) {
+      const rpcErr = normalizeRpcError(err);
+      return changes.map(() => ({ ok: false, code: rpcErr.code, error: rpcErr.message }));
     }
-    if (written.some(Boolean)) {
+    if (outcomes.some((o) => o.ok)) {
       try {
         if (onRichBlocksReload) {
           await onRichBlocksReload();
@@ -696,11 +747,11 @@ export function InlineRichBlock({
             await loadPageRichBlocks(targetPageId);
           }
         }
-      } catch {
-        // Reload failure must not mark already-saved cells as refused.
+      } catch (err) {
+        void diagLogEvent('bases', 'warning', normalizeRpcError(err).message);
       }
     }
-    return written;
+    return outcomes;
   };
 
   const handleCardKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {

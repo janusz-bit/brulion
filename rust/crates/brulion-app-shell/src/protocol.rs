@@ -6260,6 +6260,10 @@ pub struct BasesEvaluateResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     pub yaml: String,
+    /// Content hash of the `.base` file as read from disk, for
+    /// [`BasesSaveParams::expected_hash`]. Absent when evaluating unsaved YAML or the default view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
     pub result: RichBaseBlock,
 }
 
@@ -6279,6 +6283,21 @@ pub struct BasesSaveParams {
     pub value: Option<String>,
     #[serde(default)]
     pub value_type: Option<String>,
+    /// For saving a `.base` file: content hash of the file as it was opened or last saved. When
+    /// the file changed externally meanwhile, nothing is written and the call fails with code
+    /// `conflict`; when it was deleted meanwhile, nothing is written and the call fails with code
+    /// `not_found`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_hash: Option<String>,
+    /// For creating a new `.base` file: never replace an existing base (including letter case or
+    /// NFC/NFD diacritic variants). Fails with code `exists`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_new: bool,
+    /// For editing a single row property (`row_page_id` + `property`): the cell's text when
+    /// editing began. When the note holds another value now (not `expected_value` and not
+    /// `value`), nothing is written and the call fails with code `conflict`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_value: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -6290,6 +6309,9 @@ pub struct BasesSaveResult {
     pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// Content hash of the saved `.base` file, for the next [`BasesSaveParams::expected_hash`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -6302,6 +6324,11 @@ pub struct BaseCellEditDto {
     pub value: Option<String>,
     #[serde(default)]
     pub value_type: Option<String>,
+    /// The cell's text when editing began (or prior value for undo/redo). When the note holds
+    /// another value now (not `expected_value` and not `value`), the cell is refused with code
+    /// `conflict` and nothing is written for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_value: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -6319,6 +6346,8 @@ pub struct BaseCellSaveOutcomeDto {
     pub row_page_id: String,
     pub property: String,
     pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }

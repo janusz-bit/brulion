@@ -518,6 +518,12 @@ export interface BaseCellDto {
 }
 
 export interface BaseCellEditDto {
+  /**
+   * The cell's text when editing began (or prior value for undo/redo). When the note holds
+   * another value now (not `expected_value` and not `value`), the cell is refused with code
+   * `conflict` and nothing is written for it.
+   */
+  expectedValue?: string;
   property: string;
   rowPageId: string;
   value?: string;
@@ -525,6 +531,7 @@ export interface BaseCellEditDto {
 }
 
 export interface BaseCellSaveOutcomeDto {
+  code?: string;
   error?: string;
   index: number;
   ok: boolean;
@@ -598,6 +605,11 @@ export interface BasesEvaluateParams {
 }
 
 export interface BasesEvaluateResult {
+  /**
+   * Content hash of the `.base` file as read from disk, for
+   * [`BasesSaveParams::expected_hash`]. Absent when evaluating unsaved YAML or the default view.
+   */
+  hash?: string;
   path?: string;
   result: RichBaseBlock;
   yaml: string;
@@ -620,6 +632,24 @@ export interface BasesSaveCellsResult {
 }
 
 export interface BasesSaveParams {
+  /**
+   * For saving a `.base` file: content hash of the file as it was opened or last saved. When
+   * the file changed externally meanwhile, nothing is written and the call fails with code
+   * `conflict`; when it was deleted meanwhile, nothing is written and the call fails with code
+   * `not_found`.
+   */
+  expectedHash?: string;
+  /**
+   * For editing a single row property (`row_page_id` + `property`): the cell's text when
+   * editing began. When the note holds another value now (not `expected_value` and not
+   * `value`), nothing is written and the call fails with code `conflict`.
+   */
+  expectedValue?: string;
+  /**
+   * For creating a new `.base` file: never replace an existing base (including letter case or
+   * NFC/NFD diacritic variants). Fails with code `exists`.
+   */
+  onlyNew?: boolean;
   path?: string;
   property?: string;
   rowPageId?: string;
@@ -629,6 +659,8 @@ export interface BasesSaveParams {
 }
 
 export interface BasesSaveResult {
+  /** Content hash of the saved `.base` file, for the next [`BasesSaveParams::expected_hash`]. */
+  hash?: string;
   message?: string;
   ok: boolean;
   path?: string;
