@@ -42,7 +42,7 @@ next round runs on the new `origin/main` until one finds 0 bugs.
 * Round 2 (`269057add`, 2026-12-22): the items below, each reproduced twice in the running app and
   its cause read in the code unless it says otherwise. Line numbers are those of `269057add`.
   Merged so far: #1011–#1014, #1020–#1030, #1032, #1033, #1038–#1041, #1043–#1050, #1052, #1053,
-  #1055–#1060 (0.54.0), #1062, #1063.
+  #1055–#1060 (0.54.0), #1062, #1063, #1211.
   Found while they were fixed and reviewed: a note rewritten by another program is overwritten with its old text (P0, #1016), an
   app with a PIN that cannot be opened after a restart (P0, from v0.47.0 on, #1031), and the items
   marked "found in review", whose cause is read in the code at `72f12dc6d`.
@@ -59,12 +59,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   * On a touch screen no field of an extension's form takes the focus by itself, so that the
     keyboard does not cover the form (#1055, `fieldFocusWanted` in `useViewport.ts`): keep it so?
   * Home on Android saves a half-typed title too, which renames the file (#1057): keep it so?
-
-- [ ] **P1: encrypted notes — a new page with the name of an encrypted one is made beside it in plain text**
-  - **Scope:** `planned_page` and `create_page` in `rust/crates/brulion-notebook/src/pages.rs` and their callers: `page.create` and `page.followLink` (`shell.rs`), `create_page_from_template` (`lifecycle.rs`), `notebookhost.rs` (`brulion.write`, `append_to_page`), `plan.rs` of the automations (`brulion://new`), `brulion-cli` (`page create`, `template apply`, `clip save`, `extensions.rs`). After #1064.
-  - **Problem:** reproduced by two models over `MemFs` and with `brulion-cli` (#1064): with `Dom.mdenc` in place, following `[[Dom]]` makes an empty `Dom.md`, and later links lead there; `page.create` with the title `2026-12-24` in the journal's folder makes the day's plain page. What is written there next stands in plain text. So do (seen over `MemFs`, #1064) renaming a page to the date (`page.rename`), moving one of that name into the journal's folder (`page.move`) and extracting with the date as title (`page.extract`), and, read in the code, the browser edition's text import (`web/src/rpc/browserParity.ts`) where new pages go into the journal's folder.
-  - **Acceptance criteria:** the encrypted page is the page of that name: links open it, creating it answers that it exists, nothing plain is written beside it.
-  - **Test plan:** Rust over `MemFs`: each caller with an encrypted page of the name, in another case of the letters, in NFD and with the older ending `.encrypted`; `tests/desktop`: a link to an encrypted page clicked, the folder read from the disk.
 
 - [ ] **P1: Windows — now and then the app ends by itself within seconds of its start** *(seen in CI on three branches, 2026-12-25; WER `LocalDumps` + soak harness landed in #1169)*
   - **Scope:** what runs in `src-tauri/src/` around the first `app.bootstrap` (`lib.rs`, `notebook_windows.rs`, `tray.rs`, `webview_privacy.rs`, the window's first frame), `.github/workflows/desktop-e2e.yml`; the root cause is still open pending a captured crash dump.
@@ -166,12 +160,7 @@ move from Qt, and the built-in modules exist twice.
   every component replaceable. It means taking apart `web/src/store/appStore.ts` (10,413 lines) and
   `AppShell.tsx` and keeping an API for each part of the screen: a great cost for little gain in a
   notes app. Begun only when the owner asks for it.
-
-- [ ] **P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up**
-  - **Scope:** `on_app` in `src-tauri/src/extensions_vm.rs` and in `rust/crates/brulion-app-shell/src/ext_overlay.rs`; what serves the same for the remote control in `src-tauri/src/ipc_server.rs`; the answer of a call in `web/src/store/appStore.ts`.
-  - **Problem:** (1) An operation the host does not serve answers "nothing" as if it had worked (`extensions_vm.rs:2300`, `ext_overlay.rs:637`): `set("weekStartsOn", "sunday")` left `monday`, and after `navigate("calendar")`, `run("go.tasks")` and `back()` the same page stayed; the list `app_calls` it is put on is read by nobody. (2) `state()` is constant (`extensions_vm.rs:2240`): `view = "extensions"`, `width = 0`, `dark = false` with a page open in the dark theme; `commands()` is empty. (3) Read in the code: `settings()` and `get()` know the notebook's settings only, so `get("theme")` is an unknown setting.
-  - **Acceptance criteria:** each operation does what the table in `docs/EXTENSIONS.md` "The app" says once the call has returned, with the permission `app` where it changes something; one that a platform cannot serve is an error that names it, never silence; state, commands and settings are those of the window; keys, sync accounts, the app lock and the remote control stay out of reach.
-  - **Test plan:** Rust: every operation the engine knows is served or is an error; `tests/desktop`: a command that changes the theme, opens the calendar, runs a palette command and goes back, proved by `app state` and `app settings`.
+* **Done (Stage 1 so far):** live `brulion.app` state, commands, settings, and actions (#1223).
 
 - [ ] **P2: extensions — a timer shows no countdown and never ends, `brulion.notify` answers `true` and shows nothing**
   - **Scope:** `src-tauri/src/{extensions_vm,reminders}.rs`, `rust/crates/brulion-app-notify`, `web/src/shell/ShellTimerBanner.tsx`, the Android alarms of `src-tauri/plugins/brulion-android`.
@@ -230,8 +219,10 @@ docs, and grandfathered UI ratchet items — now creates measurable CI, rebase, 
   * **Wave 1 (low-conflict cleanup & docs):** Done — `brulion-qt*` ratchet (#1043), unreachable
     crates except `brulion-app-extensions` (#1048, #1052), and `docs/THREAT_MODEL.md` /
     `docs/ARCHITECTURE.md` / `docs/CODE.md` / `docs/EXTENSIONS.md` / user guides reconciliation.
-  * **Wave 2 (UI stability ratchets):** burn down the 36 hand-written `role="dialog"` sites outside
-    `Modal` and the 104 raw `z-index` literals that directly feed focus and overlay-stacking bugs.
+  * **Wave 2 (UI stability ratchets):** Done — all 103 raw `z-index` literals replaced with
+    `--brulion-z-*` tokens (#1198, `scaleRatchet` `zIndex = 0`) and all 36 hand-written
+    `role="dialog"` sites migrated to `Modal` / semantic regions (#1214, #1228, `usageRatchet`
+    `dialogs = 0`).
   * **Wave 3 (monolith splits & IPC boundary, after active QA and Stage 1 extension patches land):**
     split `appStore.ts`, split `nativeBridge.ts` + `mock.ts` with typed Tauri command generation,
     and split the seven largest Rust monoliths in `brulion-app-shell` and `src-tauri` one module at
@@ -247,13 +238,6 @@ docs, and grandfathered UI ratchet items — now creates measurable CI, rebase, 
     deleted only afterward as noted above.
   * No "everything a plugin" rewrite (`Extensions as modules`, Stage 3), no weakening of
     `#![forbid(unsafe_code)]`, `cargo-deny`, or the existing UI/IPC ratchets.
-
-- [ ] **P2: UI stability — burn down the remaining 16 hand-written `role="dialog"` sites** *(Wave A raw `z-index` tokens completed in #1198; Wave B1 20 `views/*` dialog sites completed in #1214, 36 → 16 remaining)*
-  - **Scope (Wave B2 remaining):** `web/src/components/usageRatchet.baseline.json` (16 remaining `dialogs` across `web/src/views/AgentsView.tsx` and `web/src/shell/*`, including `SlashMenu.tsx`, `MobileChrome.tsx`, etc.) and shared `Modal` / `Popover` / `Menu` primitives.
-  - **Done (#1198, #1214):** Replaced all 103 remaining raw `z-index` literals across 23 stylesheets with canonical `--brulion-z-*` stacking tokens (`scaleRatchet.baseline.json` `zIndex` total = `0`, pinned by `scaleRatchet.test.ts`); migrated all 20 hand-written `views/*` dialog sites across 17 files to `<Modal>` / `<Popover>` / semantic non-modal regions (`usageRatchet.baseline.json` `dialogs` reduced from `36` to `16`).
-  - **Problem:** Live QA rounds keep uncovering broken `Esc`/Android Back handling and lost focus return — directly traced to the 36 non-`Modal` dialogs grandfathered into `usageRatchet.baseline.json`.
-  - **Acceptance criteria:** every real dialog uses `Modal` (and popovers/drawers use `Popover` or `useOverlay` + `useAndroidBackHandler` + `useFocusReturn`), driving `usageRatchet.baseline.json` `dialogs` to `0` (or only documented non-modal drawer exceptions); no visual or stacking regressions in Nocny 2 or Papier 2 at desktop and phone widths.
-  - **Test plan:** `npm --prefix web run check` (`usageRatchet.test.ts`, `scaleRatchet.test.ts`, `tokenHygiene.test.ts`, `ResponsiveAndA11y.test.tsx`), `tests/scripts/tst_design_tokens.py`, `scripts/desktop-test.sh` (`layoutHealth`), and before/after desktop + 412×915 screenshots for migrated dialogs.
 
 - [ ] **P3: frontend — split `web/src/store/appStore.ts` (10,689 lines) into domain Zustand slices**
   - **Scope:** `web/src/store/appStore.ts` → domain slice modules under `web/src/store/` (e.g. `vaultSlice`, `editorSlice`, `planningSlice`, `agentsSlice`, `extensionsSlice`, `syncSettingsSlice`, `uiSlice`), keeping `web/src/store/appStore.ts` as a thin composition and re-export entry point. Start after active QA round 2/3 store fixes settle.
