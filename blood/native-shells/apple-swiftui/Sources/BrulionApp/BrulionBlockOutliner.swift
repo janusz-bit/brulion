@@ -347,7 +347,7 @@ public enum BrulionBlockParser {
         }
 
         let lineEnding = detectLineEnding(markdown)
-        let endsWithNewline = markdown.hasSuffix("\n") || markdown.hasSuffix("\r")
+        let endsWithNewline = markdown.utf8.last == 0x0A || markdown.utf8.last == 0x0D
         let lines = splitLines(markdown)
 
         var rawBlocks: [BrulionBlockNode] = []
