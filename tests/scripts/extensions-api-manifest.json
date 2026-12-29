@@ -244,9 +244,9 @@
     },
     {
       "name": "brulion.notify",
-      "status": "gap",
-      "todo": "P2: extensions — a timer shows no countdown and never ends, `brulion.notify` answers `true` and shows nothing",
-      "reason": "Returns true without showing a system notification; formats '{title}: {text}' into the fallback toast when the command returns no message, ignoring page link, hourly limit, and the off switch."
+      "status": "tested",
+      "test": "tests/desktop/extension-timers-notify.test.mjs",
+      "match": "brulion.notify("
     },
     {
       "name": "brulion.now",
@@ -394,15 +394,15 @@
     },
     {
       "name": "brulion.stopTimer",
-      "status": "gap",
-      "todo": "P2: extensions — a timer shows no countdown and never ends, `brulion.notify` answers `true` and shows nothing",
-      "reason": "Only clears the single shared last_timer inside the VM capture buffer; there is no persistent running timer banner or alarm to stop."
+      "status": "tested",
+      "test": "tests/desktop/extension-timers-notify.test.mjs",
+      "match": "brulion.stopTimer()"
     },
     {
       "name": "brulion.timer",
-      "status": "gap",
-      "todo": "P2: extensions — a timer shows no countdown and never ends, `brulion.notify` answers `true` and shows nothing",
-      "reason": "CallCapture::reset_call does not clear last_timer (src-tauri/src/extensions_vm.rs:1550), so the VM keeps one timer across all extensions and hands its full duration to every later view until stopTimer runs; no global countdown banner, completion, or restart persistence exists."
+      "status": "tested",
+      "test": "tests/desktop/extension-timers-notify.test.mjs",
+      "match": "brulion.timer(30"
     },
     {
       "name": "brulion.toUtc",
@@ -593,8 +593,8 @@
     {
       "name": "brulion.ui.timer",
       "status": "gap",
-      "todo": "P2: extensions — a timer shows no countdown and never ends, `brulion.notify` answers `true` and shows nothing",
-      "reason": "Renders only inside the Extensions preview from the VM's shared last_timer (never cleared by reset_call); no live countdown banner exists."
+      "todo": "untracked",
+      "reason": "CallCapture::reset_call leak and global ShellTimerBanner countdown/stop/expiry were fixed in #1242/#1247; brulion.ui.timer itself renders inside the Extensions view preview without a dedicated desktop E2E test."
     },
     {
       "name": "brulion.ui.toggle",
