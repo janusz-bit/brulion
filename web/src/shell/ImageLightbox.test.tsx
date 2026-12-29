@@ -10,6 +10,7 @@ import {
   type RpcTransport,
 } from '@/rpc';
 import { handleAndroidBack } from '@/shell/androidBack';
+import { LockScreenOverlay } from '@/shell/LockScreenOverlay';
 import {
   clampLightboxView,
   collectLightboxGallery,
@@ -806,6 +807,60 @@ describe('ImageLightbox closing', () => {
     expect(first).toHaveFocus();
     fireEvent.keyDown(first, { key: 'Tab', shiftKey: true });
     expect(last).toHaveFocus();
+  });
+
+  it('handles Escape and arrow keys immediately after lock and unlock without clicking', () => {
+    const initialLock = useAppStore.getState().lockStatus;
+    const photos: LightboxImageItem[] = [
+      { src: 'https://example.org/zolc.png', alt: 'Żółć' },
+      { src: 'https://example.org/gesi.png', alt: 'Gęsi' },
+      { src: 'https://example.org/mapa.png', alt: 'Mapa źródeł' },
+    ];
+    const onClose = vi.fn();
+    render(
+      <>
+        <ImageLightbox images={photos} initialIndex={0} onClose={onClose} />
+        <LockScreenOverlay />
+      </>,
+    );
+    try {
+      const dialog = screen.getByTestId('ofm-image-lightbox');
+      expect(dialog).toHaveAccessibleName('Żółć');
+      expect(within(dialog).getByText('Żółć (1/3)')).toBeInTheDocument();
+
+      // Lock over the lightbox: Escape and arrows do nothing to the lightbox behind the lock.
+      act(() =>
+        useAppStore.setState({
+          lockStatus: { ...initialLock, locked: true, pinConfigured: true },
+        }),
+      );
+      expect(screen.getByTestId('lock-screen-overlay')).toBeInTheDocument();
+      fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(within(dialog).getByText('Żółć (1/3)')).toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+
+      // Unlock: focus is lost to body unless restored, and keys must work immediately without clicking.
+      act(() =>
+        useAppStore.setState({
+          lockStatus: { ...initialLock, locked: false },
+        }),
+      );
+      expect(screen.queryByTestId('lock-screen-overlay')).toBeNull();
+      expect(dialog).toHaveFocus();
+
+      // Even if focus drops to document.body, arrows and Escape still work immediately via useOverlay.
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+      expect(within(dialog).getByText('Gęsi (2/3)')).toBeInTheDocument();
+      fireEvent.keyDown(document.body, { key: 'ArrowLeft' });
+      expect(within(dialog).getByText('Żółć (1/3)')).toBeInTheDocument();
+
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      useAppStore.setState({ lockStatus: initialLock });
+    }
   });
 });
 

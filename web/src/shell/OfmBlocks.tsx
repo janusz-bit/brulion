@@ -35,6 +35,7 @@ import {
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
+import { mayTakeFocus } from './focusGuard';
 import {
   copyNotebookImage,
   getImageActionCapabilities,
@@ -42,6 +43,7 @@ import {
   saveNotebookImageCopy,
   shareNotebookImage,
 } from './imageActions';
+import { isTopOverlay, useOverlay } from './overlayStack';
 import { recordQaOverlay } from './qaCoverage';
 import { useViewport } from './useViewport';
 
@@ -614,6 +616,7 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
   const { t } = useI18n();
   const viewport = useViewport();
   const platform = useAppStore((s) => s.platform);
+  const locked = useAppStore((s) => s.lockStatus.locked);
   const [index, setIndex] = useState(() =>
     Math.max(0, Math.min(initialIndex, Math.max(0, images.length - 1))),
   );
@@ -666,6 +669,14 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
   };
 
   useEffect(() => () => clearFeedbackTimers(), []);
+
+  const overlayId = useOverlay(hasImage, {
+    blocking: true,
+    onEscape: () => {
+      onClose();
+      return true;
+    },
+  });
 
   useAndroidBackHandler(hasImage, BACK_PRIORITY.MODAL, () => {
     onClose();
@@ -887,6 +898,61 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
     };
   }, [hasImage]);
 
+  // Restore focus to the lightbox after App Lock unlocks over it so keyboard navigation and Tab
+  // keep working without requiring a click.
+  const wasLockedRef = useRef(false);
+  useEffect(() => {
+    const wasLocked = wasLockedRef.current;
+    wasLockedRef.current = locked;
+    if (!hasImage || !wasLocked || locked || !isTopOverlay(overlayId)) return;
+    const active = document.activeElement;
+    if (
+      (!active || active === document.body || active === document.documentElement) &&
+      rootRef.current &&
+      mayTakeFocus(rootRef.current)
+    ) {
+      rootRef.current.focus({ preventScroll: true });
+    }
+  }, [hasImage, locked, overlayId]);
+
+  const handleKeyAction = (event: KeyboardEvent): boolean => {
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      event.key.toLowerCase() === 'c'
+    ) {
+      void handleCopyImage();
+      return true;
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey) return false;
+    if (event.key === 'Escape') onClose();
+    else if (event.key === 'ArrowLeft' && many) go(-1);
+    else if (event.key === 'ArrowRight' && many) go(1);
+    else if (event.key === '+' || event.key === '=') zoomStep(1);
+    else if (event.key === '-' || event.key === '_') zoomStep(-1);
+    else if (event.key === '0') resetView(true);
+    else return false;
+    return true;
+  };
+  const keyActionRef = useRef(handleKeyAction);
+  keyActionRef.current = handleKeyAction;
+
+  // Listen on window while the lightbox is the top overlay so keys (arrows, zoom, Escape, copy)
+  // still work even if focus falls to document.body (e.g. after unlocking App Lock over it).
+  useEffect(() => {
+    if (!hasImage) return;
+    const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !isTopOverlay(overlayId)) return;
+      if (keyActionRef.current(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    window.addEventListener('keydown', onWindowKeyDown);
+    return () => window.removeEventListener('keydown', onWindowKeyDown);
+  }, [hasImage, overlayId]);
+
   if (!current) return null;
 
   const beginPinch = () => {
@@ -1017,6 +1083,7 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
   };
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!isTopOverlay(overlayId)) return;
     if (event.key === 'Tab') {
       // The focus stays among the viewer's buttons.
       const buttons = Array.from(rootRef.current?.querySelectorAll<HTMLElement>('button') ?? []);
@@ -1032,28 +1099,12 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
       }
       return;
     }
-    if (
-      (event.ctrlKey || event.metaKey) &&
-      !event.altKey &&
-      !event.shiftKey &&
-      event.key.toLowerCase() === 'c'
-    ) {
+    if (keyActionRef.current(event.nativeEvent)) {
+      // Handled here: neither the view under the viewer (a drawer that also closes on Escape) nor
+      // the window listener acts on it a second time.
       event.preventDefault();
       event.stopPropagation();
-      void handleCopyImage();
-      return;
     }
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.key === 'Escape') onClose();
-    else if (event.key === 'ArrowLeft' && many) go(-1);
-    else if (event.key === 'ArrowRight' && many) go(1);
-    else if (event.key === '+' || event.key === '=') zoomStep(1);
-    else if (event.key === '-' || event.key === '_') zoomStep(-1);
-    else if (event.key === '0') resetView(true);
-    else return;
-    // Handled here: the view under the viewer (a drawer that also closes on Escape) hears nothing.
-    event.preventDefault();
-    event.stopPropagation();
   };
 
   const percent = Math.round(view.zoom * 100);

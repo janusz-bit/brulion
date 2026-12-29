@@ -242,6 +242,78 @@ describe('UI primitives', () => {
     expect(onDismiss).toHaveBeenCalledWith('d1');
   });
 
+  it('restores focus to the prior element when a focused toast is closed via keyboard or auto-dismisses', () => {
+    const opener = document.createElement('button');
+    opener.textContent = 'Otwórz notatkę';
+    document.body.appendChild(opener);
+    try {
+      // 1. Closing a toast via its button after focusing it from `opener` restores focus to `opener`.
+      const onDismiss = vi.fn();
+      const toast = {
+        id: 't-zolc',
+        message: 'Zapisano notatkę „Żółć”',
+        tone: 'success' as const,
+        actionLabel: 'Cofnij',
+        onAction: vi.fn(),
+      };
+      const { rerender } = render(
+        <ToastStack toasts={[toast]} onDismiss={onDismiss} closeLabel="Zamknij komunikat" />,
+      );
+      opener.focus();
+      expect(opener).toHaveFocus();
+      const actionBtn = screen.getByRole('button', { name: 'Cofnij' });
+      const closeBtn = screen.getByRole('button', { name: 'Zamknij komunikat' });
+      // Tab from opener -> action -> close inside the same toast.
+      actionBtn.focus();
+      closeBtn.focus();
+      fireEvent.click(closeBtn);
+      expect(onDismiss).toHaveBeenCalledWith('t-zolc');
+      rerender(<ToastStack toasts={[]} onDismiss={onDismiss} closeLabel="Zamknij komunikat" />);
+      expect(opener).toHaveFocus();
+
+      // 2. Auto-dismiss while a toast button has focus restores focus to `opener` (not document.body).
+      rerender(
+        <ToastStack toasts={[toast]} onDismiss={onDismiss} closeLabel="Zamknij komunikat" />,
+      );
+      opener.focus();
+      screen.getByRole('button', { name: 'Cofnij' }).focus();
+      rerender(<ToastStack toasts={[]} onDismiss={onDismiss} closeLabel="Zamknij komunikat" />);
+      expect(opener).toHaveFocus();
+
+      // 3. Moving focus outside the toast stack before dismissal leaves focus on the new element.
+      const other = document.createElement('button');
+      other.textContent = 'Inny przycisk';
+      document.body.appendChild(other);
+      try {
+        rerender(
+          <ToastStack toasts={[toast]} onDismiss={onDismiss} closeLabel="Zamknij komunikat" />,
+        );
+        opener.focus();
+        screen.getByRole('button', { name: 'Zamknij komunikat' }).focus();
+        other.focus();
+        rerender(<ToastStack toasts={[]} onDismiss={onDismiss} closeLabel="Zamknij komunikat" />);
+        expect(other).toHaveFocus();
+      } finally {
+        other.remove();
+      }
+
+      // 4. Detached prior element does not throw when the focused toast disappears.
+      const temp = document.createElement('button');
+      document.body.appendChild(temp);
+      rerender(
+        <ToastStack toasts={[toast]} onDismiss={onDismiss} closeLabel="Zamknij komunikat" />,
+      );
+      temp.focus();
+      screen.getByRole('button', { name: 'Zamknij komunikat' }).focus();
+      temp.remove();
+      expect(() =>
+        rerender(<ToastStack toasts={[]} onDismiss={onDismiss} closeLabel="Zamknij komunikat" />),
+      ).not.toThrow();
+    } finally {
+      opener.remove();
+    }
+  });
+
   it('renders BrulionIcon SVG primitives, default/custom strokeWidth, and accessible labels', () => {
     const { container } = render(
       <>

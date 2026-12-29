@@ -198,6 +198,7 @@ test('a drawing picked in the library goes into the note the board was opened fo
   await app.click({ objectName: 'drawing-save-btn' });
   await until(async () => read('Ogród.md').includes(`![[${drawing}]]`), 'the second note has it too');
   assert.match(read('Ogród.md'), /^- Druga notatka\n/);
+  await app.waitFor({ objectName: 'drawing-unsaved-badge', gone: true });
   await app.key('Escape');
   await app.waitFor({ objectName: 'drawing-board-modal', gone: true });
 });

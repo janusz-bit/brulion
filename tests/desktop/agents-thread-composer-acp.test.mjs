@@ -12,6 +12,47 @@ import { fileURLToPath } from 'node:url';
 import { App, appAfterEach, pathWithoutAgents, Profile, until } from './lib/app.mjs';
 
 const IDENTIFIER = 'io.github.januszbit.brulion';
+const AGENT_PROGRAM =
+  /^(agy|antigravity|claude|claude-agent-acp|claude-code-acp|codex|codex-acp|gemini|opencode)(\.(exe|cmd|bat))?$/;
+
+/**
+ * Builds an isolated PATH that strips host agent binaries (including `claude`) while preserving
+ * non-agent tools (e.g. `git`, `sh`, `node`) that may share a directory with an agent binary.
+ */
+function buildAgentlessPath(baseDir) {
+  const safeBin = path.join(baseDir, 'safe-bin');
+  const folders = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
+  const kept = [];
+  const linked = new Set();
+  let safeBinInserted = false;
+  for (const folder of folders) {
+    let entries;
+    try {
+      entries = fs.readdirSync(folder);
+    } catch {
+      continue;
+    }
+    if (!entries.some((name) => AGENT_PROGRAM.test(name))) {
+      kept.push(folder);
+      continue;
+    }
+    fs.mkdirSync(safeBin, { recursive: true });
+    for (const name of entries) {
+      if (AGENT_PROGRAM.test(name) || linked.has(name)) continue;
+      linked.add(name);
+      try {
+        fs.symlinkSync(path.join(folder, name), path.join(safeBin, name));
+      } catch {
+        // Ignore un-symlinkable entries (e.g. Windows without symlink privilege).
+      }
+    }
+    if (!safeBinInserted) {
+      kept.push(safeBin);
+      safeBinInserted = true;
+    }
+  }
+  return kept.join(path.delimiter);
+}
 const benchDir = path.resolve(
   fileURLToPath(new URL('.', import.meta.url)),
   '../../scripts/ux-bench',
@@ -82,13 +123,14 @@ after(async () => {
 
 async function ensureApp() {
   if (app) return app;
+  // Fail fast if a real agent sits in a hardcoded directory that acp_agents.rs searches regardless of PATH.
+  pathWithoutAgents();
   profile = new Profile({
     env: {
-      // (Not the Claude Code of whoever runs this: its turns are real.)
-      PATH: pathWithoutAgents(),
       UXB_AGENT_DELAY_MS: '20',
     },
   });
+  profile.extraEnv.PATH = buildAgentlessPath(profile.base);
   repoDir = path.join(profile.base, 'pantry');
   initGitRepo(repoDir);
 
