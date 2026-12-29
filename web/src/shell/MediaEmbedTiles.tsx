@@ -354,6 +354,7 @@ export function ImageEmbed({
           height={liveWidth !== undefined && liveWidth !== width ? undefined : height}
           className="met-img__el ofm-embed__img"
           loading="lazy"
+          referrerPolicy={isWebImage ? 'no-referrer' : undefined}
           onError={() => setFailedSrc(src)}
           onLoad={() => setFailedSrc(null)}
           onClick={(e) => {
