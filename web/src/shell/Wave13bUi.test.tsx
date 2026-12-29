@@ -125,19 +125,68 @@ describe('Wave 13B: Unified Agents + Code Mode (T3 Code layout)', () => {
     expect(agentsDrawer.querySelector('[data-destination="tasks"]')).toBeNull();
   });
 
-  it('folds the desktop rail inside Agents and navigates back via the Agents ▾ switcher popover', async () => {
+  it('keeps the desktop rail visible and interactive inside Agents (open or folded sidebar) and still supports the Agents ▾ switcher popover', async () => {
     await renderEnglishApp();
     const slot = screen.getByTestId('desktop-rail-slot');
     expect(slot).toHaveAttribute('data-folded', 'false');
+    expect(slot.className).not.toContain('shell-rail-slot--agents-folded');
 
     let agents = await openUnifiedAgents();
-    expect(slot).toHaveAttribute('data-folded', 'true');
-    expect(slot.className).toContain('shell-rail-slot--agents-folded');
-    expect(within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Agents' })).toHaveAttribute(
+    const rail = screen.getByTestId('desktop-rail');
+    expect(slot).toHaveAttribute('data-folded', 'false');
+    expect(slot.className).not.toContain('shell-rail-slot--agents-folded');
+    expect(within(rail).getByRole('button', { name: 'Agents' })).toHaveAttribute(
       'aria-current',
       'page',
     );
+    expect(within(rail).getByRole('button', { name: 'Journal' })).toBeInTheDocument();
+    expect(within(rail).getByRole('button', { name: 'Calendar' })).toBeInTheDocument();
 
+    // Hover expansion still works inside Agents without folding away.
+    fireEvent.pointerEnter(rail);
+    expect(rail).toHaveAttribute('data-expanded', 'true');
+    expect(rail.className).toContain('shell-rail--hovered');
+    fireEvent.pointerLeave(rail);
+    expect(rail).toHaveAttribute('data-expanded', 'false');
+
+    // Folding the Agents sidebar collapses only the Agents sidebar; the desktop Rail stays put.
+    fireEvent.click(within(agents).getByTestId('agents-fold-sidebar-btn'));
+    expect(agents).toHaveAttribute('data-sidebar-folded', 'true');
+    expect(within(agents).queryByTestId('agents-unified-sidebar')).toBeNull();
+    expect(screen.getByTestId('app-shell')).not.toHaveAttribute('data-agents-sidebar-folded');
+    expect(slot).toHaveAttribute('data-folded', 'false');
+    expect(slot.className).not.toContain('shell-rail-slot--agents-folded');
+
+    // Direct jump from the rail to Calendar while the Agents sidebar is folded.
+    fireEvent.click(within(rail).getByRole('button', { name: 'Calendar' }));
+    await screen.findByTestId('calendar-view', {}, { timeout: 5000 });
+    expect(screen.getByTestId('desktop-rail-slot')).toHaveAttribute('data-folded', 'false');
+
+    // Restore sidebar inside Agents and jump directly to Journal from the rail.
+    agents = await openUnifiedAgents();
+    fireEvent.click(within(agents).getByTestId('agents-unfold-sidebar-btn'));
+    await within(agents).findByTestId('agents-unified-sidebar');
+    expect(screen.getByTestId('desktop-rail-slot')).toHaveAttribute('data-folded', 'false');
+    expect(screen.getByTestId('desktop-rail-slot').className).not.toContain(
+      'shell-rail-slot--agents-folded',
+    );
+    fireEvent.click(within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Journal' }));
+    await screen.findByTestId('journal-view', {}, { timeout: 5000 });
+    expect(screen.getByTestId('desktop-rail-slot')).toHaveAttribute('data-folded', 'false');
+
+    // Focus mode still hides the rail inside Agents; exiting restores it.
+    agents = await openUnifiedAgents();
+    act(() => {
+      useAppStore.getState().setFocusMode(true);
+    });
+    expect(screen.queryByTestId('desktop-rail')).toBeNull();
+    act(() => {
+      useAppStore.getState().setFocusMode(false);
+    });
+    expect(screen.getByTestId('desktop-rail')).toBeInTheDocument();
+    expect(screen.getByTestId('desktop-rail-slot')).toHaveAttribute('data-folded', 'false');
+
+    // The Agents ▾ switcher popover still works as a secondary navigation menu.
     const switcher = within(agents).getByTestId('agents-destination-switcher');
     expect(switcher).toHaveTextContent('Agents');
     fireEvent.click(switcher);
@@ -242,7 +291,12 @@ describe('Wave 13B: Unified Agents + Code Mode (T3 Code layout)', () => {
     const diffDock = within(agents).getByTestId('agents-diff-panel');
     expect(within(diffDock).getByTestId('projects-view')).toBeInTheDocument();
     expect(within(diffDock).getByText('t3/rust-phase9-web-m2')).toBeInTheDocument();
-    expect(screen.getByTestId('desktop-rail-slot')).toHaveAttribute('data-folded', 'true');
+    const railSlot = screen.getByTestId('desktop-rail-slot');
+    expect(railSlot).toHaveAttribute('data-folded', 'false');
+    expect(railSlot.className).not.toContain('shell-rail-slot--agents-folded');
+    const rail = screen.getByTestId('desktop-rail');
+    expect(within(rail).getByRole('button', { name: 'Journal' })).toBeInTheDocument();
+    expect(within(rail).getByRole('button', { name: 'Calendar' })).toBeInTheDocument();
     expect(within(agents).getByTestId('agents-section-projects')).toBeInTheDocument();
 
     // Clicking a project thread switches cleanly in the unified thread canvas

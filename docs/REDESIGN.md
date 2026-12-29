@@ -294,13 +294,13 @@ it; recorded in `docs/UI.md` "Code mode" → "Notes in Agenci".)
   without empty Notes / "No project" groups, the current thread with a coral bar at its edge.
 * **The agent's thread after UX round 3** (2026-12-04, docs/UX-BENCHMARK.md "Round 3" gaps 1, 3, 6,
   7 and 10, stream D1; `agent-switch` was won by only 0.62 and level with T3 Code on hierarchy,
-  navigation, efficiency and accessibility): **one navigation column** — on the desktop, while
-  Agenci's thread list shows, the rail folds into the list's header: the header's name is the views
-  button ("Agents ▾") whose menu lists every place of the rail (each view with its icon, name and
-  shortcut, the extensions' entries, Sync, the theme, Settings, another notebook), reached by Tab and
-  Enter as by a click; hiding the list brings the rail back (a column of places is always there),
-  and so does any view of the notebook. (Changed from 2026-11-30's "the rail stays in Code mode": the
-  judges read the rail beside the thread list as two sidebars of chrome, T3 Code has one.) The
+  navigation, efficiency and accessibility): round 3 introduced **one navigation column** (folding
+  the desktop rail into the thread list's `Agents ▾` header). **Overridden on 2026-12-29**
+  (`docs/DECISIONS.md`): on desktop (`≥ 900 px`, outside Focus mode `F8`), the left navigation rail
+  stays permanently visible, unfolded, and interactive alongside the Agents thread list in both
+  `agents` and `projects` modes. Folding the thread list (`Ctrl+B` / fold button) collapses only
+  the thread list without hiding or shifting the rail; the `Agents ▾` switcher menu remains
+  available as a secondary views menu. The
   **thread list**: a title takes a second line before it is cut, the current thread a coral-tinted
   fill with its bar, a new thread on screen a selected "New thread" row under its project (the
   judges did not see the new thread in the list). The **Changes panel**: a turn that changed one
@@ -344,8 +344,9 @@ it; recorded in `docs/UI.md` "Code mode" → "Notes in Agenci".)
   bar's More; the Changes toggle names its count ("1 uncommitted file") in its tooltip and accessible
   name, and a turn that changed nothing says so with the working tree's files named under it and a
   ghost "Show uncommitted".
-* **Code mode** is a project's threads inside Agenci: the notes stay, the rail folds into the thread
-  list's header while the list shows (above; P1 Code mode swapping the rail). A Code thread adds the branch / worktree chip, the **Changes** panel in the
+* **Code mode** is a project's threads inside Agenci: the notes stay, and on desktop (`≥ 900 px`,
+  outside Focus mode `F8`) the left navigation rail stays permanently visible alongside the thread
+  list (2026-12-29 decision in `docs/DECISIONS.md`). A Code thread adds the branch / worktree chip, the **Changes** panel in the
   inspector's place (files with +/−, the diff, "Zatwierdź" the one primary button — coral, never
   red, never cut), the terminal docked under the thread. Phone: changes behind a "2 pliki" button in
   the header, opening a full screen with the actions at its foot.

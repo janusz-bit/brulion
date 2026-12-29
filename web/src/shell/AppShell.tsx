@@ -982,7 +982,6 @@ export function AppShell() {
     !focusMode &&
     activeDestination !== 'settings' &&
     !isAgentsDestination;
-  const agentsSidebarFolded = isDesktop && !focusMode && isAgentsDestination && !sidebarOpen;
   const showTabletInspectorSheet = showTabletInspectorToggle && tabletInspectorOpen;
 
   useEffect(() => {
@@ -1230,7 +1229,6 @@ export function AppShell() {
       data-focus-mode={focusMode ? 'true' : 'false'}
       data-dictating={dictationOpen ? 'true' : 'false'}
       data-agents-unified={isAgentsDestination && !viewReplacement ? 'true' : undefined}
-      data-agents-sidebar-folded={agentsSidebarFolded ? 'true' : undefined}
     >
       <div
         className="app-shell__stage"

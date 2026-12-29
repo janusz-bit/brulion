@@ -1,37 +1,16 @@
 /*
  * Wave 13B — Unified Agents + Code Mode (T3 Code layout).
  *
- * One AI destination: the outer desktop rail folds away while Agents is open, leaving a single
- * navigation column (Agents ▾ switcher + Notes / Projects / Devices + usage footer), a calm
- * thread canvas with breadcrumb, and toggleable Changes (diff) panel and Terminal dock.
+ * One AI destination: per the 2026-12-29 owner decision (docs/DECISIONS.md), the outer desktop
+ * left navigation rail stays permanently visible alongside the Agents sidebar (Agents ▾ switcher
+ * + Notes / Projects / Devices + usage footer), a calm thread canvas with breadcrumb, and
+ * toggleable Changes (diff) panel and Terminal dock.
  * Tokens only (Nocny 2 / Papier 2) — no raw color literals.
  */
 
 /* ---------------------------------------------------------------------------------------- */
-/* Shell integration: single navigation column on desktop                                    */
+/* Shell integration: unified Agents screen replaces page tree and inspector                 */
 /* ---------------------------------------------------------------------------------------- */
-
-.shell-rail-slot--agents-folded {
-  width: 0;
-  overflow: hidden;
-  transition: width var(--brulion-duration) var(--brulion-ease-exit);
-}
-
-.shell-rail-slot--agents-folded .shell-rail {
-  visibility: hidden;
-  pointer-events: none;
-}
-
-/* DESIGN.md:458-459 — Folding the Agents sidebar brings the desktop rail back. */
-.app-shell[data-agents-sidebar-folded='true'] .shell-rail-slot--agents-folded {
-  width: var(--brulion-rail-width);
-  overflow: visible;
-}
-
-.app-shell[data-agents-sidebar-folded='true'] .shell-rail-slot--agents-folded .shell-rail {
-  visibility: visible;
-  pointer-events: auto;
-}
 
 /* `destination: 'projects'` renders the unified Agents screen: keep it to one sidebar. */
 .app-shell[data-agents-unified='true'] .shell-tree,
@@ -1036,7 +1015,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .shell-rail-slot--agents-folded,
   .agents-unified-usage__fill,
   .agents-unified-plan__fill,
   .agents-unified-switcher__chevron,
