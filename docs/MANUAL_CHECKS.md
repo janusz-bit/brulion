@@ -341,3 +341,8 @@ third-party accounts. Delete an entry once verified by hand.
   search/title inputs while debounced saves occur, and confirm Orca speaks view labels, ARIA states,
   save/error announcements, and App Lock lock/unlock transitions without ever speaking PIN/password
   characters.
+* **Windows WinUI 3 native shell — live Narrator/UIA inspection & Authenticode signing** (PR #1220)
+  — on a physical Windows 11 machine, build and launch `Brulion.WinUI.csproj` with Windows Narrator
+  / Inspect.exe to verify live UIA announcements across EN/PL/DE, `Escape` dismissal with focus
+  return, and `AppLockCoverOverlay` (never echoing PIN/password characters), and sign the release
+  package with the owner's Authenticode certificate.

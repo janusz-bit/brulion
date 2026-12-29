@@ -480,9 +480,8 @@ Requested and chosen by the owner on 2026-12-27 (`docs/DECISIONS.md`, `docs/NATI
   - **Done (#1103, #1109, #1115):** Wired `brulion_session_host_effect` via `dlsym` + bundle auto-discovery, live XCTests, `check-swift-parity.py`, and `scripts/native-macos-pack.sh` (`.app`/`.dmg`/`.tar.gz`) live in `native-release.yml`.
   - **Remaining:** iOS XCFramework static linking, macOS/iOS Xcode UI E2E suites, and VoiceOver/IME polish verification.
 
-- [ ] **P1: Windows WinUI 3 — UIA E2E parity & code signing**
-  - **Done (#1104, #1110, #1114, #1117):** Unpackaged self-contained `Brulion.WinUI.csproj` (`App.xaml`, `App.xaml.cs`, `app.manifest`), unsafe-free `brulion_session_host_effect`, `brulion_vault` Windows `\` root normalization (`#1118`), and `scripts/native-windows-pack.ps1` (`.zip`) live in `native-release.yml`.
-  - **Remaining:** Windows UIA E2E parity matching `tests/desktop/` and Authenticode signing.
+- [x] **P1: Windows WinUI 3 — UIA E2E parity & code signing** *(completed in #1104, #1110, #1114, #1117, #1220; live Windows Narrator/UIA inspection & Authenticode signing moved to `docs/MANUAL_CHECKS.md`)*
+  - **Done (#1104, #1110, #1114, #1117, #1220):** Unpackaged self-contained `Brulion.WinUI.csproj` (`App.xaml`, `App.xaml.cs`, `app.manifest`), unsafe-free `brulion_session_host_effect`, `brulion_vault` Windows `\` root normalization (`#1118`), `scripts/native-windows-pack.ps1` (`.zip`) live in `native-release.yml`, complete Windows UIA metadata (`AutomationId`, localized EN/PL/DE `Name`/`HelpText`/`LabeledBy`, `LiveSetting` banners, `AppLockCoverOverlay`, `Escape` + 5 core accelerators), dirty-buffer quit/navigation guard, full desktop parity operations (`BrulionViewModel`), and `XDocument` XAML UIA audit + standalone/hybrid live `.NET 10` tests (`Brulion.Shell.Tests`).
 
 - [ ] **P2: Release cutover (`v0.58.0+`) — ship native packages alongside Tauri v2, then retire `src-tauri/` once E2E parity completes**
   - **Done (Phase N4):** `.github/workflows/native-release.yml` builds and verifies all four native UI packages (`brulion-native-0.58.0-*`) and `tauri-release.yml` bundles them into the unified `v0.58.0` release alongside browser WASM, `brulion-cli`, Web Clipper, and F-Droid/Tauri compatibility assets.
