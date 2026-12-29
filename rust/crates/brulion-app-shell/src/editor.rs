@@ -15,8 +15,7 @@ use brulion_dates::{
     Date, DateSpec, clock_time, format_human, format_recurrence, iso_date, parse_recurrence,
 };
 use brulion_markdown::{
-    BlockDocument, BlockKind, Delta, LinkKind, ParsedNote, Priority, TaskStatus, TokenKind,
-    extract_inline,
+    BlockDocument, BlockKind, Delta, ParsedNote, Priority, TaskStatus, TokenKind,
     lines::mask_inline_code,
     set_note_mode_key,
     taskdeps::{add_task_dependency, generate_task_id, remove_task_dependency, set_task_id},
@@ -130,15 +129,55 @@ impl PageEditorSession {
     /// The blocks that are otherwise than in `before`, this session as it was
     /// (`EditorStateResult::changes`).
     pub fn changes_since(&self, before: &Self) -> Vec<BlockChange> {
-        let texts = |session: &Self| -> Vec<(u64, String)> {
-            (0..session.doc.count())
-                .map(|row| session.doc.at(row))
-                .filter(|entry| entry.kind != BlockKind::Frontmatter)
-                .map(|entry| (entry.uid, split_task_marker(&entry.body).1.to_owned()))
-                .collect()
-        };
-        let now = texts(self);
-        let mut was: HashMap<u64, String> = texts(before).into_iter().collect();
+        let n = self.doc.count();
+        let m = before.doc.count();
+        let min_len = n.min(m);
+        let mut prefix = 0;
+        while prefix < min_len && self.doc.block_ptr_eq(prefix, &before.doc, prefix) {
+            prefix += 1;
+        }
+        let mut suffix = 0;
+        while suffix < min_len - prefix
+            && self
+                .doc
+                .block_ptr_eq(n - 1 - suffix, &before.doc, m - 1 - suffix)
+        {
+            suffix += 1;
+        }
+        if prefix + suffix == n && prefix + suffix == m {
+            return Vec::new();
+        }
+        let same_len = n == m;
+        let mut now = Vec::new();
+        let mut was: HashMap<u64, String> = HashMap::new();
+        if same_len {
+            for row in prefix..n - suffix {
+                if self.doc.block_ptr_eq(row, &before.doc, row) {
+                    continue;
+                }
+                let cur = self.doc.at(row);
+                if cur.kind != BlockKind::Frontmatter {
+                    now.push((cur.uid, split_task_marker(&cur.body).1.to_owned()));
+                }
+                let prev = before.doc.at(row);
+                if prev.kind != BlockKind::Frontmatter {
+                    was.insert(prev.uid, split_task_marker(&prev.body).1.to_owned());
+                }
+            }
+        } else {
+            for row in prefix..n - suffix {
+                let cur = self.doc.at(row);
+                if cur.kind != BlockKind::Frontmatter {
+                    now.push((cur.uid, split_task_marker(&cur.body).1.to_owned()));
+                }
+            }
+            for row in prefix..m - suffix {
+                let prev = before.doc.at(row);
+                if prev.kind != BlockKind::Frontmatter {
+                    was.insert(prev.uid, split_task_marker(&prev.body).1.to_owned());
+                }
+            }
+        }
         let mut changes = Vec::new();
         for (uid, text) in now {
             let from = was.remove(&uid);
@@ -848,7 +887,29 @@ impl PageEditorSession {
         language: UiLanguage,
     ) -> Vec<EditorBlock> {
         let locale = language.to_dates_locale();
-        let source_lines: Vec<&str> = self.last_synced_source.lines().collect();
+        let source_lines: Vec<&str> = if parsed.is_some() {
+            self.last_synced_source.lines().collect()
+        } else {
+            Vec::new()
+        };
+        // Pre-index parsed blocks by start line and collect done task IDs once (O(N)) rather than
+        // scanning all blocks per row (which was O(N^2) on large notes).
+        let mut parsed_by_line: HashMap<usize, &brulion_markdown::Block> = HashMap::new();
+        let mut done_task_ids: HashSet<&str> = HashSet::new();
+        if let Some(note) = parsed {
+            parsed_by_line.reserve(note.blocks.len());
+            for b in &note.blocks {
+                if b.kind != BlockKind::Frontmatter {
+                    parsed_by_line.entry(b.line).or_insert(b);
+                }
+                if let Some(t) = &b.task
+                    && !t.id.is_empty()
+                    && matches!(t.status, TaskStatus::Done | TaskStatus::Cancelled)
+                {
+                    done_task_ids.insert(t.id.as_str());
+                }
+            }
+        }
         let mut out = Vec::with_capacity(self.doc.count());
         for i in 0..self.doc.count() {
             let entry = self.doc.at(i);
@@ -896,46 +957,17 @@ impl PageEditorSession {
                 (None, None) => (entry.body.clone(), None, None, None),
             };
 
-            let parsed_block = parsed.and_then(|note| {
-                note.blocks
-                    .iter()
-                    .find(|b| b.line == entry.line && b.kind != BlockKind::Frontmatter)
-            });
+            let parsed_block = parsed_by_line.get(&entry.line).copied();
 
-            // Collect done task IDs on the page so we can mark blocked tasks accurately.
-            let done_task_ids: HashSet<&str> = parsed
-                .map(|note| {
-                    note.blocks
-                        .iter()
-                        .filter_map(|b| b.task.as_ref())
-                        .filter(|t| {
-                            !t.id.is_empty()
-                                && matches!(t.status, TaskStatus::Done | TaskStatus::Cancelled)
-                        })
-                        .map(|t| t.id.as_str())
-                        .collect()
-                })
-                .unwrap_or_default();
-
-            let inline = extract_inline(&display_text, 0, entry.line);
+            let (cached_tags, cached_links) = self.doc.block_inline_tags_and_links(i);
             let tags: Vec<String> = if let Some(b) = parsed_block
                 && !b.tags.is_empty()
             {
                 b.tags.clone()
             } else {
-                inline.tags
+                cached_tags.to_vec()
             };
-            let links: Vec<String> = inline
-                .links
-                .into_iter()
-                .filter(|l| {
-                    matches!(
-                        l.kind,
-                        LinkKind::Wiki | LinkKind::Embed | LinkKind::Markdown
-                    ) && !l.target.is_empty()
-                })
-                .map(|l| l.target)
-                .collect();
+            let links: Vec<String> = cached_links.to_vec();
 
             let mut due = None;
             let mut due_iso = None;
@@ -1196,14 +1228,44 @@ impl PageEditorSession {
     /// the block stays as it is and what was typed becomes a block of its own, after the block's
     /// subtree: the same kind of block, a task an open one.
     fn put_typed(&mut self, idx: usize, text: &str, base: Option<&str>) -> Result<usize, RpcError> {
+        let uid = self.doc.at(idx).uid;
+        let is_as_shown = {
+            let shown = split_task_marker(&self.doc.at(idx).body).1;
+            base.is_none_or(|base| base == shown)
+        };
+        if is_as_shown {
+            // Fast path: the block matches `base` (or `base` is omitted), so `over` is the
+            // block's current source and `was` is already `self.doc.at(idx)` — no `entry_as`
+            // re-parse or `BlockEntry` clone needed.
+            self.typed.remove(&uid);
+            let (marker_len, shown_eq_text) = {
+                let (marker, shown) = split_task_marker(&self.doc.at(idx).body);
+                (marker.len(), shown == text)
+            };
+            if !shown_eq_text {
+                let over = self.doc.block_source_arc(idx);
+                let body = if match_task_marker(text, 0).is_none() {
+                    let marker = &self.doc.at(idx).body[..marker_len];
+                    after_marker(marker, text)
+                } else {
+                    text.to_owned()
+                };
+                self.doc.set_body(idx, &body);
+                if self.doc.at(idx).uid != uid
+                    || split_task_marker(&self.doc.at(idx).body).1 != text
+                {
+                    self.note_typed(uid, text, idx, over.to_string());
+                }
+            }
+            return Ok(idx);
+        }
         let entry = self.doc.at(idx).clone();
         let source = self.doc.block_source(idx).to_owned();
-        let uid = entry.uid;
         let shown = split_task_marker(&entry.body).1;
-        let is_as_shown = base.is_none_or(|base| base == shown);
-        let last = self.typed.remove(&uid).filter(|last| {
-            !is_as_shown && (base == Some(last.text.as_str()) || text == last.text.as_str())
-        });
+        let last = self
+            .typed
+            .remove(&uid)
+            .filter(|last| base == Some(last.text.as_str()) || text == last.text.as_str());
         // The row that still holds the last save.
         let held = last.as_ref().and_then(|last| {
             let row = self.doc.index_of_uid(last.block)?;
@@ -1211,7 +1273,6 @@ impl PageEditorSession {
         });
         let place = match (&last, held) {
             (Some(last), Some(row)) => Some((row, last.over.clone())),
-            _ if is_as_shown => Some((idx, source.clone())),
             _ if base == Some(entry.body.as_str()) => Some((idx, entry.prefix.clone())),
             _ if base.is_some_and(|base| is_written_as(base, &source)) => {
                 Some((idx, String::new()))
@@ -1229,11 +1290,7 @@ impl PageEditorSession {
             } else {
                 text.to_owned()
             };
-            if !is_as_shown {
-                self.doc.set_body_over(row, &over, &body);
-            } else if shown != text {
-                self.doc.set_body(row, &body);
-            }
+            self.doc.set_body_over(row, &over, &body);
             self.note_typed(uid, text, row, over);
             return Ok(row);
         }
@@ -1569,10 +1626,18 @@ impl PageEditorSession {
     }
 
     fn finish_outcome(&mut self, changed: bool) -> CommandOutcome {
+        if !changed {
+            return CommandOutcome {
+                source_changed: false,
+                source: self.last_synced_source.clone(),
+                draft_kept_as: None,
+                focus: None,
+            };
+        }
         let source = self.doc.text();
         self.last_synced_source = source.clone();
         CommandOutcome {
-            source_changed: changed,
+            source_changed: true,
             source,
             draft_kept_as: None,
             focus: None,
@@ -1584,9 +1649,10 @@ impl PageEditorSession {
         if self.collapsed.is_empty() && self.typed.is_empty() {
             return;
         }
-        let live: HashSet<u64> = (0..self.doc.count()).map(|i| self.doc.at(i).uid).collect();
-        self.collapsed.retain(|uid| live.contains(uid));
-        self.typed.retain(|uid, _| live.contains(uid));
+        self.collapsed
+            .retain(|&uid| self.doc.index_of_uid(uid).is_some());
+        self.typed
+            .retain(|&uid, _| self.doc.index_of_uid(uid).is_some());
     }
 
     /// Maps a 0-based gap index in the non-frontmatter `EditorBlock` list to a `BlockDocument` gap.
@@ -4002,6 +4068,121 @@ mod tests {
                 || !headings[4].text.contains("{{c1::"),
             "valid cloze after unclosed braces was sliced: {:?}",
             headings[4].text
+        );
+    }
+
+    #[test]
+    fn update_block_and_to_editor_blocks_scale_on_5000_block_note() {
+        use std::time::Instant;
+        let mut source = String::with_capacity(5_000 * 72);
+        for i in 0..5_000 {
+            match i % 10 {
+                0 => source.push_str(&format!(
+                    "- [ ] Zadanie {i}: zażółć gęślą jaźń [[Projekty/Dom]] #praca 📅 2026-12-28 🆔 t{i}\n"
+                )),
+                1 => source.push_str(&format!(
+                    "  - Podpunkt {i} z polskimi znakami ąćęłńóśźż i linkiem [[Notatka {i}]] #żółw\n"
+                )),
+                2 => source.push_str(&format!(
+                    "    - Szczegół {i}: [[Cel]] oraz #tag{}\n",
+                    i % 20
+                )),
+                3 => source.push_str(&format!(
+                    "- [x] Ukończone zadanie {i} ✅ 2026-12-20 🆔 done{i}\n"
+                )),
+                4 => source.push_str(&format!(
+                    "- [ ] Zależne zadanie {i} ⛔ done{} #kolejka\n",
+                    i - 1
+                )),
+                5 => source.push_str(&format!(
+                    "- Zwykły punkt {i}: król Karol kupił królowej Karolinie korale koloru koralowego\n"
+                )),
+                6 => source.push_str(&format!("\n## Sekcja {i} — Źródła i łączność\n\n")),
+                7 => source.push_str(&format!(
+                    "Akapit {i} z tekstem ąćęłńóśźż, linkiem [[Sekcja {i}]] i #notatki.\n\n"
+                )),
+                8 => source.push_str(&format!(
+                    "- Punkt listy {i} z `kodem` i **wyróżnieniem** oraz [[Cel|Alias]]\n"
+                )),
+                _ => source.push_str(&format!(
+                    "  - Zagnieżdżony element {i} z datą 2026-12-29 i #brulion\n"
+                )),
+            }
+        }
+        let today = Date::new(2026, 12, 29).unwrap();
+        let cfg = VaultConfig::default();
+
+        let mut session = PageEditorSession::from_source(&source);
+        let parsed = parse_note("Duza.md", &source, &cfg, &brulion_dates::TimeZone::UTC);
+
+        // Warm once, then measure `to_editor_blocks(Some(&parsed))`.
+        let t_eb1 = Instant::now();
+        let blocks = session.to_editor_blocks(Some(&parsed), today, UiLanguage::Pl);
+        let eb1_ms = t_eb1.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(blocks.len(), 5_000);
+        // Verify task dependency blocked/unblocked resolution still works accurately!
+        assert_eq!(
+            blocks[4].depends_on.as_deref(),
+            Some(&["done3".to_string()][..])
+        );
+        assert_eq!(blocks[4].blocked, None);
+
+        // Fold one block so `prune_gone` is exercised on every `updateBlock`.
+        session
+            .apply_command(
+                &EditorCommand::ToggleBlockFold {
+                    block_id: blocks[0].id.clone(),
+                },
+                NoteMode::Outline,
+                today,
+            )
+            .unwrap();
+
+        // Apply 10 distinct-block updates across the 5,000-block note, measuring `apply_command`,
+        // `changes_since`, and `to_editor_blocks(Some(&parsed))`.
+        let before = session.clone();
+        let t_updates = Instant::now();
+        for k in 0..10 {
+            let idx = 200 + k * 480;
+            let block_id = blocks[idx].id.clone();
+            let base = blocks[idx].text.clone();
+            let out = session
+                .apply_command(
+                    &EditorCommand::UpdateBlock {
+                        block_id,
+                        text: format!("{base} — poprawka {k} ąćęłńóśźż"),
+                        base_text: Some(base),
+                    },
+                    NoteMode::Outline,
+                    today,
+                )
+                .unwrap();
+            assert!(out.source_changed);
+            assert_eq!(out.draft_kept_as, None);
+        }
+        let updates_10_ms = t_updates.elapsed().as_secs_f64() * 1000.0;
+
+        let t_changes = Instant::now();
+        let ch = session.changes_since(&before);
+        let changes_ms = t_changes.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(ch.len(), 10);
+
+        let t_eb2 = Instant::now();
+        let blocks_after = session.to_editor_blocks(Some(&parsed), today, UiLanguage::Pl);
+        let eb2_ms = t_eb2.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(blocks_after.len(), 5_000);
+
+        eprintln!(
+            "SESSION 5000 blocks (debug): to_editor_blocks(1st)={eb1_ms:.2}ms, 10x updateBlock={updates_10_ms:.2}ms, changes_since={changes_ms:.2}ms, to_editor_blocks(after)={eb2_ms:.2}ms"
+        );
+
+        assert!(
+            eb1_ms < 150.0 && eb2_ms < 150.0,
+            "to_editor_blocks(Some) on 5,000 blocks too slow: 1st={eb1_ms:.2}ms, after={eb2_ms:.2}ms (budget: <150ms)"
+        );
+        assert!(
+            updates_10_ms < 100.0,
+            "10x distinct-block apply_command(UpdateBlock) on 5,000 blocks took {updates_10_ms:.2}ms (budget: <100ms)"
         );
     }
 }
