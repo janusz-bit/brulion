@@ -1006,6 +1006,7 @@ export function PageView({
   const splitDragCleanupRef = useRef<(() => void) | null>(null);
   const sourceTextareaRef = useRef<HTMLTextAreaElement>(null);
   const sourceHighlightRef = useRef<HTMLPreElement>(null);
+  const sourceScrollRafRef = useRef<number | null>(null);
   const readingBodyRef = useRef<HTMLDivElement>(null);
   const spellNoDictRef = useRef<HTMLDivElement>(null);
   const iconCoverPickerRef = useRef<HTMLDivElement>(null);
@@ -1911,6 +1912,10 @@ export function PageView({
     observer.observe(ta);
     return () => {
       observer.disconnect();
+      if (sourceScrollRafRef.current !== null) {
+        window.cancelAnimationFrame(sourceScrollRafRef.current);
+        sourceScrollRafRef.current = null;
+      }
       syncSourceScrollbarRef.current = null;
     };
   }, [editorView, page?.id]);
@@ -5046,11 +5051,17 @@ export function PageView({
                 onCompositionEnd={sourceComposition.onCompositionEnd}
                 onKeyDown={handleSourceKeyDown}
                 onPaste={handleSourcePaste}
-                onScroll={(e) => {
-                  if (sourceHighlightRef.current) {
-                    sourceHighlightRef.current.scrollTop = e.currentTarget.scrollTop;
-                    sourceHighlightRef.current.scrollLeft = e.currentTarget.scrollLeft;
-                  }
+                onScroll={() => {
+                  if (sourceScrollRafRef.current !== null) return;
+                  sourceScrollRafRef.current = window.requestAnimationFrame(() => {
+                    sourceScrollRafRef.current = null;
+                    const ta = sourceTextareaRef.current;
+                    const hi = sourceHighlightRef.current;
+                    if (ta && hi) {
+                      hi.scrollTop = ta.scrollTop;
+                      hi.scrollLeft = ta.scrollLeft;
+                    }
+                  });
                 }}
                 onSelect={(e) => {
                   syncSourceSelection(e.currentTarget);

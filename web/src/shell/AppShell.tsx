@@ -1204,6 +1204,7 @@ export function AppShell() {
       data-viewport={viewport.mode}
       data-focus-mode={focusMode ? 'true' : 'false'}
       data-dictating={dictationOpen ? 'true' : 'false'}
+      data-agents-unified={isAgentsDestination && !viewReplacement ? 'true' : undefined}
       data-agents-sidebar-folded={agentsSidebarFolded ? 'true' : undefined}
     >
       <div

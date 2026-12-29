@@ -138,6 +138,52 @@ describe('the scrollbars under what is open', () => {
       { property: 'display', value: 'none' },
     ]);
   });
+
+  it('does not call querySelectorAll when inserting a 500-node note subtree while still hiding scrollbars under a modal wrapper', async () => {
+    const page = box('page');
+    scroll(page);
+
+    const qsaSpy = vi.spyOn(Element.prototype, 'querySelectorAll');
+    const note = document.createElement('div');
+    note.className = 'block-list';
+    for (let i = 0; i < 500; i += 1) {
+      const row = document.createElement('div');
+      row.className = 'block-row';
+      const body = document.createElement('span');
+      body.textContent = `Blok ${i} — Zażółć gęślą jaźń`;
+      row.append(body);
+      note.append(row);
+    }
+    document.body.append(note);
+    await observed();
+    expect(qsaSpy).not.toHaveBeenCalled();
+    expect(covered()).toEqual([]);
+
+    // Plain 500-div fragment (no .block-list class) also avoids querySelectorAll scans
+    const plain = document.createElement('div');
+    for (let i = 0; i < 500; i += 1) {
+      const child = document.createElement('div');
+      child.textContent = `Wiersz ${i}`;
+      plain.append(child);
+    }
+    document.body.append(plain);
+    await observed();
+    expect(qsaSpy).not.toHaveBeenCalled();
+    expect(covered()).toEqual([]);
+
+    // A modal backdrop inserted with a nested [aria-modal="true"] dialog still covers scrollbars
+    const backdrop = document.createElement('div');
+    backdrop.className = 'b-modal-backdrop';
+    overlay({ role: 'dialog', 'aria-modal': 'true' }, backdrop);
+    document.body.append(backdrop);
+    await observed();
+    expect(qsaSpy).not.toHaveBeenCalled();
+    expect(covered()).toEqual(['page']);
+
+    backdrop.remove();
+    await observed();
+    expect(covered()).toEqual([]);
+  });
 });
 
 describe('hasWebKitGtkOverlayScrollbars', () => {

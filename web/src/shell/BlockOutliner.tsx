@@ -45,6 +45,7 @@ import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { isRetired } from './androidRetire';
 import { BlockItem, findWikiLinkAtCaret, type BlockCommentCount } from './BlockItem';
+import { useVirtualList } from './useVirtualList';
 import {
   FLUSH_ACTIVE_EDIT_EVENT,
   NOT_SAVED_TOAST,
@@ -1265,10 +1266,82 @@ export function BlockOutliner({
     return map;
   }, [blocks, findQuery, findOptions, activeFindGlobalIndex]);
 
+  const visibleIndexByBlockId = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < visibleEntries.length; i += 1) {
+      map.set(visibleEntries[i]!.block.id, i);
+    }
+    return map;
+  }, [visibleEntries]);
+
+  const activeFindBlockId = useMemo(
+    () => (findLocalActiveByBlockId.size > 0 ? Array.from(findLocalActiveByBlockId.keys())[0] ?? null : null),
+    [findLocalActiveByBlockId],
+  );
+
+  const pinnedVirtualIndices = useMemo(() => {
+    const pinned = new Set<number>();
+    const pinId = (id: string | null | undefined) => {
+      if (!id) return;
+      const idx = visibleIndexByBlockId.get(id);
+      if (idx !== undefined) pinned.add(idx);
+    };
+    pinId(focusedBlockId);
+    pinId(activeFindBlockId);
+    pinId(liftedBlockId);
+    pinId(blockMenuState?.blockId);
+    pinId(spellPopoverState?.blockId);
+    pinId(taskMenuState?.blockId);
+    pinId(taskDepsBlockId);
+    pinId(dateChipMenuState?.blockId);
+    if (dragState) {
+      for (const id of dragState.dragIds) pinId(id);
+    }
+    if (selectionRange) {
+      if (selectionRange.anchor >= 0 && selectionRange.anchor < visibleEntries.length) {
+        pinned.add(selectionRange.anchor);
+      }
+      if (selectionRange.focus >= 0 && selectionRange.focus < visibleEntries.length) {
+        pinned.add(selectionRange.focus);
+      }
+    }
+    return Array.from(pinned).sort((a, b) => a - b);
+  }, [
+    visibleIndexByBlockId,
+    visibleEntries.length,
+    focusedBlockId,
+    activeFindBlockId,
+    liftedBlockId,
+    blockMenuState?.blockId,
+    spellPopoverState?.blockId,
+    taskMenuState?.blockId,
+    taskDepsBlockId,
+    dateChipMenuState?.blockId,
+    dragState,
+    selectionRange,
+  ]);
+
+  const virtualBlocks = useVirtualList(blockListRef, {
+    count: visibleEntries.length,
+    getKey: useCallback((idx: number) => `${visit}:${visibleEntries[idx]?.block.id ?? idx}`, [visit, visibleEntries]),
+    estimatedItemHeight: 36,
+    overscan: 16,
+    pinnedIndices: pinnedVirtualIndices,
+    indexAttr: 'data-vis-index',
+  });
+  const scrollToVirtualBlock = virtualBlocks.scrollToIndex;
+
+  // Keep the actively focused block mounted and scrolled into view when navigating via keyboard.
+  useEffect(() => {
+    if (!focusedBlockId) return;
+    const idx = visibleIndexByBlockId.get(focusedBlockId);
+    if (idx !== undefined) scrollToVirtualBlock(idx, 'nearest');
+  }, [focusedBlockId, visibleIndexByBlockId, scrollToVirtualBlock]);
+
   // Unfold collapsed ancestors of active find match & scroll active match into view
   useEffect(() => {
     if (!findQuery || activeFindGlobalIndex < 0) return;
-    const targetBlockId = Array.from(findLocalActiveByBlockId.keys())[0];
+    const targetBlockId = activeFindBlockId;
     if (!targetBlockId) return;
     const targetIdx = blocks.findIndex((b) => b.id === targetBlockId);
     if (targetIdx >= 0) {
@@ -1283,6 +1356,10 @@ export function BlockOutliner({
         }
       }
     }
+    const targetVisIdx = visibleIndexByBlockId.get(targetBlockId);
+    if (targetVisIdx !== undefined) {
+      scrollToVirtualBlock(targetVisIdx, 'center');
+    }
     requestAnimationFrame(() => {
       const activeEl = blockListRef.current?.querySelector<HTMLElement>('.find-mark--active');
       if (activeEl && typeof activeEl.scrollIntoView === 'function') {
@@ -1292,7 +1369,9 @@ export function BlockOutliner({
   }, [
     findQuery,
     activeFindGlobalIndex,
-    findLocalActiveByBlockId,
+    activeFindBlockId,
+    visibleIndexByBlockId,
+    scrollToVirtualBlock,
     blocks,
     pageId,
     runEditorCommand,
@@ -2129,6 +2208,7 @@ export function BlockOutliner({
       const visIdx = visibleEntries.findIndex((e) => e.block.id === targetBlock.id);
       if (visIdx >= 0) {
         setSelectionRange({ anchor: visIdx, focus: visIdx });
+        scrollToVirtualBlock(visIdx, 'center');
       }
       setJustMovedIds(new Set([targetBlock.id]));
       window.setTimeout(() => {
@@ -3147,13 +3227,17 @@ export function BlockOutliner({
       let lineTop = listRect.height;
 
       for (let i = 0; i < rowEls.length; i += 1) {
-        const rect = rowEls[i]!.getBoundingClientRect();
+        const rowEl = rowEls[i]!;
+        const idxAttr = rowEl.getAttribute('data-vis-index');
+        const rowVisIdx = idxAttr !== null ? Number(idxAttr) : i;
+        const rect = rowEl.getBoundingClientRect();
         const midY = rect.top + rect.height / 2;
         if (clientY < midY) {
-          visGap = i;
+          visGap = rowVisIdx;
           lineTop = rect.top - listRect.top;
           break;
         }
+        visGap = rowVisIdx + 1;
         lineTop = rect.bottom - listRect.top;
       }
 
@@ -5625,25 +5709,39 @@ export function BlockOutliner({
         aria-label={selectionRange ? t('blockSelectionListAria') : undefined}
         onKeyDown={handleListKeyDown}
       >
-        {visibleEntries.map(({ block, displayIndent }, visIdx) => {
-          const inVimVisual =
-            vimVisualRange !== null &&
-            visIdx >= vimVisualRange.start &&
-            visIdx <= vimVisualRange.end;
-          const isSelected = selectedBlockIds.has(block.id) || inVimVisual;
-          const isSelectedFirst =
-            (selectedBounds !== null && visIdx === selectedBounds.lo) ||
-            (vimVisualRange !== null && visIdx === vimVisualRange.start);
-          const isSelectedLast =
-            (selectedBounds !== null && visIdx === selectedBounds.hi) ||
-            (vimVisualRange !== null && visIdx === vimVisualRange.end);
-          const isSelectionAnchor = selectionRange !== null && visIdx === selectionRange.anchor;
-          const blockSync = blockSyncs[`${visit}:${block.id}`];
+        {virtualBlocks.segments.map((segment) => {
+          if (segment.kind === 'spacer') {
+            return (
+              <div
+                key={segment.key}
+                className="virtual-spacer"
+                aria-hidden="true"
+                style={{ height: `${segment.height}px` }}
+              />
+            );
+          }
+          const rows = [];
+          for (let visIdx = segment.start; visIdx < segment.end; visIdx += 1) {
+            const { block, displayIndent } = visibleEntries[visIdx]!;
+            const inVimVisual =
+              vimVisualRange !== null &&
+              visIdx >= vimVisualRange.start &&
+              visIdx <= vimVisualRange.end;
+            const isSelected = selectedBlockIds.has(block.id) || inVimVisual;
+            const isSelectedFirst =
+              (selectedBounds !== null && visIdx === selectedBounds.lo) ||
+              (vimVisualRange !== null && visIdx === vimVisualRange.start);
+            const isSelectedLast =
+              (selectedBounds !== null && visIdx === selectedBounds.hi) ||
+              (vimVisualRange !== null && visIdx === vimVisualRange.end);
+            const isSelectionAnchor = selectionRange !== null && visIdx === selectionRange.anchor;
+            const blockSync = blockSyncs[`${visit}:${block.id}`];
 
-          return (
-            <BlockItem
-              key={`${visit}:${block.id}`}
-              block={block}
+            rows.push(
+              <BlockItem
+                key={`${visit}:${block.id}`}
+                visIndex={visIdx}
+                block={block}
               displayIndent={displayIndent}
               documentMode={documentMode}
               editable
@@ -5773,10 +5871,12 @@ export function BlockOutliner({
               refLinks={refLinks}
               onClickFootnote={onClickFootnote}
               stepKeys={steps}
-              pendingDraft={pendingDraft?.blockId === block.id ? pendingDraft : null}
-              onConsumePendingDraft={handleConsumePendingDraft}
-            />
-          );
+                pendingDraft={pendingDraft?.blockId === block.id ? pendingDraft : null}
+                onConsumePendingDraft={handleConsumePendingDraft}
+              />,
+            );
+          }
+          return rows;
         })}
 
         {dragState && !dragState.invalid ? (

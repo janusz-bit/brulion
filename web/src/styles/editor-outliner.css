@@ -1976,7 +1976,7 @@
 }
 
 :root[data-mobile-shell='true'] .block-body--has-rich .block-actions-btn,
-:root[data-mobile-shell='true'] .block-row:has(.irb) .block-actions-btn {
+:root[data-mobile-shell='true'] .block-row--has-rich .block-actions-btn {
   display: none;
 }
 
@@ -2013,7 +2013,7 @@
   }
 
   .block-body--has-rich .block-actions-btn,
-  .block-row:has(.irb) .block-actions-btn {
+  .block-row--has-rich .block-actions-btn {
     display: none;
   }
 
@@ -2254,13 +2254,13 @@
 /* Footnote definitions in Document / Outline & Reading modes                                  */
 /* ------------------------------------------------------------------------------------------ */
 
-.block-row:has(.b-footnote-def) {
+.block-row--footnote-def {
   margin-top: 14px;
   padding-top: 10px;
   border-top: 1px solid var(--brulion-border);
 }
 
-.block-row:has(.b-footnote-def) + .block-row:has(.b-footnote-def) {
+.block-row--footnote-def + .block-row--footnote-def {
   margin-top: 2px;
   padding-top: 2px;
   border-top: 0;

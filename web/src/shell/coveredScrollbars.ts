@@ -14,11 +14,118 @@ export const COVERED_ATTR = 'data-scrollbar-covered';
  * What opens over the page: dialogs (the image view is one), menus, popovers and the phone's sheets.
  * `Modal`, `Popover` and `Menu` are in it; a popover drawn by hand adds its class.
  */
-const OVERLAYS =
-  ':is([aria-modal="true"], [role="menu"], .b-popover, .eo-popover, .eo-sheet, .m10a-popover, ' +
-  '.rbv-popover, .suite-popover, .notif-popover, .t3-composer-popover, .t3-branch-popover, ' +
-  '.agents-unified-model__popover, .io-target__popover, .acp-target__menu, .editor-autocomplete, ' +
-  '.link-hover-preview):not([data-placement="inline"])';
+const OVERLAY_CLASSES = new Set([
+  'b-popover',
+  'eo-popover',
+  'eo-sheet',
+  'm10a-popover',
+  'rbv-popover',
+  'suite-popover',
+  'notif-popover',
+  't3-composer-popover',
+  't3-branch-popover',
+  'agents-unified-model__popover',
+  'io-target__popover',
+  'acp-target__menu',
+  'editor-autocomplete',
+  'link-hover-preview',
+]);
+
+/**
+ * Large note/list containers whose inserted descendants are content rows, not overlay portals.
+ * An overlay inserted later inside one of them arrives as its own `addedNodes` root and is
+ * matched directly by `isOverlayElement`.
+ */
+const SKIP_SUBTREE_CLASSES = new Set([
+  'block-outliner',
+  'block-list',
+  'block-row',
+  'reading-body',
+  'page-source-region',
+  'tasks-list-col',
+  'ap-list',
+  'task-swipe-wrap',
+  'task-row',
+]);
+
+const SKIP_SUBTREE_TAGS = new Set([
+  'SVG',
+  'PATH',
+  'CIRCLE',
+  'RECT',
+  'LINE',
+  'POLYLINE',
+  'POLYGON',
+  'SPAN',
+  'P',
+  'A',
+  'CODE',
+  'PRE',
+  'EM',
+  'STRONG',
+  'B',
+  'I',
+  'IMG',
+  'INPUT',
+  'TEXTAREA',
+  'SELECT',
+  'BUTTON',
+  'LABEL',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'LI',
+  'TD',
+  'TH',
+  'TR',
+  'BR',
+  'HR',
+]);
+
+const MAX_SCAN_DEPTH = 4;
+const MAX_DESCENDANT_VISITS = 32;
+
+function isOverlayElement(el: Element): boolean {
+  if (el.getAttribute('data-placement') === 'inline') return false;
+  if (el.getAttribute('aria-modal') === 'true') return true;
+  if (el.getAttribute('role') === 'menu') return true;
+  const cls = el.classList;
+  for (let i = 0; i < cls.length; i += 1) {
+    if (OVERLAY_CLASSES.has(cls[i]!)) return true;
+  }
+  return false;
+}
+
+function shouldSkipSubtree(el: Element): boolean {
+  if (SKIP_SUBTREE_TAGS.has(el.tagName)) return true;
+  const cls = el.classList;
+  for (let i = 0; i < cls.length; i += 1) {
+    if (SKIP_SUBTREE_CLASSES.has(cls[i]!)) return true;
+  }
+  return false;
+}
+
+function scanSmallWrapper(root: Element, look: (el: Element) => void): void {
+  if (shouldSkipSubtree(root) || root.childElementCount === 0) return;
+  const queue: Array<{ el: Element; depth: number }> = [];
+  for (let child = root.firstElementChild; child; child = child.nextElementSibling) {
+    queue.push({ el: child, depth: 1 });
+  }
+  let visited = 0;
+  for (let i = 0; i < queue.length && visited < MAX_DESCENDANT_VISITS; i += 1) {
+    const { el, depth } = queue[i]!;
+    visited += 1;
+    look(el);
+    if (depth >= MAX_SCAN_DEPTH || shouldSkipSubtree(el)) continue;
+    for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
+      if (queue.length >= MAX_DESCENDANT_VISITS) break;
+      queue.push({ el: child, depth: depth + 1 });
+    }
+  }
+}
 
 function scrolls(el: Element): boolean {
   return /auto|scroll/.test(getComputedStyle(el).overflow);
@@ -78,7 +185,7 @@ export function installCoveredScrollbars(): () => void {
   const observer = new MutationObserver((records) => {
     let changed = false;
     const look = (el: Element): void => {
-      if (el.isConnected && el.matches(OVERLAYS) && !open.has(el)) {
+      if (el.isConnected && isOverlayElement(el) && !open.has(el)) {
         open.add(el);
         changed = true;
       }
@@ -88,11 +195,13 @@ export function installCoveredScrollbars(): () => void {
       for (const node of addedNodes) {
         if (!(node instanceof Element)) continue;
         look(node);
-        node.querySelectorAll(OVERLAYS).forEach(look);
+        // Check shallow portal/modal wrappers without running a 16-branch querySelectorAll
+        // over large note/view DOM subtrees.
+        scanSmallWrapper(node, look);
       }
     }
     for (const overlay of open) {
-      if (!overlay.isConnected || !overlay.matches(OVERLAYS)) {
+      if (!overlay.isConnected || !isOverlayElement(overlay)) {
         open.delete(overlay);
         changed = true;
       }

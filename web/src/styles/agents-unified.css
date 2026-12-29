@@ -34,8 +34,8 @@
 }
 
 /* `destination: 'projects'` renders the unified Agents screen: keep it to one sidebar. */
-.app-shell:has(.agents-unified) .shell-tree,
-.app-shell:has(.agents-unified) .shell-inspector {
+.app-shell[data-agents-unified='true'] .shell-tree,
+.app-shell[data-agents-unified='true'] .shell-inspector {
   display: none;
 }
 

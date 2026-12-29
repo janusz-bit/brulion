@@ -125,11 +125,15 @@ export function GlobalReplaceModal() {
   useEffect(() => {
     if (!open) {
       setQuestion(null);
-      return;
+      return undefined;
     }
+    document.documentElement.dataset.replaceModalOpen = 'true';
     setErrorMsg(null);
     const rafId = requestAnimationFrame(() => findInputRef.current?.focus());
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      cancelAnimationFrame(rafId);
+      delete document.documentElement.dataset.replaceModalOpen;
+    };
   }, [open]);
 
   useEffect(() => {
