@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# Nextest configuration for rust/ (used in .github/workflows/rust.yml and locally).
+
+[profile.default]
+# Warn at 60 s (matching `cargo test`'s own slow-test warning) and abort genuinely hung tests.
+slow-timeout = { period = "60s", terminate-after = 10 }
+
+# `qt_oracle_vault` spawns `available_parallelism()` worker threads internally across 4,445
+# sessions; give it all runner CPUs so it does not oversubscribe against other parallel tests.
+[[profile.default.overrides]]
+filter = 'package(brulion-index) & binary(qt_oracle_vault)'
+threads-required = "num-cpus"
+
+# Tight wall-clock (< 2 s) linearity assertions must not be starved by 3 CPU-bound sibling tests.
+[[profile.default.overrides]]
+filter = 'package(brulion-reminders) & (test(many_reminders_in_one_huge_block) | test(plain_text_is_linear))'
+threads-required = "num-cpus"

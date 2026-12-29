@@ -220,6 +220,16 @@ spellbook = { opt-level = 3 }
 qrcodegen = { opt-level = 3 }
 regex-automata = { opt-level = 2 }
 fancy-regex = { opt-level = 2 }
-# Pure pixel-processing and vault-indexing crates heavily exercised by scan/oracle tests.
+# Pure pixel-processing, parsing, and vault/drawing/spell/editor crates heavily exercised by
+# oracle and property tests in `cargo nextest` (matches brulion-calc/io/clipper precedent above).
 brulion-docscan = { opt-level = 2 }
-brulion-index = { opt-level = 1 }
+brulion-index = { opt-level = 2 }
+brulion-markdown = { opt-level = 2 }
+brulion-drawing = { opt-level = 2 }
+brulion-spell = { opt-level = 2 }
+brulion-app-editor = { opt-level = 2 }
+brulion-dataview = { opt-level = 2 }
+brulion-attachments = { opt-level = 2 }
+brulion-qxml = { opt-level = 2 }
+brulion-reminders = { opt-level = 1 }
+brulion-vault = { opt-level = 1 }
