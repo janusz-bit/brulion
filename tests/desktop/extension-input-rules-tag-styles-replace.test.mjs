@@ -103,7 +103,7 @@ test('extension inputRule, tagStyle, and replaceView (journals + params) work en
   await app.key('End');
   await app.type(' `zolw ok');
   await app.idle();
-  assert.equal((await app.state()).focusedItem?.text, 'Kod: `zolw ok');
+  assert.equal((await app.state()).focusedItem?.text, 'Kod: `zolw ok`');
   await app.key('Escape');
 
   await app.assertNoJsErrors();
