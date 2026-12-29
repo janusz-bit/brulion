@@ -271,6 +271,15 @@ jobs:
       - name: Blood host command parity (tst_blood_host_parity.py)
         run: python3 tests/scripts/tst_blood_host_parity.py
 
+      - name: Native Linux package SONAME and RUNPATH checks (tst_native_linux_pack.sh)
+        run: |
+          if ! command -v patchelf >/dev/null 2>&1; then
+            sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -exec grep -q 'packages\.microsoft\.com' {} \; -delete
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends patchelf
+          fi
+          bash tests/scripts/tst_native_linux_pack.sh
+
   android-unit:
     name: Android E2E helpers' unit tests (node --test)
     runs-on: ubuntu-24.04
