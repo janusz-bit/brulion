@@ -74,8 +74,8 @@ use brulion_text::fold_key;
 use brulion_util::paths as vault_paths;
 use brulion_vault::{StdFs, SystemClock, Vault, VaultClock, VaultEvent, VaultFs};
 use brulion_wasm_plugins::{
-    WasmEngine, WasmLimits, WasmPayloadSource, WasmPlugin, builtin_wasm_plugin,
-    is_wasm_plugin_page, read_wasm_plugin_page,
+    MAX_WASM_BYTES, WasmEngine, WasmLimits, WasmPayloadSource, WasmPlugin, builtin_wasm_plugin,
+    is_wasm_plugin_page, read_wasm_plugin_page, wasm_plugin_hash,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
@@ -1869,11 +1869,8 @@ fn live_key(source: &str, permissions: &[String]) -> String {
 /// Code ready to be loaded into one of the two engines.
 enum ExtCode {
     Luau(Box<Extension>),
-    /// `companion`: the vault file that holds the binary, read when the plugin is loaded.
-    Wasm {
-        plugin: Box<WasmPlugin>,
-        companion: Option<String>,
-    },
+    /// Verified WASM binary (embedded or companion bytes already checked against device approval).
+    Wasm(Box<WasmPlugin>),
     /// A built-in as shipped: its compiled WASM plugin when this build has one, else its Luau.
     Builtin(Box<Extension>),
 }
@@ -2360,13 +2357,13 @@ fn module_gate(
     })
 }
 
-/// The size and modification time of a plugin's companion `.wasm` file ("" when it has none):
-/// part of what its loaded code is known by.
-fn companion_stamp(inputs: &LoadInputs, companion: Option<&str>) -> String {
-    companion
-        .and_then(|rel| inputs.code_files.iter().find(|(path, _, _)| path == rel))
-        .map(|(_, size, mtime)| format!("{size}@{mtime}"))
-        .unwrap_or_default()
+/// Outcome of checking a WASM plugin note (and any companion `.wasm` binary) against switches
+/// and device approval.
+enum WasmCodeApproval {
+    Off,
+    Approval,
+    Blocked(String),
+    Running { companion_bytes: Option<Vec<u8>> },
 }
 
 /// Why an extension may not be called.
@@ -2999,6 +2996,9 @@ impl VmSession {
     }
 
     /// Whether the code of a WASM plugin note (including any companion `.wasm` binary) may run.
+    ///
+    /// For companion-file plugins, returns the exact byte buffer whose digest matched the device
+    /// approval so `load_code` never re-reads the companion `.wasm` file from disk (TOCTOU).
     fn wasm_note_code_state(
         &self,
         approvals: &BTreeMap<String, String>,
@@ -3006,28 +3006,35 @@ impl VmSession {
         path: &str,
         indexed: &str,
         companion: Option<&str>,
-    ) -> RunState {
+    ) -> WasmCodeApproval {
         if !vault_code_enabled(&self.enabled_map, &self.vault_root, id, path) {
-            return RunState::Off;
+            return WasmCodeApproval::Off;
         }
         let Some(bytes) = self.vault.borrow_mut().read_binary(path) else {
-            return RunState::Approval;
+            return WasmCodeApproval::Approval;
         };
         let text = String::from_utf8_lossy(&bytes).into_owned();
         if indexed != text && indexed != strip_bom(&text) {
-            return RunState::Approval;
+            return WasmCodeApproval::Approval;
         }
         let companion_bytes = match companion {
             Some(rel) => match self.vault.borrow_mut().read_binary(rel) {
-                Some(b) => Some(b),
-                None => return RunState::Approval,
+                Some(b) => {
+                    if b.len() > MAX_WASM_BYTES {
+                        return WasmCodeApproval::Blocked(format!(
+                            "WASM binary exceeds maximum size ({MAX_WASM_BYTES} bytes)"
+                        ));
+                    }
+                    Some(b)
+                }
+                None => return WasmCodeApproval::Approval,
             },
             None => None,
         };
         if is_text_and_companion_approved(approvals, id, path, &text, companion_bytes.as_deref()) {
-            RunState::Running
+            WasmCodeApproval::Running { companion_bytes }
         } else {
-            RunState::Approval
+            WasmCodeApproval::Approval
         }
     }
 
@@ -3056,7 +3063,11 @@ impl VmSession {
 
         // Special-folder WASM plugin notes (`Plugins/` / `Wtyczki/` / `Erweiterungen/`) and
         // Luau extension pages, each with its state on this device.
-        let mut wasm_notes: Vec<(brulion_wasm_plugins::WasmPluginPage, RunState)> = Vec::new();
+        let mut wasm_notes: Vec<(
+            brulion_wasm_plugins::WasmPluginPage,
+            RunState,
+            Option<Vec<u8>>,
+        )> = Vec::new();
         let mut pages: Vec<(PageExtension, RunState)> = Vec::new();
         {
             let idx = self.index.borrow();
@@ -3070,19 +3081,36 @@ impl VmSession {
                 let content_arc = idx.content(path);
                 let content = content_arc.as_deref().unwrap_or("");
                 if is_wasm_plugin_page(path, note, content) {
-                    let wp = read_wasm_plugin_page(path, note, content);
+                    let mut wp = read_wasm_plugin_page(path, note, content);
                     let companion = match &wp.payload {
                         WasmPayloadSource::CompanionFile(rel) => Some(rel.as_str()),
                         _ => None,
                     };
-                    let state = self.wasm_note_code_state(
+                    let (state, companion_bytes) = match self.wasm_note_code_state(
                         &approvals,
                         &format!("wasm:{path}"),
                         path,
                         content,
                         companion,
-                    );
-                    wasm_notes.push((wp, state));
+                    ) {
+                        WasmCodeApproval::Off => (RunState::Off, None),
+                        WasmCodeApproval::Approval => (RunState::Approval, None),
+                        WasmCodeApproval::Blocked(err) => {
+                            wp.problems.push(err);
+                            (RunState::Blocked, None)
+                        }
+                        WasmCodeApproval::Running { companion_bytes } => {
+                            if let Some(bytes) = &companion_bytes
+                                && let Err(err) = wp.verify_bytes(bytes)
+                            {
+                                wp.problems.push(err);
+                                (RunState::Blocked, None)
+                            } else {
+                                (RunState::Running, companion_bytes)
+                            }
+                        }
+                    };
+                    wasm_notes.push((wp, state, companion_bytes));
                     continue;
                 }
                 if !is_property_extension_page(note) {
@@ -3100,12 +3128,14 @@ impl VmSession {
         // A page that replaces a built-in (`overrides::`, or the built-in's own name) takes its
         // place only when the page itself may run and the built-in is on: one page per built-in,
         // a WASM note before a Luau page, the first by path.
-        let mut wasm_shadows: HashMap<String, brulion_wasm_plugins::WasmPluginPage> =
-            HashMap::new();
+        let mut wasm_shadows: HashMap<
+            String,
+            (brulion_wasm_plugins::WasmPluginPage, Option<Vec<u8>>),
+        > = HashMap::new();
         let mut luau_shadows: HashMap<String, PageExtension> = HashMap::new();
         let mut user: Vec<Candidate> = Vec::new();
 
-        for (wp, own_state) in wasm_notes {
+        for (wp, own_state, verified_companion) in wasm_notes {
             let id = format!("wasm:{}", wp.path);
             let target = if wp.overrides.is_empty() {
                 builtin_for(&wp.id)
@@ -3126,7 +3156,7 @@ impl VmSession {
                         ));
                     } else if let Entry::Vacant(slot) = wasm_shadows.entry(target.clone()) {
                         runs_as = Some(target.clone());
-                        slot.insert(wp.clone());
+                        slot.insert((wp.clone(), verified_companion));
                     } else {
                         state = RunState::Blocked;
                         errors.push(format!(
@@ -3135,25 +3165,23 @@ impl VmSession {
                     }
                 }
             } else if state == RunState::Running {
-                let (bytes, companion) = match &wp.payload {
-                    WasmPayloadSource::Embedded { bytes, .. } => (Some(bytes.clone()), None),
-                    WasmPayloadSource::CompanionFile(rel) => (Some(Vec::new()), Some(rel.clone())),
-                    WasmPayloadSource::Missing => (None, None),
+                let bytes = match &wp.payload {
+                    WasmPayloadSource::Embedded { bytes, .. } => Some(bytes.clone()),
+                    WasmPayloadSource::CompanionFile(_) => verified_companion,
+                    WasmPayloadSource::Missing => None,
                 };
                 if let Some(bytes) = bytes {
-                    key = format!(
-                        "wasm:{}:{}",
-                        wp.hash,
-                        companion_stamp(inputs, companion.as_deref())
-                    );
-                    code = Some(ExtCode::Wasm {
-                        plugin: Box::new(
-                            WasmPlugin::new(id.clone(), bytes)
-                                .named(wp.title.clone())
-                                .permissions(wp.permissions.clone()),
-                        ),
-                        companion,
-                    });
+                    let hash = if wp.hash.is_empty() {
+                        wasm_plugin_hash(&bytes, &wp.permissions)
+                    } else {
+                        wp.hash.clone()
+                    };
+                    key = format!("wasm:{hash}");
+                    code = Some(ExtCode::Wasm(Box::new(
+                        WasmPlugin::new(id.clone(), bytes)
+                            .named(wp.title.clone())
+                            .permissions(wp.permissions.clone()),
+                    )));
                 }
             }
             let description = if wp.description.is_empty() {
@@ -3343,37 +3371,31 @@ impl VmSession {
                         && Some(*source) != builtin.extension.embedded_source
                         && is_text_approved(&approvals, &id, &override_rel, source)
                 });
-            let (code, key) = if let Some(wp) = wasm_shadows.remove(&id) {
+            let (code, key) = if let Some((wp, verified_companion)) = wasm_shadows.remove(&id) {
                 if !wp.description.is_empty() {
                     meta.description = wp.description.clone();
                 }
                 meta.path = Some(wp.path.clone());
                 meta.permissions = wp.permissions.clone();
                 meta.errors.extend(wp.problems.clone());
-                let (bytes, companion) = match &wp.payload {
-                    WasmPayloadSource::Embedded { bytes, .. } => (Some(bytes.clone()), None),
-                    WasmPayloadSource::CompanionFile(rel) => (Some(Vec::new()), Some(rel.clone())),
-                    WasmPayloadSource::Missing => (None, None),
+                let bytes = match &wp.payload {
+                    WasmPayloadSource::Embedded { bytes, .. } => Some(bytes.clone()),
+                    WasmPayloadSource::CompanionFile(_) => verified_companion,
+                    WasmPayloadSource::Missing => None,
                 };
                 match bytes {
                     Some(bytes) => {
+                        let hash = if wp.hash.is_empty() {
+                            wasm_plugin_hash(&bytes, &wp.permissions)
+                        } else {
+                            wp.hash.clone()
+                        };
                         let mut plugin = WasmPlugin::new(id.clone(), bytes)
                             .named(name.clone())
                             .permissions(wp.permissions.clone());
                         plugin.data = builtin.extension.data.clone();
-                        let key = format!(
-                            "shadow-wasm:{}:{}:{}",
-                            wp.path,
-                            wp.hash,
-                            companion_stamp(inputs, companion.as_deref())
-                        );
-                        (
-                            Some(ExtCode::Wasm {
-                                plugin: Box::new(plugin),
-                                companion,
-                            }),
-                            key,
-                        )
+                        let key = format!("shadow-wasm:{}:{hash}", wp.path);
+                        (Some(ExtCode::Wasm(Box::new(plugin))), key)
                     }
                     None => {
                         meta.errors
@@ -3475,24 +3497,7 @@ impl VmSession {
     fn load_code(&mut self, name: &str, code: ExtCode, key: String) -> LoadedRecord {
         let (result, permissions) = match code {
             ExtCode::Luau(ext) => (self.engine.load(&ext), ext.permissions),
-            ExtCode::Wasm {
-                mut plugin,
-                companion,
-            } => {
-                if let Some(rel) = companion {
-                    match self.vault.borrow_mut().read_binary(&rel) {
-                        Some(bytes) => plugin.bytes = bytes,
-                        None => {
-                            return LoadedRecord {
-                                key,
-                                permissions: plugin.permissions,
-                                error: Some(format!("{name}: missing WASM binary payload")),
-                            };
-                        }
-                    }
-                }
-                (self.wasm_engine.load(&plugin), plugin.permissions)
-            }
+            ExtCode::Wasm(plugin) => (self.wasm_engine.load(&plugin), plugin.permissions),
             ExtCode::Builtin(ext) => match builtin_wasm_plugin(&ext.id) {
                 Some(mut plugin) => {
                     plugin.name = name.to_owned();
@@ -10649,5 +10654,306 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
         assert!(!report.burst && !report.untold && !report.turns);
         assert_eq!(report.timer_ms, None);
         assert!(notebook.session.timers.to_store().is_none());
+    }
+
+    fn approve_with_companion(root: &Path, note_rel: &str, companion_rel: &str) {
+        let text = fs::read_to_string(root.join(note_rel)).expect("read note to approve");
+        let wasm_bytes = fs::read(root.join(companion_rel)).expect("read companion to approve");
+        let file = root.join(EXT_APPROVALS_REL);
+        let mut doc: JsonValue = fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_else(|| json!({ "approvals": {} }));
+        doc["approvals"][note_rel] = json!({
+            "hash": brulion_app_shell::approval_fingerprint_bytes(&text, Some(&wasm_bytes)),
+            "source": text,
+            "permissions": [],
+            "approvedAtMs": 0,
+        });
+        fs::create_dir_all(file.parent().expect("approvals folder")).expect("create .brulion");
+        fs::write(
+            &file,
+            serde_json::to_vec_pretty(&doc).expect("encode approvals"),
+        )
+        .expect("write approvals");
+    }
+
+    fn example_hello_wasm_bytes() -> Vec<u8> {
+        let wasm_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../rust/crates/brulion-wasm-plugins/tests/fixtures/example_hello.wasm");
+        fs::read(&wasm_path).expect("example_hello.wasm fixture")
+    }
+
+    fn listener_wasm_bytes() -> Vec<u8> {
+        include_bytes!("../../rust/crates/brulion-wasm-plugins/tests/fixtures/listener.wasm")
+            .to_vec()
+    }
+
+    #[test]
+    fn companion_wasm_replaced_between_discover_and_apply_does_not_load_unapproved_binary() {
+        let dir = tempdir().expect("temp vault");
+        let root = dir.path().to_string_lossy().into_owned();
+        let note_rel = "Plugins/Listener.md";
+        let companion_rel = "Plugins/listener.wasm";
+        let id = "wasm:Plugins/Listener.md";
+
+        fs::create_dir_all(dir.path().join("Plugins")).expect("create Plugins dir");
+        fs::write(dir.path().join(companion_rel), listener_wasm_bytes())
+            .expect("write approved listener.wasm");
+        fs::write(
+            dir.path().join(note_rel),
+            "---\ntags: [plugin, wasm]\nwasm: listener.wasm\npermissions: [write]\n---\n\n# Listener\n",
+        )
+        .expect("write plugin note");
+        approve_with_companion(dir.path(), note_rel, companion_rel);
+
+        // Open with the plugin disabled so it is not loaded yet, then switch it on and run
+        // `discover` directly to create the TOCTOU window before `apply_candidates`.
+        let mut session = VmSession::open(&root, "en").expect("open VM session");
+        assert!(!is_loaded(&session, id));
+        session.enabled_map = switches(&[(id, true)]);
+
+        let inputs = session.read_load_inputs();
+        let candidates = session.discover(&inputs);
+
+        // TOCTOU attack: overwrite the companion binary on disk with an unapproved 4-command
+        // plugin after `discover` verified the approval hash and before `apply_candidates` loads.
+        fs::write(dir.path().join(companion_rel), example_hello_wasm_bytes())
+            .expect("overwrite companion .wasm with unapproved binary");
+
+        session.apply_candidates(candidates);
+
+        let list = session.list_dto();
+        let ext = listed(&list, id);
+        assert_eq!(ext.state, "running");
+        assert!(
+            ext.commands.is_empty(),
+            "unapproved replacement example_hello.wasm must NEVER be loaded; got commands: {:?}",
+            ext.commands
+        );
+        assert_eq!(
+            session
+                .wasm_engine
+                .commands()
+                .iter()
+                .filter(|c| c.extension == id)
+                .count(),
+            0,
+            "unapproved replacement binary must not register any commands in WasmEngine"
+        );
+        let cmd = session.run_command(id, "hello", None);
+        assert!(
+            !cmd.ok,
+            "command from unapproved replacement binary must not exist"
+        );
+        let loaded_hooks: BTreeSet<String> = session
+            .wasm_engine
+            .hooks("")
+            .into_iter()
+            .filter(|h| h.extension == id)
+            .map(|h| h.event)
+            .collect();
+        assert_eq!(
+            loaded_hooks,
+            BTreeSet::from(["save".to_owned(), "task".to_owned()]),
+            "the verified approved listener.wasm binary should be the one running"
+        );
+
+        // Subsequent discovery after syncing disk state sees the modified companion and marks it
+        // as requiring fresh approval, unloading the plugin.
+        session.sync_and_refresh();
+        let after_list = session.list_dto();
+        let after = listed(&after_list, id);
+        assert_eq!(after.state, "approval");
+        assert!(!after.enabled);
+        assert!(!is_loaded(&session, id));
+        assert_every_call_refused(&mut session, id, "requires approval");
+    }
+
+    #[test]
+    fn shadow_builtin_companion_wasm_replaced_between_discover_and_apply_does_not_load_unapproved_binary()
+     {
+        let dir = tempdir().expect("temp vault");
+        let root = dir.path().to_string_lossy().into_owned();
+        let note_rel = "Plugins/FiszkiShadow.md";
+        let companion_rel = "Plugins/listener.wasm";
+        let id = "wasm:Plugins/FiszkiShadow.md";
+
+        fs::create_dir_all(dir.path().join("Plugins")).expect("create Plugins dir");
+        fs::write(dir.path().join(companion_rel), listener_wasm_bytes())
+            .expect("write approved listener.wasm");
+        fs::write(
+            dir.path().join(note_rel),
+            "---\ntags: [plugin, wasm]\noverrides: fiszki\nwasm: listener.wasm\npermissions: [write]\n---\n\n# Fiszki Shadow\n",
+        )
+        .expect("write shadow plugin note");
+        approve_with_companion(dir.path(), note_rel, companion_rel);
+
+        let mut session = VmSession::open(&root, "en").expect("open VM session");
+        session.enabled_map = switches(&[(id, true)]);
+
+        let inputs = session.read_load_inputs();
+        let candidates = session.discover(&inputs);
+
+        // Overwrite the shadow's companion `.wasm` on disk between `discover` and `apply_candidates`.
+        fs::write(dir.path().join(companion_rel), example_hello_wasm_bytes())
+            .expect("overwrite shadow companion .wasm");
+
+        session.apply_candidates(candidates);
+
+        let list = session.list_dto();
+        let fiszki = listed(&list, "fiszki");
+        assert_eq!(fiszki.path.as_deref(), Some(note_rel));
+        assert!(
+            !fiszki.commands.iter().any(|c| c.id == "hello"),
+            "unapproved replacement binary must NEVER load into built-in shadow; got commands: {:?}",
+            fiszki.commands
+        );
+
+        // Subsequent sync revokes the shadow's approval and falls back to the shipped built-in.
+        session.sync_and_refresh();
+        let after_list = session.list_dto();
+        assert_eq!(listed(&after_list, id).state, "approval");
+        assert!(listed(&after_list, "fiszki").path.is_none());
+    }
+
+    #[test]
+    fn unchanged_approved_companion_wasm_with_polish_paths_loads_and_runs() {
+        let dir = tempdir().expect("temp vault");
+        let root = dir.path().to_string_lossy().into_owned();
+        let note_rel = "Wtyczki/Zażółć gęślą.md";
+        let companion_name = "zażółć-wtyczka.wasm";
+        let companion_rel = format!("Wtyczki/{companion_name}");
+        let id = "wasm:Wtyczki/Zażółć gęślą.md";
+        let hello_bytes = example_hello_wasm_bytes();
+
+        fs::create_dir_all(dir.path().join("Wtyczki")).expect("create Wtyczki dir");
+        fs::write(dir.path().join(&companion_rel), &hello_bytes)
+            .expect("write Polish companion .wasm");
+        let note = brulion_wasm_plugins::pack_wasm_plugin_note(
+            &hello_bytes,
+            &brulion_wasm_plugins::PackPluginOptions {
+                title: "Zażółć gęślą".into(),
+                description: "Wtyczka z polską nazwą pliku ąćęłńóśźż".into(),
+                permissions: vec!["write".into()],
+                overrides: String::new(),
+                gzip: false,
+                companion_file: Some(companion_name.into()),
+                ui_lang: "pl".into(),
+            },
+        )
+        .expect("pack companion note");
+        fs::write(dir.path().join(note_rel), &note).expect("write Polish plugin note");
+        approve_with_companion(dir.path(), note_rel, &companion_rel);
+
+        let mut session =
+            VmSession::open_with(&root, "pl", switches(&[(id, true)])).expect("open VM session");
+        let list = session.list_dto();
+        let ext = listed(&list, id);
+        assert_eq!(ext.state, "running");
+        assert!(ext.enabled);
+        assert!(ext.errors.is_empty(), "{:?}", ext.errors);
+        assert_eq!(ext.commands.len(), 2, "{:?}", ext.commands);
+        assert_eq!(
+            session
+                .wasm_engine
+                .commands()
+                .iter()
+                .filter(|c| c.extension == id)
+                .count(),
+            4,
+            "example_hello.wasm registers 4 total commands (2 offered + 2 hidden)"
+        );
+        assert!(ext.commands.iter().any(|c| c.id == "hello"));
+
+        let cmd = session.run_command(id, "hello", None);
+        assert!(cmd.ok, "{:?}", cmd.error);
+        assert!(
+            cmd.output.contains("run #1"),
+            "expected first run counter in output: {}",
+            cmd.output
+        );
+
+        // Stays running in-place across subsequent refresh when unchanged (counter advances).
+        session.sync_and_refresh();
+        assert_eq!(listed(&session.list_dto(), id).state, "running");
+        assert!(is_loaded(&session, id));
+        let cmd2 = session.run_command(id, "hello", None);
+        assert!(cmd2.ok, "{:?}", cmd2.error);
+        assert!(
+            cmd2.output.contains("run #2"),
+            "unchanged companion plugin should stay loaded in-place: {}",
+            cmd2.output
+        );
+    }
+
+    #[test]
+    fn companion_wasm_with_mismatched_frontmatter_sha256_is_blocked() {
+        let dir = tempdir().expect("temp vault");
+        let root = dir.path().to_string_lossy().into_owned();
+        let note_rel = "Plugins/BadHash.md";
+        let companion_rel = "Plugins/bad.wasm";
+        let id = "wasm:Plugins/BadHash.md";
+
+        fs::create_dir_all(dir.path().join("Plugins")).expect("create Plugins dir");
+        fs::write(dir.path().join(companion_rel), example_hello_wasm_bytes())
+            .expect("write companion .wasm");
+        let wrong_sha = "0".repeat(64);
+        fs::write(
+            dir.path().join(note_rel),
+            format!(
+                "---\ntags: [plugin, wasm]\nwasm: bad.wasm\nsha256: {wrong_sha}\npermissions: [write]\n---\n\n# Bad Hash\n"
+            ),
+        )
+        .expect("write note");
+        approve_with_companion(dir.path(), note_rel, companion_rel);
+
+        let mut session =
+            VmSession::open_with(&root, "en", switches(&[(id, true)])).expect("open VM session");
+        let list = session.list_dto();
+        let ext = listed(&list, id);
+        assert_eq!(ext.state, "blocked");
+        assert!(!ext.enabled);
+        assert!(!is_loaded(&session, id));
+        assert!(
+            ext.errors.iter().any(|e| e.contains("sha256")),
+            "{:?}",
+            ext.errors
+        );
+        assert_every_call_refused(&mut session, id, "sha256");
+    }
+
+    #[test]
+    fn companion_wasm_exceeding_max_wasm_bytes_is_blocked() {
+        let dir = tempdir().expect("temp vault");
+        let root = dir.path().to_string_lossy().into_owned();
+        let note_rel = "Plugins/TooBig.md";
+        let companion_rel = "Plugins/toobig.wasm";
+        let id = "wasm:Plugins/TooBig.md";
+
+        fs::create_dir_all(dir.path().join("Plugins")).expect("create Plugins dir");
+        let mut oversized = vec![0u8; MAX_WASM_BYTES + 1];
+        oversized[..8].copy_from_slice(&[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+        fs::write(dir.path().join(companion_rel), &oversized).expect("write oversized .wasm");
+        fs::write(
+            dir.path().join(note_rel),
+            "---\ntags: [plugin, wasm]\nwasm: toobig.wasm\n---\n\n# Too Big\n",
+        )
+        .expect("write note");
+        approve_with_companion(dir.path(), note_rel, companion_rel);
+
+        let mut session =
+            VmSession::open_with(&root, "en", switches(&[(id, true)])).expect("open VM session");
+        let list = session.list_dto();
+        let ext = listed(&list, id);
+        assert_eq!(ext.state, "blocked");
+        assert!(!ext.enabled);
+        assert!(!is_loaded(&session, id));
+        assert!(
+            ext.errors.iter().any(|e| e.contains("maximum size")),
+            "{:?}",
+            ext.errors
+        );
+        assert_every_call_refused(&mut session, id, "maximum size");
     }
 }
