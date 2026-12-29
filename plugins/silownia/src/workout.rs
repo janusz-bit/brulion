@@ -4,9 +4,7 @@ use brulion_plugin_sdk::prelude::*;
 
 use crate::catalog::Catalog;
 use crate::i18n::{Interface, Written, fmt3};
-use crate::parser::{
-    Entry, Set, Step, format_entry, format_load, parse_entry, parse_sets, parse_step,
-};
+use crate::parser::{Entry, Set, Step, format_entry, format_load, parse_entry, parse_step};
 use crate::util::{
     FastMap, FastSet, KG_PER_LB, add_days_iso, fold_text, format_mass, round_decimals, trim_ascii,
     val_to_f64, week_of_iso,
@@ -391,17 +389,108 @@ pub fn workout_text(
 
 // ---- Rest timer -------------------------------------------------------------------------------
 
+fn parse_rest_number(s: &str) -> Option<f64> {
+    if s.is_empty() {
+        return None;
+    }
+    let val = s.replace(',', ".").parse::<f64>().ok()?;
+    (val.is_finite() && val > 0.0).then_some(val)
+}
+
+fn parse_clock_seconds(s: &str) -> Option<i64> {
+    let parts: Vec<&str> = s.split(':').collect();
+    let total = match parts.as_slice() {
+        [m, sec]
+            if !m.is_empty()
+                && m.bytes().all(|b| b.is_ascii_digit())
+                && sec.len() == 2
+                && sec.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            m.parse::<i64>().ok()? * 60 + sec.parse::<i64>().ok()?
+        }
+        [h, m, sec]
+            if !h.is_empty()
+                && h.bytes().all(|b| b.is_ascii_digit())
+                && m.len() == 2
+                && m.bytes().all(|b| b.is_ascii_digit())
+                && sec.len() == 2
+                && sec.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            h.parse::<i64>().ok()? * 3600 + m.parse::<i64>().ok()? * 60 + sec.parse::<i64>().ok()?
+        }
+        _ => return None,
+    };
+    (total > 0).then(|| total.clamp(1, 86_400))
+}
+
+fn parse_rest_seconds(raw: &str) -> Option<i64> {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
+    if lower.contains(':') {
+        return parse_clock_seconds(&lower);
+    }
+    // Single bare positive number (seconds) or sum of `<number><s|sec|sek|min|h>` parts
+    // (e.g. `90`, `3 min 30 s`, `3min30s`, `1 h 30 min`).
+    let bytes = lower.as_bytes();
+    let n = bytes.len();
+    let mut pos = 0usize;
+    let mut total = 0.0_f64;
+    let mut parts = 0usize;
+    let mut saw_unitless = false;
+    while pos < n {
+        while pos < n && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        if pos >= n {
+            break;
+        }
+        let num_start = pos;
+        while pos < n && (bytes[pos].is_ascii_digit() || bytes[pos] == b',' || bytes[pos] == b'.') {
+            pos += 1;
+        }
+        if pos == num_start {
+            return None;
+        }
+        let val = parse_rest_number(&lower[num_start..pos])?;
+        while pos < n && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        let u_start = pos;
+        while pos < n && bytes[pos].is_ascii_alphabetic() {
+            pos += 1;
+        }
+        if pos > u_start {
+            let scale = match &lower[u_start..pos] {
+                "h" => 3600.0,
+                "min" => 60.0,
+                "s" | "sec" | "sek" => 1.0,
+                _ => return None,
+            };
+            total += val * scale;
+            parts += 1;
+        } else {
+            saw_unitless = true;
+            total += val;
+            parts += 1;
+        }
+    }
+    if parts == 0 || (saw_unitless && parts > 1) || !total.is_finite() || total <= 0.0 {
+        return None;
+    }
+    Some(total.round().clamp(1.0, 86_400.0) as i64)
+}
+
 pub fn rest_seconds(props: Option<&Map<String, Value>>) -> Result<i64, String> {
     if let Some(p) = props
         && let Some(text) = p
             .get("przerwa")
             .or_else(|| p.get("rest"))
             .and_then(Value::as_str)
+        && let Some(secs) = parse_rest_seconds(text)
     {
-        let (sets, _) = parse_sets(text);
-        if let Some(secs) = sets.first().and_then(|s| s.seconds) {
-            return Ok(secs.round() as i64);
-        }
+        return Ok(secs);
     }
     let val = brulion::setting("rest")?;
     Ok(rest_from_setting(&val))
@@ -950,10 +1039,23 @@ mod tests {
             rest_seconds(Some(&props("przerwa", "2,5 min"))).unwrap(),
             150
         );
-        assert_eq!(rest_seconds(Some(&props("przerwa", "0,4 s"))).unwrap(), 0);
-        // Without a duration it falls back to the setting: no host natively.
+        assert_eq!(rest_seconds(Some(&props("przerwa", "90"))).unwrap(), 90);
+        assert_eq!(
+            rest_seconds(Some(&props("rest", "3 min 30 s"))).unwrap(),
+            210
+        );
+        assert_eq!(rest_seconds(Some(&props("rest", "3min30s"))).unwrap(), 210);
+        assert_eq!(
+            rest_seconds(Some(&props("rest", "1 h 30 min"))).unwrap(),
+            5400
+        );
+        assert_eq!(rest_seconds(Some(&props("przerwa", "0,4 s"))).unwrap(), 1);
+        // Without a valid duration it falls back to the setting: no host natively.
         assert!(rest_seconds(Some(&props("przerwa", "dużo"))).is_err());
-        assert!(rest_seconds(Some(&props("przerwa", "90"))).is_err());
+        assert!(rest_seconds(Some(&props("przerwa", "0 s"))).is_err());
+        assert!(rest_seconds(Some(&props("przerwa", "90 kg"))).is_err());
+        assert!(rest_seconds(Some(&props("przerwa", "3 min szybko"))).is_err());
+        assert!(rest_seconds(Some(&props("przerwa", "3 min 30"))).is_err());
         assert!(rest_seconds(None).is_err());
     }
 

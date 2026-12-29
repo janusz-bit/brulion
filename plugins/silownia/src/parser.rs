@@ -876,7 +876,10 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                         || load.is_none()
                         || starting_semicolon_group
                         || max_rep_at_load == 0.0
-                        || value > max_rep_at_load);
+                        || value > max_rep_at_load
+                        || load.as_ref().is_some_and(|l| {
+                            !l.bodyweight && l.weight.is_some_and(|pw| pw > 0.0 && value >= pw)
+                        }));
                 // (ii) `<decimal_weight> [x] <reps>` (e.g. `72,5 × 5, 5, 4`, `72,5 × 10`, `72,5 10`, `72,5 5,5,4`, `72,5 × 5,5`)
                 // but `10,10 8,8` are repetitions in pairs.
                 let decimal_before_reps = !is_integer(num_text) && {
@@ -1255,6 +1258,9 @@ fn format_group(group: &[Set], w: &Written, default_unit: &str, comma: bool) -> 
     let mut parts: Vec<String> = Vec::new();
     let load_text = format_load(first, w, default_unit, comma);
     if let Some(meters) = first.meters {
+        if !load_text.is_empty() {
+            parts.push(load_text);
+        }
         let mut s = format_distance(meters, comma);
         if let Some(secs) = first.seconds {
             s.push(' ');
@@ -1280,7 +1286,7 @@ fn format_group(group: &[Set], w: &Written, default_unit: &str, comma: bool) -> 
             parts.push(format!("× {}", reps_strs.join(", ")));
         }
     } else if let Some(secs) = first.seconds {
-        if !load_text.is_empty() && !first.bodyweight {
+        if !load_text.is_empty() {
             parts.push(load_text);
         }
         let d = format_duration(secs, comma);
@@ -2466,5 +2472,103 @@ mod tests {
             (back.weight, back.fat, back.notes.as_str()),
             (82.5, Some(18.0), "rano")
         );
+    }
+
+    #[test]
+    fn format_group_keeps_weight_on_timed_and_distance_sets() {
+        let cases = [
+            (
+                "[[Plank z obciążeniem]] MC+10 kg 3×60 s",
+                &WRITTEN_PL,
+                "kg",
+                true,
+            ),
+            (
+                "[[Plank z obciążeniem]] MC+10 lb 3×60 s",
+                &WRITTEN_PL,
+                "lb",
+                true,
+            ),
+            (
+                "[[Plank z obciążeniem]] BW+10 lb 3×60 s",
+                &WRITTEN_EN,
+                "lb",
+                false,
+            ),
+            ("[[Wyciskanie żółć]] 32 kg 40 m", &WRITTEN_PL, "kg", true),
+            ("[[Wyciskanie żółć]] 50 lb 40 m", &WRITTEN_EN, "lb", false),
+            (
+                "[[Spacer farmera]] 32 kg 40 m 0:30",
+                &WRITTEN_PL,
+                "kg",
+                true,
+            ),
+            ("[[Spacer]] MC+10 kg 40 m", &WRITTEN_PL, "kg", true),
+            ("[[Deska]] 20 kg 3×60 s", &WRITTEN_PL, "kg", true),
+            ("[[Deska]] MC 3×60 s", &WRITTEN_PL, "kg", true),
+            ("[[Deska]] 3×60 s", &WRITTEN_PL, "kg", true),
+            ("[[Bieg]] 5 km 27:30", &WRITTEN_PL, "kg", true),
+        ];
+        for (text, w, unit, comma) in cases {
+            let e = entry(text);
+            assert!(!loses_explicit_weight(text, &e), "loses weight: {text}");
+            let got = format_entry(&e, w, unit, comma);
+            assert_eq!(got, text, "formatted mismatch for {text}");
+            assert_eq!(format_entry(&entry(&got), w, unit, comma), text);
+        }
+    }
+
+    #[test]
+    fn unitless_ladder_and_boundaries() {
+        let e = entry("A 60 5×5, 3");
+        assert_eq!(
+            reps(&e.sets),
+            vec![Some(5), Some(5), Some(5), Some(5), Some(5), Some(3)]
+        );
+        assert!(
+            e.sets
+                .iter()
+                .all(|s| s.weight == Some(60.0) && s.unit.is_none())
+        );
+
+        let e = entry("A 10 3×12, 12 3×12, 14 3×10");
+        assert_eq!(e.sets.len(), 9);
+        assert!(
+            e.sets[..3]
+                .iter()
+                .all(|s| s.weight == Some(10.0) && s.reps == Some(12))
+        );
+        assert!(
+            e.sets[3..6]
+                .iter()
+                .all(|s| s.weight == Some(12.0) && s.reps == Some(12))
+        );
+        assert!(
+            e.sets[6..]
+                .iter()
+                .all(|s| s.weight == Some(14.0) && s.reps == Some(10))
+        );
+
+        // Exact boundary 9 / 10 / 11 for leading `<n> × r1, r2`.
+        let e9 = entry("A 9 × 5, 5");
+        assert_eq!(e9.sets.len(), 10);
+        assert!(e9.sets.iter().all(|s| s.weight.is_none()));
+        let e10 = entry("A 10 × 5, 5");
+        assert_eq!(e10.sets.len(), 2);
+        assert!(e10.sets.iter().all(|s| s.weight == Some(10.0)));
+        let e11 = entry("A 11 × 5, 5");
+        assert_eq!(e11.sets.len(), 2);
+        assert!(e11.sets.iter().all(|s| s.weight == Some(11.0)));
+
+        // Exact boundary 9 / 10 / 11 for counted pyramid after `;`.
+        let p9 = entry("A 4 kg 3×12; 9×10");
+        assert_eq!(p9.sets.len(), 12);
+        assert!(p9.sets.iter().all(|s| s.weight == Some(4.0)));
+        let p10 = entry("A 4 kg 3×12; 10×10");
+        assert_eq!(p10.sets.len(), 4);
+        assert_eq!(p10.sets[3].weight, Some(10.0));
+        let p11 = entry("A 4 kg 3×12; 11×10");
+        assert_eq!(p11.sets.len(), 4);
+        assert_eq!(p11.sets[3].weight, Some(11.0));
     }
 }
