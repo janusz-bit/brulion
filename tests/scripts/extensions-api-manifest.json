@@ -44,9 +44,9 @@
     },
     {
       "name": "brulion.app.inputRule",
-      "status": "gap",
-      "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
-      "reason": "Rules are collected into the engine overlay but evaluate_input_rule in rust/crates/brulion-app-shell/src/spell_writing.rs only runs default_input_rules()."
+      "status": "tested",
+      "test": "tests/desktop/extension-input-rules-tag-styles-replace.test.mjs",
+      "match": "brulion.app.inputRule("
     },
     {
       "name": "brulion.app.inputRules",
@@ -63,12 +63,8 @@
     {
       "name": "brulion.app.replaceView",
       "status": "tested",
-      "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.app.replaceView",
-      "partialGap": {
-        "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
-        "reason": "`replaceView(\"journals\", ...)` does not match DestinationKind `journal`, and replacement `params` are dropped from ExtensionViewReplacementDto."
-      }
+      "test": "tests/desktop/extension-input-rules-tag-styles-replace.test.mjs",
+      "match": "brulion.app.replaceView("
     },
     {
       "name": "brulion.app.replacedViews",
@@ -78,9 +74,9 @@
     },
     {
       "name": "brulion.app.tagStyle",
-      "status": "gap",
-      "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
-      "reason": "Tag styles are collected into the engine overlay, but tagStyles is not read anywhere in web/src rendering."
+      "status": "tested",
+      "test": "tests/desktop/extension-input-rules-tag-styles-replace.test.mjs",
+      "match": "brulion.app.tagStyle("
     },
     {
       "name": "brulion.app.tagStyles",
@@ -854,79 +850,51 @@
   "replaceableViews": [
     {
       "name": "journals",
-      "status": "gap",
-      "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
-      "reason": "replaceView(\"journals\", ...) is accepted by the engine, but DestinationKind and destinations.ts use singular \"journal\"."
+      "status": "tested",
+      "test": "tests/desktop/extension-input-rules-tag-styles-replace.test.mjs",
+      "match": "replaceView(\"journals\""
     },
     {
       "name": "tasks",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "replaceView(\"tasks\"",
-      "partialGap": {
-        "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
-        "reason": "Replacement params are dropped from ExtensionViewReplacementDto, so the replacement view receives empty params."
-      }
+      "match": "replaceView(\"tasks\""
     },
     {
       "name": "calendar",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "replaceView(\"calendar\"",
-      "partialGap": {
-        "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
-        "reason": "Replacement params are dropped from ExtensionViewReplacementDto, so the replacement view receives empty params."
-      }
+      "match": "replaceView(\"calendar\""
     },
     {
       "name": "habits",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "replaceView(\"habits\"",
-      "partialGap": {
-        "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
-        "reason": "Replacement params are dropped from ExtensionViewReplacementDto, so the replacement view receives empty params."
-      }
+      "match": "replaceView(\"habits\""
     },
     {
       "name": "graph",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "replaceView(\"graph\"",
-      "partialGap": {
-        "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
-        "reason": "Replacement params are dropped from ExtensionViewReplacementDto, so the replacement view receives empty params."
-      }
+      "match": "replaceView(\"graph\""
     },
     {
       "name": "allPages",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "replaceView(\"allPages\"",
-      "partialGap": {
-        "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
-        "reason": "Replacement params are dropped from ExtensionViewReplacementDto, so the replacement view receives empty params."
-      }
+      "match": "replaceView(\"allPages\""
     },
     {
       "name": "tags",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "replaceView(\"tags\"",
-      "partialGap": {
-        "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
-        "reason": "Replacement params are dropped from ExtensionViewReplacementDto, so the replacement view receives empty params."
-      }
+      "match": "replaceView(\"tags\""
     },
     {
       "name": "search",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "replaceView(\"search\"",
-      "partialGap": {
-        "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
-        "reason": "Replacement params are dropped from ExtensionViewReplacementDto, so the replacement view receives empty params."
-      }
+      "match": "replaceView(\"search\""
     }
   ]
 }
