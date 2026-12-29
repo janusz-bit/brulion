@@ -1102,6 +1102,7 @@ export function BlockOutliner({
   const isAppLocked = useAppStore((s) => s.lockStatus.locked);
   const encryptionLockRevision = useAppStore((s) => s.encryptionLockRevision);
   const checkSpelling = useAppStore((s) => s.checkSpelling);
+  const checkSpellingBatch = useAppStore((s) => s.checkSpellingBatch);
   const suggestSpelling = useAppStore((s) => s.suggestSpelling);
   const addSpellWord = useAppStore((s) => s.addSpellWord);
   const ignoreSpellWord = useAppStore((s) => s.ignoreSpellWord);
@@ -1538,12 +1539,44 @@ export function BlockOutliner({
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void (async () => {
-        for (const text of uncachedTexts) {
+        const MAX_BATCH_ITEMS = 256;
+        const MAX_BATCH_BYTES = 512 * 1024;
+        const encoder = new TextEncoder();
+        const pending = Array.from(uncachedTexts);
+        let cursor = 0;
+
+        while (cursor < pending.length) {
           if (cancelled || useAppStore.getState().lockStatus.locked) return;
-          const res = await checkSpelling(text);
+          const first = pending[cursor]!;
+          const firstBytes = encoder.encode(first).length;
+          if (firstBytes > MAX_BATCH_BYTES) {
+            cursor += 1;
+            const res = await checkSpelling(first);
+            if (cancelled || useAppStore.getState().lockStatus.locked) return;
+            if (res && res.enabled !== false) {
+              setCachedSpellMarks(scope, first, res.marks);
+            }
+            continue;
+          }
+
+          const batch: string[] = [first];
+          let batchBytes = firstBytes;
+          cursor += 1;
+          while (cursor < pending.length && batch.length < MAX_BATCH_ITEMS) {
+            const nextText = pending[cursor]!;
+            const nextBytes = encoder.encode(nextText).length;
+            if (batchBytes + nextBytes > MAX_BATCH_BYTES) break;
+            batch.push(nextText);
+            batchBytes += nextBytes;
+            cursor += 1;
+          }
+
+          const res = await checkSpellingBatch(batch);
           if (cancelled || useAppStore.getState().lockStatus.locked) return;
           if (res && res.enabled !== false) {
-            setCachedSpellMarks(scope, text, res.marks);
+            for (let i = 0; i < batch.length; i += 1) {
+              setCachedSpellMarks(scope, batch[i]!, res.results[i] ?? []);
+            }
           }
         }
         if (cancelled || useAppStore.getState().lockStatus.locked) return;
@@ -1575,6 +1608,7 @@ export function BlockOutliner({
     spellDictionary,
     mountedSpellEntries,
     checkSpelling,
+    checkSpellingBatch,
     onSpellCountChange,
   ]);
 

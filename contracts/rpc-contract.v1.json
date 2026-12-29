@@ -6560,6 +6560,31 @@
       ],
       "type": "object"
     },
+    "SpellCheckBatchParams": {
+      "description": "`spell.checkBatch`: checks multiple block texts in one RPC call, sharing the compiled\ndictionaries, cached notebook vocabulary, and per-word lookup verdicts across all items.",
+      "properties": {
+        "languages": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "texts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "texts"
+      ],
+      "type": "object"
+    },
     "SpellCheckParams": {
       "properties": {
         "languages": {
@@ -8159,7 +8184,7 @@
       "type": "object"
     }
   },
-  "methodCount": 229,
+  "methodCount": 230,
   "methods": {
     "agents.delete": {
       "params": {
@@ -9535,6 +9560,14 @@
       },
       "result": {
         "$ref": "#/$defs/SpellCheckResult"
+      }
+    },
+    "spell.checkBatch": {
+      "params": {
+        "$ref": "#/$defs/SpellCheckBatchParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SpellCheckBatchResult"
       }
     },
     "spell.getConfig": {
@@ -21342,6 +21375,42 @@
       },
       "required": [
         "snippets"
+      ],
+      "type": "object"
+    },
+    "SpellCheckBatchResult": {
+      "description": "Batched spelling marks corresponding 1:1 with `SpellCheckBatchParams.texts`.",
+      "properties": {
+        "dictionaryWords": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "languages": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "results": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/SpellMarkDto"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "enabled",
+        "languages",
+        "results",
+        "dictionaryWords"
       ],
       "type": "object"
     },

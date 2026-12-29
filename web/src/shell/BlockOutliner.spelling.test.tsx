@@ -32,17 +32,19 @@ describe('BlockOutliner: a correction chosen in the spelling popover', () => {
     misspelled = /bląd/gi;
     useAppStore.setState({
       spellEnabled: true,
-      checkSpelling: vi.fn(async (text: string) => ({
+      checkSpellingBatch: vi.fn(async (texts: string[]) => ({
         enabled: true,
         languages: ['pl'],
         dictionaryWords: [],
-        marks: [
-          ...text.replace(HIDDEN, (c) => ' '.repeat(c.length)).matchAll(misspelled),
-        ].map((found) => ({
-          from: found.index,
-          to: found.index + found[0].length,
-          word: found[0],
-        })),
+        results: texts.map((text) =>
+          [...text.replace(HIDDEN, (c) => ' '.repeat(c.length)).matchAll(misspelled)].map(
+            (found) => ({
+              from: found.index,
+              to: found.index + found[0].length,
+              word: found[0],
+            }),
+          ),
+        ),
       })),
       suggestSpelling: vi.fn(async () => [RIGHT]),
       pushToast: vi.fn((toast: ToastItem) => {

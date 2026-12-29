@@ -1,7 +1,7 @@
 # Brulion Tauri v2 Shell & IPC Contract
 
 `src-tauri/` is Brulion's standalone Tauri v2 desktop (Linux, Windows, macOS) and Android shell.
-It delegates the full 229-method typed JSON-RPC and `ShellEvent` contract directly to the shared
+It delegates the full 230-method typed JSON-RPC and `ShellEvent` contract directly to the shared
 pure-Rust `brulion-app-shell` crate (`../rust/crates/brulion-app-shell`), layering native desktop
 and Android host capabilities beside it (OS filesystem `StdFs`, system clock, persisted
 `recentVaults` / `lastVault`, recursive filesystem watching, asset-protocol scoping, desktop tray,
@@ -339,7 +339,7 @@ and the `brulion-android` plugin).
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 
-All 229 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
+All 230 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
 `brulion-wasm`. Every text position exchanged over this JSON-RPC contract (offsets, cursors,
 columns, and ranges) is measured in **UTF-16 code units** (JavaScript string indices) of the string
 the web frontend holds; `brulion-app-shell` converts to and from internal UTF-8 byte offsets at the
@@ -1136,9 +1136,9 @@ Setting `BRULION_SPELL_BUNDLED_ONLY` to `1`, `true`, or `yes` (case-insensitive)
 uses it to verify that the packaged `en_US`/`pl_PL`/`de_DE` dictionaries alone underline
 misspellings (even when the binary lives in a folder containing Polish diacritics).
 
-`spell.check` only looks words up — each distinct word of the text once, against the dictionaries,
+`spell.check` and `spell.checkBatch` (up to 256 texts / 512 KiB per batch, sharing one `SpellChecker` and per-word lookup verdict map across all entries) only look words up — each distinct word once, against the dictionaries,
 the personal dictionary and the notebook's titles and tags (normalised once per index state,
-`SpellState::personal_words`) — and returns the marks without corrections. The corrections of one
+`SpellState::personal_words`, invalidated on index/dictionary/vault changes and cleared immediately on App Lock and encrypted-note locks) — and return the marks without corrections. The corrections of one
 word come from `spell.suggest` when the spelling popover opens (Hunspell's search costs about
 150 ms a word in a release build, 0.8 s in a debug one; computing it for every mark froze the app on
 notes with many unknown words). The shell remembers the answers per word and languages (256 words,

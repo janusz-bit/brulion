@@ -1734,6 +1734,63 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
   let mockSpellLangs: string[] = ['en', 'pl', 'de'];
   const mockSpellDict = new Set<string>();
   const mockSpellIgnored = new Set<string>();
+  const mockCheckSpellText = (
+    text: string,
+  ): Array<{ from: number; to: number; word: string }> => {
+    const known = new Set<string>([
+      'hello',
+      'world',
+      'brulion',
+      'note',
+      'notes',
+      'page',
+      'task',
+      'tasks',
+      'project',
+      'today',
+      'tomorrow',
+      'plan',
+      'kitchen',
+      'call',
+      'dentist',
+      'quick',
+      'brown',
+      'fox',
+      'the',
+      'and',
+      'for',
+      'with',
+      'this',
+      'that',
+      'from',
+      'have',
+      'notatka',
+      'zadanie',
+      'dziennik',
+      'strona',
+      'projekt',
+      'dziś',
+      'jutro',
+      'aufgabe',
+      'notiz',
+      'heute',
+      ...mockSpellDict,
+      ...mockSpellIgnored,
+    ]);
+    const marks: Array<{ from: number; to: number; word: string }> = [];
+    if (mockSpellEnabled && text) {
+      const re = /\b([A-Za-zÀ-ž]{3,})\b/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(text)) !== null) {
+        const word = m[1]!;
+        const lower = word.toLowerCase();
+        if (!known.has(lower) && /^[a-z]+$/i.test(word)) {
+          marks.push({ from: m.index, to: m.index + word.length, word });
+        }
+      }
+    }
+    return marks;
+  };
   let mockSavedSearches: Array<{
     id: string;
     name: string;
@@ -10249,30 +10306,40 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'spell.check': {
         const p = params as RpcParams<'spell.check'>;
-        const known = new Set<string>([
-          'hello', 'world', 'brulion', 'note', 'notes', 'page', 'task', 'tasks', 'project',
-          'today', 'tomorrow', 'plan', 'kitchen', 'call', 'dentist', 'quick', 'brown', 'fox',
-          'the', 'and', 'for', 'with', 'this', 'that', 'from', 'have', 'notatka', 'zadanie',
-          'dziennik', 'strona', 'projekt', 'dziś', 'jutro', 'aufgabe', 'notiz', 'heute',
-          ...mockSpellDict,
-          ...mockSpellIgnored,
-        ]);
-        const marks: Array<{ from: number; to: number; word: string }> = [];
-        if (mockSpellEnabled && p.text) {
-          const re = /\b([A-Za-zÀ-ž]{3,})\b/g;
-          let m: RegExpExecArray | null;
-          while ((m = re.exec(p.text)) !== null) {
-            const word = m[1]!;
-            const lower = word.toLowerCase();
-            if (!known.has(lower) && /^[a-z]+$/i.test(word)) {
-              marks.push({ from: m.index, to: m.index + word.length, word });
-            }
-          }
-        }
         return reply<'spell.check'>({
           enabled: mockSpellEnabled,
           languages: p.languages ?? mockSpellLangs,
-          marks,
+          marks: mockCheckSpellText(p.text),
+          dictionaryWords: Array.from(mockSpellDict),
+        });
+      }
+
+      case 'spell.checkBatch': {
+        const p = params as RpcParams<'spell.checkBatch'>;
+        if (!Array.isArray(p.texts)) {
+          throw new RpcCallError('Invalid RPC params: missing field `texts`', 'invalid_params');
+        }
+        if (p.texts.length > 256) {
+          throw new RpcCallError(
+            'Spellcheck batch exceeds maximum of 256 texts',
+            'invalid_params',
+          );
+        }
+        const encoder = new TextEncoder();
+        let totalBytes = 0;
+        for (const text of p.texts) {
+          totalBytes += encoder.encode(text).length;
+          if (totalBytes > 512 * 1024) {
+            throw new RpcCallError(
+              'Spellcheck batch exceeds maximum size of 524288 bytes',
+              'invalid_params',
+            );
+          }
+        }
+        return reply<'spell.checkBatch'>({
+          enabled: mockSpellEnabled,
+          languages: p.languages ?? mockSpellLangs,
+          results: p.texts.map((text) => mockCheckSpellText(text)),
           dictionaryWords: Array.from(mockSpellDict),
         });
       }

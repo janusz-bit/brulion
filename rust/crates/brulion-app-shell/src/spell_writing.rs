@@ -29,15 +29,20 @@ use brulion_writing::{
 use crate::protocol::{
     EditorBlockRefDto, EditorBlocksParams, EditorBlocksResult, EditorHeadingRefDto,
     EditorHeadingsParams, EditorHeadingsResult, EditorInputRuleParams, EditorInputRuleResult,
-    RpcError, SpellCheckParams, SpellCheckResult, SpellConfigResult, SpellDictionaryStatusDto,
-    SpellMarkDto, SpellSetConfigParams, SpellSuggestParams, SpellSuggestResult, UiLanguage,
-    WritingDiffChangeDto, WritingDiffParams, WritingDiffResult, WritingFinishResult,
-    WritingPresetDto, WritingPresetsResult, WritingRequestResult, WritingRunParams,
+    RpcError, SpellCheckBatchParams, SpellCheckBatchResult, SpellCheckParams, SpellCheckResult,
+    SpellConfigResult, SpellDictionaryStatusDto, SpellMarkDto, SpellSetConfigParams,
+    SpellSuggestParams, SpellSuggestResult, UiLanguage, WritingDiffChangeDto, WritingDiffParams,
+    WritingDiffResult, WritingFinishResult, WritingPresetDto, WritingPresetsResult,
+    WritingRequestResult, WritingRunParams,
 };
 use crate::utf16::{byte_to_utf16_offset, utf16_to_byte_offset};
 
 const DICTIONARY_REL_PATH: &str = ".brulion/dictionary.txt";
 const SUPPORTED_UI_SPELL_LANGUAGES: &[&str] = &["en", "pl", "de"];
+/// Maximum number of texts accepted in a single `spell.checkBatch` RPC.
+pub const MAX_SPELL_CHECK_BATCH_ITEMS: usize = 256;
+/// Maximum total UTF-8 bytes accepted across all texts in a single `spell.checkBatch` RPC.
+pub const MAX_SPELL_CHECK_BATCH_BYTES: usize = 512 * 1024;
 /// Corrections `spell.suggest` gives for one word (the popover shows them as 1–5).
 const MAX_SUGGESTIONS: usize = 5;
 /// Words whose corrections are remembered (per word and languages); the oldest go first.
@@ -155,6 +160,9 @@ pub struct SpellState {
     /// The personal dictionary and the notebook's titles and tags as one normalised list, for
     /// the index state and [`Self::generation`] it was built from.
     personal: Option<PersonalWords>,
+    /// Number of times [`Self::personal_words`] rebuilt the vocabulary list (for unit tests).
+    #[cfg(test)]
+    personal_builds: usize,
 }
 
 /// The words `spell.check` takes as right besides the dictionaries' — the personal dictionary
@@ -264,6 +272,8 @@ impl Default for SpellState {
             suggestions: SuggestionCache::default(),
             generation: 0,
             personal: None,
+            #[cfg(test)]
+            personal_builds: 0,
         }
     }
 }
@@ -287,6 +297,8 @@ impl SpellState {
             suggestions: SuggestionCache::default(),
             generation: 0,
             personal: None,
+            #[cfg(test)]
+            personal_builds: 0,
         };
 
         for dict in find_dictionaries(dictionary_dirs) {
@@ -503,6 +515,7 @@ impl SpellState {
 
     pub fn load_from_vault(&mut self, vault: &mut Vault, ui_language: UiLanguage) {
         self.forget_suggestions();
+        self.personal = None;
         if !self.languages_explicit {
             self.languages = default_languages_for_ui(ui_language);
         }
@@ -517,6 +530,15 @@ impl SpellState {
         self.personal = None;
         self.ignored.clear();
         self.dictionary.clear();
+    }
+
+    /// Drops cached notebook vocabulary, remembered suggestions, and session-ignored words when
+    /// App Lock or encrypted-note lock engages so words from encrypted notes never linger across
+    /// a lock boundary.
+    pub fn on_secrets_locked(&mut self) {
+        self.forget_suggestions();
+        self.personal = None;
+        self.ignored.clear();
     }
 
     /// Reads the personal dictionary (`.brulion/dictionary.txt`) of the open notebook again,
@@ -720,6 +742,10 @@ impl SpellState {
             .map(String::as_str)
             .collect();
         let list = WordList::new(&words);
+        #[cfg(test)]
+        {
+            self.personal_builds += 1;
+        }
         self.personal = Some(PersonalWords {
             index_serial: index.serial(),
             index_version: index.version(),
@@ -727,6 +753,28 @@ impl SpellState {
             list: list.clone(),
         });
         list
+    }
+
+    /// Builds one [`SpellChecker`] backed by `langs`, cached [`Self::personal_words`], and
+    /// session-ignored words, returning `None` when no real Hunspell dictionary is available.
+    fn build_checker(&mut self, langs: &[String], index: &VaultIndex) -> Option<SpellChecker> {
+        let backends: Vec<Box<dyn SpellBackend>> = self
+            .loaded_dictionaries(langs)
+            .into_iter()
+            .map(|dict| Box::new(HunspellBackend::new(dict)) as Box<dyn SpellBackend>)
+            .collect();
+
+        if backends.is_empty() {
+            return None;
+        }
+
+        let mut checker = SpellChecker::new();
+        checker.set_backends(backends);
+        // Treat vault page titles and tags as known notebook vocabulary in addition to personal words.
+        checker.set_personal_list(self.personal_words(index));
+        let ignored_refs: Vec<&str> = self.ignored.iter().map(String::as_str).collect();
+        checker.set_ignored_words(&ignored_refs);
+        Some(checker)
     }
 
     /// Check `params.text` using real Hunspell dictionaries (via `brulion_spell::SpellChecker`),
@@ -752,29 +800,15 @@ impl SpellState {
             };
         }
 
-        let backends: Vec<Box<dyn SpellBackend>> = self
-            .loaded_dictionaries(&langs)
-            .into_iter()
-            .map(|dict| Box::new(HunspellBackend::new(dict)) as Box<dyn SpellBackend>)
-            .collect();
-
-        // Without any real dictionary loaded for the requested languages, report zero marks.
-        if backends.is_empty() {
+        let Some(mut checker) = self.build_checker(&langs, index) else {
+            // Without any real dictionary loaded for the requested languages, report zero marks.
             return SpellCheckResult {
                 enabled,
                 languages: langs,
                 marks: Vec::new(),
                 dictionary_words: self.dictionary.clone(),
             };
-        }
-
-        let mut checker = SpellChecker::new();
-        checker.set_backends(backends);
-
-        // Treat vault page titles and tags as known notebook vocabulary in addition to personal words.
-        checker.set_personal_list(self.personal_words(index));
-        let ignored_refs: Vec<&str> = self.ignored.iter().map(String::as_str).collect();
-        checker.set_ignored_words(&ignored_refs);
+        };
 
         SpellCheckResult {
             enabled,
@@ -782,6 +816,70 @@ impl SpellState {
             marks: misspelling_marks(&params.text, &mut checker),
             dictionary_words: self.dictionary.clone(),
         }
+    }
+
+    /// Check a batch of texts in one call, constructing one [`SpellChecker`] and sharing
+    /// per-word lookup verdicts across all items in the batch.
+    pub fn check_batch(
+        &mut self,
+        params: &SpellCheckBatchParams,
+        index: &VaultIndex,
+    ) -> Result<SpellCheckBatchResult, RpcError> {
+        if params.texts.len() > MAX_SPELL_CHECK_BATCH_ITEMS {
+            return Err(RpcError::invalid_params(format!(
+                "Spellcheck batch exceeds maximum of {MAX_SPELL_CHECK_BATCH_ITEMS} texts"
+            )));
+        }
+        let total_bytes = params
+            .texts
+            .iter()
+            .try_fold(0usize, |acc, text| acc.checked_add(text.len()))
+            .unwrap_or(usize::MAX);
+        if total_bytes > MAX_SPELL_CHECK_BATCH_BYTES {
+            return Err(RpcError::invalid_params(format!(
+                "Spellcheck batch exceeds maximum size of {MAX_SPELL_CHECK_BATCH_BYTES} bytes"
+            )));
+        }
+
+        let langs = self.request_languages(params.languages.as_ref());
+        let enabled = self.is_enabled();
+        if !enabled || params.texts.is_empty() || params.texts.iter().all(|t| t.trim().is_empty()) {
+            return Ok(SpellCheckBatchResult {
+                enabled,
+                languages: langs,
+                results: vec![Vec::new(); params.texts.len()],
+                dictionary_words: self.dictionary.clone(),
+            });
+        }
+
+        let Some(mut checker) = self.build_checker(&langs, index) else {
+            return Ok(SpellCheckBatchResult {
+                enabled,
+                languages: langs,
+                results: vec![Vec::new(); params.texts.len()],
+                dictionary_words: self.dictionary.clone(),
+            });
+        };
+
+        let mut verdicts: HashMap<&str, bool> = HashMap::new();
+        let results = params
+            .texts
+            .iter()
+            .map(|text| {
+                if text.trim().is_empty() {
+                    Vec::new()
+                } else {
+                    misspelling_marks_with_verdicts(text, &mut checker, &mut verdicts)
+                }
+            })
+            .collect();
+
+        Ok(SpellCheckBatchResult {
+            enabled,
+            languages: langs,
+            results,
+            dictionary_words: self.dictionary.clone(),
+        })
     }
 
     /// Plans `spell.suggest`: a remembered answer, an empty one (spell checking off, no word worth
@@ -846,7 +944,17 @@ impl SpellState {
 /// The misspelled words of `text` as marks (UTF-16 offsets, lines joined by `\n`): each distinct
 /// word is decided once, however often it is written, and no corrections are computed.
 fn misspelling_marks(text: &str, checker: &mut SpellChecker) -> Vec<SpellMarkDto> {
-    let mut verdicts: HashMap<&str, bool> = HashMap::new();
+    let mut verdicts = HashMap::new();
+    misspelling_marks_with_verdicts(text, checker, &mut verdicts)
+}
+
+/// The misspelled words of `text` as marks (UTF-16 offsets, lines joined by `\n`), reusing
+/// per-word lookup `verdicts` across multiple texts in a batch.
+fn misspelling_marks_with_verdicts<'a>(
+    text: &'a str,
+    checker: &mut SpellChecker,
+    verdicts: &mut HashMap<&'a str, bool>,
+) -> Vec<SpellMarkDto> {
     let mut marks = Vec::new();
     let mut line_utf16_start = 0usize;
     for (line_start, line_str) in line_spans(text) {
@@ -2274,5 +2382,123 @@ note/S
         assert!(spell.is_dictionary_loaded("pl"));
         assert_eq!(spell.release_memory(), 0);
         assert!(spell.is_dictionary_loaded("pl"));
+    }
+
+    #[test]
+    fn personal_words_cache_avoids_rebuild_on_repeated_checks_and_invalidates_on_index_dict_vault_and_lock()
+     {
+        let fs = Arc::new(MemFs::new());
+        assert!(fs.create_dir_all("/vault"));
+        let mut vault = Vault::new("/vault", "", fs, Arc::new(SystemClock));
+        vault.open().expect("open vault");
+        let mut index = VaultIndex::new(brulion_notebook::dialect_config(vault.config()));
+        index.update("Zażółćalfa.md", "# Zażółćalfa\n\n- #gęślątag\n");
+
+        let mut spell = SpellState::default();
+        spell.insert_dictionary(polish_iso8859_2_hunspell());
+        spell.load_from_vault(&mut vault, UiLanguage::Pl);
+        assert_eq!(spell.personal_builds, 0);
+        assert!(spell.personal.is_none());
+
+        // First check builds `personal_words` once.
+        let r1 = spell
+            .check_batch(
+                &SpellCheckBatchParams {
+                    texts: vec![
+                        "Zażółćalfa gęślątag".to_owned(),
+                        "bląd Zażółćalfa".to_owned(),
+                    ],
+                    languages: Some(vec!["pl".to_owned()]),
+                },
+                &index,
+            )
+            .expect("first batch");
+        assert_eq!(spell.personal_builds, 1);
+        assert!(r1.results[0].is_empty());
+        assert_eq!(r1.results[1].len(), 1);
+        assert_eq!(r1.results[1][0].word, "bląd");
+
+        // Repeated checks on the unchanged index MUST NOT rebuild `personal_words`.
+        for _ in 0..5 {
+            let _ = spell
+                .check_batch(
+                    &SpellCheckBatchParams {
+                        texts: vec!["Zażółćalfa bląd".to_owned()],
+                        languages: Some(vec!["pl".to_owned()]),
+                    },
+                    &index,
+                )
+                .expect("repeat batch");
+        }
+        assert_eq!(
+            spell.personal_builds, 1,
+            "personal_words must stay cached across repeated checks"
+        );
+
+        // Index change (page/tag update) invalidates and rebuilds once.
+        index.remove("Zażółćalfa.md");
+        index.update("Źdźbłobeta.md", "# Źdźbłobeta\n\n- #jaźńtag\n");
+        let r2 = spell
+            .check_batch(
+                &SpellCheckBatchParams {
+                    texts: vec!["Zażółćalfa Źdźbłobeta jaźńtag".to_owned()],
+                    languages: Some(vec!["pl".to_owned()]),
+                },
+                &index,
+            )
+            .expect("post-rename batch");
+        assert_eq!(spell.personal_builds, 2);
+        assert_eq!(
+            r2.results[0]
+                .iter()
+                .map(|m| m.word.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Zażółćalfa"]
+        );
+
+        // Personal dictionary edit invalidates cache and rebuilds once.
+        spell.add_word(&mut vault, "Nowesłowo").expect("add_word");
+        let r3 = spell
+            .check_batch(
+                &SpellCheckBatchParams {
+                    texts: vec!["Nowesłowo".to_owned()],
+                    languages: Some(vec!["pl".to_owned()]),
+                },
+                &index,
+            )
+            .expect("post-addWord batch");
+        assert_eq!(spell.personal_builds, 3);
+        assert!(r3.results[0].is_empty());
+
+        // Populate ignored word + suggestions, then lock secrets -> cache, suggestions, and
+        // session-ignored words MUST be cleared immediately so nothing leaks across lock.
+        spell.ignore_word("sekretne").expect("ignore_word");
+        let _ = suggest(&mut spell, "bląd", Some(&["pl"]));
+        assert!(spell.personal.is_some());
+        assert!(spell.suggestions.len() > 0);
+        assert!(!spell.ignored.is_empty());
+
+        spell.on_secrets_locked();
+        assert!(spell.personal.is_none());
+        assert_eq!(spell.suggestions.len(), 0);
+        assert!(spell.ignored.is_empty());
+
+        // After unlock, next check rebuilds personal_words cleanly and no longer ignores `sekretne`.
+        let r4 = spell
+            .check_batch(
+                &SpellCheckBatchParams {
+                    texts: vec!["sekretne".to_owned()],
+                    languages: Some(vec!["pl".to_owned()]),
+                },
+                &index,
+            )
+            .expect("post-lock batch");
+        assert_eq!(spell.personal_builds, 4);
+        assert_eq!(r4.results[0].len(), 1);
+        assert_eq!(r4.results[0][0].word, "sekretne");
+
+        // Vault switch (`on_vault_closed` / `load_from_vault`) immediately drops `personal`.
+        spell.on_vault_closed();
+        assert!(spell.personal.is_none());
     }
 }

@@ -221,6 +221,7 @@ import {
   type EncryptionUnlockNoteResult,
   type ExtensionSummary,
   type ExternalCalendarEventDto,
+  type SpellCheckBatchResult,
   type SpellCheckResult,
   type SpellConfigResult,
   type SpellDictionaryStatusDto,
@@ -317,6 +318,7 @@ import {
   type HotkeyBindingDto,
   type ThemeMode,
   type TreeListResult,
+  type TreePageRef,
   type UiDensity,
   type UiLanguage,
   type UiLayoutPatch,
@@ -2114,6 +2116,10 @@ export interface AppState {
   loadSpellConfig: () => Promise<SpellConfigResult | null>;
   setSpellConfig: (patch: SpellSetConfigParams) => Promise<SpellConfigResult | null>;
   checkSpelling: (text: string, languages?: string[]) => Promise<SpellCheckResult | null>;
+  checkSpellingBatch: (
+    texts: string[],
+    languages?: string[],
+  ) => Promise<SpellCheckBatchResult | null>;
   /**
    * Up to five corrections of `word` (`spell.suggest`, in the spelling languages), for the
    * spelling popover; empty with spell checking off. Rejects when they could not be asked for.
@@ -2444,6 +2450,229 @@ const navGuard = createLatestWins();
 const drawingOpenGuard = createLatestWins();
 const calendarLoadGuard = createLatestWins();
 const derivedRefreshGuard = createLatestWins();
+const DERIVED_REFRESH_DEBOUNCE_MS = 180;
+
+interface PendingDerivedRefresh {
+  timer: ReturnType<typeof setTimeout>;
+  client: BrulionClient;
+  vaultPath: string;
+  pageId: string;
+  encryptionLockRevision: number;
+}
+
+let pendingDerivedRefresh: PendingDerivedRefresh | null = null;
+
+function cancelPendingDerivedRefresh(invalidateGuard = true): void {
+  if (pendingDerivedRefresh) {
+    clearTimeout(pendingDerivedRefresh.timer);
+    pendingDerivedRefresh = null;
+  }
+  if (invalidateGuard) {
+    derivedRefreshGuard.invalidate();
+  }
+}
+
+function areTreePageRefsEqual(a: readonly TreePageRef[], b: readonly TreePageRef[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (
+      x.id !== y.id ||
+      x.title !== y.title ||
+      x.folderId !== y.folderId ||
+      x.folderName !== y.folderName ||
+      Boolean(x.favorite) !== Boolean(y.favorite) ||
+      x.openTasks !== y.openTasks ||
+      x.overdueTasks !== y.overdueTasks ||
+      x.updatedAt !== y.updatedAt ||
+      Boolean(x.isJournal) !== Boolean(y.isJournal) ||
+      Boolean(x.encrypted) !== Boolean(y.encrypted)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function areTreeListsEqual(a: TreeListResult | null, b: TreeListResult | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (
+    a.totalPages !== b.totalPages ||
+    a.openTasks !== b.openTasks ||
+    a.overdueTasks !== b.overdueTasks ||
+    a.folders.length !== b.folders.length ||
+    !areTreePageRefsEqual(a.favorites, b.favorites) ||
+    !areTreePageRefsEqual(a.recent, b.recent)
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.folders.length; i += 1) {
+    const fa = a.folders[i]!;
+    const fb = b.folders[i]!;
+    if (
+      fa.id !== fb.id ||
+      fa.name !== fb.name ||
+      fa.systemKind !== fb.systemKind ||
+      fa.pageCount !== fb.pageCount ||
+      !areTreePageRefsEqual(fa.pages, fb.pages)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function areTagListsEqual(a: readonly TagEntry[], b: readonly TagEntry[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (
+      x.name !== y.name ||
+      x.count !== y.count ||
+      x.parent !== y.parent ||
+      x.pageIds.length !== y.pageIds.length
+    ) {
+      return false;
+    }
+    for (let j = 0; j < x.pageIds.length; j += 1) {
+      if (x.pageIds[j] !== y.pageIds[j]) return false;
+    }
+  }
+  return true;
+}
+
+async function executeDerivedRefresh(
+  client: BrulionClient,
+  expectedVaultPath: string,
+  targetPageId: string,
+  startEncryptionLockRevision: number,
+  includePageScoped: boolean,
+  get: () => AppState,
+  set: StoreSetter,
+): Promise<void> {
+  const derivedTicket = derivedRefreshGuard.begin();
+  const isStale = () =>
+    !derivedTicket.isCurrent() ||
+    get().client !== client ||
+    get().vaultPath !== expectedVaultPath ||
+    get().lockStatus.locked ||
+    get().encryptionLockRevision !== startEncryptionLockRevision;
+
+  if (isStale()) return;
+
+  const {
+    taskFilter,
+    taskListParams,
+    activeDestination,
+    activePageId,
+    inspectorTab,
+    journalDays,
+  } = get();
+  const todayIso = journalDays.find((d) => d.isToday)?.date;
+  const effectiveTaskParams: TasksListParams = {
+    ...taskListParams,
+    filter: taskFilter,
+  };
+  const shouldFetchGraph = activeDestination === 'graph' || inspectorTab === 'graph';
+  const fetchPageExtras =
+    includePageScoped && activeDestination === 'page' && activePageId === targetPageId;
+
+  const [tree, tasksRes, tagsRes, graphRes, dayCtxRes, pageExtras] = await Promise.all([
+    client.call('tree.list', {}).catch(() => null),
+    client.call('tasks.list', effectiveTaskParams).catch(() => null),
+    client.call('tags.list', {}).catch(() => null),
+    shouldFetchGraph ? client.call('graph.data', {}).catch(() => null) : Promise.resolve(null),
+    includePageScoped && activeDestination === 'journal'
+      ? client
+          .call('journal.dayContext', todayIso ? { date: todayIso } : {})
+          .catch(() => null)
+      : Promise.resolve(null),
+    fetchPageExtras
+      ? Promise.all([
+          client.call('page.backlinks', { pageId: targetPageId }).catch(() => null),
+          client.call('page.outline', { pageId: targetPageId }).catch(() => null),
+          client.call('page.richBlocks', { pageId: targetPageId }).catch(() => null),
+          client.call('stats.summary', { pageId: targetPageId }).catch(() => null),
+        ])
+      : Promise.resolve(null),
+  ]);
+
+  if (isStale()) return;
+
+  set((state) => ({
+    ...(tree && !areTreeListsEqual(state.tree, tree) ? { tree } : {}),
+    ...(tasksRes
+      ? {
+          taskSections: tasksRes.sections,
+          taskCounts: tasksRes.counts,
+          taskAvailableTags: tasksRes.availableTags ?? state.taskAvailableTags,
+          taskAvailablePages: tasksRes.availablePages ?? state.taskAvailablePages,
+        }
+      : {}),
+    ...(tagsRes && !areTagListsEqual(state.tags, tagsRes.tags) ? { tags: tagsRes.tags } : {}),
+    ...(graphRes ? { graph: graphRes } : {}),
+    ...(dayCtxRes ? { journalDayContext: dayCtxRes } : {}),
+    ...(pageExtras && state.activeDestination === 'page' && state.activePageId === targetPageId
+      ? {
+          ...(pageExtras[0] ? { activePageBacklinks: pageExtras[0] } : {}),
+          ...(pageExtras[1] ? { activePageOutline: pageExtras[1].items } : {}),
+          ...(pageExtras[2] ? { activePageRichBlocks: pageExtras[2] } : {}),
+          ...(pageExtras[3]
+            ? {
+                activePageStats: pageExtras[3].page ?? null,
+                vaultStats: pageExtras[3].vault ?? state.vaultStats,
+              }
+            : {}),
+        }
+      : {}),
+  }));
+
+  if (!isStale() && isAndroidTauri(get().platform) && !get().isDocsVault) {
+    await syncAndroidRemindersFromBackend(
+      client,
+      get().platform,
+      get().settings,
+      () => get().isDocsVault,
+    );
+  }
+}
+
+function scheduleDerivedRefresh(
+  client: BrulionClient,
+  expectedVaultPath: string,
+  pageId: string,
+  get: () => AppState,
+  set: StoreSetter,
+): void {
+  const startEncryptionLockRevision = get().encryptionLockRevision;
+  cancelPendingDerivedRefresh(true);
+  const timer = setTimeout(() => {
+    if (pendingDerivedRefresh?.timer === timer) {
+      pendingDerivedRefresh = null;
+    }
+    void executeDerivedRefresh(
+      client,
+      expectedVaultPath,
+      pageId,
+      startEncryptionLockRevision,
+      true,
+      get,
+      set,
+    );
+  }, DERIVED_REFRESH_DEBOUNCE_MS);
+  pendingDerivedRefresh = {
+    timer,
+    client,
+    vaultPath: expectedVaultPath,
+    pageId,
+    encryptionLockRevision: startEncryptionLockRevision,
+  };
+}
 const androidReminderSyncGuard = createLatestWins();
 let docsVaultTransitionInFlight = false;
 const canvasLoadGuard = createLatestWins();
@@ -2660,7 +2889,7 @@ function resetCoreRefreshCoordination(): void {
   pendingOwnEditorEvents = [];
   isCoreBehindCanvas = false;
   editorMutationGuard.invalidate();
-  derivedRefreshGuard.invalidate();
+  cancelPendingDerivedRefresh(true);
   androidReminderSyncGuard.invalidate();
 }
 
@@ -4003,6 +4232,7 @@ function followHabits(get: () => AppState): void {
 function followAppLock(get: () => AppState, set: StoreSetter, locked: boolean): void {
   const asked = askLock();
   if (locked) {
+    cancelPendingDerivedRefresh(true);
     textLocked();
     set((state) =>
       shownLockStatus(state, asked, { ...state.lockStatus, locked: true, keyringCount: 0 }),
@@ -4048,6 +4278,7 @@ async function showNotesLocked(
   const activeReadId = lockedId(before.activePage);
   const splitReadId = lockedId(before.splitPage);
   if (!pageId) encryptedTextUsedAt = null;
+  cancelPendingDerivedRefresh(true);
   textLocked(pageId);
   set((state) => {
     const lockStatus = answeredLock(state, asked, keys);
@@ -6214,6 +6445,30 @@ export const useAppStore = create<AppState>((set, get) => ({
         ? [...state.historyBack.slice(-19), prev]
         : state.historyBack;
 
+    if (!sameSpot) {
+      const pending = pendingDerivedRefresh;
+      cancelPendingDerivedRefresh(true);
+      if (
+        pending &&
+        pending.client === client &&
+        pending.vaultPath === state.vaultPath &&
+        !state.lockStatus.locked &&
+        pending.encryptionLockRevision === state.encryptionLockRevision
+      ) {
+        // Flush vault-level indexes (`tree`, `tasks`, `tags`) without issuing stale page-scoped
+        // RPCs (`page.backlinks`/`outline`/`richBlocks`/`stats`) for the page being left.
+        void executeDerivedRefresh(
+          pending.client,
+          pending.vaultPath,
+          pending.pageId,
+          pending.encryptionLockRevision,
+          false,
+          get,
+          set,
+        );
+      }
+    }
+
     let nextInspectorTab: InspectorTab = state.inspectorTab;
     if (state.inspectorTab !== 'stack') {
       if (target.destination === 'journal') {
@@ -7282,86 +7537,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       return res;
     }
 
-    // Refresh derived indexes (tree, tasks, tags, outline/backlinks/stats) with a generation guard
-    // WITHOUT re-fetching `page.read` or `journal.list` so rapid typing/Enter never rolls back
-    // authoritative blocks returned by `editor.command` or races `ownCommandsRef`.
-    const derivedTicket = derivedRefreshGuard.begin();
-    const {
-      taskFilter,
-      taskListParams,
-      activeDestination,
-      activePageId,
-      inspectorTab,
-      journalDays,
-    } = get();
-    const todayIso = journalDays.find((d) => d.isToday)?.date;
-    const effectiveTaskParams: TasksListParams = {
-      ...taskListParams,
-      filter: taskFilter,
-    };
-    const shouldFetchGraph = activeDestination === 'graph' || inspectorTab === 'graph';
-    const [tree, tasksRes, tagsRes, graphRes, dayCtxRes, pageExtras] = await Promise.all([
-      client.call('tree.list', {}).catch(() => null),
-      client.call('tasks.list', effectiveTaskParams).catch(() => null),
-      client.call('tags.list', {}).catch(() => null),
-      shouldFetchGraph ? client.call('graph.data', {}).catch(() => null) : Promise.resolve(null),
-      activeDestination === 'journal'
-        ? client
-            .call('journal.dayContext', todayIso ? { date: todayIso } : {})
-            .catch(() => null)
-        : Promise.resolve(null),
-      activeDestination === 'page' && activePageId === pageId
-        ? Promise.all([
-            client.call('page.backlinks', { pageId }).catch(() => null),
-            client.call('page.outline', { pageId }).catch(() => null),
-            client.call('page.richBlocks', { pageId }).catch(() => null),
-            client.call('stats.summary', { pageId }).catch(() => null),
-          ])
-        : Promise.resolve(null),
-    ]);
-    if (!derivedTicket.isCurrent() || get().vaultPath !== expectedVaultPath) {
-      return res;
-    }
-    set((state) => ({
-      ...(tree ? { tree } : {}),
-      ...(tasksRes
-        ? {
-            taskSections: tasksRes.sections,
-            taskCounts: tasksRes.counts,
-            taskAvailableTags: tasksRes.availableTags ?? state.taskAvailableTags,
-            taskAvailablePages: tasksRes.availablePages ?? state.taskAvailablePages,
-          }
-        : {}),
-      ...(tagsRes ? { tags: tagsRes.tags } : {}),
-      ...(graphRes ? { graph: graphRes } : {}),
-      ...(dayCtxRes ? { journalDayContext: dayCtxRes } : {}),
-      ...(pageExtras && state.activePageId === pageId
-        ? {
-            ...(pageExtras[0] ? { activePageBacklinks: pageExtras[0] } : {}),
-            ...(pageExtras[1] ? { activePageOutline: pageExtras[1].items } : {}),
-            ...(pageExtras[2] ? { activePageRichBlocks: pageExtras[2] } : {}),
-            ...(pageExtras[3]
-              ? {
-                  activePageStats: pageExtras[3].page ?? null,
-                  vaultStats: pageExtras[3].vault ?? state.vaultStats,
-                }
-              : {}),
-          }
-        : {}),
-    }));
-    if (
-      derivedTicket.isCurrent() &&
-      get().vaultPath === expectedVaultPath &&
-      isAndroidTauri(get().platform) &&
-      !get().isDocsVault
-    ) {
-      await syncAndroidRemindersFromBackend(
-        client,
-        get().platform,
-        get().settings,
-        () => get().isDocsVault,
-      );
-    }
+    // Coalesce/debounce derived index refreshes (`tree`, `tasks`, `tags`, outline/backlinks/stats)
+    // WITHOUT re-fetching `page.read` or `journal.list` so rapid typing/Enter bursts issue one
+    // derived refresh pass and never block `editor.command` or replace unchanged `tree`/`tags` refs.
+    scheduleDerivedRefresh(client, expectedVaultPath ?? '', pageId, get, set);
     return res;
   },
 
@@ -10714,7 +10893,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   lockVault: async () => {
     const { client } = get();
     if (!client) return;
+    cancelPendingDerivedRefresh(true);
     await flushActiveEditsBeforeLock();
+    cancelPendingDerivedRefresh(true);
     const asked = askLock();
     const res = await client.call('lock.lock', {});
     textLocked();
@@ -12230,6 +12411,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client || !spellEnabled || !text.trim()) return null;
     try {
       return await client.call('spell.check', { text, languages });
+    } catch {
+      return null;
+    }
+  },
+
+  checkSpellingBatch: async (texts, languages) => {
+    const { client, spellEnabled } = get();
+    if (!client || !spellEnabled || texts.length === 0) return null;
+    try {
+      return await client.call('spell.checkBatch', { texts, languages });
     } catch {
       return null;
     }

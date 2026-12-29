@@ -148,20 +148,20 @@ use crate::protocol::{
     RemindersSnoozeResult, ReplaceApplyParams, ReplacePreviewParams, ReplaceUndoParams,
     ResolvedOpenRef, RpcError, SearchDeleteParams, SearchQueryParams, SearchSaveParams,
     SettingsSetParams, ShellEvent, SnippetsDeleteParams, SnippetsSaveParams, SnippetsToggleParams,
-    SpellCheckParams, SpellSetConfigParams, SpellSuggestParams, SpellWordParams,
-    StatsSummaryParams, StatsSummaryResult, SyncStateKind, SyncStatus, TabIdParams, TabItem,
-    TableExportCsvParams, TableMutateParams, TableMutateResult, TabsOpenParams, TabsPinParams,
-    TabsState, TagsBlocksParams, TagsRenameParams, TagsRenameResult, TasksAddParams,
-    TasksDeleteQueryParams, TasksListParams, TasksSaveQueryParams, TasksTimeSummaryParams,
-    TasksToggleParams, TasksUpdateParams, TemplateCreatePageParams, TemplateCreatePageResult,
-    TemplateSaveFromPageParams, TemplateSaveFromPageResult, TemplatesInsertParams,
-    ThemeGetCssVariablesParams, ThemeMode, ThemeResponse, ThemesApplyParams, ThemesApplyResult,
-    ToastTone, TrashDeleteResult, TrashEmptyResult, TrashPathParams, TrashRestoreResult, UiDensity,
-    UiLanguage, UiLayoutPatch, UpcomingReminder, VaultChangeReason, VaultCloseResult,
-    VaultConfigPatch, VaultCreateParams, VaultDeleteParams, VaultDeleteResult, VaultDocsResult,
-    VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams, VimResetParams,
-    WidgetsApplyInboxParams, WidgetsSnapshotParams, WorkspacesSaveParams, WritingDiffParams,
-    WritingRunParams, normalize_background_check_minutes,
+    SpellCheckBatchParams, SpellCheckParams, SpellSetConfigParams, SpellSuggestParams,
+    SpellWordParams, StatsSummaryParams, StatsSummaryResult, SyncStateKind, SyncStatus,
+    TabIdParams, TabItem, TableExportCsvParams, TableMutateParams, TableMutateResult,
+    TabsOpenParams, TabsPinParams, TabsState, TagsBlocksParams, TagsRenameParams, TagsRenameResult,
+    TasksAddParams, TasksDeleteQueryParams, TasksListParams, TasksSaveQueryParams,
+    TasksTimeSummaryParams, TasksToggleParams, TasksUpdateParams, TemplateCreatePageParams,
+    TemplateCreatePageResult, TemplateSaveFromPageParams, TemplateSaveFromPageResult,
+    TemplatesInsertParams, ThemeGetCssVariablesParams, ThemeMode, ThemeResponse, ThemesApplyParams,
+    ThemesApplyResult, ToastTone, TrashDeleteResult, TrashEmptyResult, TrashPathParams,
+    TrashRestoreResult, UiDensity, UiLanguage, UiLayoutPatch, UpcomingReminder, VaultChangeReason,
+    VaultCloseResult, VaultConfigPatch, VaultCreateParams, VaultDeleteParams, VaultDeleteResult,
+    VaultDocsResult, VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams,
+    VimResetParams, WidgetsApplyInboxParams, WidgetsSnapshotParams, WorkspacesSaveParams,
+    WritingDiffParams, WritingRunParams, normalize_background_check_minutes,
 };
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::security::{
@@ -4304,6 +4304,15 @@ impl AppShell {
                 let p: SpellCheckParams = parse_params::<rpc_method::SpellCheck>(method, params)?;
                 let open = self.open.as_ref().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::SpellCheck>(method, self.spell.check_text(&p, &open.index))
+            }
+            "spell.checkBatch" => {
+                let p: SpellCheckBatchParams =
+                    parse_params::<rpc_method::SpellCheckBatch>(method, params)?;
+                let open = self.open.as_ref().ok_or_else(RpcError::vault_not_open)?;
+                reply::<rpc_method::SpellCheckBatch>(
+                    method,
+                    self.spell.check_batch(&p, &open.index)?,
+                )
             }
             "spell.suggest" => match self.plan_spell_suggest(params)? {
                 crate::SpellSuggestPlan::Ready(result) => {
@@ -9395,11 +9404,12 @@ impl AppShell {
         LockLockResult { locked }
     }
 
-    /// What no locked app keeps readable in memory: the pages of encrypted notes, and the notes'
-    /// texts for an undo of the last replace.
+    /// What no locked app keeps readable in memory: the pages of encrypted notes, the notes'
+    /// texts for an undo of the last replace, and cached spellcheck words/suggestions.
     fn drop_texts_behind_lock(&mut self) {
         self.drop_encrypted_sessions();
         self.replace_undo = None;
+        self.spell.on_secrets_locked();
     }
 
     fn lock_unlock(&mut self, params: &LockUnlockParams) -> LockUnlockResult {
@@ -9615,6 +9625,7 @@ impl AppShell {
                 self.sessions.remove(&norm);
             }
             self.vim_session.forget_text();
+            self.spell.on_secrets_locked();
             self.emit(ShellEvent::EncryptionLocked {
                 page_id: Some(norm),
                 time_over: false,
@@ -10314,6 +10325,7 @@ impl AppShell {
     /// (`held`, `SecurityState::windows_hold_secrets` before the lock).
     fn encrypted_notes_locked(&mut self, held: bool, by_hand: bool) {
         self.drop_encrypted_sessions();
+        self.spell.on_secrets_locked();
         if held {
             self.security.windows_told_of_lock(by_hand);
             self.vim_session.forget_text();
@@ -10335,6 +10347,7 @@ impl AppShell {
 
     fn encrypted_notes_time_over(&mut self) {
         self.vim_session.forget_text();
+        self.spell.on_secrets_locked();
         self.emit(ShellEvent::EncryptionLocked {
             page_id: None,
             time_over: true,
