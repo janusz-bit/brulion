@@ -658,63 +658,63 @@
   "appOperations": [
     {
       "name": "state",
-      "status": "gap",
-      "todo": "P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up",
-      "reason": "Returns constant placeholder values (view='extensions', dark=false, width=0, height=0, narrow=false, sidePanel=false, route={}) in src-tauri/src/extensions_vm.rs."
+      "status": "tested",
+      "test": "tests/desktop/extensions-brulion-app.test.mjs",
+      "match": "brulion.app.state"
     },
     {
       "name": "commands",
-      "status": "gap",
-      "todo": "P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up",
-      "reason": "Always returns an empty list in src-tauri/src/extensions_vm.rs."
+      "status": "tested",
+      "test": "tests/desktop/extensions-brulion-app.test.mjs",
+      "match": "brulion.app.commands"
     },
     {
       "name": "settings",
-      "status": "gap",
-      "todo": "P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up",
-      "reason": "Returns notebook settings from .brulion/config.json only; device settings such as theme are omitted."
+      "status": "tested",
+      "test": "tests/desktop/extensions-brulion-app.test.mjs",
+      "match": "brulion.app.settings"
     },
     {
       "name": "get",
-      "status": "gap",
-      "todo": "P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up",
-      "reason": "Reads notebook settings from .brulion/config.json only; device settings such as get('theme') fail as unknown."
+      "status": "tested",
+      "test": "tests/desktop/extensions-brulion-app.test.mjs",
+      "match": "brulion.app.get"
     },
     {
       "name": "set",
-      "status": "gap",
-      "todo": "P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up",
-      "reason": "Appends to unread app_calls and returns null without changing any setting."
+      "status": "tested",
+      "test": "tests/desktop/extensions-brulion-app.test.mjs",
+      "match": "brulion.app.set"
     },
     {
       "name": "navigate",
-      "status": "gap",
-      "todo": "P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up",
-      "reason": "Appends to unread app_calls and returns null without navigating."
+      "status": "tested",
+      "test": "tests/desktop/extensions-brulion-app.test.mjs",
+      "match": "brulion.app.navigate"
     },
     {
       "name": "open",
-      "status": "gap",
-      "todo": "P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up",
-      "reason": "Only returns open_page as a toast action button when res.toast is also non-empty; never navigates directly and drops the request when no message is returned."
+      "status": "tested",
+      "test": "tests/desktop/extensions-brulion-app.test.mjs",
+      "match": "brulion.app.open"
     },
     {
       "name": "back",
-      "status": "gap",
-      "todo": "P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up",
-      "reason": "Appends to unread app_calls and returns null without going back."
+      "status": "tested",
+      "test": "tests/desktop/extensions-brulion-app.test.mjs",
+      "match": "brulion.app.back"
     },
     {
       "name": "run",
-      "status": "gap",
-      "todo": "P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up",
-      "reason": "Appends to unread app_calls and returns null without running the palette command."
+      "status": "tested",
+      "test": "tests/desktop/extensions-brulion-app.test.mjs",
+      "match": "brulion.app.run"
     },
     {
       "name": "toast",
-      "status": "gap",
-      "todo": "P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up",
-      "reason": "Pushes into notices, so only the first notice displays with neutral tone and no button, and only when the command returned no message."
+      "status": "tested",
+      "test": "tests/desktop/extensions-brulion-app.test.mjs",
+      "match": "brulion.app.toast"
     }
   ],
   "events": [

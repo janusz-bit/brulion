@@ -142,6 +142,7 @@ function installNative(
   let id = 1;
   const invoke = vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => {
     if (cmd === 'plugin:event|listen') return id++;
+    if (cmd === 'ipc_report_ui_state') return undefined;
     if (cmd === 'ext_vm_list') {
       return { available: true, vmVersion: 'Luau', activeVaultPath: '/v', extensions: vm.extensions };
     }

@@ -12,23 +12,34 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use brulion_extensions::appapi::Contribution;
+use brulion_extensions::appapi::{
+    Contribution, notebook_setting, notebook_setting_change, notebook_setting_rows,
+    notebook_setting_value,
+};
 use brulion_extensions::builtin::builtin_extension;
 use brulion_extensions::notebookhost::{NotebookHost, Options as HostOptions};
+use brulion_extensions::themepage::is_theme_page;
 use brulion_extensions::viewtree::{
     self, CardPart, ChartKind, CheckState, Control, Line, LineContent, MenuItem, Target, TextSize,
     check_state_name, day_state_name, tone_name,
 };
-use brulion_extensions::{CommandInfo, Variant, VariantMap};
+use brulion_extensions::{CommandInfo, Variant, VariantExt, VariantMap, vtext};
 use brulion_host::Clock;
 use brulion_index::VaultIndex;
-use brulion_notebook::build_index;
+use brulion_markdown::types::NoteMode;
+use brulion_notebook::{build_index, vault_config_json};
+use brulion_periodic::{Period, is_usable_format};
+use brulion_qtjson::Value as QtJsonValue;
+use brulion_util::paths as vault_paths;
+use brulion_util::strings::utf16_len;
+use brulion_vault::config::{VaultConfig, apply_flashcards_config, is_usable_journal_format};
 use brulion_vault::{ChangeSource, Vault, VaultClock, VaultFs};
 use brulion_wasm_plugins::{
     WasmEngine, WasmInspectSummary, WasmLimits, WasmPlugin, WasmiEngine, WasmiModule,
     builtin_wasm_plugin, compile_module, inspect_wasm_compiled, is_wasm_plugin_folder,
     is_wasm_plugin_page, new_wasmi_engine, variant_to_json,
 };
+use jiff::civil::Time;
 use jiff::tz::TimeZone;
 use serde_json::{Value as JsonValue, json};
 
@@ -45,6 +56,482 @@ use crate::protocol::{
 };
 use crate::theme::theme_layer_css_variables;
 use crate::vault_ops::sync_vault_events;
+
+/// Returns `true` for any setting key that touches secrets, credentials, sync accounts, App Lock,
+/// encryption timeouts, AI keys/providers, remote control/IPC/MCP/ACP, outside links, or consent
+/// gates (`docs/THREAT_MODEL.md` & `docs/EXTENSIONS.md` "The app").
+///
+/// Extensions MUST NEVER read or mutate these keys via `brulion.app.{settings,get,set}`.
+pub fn is_restricted_app_setting(raw_key: &str) -> bool {
+    let norm: String = raw_key
+        .trim()
+        .chars()
+        .filter(|c| !matches!(c, '_' | '-' | '.' | '/' | ' '))
+        .flat_map(char::to_lowercase)
+        .collect();
+    if norm.is_empty() {
+        return false;
+    }
+    const EXACT: &[&str] = &[
+        // App Lock & encryption
+        "biometricunlock",
+        "screensecurity",
+        "backgroundlockminutes",
+        "encryptionkeytimeoutminutes",
+        "applock",
+        "applockpin",
+        "pin",
+        "pinhash",
+        "lock",
+        "lockpin",
+        "encryption",
+        "passphrase",
+        "recoverykey",
+        "encryptionkey",
+        "encryptionpassphrase",
+        "keyring",
+        "secret",
+        "secrets",
+        // AI keys & providers
+        "ai",
+        "aiprovider",
+        "aiapikey",
+        "apikey",
+        "aiendpoint",
+        "aibaseurl",
+        "aiurl",
+        "aikey",
+        "aitoken",
+        "aimodel",
+        "openaikey",
+        "anthropickey",
+        "geminikey",
+        "openrouterkey",
+        // Sync accounts, credentials & tokens
+        "sync",
+        "syncaccount",
+        "syncaccounts",
+        "syncurl",
+        "syncusername",
+        "syncpassword",
+        "synctoken",
+        "synckey",
+        "webdavurl",
+        "webdavusername",
+        "webdavpassword",
+        "nextcloud",
+        "nextcloudurl",
+        "nextcloudpassword",
+        "githubtoken",
+        "caldavurl",
+        "caldavusername",
+        "caldavpassword",
+        "syncthingapikey",
+        "syncthingurl",
+        "e2eepassphrase",
+        "e2eekey",
+        // Remote control, IPC, MCP, ACP & automation keys
+        "remotecontrol",
+        "ipcenabled",
+        "ipcsocket",
+        "ipctoken",
+        "mcp",
+        "mcpenabled",
+        "mcppassword",
+        "mcptoken",
+        "acp",
+        "acpenabled",
+        "acptoken",
+        "acphost",
+        "webhook",
+        "webhooks",
+        "automationkey",
+        "uripolicy",
+        // Trust / privacy consent boundaries
+        "followsoutsidelinks",
+        "webpicturesshown",
+        "restrictedmode",
+    ];
+    if EXACT.contains(&norm.as_str()) {
+        return true;
+    }
+    const PREFIXES: &[&str] = &[
+        "applock",
+        "biometric",
+        "encryptionkey",
+        "remotecontrol",
+        "syncaccount",
+        "syncpassword",
+        "synctoken",
+        "webdav",
+        "caldav",
+        "syncthing",
+        "e2ee",
+        "aiapi",
+        "apikey",
+        "githubtoken",
+        "automationkey",
+        "mcppassword",
+        "mcptoken",
+        "acptoken",
+    ];
+    PREFIXES.iter().any(|p| norm.starts_with(p))
+}
+
+fn qt_json_to_variant(val: &QtJsonValue) -> Variant {
+    match val {
+        QtJsonValue::Null | QtJsonValue::Undefined => Variant::Null,
+        QtJsonValue::Bool(b) => Variant::Bool(*b),
+        QtJsonValue::Integer(n) => Variant::Int(*n),
+        QtJsonValue::Double(d) => Variant::Double(*d),
+        QtJsonValue::String(s) => Variant::String(s.as_str().to_owned()),
+        QtJsonValue::Array(items) => Variant::List(items.iter().map(qt_json_to_variant).collect()),
+        QtJsonValue::Object(obj) => {
+            let mut map = VariantMap::new();
+            for (k, v) in obj.iter() {
+                map.insert(k.as_str().to_owned(), qt_json_to_variant(v));
+            }
+            Variant::Map(map)
+        }
+    }
+}
+
+/// Converts a [`VaultConfig`] into the `VariantMap` shape expected by
+/// `brulion_extensions::appapi::notebook_setting_value` and `notebook_setting_rows`.
+pub fn vault_config_variant_map(config: &VaultConfig) -> VariantMap {
+    let obj = vault_config_json(config);
+    let mut map = VariantMap::new();
+    for (k, v) in obj.iter() {
+        map.insert(k.as_str().to_owned(), qt_json_to_variant(v));
+    }
+    map
+}
+
+fn parse_hh_mm(raw: &str) -> Option<(i8, i8)> {
+    let (h, m) = raw.split_once(':')?;
+    if h.len() != 2 || m.len() != 2 {
+        return None;
+    }
+    if !h.bytes().all(|b| b.is_ascii_digit()) || !m.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let hh: i8 = h.parse().ok()?;
+    let mm: i8 = m.parse().ok()?;
+    if (0..=23).contains(&hh) && (0..=59).contains(&mm) {
+        Some((hh, mm))
+    } else {
+        None
+    }
+}
+
+fn apply_vault_config_patch_checked(
+    config: &mut VaultConfig,
+    patch: &VariantMap,
+) -> Result<(), String> {
+    let mut next = config.clone();
+    for (key, value) in patch {
+        match key.as_str() {
+            "journalsFolder" => next.journals_folder = vault_paths::normalize(&value.to_qstring()),
+            "journalFileFormat" => {
+                let raw = value.to_qstring();
+                let fmt = raw.trim();
+                if !is_usable_journal_format(fmt) {
+                    return Err(format!(
+                        "“journalFileFormat” must name a distinct file for every day (not “{fmt}”)"
+                    ));
+                }
+                next.journal_file_format = fmt.to_owned();
+            }
+            "newPagesFolder" => next.new_pages_folder = vault_paths::normalize(&value.to_qstring()),
+            "attachmentsFolder" => {
+                next.attachments_folder = vault_paths::normalize(&value.to_qstring());
+            }
+            "templatesFolder" => {
+                next.templates_folder = vault_paths::normalize(&value.to_qstring());
+            }
+            "journalTemplate" => {
+                next.journal_template = vault_paths::normalize(&value.to_qstring());
+            }
+            "weeklyFolder" => next.weekly_folder = vault_paths::normalize(&value.to_qstring()),
+            "weeklyFileFormat" => {
+                let raw = value.to_qstring();
+                let fmt = raw.trim();
+                if !is_usable_format(Period::Week, fmt) {
+                    return Err(format!(
+                        "“weeklyFileFormat” must name a distinct file for every week (not “{fmt}”)"
+                    ));
+                }
+                next.weekly_file_format = fmt.to_owned();
+            }
+            "weeklyTemplate" => next.weekly_template = vault_paths::normalize(&value.to_qstring()),
+            "monthlyFolder" => next.monthly_folder = vault_paths::normalize(&value.to_qstring()),
+            "monthlyFileFormat" => {
+                let raw = value.to_qstring();
+                let fmt = raw.trim();
+                if !is_usable_format(Period::Month, fmt) {
+                    return Err(format!(
+                        "“monthlyFileFormat” must name a distinct file for every month (not “{fmt}”)"
+                    ));
+                }
+                next.monthly_file_format = fmt.to_owned();
+            }
+            "monthlyTemplate" => {
+                next.monthly_template = vault_paths::normalize(&value.to_qstring());
+            }
+            "defaultReminderTime" => {
+                let raw = value.to_qstring();
+                let trimmed = raw.trim();
+                let Some((hh, mm)) = parse_hh_mm(trimmed) else {
+                    return Err(format!(
+                        "“defaultReminderTime” must be \"HH:mm\" (not “{trimmed}”)"
+                    ));
+                };
+                let time = Time::new(hh, mm, 0, 0).map_err(|e| e.to_string())?;
+                next.default_reminder_time = time;
+            }
+            "weekStartsOn" => {
+                let day = value.to_i64();
+                if !(1..=7).contains(&day) {
+                    return Err("“weekStartsOn” must be monday … sunday".to_owned());
+                }
+                next.week_starts_on = day as u8;
+            }
+            "journalMode" => match value.to_qstring().to_lowercase().as_str() {
+                "outline" => next.journal_mode = NoteMode::Outline,
+                "document" => next.journal_mode = NoteMode::Document,
+                other => {
+                    return Err(format!(
+                        "“journalMode” is outline or document (not “{other}”)"
+                    ));
+                }
+            },
+            "pageMode" => match value.to_qstring().to_lowercase().as_str() {
+                "outline" => next.page_mode = NoteMode::Outline,
+                "document" => next.page_mode = NoteMode::Document,
+                other => {
+                    return Err(format!("“pageMode” is outline or document (not “{other}”)"));
+                }
+            },
+            "flashcards" => {
+                let Variant::Map(fc_map) = value else {
+                    return Err("invalid flashcards setting value".to_owned());
+                };
+                if !apply_flashcards_config(&mut next.flashcards, fc_map) {
+                    return Err("invalid flashcards setting value".to_owned());
+                }
+            }
+            "themePage" => {
+                let path = vault_paths::normalize(&value.to_qstring());
+                if !path.is_empty() && !vault_paths::is_markdown(&path) {
+                    return Err(
+                        "“themePage” must be \"\" or the path of a theme page (a Markdown page tagged #theme)"
+                            .to_owned(),
+                    );
+                }
+                next.theme_page = path;
+            }
+            other => return Err(format!("unknown notebook setting “{other}”")),
+        }
+    }
+    *config = next;
+    Ok(())
+}
+
+/// Validates and persists a notebook setting (`.brulion/config.json`) if `key` is a known
+/// notebook setting (`brulion_extensions::appapi::notebook_setting`).
+///
+/// Returns:
+/// - `Ok(true)` when `key` is a notebook setting and was validated and persisted;
+/// - `Ok(false)` when `key` is not a notebook setting (caller may check device settings);
+/// - `Err(msg)` when validation or saving `.brulion/config.json` fails.
+pub fn validate_and_apply_notebook_setting(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    key: &str,
+    value: &Variant,
+) -> Result<bool, String> {
+    let Some(setting) = notebook_setting(key) else {
+        return Ok(false);
+    };
+    let normalized = match setting.kind {
+        "toggle" => match value {
+            Variant::Bool(b) => Variant::Bool(*b),
+            _ => return Err(format!("“{key}” is true or false")),
+        },
+        "choice" => match value {
+            Variant::String(s) if setting.options.contains(&s.as_str()) => {
+                Variant::String(s.clone())
+            }
+            _ => {
+                return Err(format!("“{key}” is one of {}", setting.options.join(", ")));
+            }
+        },
+        "path" => {
+            let Variant::String(raw) = value else {
+                return Err(format!(
+                    "“{key}” is a path in the notebook, from its root (\"\": the root)"
+                ));
+            };
+            let path = vault_paths::normalize(raw);
+            let has_parent = raw.split(['/', '\\']).any(|part| part == "..");
+            let has_abs = raw.starts_with('/')
+                || raw.starts_with('\\')
+                || (raw.len() >= 2 && raw.as_bytes()[1] == b':');
+            if raw.contains('\n')
+                || raw.contains('\r')
+                || utf16_len(raw) > 300
+                || has_parent
+                || has_abs
+                || (!path.is_empty() && vault_paths::is_ignored(&path))
+            {
+                return Err(format!(
+                    "“{key}” is a path in the notebook, from its root (\"\": the root)"
+                ));
+            }
+            if key == "themePage" && !path.is_empty() {
+                let valid_theme = index.note(&path).is_some_and(is_theme_page);
+                if !valid_theme {
+                    return Err(
+                        "“themePage” is \"\" or the path of a theme page (a page tagged #theme)"
+                            .to_owned(),
+                    );
+                }
+            }
+            Variant::String(path)
+        }
+        _ => {
+            let Variant::String(s) = value else {
+                return Err(format!(
+                    "“{key}” is one line of text (at most 200 characters)"
+                ));
+            };
+            if utf16_len(s) > 200 || s.contains('\n') || s.contains('\r') {
+                return Err(format!(
+                    "“{key}” is one line of text (at most 200 characters)"
+                ));
+            }
+            Variant::String(s.clone())
+        }
+    };
+
+    let patch = notebook_setting_change(setting, &normalized);
+    let mut cfg = vault.config().clone();
+    apply_vault_config_patch_checked(&mut cfg, &patch)?;
+    if !vault.save_config(&cfg) {
+        let err = vault.error_string().to_owned();
+        return Err(if err.is_empty() {
+            format!("failed to save notebook setting “{key}”")
+        } else {
+            err
+        });
+    }
+    Ok(true)
+}
+
+/// Serves `brulion.app` operations for the shell's WASM view sandbox (`render_wasm_view`),
+/// where there is no live desktop window controller attached.
+///
+/// Notebook settings (`settings`, `get`, and `set` when `allow_app_writes` is true) are genuinely
+/// read and persisted to `.brulion/config.json`; restricted/sensitive settings are explicitly
+/// refused; and any window/device operation unavailable in this host returns an explicit error
+/// naming the operation rather than silently succeeding.
+#[allow(clippy::too_many_arguments)]
+pub fn handle_overlay_app_operation(
+    vault: &Rc<RefCell<Vault>>,
+    index: &Rc<RefCell<VaultIndex>>,
+    lang_code: &str,
+    extension_id: &str,
+    view_id: &str,
+    allow_app_writes: bool,
+    config_mutated: &Rc<RefCell<bool>>,
+    operation: &str,
+    args: &VariantMap,
+) -> Result<Variant, String> {
+    match operation {
+        "state" => {
+            let platform = if cfg!(target_arch = "wasm32") {
+                "wasm"
+            } else {
+                std::env::consts::OS
+            };
+            let mut route = VariantMap::new();
+            route.insert("view".into(), vtext("extension"));
+            route.insert("extension".into(), vtext(extension_id));
+            route.insert("name".into(), vtext(view_id));
+
+            let mut state = VariantMap::new();
+            state.insert("view".into(), vtext("extension"));
+            state.insert("route".into(), Variant::Map(route));
+            state.insert("platform".into(), vtext(platform));
+            state.insert(
+                "touch".into(),
+                Variant::Bool(cfg!(any(target_os = "android", target_os = "ios"))),
+            );
+            state.insert("narrow".into(), Variant::Bool(false));
+            state.insert("dark".into(), Variant::Bool(false));
+            state.insert("width".into(), Variant::Int(0));
+            state.insert("height".into(), Variant::Int(0));
+            state.insert("sidePanel".into(), Variant::Bool(false));
+            state.insert("language".into(), vtext(lang_code));
+            state.insert("version".into(), vtext(env!("CARGO_PKG_VERSION")));
+            Ok(Variant::Map(state))
+        }
+        "settings" => {
+            let cfg = vault_config_variant_map(vault.borrow().config());
+            Ok(Variant::List(notebook_setting_rows(&cfg)))
+        }
+        "get" => {
+            let key = args.get("key").map(Variant::to_qstring).unwrap_or_default();
+            if is_restricted_app_setting(&key) {
+                return Err(format!(
+                    "setting “{key}” is restricted and cannot be accessed by extensions"
+                ));
+            }
+            let cfg = vault_config_variant_map(vault.borrow().config());
+            match notebook_setting(&key) {
+                Some(setting) => Ok(notebook_setting_value(setting, &cfg)),
+                None => Err(format!(
+                    "setting “{key}” is not available in this host (only notebook settings can be read here)"
+                )),
+            }
+        }
+        "set" => {
+            let key = args.get("key").map(Variant::to_qstring).unwrap_or_default();
+            if is_restricted_app_setting(&key) {
+                return Err(format!(
+                    "setting “{key}” is restricted and cannot be changed by extensions"
+                ));
+            }
+            if !allow_app_writes {
+                return Err(
+                    "brulion.app.set is not permitted during read-only view rendering or without the `app` permission"
+                        .to_owned(),
+                );
+            }
+            let value = args.get("value").cloned().unwrap_or(Variant::Null);
+            let applied = validate_and_apply_notebook_setting(
+                &mut vault.borrow_mut(),
+                &index.borrow(),
+                &key,
+                &value,
+            )?;
+            if applied {
+                let md_cfg = brulion_notebook::dialect_config(vault.borrow().config());
+                index.borrow_mut().set_config(md_cfg);
+                *config_mutated.borrow_mut() = true;
+                Ok(Variant::Null)
+            } else {
+                Err(format!(
+                    "setting “{key}” is not available in this host (only notebook settings can be changed here)"
+                ))
+            }
+        }
+        "commands" | "navigate" | "open" | "back" | "run" | "toast" => Err(format!(
+            "brulion.app.{operation} is not supported in this host environment"
+        )),
+        other => Err(format!("unsupported brulion.app operation “{other}”")),
+    }
+}
 
 /// The longest label (or extension title) the palette and the navigation show of an extension, in
 /// characters: as a label of `brulion.app.contribute`.
@@ -793,7 +1280,9 @@ impl ExtensionRuntimeState {
             .map(str::trim)
             .filter(|a| !a.is_empty());
         let has_write_permission = permissions.iter().any(|p| p == "write");
+        let has_app_permission = permissions.iter().any(|p| p == "app");
         let allow_writes = requested_action.is_some() && has_write_permission;
+        let allow_app_writes = requested_action.is_some() && has_app_permission;
 
         let rc_vault = Rc::new(RefCell::new(host_vault));
         let rc_index = Rc::new(RefCell::new(host_index));
@@ -812,10 +1301,19 @@ impl ExtensionRuntimeState {
         )));
         let logs: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
         let written_paths: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let config_mutated: Rc<RefCell<bool>> = Rc::new(RefCell::new(false));
+        let active_view_id: Rc<RefCell<String>> = Rc::new(RefCell::new(
+            params.view_id.clone().unwrap_or_else(|| "main".to_string()),
+        ));
         {
             let logs_ref = logs.clone();
             let written_ref = written_paths.clone();
             let app_lang = lang_code.to_string();
+            let app_vault = Rc::clone(&rc_vault);
+            let app_index = Rc::clone(&rc_index);
+            let app_ext_id = resolved_id.clone();
+            let app_view_id = Rc::clone(&active_view_id);
+            let app_cfg_mutated = Rc::clone(&config_mutated);
             let mut host_mut = host.borrow_mut();
             host_mut.on_log = Some(Box::new(move |_, msg| {
                 logs_ref.borrow_mut().push(msg.to_string());
@@ -823,29 +1321,20 @@ impl ExtensionRuntimeState {
             host_mut.on_written = Some(Box::new(move |_, path| {
                 written_ref.borrow_mut().push(path.to_string());
             }));
-            // Provide a non-failing read-only app bridge when `dry_run == false` so plugins
-            // invoking `brulion.app.state()` / `commands()` during an action do not error out.
-            if allow_writes {
-                host_mut.on_app = Some(Box::new(move |_, operation, _args| match operation {
-                    "state" => {
-                        let mut state = VariantMap::new();
-                        state.insert("view".into(), Variant::String(String::new()));
-                        state.insert("route".into(), Variant::Map(VariantMap::new()));
-                        state.insert("platform".into(), Variant::String("app".to_string()));
-                        state.insert("touch".into(), Variant::Bool(false));
-                        state.insert("narrow".into(), Variant::Bool(false));
-                        state.insert("dark".into(), Variant::Bool(false));
-                        state.insert("width".into(), Variant::Int(0));
-                        state.insert("height".into(), Variant::Int(0));
-                        state.insert("sidePanel".into(), Variant::Bool(false));
-                        state.insert("language".into(), Variant::String(app_lang.clone()));
-                        state.insert("version".into(), Variant::String(String::new()));
-                        Ok(Variant::Map(state))
-                    }
-                    "commands" | "settings" => Ok(Variant::List(Vec::new())),
-                    _ => Ok(Variant::Null),
-                }));
-            }
+            host_mut.on_app = Some(Box::new(move |_, operation, args| {
+                let current_view = app_view_id.borrow().clone();
+                handle_overlay_app_operation(
+                    &app_vault,
+                    &app_index,
+                    &app_lang,
+                    &app_ext_id,
+                    &current_view,
+                    allow_app_writes,
+                    &app_cfg_mutated,
+                    operation,
+                    args,
+                )
+            }));
         }
 
         let engine = WasmEngine::new();
@@ -891,6 +1380,7 @@ impl ExtensionRuntimeState {
             })
             .or_else(|| declared_views.first().map(|v| v.name.clone()))
             .unwrap_or_else(|| "main".to_string());
+        *active_view_id.borrow_mut() = chosen_view.clone();
 
         let mut payload_map = json_to_variant_map_opt(params.payload.as_ref());
         let mut action_message = String::new();
@@ -915,8 +1405,15 @@ impl ExtensionRuntimeState {
         let render_res = engine.render(&resolved_id, &chosen_view, &payload_map);
 
         // Sync vault mutations produced by an authorized action into the active Vault & Index.
-        // Pure read-only renders (`!allow_writes`) NEVER mutate the vault.
+        // Pure read-only renders (`!allow_writes && !allow_app_writes`) NEVER mutate the vault.
         let mut mutated = false;
+        if *config_mutated.borrow() && allow_app_writes {
+            let updated_cfg = rc_vault.borrow().config().clone();
+            if vault.save_config(&updated_cfg) {
+                index.set_config(brulion_notebook::dialect_config(&updated_cfg));
+                mutated = true;
+            }
+        }
         if allow_writes {
             let mut seen = std::collections::HashSet::new();
             for path in written_paths.borrow().iter() {
@@ -929,9 +1426,9 @@ impl ExtensionRuntimeState {
                     mutated = true;
                 }
             }
-            if mutated {
-                sync_vault_events(vault, index);
-            }
+        }
+        if mutated {
+            sync_vault_events(vault, index);
         }
 
         let captured_logs = logs.borrow().clone();
@@ -1707,6 +2204,211 @@ mod tests {
                     "static builtin_extension_views drifted from live WASM manifest for `{id}` ({lang:?})"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn overlay_app_handler_serves_notebook_settings_and_errors_on_unsupported_ops() {
+        use brulion_extensions::appapi::app_operations;
+
+        let fs = Arc::new(MemFs::new());
+        fs.mkdir_p("/vault");
+        let clock: Arc<dyn Clock> = Arc::new(FixedClock::new(
+            civil::date(2026, 12, 13).at(10, 0, 0, 0),
+            1_797_156_000_000,
+        ));
+        let mut vault = Vault::new(
+            "/vault",
+            "/vault/.brulion/state",
+            Arc::clone(&fs) as Arc<dyn VaultFs>,
+            Arc::new(OverlayVaultClock {
+                clock,
+                time_zone: TimeZone::UTC,
+            }),
+        );
+        vault.open().expect("open vault");
+        let index = build_index(&mut vault);
+        let rc_vault = Rc::new(RefCell::new(vault));
+        let rc_index = Rc::new(RefCell::new(index));
+        let cfg_mutated = Rc::new(RefCell::new(false));
+
+        // Every operation the engine knows is either genuinely served or returns an explicit error.
+        for &op in app_operations() {
+            let mut args = VariantMap::new();
+            match op {
+                "get" => {
+                    args.insert("key".into(), vtext("weekStartsOn"));
+                }
+                "set" => {
+                    args.insert("key".into(), vtext("weekStartsOn"));
+                    args.insert("value".into(), vtext("sunday"));
+                }
+                "navigate" => {
+                    args.insert("route".into(), vtext("calendar"));
+                }
+                "open" => {
+                    args.insert("page".into(), vtext("Żółw"));
+                }
+                "run" => {
+                    args.insert("id".into(), vtext("go.tasks"));
+                }
+                "toast" => {
+                    args.insert("text".into(), vtext("Cześć"));
+                }
+                _ => {}
+            }
+            let res = handle_overlay_app_operation(
+                &rc_vault,
+                &rc_index,
+                "pl",
+                "nawyki",
+                "month",
+                true,
+                &cfg_mutated,
+                op,
+                &args,
+            );
+            match op {
+                "state" => {
+                    let map = res.expect("state ok").to_map();
+                    assert_eq!(map["view"].to_qstring(), "extension");
+                    assert_eq!(map["language"].to_qstring(), "pl");
+                    assert!(!map["version"].to_qstring().is_empty());
+                }
+                "settings" => {
+                    let list = res.expect("settings ok").to_list();
+                    assert!(
+                        list.iter()
+                            .any(|item| item.get("key").to_qstring() == "weekStartsOn"),
+                        "expected notebook settings in overlay"
+                    );
+                }
+                "get" => {
+                    assert_eq!(res.expect("get ok").to_qstring(), "monday");
+                }
+                "set" => {
+                    assert!(res.is_ok(), "notebook set failed: {res:?}");
+                    assert!(*cfg_mutated.borrow());
+                    assert_eq!(rc_vault.borrow().config().week_starts_on, 7);
+                }
+                "commands" | "navigate" | "open" | "back" | "run" | "toast" => {
+                    let err = res.expect_err(&format!("{op} must error in overlay host"));
+                    assert!(
+                        err.contains(op),
+                        "error for unsupported `{op}` must name the operation: {err}"
+                    );
+                }
+                other => panic!("unexpected op {other}"),
+            }
+        }
+
+        // Polish notebook folder path persists cleanly.
+        let mut pol_args = VariantMap::new();
+        pol_args.insert("key".into(), vtext("journalsFolder"));
+        pol_args.insert("value".into(), vtext("Żółw/Dziennik"));
+        handle_overlay_app_operation(
+            &rc_vault,
+            &rc_index,
+            "pl",
+            "nawyki",
+            "month",
+            true,
+            &cfg_mutated,
+            "set",
+            &pol_args,
+        )
+        .expect("Polish journalsFolder persists");
+        assert_eq!(rc_vault.borrow().config().journals_folder, "Żółw/Dziennik");
+
+        // Read-only render (`allow_app_writes == false`) refuses `set`.
+        let ro = handle_overlay_app_operation(
+            &rc_vault,
+            &rc_index,
+            "pl",
+            "nawyki",
+            "month",
+            false,
+            &cfg_mutated,
+            "set",
+            &pol_args,
+        );
+        assert!(ro.is_err(), "read-only set must be refused");
+
+        // Restricted/sensitive settings and device-only settings are refused.
+        for key in [
+            "biometricUnlock",
+            "screenSecurity",
+            "backgroundLockMinutes",
+            "encryptionKeyTimeoutMinutes",
+            "aiApiKey",
+            "syncPassword",
+            "remoteControl",
+            "followsOutsideLinks",
+            "webPicturesShown",
+            "restrictedMode",
+            "theme",
+        ] {
+            let mut a = VariantMap::new();
+            a.insert("key".into(), vtext(key));
+            a.insert("value".into(), vtext("light"));
+            assert!(
+                handle_overlay_app_operation(
+                    &rc_vault,
+                    &rc_index,
+                    "pl",
+                    "nawyki",
+                    "month",
+                    true,
+                    &cfg_mutated,
+                    "get",
+                    &a,
+                )
+                .is_err(),
+                "get({key}) must error in overlay host"
+            );
+            assert!(
+                handle_overlay_app_operation(
+                    &rc_vault,
+                    &rc_index,
+                    "pl",
+                    "nawyki",
+                    "month",
+                    true,
+                    &cfg_mutated,
+                    "set",
+                    &a,
+                )
+                .is_err(),
+                "set({key}) must error in overlay host"
+            );
+        }
+
+        // Invalid notebook setting values are rejected cleanly.
+        for (key, bad_val) in [
+            ("weekStartsOn", vtext("funday")),
+            ("journalFileFormat", vtext("static")),
+            ("defaultReminderTime", vtext("99:99")),
+            ("journalsFolder", vtext("../outside")),
+            ("themePage", vtext("NoSuchTheme.md")),
+        ] {
+            let mut a = VariantMap::new();
+            a.insert("key".into(), vtext(key));
+            a.insert("value".into(), bad_val);
+            assert!(
+                handle_overlay_app_operation(
+                    &rc_vault,
+                    &rc_index,
+                    "pl",
+                    "nawyki",
+                    "month",
+                    true,
+                    &cfg_mutated,
+                    "set",
+                    &a,
+                )
+                .is_err(),
+                "invalid value for `{key}` must be rejected"
+            );
         }
     }
 }

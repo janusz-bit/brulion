@@ -47,7 +47,8 @@ use brulion_app_shell::{
     palette_commands, search_gym_exercises,
 };
 use brulion_extensions::appapi::{
-    Contribution, notebook_setting, notebook_setting_rows, notebook_setting_value,
+    Contribution, normalized_theme_color, notebook_setting, notebook_setting_change,
+    notebook_setting_rows, notebook_setting_value, notebook_settings,
 };
 use brulion_extensions::builtin::{builtin_extensions, builtin_for};
 use brulion_extensions::events::{ChangeBatch, Origin};
@@ -58,6 +59,7 @@ use brulion_extensions::pageextension::{
     PageExtension, extension_code, extension_id, is_extension_page, read_page_extension,
 };
 use brulion_extensions::reactions::{Hook, Reactions, Step, Turn, page_event};
+use brulion_extensions::themepage::is_theme_page;
 use brulion_extensions::viewtree::{
     self, CardPart, ChartKind, CheckState, Control, Line, LineContent, MenuItem, Target, TextSize,
     check_state_name, day_state_name, parse_view, tone_name,
@@ -68,15 +70,22 @@ use brulion_extensions::{
 };
 use brulion_index::resolve::NameTable;
 use brulion_index::{Links, SharedPath, VaultIndex, reads_text};
-use brulion_notebook::{dialect_config, index_file};
+use brulion_markdown::types::NoteMode;
+use brulion_notebook::{dialect_config, index_file, vault_config_json};
 use brulion_qtjson::{Object as StoreObject, Value as StoreValue};
 use brulion_text::fold_key;
 use brulion_util::paths as vault_paths;
+use brulion_util::strings::utf16_len;
+use brulion_vault::config::{
+    VAULT_CONFIG_PATH, VaultConfig, apply_flashcards_config, is_usable_journal_format,
+    parse_vault_config,
+};
 use brulion_vault::{StdFs, SystemClock, Vault, VaultClock, VaultEvent, VaultFs};
 use brulion_wasm_plugins::{
     MAX_WASM_BYTES, WasmEngine, WasmLimits, WasmPayloadSource, WasmPlugin, builtin_wasm_plugin,
     is_wasm_plugin_page, read_wasm_plugin_page, wasm_plugin_hash,
 };
+use jiff::civil::Time;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -85,6 +94,11 @@ use tokio::sync::oneshot;
 use crate::ai::effective_model_for;
 use crate::backend::AppBackend;
 use crate::extensions_ai::{AiTicket, MODEL_TIME, model_answer, refusal};
+use crate::ipc_server::{
+    IpcRuntime, ParsedNavigate, app_dispatch_back, app_dispatch_backend_rpc, app_dispatch_navigate,
+    app_dispatch_open, app_dispatch_run_command, app_dispatch_toast, collect_palette_commands,
+    parse_ipc_image_command, parse_navigate_params, resolve_command_id,
+};
 use crate::local_ai::{ModelKind, models_dir_for, resolve_local_model};
 use crate::paths::{AiProviderKind, PersistedAiConfig, normalize_root_str, validate_root};
 use crate::reactions::{
@@ -652,6 +666,8 @@ pub struct ExtActionResultDto {
     pub question: Option<ExtSuspendedQuestionDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(skip)]
+    pub(crate) app_actions: Vec<PendingAppAction>,
 }
 
 /// Result of `ext_vm_run_command`.
@@ -676,6 +692,8 @@ pub struct ExtCommandResultDto {
     pub question: Option<ExtSuspendedQuestionDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(skip)]
+    pub(crate) app_actions: Vec<PendingAppAction>,
 }
 
 /// Result of `ext_vm_eval_console`.
@@ -691,6 +709,8 @@ pub struct ExtConsoleResultDto {
     pub mutated_paths: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(skip)]
+    pub(crate) app_actions: Vec<PendingAppAction>,
 }
 
 /// Result of `ext_vm_eval_macro` (evaluates `{{ext:id/name args}}` inside the live Luau/WASM VM).
@@ -1565,6 +1585,1425 @@ fn resolve_view_id(ext_id: &str, requested: Option<&str>, views: &[ViewInfo]) ->
 }
 
 // ---------------------------------------------------------------------------
+// Live `brulion.app` host bridge (state, commands, settings, UI actions)
+// ---------------------------------------------------------------------------
+
+/// A UI-moving or deferred `brulion.app` action queued while an extension call runs and executed
+/// once the call returns (`docs/EXTENSIONS.md` "The app").
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum PendingAppAction {
+    Navigate {
+        parsed: Box<ParsedNavigate>,
+        raw_params: JsonValue,
+    },
+    Open {
+        page: String,
+        line: Option<i64>,
+        side: bool,
+    },
+    Back,
+    Run {
+        raw_id: String,
+    },
+    Toast {
+        extension: String,
+        text: String,
+        tone: Option<String>,
+        button: Option<(String, String)>,
+    },
+    ToggleBuiltin {
+        id: String,
+        enabled: bool,
+    },
+}
+
+#[derive(Debug)]
+enum DeviceSettingOutcome {
+    NotFound,
+    Applied,
+    Deferred(PendingAppAction),
+}
+
+trait AppHostBridge: Send + Sync {
+    fn app_state(&self, locale: &str) -> Result<VariantMap, String>;
+    fn app_commands(&self) -> Result<Vec<VariantMap>, String>;
+    fn app_device_settings(&self) -> Result<Vec<Variant>, String>;
+    fn app_get_device_setting(&self, key: &str) -> Result<Option<Variant>, String>;
+    fn app_set_device_setting(
+        &self,
+        key: &str,
+        value: &Variant,
+    ) -> Result<DeviceSettingOutcome, String>;
+    fn apply_app_actions(&self, actions: Vec<PendingAppAction>) -> Result<(), String>;
+}
+
+struct TauriAppHostBridge<R: Runtime>(AppHandle<R>);
+
+fn is_restricted_app_setting(raw_key: &str) -> bool {
+    let norm: String = raw_key
+        .trim()
+        .chars()
+        .filter(|c| !matches!(c, '_' | '-' | '.' | '/' | ' '))
+        .flat_map(char::to_lowercase)
+        .collect();
+    if norm.is_empty() {
+        return false;
+    }
+    const EXACT: &[&str] = &[
+        "biometricunlock",
+        "screensecurity",
+        "backgroundlockminutes",
+        "encryptionkeytimeoutminutes",
+        "applock",
+        "applockpin",
+        "pin",
+        "pinhash",
+        "lock",
+        "lockpin",
+        "encryption",
+        "passphrase",
+        "recoverykey",
+        "encryptionkey",
+        "encryptionpassphrase",
+        "keyring",
+        "secret",
+        "secrets",
+        "ai",
+        "aiprovider",
+        "aiapikey",
+        "apikey",
+        "aiendpoint",
+        "aibaseurl",
+        "aiurl",
+        "aikey",
+        "aitoken",
+        "aimodel",
+        "openaikey",
+        "anthropickey",
+        "geminikey",
+        "openrouterkey",
+        "sync",
+        "syncaccount",
+        "syncaccounts",
+        "syncurl",
+        "syncusername",
+        "syncpassword",
+        "synctoken",
+        "synckey",
+        "webdavurl",
+        "webdavusername",
+        "webdavpassword",
+        "nextcloud",
+        "nextcloudurl",
+        "nextcloudpassword",
+        "githubtoken",
+        "caldavurl",
+        "caldavusername",
+        "caldavpassword",
+        "syncthingapikey",
+        "syncthingurl",
+        "e2eepassphrase",
+        "e2eekey",
+        "remotecontrol",
+        "ipcenabled",
+        "ipcsocket",
+        "ipctoken",
+        "mcp",
+        "mcpenabled",
+        "mcppassword",
+        "mcptoken",
+        "acp",
+        "acpenabled",
+        "acptoken",
+        "acphost",
+        "webhook",
+        "webhooks",
+        "automationkey",
+        "uripolicy",
+        "followsoutsidelinks",
+        "webpicturesshown",
+        "restrictedmode",
+    ];
+    if EXACT.contains(&norm.as_str()) {
+        return true;
+    }
+    const PREFIXES: &[&str] = &[
+        "applock",
+        "biometric",
+        "encryptionkey",
+        "remotecontrol",
+        "syncaccount",
+        "syncpassword",
+        "synctoken",
+        "webdav",
+        "caldav",
+        "syncthing",
+        "e2ee",
+        "aiapi",
+        "apikey",
+        "githubtoken",
+        "automationkey",
+        "mcppassword",
+        "mcptoken",
+        "acptoken",
+    ];
+    PREFIXES.iter().any(|p| norm.starts_with(p))
+}
+
+#[allow(clippy::needless_range_loop)]
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut curr = vec![0usize; b.len() + 1];
+    for i in 1..=a.len() {
+        curr[0] = i;
+        for j in 1..=b.len() {
+            let same = a[i - 1].to_lowercase().eq(b[j - 1].to_lowercase());
+            let cost = usize::from(!same);
+            curr[j] = (prev[j] + 1).min(curr[j - 1] + 1).min(prev[j - 1] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[b.len()]
+}
+
+fn nearest_name<'a>(
+    needle: &str,
+    candidates: impl IntoIterator<Item = &'a str>,
+) -> Option<&'a str> {
+    let mut best = None;
+    let mut best_dist = 4usize;
+    for candidate in candidates {
+        let d = edit_distance(needle, candidate);
+        if d < best_dist {
+            best_dist = d;
+            best = Some(candidate);
+        }
+    }
+    best
+}
+
+fn qt_json_to_variant(val: &StoreValue) -> Variant {
+    match val {
+        StoreValue::Null | StoreValue::Undefined => Variant::Null,
+        StoreValue::Bool(b) => Variant::Bool(*b),
+        StoreValue::Integer(n) => Variant::Int(*n),
+        StoreValue::Double(d) => Variant::Double(*d),
+        StoreValue::String(s) => Variant::String(s.as_str().to_owned()),
+        StoreValue::Array(items) => Variant::List(items.iter().map(qt_json_to_variant).collect()),
+        StoreValue::Object(obj) => {
+            let mut map = VariantMap::new();
+            for (k, v) in obj.iter() {
+                map.insert(k.as_str().to_owned(), qt_json_to_variant(v));
+            }
+            Variant::Map(map)
+        }
+    }
+}
+
+fn vault_config_variant_map(config: &VaultConfig) -> VariantMap {
+    let obj = vault_config_json(config);
+    let mut map = VariantMap::new();
+    for (k, v) in obj.iter() {
+        map.insert(k.as_str().to_owned(), qt_json_to_variant(v));
+    }
+    map
+}
+
+fn parse_hh_mm(raw: &str) -> Option<(i8, i8)> {
+    let (h, m) = raw.split_once(':')?;
+    if h.len() != 2 || m.len() != 2 {
+        return None;
+    }
+    if !h.bytes().all(|b| b.is_ascii_digit()) || !m.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let hh: i8 = h.parse().ok()?;
+    let mm: i8 = m.parse().ok()?;
+    if (0..=23).contains(&hh) && (0..=59).contains(&mm) {
+        Some((hh, mm))
+    } else {
+        None
+    }
+}
+
+fn is_valid_periodic_format(key: &str, fmt: &str) -> bool {
+    let trimmed = fmt.trim();
+    if trimmed.is_empty() || trimmed.contains('\n') || trimmed.contains('\r') {
+        return false;
+    }
+    let probe = serde_json::json!({ key: trimmed }).to_string();
+    let parsed = parse_vault_config(probe.as_bytes());
+    parsed.warnings.is_empty()
+}
+
+fn validate_and_apply_notebook_setting(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    key: &str,
+    value: &Variant,
+) -> Result<bool, String> {
+    let Some(setting) = notebook_setting(key) else {
+        return Ok(false);
+    };
+    let normalized = match setting.kind {
+        "toggle" => match value {
+            Variant::Bool(b) => Variant::Bool(*b),
+            _ => return Err(format!("“{key}” is true or false")),
+        },
+        "choice" => match value {
+            Variant::String(s) if setting.options.contains(&s.as_str()) => {
+                Variant::String(s.clone())
+            }
+            _ => {
+                return Err(format!("“{key}” is one of {}", setting.options.join(", ")));
+            }
+        },
+        "path" => {
+            let Variant::String(raw) = value else {
+                return Err(format!(
+                    "“{key}” is a path in the notebook, from its root (\"\": the root)"
+                ));
+            };
+            let path = vault_paths::normalize(raw);
+            let has_parent = raw.split(['/', '\\']).any(|part| part == "..");
+            let has_abs = raw.starts_with('/')
+                || raw.starts_with('\\')
+                || (raw.len() >= 2 && raw.as_bytes()[1] == b':');
+            if raw.contains('\n')
+                || raw.contains('\r')
+                || utf16_len(raw) > 300
+                || has_parent
+                || has_abs
+                || (!path.is_empty() && vault_paths::is_ignored(&path))
+            {
+                return Err(format!(
+                    "“{key}” is a path in the notebook, from its root (\"\": the root)"
+                ));
+            }
+            if key == "themePage" && !path.is_empty() {
+                let valid_theme = index.note(&path).is_some_and(is_theme_page);
+                if !valid_theme {
+                    return Err(
+                        "“themePage” is \"\" or the path of a theme page (a page tagged #theme)"
+                            .to_owned(),
+                    );
+                }
+            }
+            Variant::String(path)
+        }
+        _ => {
+            let Variant::String(s) = value else {
+                return Err(format!(
+                    "“{key}” is one line of text (at most 200 characters)"
+                ));
+            };
+            if utf16_len(s) > 200 || s.contains('\n') || s.contains('\r') {
+                return Err(format!(
+                    "“{key}” is one line of text (at most 200 characters)"
+                ));
+            }
+            Variant::String(s.clone())
+        }
+    };
+
+    let patch = notebook_setting_change(setting, &normalized);
+    let mut next = vault.config().clone();
+    for (p_key, p_val) in &patch {
+        match p_key.as_str() {
+            "journalsFolder" => next.journals_folder = vault_paths::normalize(&p_val.to_qstring()),
+            "journalFileFormat" => {
+                let raw = p_val.to_qstring();
+                let fmt = raw.trim();
+                if !is_usable_journal_format(fmt) {
+                    return Err(format!(
+                        "“journalFileFormat” must name a distinct file for every day (not “{fmt}”)"
+                    ));
+                }
+                next.journal_file_format = fmt.to_owned();
+            }
+            "newPagesFolder" => {
+                next.new_pages_folder = vault_paths::normalize(&p_val.to_qstring());
+            }
+            "attachmentsFolder" => {
+                next.attachments_folder = vault_paths::normalize(&p_val.to_qstring());
+            }
+            "templatesFolder" => {
+                next.templates_folder = vault_paths::normalize(&p_val.to_qstring());
+            }
+            "journalTemplate" => {
+                next.journal_template = vault_paths::normalize(&p_val.to_qstring());
+            }
+            "weeklyFolder" => next.weekly_folder = vault_paths::normalize(&p_val.to_qstring()),
+            "weeklyFileFormat" => {
+                let raw = p_val.to_qstring();
+                let fmt = raw.trim();
+                if !is_valid_periodic_format("weeklyFileFormat", fmt) {
+                    return Err(format!(
+                        "“weeklyFileFormat” must name a distinct file for every week (not “{fmt}”)"
+                    ));
+                }
+                next.weekly_file_format = fmt.to_owned();
+            }
+            "weeklyTemplate" => {
+                next.weekly_template = vault_paths::normalize(&p_val.to_qstring());
+            }
+            "monthlyFolder" => next.monthly_folder = vault_paths::normalize(&p_val.to_qstring()),
+            "monthlyFileFormat" => {
+                let raw = p_val.to_qstring();
+                let fmt = raw.trim();
+                if !is_valid_periodic_format("monthlyFileFormat", fmt) {
+                    return Err(format!(
+                        "“monthlyFileFormat” must name a distinct file for every month (not “{fmt}”)"
+                    ));
+                }
+                next.monthly_file_format = fmt.to_owned();
+            }
+            "monthlyTemplate" => {
+                next.monthly_template = vault_paths::normalize(&p_val.to_qstring());
+            }
+            "defaultReminderTime" => {
+                let raw = p_val.to_qstring();
+                let trimmed = raw.trim();
+                let Some((hh, mm)) = parse_hh_mm(trimmed) else {
+                    return Err(format!(
+                        "“defaultReminderTime” must be \"HH:mm\" (not “{trimmed}”)"
+                    ));
+                };
+                next.default_reminder_time = Time::new(hh, mm, 0, 0).map_err(|e| e.to_string())?;
+            }
+            "weekStartsOn" => {
+                let day = p_val.to_i64();
+                if !(1..=7).contains(&day) {
+                    return Err("“weekStartsOn” must be monday … sunday".to_owned());
+                }
+                next.week_starts_on = day as u8;
+            }
+            "journalMode" => match p_val.to_qstring().to_lowercase().as_str() {
+                "outline" => next.journal_mode = NoteMode::Outline,
+                "document" => next.journal_mode = NoteMode::Document,
+                other => {
+                    return Err(format!(
+                        "“journalMode” is outline or document (not “{other}”)"
+                    ));
+                }
+            },
+            "pageMode" => match p_val.to_qstring().to_lowercase().as_str() {
+                "outline" => next.page_mode = NoteMode::Outline,
+                "document" => next.page_mode = NoteMode::Document,
+                other => {
+                    return Err(format!("“pageMode” is outline or document (not “{other}”)"));
+                }
+            },
+            "flashcards" => {
+                let Variant::Map(fc_map) = p_val else {
+                    return Err("invalid flashcards setting value".to_owned());
+                };
+                if !apply_flashcards_config(&mut next.flashcards, fc_map) {
+                    return Err("invalid flashcards setting value".to_owned());
+                }
+            }
+            "themePage" => {
+                let path = vault_paths::normalize(&p_val.to_qstring());
+                if !path.is_empty() && !vault_paths::is_markdown(&path) {
+                    return Err(
+                        "“themePage” is \"\" or the path of a theme page (a page tagged #theme)"
+                            .to_owned(),
+                    );
+                }
+                next.theme_page = path;
+            }
+            other => return Err(format!("unknown notebook setting “{other}”")),
+        }
+    }
+    if !vault.save_config(&next) {
+        let err = vault.error_string().to_owned();
+        return Err(if err.is_empty() {
+            format!("failed to save notebook setting “{key}”")
+        } else {
+            err
+        });
+    }
+    Ok(true)
+}
+
+#[derive(Clone, Copy)]
+enum DeviceSettingSource {
+    SettingsPatch(&'static str),
+    Layout(&'static str),
+    SpellEnabled,
+    BuiltinExtension(&'static str),
+}
+
+struct SafeDeviceSettingSpec {
+    key: &'static str,
+    aliases: &'static [&'static str],
+    group: &'static str,
+    kind: &'static str,
+    label: &'static str,
+    options: &'static [&'static str],
+    min: Option<i64>,
+    max: Option<i64>,
+    source: DeviceSettingSource,
+}
+
+const SAFE_DEVICE_SETTINGS: &[SafeDeviceSettingSpec] = &[
+    SafeDeviceSettingSpec {
+        key: "theme",
+        aliases: &["themeMode", "theme_mode"],
+        group: "appearance",
+        kind: "choice",
+        label: "Theme",
+        options: &["system", "light", "dark"],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("themeMode"),
+    },
+    SafeDeviceSettingSpec {
+        key: "dark",
+        aliases: &[],
+        group: "appearance",
+        kind: "toggle",
+        label: "Dark theme",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("dark"),
+    },
+    SafeDeviceSettingSpec {
+        key: "accent",
+        aliases: &[],
+        group: "appearance",
+        kind: "choice",
+        label: "Accent color",
+        options: &[
+            "coral", "red", "blue", "green", "teal", "violet", "graphite", "custom",
+        ],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("accent"),
+    },
+    SafeDeviceSettingSpec {
+        key: "customAccent",
+        aliases: &["custom_accent", "accentColor"],
+        group: "appearance",
+        kind: "color",
+        label: "Custom accent color",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("customAccent"),
+    },
+    SafeDeviceSettingSpec {
+        key: "lightSurface",
+        aliases: &["light_surface"],
+        group: "appearance",
+        kind: "choice",
+        label: "Light surface",
+        options: &["papier2", "paper", "white"],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("lightSurface"),
+    },
+    SafeDeviceSettingSpec {
+        key: "darkSurface",
+        aliases: &["dark_surface"],
+        group: "appearance",
+        kind: "choice",
+        label: "Dark surface",
+        options: &["nocny2", "graphite", "ink", "black", "slate"],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("darkSurface"),
+    },
+    SafeDeviceSettingSpec {
+        key: "density",
+        aliases: &[],
+        group: "appearance",
+        kind: "choice",
+        label: "Density",
+        options: &["compact", "comfortable", "spacious"],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("density"),
+    },
+    SafeDeviceSettingSpec {
+        key: "fontScale",
+        aliases: &["interfaceScale", "interface_scale"],
+        group: "appearance",
+        kind: "number",
+        label: "Interface scale",
+        options: &[],
+        min: Some(85),
+        max: Some(125),
+        source: DeviceSettingSource::SettingsPatch("interfaceScale"),
+    },
+    SafeDeviceSettingSpec {
+        key: "uiFont",
+        aliases: &["ui_font", "fontUi"],
+        group: "appearance",
+        kind: "text",
+        label: "UI font",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("uiFont"),
+    },
+    SafeDeviceSettingSpec {
+        key: "readingFont",
+        aliases: &["reading_font", "fontEditor"],
+        group: "appearance",
+        kind: "text",
+        label: "Reading font",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("readingFont"),
+    },
+    SafeDeviceSettingSpec {
+        key: "monoFont",
+        aliases: &["mono_font", "fontMono"],
+        group: "appearance",
+        kind: "text",
+        label: "Monospace font",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("monoFont"),
+    },
+    SafeDeviceSettingSpec {
+        key: "reducedMotion",
+        aliases: &["reduceMotion", "reduce_motion"],
+        group: "appearance",
+        kind: "toggle",
+        label: "Reduce motion",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("reduceMotion"),
+    },
+    SafeDeviceSettingSpec {
+        key: "outlineStyle",
+        aliases: &["outline_style"],
+        group: "appearance",
+        kind: "choice",
+        label: "Outline style",
+        options: &["dots", "lines"],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("outlineStyle"),
+    },
+    SafeDeviceSettingSpec {
+        key: "language",
+        aliases: &["ui/language"],
+        group: "general",
+        kind: "choice",
+        label: "Language",
+        options: &["en", "pl", "de"],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("language"),
+    },
+    SafeDeviceSettingSpec {
+        key: "sidebarHidden",
+        aliases: &["sidebar_hidden"],
+        group: "layout",
+        kind: "toggle",
+        label: "Hide sidebar",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::Layout("sidebarHidden"),
+    },
+    SafeDeviceSettingSpec {
+        key: "railExpands",
+        aliases: &["rail_expands"],
+        group: "layout",
+        kind: "toggle",
+        label: "Expand navigation rail",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::Layout("railExpands"),
+    },
+    SafeDeviceSettingSpec {
+        key: "defaultNoteMode",
+        aliases: &["default_note_mode"],
+        group: "editor",
+        kind: "choice",
+        label: "Default note mode",
+        options: &["outline", "document"],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("defaultNoteMode"),
+    },
+    SafeDeviceSettingSpec {
+        key: "sourceMode",
+        aliases: &["editorSourceMode", "editor_source_mode"],
+        group: "editor",
+        kind: "toggle",
+        label: "Markdown source mode",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("editorSourceMode"),
+    },
+    SafeDeviceSettingSpec {
+        key: "editorFont",
+        aliases: &["editor_font", "editorFontFamily"],
+        group: "editor",
+        kind: "text",
+        label: "Editor font",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("editorFont"),
+    },
+    SafeDeviceSettingSpec {
+        key: "editorFontSize",
+        aliases: &["editor_font_size"],
+        group: "editor",
+        kind: "number",
+        label: "Editor font size",
+        options: &[],
+        min: Some(11),
+        max: Some(28),
+        source: DeviceSettingSource::SettingsPatch("editorFontSize"),
+    },
+    SafeDeviceSettingSpec {
+        key: "lineSpacing",
+        aliases: &["editorLineSpacing", "editor_line_spacing"],
+        group: "editor",
+        kind: "number",
+        label: "Line spacing",
+        options: &[],
+        min: Some(110),
+        max: Some(240),
+        source: DeviceSettingSource::SettingsPatch("editorLineSpacing"),
+    },
+    SafeDeviceSettingSpec {
+        key: "editorWidth",
+        aliases: &["editor_width"],
+        group: "editor",
+        kind: "choice",
+        label: "Editor width",
+        options: &["narrow", "normal", "wide", "full"],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("editorWidth"),
+    },
+    SafeDeviceSettingSpec {
+        key: "wordCount",
+        aliases: &["wordCountShown", "word_count_shown"],
+        group: "editor",
+        kind: "toggle",
+        label: "Show word count",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("wordCountShown"),
+    },
+    SafeDeviceSettingSpec {
+        key: "typewriter",
+        aliases: &["typewriterScrolling", "typewriter_scrolling"],
+        group: "editor",
+        kind: "toggle",
+        label: "Typewriter scrolling",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("typewriterScrolling"),
+    },
+    SafeDeviceSettingSpec {
+        key: "pictureFrames",
+        aliases: &["picture_frames"],
+        group: "editor",
+        kind: "toggle",
+        label: "Picture frames",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("pictureFrames"),
+    },
+    SafeDeviceSettingSpec {
+        key: "lightPictureBacking",
+        aliases: &["light_picture_backing"],
+        group: "editor",
+        kind: "toggle",
+        label: "Light backing for pictures",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("lightPictureBacking"),
+    },
+    SafeDeviceSettingSpec {
+        key: "codeLineNumbers",
+        aliases: &["code_line_numbers"],
+        group: "editor",
+        kind: "toggle",
+        label: "Code line numbers",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("codeLineNumbers"),
+    },
+    SafeDeviceSettingSpec {
+        key: "propertiesExpanded",
+        aliases: &["properties_expanded"],
+        group: "editor",
+        kind: "toggle",
+        label: "Expand note properties",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("propertiesExpanded"),
+    },
+    SafeDeviceSettingSpec {
+        key: "taskStatusHistory",
+        aliases: &["task_status_history"],
+        group: "editor",
+        kind: "toggle",
+        label: "Task status history",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("taskStatusHistory"),
+    },
+    SafeDeviceSettingSpec {
+        key: "vim",
+        aliases: &["vimMode", "vim_mode"],
+        group: "editor",
+        kind: "toggle",
+        label: "Vim mode",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("vimMode"),
+    },
+    SafeDeviceSettingSpec {
+        key: "spellCheck",
+        aliases: &["spell_check"],
+        group: "editor",
+        kind: "toggle",
+        label: "Spell check",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SpellEnabled,
+    },
+    SafeDeviceSettingSpec {
+        key: "remindersEnabled",
+        aliases: &["reminders_enabled"],
+        group: "reminders",
+        kind: "toggle",
+        label: "Reminders enabled",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("remindersEnabled"),
+    },
+    SafeDeviceSettingSpec {
+        key: "snoozeMinutes",
+        aliases: &["snooze_minutes"],
+        group: "reminders",
+        kind: "number",
+        label: "Snooze minutes",
+        options: &[],
+        min: Some(1),
+        max: Some(120),
+        source: DeviceSettingSource::SettingsPatch("snoozeMinutes"),
+    },
+    SafeDeviceSettingSpec {
+        key: "alarmRingMinutes",
+        aliases: &["alarm_ring_minutes"],
+        group: "reminders",
+        kind: "number",
+        label: "Alarm ring minutes",
+        options: &[],
+        min: Some(1),
+        max: Some(60),
+        source: DeviceSettingSource::SettingsPatch("alarmRingMinutes"),
+    },
+    SafeDeviceSettingSpec {
+        key: "notifyMissed",
+        aliases: &["notify_missed"],
+        group: "reminders",
+        kind: "toggle",
+        label: "Notify missed reminders",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("notifyMissed"),
+    },
+    SafeDeviceSettingSpec {
+        key: "backgroundCheckMinutes",
+        aliases: &["background_check_minutes"],
+        group: "reminders",
+        kind: "number",
+        label: "Background reminder check minutes",
+        options: &[],
+        min: Some(0),
+        max: Some(60),
+        source: DeviceSettingSource::SettingsPatch("backgroundCheckMinutes"),
+    },
+    SafeDeviceSettingSpec {
+        key: "extensionNotifications",
+        aliases: &["extension_notifications"],
+        group: "extensions",
+        kind: "toggle",
+        label: "Extension notifications",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::SettingsPatch("extensionNotifications"),
+    },
+    SafeDeviceSettingSpec {
+        key: "gym",
+        aliases: &["silownia"],
+        group: "extensions",
+        kind: "toggle",
+        label: "Gym extension",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::BuiltinExtension("silownia"),
+    },
+    SafeDeviceSettingSpec {
+        key: "habits",
+        aliases: &["nawyki"],
+        group: "extensions",
+        kind: "toggle",
+        label: "Habits extension",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::BuiltinExtension("nawyki"),
+    },
+    SafeDeviceSettingSpec {
+        key: "flashcards",
+        aliases: &["fiszki"],
+        group: "extensions",
+        kind: "toggle",
+        label: "Flashcards extension",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::BuiltinExtension("fiszki"),
+    },
+    SafeDeviceSettingSpec {
+        key: "assistant",
+        aliases: &["asystent"],
+        group: "extensions",
+        kind: "toggle",
+        label: "Assistant extension",
+        options: &[],
+        min: None,
+        max: None,
+        source: DeviceSettingSource::BuiltinExtension("asystent"),
+    },
+];
+
+fn find_safe_device_setting(raw_key: &str) -> Option<&'static SafeDeviceSettingSpec> {
+    let key = raw_key.trim();
+    SAFE_DEVICE_SETTINGS
+        .iter()
+        .find(|s| s.key == key || s.aliases.contains(&key))
+}
+
+fn validate_safe_device_setting_value(
+    spec: &SafeDeviceSettingSpec,
+    value: &Variant,
+) -> Result<JsonValue, String> {
+    match spec.kind {
+        "toggle" => match value {
+            Variant::Bool(b) => Ok(JsonValue::Bool(*b)),
+            _ => Err(format!("“{}” is true or false", spec.key)),
+        },
+        "choice" => match value {
+            Variant::String(s) if spec.options.contains(&s.as_str()) => {
+                Ok(JsonValue::String(s.clone()))
+            }
+            _ => Err(format!(
+                "“{}” is one of {}",
+                spec.key,
+                spec.options.join(", ")
+            )),
+        },
+        "number" => {
+            let num = match value {
+                Variant::Int(n) => Some(*n as f64),
+                Variant::Double(d) if d.is_finite() => Some(*d),
+                _ => None,
+            };
+            let min = spec.min.unwrap_or(i64::MIN);
+            let max = spec.max.unwrap_or(i64::MAX);
+            match num {
+                Some(d) if d == d.floor() && (d as i64) >= min && (d as i64) <= max => {
+                    Ok(JsonValue::from(d as i64))
+                }
+                _ => Err(format!(
+                    "“{}” is a whole number from {min} to {max}",
+                    spec.key
+                )),
+            }
+        }
+        "color" => match value {
+            Variant::String(s) if s.trim().is_empty() => Ok(JsonValue::String(String::new())),
+            Variant::String(s) => {
+                let norm = normalized_theme_color(s);
+                if norm.len() == 7 {
+                    Ok(JsonValue::String(norm))
+                } else {
+                    Err(format!("“{}” is a colour \"#rrggbb\" or \"\"", spec.key))
+                }
+            }
+            _ => Err(format!("“{}” is a colour \"#rrggbb\" or \"\"", spec.key)),
+        },
+        _ => match value {
+            Variant::String(s) if !s.contains('\n') && !s.contains('\r') && utf16_len(s) <= 100 => {
+                Ok(JsonValue::String(s.trim().to_owned()))
+            }
+            _ => Err(format!(
+                "“{}” is one line of text (at most 100 characters)",
+                spec.key
+            )),
+        },
+    }
+}
+
+fn read_safe_device_setting_value(
+    spec: &SafeDeviceSettingSpec,
+    settings_json: &JsonValue,
+    layout_json: &JsonValue,
+    spell_json: &JsonValue,
+    ext_list_json: &JsonValue,
+) -> Variant {
+    match spec.source {
+        DeviceSettingSource::SettingsPatch(field) => settings_json
+            .get(field)
+            .map(serde_json_to_variant)
+            .unwrap_or(Variant::Null),
+        DeviceSettingSource::Layout(field) => layout_json
+            .get(field)
+            .map(serde_json_to_variant)
+            .unwrap_or(Variant::Bool(false)),
+        DeviceSettingSource::SpellEnabled => spell_json
+            .get("enabled")
+            .map(serde_json_to_variant)
+            .unwrap_or(Variant::Bool(false)),
+        DeviceSettingSource::BuiltinExtension(ext_id) => {
+            let enabled = ext_list_json
+                .get("extensions")
+                .and_then(JsonValue::as_array)
+                .and_then(|arr| arr.iter().find(|e| e["id"].as_str() == Some(ext_id)))
+                .and_then(|e| e["enabled"].as_bool())
+                .unwrap_or(true);
+            Variant::Bool(enabled)
+        }
+    }
+}
+
+impl<R: Runtime> AppHostBridge for TauriAppHostBridge<R> {
+    fn app_state(&self, locale: &str) -> Result<VariantMap, String> {
+        let app = &self.0;
+        let (dark, language) = {
+            let state = app.state::<Mutex<AppBackend>>();
+            let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+            let snap = backend.settings_snapshot();
+            let lang = match snap.language {
+                UiLanguage::Pl => "pl",
+                UiLanguage::En => "en",
+                UiLanguage::De => "de",
+            };
+            (snap.dark, lang.to_owned())
+        };
+        let lang_final = if language.is_empty() {
+            locale.to_owned()
+        } else {
+            language
+        };
+
+        let cached_ui = app
+            .try_state::<IpcRuntime>()
+            .map(|ipc| ipc.snapshot_ui_state())
+            .unwrap_or_default();
+        let live_window = app.try_state::<IpcRuntime>().and_then(|ipc| {
+            ipc.request_ui_blocking(
+                app,
+                "uiState",
+                serde_json::json!({}),
+                Duration::from_millis(300),
+            )
+            .ok()
+        });
+
+        let route_val = live_window
+            .as_ref()
+            .and_then(|w| w.get("currentRoute"))
+            .filter(|v| v.is_object());
+        let view = route_val
+            .and_then(|r| r.get("view"))
+            .and_then(JsonValue::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| (!cached_ui.destination.is_empty()).then(|| cached_ui.destination.clone()))
+            .unwrap_or_else(|| "journal".to_owned());
+
+        let path = route_val
+            .and_then(|r| r.get("path"))
+            .and_then(JsonValue::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                (view == "page" && !cached_ui.page_id.is_empty()).then(|| cached_ui.page_id.clone())
+            });
+
+        let page_title = if view == "page" {
+            if !cached_ui.page_title.is_empty()
+                && path
+                    .as_deref()
+                    .is_none_or(|p| p == cached_ui.page_id || cached_ui.page_id.is_empty())
+            {
+                Some(cached_ui.page_title.clone())
+            } else {
+                path.as_deref().map(note_display_title)
+            }
+        } else {
+            None
+        };
+
+        let date = route_val
+            .and_then(|r| r.get("date"))
+            .and_then(JsonValue::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| cached_ui.date.clone().filter(|s| !s.is_empty()));
+
+        let tag = route_val
+            .and_then(|r| r.get("tag"))
+            .and_then(JsonValue::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| cached_ui.tag.clone().filter(|s| !s.is_empty()));
+
+        let (mut width, mut height) = live_window
+            .as_ref()
+            .and_then(|w| w.get("window"))
+            .map(|win| {
+                (
+                    win.get("width").and_then(JsonValue::as_i64).unwrap_or(0),
+                    win.get("height").and_then(JsonValue::as_i64).unwrap_or(0),
+                )
+            })
+            .unwrap_or((0, 0));
+        if width <= 0 || height <= 0 {
+            if let (Some(w), Some(h)) = (cached_ui.width, cached_ui.height)
+                && w > 0
+                && h > 0
+            {
+                width = w;
+                height = h;
+            } else if let Some(win) = app.get_webview_window(crate::tray::MAIN_WINDOW)
+                && let Ok(size) = win.inner_size()
+            {
+                let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
+                width = (f64::from(size.width) / scale).round() as i64;
+                height = (f64::from(size.height) / scale).round() as i64;
+            }
+        }
+
+        let touch = live_window
+            .as_ref()
+            .and_then(|w| w.get("touchUi"))
+            .and_then(JsonValue::as_bool)
+            .or(cached_ui.touch)
+            .unwrap_or(cfg!(any(target_os = "android", target_os = "ios")));
+        let side_panel = cached_ui.side_panel.unwrap_or(false);
+        let narrow = width > 0 && width < 900;
+
+        let mut route = VariantMap::new();
+        route.insert("view".into(), vtext(&view));
+        if let Some(p) = &path {
+            route.insert("path".into(), vtext(p));
+        }
+        if let Some(title) = &page_title {
+            route.insert("page".into(), vtext(title));
+        }
+        if let Some(d) = &date {
+            route.insert("date".into(), vtext(d));
+        }
+        if let Some(t) = &tag {
+            route.insert("tag".into(), vtext(t));
+        }
+        if view == "extension" {
+            if let Some(ext) = cached_ui.extension_id.as_deref().filter(|s| !s.is_empty()) {
+                route.insert("extension".into(), vtext(ext));
+            }
+            if let Some(name) = cached_ui.view_id.as_deref().filter(|s| !s.is_empty()) {
+                route.insert("name".into(), vtext(name));
+            }
+        }
+
+        let mut out = VariantMap::new();
+        out.insert("view".into(), vtext(&view));
+        out.insert("route".into(), Variant::Map(route));
+        if let Some(title) = page_title {
+            out.insert("page".into(), vtext(title));
+        }
+        if let Some(p) = path {
+            out.insert("path".into(), vtext(p));
+        }
+        if let Some(d) = date {
+            out.insert("date".into(), vtext(d));
+        }
+        out.insert("sidePanel".into(), Variant::Bool(side_panel));
+        out.insert("platform".into(), vtext(std::env::consts::OS));
+        out.insert("touch".into(), Variant::Bool(touch));
+        out.insert("narrow".into(), Variant::Bool(narrow));
+        out.insert("dark".into(), Variant::Bool(dark));
+        out.insert("width".into(), Variant::Int(width));
+        out.insert("height".into(), Variant::Int(height));
+        out.insert("language".into(), vtext(&lang_final));
+        out.insert("version".into(), vtext(env!("CARGO_PKG_VERSION")));
+        Ok(out)
+    }
+
+    fn app_commands(&self) -> Result<Vec<VariantMap>, String> {
+        let raw = collect_palette_commands(&self.0)?;
+        let mut out = Vec::with_capacity(raw.len());
+        for entry in raw {
+            let mut m = VariantMap::new();
+            let s = |k: &str| {
+                entry
+                    .get(k)
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            m.insert("id".into(), vtext(s("id")));
+            m.insert("title".into(), vtext(s("title")));
+            m.insert("subtitle".into(), vtext(s("subtitle")));
+            m.insert("shortcut".into(), vtext(s("shortcut")));
+            m.insert(
+                "enabled".into(),
+                Variant::Bool(
+                    entry
+                        .get("enabled")
+                        .and_then(JsonValue::as_bool)
+                        .unwrap_or(true),
+                ),
+            );
+            out.push(m);
+        }
+        Ok(out)
+    }
+
+    fn app_device_settings(&self) -> Result<Vec<Variant>, String> {
+        let settings_json =
+            app_dispatch_backend_rpc(&self.0, "settings.get", serde_json::json!({}))?;
+        let layout_json = app_dispatch_backend_rpc(&self.0, "layout.get", serde_json::json!({}))
+            .unwrap_or_else(|_| serde_json::json!({}));
+        let spell_json =
+            app_dispatch_backend_rpc(&self.0, "spell.getConfig", serde_json::json!({}))
+                .unwrap_or_else(|_| serde_json::json!({}));
+        let ext_list_json =
+            app_dispatch_backend_rpc(&self.0, "extensions.list", serde_json::json!({}))
+                .unwrap_or_else(|_| serde_json::json!({}));
+
+        let mut rows = Vec::with_capacity(SAFE_DEVICE_SETTINGS.len());
+        for spec in SAFE_DEVICE_SETTINGS {
+            let mut row = VariantMap::new();
+            row.insert("key".into(), vtext(spec.key));
+            row.insert("scope".into(), vtext("device"));
+            row.insert("group".into(), vtext(spec.group));
+            row.insert("kind".into(), vtext(spec.kind));
+            row.insert("label".into(), vtext(spec.label));
+            row.insert(
+                "value".into(),
+                read_safe_device_setting_value(
+                    spec,
+                    &settings_json,
+                    &layout_json,
+                    &spell_json,
+                    &ext_list_json,
+                ),
+            );
+            if !spec.options.is_empty() {
+                row.insert(
+                    "options".into(),
+                    Variant::StringList(spec.options.iter().map(|s| (*s).to_owned()).collect()),
+                );
+            }
+            if let Some(min) = spec.min {
+                row.insert("min".into(), Variant::Int(min));
+            }
+            if let Some(max) = spec.max {
+                row.insert("max".into(), Variant::Int(max));
+            }
+            rows.push(Variant::Map(row));
+        }
+        Ok(rows)
+    }
+
+    fn app_get_device_setting(&self, key: &str) -> Result<Option<Variant>, String> {
+        let Some(spec) = find_safe_device_setting(key) else {
+            return Ok(None);
+        };
+        let val = match spec.source {
+            DeviceSettingSource::SettingsPatch(field) => {
+                let settings_json =
+                    app_dispatch_backend_rpc(&self.0, "settings.get", serde_json::json!({}))?;
+                settings_json
+                    .get(field)
+                    .map(serde_json_to_variant)
+                    .unwrap_or(Variant::Null)
+            }
+            DeviceSettingSource::Layout(field) => {
+                let layout_json =
+                    app_dispatch_backend_rpc(&self.0, "layout.get", serde_json::json!({}))?;
+                layout_json
+                    .get(field)
+                    .map(serde_json_to_variant)
+                    .unwrap_or(Variant::Bool(false))
+            }
+            DeviceSettingSource::SpellEnabled => {
+                let spell_json =
+                    app_dispatch_backend_rpc(&self.0, "spell.getConfig", serde_json::json!({}))?;
+                spell_json
+                    .get("enabled")
+                    .map(serde_json_to_variant)
+                    .unwrap_or(Variant::Bool(false))
+            }
+            DeviceSettingSource::BuiltinExtension(ext_id) => {
+                let ext_list_json =
+                    app_dispatch_backend_rpc(&self.0, "extensions.list", serde_json::json!({}))?;
+                let enabled = ext_list_json
+                    .get("extensions")
+                    .and_then(JsonValue::as_array)
+                    .and_then(|arr| arr.iter().find(|e| e["id"].as_str() == Some(ext_id)))
+                    .and_then(|e| e["enabled"].as_bool())
+                    .unwrap_or(true);
+                Variant::Bool(enabled)
+            }
+        };
+        Ok(Some(val))
+    }
+
+    fn app_set_device_setting(
+        &self,
+        key: &str,
+        value: &Variant,
+    ) -> Result<DeviceSettingOutcome, String> {
+        let Some(spec) = find_safe_device_setting(key) else {
+            return Ok(DeviceSettingOutcome::NotFound);
+        };
+        let validated = validate_safe_device_setting_value(spec, value)?;
+        match spec.source {
+            DeviceSettingSource::SettingsPatch(field) => {
+                let mut patch = serde_json::Map::new();
+                patch.insert(field.to_owned(), validated);
+                let _ = app_dispatch_backend_rpc(
+                    &self.0,
+                    "settings.set",
+                    serde_json::json!({ "patch": patch }),
+                )?;
+                Ok(DeviceSettingOutcome::Applied)
+            }
+            DeviceSettingSource::Layout(field) => {
+                let mut patch = serde_json::Map::new();
+                patch.insert(field.to_owned(), validated);
+                let _ = app_dispatch_backend_rpc(&self.0, "layout.set", JsonValue::Object(patch))?;
+                Ok(DeviceSettingOutcome::Applied)
+            }
+            DeviceSettingSource::SpellEnabled => {
+                let _ = app_dispatch_backend_rpc(
+                    &self.0,
+                    "spell.setConfig",
+                    serde_json::json!({ "enabled": validated }),
+                )?;
+                Ok(DeviceSettingOutcome::Applied)
+            }
+            DeviceSettingSource::BuiltinExtension(ext_id) => {
+                let enabled = validated.as_bool().unwrap_or(true);
+                Ok(DeviceSettingOutcome::Deferred(
+                    PendingAppAction::ToggleBuiltin {
+                        id: ext_id.to_owned(),
+                        enabled,
+                    },
+                ))
+            }
+        }
+    }
+
+    fn apply_app_actions(&self, actions: Vec<PendingAppAction>) -> Result<(), String> {
+        apply_pending_app_actions(&self.0, actions)
+    }
+}
+
+/// Executes queued `brulion.app` UI/deferred actions in order after a Luau/WASM call returns.
+pub(crate) fn apply_pending_app_actions<R: Runtime>(
+    app: &AppHandle<R>,
+    actions: Vec<PendingAppAction>,
+) -> Result<(), String> {
+    for action in actions {
+        match action {
+            PendingAppAction::Navigate { parsed, raw_params } => {
+                app_dispatch_navigate(app, *parsed, &raw_params)?;
+            }
+            PendingAppAction::Open { page, line, side } => {
+                app_dispatch_open(app, &page, line, side)?;
+            }
+            PendingAppAction::Back => {
+                app_dispatch_back(app)?;
+            }
+            PendingAppAction::Run { raw_id } => {
+                app_dispatch_run_command(app, &raw_id)?;
+            }
+            PendingAppAction::Toast {
+                extension,
+                text,
+                tone,
+                button,
+            } => {
+                let btn_ref = button.as_ref().map(|(l, c)| (l.as_str(), c.as_str()));
+                app_dispatch_toast(app, &extension, &text, tone.as_deref(), btn_ref)?;
+            }
+            PendingAppAction::ToggleBuiltin { id, enabled } => {
+                let _ = app_dispatch_backend_rpc(
+                    app,
+                    "extensions.toggle",
+                    serde_json::json!({ "id": id, "enabled": enabled }),
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_app_navigate(args: &VariantMap) -> Result<(ParsedNavigate, JsonValue), String> {
+    let route_variant = args
+        .get("route")
+        .ok_or_else(|| "navigate requires a view name or route table".to_owned())?;
+    let route_json = variant_to_serde_json(route_variant);
+    let params_json = serde_json::json!({ "route": route_json });
+    let parsed = parse_navigate_params(&params_json).map_err(|(_, msg)| msg)?;
+    match parsed.destination {
+        "page" if parsed.page_id.as_deref().unwrap_or("").is_empty() => {
+            return Err("navigate to \"page\" requires `page` or `path`".to_owned());
+        }
+        "extension" if parsed.extension_id.as_deref().unwrap_or("").is_empty() => {
+            return Err("navigate to \"extension\" requires `extension`".to_owned());
+        }
+        "pdf" if parsed.file_path.as_deref().unwrap_or("").is_empty() => {
+            return Err("navigate to \"pdf\" requires `filePath`".to_owned());
+        }
+        _ => {}
+    }
+    Ok((parsed, params_json))
+}
+
+// ---------------------------------------------------------------------------
 // Per-call capture buffer wired to `NotebookHost` callbacks
 // ---------------------------------------------------------------------------
 
@@ -1575,7 +3014,7 @@ struct CallCapture {
     notices: Vec<String>,
     last_timer: Option<ExtTimerDto>,
     open_page: Option<String>,
-    app_calls: Vec<(String, String)>,
+    app_actions: Vec<PendingAppAction>,
 }
 
 impl CallCapture {
@@ -1584,7 +3023,7 @@ impl CallCapture {
         self.mutated_paths.clear();
         self.notices.clear();
         self.open_page = None;
-        self.app_calls.clear();
+        self.app_actions.clear();
     }
 
     /// Adds what a later part of the same call did.
@@ -1598,6 +3037,7 @@ impl CallCapture {
         if later.open_page.is_some() {
             self.open_page.clone_from(&later.open_page);
         }
+        self.app_actions.extend(later.app_actions.iter().cloned());
     }
 
     fn push_log(&mut self, ext: &str, message: &str) {
@@ -1770,6 +3210,7 @@ fn call_given_up(origin: &CallOrigin, extension: &str) -> CallDone {
             open_page: None,
             question: None,
             error: Some(AI_CALL_ENDED.to_owned()),
+            app_actions: Vec::new(),
         })),
         CallOrigin::Command => CallDone::Command(Box::new(ExtCommandResultDto::failed(
             Instant::now(),
@@ -1793,6 +3234,7 @@ impl ExtCommandResultDto {
             elapsed_ms: elapsed_ms_since(started),
             question: None,
             error: Some(error),
+            app_actions: Vec::new(),
         }
     }
 }
@@ -1999,6 +3441,9 @@ struct SharedVmState {
     /// What the extensions of the notebooks that were open wrote and showed in the last hour, by the
     /// notebook's folder: opening it again begins no new hour.
     spent: Arc<Mutex<HashMap<String, (ReactionWrites, Shown)>>>,
+    /// Live Tauri app host bridge serving `brulion.app` state, commands, device settings, and UI
+    /// actions (attached lazily on the first request with an `AppHandle`).
+    host_bridge: Arc<Mutex<Option<Arc<dyn AppHostBridge>>>>,
 }
 
 /// Shared snapshot of active live IPC extensions and their UI contributions.
@@ -2207,6 +3652,8 @@ struct VmSession {
     timers: ReactionTimers,
     /// Whether reactions may run ([`ReactionFeed::may_run`]).
     feed: Arc<ReactionFeed>,
+    /// Live app host bridge (when running inside the Tauri app).
+    host_bridge: Arc<Mutex<Option<Arc<dyn AppHostBridge>>>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -2523,6 +3970,7 @@ impl VmSession {
             ai_model,
             feed,
             spent,
+            host_bridge,
         } = shared;
         let root_path = validate_root(&notebook.root)?;
         let root_norm = normalize_root_str(&root_path.to_string_lossy());
@@ -2697,23 +4145,25 @@ impl VmSession {
         {
             let cap = Rc::clone(&capture);
             let vault_for_app = Rc::clone(&vault);
+            let index_for_app = Rc::clone(&index);
             let shown = Rc::clone(&shown);
             let writes = Rc::clone(&reaction_writes);
             let lang_for_app = lang.clone();
+            let bridge_for_app = Arc::clone(&host_bridge);
             host_raw.on_app = Some(Box::new(move |ext, operation, args| {
-                let read_vault_cfg = || -> VariantMap {
-                    let mut map = VariantMap::new();
-                    if let Some(raw) = vault_for_app.borrow_mut().read_text(".brulion/config.json")
-                        && let Ok(val) = serde_json::from_str::<JsonValue>(&raw)
-                    {
-                        json_object_into_variant_map(Some(&val), &mut map);
-                    }
-                    map
-                };
+                let bridge = bridge_for_app
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                let read_vault_cfg =
+                    || -> VariantMap { vault_config_variant_map(vault_for_app.borrow().config()) };
                 match operation {
                     "state" => {
+                        if let Some(host) = bridge {
+                            return host.app_state(&lang_for_app).map(Variant::Map);
+                        }
                         let mut state = VariantMap::new();
-                        state.insert("view".into(), vtext("extensions"));
+                        state.insert("view".into(), vtext(""));
                         state.insert("route".into(), Variant::Map(VariantMap::new()));
                         state.insert("platform".into(), vtext(std::env::consts::OS));
                         state.insert(
@@ -2729,62 +4179,248 @@ impl VmSession {
                         state.insert("version".into(), vtext(env!("CARGO_PKG_VERSION")));
                         Ok(Variant::Map(state))
                     }
-                    "commands" => Ok(Variant::List(Vec::new())),
+                    "commands" => {
+                        let Some(host) = bridge else {
+                            return Err(
+                                "brulion.app.commands requires a running app window".to_owned()
+                            );
+                        };
+                        let list = host.app_commands()?.into_iter().map(Variant::Map).collect();
+                        Ok(Variant::List(list))
+                    }
                     "settings" => {
+                        let mut rows = if let Some(host) = bridge {
+                            host.app_device_settings()?
+                        } else {
+                            Vec::new()
+                        };
                         let cfg = read_vault_cfg();
-                        Ok(Variant::List(notebook_setting_rows(&cfg)))
+                        rows.extend(notebook_setting_rows(&cfg));
+                        Ok(Variant::List(rows))
                     }
                     "get" => {
                         let key = args.get("key").map(Variant::to_qstring).unwrap_or_default();
+                        if is_restricted_app_setting(&key) {
+                            return Err(format!(
+                                "setting “{key}” is restricted and cannot be accessed by extensions"
+                            ));
+                        }
+                        if let Some(host) = bridge.as_ref()
+                            && let Some(val) = host.app_get_device_setting(&key)?
+                        {
+                            return Ok(val);
+                        }
                         let cfg = read_vault_cfg();
                         match notebook_setting(&key) {
                             Some(setting) => Ok(notebook_setting_value(setting, &cfg)),
-                            None => Err(format!("Unknown app setting \"{key}\"")),
+                            None => {
+                                if bridge.is_none() && find_safe_device_setting(&key).is_some() {
+                                    return Err(format!(
+                                        "setting “{key}” requires a running app window"
+                                    ));
+                                }
+                                let candidates = SAFE_DEVICE_SETTINGS
+                                    .iter()
+                                    .map(|s| s.key)
+                                    .chain(notebook_settings().iter().map(|s| s.key));
+                                match nearest_name(&key, candidates) {
+                                    Some(near) => Err(format!(
+                                        "unknown setting “{key}” (did you mean “{near}”?)"
+                                    )),
+                                    None => Err(format!("unknown setting “{key}”")),
+                                }
+                            }
                         }
                     }
-                    "toast" => {
-                        let msg = args
-                            .get("text")
-                            .or_else(|| args.get("message"))
-                            .map(Variant::to_qstring)
-                            .unwrap_or_default();
-                        if !msg.trim().is_empty() {
-                            // (Nobody waits for a reaction's message: it counts as a notification.)
-                            // One too many is not shown, and is no failure of the reaction.
-                            if writes.borrow().counting
-                                && let Err(why) = shown.borrow_mut().one_more(ext)
-                            {
-                                log::debug!("extension {ext}: a message is not shown: {why}");
-                                return Ok(Variant::Null);
-                            }
-                            cap.borrow_mut().notices.push(msg.trim().to_owned());
+                    "set" => {
+                        let key = args.get("key").map(Variant::to_qstring).unwrap_or_default();
+                        if is_restricted_app_setting(&key) {
+                            return Err(format!(
+                                "setting “{key}” is restricted and cannot be changed by extensions"
+                            ));
                         }
+                        let value = args.get("value").cloned().unwrap_or(Variant::Null);
+                        if validate_and_apply_notebook_setting(
+                            &mut vault_for_app.borrow_mut(),
+                            &index_for_app.borrow(),
+                            &key,
+                            &value,
+                        )? {
+                            let md_cfg = dialect_config(vault_for_app.borrow().config());
+                            index_for_app.borrow_mut().set_config(md_cfg);
+                            cap.borrow_mut().push_mutated(VAULT_CONFIG_PATH);
+                            return Ok(Variant::Null);
+                        }
+                        let Some(host) = bridge else {
+                            return Err(format!(
+                                "brulion.app.set(“{key}”) requires a running app window"
+                            ));
+                        };
+                        match host.app_set_device_setting(&key, &value)? {
+                            DeviceSettingOutcome::Applied => Ok(Variant::Null),
+                            DeviceSettingOutcome::Deferred(action) => {
+                                cap.borrow_mut().app_actions.push(action);
+                                Ok(Variant::Null)
+                            }
+                            DeviceSettingOutcome::NotFound => {
+                                let candidates = SAFE_DEVICE_SETTINGS
+                                    .iter()
+                                    .map(|s| s.key)
+                                    .chain(notebook_settings().iter().map(|s| s.key));
+                                match nearest_name(&key, candidates) {
+                                    Some(near) => Err(format!(
+                                        "unknown setting “{key}” (did you mean “{near}”?)"
+                                    )),
+                                    None => Err(format!("unknown setting “{key}”")),
+                                }
+                            }
+                        }
+                    }
+                    "navigate" => {
+                        if bridge.is_none() {
+                            return Err(
+                                "brulion.app.navigate requires a running app window".to_owned()
+                            );
+                        }
+                        let (parsed, raw_params) = validate_app_navigate(args)?;
                         cap.borrow_mut()
-                            .app_calls
-                            .push((ext.to_owned(), operation.to_owned()));
+                            .app_actions
+                            .push(PendingAppAction::Navigate {
+                                parsed: Box::new(parsed),
+                                raw_params,
+                            });
                         Ok(Variant::Null)
                     }
                     "open" => {
+                        if bridge.is_none() {
+                            return Err("brulion.app.open requires a running app window".to_owned());
+                        }
                         let target = args
                             .get("page")
                             .or_else(|| args.get("path"))
                             .or_else(|| args.get("target"))
                             .map(Variant::to_qstring)
                             .unwrap_or_default();
-                        if !target.trim().is_empty() {
-                            cap.borrow_mut().open_page = Some(target.trim().to_owned());
+                        let trimmed = target.trim();
+                        if trimmed.is_empty() {
+                            return Err("the page's name is empty".to_owned());
+                        }
+                        let line = args.get("line").and_then(|v| match v {
+                            Variant::Int(n) if *n >= 1 => Some(*n),
+                            Variant::Double(d) if d.is_finite() && *d >= 1.0 => Some(*d as i64),
+                            _ => None,
+                        });
+                        let side = args.get("side").is_some_and(Variant::to_bool);
+                        cap.borrow_mut().app_actions.push(PendingAppAction::Open {
+                            page: trimmed.to_owned(),
+                            line,
+                            side,
+                        });
+                        Ok(Variant::Null)
+                    }
+                    "back" => {
+                        if bridge.is_none() {
+                            return Err("brulion.app.back requires a running app window".to_owned());
+                        }
+                        cap.borrow_mut().app_actions.push(PendingAppAction::Back);
+                        Ok(Variant::Null)
+                    }
+                    "run" => {
+                        let Some(host) = bridge else {
+                            return Err("brulion.app.run requires a running app window".to_owned());
+                        };
+                        let raw_id = args
+                            .get("id")
+                            .map(Variant::to_qstring)
+                            .unwrap_or_default()
+                            .trim()
+                            .to_owned();
+                        if raw_id.is_empty() {
+                            return Err("command id is empty".to_owned());
+                        }
+                        if parse_ipc_image_command(&raw_id, None).is_some() {
+                            return Err(format!(
+                                "command “{raw_id}” cannot be run from an extension"
+                            ));
+                        }
+                        let cmds = host.app_commands()?;
+                        let known_ids: Vec<String> = cmds
+                            .iter()
+                            .filter_map(|m| m.get("id").map(Variant::to_qstring))
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                        let canonical = resolve_command_id(&raw_id);
+                        let found = known_ids.iter().any(|id| id == &raw_id || id == canonical);
+                        if !found {
+                            let near = nearest_name(&raw_id, known_ids.iter().map(String::as_str))
+                                .or_else(|| {
+                                    nearest_name(canonical, known_ids.iter().map(String::as_str))
+                                });
+                            return match near {
+                                Some(suggestion) => Err(format!(
+                                    "unknown command “{raw_id}” (did you mean “{suggestion}”?)"
+                                )),
+                                None => Err(format!("unknown command “{raw_id}”")),
+                            };
                         }
                         cap.borrow_mut()
-                            .app_calls
-                            .push((ext.to_owned(), operation.to_owned()));
+                            .app_actions
+                            .push(PendingAppAction::Run { raw_id });
                         Ok(Variant::Null)
                     }
-                    _ => {
-                        cap.borrow_mut()
-                            .app_calls
-                            .push((ext.to_owned(), operation.to_owned()));
+                    "toast" => {
+                        let in_reaction = writes.borrow().counting;
+                        if !in_reaction && bridge.is_none() {
+                            return Err(
+                                "brulion.app.toast requires a running app window".to_owned()
+                            );
+                        }
+                        let msg = args
+                            .get("text")
+                            .or_else(|| args.get("message"))
+                            .map(Variant::to_qstring)
+                            .unwrap_or_default();
+                        let trimmed = msg.trim();
+                        if trimmed.is_empty() {
+                            return Err("the text is empty".to_owned());
+                        }
+                        let tone = args
+                            .get("tone")
+                            .map(Variant::to_qstring)
+                            .filter(|s| !s.trim().is_empty());
+                        let button = args.get("button").and_then(|v| {
+                            let m = v.to_map();
+                            let label = m.get("label")?.to_qstring();
+                            let cmd = m.get("command")?.to_qstring();
+                            (!label.trim().is_empty() && !cmd.trim().is_empty())
+                                .then_some((label, cmd))
+                        });
+                        if in_reaction {
+                            if let Err(why) = shown.borrow_mut().one_more(ext) {
+                                log::debug!("extension {ext}: a message is not shown: {why}");
+                                return Ok(Variant::Null);
+                            }
+                            if tone.is_none() && button.is_none() {
+                                // Plain reaction toasts flow through `round.notices` so the
+                                // extension title is prefixed and delivered once the round settles.
+                                cap.borrow_mut().notices.push(trimmed.to_owned());
+                                return Ok(Variant::Null);
+                            }
+                            if bridge.is_none() {
+                                return Err(
+                                    "brulion.app.toast requires a running app window".to_owned()
+                                );
+                            }
+                        }
+                        cap.borrow_mut().app_actions.push(PendingAppAction::Toast {
+                            extension: ext.to_owned(),
+                            text: trimmed.to_owned(),
+                            tone,
+                            button,
+                        });
                         Ok(Variant::Null)
                     }
+                    other => Err(format!("unsupported brulion.app operation “{other}”")),
                 }
             }));
         }
@@ -2830,6 +4466,7 @@ impl VmSession {
             timer_calls,
             timers,
             feed,
+            host_bridge: Arc::clone(&host_bridge),
         };
         // Hidden sandboxed environment for the Interactive Luau Console.
         let console_ext = Extension::new(CONSOLE_EXT_ID, "")
@@ -4004,6 +5641,7 @@ impl VmSession {
                 open_page: None,
                 question: None,
                 error: Some(error),
+                app_actions: Vec::new(),
             })))
         };
 
@@ -4335,6 +5973,22 @@ impl VmSession {
             CallOrigin::Command => CallDone::Command(Box::new(self.finish_command(result, call))),
             CallOrigin::Reaction { hook, .. } => {
                 self.finish_reaction(&result, &hook, seen.encrypted_day);
+                if result.ok()
+                    && !call.done.app_actions.is_empty()
+                    && let Some(host) = self
+                        .host_bridge
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone()
+                {
+                    let actions = std::mem::take(&mut call.done.app_actions);
+                    if let Err(err) = host.apply_app_actions(actions) {
+                        log::warn!(
+                            "extension {}: brulion.app action failed: {err}",
+                            hook.extension
+                        );
+                    }
+                }
                 // (A message nobody asked for says whose it is.)
                 let title = one_line_label(
                     &self.extension_display_title(&hook.extension),
@@ -4416,6 +6070,11 @@ impl VmSession {
         logs.append(&mut rendered.logs);
         rendered.logs = logs;
 
+        let app_actions = if action_error.is_none() && question.is_none() {
+            call.done.app_actions
+        } else {
+            Vec::new()
+        };
         ExtActionResultDto {
             ok: action_error.is_none(),
             view: rendered,
@@ -4425,6 +6084,7 @@ impl VmSession {
             open_page,
             question,
             error: action_error,
+            app_actions,
         }
     }
 
@@ -4450,8 +6110,9 @@ impl VmSession {
     fn finish_command(&mut self, result: CallResult, call: OpenCall) -> ExtCommandResultDto {
         let feedback = extract_action_feedback(&result, &call.done.notices);
         let question = self.build_suspended_question(&result, &call);
-        let ok = result.ok() || question.is_some();
-        let (output, value) = if result.ok() {
+        let result_ok = result.ok();
+        let ok = result_ok || question.is_some();
+        let (output, value) = if result_ok {
             (
                 format_variant_output(&result.value),
                 variant_to_serde_json(&result.value),
@@ -4466,6 +6127,11 @@ impl VmSession {
         } else {
             Some(result.error)
         };
+        let app_actions = if result_ok && question.is_none() {
+            call.done.app_actions
+        } else {
+            Vec::new()
+        };
         ExtCommandResultDto {
             ok,
             output,
@@ -4478,6 +6144,7 @@ impl VmSession {
             elapsed_ms: elapsed_ms_since(call.started),
             question,
             error,
+            app_actions,
         }
     }
 
@@ -4966,6 +6633,7 @@ impl VmSession {
                     elapsed_ms: elapsed_ms_since(started),
                     mutated_paths: Vec::new(),
                     error: Some(message),
+                    app_actions: Vec::new(),
                 };
             }
         };
@@ -4986,9 +6654,17 @@ impl VmSession {
         }
         self.engine.set_limits(DEFAULT_VM_LIMITS);
 
-        let (logs, mutated_paths) = {
+        let (logs, mutated_paths, app_actions) = {
             let cap = self.capture.borrow();
-            (cap.logs.clone(), cap.mutated_paths.clone())
+            (
+                cap.logs.clone(),
+                cap.mutated_paths.clone(),
+                if result.ok() {
+                    cap.app_actions.clone()
+                } else {
+                    Vec::new()
+                },
+            )
         };
 
         let ok = result.ok();
@@ -5026,6 +6702,7 @@ impl VmSession {
             elapsed_ms: elapsed_ms_since(started),
             mutated_paths,
             error,
+            app_actions,
         }
     }
 
@@ -6378,6 +8055,16 @@ impl ExtensionsVmRuntime {
         }
     }
 
+    /// Attaches the live Tauri `AppHandle` host bridge so `brulion.app.*` operations read real
+    /// window state, commands, and device settings and execute UI actions.
+    pub(crate) fn attach_app<R: Runtime>(&self, app: &AppHandle<R>) {
+        *self
+            .shared
+            .host_bridge
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(TauriAppHostBridge(app.clone())));
+    }
+
     /// Whether an extension loaded for this run (`app load`) runs under `id`.
     pub(crate) fn is_live(&self, id: &str) -> bool {
         self.shared
@@ -6544,8 +8231,9 @@ fn read_backend_context<R: Runtime>(
     let enabled_map = enabled_map_of(&mut backend);
     let ai_config = backend.ai_config();
     drop(backend);
-    app.state::<ExtensionsVmRuntime>()
-        .set_ai_model(ai_model_info(app, &ai_config));
+    let vm = app.state::<ExtensionsVmRuntime>();
+    vm.attach_app(app);
+    vm.set_ai_model(ai_model_info(app, &ai_config));
 
     Ok(BackendContextSnapshot {
         notebook,
@@ -6835,7 +8523,7 @@ async fn see_through<R: Runtime>(
     mut step: CallStep,
     model_time: Duration,
 ) -> Result<CallDone, String> {
-    let done = loop {
+    let mut done = loop {
         let (mut ticket, origin) = match step {
             CallStep::Done(done) => break done,
             CallStep::Model { ticket, origin } => (ticket, origin),
@@ -6869,6 +8557,38 @@ async fn see_through<R: Runtime>(
         CallDone::Reaction(done) => &done.mutated_paths,
     };
     refresh_backend_if_mutated(app, notebook.root.clone(), mutated).await;
+    let app_actions = match &mut done {
+        CallDone::Action(result) if result.ok && result.question.is_none() => {
+            std::mem::take(&mut result.app_actions)
+        }
+        CallDone::Command(result) if result.ok && result.question.is_none() => {
+            std::mem::take(&mut result.app_actions)
+        }
+        _ => Vec::new(),
+    };
+    if !app_actions.is_empty() {
+        let app_for_actions = app.clone();
+        let applied = tauri::async_runtime::spawn_blocking(move || {
+            apply_pending_app_actions(&app_for_actions, app_actions)
+        })
+        .await
+        .map_err(|e| format!("failed to apply brulion.app actions: {e}"))?;
+        if let Err(err) = applied {
+            match &mut done {
+                CallDone::Action(result) => {
+                    result.ok = false;
+                    result.error = Some(err);
+                }
+                CallDone::Command(result) => {
+                    result.ok = false;
+                    result.error = Some(err);
+                }
+                CallDone::Reaction(_) => {
+                    log::warn!("brulion.app action failed after reaction: {err}");
+                }
+            }
+        }
+    }
     Ok(done)
 }
 
@@ -6922,6 +8642,23 @@ fn answer_model_in_vm<R: Runtime>(
 
 /// Evaluates an ad-hoc Luau snippet synchronously on the VM worker thread (used by `ipc_server`).
 impl ExtensionsVmRuntime {
+    #[cfg(any(
+        all(unix, not(any(target_os = "android", target_os = "ios"))),
+        windows,
+        test,
+        feature = "e2e"
+    ))]
+    pub(crate) fn eval_console_with_actions_blocking(
+        &self,
+        notebook: Option<&VmNotebook>,
+        code: &str,
+        extension_id: Option<&str>,
+    ) -> (ExtConsoleResultDto, Vec<PendingAppAction>) {
+        let mut res = self.eval_console_blocking(notebook, code, extension_id);
+        let actions = std::mem::take(&mut res.app_actions);
+        (res, actions)
+    }
+
     pub fn eval_console_blocking(
         &self,
         notebook: Option<&VmNotebook>,
@@ -6938,6 +8675,7 @@ impl ExtensionsVmRuntime {
                 elapsed_ms: 0,
                 mutated_paths: Vec::new(),
                 error: Some("No active vault is open.".to_owned()),
+                app_actions: Vec::new(),
             };
         };
         let (tx, rx) = mpsc::channel();
@@ -6960,6 +8698,7 @@ impl ExtensionsVmRuntime {
                 elapsed_ms: 0,
                 mutated_paths: Vec::new(),
                 error: Some(e),
+                app_actions: Vec::new(),
             };
         }
         match rx.recv() {
@@ -6973,6 +8712,7 @@ impl ExtensionsVmRuntime {
                 elapsed_ms: 0,
                 mutated_paths: Vec::new(),
                 error: Some(e),
+                app_actions: Vec::new(),
             },
             Err(_) => ExtConsoleResultDto {
                 ok: false,
@@ -6983,6 +8723,7 @@ impl ExtensionsVmRuntime {
                 elapsed_ms: 0,
                 mutated_paths: Vec::new(),
                 error: Some("Luau VM worker disconnected".to_owned()),
+                app_actions: Vec::new(),
             },
         }
     }
@@ -7100,7 +8841,7 @@ pub async fn ext_vm_eval_console<R: Runtime>(
     extension_id: Option<String>,
 ) -> Result<ExtConsoleResultDto, String> {
     let app_for_work = app.clone();
-    let (vault_root, result) = tauri::async_runtime::spawn_blocking(move || {
+    let (vault_root, mut result) = tauri::async_runtime::spawn_blocking(move || {
         let ctx = read_backend_context(&app_for_work, None)?;
         let notebook = ctx
             .notebook
@@ -7124,6 +8865,24 @@ pub async fn ext_vm_eval_console<R: Runtime>(
     .map_err(|e| format!("ext_vm_eval_console worker failed: {e}"))??;
 
     refresh_backend_if_mutated(&app, vault_root, &result.mutated_paths).await;
+    let app_actions = if result.ok {
+        std::mem::take(&mut result.app_actions)
+    } else {
+        Vec::new()
+    };
+    if !app_actions.is_empty() {
+        let app_for_actions = app.clone();
+        let applied = tauri::async_runtime::spawn_blocking(move || {
+            apply_pending_app_actions(&app_for_actions, app_actions)
+        })
+        .await
+        .map_err(|e| format!("failed to apply brulion.app actions: {e}"))?;
+        if let Err(err) = applied {
+            result.ok = false;
+            result.status = "error".to_owned();
+            result.error = Some(err);
+        }
+    }
     Ok(result)
 }
 
@@ -11068,5 +12827,155 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
             ext.errors
         );
         assert_every_call_refused(&mut session, id, "maximum size");
+    }
+
+    #[test]
+    fn brulion_app_notebook_set_persists_and_headless_window_ops_error() {
+        let dir = tempdir().expect("temp vault");
+        let root = dir.path().to_string_lossy().into_owned();
+        let rel = "AppOps.md";
+        let id = "page:AppOps.md";
+        fs::write(
+            dir.path().join(rel),
+            concat!(
+                "---\ntags: [extension]\npermissions: [app]\n---\n\n",
+                "```luau\n",
+                "brulion.command(\"set-notebook\", function()\n",
+                "  brulion.app.set(\"weekStartsOn\", \"sunday\")\n",
+                "  brulion.app.set(\"journalsFolder\", \"Żółw/Dziennik\")\n",
+                "  return brulion.app.get(\"weekStartsOn\") .. \"|\" .. tostring(brulion.weekStart()) .. \"|\" .. brulion.app.get(\"journalsFolder\")\n",
+                "end, { label = \"Set notebook\" })\n",
+                "brulion.command(\"headless-op\", function(ctx)\n",
+                "  local op = ctx.args and ctx.args.op or \"\"\n",
+                "  if op == \"navigate\" then brulion.app.navigate(\"calendar\")\n",
+                "  elseif op == \"open\" then brulion.app.open(\"Żółw\")\n",
+                "  elseif op == \"back\" then brulion.app.back()\n",
+                "  elseif op == \"run\" then brulion.app.run(\"go.tasks\")\n",
+                "  elseif op == \"toast\" then brulion.app.toast(\"Cześć\")\n",
+                "  elseif op == \"set-device\" then brulion.app.set(\"theme\", \"light\")\n",
+                "  end\n",
+                "  return \"ok\"\n",
+                "end, { label = \"Headless op\" })\n",
+                "```\n",
+            ),
+        )
+        .expect("write AppOps.md");
+        approve(dir.path(), rel);
+
+        let mut session =
+            VmSession::open_with(&root, "pl", switches(&[(id, true)])).expect("open VM session");
+
+        // 1. Notebook setting `set` must genuinely persist to `.brulion/config.json` and update live getters.
+        let res = session.run_command(id, "set-notebook", None);
+        assert!(res.ok, "set-notebook failed: {:?}", res.error);
+        assert_eq!(res.output, "sunday|7|Żółw/Dziennik");
+        let raw_cfg =
+            fs::read_to_string(dir.path().join(".brulion/config.json")).expect("config.json saved");
+        assert!(
+            raw_cfg.contains("Żółw/Dziennik"),
+            "expected Polish journalsFolder in .brulion/config.json: {raw_cfg}"
+        );
+
+        // 2. Without a live window host attached, window/device operations MUST return an explicit
+        //    error naming the operation — NEVER silent success.
+        for op in ["navigate", "open", "back", "run", "toast", "set-device"] {
+            let r = session.run_command(id, "headless-op", Some(&json!({ "op": op })));
+            assert!(
+                !r.ok,
+                "headless `{op}` must return an explicit error instead of silent success"
+            );
+        }
+    }
+
+    #[test]
+    fn brulion_app_refuses_missing_permission_and_sensitive_settings() {
+        let dir = tempdir().expect("temp vault");
+        let root = dir.path().to_string_lossy().into_owned();
+        let no_perm_rel = "NoAppPerm.md";
+        let no_perm_id = "page:NoAppPerm.md";
+        fs::write(
+            dir.path().join(no_perm_rel),
+            concat!(
+                "---\ntags: [extension]\npermissions: [write]\n---\n\n",
+                "```luau\n",
+                "brulion.command(\"try-op\", function(ctx)\n",
+                "  local op = ctx.args and ctx.args.op or \"\"\n",
+                "  if op == \"set\" then brulion.app.set(\"weekStartsOn\", \"sunday\")\n",
+                "  elseif op == \"navigate\" then brulion.app.navigate(\"calendar\")\n",
+                "  elseif op == \"open\" then brulion.app.open(\"Żółw\")\n",
+                "  elseif op == \"back\" then brulion.app.back()\n",
+                "  elseif op == \"run\" then brulion.app.run(\"go.tasks\")\n",
+                "  elseif op == \"toast\" then brulion.app.toast(\"Hej\")\n",
+                "  end\n",
+                "end, { label = \"Try op\" })\n",
+                "```\n",
+            ),
+        )
+        .expect("write NoAppPerm.md");
+        approve(dir.path(), no_perm_rel);
+
+        let with_perm_rel = "WithAppPerm.md";
+        let with_perm_id = "page:WithAppPerm.md";
+        fs::write(
+            dir.path().join(with_perm_rel),
+            concat!(
+                "---\ntags: [extension]\npermissions: [app]\n---\n\n",
+                "```luau\n",
+                "brulion.command(\"try-get\", function(ctx)\n",
+                "  return brulion.app.get(ctx.args.key)\n",
+                "end, { label = \"Try get\" })\n",
+                "brulion.command(\"try-set\", function(ctx)\n",
+                "  brulion.app.set(ctx.args.key, ctx.args.value)\n",
+                "end, { label = \"Try set\" })\n",
+                "```\n",
+            ),
+        )
+        .expect("write WithAppPerm.md");
+        approve(dir.path(), with_perm_rel);
+
+        let mut session = VmSession::open_with(
+            &root,
+            "en",
+            switches(&[(no_perm_id, true), (with_perm_id, true)]),
+        )
+        .expect("open VM session");
+
+        for op in ["set", "navigate", "open", "back", "run", "toast"] {
+            let r = session.run_command(no_perm_id, "try-op", Some(&json!({ "op": op })));
+            assert!(!r.ok, "op `{op}` without app permission must fail");
+            assert!(
+                r.error
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("permission denied: app"),
+                "expected app permission error for `{op}`, got: {:?}",
+                r.error
+            );
+        }
+
+        let sensitive = [
+            "biometricUnlock",
+            "screenSecurity",
+            "backgroundLockMinutes",
+            "encryptionKeyTimeoutMinutes",
+            "aiApiKey",
+            "syncPassword",
+            "remoteControl",
+            "followsOutsideLinks",
+            "webPicturesShown",
+            "restrictedMode",
+            "appLock",
+            "pin",
+        ];
+        for key in sensitive {
+            let g = session.run_command(with_perm_id, "try-get", Some(&json!({ "key": key })));
+            assert!(!g.ok, "get({key}) must be refused");
+            let s = session.run_command(
+                with_perm_id,
+                "try-set",
+                Some(&json!({ "key": key, "value": true })),
+            );
+            assert!(!s.ok, "set({key}) must be refused");
+        }
     }
 }

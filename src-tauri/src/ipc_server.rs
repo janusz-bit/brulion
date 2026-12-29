@@ -163,6 +163,22 @@ pub struct UiLiveState {
     pub page_id: String,
     pub page_title: String,
     pub focused: bool,
+    #[serde(default)]
+    pub side_panel: Option<bool>,
+    #[serde(default)]
+    pub width: Option<i64>,
+    #[serde(default)]
+    pub height: Option<i64>,
+    #[serde(default)]
+    pub touch: Option<bool>,
+    #[serde(default)]
+    pub date: Option<String>,
+    #[serde(default)]
+    pub tag: Option<String>,
+    #[serde(default)]
+    pub extension_id: Option<String>,
+    #[serde(default)]
+    pub view_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -263,6 +279,9 @@ pub(crate) struct IpcShared {
     ui_state: Mutex<UiLiveState>,
     /// The window's answers not yet taken by the control loop.
     ui_replies: Mutex<Vec<IpcUiReplyPayload>>,
+    /// Direct synchronous UI round-trip waiters (e.g. `brulion.app` bridge calls that run even
+    /// when the remote-control socket loop is disabled or blocked inside `eval`).
+    direct_ui_waiters: Mutex<HashMap<u64, mpsc::Sender<IpcUiReplyPayload>>>,
     /// Scoped grant requests queued for the control transport (`acp serve`, etc.).
     grant_commands: Mutex<Vec<GrantCommand>>,
     events: Mutex<VecDeque<serde_json::Value>>,
@@ -303,6 +322,7 @@ impl IpcShared {
                 ..UiLiveState::default()
             }),
             ui_replies: Mutex::new(Vec::new()),
+            direct_ui_waiters: Mutex::new(HashMap::new()),
             grant_commands: Mutex::new(Vec::new()),
             events: Mutex::new(VecDeque::with_capacity(MAX_EVENT_LOG)),
             changes: Mutex::new(VecDeque::with_capacity(MAX_CHANGE_LOG)),
@@ -717,16 +737,115 @@ impl IpcRuntime {
     }
 
     pub fn report_ui_state(&self, state: UiLiveState) {
-        *self
+        let mut guard = self
             .shared
             .ui_state
             .lock()
-            .unwrap_or_else(|e| e.into_inner()) = state;
+            .unwrap_or_else(|e| e.into_inner());
+        guard.destination = state.destination;
+        guard.page_id = state.page_id;
+        guard.page_title = state.page_title;
+        guard.focused = state.focused;
+        if state.side_panel.is_some() {
+            guard.side_panel = state.side_panel;
+        }
+        if state.width.is_some() {
+            guard.width = state.width;
+        }
+        if state.height.is_some() {
+            guard.height = state.height;
+        }
+        if state.touch.is_some() {
+            guard.touch = state.touch;
+        }
+        if state.date.is_some() {
+            guard.date = state.date;
+        }
+        if state.tag.is_some() {
+            guard.tag = state.tag;
+        }
+        if state.extension_id.is_some() {
+            guard.extension_id = state.extension_id;
+        }
+        if state.view_id.is_some() {
+            guard.view_id = state.view_id;
+        }
     }
 
-    /// An answer of the window: the control loop takes it on its next turn (and drops one
-    /// nobody waits for).
+    pub(crate) fn snapshot_ui_state(&self) -> UiLiveState {
+        self.shared
+            .ui_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Sends one internal UI request (`uiState`, `waitFor`, `settle`) directly to the window and
+    /// waits for its `ipc_ui_reply`, without needing the remote-control socket pump to be idle.
+    pub(crate) fn request_ui_blocking<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        method: &str,
+        params: serde_json::Value,
+        timeout: Duration,
+    ) -> Result<serde_json::Value, String> {
+        let req_id = self.shared.next_ui_req_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = mpsc::channel();
+        {
+            let mut waiters = self
+                .shared
+                .direct_ui_waiters
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            waiters.insert(req_id, tx);
+        }
+        let payload = IpcUiRequestPayload {
+            req_id,
+            method: method.to_owned(),
+            params,
+        };
+        if let Err(err) = app.emit(IPC_UI_REQUEST_EVENT, &payload) {
+            self.shared
+                .direct_ui_waiters
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&req_id);
+            return Err(format!("The window cannot be reached: {err}"));
+        }
+        let reply = if app.get_webview_window(crate::tray::MAIN_WINDOW).is_some() {
+            rx.recv_timeout(timeout).ok()
+        } else {
+            // In headless/mock tests without a real WebView window, a test listener answers
+            // synchronously inside `app.emit`; avoid blocking when no listener exists.
+            rx.try_recv().ok()
+        };
+        self.shared
+            .direct_ui_waiters
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&req_id);
+        match reply {
+            Some(a) if a.ok => Ok(a.result),
+            Some(a) => Err(a
+                .error_message
+                .unwrap_or_else(|| format!("Window request `{method}` failed"))),
+            None => Err(format!("The window did not answer `{method}` in time")),
+        }
+    }
+
+    /// An answer of the window: direct waiters take theirs immediately; otherwise the control loop
+    /// takes it on its next turn (and drops one nobody waits for).
     pub fn deliver_ui_reply(&self, reply: IpcUiReplyPayload) {
+        if let Some(tx) = self
+            .shared
+            .direct_ui_waiters
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&reply.req_id)
+        {
+            let _ = tx.send(reply);
+            return;
+        }
         let mut replies = self
             .shared
             .ui_replies
@@ -3139,7 +3258,8 @@ pub fn parse_navigate_params(
                 let url = opt_trimmed_str(obj, &["url"]);
                 let query = opt_trimmed_str(obj, &["query"]);
                 let extension_id = opt_trimmed_str(obj, &["extensionId", "extension", "ext"]);
-                let view_id = opt_trimmed_str(obj, &["viewId", "extensionView", "viewName"]);
+                let view_id =
+                    opt_trimmed_str(obj, &["viewId", "extensionView", "viewName", "name"]);
                 return Ok(ParsedNavigate {
                     destination: dest,
                     side,
@@ -3488,12 +3608,6 @@ pub fn format_commands_response(raw: &serde_json::Value) -> serde_json::Value {
 /// `ext.<extension>.<name>`, a view as `extview.<extension>.<name>` (docs/EXTENSIONS.md
 /// "Commands", "Views"). Only what may run is there: a built-in or an extension of the notebook
 /// that is switched on, and approved in the version on disk, or one loaded with `app load`.
-#[cfg(any(
-    all(unix, not(any(target_os = "android", target_os = "ios"))),
-    windows,
-    test,
-    feature = "e2e"
-))]
 fn extension_palette_entries(list: &serde_json::Value) -> Vec<serde_json::Value> {
     let text = |v: &serde_json::Value, key: &str| -> String {
         v.get(key)
@@ -4246,6 +4360,479 @@ fn dispatch_backend_rpc<R: Runtime>(
         let _ = app.emit(SHELL_EVENT, ev);
     }
     Ok(res)
+}
+
+/// Shared backend RPC dispatcher for `extensions_vm` (`brulion.app`), emitting all resulting
+/// `ShellEvent`s immediately.
+pub(crate) fn app_dispatch_backend_rpc<R: Runtime>(
+    app: &AppHandle<R>,
+    method: &str,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    dispatch_backend_rpc(app, method, params).map_err(|(_, msg)| msg)
+}
+
+/// Collects the live command palette entries (backend commands + UI-only commands + offered
+/// extension commands/views), excluding desktop vault-image commands that take raw path args.
+pub(crate) fn collect_palette_commands<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<Vec<serde_json::Value>, String> {
+    let raw = app_dispatch_backend_rpc(app, "commands.list", serde_json::json!({}))?;
+    let extensions = app_dispatch_backend_rpc(app, "extensions.list", serde_json::json!({}))?;
+    let mut formatted = format_commands_response(&raw);
+    let mut entries = formatted["commands"]
+        .as_array_mut()
+        .map(std::mem::take)
+        .unwrap_or_default();
+    entries.retain(|cmd| {
+        let id = cmd
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        !matches!(id, "vault-copy-image" | "vault-reveal-image")
+    });
+    entries.extend(extension_palette_entries(&extensions));
+    Ok(entries)
+}
+
+/// Applies a validated `brulion.app.navigate(...)` request through the same window bridge used
+/// by remote control and waits briefly for the window to reflect the route when a WebView exists.
+pub(crate) fn app_dispatch_navigate<R: Runtime>(
+    app: &AppHandle<R>,
+    mut parsed: ParsedNavigate,
+    raw_params: &serde_json::Value,
+) -> Result<(), String> {
+    if parsed.destination == "page"
+        && let Some(raw_page) = parsed.page_id.clone()
+        && let Some(state) = app.try_state::<Mutex<AppBackend>>()
+    {
+        let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Ok(resolved) = backend.resolve_open_ref(
+            &raw_page,
+            parsed.line,
+            parsed.block_id.as_deref(),
+            parsed.heading.as_deref(),
+        ) {
+            parsed.page_id = Some(resolved.path);
+            if parsed.date.is_none() {
+                parsed.date = resolved.date;
+            }
+            if parsed.block_id.is_none() {
+                parsed.block_id = resolved.block_id;
+            }
+            if parsed.line.is_none() {
+                parsed.line = resolved.line;
+            }
+            if parsed.heading.is_none() {
+                parsed.heading = resolved.heading;
+            }
+        }
+    }
+    let route_json = parsed.to_route_json();
+    let target_json = parsed.to_target_json();
+    if let Some(ipc) = app.try_state::<IpcRuntime>() {
+        if !parsed.side {
+            let mut ui = ipc
+                .shared
+                .ui_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            ui.destination = parsed.destination.to_owned();
+            ui.page_id = parsed.page_id.clone().unwrap_or_default();
+            if parsed.destination != "page" {
+                ui.page_title.clear();
+            }
+            ui.date = parsed.date.clone();
+            ui.tag = parsed.tag.clone();
+            ui.extension_id = parsed.extension_id.clone();
+            ui.view_id = parsed.view_id.clone();
+        }
+        reveal_main_window(app);
+        emit_kept_action(
+            app,
+            &ipc.shared,
+            serde_json::json!({
+                "action": "navigate",
+                "destination": parsed.destination,
+                "side": parsed.side,
+                "target": target_json,
+                "params": raw_params,
+            }),
+        );
+        ipc.shared.record_event("route", route_json);
+        if app.get_webview_window(crate::tray::MAIN_WINDOW).is_some() {
+            if !parsed.side {
+                let _ = ipc.request_ui_blocking(
+                    app,
+                    "waitFor",
+                    serde_json::json!({ "route": target_json, "ms": 1500 }),
+                    Duration::from_millis(2000),
+                );
+            } else {
+                let _ = ipc.request_ui_blocking(
+                    app,
+                    UI_SETTLE_METHOD,
+                    serde_json::json!({ "quietMs": 50, "maxMs": 800 }),
+                    Duration::from_millis(1200),
+                );
+            }
+        }
+    } else {
+        reveal_main_window(app);
+        let _ = app.emit(
+            IPC_ACTION_EVENT,
+            serde_json::json!({
+                "action": "navigate",
+                "destination": parsed.destination,
+                "side": parsed.side,
+                "target": target_json,
+                "params": raw_params,
+            }),
+        );
+    }
+    Ok(())
+}
+
+/// Applies `brulion.app.open(page, { line?, side? })`: resolves an existing page (or creates a
+/// missing one via `page.followLink`, respecting encrypted pages), emits the window open action,
+/// and settles when a live WebView is present.
+pub(crate) fn app_dispatch_open<R: Runtime>(
+    app: &AppHandle<R>,
+    page: &str,
+    line: Option<i64>,
+    side: bool,
+) -> Result<(), String> {
+    let resolved = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        match backend.resolve_open_ref(page, line, None, None) {
+            Ok(found) => found,
+            Err(_) => {
+                // Create missing note as a wikilink would (refusing collisions with encrypted notes).
+                let followed = backend
+                    .dispatch(
+                        "page.followLink",
+                        serde_json::json!({ "target": page, "createIfMissing": true }),
+                    )
+                    .map_err(|e| e.message)?;
+                for ev in backend.drain_events() {
+                    let _ = app.emit(SHELL_EVENT, ev);
+                }
+                let created_path = followed
+                    .get("pageId")
+                    .or_else(|| followed.get("path"))
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or(page)
+                    .to_owned();
+                backend
+                    .resolve_open_ref(&created_path, line, None, None)
+                    .map_err(|e| e.message)?
+            }
+        }
+    };
+
+    let mut target = if resolved.view == "journal" {
+        let mut t = serde_json::json!({ "destination": "journal" });
+        if let Some(date) = &resolved.date {
+            t["date"] = serde_json::Value::String(date.clone());
+        }
+        t
+    } else {
+        let mut t = serde_json::json!({
+            "destination": resolved.view,
+            "pageId": resolved.path,
+        });
+        if let Some(block_id) = &resolved.block_id {
+            t["blockId"] = serde_json::Value::String(block_id.clone());
+        }
+        if let Some(l) = resolved.line {
+            t["line"] = serde_json::Value::from(l);
+        }
+        if let Some(heading) = &resolved.heading {
+            t["heading"] = serde_json::Value::String(heading.clone());
+        }
+        t
+    };
+
+    let action_payload = if resolved.view == "journal" {
+        serde_json::json!({
+            "action": "navigate",
+            "destination": "journal",
+            "side": side,
+            "target": target,
+            "params": { "page": page, "line": line, "side": side },
+        })
+    } else {
+        serde_json::json!({
+            "action": "open",
+            "id": resolved.path,
+            "path": resolved.path,
+            "side": side,
+            "target": target,
+            "params": { "page": page, "line": line, "side": side },
+        })
+    };
+
+    if let Some(ipc) = app.try_state::<IpcRuntime>() {
+        if !side {
+            let mut ui = ipc
+                .shared
+                .ui_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            ui.destination = resolved.view.clone();
+            if resolved.view == "page" {
+                ui.page_id = resolved.path.clone();
+                ui.page_title = resolved.title.clone();
+            } else {
+                ui.page_id.clear();
+                ui.page_title.clear();
+            }
+            ui.date = resolved.date.clone();
+        }
+        reveal_main_window(app);
+        emit_kept_action(app, &ipc.shared, action_payload);
+        if app.get_webview_window(crate::tray::MAIN_WINDOW).is_some() {
+            if !side {
+                let wait_route = if resolved.view == "page" {
+                    serde_json::json!({ "destination": "page", "pageId": resolved.path })
+                } else {
+                    target.take()
+                };
+                let _ = ipc.request_ui_blocking(
+                    app,
+                    "waitFor",
+                    serde_json::json!({ "route": wait_route, "ms": 1500 }),
+                    Duration::from_millis(2000),
+                );
+            } else {
+                let _ = ipc.request_ui_blocking(
+                    app,
+                    UI_SETTLE_METHOD,
+                    serde_json::json!({ "quietMs": 50, "maxMs": 800 }),
+                    Duration::from_millis(1200),
+                );
+            }
+        }
+    } else {
+        reveal_main_window(app);
+        let _ = app.emit(IPC_ACTION_EVENT, action_payload);
+    }
+    Ok(())
+}
+
+/// Applies `brulion.app.back()` via the window's `nav-back` command and settles when a WebView
+/// is present.
+pub(crate) fn app_dispatch_back<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    let _ = app.emit(
+        IPC_ACTION_EVENT,
+        serde_json::json!({
+            "action": "command",
+            "id": "nav-back",
+            "params": {},
+        }),
+    );
+    if let Some(ipc) = app.try_state::<IpcRuntime>()
+        && app.get_webview_window(crate::tray::MAIN_WINDOW).is_some()
+    {
+        let _ = ipc.request_ui_blocking(
+            app,
+            UI_SETTLE_METHOD,
+            serde_json::json!({ "quietMs": 80, "maxMs": 1200 }),
+            Duration::from_millis(1600),
+        );
+    }
+    Ok(())
+}
+
+/// Applies `brulion.app.run(id)` through the same palette command dispatch as remote control.
+pub(crate) fn app_dispatch_run_command<R: Runtime>(
+    app: &AppHandle<R>,
+    raw_id: &str,
+) -> Result<(), String> {
+    let raw_id = raw_id.trim();
+    if raw_id.is_empty() {
+        return Err("brulion.app.run: command id is empty".to_owned());
+    }
+    if parse_ipc_image_command(raw_id, None).is_some() {
+        return Err(format!(
+            "brulion.app.run: command “{raw_id}” cannot be run from an extension"
+        ));
+    }
+
+    if raw_id.starts_with("ext.") || raw_id.starts_with("extview.") {
+        let list = app_dispatch_backend_rpc(app, "extensions.list", serde_json::json!({}))?;
+        let Some(entry) = extension_palette_entries(&list)
+            .into_iter()
+            .find(|e| e["id"] == raw_id)
+        else {
+            return Err(format!("No extension offers “{raw_id}” now"));
+        };
+        let _ = app.emit(
+            IPC_ACTION_EVENT,
+            serde_json::json!({
+                "action": "extension",
+                "id": raw_id,
+                "params": {
+                    "extensionId": entry["extensionId"],
+                    "commandId": entry["commandId"],
+                    "viewId": entry["viewId"],
+                },
+            }),
+        );
+        return Ok(());
+    }
+
+    let canonical_id = resolve_command_id(raw_id);
+    if canonical_id == DOCS_COMMAND {
+        if let Some(ipc) = app.try_state::<IpcRuntime>()
+            && app.get_webview_window(crate::tray::MAIN_WINDOW).is_some()
+        {
+            let _ = ipc.request_ui_blocking(
+                app,
+                UI_DOCS_METHOD,
+                serde_json::json!({}),
+                Duration::from_secs(5),
+            )?;
+            return Ok(());
+        }
+        let _ = app.emit(
+            IPC_ACTION_EVENT,
+            serde_json::json!({
+                "action": "command",
+                "id": DOCS_COMMAND,
+                "params": {},
+            }),
+        );
+        return Ok(());
+    }
+
+    if is_ui_only_command(canonical_id) || canonical_id == "sync-now" {
+        let _ = app.emit(
+            IPC_ACTION_EVENT,
+            serde_json::json!({
+                "action": "command",
+                "id": canonical_id,
+                "params": {},
+            }),
+        );
+        if let Some(ipc) = app.try_state::<IpcRuntime>()
+            && app.get_webview_window(crate::tray::MAIN_WINDOW).is_some()
+        {
+            let _ = ipc.request_ui_blocking(
+                app,
+                UI_SETTLE_METHOD,
+                serde_json::json!({ "quietMs": 80, "maxMs": 1200 }),
+                Duration::from_millis(1600),
+            );
+        }
+        return Ok(());
+    }
+
+    let res = app_dispatch_backend_rpc(
+        app,
+        "commands.run",
+        serde_json::json!({ "commandId": canonical_id }),
+    )?;
+    if matches!(
+        canonical_id,
+        "toggle-focus" | "switch-vault" | "move-page" | "new-folder"
+    ) {
+        let _ = app.emit(
+            IPC_ACTION_EVENT,
+            serde_json::json!({
+                "action": "command",
+                "id": canonical_id,
+                "params": {},
+            }),
+        );
+    }
+
+    let nav_dest = res
+        .get("navigate")
+        .and_then(|nav| nav.get("destination"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    let nav_page_id = res
+        .get("navigate")
+        .and_then(|nav| nav.get("pageId"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+
+    if let Some(ipc) = app.try_state::<IpcRuntime>() {
+        if let Some(dest) = nav_dest.as_deref() {
+            let mut ui = ipc
+                .shared
+                .ui_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            ui.destination = dest.to_owned();
+            ui.page_id = nav_page_id.clone();
+            if dest != "page" {
+                ui.page_title.clear();
+            }
+        }
+        if app.get_webview_window(crate::tray::MAIN_WINDOW).is_some() {
+            if let Some(dest) = nav_dest {
+                let mut route = serde_json::json!({ "destination": dest });
+                if !nav_page_id.is_empty() {
+                    route["pageId"] = serde_json::Value::String(nav_page_id);
+                }
+                let _ = ipc.request_ui_blocking(
+                    app,
+                    "waitFor",
+                    serde_json::json!({ "route": route, "ms": 1500 }),
+                    Duration::from_millis(2000),
+                );
+            } else {
+                let _ = ipc.request_ui_blocking(
+                    app,
+                    UI_SETTLE_METHOD,
+                    serde_json::json!({ "quietMs": 60, "maxMs": 1000 }),
+                    Duration::from_millis(1400),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Applies `brulion.app.toast(text, { tone?, button? })` via `ShellEvent::Toast`.
+pub(crate) fn app_dispatch_toast<R: Runtime>(
+    app: &AppHandle<R>,
+    extension: &str,
+    text: &str,
+    tone: Option<&str>,
+    button: Option<(&str, &str)>,
+) -> Result<(), String> {
+    static NEXT_TOAST_ID: AtomicU64 = AtomicU64::new(1);
+    let mapped_tone = match tone.unwrap_or("") {
+        "success" => ToastTone::Success,
+        "warning" => ToastTone::Warning,
+        "danger" | "error" => ToastTone::Danger,
+        _ => ToastTone::Neutral,
+    };
+    let (action_label, action_command_id) = match button {
+        Some((label, command)) if !label.is_empty() && !command.is_empty() => (
+            Some(label.to_owned()),
+            Some(format!("ext-cmd:{extension}\t{command}")),
+        ),
+        _ => (None, None),
+    };
+    let ev = ShellEvent::Toast {
+        id: format!(
+            "ext-app-toast-{}",
+            NEXT_TOAST_ID.fetch_add(1, Ordering::Relaxed)
+        ),
+        message: text.to_owned(),
+        tone: Some(mapped_tone),
+        action_label,
+        action_command_id,
+    };
+    app.emit(SHELL_EVENT, ev)
+        .map_err(|e| format!("Failed to emit extension toast: {e}"))?;
+    Ok(())
 }
 
 /// An error answer of the control protocol: its code, message and details.
@@ -6178,6 +6765,7 @@ fn dispatch_sync_method<R: Runtime>(
                     "Extensions VM runtime is not ready",
                 ));
             };
+            vm.attach_app(app);
             let (notebook, dark) = {
                 let state = app.state::<Mutex<AppBackend>>();
                 let backend = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -6261,6 +6849,7 @@ fn dispatch_sync_method<R: Runtime>(
                     "Extensions VM runtime is not ready",
                 ));
             };
+            vm.attach_app(app);
             let (notebook, dark) = {
                 let state = app.state::<Mutex<AppBackend>>();
                 let backend = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -6305,6 +6894,7 @@ fn dispatch_sync_method<R: Runtime>(
                     "Extensions VM runtime is not ready",
                 ));
             };
+            vm.attach_app(app);
             let (notebook, dark) = {
                 let state = app.state::<Mutex<AppBackend>>();
                 let backend = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -6378,16 +6968,27 @@ fn dispatch_sync_method<R: Runtime>(
                     "Extensions VM runtime is not ready",
                 ));
             };
+            vm.attach_app(app);
             let notebook = {
                 let backend = app.state::<Mutex<AppBackend>>();
                 VmNotebook::of_backend(&backend.lock().unwrap_or_else(|e| e.into_inner()))
             };
-            let res = vm.eval_console_blocking(notebook.as_ref(), code, extension_id.as_deref());
+            let (res, app_actions) = vm.eval_console_with_actions_blocking(
+                notebook.as_ref(),
+                code,
+                extension_id.as_deref(),
+            );
             if !res.mutated_paths.is_empty()
                 && let Some(notebook) = notebook.as_ref()
             {
                 show_extension_writes(app, &notebook.root, &res.mutated_paths);
                 shared.record_event("notes", serde_json::json!({ "paths": res.mutated_paths }));
+            }
+            if res.ok
+                && !app_actions.is_empty()
+                && let Err(err) = crate::extensions_vm::apply_pending_app_actions(app, app_actions)
+            {
+                log::warn!("brulion.app action after eval failed: {err}");
             }
             if !res.logs.is_empty() || res.error.is_some() {
                 shared.record_event(
@@ -7575,6 +8176,7 @@ mod tests {
             let runtime = IpcRuntime {
                 shared: Arc::new(IpcShared::new("test".to_owned(), socket.clone(), true)),
             };
+            app.manage(runtime.clone());
             let asked = Arc::new(Mutex::new(Vec::new()));
             let (noted, answers) = (Arc::clone(&asked), runtime.clone());
             app.listen_any(IPC_UI_REQUEST_EVENT, move |event| {
@@ -8846,6 +9448,7 @@ done
             page_id: "Zażółć.md".to_owned(),
             page_title: "Zażółć".to_owned(),
             focused: true,
+            ..UiLiveState::default()
         });
         set_pin(&stage.handle);
 
@@ -10513,6 +11116,259 @@ done
         assert!(
             parent_text.contains(&child_path),
             "expected parent conversation to receive wake summary naming `{child_path}`, got:\n{parent_text}"
+        );
+    }
+
+    #[test]
+    fn brulion_app_eval_reads_live_state_commands_settings_and_applies_actions() {
+        let (mut stage, vault_dir) = Stage::with_full_runtimes(Box::new(|request| {
+            if request.method == UI_STATE_METHOD {
+                return Some(Ok(serde_json::json!({
+                    "currentRoute": { "view": "page", "path": "Żółw.md" },
+                    "window": { "width": 1280, "height": 800, "visible": true, "active": true },
+                    "touchUi": false,
+                })));
+            }
+            None
+        }));
+        // Seed a Polish page and report live UI state as the main window does.
+        std::fs::write(vault_dir.path().join("Żółw.md"), "# Żółw\nLinia druga\n")
+            .expect("write Polish page");
+        {
+            let backend = stage.handle.state::<Mutex<AppBackend>>();
+            let mut b = backend.lock().unwrap();
+            b.on_extension_writes(&vault_dir.path().to_string_lossy(), &["Żółw.md".to_owned()]);
+            let _ = b.drain_events();
+        }
+        stage.runtime.report_ui_state(UiLiveState {
+            destination: "page".to_owned(),
+            page_id: "Żółw.md".to_owned(),
+            page_title: "Żółw".to_owned(),
+            focused: true,
+            ..UiLiveState::default()
+        });
+
+        let emitted_actions = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+        let emitted_shell = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+        {
+            let sink = Arc::clone(&emitted_actions);
+            tauri::Listener::listen_any(&stage._app, IPC_ACTION_EVENT, move |ev| {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(ev.payload()) {
+                    sink.lock().unwrap().push(v);
+                }
+            });
+        }
+        {
+            let sink = Arc::clone(&emitted_shell);
+            tauri::Listener::listen_any(&stage._app, SHELL_EVENT, move |ev| {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(ev.payload()) {
+                    sink.lock().unwrap().push(v);
+                }
+            });
+        }
+
+        // 1. `brulion.app.state()` must reflect live view, page, dark flag, and language — not constants.
+        let st = stage.call(
+            "eval",
+            serde_json::json!({ "code": "return brulion.app.state()" }),
+        );
+        assert!(
+            st.ok && st.result["ok"] == true,
+            "state eval failed: {st:?}"
+        );
+        let state_val = &st.result["value"];
+        assert_eq!(
+            state_val["view"], "page",
+            "expected live view, got: {state_val}"
+        );
+        assert_eq!(
+            state_val["path"], "Żółw.md",
+            "expected live path, got: {state_val}"
+        );
+        assert_eq!(
+            state_val["page"], "Żółw",
+            "expected live page, got: {state_val}"
+        );
+        assert_eq!(
+            state_val["dark"], true,
+            "expected live dark=true, got: {state_val}"
+        );
+
+        // 2. `brulion.app.commands()` must return live palette commands (non-empty).
+        let cmds = stage.call(
+            "eval",
+            serde_json::json!({ "code": "return brulion.app.commands()" }),
+        );
+        assert!(
+            cmds.ok && cmds.result["ok"] == true,
+            "commands eval failed: {cmds:?}"
+        );
+        let cmd_arr = cmds.result["value"].as_array().expect("commands array");
+        assert!(
+            !cmd_arr.is_empty() && cmd_arr.iter().any(|c| c["id"] == "go-tasks"),
+            "expected live palette commands including go-tasks, got: {cmd_arr:?}"
+        );
+
+        // 3. `brulion.app.settings()` must include device (`theme`) AND notebook (`weekStartsOn`)
+        //    settings, while excluding App Lock / encryption / remote control / secrets.
+        let settings = stage.call(
+            "eval",
+            serde_json::json!({ "code": "return brulion.app.settings()" }),
+        );
+        assert!(
+            settings.ok && settings.result["ok"] == true,
+            "settings eval failed: {settings:?}"
+        );
+        let list = settings.result["value"].as_array().expect("settings array");
+        assert!(
+            list.iter()
+                .any(|s| s["key"] == "theme" && s["scope"] == "device"),
+            "expected device setting `theme`, got: {list:?}"
+        );
+        assert!(
+            list.iter()
+                .any(|s| s["key"] == "weekStartsOn" && s["scope"] == "notebook"),
+            "expected notebook setting `weekStartsOn`, got: {list:?}"
+        );
+        for forbidden in [
+            "biometricUnlock",
+            "screenSecurity",
+            "backgroundLockMinutes",
+            "encryptionKeyTimeoutMinutes",
+            "webPicturesShown",
+            "followsOutsideLinks",
+        ] {
+            assert!(
+                !list.iter().any(|s| s["key"] == forbidden),
+                "sensitive setting `{forbidden}` must not appear in brulion.app.settings()"
+            );
+        }
+
+        // 4. `get("theme")` and `set("theme", "light")` must read & apply to real AppBackend.
+        let before_theme = stage.call(
+            "eval",
+            serde_json::json!({ "code": "return brulion.app.get(\"theme\")" }),
+        );
+        assert!(
+            before_theme.ok && before_theme.result["ok"] == true,
+            "get(theme) failed: {before_theme:?}"
+        );
+
+        let set_theme = stage.call(
+            "eval",
+            serde_json::json!({
+                "code": "brulion.app.set(\"theme\", \"light\")\nreturn brulion.app.get(\"theme\") .. \"|\" .. tostring(brulion.app.state().dark)"
+            }),
+        );
+        assert!(
+            set_theme.ok && set_theme.result["ok"] == true,
+            "set(theme) failed: {set_theme:?}"
+        );
+        assert_eq!(set_theme.result["value"], "light|false");
+        let app_settings = stage.call("settings", serde_json::json!({}));
+        assert!(app_settings.ok);
+        let mode_row = app_settings.result["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["key"] == "themeMode")
+            .expect("themeMode row");
+        assert_eq!(mode_row["value"], "light");
+
+        // 5. `navigate("calendar")`, `open("Żółw", { line = 2 })`, `run("go.tasks")`, `back()`,
+        //    and `toast(...)` must all take effect after the call returns.
+        let nav = stage.call(
+            "eval",
+            serde_json::json!({ "code": "brulion.app.navigate(\"calendar\")" }),
+        );
+        assert!(
+            nav.ok && nav.result["ok"] == true,
+            "navigate failed: {nav:?}"
+        );
+
+        let opened = stage.call(
+            "eval",
+            serde_json::json!({ "code": "brulion.app.open(\"Żółw\", { line = 2 })" }),
+        );
+        assert!(
+            opened.ok && opened.result["ok"] == true,
+            "open failed: {opened:?}"
+        );
+
+        let ran = stage.call(
+            "eval",
+            serde_json::json!({ "code": "brulion.app.run(\"go.tasks\")" }),
+        );
+        assert!(ran.ok && ran.result["ok"] == true, "run failed: {ran:?}");
+
+        let went_back = stage.call("eval", serde_json::json!({ "code": "brulion.app.back()" }));
+        assert!(
+            went_back.ok && went_back.result["ok"] == true,
+            "back failed: {went_back:?}"
+        );
+
+        let toasted = stage.call(
+            "eval",
+            serde_json::json!({ "code": "brulion.app.toast(\"Gotowe żółw\", { tone = \"success\" })" }),
+        );
+        assert!(
+            toasted.ok && toasted.result["ok"] == true,
+            "toast failed: {toasted:?}"
+        );
+
+        let actions = emitted_actions.lock().unwrap().clone();
+        assert!(
+            actions
+                .iter()
+                .any(|a| a["action"] == "navigate" && a["destination"] == "calendar"),
+            "expected navigate calendar action, got: {actions:?}"
+        );
+        assert!(
+            actions
+                .iter()
+                .any(|a| a["action"] == "open" && a["path"] == "Żółw.md"),
+            "expected open Żółw.md action, got: {actions:?}"
+        );
+        assert!(
+            actions
+                .iter()
+                .any(|a| a["action"] == "command" && a["id"] == "nav-back"),
+            "expected nav-back action, got: {actions:?}"
+        );
+
+        let shell_events = emitted_shell.lock().unwrap().clone();
+        assert!(
+            shell_events
+                .iter()
+                .any(|e| e["type"] == "navigate" && e["target"]["destination"] == "tasks"),
+            "expected ShellEvent::Navigate to tasks from run(\"go.tasks\"), got: {shell_events:?}"
+        );
+        assert!(
+            shell_events.iter().any(|e| e["type"] == "toast"
+                && e["message"] == "Gotowe żółw"
+                && e["tone"] == "success"),
+            "expected ShellEvent::Toast with tone success, got: {shell_events:?}"
+        );
+
+        // 6. Unknown command in `run` must error with a nearest-command suggestion.
+        let bad_run = stage.call(
+            "eval",
+            serde_json::json!({ "code": "brulion.app.run(\"go.task\")" }),
+        );
+        assert!(
+            bad_run.ok && bad_run.result["ok"] == false,
+            "unknown command must fail: {bad_run:?}"
+        );
+        assert!(
+            bad_run.result["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("go-tasks")
+                || bad_run.result["error"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("go.tasks"),
+            "expected nearest command suggestion, got: {bad_run:?}"
         );
     }
 }
