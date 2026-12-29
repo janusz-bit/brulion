@@ -487,7 +487,7 @@ function labelErrors(key, side, entry) {
 }
 
 /** Compares two pictures' pixels: `{ changed, total, bbox }`; `tolerance` is per channel. */
-function comparePixels(before, after, tolerance) {
+export function comparePixels(before, after, tolerance) {
   const { width, height } = before;
   const diff = Buffer.alloc(width * height * 3);
   let changed = 0;

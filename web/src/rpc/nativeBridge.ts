@@ -4931,6 +4931,127 @@ export const ACP_EVENT = 'brulion://acp-event';
 const ACP_DESKTOP_ONLY_MSG =
   'ACP coding agents, usage scanning, secret drop, and Tailscale pairing require the native Tauri app.';
 
+const SCRIPTED_ACP_HARNESS_ONLY_MSG =
+  'Scripted ACP harness is only available when the UI flow test harness is explicitly enabled';
+
+/**
+ * Strictly opt-in scripted ACP transport interface for browser UI flow testing
+ * (`docs/UI-FLOW-SPEC.md` §4.1.4, Phase F3). Unreachable in production builds and default sessions.
+ */
+export interface ScriptedAcpTransport {
+  discoverAgents: () => Promise<AcpDiscoverResultDto>;
+  manageAgents: (options: AcpAgentsManageOptions) => Promise<AcpAgentsManageDto>;
+  startSession: (options: AcpSessionStartOptions) => Promise<AcpSessionStartDto>;
+  sendSession: (sessionId: string, prompt: string, mode?: string) => Promise<AcpSessionSendDto>;
+  setSessionOption: (
+    sessionId: string,
+    optionId: string,
+    value: string,
+  ) => Promise<AcpSessionOptionResultDto>;
+  queueSession: (sessionId: string, prompt: string, steer?: boolean) => Promise<AcpQueueResultDto>;
+  resumeSessionQueue: (sessionId: string) => Promise<AcpQueueResultDto>;
+  respondPermission: (
+    sessionId: string,
+    requestId: string,
+    approved: boolean,
+    optionId?: string,
+  ) => Promise<AcpOkDto>;
+  cancelSession: (sessionId: string) => Promise<AcpOkDto>;
+  stopSession: (sessionId: string) => Promise<AcpOkDto>;
+  pollSession: (sessionId: string) => Promise<AcpSessionPollDto>;
+  subscribeEvents: (listener: (event: AcpEventDto) => void) => Promise<() => void>;
+  threadSession: (args: {
+    threadId: string;
+    project?: string;
+    mode?: string;
+    model?: string;
+    sync?: boolean;
+  }) => Promise<AcpThreadSessionDto>;
+  threadSend: (args: AcpThreadSendArgs) => Promise<AcpThreadSendResultDto>;
+  threadSetNotesAccess: (
+    threadId: string,
+    notesAccess: boolean,
+  ) => Promise<AcpThreadNotesAccessDto>;
+  threadDelegate: (args: AcpThreadDelegateArgs) => Promise<AcpThreadSendResultDto>;
+}
+
+let scriptedAcpHarness: ScriptedAcpTransport | null = null;
+
+function isLoopbackHarnessHost(hostname: string): boolean {
+  const normalized = hostname.trim().toLowerCase();
+  return (
+    normalized === '127.0.0.1' ||
+    normalized === 'localhost' ||
+    normalized === '[::1]' ||
+    normalized === '::1'
+  );
+}
+
+/**
+ * Mirrors `flowHarness.ts::isFlowHarnessBootRequested` without introducing a circular import.
+ * Strictly returns `false` on Tauri runtimes and default/production browser sessions.
+ */
+function isFlowHarnessOptInPresent(): boolean {
+  if (isTauriRuntime() || typeof window === 'undefined') {
+    return false;
+  }
+  const win = window as Window & {
+    __BRULION_FLOW_HARNESS_BOOT__?: unknown;
+    __BRULION_FLOW_HARNESS__?: { isActive?: () => boolean };
+  };
+  const preBoot = win.__BRULION_FLOW_HARNESS_BOOT__;
+  if (preBoot === true || (typeof preBoot === 'object' && preBoot !== null)) {
+    return true;
+  }
+  if (win.__BRULION_FLOW_HARNESS__?.isActive?.() === true) {
+    return true;
+  }
+  const search = win.location?.search ?? '';
+  const hostname = win.location?.hostname ?? '';
+  if (!search || !isLoopbackHarnessHost(hostname)) {
+    return false;
+  }
+  const raw = new URLSearchParams(search).get('flowHarness');
+  return raw === '1' || raw === 'true';
+}
+
+/**
+ * Registers (or clears with `null`) the opt-in scripted ACP browser harness.
+ * Throws explicitly outside harness mode or inside a native Tauri runtime.
+ */
+export function registerScriptedAcpHarness(provider: ScriptedAcpTransport | null): void {
+  if (provider === null) {
+    scriptedAcpHarness = null;
+    return;
+  }
+  if (!isFlowHarnessOptInPresent()) {
+    scriptedAcpHarness = null;
+    throw new Error(SCRIPTED_ACP_HARNESS_ONLY_MSG);
+  }
+  scriptedAcpHarness = provider;
+}
+
+/**
+ * Returns the active scripted ACP harness ONLY when `!isTauriRuntime()` and flow harness opt-in
+ * is explicitly present. Always returns `null` in default production boot.
+ */
+export function getScriptedAcpHarness(): ScriptedAcpTransport | null {
+  if (!scriptedAcpHarness || !isFlowHarnessOptInPresent()) {
+    return null;
+  }
+  return scriptedAcpHarness;
+}
+
+/** Whether the opt-in scripted ACP browser harness is currently registered and active. */
+export function isScriptedAcpHarnessActive(): boolean {
+  return getScriptedAcpHarness() !== null;
+}
+
+/** Whether an ACP transport is available (native Tauri runtime OR opt-in flow harness). */
+export function isAcpTransportAvailable(): boolean {
+  return isTauriRuntime() || isScriptedAcpHarnessActive();
+}
+
 export interface AcpOkDto {
   ok: boolean;
 }
@@ -5468,6 +5589,10 @@ function normalizeAcpQueueResult(raw: Partial<AcpQueueResultDto> | null | undefi
 }
 
 export async function acpDiscoverAgents(): Promise<AcpDiscoverResultDto> {
+  const harness = getScriptedAcpHarness();
+  if (harness) {
+    return harness.discoverAgents();
+  }
   if (!isTauriRuntime()) {
     return { agents: [] };
   }
@@ -5487,6 +5612,10 @@ export async function acpDiscoverAgents(): Promise<AcpDiscoverResultDto> {
 export async function acpAgentsManage(
   options: AcpAgentsManageOptions,
 ): Promise<AcpAgentsManageDto> {
+  const harness = getScriptedAcpHarness();
+  if (harness) {
+    return harness.manageAgents(options);
+  }
   if (!isTauriRuntime()) {
     return { agents: [], customAgents: [] };
   }
@@ -5516,6 +5645,10 @@ export async function acpAgentsManage(
 export async function acpSessionStart(
   options: AcpSessionStartOptions,
 ): Promise<AcpSessionStartDto> {
+  const harness = getScriptedAcpHarness();
+  if (harness) {
+    return harness.startSession(options);
+  }
   if (!isTauriRuntime()) {
     throw new Error(ACP_DESKTOP_ONLY_MSG);
   }
@@ -5566,6 +5699,10 @@ export async function acpSessionSend(
   prompt: string,
   mode?: string,
 ): Promise<AcpSessionSendDto> {
+  const harness = getScriptedAcpHarness();
+  if (harness) {
+    return harness.sendSession(sessionId, prompt, mode);
+  }
   if (!isTauriRuntime()) {
     throw new Error(ACP_DESKTOP_ONLY_MSG);
   }
@@ -5585,6 +5722,10 @@ export async function acpSessionSetOption(
   optionId: string,
   value: string,
 ): Promise<AcpSessionOptionResultDto> {
+  const harness = getScriptedAcpHarness();
+  if (harness) {
+    return harness.setSessionOption(sessionId, optionId, value);
+  }
   if (!isTauriRuntime()) {
     return { ok: false };
   }
@@ -5604,6 +5745,10 @@ export async function acpSessionQueue(
   prompt: string,
   steer?: boolean,
 ): Promise<AcpQueueResultDto> {
+  const harness = getScriptedAcpHarness();
+  if (harness) {
+    return harness.queueSession(sessionId, prompt, steer);
+  }
   if (!isTauriRuntime()) {
     return { ok: false, queuedPrompts: [], queueHeld: false, status: 'stopped' };
   }
@@ -5616,6 +5761,10 @@ export async function acpSessionQueue(
 }
 
 export async function acpSessionResumeQueue(sessionId: string): Promise<AcpQueueResultDto> {
+  const harness = getScriptedAcpHarness();
+  if (harness) {
+    return harness.resumeSessionQueue(sessionId);
+  }
   if (!isTauriRuntime()) {
     return { ok: false, queuedPrompts: [], queueHeld: false, status: 'stopped' };
   }
@@ -5631,6 +5780,10 @@ export async function acpSessionRespondPermission(
   approved: boolean,
   optionId?: string,
 ): Promise<AcpOkDto> {
+  const harness = getScriptedAcpHarness();
+  if (harness) {
+    return harness.respondPermission(sessionId, requestId, approved, optionId);
+  }
   if (!isTauriRuntime()) {
     return { ok: false };
   }
@@ -5643,6 +5796,10 @@ export async function acpSessionRespondPermission(
 }
 
 export async function acpSessionCancel(sessionId: string): Promise<AcpOkDto> {
+  const harness = getScriptedAcpHarness();
+  if (harness) {
+    return harness.cancelSession(sessionId);
+  }
   if (!isTauriRuntime()) {
     return { ok: false };
   }
@@ -5651,6 +5808,10 @@ export async function acpSessionCancel(sessionId: string): Promise<AcpOkDto> {
 }
 
 export async function acpSessionStop(sessionId: string): Promise<AcpOkDto> {
+  const harness = getScriptedAcpHarness();
+  if (harness) {
+    return harness.stopSession(sessionId);
+  }
   if (!isTauriRuntime()) {
     return { ok: false };
   }
@@ -5659,6 +5820,10 @@ export async function acpSessionStop(sessionId: string): Promise<AcpOkDto> {
 }
 
 export async function acpSessionPoll(sessionId: string): Promise<AcpSessionPollDto> {
+  const harness = getScriptedAcpHarness();
+  if (harness) {
+    return harness.pollSession(sessionId);
+  }
   if (!isTauriRuntime()) {
     return {
       sessionId,
@@ -5702,6 +5867,10 @@ export async function acpSessionPoll(sessionId: string): Promise<AcpSessionPollD
 export async function subscribeAcpEvents(
   listener: (event: AcpEventDto) => void,
 ): Promise<() => void> {
+  const harness = getScriptedAcpHarness();
+  if (harness) {
+    return harness.subscribeEvents(listener);
+  }
   if (!isTauriRuntime()) {
     return () => {};
   }
@@ -9570,6 +9739,10 @@ export async function acpThreadSession(args: {
   model?: string;
   sync?: boolean;
 }): Promise<AcpThreadSessionDto> {
+  const harness = getScriptedAcpHarness();
+  if (harness) {
+    return harness.threadSession(args);
+  }
   if (!isTauriRuntime() || !args.threadId.trim()) {
     return { linked: false, pendingApprovals: [] };
   }
@@ -9633,6 +9806,10 @@ export async function acpThreadSession(args: {
 }
 
 export async function acpThreadSend(args: AcpThreadSendArgs): Promise<AcpThreadSendResultDto> {
+  const harness = getScriptedAcpHarness();
+  if (harness) {
+    return harness.threadSend(args);
+  }
   if (!isTauriRuntime() || !args.prompt.trim()) {
     return { routed: false };
   }
@@ -9662,6 +9839,10 @@ export async function acpThreadSetNotesAccess(
   threadId: string,
   notesAccess: boolean,
 ): Promise<AcpThreadNotesAccessDto> {
+  const harness = getScriptedAcpHarness();
+  if (harness) {
+    return harness.threadSetNotesAccess(threadId, notesAccess);
+  }
   if (!isTauriRuntime() || !threadId.trim()) {
     return { ok: false, threadId, notesAccess, restarted: false };
   }
@@ -9683,6 +9864,10 @@ export async function acpThreadSetNotesAccess(
 export async function acpThreadDelegate(
   args: AcpThreadDelegateArgs,
 ): Promise<AcpThreadSendResultDto> {
+  const harness = getScriptedAcpHarness();
+  if (harness) {
+    return harness.threadDelegate(args);
+  }
   if (!isTauriRuntime() || !args.parentThreadId.trim() || !args.prompt.trim()) {
     return { routed: false };
   }

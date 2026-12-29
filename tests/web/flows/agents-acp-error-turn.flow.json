@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "id": "agents-acp-error-turn",
+  "description": "Exercises AgentsView scripted ACP error reporting via composer send and danger toast",
+  "domain": "ai-extensions",
+  "fixture": "code-agent-session",
+  "clockUtcMs": 1797933600000,
+  "timeZone": "UTC",
+  "viewport": "1280x800",
+  "appearance": {
+    "theme": "dark",
+    "language": "en",
+    "density": "comfortable",
+    "borderlessSheet": true,
+    "editorMode": "outliner",
+    "vimMode": false
+  },
+  "budgets": { "maxStepMs": 2500, "maxLongTaskMs": 800 },
+  "acp": {
+    "scenario": "idle",
+    "threadId": "acp-flow-thread",
+    "sessionId": "scripted-acp-1",
+    "delayMs": 0
+  },
+  "steps": [
+    { "action": "navigate", "to": "agents" },
+    { "action": "assertVisible", "objectName": "agents-view" },
+    { "action": "type", "objectName": "chat-composer-input", "text": "trigger error" },
+    { "action": "click", "objectName": "chat-send" },
+    { "action": "waitFor", "selector": ".b-toast--danger" },
+    { "action": "assertText", "selector": ".b-toast--danger", "contains": "Scripted agent fault" },
+    { "action": "captureFrame", "label": "acp-error-toast" }
+  ]
+}

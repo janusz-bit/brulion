@@ -56,6 +56,7 @@ import {
   DEFAULT_ACP_DEVICES_MANAGE,
   DEFAULT_AGENT_LIMITS_STATUS,
   DEFAULT_AGENT_USAGE_SUMMARY,
+  isScriptedAcpHarnessActive,
   isTauriRuntime,
   scheduleRunNow,
   secretDropCreate,
@@ -661,6 +662,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   // Bumped when a thread has just been created: the composer takes the focus (see the effect).
   const [composerFocusRequest, setComposerFocusRequest] = useState(0);
   const nativeTauri = isTauriRuntime();
+  const acpAvailable = nativeTauri || isScriptedAcpHarnessActive();
   const composerControlsRef = useRef<HTMLDivElement>(null);
   const [popoverPlacement, setPopoverPlacement] = useState<ComposerPopoverPlacement | null>(null);
 
@@ -994,7 +996,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   }, [nativeTauri, loadAutomations]);
 
   const refreshAcpDiscovery = useCallback(async () => {
-    if (!nativeTauri) return;
+    if (!acpAvailable) return;
     try {
       const res = await acpDiscoverAgents();
       setAcpAgents(res.agents);
@@ -1022,12 +1024,12 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     } finally {
       setAcpDiscoveredOnce(true);
     }
-  }, [nativeTauri, vaultPath]);
+  }, [acpAvailable, vaultPath]);
 
   useEffect(() => {
-    if (!nativeTauri) return;
+    if (!acpAvailable) return;
     void refreshAcpDiscovery();
-  }, [nativeTauri, refreshAcpDiscovery]);
+  }, [acpAvailable, refreshAcpDiscovery]);
 
   const refreshUsageAndLimits = useCallback(
     async (daysOverride?: number) => {
@@ -1422,7 +1424,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       threadId: string,
       opts?: { project?: string; mode?: string; model?: string; sync?: boolean },
     ) => {
-      if (!nativeTauri || !threadId) return;
+      if (!acpAvailable || !threadId) return;
       await acpListeningRef.current;
       const ticket = acpReadingOrderRef.current.begin();
       const heard: AcpEventDto[] = [];
@@ -1456,7 +1458,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       }
       return session?.status ?? null;
     },
-    [nativeTauri, setThreadAcpSession],
+    [acpAvailable, setThreadAcpSession],
   );
 
   const hearAcpEvent = (ev: AcpEventDto) => {
@@ -1498,7 +1500,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   hearAcpEventRef.current = hearAcpEvent;
 
   useEffect(() => {
-    if (!nativeTauri) return;
+    if (!acpAvailable) return;
     let active = true;
     let unsub: (() => void) | null = null;
     acpListeningRef.current = subscribeAcpEvents((ev) => {
@@ -1514,10 +1516,10 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       active = false;
       unsub?.();
     };
-  }, [nativeTauri]);
+  }, [acpAvailable]);
 
   useEffect(() => {
-    if (!nativeTauri || !activeThreadIdForAcp) {
+    if (!acpAvailable || !activeThreadIdForAcp) {
       setThreadAcpSession(() => null);
       return;
     }
@@ -1527,7 +1529,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       model: activeThreadModelForAcp,
     });
   }, [
-    nativeTauri,
+    acpAvailable,
     activeThreadIdForAcp,
     activeThreadProjectForAcp,
     activeThreadModeForAcp,

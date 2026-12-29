@@ -15,7 +15,7 @@ import { MAX_WEB_WORKERS, resolveWasmAppWorkers } from './wasm-app-config.mjs';
  * standalone browser WASM (`brulion-wasm` over `MemFs` without Tauri, Android, or scripted ACP).
  */
 export const BROWSER_UNSUPPORTED_DESTINATIONS = Object.freeze({
-  projects: 'Requires desktop/paired host ACP & git runtime (scripted ACP harness deferred to Phase F3)',
+  projects: 'Requires desktop/paired host git & worktree runtime (AgentsView ACP turns run via scripted harness)',
   extension: 'Requires an approved custom Luau extension page runtime (desktop/Android Tauri)',
   webViewer: 'Requires native Tauri WebView embedding (CORS/X-Frame-Options block arbitrary sites in browser)',
 });

@@ -48,6 +48,8 @@ export interface FlowHarnessBootConfig {
   fixedClockUtcMs?: number;
   /** Optional IANA time zone or fixed UTC offset paired with `fixedClockUtcMs`. */
   fixedClockTimeZone?: string | null;
+  /** Optional opt-in flag to eagerly load the scripted ACP browser harness during harness boot. */
+  enableScriptedAcp?: boolean;
 }
 
 export interface FlowResetOptions {
@@ -101,6 +103,8 @@ export interface FlowHarnessHandle {
   readonly isMotionSuppressed: () => boolean;
   readonly exportSnapshot: () => string;
   readonly getStateSummary: () => FlowHarnessStateSummary;
+  readonly configureScriptedAcp?: (scenario?: Record<string, unknown>) => Promise<unknown>;
+  readonly resetScriptedAcp?: () => void;
   readonly dispose: () => void;
 }
 
@@ -444,8 +448,42 @@ export function getFlowHarnessHandle(): FlowHarnessHandle | null {
   return activeHandle;
 }
 
-/** Tears down all harness overrides (Date mirror, motion flag, persistence bypass, WASM clock, global handle). */
+/**
+ * Lazily loads and configures the opt-in scripted ACP browser harness ONLY when flow harness mode
+ * is active. Dynamically imported so production bundles never evaluate `scriptedAcpHarness.ts`.
+ */
+export async function configureScriptedAcpForFlowHarness(
+  scenario?: Record<string, unknown>,
+): Promise<unknown> {
+  assertFlowHarnessActive('configureScriptedAcpForFlowHarness');
+  const mod = await import('../rpc/scriptedAcpHarness');
+  const controller = mod.installGlobalScriptedAcpHarness(
+    scenario as Parameters<typeof mod.installGlobalScriptedAcpHarness>[0],
+  );
+  return controller.getThreadSession(
+    typeof scenario?.threadId === 'string' && scenario.threadId.length > 0
+      ? scenario.threadId
+      : 'acp-flow-thread',
+  );
+}
+
+/** Resets the active scripted ACP harness if present; no-op when inactive. */
+export function resetScriptedAcpForFlowHarness(): void {
+  if (typeof window === 'undefined') return;
+  const ctrl = (
+    window as Window & { __BRULION_SCRIPTED_ACP__?: { reset?: () => void } }
+  ).__BRULION_SCRIPTED_ACP__;
+  ctrl?.reset?.();
+}
+
+/** Tears down all harness overrides (Date mirror, motion flag, persistence bypass, scripted ACP, WASM clock, global handle). */
 export function teardownFlowHarnessRuntime(): void {
+  if (typeof window !== 'undefined') {
+    const ctrl = (
+      window as Window & { __BRULION_SCRIPTED_ACP__?: { dispose?: () => void } }
+    ).__BRULION_SCRIPTED_ACP__;
+    ctrl?.dispose?.();
+  }
   clearFixedDateMirror();
   setFlowMotionSuppressed(false);
   setWasmPersistenceHarnessBypass(false);

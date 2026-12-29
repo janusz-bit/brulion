@@ -12,7 +12,9 @@ import {
   installFlowHarnessHandle,
   isFlowHarnessActive,
   isFlowMotionSuppressed,
+  configureScriptedAcpForFlowHarness,
   parseAndValidateFlowSnapshot,
+  resetScriptedAcpForFlowHarness,
   setFlowFixedClock,
   setFlowHarnessActive,
   setFlowMotionSuppressed,
@@ -134,6 +136,7 @@ import {
   ipcReportUiState,
   ipcSetEnabled,
   type IpcLiveUiStatePayload,
+  isAcpTransportAvailable,
   isAndroidTauri,
   isDesktopTauri,
   isTauriRuntime,
@@ -6357,6 +6360,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       unsubscribe?.();
       nativeCleanup?.();
+      resetScriptedAcpForFlowHarness();
 
       bootstrapGuard.invalidate();
       navGuard.invalidate();
@@ -8606,7 +8610,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const trimmedMessage = params.message?.trim() ?? '';
     if (trimmedMessage.length > 0 && !params.approvalDecision) {
-      if (isTauriRuntime()) {
+      if (isAcpTransportAvailable()) {
         const existingThread = params.threadId
           ? get().agentThreads.find((th) => th.id === params.threadId) ?? null
           : null;
@@ -13282,6 +13286,8 @@ export function installStoreFlowHarness(config?: FlowHarnessBootConfig): FlowHar
         flowResetEpoch: s.flowResetEpoch,
       };
     },
+    configureScriptedAcp: (scenario) => configureScriptedAcpForFlowHarness(scenario),
+    resetScriptedAcp: () => resetScriptedAcpForFlowHarness(),
     dispose: () => {
       teardownFlowHarnessRuntime();
     },

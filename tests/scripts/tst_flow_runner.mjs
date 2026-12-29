@@ -6,9 +6,30 @@
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+
+import { encodePng } from '../desktop/lib/png.mjs';
+import { parseFlowRunnerArgs } from '../web/flow-runner.mjs';
+import {
+  FAKE_AGENT_ERROR_MESSAGE,
+  FAKE_AGENT_PLAN_STEPS,
+  FAKE_AGENT_QUESTION_CARD,
+  FAKE_AGENT_UNITS_NEW,
+  classifyFakeAgentPrompt,
+} from '../../scripts/ux-bench/fake-agent.mjs?lib=1';
+import {
+  FrameRingBuffer,
+  buildFrameKey,
+  compareCapturedFrames,
+  diffPngBuffers,
+  formatFrameOverlayLabel,
+  parseFramesMode,
+  renderFilmstripHtml,
+  writeFilmstripReport,
+} from '../web/lib/flow-filmstrip.mjs';
 
 import {
   DEFAULT_FLOW_FIXED_NOW_MS,
@@ -713,4 +734,309 @@ test('committed tests/web/flows/*.flow.json validate cleanly, cover core surface
     `pairwise matrix missing pairs: ${pairwiseCheck.missingPairs.join(', ')}`,
   );
   assert.equal(pairwiseCheck.totalPairs, 92);
+
+  // Verify Phase F3 AgentsView scripted ACP flows are present and valid.
+  const acpFlows = specs.filter((s) => s.fixture === 'code-agent-session' && s.acp);
+  assert.ok(acpFlows.length >= 3, `expected at least 3 scripted ACP flows, found ${acpFlows.length}`);
+  assert.ok(acpFlows.some((s) => s.acp.scenario === 'approval'));
+  assert.ok(acpFlows.some((s) => s.acp.scenario === 'cancel'));
+  assert.ok(acpFlows.some((s) => s.id === 'agents-acp-error-turn'));
+});
+
+// ---- Phase F3: ACP schema, fake-agent parity, ring buffer, visual diff & filmstrip -------------
+
+function makeSolidPng({ width = 32, height = 24, r = 14, g = 14, b = 17, block = null }) {
+  const data = Buffer.alloc(width * height * 4);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const idx = (y * width + x) * 4;
+      const inBlock =
+        block && x >= block.x && x < block.x + block.w && y >= block.y && y < block.y + block.h;
+      data[idx] = inBlock ? block.r : r;
+      data[idx + 1] = inBlock ? block.g : g;
+      data[idx + 2] = inBlock ? block.b : b;
+      data[idx + 3] = 255;
+    }
+  }
+  return encodePng({ width, height, channels: 4, data });
+}
+
+test('validateFlowSpec accepts valid acp config and rejects invalid scenario/keys/delayMs', () => {
+  const valid = validateFlowSpec(
+    makeValidFlow({
+      fixture: 'code-agent-session',
+      domain: 'ai-extensions',
+      acp: {
+        scenario: 'approval',
+        threadId: 'acp-flow-thread',
+        sessionId: 'scripted-acp-1',
+        delayMs: 0,
+      },
+    }),
+    { source: 'acp-valid.flow.json', ...validationOpts },
+  );
+  assert.equal(valid.acp.scenario, 'approval');
+
+  const badCases = [
+    ['non-object acp', makeValidFlow({ acp: 'approval' }), /acp.*object/i],
+    ['invalid scenario', makeValidFlow({ acp: { scenario: 'teleport' } }), /acp\.scenario/i],
+    ['unexpected acp key', makeValidFlow({ acp: { scenario: 'idle', shellCmd: 'rm -rf' } }), /shellCmd.*unexpected/i],
+    ['negative delayMs', makeValidFlow({ acp: { scenario: 'idle', delayMs: -1 } }), /acp\.delayMs/i],
+    ['non-string threadId', makeValidFlow({ acp: { scenario: 'idle', threadId: 42 } }), /acp\.threadId/i],
+  ];
+  for (const [label, spec, re] of badCases) {
+    const errors = collectFlowSpecErrors(spec, validationOpts);
+    assert.ok(errors.length > 0, `expected error for ${label}`);
+    assert.match(errors.join('\n'), re);
+  }
+});
+
+test('fake-agent.mjs exports canonical scenario constants and classifies coding/explain/error/question prompts', () => {
+  assert.equal(FAKE_AGENT_PLAN_STEPS.length, 3);
+  assert.ok(FAKE_AGENT_UNITS_NEW.includes('"tbsp": 14.79'));
+  assert.ok(FAKE_AGENT_ERROR_MESSAGE.includes('Scripted agent fault'));
+  assert.equal(FAKE_AGENT_QUESTION_CARD.options.length, 2);
+  assert.equal(classifyFakeAgentPrompt('add tablespoons'), 'coding');
+  assert.equal(classifyFakeAgentPrompt('explain unit conversion'), 'explain');
+  assert.equal(classifyFakeAgentPrompt('trigger error now'), 'error');
+  assert.equal(classifyFakeAgentPrompt('ask a question'), 'question');
+  assert.equal(classifyFakeAgentPrompt('hello'), 'default');
+});
+
+test('fake-agent.mjs starts its ACP stdio loop when dynamically imported without ?lib=1', async () => {
+  const { spawn } = await import('node:child_process');
+  const { pathToFileURL } = await import('node:url');
+  const fakeAgentPath = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '../../scripts/ux-bench/fake-agent.mjs',
+  );
+  const child = spawn(
+    process.execPath,
+    ['--input-type=module', '-e', `await import(${JSON.stringify(pathToFileURL(fakeAgentPath).href)});`],
+    { stdio: ['pipe', 'pipe', 'pipe'] },
+  );
+  try {
+    let stdout = '';
+    child.stdout.setEncoding('utf8');
+    const answerPromise = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`timed out; stdout=${stdout}`)), 5000);
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk;
+        const line = stdout.split('\n').find((l) => l.trim().length > 0);
+        if (line) {
+          clearTimeout(timer);
+          resolve(JSON.parse(line));
+        }
+      });
+      child.on('exit', (code) => {
+        if (!stdout.trim()) {
+          clearTimeout(timer);
+          reject(new Error(`fake-agent exited with code ${code} without replying`));
+        }
+      });
+    });
+    child.stdin.write(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: 1 },
+      }) + '\n',
+    );
+    const msg = await answerPromise;
+    assert.equal(msg.id, 1);
+    assert.equal(msg.result?.agentInfo?.name, 'bench-agent');
+  } finally {
+    child.kill();
+  }
+});
+
+test('code-agent-session fixture seeds valid .brulion/chats JSON thread with question card and pantry/units.py', () => {
+  const snap = buildFlowSnapshot('code-agent-session', { fixedNow: DEFAULT_FLOW_FIXED_NOW_MS });
+  const rawThread = snap.files['.brulion/chats/acp-flow-thread.json'];
+  assert.ok(rawThread, 'code-agent-session must seed .brulion/chats/acp-flow-thread.json');
+  const thread = JSON.parse(rawThread.data);
+  assert.equal(thread.id, 'acp-flow-thread');
+  assert.equal(thread.acpAgentId, 'bench');
+  assert.equal(thread.messages.length, 2);
+  assert.equal(thread.messages[1].question.id, FAKE_AGENT_QUESTION_CARD.id);
+  assert.ok(snap.files['pantry/units.py'].data.includes('"tsp": 4.93'));
+});
+
+test('FrameRingBuffer keeps only the last N frames and flushes chronologically', () => {
+  assert.throws(() => new FrameRingBuffer(0), /capacity/i);
+  const ring = new FrameRingBuffer(3);
+  for (let i = 1; i <= 5; i += 1) {
+    ring.push({ id: `f-${i}` });
+  }
+  assert.equal(ring.size, 3);
+  assert.deepEqual(
+    ring.flush().map((f) => f.id),
+    ['f-3', 'f-4', 'f-5'],
+  );
+  assert.equal(ring.size, 0);
+});
+
+test('parseFlowRunnerArgs keeps --frames off by default and parses --frames=all, --ring-size, --visual-diff, --baseline, and --tolerance', () => {
+  const defaults = parseFlowRunnerArgs([]);
+  assert.equal(defaults.framesMode, 'off');
+  assert.equal(defaults.visualDiff, false);
+  assert.equal(defaults.tolerance, 0);
+
+  assert.equal(parseFlowRunnerArgs(['--frames']).framesMode, 'checkpoints');
+  assert.equal(parseFlowRunnerArgs(['--frames=all']).framesMode, 'all');
+  assert.equal(parseFlowRunnerArgs(['--frames=off']).framesMode, 'off');
+  assert.equal(parseFramesMode(undefined), 'off');
+  assert.throws(() => parseFramesMode('bogus'), /--frames/i);
+
+  const diffOpts = parseFlowRunnerArgs(['--baseline', '/tmp/base', '--tolerance', '4', '--ring-size', '10']);
+  assert.equal(diffOpts.visualDiff, true);
+  assert.equal(diffOpts.framesMode, 'checkpoints');
+  assert.equal(diffOpts.tolerance, 4);
+  assert.equal(diffOpts.ringSize, 10);
+  assert.throws(() => parseFlowRunnerArgs(['--tolerance', '300']), /tolerance/i);
+  assert.throws(() => parseFlowRunnerArgs(['--ring-size', '0']), /ring-size/i);
+});
+
+test('diffPngBuffers and compareCapturedFrames pass identical frames with 0 diff and detect a deliberate 1-block change with diff.png + filmstrip.html', () => {
+  const basePng = makeSolidPng({ width: 32, height: 24, r: 14, g: 14, b: 17 });
+  const identicalPng = makeSolidPng({ width: 32, height: 24, r: 14, g: 14, b: 17 });
+  const changedPng = makeSolidPng({
+    width: 32,
+    height: 24,
+    r: 14,
+    g: 14,
+    b: 17,
+    block: { x: 8, y: 6, w: 6, h: 4, r: 239, g: 112, b: 85 },
+  });
+
+  const sameRes = diffPngBuffers(basePng, identicalPng);
+  assert.equal(sameRes.status, 'identical');
+  assert.equal(sameRes.changedPixels, 0);
+  assert.equal(sameRes.diffPngBuffer, null);
+
+  const diffRes = diffPngBuffers(basePng, changedPng);
+  assert.equal(diffRes.status, 'changed');
+  assert.equal(diffRes.changedPixels, 24);
+  assert.deepEqual(diffRes.bbox, [8, 6, 13, 9]);
+  assert.ok(diffRes.diffPngBuffer && diffRes.diffPngBuffer.length > 0);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'brulion-flow-diff-'));
+  try {
+    const baselineDir = path.join(tmp, 'baseline');
+    const reportDir = path.join(tmp, 'flow-report');
+    fs.mkdirSync(baselineDir, { recursive: true });
+    const key = buildFrameKey({
+      flowId: 'agents-acp-approval-diff',
+      stepIndex: 8,
+      label: 'acp-approval-and-diff',
+    });
+    fs.writeFileSync(path.join(baselineDir, `${key}.png`), basePng);
+
+    // 1. Identical baseline vs actual passes with 0 changed pixels.
+    const identicalDiff = compareCapturedFrames({
+      frames: [
+        {
+          key,
+          flowId: 'agents-acp-approval-diff',
+          fixture: 'code-agent-session',
+          stepIndex: 8,
+          action: 'captureFrame',
+          label: 'acp-approval-and-diff',
+          viewport: '1280x800',
+          pngBuffer: identicalPng,
+        },
+      ],
+      baselineDir,
+      outDir: path.join(tmp, 'identical-report'),
+      tolerance: 0,
+    });
+    assert.equal(identicalDiff.ok, true);
+    assert.equal(identicalDiff.counts.identical, 1);
+    assert.equal(identicalDiff.counts.changed, 0);
+    assert.equal(identicalDiff.primaryDiffPicture, null);
+
+    // 2. Deliberate 1-block change fails visual diff and emits diff.png, diff.json, diff.md, filmstrip.html.
+    const changedDiff = compareCapturedFrames({
+      frames: [
+        {
+          key,
+          flowId: 'agents-acp-approval-diff',
+          fixture: 'code-agent-session',
+          stepIndex: 8,
+          action: 'captureFrame',
+          label: 'acp-approval-and-diff',
+          viewport: '1280x800',
+          pngBuffer: changedPng,
+        },
+      ],
+      baselineDir,
+      outDir: reportDir,
+      tolerance: 0,
+    });
+    assert.equal(changedDiff.ok, false);
+    assert.equal(changedDiff.counts.changed, 1);
+    assert.equal(changedDiff.primaryDiffPicture, 'diff.png');
+    assert.ok(fs.existsSync(path.join(reportDir, 'diff.png')));
+    assert.ok(fs.existsSync(path.join(reportDir, 'diff', `${key}.diff.png`)));
+    assert.ok(fs.existsSync(path.join(reportDir, 'diff.json')));
+    assert.ok(fs.existsSync(path.join(reportDir, 'diff.md')));
+
+    const overlay = formatFrameOverlayLabel({
+      flowId: 'agents-acp-approval-diff',
+      fixture: 'code-agent-session',
+      stepIndex: 8,
+      action: 'captureFrame',
+      target: 'acp-approval-and-diff',
+    });
+    assert.equal(
+      overlay,
+      'agents-acp-approval-diff / code-agent-session / Step 009 captureFrame: acp-approval-and-diff',
+    );
+
+    const filmstripPath = writeFilmstripReport({
+      reportDir,
+      report: { ok: false, passedFlows: 0, totalFlows: 1 },
+      frames: [
+        {
+          key,
+          flowId: 'agents-acp-approval-diff',
+          fixture: 'code-agent-session',
+          stepIndex: 8,
+          action: 'captureFrame',
+          target: 'acp-approval-and-diff',
+          label: 'acp-approval-and-diff',
+          overlay,
+          viewport: '1280x800',
+          durationMs: 42,
+          failed: false,
+          trigger: 'checkpoint',
+          relPath: `actual/${key}.png`,
+        },
+      ],
+      visualDiff: changedDiff,
+      baselineDir,
+    });
+    const html = fs.readFileSync(filmstripPath, 'utf8');
+    assert.ok(html.includes(overlay), 'filmstrip.html must include step metadata overlay');
+    assert.ok(html.includes(`${key}.diff.png`), 'filmstrip.html must link generated diff picture');
+    assert.ok(html.includes('24 px'), 'filmstrip.html must display changed pixel count');
+
+    const escaped = renderFilmstripHtml({
+      report: { ok: true, passedFlows: 1, totalFlows: 1 },
+      frames: [
+        {
+          key: 'xss',
+          flowId: '<script>alert(1)</script>',
+          fixture: 'empty',
+          stepIndex: 0,
+          action: 'click',
+          target: 'btn',
+        },
+      ],
+    });
+    assert.ok(!escaped.includes('<script>alert(1)</script>'), 'HTML metadata overlays must be escaped');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

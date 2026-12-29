@@ -36,6 +36,17 @@ import {
   summarizeBrowserCoverage,
   summarizeTimings,
 } from './flow-gates.mjs';
+import {
+  DEFAULT_RING_BUFFER_SIZE,
+  FrameRingBuffer,
+  buildFrameKey,
+  compareCapturedFrames,
+  formatFrameOverlayLabel,
+  formatStepTarget,
+  parseFramesMode,
+  writeFilmstripReport,
+  writeLabeledFrame,
+} from './flow-filmstrip.mjs';
 import { createLayoutTracker, loadLayoutAllowList } from '../../android/lib/layout-health.mjs';
 import { loadSurfaceManifest } from '../../android/lib/mobile-qa.mjs';
 
@@ -370,9 +381,8 @@ async function executeStepAction(page, step, { isMobile, manifestDestinations, f
       return {};
     }
     case 'captureFrame': {
-      // CDP PNG capture & visual diffing land in Phase F3 (`docs/UI-FLOW-SPEC.md` §6).
       frameCheckpoints.push({ flowId, stepIndex, label: step.label });
-      return {};
+      return { captureLabel: step.label };
     }
     default:
       throw new Error(`Unsupported step action '${step.action}'`);
@@ -436,6 +446,18 @@ function mergeCoverageSnapshot(acc, snap) {
   }
 }
 
+async function captureCdpPng(cdp, page) {
+  if (cdp) {
+    try {
+      const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+      return Buffer.from(data, 'base64');
+    } catch {
+      // Fallback to Playwright screenshot if CDP session detached during error handling.
+    }
+  }
+  return page.screenshot({ type: 'png', animations: 'disabled' });
+}
+
 async function runWorkerPool({
   browser,
   baseUrl,
@@ -448,6 +470,9 @@ async function runWorkerPool({
   waitForWasmAppBoot,
   coverageAcc,
   frameCheckpoints,
+  capturedFrames,
+  framesMode = 'off',
+  ringSize = DEFAULT_RING_BUFFER_SIZE,
   resetBackendTimings,
   resetTotalTimings,
   stepTimings,
@@ -489,6 +514,12 @@ async function runWorkerPool({
     });
 
     const page = await context.newPage();
+    let cdp = null;
+    try {
+      cdp = await context.newCDPSession(page);
+    } catch {
+      cdp = null;
+    }
     const pageErrors = [];
     const consoleErrors = [];
     let workerNavs = 0;
@@ -536,6 +567,14 @@ async function runWorkerPool({
           maxStepMs: flow.budgets?.maxStepMs ?? DEFAULT_MAX_STEP_MS,
           maxLongTaskMs: flow.budgets?.maxLongTaskMs ?? DEFAULT_MAX_LONG_TASK_MS,
         };
+        const ring = new FrameRingBuffer(ringSize);
+        const recordedKeys = new Set();
+
+        const pushCapturedFrame = (frameEntry) => {
+          if (recordedKeys.has(frameEntry.key)) return;
+          recordedKeys.add(frameEntry.key);
+          capturedFrames.push(frameEntry);
+        };
 
         let flowOk = true;
         try {
@@ -550,6 +589,13 @@ async function runWorkerPool({
           );
           resetBackendTimings.push({ flowId: flow.id, durationMs: resetRes.backendResetMs });
           resetTotalTimings.push({ flowId: flow.id, durationMs: resetRes.totalResetMs });
+
+          if (flow.acp) {
+            await page.evaluate(
+              (acpConfig) => window.__BRULION_FLOW_HARNESS__?.configureScriptedAcp?.(acpConfig),
+              flow.acp,
+            );
+          }
 
           if (flow.appearance?.borderlessSheet === false) {
             await applyBorderlessSheetViaUi(page, isMobile, false, manifestDestinations);
@@ -568,15 +614,16 @@ async function runWorkerPool({
             totalSteps += 1;
             const t0 = performance.now();
             let actionErr = null;
+            let actionMeta = {};
             try {
-              const meta = await executeStepAction(page, step, {
+              actionMeta = await executeStepAction(page, step, {
                 isMobile,
                 manifestDestinations,
                 frameCheckpoints,
                 flowId: flow.id,
                 stepIndex: i,
               });
-              if (meta.destination) activeDest = meta.destination;
+              if (actionMeta.destination) activeDest = actionMeta.destination;
             } catch (err) {
               actionErr = err instanceof Error ? err.message : String(err);
             }
@@ -607,7 +654,60 @@ async function runWorkerPool({
             await page.evaluate(() => window.__BRULION_JS_ERRORS__?.reset?.());
 
             const combinedViolations = actionErr ? [actionErr, ...gateRes.violations] : gateRes.violations;
-            if (combinedViolations.length > 0 && !(step.expectError && actionErr && !gateRes.latencyViolations?.length)) {
+            const stepFailed =
+              combinedViolations.length > 0 &&
+              !(step.expectError && actionErr && !gateRes.latencyViolations?.length);
+
+            const isCheckpoint = step.action === 'captureFrame' && Boolean(actionMeta.captureLabel);
+            const shouldCaptureForMode =
+              framesMode === 'all' || (framesMode === 'checkpoints' && isCheckpoint);
+
+            if (shouldCaptureForMode || stepFailed) {
+              const label = isCheckpoint ? actionMeta.captureLabel : step.action;
+              const target = formatStepTarget(step);
+              const key = buildFrameKey({ flowId: flow.id, stepIndex: i, label });
+              const pngBuffer = await captureCdpPng(cdp, page);
+              const frameEntry = {
+                key,
+                flowId: flow.id,
+                fixture: flow.fixture,
+                viewport: flow.viewport,
+                appearance: flow.appearance,
+                stepIndex: i,
+                action: step.action,
+                target,
+                label,
+                overlay: formatFrameOverlayLabel({
+                  flowId: flow.id,
+                  fixture: flow.fixture,
+                  stepIndex: i,
+                  action: step.action,
+                  target,
+                }),
+                durationMs: stepDurationMs,
+                failed: stepFailed,
+                violations: stepFailed ? combinedViolations : [],
+                trigger: stepFailed ? 'failure' : isCheckpoint ? 'checkpoint' : 'step',
+                pngBuffer,
+              };
+              if (framesMode === 'all' || isCheckpoint) {
+                ring.push(frameEntry);
+              }
+              if (shouldCaptureForMode) {
+                pushCapturedFrame(frameEntry);
+              }
+              if (stepFailed) {
+                for (const buffered of ring.flush()) {
+                  pushCapturedFrame({
+                    ...buffered,
+                    trigger: buffered.key === key ? 'failure' : 'ring-buffer',
+                  });
+                }
+                pushCapturedFrame(frameEntry);
+              }
+            }
+
+            if (stepFailed) {
               flowOk = false;
               failures.push({
                 flowId: flow.id,
@@ -624,6 +724,35 @@ async function runWorkerPool({
           mergeCoverageSnapshot(coverageAcc, flowCoverage);
         } catch (err) {
           flowOk = false;
+          try {
+            const key = buildFrameKey({ flowId: flow.id, stepIndex: 0, label: 'reset-failure' });
+            const pngBuffer = await captureCdpPng(cdp, page);
+            capturedFrames.push({
+              key,
+              flowId: flow.id,
+              fixture: flow.fixture,
+              viewport: flow.viewport,
+              appearance: flow.appearance,
+              stepIndex: 0,
+              action: 'resetForFlow',
+              target: flow.fixture,
+              label: 'reset-failure',
+              overlay: formatFrameOverlayLabel({
+                flowId: flow.id,
+                fixture: flow.fixture,
+                stepIndex: 0,
+                action: 'resetForFlow',
+                target: flow.fixture,
+              }),
+              durationMs: 0,
+              failed: true,
+              violations: [err instanceof Error ? err.message : String(err)],
+              trigger: 'failure',
+              pngBuffer,
+            });
+          } catch {
+            // Best-effort failure screenshot.
+          }
           failures.push({
             flowId: flow.id,
             stepIndex: null,
@@ -655,8 +784,18 @@ export async function runFlowSuite({
   reportDir = null,
   workers: cliWorkers = undefined,
   strictCoverage = false,
+  framesMode: rawFramesMode = 'off',
+  ringSize = DEFAULT_RING_BUFFER_SIZE,
+  visualDiff = false,
+  baselineDir = null,
+  tolerance = 0,
   env = process.env,
 } = {}) {
+  const effectiveFramesMode =
+    visualDiff && parseFramesMode(rawFramesMode) === 'off'
+      ? 'checkpoints'
+      : parseFramesMode(rawFramesMode);
+
   const manifest = await loadSurfaceManifest();
   const allowList = await loadLayoutAllowList();
   const manifestDestinations = new Map(manifest.destinations.map((d) => [d.id, d]));
@@ -697,6 +836,7 @@ export async function runFlowSuite({
     appearances: new Map(),
   };
   const frameCheckpoints = [];
+  const capturedFrames = [];
   const resetBackendTimings = [];
   const resetTotalTimings = [];
   const stepTimings = [];
@@ -719,6 +859,9 @@ export async function runFlowSuite({
       waitForWasmAppBoot,
       coverageAcc,
       frameCheckpoints,
+      capturedFrames,
+      framesMode: effectiveFramesMode,
+      ringSize,
       resetBackendTimings,
       resetTotalTimings,
       stepTimings,
@@ -736,6 +879,9 @@ export async function runFlowSuite({
       waitForWasmAppBoot,
       coverageAcc,
       frameCheckpoints,
+      capturedFrames,
+      framesMode: effectiveFramesMode,
+      ringSize,
       resetBackendTimings,
       resetTotalTimings,
       stepTimings,
@@ -748,6 +894,71 @@ export async function runFlowSuite({
   } finally {
     await browser.close();
     await server.close();
+  }
+
+  let visualDiffSummary = null;
+  let frameMetadata = [];
+  if (reportDir && capturedFrames.length > 0) {
+    mkdirSync(reportDir, { recursive: true });
+    const framesDir = path.join(reportDir, 'frames');
+    frameMetadata = capturedFrames.map((frame) => {
+      const written = writeLabeledFrame({
+        framesDir,
+        frame,
+        lang: frame.appearance?.language ?? 'pl',
+        theme: frame.appearance?.theme ?? 'dark',
+      });
+      return {
+        key: written.key,
+        flowId: frame.flowId,
+        fixture: frame.fixture,
+        viewport: frame.viewport,
+        stepIndex: frame.stepIndex,
+        action: frame.action,
+        target: frame.target,
+        label: frame.label,
+        overlay: frame.overlay,
+        durationMs: frame.durationMs,
+        failed: frame.failed,
+        violations: frame.violations,
+        trigger: frame.trigger,
+        width: written.width,
+        height: written.height,
+        relPath: `frames/${written.fileName}`,
+      };
+    });
+
+    if (visualDiff) {
+      visualDiffSummary = compareCapturedFrames({
+        frames: capturedFrames,
+        baselineDir,
+        outDir: reportDir,
+        tolerance,
+      });
+      if (!visualDiffSummary.ok) {
+        for (const entry of visualDiffSummary.entries) {
+          if (entry.status === 'changed' || entry.status === 'size-changed' || entry.status === 'removed') {
+            failures.push({
+              flowId: entry.key,
+              stepIndex: null,
+              action: 'visualDiff',
+              violations: [
+                entry.status === 'changed'
+                  ? `visual diff changed ${entry.changedPixels} px (${((entry.ratio ?? 0) * 100).toFixed(2)}%) bbox=${JSON.stringify(entry.bbox)}`
+                  : `visual diff status: ${entry.status}`,
+              ],
+            });
+          }
+        }
+      }
+    }
+  } else if (reportDir && visualDiff) {
+    visualDiffSummary = compareCapturedFrames({
+      frames: [],
+      baselineDir,
+      outDir: reportDir,
+      tolerance,
+    });
   }
 
   const coverageSnapshot = {
@@ -770,6 +981,7 @@ export async function runFlowSuite({
     schema: 1,
     ok: failures.length === 0 && coverageOk,
     workers,
+    framesMode: effectiveFramesMode,
     totalFlows: flows.length,
     passedFlows,
     failedFlows: flows.length - passedFlows,
@@ -779,6 +991,8 @@ export async function runFlowSuite({
     resetTotalTimings: summarizeTimings(resetTotalTimings),
     stepTimings: summarizeTimings(stepTimings),
     frameCheckpoints,
+    capturedFrames: frameMetadata,
+    visualDiff: visualDiffSummary,
     coverage,
     failures,
   };
@@ -787,6 +1001,15 @@ export async function runFlowSuite({
     mkdirSync(reportDir, { recursive: true });
     writeFileSync(path.join(reportDir, 'flow-report.json'), `${JSON.stringify(report, null, 2)}\n`, 'utf8');
     writeFileSync(path.join(reportDir, 'flow-report.md'), formatFlowReportMarkdown(report), 'utf8');
+    if (frameMetadata.length > 0 || visualDiffSummary) {
+      writeFilmstripReport({
+        reportDir,
+        report,
+        frames: frameMetadata,
+        visualDiff: visualDiffSummary,
+        baselineDir,
+      });
+    }
   }
 
   return report;
