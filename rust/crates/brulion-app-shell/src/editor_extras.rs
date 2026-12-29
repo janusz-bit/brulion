@@ -14,7 +14,8 @@ use brulion_comments::{Comment, CommentStore, comment_file};
 use brulion_dates::{Now, Weekday, clock_time, format_human, iso_date, parse_natural_date};
 use brulion_drawing::backdrop::backdrop_index;
 use brulion_drawing::drawingfile::{
-    DrawingFile, FileFormat, new_drawing_file, read_drawing_file, write_copy, write_into_file,
+    DrawingFile, FileFormat, new_drawing_file, read_drawing_file, reads_back, write_copy,
+    write_into_file,
 };
 use brulion_drawing::edit::{random_edit_stamp, stamp};
 use brulion_drawing::excalidraw::{arrowhead_name, element_from_json};
@@ -1018,17 +1019,39 @@ struct Returned<'a> {
     linked_in: Option<&'a DrawingVersion>,
 }
 
+/// The version token of a drawing at `place` with `bytes`: its content hash together with the
+/// place it was read or saved at, so two files with the same bytes get distinct tokens and a save
+/// under a third name knows which of them it was made from.
+fn drawing_version_hash(place: &DrawingPlace, bytes: &[u8]) -> String {
+    let mut place_key = Vec::with_capacity(place.notebook.len() + place.path.len() + 1);
+    place_key.extend_from_slice(place.notebook.as_bytes());
+    place_key.push(0);
+    place_key.extend_from_slice(nfc(&place.path).as_bytes());
+    format!("{}-{}", fnv1a64_hex(bytes), fnv1a64_hex(&place_key))
+}
+
+/// Whether `bytes` on disk match the version `expected` (either `<content>-<place>` or a bare
+/// content hash).
+fn expected_hash_matches_bytes(expected: &str, bytes: &[u8]) -> bool {
+    let content = expected.split_once('-').map_or(expected, |(c, _)| c);
+    fnv1a64_hex(bytes) == content
+}
+
 impl DrawingBases {
-    /// Keeps the file at `place` and answers its hash; the oldest files go when all take over the
-    /// limit.
+    /// Keeps the file at `place` and answers its version token; the oldest files go when all take
+    /// over the limit.
     fn keep(
         &mut self,
         place: DrawingPlace,
         bytes: Vec<u8>,
         mut erased: HashMap<String, String>,
     ) -> String {
-        let hash = fnv1a64_hex(&bytes);
-        let same = |v: &DrawingVersion| v.hash == hash && v.place == place;
+        let hash = drawing_version_hash(&place, &bytes);
+        let same = |v: &DrawingVersion| {
+            v.hash == hash
+                && v.place.notebook == place.notebook
+                && nfc(&v.place.path) == nfc(&place.path)
+        };
         if let Some(at) = self.files.iter().position(same)
             && let Some(known) = self.files.remove(at)
         {
@@ -1052,48 +1075,53 @@ impl DrawingBases {
         hash
     }
 
-    /// The version with this `hash` of the file at `place`; for a file that did not have it (one of
-    /// another name, or moved since) the one of its notebook read last.
+    /// The version with this `hash` in `place`'s notebook. Because each `(place, bytes)` pair gets
+    /// its own token, saving under a third name resolves the exact source file it came from rather
+    /// than another copy read last.
     fn version(&self, place: &DrawingPlace, hash: &str) -> Option<&DrawingVersion> {
-        let those = self.files.iter().rev();
-        let mut those = those.filter(|v| v.hash == hash && v.place.notebook == place.notebook);
-        let there = those.clone().find(|v| v.place.path == place.path);
-        there.or_else(|| those.next())
+        self.files
+            .iter()
+            .rev()
+            .find(|v| v.hash == hash && v.place.notebook == place.notebook)
     }
 
-    /// What `drawing`, made from the file `from` for `place`, does not have any more
-    /// ([`DrawingVersion::erased`]).
+    /// What `drawing`, made from the file `from` (version `from_hash`) for `place`, does not have
+    /// any more ([`DrawingVersion::erased`]).
     fn erased(
         &self,
         place: &DrawingPlace,
+        from_hash: Option<&str>,
         from: &(Vec<u8>, DrawingFile),
         drawing: &Drawing,
     ) -> HashMap<String, String> {
-        let hash = fnv1a64_hex(&from.0);
-        let Some(version) = self.version(place, &hash) else {
+        let Some(hash) = from_hash else {
+            return HashMap::new();
+        };
+        let Some(version) = self.version(place, hash) else {
             return HashMap::new();
         };
         let there: HashSet<&str> = drawing.strokes.iter().map(|s| s.id.as_str()).collect();
         let mut erased = version.erased.clone();
         for s in from.1.drawing.strokes.iter().filter(|s| !s.id.is_empty()) {
-            erased.insert(s.id.clone(), hash.clone());
+            erased.insert(s.id.clone(), hash.to_owned());
         }
         erased
             .retain(|id, hash| !there.contains(id.as_str()) && self.version(place, hash).is_some());
         erased
     }
 
-    /// The elements of `scene`, on its way to `place`, that the file `from` it was made from does
-    /// not have any more, as they were before they were erased: from the last version that had them,
-    /// or the deleted ones a plugin file keeps.
+    /// The elements of `scene`, on its way to `place`, that the file `from` (version `from_hash`)
+    /// it was made from does not have any more, as they were before they were erased: from the last
+    /// version that had them, or the deleted ones a plugin file keeps.
     fn put_back(
         &self,
         place: &DrawingPlace,
-        (bytes, file): &(Vec<u8>, DrawingFile),
+        from_hash: Option<&str>,
+        (_, file): &(Vec<u8>, DrawingFile),
         scene: &[DrawingElementDto],
     ) -> Vec<Returned<'_>> {
         let there: HashSet<&str> = file.drawing.strokes.iter().map(|s| s.id.as_str()).collect();
-        let version = self.version(place, &fnv1a64_hex(bytes));
+        let version = from_hash.and_then(|hash| self.version(place, hash));
         let mut read: HashMap<&str, Option<DrawingFile>> = HashMap::new();
         let mut kept = |id: &str| {
             let hash = version?.erased.get(id)?;
@@ -1343,6 +1371,9 @@ fn drawing_file(
     now_ms: i64,
 ) -> Result<Vec<u8>, RpcError> {
     let format = drawing_format(path);
+    if format == FileFormat::Svg && !reads_back(&DrawingFile::default(), drawing, now_ms) {
+        return Err(drawing_too_large());
+    }
     let kept = made_from.filter(|(_, file)| goes_on(path, file, in_place));
     let bytes = match kept {
         Some((_, file)) if in_place && !file.writable => {
@@ -1369,9 +1400,7 @@ fn drawing_file(
         None => new_drawing_file(format, drawing),
     };
     // (A compressed scene may be over the limits of its reader in a small file.)
-    if bytes.len() as u64 > MAX_DRAWING_BYTES
-        || (format != FileFormat::Svg && read_drawing_file(&bytes).is_err())
-    {
+    if bytes.len() as u64 > MAX_DRAWING_BYTES || read_drawing_file(&bytes).is_err() {
         return Err(drawing_too_large());
     }
     Ok(bytes)
@@ -1408,10 +1437,12 @@ fn check_drawing_base(
         ));
     }
     match (&params.expected_hash, there) {
-        (Some(expected), Some(bytes)) if fnv1a64_hex(bytes) != *expected => Err(RpcError::new(
-            "conflict",
-            format!("{path} changed since it was read; nothing was written"),
-        )),
+        (Some(expected), Some(bytes)) if !expected_hash_matches_bytes(expected, bytes) => {
+            Err(RpcError::new(
+                "conflict",
+                format!("{path} changed since it was read; nothing was written"),
+            ))
+        }
         _ => Ok(()),
     }
 }
@@ -1504,6 +1535,11 @@ pub(crate) fn save_drawing_scene(
             (None, Some(hash)) => Some(bases.file(&place, hash)?),
             _ => None,
         };
+        let from_hash = match (&there, &params.expected_hash) {
+            (Some((bytes, _)), _) => Some(drawing_version_hash(&place, bytes)),
+            (None, Some(hash)) => Some(hash.clone()),
+            (None, None) => None,
+        };
         let made_from = there.as_ref().or(base.as_ref());
         let mut before = made_from.map(|(_, file)| file.drawing.clone());
         let mut back = Vec::new();
@@ -1515,7 +1551,7 @@ pub(crate) fn save_drawing_scene(
             _ => Vec::new(),
         };
         for returned in made_from
-            .map(|from| bases.put_back(&place, from, &params.elements))
+            .map(|from| bases.put_back(&place, from_hash.as_deref(), from, &params.elements))
             .unwrap_or_default()
         {
             if let (Some(before), Some(picture)) = (&mut before, returned.picture)
@@ -1546,7 +1582,8 @@ pub(crate) fn save_drawing_scene(
             }
         }
         let bytes = drawing_file(&target_path, &drawing, made_from, there.is_some(), now_ms)?;
-        let erased = made_from.map(|from| bases.erased(&place, from, &drawing));
+        let erased =
+            made_from.map(|from| bases.erased(&place, from_hash.as_deref(), from, &drawing));
         tries += 1;
         match vault.write_binary_if_unchanged(&target_path, &bytes, known, ChangeSource::User) {
             WriteOutcome::Written => break (drawing, bytes, erased.unwrap_or_default()),

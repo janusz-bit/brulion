@@ -195,6 +195,9 @@ pub fn reads_back(file: &DrawingFile, drawing: &Drawing, now: i64) -> bool {
         return false;
     }
     let json = scene_json(drawing);
+    if json.len() > MAX_SCENE_BYTES || containers(&json) > MAX_SCENE_CONTAINERS {
+        return false;
+    }
     let around = file.markdown.as_ref().map_or(0, |m| m.bytes.len());
     if json.len() + around <= MAX_SCENE_BYTES / 8 {
         return true;
@@ -208,10 +211,7 @@ pub fn reads_back(file: &DrawingFile, drawing: &Drawing, now: i64) -> bool {
         ))
         .is_ok();
     }
-    if json.len() > MAX_SCENE_BYTES || containers(&json) > MAX_SCENE_CONTAINERS {
-        return false;
-    }
-    encode_payload(&json).len() <= MAX_SCENE_BYTES
+    encode_payload(&json).len() < MAX_SCENE_BYTES
 }
 
 /// `path.endsWith(suffix, Qt::CaseInsensitive)` of an ASCII suffix: the last characters equal

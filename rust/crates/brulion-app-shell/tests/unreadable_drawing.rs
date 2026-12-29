@@ -339,3 +339,33 @@ fn a_drawing_too_large_to_be_opened_again_is_not_written() {
     assert_eq!(error.code, "drawing_too_large", "{error:?}");
     assert_eq!(fs.file(&format!("/vault/{TARGET}")), None);
 }
+
+#[test]
+fn an_svg_with_over_half_a_million_points_is_not_written() {
+    let (fs, mut shell) = shell_with(&[(NOTE, NOTE_TEXT.as_bytes())]);
+    let path = "assets/Żółw punkty.svg";
+    let points = vec![json!({ "x": 0.0, "y": 0.0 }); 500_001];
+    let error = shell
+        .handle_rpc(
+            "drawing.save",
+            json!({
+                "path": path,
+                "width": 200.0,
+                "height": 100.0,
+                "elements": [{
+                    "id": "kreska",
+                    "kind": "freedraw",
+                    "x": 0.0,
+                    "y": 0.0,
+                    "width": 1.0,
+                    "height": 1.0,
+                    "points": points,
+                    "strokeColor": "#112233",
+                    "strokeWidth": 2.0,
+                }],
+            }),
+        )
+        .expect_err("over 500,000 points cannot be opened again and must be refused");
+    assert_eq!(error.code, "drawing_too_large", "{error:?}");
+    assert_eq!(fs.file(&format!("/vault/{path}")), None);
+}

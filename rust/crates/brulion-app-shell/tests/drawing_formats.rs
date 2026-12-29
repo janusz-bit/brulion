@@ -838,8 +838,11 @@ fn what_was_erased_comes_back_from_the_drawing_itself_and_not_from_a_copy() {
         scene["elements"] = all;
         boards.push((notebook, path, link, scene));
     }
-    let hashes: Vec<_> = boards.iter().map(|b| &b.3["expectedHash"]).collect();
-    assert!(hashes.iter().all(|hash| *hash == hashes[0]), "{hashes:?}");
+    let on_disk: Vec<_> = copies
+        .iter()
+        .map(|(notebook, path, _)| fs.file(&format!("{notebook}/{path}")).expect(path))
+        .collect();
+    assert!(on_disk.iter().all(|bytes| *bytes == on_disk[0]));
     for (notebook, path, link, scene) in &boards {
         go_to(&mut shell, notebook);
         save(&mut shell, scene).expect(path);
@@ -1226,4 +1229,74 @@ fn a_scene_that_unpacks_over_the_limit_is_not_written() {
     let refused = save(&mut shell, &scene).expect_err("could not be opened again");
     assert_eq!(refused.code, "drawing_too_large", "{refused:?}");
     assert_eq!(file(&fs, path), None);
+}
+
+#[test]
+fn a_save_under_a_third_name_keeps_the_source_opened_first_not_the_one_read_last() {
+    // Part A: two Excalidraw notes with identical bytes in the same notebook, each beside a
+    // different picture; saving the first one under a third name must embed the first's picture.
+    let picture = "Pasted Image 20261028143205.png";
+    let theirs = fixture("obsidian_mixed.excalidraw.md");
+    let (fs, mut shell) = shell_with(&[
+        ("Szkice/Łąka.excalidraw.md", &theirs),
+        ("Inne/Łąka.excalidraw.md", &theirs),
+        (&format!("Szkice/{picture}"), PNG),
+        (&format!("Inne/{picture}"), b"GIF89a"),
+    ]);
+    let mut first = on_the_board(&mut shell, "Szkice/Łąka.excalidraw.md");
+    let _second = on_the_board(&mut shell, "Inne/Łąka.excalidraw.md");
+    first["path"] = json!("assets/Trzecia.svg");
+    first["onlyNew"] = json!(true);
+    save(&mut shell, &first).expect("save first under third name");
+    let made = drawing(&fs, "assets/Trzecia.svg").drawing;
+    let entry = made.files.value("a1b2c3d4e5f60718").to_object();
+    assert_eq!(
+        entry.value("dataURL").as_str(),
+        Some(PNG_URL),
+        "must resolve linked picture beside Szkice/Łąka.excalidraw.md, not Inne/Łąka.excalidraw.md read last"
+    );
+
+    // Part B: two drawings whose erased-to-empty files have identical bytes in the same notebook;
+    // restoring and saving the first one under a third name must restore the first's erased element.
+    let first_bytes = HELD
+        .replace("[[Plan żółwia]]", "[[Plan pierwszy]]")
+        .into_bytes();
+    let second_bytes = HELD
+        .replace("[[Plan żółwia]]", "[[Plan drugi]]")
+        .into_bytes();
+    let (fs, mut shell) = shell_with(&[
+        ("Pierwsza.excalidraw", &first_bytes),
+        ("Druga.excalidraw", &second_bytes),
+    ]);
+    let mut first_scene = on_the_board(&mut shell, "Pierwsza.excalidraw");
+    let first_all = first_scene["elements"].take();
+    first_scene["elements"] = json!([]);
+    let first_saved = save(&mut shell, &first_scene).expect("erase first");
+
+    let mut second_scene = on_the_board(&mut shell, "Druga.excalidraw");
+    second_scene["elements"] = json!([]);
+    let _second_saved = save(&mut shell, &second_scene).expect("erase second");
+
+    assert_eq!(
+        file(&fs, "Pierwsza.excalidraw"),
+        file(&fs, "Druga.excalidraw"),
+        "both emptied drawings have identical bytes on disk"
+    );
+
+    first_scene["path"] = json!("Trzecia.excalidraw");
+    first_scene["onlyNew"] = json!(true);
+    first_scene["expectedHash"] = first_saved["hash"].clone();
+    first_scene["elements"] = first_all;
+    save(&mut shell, &first_scene).expect("restore first under third name");
+    let restored = drawing(&fs, "Trzecia.excalidraw").drawing;
+    let shape = restored
+        .strokes
+        .iter()
+        .find(|s| s.id == "prostokąt")
+        .expect("restored shape");
+    assert_eq!(
+        shape.element.value("link").as_str(),
+        Some("[[Plan pierwszy]]"),
+        "must restore erased element from Pierwsza.excalidraw, not Druga.excalidraw saved last"
+    );
 }
