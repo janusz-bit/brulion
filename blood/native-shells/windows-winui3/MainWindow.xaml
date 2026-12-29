@@ -2,6 +2,7 @@
     x:Class="Brulion.WinUI.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Brulion.WinUI"
     Title="Brulion">
 
     <Grid
@@ -198,16 +199,30 @@
 
                     <!-- Destination host: Editor (Page/Journal) + 19 dedicated interactive domain views -->
                     <Grid Grid.Row="4">
-                        <!-- Page & Journal Editor -->
+                        <!-- Page & Journal Editor (Source + Interactive Block Outliner) -->
                         <Grid x:Name="PanelEditor" Visibility="Visible" AutomationProperties.AutomationId="view.editor" AutomationProperties.Name="Note editor view">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
-                            <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8" Margin="0,0,0,6">
-                                <TextBlock x:Name="EditorHeaderText" Text="Note editor" Foreground="#a9a9b1" FontSize="12" />
-                                <TextBlock x:Name="ActivePagePathText" Text="{x:Bind ViewModel.ActivePageId, Mode=OneWay}" Foreground="#ff7a66" FontSize="12" FontFamily="Cascadia Mono" />
-                            </StackPanel>
+                            <Grid Grid.Row="0" Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="EditorHeaderText" Grid.Column="0" Text="Note editor" Foreground="#a9a9b1" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                <TextBlock x:Name="ActivePagePathText" Grid.Column="1" Text="{x:Bind ViewModel.ActivePageId, Mode=OneWay}" Foreground="#ff7a66" FontSize="12" FontFamily="Cascadia Mono" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <Button
+                                    x:Name="EditorModeToggleButton"
+                                    Grid.Column="2"
+                                    Content="Outliner / Source"
+                                    Click="EditorModeToggleButton_Click"
+                                    MinHeight="30"
+                                    AutomationProperties.AutomationId="editor.modeToggle"
+                                    AutomationProperties.Name="Toggle outliner and raw Markdown source mode"
+                                    AutomationProperties.HelpText="Switch between the interactive block outliner and raw Markdown source editor without losing edits" />
+                            </Grid>
                             <TextBox
                                 x:Name="EditorBox"
                                 Grid.Row="1"
@@ -222,6 +237,93 @@
                                 AutomationProperties.Name="Markdown note editor"
                                 AutomationProperties.LabeledBy="{Binding ElementName=EditorHeaderText}"
                                 AutomationProperties.HelpText="Edit Markdown content for the active note; press Ctrl+S to save" />
+                            <Grid x:Name="OutlinerPanel" Grid.Row="1" Visibility="Collapsed" Background="#000000">
+                                <Grid.Resources>
+                                    <local:BrulionBoolToVisibilityConverter x:Key="BoolToVis" />
+                                </Grid.Resources>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="6" Margin="0,0,0,6">
+                                    <Button x:Name="OutlinerIndentButton" Content="Indent" Click="OutlinerIndentButton_Click" MinHeight="30" AutomationProperties.AutomationId="outliner.indentButton" AutomationProperties.Name="Indent selected block" />
+                                    <Button x:Name="OutlinerOutdentButton" Content="Outdent" Click="OutlinerOutdentButton_Click" MinHeight="30" AutomationProperties.AutomationId="outliner.outdentButton" AutomationProperties.Name="Outdent selected block" />
+                                    <Button x:Name="OutlinerMoveUpButton" Content="Move up" Click="OutlinerMoveUpButton_Click" MinHeight="30" AutomationProperties.AutomationId="outliner.moveUpButton" AutomationProperties.Name="Move selected block up" />
+                                    <Button x:Name="OutlinerMoveDownButton" Content="Move down" Click="OutlinerMoveDownButton_Click" MinHeight="30" AutomationProperties.AutomationId="outliner.moveDownButton" AutomationProperties.Name="Move selected block down" />
+                                    <Button x:Name="OutlinerFoldButton" Content="Fold / Unfold" Click="OutlinerFoldButton_Click" MinHeight="30" AutomationProperties.AutomationId="outliner.foldButton" AutomationProperties.Name="Toggle fold state of selected block" />
+                                    <Button x:Name="OutlinerInsertButton" Content="Add block" Click="OutlinerInsertButton_Click" MinHeight="30" AutomationProperties.AutomationId="outliner.insertButton" AutomationProperties.Name="Insert new bullet block after selection" />
+                                    <Button x:Name="OutlinerDeleteButton" Content="Delete block" Click="OutlinerDeleteButton_Click" MinHeight="30" AutomationProperties.AutomationId="outliner.deleteButton" AutomationProperties.Name="Delete selected block" />
+                                </StackPanel>
+                                <Grid Grid.Row="1" ColumnSpacing="6" Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox
+                                        x:Name="OutlinerEditBox"
+                                        Grid.Column="0"
+                                        PlaceholderText="Edit selected block…"
+                                        Text="{x:Bind ViewModel.SelectedBlockEditText, Mode=TwoWay}"
+                                        AutomationProperties.AutomationId="outliner.blockEditInput"
+                                        AutomationProperties.Name="Selected block text editor" />
+                                    <Button
+                                        x:Name="OutlinerApplyEditButton"
+                                        Grid.Column="1"
+                                        Content="Apply"
+                                        Click="OutlinerApplyEditButton_Click"
+                                        Background="#ff7a66"
+                                        Foreground="#1a0703"
+                                        AutomationProperties.AutomationId="outliner.applyEditButton"
+                                        AutomationProperties.Name="Apply edit to selected block" />
+                                </Grid>
+                                <ListBox
+                                    x:Name="OutlinerBlocksList"
+                                    Grid.Row="2"
+                                    Background="#0e0e11"
+                                    ItemsSource="{x:Bind ViewModel.VisibleOutlineBlocks, Mode=OneWay}"
+                                    SelectionChanged="OutlinerBlocksList_SelectionChanged"
+                                    AutomationProperties.AutomationId="outliner.list"
+                                    AutomationProperties.Name="Interactive Markdown block outliner">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Orientation="Horizontal" Spacing="6" Padding="4,2">
+                                                <TextBlock Text="{Binding FoldGlyph}" Foreground="#a9a9b1" FontFamily="Cascadia Mono" FontSize="12" Width="14" VerticalAlignment="Center" />
+                                                <CheckBox
+                                                    Visibility="{Binding IsTask, Converter={StaticResource BoolToVis}}"
+                                                    IsChecked="{Binding IsChecked, Mode=OneWay}"
+                                                    Tag="{Binding Index}"
+                                                    Click="OutlinerTaskCheckBox_Click"
+                                                    MinWidth="24"
+                                                    AutomationProperties.AutomationId="outliner.taskToggleCheckBox"
+                                                    AutomationProperties.Name="Toggle task block checkbox" />
+                                                <TextBlock Text="{Binding DisplayLine}" Foreground="#ededf0" FontFamily="Georgia" FontSize="14" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <StackPanel Grid.Row="3" Spacing="4" Margin="0,8,0,0">
+                                    <TextBlock x:Name="OutlinerLinksHeaderText" Text="Links &amp; tags" Foreground="#a9a9b1" FontSize="12" FontWeight="SemiBold" />
+                                    <ListBox
+                                        x:Name="OutlinerLinksList"
+                                        MaxHeight="96"
+                                        Background="#0e0e11"
+                                        ItemsSource="{x:Bind ViewModel.NoteClickableSpans, Mode=OneWay}"
+                                        SelectionChanged="OutlinerLinksList_SelectionChanged"
+                                        AutomationProperties.AutomationId="outliner.linksList"
+                                        AutomationProperties.Name="Clickable wikilinks and tags in active note">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Orientation="Horizontal" Spacing="8" Padding="4,2">
+                                                    <TextBlock Text="{Binding KindLabel}" Foreground="#a9a9b1" FontFamily="Cascadia Mono" FontSize="11" />
+                                                    <TextBlock Text="{Binding ChipLabel}" Foreground="#ff7a66" FontSize="13" FontWeight="SemiBold" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                </StackPanel>
+                            </Grid>
                         </Grid>
 
                         <!-- All Pages -->
@@ -517,23 +619,68 @@
                             </StackPanel>
                         </ScrollViewer>
 
-                        <!-- Bases -->
+                        <!-- Bases (Editable Table) -->
                         <Grid x:Name="PanelBases" Visibility="Collapsed" AutomationProperties.AutomationId="view.bases" AutomationProperties.Name="Bases database view">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="220" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Name="BasesViewTitleText" Grid.Row="0" Grid.ColumnSpan="2" Text="Bases" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,8" />
-                            <TextBlock x:Name="BasesHeaderSummaryText" Grid.Row="1" Grid.Column="1" Foreground="#a9a9b1" FontSize="12" Margin="0,0,0,6" />
+                            <InfoBar
+                                x:Name="BasesErrorInfoBar"
+                                Grid.Row="1"
+                                Grid.ColumnSpan="2"
+                                IsOpen="False"
+                                IsClosable="True"
+                                Severity="Error"
+                                Title="Base save status"
+                                Message="{x:Bind ViewModel.BaseErrorMessage, Mode=OneWay}"
+                                AutomationProperties.AutomationId="bases.errorBanner"
+                                AutomationProperties.Name="Base table error or conflict notice"
+                                AutomationProperties.LiveSetting="Assertive" />
+                            <StackPanel Grid.Row="2" Grid.Column="1" Spacing="6" Margin="0,0,0,6">
+                                <TextBlock x:Name="BasesHeaderSummaryText" Foreground="#a9a9b1" FontSize="12" />
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <TextBox
+                                        x:Name="BasesFilterBox"
+                                        Width="200"
+                                        PlaceholderText="Filter rows…"
+                                        Text="{x:Bind ViewModel.BaseFilterQuery, Mode=TwoWay}"
+                                        AutomationProperties.AutomationId="bases.filterInput"
+                                        AutomationProperties.Name="Filter base table rows" />
+                                    <ComboBox
+                                        x:Name="BasesSortColumnCombo"
+                                        Width="140"
+                                        SelectionChanged="BasesSortColumnCombo_SelectionChanged"
+                                        AutomationProperties.AutomationId="bases.sortColumnPicker"
+                                        AutomationProperties.Name="Sort base table by column" />
+                                    <Button
+                                        x:Name="BasesSortDirButton"
+                                        Content="Asc / Desc"
+                                        Click="BasesSortDirButton_Click"
+                                        AutomationProperties.AutomationId="bases.sortDirButton"
+                                        AutomationProperties.Name="Toggle base table sort direction" />
+                                    <Button
+                                        x:Name="BasesSaveButton"
+                                        Content="Save base"
+                                        Click="BasesSaveButton_Click"
+                                        Background="#ff7a66"
+                                        Foreground="#1a0703"
+                                        AutomationProperties.AutomationId="bases.saveButton"
+                                        AutomationProperties.Name="Save base table changes" />
+                                </StackPanel>
+                            </StackPanel>
                             <ListBox
                                 x:Name="BasesList"
-                                Grid.Row="1"
-                                Grid.RowSpan="2"
+                                Grid.Row="2"
+                                Grid.RowSpan="3"
                                 Grid.Column="0"
                                 Margin="0,0,8,0"
                                 Background="#0e0e11"
@@ -549,9 +696,10 @@
                             </ListBox>
                             <ListBox
                                 x:Name="BaseRowsList"
-                                Grid.Row="2"
+                                Grid.Row="3"
                                 Grid.Column="1"
                                 Background="#0e0e11"
+                                ItemsSource="{x:Bind ViewModel.BaseEditableRows, Mode=OneWay}"
                                 SelectionChanged="BaseRowsList_SelectionChanged"
                                 AutomationProperties.AutomationId="bases.rowsList"
                                 AutomationProperties.Name="Evaluated base table rows">
@@ -559,11 +707,55 @@
                                     <DataTemplate>
                                         <StackPanel Spacing="2" Padding="4,4">
                                             <TextBlock Text="{Binding DisplayTitle}" Foreground="#ededf0" FontWeight="SemiBold" />
-                                            <TextBlock Text="{Binding CellsSummary}" Foreground="#a9a9b1" FontSize="12" />
+                                            <TextBlock Text="{Binding CellsSummary}" Foreground="#a9a9b1" FontSize="12" TextWrapping="Wrap" />
                                         </StackPanel>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
+                            <StackPanel Grid.Row="4" Grid.Column="1" Spacing="6" Margin="0,8,0,0">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <TextBox
+                                        x:Name="BasesNewRowBox"
+                                        Width="220"
+                                        PlaceholderText="New row title…"
+                                        Text="{x:Bind ViewModel.BaseNewRowTitle, Mode=TwoWay}"
+                                        AutomationProperties.AutomationId="bases.newRowInput"
+                                        AutomationProperties.Name="New base row title" />
+                                    <Button
+                                        x:Name="BasesAddRowButton"
+                                        Content="Add row"
+                                        Click="BasesAddRowButton_Click"
+                                        AutomationProperties.AutomationId="bases.addRowButton"
+                                        AutomationProperties.Name="Add row to base table" />
+                                    <Button
+                                        x:Name="BasesDeleteRowButton"
+                                        Content="Delete row"
+                                        Click="BasesDeleteRowButton_Click"
+                                        AutomationProperties.AutomationId="bases.deleteRowButton"
+                                        AutomationProperties.Name="Delete selected base row" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <ComboBox
+                                        x:Name="BasesCellColumnCombo"
+                                        Width="140"
+                                        SelectionChanged="BasesCellColumnCombo_SelectionChanged"
+                                        AutomationProperties.AutomationId="bases.cellColumnPicker"
+                                        AutomationProperties.Name="Select base column to edit" />
+                                    <TextBox
+                                        x:Name="BasesCellValueBox"
+                                        Width="220"
+                                        PlaceholderText="Cell value…"
+                                        Text="{x:Bind ViewModel.BaseCellEditValue, Mode=TwoWay}"
+                                        AutomationProperties.AutomationId="bases.cellValueInput"
+                                        AutomationProperties.Name="Selected base cell value" />
+                                    <Button
+                                        x:Name="BasesApplyCellButton"
+                                        Content="Update cell"
+                                        Click="BasesApplyCellButton_Click"
+                                        AutomationProperties.AutomationId="bases.applyCellButton"
+                                        AutomationProperties.Name="Apply edit to selected base cell" />
+                                </StackPanel>
+                            </StackPanel>
                         </Grid>
 
                         <!-- Canvas -->
@@ -845,19 +1037,55 @@
                         </Grid>
 
                         <!-- PDF viewer -->
-                        <StackPanel x:Name="PanelPdf" Visibility="Collapsed" Spacing="10" AutomationProperties.AutomationId="view.pdf" AutomationProperties.Name="PDF viewer">
-                            <TextBlock x:Name="PdfViewTitleText" Text="PDF" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" />
-                            <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Grid x:Name="PanelPdf" Visibility="Collapsed" AutomationProperties.AutomationId="view.pdf" AutomationProperties.Name="PDF viewer">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock x:Name="PdfViewTitleText" Grid.Row="0" Text="PDF" Foreground="#ededf0" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,8" />
+                            <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
                                 <TextBox x:Name="PdfPathBox" Width="320" PlaceholderText="document.pdf" AutomationProperties.AutomationId="pdf.pathInput" AutomationProperties.Name="PDF file path" />
                                 <Button x:Name="PdfInspectButton" Content="Inspect" Click="PdfInspectButton_Click" AutomationProperties.AutomationId="pdf.inspectButton" AutomationProperties.Name="Inspect PDF metadata" />
+                                <Button x:Name="PdfRenderButton" Content="Render page" Click="PdfRenderButton_Click" Background="#ff7a66" Foreground="#1a0703" AutomationProperties.AutomationId="pdf.renderButton" AutomationProperties.Name="Render current PDF page via host effect" />
                             </StackPanel>
-                            <Border Background="#141417" Padding="14" CornerRadius="8">
+                            <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+                                <Button x:Name="PdfPrevPageButton" Content="Previous" Click="PdfPrevPageButton_Click" AutomationProperties.AutomationId="pdf.prevPageButton" AutomationProperties.Name="Previous PDF page" />
+                                <TextBlock x:Name="PdfPageIndicatorText" Text="{x:Bind ViewModel.PdfPageLabel, Mode=OneWay}" Foreground="#ededf0" FontFamily="Cascadia Mono" VerticalAlignment="Center" AutomationProperties.AutomationId="pdf.pageIndicator" AutomationProperties.Name="Current PDF page number" />
+                                <Button x:Name="PdfNextPageButton" Content="Next" Click="PdfNextPageButton_Click" AutomationProperties.AutomationId="pdf.nextPageButton" AutomationProperties.Name="Next PDF page" />
+                                <Button x:Name="PdfZoomOutButton" Content="Zoom −" Click="PdfZoomOutButton_Click" AutomationProperties.AutomationId="pdf.zoomOutButton" AutomationProperties.Name="Zoom out PDF page" />
+                                <TextBlock x:Name="PdfZoomLabelText" Text="{x:Bind ViewModel.PdfZoomLabel, Mode=OneWay}" Foreground="#a9a9b1" FontFamily="Cascadia Mono" VerticalAlignment="Center" AutomationProperties.AutomationId="pdf.zoomLabel" AutomationProperties.Name="PDF zoom percentage" />
+                                <Button x:Name="PdfZoomInButton" Content="Zoom +" Click="PdfZoomInButton_Click" AutomationProperties.AutomationId="pdf.zoomInButton" AutomationProperties.Name="Zoom in PDF page" />
+                            </StackPanel>
+                            <InfoBar
+                                x:Name="PdfRenderStatusInfoBar"
+                                Grid.Row="3"
+                                Margin="0,0,0,8"
+                                IsOpen="False"
+                                IsClosable="False"
+                                Severity="Informational"
+                                Title="PDF render status"
+                                Message="{x:Bind ViewModel.PdfRenderStatusMessage, Mode=OneWay}"
+                                AutomationProperties.AutomationId="pdf.renderStatus"
+                                AutomationProperties.Name="PDF render status announcement"
+                                AutomationProperties.LiveSetting="Polite" />
+                            <Border Grid.Row="4" Background="#141417" Padding="14" CornerRadius="8" Margin="0,0,0,8">
                                 <StackPanel Spacing="4">
                                     <TextBlock x:Name="PdfTitleText" Foreground="#ededf0" FontWeight="SemiBold" Text="No document selected" />
                                     <TextBlock x:Name="PdfSummaryText" Foreground="#a9a9b1" FontSize="12" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Border>
-                        </StackPanel>
+                            <ScrollViewer Grid.Row="5" Background="#0e0e11" Padding="8">
+                                <Image
+                                    x:Name="PdfRenderImage"
+                                    Stretch="Uniform"
+                                    AutomationProperties.AutomationId="pdf.renderSurface"
+                                    AutomationProperties.Name="Rendered PDF page image surface" />
+                            </ScrollViewer>
+                        </Grid>
 
                         <!-- Web viewer -->
                         <StackPanel x:Name="PanelWebViewer" Visibility="Collapsed" Spacing="10" AutomationProperties.AutomationId="view.webViewer" AutomationProperties.Name="Web viewer">

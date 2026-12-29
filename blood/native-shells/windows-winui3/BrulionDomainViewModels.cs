@@ -220,6 +220,16 @@ public sealed class BrulionWorkspaceDomainViewModel
                 "bases.evaluate",
                 $"{{\"path\":\"{BrulionViewModel.EscapeJson(path)}\",\"viewName\":\"{BrulionViewModel.EscapeJson(viewName)}\"}}");
 
+    public BrulionRpcResponse SaveBase(string path, string yaml) =>
+        _session.RpcRaw(
+            "bases.save",
+            $"{{\"path\":\"{BrulionViewModel.EscapeJson(path)}\",\"yaml\":\"{BrulionViewModel.EscapeJson(yaml)}\"}}");
+
+    public BrulionRpcResponse SaveBaseCell(string pageId, string key, string value) =>
+        _session.RpcRaw(
+            "bases.saveCells",
+            $"{{\"pageId\":\"{BrulionViewModel.EscapeJson(pageId)}\",\"key\":\"{BrulionViewModel.EscapeJson(key)}\",\"value\":\"{BrulionViewModel.EscapeJson(value)}\"}}");
+
     public BrulionRpcResponse ToggleExtension(string extId, bool enabled) =>
         _session.RpcRaw(
             "extensions.toggle",

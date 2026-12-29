@@ -354,6 +354,46 @@ static string LocateMainWindowXaml()
     Require(
         !System.Text.RegularExpressions.Regex.IsMatch(mainCsSrc, @"Content\s*=\s*.*Json\b"),
         "MainWindow.xaml.cs must not assign raw *Json content into ContentDialog.Content");
+
+    // 2d. Wave 1 UIA & EN/PL/DE Control Catalog Audit
+    string[] wave1ControlIds =
+    [
+        "editor.modeToggle", "outliner.list", "outliner.blockEditInput", "outliner.applyEditButton",
+        "outliner.indentButton", "outliner.outdentButton", "outliner.moveUpButton", "outliner.moveDownButton",
+        "outliner.foldButton", "outliner.insertButton", "outliner.deleteButton", "outliner.linksList",
+        "bases.filterInput", "bases.sortColumnPicker", "bases.sortDirButton", "bases.newRowInput",
+        "bases.addRowButton", "bases.cellColumnPicker", "bases.cellValueInput", "bases.applyCellButton",
+        "bases.deleteRowButton", "bases.saveButton", "bases.errorBanner",
+        "pdf.prevPageButton", "pdf.nextPageButton", "pdf.zoomOutButton", "pdf.zoomInButton",
+        "pdf.renderButton", "pdf.renderStatus", "pdf.renderSurface",
+    ];
+    foreach (string id in wave1ControlIds)
+    {
+        Require(elementsByAutoId.ContainsKey(id), $"Missing Wave 1 control AutomationId='{id}' in MainWindow.xaml");
+        Require(
+            BrulionRegistries.TryGetControlCopy(id, out BrulionLocalizedControlCopy? copy)
+                && !string.IsNullOrWhiteSpace(copy.Label.En)
+                && !string.IsNullOrWhiteSpace(copy.Label.Pl)
+                && !string.IsNullOrWhiteSpace(copy.Label.De)
+                && !string.IsNullOrWhiteSpace(copy.AutomationName.En)
+                && !string.IsNullOrWhiteSpace(copy.AutomationName.Pl)
+                && !string.IsNullOrWhiteSpace(copy.AutomationName.De)
+                && !string.IsNullOrWhiteSpace(copy.HelpText.En)
+                && !string.IsNullOrWhiteSpace(copy.HelpText.Pl)
+                && !string.IsNullOrWhiteSpace(copy.HelpText.De),
+            $"Wave 1 control '{id}' missing complete EN/PL/DE localized copy in BrulionRegistries");
+    }
+    Require(elementsByAutoId.ContainsKey("outliner.taskToggleCheckBox"), "Missing outliner.taskToggleCheckBox in MainWindow.xaml");
+    Require(elementsByAutoId.ContainsKey("pdf.pageIndicator"), "Missing pdf.pageIndicator in MainWindow.xaml");
+    Require(elementsByAutoId.ContainsKey("pdf.zoomLabel"), "Missing pdf.zoomLabel in MainWindow.xaml");
+    Require(
+        elementsByAutoId.TryGetValue("bases.errorBanner", out XElement? basesErrEl)
+            && string.Equals(GetAttr(basesErrEl!, "AutomationProperties.LiveSetting"), "Assertive", StringComparison.Ordinal),
+        "bases.errorBanner InfoBar must use Assertive LiveSetting");
+    Require(
+        elementsByAutoId.TryGetValue("pdf.renderStatus", out XElement? pdfStatEl)
+            && string.Equals(GetAttr(pdfStatEl!, "AutomationProperties.LiveSetting"), "Polite", StringComparison.Ordinal),
+        "pdf.renderStatus InfoBar must use Polite LiveSetting");
 }
 
 // 3. Live ViewModel + Polish UTF-8 round-trips + CRUD across Notes, Journal, Tasks, Habits,
@@ -1795,7 +1835,259 @@ using (JsonDocument _ = JsonDocument.Parse(eventsJson)) { }
         "Events summaries must not expose raw JSON braces");
 }
 
-// 18. Double-dispose safety & post-dispose guard on BrulionSession
+// 18. Wave 1 — Interactive Block Outliner, Inline Markdown, Editable Bases & Host-wired PDF Rendering
+{
+    // 18a. Markdown block parsing & lossless LF/CRLF round-trip (including Polish UTF-8 diacritics)
+    const string richMdLf =
+        "---\nstatus: aktywny\nmiasto: Łódź\n---\n" +
+        "# Zażółć gęślą jaźń\n" +
+        "\n" +
+        "- Parent bullet [[Gdańsk-Żółw|Gdańsk]] #łódź/projekty\n" +
+        "  - Child bullet with **bold** and *italic* and `[[not-a-link]] #not-a-tag`\n" +
+        "  - [ ] Task with [Docs](https://example.org/docs) ^blk-42\n" +
+        "  - [x] Done item ((ref-99))\n" +
+        "> [!NOTE] Uwaga żółć\n" +
+        "> Continuation line ąćęłńóśźż\n" +
+        "\n" +
+        "> Plain quote\n" +
+        "```rust\n# not a heading\n- not a bullet\n```\n" +
+        "| Col A | Col B |\n| --- | --- |\n| 1 | 2 |\n" +
+        "$$\nx^2 + y^2 = z^2\n$$\n" +
+        "---\n" +
+        "Plain paragraph\n";
+    BrulionParsedDocument parsedLf = BrulionBlockParser.Parse(richMdLf);
+    Require(parsedLf.LineEnding == "\n" && parsedLf.EndsWithNewline, "LF line ending metadata mismatch");
+    Require(BrulionBlockParser.Serialize(parsedLf) == richMdLf, "LF Markdown round-trip must be lossless");
+    Require(parsedLf.Blocks[0].Kind == BrulionBlockKind.Frontmatter, "Block 0 must be Frontmatter");
+    Require(parsedLf.Blocks[1].Kind == BrulionBlockKind.Heading && parsedLf.Blocks[1].HeadingLevel == 1, "Block 1 must be H1");
+    Require(parsedLf.Blocks[3].Kind == BrulionBlockKind.Bullet && parsedLf.Blocks[3].HasChildren, "Parent bullet must detect children");
+    Require(parsedLf.Blocks[4].Kind == BrulionBlockKind.Bullet && parsedLf.Blocks[4].IndentLevel == 1, "Child bullet must have indent 1");
+    Require(parsedLf.Blocks[5].Kind == BrulionBlockKind.Task && !parsedLf.Blocks[5].IsChecked, "Unchecked task mismatch");
+    Require(parsedLf.Blocks[6].Kind == BrulionBlockKind.Task && parsedLf.Blocks[6].IsChecked, "Checked task mismatch");
+    Require(parsedLf.Blocks[7].Kind == BrulionBlockKind.Callout && parsedLf.Blocks[7].LineCount == 2, "Callout multiline grouping mismatch");
+    Require(parsedLf.Blocks[8].Kind == BrulionBlockKind.Blank, "Blank separator mismatch");
+    Require(parsedLf.Blocks[9].Kind == BrulionBlockKind.Quote, "Plain quote mismatch");
+    Require(parsedLf.Blocks[10].Kind == BrulionBlockKind.CodeFence && parsedLf.Blocks[10].Marker == "rust", "CodeFence mismatch");
+    Require(parsedLf.Blocks[11].Kind == BrulionBlockKind.Table && parsedLf.Blocks[11].LineCount == 3, "Table grouping mismatch");
+    Require(parsedLf.Blocks[12].Kind == BrulionBlockKind.Math && parsedLf.Blocks[12].LineCount == 3, "Math block mismatch");
+    Require(parsedLf.Blocks[13].Kind == BrulionBlockKind.HorizontalRule, "HorizontalRule mismatch");
+    Require(parsedLf.Blocks[14].Kind == BrulionBlockKind.Paragraph, "Paragraph mismatch");
+
+    // CRLF preservation + empty / malformed notes
+    string richMdCrlf = "# Tytuł\r\n- [ ] Zadanie ąćęłńóśźż\r\n";
+    BrulionParsedDocument parsedCrlf = BrulionBlockParser.Parse(richMdCrlf);
+    Require(parsedCrlf.LineEnding == "\r\n", "CRLF detection failed");
+    Require(BrulionBlockParser.Serialize(parsedCrlf) == richMdCrlf, "CRLF round-trip must preserve CRLF");
+    BrulionParsedDocument emptyDoc = BrulionBlockParser.Parse("");
+    Require(emptyDoc.Blocks.Count == 0 && BrulionBlockParser.Serialize(emptyDoc) == "", "Empty note round-trip failed");
+    const string malformedMd = "```python\nprint('unclosed')\n$$\nx + 1\n";
+    BrulionParsedDocument malformedDoc = BrulionBlockParser.Parse(malformedMd);
+    Require(malformedDoc.Blocks.Count == 1 && malformedDoc.Blocks[0].Kind == BrulionBlockKind.CodeFence, "Unclosed code fence must remain safe CodeFence");
+    Require(BrulionBlockParser.Serialize(malformedDoc) == malformedMd, "Malformed unclosed fence round-trip failed");
+
+    // 18b. Inline span parsing (wikilinks, aliases, tags, bold/italic/code, links, block refs, unclosed syntax)
+    IReadOnlyList<BrulionInlineSpan> spans = BrulionBlockParser.ParseInlineSpans(
+        "See [[Target]] and [[Path/Łódź|Zażółć]] #łódź/sub **bold** __b2__ *it* _i2_ `[[code]] #no` [Docs](https://x.io) ((blk1)) ^tail-2 foo#bar &#123; **unclosed [[open `tick [lbl](url");
+    Require(spans.Any(s => s.Kind == BrulionInlineSpanKind.Wikilink && s.Target == "Target" && s.DisplayText == "Target"), "Plain wikilink missing");
+    Require(spans.Any(s => s.Kind == BrulionInlineSpanKind.Wikilink && s.Target == "Path/Łódź" && s.DisplayText == "Zażółć"), "Aliased Polish wikilink missing");
+    Require(spans.Any(s => s.Kind == BrulionInlineSpanKind.Tag && s.Target == "łódź/sub"), "Nested Polish tag missing");
+    Require(!spans.Any(s => s.Kind == BrulionInlineSpanKind.Tag && (s.Target == "no" || s.Target == "bar" || s.Target == "123")), "False-positive tag parsed inside code, word, or HTML entity");
+    Require(spans.Any(s => s.Kind == BrulionInlineSpanKind.Bold && s.DisplayText == "bold"), "Bold ** span missing");
+    Require(spans.Any(s => s.Kind == BrulionInlineSpanKind.Bold && s.DisplayText == "b2"), "Bold __ span missing");
+    Require(spans.Any(s => s.Kind == BrulionInlineSpanKind.Italic && s.DisplayText == "it"), "Italic * span missing");
+    Require(spans.Any(s => s.Kind == BrulionInlineSpanKind.Italic && s.DisplayText == "i2"), "Italic _ span missing");
+    Require(spans.Any(s => s.Kind == BrulionInlineSpanKind.Code && s.DisplayText == "[[code]] #no"), "Inline code must not parse nested wikilinks/tags");
+    Require(spans.Any(s => s.Kind == BrulionInlineSpanKind.Link && s.DisplayText == "Docs" && s.Target == "https://x.io"), "External link missing");
+    Require(spans.Any(s => s.Kind == BrulionInlineSpanKind.BlockRef && s.Target == "blk1"), "((block-ref)) missing");
+    Require(spans.Any(s => s.Kind == BrulionInlineSpanKind.BlockRef && s.Target == "tail-2"), "^block-ref missing");
+
+    // 18c. Live ViewModel Outliner operations, Source mode sync, dirty-buffer invariant & link activation
+    using var w1Vm = BrulionViewModel.CreateInMemory(BrulionPlatform.Windows);
+    _ = w1Vm.CreateVault("/wave1-winui3");
+    _ = w1Vm.CreatePage("Projekty/Gdańsk-Żółw.md", "# Gdańsk-Żółw\nTarget note content\n");
+    const string outlineSeed =
+        "---\nstatus: plan\n---\n" +
+        "# Plan Łódź\n" +
+        "- Parent item\n" +
+        "  - Nested child\n" +
+        "- [ ] Finish outliner [[Gdańsk-Żółw]] #łódź\n";
+    _ = w1Vm.CreatePage("Plan.md", outlineSeed);
+    Require(!w1Vm.IsEditorDirty, "Newly created note must start clean");
+
+    // Switch to Outliner mode and back — zero data loss
+    w1Vm.ToggleOutlinerMode();
+    Require(w1Vm.IsOutlinerMode && w1Vm.FocusTargetAutomationId == "outliner.list", "Outliner toggle failed");
+    Require(w1Vm.EditorContent == outlineSeed && !w1Vm.IsEditorDirty, "Mode switch must preserve clean buffer");
+
+    // Fold heading / parent hides children from VisibleOutlineBlocks
+    int totalBlocks = w1Vm.OutlineBlocks.Count;
+    int parentIdx = w1Vm.OutlineBlocks.ToList().FindIndex(b => b.Content == "Parent item");
+    Require(parentIdx >= 0 && w1Vm.ToggleBlockFold(parentIdx), "Parent bullet must be foldable");
+    Require(w1Vm.VisibleOutlineBlocks.Count < totalBlocks, "Folding parent must hide nested child");
+    Require(w1Vm.ToggleBlockFold(parentIdx) && w1Vm.VisibleOutlineBlocks.Count == totalBlocks, "Unfolding parent must restore children");
+
+    // Toggle task checkbox -> marks dirty & persists to backend
+    int taskIdx = w1Vm.OutlineBlocks.ToList().FindIndex(b => b.Kind == BrulionBlockKind.Task);
+    Require(taskIdx >= 0 && w1Vm.ToggleOutlineTask(taskIdx, persistNow: false), "ToggleOutlineTask failed");
+    Require(w1Vm.IsEditorDirty && w1Vm.EditorContent.Contains("- [x] Finish outliner", StringComparison.Ordinal), "Task toggle must update buffer and mark dirty");
+    // Source mode stays synced
+    w1Vm.SetOutlinerMode(false);
+    Require(!w1Vm.IsOutlinerMode && w1Vm.IsEditorDirty && w1Vm.EditorContent.Contains("- [x] Finish outliner", StringComparison.Ordinal), "Dirty state lost switching back to Source");
+    w1Vm.SetOutlinerMode(true);
+    _ = w1Vm.SaveActivePage();
+    Require(!w1Vm.IsEditorDirty, "SaveActivePage must clear dirty flag");
+    string reloadedPlan = w1Vm.CallRawRpc("page.read", "{\"pageId\":\"Plan.md\"}").Json;
+    Require(reloadedPlan.Contains("- [x] Finish outliner", StringComparison.Ordinal), "Toggled task did not persist via page.write");
+
+    // Indent / outdent / move up / move down / edit / insert / delete
+    Require(w1Vm.IndentOutlineBlock(taskIdx), "IndentOutlineBlock failed");
+    Require(w1Vm.OutlineBlocks[taskIdx].IndentLevel == 1, "Task indent level did not increment");
+    Require(w1Vm.OutdentOutlineBlock(taskIdx), "OutdentOutlineBlock failed");
+    Require(w1Vm.OutlineBlocks[taskIdx].IndentLevel == 0, "Task indent level did not decrement");
+    Require(!w1Vm.MoveOutlineBlockUp(0), "Frontmatter must stay anchored at index 0");
+    Require(!w1Vm.MoveOutlineBlockDown(0), "Frontmatter must not swap downward");
+    Require(w1Vm.EditOutlineBlock(taskIdx, "Updated Łódź ąćęłńóśźż [[Gdańsk-Żółw]] #łódź"), "EditOutlineBlock failed");
+    Require(w1Vm.EditorContent.Contains("Updated Łódź ąćęłńóśźż", StringComparison.Ordinal), "Polish diacritics lost in EditOutlineBlock");
+    Require(w1Vm.InsertOutlineBlockAfter(taskIdx, "Inserted bullet", BrulionBlockKind.Bullet), "InsertOutlineBlockAfter failed");
+    Require(w1Vm.EditorContent.Contains("- Inserted bullet", StringComparison.Ordinal), "Inserted bullet missing from buffer");
+    Require(w1Vm.MoveOutlineBlockUp(taskIdx + 1), "MoveOutlineBlockUp failed");
+    Require(w1Vm.MoveOutlineBlockDown(taskIdx), "MoveOutlineBlockDown failed");
+    Require(w1Vm.DeleteOutlineBlock(taskIdx + 1), "DeleteOutlineBlock failed");
+    Require(!w1Vm.EditorContent.Contains("- Inserted bullet", StringComparison.Ordinal), "Deleted bullet still in buffer");
+    _ = w1Vm.SaveActivePage();
+
+    // Clickable wikilink traversal jail & resolution + tag activation
+    BrulionRpcResponse badLink = w1Vm.ActivateWikilink("../etc/passwd");
+    Require(!badLink.IsOk && badLink.Json.Contains("invalid_wikilink", StringComparison.Ordinal), "Traversal wikilink must fail closed");
+    BrulionRpcResponse goodLink = w1Vm.ActivateWikilink("Gdańsk-Żółw");
+    Require(goodLink.IsOk && w1Vm.ActivePageId == "Projekty/Gdańsk-Żółw.md", $"Expected wikilink navigation to Projekty/Gdańsk-Żółw.md, got '{w1Vm.ActivePageId}'");
+    BrulionRpcResponse tagNav = w1Vm.ActivateTag("#łódź");
+    Require(tagNav.IsOk && w1Vm.ActiveDestinationKind == BrulionDestinationKind.Search && w1Vm.SearchQuery == "#łódź", "Tag activation must switch to Search filtered by #łódź");
+
+    // 18d. Editable Bases table (load, add row, edit cell, formula guard, delete row, filter/sort, save + honest error surfacing)
+    _ = w1Vm.CreatePage("Zadania/Alpha.md", "---\nstatus: todo\nowner: Anna\n---\n# Alpha\n");
+    _ = w1Vm.CreatePage("Zadania/Beta.md", "---\nstatus: done\nowner: Jan\n---\n# Beta\n");
+    const string w1BaseYaml = "views:\n  - type: table\n    name: Zestawienie\n    order:\n      - file.name\n      - status\n      - owner\n";
+    BrulionRpcResponse w1BaseSave = w1Vm.Domain.SaveBase("Zestawienie.base", w1BaseYaml);
+    Require(w1BaseSave.IsOk, $"Wave 1 bases.save failed: {w1BaseSave}");
+    BrulionRpcResponse w1BaseLoad = w1Vm.SelectBase("Zestawienie.base");
+    Require(w1BaseLoad.IsOk && w1Vm.BaseEditableRows.Count >= 2, $"Editable base load expected >= 2 rows, got {w1Vm.BaseEditableRows.Count}");
+
+    // Filter & sort
+    w1Vm.BaseFilterQuery = "Alpha";
+    Require(w1Vm.BaseEditableRows.Count == 1 && w1Vm.BaseEditableRows[0].DisplayTitle.Contains("Alpha", StringComparison.OrdinalIgnoreCase), "Base filter failed");
+    w1Vm.BaseFilterQuery = "";
+    w1Vm.SortBaseByColumn("file.name", descending: true);
+    Require(w1Vm.BaseSortColumnId == "file.name" && w1Vm.BaseSortDescending, "Base sort state failed");
+    string firstDesc = w1Vm.BaseEditableRows[0].DisplayTitle;
+    w1Vm.SortBaseByColumn("file.name", descending: false);
+    string firstAsc = w1Vm.BaseEditableRows[0].DisplayTitle;
+    Require(!string.Equals(firstDesc, firstAsc, StringComparison.Ordinal), "Ascending vs descending sort must reorder rows");
+
+    // Edit cell & system-column guard
+    int alphaIdx = w1Vm.BaseEditableRows.ToList().FindIndex(r => r.Path == "Zadania/Alpha.md");
+    Require(alphaIdx >= 0, "Alpha row not found");
+    Require(!w1Vm.EditBaseCell(alphaIdx, "file.name", "nope") && !string.IsNullOrWhiteSpace(w1Vm.BaseErrorMessage), "System file.* column must refuse editing honestly");
+    Require(w1Vm.EditBaseCell(alphaIdx, "status", "gotowe-żółć") && w1Vm.IsBaseDirty, "EditBaseCell failed");
+
+    // Add row + traversal guard + delete row
+    Require(!w1Vm.AddBaseRow("../escape") && !string.IsNullOrWhiteSpace(w1Vm.BaseErrorMessage), "Traversal row title must fail closed");
+    Require(w1Vm.AddBaseRow("Gamma-Łódź", new Dictionary<string, string> { ["status"] = "plan" }), "AddBaseRow failed");
+    int gammaIdx = w1Vm.BaseEditableRows.ToList().FindIndex(r => r.DisplayTitle == "Gamma-Łódź");
+    Require(gammaIdx >= 0, "Added row missing from BaseEditableRows");
+
+    // Honest backend error surfacing when bases.save fails — MUST keep IsBaseDirty true!
+    w1Vm.SaveBaseOverride = (_, _) => new BrulionRpcResponse(
+        BrulionStatus.RpcError,
+        "{\"code\":\"conflict\",\"error_message\":\"Remote version conflict\"}");
+    BrulionRpcResponse rejectedSave = w1Vm.SaveActiveBase();
+    Require(!rejectedSave.IsOk && w1Vm.IsBaseDirty && w1Vm.BaseErrorMessage.Contains("Remote version conflict", StringComparison.Ordinal),
+        "Failed bases.save must preserve IsBaseDirty and surface honest error message");
+    w1Vm.SaveBaseOverride = null;
+
+    // Honest backend error surfacing when bases.saveCells fails — MUST keep IsBaseDirty true!
+    w1Vm.SaveBaseCellOverride = (_, _, _) => new BrulionRpcResponse(
+        BrulionStatus.RpcError,
+        "{\"code\":\"io_error\",\"error_message\":\"Disk read-only\"}");
+    BrulionRpcResponse rejectedCell = w1Vm.SaveActiveBase();
+    Require(!rejectedCell.IsOk && w1Vm.IsBaseDirty && w1Vm.BaseErrorMessage.Contains("Disk read-only", StringComparison.Ordinal),
+        "Failed bases.saveCells must preserve IsBaseDirty and surface honest error message");
+    w1Vm.SaveBaseCellOverride = null;
+
+    // Real save round-trip against live libbrulion_blood.so
+    BrulionRpcResponse okBaseSave = w1Vm.SaveActiveBase();
+    Require(okBaseSave.IsOk && !w1Vm.IsBaseDirty && string.IsNullOrEmpty(w1Vm.BaseErrorMessage), $"SaveActiveBase live failed: {okBaseSave} err={w1Vm.BaseErrorMessage}");
+    BrulionRpcResponse gammaRead = w1Vm.CallRawRpc("page.read", "{\"pageId\":\"Gamma-Łódź.md\"}");
+    Require(gammaRead.IsOk && gammaRead.Json.Contains("plan", StringComparison.Ordinal), "New base row did not persist as note");
+    BrulionRpcResponse alphaRead = w1Vm.CallRawRpc("page.read", "{\"pageId\":\"Zadania/Alpha.md\"}");
+    Require(alphaRead.IsOk && alphaRead.Json.Contains("gotowe-żółć", StringComparison.Ordinal), "Edited base cell did not persist Polish UTF-8");
+
+    // Delete row marks dirty honestly and persists via cleanup.trash on SaveActiveBase
+    int betaIdx = w1Vm.BaseEditableRows.ToList().FindIndex(r => r.Path == "Zadania/Beta.md");
+    Require(betaIdx >= 0, "Beta row not found before delete");
+    Require(w1Vm.DeleteBaseRow(betaIdx) && w1Vm.IsBaseDirty, "DeleteBaseRow must remove row and mark dirty");
+    BrulionRpcResponse deleteSave = w1Vm.SaveActiveBase();
+    Require(deleteSave.IsOk && !w1Vm.IsBaseDirty && !w1Vm.BaseEditableRows.Any(r => r.Path == "Zadania/Beta.md"),
+        "Deleted base row must stay gone after SaveActiveBase re-evaluation");
+
+    // 18e. Host-wired PDF page rendering (fail-closed honest errors, PNG signature validation, pagination & zoom)
+    // Unattached router -> honest host_pdf_codec_required error in EN/PL/DE
+    string fakePdfB64 = Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes("%PDF-1.4\n%%EOF\n"));
+    _ = w1Vm.SetLocale("pl");
+    BrulionRpcResponse unattachedPdf = w1Vm.RenderPdfPage("raport.pdf", page: 1, dpi: 150, pdfBase64: fakePdfB64);
+    Require(!unattachedPdf.IsOk && w1Vm.PdfRenderHasError && w1Vm.PdfRenderedPage is null && w1Vm.PdfRenderErrorCode == "host_pdf_codec_required",
+        $"Unattached PDF render must fail closed honestly: {unattachedPdf}");
+    Require(w1Vm.PdfRenderStatusMessage.Contains("Rust FFI", StringComparison.Ordinal), "PL PDF fail-closed message missing");
+    _ = w1Vm.SetLocale("en");
+
+    // Traversal path blocked before host call
+    BrulionRpcResponse badPdfPath = w1Vm.RenderPdfPage("../outside.pdf");
+    Require(!badPdfPath.IsOk && w1Vm.PdfRenderErrorCode == "pdf_invalid_path" && w1Vm.PdfRenderedPage is null, "PDF path traversal must fail closed");
+
+    // Host returns valid PNG bytes -> decoded cleanly; then host returns host_pdf_renderer_unavailable -> clears stale image!
+    byte[] validPng = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D];
+    string validPngB64 = Convert.ToBase64String(validPng);
+    string? seenEffectKind = null;
+    string? seenEffectPayload = null;
+    w1Vm.HostEffectOverride = (kind, payload) =>
+    {
+        seenEffectKind = kind;
+        seenEffectPayload = payload;
+        return new BrulionRpcResponse(
+            BrulionStatus.Ok,
+            $"{{\"renderer\":\"pdftoppm\",\"page\":2,\"dpi\":175,\"width\":800,\"height\":1000,\"byteLen\":12,\"pngBase64\":\"{validPngB64}\"}}");
+    };
+    BrulionRpcResponse okRender = w1Vm.RenderPdfPage("raport.pdf", page: 2, dpi: 150, pdfBase64: fakePdfB64);
+    Require(okRender.IsOk && seenEffectKind == "host_pdf_codec_required" && seenEffectPayload!.Contains("\"op\":\"pdf_render_page\"", StringComparison.Ordinal),
+        "RenderPdfPage must invoke host_pdf_codec_required with op=pdf_render_page");
+    Require(w1Vm.PdfRenderedPage is { IsSuccess: true, Width: 800, Height: 1000, Renderer: "pdftoppm" } && !w1Vm.PdfRenderHasError,
+        "Valid PNG render response not decoded");
+
+    // Zoom & page navigation invoke host render with updated DPI/page
+    _ = w1Vm.PdfZoomIn("raport.pdf", fakePdfB64);
+    Require(w1Vm.PdfDpi == 175 && seenEffectPayload!.Contains("\"dpi\":175", StringComparison.Ordinal), "PdfZoomIn did not bump DPI");
+    _ = w1Vm.PdfPrevPage("raport.pdf", fakePdfB64);
+    Require(w1Vm.PdfCurrentPage == 1 && seenEffectPayload!.Contains("\"page\":1", StringComparison.Ordinal), "PdfPrevPage did not decrement page");
+
+    // Invalid/spoofed non-PNG base64 must fail closed as invalid_png_output
+    w1Vm.HostEffectOverride = (_, _) => new BrulionRpcResponse(
+        BrulionStatus.Ok,
+        $"{{\"renderer\":\"fake\",\"page\":1,\"dpi\":150,\"width\":10,\"height\":10,\"pngBase64\":\"{Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes("NOTAPNG!"))}\"}}");
+    _ = w1Vm.RenderPdfPage("raport.pdf", page: 1, dpi: 150, pdfBase64: fakePdfB64);
+    Require(w1Vm.PdfRenderedPage is null && w1Vm.PdfRenderHasError && w1Vm.PdfRenderErrorCode == "invalid_png_output",
+        "Spoofed non-PNG bytes must fail closed and clear stale render surface");
+
+    // Unavailable renderer error clears any previous surface honestly
+    w1Vm.HostEffectOverride = (_, _) => new BrulionRpcResponse(
+        BrulionStatus.RpcError,
+        "{\"code\":\"host_pdf_renderer_unavailable\",\"message\":\"Neither pdftoppm nor mutool is installed\"}");
+    BrulionRpcResponse missingRenderer = w1Vm.RenderPdfPage("raport.pdf", page: 1, dpi: 150, pdfBase64: fakePdfB64);
+    Require(!missingRenderer.IsOk && w1Vm.PdfRenderedPage is null && w1Vm.PdfRenderHasError && w1Vm.PdfRenderErrorCode == "host_pdf_renderer_unavailable",
+        "Missing PDF renderer must fail closed honestly");
+    w1Vm.HostEffectOverride = null;
+}
+
+// 19. Double-dispose safety & post-dispose guard on BrulionSession
 n3.Dispose();
 n3.Dispose();
 bool threwDisposed = false;
@@ -1819,4 +2111,4 @@ Console.WriteLine(
     $"eventsBytes={eventsJson.Length} cryptoTcb=delegate_rust_ffi " +
     $"rustFfiRoundTrip={(rustRoundTripVerified ? "LIVE_OK" : "skipped_unset")} " +
     $"hostEffectRoundTrip={(hostEffectRoundTripVerified ? "LIVE_OK" : "skipped_unset")} " +
-    $"diskPersistence=OK hostCall=host_tls_required+host_runtime_required i18n='23 zadania' trayLockRedacted=true)");
+    $"diskPersistence=OK hostCall=host_tls_required+host_runtime_required i18n='23 zadania' trayLockRedacted=true wave1=OK)");

@@ -95,6 +95,34 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
     private BrulionEngineStatusModel? _engineStatus;
     private string _scanStatusMessage = "";
 
+    // Wave 1: Interactive Block Outliner & Inline Markdown
+    private readonly HashSet<string> _collapsedBlockIds = new(StringComparer.Ordinal);
+    private bool _isOutlinerMode;
+    private int _selectedBlockIndex = -1;
+    private string _selectedBlockEditText = "";
+
+    // Wave 1: Editable Bases Table
+    private List<BrulionBaseEditableRowModel> _allBaseRows = [];
+    private readonly List<BrulionBaseEditableRowModel> _pendingDeletedBaseRows = [];
+    private string _baseFilterQuery = "";
+    private string _baseSortColumnId = "";
+    private bool _baseSortDescending;
+    private int _selectedBaseRowIndex = -1;
+    private string _selectedBaseColumnId = "";
+    private string _baseCellEditValue = "";
+    private string _baseNewRowTitle = "";
+    private string _baseStatusMessage = "";
+    private string _baseErrorMessage = "";
+    private bool _isBaseDirty;
+
+    // Wave 1: Host-wired PDF Page Rendering
+    private int _pdfCurrentPage = 1;
+    private int _pdfDpi = 150;
+    private BrulionPdfRenderedPageModel? _pdfRenderedPage;
+    private string _pdfRenderStatusMessage = "";
+    private bool _pdfRenderHasError;
+    private string _pdfRenderErrorCode = "";
+
     public ObservableCollection<BrulionTreeItemModel> TreeItems { get; } = [];
     public ObservableCollection<BrulionPageMetaModel> AllPages { get; } = [];
     public ObservableCollection<BrulionSearchHitModel> SearchHits { get; } = [];
@@ -106,6 +134,8 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
     public ObservableCollection<BrulionHabitSummaryModel> Habits { get; } = [];
     public ObservableCollection<BrulionCanvasSummaryModel> Canvases { get; } = [];
     public ObservableCollection<BrulionBaseSummaryModel> Bases { get; } = [];
+    public ObservableCollection<BrulionBaseColumnModel> BaseColumns { get; } = [];
+    public ObservableCollection<BrulionBaseEditableRowModel> BaseEditableRows { get; } = [];
     public ObservableCollection<BrulionAttachmentModel> Attachments { get; } = [];
     public ObservableCollection<BrulionAgentThreadModel> AgentThreads { get; } = [];
     public ObservableCollection<BrulionProjectModel> Projects { get; } = [];
@@ -115,9 +145,21 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
     public ObservableCollection<BrulionDiagLogModel> DiagLogs { get; } = [];
     public ObservableCollection<BrulionSettingsEntryModel> SettingsEntries { get; } = [];
     public ObservableCollection<BrulionEventEntryModel> Events { get; } = [];
+    public ObservableCollection<BrulionBlockNode> OutlineBlocks { get; } = [];
+    public ObservableCollection<BrulionBlockNode> VisibleOutlineBlocks { get; } = [];
+    public ObservableCollection<BrulionInlineSpan> NoteClickableSpans { get; } = [];
 
     /// <summary>Optional test-only hook to simulate transient save errors without faking production handlers.</summary>
     internal Func<string, string, BrulionRpcResponse>? SavePageOverride { get; set; }
+
+    /// <summary>Optional test-only hook to simulate backend bases.save rejections without weakening production code.</summary>
+    internal Func<string, string, BrulionRpcResponse>? SaveBaseOverride { get; set; }
+
+    /// <summary>Optional test-only hook to simulate backend bases.saveCells rejections.</summary>
+    internal Func<string, string, string, BrulionRpcResponse>? SaveBaseCellOverride { get; set; }
+
+    /// <summary>Optional test-only hook to exercise host-effect response decoding without a platform PDF binary.</summary>
+    internal Func<string, string, BrulionRpcResponse>? HostEffectOverride { get; set; }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -277,6 +319,7 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
             if (SetField(ref _editorContent, normalized))
             {
                 SyncDirtyBufferState();
+                RebuildOutlineBlocks();
             }
         }
     }
@@ -533,6 +576,160 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         private set => SetField(ref _scanStatusMessage, value);
     }
 
+    // Wave 1: Outliner properties
+    public bool IsOutlinerMode
+    {
+        get => _isOutlinerMode;
+        private set
+        {
+            if (SetField(ref _isOutlinerMode, value))
+            {
+                OnPropertyChanged(nameof(EditorModeLabel));
+            }
+        }
+    }
+
+    public string EditorModeLabel => Locale switch
+    {
+        "pl" => IsOutlinerMode ? "Konspekt" : "Źródło",
+        "de" => IsOutlinerMode ? "Gliederung" : "Quelle",
+        _ => IsOutlinerMode ? "Outliner" : "Source",
+    };
+
+    public int SelectedBlockIndex
+    {
+        get => _selectedBlockIndex;
+        private set => SetField(ref _selectedBlockIndex, value);
+    }
+
+    public string SelectedBlockEditText
+    {
+        get => _selectedBlockEditText;
+        set => SetField(ref _selectedBlockEditText, value ?? string.Empty);
+    }
+
+    // Wave 1: Editable Bases properties
+    public string BaseFilterQuery
+    {
+        get => _baseFilterQuery;
+        set
+        {
+            if (SetField(ref _baseFilterQuery, value ?? string.Empty))
+            {
+                RebuildVisibleBaseRows();
+            }
+        }
+    }
+
+    public string BaseSortColumnId
+    {
+        get => _baseSortColumnId;
+        private set => SetField(ref _baseSortColumnId, value);
+    }
+
+    public bool BaseSortDescending
+    {
+        get => _baseSortDescending;
+        private set => SetField(ref _baseSortDescending, value);
+    }
+
+    public int SelectedBaseRowIndex
+    {
+        get => _selectedBaseRowIndex;
+        private set => SetField(ref _selectedBaseRowIndex, value);
+    }
+
+    public string SelectedBaseColumnId
+    {
+        get => _selectedBaseColumnId;
+        set => SetField(ref _selectedBaseColumnId, value ?? string.Empty);
+    }
+
+    public string BaseCellEditValue
+    {
+        get => _baseCellEditValue;
+        set => SetField(ref _baseCellEditValue, value ?? string.Empty);
+    }
+
+    public string BaseNewRowTitle
+    {
+        get => _baseNewRowTitle;
+        set => SetField(ref _baseNewRowTitle, value ?? string.Empty);
+    }
+
+    public string BaseStatusMessage
+    {
+        get => _baseStatusMessage;
+        private set => SetField(ref _baseStatusMessage, value);
+    }
+
+    public string BaseErrorMessage
+    {
+        get => _baseErrorMessage;
+        private set => SetField(ref _baseErrorMessage, value);
+    }
+
+    public bool IsBaseDirty
+    {
+        get => _isBaseDirty;
+        private set => SetField(ref _isBaseDirty, value);
+    }
+
+    // Wave 1: Host-wired PDF render properties
+    public int PdfCurrentPage
+    {
+        get => _pdfCurrentPage;
+        private set
+        {
+            if (SetField(ref _pdfCurrentPage, value))
+            {
+                OnPropertyChanged(nameof(PdfPageLabel));
+            }
+        }
+    }
+
+    public int PdfDpi
+    {
+        get => _pdfDpi;
+        private set
+        {
+            if (SetField(ref _pdfDpi, value))
+            {
+                OnPropertyChanged(nameof(PdfZoomLabel));
+            }
+        }
+    }
+
+    public BrulionPdfRenderedPageModel? PdfRenderedPage
+    {
+        get => _pdfRenderedPage;
+        private set => SetField(ref _pdfRenderedPage, value);
+    }
+
+    public string PdfRenderStatusMessage
+    {
+        get => _pdfRenderStatusMessage;
+        private set => SetField(ref _pdfRenderStatusMessage, value);
+    }
+
+    public bool PdfRenderHasError
+    {
+        get => _pdfRenderHasError;
+        private set => SetField(ref _pdfRenderHasError, value);
+    }
+
+    public string PdfRenderErrorCode
+    {
+        get => _pdfRenderErrorCode;
+        private set => SetField(ref _pdfRenderErrorCode, value);
+    }
+
+    public string PdfZoomLabel => $"{(int)Math.Round(PdfDpi / 1.5)}%";
+
+    public string PdfPageLabel => PdfInfo is { PageCount: > 0 } info
+        ? $"{PdfCurrentPage} / {info.PageCount}"
+        : $"{PdfCurrentPage}";
+
     public string UiStateJson() => _session.UiState();
 
     public string LocalizedString(string key, ulong? count = null) =>
@@ -576,6 +773,7 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         {
             Locale = BrulionRegistries.NormalizeLocale(locale);
             OnPropertyChanged(nameof(CryptoTcbBannerText));
+            OnPropertyChanged(nameof(EditorModeLabel));
             if (IsAppLocked)
             {
                 AppLockAnnouncement = LocalizedString("lock.app_locked_title");
@@ -1513,9 +1711,11 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
             throw new ArgumentException("Host effect kind must be non-empty.", nameof(effectKind));
         }
         string trimmed = effectKind.Trim();
-        BrulionRpcResponse resp = HybridRouter is not null
-            ? HybridRouter.ExecuteHostEffect(trimmed, payloadJson)
-            : BrulionHybridRouter.FailClosedHostEffectResponse(trimmed, loadError: null);
+        BrulionRpcResponse resp = HostEffectOverride is not null
+            ? HostEffectOverride(trimmed, payloadJson)
+            : HybridRouter is not null
+                ? HybridRouter.ExecuteHostEffect(trimmed, payloadJson)
+                : BrulionHybridRouter.FailClosedHostEffectResponse(trimmed, loadError: null);
         RecordFailClosedIfAny(trimmed, resp);
         return resp;
     }
@@ -1735,7 +1935,12 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         if (resp.IsOk)
         {
             SelectedBaseResult = BrulionJsonDecoders.DecodeBaseResult(path, resp.Json);
+            LoadEditableBaseFromJson(resp.Json);
             StatusMessage = $"Base: {path}";
+        }
+        else
+        {
+            BaseErrorMessage = resp.ExtractErrorMessage() ?? $"Failed to load base '{path}'.";
         }
         return resp;
     }
@@ -1803,11 +2008,748 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         {
             return AppLockedResponse("pdf_inspect");
         }
+        bool changedDoc = PdfInfo is null || !string.Equals(PdfInfo.Path, path, StringComparison.Ordinal);
         BrulionRpcResponse resp = Domain.InspectPdf(path);
         PdfInfo = BrulionJsonDecoders.DecodePdfInfo(path, resp);
+        if (changedDoc)
+        {
+            PdfCurrentPage = 1;
+            PdfRenderedPage = null;
+            PdfRenderHasError = false;
+            PdfRenderErrorCode = string.Empty;
+            PdfRenderStatusMessage = string.Empty;
+        }
+        OnPropertyChanged(nameof(PdfPageLabel));
         RecordFailClosedIfAny("pdf_inspect", resp);
         return resp;
     }
+
+    // -------------------------------------------------------------------------
+    // Wave 1: Interactive Block Outliner & Inline Markdown
+    // -------------------------------------------------------------------------
+
+    public void SetOutlinerMode(bool enabled)
+    {
+        if (IsAppLocked)
+        {
+            return;
+        }
+        IsOutlinerMode = enabled;
+        if (enabled)
+        {
+            RebuildOutlineBlocks();
+            FocusTargetAutomationId = "outliner.list";
+        }
+        else
+        {
+            FocusTargetAutomationId = "editor.body";
+        }
+        StatusMessage = Locale switch
+        {
+            "pl" => enabled ? "Tryb konspektu blokowego" : "Tryb źródłowy Markdown",
+            "de" => enabled ? "Gliederungsmodus" : "Markdown-Quellmodus",
+            _ => enabled ? "Block outliner mode" : "Raw Markdown source mode",
+        };
+    }
+
+    public void ToggleOutlinerMode() => SetOutlinerMode(!IsOutlinerMode);
+
+    public void SelectOutlineBlock(int blockIndex)
+    {
+        if (blockIndex < 0 || blockIndex >= OutlineBlocks.Count)
+        {
+            SelectedBlockIndex = -1;
+            SelectedBlockEditText = string.Empty;
+            return;
+        }
+        SelectedBlockIndex = blockIndex;
+        SelectedBlockEditText = OutlineBlocks[blockIndex].Content;
+    }
+
+    public bool ToggleBlockFold(int blockIndex)
+    {
+        if (IsAppLocked || blockIndex < 0 || blockIndex >= OutlineBlocks.Count)
+        {
+            return false;
+        }
+        BrulionBlockNode node = OutlineBlocks[blockIndex];
+        if (!node.IsFoldable)
+        {
+            return false;
+        }
+        if (!_collapsedBlockIds.Remove(node.Id))
+        {
+            _collapsedBlockIds.Add(node.Id);
+        }
+        RebuildOutlineBlocks();
+        return true;
+    }
+
+    public bool ToggleOutlineTask(int blockIndex, bool persistNow = false)
+    {
+        if (IsAppLocked || blockIndex < 0 || blockIndex >= OutlineBlocks.Count)
+        {
+            return false;
+        }
+        if (OutlineBlocks[blockIndex].Kind != BrulionBlockKind.Task)
+        {
+            return false;
+        }
+        string updated = BrulionBlockParser.ToggleTask(EditorContent, blockIndex);
+        if (string.Equals(updated, EditorContent, StringComparison.Ordinal))
+        {
+            return false;
+        }
+        EditorContent = updated;
+        if (persistNow && !string.IsNullOrWhiteSpace(ActivePageId))
+        {
+            _ = SaveActivePage();
+        }
+        StatusMessage = Locale switch
+        {
+            "pl" => "Przełączono zadanie w konspekcie.",
+            "de" => "Aufgabe in der Gliederung umgeschaltet.",
+            _ => "Toggled task in outliner.",
+        };
+        return true;
+    }
+
+    public bool IndentOutlineBlock(int blockIndex)
+    {
+        if (IsAppLocked || blockIndex < 0 || blockIndex >= OutlineBlocks.Count)
+        {
+            return false;
+        }
+        string updated = BrulionBlockParser.IndentBlock(EditorContent, blockIndex);
+        if (string.Equals(updated, EditorContent, StringComparison.Ordinal))
+        {
+            return false;
+        }
+        EditorContent = updated;
+        SelectedBlockIndex = Math.Min(blockIndex, OutlineBlocks.Count - 1);
+        return true;
+    }
+
+    public bool OutdentOutlineBlock(int blockIndex)
+    {
+        if (IsAppLocked || blockIndex < 0 || blockIndex >= OutlineBlocks.Count)
+        {
+            return false;
+        }
+        string updated = BrulionBlockParser.OutdentBlock(EditorContent, blockIndex);
+        if (string.Equals(updated, EditorContent, StringComparison.Ordinal))
+        {
+            return false;
+        }
+        EditorContent = updated;
+        SelectedBlockIndex = Math.Min(blockIndex, OutlineBlocks.Count - 1);
+        return true;
+    }
+
+    public bool MoveOutlineBlockUp(int blockIndex)
+    {
+        if (IsAppLocked || blockIndex <= 0 || blockIndex >= OutlineBlocks.Count)
+        {
+            return false;
+        }
+        string updated = BrulionBlockParser.MoveBlockUp(EditorContent, blockIndex);
+        if (string.Equals(updated, EditorContent, StringComparison.Ordinal))
+        {
+            return false;
+        }
+        EditorContent = updated;
+        SelectedBlockIndex = Math.Max(0, blockIndex - 1);
+        return true;
+    }
+
+    public bool MoveOutlineBlockDown(int blockIndex)
+    {
+        if (IsAppLocked || blockIndex < 0 || blockIndex >= OutlineBlocks.Count - 1)
+        {
+            return false;
+        }
+        string updated = BrulionBlockParser.MoveBlockDown(EditorContent, blockIndex);
+        if (string.Equals(updated, EditorContent, StringComparison.Ordinal))
+        {
+            return false;
+        }
+        EditorContent = updated;
+        SelectedBlockIndex = Math.Min(OutlineBlocks.Count - 1, blockIndex + 1);
+        return true;
+    }
+
+    public bool EditOutlineBlock(int blockIndex, string newContent)
+    {
+        if (IsAppLocked || blockIndex < 0 || blockIndex >= OutlineBlocks.Count)
+        {
+            return false;
+        }
+        string updated = BrulionBlockParser.UpdateBlockContent(EditorContent, blockIndex, newContent);
+        if (string.Equals(updated, EditorContent, StringComparison.Ordinal))
+        {
+            return false;
+        }
+        EditorContent = updated;
+        SelectOutlineBlock(Math.Min(blockIndex, OutlineBlocks.Count - 1));
+        return true;
+    }
+
+    public bool InsertOutlineBlockAfter(
+        int blockIndex,
+        string text = "",
+        BrulionBlockKind kind = BrulionBlockKind.Bullet)
+    {
+        if (IsAppLocked)
+        {
+            return false;
+        }
+        string updated = BrulionBlockParser.InsertBlockAfter(EditorContent, blockIndex, text, kind);
+        if (string.Equals(updated, EditorContent, StringComparison.Ordinal))
+        {
+            return false;
+        }
+        EditorContent = updated;
+        int newIdx = Math.Clamp(blockIndex + 1, 0, Math.Max(0, OutlineBlocks.Count - 1));
+        SelectOutlineBlock(newIdx);
+        return true;
+    }
+
+    public bool DeleteOutlineBlock(int blockIndex)
+    {
+        if (IsAppLocked || blockIndex < 0 || blockIndex >= OutlineBlocks.Count)
+        {
+            return false;
+        }
+        string updated = BrulionBlockParser.DeleteBlock(EditorContent, blockIndex);
+        EditorContent = updated;
+        if (OutlineBlocks.Count == 0)
+        {
+            SelectedBlockIndex = -1;
+            SelectedBlockEditText = string.Empty;
+        }
+        else
+        {
+            SelectOutlineBlock(Math.Min(blockIndex, OutlineBlocks.Count - 1));
+        }
+        return true;
+    }
+
+    public BrulionRpcResponse ActivateWikilink(string target)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("wikilink.activate");
+        }
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            return new BrulionRpcResponse(
+                BrulionStatus.InvalidArgument,
+                "{\"code\":\"invalid_wikilink\",\"message\":\"Wikilink target must be non-empty.\"}");
+        }
+
+        string trimmed = target.Trim();
+        int hashIdx = trimmed.IndexOf('#');
+        if (hashIdx >= 0)
+        {
+            trimmed = trimmed[..hashIdx].Trim();
+        }
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            return new BrulionRpcResponse(
+                BrulionStatus.InvalidArgument,
+                "{\"code\":\"invalid_wikilink\",\"message\":\"Wikilink page target is empty.\"}");
+        }
+
+        string withExt = trimmed.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
+            ? trimmed
+            : $"{trimmed}.md";
+        string normalized;
+        try
+        {
+            normalized = NormalizeNotePath(withExt);
+        }
+        catch (ArgumentException ex)
+        {
+            StatusMessage = ex.Message;
+            LiveAnnouncementText = Locale switch
+            {
+                "pl" => $"Nieprawidłowy link wiki: {target}",
+                "de" => $"Ungültiger Wikilink: {target}",
+                _ => $"Invalid wikilink target: {target}",
+            };
+            return new BrulionRpcResponse(
+                BrulionStatus.InvalidArgument,
+                $"{{\"code\":\"invalid_wikilink\",\"message\":\"{EscapeJson(ex.Message)}\"}}");
+        }
+
+        // Resolve case-insensitive match against existing notebook pages first so `[[Gdańsk-Żółw]]`
+        // finds `Projekty/Gdańsk-Żółw.md`.
+        string resolved = ResolveWikilinkTarget(normalized, trimmed);
+        BrulionRpcResponse resp = OpenNote(resolved);
+        if (!resp.IsOk)
+        {
+            LiveAnnouncementText = Locale switch
+            {
+                "pl" => $"Nie udało się otworzyć linku [[{target}]].",
+                "de" => $"Wikilink [[{target}]] konnte nicht geöffnet werden.",
+                _ => $"Could not open wikilink [[{target}]].",
+            };
+            StatusMessage = LiveAnnouncementText;
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse ActivateTag(string tag)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("tag.activate");
+        }
+        string clean = (tag ?? string.Empty).Trim().TrimStart('#');
+        if (string.IsNullOrWhiteSpace(clean))
+        {
+            return new BrulionRpcResponse(
+                BrulionStatus.InvalidArgument,
+                "{\"code\":\"invalid_tag\",\"message\":\"Tag must be non-empty.\"}");
+        }
+        SearchQuery = $"#{clean}";
+        _ = Search(SearchQuery);
+        BrulionRpcResponse navResp = NavigateTo(BrulionDestinationKind.Search);
+        StatusMessage = Locale switch
+        {
+            "pl" => $"Filtr tagu: #{clean}",
+            "de" => $"Schlagwortfilter: #{clean}",
+            _ => $"Tag filter: #{clean}",
+        };
+        return navResp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Wave 1: Editable Bases Table
+    // -------------------------------------------------------------------------
+
+    public void SelectBaseRow(int visibleRowIndex)
+    {
+        if (visibleRowIndex < 0 || visibleRowIndex >= BaseEditableRows.Count)
+        {
+            SelectedBaseRowIndex = -1;
+            BaseCellEditValue = string.Empty;
+            return;
+        }
+        SelectedBaseRowIndex = visibleRowIndex;
+        if (!string.IsNullOrWhiteSpace(SelectedBaseColumnId))
+        {
+            BaseCellEditValue = BaseEditableRows[visibleRowIndex].GetCellValue(SelectedBaseColumnId);
+        }
+    }
+
+    public void SortBaseByColumn(string columnId, bool? descending = null)
+    {
+        if (string.IsNullOrWhiteSpace(columnId))
+        {
+            return;
+        }
+        if (descending.HasValue)
+        {
+            BaseSortDescending = descending.Value;
+        }
+        else if (string.Equals(BaseSortColumnId, columnId, StringComparison.OrdinalIgnoreCase))
+        {
+            BaseSortDescending = !BaseSortDescending;
+        }
+        else
+        {
+            BaseSortDescending = false;
+        }
+        BaseSortColumnId = columnId;
+        RebuildVisibleBaseRows();
+    }
+
+    public bool AddBaseRow(string title, IReadOnlyDictionary<string, string>? initialCells = null)
+    {
+        if (IsAppLocked || string.IsNullOrWhiteSpace(title))
+        {
+            return false;
+        }
+        string cleanTitle = title.Trim();
+        string noteName = cleanTitle.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
+            ? cleanTitle
+            : $"{cleanTitle}.md";
+        string path;
+        try
+        {
+            path = NormalizeNotePath(noteName);
+        }
+        catch (ArgumentException ex)
+        {
+            BaseErrorMessage = ex.Message;
+            return false;
+        }
+
+        if (_allBaseRows.Any(r => string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase)))
+        {
+            BaseErrorMessage = Locale switch
+            {
+                "pl" => $"Wiersz „{cleanTitle}” już istnieje w tabeli.",
+                "de" => $"Zeile „{cleanTitle}” existiert bereits in der Tabelle.",
+                _ => $"Row '{cleanTitle}' already exists in the table.",
+            };
+            return false;
+        }
+
+        string[] colIds = BaseColumns.Select(c => c.Id).Where(id => !string.IsNullOrWhiteSpace(id)).ToArray();
+        var cellMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string colId in colIds)
+        {
+            if (string.Equals(colId, "file.name", StringComparison.OrdinalIgnoreCase))
+            {
+                cellMap[colId] = cleanTitle;
+            }
+            else if (initialCells is not null && initialCells.TryGetValue(colId, out string? val))
+            {
+                cellMap[colId] = val;
+            }
+            else
+            {
+                cellMap[colId] = string.Empty;
+            }
+        }
+        if (initialCells is not null)
+        {
+            foreach (KeyValuePair<string, string> kv in initialCells)
+            {
+                cellMap[kv.Key] = kv.Value;
+            }
+        }
+
+        var row = new BrulionBaseEditableRowModel(
+            Path: path,
+            Title: cleanTitle.EndsWith(".md", StringComparison.OrdinalIgnoreCase) ? cleanTitle[..^3] : cleanTitle,
+            Folder: path.Contains('/') ? path[..path.LastIndexOf('/')] : string.Empty,
+            CellsByColumn: cellMap,
+            OrderedColumnIds: colIds,
+            IsNew: true,
+            IsModified: true);
+
+        _allBaseRows.Add(row);
+        IsBaseDirty = true;
+        BaseErrorMessage = string.Empty;
+        BaseNewRowTitle = string.Empty;
+        RebuildVisibleBaseRows();
+        BaseStatusMessage = Locale switch
+        {
+            "pl" => $"Dodano wiersz „{row.DisplayTitle}” (niezapisane).",
+            "de" => $"Zeile „{row.DisplayTitle}” hinzugefügt (ungespeichert).",
+            _ => $"Added row '{row.DisplayTitle}' (unsaved).",
+        };
+        return true;
+    }
+
+    public bool EditBaseCell(int visibleRowIndex, string columnId, string value)
+    {
+        if (IsAppLocked || visibleRowIndex < 0 || visibleRowIndex >= BaseEditableRows.Count || string.IsNullOrWhiteSpace(columnId))
+        {
+            return false;
+        }
+        BrulionBaseColumnModel? colDef = BaseColumns.FirstOrDefault(
+            c => string.Equals(c.Id, columnId, StringComparison.OrdinalIgnoreCase));
+        if (colDef is { IsFormula: true })
+        {
+            BaseErrorMessage = Locale switch
+            {
+                "pl" => $"Kolumna formuły „{colDef.Label}” jest tylko do odczytu.",
+                "de" => $"Formelspalte „{colDef.Label}” ist schreibgeschützt.",
+                _ => $"Formula column '{colDef.Label}' is read-only.",
+            };
+            return false;
+        }
+        if (columnId.StartsWith("file.", StringComparison.OrdinalIgnoreCase))
+        {
+            BaseErrorMessage = Locale switch
+            {
+                "pl" => $"Pole systemowe „{columnId}” jest tylko do odczytu.",
+                "de" => $"Systemfeld „{columnId}” ist schreibgeschützt.",
+                _ => $"System property '{columnId}' is read-only.",
+            };
+            return false;
+        }
+
+        BrulionBaseEditableRowModel target = BaseEditableRows[visibleRowIndex];
+        int allIdx = _allBaseRows.FindIndex(r => string.Equals(r.Path, target.Path, StringComparison.Ordinal));
+        if (allIdx < 0)
+        {
+            return false;
+        }
+
+        var nextCells = new Dictionary<string, string>(target.CellsByColumn, StringComparer.OrdinalIgnoreCase)
+        {
+            [columnId] = value ?? string.Empty,
+        };
+        _allBaseRows[allIdx] = target with { CellsByColumn = nextCells, IsModified = true };
+        IsBaseDirty = true;
+        BaseErrorMessage = string.Empty;
+        RebuildVisibleBaseRows();
+        BaseStatusMessage = Locale switch
+        {
+            "pl" => $"Zmieniono komórkę {columnId} w wierszu „{target.DisplayTitle}” (niezapisane).",
+            "de" => $"Zelle {columnId} in Zeile „{target.DisplayTitle}” geändert (ungespeichert).",
+            _ => $"Updated {columnId} on '{target.DisplayTitle}' (unsaved).",
+        };
+        return true;
+    }
+
+    public bool DeleteBaseRow(int visibleRowIndex)
+    {
+        if (IsAppLocked || visibleRowIndex < 0 || visibleRowIndex >= BaseEditableRows.Count)
+        {
+            return false;
+        }
+        BrulionBaseEditableRowModel target = BaseEditableRows[visibleRowIndex];
+        int allIdx = _allBaseRows.FindIndex(r => string.Equals(r.Path, target.Path, StringComparison.Ordinal));
+        if (allIdx < 0)
+        {
+            return false;
+        }
+        _allBaseRows.RemoveAt(allIdx);
+        if (!target.IsNew)
+        {
+            _pendingDeletedBaseRows.Add(target);
+        }
+        IsBaseDirty = true;
+        BaseErrorMessage = string.Empty;
+        RebuildVisibleBaseRows();
+        SelectedBaseRowIndex = -1;
+        BaseStatusMessage = Locale switch
+        {
+            "pl" => $"Usunięto wiersz „{target.DisplayTitle}” (niezapisane).",
+            "de" => $"Zeile „{target.DisplayTitle}” entfernt (ungespeichert).",
+            _ => $"Deleted row '{target.DisplayTitle}' (unsaved).",
+        };
+        return true;
+    }
+
+    public BrulionRpcResponse SaveActiveBase(string? yamlOverride = null)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("bases.save");
+        }
+        if (SelectedBaseResult is null || string.IsNullOrWhiteSpace(SelectedBaseResult.Path))
+        {
+            BaseErrorMessage = Locale switch
+            {
+                "pl" => "Nie wybrano pliku bazy do zapisania.",
+                "de" => "Keine Datenbankdatei zum Speichern ausgewählt.",
+                _ => "No base file selected to save.",
+            };
+            return new BrulionRpcResponse(
+                BrulionStatus.InvalidArgument,
+                "{\"code\":\"no_active_base\",\"message\":\"No active base selected.\"}");
+        }
+
+        string basePath = SelectedBaseResult.Path;
+        string yaml = !string.IsNullOrWhiteSpace(yamlOverride)
+            ? yamlOverride
+            : BrulionJsonDecoders.BuildBaseYaml(
+                SelectedBaseResult.ViewName,
+                SelectedBaseResult.ViewType,
+                BaseColumns.Count > 0 ? BaseColumns : SelectedBaseResult.Columns,
+                BaseSortColumnId,
+                BaseSortDescending);
+
+        // 1. Save base definition via bases.save first; never drop dirty state on rejection.
+        BrulionRpcResponse saveResp = SaveBaseOverride is not null
+            ? SaveBaseOverride(basePath, yaml)
+            : Domain.SaveBase(basePath, yaml);
+        if (!saveResp.IsOk)
+        {
+            string errDetail = saveResp.ExtractErrorMessage() ?? saveResp.ExtractErrorCode() ?? saveResp.Status.ToString();
+            BaseErrorMessage = Locale switch
+            {
+                "pl" => $"Nie udało się zapisać bazy ({basePath}): {errDetail}. Zmiany zostały zachowane.",
+                "de" => $"Datenbank ({basePath}) konnte nicht gespeichert werden: {errDetail}. Änderungen bleiben erhalten.",
+                _ => $"Could not save base ({basePath}): {errDetail}. Changes were kept.",
+            };
+            StatusMessage = BaseErrorMessage;
+            LiveAnnouncementText = BaseErrorMessage;
+            return saveResp;
+        }
+
+        // 2. Persist newly added rows as notes and modified cell values via bases.saveCells.
+        foreach (BrulionBaseEditableRowModel row in _allBaseRows)
+        {
+            if (row.IsNew)
+            {
+                string fm = BuildFrontmatterForRow(row);
+                BrulionRpcResponse createResp = _session.RpcRaw(
+                    "page.create",
+                    $"{{\"path\":\"{EscapeJson(row.Path)}\",\"content\":\"{EscapeJson(fm)}\"}}");
+                if (!createResp.IsOk)
+                {
+                    string errDetail = createResp.ExtractErrorMessage() ?? createResp.ExtractErrorCode() ?? createResp.Status.ToString();
+                    BaseErrorMessage = Locale switch
+                    {
+                        "pl" => $"Nie udało się utworzyć wiersza „{row.DisplayTitle}”: {errDetail}.",
+                        "de" => $"Zeile „{row.DisplayTitle}” konnte nicht erstellt werden: {errDetail}.",
+                        _ => $"Could not create row '{row.DisplayTitle}': {errDetail}.",
+                    };
+                    StatusMessage = BaseErrorMessage;
+                    LiveAnnouncementText = BaseErrorMessage;
+                    return createResp;
+                }
+            }
+            else if (row.IsModified)
+            {
+                foreach (KeyValuePair<string, string> cell in row.CellsByColumn)
+                {
+                    if (cell.Key.StartsWith("file.", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    BrulionBaseColumnModel? colDef = BaseColumns.FirstOrDefault(
+                        c => string.Equals(c.Id, cell.Key, StringComparison.OrdinalIgnoreCase));
+                    if (colDef is { IsFormula: true })
+                    {
+                        continue;
+                    }
+                    BrulionRpcResponse cellResp = SaveBaseCellOverride is not null
+                        ? SaveBaseCellOverride(row.Path, cell.Key, cell.Value)
+                        : Domain.SaveBaseCell(row.Path, cell.Key, cell.Value);
+                    if (!cellResp.IsOk)
+                    {
+                        string errDetail = cellResp.ExtractErrorMessage() ?? cellResp.ExtractErrorCode() ?? cellResp.Status.ToString();
+                        BaseErrorMessage = Locale switch
+                        {
+                            "pl" => $"Nie udało się zapisać komórki {cell.Key} w „{row.DisplayTitle}”: {errDetail}. Zmiany zostały zachowane.",
+                            "de" => $"Zelle {cell.Key} in „{row.DisplayTitle}” konnte nicht gespeichert werden: {errDetail}. Änderungen bleiben erhalten.",
+                            _ => $"Could not save cell {cell.Key} on '{row.DisplayTitle}': {errDetail}. Changes were kept.",
+                        };
+                        StatusMessage = BaseErrorMessage;
+                        LiveAnnouncementText = BaseErrorMessage;
+                        return cellResp;
+                    }
+                }
+            }
+        }
+
+        // 3. Persist deletions of existing rows via cleanup.trash (restorable trash); never silently drop failures.
+        var trashedPaths = new List<string>(_pendingDeletedBaseRows.Count);
+        foreach (BrulionBaseEditableRowModel deleted in _pendingDeletedBaseRows)
+        {
+            BrulionRpcResponse trashResp = Domain.TrashPage(deleted.Path);
+            if (!trashResp.IsOk)
+            {
+                _pendingDeletedBaseRows.RemoveAll(r => trashedPaths.Contains(r.Path, StringComparer.Ordinal));
+                string errDetail = trashResp.ExtractErrorMessage() ?? trashResp.ExtractErrorCode() ?? trashResp.Status.ToString();
+                BaseErrorMessage = Locale switch
+                {
+                    "pl" => $"Nie udało się usunąć wiersza „{deleted.DisplayTitle}”: {errDetail}. Zmiany zostały zachowane.",
+                    "de" => $"Zeile „{deleted.DisplayTitle}” konnte nicht gelöscht werden: {errDetail}. Änderungen bleiben erhalten.",
+                    _ => $"Could not delete row '{deleted.DisplayTitle}': {errDetail}. Changes were kept.",
+                };
+                StatusMessage = BaseErrorMessage;
+                LiveAnnouncementText = BaseErrorMessage;
+                return trashResp;
+            }
+            trashedPaths.Add(deleted.Path);
+            if (string.Equals(deleted.Path, ActivePageId, StringComparison.Ordinal))
+            {
+                SetCleanEditorState(string.Empty, string.Empty);
+            }
+        }
+
+        // 4. Re-evaluate base after successful save and clear dirty flags honestly.
+        _pendingDeletedBaseRows.Clear();
+        IsBaseDirty = false;
+        BaseErrorMessage = string.Empty;
+        _ = SelectBase(basePath, SelectedBaseResult.ViewName);
+        BaseStatusMessage = Locale switch
+        {
+            "pl" => $"Zapisano bazę {basePath}.",
+            "de" => $"Datenbank gespeichert: {basePath}.",
+            _ => $"Saved base {basePath}.",
+        };
+        StatusMessage = BaseStatusMessage;
+        LiveAnnouncementText = BaseStatusMessage;
+        return saveResp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Wave 1: Host-wired PDF Page Rendering (fail-closed, zero fake renders)
+    // -------------------------------------------------------------------------
+
+    public BrulionRpcResponse RenderPdfPage(
+        string path,
+        int? page = null,
+        int? dpi = null,
+        string? pdfBase64 = null)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("pdf_render_page");
+        }
+        int targetPage = Math.Max(1, page ?? PdfCurrentPage);
+        if (PdfInfo is { PageCount: > 0 } info && targetPage > (int)info.PageCount)
+        {
+            targetPage = (int)info.PageCount;
+        }
+        int targetDpi = Math.Clamp(dpi ?? PdfDpi, 36, 300);
+        PdfCurrentPage = targetPage;
+        PdfDpi = targetDpi;
+
+        string b64 = pdfBase64 ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(b64))
+        {
+            if (!TryReadPdfBase64FromVault(path, out b64, out string readErrCode))
+            {
+                string errMsg = BrulionJsonDecoders.FormatPdfRenderErrorMessage(readErrCode, string.Empty, Locale);
+                var localFail = new BrulionRpcResponse(
+                    BrulionStatus.RpcError,
+                    $"{{\"code\":\"{EscapeJson(readErrCode)}\",\"error_code\":\"{EscapeJson(readErrCode)}\",\"message\":\"{EscapeJson(errMsg)}\"}}");
+                ApplyPdfRenderResult(path, targetPage, targetDpi, localFail);
+                return localFail;
+            }
+        }
+
+        string payload =
+            $"{{\"op\":\"pdf_render_page\",\"pdfBase64\":\"{EscapeJson(b64)}\",\"page\":{targetPage},\"dpi\":{targetDpi}}}";
+        BrulionRpcResponse resp = CallHostEffect("host_pdf_codec_required", payload);
+        ApplyPdfRenderResult(path, targetPage, targetDpi, resp);
+        return resp;
+    }
+
+    public BrulionRpcResponse PdfPrevPage(string path, string? pdfBase64 = null)
+    {
+        int next = Math.Max(1, PdfCurrentPage - 1);
+        return RenderPdfPage(path, next, PdfDpi, pdfBase64);
+    }
+
+    public BrulionRpcResponse PdfNextPage(string path, string? pdfBase64 = null)
+    {
+        int next = PdfCurrentPage + 1;
+        if (PdfInfo is { PageCount: > 0 } info && next > (int)info.PageCount)
+        {
+            next = (int)info.PageCount;
+        }
+        return RenderPdfPage(path, next, PdfDpi, pdfBase64);
+    }
+
+    public BrulionRpcResponse SetPdfDpi(int dpi, string? path = null, string? pdfBase64 = null)
+    {
+        PdfDpi = Math.Clamp(dpi, 36, 300);
+        string targetPath = !string.IsNullOrWhiteSpace(path) ? path : PdfInfo?.Path ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(targetPath))
+        {
+            return RenderPdfPage(targetPath, PdfCurrentPage, PdfDpi, pdfBase64);
+        }
+        return new BrulionRpcResponse(BrulionStatus.Ok, $"{{\"dpi\":{PdfDpi}}}");
+    }
+
+    public BrulionRpcResponse PdfZoomIn(string? path = null, string? pdfBase64 = null) =>
+        SetPdfDpi(Math.Min(300, PdfDpi + 25), path, pdfBase64);
+
+    public BrulionRpcResponse PdfZoomOut(string? path = null, string? pdfBase64 = null) =>
+        SetPdfDpi(Math.Max(36, PdfDpi - 25), path, pdfBase64);
 
     public BrulionRpcResponse CheckWebViewerUrl(string url)
     {
@@ -2009,10 +2951,20 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
                     SelectedBaseResult = evalResp.IsOk
                         ? BrulionJsonDecoders.DecodeBaseResult(Bases[0].Path, evalResp.Json)
                         : null;
+                    if (evalResp.IsOk)
+                    {
+                        LoadEditableBaseFromJson(evalResp.Json);
+                    }
+                    else
+                    {
+                        ClearEditableBaseState();
+                        BaseErrorMessage = evalResp.ExtractErrorMessage() ?? "Failed to evaluate base.";
+                    }
                 }
                 else
                 {
                     SelectedBaseResult = null;
+                    ClearEditableBaseState();
                 }
                 break;
             case BrulionDestinationKind.Graph:
@@ -2038,12 +2990,234 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
                 PdfInfo = BrulionJsonDecoders.DecodePdfInfo(
                     string.IsNullOrWhiteSpace(targetPage) ? "document.pdf" : targetPage,
                     resp);
+                OnPropertyChanged(nameof(PdfPageLabel));
                 break;
             case BrulionDestinationKind.WebViewer:
                 WebViewerStatus = BrulionJsonDecoders.DecodeWebViewerStatus(WebViewerUrl, resp);
                 break;
             default:
                 break;
+        }
+    }
+
+    private void RebuildOutlineBlocks()
+    {
+        BrulionParsedDocument doc = BrulionBlockParser.Parse(_editorContent, _collapsedBlockIds);
+        ReplaceCollection(OutlineBlocks, doc.Blocks);
+
+        var visible = new List<BrulionBlockNode>(doc.Blocks.Count);
+        var clickable = new List<BrulionInlineSpan>();
+        for (int i = 0; i < doc.Blocks.Count; i++)
+        {
+            if (!BrulionBlockParser.IsBlockHiddenByFold(doc.Blocks, i))
+            {
+                visible.Add(doc.Blocks[i]);
+            }
+            if (doc.Blocks[i].Kind is not BrulionBlockKind.CodeFence and not BrulionBlockKind.Frontmatter)
+            {
+                foreach (BrulionInlineSpan span in doc.Blocks[i].InlineSpans)
+                {
+                    if (span.IsClickable)
+                    {
+                        clickable.Add(span);
+                    }
+                }
+            }
+        }
+        ReplaceCollection(VisibleOutlineBlocks, visible);
+        ReplaceCollection(NoteClickableSpans, clickable);
+
+        if (_selectedBlockIndex >= OutlineBlocks.Count)
+        {
+            SelectedBlockIndex = OutlineBlocks.Count - 1;
+            SelectedBlockEditText = SelectedBlockIndex >= 0 ? OutlineBlocks[SelectedBlockIndex].Content : string.Empty;
+        }
+    }
+
+    private string ResolveWikilinkTarget(string normalizedWithExt, string rawTargetNoHash)
+    {
+        // Exact match first
+        string? exact = _rawPages.FirstOrDefault(
+            p => string.Equals(p.Replace('\\', '/'), normalizedWithExt, StringComparison.OrdinalIgnoreCase));
+        if (exact is not null)
+        {
+            return exact.Replace('\\', '/');
+        }
+
+        // Match by basename without folder (e.g. [[Gdańsk-Żółw]] -> Projekty/Gdańsk-Żółw.md)
+        string targetBase = rawTargetNoHash.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
+            ? rawTargetNoHash
+            : $"{rawTargetNoHash}.md";
+        string? byBase = _rawPages.FirstOrDefault(p =>
+        {
+            string norm = p.Replace('\\', '/');
+            int slash = norm.LastIndexOf('/');
+            string file = slash >= 0 ? norm[(slash + 1)..] : norm;
+            return string.Equals(file, targetBase, StringComparison.OrdinalIgnoreCase);
+        });
+        return byBase is not null ? byBase.Replace('\\', '/') : normalizedWithExt;
+    }
+
+    private void LoadEditableBaseFromJson(string json)
+    {
+        (IReadOnlyList<BrulionBaseColumnModel> cols, List<BrulionBaseEditableRowModel> rows) =
+            BrulionJsonDecoders.DecodeBaseEditableTable(json);
+        ReplaceCollection(BaseColumns, cols);
+        _allBaseRows = rows;
+        _pendingDeletedBaseRows.Clear();
+        IsBaseDirty = false;
+        BaseErrorMessage = string.Empty;
+        if (string.IsNullOrWhiteSpace(SelectedBaseColumnId)
+            || !cols.Any(c => string.Equals(c.Id, SelectedBaseColumnId, StringComparison.OrdinalIgnoreCase)))
+        {
+            BrulionBaseColumnModel? editableCol = cols.FirstOrDefault(
+                c => !c.IsFormula && !c.Id.StartsWith("file.", StringComparison.OrdinalIgnoreCase));
+            SelectedBaseColumnId = editableCol?.Id ?? cols.FirstOrDefault()?.Id ?? string.Empty;
+        }
+        SelectedBaseRowIndex = -1;
+        BaseCellEditValue = string.Empty;
+        RebuildVisibleBaseRows();
+    }
+
+    private void ClearEditableBaseState()
+    {
+        BaseColumns.Clear();
+        BaseEditableRows.Clear();
+        _allBaseRows = [];
+        _pendingDeletedBaseRows.Clear();
+        BaseFilterQuery = string.Empty;
+        BaseSortColumnId = string.Empty;
+        BaseSortDescending = false;
+        SelectedBaseRowIndex = -1;
+        SelectedBaseColumnId = string.Empty;
+        BaseCellEditValue = string.Empty;
+        BaseNewRowTitle = string.Empty;
+        BaseStatusMessage = string.Empty;
+        BaseErrorMessage = string.Empty;
+        IsBaseDirty = false;
+    }
+
+    private void RebuildVisibleBaseRows()
+    {
+        IEnumerable<BrulionBaseEditableRowModel> query = _allBaseRows;
+        string filter = BaseFilterQuery.Trim();
+        if (!string.IsNullOrEmpty(filter))
+        {
+            query = query.Where(row =>
+                row.DisplayTitle.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                || row.Path.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                || row.Folder.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                || row.CellsByColumn.Values.Any(v => v.Contains(filter, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        if (!string.IsNullOrWhiteSpace(BaseSortColumnId))
+        {
+            string sortCol = BaseSortColumnId;
+            query = BaseSortDescending
+                ? query.OrderByDescending(r => r.GetCellValue(sortCol), StringComparer.OrdinalIgnoreCase)
+                : query.OrderBy(r => r.GetCellValue(sortCol), StringComparer.OrdinalIgnoreCase);
+        }
+
+        ReplaceCollection(BaseEditableRows, query);
+    }
+
+    private static string BuildFrontmatterForRow(BrulionBaseEditableRowModel row)
+    {
+        var props = row.CellsByColumn
+            .Where(kv => !kv.Key.StartsWith("file.", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(kv.Value))
+            .ToList();
+        var sb = new StringBuilder();
+        if (props.Count > 0)
+        {
+            sb.Append("---\n");
+            foreach (KeyValuePair<string, string> kv in props)
+            {
+                sb.Append(kv.Key).Append(": ").Append(kv.Value.Replace("\r", string.Empty).Replace("\n", " ")).Append('\n');
+            }
+            sb.Append("---\n");
+        }
+        sb.Append("# ").Append(row.DisplayTitle).Append('\n');
+        return sb.ToString();
+    }
+
+    private bool TryReadPdfBase64FromVault(string path, out string base64, out string errorCode)
+    {
+        base64 = string.Empty;
+        errorCode = string.Empty;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            errorCode = "pdf_invalid_path";
+            return false;
+        }
+        if (string.IsNullOrWhiteSpace(ActiveVaultPath))
+        {
+            errorCode = "pdf_not_found";
+            return false;
+        }
+        string rel;
+        try
+        {
+            rel = NormalizeNotePath(path);
+        }
+        catch (ArgumentException)
+        {
+            errorCode = "pdf_invalid_path";
+            return false;
+        }
+        try
+        {
+            string rootFull = System.IO.Path.GetFullPath(ActiveVaultPath);
+            string rootPrefix = rootFull.EndsWith(System.IO.Path.DirectorySeparatorChar)
+                ? rootFull
+                : rootFull + System.IO.Path.DirectorySeparatorChar;
+            string candidate = System.IO.Path.GetFullPath(System.IO.Path.Combine(rootFull, rel));
+            if (!candidate.StartsWith(rootPrefix, StringComparison.Ordinal))
+            {
+                errorCode = "pdf_invalid_path";
+                return false;
+            }
+            if (!System.IO.File.Exists(candidate))
+            {
+                errorCode = "pdf_not_found";
+                return false;
+            }
+            byte[] bytes = System.IO.File.ReadAllBytes(candidate);
+            if (bytes.Length < 5 || bytes[0] != (byte)'%' || bytes[1] != (byte)'P' || bytes[2] != (byte)'D' || bytes[3] != (byte)'F' || bytes[4] != (byte)'-')
+            {
+                errorCode = "invalid_pdf";
+                return false;
+            }
+            base64 = Convert.ToBase64String(bytes);
+            return true;
+        }
+        catch (Exception)
+        {
+            errorCode = "pdf_not_found";
+            return false;
+        }
+    }
+
+    private void ApplyPdfRenderResult(string path, int page, int dpi, BrulionRpcResponse resp)
+    {
+        BrulionPdfRenderedPageModel model = BrulionJsonDecoders.DecodePdfRenderedPage(path, page, dpi, resp, Locale);
+        if (model.IsSuccess)
+        {
+            PdfRenderedPage = model;
+            PdfRenderHasError = false;
+            PdfRenderErrorCode = string.Empty;
+            PdfRenderStatusMessage = model.StatusMessage;
+            StatusMessage = model.StatusMessage;
+            LiveAnnouncementText = model.StatusMessage;
+        }
+        else
+        {
+            // Never retain stale rendered bitmap bytes on failure!
+            PdfRenderedPage = null;
+            PdfRenderHasError = true;
+            PdfRenderErrorCode = model.ErrorCode;
+            PdfRenderStatusMessage = model.StatusMessage;
+            StatusMessage = model.StatusMessage;
+            LiveAnnouncementText = model.StatusMessage;
         }
     }
 
@@ -2109,6 +3283,18 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         Events.Clear();
         EngineStatus = null;
         ScanStatusMessage = "";
+        _collapsedBlockIds.Clear();
+        OutlineBlocks.Clear();
+        VisibleOutlineBlocks.Clear();
+        NoteClickableSpans.Clear();
+        SelectedBlockIndex = -1;
+        SelectedBlockEditText = string.Empty;
+        ClearEditableBaseState();
+        PdfCurrentPage = 1;
+        PdfRenderedPage = null;
+        PdfRenderHasError = false;
+        PdfRenderErrorCode = string.Empty;
+        PdfRenderStatusMessage = string.Empty;
     }
 
     private static void ReplaceCollection<T>(ObservableCollection<T> target, IEnumerable<T> items)
@@ -2234,6 +3420,7 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         _lastSavedEditorContent = content;
         SetField(ref _editorContent, content, nameof(EditorContent));
         SyncDirtyBufferState();
+        RebuildOutlineBlocks();
     }
 
     private void ApplyLoadedPageContent(string pageId, string readJson)
