@@ -346,3 +346,9 @@ third-party accounts. Delete an entry once verified by hand.
   / Inspect.exe to verify live UIA announcements across EN/PL/DE, `Escape` dismissal with focus
   return, and `AppLockCoverOverlay` (never echoing PIN/password characters), and sign the release
   package with the owner's Authenticode certificate.
+* **macOS & iOS SwiftUI native shell — XCFramework build, live VoiceOver & Xcode XCUITest** (PR #1226)
+  — on a physical Mac with Xcode and an iOS Simulator / physical iPhone, run
+  `blood/native-shells/apple-swiftui/scripts/build-ios-xcframework.sh`, link `BrulionFFI.xcframework`
+  via `BRULION_XCFRAMEWORK_PATH` in Xcode, and verify live macOS/iOS VoiceOver speech announcements
+  (EN/PL/DE with zero PIN/passphrase echo), Polish dead-key/IME composition during saves, and
+  interactive Xcode XCUITest flows.
