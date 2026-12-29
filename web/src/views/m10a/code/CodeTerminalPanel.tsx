@@ -21,7 +21,7 @@ import {
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
-import { BrulionIcon, Button, Chip, EmptyState, SegmentedControl, Spinner } from '@/components';
+import { BrulionIcon, Button, Chip, EmptyState, Popover, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   codePtyClose,
@@ -109,6 +109,7 @@ export function EnhancedCodeTerminalPanel({
 
   // Settings popover
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsBtnRef = useRef<HTMLButtonElement | null>(null);
   const [shellOverride, setShellOverride] = useState('');
   const [fontSize, setFontSize] = useState(13);
   const [cursorStyle, setCursorStyle] = useState<TerminalCursor>('block');
@@ -949,6 +950,7 @@ export function EnhancedCodeTerminalPanel({
 
           {ptyAvailable ? (
             <button
+              ref={settingsBtnRef}
               type="button"
               className="m10a-iconbtn"
               aria-label={t('codeModeTermSettings')}
@@ -1002,59 +1004,62 @@ export function EnhancedCodeTerminalPanel({
         />
       ) : null}
 
-      {settingsOpen && ptyAvailable ? (
-        <div
-          className="m10a-popover m10a-popover--end cide-term__settings"
-          role="dialog"
-          aria-label={t('codeModeTermSettings')}
-          data-testid="code-terminal-settings"
-        >
-          <label className="cide-field">
-            <span className="voice-meta">{t('codeModeTermShellPath')}</span>
-            <input
-              type="text"
-              className="b-input"
-              value={shellOverride}
-              placeholder={t('codeModeTermShellPlaceholder')}
-              data-testid="code-terminal-shell-input"
-              onChange={(e) => setShellOverride(e.target.value)}
-            />
-          </label>
-          <label className="cide-field">
-            <span className="voice-meta">{t('codeModeTermFontSize')}</span>
-            <input
-              type="number"
-              min={10}
-              max={20}
-              className="b-input"
-              value={fontSize}
-              data-testid="code-terminal-font-size-input"
-              onChange={(e) => {
-                const next = Math.max(10, Math.min(20, Number(e.target.value) || 13));
-                setFontSize(next);
-                syncVisiblePtySizes(next, split);
-              }}
-            />
-          </label>
-          <div className="cide-field">
-            <span className="voice-meta">{t('codeModeTermCursorStyle')}</span>
-            <SegmentedControl<TerminalCursor>
-              ariaLabel={t('codeModeTermCursorStyle')}
-              testIdPrefix="code-terminal-cursor"
-              value={cursorStyle}
-              onChange={setCursorStyle}
-              options={[
-                { value: 'block', label: t('codeModeTermCursorBlock') },
-                { value: 'bar', label: t('codeModeTermCursorBar') },
-                { value: 'underline', label: t('codeModeTermCursorUnderline') },
-              ]}
-            />
-          </div>
-          <Button variant="ghost" size="sm" onClick={() => setSettingsOpen(false)}>
-            {t('close')}
-          </Button>
+      <Popover
+        open={settingsOpen && ptyAvailable}
+        onClose={() => setSettingsOpen(false)}
+        anchor={{ ref: settingsBtnRef }}
+        triggerRef={settingsBtnRef}
+        placement="bottom-end"
+        look="m10a"
+        className="cide-term__settings"
+        aria-label={t('codeModeTermSettings')}
+        testId="code-terminal-settings"
+      >
+        <label className="cide-field">
+          <span className="voice-meta">{t('codeModeTermShellPath')}</span>
+          <input
+            type="text"
+            className="b-input"
+            value={shellOverride}
+            placeholder={t('codeModeTermShellPlaceholder')}
+            data-testid="code-terminal-shell-input"
+            onChange={(e) => setShellOverride(e.target.value)}
+          />
+        </label>
+        <label className="cide-field">
+          <span className="voice-meta">{t('codeModeTermFontSize')}</span>
+          <input
+            type="number"
+            min={10}
+            max={20}
+            className="b-input"
+            value={fontSize}
+            data-testid="code-terminal-font-size-input"
+            onChange={(e) => {
+              const next = Math.max(10, Math.min(20, Number(e.target.value) || 13));
+              setFontSize(next);
+              syncVisiblePtySizes(next, split);
+            }}
+          />
+        </label>
+        <div className="cide-field">
+          <span className="voice-meta">{t('codeModeTermCursorStyle')}</span>
+          <SegmentedControl<TerminalCursor>
+            ariaLabel={t('codeModeTermCursorStyle')}
+            testIdPrefix="code-terminal-cursor"
+            value={cursorStyle}
+            onChange={setCursorStyle}
+            options={[
+              { value: 'block', label: t('codeModeTermCursorBlock') },
+              { value: 'bar', label: t('codeModeTermCursorBar') },
+              { value: 'underline', label: t('codeModeTermCursorUnderline') },
+            ]}
+          />
         </div>
-      ) : null}
+        <Button variant="ghost" size="sm" onClick={() => setSettingsOpen(false)}>
+          {t('close')}
+        </Button>
+      </Popover>
 
       {searchOpen ? (
         <M10aFindBar

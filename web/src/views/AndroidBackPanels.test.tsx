@@ -86,12 +86,12 @@ describe('Android system Back closes in-view panels/popovers in LIFO order befor
     expect(within(basesView).getByTestId('base-new-row-form')).toBeInTheDocument();
 
     fireEvent.click(within(basesView).getByTestId('base-columns-btn'));
-    expect(within(basesView).getByTestId('base-columns-popover')).toBeInTheDocument();
+    expect(screen.getByTestId('base-columns-popover')).toBeInTheDocument();
 
     // 1st Back: closes innermost Columns popover (POPOVER priority) without leaving BasesView
     expect(dispatchAndroidBack()).toBe(true);
     expect(screen.getByTestId('bases-view')).toBeInTheDocument();
-    expect(within(basesView).queryByTestId('base-columns-popover')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('base-columns-popover')).not.toBeInTheDocument();
     expect(within(basesView).getByTestId('base-new-row-form')).toBeInTheDocument();
     expect(document.getElementById('base-query-strip-0')).toHaveAttribute('data-open', 'true');
     expect(basesView.querySelector('.bases-create-bar')).not.toBeNull();
@@ -405,9 +405,9 @@ describe('Android system Back closes in-view panels/popovers in LIFO order befor
 
     fireEvent.click(within(viewer).getByTestId('pdf-tool-note'));
     fireEvent.mouseUp(within(viewer).getByTestId('pdf-page-1'), { clientX: 120, clientY: 140 });
-    const noteText = within(viewer).getByTestId('pdf-note-text');
+    const noteText = screen.getByTestId('pdf-note-text');
     fireEvent.change(noteText, { target: { value: 'Sprawdzić przypis źródeł ąćęłńóśźż' } });
-    expect(within(viewer).getByTestId('pdf-note-card')).toBeInTheDocument();
+    expect(screen.getByTestId('pdf-note-card')).toBeInTheDocument();
 
     fireEvent.click(within(viewer).getByTestId('pdf-zoom-menu-btn'));
     // The menu is portalled out of the toolbar (its overflow clipped it), so it is not inside the viewer.
@@ -417,13 +417,13 @@ describe('Android system Back closes in-view panels/popovers in LIFO order befor
     // 1st Back: closes Zoom menu (most recent POPOVER)
     expect(dispatchAndroidBack()).toBe(true);
     expect(screen.queryByTestId('pdf-zoom-menu')).not.toBeInTheDocument();
-    expect(within(viewer).getByTestId('pdf-note-card')).toBeInTheDocument();
+    expect(screen.getByTestId('pdf-note-card')).toBeInTheDocument();
     expect(within(viewer).getByTestId('pdf-search-bar')).toBeInTheDocument();
     expect(within(viewer).getByTestId('pdf-rail')).toBeInTheDocument();
 
     // 2nd Back: closes Sticky-note annotation popover
     expect(dispatchAndroidBack()).toBe(true);
-    expect(within(viewer).queryByTestId('pdf-note-card')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('pdf-note-card')).not.toBeInTheDocument();
     expect(within(viewer).getByTestId('pdf-search-bar')).toBeInTheDocument();
     expect(within(viewer).getByTestId('pdf-rail')).toBeInTheDocument();
 

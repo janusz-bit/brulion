@@ -30,7 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Chip, Field, Kbd, Modal, SegmentedControl, Spinner } from '@/components';
+import { Button, Chip, Field, Kbd, Modal, Popover, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   codeGitClone,
@@ -152,20 +152,24 @@ export function CodeProjectHeader({
   type HeaderPopover = 'project' | 'base' | 'stash' | 'preview' | 'ide' | 'more';
   const [openPopover, setOpenPopover] = useState<HeaderPopover | null>(null);
   const headerRef = useRef<HTMLDivElement | null>(null);
+  const basePillRef = useRef<HTMLButtonElement | null>(null);
+  const stashBtnRef = useRef<HTMLButtonElement | null>(null);
   const projMenuOpen = openPopover === 'project';
   const basePopoverOpen = openPopover === 'base';
   const stashOpen = openPopover === 'stash';
   const previewMenuOpen = openPopover === 'preview';
   const ideOpen = openPopover === 'ide';
   const moreOpen = openPopover === 'more';
+  const menuPopoverOpen =
+    openPopover !== null && openPopover !== 'base' && openPopover !== 'stash';
 
   const togglePopover = (popover: HeaderPopover) =>
     setOpenPopover((prev) => (prev === popover ? null : popover));
 
-  useAndroidBackHandler(openPopover !== null, BACK_PRIORITY.POPOVER, () => setOpenPopover(null));
+  useAndroidBackHandler(menuPopoverOpen, BACK_PRIORITY.POPOVER, () => setOpenPopover(null));
 
   useEffect(() => {
-    if (!openPopover) return;
+    if (!menuPopoverOpen) return;
     const onPointerDown = (event: Event) => {
       const header = headerRef.current;
       const target = event.target;
@@ -194,7 +198,7 @@ export function CodeProjectHeader({
       document.removeEventListener('mousedown', onPointerDown, true);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [openPopover]);
+  }, [menuPopoverOpen, openPopover]);
 
   // Stash popover state
   const [stashes, setStashes] = useState<GitStashEntryDto[]>([]);
@@ -292,6 +296,7 @@ export function CodeProjectHeader({
         {/* Branch & base diff pill */}
         <div className="cide-header__anchor" data-popover-id="base">
           <button
+            ref={basePillRef}
             type="button"
             className="cide-header__pill"
             aria-expanded={basePopoverOpen}
@@ -307,42 +312,45 @@ export function CodeProjectHeader({
             ) : null}
           </button>
 
-          {basePopoverOpen ? (
-            <div
-              className="m10a-popover m10a-menu"
-              role="dialog"
-              aria-label={t('codeModeBaseBranchLabel')}
-              data-testid="code-base-popover"
+          <Popover
+            open={basePopoverOpen}
+            onClose={() => setOpenPopover((cur) => (cur === 'base' ? null : cur))}
+            anchor={{ ref: basePillRef }}
+            triggerRef={basePillRef}
+            placement="bottom-start"
+            look="m10a"
+            popoverClassName="m10a-menu"
+            aria-label={t('codeModeBaseBranchLabel')}
+            testId="code-base-popover"
+          >
+            <button
+              type="button"
+              className="m10a-menu__item"
+              data-testid="code-base-option-HEAD"
+              onClick={() => {
+                onBaseBranchChange(null);
+                setOpenPopover(null);
+              }}
             >
+              <GitCompare size={13} />
+              <span>{t('codeModeBaseHead')}</span>
+            </button>
+            {branches.map((b) => (
               <button
+                key={b}
                 type="button"
                 className="m10a-menu__item"
-                data-testid="code-base-option-HEAD"
+                data-testid={`code-base-option-${b}`}
                 onClick={() => {
-                  onBaseBranchChange(null);
+                  onBaseBranchChange(b);
                   setOpenPopover(null);
                 }}
               >
-                <GitCompare size={13} />
-                <span>{t('codeModeBaseHead')}</span>
+                <GitBranch size={13} />
+                <span className="cide-mono">{b}</span>
               </button>
-              {branches.map((b) => (
-                <button
-                  key={b}
-                  type="button"
-                  className="m10a-menu__item"
-                  data-testid={`code-base-option-${b}`}
-                  onClick={() => {
-                    onBaseBranchChange(b);
-                    setOpenPopover(null);
-                  }}
-                >
-                  <GitBranch size={13} />
-                  <span className="cide-mono">{b}</span>
-                </button>
-              ))}
-            </div>
-          ) : null}
+            ))}
+          </Popover>
         </div>
 
         {/* Remote Fetch / Pull / Push */}
@@ -405,6 +413,7 @@ export function CodeProjectHeader({
         {/* Stash popover */}
         <div className="cide-header__anchor cide-header__secondary" data-popover-id="stash">
           <button
+            ref={stashBtnRef}
             type="button"
             className="m10a-iconbtn"
             aria-label={t('codeModeStashBtn')}
@@ -416,13 +425,17 @@ export function CodeProjectHeader({
             <Archive size={14} />
             <span className="cide-header__btn-label">{t('codeModeStashBtn')}</span>
           </button>
-          {stashOpen ? (
-            <div
-              className="m10a-popover m10a-popover--end cide-stash-popover"
-              role="dialog"
-              aria-label={t('codeModeStashTitle')}
-              data-testid="code-stash-popover"
-            >
+          <Popover
+            open={stashOpen}
+            onClose={() => setOpenPopover((cur) => (cur === 'stash' ? null : cur))}
+            anchor={{ ref: stashBtnRef }}
+            triggerRef={stashBtnRef}
+            placement="bottom-end"
+            look="m10a"
+            className="cide-stash-popover"
+            aria-label={t('codeModeStashTitle')}
+            testId="code-stash-popover"
+          >
               <div className="cide-stash-form">
                 <input
                   type="text"
@@ -507,8 +520,7 @@ export function CodeProjectHeader({
                   ))}
                 </div>
               )}
-            </div>
-          ) : null}
+          </Popover>
         </div>
 
         {/* PR / Publish */}
@@ -2164,30 +2176,6 @@ export function CodeThreadsDrawer({
   const { t } = useI18n();
   const [snoozeOpenFor, setSnoozeOpenFor] = useState<string | null>(null);
 
-  useAndroidBackHandler(open, BACK_PRIORITY.MODAL, () => {
-    if (snoozeOpenFor) {
-      setSnoozeOpenFor(null);
-    } else {
-      onClose();
-    }
-  });
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        if (snoozeOpenFor) {
-          setSnoozeOpenFor(null);
-        } else {
-          onClose();
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, snoozeOpenFor, onClose]);
-
   if (!open) return null;
 
   const active = threads.filter((th) => th.section === 'active' || th.section === 'pinned');
@@ -2303,14 +2291,30 @@ export function CodeThreadsDrawer({
   };
 
   return (
-    <>
-      <div role="presentation" className="m10a-drawer-scrim" onClick={onClose} />
-      <aside
-        className="m10a-drawer"
-        role="dialog"
-        aria-label={t('codeModeThreadsBtn')}
-        data-testid="code-threads-drawer"
-      >
+    <Modal
+      open={open}
+      onClose={onClose}
+      onEscape={() => {
+        if (snoozeOpenFor) {
+          setSnoozeOpenFor(null);
+          return true;
+        }
+        return false;
+      }}
+      onBack={() => {
+        if (snoozeOpenFor) {
+          setSnoozeOpenFor(null);
+          return true;
+        }
+        onClose();
+        return true;
+      }}
+      bare
+      backdropClassName="m10a-drawer-scrim"
+      className="m10a-drawer"
+      ariaLabel={t('codeModeThreadsBtn')}
+      testId="code-threads-drawer"
+    >
         <div className="m10a-drawer__head">
           <h2>{t('codeModeThreadsBtn')}</h2>
           <button
@@ -2347,7 +2351,6 @@ export function CodeThreadsDrawer({
             <span>{t('codeModeThreadNeverAutoSettle')}</span>
           </label>
         </div>
-      </aside>
-    </>
+    </Modal>
   );
 }

@@ -25,8 +25,7 @@ import {
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
-import { Badge, Button, Spinner } from '@/components';
-import { useFocusReturn } from '@/components/overlay/useFocusReturn';
+import { Badge, Button, Modal, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   isAndroidTauri,
@@ -34,8 +33,7 @@ import {
   pickVaultDirectory,
   type RecentVault,
 } from '@/rpc';
-import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
-import { useOverlay } from '@/shell/overlayStack';
+import { BACK_PRIORITY } from '@/shell/androidBack';
 import { moveCaptureDrafts } from '@/shell/captureDraft';
 import { useAppStore } from '@/store/appStore';
 import { GitHubOpenDialog } from './GitHubOpenDialog';
@@ -133,16 +131,6 @@ export function StartView() {
     if (!canDismiss) return;
     setStartScreenOpen(false);
   }, [canDismiss, setStartScreenOpen]);
-
-  useAndroidBackHandler(startScreenOpen && canDismiss && !githubOpen, BACK_PRIORITY.MODAL + 4, () => {
-    handleClose();
-  });
-
-  useFocusReturn(startScreenOpen, screenRef);
-  useOverlay(startScreenOpen && !githubOpen, {
-    blocking: true,
-    onEscape: canDismiss ? handleClose : undefined,
-  });
 
   if (!startScreenOpen) {
     return null;
@@ -343,14 +331,25 @@ export function StartView() {
   ];
 
   return (
-    <div
-      ref={screenRef}
+    <Modal
+      open={startScreenOpen}
+      onClose={handleClose}
+      active={!githubOpen}
+      onEscape={() => !canDismiss}
+      onBack={() => {
+        if (!canDismiss) return false;
+        handleClose();
+        return true;
+      }}
+      dismissOnBackdrop={false}
+      backPriority={BACK_PRIORITY.MODAL + 4}
+      initialFocus="none"
+      bare
       className="start-screen"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="start-screen-title"
-      data-testid="start-view"
-      data-returning={returning ? 'true' : 'false'}
+      ariaLabelledBy="start-screen-title"
+      testId="start-view"
+      dialogData={{ 'data-returning': returning ? 'true' : 'false' }}
+      dialogRef={screenRef}
     >
       <div className="start-screen__container">
         <header className="start-screen__header">
@@ -710,6 +709,6 @@ export function StartView() {
           setStartScreenOpen(false);
         }}
       />
-    </div>
+    </Modal>
   );
 }

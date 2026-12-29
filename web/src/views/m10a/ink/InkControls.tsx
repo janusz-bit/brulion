@@ -31,7 +31,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
-import { Button, SegmentedControl } from '@/components';
+import { Button, Popover, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { AttachmentItem, DrawingElementDto, DrawingPointDto } from '@/rpc';
 import '@/styles/views/InkControls.css';
@@ -821,18 +821,38 @@ export function DrawingSelectionBar({
   );
 }
 
+let lastPaperButtonEl: HTMLElement | null = null;
+let lastBackdropButtonEl: HTMLElement | null = null;
+
+function resolveAnchorElement(
+  explicitRef: RefObject<HTMLElement | null> | undefined,
+  lastEl: HTMLElement | null,
+  testId: string,
+): HTMLElement | null {
+  if (explicitRef?.current?.isConnected) return explicitRef.current;
+  if (lastEl?.isConnected) return lastEl;
+  return typeof document !== 'undefined'
+    ? document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
+    : null;
+}
+
 export function DrawingPaperDialog({
   paper,
   spacing,
+  anchorRef,
   onChange,
   onClose,
 }: {
   paper: InkPaper;
   spacing: number;
+  anchorRef?: RefObject<HTMLElement | null>;
   onChange: (patch: { paper?: InkPaper; spacing?: number }) => void;
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const triggerEl = resolveAnchorElement(anchorRef, lastPaperButtonEl, 'drawing-paper-btn');
+  const triggerRefObj = useRef<HTMLElement | null>(triggerEl);
+  triggerRefObj.current = triggerEl;
   const patterns: Array<{ id: InkPaper; label: string }> = [
     { id: 'blank', label: t('drawingPaperBlank') },
     { id: 'dots', label: t('drawingPaperDots') },
@@ -842,11 +862,17 @@ export function DrawingPaperDialog({
   ];
 
   return (
-    <div
-      className="m10a-popover ink-paper-dialog"
-      role="dialog"
+    <Popover
+      open
+      onClose={onClose}
+      anchor={triggerEl ? { element: triggerEl } : { x: 16, y: 80 }}
+      triggerRef={triggerRefObj}
+      returnFocusTo={triggerEl}
+      placement="bottom-start"
+      look="m10a"
+      className="ink-paper-dialog"
       aria-label={t('drawingPaperBtn')}
-      data-testid="drawing-paper-dialog"
+      testId="drawing-paper-dialog"
     >
       <div className="ink-paper-grid" role="radiogroup" aria-label={t('drawingPaperBtn')}>
         {patterns.map((pat) => (
@@ -884,13 +910,14 @@ export function DrawingPaperDialog({
           {t('close')}
         </Button>
       </div>
-    </div>
+    </Popover>
   );
 }
 
 export function DrawingBackdropDialog({
   attachments,
   backdrop,
+  anchorRef,
   onPick,
   onChange,
   onClear,
@@ -898,6 +925,7 @@ export function DrawingBackdropDialog({
 }: {
   attachments: AttachmentItem[];
   backdrop: InkBackdrop | null;
+  anchorRef?: RefObject<HTMLElement | null>;
   onPick: (item: AttachmentItem) => void;
   onChange: (patch: Partial<InkBackdrop>) => void;
   onClear: () => void;
@@ -905,6 +933,9 @@ export function DrawingBackdropDialog({
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState('');
+  const triggerEl = resolveAnchorElement(anchorRef, lastBackdropButtonEl, 'drawing-backdrop-btn');
+  const triggerRefObj = useRef<HTMLElement | null>(triggerEl);
+  triggerRefObj.current = triggerEl;
 
   const eligible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -915,11 +946,17 @@ export function DrawingBackdropDialog({
   }, [attachments, query]);
 
   return (
-    <div
-      className="m10a-popover m10a-popover--end ink-backdrop-dialog"
-      role="dialog"
+    <Popover
+      open
+      onClose={onClose}
+      anchor={triggerEl ? { element: triggerEl } : { x: 16, y: 80 }}
+      triggerRef={triggerRefObj}
+      returnFocusTo={triggerEl}
+      placement="bottom-end"
+      look="m10a"
+      className="ink-backdrop-dialog"
       aria-label={t('drawingBackdropTitle')}
-      data-testid="drawing-backdrop-dialog"
+      testId="drawing-backdrop-dialog"
     >
       <input
         type="search"
@@ -1014,7 +1051,7 @@ export function DrawingBackdropDialog({
           {t('close')}
         </Button>
       </div>
-    </div>
+    </Popover>
   );
 }
 
@@ -1132,7 +1169,10 @@ export function InkPaperButton({
       aria-expanded={active}
       title={t('drawingPaperBtn')}
       data-testid="drawing-paper-btn"
-      onClick={onClick}
+      onClick={(e) => {
+        lastPaperButtonEl = e.currentTarget;
+        onClick();
+      }}
     >
       <Grid3x3 size={15} aria-hidden="true" />
     </button>
@@ -1158,7 +1198,10 @@ export function InkBackdropButton({
       aria-pressed={hasBackdrop}
       title={t('drawingBackdropBtn')}
       data-testid="drawing-backdrop-btn"
-      onClick={onClick}
+      onClick={(e) => {
+        lastBackdropButtonEl = e.currentTarget;
+        onClick();
+      }}
     >
       <ImageIcon size={15} aria-hidden="true" />
     </button>

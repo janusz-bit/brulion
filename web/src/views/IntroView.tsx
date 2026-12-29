@@ -22,8 +22,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
-import { Badge, Button, Chip, Kbd, SegmentedControl } from '@/components';
-import { useFocusReturn } from '@/components/overlay/useFocusReturn';
+import { Badge, Button, Chip, Kbd, Modal, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   getAndroidPermissions,
@@ -39,8 +38,7 @@ import {
   type ThemeMode,
   type UiLanguage,
 } from '@/rpc';
-import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
-import { useOverlay } from '@/shell/overlayStack';
+import { BACK_PRIORITY } from '@/shell/androidBack';
 import { fieldFocusWanted } from '@/shell/useViewport';
 import { useAppStore } from '@/store/appStore';
 import { cancelJournalTodayFocus, requestJournalTodayFocus } from './JournalView';
@@ -362,21 +360,7 @@ export function IntroView() {
     }
   }, [introRerun, setIntroOpen, stepIndex]);
 
-  useAndroidBackHandler(introOpen, BACK_PRIORITY.MODAL + 5, () => {
-    if (stepIndex > 0) {
-      setStepIndex((i) => i - 1);
-    } else if (introRerun) {
-      setIntroOpen(false);
-    }
-  });
-
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  useFocusReturn(introOpen && introRerun, dialogRef);
-
-  useOverlay(introOpen, {
-    blocking: true,
-    onEscape: introRerun ? handleClose : undefined,
-  });
 
   useEffect(() => {
     if (!introOpen) return;
@@ -611,14 +595,27 @@ export function IntroView() {
         : t('introChooseNotebook');
 
   return (
-    <div
-      ref={dialogRef}
+    <Modal
+      open={introOpen}
+      onClose={handleClose}
+      onEscape={() => !introRerun}
+      onBack={() => {
+        if (stepIndex > 0) {
+          setStepIndex((i) => i - 1);
+        } else if (introRerun) {
+          setIntroOpen(false);
+        }
+        return true;
+      }}
+      dismissOnBackdrop={false}
+      backPriority={BACK_PRIORITY.MODAL + 5}
+      initialFocus="none"
+      bare
       className="intro"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="intro-title"
-      data-testid="intro-view"
-      data-step={stepId}
+      ariaLabelledBy="intro-title"
+      testId="intro-view"
+      dialogData={{ 'data-step': stepId }}
+      dialogRef={dialogRef}
     >
       <div className="intro__column">
         <div className="intro__card">
@@ -1358,6 +1355,6 @@ export function IntroView() {
           </span>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

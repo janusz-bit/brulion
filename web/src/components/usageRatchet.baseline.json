@@ -693,7 +693,7 @@
     },
     "views/AcpAgentsManagerModal.tsx": {
       "buttons": 0,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 0,
@@ -703,7 +703,7 @@
     },
     "views/AcpDelegateModal.tsx": {
       "buttons": 3,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 0,
@@ -743,7 +743,7 @@
     },
     "views/AllPagesView.tsx": {
       "buttons": 4,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 1,
       "switches": 0,
@@ -753,7 +753,7 @@
     },
     "views/AttachmentsView.tsx": {
       "buttons": 7,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 0,
@@ -773,7 +773,7 @@
     },
     "views/BasesMapView.tsx": {
       "buttons": 8,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 0,
@@ -783,7 +783,7 @@
     },
     "views/BasesView.tsx": {
       "buttons": 36,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 0,
@@ -813,7 +813,7 @@
     },
     "views/CalendarEventDialog.tsx": {
       "buttons": 4,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 1,
@@ -863,7 +863,7 @@
     },
     "views/ChatRichCards.tsx": {
       "buttons": 3,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 0,
@@ -1003,7 +1003,7 @@
     },
     "views/HabitsView.tsx": {
       "buttons": 11,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 0,
@@ -1023,7 +1023,7 @@
     },
     "views/IntroView.tsx": {
       "buttons": 9,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 4,
@@ -1173,7 +1173,7 @@
     },
     "views/SettingsCalDavCard.tsx": {
       "buttons": 3,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 2,
@@ -1293,7 +1293,7 @@
     },
     "views/SettingsView.tsx": {
       "buttons": 14,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 8,
@@ -1303,7 +1303,7 @@
     },
     "views/StartView.tsx": {
       "buttons": 5,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 1,
       "switches": 0,
@@ -1393,7 +1393,7 @@
     },
     "views/m10a/code/CodeModals.tsx": {
       "buttons": 37,
-      "dialogs": 3,
+      "dialogs": 0,
       "menus": 5,
       "listboxes": 1,
       "switches": 0,
@@ -1403,7 +1403,7 @@
     },
     "views/m10a/code/CodeTerminalPanel.tsx": {
       "buttons": 9,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 0,
@@ -1423,7 +1423,7 @@
     },
     "views/m10a/ink/InkControls.tsx": {
       "buttons": 25,
-      "dialogs": 2,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 0,
@@ -1433,7 +1433,7 @@
     },
     "views/m10a/pdf/PdfViewer.tsx": {
       "buttons": 20,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 0,

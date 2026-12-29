@@ -39,7 +39,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Button, Chip } from '@/components';
+import { Button, Chip, Popover } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   diagLogEvent,
@@ -548,27 +548,7 @@ export function BaseBlockRenderer({
   const [columnsFilter, setColumnsFilter] = useState('');
   const [hiddenColumns, setHiddenColumns] = useState<Set<string>>(() => new Set());
   const columnsToolsRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!columnsOpen) return;
-    const onPointerDown = (event: MouseEvent) => {
-      if (columnsToolsRef.current && !columnsToolsRef.current.contains(event.target as Node)) {
-        setColumnsOpen(false);
-      }
-    };
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setColumnsOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [columnsOpen]);
+  const columnsBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const localizeColumnLabel = useCallback(
     (col: RichBaseBlock['columns'][number]): string => {
@@ -1667,9 +1647,6 @@ export function BaseBlockRenderer({
     if (cursorPos) placeGridCursor(cursorPos);
   };
 
-  useAndroidBackHandler(columnsOpen, BACK_PRIORITY.POPOVER, () => {
-    setColumnsOpen(false);
-  });
   useAndroidBackHandler(editingCell !== null, BACK_PRIORITY.POPOVER, () => {
     finishCellEdit(false);
   });
@@ -2250,6 +2227,7 @@ export function BaseBlockRenderer({
 
         <div ref={columnsToolsRef} className="bv-tools">
           <button
+            ref={columnsBtnRef}
             type="button"
             className="rbv-icon-btn"
             data-testid="base-columns-btn"
@@ -2281,66 +2259,69 @@ export function BaseBlockRenderer({
               : tp('baseViewRowCount', block.total)}
           </span>
 
-          {columnsOpen ? (
-            <div
-              className="rbv-popover eo-popover bv-columns"
-              role="dialog"
-              aria-label={t('baseViewColumns')}
-              data-testid="base-columns-popover"
-            >
-              <input
-                type="search"
-                className="b-field"
-                placeholder={t('baseViewColumnsSearch')}
-                aria-label={t('baseViewColumnsSearch')}
-                value={columnsFilter}
-                onChange={(e) => setColumnsFilter(e.target.value)}
-              />
-              <div className="bv-columns__list">
-                {filteredPickerColumns.map((col, idx) => {
-                  const visible = !hiddenColumns.has(col.id);
-                  const colLabel = localizeColumnLabel(col);
-                  return (
-                    <label key={col.id} className="bv-columns__row">
-                      <input
-                        type="checkbox"
-                        checked={visible}
-                        disabled={idx === 0 && !columnsFilter.trim()}
-                        data-testid={`base-column-toggle-${col.id}`}
-                        onChange={(e) => {
-                          const next = new Set(hiddenColumns);
-                          if (e.target.checked) next.delete(col.id);
-                          else next.add(col.id);
-                          setHiddenColumns(next);
-                        }}
-                      />
-                      <span>{colLabel}</span>
-                    </label>
-                  );
-                })}
-              </div>
-              <div className="bv-columns__foot">
-                <button
-                  type="button"
-                  className="b-btn b-btn--ghost b-btn--sm"
-                  data-testid="base-columns-show-all"
-                  onClick={() => setHiddenColumns(new Set())}
-                >
-                  {t('baseViewColumnsShowAll')}
-                </button>
-                <button
-                  type="button"
-                  className="b-btn b-btn--ghost b-btn--sm"
-                  data-testid="base-columns-hide-all"
-                  onClick={() =>
-                    setHiddenColumns(new Set(block.columns.slice(1).map((c) => c.id)))
-                  }
-                >
-                  {t('baseViewColumnsHideAll')}
-                </button>
-              </div>
+          <Popover
+            open={columnsOpen}
+            onClose={() => setColumnsOpen(false)}
+            anchor={{ ref: columnsBtnRef }}
+            triggerRef={columnsBtnRef}
+            placement="bottom-end"
+            look="editor"
+            className="rbv-popover bv-columns"
+            aria-label={t('baseViewColumns')}
+            testId="base-columns-popover"
+          >
+            <input
+              type="search"
+              className="b-field"
+              placeholder={t('baseViewColumnsSearch')}
+              aria-label={t('baseViewColumnsSearch')}
+              value={columnsFilter}
+              onChange={(e) => setColumnsFilter(e.target.value)}
+            />
+            <div className="bv-columns__list">
+              {filteredPickerColumns.map((col, idx) => {
+                const visible = !hiddenColumns.has(col.id);
+                const colLabel = localizeColumnLabel(col);
+                return (
+                  <label key={col.id} className="bv-columns__row">
+                    <input
+                      type="checkbox"
+                      checked={visible}
+                      disabled={idx === 0 && !columnsFilter.trim()}
+                      data-testid={`base-column-toggle-${col.id}`}
+                      onChange={(e) => {
+                        const next = new Set(hiddenColumns);
+                        if (e.target.checked) next.delete(col.id);
+                        else next.add(col.id);
+                        setHiddenColumns(next);
+                      }}
+                    />
+                    <span>{colLabel}</span>
+                  </label>
+                );
+              })}
             </div>
-          ) : null}
+            <div className="bv-columns__foot">
+              <button
+                type="button"
+                className="b-btn b-btn--ghost b-btn--sm"
+                data-testid="base-columns-show-all"
+                onClick={() => setHiddenColumns(new Set())}
+              >
+                {t('baseViewColumnsShowAll')}
+              </button>
+              <button
+                type="button"
+                className="b-btn b-btn--ghost b-btn--sm"
+                data-testid="base-columns-hide-all"
+                onClick={() =>
+                  setHiddenColumns(new Set(block.columns.slice(1).map((c) => c.id)))
+                }
+              >
+                {t('baseViewColumnsHideAll')}
+              </button>
+            </div>
+          </Popover>
         </div>
       </div>
 

@@ -7526,11 +7526,21 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     </div>
                     {confirming ? (
                       <div
-                        className="vault-delete-confirm"
-                        data-testid="settings-vault-delete-confirm"
-                        role="alertdialog"
-                        aria-label={t('vaultSwitcherDeleteConfirmTitle', { name: vault.name })}
+                        role="presentation"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setConfirmDeleteVaultPath(null);
+                          }
+                        }}
                       >
+                        <div
+                          className="vault-delete-confirm"
+                          data-testid="settings-vault-delete-confirm"
+                          role="group"
+                          aria-label={t('vaultSwitcherDeleteConfirmTitle', { name: vault.name })}
+                        >
                         <div className="vault-delete-confirm__title">
                           {t('vaultSwitcherDeleteConfirmTitle', { name: vault.name })}
                         </div>
@@ -7579,6 +7589,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                           >
                             {t('cancel')}
                           </Button>
+                        </div>
                         </div>
                       </div>
                     ) : null}

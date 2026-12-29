@@ -30,7 +30,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
-import { Button, Menu, SegmentedControl, Spinner, type MenuEntry } from '@/components';
+import { Button, Menu, Popover, SegmentedControl, Spinner, type MenuEntry, type PopoverAnchor } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   isTauriRuntime,
@@ -564,7 +564,6 @@ export function PdfViewer({
   useAndroidBackHandler(selectionDraft !== null, BACK_PRIORITY.POPOVER, () => {
     setSelectionDraft(null);
   });
-  useAndroidBackHandler(noteDraft !== null, BACK_PRIORITY.POPOVER, dismissNoteDraft);
   useAndroidBackHandler(searchOpen, BACK_PRIORITY.MODAL + 5, closeSearch);
   useAndroidBackHandler(railOpen && isOverlayRail, BACK_PRIORITY.MODAL, () => {
     setRailOpen(false);
@@ -1046,6 +1045,21 @@ export function PdfViewer({
         return t('pdfColorPink');
     }
   };
+
+  const noteAnchor = useMemo<PopoverAnchor | null>(() => {
+    if (!noteDraft) return null;
+    const pageEl = scrollRef.current?.querySelector<HTMLElement>(
+      `[data-testid="pdf-page-${noteDraft.page}"]`,
+    );
+    if (pageEl) {
+      const r = pageEl.getBoundingClientRect();
+      return {
+        x: r.left + noteDraft.anchor.x * (r.width || 0),
+        y: r.top + noteDraft.anchor.y * (r.height || 0),
+      };
+    }
+    return { x: 24, y: 120 };
+  }, [noteDraft]);
 
   return (
     <div
@@ -1555,75 +1569,79 @@ export function PdfViewer({
             </div>
           ) : null}
 
-          {noteDraft ? (
-            <div
-              className="m10a-popover pdfv-notecard"
-              role="dialog"
-              aria-label={t('pdfToolNote')}
-              data-testid="pdf-note-card"
-            >
-              {noteDraftRestored && !noteDraft.id && noteDraft.text.trim().length > 0 ? (
-                <div className="capture__draft-bar" data-testid="pdf-note-draft-restored">
-                  <span>{t('captureDraftRestored')}</span>
+          <Popover
+            open={Boolean(noteDraft)}
+            onClose={dismissNoteDraft}
+            anchor={noteAnchor}
+            closeOnScroll={false}
+            look="m10a"
+            className="pdfv-notecard"
+            aria-label={t('pdfToolNote')}
+            testId="pdf-note-card"
+          >
+            {noteDraft ? (
+              <>
+                {noteDraftRestored && !noteDraft.id && noteDraft.text.trim().length > 0 ? (
+                  <div className="capture__draft-bar" data-testid="pdf-note-draft-restored">
+                    <span>{t('captureDraftRestored')}</span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-testid="pdf-note-draft-clear"
+                      onClick={() => {
+                        removePdfNoteCardDraftAt(vaultPath, filePath, noteDraft);
+                        setNoteDraftRestored(false);
+                        setNoteDraft({ ...noteDraft, text: '' });
+                      }}
+                    >
+                      {t('captureDraftClear')}
+                    </Button>
+                  </div>
+                ) : null}
+                <textarea
+                  className="b-input pdfv-notecard__text"
+                  rows={3}
+                  value={noteDraft.text}
+                  placeholder={t('pdfNotePlaceholder')}
+                  data-testid="pdf-note-text"
+                  onChange={(e) => {
+                    const next = { ...noteDraft, text: e.target.value };
+                    setNoteDraft(next);
+                    if (!next.id) {
+                      upsertPdfNoteCardDraft(vaultPath, filePath, { ...next, open: true });
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                      e.preventDefault();
+                      handleSaveNoteCard();
+                    }
+                  }}
+                />
+                <div className="pdfv-notecard__actions">
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="danger"
                     size="sm"
-                    data-testid="pdf-note-draft-clear"
-                    onClick={() => {
-                      removePdfNoteCardDraftAt(vaultPath, filePath, noteDraft);
-                      setNoteDraftRestored(false);
-                      setNoteDraft({ ...noteDraft, text: '' });
-                    }}
+                    data-testid="pdf-note-delete-btn"
+                    onClick={handleDeleteNoteCard}
                   >
-                    {t('captureDraftClear')}
+                    {t('pdfNoteDelete')}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="pdf-note-save-btn"
+                    onClick={handleSaveNoteCard}
+                  >
+                    {t('pdfNoteSave')}
                   </Button>
                 </div>
-              ) : null}
-              <textarea
-                className="b-input pdfv-notecard__text"
-                rows={3}
-                value={noteDraft.text}
-                placeholder={t('pdfNotePlaceholder')}
-                data-testid="pdf-note-text"
-                onChange={(e) => {
-                  const next = { ...noteDraft, text: e.target.value };
-                  setNoteDraft(next);
-                  if (!next.id) {
-                    upsertPdfNoteCardDraft(vaultPath, filePath, { ...next, open: true });
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                    e.preventDefault();
-                    handleSaveNoteCard();
-                  } else if (e.key === 'Escape') {
-                    dismissNoteDraft();
-                  }
-                }}
-              />
-              <div className="pdfv-notecard__actions">
-                <Button
-                  type="button"
-                  variant="danger"
-                  size="sm"
-                  data-testid="pdf-note-delete-btn"
-                  onClick={handleDeleteNoteCard}
-                >
-                  {t('pdfNoteDelete')}
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  data-testid="pdf-note-save-btn"
-                  onClick={handleSaveNoteCard}
-                >
-                  {t('pdfNoteSave')}
-                </Button>
-              </div>
-            </div>
-          ) : null}
+              </>
+            ) : null}
+          </Popover>
         </div>
       </div>
 
