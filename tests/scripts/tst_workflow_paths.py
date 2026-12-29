@@ -9,8 +9,8 @@ change to a core crate (a dependency that does not build for wasm32, a stale `sr
 would merge green on rust.yml and tauri.yml and break the browser build on main. Checked here:
 
   * every local crate reachable from `src-wasm` (from `cargo metadata`'s resolve graph) and the
-    `rust/` workspace's Cargo.toml / Cargo.lock start wasm-shell.yml (push and pull_request),
-    web-e2e.yml (push to main and pull_request) and wasm-pages.yml (pull_request);
+    `rust/` workspace's Cargo.toml / Cargo.lock start wasm-shell.yml (push and pull_request) and
+    web-e2e.yml (push to main and pull_request, calling wasm-pages.yml without duplicating it);
   * web-e2e.yml also starts on its own test harness (tests/web/lib/**, tests/web/package*.json,
     scripts/web-test.sh, scripts/wasm-web-pack.sh) and on wasm-pages.yml, which it calls;
   * clipper.yml (push and pull_request) starts on every local crate brulion-clipper reaches, on
@@ -301,8 +301,23 @@ expect("web-e2e.yml builds the bundle with wasm-pages.yml", any(
     job.get("uses") == "./.github/workflows/wasm-pages.yml" for job in e2e["jobs"].values()
 ))
 
-# --- wasm-pages.yml: the bundle itself ---------------------------------------------------------------
-check("wasm-pages.yml", ["pull_request"], paths + ["scripts/wasm-web-pack.sh", ".github/workflows/wasm-pages.yml"])
+# --- wasm-pages.yml: called by web-e2e.yml on pull requests (no duplicate standalone PR run) ---------
+wasm_pages = load("wasm-pages.yml")
+expect(
+    "wasm-pages.yml has no standalone pull_request trigger (web-e2e.yml already calls it on PRs)",
+    "pull_request" not in (wasm_pages["on"] if isinstance(wasm_pages["on"], dict) else {}),
+)
+check(
+    "web-e2e.yml",
+    ["pull_request"],
+    paths
+    + [
+        "scripts/wasm-web-pack.sh",
+        ".github/workflows/wasm-pages.yml",
+        "web/scripts/wasm-verify.mjs",
+        "web/src/rpc/wasmAutoBoot.ts",
+    ],
+)
 
 # --- crates of the rust/ workspace a test runs ------------------------------------------------------
 RUST = metadata("rust/Cargo.toml")

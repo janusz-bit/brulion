@@ -6,8 +6,9 @@
 name: Nix Lockfile Drift
 
 on:
+  # A branch is tested by its pull request; a push trigger for it would run everything twice.
   push:
-    branches-ignore: [release]
+    branches: [main]
     paths:
       - web/package-lock.json
       - nix/packages/tauri-npm-deps.nix
