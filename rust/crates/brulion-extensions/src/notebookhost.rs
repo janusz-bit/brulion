@@ -35,7 +35,7 @@ use brulion_markdown::{
     status_from_checkbox,
 };
 use brulion_notebook::{
-    EncryptedDay, ResolvedStatus, append_block, create_page, day_note, dialect_config,
+    EncryptedDay, ResolvedStatus, append_block, create_planned_page, day_note, dialect_config,
     ensure_journal, format_line_ref, new_journal_text, new_page_text, parse_item_ref, planned_page,
     resolve, resolve_encrypted_page_link, vault_config_json,
 };
@@ -1239,71 +1239,67 @@ impl Host for NotebookHost {
                 return Err(encrypted_err(&enc));
             }
             let planned = planned_page(&mut self.vault.borrow_mut(), page, None);
-            if planned.existing && is_encrypted_note_path(&planned.path) {
-                return Err(encrypted_err(&planned.path));
-            }
-        }
-        if path.is_empty() && self.options.dry_run {
-            let planned = planned_page(&mut self.vault.borrow_mut(), page, None);
             if planned.path.is_empty() {
                 return Err(cannot());
             }
             if planned.existing && is_encrypted_note_path(&planned.path) {
                 return Err(encrypted_err(&planned.path));
             }
-            if !planned.existing {
-                self.writes += 1;
-                let after = new_page_text(&self.vault.borrow(), &planned.path, None, content);
-                self.dry_writes.push(DryWrite {
-                    path: planned.path.clone(),
-                    before: String::new(),
-                    after,
-                    existed: false,
-                });
-                self.dry_pages
-                    .insert(fold_key(page.trim()), planned.path.clone());
-                if let Some(f) = self.on_written.as_mut() {
-                    f(extension, &planned.path);
+            if self.options.dry_run {
+                if !planned.existing {
+                    self.writes += 1;
+                    let after = new_page_text(&self.vault.borrow(), &planned.path, None, content);
+                    self.dry_writes.push(DryWrite {
+                        path: planned.path.clone(),
+                        before: String::new(),
+                        after,
+                        existed: false,
+                    });
+                    self.dry_pages
+                        .insert(fold_key(page.trim()), planned.path.clone());
+                    if let Some(f) = self.on_written.as_mut() {
+                        f(extension, &planned.path);
+                    }
+                    return Ok(());
                 }
-                return Ok(());
-            }
-            path = planned.path;
-        }
-        if path.is_empty() {
-            self.may_write(extension, content.len())?;
-            let created = create_page(
-                &mut self.vault.borrow_mut(),
-                page,
-                None,
-                None,
-                content,
-                ChangeSource::User,
-            );
-            if created.path.is_empty() {
-                return Err(cannot());
-            }
-            if created.existing && is_encrypted_note_path(&created.path) {
-                return Err(encrypted_err(&created.path));
-            }
-            if !created.existing {
-                self.writes += 1;
-                if self.options.update_index {
-                    let text = self
-                        .vault
-                        .borrow_mut()
-                        .read_text(&created.path)
-                        .unwrap_or_default();
-                    self.index.borrow_mut().update(&created.path, &text);
+                path = planned.path;
+            } else if planned.existing {
+                path = planned.path;
+            } else {
+                self.may_write(extension, content.len())?;
+                let created = create_planned_page(
+                    &mut self.vault.borrow_mut(),
+                    planned,
+                    None,
+                    content,
+                    ChangeSource::User,
+                );
+                if created.path.is_empty() {
+                    return Err(cannot());
                 }
-                if let Some(f) = self.on_made.as_mut() {
-                    f(extension, &created.path);
+                if created.existing && is_encrypted_note_path(&created.path) {
+                    return Err(encrypted_err(&created.path));
                 }
-                if let Some(f) = self.on_written.as_mut() {
-                    f(extension, &created.path);
+                if !created.existing {
+                    self.writes += 1;
+                    if self.options.update_index {
+                        let text = self
+                            .vault
+                            .borrow_mut()
+                            .read_text(&created.path)
+                            .unwrap_or_default();
+                        self.index.borrow_mut().update(&created.path, &text);
+                    }
+                    if let Some(f) = self.on_made.as_mut() {
+                        f(extension, &created.path);
+                    }
+                    if let Some(f) = self.on_written.as_mut() {
+                        f(extension, &created.path);
+                    }
+                    return Ok(());
                 }
-                return Ok(());
+                path = created.path;
             }
-            path = created.path;
         }
         if is_encrypted_note_path(&path) {
             return Err(encrypted_err(&path));

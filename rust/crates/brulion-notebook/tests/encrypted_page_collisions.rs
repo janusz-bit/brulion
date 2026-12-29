@@ -5,9 +5,11 @@
 
 mod common;
 
+use std::time::{Duration, Instant};
+
 use brulion_notebook::pages::{
     PathProblemKind, build_index, create_page, move_path, planned_page, relocation_problem,
-    rename_page,
+    rename_page, resolve_encrypted_page_link,
 };
 use brulion_vault::ChangeSource;
 use common::{Env, Fixture};
@@ -224,5 +226,56 @@ fn rename_and_move_refuse_colliding_onto_encrypted_note() {
         assert!(!f.exists_behind(forbidden));
         assert!(f.exists_behind(source));
         assert_eq!(f.read_str(encrypted), CIPHER);
+    }
+}
+
+#[test]
+fn creating_many_plain_pages_in_crowded_folder_stays_fast_and_catches_untracked_encrypted_collisions()
+ {
+    let seed: Vec<(String, &'static str)> = (0..400)
+        .map(|i| (format!("Żółw {i}.md"), "- z synchronizacji\n"))
+        .collect();
+    let seed_refs: Vec<(&str, &str)> = seed.iter().map(|(p, c)| (p.as_str(), *c)).collect();
+    let mut f = Fixture::open(&seed_refs);
+
+    let start = Instant::now();
+    for i in 0..120 {
+        let title = format!("Karta Żółw {i}");
+        let created = create_page(&mut f.vault, &title, Some(""), None, "- ą\n", USER);
+        assert!(!created.existing, "{title}: {created:?}");
+        assert_eq!(created.path, format!("Karta Żółw {i}.md"));
+    }
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "creating 120 plain pages in a 400-page folder took too long: {elapsed:?}"
+    );
+
+    // Drop untracked NFD `.mdenc` and legacy `.md.encrypted` files behind the vault's back into
+    // the now 520-file directory; collision checks must still catch both without creating plain
+    // `.md` siblings.
+    let nfd_enc = "Z\u{0307}o\u{0301}\u{0142}w tajny.mdenc";
+    let legacy_enc = "Sekret.md.encrypted";
+    f.write_behind(nfd_enc, CIPHER.as_bytes());
+    f.write_behind(legacy_enc, CIPHER.as_bytes());
+
+    for (title, expected, forbidden, raw_disk) in [
+        ("Żółw tajny", "Żółw tajny.mdenc", "Żółw tajny.md", nfd_enc),
+        ("Sekret", "Sekret.md.encrypted", "Sekret.md", legacy_enc),
+    ] {
+        assert_eq!(
+            resolve_encrypted_page_link(&mut f.vault, title, "").as_deref(),
+            Some(expected),
+            "{title}: resolve_encrypted_page_link must find untracked encrypted file"
+        );
+        let planned = planned_page(&mut f.vault, title, Some(""));
+        assert!(planned.existing, "{title}: {planned:?}");
+        assert_eq!(planned.path, expected);
+
+        let created = create_page(&mut f.vault, title, Some(""), None, "- jawny\n", USER);
+        assert!(created.existing, "{title}: {created:?}");
+        assert_eq!(created.path, expected);
+        assert!(!f.exists_behind(forbidden));
+        assert_eq!(f.read_str(raw_disk), CIPHER);
     }
 }

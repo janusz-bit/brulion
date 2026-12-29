@@ -326,15 +326,13 @@ pub fn encrypted_page_at(vault: &mut Vault, plain_path: &str) -> Option<VaultPat
     let wanted_stem = paths::strip_markdown_extension(&plain);
     let wanted_folder = paths::dirname(&plain);
     let matches_wanted = |candidate: &str| {
-        !paths::is_ignored(candidate)
-            && encrypted_note_stem(candidate)
-                .is_some_and(|stem| eq_ignore_case(&nfc(stem), wanted_stem))
+        encrypted_note_stem(candidate).is_some_and(|stem| eq_ignore_case(&nfc(stem), wanted_stem))
+            && !paths::is_ignored(candidate)
     };
-    let listed = vault.files_where(|f| !f.is_dir && matches_wanted(&f.path));
-    let mut found: Vec<VaultPath> = listed.into_iter().map(|f| f.path).collect();
+    let mut found = vault.encrypted_file_paths(matches_wanted);
     found.retain(|path| on_disk(vault, path));
     if found.is_empty() {
-        found = vault.files_on_disk(wanted_folder, matches_wanted);
+        found = vault.encrypted_files_on_disk(wanted_folder, matches_wanted);
     }
     found.sort_by(|a, b| {
         encrypted_candidate_rank(a, wanted_stem).cmp(&encrypted_candidate_rank(b, wanted_stem))
@@ -386,11 +384,8 @@ pub fn resolve_encrypted_page_link(
     // Gather listed encrypted notes still on disk, plus a direct disk check of the target,
     // relative, newPages, journals, and root folders so newly-arrived or NFD files are found too.
     let mut candidates: Vec<VaultPath> = vault
-        .files_where(|f| {
-            !f.is_dir && !paths::is_ignored(&f.path) && is_encrypted_note_path(&f.path)
-        })
+        .encrypted_file_paths(|p| !paths::is_ignored(p))
         .into_iter()
-        .map(|f| f.path)
         .filter(|p| on_disk(vault, p))
         .collect();
     let mut folders_to_probe: Vec<String> = Vec::new();
@@ -408,13 +403,10 @@ pub fn resolve_encrypted_page_link(
     push_folder(&vault.config().new_pages_folder.clone());
     push_folder(&vault.config().journals_folder.clone());
     push_folder("");
-    for folder in &folders_to_probe {
-        for disk_path in vault.files_on_disk(folder, |p| {
-            !paths::is_ignored(p) && is_encrypted_note_path(p)
-        }) {
-            if !candidates.contains(&disk_path) {
-                candidates.push(disk_path);
-            }
+    let folder_refs: Vec<&str> = folders_to_probe.iter().map(String::as_str).collect();
+    for disk_path in vault.encrypted_files_on_disk_in(&folder_refs, |p| !paths::is_ignored(p)) {
+        if !candidates.contains(&disk_path) {
+            candidates.push(disk_path);
         }
     }
 
@@ -553,6 +545,33 @@ pub fn new_page_text(vault: &Vault, path: &str, mode: Option<NoteMode>, content:
     )
 }
 
+/// Finish creating a page already planned by [`planned_page`]. Skips [`next_free_page_path`]
+/// when `out.wanted` (with existing folder casing) does not collide with a plain file, since
+/// [`planned_page`] already ruled out encrypted collisions for `out.wanted`.
+pub fn create_planned_page(
+    vault: &mut Vault,
+    mut out: CreatedPage,
+    mode: Option<NoteMode>,
+    content: &str,
+    source: ChangeSource,
+) -> CreatedPage {
+    if out.path.is_empty() || out.existing {
+        return out;
+    }
+    let base = vault.existing_case(&out.wanted);
+    let target = if !vault.exists(&base) && !on_disk(vault, &base) {
+        base
+    } else {
+        next_free_page_path(vault, &out.wanted)
+    };
+    let text = new_page_text(vault, &target, mode, content);
+    out.path = vault.create(&target, &text, source);
+    if out.path.is_empty() {
+        out.problem = problem(PathProblemKind::Failed, "", vault.error_string());
+    }
+    out
+}
+
 /// Create a page `title` ("Projekty/Dom" creates folders) in `folder` (`None`: the vault's
 /// newPagesFolder; `Some("")` the root) with `content`. `mode`, when given, is written as the
 /// frontmatter key `brulion:` only when the page would not get that mode anyway. A page differing
@@ -565,17 +584,8 @@ pub fn create_page(
     content: &str,
     source: ChangeSource,
 ) -> CreatedPage {
-    let mut out = planned_page(vault, title, folder);
-    if out.path.is_empty() || out.existing {
-        return out;
-    }
-    let target = next_free_page_path(vault, &out.wanted);
-    let text = new_page_text(vault, &target, mode, content);
-    out.path = vault.create(&target, &text, source);
-    if out.path.is_empty() {
-        out.problem = problem(PathProblemKind::Failed, "", vault.error_string());
-    }
-    out
+    let out = planned_page(vault, title, folder);
+    create_planned_page(vault, out, mode, content, source)
 }
 
 /// What [`create_folder`] did.

@@ -5,7 +5,10 @@
 
 mod common;
 
-use common::nb::{Nb, nov_14, options_at};
+use std::time::{Duration, Instant};
+
+use brulion_extensions::Limits;
+use common::nb::{Nb, ROOT, nov_14, options_at};
 
 const CIPHER: &str = r#"{"version":"3.0","hint":"tajne","encodedData":"QUJD"}"#;
 
@@ -71,5 +74,68 @@ fn extension_write_and_append_refuse_encrypted_notes_without_creating_plain_sibl
                 "dry_run={dry_run} {encrypted}: dry_writes must stay empty"
             );
         }
+    }
+}
+
+#[test]
+fn extension_write_of_many_new_pages_in_crowded_folder_completes_quickly_and_still_refuses_encrypted_collisions()
+ {
+    let seed: Vec<(String, &'static str)> = (0..320)
+        .map(|i| (format!("Żółw {i}.md"), "- z synchronizacji\n"))
+        .collect();
+    let seed_refs: Vec<(&str, &str)> = seed.iter().map(|(p, c)| (p.as_str(), *c)).collect();
+    let nb = Nb::open(&seed_refs, options_at(nov_14(), false));
+    nb.engine.set_limits(Limits {
+        timeout_ms: 2500,
+        memory_bytes: 64 << 20,
+    });
+    nb.load_writer("t");
+
+    let start = Instant::now();
+    let res = nb.run(
+        r#"
+        for i = 1, 120 do
+            brulion.write("Karta Żółw " .. tostring(i) .. ".md", "- ą\n")
+        end
+        "#,
+    );
+    let elapsed = start.elapsed();
+    assert!(
+        res.ok(),
+        "writing 120 plain pages in a 320-page folder failed after {elapsed:?}: {}",
+        res.error
+    );
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "writing 120 plain pages in a 320-page folder took too long: {elapsed:?}"
+    );
+    assert_eq!(nb.on_disk("Karta Żółw 120.md"), "- ą\n");
+
+    // Untracked NFD `.mdenc` and legacy `.encrypted` arriving behind the vault's back in the
+    // crowded folder must still be detected and refused by `brulion.write`.
+    let nfd_enc = "Z\u{0307}o\u{0301}\u{0142}w tajny.mdenc";
+    let legacy_enc = "Hasło.encrypted";
+    assert!(
+        nb.fs
+            .write_file(&format!("{ROOT}/{nfd_enc}"), CIPHER.as_bytes(), None)
+    );
+    assert!(
+        nb.fs
+            .write_file(&format!("{ROOT}/{legacy_enc}"), CIPHER.as_bytes(), None)
+    );
+
+    for (page_arg, forbidden, raw_disk) in [
+        ("Żółw tajny", "Żółw tajny.md", nfd_enc),
+        ("Hasło", "Hasło.md", legacy_enc),
+    ] {
+        let code = format!(r#"brulion.write("{page_arg}", "- jawny\n")"#);
+        let err = nb.run_error(&code);
+        assert!(
+            err.error.contains("encrypted"),
+            "{page_arg}: expected encrypted refusal, got: {}",
+            err.error
+        );
+        assert_eq!(nb.on_disk(forbidden), "<missing>");
+        assert_eq!(nb.on_disk(raw_disk), CIPHER);
     }
 }

@@ -7,8 +7,7 @@ use std::collections::HashSet;
 use brulion_dates::{Now, QtLocale, UiLocale};
 use brulion_markdown::templates::{TemplateVars, apply_template};
 use brulion_markdown::{
-    VaultConfig as DialectConfig, is_encrypted_note_path, journal_date_from_path,
-    journal_path_for_date,
+    VaultConfig as DialectConfig, journal_date_from_path, journal_path_for_date,
 };
 use brulion_text::{Line, detect_eol, join_lines, split_lines};
 use brulion_util::paths;
@@ -106,15 +105,15 @@ fn encrypted_journal(vault: &Vault, date: Date, plain: &str) -> Option<Encrypted
     let is_of_day = |path: &str| day_of_encrypted(path, &dialect) == Some(date);
     // What a scan found, then the folders a day's file may be in as they are on the disk: a file
     // that just arrived is in no list yet, and has the name its own device gave it.
-    let listed = vault.files_where(|f| !f.is_dir && is_of_day(&f.path));
-    let mut found: Vec<VaultPath> = listed.into_iter().map(|f| f.path).collect();
+    let mut found = vault.encrypted_file_paths(is_of_day);
     found.retain(|path| on_disk(vault, path));
     if found.is_empty() {
         let folder = paths::dirname(plain);
-        found = vault.files_on_disk(folder, is_of_day);
-        if folder != config.journals_folder {
-            found.extend(vault.files_on_disk(&config.journals_folder, is_of_day));
-        }
+        found = if folder == config.journals_folder {
+            vault.encrypted_files_on_disk(folder, is_of_day)
+        } else {
+            vault.encrypted_files_on_disk_in(&[folder, &config.journals_folder], is_of_day)
+        };
     }
     // Several: the name a plain file would have, the configured folder's spelling, else the first.
     let stem = paths::strip_markdown_extension(plain);
@@ -180,9 +179,8 @@ pub struct EncryptedDays {
 impl EncryptedDays {
     pub fn new(vault: &Vault) -> Self {
         let dialect = dialect_config(vault.config());
-        let listed = vault.files_where(|f| !f.is_dir && is_encrypted_note_path(&f.path));
-        let days = listed.iter();
-        let days = days.filter_map(|f| day_of_encrypted(&f.path, &dialect));
+        let listed = vault.encrypted_file_paths(|_| true);
+        let days = listed.iter().filter_map(|p| day_of_encrypted(p, &dialect));
         let mut found = Self {
             days: days.collect(),
             folders: HashSet::new(),
@@ -198,7 +196,7 @@ impl EncryptedDays {
 
     fn read_folder(&mut self, vault: &Vault, folder: &str, dialect: &DialectConfig) {
         if self.folders.insert(folder.to_owned()) {
-            let files = vault.files_on_disk(folder, is_encrypted_note_path);
+            let files = vault.encrypted_files_on_disk(folder, |_| true);
             let days = files.iter().filter_map(|f| day_of_encrypted(f, dialect));
             self.days.extend(days);
         }
