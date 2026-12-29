@@ -46,18 +46,9 @@ on:
         type: boolean
         default: false
         required: false
-  pull_request:
-    paths:
-      - scripts/wasm-web-pack.sh
-      - .github/workflows/wasm-pages.yml
-      - src-wasm/**
-      # The rust/ crates src-wasm compiles and their workspace (tests/scripts/tst_workflow_paths.py).
-      - rust/crates/**
-      - rust/Cargo.toml
-      - rust/Cargo.lock
-      - rust/rust-toolchain.toml
-      - web/scripts/wasm-verify.mjs
-      - web/src/rpc/wasmAutoBoot.ts
+  # Pull requests are already built and smoke-tested by web-e2e.yml calling this workflow via
+  # workflow_call (tests/scripts/tst_workflow_paths.py): a standalone pull_request trigger here
+  # would build the exact same release WASM bundle twice on every PR.
 
 concurrency:
   group: wasm-pages-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}

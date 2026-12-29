@@ -111,12 +111,31 @@ def steps(doc: dict):
         yield job, job.get("steps") or []
 
 
+def branch_allowed(doc: dict, event: str, branch: str) -> bool:
+    on = doc.get("on") or {}
+    if not isinstance(on, dict) or event not in on:
+        return False
+    spec = on[event] or {}
+    if not isinstance(spec, dict):
+        return True
+    if "branches" in spec:
+        return any(glob_re(p).match(branch) for p in spec["branches"])
+    if "branches-ignore" in spec:
+        return not any(glob_re(p).match(branch) for p in spec["branches-ignore"])
+    return True
+
+
 # --- Workflows -------------------------------------------------------------------------------
 
 nix_rust = load(WORKFLOWS / "nix-rust.yml")
 for event in ("push", "pull_request"):
     for path in ("rust/Cargo.lock", "src-tauri/Cargo.lock", LOCKFILE, "nix/packages/cli-rs.nix", "flake.lock"):
         expect(f"nix-rust.yml starts on {event} for {path}", triggers(nix_rust, event, path))
+expect("nix-rust.yml push runs on main", branch_allowed(nix_rust, "push", "main"))
+expect(
+    "nix-rust.yml push does not double-trigger on feature branches (pull_request covers them)",
+    not branch_allowed(nix_rust, "push", "t3/some-feature"),
+)
 
 CHECK = re.compile(r"(^|[\s/])scripts/update-nix-npm-hash\.sh\s+--check\b", re.M)
 SELF = "tests/scripts/tst_nix_lock_drift.py"
@@ -137,6 +156,11 @@ for name, doc, job, runs, at, nix_at in checkers:
     expect(f"{name}: the same job runs {SELF}", any(SELF in r for r in runs))
     expect(f"{name}: can be started by hand (workflow_dispatch)", "workflow_dispatch" in (doc["on"] or {}))
     expect(f"{name}: the hash check job is fast (timeout-minutes <= 30)", 0 < int(job.get("timeout-minutes", 360)) <= 30)
+    expect(f"{name}: push runs on main", branch_allowed(doc, "push", "main"))
+    expect(
+        f"{name}: push does not double-trigger on feature branches (pull_request covers them)",
+        not branch_allowed(doc, "push", "t3/some-feature"),
+    )
     for event in ("push", "pull_request"):
         for path in (LOCKFILE, NPM_DEPS, SCRIPT, "flake.lock", SELF, f".github/workflows/{name}"):
             expect(f"{name} starts on {event} for {path}", triggers(doc, event, path))
