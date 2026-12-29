@@ -594,12 +594,6 @@ Reproduced live against the published `v0.58.0` release artifacts (`brulion-nati
   - **Acceptance criteria:** All rail, header, and settings icons bundle their own symbolic SVGs (or resolve strictly from verified icon names) with zero missing-icon placeholders on both GNOME/Adwaita and KDE/Breeze.
   - **Test plan:** Unit/GUI test checking `gtk_icon_theme_has_icon` for every destination, aux view, settings section, and header button against the app's bundled icon search path.
 
-- [ ] **P3: Android/Mobile — Tablet rail clips Polish labels (`Ws...`, `Tagi`), `Settings -> Reminders` injects hardcoded demo reminder, and Blood core reports stale `v0.55.0` with raw debug strings**
-  - **Scope:** `mobile/shared/src/commonMain/kotlin/io/github/januszbit/brulion/mobile/BrulionMobileApp.kt`, `BrulionSettingsViews.kt:150,175`, `BrulionMobileController.kt:991-996`, `blood/cabi/`.
-  - **Problem:** At `1024×768` in Polish, `Wszystkie strony` clips to `Ws...` and `Tagi` clips at the bottom of the tablet rail; `Settings -> Reminders` button calls `reconcileSampleReminders()` with a hardcoded `"Spotkanie w Łodzi"` demo item; `libbrulion_blood` reports `v0.55.0` inside `v0.58.0`, and Polish UI surfaces developer strings (`FLAG_SECURE=true`, `keys=0`, `delegate_rust_ffi`).
-  - **Acceptance criteria:** Tablet rail handles long Polish/German labels without clipping; Reminders reconciles real vault reminders; `libbrulion_blood` version matches release version (`0.58.0+`); end-user copy avoids raw developer flags.
-  - **Test plan:** `:shared:desktopTest` verifying non-demo reminder reconciliation, version string match against `rust/Cargo.toml`, and Tablet PL/DE screenshot layout bounds.
-
 - [ ] **P3: Linux GTK4 — `tasks.add` hardcodes `pageId: "Welcome.md"` and `on_tree_row_activated` truncates notes larger than 8192 bytes**
   - **Scope:** `blood/native-shells/linux-gtk4/src/views/views_notes.c:180`, `blood/native-shells/linux-gtk4/src/brulion_gtk_shell.c:167-170`.
   - **Problem:** Adding a task always targets `"Welcome.md"` (failing when switched to another vault or if `Welcome.md` is renamed/deleted), and reading a page copies content into a fixed `char body[8192]` buffer.
