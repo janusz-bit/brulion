@@ -3852,17 +3852,22 @@ impl AppShell {
             }
             "bookmarks.list" => {
                 let fs = Arc::clone(&self.fs);
+                let lang = self.settings.language;
                 let open = self.require_vault()?;
-                reply::<rpc_method::BookmarksList>(method, list_bookmarks(fs.as_ref(), &open.vault))
+                reply::<rpc_method::BookmarksList>(
+                    method,
+                    list_bookmarks(fs.as_ref(), &open.vault, lang)?,
+                )
             }
             "bookmarks.save" => {
                 let p: BookmarksSaveParams =
                     parse_params::<rpc_method::BookmarksSave>(method, params)?;
                 let fs = Arc::clone(&self.fs);
+                let lang = self.settings.language;
                 let open = self.require_vault()?;
                 reply::<rpc_method::BookmarksSave>(
                     method,
-                    save_bookmarks(fs.as_ref(), &open.vault, &p)?,
+                    save_bookmarks(fs.as_ref(), &open.vault, &p, lang)?,
                 )
             }
             "page.merge" => {

@@ -9176,7 +9176,38 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'bookmarks.save': {
         const p = params as RpcParams<'bookmarks.save'>;
-        mockBookmarks = p.items.map((item) => ({ ...item }));
+        if (p.baseItems) {
+          const baseIds = new Set<string>();
+          const collectIds = (items: BookmarkItemDto[]) => {
+            for (const item of items) {
+              baseIds.add(item.id);
+              if (item.items?.length) collectIds(item.items);
+            }
+          };
+          collectIds(p.baseItems);
+          const nextById = new Map(p.items.map((item) => [item.id, item]));
+          const emitted = new Set<string>();
+          const merged: BookmarkItemDto[] = [];
+          for (const d of mockBookmarks) {
+            const n = nextById.get(d.id);
+            if (n) {
+              merged.push({ ...n });
+              emitted.add(d.id);
+            } else if (!baseIds.has(d.id)) {
+              merged.push({ ...d });
+              emitted.add(d.id);
+            }
+          }
+          for (const n of p.items) {
+            if (!emitted.has(n.id) && !baseIds.has(n.id)) {
+              merged.push({ ...n });
+              emitted.add(n.id);
+            }
+          }
+          mockBookmarks = merged;
+        } else {
+          mockBookmarks = p.items.map((item) => ({ ...item }));
+        }
         return reply<'bookmarks.save'>({ items: mockBookmarks });
       }
 

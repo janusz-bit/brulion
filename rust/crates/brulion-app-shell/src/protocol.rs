@@ -6430,6 +6430,11 @@ pub struct BookmarksListResult {
 #[serde(rename_all = "camelCase")]
 pub struct BookmarksSaveParams {
     pub items: Vec<BookmarkItemDto>,
+    /// Snapshot of the bookmark list the caller last read. When provided, `bookmarks.save`
+    /// performs a 3-way merge against the live `.brulion/bookmarks.json` so externally added
+    /// bookmarks are preserved instead of overwritten.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_items: Option<Vec<BookmarkItemDto>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -1589,6 +1589,16 @@
     },
     "BookmarksSaveParams": {
       "properties": {
+        "baseItems": {
+          "description": "Snapshot of the bookmark list the caller last read. When provided, `bookmarks.save`\nperforms a 3-way merge against the live `.brulion/bookmarks.json` so externally added\nbookmarks are preserved instead of overwritten.",
+          "items": {
+            "$ref": "#/$defs/BookmarkItemDto"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "items": {
           "items": {
             "$ref": "#/$defs/BookmarkItemDto"

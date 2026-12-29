@@ -69,14 +69,28 @@ use crate::protocol::{
     UiLanguage, VaultPropertySummaryDto, WorkspaceLayoutDto, WorkspacesListResult,
     WorkspacesSaveParams,
 };
+use crate::store_file::{
+    StoreFile, StoreProblem, UnreadStore, read_store, with_newest, write_store,
+};
 use crate::study::own_habit_days_of;
 use crate::unwritten::read_utf8_for_edit;
 use crate::utf16::byte_to_utf16_offset;
 use crate::vault_ops::{ViewContext, folder_meta_for_path, format_updated_at, sync_vault_events};
 
 const MAX_SNIPPET_BYTES: usize = 512 * 1024;
+const MAX_BOOKMARKS_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_ATTACHMENT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_RESTORE_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
+
+const BOOKMARKS_FILE: StoreFile = StoreFile {
+    rel: ".brulion/bookmarks.json",
+    limit: MAX_BOOKMARKS_BYTES,
+};
+
+const OBSIDIAN_BOOKMARKS_FILE: StoreFile = StoreFile {
+    rel: ".obsidian/bookmarks.json",
+    limit: MAX_BOOKMARKS_BYTES,
+};
 
 // ---- Shared VaultFs dot-config helpers ----------------------------------------------------------
 
@@ -1135,22 +1149,56 @@ pub fn manage_vault_properties(
 
 // ---- Hierarchical Bookmarks (`.brulion/bookmarks.json` / `.obsidian/bookmarks.json`) ------------
 
-fn parse_bookmark_items(val: &JsonValue, counter: &mut usize) -> Vec<BookmarkItemDto> {
-    let Some(arr) = val.as_array() else {
-        return Vec::new();
-    };
+#[derive(Debug, Default)]
+struct LoadedBookmarks {
+    items: Vec<BookmarkItemDto>,
+    extra_root: JsonMap<String, JsonValue>,
+    extra_item_fields: HashMap<String, JsonMap<String, JsonValue>>,
+    kept_non_object_items: Vec<JsonValue>,
+}
+
+const KNOWN_BOOKMARK_KEYS: &[&str] = &[
+    "id", "kind", "type", "title", "path", "subpath", "query", "items",
+];
+
+fn stable_bookmark_id(
+    kind: &str,
+    title: &str,
+    path: Option<&str>,
+    subpath: Option<&str>,
+    query: Option<&str>,
+    seen: &mut HashMap<String, usize>,
+) -> String {
+    let fingerprint = format!(
+        "{kind}\0{title}\0{}\0{}\0{}",
+        path.unwrap_or(""),
+        subpath.unwrap_or(""),
+        query.unwrap_or("")
+    );
+    let hash = content_hash(&fingerprint);
+    let short = &hash[..hash.len().min(12)];
+    let count = seen.entry(short.to_string()).or_insert(0);
+    *count += 1;
+    if *count == 1 {
+        format!("bm-{short}")
+    } else {
+        format!("bm-{short}-{count}")
+    }
+}
+
+fn parse_bookmark_items_strict(
+    rel: &'static str,
+    arr: &[JsonValue],
+    seen_ids: &mut HashMap<String, usize>,
+    extra_item_fields: &mut HashMap<String, JsonMap<String, JsonValue>>,
+    kept_non_object_items: &mut Vec<JsonValue>,
+) -> Result<Vec<BookmarkItemDto>, UnreadStore> {
     let mut out = Vec::with_capacity(arr.len());
     for item in arr {
         let Some(obj) = item.as_object() else {
+            kept_non_object_items.push(item.clone());
             continue;
         };
-        *counter += 1;
-        let id = obj
-            .get("id")
-            .and_then(JsonValue::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("bm-{counter}"));
         let kind = obj
             .get("kind")
             .or_else(|| obj.get("type"))
@@ -1181,10 +1229,52 @@ fn parse_bookmark_items(val: &JsonValue, counter: &mut usize) -> Vec<BookmarkIte
             })
             .or_else(|| query.clone())
             .unwrap_or_else(|| "Bookmark".to_string());
-        let children = obj
-            .get("items")
-            .map(|c| parse_bookmark_items(c, counter))
-            .unwrap_or_default();
+        let id = obj
+            .get("id")
+            .and_then(JsonValue::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                stable_bookmark_id(
+                    &kind,
+                    &title,
+                    path.as_deref(),
+                    subpath.as_deref(),
+                    query.as_deref(),
+                    seen_ids,
+                )
+            });
+
+        let extra: JsonMap<String, JsonValue> = obj
+            .iter()
+            .filter(|(k, _)| !KNOWN_BOOKMARK_KEYS.contains(&k.as_str()))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        if !extra.is_empty() {
+            extra_item_fields.insert(id.clone(), extra);
+        }
+
+        let children = match obj.get("items") {
+            None | Some(JsonValue::Null) => Vec::new(),
+            Some(JsonValue::Array(child_arr)) => {
+                let mut child_non_objects = Vec::new();
+                parse_bookmark_items_strict(
+                    rel,
+                    child_arr,
+                    seen_ids,
+                    extra_item_fields,
+                    &mut child_non_objects,
+                )?
+            }
+            Some(_) => {
+                return Err(UnreadStore {
+                    rel,
+                    problem: StoreProblem::Damaged(
+                        "bookmark group 'items' must be an array".into(),
+                    ),
+                });
+            }
+        };
         out.push(BookmarkItemDto {
             id,
             kind,
@@ -1195,11 +1285,74 @@ fn parse_bookmark_items(val: &JsonValue, counter: &mut usize) -> Vec<BookmarkIte
             items: children,
         });
     }
-    out
+    Ok(out)
 }
 
-fn bookmark_to_obsidian_json(item: &BookmarkItemDto) -> JsonValue {
+fn parse_bookmarks_root(
+    rel: &'static str,
+    json: Option<JsonValue>,
+) -> Result<LoadedBookmarks, UnreadStore> {
+    let Some(val) = json else {
+        return Ok(LoadedBookmarks::default());
+    };
+    let Some(obj) = val.as_object() else {
+        return Err(UnreadStore {
+            rel,
+            problem: StoreProblem::Damaged("expected a JSON object".into()),
+        });
+    };
+    let mut loaded = LoadedBookmarks::default();
+    for (k, v) in obj {
+        if k != "items" {
+            loaded.extra_root.insert(k.clone(), v.clone());
+        }
+    }
+    if let Some(items_val) = obj.get("items") {
+        let Some(arr) = items_val.as_array() else {
+            return Err(UnreadStore {
+                rel,
+                problem: StoreProblem::Damaged("expected 'items' array".into()),
+            });
+        };
+        let mut seen_ids = HashMap::new();
+        loaded.items = parse_bookmark_items_strict(
+            rel,
+            arr,
+            &mut seen_ids,
+            &mut loaded.extra_item_fields,
+            &mut loaded.kept_non_object_items,
+        )?;
+    }
+    Ok(loaded)
+}
+
+fn read_bookmarks_store(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+) -> Result<(LoadedBookmarks, brulion_vault::util::ReadMark), UnreadStore> {
+    let primary = read_store(fs, vault_root, BOOKMARKS_FILE)?;
+    if !primary.absent {
+        let loaded = parse_bookmarks_root(BOOKMARKS_FILE.rel, primary.json)?;
+        return Ok((loaded, primary.mark));
+    }
+    let fallback = read_store(fs, vault_root, OBSIDIAN_BOOKMARKS_FILE)?;
+    if !fallback.absent {
+        let loaded = parse_bookmarks_root(OBSIDIAN_BOOKMARKS_FILE.rel, fallback.json)?;
+        return Ok((loaded, primary.mark));
+    }
+    Ok((LoadedBookmarks::default(), primary.mark))
+}
+
+fn bookmark_to_obsidian_json(
+    item: &BookmarkItemDto,
+    extra_item_fields: &HashMap<String, JsonMap<String, JsonValue>>,
+) -> JsonValue {
     let mut obj = JsonMap::new();
+    if let Some(extra) = extra_item_fields.get(&item.id) {
+        for (k, v) in extra {
+            obj.insert(k.clone(), v.clone());
+        }
+    }
     obj.insert("id".to_string(), JsonValue::String(item.id.clone()));
     obj.insert("type".to_string(), JsonValue::String(item.kind.clone()));
     obj.insert("title".to_string(), JsonValue::String(item.title.clone()));
@@ -1215,44 +1368,234 @@ fn bookmark_to_obsidian_json(item: &BookmarkItemDto) -> JsonValue {
     if !item.items.is_empty() {
         obj.insert(
             "items".to_string(),
-            JsonValue::Array(item.items.iter().map(bookmark_to_obsidian_json).collect()),
+            JsonValue::Array(
+                item.items
+                    .iter()
+                    .map(|child| bookmark_to_obsidian_json(child, extra_item_fields))
+                    .collect(),
+            ),
         );
     }
     JsonValue::Object(obj)
 }
 
-pub fn list_bookmarks(fs: &dyn VaultFs, vault: &Vault) -> BookmarksListResult {
-    let Some(val) = read_json_with_fallback(
-        fs,
-        vault,
-        ".brulion/bookmarks.json",
-        ".obsidian/bookmarks.json",
-    ) else {
-        return BookmarksListResult { items: Vec::new() };
-    };
-    let mut counter = 0usize;
-    let items = val
-        .get("items")
-        .map(|arr| parse_bookmark_items(arr, &mut counter))
-        .unwrap_or_default();
-    BookmarksListResult { items }
+fn collect_bookmark_map<'a>(
+    items: &'a [BookmarkItemDto],
+    out: &mut HashMap<&'a str, &'a BookmarkItemDto>,
+) {
+    for item in items {
+        out.insert(item.id.as_str(), item);
+        collect_bookmark_map(&item.items, out);
+    }
+}
+
+fn collect_new_descendants(
+    disk_children: &[BookmarkItemDto],
+    base_map: &HashMap<&str, &BookmarkItemDto>,
+    out: &mut Vec<BookmarkItemDto>,
+) {
+    for child in disk_children {
+        if !base_map.contains_key(child.id.as_str()) {
+            out.push(child.clone());
+        } else {
+            collect_new_descendants(&child.items, base_map, out);
+        }
+    }
+}
+
+fn merge_bookmark_lists(
+    base: &[BookmarkItemDto],
+    disk: &[BookmarkItemDto],
+    next: &[BookmarkItemDto],
+) -> Vec<BookmarkItemDto> {
+    if disk == base {
+        return next.to_vec();
+    }
+    let mut base_all = HashMap::new();
+    let mut disk_all = HashMap::new();
+    let mut next_all = HashMap::new();
+    collect_bookmark_map(base, &mut base_all);
+    collect_bookmark_map(disk, &mut disk_all);
+    collect_bookmark_map(next, &mut next_all);
+    merge_bookmark_level(base, disk, next, &base_all, &disk_all, &next_all)
+}
+
+fn merge_bookmark_level(
+    base: &[BookmarkItemDto],
+    disk: &[BookmarkItemDto],
+    next: &[BookmarkItemDto],
+    base_all: &HashMap<&str, &BookmarkItemDto>,
+    disk_all: &HashMap<&str, &BookmarkItemDto>,
+    next_all: &HashMap<&str, &BookmarkItemDto>,
+) -> Vec<BookmarkItemDto> {
+    if disk == base {
+        return next.to_vec();
+    }
+
+    let base_here: HashMap<&str, &BookmarkItemDto> =
+        base.iter().map(|i| (i.id.as_str(), i)).collect();
+    let next_here: HashMap<&str, &BookmarkItemDto> =
+        next.iter().map(|i| (i.id.as_str(), i)).collect();
+
+    let mut merged: Vec<BookmarkItemDto> = Vec::with_capacity(disk.len() + next.len());
+    let mut emitted_ids: HashSet<String> = HashSet::new();
+
+    // 1. Walk live disk items in disk order, keeping external additions and applying local edits/removals.
+    for d in disk {
+        let id = d.id.as_str();
+        if let Some(n) = next_here.get(id) {
+            let item = if let Some(b) = base_here.get(id) {
+                merge_bookmark_item(b, d, n, base_all, disk_all, next_all)
+            } else {
+                let synthetic_base = BookmarkItemDto {
+                    id: d.id.clone(),
+                    kind: d.kind.clone(),
+                    title: d.title.clone(),
+                    path: d.path.clone(),
+                    subpath: d.subpath.clone(),
+                    query: d.query.clone(),
+                    items: Vec::new(),
+                };
+                merge_bookmark_item(&synthetic_base, d, n, base_all, disk_all, next_all)
+            };
+            emitted_ids.insert(item.id.clone());
+            merged.push(item);
+        } else if base_all.contains_key(id) {
+            if !next_all.contains_key(id) {
+                // User deleted this item (e.g. a group): rescue any descendants that arrived
+                // externally after `base` so external additions are never silently lost.
+                let mut rescued = Vec::new();
+                collect_new_descendants(&d.items, base_all, &mut rescued);
+                for item in rescued {
+                    if emitted_ids.insert(item.id.clone()) {
+                        merged.push(item);
+                    }
+                }
+            }
+        } else {
+            // Externally added since `base`: keep intact.
+            emitted_ids.insert(d.id.clone());
+            merged.push(d.clone());
+        }
+    }
+
+    // 2. Append locally added items (or items moved/edited locally).
+    for n in next {
+        let id = n.id.as_str();
+        if emitted_ids.contains(id) {
+            continue;
+        }
+        if let Some(b) = base_all.get(id) {
+            if let Some(d) = disk_all.get(id) {
+                let item = merge_bookmark_item(b, d, n, base_all, disk_all, next_all);
+                emitted_ids.insert(item.id.clone());
+                merged.push(item);
+            } else if n != *b {
+                emitted_ids.insert(n.id.clone());
+                merged.push(n.clone());
+            }
+        } else {
+            emitted_ids.insert(n.id.clone());
+            merged.push(n.clone());
+        }
+    }
+
+    merged
+}
+
+fn merge_bookmark_item(
+    base: &BookmarkItemDto,
+    disk: &BookmarkItemDto,
+    next: &BookmarkItemDto,
+    base_all: &HashMap<&str, &BookmarkItemDto>,
+    disk_all: &HashMap<&str, &BookmarkItemDto>,
+    next_all: &HashMap<&str, &BookmarkItemDto>,
+) -> BookmarkItemDto {
+    if disk == base {
+        return next.clone();
+    }
+    if next == base {
+        return disk.clone();
+    }
+    BookmarkItemDto {
+        id: next.id.clone(),
+        kind: if next.kind != base.kind {
+            next.kind.clone()
+        } else {
+            disk.kind.clone()
+        },
+        title: if next.title != base.title {
+            next.title.clone()
+        } else {
+            disk.title.clone()
+        },
+        path: if next.path != base.path {
+            next.path.clone()
+        } else {
+            disk.path.clone()
+        },
+        subpath: if next.subpath != base.subpath {
+            next.subpath.clone()
+        } else {
+            disk.subpath.clone()
+        },
+        query: if next.query != base.query {
+            next.query.clone()
+        } else {
+            disk.query.clone()
+        },
+        items: merge_bookmark_level(
+            &base.items,
+            &disk.items,
+            &next.items,
+            base_all,
+            disk_all,
+            next_all,
+        ),
+    }
+}
+
+pub fn list_bookmarks(
+    fs: &dyn VaultFs,
+    vault: &Vault,
+    language: UiLanguage,
+) -> Result<BookmarksListResult, RpcError> {
+    let (loaded, _) =
+        read_bookmarks_store(fs, vault.root_path()).map_err(|e| e.refusal(language))?;
+    Ok(BookmarksListResult {
+        items: loaded.items,
+    })
 }
 
 pub fn save_bookmarks(
     fs: &dyn VaultFs,
     vault: &Vault,
     params: &BookmarksSaveParams,
+    language: UiLanguage,
 ) -> Result<BookmarksListResult, RpcError> {
-    let mut root = JsonMap::new();
-    root.insert(
-        "items".to_string(),
-        JsonValue::Array(params.items.iter().map(bookmark_to_obsidian_json).collect()),
-    );
-    let json = serde_json::to_string_pretty(&JsonValue::Object(root))
-        .map_err(|e| RpcError::internal(e.to_string()))?;
-    write_vault_dot_text(fs, vault, ".brulion/bookmarks.json", &json)?;
-    Ok(BookmarksListResult {
-        items: params.items.clone(),
+    let vault_root = vault.root_path();
+    with_newest(|| {
+        let (disk, mark) = read_bookmarks_store(fs, vault_root).map_err(|e| e.refusal(language))?;
+        let final_items = match params.base_items.as_deref() {
+            Some(base) => merge_bookmark_lists(base, &disk.items, &params.items),
+            None => params.items.clone(),
+        };
+        let mut root = disk.extra_root;
+        let mut serialized: Vec<JsonValue> = final_items
+            .iter()
+            .map(|item| bookmark_to_obsidian_json(item, &disk.extra_item_fields))
+            .collect();
+        serialized.extend(disk.kept_non_object_items);
+        root.insert("items".to_string(), JsonValue::Array(serialized));
+        write_store(
+            fs,
+            vault_root,
+            BOOKMARKS_FILE,
+            Some(&mark),
+            &JsonValue::Object(root),
+            language,
+        )?;
+        Ok(BookmarksListResult { items: final_items })
     })
 }
 

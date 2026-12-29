@@ -1856,13 +1856,15 @@ impl AppBackend {
                     .find(|(idx, echo)| {
                         if echo.is_prefix {
                             // Never let a blanket `.brulion` prefix echo swallow externally synced
-                            // `.brulion/chats/*.json` files or the personal dictionary
-                            // (`.brulion/dictionary.txt`) from another device; Brulion's own writes
-                            // of them are already tracked per-file via `TrackingFs`.
+                            // `.brulion/chats/*.json` files, the personal dictionary
+                            // (`.brulion/dictionary.txt`), or bookmarks (`.brulion/bookmarks.json`)
+                            // from another device; Brulion's own writes of them are already tracked
+                            // per-file via `TrackingFs`.
                             if echo.path == ".brulion"
                                 && (clean == ".brulion/chats"
                                     || clean.starts_with(".brulion/chats/")
-                                    || clean == ".brulion/dictionary.txt")
+                                    || clean == ".brulion/dictionary.txt"
+                                    || clean == ".brulion/bookmarks.json")
                             {
                                 false
                             } else {
@@ -6199,6 +6201,74 @@ mod tests {
 
         let config = backend.dispatch("spell.getConfig", json!({})).unwrap();
         assert_eq!(config["dictionaryWords"], json!(["gęślą", "źdźbło"]));
+    }
+
+    #[test]
+    fn external_synced_bookmarks_is_not_swallowed_by_own_write_brulion_prefix_echo() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_path = dir.path().join("shell-state.json");
+        let vault_dir = dir.path().join("vault");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+
+        let mut backend = AppBackend::with_paths(Some(state_path), Some(vault_dir.clone()), None);
+        let root = backend.active_vault_path().unwrap().to_owned();
+        let _ = backend.drain_events();
+
+        // A page saved in the app: its echo covers the whole `.brulion` folder for a moment.
+        let _ = backend
+            .dispatch("page.create", json!({ "title": "Żółw", "mode": "outline" }))
+            .unwrap();
+        let _ = backend.drain_events();
+
+        // Right then a sync (or another program) writes `.brulion/bookmarks.json`.
+        let brulion_dir = vault_dir.join(".brulion");
+        std::fs::create_dir_all(&brulion_dir).unwrap();
+        std::fs::write(
+            brulion_dir.join("bookmarks.json"),
+            r#"{"items":[{"id":"bm-1","type":"file","title":"Źdźbło","path":"Źdźbło.md"}]}"#,
+        )
+        .unwrap();
+        let external = vec![FsEventDto {
+            kind: crate::watch::FsEventType::Create,
+            path: ".brulion/bookmarks.json".into(),
+            old_path: None,
+        }];
+        backend.on_watcher_events(&root, &external, false);
+        assert!(
+            !backend.drain_events().is_empty(),
+            "an externally synced .brulion/bookmarks.json must notify views even right after a local write"
+        );
+
+        let listed = backend.dispatch("bookmarks.list", json!({})).unwrap();
+        assert_eq!(listed["items"][0]["title"], json!("Źdźbło"));
+
+        // Brulion's own `bookmarks.save` echo is still suppressed via per-file `TrackingFs`.
+        let _ = backend
+            .dispatch(
+                "bookmarks.save",
+                json!({
+                    "items": [
+                        { "id": "bm-1", "kind": "file", "title": "Źdźbło", "path": "Źdźbło.md" },
+                        { "id": "bmg-1", "kind": "group", "title": "Nowa grupa 1", "items": [] }
+                    ],
+                    "baseItems": [
+                        { "id": "bm-1", "kind": "file", "title": "Źdźbło", "path": "Źdźbło.md" }
+                    ]
+                }),
+            )
+            .unwrap();
+        let _ = backend.drain_events();
+
+        let own_echo = vec![FsEventDto {
+            kind: crate::watch::FsEventType::Modify,
+            path: ".brulion/bookmarks.json".into(),
+            old_path: None,
+        }];
+        backend.on_watcher_events(&root, &own_echo, false);
+        assert!(
+            backend.drain_events().is_empty(),
+            "Brulion's own bookmarks.save echo must remain suppressed via TrackingFs"
+        );
     }
 
     #[test]
