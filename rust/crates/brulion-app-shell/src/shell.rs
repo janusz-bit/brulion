@@ -7119,47 +7119,8 @@ impl AppShell {
         &mut self,
         vault_root: &str,
     ) -> (Vec<AgentThread>, HashMap<String, ThreadFile>) {
-        let dir = Self::chats_dir_for_root(vault_root);
-        let mut loaded: Vec<AgentThread> = Vec::new();
-        let mut files: HashMap<String, ThreadFile> = HashMap::new();
-        let mut seen_ids: HashSet<String> = HashSet::new();
-
-        if let Ok(names) = self.fs.read_dir(&dir) {
-            let mut entries: Vec<(String, Option<String>)> = names
-                .into_iter()
-                .filter(|name| name.ends_with(".json") && !name.starts_with('.'))
-                .map(|name| {
-                    let original = conflict_original(&format!("{CHATS_FOLDER}/{name}"))
-                        .map(|original| paths::basename(&original).to_owned());
-                    (name, original)
-                })
-                .collect();
-            entries.sort_by(|(a, a_original), (b, b_original)| {
-                a_original
-                    .is_some()
-                    .cmp(&b_original.is_some())
-                    .then_with(|| a.cmp(b))
-            });
-            for (name, original) in entries {
-                let path = format!("{dir}/{name}");
-                let Ok(Some(bytes)) = self.fs.read(&path, THREAD_FILE_LIMIT) else {
-                    continue;
-                };
-                if let Ok(thread) = serde_json::from_slice::<AgentThread>(&bytes)
-                    && !thread.id.trim().is_empty()
-                    && seen_ids.insert(thread.id.clone())
-                {
-                    files.insert(
-                        thread.id.clone(),
-                        ThreadFile {
-                            name: original.unwrap_or(name),
-                            base: ThreadBase::of(&thread),
-                        },
-                    );
-                    loaded.push(thread);
-                }
-            }
-        }
+        let (mut loaded, files, mut seen_ids) =
+            load_chat_json_threads(self.fs.as_ref(), vault_root);
 
         // Also import legacy `AI/*.md` conversations written by pre-Rust Brulion (docs/SYNTAX.md §14)
         // when no `.brulion/chats/*.json` thread with the same deterministic ID already exists.
@@ -7400,40 +7361,25 @@ impl AppShell {
 
     /// The file `thread_id` is written to in `dir` and the thread it holds now: the file the
     /// thread was read from or last written to, else one named after the id that is free or
-    /// holds this thread — never another thread's file, nor one that is not a thread. `None`
-    /// when no such name is found.
+    /// holds this thread — never another thread's file, never a conflict copy, and never a file
+    /// (or sibling) kept encrypted by the notebook. `None` when no such safe name is found.
     fn agent_thread_file(
         &self,
         dir: &str,
         thread_id: &str,
     ) -> Option<(String, Option<AgentThread>)> {
-        let preferred = Self::safe_chat_filename(thread_id);
-        let stem = preferred.trim_end_matches(".json").to_string();
-        let known = self
-            .agent_thread_files
-            .get(thread_id)
-            .map(|file| file.name.clone());
-        let candidates = known
-            .into_iter()
-            .chain(std::iter::once(preferred))
-            .chain((2..100).map(|n| format!("{stem}-{n}.json")));
-        for name in candidates {
-            let path = format!("{dir}/{name}");
-            // Nothing there (not even a link that leads nowhere): a free name.
-            if self.fs.metadata(&path).is_none() {
-                return Some((name, None));
-            }
-            // A file holding this thread is its file; anything else there — another thread, a
-            // file that is not a thread, one too large to read or that cannot be read — is left
-            // alone.
-            if let Ok(Some(bytes)) = self.fs.read(&path, THREAD_FILE_LIMIT)
-                && let Ok(on_disk) = serde_json::from_slice::<AgentThread>(&bytes)
-                && on_disk.id == thread_id
-            {
-                return Some((name, Some(on_disk)));
-            }
-        }
-        None
+        let root = self
+            .open
+            .as_ref()
+            .map(|o| o.vault.root_path())
+            .unwrap_or_default();
+        agent_thread_file_in_dir(
+            self.fs.as_ref(),
+            root,
+            dir,
+            &self.agent_thread_files,
+            thread_id,
+        )
     }
 
     /// Writes `thread` to its file in `.brulion/chats/` and returns what was written. When the
@@ -7445,60 +7391,123 @@ impl AppShell {
     }
 
     /// Writes `thread`; the message `withdrawn` goes from its file as well, where two revisions
-    /// together otherwise keep every message of both ([`merge_thread`]).
+    /// together otherwise keep every message of both ([`merge_thread`]). Refuses to write
+    /// plaintext over or beside an encrypted thread file.
     fn persist_agent_thread_without(
         &mut self,
         thread: &AgentThread,
         withdrawn: Option<&str>,
     ) -> AgentThread {
-        let Some(open) = &self.open else {
+        let Some(root) = self.open.as_ref().map(|o| o.vault.root_path().to_string()) else {
             return thread.clone();
         };
-        let dir = Self::chats_dir_for_root(open.vault.root_path());
-        if !self.fs.create_dir_all(&dir) {
+        let Some(written) = persist_agent_thread_in_dir(
+            self.fs.as_ref(),
+            &root,
+            &mut self.agent_thread_files,
+            thread,
+            withdrawn,
+        ) else {
             return thread.clone();
-        }
-        let Some((fname, mut on_disk)) = self.agent_thread_file(&dir, &thread.id) else {
-            return thread.clone();
-        };
-        if let (Some(id), Some(on_disk)) = (withdrawn, &mut on_disk) {
-            on_disk.messages.retain(|m| m.id != id);
-        }
-        let written = match on_disk {
-            Some(on_disk) if on_disk != *thread => {
-                let base = self.agent_thread_files.get(&thread.id).map(|f| &f.base);
-                merge_thread(thread, &on_disk, base)
-            }
-            _ => thread.clone(),
         };
         if written != *thread
             && let Some(slot) = self.agent_threads.iter_mut().find(|t| t.id == thread.id)
         {
             *slot = written.clone();
         }
-        let Ok(bytes) = serde_json::to_vec_pretty(&written) else {
-            return written;
-        };
-        let final_path = format!("{dir}/{fname}");
-        let tmp_path = format!("{dir}/.{fname}.tmp");
-        if let Ok(mut writer) = self.fs.create_truncate(&tmp_path)
-            && std::io::Write::write_all(&mut *writer, &bytes).is_ok()
-            && writer.sync().is_ok()
-        {
-            drop(writer);
-            if matches!(self.fs.replace(&tmp_path, &final_path), Replaced::Done) {
-                self.agent_thread_files.insert(
-                    written.id.clone(),
-                    ThreadFile {
-                        name: fname,
-                        base: ThreadBase::of(&written),
-                    },
-                );
-            }
-        } else {
-            let _ = self.fs.remove_file(&tmp_path);
-        }
         written
+    }
+
+    /// Persists owed `agents.recordTurn` payloads directly into `vault_root/.brulion/chats/`
+    /// without switching the open notebook or unlocking App Lock (used on app exit).
+    ///
+    /// * Existing threads are merged against on-disk revisions (preserving concurrent sync edits);
+    ///   sync conflict copies are left untouched.
+    /// * Deleted/missing threads are skipped (`gone`) and never resurrected.
+    /// * Encrypted thread files or `.mdenc`/`.encrypted` siblings are refused (`refused`) without
+    ///   writing any plaintext beside them.
+    pub fn persist_owed_agent_turns(
+        fs: &dyn VaultFs,
+        clock: &dyn Clock,
+        vault_root: &str,
+        turns: &[AgentsRecordTurnParams],
+    ) -> PersistOwedTurnsOutcome {
+        let mut outcome = PersistOwedTurnsOutcome::default();
+        if turns.is_empty() {
+            return outcome;
+        }
+        let trimmed_root = vault_root.trim();
+        if trimmed_root.is_empty() || !fs.metadata(trimmed_root).is_some_and(|m| m.is_dir()) {
+            outcome.refused = turns.len();
+            return outcome;
+        }
+        let (mut threads, mut thread_files, _) = load_chat_json_threads(fs, trimmed_root);
+        let mut id_counter: u64 = 0;
+
+        for params in turns {
+            let Some(thread_id) = params
+                .thread_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                outcome.refused += 1;
+                continue;
+            };
+            let Some(pos) = threads.iter().position(|t| t.id == thread_id) else {
+                let dir = Self::chats_dir_for_root(trimmed_root);
+                let preferred = Self::safe_chat_filename(thread_id);
+                let pref_path = format!("{dir}/{preferred}");
+                let is_encrypted = has_encrypted_legacy_ai_note(fs, trimmed_root, thread_id)
+                    || has_encrypted_thread_sibling(fs, &dir, &preferred)
+                    || fs
+                        .read(&pref_path, THREAD_FILE_LIMIT)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|b| is_encrypted_thread_payload(&b));
+                if is_encrypted {
+                    outcome.refused += 1;
+                } else {
+                    outcome.gone += 1;
+                }
+                continue;
+            };
+            let now_ms = clock.now_utc_ms();
+            let now_label = clock_time(clock.now_local().time());
+            let mut next_msg_id = || loop {
+                let candidate = Self::fresh_unique_id(clock, &mut id_counter, "msg");
+                let collides = threads
+                    .iter()
+                    .any(|t| t.messages.iter().any(|m| m.id == candidate));
+                if !collides {
+                    return candidate;
+                }
+            };
+            let mut updated = threads[pos].clone();
+            let withdrawn = apply_record_turn_to_thread(
+                &mut updated,
+                params.clone(),
+                now_ms,
+                now_label,
+                &mut next_msg_id,
+            );
+            match persist_agent_thread_in_dir(
+                fs,
+                trimmed_root,
+                &mut thread_files,
+                &updated,
+                withdrawn.as_deref(),
+            ) {
+                Some(written) => {
+                    threads[pos] = written;
+                    outcome.persisted += 1;
+                }
+                None => {
+                    outcome.refused += 1;
+                }
+            }
+        }
+        outcome
     }
 
     /// Removes the thread's file: the one it was read from or written to, or the one named
@@ -7915,41 +7924,11 @@ impl AppShell {
             .and_then(|id| self.agent_threads.iter().position(|t| t.id == id));
 
         let pos = match existing_pos {
-            Some(idx) => {
-                let thread = &mut self.agent_threads[idx];
-                if let Some(title) = Self::non_empty_trimmed(params.title) {
-                    thread.title = title.chars().take(80).collect();
-                }
-                if let Some(project) = Self::non_empty_trimmed(params.project) {
-                    thread.project = project;
-                }
-                if let Some(m) = Self::non_empty_trimmed(params.model) {
-                    thread.model = m;
-                }
-                if let Some(mode) = params.mode {
-                    thread.mode = mode;
-                }
-                if let Some(notes_access) = params.notes_access {
-                    thread.notes_access = Some(notes_access);
-                }
-                Self::apply_opt_trimmed(&mut thread.acp_agent_id, params.acp_agent_id);
-                Self::apply_opt_trimmed(&mut thread.acp_session_id, params.acp_session_id);
-                Self::apply_opt_trimmed(&mut thread.worktree_path, params.worktree_path);
-                Self::apply_opt_trimmed(&mut thread.branch, params.branch);
-                Self::apply_opt_trimmed(&mut thread.env_mode, params.env_mode);
-                Self::apply_opt_trimmed(&mut thread.target_device_id, params.target_device_id);
-                Self::apply_opt_trimmed(&mut thread.parent_thread_id, params.parent_thread_id);
-                Self::apply_opt_trimmed(
-                    &mut thread.fork_from_message_id,
-                    params.fork_from_message_id,
-                );
-                Self::apply_opt_trimmed(&mut thread.branch_label, params.branch_label);
-                idx
-            }
+            Some(idx) => idx,
             None => {
-                let id = Self::non_empty_trimmed(params.thread_id)
+                let id = Self::non_empty_trimmed(params.thread_id.clone())
                     .unwrap_or_else(|| self.next_thread_id());
-                let explicit_title = Self::non_empty_trimmed(params.title);
+                let explicit_title = Self::non_empty_trimmed(params.title.clone());
                 let title: String = if let Some(explicit) = explicit_title {
                     explicit.chars().take(80).collect()
                 } else {
@@ -7964,7 +7943,7 @@ impl AppShell {
                         .collect()
                 };
                 let mode = params.mode.unwrap_or(AgentMode::Notes);
-                let project = Self::non_empty_trimmed(params.project)
+                let project = Self::non_empty_trimmed(params.project.clone())
                     .unwrap_or_else(|| self.default_agent_project(mode));
                 let notes_access = params
                     .notes_access
@@ -7975,8 +7954,8 @@ impl AppShell {
                         id,
                         title,
                         project,
-                        branch: Self::non_empty_trimmed(params.branch),
-                        model: Self::non_empty_trimmed(params.model)
+                        branch: Self::non_empty_trimmed(params.branch.clone()),
+                        model: Self::non_empty_trimmed(params.model.clone())
                             .unwrap_or_else(|| "ai".to_string()),
                         mode,
                         state: AgentThreadState::Idle,
@@ -7984,105 +7963,53 @@ impl AppShell {
                         unread: Some(false),
                         changed_files_count: 0,
                         messages: Vec::new(),
-                        parent_thread_id: Self::non_empty_trimmed(params.parent_thread_id),
-                        fork_from_message_id: Self::non_empty_trimmed(params.fork_from_message_id),
-                        branch_label: Self::non_empty_trimmed(params.branch_label),
+                        parent_thread_id: Self::non_empty_trimmed(params.parent_thread_id.clone()),
+                        fork_from_message_id: Self::non_empty_trimmed(
+                            params.fork_from_message_id.clone(),
+                        ),
+                        branch_label: Self::non_empty_trimmed(params.branch_label.clone()),
                         updated_at_ms: now_ms,
                         notes_access,
-                        acp_agent_id: Self::non_empty_trimmed(params.acp_agent_id),
-                        acp_session_id: Self::non_empty_trimmed(params.acp_session_id),
-                        worktree_path: Self::non_empty_trimmed(params.worktree_path),
-                        env_mode: Self::non_empty_trimmed(params.env_mode),
-                        target_device_id: Self::non_empty_trimmed(params.target_device_id),
+                        acp_agent_id: Self::non_empty_trimmed(params.acp_agent_id.clone()),
+                        acp_session_id: Self::non_empty_trimmed(params.acp_session_id.clone()),
+                        worktree_path: Self::non_empty_trimmed(params.worktree_path.clone()),
+                        env_mode: Self::non_empty_trimmed(params.env_mode.clone()),
+                        target_device_id: Self::non_empty_trimmed(params.target_device_id.clone()),
                     },
                 );
                 0
             }
         };
 
-        let withdrawn = params.withdraw_message_id.filter(|id| {
-            let messages = &self.agent_threads[pos].messages;
-            let message = messages.iter().find(|m| m.id == *id);
-            message.is_some_and(|m| m.role == AgentMessageRole::User)
-        });
-        if let Some(id) = &withdrawn {
-            self.agent_threads[pos].messages.retain(|m| m.id != *id);
-        }
-        let user_text = params.user_message.filter(|s| !s.trim().is_empty());
-        let has_assistant_payload = params
+        let mut next_ids: Vec<String> = Vec::new();
+        let needs_user = params
+            .user_message
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+        let needs_assistant = params
             .assistant_message
             .as_deref()
             .is_some_and(|s| !s.trim().is_empty())
             || params.proposed_changes.is_some()
             || params.question.is_some()
             || params.drawings.is_some();
+        if needs_user {
+            next_ids.push(self.next_message_id());
+        }
+        if needs_assistant {
+            next_ids.push(self.next_message_id());
+        }
+        let mut id_iter = next_ids.into_iter();
+        let mut next_msg_id = || id_iter.next().unwrap_or_default();
 
-        let user_msg_id = user_text.is_some().then(|| self.next_message_id());
-        let assistant_msg_id = has_assistant_payload.then(|| self.next_message_id());
-        let thread = &mut self.agent_threads[pos];
-        if let (Some(user_msg_id), Some(user_text)) = (user_msg_id, user_text) {
-            thread.messages.push(AgentMessage {
-                id: user_msg_id,
-                role: AgentMessageRole::User,
-                text: user_text,
-                timestamp: now_label.clone(),
-                thinking: None,
-                work_log: None,
-                plan: None,
-                approval: None,
-                changed_files: None,
-                proposed_changes: None,
-                question: None,
-                drawings: None,
-            });
-        }
-        if let Some(assistant_msg_id) = assistant_msg_id {
-            let proposed = params.proposed_changes;
-            if let Some(ref changes) = proposed {
-                thread.changed_files_count = thread.changed_files_count.max(changes.len());
-            }
-            thread.messages.push(AgentMessage {
-                id: assistant_msg_id,
-                role: AgentMessageRole::Assistant,
-                text: params.assistant_message.unwrap_or_default(),
-                timestamp: now_label.clone(),
-                thinking: params.thinking.filter(|s| !s.trim().is_empty()),
-                work_log: params.work_log.filter(|s| !s.trim().is_empty()),
-                plan: None,
-                approval: None,
-                changed_files: params.changed_files,
-                proposed_changes: proposed,
-                question: params.question,
-                drawings: params.drawings,
-            });
-        }
-        if let Some(upd) = params.change_status_update {
-            for msg in &mut thread.messages {
-                if msg.id == upd.message_id
-                    && let Some(changes) = msg.proposed_changes.as_mut()
-                {
-                    for ch in changes.iter_mut() {
-                        if ch.id == upd.change_id {
-                            ch.status = upd.status.clone();
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(ans) = params.question_answer_update {
-            for msg in &mut thread.messages {
-                if msg.id == ans.message_id
-                    && let Some(q) = msg.question.as_mut()
-                {
-                    q.selected_option_id = ans.option_id.clone();
-                    q.custom_answer = ans.custom_answer.clone();
-                }
-            }
-        }
-        thread.updated_ago = now_label;
-        thread.updated_at_ms = now_ms;
-        thread.state = AgentThreadState::Idle;
-        let snapshot = thread.clone();
+        let withdrawn = apply_record_turn_to_thread(
+            &mut self.agent_threads[pos],
+            params,
+            now_ms,
+            now_label,
+            &mut next_msg_id,
+        );
+        let snapshot = self.agent_threads[pos].clone();
         let snapshot = self.persist_agent_thread_without(&snapshot, withdrawn.as_deref());
         AgentsSendResult { thread: snapshot }
     }
@@ -10798,10 +10725,10 @@ impl AppShell {
     }
 
     /// Generates a restart-safe, cross-device collision-free identifier combining UTC
-    /// milliseconds, the monotonic session counter, and 8 CSPRNG bytes.
-    fn next_unique_id(&mut self, prefix: &str) -> String {
-        self.id_counter = self.id_counter.wrapping_add(1);
-        let ts = u64::try_from(self.clock.now_utc_ms()).unwrap_or(0);
+    /// milliseconds, a monotonic counter, and 8 CSPRNG bytes.
+    fn fresh_unique_id(clock: &dyn Clock, counter: &mut u64, prefix: &str) -> String {
+        *counter = counter.wrapping_add(1);
+        let ts = u64::try_from(clock.now_utc_ms()).unwrap_or(0);
         let mut rand = [0u8; 8];
         brulion_crypto::system_random(&mut rand);
         let mut hex = String::with_capacity(16);
@@ -10809,7 +10736,13 @@ impl AppShell {
             use std::fmt::Write as _;
             let _ = write!(&mut hex, "{b:02x}");
         }
-        format!("{prefix}-{ts:x}-{}-{hex}", self.id_counter)
+        format!("{prefix}-{ts:x}-{}-{hex}", *counter)
+    }
+
+    /// Generates a restart-safe, cross-device collision-free identifier combining UTC
+    /// milliseconds, the monotonic session counter, and 8 CSPRNG bytes.
+    fn next_unique_id(&mut self, prefix: &str) -> String {
+        Self::fresh_unique_id(self.clock.as_ref(), &mut self.id_counter, prefix)
     }
 
     fn next_thread_id(&mut self) -> String {
@@ -10835,6 +10768,370 @@ impl AppShell {
             }
         }
     }
+}
+
+/// Outcome of persisting owed agent turns directly into a notebook's `.brulion/chats/` folder
+/// on exit (when another notebook is open or App Lock is engaged).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PersistOwedTurnsOutcome {
+    /// Turns successfully merged and atomically persisted into their thread files.
+    pub persisted: usize,
+    /// Turns skipped because their thread no longer exists in that notebook (e.g. deleted).
+    pub gone: usize,
+    /// Turns refused or failed (e.g. encrypted thread file, invalid vault root, or I/O error).
+    pub refused: usize,
+}
+
+/// Returns `true` when raw file bytes represent an encrypted payload (Brulion E2EE `BRLN` /
+/// published `BRL1` binary header, or a non-blank Meld Encrypt `.mdenc` JSON envelope).
+fn is_encrypted_thread_payload(bytes: &[u8]) -> bool {
+    if bytes.starts_with(b"BRLN") || bytes.starts_with(b"BRL1") {
+        return true;
+    }
+    std::str::from_utf8(bytes).ok().is_some_and(|text| {
+        brulion_encryption::meld::read_note_file(text).is_ok_and(|note| !note.blank)
+    })
+}
+
+/// Normalizes a filename for case- and NFC/NFD-insensitive sibling comparison.
+fn fold_thread_filename(name: &str) -> String {
+    brulion_util::unicode::nfc(name).to_lowercase()
+}
+
+/// Returns `true` when `dir` already contains an encrypted `.mdenc`/`.encrypted` sibling for
+/// `candidate` (e.g. `thread-1.json.mdenc`, `thread-1.mdenc`, `thread-1.encrypted`, in any case
+/// or Unicode normalization form).
+fn has_encrypted_thread_sibling(fs: &dyn VaultFs, dir: &str, candidate: &str) -> bool {
+    let cand_full = fold_thread_filename(candidate);
+    let cand_stem = fold_thread_filename(candidate.strip_suffix(".json").unwrap_or(candidate));
+    let Ok(entries) = fs.read_dir(dir) else {
+        return false;
+    };
+    entries.into_iter().any(|entry| {
+        if !is_encrypted_note_path(&entry) {
+            return false;
+        }
+        let stripped = fold_thread_filename(strip_encrypted_extension(&entry));
+        stripped == cand_full || stripped == cand_stem
+    })
+}
+
+/// For legacy `ai-note-<hash>` threads imported from `AI/*.md`, returns `true` if `vault_root`
+/// keeps a matching encrypted `AI/*.mdenc` / `AI/*.encrypted` note so we never write a plaintext
+/// `.brulion/chats/*.json` copy beside it.
+fn has_encrypted_legacy_ai_note(fs: &dyn VaultFs, vault_root: &str, thread_id: &str) -> bool {
+    if !thread_id.starts_with("ai-note-") || vault_root.is_empty() {
+        return false;
+    }
+    let root = vault_root.trim_end_matches('/');
+    let Ok(top_entries) = fs.read_dir(root) else {
+        return false;
+    };
+    for top in top_entries {
+        if !top.eq_ignore_ascii_case("ai") {
+            continue;
+        }
+        let ai_dir = format!("{root}/{top}");
+        let Ok(entries) = fs.read_dir(&ai_dir) else {
+            continue;
+        };
+        for entry in entries {
+            if !is_encrypted_note_path(&entry) {
+                continue;
+            }
+            let stem = strip_encrypted_extension(&entry);
+            let md_rel = format!("{top}/{stem}.md");
+            if format!("ai-note-{}", brulion_text::content_hash(&md_rel)) == thread_id {
+                return true;
+            }
+            let canonical_rel = format!("AI/{stem}.md");
+            if format!("ai-note-{}", brulion_text::content_hash(&canonical_rel)) == thread_id {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Reads persisted `.brulion/chats/*.json` threads from `vault_root`, prioritizing canonical files
+/// over sync conflict copies so conflict copies stay untouched and original filenames win.
+fn load_chat_json_threads(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+) -> (
+    Vec<AgentThread>,
+    HashMap<String, ThreadFile>,
+    HashSet<String>,
+) {
+    let dir = AppShell::chats_dir_for_root(vault_root);
+    let mut loaded: Vec<AgentThread> = Vec::new();
+    let mut files: HashMap<String, ThreadFile> = HashMap::new();
+    let mut seen_ids: HashSet<String> = HashSet::new();
+
+    if let Ok(names) = fs.read_dir(&dir) {
+        let mut entries: Vec<(String, Option<String>)> = names
+            .into_iter()
+            .filter(|name| name.ends_with(".json") && !name.starts_with('.'))
+            .map(|name| {
+                let original = conflict_original(&format!("{CHATS_FOLDER}/{name}"))
+                    .map(|original| paths::basename(&original).to_owned());
+                (name, original)
+            })
+            .collect();
+        entries.sort_by(|(a, a_original), (b, b_original)| {
+            a_original
+                .is_some()
+                .cmp(&b_original.is_some())
+                .then_with(|| a.cmp(b))
+        });
+        for (name, original) in entries {
+            let path = format!("{dir}/{name}");
+            let Ok(Some(bytes)) = fs.read(&path, THREAD_FILE_LIMIT) else {
+                continue;
+            };
+            if let Ok(thread) = serde_json::from_slice::<AgentThread>(&bytes)
+                && !thread.id.trim().is_empty()
+                && seen_ids.insert(thread.id.clone())
+            {
+                files.insert(
+                    thread.id.clone(),
+                    ThreadFile {
+                        name: original.unwrap_or(name),
+                        base: ThreadBase::of(&thread),
+                    },
+                );
+                loaded.push(thread);
+            }
+        }
+    }
+    (loaded, files, seen_ids)
+}
+
+/// Resolves the target filename for `thread_id` in `dir`, refusing any write over or beside an
+/// encrypted thread file, sync conflict copy, or another thread's file.
+fn agent_thread_file_in_dir(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    dir: &str,
+    thread_files: &HashMap<String, ThreadFile>,
+    thread_id: &str,
+) -> Option<(String, Option<AgentThread>)> {
+    if has_encrypted_legacy_ai_note(fs, vault_root, thread_id) {
+        return None;
+    }
+    let preferred = AppShell::safe_chat_filename(thread_id);
+    let stem = preferred.trim_end_matches(".json").to_string();
+    let known = thread_files.get(thread_id).map(|file| file.name.clone());
+    if let Some(ref known_name) = known
+        && (is_encrypted_note_path(known_name) || has_encrypted_thread_sibling(fs, dir, known_name))
+    {
+        return None;
+    }
+    if is_encrypted_note_path(&preferred) || has_encrypted_thread_sibling(fs, dir, &preferred) {
+        return None;
+    }
+    let candidates = known
+        .iter()
+        .cloned()
+        .chain(std::iter::once(preferred.clone()))
+        .chain((2..100).map(|n| format!("{stem}-{n}.json")));
+    for name in candidates {
+        if is_encrypted_note_path(&name)
+            || conflict_original(&format!("{CHATS_FOLDER}/{name}")).is_some()
+        {
+            continue;
+        }
+        let path = format!("{dir}/{name}");
+        if fs.metadata(&path).is_none() {
+            return Some((name, None));
+        }
+        if let Ok(Some(bytes)) = fs.read(&path, THREAD_FILE_LIMIT) {
+            if let Ok(on_disk) = serde_json::from_slice::<AgentThread>(&bytes)
+                && on_disk.id == thread_id
+            {
+                return Some((name, Some(on_disk)));
+            }
+            if is_encrypted_thread_payload(&bytes)
+                && (known.as_deref() == Some(name.as_str()) || name == preferred)
+            {
+                return None;
+            }
+        }
+    }
+    None
+}
+
+/// Atomically merges and persists `thread` into `vault_root/.brulion/chats/`, returning `None`
+/// if the file is encrypted or cannot be safely written.
+fn persist_agent_thread_in_dir(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    thread_files: &mut HashMap<String, ThreadFile>,
+    thread: &AgentThread,
+    withdrawn: Option<&str>,
+) -> Option<AgentThread> {
+    let dir = AppShell::chats_dir_for_root(vault_root);
+    if !fs.create_dir_all(&dir) {
+        return None;
+    }
+    let (fname, mut on_disk) =
+        agent_thread_file_in_dir(fs, vault_root, &dir, thread_files, &thread.id)?;
+    if let (Some(id), Some(on_disk)) = (withdrawn, &mut on_disk) {
+        on_disk.messages.retain(|m| m.id != id);
+    }
+    let written = match on_disk {
+        Some(on_disk) if on_disk != *thread => {
+            let base = thread_files.get(&thread.id).map(|f| &f.base);
+            merge_thread(thread, &on_disk, base)
+        }
+        _ => thread.clone(),
+    };
+    let bytes = serde_json::to_vec_pretty(&written).ok()?;
+    let final_path = format!("{dir}/{fname}");
+    let tmp_path = format!("{dir}/.{fname}.tmp");
+    let replaced = if let Ok(mut writer) = fs.create_truncate(&tmp_path)
+        && std::io::Write::write_all(&mut *writer, &bytes).is_ok()
+        && writer.sync().is_ok()
+    {
+        drop(writer);
+        matches!(fs.replace(&tmp_path, &final_path), Replaced::Done)
+    } else {
+        false
+    };
+    if replaced {
+        thread_files.insert(
+            written.id.clone(),
+            ThreadFile {
+                name: fname,
+                base: ThreadBase::of(&written),
+            },
+        );
+        Some(written)
+    } else {
+        let _ = fs.remove_file(&tmp_path);
+        None
+    }
+}
+
+/// Applies `AgentsRecordTurnParams` mutations to `thread`, returning any withdrawn user message ID.
+fn apply_record_turn_to_thread(
+    thread: &mut AgentThread,
+    params: AgentsRecordTurnParams,
+    now_ms: i64,
+    now_label: String,
+    next_msg_id: &mut impl FnMut() -> String,
+) -> Option<String> {
+    if let Some(title) = AppShell::non_empty_trimmed(params.title) {
+        thread.title = title.chars().take(80).collect();
+    }
+    if let Some(project) = AppShell::non_empty_trimmed(params.project) {
+        thread.project = project;
+    }
+    if let Some(m) = AppShell::non_empty_trimmed(params.model) {
+        thread.model = m;
+    }
+    if let Some(mode) = params.mode {
+        thread.mode = mode;
+    }
+    if let Some(notes_access) = params.notes_access {
+        thread.notes_access = Some(notes_access);
+    }
+    AppShell::apply_opt_trimmed(&mut thread.acp_agent_id, params.acp_agent_id);
+    AppShell::apply_opt_trimmed(&mut thread.acp_session_id, params.acp_session_id);
+    AppShell::apply_opt_trimmed(&mut thread.worktree_path, params.worktree_path);
+    AppShell::apply_opt_trimmed(&mut thread.branch, params.branch);
+    AppShell::apply_opt_trimmed(&mut thread.env_mode, params.env_mode);
+    AppShell::apply_opt_trimmed(&mut thread.target_device_id, params.target_device_id);
+    AppShell::apply_opt_trimmed(&mut thread.parent_thread_id, params.parent_thread_id);
+    AppShell::apply_opt_trimmed(
+        &mut thread.fork_from_message_id,
+        params.fork_from_message_id,
+    );
+    AppShell::apply_opt_trimmed(&mut thread.branch_label, params.branch_label);
+
+    let withdrawn = params.withdraw_message_id.filter(|id| {
+        thread
+            .messages
+            .iter()
+            .find(|m| m.id == *id)
+            .is_some_and(|m| m.role == AgentMessageRole::User)
+    });
+    if let Some(id) = &withdrawn {
+        thread.messages.retain(|m| m.id != *id);
+    }
+
+    let user_text = params.user_message.filter(|s| !s.trim().is_empty());
+    let has_assistant_payload = params
+        .assistant_message
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty())
+        || params.proposed_changes.is_some()
+        || params.question.is_some()
+        || params.drawings.is_some();
+
+    if let Some(user_text) = user_text {
+        thread.messages.push(AgentMessage {
+            id: next_msg_id(),
+            role: AgentMessageRole::User,
+            text: user_text,
+            timestamp: now_label.clone(),
+            thinking: None,
+            work_log: None,
+            plan: None,
+            approval: None,
+            changed_files: None,
+            proposed_changes: None,
+            question: None,
+            drawings: None,
+        });
+    }
+    if has_assistant_payload {
+        let proposed = params.proposed_changes;
+        if let Some(ref changes) = proposed {
+            thread.changed_files_count = thread.changed_files_count.max(changes.len());
+        }
+        thread.messages.push(AgentMessage {
+            id: next_msg_id(),
+            role: AgentMessageRole::Assistant,
+            text: params.assistant_message.unwrap_or_default(),
+            timestamp: now_label.clone(),
+            thinking: params.thinking.filter(|s| !s.trim().is_empty()),
+            work_log: params.work_log.filter(|s| !s.trim().is_empty()),
+            plan: None,
+            approval: None,
+            changed_files: params.changed_files,
+            proposed_changes: proposed,
+            question: params.question,
+            drawings: params.drawings,
+        });
+    }
+    if let Some(upd) = params.change_status_update {
+        for msg in &mut thread.messages {
+            if msg.id == upd.message_id
+                && let Some(changes) = msg.proposed_changes.as_mut()
+            {
+                for ch in changes.iter_mut() {
+                    if ch.id == upd.change_id {
+                        ch.status = upd.status.clone();
+                    }
+                }
+            }
+        }
+    }
+    if let Some(ans) = params.question_answer_update {
+        for msg in &mut thread.messages {
+            if msg.id == ans.message_id
+                && let Some(q) = msg.question.as_mut()
+            {
+                q.selected_option_id = ans.option_id.clone();
+                q.custom_answer = ans.custom_answer.clone();
+            }
+        }
+    }
+    thread.updated_ago = now_label;
+    thread.updated_at_ms = now_ms;
+    thread.state = AgentThreadState::Idle;
+    withdrawn
 }
 
 /// After a page was renamed to `title`: its habit goes along. The page is renamed all the same when

@@ -4349,10 +4349,60 @@ impl AcpAgentsRuntime {
             let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             sessions.keys().cloned().collect()
         };
-        for session_id in session_ids {
-            crate::remote_threads::keep_ended_acp_session(app, &session_id);
+        for session_id in &session_ids {
+            self.end_conversation(session_id);
         }
         crate::remote_threads::write_owed_on_exit(app);
+    }
+
+    /// Inserts a deterministic in-memory live ACP session for unit tests.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn insert_test_session(
+        &self,
+        session_id: &str,
+        status: &str,
+        acp_session_id: &str,
+        messages: Vec<AcpMessageDto>,
+        queued_prompts: Vec<String>,
+        error: Option<String>,
+    ) {
+        let (tx, _rx) = mpsc::channel();
+        let snap = Arc::new(Mutex::new(AcpSessionSnapshot {
+            session_id: session_id.to_owned(),
+            agent_id: "test-agent".to_owned(),
+            agent_name: "Test Agent".to_owned(),
+            working_dir: String::new(),
+            project: String::new(),
+            branch: String::new(),
+            status: status.to_owned(),
+            notes_access: true,
+            acp_session_id: acp_session_id.to_owned(),
+            capabilities: AcpCapabilitiesDto::default(),
+            messages,
+            pending_approvals: Vec::new(),
+            events: Vec::new(),
+            session_info: None,
+            activity: None,
+            last_stderr: None,
+            error,
+            ended_at_ms: None,
+            queued_prompts: VecDeque::from(queued_prompts),
+            queue_held: false,
+            kept_prompts: Vec::new(),
+        }));
+        self.sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                session_id.to_owned(),
+                Arc::new(AcpSessionHandle {
+                    snapshot: snap,
+                    tx: Mutex::new(tx),
+                    child: Arc::new(Mutex::new(None)),
+                    is_remote: false,
+                }),
+            );
     }
 
     /// Applies a session config option (model, mode, effort, boolean flag) and returns the latest
@@ -11615,5 +11665,127 @@ for raw in sys.stdin:
             .filter(|e| e.file_name().to_string_lossy().contains(".brulion-tmp-"))
             .collect();
         assert!(leftovers.is_empty(), "temp file leaked: {leftovers:?}");
+    }
+
+    #[test]
+    fn keep_conversations_on_exit_ends_partial_answers_and_flushes_waiting_prompts() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault_a = dir.path().join("vault-a");
+        let vault_b = dir.path().join("vault-b");
+        fs::create_dir_all(&vault_a).unwrap();
+        fs::create_dir_all(&vault_b).unwrap();
+
+        let backend = AppBackend::with_shell_config(
+            Arc::new(brulion_vault::StdFs::new()),
+            Arc::new(crate::backend::SystemHostClock::new()),
+            brulion_app_shell::ShellConfig {
+                platform: brulion_app_shell::PlatformKind::Linux,
+                language: brulion_app_shell::UiLanguage::Pl,
+                vault_path: Some(vault_a.to_string_lossy().into_owned()),
+                ..brulion_app_shell::ShellConfig::default()
+            },
+            None,
+        );
+        let runtime = AcpAgentsRuntime::with_paths(None, None, None);
+        let app = tauri::test::mock_app();
+        app.manage(Mutex::new(backend));
+        app.manage(runtime);
+        let handle = app.handle().clone();
+
+        // Create thread in vault A, link a live session with streaming partial + queued prompts.
+        let created = {
+            let state = handle.state::<Mutex<AppBackend>>();
+            let mut b = state.lock().unwrap();
+            b.dispatch(
+                "agents.recordTurn",
+                serde_json::json!({
+                    "threadId": "exit-thread-1",
+                    "userMessage": "Start wątku",
+                }),
+            )
+            .unwrap()
+        };
+        let thread_id = created["thread"]["id"].as_str().unwrap().to_owned();
+        let session_id = "acp_exit_test_1";
+        crate::remote_threads::register_test_acp_link(&handle, session_id, &thread_id);
+        handle.state::<AcpAgentsRuntime>().insert_test_session(
+            session_id,
+            "working",
+            "",
+            vec![AcpMessageDto {
+                id: "m_stream".to_owned(),
+                role: "assistant".to_owned(),
+                text: "Częściowa odpowiedź — żółć".to_owned(),
+                thoughts: None,
+                status: Some("streaming".to_owned()),
+                turn_id: Some("t1".to_owned()),
+                timestamp_ms: 1_700_000_010_000,
+            }],
+            vec![
+                "Pierwsza w kolejce — ąćęłńóśźż".to_owned(),
+                "Druga w kolejce".to_owned(),
+            ],
+            None,
+        );
+
+        // Switch to vault B before quitting.
+        {
+            let state = handle.state::<Mutex<AppBackend>>();
+            let mut b = state.lock().unwrap();
+            b.dispatch(
+                "vault.open",
+                serde_json::json!({ "path": vault_b.to_string_lossy() }),
+            )
+            .unwrap();
+        }
+
+        handle
+            .state::<AcpAgentsRuntime>()
+            .keep_conversations_on_exit(&handle);
+
+        // Snapshot was finalized (queue drained, streaming marked done).
+        let poll = handle
+            .state::<AcpAgentsRuntime>()
+            .session_poll_by_id(session_id)
+            .unwrap();
+        assert!(poll.queued_prompts.is_empty());
+        assert!(
+            poll.messages
+                .iter()
+                .all(|m| m.status.as_deref() != Some("streaming"))
+        );
+
+        // Reload vault A in a fresh backend and verify all messages persisted in order.
+        let mut fresh = AppBackend::with_shell_config(
+            Arc::new(brulion_vault::StdFs::new()),
+            Arc::new(crate::backend::SystemHostClock::new()),
+            brulion_app_shell::ShellConfig {
+                platform: brulion_app_shell::PlatformKind::Linux,
+                language: brulion_app_shell::UiLanguage::Pl,
+                vault_path: Some(vault_a.to_string_lossy().into_owned()),
+                ..brulion_app_shell::ShellConfig::default()
+            },
+            None,
+        );
+        let list = fresh
+            .dispatch("agents.list", serde_json::json!({}))
+            .unwrap();
+        let threads: Vec<brulion_app_shell::AgentThread> =
+            serde_json::from_value(list["threads"].clone()).unwrap();
+        assert_eq!(threads.len(), 1);
+        let texts: Vec<&str> = threads[0]
+            .messages
+            .iter()
+            .map(|m| m.text.as_str())
+            .collect();
+        assert_eq!(
+            texts,
+            vec![
+                "Start wątku",
+                "Częściowa odpowiedź — żółć",
+                "Pierwsza w kolejce — ąćęłńóśźż",
+                "Druga w kolejce",
+            ]
+        );
     }
 }
