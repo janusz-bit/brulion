@@ -63,6 +63,30 @@ static char *read_editor_text(GtkTextBuffer *buf) {
     return gtk_text_buffer_get_text(buf, &start, &end, FALSE);
 }
 
+static int get_editor_cursor_line(GtkTextBuffer *buf) {
+    if (buf == NULL) {
+        return -1;
+    }
+    GtkTextIter iter;
+    gtk_text_buffer_get_iter_at_mark(buf, &iter, gtk_text_buffer_get_insert(buf));
+    return gtk_text_iter_get_line(&iter);
+}
+
+static int get_editor_cursor_offset(GtkTextBuffer *buf) {
+    if (buf == NULL) {
+        return -1;
+    }
+    GtkTextIter iter;
+    gtk_text_buffer_get_iter_at_mark(buf, &iter, gtk_text_buffer_get_insert(buf));
+    return gtk_text_iter_get_line_offset(&iter);
+}
+
+static void feed_vim_via_bar(BrulionAppState *app, const char *keys) {
+    gtk_editable_set_text(GTK_EDITABLE(app->vim_entry), keys);
+    g_signal_emit_by_name(app->vim_entry, "activate");
+    pump_events();
+}
+
 static void find_start_view_widgets(
     GtkWidget *root,
     GtkEntry **out_entry,
@@ -688,11 +712,120 @@ static void on_e2e_activate(GtkApplication *gtk_app, gpointer user_data) {
     app->active_palette_dialog = NULL;
     pump_events();
 
-    /* 8. Vim mode + live vim.feed bar */
-    E2E_CHECK(brulion_shell_navigate(app, "page"), "navigate to page failed");
+    /* 8. Vim mode + live vim.feed bar writeback (Polish UTF-8, dirty tracking, cursor, escapes, large buffer) */
+    const char *vim_initial = "Pierwsza linia żółć\nDruga linia ąćęłńóśźż\nTrzecia linia";
+    const char *vim_after_dd = "Druga linia ąćęłńóśźż\nTrzecia linia";
+    const char *vim_after_append = "Druga linia ąćęłńóśźż — ąćęłńóśźż \"cytat\" \\ koniec 😀\nTrzecia linia";
+    const char *vim_after_insert = "PREFIKS ąść: Druga linia ąćęłńóśźż — ąćęłńóśźż \"cytat\" \\ koniec 😀\nTrzecia linia";
+    brulion_shell_new_note(app, "VimTest.md", vim_initial);
+    pump_events();
+    E2E_CHECK(!app->editor_dirty, "fresh VimTest.md must not be dirty");
     brulion_shell_set_vim_mode(app, true);
     pump_events();
     E2E_CHECK(app->ctrl.vim_mode && gtk_widget_get_visible(app->vim_bar), "Vim bar did not become visible");
+
+    /* 8a. Pure motion (j): must NOT modify buffer or mark note dirty, and must move cursor */
+    feed_vim_via_bar(app, "j");
+    E2E_CHECK(strcmp(gtk_editable_get_text(GTK_EDITABLE(app->vim_entry)), "") == 0,
+              "vim_entry must clear after feed");
+    E2E_CHECK(!app->editor_dirty, "pure Vim motion 'j' must NOT mark note dirty");
+    char *vim_buf = read_editor_text(app->editor_buffer);
+    E2E_CHECK(vim_buf != NULL && strcmp(vim_buf, vim_initial) == 0,
+              "pure Vim motion 'j' must leave editor_buffer unchanged");
+    g_free(vim_buf);
+    E2E_CHECK(get_editor_cursor_line(app->editor_buffer) == 1
+                  && get_editor_cursor_offset(app->editor_buffer) == 0,
+              "pure Vim motion 'j' must move cursor to line 1, col 0");
+
+    /* 8b. Delete line (dd): must remove first line, preserve Polish lines, and mark note dirty */
+    feed_vim_via_bar(app, "dd");
+    vim_buf = read_editor_text(app->editor_buffer);
+    bool dd_ok = (vim_buf != NULL
+                  && strstr(vim_buf, "Pierwsza linia") == NULL
+                  && strcmp(vim_buf, vim_after_dd) == 0);
+    if (!dd_ok) {
+        fprintf(stderr, "VIM dd mismatch: got [%s]\n", vim_buf != NULL ? vim_buf : "null");
+    }
+    g_free(vim_buf);
+    E2E_CHECK(dd_ok, "Vim 'dd' did not apply deleted line back to editor_buffer");
+    E2E_CHECK(app->editor_dirty, "Vim 'dd' must set editor_dirty = true");
+    E2E_CHECK(get_editor_cursor_line(app->editor_buffer) == 0,
+              "Vim 'dd' must keep cursor safely on line 0");
+    brulion_shell_save_active_note(app);
+    pump_events();
+    E2E_CHECK(!app->editor_dirty, "saving VimTest.md after dd must clear editor_dirty");
+
+    /* 8c. Append Polish text, JSON-escaped quote/backslash, and 4-byte emoji (A ... <Esc>) */
+    feed_vim_via_bar(app, "A — ąćęłńóśźż \"cytat\" \\ koniec 😀<Esc>");
+    vim_buf = read_editor_text(app->editor_buffer);
+    bool append_ok = (vim_buf != NULL && strcmp(vim_buf, vim_after_append) == 0);
+    if (!append_ok) {
+        fprintf(stderr, "VIM A mismatch: got [%s]\n", vim_buf != NULL ? vim_buf : "null");
+    }
+    g_free(vim_buf);
+    E2E_CHECK(append_ok, "Vim 'A' did not write back Polish text, escapes, and emoji");
+    E2E_CHECK(app->editor_dirty, "Vim 'A' edit must set editor_dirty = true");
+    brulion_shell_save_active_note(app);
+    pump_events();
+
+    /* 8d. Insert Polish prefix at start of line (i ... <Esc>) */
+    feed_vim_via_bar(app, "iPREFIKS ąść: <Esc>");
+    vim_buf = read_editor_text(app->editor_buffer);
+    bool insert_ok = (vim_buf != NULL && strcmp(vim_buf, vim_after_insert) == 0);
+    if (!insert_ok) {
+        fprintf(stderr, "VIM i mismatch: got [%s]\n", vim_buf != NULL ? vim_buf : "null");
+    }
+    g_free(vim_buf);
+    E2E_CHECK(insert_ok, "Vim 'i' did not write back inserted Polish text");
+    E2E_CHECK(app->editor_dirty, "Vim 'i' edit must set editor_dirty = true");
+    brulion_shell_save_active_note(app);
+    pump_events();
+
+    /* 8e. Trailing newline note: pure motion 'j' must preserve '\n' and stay clean */
+    const char *vim_nl_initial = "Linia pierwsza żółć\nLinia druga ąćęłńóśźż\n";
+    const char *vim_nl_after_dd = "Linia druga ąćęłńóśźż\n";
+    brulion_shell_new_note(app, "VimTrailingNl.md", vim_nl_initial);
+    pump_events();
+    feed_vim_via_bar(app, "j");
+    E2E_CHECK(!app->editor_dirty, "pure Vim motion 'j' on trailing-newline note must NOT mark dirty");
+    vim_buf = read_editor_text(app->editor_buffer);
+    E2E_CHECK(vim_buf != NULL && strcmp(vim_buf, vim_nl_initial) == 0,
+              "pure Vim motion 'j' must preserve trailing newline");
+    g_free(vim_buf);
+    feed_vim_via_bar(app, "dd");
+    vim_buf = read_editor_text(app->editor_buffer);
+    E2E_CHECK(vim_buf != NULL && strcmp(vim_buf, vim_nl_after_dd) == 0,
+              "Vim 'dd' on trailing-newline note must remove first line and preserve trailing newline");
+    g_free(vim_buf);
+    E2E_CHECK(app->editor_dirty, "Vim 'dd' on trailing-newline note must mark dirty");
+    brulion_shell_save_active_note(app);
+    pump_events();
+
+    /* 8f. Large note (> 8 KiB) must not truncate during dynamic writeback */
+    GString *large = g_string_new("Pierwsza do usunięcia żółć\n");
+    for (int i = 0; i < 320; ++i) {
+        g_string_append_printf(large, "Linia %03d ąćęłńóśźż 0123456789\n", i);
+    }
+    g_string_append(large, "KONIEC_ŻÓŁĆ");
+    const char *large_expected_after_dd = large->str + strlen("Pierwsza do usunięcia żółć\n");
+    brulion_shell_new_note(app, "VimLarge.md", large->str);
+    pump_events();
+    feed_vim_via_bar(app, "dd");
+    vim_buf = read_editor_text(app->editor_buffer);
+    bool large_ok = (vim_buf != NULL
+                     && strlen(vim_buf) > 9000u
+                     && strcmp(vim_buf, large_expected_after_dd) == 0);
+    g_free(vim_buf);
+    g_string_free(large, TRUE);
+    E2E_CHECK(large_ok, "Vim 'dd' on > 9 KiB note truncated or corrupted editor_buffer");
+    E2E_CHECK(app->editor_dirty, "Vim 'dd' on large note must set editor_dirty = true");
+    brulion_shell_save_active_note(app);
+    pump_events();
+
+    /* 8g. Verify vim.feed status output label stays populated */
+    const char *vim_out = gtk_label_get_text(app->vim_output_lbl);
+    E2E_CHECK(vim_out != NULL && strstr(vim_out, "\"lines\"") != NULL,
+              "vim_output_lbl must display live vim.feed response");
     brulion_shell_set_vim_mode(app, false);
     pump_events();
 
