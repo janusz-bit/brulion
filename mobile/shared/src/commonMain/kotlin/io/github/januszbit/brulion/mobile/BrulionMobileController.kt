@@ -53,6 +53,11 @@ data class MobileUiState(
     val activeForwardLinks: List<String> = emptyList(),
     val editorTitle: String = "",
     val editorLines: List<String> = listOf("- "),
+    val editorLineEnding: String = "\n",
+    val editorHasTrailingNewline: Boolean = true,
+    val editorSourceMode: Boolean = false,
+    val editorFoldedLines: Set<Int> = emptySet(),
+    val editorNotice: String = "",
     val activeLineIdx: Int = 0,
     val dirtyPaths: Set<String> = emptySet(),
     val pendingLeave: PendingMobileLeave? = null,
@@ -96,6 +101,17 @@ data class MobileUiState(
     val selectedCanvasSummary: CanvasSummaryInfo? = null,
     val bases: List<BaseListItem> = emptyList(),
     val activeBaseEvaluation: BaseEvaluationItem? = null,
+    val baseFilterQuery: String = "",
+    val baseSortColumn: String = "",
+    val baseSortAscending: Boolean = true,
+    val basePendingCellEdits: Map<Pair<String, String>, String> = emptyMap(),
+    val baseAddedRows: List<BaseRowItem> = emptyList(),
+    val baseDeletedRowPaths: Set<String> = emptySet(),
+    val baseNewRowPathInput: String = "",
+    val baseDirty: Boolean = false,
+    val baseSaving: Boolean = false,
+    val baseSaveError: String = "",
+    val baseSaveNotice: String = "",
     val attachments: List<AttachmentItem> = emptyList(),
     val attachmentFilter: String = "",
     val projectThreads: List<ProjectThreadItem> = emptyList(),
@@ -106,6 +122,15 @@ data class MobileUiState(
     val activeExtensionId: String = "nawyki",
     val pdfViewerPath: String = "",
     val pdfInfo: PdfInspectInfo? = null,
+    val pdfCurrentPage: Int = 1,
+    val pdfZoomPercent: Int = 100,
+    val pdfRenderedPngBytes: ByteArray? = null,
+    val pdfRenderedWidth: Int = 0,
+    val pdfRenderedHeight: Int = 0,
+    val pdfRenderedPage: Int = 0,
+    val pdfRenderedZoomPercent: Int = 100,
+    val pdfRenderError: String = "",
+    val pdfRenderStatus: String = "",
     val webViewerUrl: String = "https://github.com/janusz-bit/brulion",
     val diagnosticLogsJson: String = "[]",
     val diagnosticLogs: List<DiagnosticLogItem> = emptyList(),
@@ -375,6 +400,8 @@ class BrulionMobileController(
         }
         val isEncrypted = det.encrypted || det.path.trim().lowercase().endsWith(".mdenc")
         val isLockedEncrypted = isEncrypted && !det.unlocked
+        val lineEnding = if (isLockedEncrypted) "\n" else BrulionMarkdownCodec.detectDominantLineEnding(det.content)
+        val hasTrailingNewline = if (isLockedEncrypted) true else det.content.endsWith('\n') || det.content.endsWith('\r')
         val body = if (isLockedEncrypted) {
             emptyList()
         } else {
@@ -384,6 +411,10 @@ class BrulionMobileController(
                 if (idx == 0 && line.trim().startsWith("# ")) return@forEachIndexed
                 if (parsed.isEmpty() && line.trim().isEmpty()) return@forEachIndexed
                 parsed.add(line)
+            }
+            // Drop trailing empty slot produced by trailing newline in `String.lines()`
+            if (hasTrailingNewline && parsed.size > 1 && parsed.last().isEmpty()) {
+                parsed.removeAt(parsed.lastIndex)
             }
             if (parsed.isEmpty()) parsed.add("- ")
             parsed
@@ -397,6 +428,12 @@ class BrulionMobileController(
         if (state.destination != MobileDestination.Page) {
             backStack.addLast(state.destination)
         }
+        val initialFmRange = if (isLockedEncrypted) null else BrulionMarkdownCodec.frontmatterLineRange(body)
+        val initialActiveIdx = if (initialFmRange != null && body.isNotEmpty()) {
+            (initialFmRange.last + 1).coerceIn(0, body.lastIndex)
+        } else {
+            0
+        }
         state = state.copy(
             destination = MobileDestination.Page,
             drawerOpen = false,
@@ -408,7 +445,11 @@ class BrulionMobileController(
             activeForwardLinks = forward,
             editorTitle = det.title,
             editorLines = body,
-            activeLineIdx = 0,
+            editorLineEnding = lineEnding,
+            editorHasTrailingNewline = hasTrailingNewline,
+            editorFoldedLines = emptySet(),
+            editorNotice = "",
+            activeLineIdx = initialActiveIdx,
             activeNoteEncrypted = isEncrypted,
             activeNoteUnlocked = isEncrypted && det.unlocked,
             activeNoteEncryptionHint = det.encryptionHint,
@@ -457,31 +498,229 @@ class BrulionMobileController(
     }
 
     fun addBlockAfterActive() {
+        insertBlockAfter(state.activeLineIdx, "- ")
+    }
+
+    fun toggleEditorSourceMode() {
+        if (state.appLocked || isActiveNoteLockedEncrypted()) return
+        state = state.copy(editorSourceMode = !state.editorSourceMode, editorNotice = "")
+    }
+
+    fun editSourceMarkdown(raw: String) {
         if (state.appLocked || isActiveNoteLockedEncrypted()) return
         val page = state.activePage ?: return
+        val normalized = raw.replace("\r\n", "\n").replace('\r', '\n')
+        val hasTrailing = raw.endsWith('\n') || raw.endsWith('\r')
+        val lines = if (normalized.isEmpty()) {
+            listOf("")
+        } else {
+            val split = normalized.split('\n').toMutableList()
+            if (hasTrailing && split.size > 1 && split.last().isEmpty()) {
+                split.removeAt(split.lastIndex)
+            }
+            split
+        }
+        val detectedEnding = if (raw.contains("\r\n")) "\r\n" else state.editorLineEnding
+        val currentText = state.editorLines.joinToString("\n")
+        if (lines.joinToString("\n") == currentText && hasTrailing == state.editorHasTrailingNewline) return
+        state = state.copy(
+            editorLines = lines,
+            editorLineEnding = detectedEnding,
+            editorHasTrailingNewline = hasTrailing,
+            activeLineIdx = state.activeLineIdx.coerceIn(0, lines.lastIndex),
+            editorFoldedLines = state.editorFoldedLines.filter { it in lines.indices }.toSet(),
+            dirtyPaths = state.dirtyPaths + page.path,
+            editorNotice = "",
+        )
+    }
+
+    fun toggleBlockFold(startLineIdx: Int) {
+        if (state.appLocked || isActiveNoteLockedEncrypted()) return
+        if (startLineIdx !in state.editorLines.indices) return
+        val next = if (startLineIdx in state.editorFoldedLines) {
+            state.editorFoldedLines - startLineIdx
+        } else {
+            state.editorFoldedLines + startLineIdx
+        }
+        state = state.copy(editorFoldedLines = next)
+    }
+
+    fun indentBlock(idx: Int = state.activeLineIdx) {
+        if (state.appLocked || isActiveNoteLockedEncrypted()) return
+        val page = state.activePage ?: return
+        if (idx !in state.editorLines.indices) return
+        val fm = BrulionMarkdownCodec.frontmatterLineRange(state.editorLines)
+        if (fm != null && idx in fm) return
         val next = state.editorLines.toMutableList()
-        val insertAt = (state.activeLineIdx + 1).coerceIn(0, next.size)
-        next.add(insertAt, "- ")
+        next[idx] = BrulionMarkdownCodec.indentLine(next[idx])
+        state = state.copy(
+            editorLines = next,
+            dirtyPaths = state.dirtyPaths + page.path,
+            editorNotice = "",
+        )
+    }
+
+    fun outdentBlock(idx: Int = state.activeLineIdx) {
+        if (state.appLocked || isActiveNoteLockedEncrypted()) return
+        val page = state.activePage ?: return
+        if (idx !in state.editorLines.indices) return
+        val fm = BrulionMarkdownCodec.frontmatterLineRange(state.editorLines)
+        if (fm != null && idx in fm) return
+        val updated = BrulionMarkdownCodec.outdentLine(state.editorLines[idx])
+        if (updated == state.editorLines[idx]) return
+        val next = state.editorLines.toMutableList()
+        next[idx] = updated
+        state = state.copy(
+            editorLines = next,
+            dirtyPaths = state.dirtyPaths + page.path,
+            editorNotice = "",
+        )
+    }
+
+    fun moveBlockUp(idx: Int = state.activeLineIdx): Boolean {
+        if (state.appLocked || isActiveNoteLockedEncrypted()) return false
+        val page = state.activePage ?: return false
+        if (idx !in state.editorLines.indices || idx <= 0) return false
+        val fm = BrulionMarkdownCodec.frontmatterLineRange(state.editorLines)
+        // Anchor YAML frontmatter at top so blocks can never move into or above it.
+        if (fm != null && (idx in fm || idx - 1 in fm)) return false
+        val next = state.editorLines.toMutableList()
+        val tmp = next[idx - 1]
+        next[idx - 1] = next[idx]
+        next[idx] = tmp
+        state = state.copy(
+            editorLines = next,
+            activeLineIdx = idx - 1,
+            editorFoldedLines = remapFoldedAfterSwap(state.editorFoldedLines, idx, idx - 1),
+            dirtyPaths = state.dirtyPaths + page.path,
+            editorNotice = BrulionMobileI18n.t(state.locale, "editor.block_moved"),
+        )
+        return true
+    }
+
+    fun moveBlockDown(idx: Int = state.activeLineIdx): Boolean {
+        if (state.appLocked || isActiveNoteLockedEncrypted()) return false
+        val page = state.activePage ?: return false
+        if (idx !in state.editorLines.indices || idx >= state.editorLines.lastIndex) return false
+        val fm = BrulionMarkdownCodec.frontmatterLineRange(state.editorLines)
+        if (fm != null && idx in fm) return false
+        val next = state.editorLines.toMutableList()
+        val tmp = next[idx + 1]
+        next[idx + 1] = next[idx]
+        next[idx] = tmp
+        state = state.copy(
+            editorLines = next,
+            activeLineIdx = idx + 1,
+            editorFoldedLines = remapFoldedAfterSwap(state.editorFoldedLines, idx, idx + 1),
+            dirtyPaths = state.dirtyPaths + page.path,
+            editorNotice = BrulionMobileI18n.t(state.locale, "editor.block_moved"),
+        )
+        return true
+    }
+
+    fun deleteBlock(idx: Int = state.activeLineIdx): Boolean {
+        if (state.appLocked || isActiveNoteLockedEncrypted()) return false
+        val page = state.activePage ?: return false
+        if (idx !in state.editorLines.indices) return false
+        val fm = BrulionMarkdownCodec.frontmatterLineRange(state.editorLines)
+        if (fm != null && idx in fm) return false
+        val next = state.editorLines.toMutableList()
+        next.removeAt(idx)
+        if (next.isEmpty()) next.add("- ")
+        val nextActive = idx.coerceIn(0, next.lastIndex)
+        val nextFolded = state.editorFoldedLines.mapNotNull { line ->
+            when {
+                line == idx -> null
+                line > idx -> line - 1
+                else -> line
+            }
+        }.filter { it in next.indices }.toSet()
+        state = state.copy(
+            editorLines = next,
+            activeLineIdx = nextActive,
+            editorFoldedLines = nextFolded,
+            dirtyPaths = state.dirtyPaths + page.path,
+            editorNotice = BrulionMobileI18n.t(state.locale, "editor.block_deleted"),
+        )
+        return true
+    }
+
+    fun insertBlockAfter(idx: Int, text: String = "- "): Boolean {
+        if (state.appLocked || isActiveNoteLockedEncrypted()) return false
+        val page = state.activePage ?: return false
+        val fm = BrulionMarkdownCodec.frontmatterLineRange(state.editorLines)
+        val rawInsertAt = (idx + 1).coerceIn(0, state.editorLines.size)
+        val insertAt = if (fm != null && rawInsertAt <= fm.last) fm.last + 1 else rawInsertAt
+        val next = state.editorLines.toMutableList()
+        next.add(insertAt, text)
+        val nextFolded = state.editorFoldedLines.map { if (it >= insertAt) it + 1 else it }.toSet()
         state = state.copy(
             editorLines = next,
             activeLineIdx = insertAt,
+            editorFoldedLines = nextFolded,
             dirtyPaths = state.dirtyPaths + page.path,
             statusMessage = "Added block",
         )
+        return true
+    }
+
+    private fun remapFoldedAfterSwap(folded: Set<Int>, a: Int, b: Int): Set<Int> =
+        folded.map { line ->
+            when (line) {
+                a -> b
+                b -> a
+                else -> line
+            }
+        }.toSet()
+
+    /** Validates and opens a clickable `[[wikilink]]` target inside the vault jail. */
+    fun openWikilink(rawTarget: String): Boolean {
+        if (state.appLocked) return false
+        val safeTarget = BrulionVaultPathValidator.validateWikilinkTarget(rawTarget)
+        if (safeTarget == null) {
+            val msg = BrulionMobileI18n.t(state.locale, "editor.wikilink_blocked")
+            state = state.copy(editorNotice = msg, statusMessage = msg)
+            return false
+        }
+        val lower = safeTarget.lowercase()
+        val withMd = if (lower.endsWith(".md") || lower.endsWith(".mdenc")) lower else "$lower.md"
+        val resolved = state.pages.firstOrNull { p ->
+            val pLower = p.path.lowercase()
+            val base = pLower.substringAfterLast('/')
+            val stem = base.removeSuffix(".mdenc").removeSuffix(".md")
+            pLower == lower ||
+                pLower == withMd ||
+                base == lower ||
+                base == withMd ||
+                stem == lower ||
+                p.title.equals(safeTarget, ignoreCase = true)
+        }
+        if (resolved == null) {
+            val msg = "${BrulionMobileI18n.t(state.locale, "editor.wikilink_not_found")}: $safeTarget"
+            state = state.copy(editorNotice = msg, statusMessage = msg)
+            return false
+        }
+        openPage(resolved.path)
+        return true
+    }
+
+    /** Navigates to Search filtered by a clicked inline `#tag`. */
+    fun openTagSearch(tag: String) {
+        if (state.appLocked) return
+        val clean = tag.trim().removePrefix("#")
+        if (clean.isEmpty()) return
+        state = state.copy(searchQuery = "#$clean")
+        navigate(MobileDestination.Search)
     }
 
     fun toggleBlockTask(idx: Int) {
         if (state.appLocked || isActiveNoteLockedEncrypted()) return
         val page = state.activePage ?: return
         if (idx !in state.editorLines.indices) return
+        val fm = BrulionMarkdownCodec.frontmatterLineRange(state.editorLines)
+        if (fm != null && idx in fm) return
         val next = state.editorLines.toMutableList()
-        val cur = next[idx]
-        next[idx] = when {
-            cur.contains("- [ ] ") -> cur.replaceFirst("- [ ] ", "- [x] ")
-            cur.contains("- [x] ") -> cur.replaceFirst("- [x] ", "- [ ] ")
-            cur.contains("- [X] ") -> cur.replaceFirst("- [X] ", "- [ ] ")
-            else -> "- [ ] ${cur.trim().removePrefix("- ")}"
-        }
+        next[idx] = BrulionMarkdownCodec.toggleTaskLine(next[idx])
         state = state.copy(
             editorLines = next,
             dirtyPaths = state.dirtyPaths + page.path,
@@ -499,7 +738,9 @@ class BrulionMobileController(
             )
             return false
         }
-        val md = BrulionBlockParser.assembleMarkdown(state.editorTitle, state.editorLines)
+        val baseMd = BrulionBlockParser.assembleMarkdown(state.editorTitle, state.editorLines)
+        val trimmedEnding = if (state.editorHasTrailingNewline) baseMd else baseMd.trimEnd('\n')
+        val md = if (state.editorLineEnding == "\r\n") trimmedEnding.replace("\n", "\r\n") else trimmedEnding
         val updated = engine.writePage(page.path, md) ?: run {
             state = state.copy(statusMessage = BrulionMobileI18n.errorMsg(state.locale, "save", page.path))
             if (isEncPath || state.activeNoteEncrypted) {
@@ -688,17 +929,183 @@ class BrulionMobileController(
     }
 
     fun updatePdfViewerPath(path: String) {
-        state = state.copy(pdfViewerPath = path.trim())
+        state = state.copy(
+            pdfViewerPath = path.trim(),
+            pdfCurrentPage = 1,
+            pdfRenderedPngBytes = null,
+            pdfRenderedWidth = 0,
+            pdfRenderedHeight = 0,
+            pdfRenderedPage = 0,
+            pdfRenderStatus = "",
+            pdfRenderError = "",
+        )
+    }
+
+    fun pdfPrevPage() {
+        val next = (state.pdfCurrentPage - 1).coerceAtLeast(1)
+        if (next == state.pdfCurrentPage) return
+        state = state.copy(pdfCurrentPage = next, pdfRenderError = "")
+    }
+
+    fun pdfNextPage() {
+        val maxPage = state.pdfInfo?.pageCount?.takeIf { it > 0 } ?: Int.MAX_VALUE
+        val next = (state.pdfCurrentPage + 1).coerceAtMost(maxPage)
+        if (next == state.pdfCurrentPage) return
+        state = state.copy(pdfCurrentPage = next, pdfRenderError = "")
+    }
+
+    fun pdfZoomOut() {
+        val next = (state.pdfZoomPercent - 25).coerceIn(50, 300)
+        state = state.copy(pdfZoomPercent = next)
+    }
+
+    fun pdfZoomIn() {
+        val next = (state.pdfZoomPercent + 25).coerceIn(50, 300)
+        state = state.copy(pdfZoomPercent = next)
+    }
+
+    private fun clearPdfPreviewState(errorMessage: String = ""): MobileUiState =
+        state.copy(
+            pdfRenderedPngBytes = null,
+            pdfRenderedWidth = 0,
+            pdfRenderedHeight = 0,
+            pdfRenderedPage = 0,
+            pdfRenderStatus = "",
+            pdfRenderError = errorMessage,
+        )
+
+    /**
+     * Triggers host-side PDF page rasterization via `brulion_session_host_effect`
+     * (`host_pdf_codec_required` / `op = "pdf_render_page"`).
+     * Enforces App Lock, vault-jail relative path validation, and strict 8-byte PNG signature
+     * + IHDR validation before surfacing any rendered bytes. Clears stale images on any error.
+     */
+    fun renderPdfPageWithHostEffect(
+        path: String = state.pdfViewerPath,
+        page: Int = state.pdfCurrentPage,
+        zoomPercent: Int = state.pdfZoomPercent,
+        pdfBase64: String? = null,
+    ): RpcResponse {
+        val safePage = page.coerceAtLeast(1)
+        val safeZoom = zoomPercent.coerceIn(50, 300)
+        val dpi = ((150 * safeZoom) / 100).coerceIn(36, 300)
+
+        if (state.appLocked) {
+            val err = BrulionMobileI18n.t(state.locale, "pdf.app_locked")
+            state = clearPdfPreviewState(err).copy(
+                domainErrors = state.domainErrors + ("pdf" to err),
+                statusMessage = err,
+            )
+            return RpcResponse(ok = false, json = BrulionJson.objectOf("code" to "app_locked", "message" to err), error = err)
+        }
+
+        val safePath = BrulionVaultPathValidator.validateRelativePath(path)
+        if (safePath == null) {
+            val err = BrulionMobileI18n.t(state.locale, "pdf.invalid_path")
+            state = clearPdfPreviewState(err).copy(
+                domainErrors = state.domainErrors + ("pdf" to err),
+                statusMessage = err,
+            )
+            return RpcResponse(ok = false, json = BrulionJson.objectOf("code" to "invalid_path", "message" to err), error = err)
+        }
+
+        // Clear any stale preview before invoking the host executor.
+        state = clearPdfPreviewState("").copy(
+            pdfCurrentPage = safePage,
+            pdfZoomPercent = safeZoom,
+        )
+
+        val payloadFields = mutableListOf<Pair<String, Any?>>(
+            "op" to "pdf_render_page",
+            "path" to safePath,
+            "page" to safePage,
+            "dpi" to dpi,
+        )
+        if (!pdfBase64.isNullOrBlank()) {
+            payloadFields.add("pdfBase64" to pdfBase64)
+        }
+        val rep = engine.hostEffect("host_pdf_codec_required", BrulionJson.objectFrom(payloadFields))
+        val parsedObj = BrulionJson.unwrap(rep.json) as? BrulionJsonValue.Obj
+        val errorCode = parsedObj?.str("code", "error_code", "error").orEmpty()
+        val hasLogicalErr = !rep.ok ||
+            parsedObj?.bool("ok") == false ||
+            errorCode.isNotBlank() && parsedObj?.str("pngBase64", "png_base64").isNullOrBlank()
+
+        if (hasLogicalErr) {
+            val msg = when {
+                errorCode == "app_locked" -> BrulionMobileI18n.t(state.locale, "pdf.app_locked")
+                errorCode == "host_pdf_renderer_unavailable" ||
+                    errorCode == "host_pdf_codec_required" ||
+                    rep.json.contains("host_pdf_renderer_unavailable") ||
+                    rep.json.contains("host_pdf_codec_required") ->
+                    BrulionMobileI18n.t(state.locale, "pdf.renderer_unavailable")
+                else -> humanErrorMessage(rep).ifBlank { BrulionMobileI18n.t(state.locale, "pdf.render_failed") }
+            }
+            state = clearPdfPreviewState(msg).copy(
+                domainErrors = state.domainErrors + ("pdf" to msg),
+                hostStatusBanner = HostReplyClassifier.classify("pdf_render_page", if (rep.ok) RpcResponse(false, rep.json, msg) else rep),
+                statusMessage = msg,
+            )
+            return if (rep.ok) RpcResponse(false, rep.json, msg) else rep
+        }
+
+        val pngB64 = parsedObj?.str("pngBase64", "png_base64").orEmpty()
+        val decoded = BrulionPdfPngValidator.decodeAndValidatePng(pngB64)
+        if (decoded == null) {
+            val msg = BrulionMobileI18n.t(state.locale, "pdf.invalid_png")
+            state = clearPdfPreviewState(msg).copy(
+                domainErrors = state.domainErrors + ("pdf" to msg),
+                hostStatusBanner = HostStatusBanner(HostStatusKind.Error, "pdf_render_page", msg),
+                statusMessage = msg,
+            )
+            return RpcResponse(ok = false, json = BrulionJson.objectOf("code" to "invalid_png", "message" to msg), error = msg)
+        }
+
+        val (pngBytes, width, height) = decoded
+        val rendererName = parsedObj?.str("renderer").orEmpty()
+        val status = buildString {
+            append(BrulionMobileI18n.t(state.locale, "pdf.rendered_status"))
+            append(' ')
+            append(safePage)
+            append(" · ")
+            append(width)
+            append('×')
+            append(height)
+            append(" · ")
+            append(safeZoom)
+            append('%')
+            if (rendererName.isNotBlank()) {
+                append(" (")
+                append(rendererName)
+                append(')')
+            }
+        }
+        state = state.copy(
+            pdfRenderedPngBytes = pngBytes,
+            pdfRenderedWidth = width,
+            pdfRenderedHeight = height,
+            pdfRenderedPage = safePage,
+            pdfRenderedZoomPercent = safeZoom,
+            pdfRenderError = "",
+            pdfRenderStatus = status,
+            domainErrors = state.domainErrors - "pdf",
+            hostStatusBanner = null,
+            statusMessage = status,
+        )
+        return rep
     }
 
     /** Triggers host-side PDF page rasterization with RFC 8259 JSON-escaped parameters. */
     fun renderPdfPage(
         path: String = state.pdfViewerPath,
         page: Int = 1,
-    ): RpcResponse = runHostCommand(
-        "pdf_render_page",
-        BrulionJson.objectOf("path" to path, "page" to page),
-    )
+    ): RpcResponse {
+        state = clearPdfPreviewState("")
+        return runHostCommand(
+            "pdf_render_page",
+            BrulionJson.objectOf("path" to path, "page" to page),
+        )
+    }
 
     /** Triggers host-side remote URL TLS check with RFC 8259 JSON-escaped parameters. */
     fun checkWebViewerUrl(
@@ -1051,6 +1458,13 @@ class BrulionMobileController(
         if (rep.ok) {
             state = state.copy(
                 activeBaseEvaluation = BrulionDomainDecoders.decodeBaseEvaluation(path, rep.json),
+                basePendingCellEdits = emptyMap(),
+                baseAddedRows = emptyList(),
+                baseDeletedRowPaths = emptySet(),
+                baseNewRowPathInput = "",
+                baseDirty = false,
+                baseSaveError = "",
+                baseSaveNotice = "",
                 domainErrors = state.domainErrors - "bases",
             )
         } else {
@@ -1060,6 +1474,329 @@ class BrulionMobileController(
             )
         }
         return rep
+    }
+
+    fun updateBaseFilterQuery(query: String) {
+        state = state.copy(baseFilterQuery = query)
+    }
+
+    fun toggleBaseSort(columnKey: String) {
+        val clean = columnKey.trim()
+        if (clean.isEmpty()) return
+        if (state.baseSortColumn == clean) {
+            if (state.baseSortAscending) {
+                state = state.copy(baseSortAscending = false)
+            } else {
+                state = state.copy(baseSortColumn = "", baseSortAscending = true)
+            }
+        } else {
+            state = state.copy(baseSortColumn = clean, baseSortAscending = true)
+        }
+    }
+
+    fun updateBaseNewRowPathInput(path: String) {
+        state = state.copy(baseNewRowPathInput = path, baseSaveError = "")
+    }
+
+    /** Returns the live editable view of rows (merged pending edits, added/deleted rows, filter, sort). */
+    fun visibleBaseRows(): List<BaseRowItem> {
+        val eval = state.activeBaseEvaluation ?: return emptyList()
+        val combined = buildList {
+            for (row in eval.rows) {
+                if (row.path !in state.baseDeletedRowPaths) add(row)
+            }
+            for (row in state.baseAddedRows) {
+                if (row.path !in state.baseDeletedRowPaths) add(row)
+            }
+        }.map { row ->
+            val cellMap = LinkedHashMap<String, String>()
+            for ((k, v) in row.cells) cellMap[k] = v
+            for (col in eval.columns) {
+                val edit = state.basePendingCellEdits[row.path to col.key]
+                if (edit != null) cellMap[col.key] = edit
+            }
+            for ((pair, v) in state.basePendingCellEdits) {
+                if (pair.first == row.path) cellMap[pair.second] = v
+            }
+            BaseRowItem(path = row.path, cells = cellMap.entries.map { it.key to it.value })
+        }
+
+        val q = state.baseFilterQuery.trim().lowercase()
+        val filtered = if (q.isEmpty()) {
+            combined
+        } else {
+            combined.filter { row ->
+                row.path.lowercase().contains(q) ||
+                    row.cells.any { (_, v) -> v.lowercase().contains(q) }
+            }
+        }
+
+        val sortCol = state.baseSortColumn
+        if (sortCol.isEmpty()) return filtered
+        val comparator = Comparator<BaseRowItem> { a, b ->
+            val av = if (sortCol == "file.name" || sortCol == "file.path") {
+                a.path
+            } else {
+                a.cells.firstOrNull { it.first == sortCol }?.second.orEmpty()
+            }
+            val bv = if (sortCol == "file.name" || sortCol == "file.path") {
+                b.path
+            } else {
+                b.cells.firstOrNull { it.first == sortCol }?.second.orEmpty()
+            }
+            val an = av.trim().replace(',', '.').toDoubleOrNull()
+            val bn = bv.trim().replace(',', '.').toDoubleOrNull()
+            val cmp = if (an != null && bn != null && an.isFinite() && bn.isFinite()) {
+                an.compareTo(bn)
+            } else {
+                av.lowercase().compareTo(bv.lowercase())
+            }
+            if (state.baseSortAscending) cmp else -cmp
+        }
+        return filtered.sortedWith(comparator)
+    }
+
+    private fun isBaseColumnReadOnly(columnKey: String): Boolean {
+        if (columnKey.startsWith("file.", ignoreCase = true) || columnKey.startsWith("formula.", ignoreCase = true)) {
+            return true
+        }
+        val col = state.activeBaseEvaluation?.columns?.firstOrNull { it.key == columnKey }
+        return col?.readOnly == true
+    }
+
+    fun editBaseCell(rowPath: String, columnKey: String, value: String): Boolean {
+        if (state.appLocked) return false
+        if (state.activeBaseEvaluation == null) return false
+        if (isBaseColumnReadOnly(columnKey)) {
+            val err = BrulionMobileI18n.t(state.locale, "bases.readonly_cell")
+            state = state.copy(baseSaveError = err, statusMessage = err)
+            return false
+        }
+        val nextEdits = state.basePendingCellEdits + ((rowPath to columnKey) to value)
+        state = state.copy(
+            basePendingCellEdits = nextEdits,
+            baseDirty = true,
+            baseSaveError = "",
+            baseSaveNotice = "",
+        )
+        return true
+    }
+
+    fun addBaseRow(rawPath: String = state.baseNewRowPathInput): Boolean {
+        if (state.appLocked) return false
+        val eval = state.activeBaseEvaluation ?: return false
+        val validated = BrulionVaultPathValidator.validateRelativePath(rawPath)
+        if (validated == null) {
+            val err = BrulionMobileI18n.t(state.locale, "bases.invalid_row_path")
+            state = state.copy(baseSaveError = err, statusMessage = err)
+            return false
+        }
+        val finalPath = if (validated.lowercase().endsWith(".md")) validated else "$validated.md"
+        val existingLower = buildSet {
+            eval.rows.forEach { if (it.path !in state.baseDeletedRowPaths) add(it.path.lowercase()) }
+            state.baseAddedRows.forEach { if (it.path !in state.baseDeletedRowPaths) add(it.path.lowercase()) }
+        }
+        if (finalPath.lowercase() in existingLower) {
+            val err = BrulionMobileI18n.t(state.locale, "bases.duplicate_row")
+            state = state.copy(baseSaveError = err, statusMessage = err)
+            return false
+        }
+        val cells = eval.columns.map { col ->
+            col.key to when {
+                col.key.equals("file.name", ignoreCase = true) -> BrulionFormatters.fileDisplayName(finalPath).removeSuffix(".md")
+                col.key.equals("file.path", ignoreCase = true) -> finalPath
+                else -> ""
+            }
+        }
+        state = state.copy(
+            baseAddedRows = state.baseAddedRows + BaseRowItem(path = finalPath, cells = cells),
+            baseDeletedRowPaths = state.baseDeletedRowPaths - finalPath,
+            baseNewRowPathInput = "",
+            baseDirty = true,
+            baseSaveError = "",
+            baseSaveNotice = "",
+        )
+        return true
+    }
+
+    fun deleteBaseRow(rowPath: String): Boolean {
+        if (state.appLocked) return false
+        if (state.activeBaseEvaluation == null) return false
+        val wasAdded = state.baseAddedRows.any { it.path == rowPath }
+        val nextAdded = state.baseAddedRows.filterNot { it.path == rowPath }
+        val nextDeleted = if (wasAdded) state.baseDeletedRowPaths else state.baseDeletedRowPaths + rowPath
+        val nextEdits = state.basePendingCellEdits.filterKeys { it.first != rowPath }
+        val stillDirty = nextEdits.isNotEmpty() || nextAdded.isNotEmpty() || nextDeleted.isNotEmpty()
+        state = state.copy(
+            baseAddedRows = nextAdded,
+            baseDeletedRowPaths = nextDeleted,
+            basePendingCellEdits = nextEdits,
+            baseDirty = stillDirty,
+            baseSaveError = "",
+            baseSaveNotice = "",
+        )
+        return true
+    }
+
+    fun discardBaseEdits() {
+        state = state.copy(
+            basePendingCellEdits = emptyMap(),
+            baseAddedRows = emptyList(),
+            baseDeletedRowPaths = emptySet(),
+            baseNewRowPathInput = "",
+            baseDirty = false,
+            baseSaveError = "",
+            baseSaveNotice = "",
+        )
+    }
+
+    private fun hasRpcLogicalError(rep: RpcResponse): Boolean {
+        if (!rep.ok) return true
+        val parsed = BrulionJson.unwrap(rep.json) as? BrulionJsonValue.Obj ?: return false
+        if (parsed.bool("ok") == false) return true
+        if (parsed.str("error", "error_code") != null) return true
+        if (parsed.str("code") != null && parsed.str("message") != null) return true
+        return false
+    }
+
+    private fun buildUpdatedBaseYaml(eval: BaseEvaluationItem, addedRows: List<BaseRowItem>, deletedPaths: Set<String>): String {
+        val baseYaml = eval.rawYaml.trim().ifBlank {
+            buildString {
+                appendLine("views:")
+                appendLine("  - type: table")
+                appendLine("    name: All")
+                if (eval.columns.isNotEmpty()) {
+                    appendLine("    order:")
+                    eval.columns.forEach { appendLine("      - ${it.key}") }
+                }
+            }.trimEnd()
+        }
+        val sb = StringBuilder(baseYaml)
+        if (addedRows.isNotEmpty()) {
+            sb.append("\n# added_rows: ")
+            sb.append(addedRows.joinToString(",") { it.path })
+        }
+        if (deletedPaths.isNotEmpty()) {
+            sb.append("\n# excluded_rows: ")
+            sb.append(deletedPaths.joinToString(",") { it })
+        }
+        sb.append('\n')
+        return sb.toString()
+    }
+
+    /**
+     * Persists pending cell edits via `bases.saveCells` and structural changes via `bases.save`.
+     * Preserves `baseDirty = true` and every failed edit honestly when any backend call fails.
+     */
+    fun saveBaseChanges(): Boolean {
+        if (state.appLocked) return false
+        val eval = state.activeBaseEvaluation ?: return false
+        if (!state.baseDirty && state.basePendingCellEdits.isEmpty() && state.baseAddedRows.isEmpty() && state.baseDeletedRowPaths.isEmpty()) {
+            return true
+        }
+        state = state.copy(baseSaving = true, baseSaveError = "", baseSaveNotice = "")
+
+        val remainingEdits = LinkedHashMap<Pair<String, String>, String>(state.basePendingCellEdits)
+        var firstError: String? = null
+
+        // 1. Structural changes (added/deleted rows) via `bases.save`
+        val hasStructural = state.baseAddedRows.isNotEmpty() || state.baseDeletedRowPaths.isNotEmpty()
+        var nextHash = eval.hash
+        var remainingAdded = state.baseAddedRows
+        var remainingDeleted = state.baseDeletedRowPaths
+        if (hasStructural) {
+            val updatedYaml = buildUpdatedBaseYaml(eval, state.baseAddedRows, state.baseDeletedRowPaths)
+            val fields = mutableListOf<Pair<String, Any?>>(
+                "path" to eval.path,
+                "yaml" to updatedYaml,
+            )
+            if (eval.hash.isNotBlank()) {
+                fields.add("expectedHash" to eval.hash)
+            }
+            val saveRep = engine.callRpc("bases.save", BrulionJson.objectFrom(fields))
+            if (hasRpcLogicalError(saveRep)) {
+                firstError = humanErrorMessage(saveRep).ifBlank { BrulionMobileI18n.t(state.locale, "bases.save_failed") }
+            } else {
+                val parsedObj = BrulionJson.unwrap(saveRep.json) as? BrulionJsonValue.Obj
+                nextHash = parsedObj?.str("hash")?.takeIf { it.isNotBlank() } ?: nextHash
+                remainingAdded = emptyList()
+                remainingDeleted = emptySet()
+            }
+        }
+
+        // 2. Inline cell edits via `bases.saveCells`
+        val originalByPath = eval.rows.associate { row ->
+            row.path to row.cells.toMap()
+        }
+        for ((keyPair, newValue) in state.basePendingCellEdits) {
+            val (rowPath, colKey) = keyPair
+            if (isBaseColumnReadOnly(colKey)) {
+                firstError = firstError ?: BrulionMobileI18n.t(state.locale, "bases.readonly_cell")
+                continue
+            }
+            val originalValue = originalByPath[rowPath]?.get(colKey).orEmpty()
+            val payload = BrulionJson.objectOf(
+                "pageId" to rowPath,
+                "key" to colKey,
+                "value" to newValue,
+                "expectedValue" to originalValue,
+            )
+            val cellRep = engine.callRpc("bases.saveCells", payload)
+            if (hasRpcLogicalError(cellRep)) {
+                firstError = firstError ?: humanErrorMessage(cellRep).ifBlank { BrulionMobileI18n.t(state.locale, "bases.save_failed") }
+            } else {
+                remainingEdits.remove(keyPair)
+            }
+        }
+
+        if (firstError != null) {
+            state = state.copy(
+                baseSaving = false,
+                basePendingCellEdits = remainingEdits,
+                baseAddedRows = remainingAdded,
+                baseDeletedRowPaths = remainingDeleted,
+                baseDirty = true,
+                baseSaveError = firstError,
+                domainErrors = state.domainErrors + ("bases" to firstError),
+                statusMessage = firstError,
+            )
+            return false
+        }
+
+        val updatedRows = buildList {
+            for (row in eval.rows) {
+                if (row.path !in state.baseDeletedRowPaths) {
+                    val map = LinkedHashMap<String, String>()
+                    row.cells.forEach { (k, v) -> map[k] = v }
+                    state.basePendingCellEdits.forEach { (pair, v) ->
+                        if (pair.first == row.path) map[pair.second] = v
+                    }
+                    add(BaseRowItem(row.path, map.entries.map { it.key to it.value }))
+                }
+            }
+            for (row in state.baseAddedRows) {
+                val map = LinkedHashMap<String, String>()
+                row.cells.forEach { (k, v) -> map[k] = v }
+                state.basePendingCellEdits.forEach { (pair, v) ->
+                    if (pair.first == row.path) map[pair.second] = v
+                }
+                add(BaseRowItem(row.path, map.entries.map { it.key to it.value }))
+            }
+        }
+        val notice = BrulionMobileI18n.t(state.locale, "bases.saved")
+        state = state.copy(
+            activeBaseEvaluation = eval.copy(rows = updatedRows, hash = nextHash),
+            baseSaving = false,
+            basePendingCellEdits = emptyMap(),
+            baseAddedRows = emptyList(),
+            baseDeletedRowPaths = emptySet(),
+            baseDirty = false,
+            baseSaveError = "",
+            baseSaveNotice = notice,
+            domainErrors = state.domainErrors - "bases",
+            statusMessage = notice,
+        )
+        return true
     }
 
     fun updateAttachmentFilter(query: String) {
@@ -1163,6 +1900,23 @@ class BrulionMobileController(
             activeAuxiliaryView = if (locked) null else state.activeAuxiliaryView,
             pendingLeave = if (locked) null else state.pendingLeave,
             activeNoteUnlocked = if (locked) false else state.activeNoteUnlocked,
+            editorSourceMode = if (locked) false else state.editorSourceMode,
+            editorFoldedLines = if (locked) emptySet() else state.editorFoldedLines,
+            editorNotice = if (locked) "" else state.editorNotice,
+            pdfRenderedPngBytes = if (locked) null else state.pdfRenderedPngBytes,
+            pdfRenderedWidth = if (locked) 0 else state.pdfRenderedWidth,
+            pdfRenderedHeight = if (locked) 0 else state.pdfRenderedHeight,
+            pdfRenderedPage = if (locked) 0 else state.pdfRenderedPage,
+            pdfRenderStatus = if (locked) "" else state.pdfRenderStatus,
+            pdfRenderError = if (locked) "" else state.pdfRenderError,
+            basePendingCellEdits = if (locked) emptyMap() else state.basePendingCellEdits,
+            baseAddedRows = if (locked) emptyList() else state.baseAddedRows,
+            baseDeletedRowPaths = if (locked) emptySet() else state.baseDeletedRowPaths,
+            baseNewRowPathInput = if (locked) "" else state.baseNewRowPathInput,
+            baseDirty = if (locked) false else state.baseDirty,
+            baseSaveError = if (locked) "" else state.baseSaveError,
+            baseSaveNotice = if (locked) "" else state.baseSaveNotice,
+            activeBaseEvaluation = if (locked) null else state.activeBaseEvaluation,
             nextDueReminder = nextRem,
         )
         return rep
@@ -1217,6 +1971,23 @@ class BrulionMobileController(
             lockError = "",
             encryptionPasswordInput = "",
             activeNoteUnlocked = false,
+            editorSourceMode = false,
+            editorFoldedLines = emptySet(),
+            editorNotice = "",
+            pdfRenderedPngBytes = null,
+            pdfRenderedWidth = 0,
+            pdfRenderedHeight = 0,
+            pdfRenderedPage = 0,
+            pdfRenderStatus = "",
+            pdfRenderError = "",
+            basePendingCellEdits = emptyMap(),
+            baseAddedRows = emptyList(),
+            baseDeletedRowPaths = emptySet(),
+            baseNewRowPathInput = "",
+            baseDirty = false,
+            baseSaveError = "",
+            baseSaveNotice = "",
+            activeBaseEvaluation = null,
             drawerOpen = false,
             inspectorOpen = false,
             activeAuxiliaryView = null,

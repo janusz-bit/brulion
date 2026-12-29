@@ -86,9 +86,18 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1499,6 +1508,16 @@ private fun ActiveDestinationContent(
             onSelectBlock = controller::selectBlock,
             onEditActiveBlock = controller::editActiveBlock,
             onToggleBlockTask = controller::toggleBlockTask,
+            onToggleSourceMode = controller::toggleEditorSourceMode,
+            onEditSource = controller::editSourceMarkdown,
+            onToggleFold = controller::toggleBlockFold,
+            onIndentBlock = controller::indentBlock,
+            onOutdentBlock = controller::outdentBlock,
+            onMoveBlockUp = { controller.moveBlockUp(it) },
+            onMoveBlockDown = { controller.moveBlockDown(it) },
+            onDeleteBlock = { controller.deleteBlock(it) },
+            onOpenWikilink = { controller.openWikilink(it) },
+            onOpenTag = controller::openTagSearch,
             onEncryptionPasswordChange = controller::updateEncryptionPasswordInput,
             onUnlockEncryptedNote = { controller.unlockActiveNote() },
         )
@@ -1871,6 +1890,104 @@ private fun JournalStreamScreen(
 }
 
 @Composable
+private fun buildInlineMarkdownAnnotatedString(
+    text: String,
+    p: BrulionPalette,
+    fonts: BrulionFontFamilies,
+    onOpenWikilink: (String) -> Unit,
+    onOpenTag: (String) -> Unit,
+): AnnotatedString {
+    val spans = BrulionInlineParser.parse(text)
+    return buildAnnotatedString {
+        for (span in spans) {
+            when (span) {
+                is BrulionInlineSpan.Text -> append(span.text)
+                is BrulionInlineSpan.Bold -> withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = p.ink)) {
+                    append(span.text)
+                }
+                is BrulionInlineSpan.Italic -> withStyle(SpanStyle(fontStyle = FontStyle.Italic, color = p.ink)) {
+                    append(span.text)
+                }
+                is BrulionInlineSpan.Code -> withStyle(
+                    SpanStyle(
+                        fontFamily = fonts.mono,
+                        background = p.layer3,
+                        color = p.coralText,
+                    ),
+                ) {
+                    append(span.code)
+                }
+                is BrulionInlineSpan.Wikilink -> withLink(
+                    LinkAnnotation.Clickable(
+                        tag = "wikilink:${span.target}",
+                        styles = TextLinkStyles(
+                            style = SpanStyle(
+                                color = p.linkBlue,
+                                textDecoration = TextDecoration.Underline,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        ),
+                        linkInteractionListener = { onOpenWikilink(span.target) },
+                    ),
+                ) {
+                    append(span.display)
+                }
+                is BrulionInlineSpan.Tag -> withLink(
+                    LinkAnnotation.Clickable(
+                        tag = "tag:${span.tag}",
+                        styles = TextLinkStyles(
+                            style = SpanStyle(
+                                color = p.violet,
+                                background = p.violetTint,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        ),
+                        linkInteractionListener = { onOpenTag(span.tag) },
+                    ),
+                ) {
+                    append(span.raw)
+                }
+                is BrulionInlineSpan.Link -> if (BrulionInlineParser.isSafeExternalUrl(span.url)) {
+                    withLink(
+                        LinkAnnotation.Url(
+                            url = span.url,
+                            styles = TextLinkStyles(
+                                style = SpanStyle(
+                                    color = p.linkBlue,
+                                    textDecoration = TextDecoration.Underline,
+                                ),
+                            ),
+                        ),
+                    ) {
+                        append(span.label)
+                    }
+                } else {
+                    append(span.raw)
+                }
+                is BrulionInlineSpan.BlockRef -> withStyle(
+                    SpanStyle(
+                        fontFamily = fonts.mono,
+                        color = p.amber,
+                        background = p.amberTint,
+                    ),
+                ) {
+                    append(span.raw)
+                }
+                is BrulionInlineSpan.BlockId -> withStyle(
+                    SpanStyle(
+                        fontFamily = fonts.mono,
+                        color = p.inkFaint,
+                    ),
+                ) {
+                    append(span.raw)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun NoteEditorScreen(
     state: MobileUiState,
     bottomInsetPadding: androidx.compose.ui.unit.Dp,
@@ -1878,10 +1995,21 @@ private fun NoteEditorScreen(
     onSelectBlock: (Int) -> Unit,
     onEditActiveBlock: (String) -> Unit,
     onToggleBlockTask: (Int) -> Unit,
+    onToggleSourceMode: () -> Unit = {},
+    onEditSource: (String) -> Unit = {},
+    onToggleFold: (Int) -> Unit = {},
+    onIndentBlock: (Int) -> Unit = {},
+    onOutdentBlock: (Int) -> Unit = {},
+    onMoveBlockUp: (Int) -> Unit = {},
+    onMoveBlockDown: (Int) -> Unit = {},
+    onDeleteBlock: (Int) -> Unit = {},
+    onOpenWikilink: (String) -> Unit = {},
+    onOpenTag: (String) -> Unit = {},
     onEncryptionPasswordChange: (String) -> Unit = {},
     onUnlockEncryptedNote: () -> Unit = {},
 ) {
     val p = LocalBrulionPalette.current
+    val fonts = LocalBrulionFonts.current
     val loc = state.locale
     val page = state.activePage
     if (page == null) {
@@ -1896,6 +2024,12 @@ private fun NoteEditorScreen(
         return
     }
     val isLockedEncrypted = state.activeNoteEncrypted && !state.activeNoteUnlocked
+    val parsedBlocks = BrulionMarkdownCodec.parseLines(state.editorLines)
+    val hiddenLines = BrulionMarkdownCodec.hiddenLineIndices(parsedBlocks, state.editorFoldedLines)
+    val visibleBlocks = parsedBlocks.filter { blk ->
+        blk.kind == OutlinerBlockKind.Frontmatter || blk.startLineIdx !in hiddenLines
+    }
+    val fmRange = BrulionMarkdownCodec.frontmatterLineRange(state.editorLines)
 
     LazyColumn(
         modifier = Modifier
@@ -1957,14 +2091,19 @@ private fun NoteEditorScreen(
                     )
                 }
 
-                // Tag pills (Agent Violet)
+                // Clickable tag pills (Agent Violet)
                 if (page.tags.isNotEmpty()) {
-                    Row(
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        page.tags.take(4).forEach { tag ->
-                            Surface(shape = CircleShape, color = p.violetTint) {
+                        page.tags.take(6).forEach { tag ->
+                            Surface(
+                                shape = CircleShape,
+                                color = p.violetTint,
+                                modifier = Modifier
+                                    .clickable(role = Role.Button) { onOpenTag(tag) },
+                            ) {
                                 Text(
                                     "#$tag",
                                     color = p.violet,
@@ -1975,6 +2114,70 @@ private fun NoteEditorScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                // Outliner / Source mode toggle + active block quick controls
+                if (!isLockedEncrypted) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(BrulionMobileMetrics.RadiusSm),
+                            color = if (!state.editorSourceMode) p.coralTint else p.layer3,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
+                                .testTag("editor-mode-outliner-btn")
+                                .semantics {
+                                    role = Role.Tab
+                                    selected = !state.editorSourceMode
+                                }
+                                .clickable(role = Role.Tab) { if (state.editorSourceMode) onToggleSourceMode() },
+                        ) {
+                            Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                                Text(
+                                    BrulionMobileI18n.t(loc, "editor.mode_outliner"),
+                                    color = if (!state.editorSourceMode) p.coralText else p.inkMuted,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(BrulionMobileMetrics.RadiusSm),
+                            color = if (state.editorSourceMode) p.coralTint else p.layer3,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
+                                .testTag("editor-mode-source-btn")
+                                .semantics {
+                                    role = Role.Tab
+                                    selected = state.editorSourceMode
+                                }
+                                .clickable(role = Role.Tab) { if (!state.editorSourceMode) onToggleSourceMode() },
+                        ) {
+                            Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                                Text(
+                                    BrulionMobileI18n.t(loc, "editor.mode_source"),
+                                    color = if (state.editorSourceMode) p.coralText else p.inkMuted,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+
+                    if (state.editorNotice.isNotBlank()) {
+                        Text(
+                            text = state.editorNotice,
+                            color = p.amber,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier
+                                .testTag("editor-notice-banner")
+                                .semantics { liveRegion = LiveRegionMode.Polite },
+                        )
                     }
                 }
             }
@@ -2088,11 +2291,48 @@ private fun NoteEditorScreen(
                     }
                 }
             }
+        } else if (state.editorSourceMode) {
+            item {
+                val sourceText = state.editorLines.joinToString("\n")
+                val srcLabel = BrulionMobileI18n.t(loc, "editor.mode_source")
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp)
+                        .defaultMinSize(minHeight = 260.dp)
+                        .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
+                        .background(p.layer2)
+                        .border(1.dp, p.border, RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
+                        .padding(14.dp),
+                ) {
+                    BasicTextField(
+                        value = sourceText,
+                        onValueChange = onEditSource,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = p.ink,
+                            fontFamily = fonts.mono,
+                        ),
+                        cursorBrush = SolidColor(p.coral),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 232.dp)
+                            .testTag("editor-source-input")
+                            .semantics { contentDescription = srcLabel },
+                    )
+                }
+            }
         } else {
-            itemsIndexed(state.editorLines) { idx, raw ->
-                val isActive = idx == state.activeLineIdx
-                val isBlankLine = raw.isBlank()
-                if (isBlankLine && !isActive) {
+            itemsIndexed(
+                items = visibleBlocks,
+                key = { _, blk -> "${blk.id}-${blk.startLineIdx}-${blk.kind}" },
+            ) { _, parsedBlk ->
+                val idx = parsedBlk.startLineIdx
+                val raw = state.editorLines.getOrNull(idx) ?: parsedBlk.rawLines.firstOrNull().orEmpty()
+                val isFolded = idx in state.editorFoldedLines
+                val isActive = state.activeLineIdx in parsedBlk.startLineIdx..parsedBlk.endLineIdx
+                val inFrontmatter = parsedBlk.kind == OutlinerBlockKind.Frontmatter || (fmRange != null && idx in fmRange)
+
+                if (parsedBlk.kind == OutlinerBlockKind.Blank && !isActive) {
                     Spacer(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2100,104 +2340,293 @@ private fun NoteEditorScreen(
                             .clearAndSetSemantics {}
                             .clickable { onSelectBlock(idx) },
                     )
+                } else if (parsedBlk.kind == OutlinerBlockKind.Frontmatter) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp)
+                            .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
+                            .background(p.layer2)
+                            .border(1.dp, p.borderSubtle, RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
+                            .padding(10.dp)
+                            .testTag("editor-frontmatter-card"),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                BrulionMobileI18n.t(loc, "editor.frontmatter"),
+                                color = p.inkMuted,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(BrulionMobileMetrics.RadiusSm),
+                                color = p.layer3,
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = BrulionMobileMetrics.MinTouchTarget, minHeight = BrulionMobileMetrics.MinTouchTarget)
+                                    .testTag("editor-fold-$idx")
+                                    .semantics {
+                                        contentDescription = BrulionMobileI18n.t(loc, if (isFolded) "editor.unfold" else "editor.fold")
+                                    }
+                                    .clickable(role = Role.Button) { onToggleFold(idx) },
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(if (isFolded) "▸" else "▾", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                        if (!isFolded) {
+                            parsedBlk.rawLines.drop(1).dropLast(1).forEach { fmLine ->
+                                Text(
+                                    fmLine,
+                                    color = p.inkFaint,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = fonts.mono),
+                                )
+                            }
+                        }
+                    }
                 } else {
                     val effectiveToday = state.todayIso.ifBlank { systemBrulionClock().todayIso() }
                     val blk = BrulionBlockParser.parseBlock(idx, raw, effectiveToday, isEditing = isActive)
-                    Row(
+                    val indentDp = ((parsedBlk.indentColumns / 2).coerceIn(0, 6) * 14).dp
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(start = indentDp)
                             .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
                             .background(if (isActive) p.layer2 else androidx.compose.ui.graphics.Color.Transparent)
                             .clickable { onSelectBlock(idx) }
-                            .padding(vertical = 8.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        PhoneMarginTick(blk.tick)
-                        if (isActive) {
-                            val blockLabel = BrulionMobileI18n.t(loc, "a11y.active_block_field")
-                            BasicTextField(
-                                value = raw,
-                                onValueChange = onEditActiveBlock,
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.ink),
-                                cursorBrush = SolidColor(p.coral),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 6.dp)
-                                    .testTag("editor-active-block-input")
-                                    .semantics { contentDescription = blockLabel },
-                            )
-                        } else if (blk.isHeading) {
-                            Text(
-                                text = blk.displayText,
-                                color = p.ink,
-                                style = MaterialTheme.typography.titleLarge,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .semantics { heading() },
-                            )
-                        } else {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                if (blk.isTask) {
-                                    val taskState = if (blk.taskDone) ToggleableState.On else ToggleableState.Off
-                                    val taskStateLabel = BrulionMobileI18n.t(loc, if (blk.taskDone) "a11y.task_done" else "a11y.task_open")
-                                    Box(
-                                        modifier = Modifier
-                                            .padding(top = 5.dp)
-                                            .size(18.dp)
-                                            .clip(RoundedCornerShape(5.dp))
-                                            .background(if (blk.taskDone) p.greenTint else androidx.compose.ui.graphics.Color.Transparent)
-                                            .border(1.5.dp, if (blk.taskDone) p.green else p.inkMuted, RoundedCornerShape(5.dp))
-                                            .semantics {
-                                                role = Role.Checkbox
-                                                toggleableState = taskState
-                                                stateDescription = taskStateLabel
-                                                contentDescription = blk.displayText.ifBlank { taskStateLabel }
-                                            }
-                                            .clickable(role = Role.Checkbox) { onToggleBlockTask(idx) },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (blk.taskDone) {
-                                            Icon(Icons.Outlined.Check, contentDescription = null, tint = p.green, modifier = Modifier.size(13.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            PhoneMarginTick(blk.tick)
+                            if (parsedBlk.isFoldable && !inFrontmatter) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 24.dp, height = 28.dp)
+                                        .testTag("editor-fold-$idx")
+                                        .semantics {
+                                            role = Role.Button
+                                            contentDescription = BrulionMobileI18n.t(loc, if (isFolded) "editor.unfold" else "editor.fold")
                                         }
-                                    }
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .padding(top = 11.dp)
-                                            .size(5.dp)
-                                            .clip(CircleShape)
-                                            .background(p.inkMuted),
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        .clickable(role = Role.Button) { onToggleFold(idx) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
                                     Text(
-                                        text = blk.displayText.ifBlank { " " },
-                                        color = if (blk.taskDone) p.inkMuted else p.ink,
-                                        style = MaterialTheme.typography.bodyLarge,
+                                        if (isFolded) "▸" else "▾",
+                                        color = p.inkFaint,
+                                        style = MaterialTheme.typography.labelMedium,
                                     )
-                                    if (blk.tick == MarginTickKind.Reminder || blk.tick == MarginTickKind.Overdue || blk.tick == MarginTickKind.Agent) {
-                                        val (bg, fg) = when (blk.tick) {
-                                            MarginTickKind.Reminder -> p.amberTint to p.amber
-                                            MarginTickKind.Overdue -> p.crimsonTint to p.crimsonText
-                                            else -> p.violetTint to p.violet
+                                }
+                            }
+                            if (isActive) {
+                                val blockLabel = BrulionMobileI18n.t(loc, "a11y.active_block_field")
+                                BasicTextField(
+                                    value = raw,
+                                    onValueChange = onEditActiveBlock,
+                                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.ink),
+                                    cursorBrush = SolidColor(p.coral),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 6.dp)
+                                        .testTag("editor-active-block-input")
+                                        .semantics { contentDescription = blockLabel },
+                                )
+                            } else if (parsedBlk.kind == OutlinerBlockKind.HorizontalRule) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(vertical = 12.dp)
+                                        .height(1.dp)
+                                        .background(p.borderStrong),
+                                )
+                            } else if (parsedBlk.kind == OutlinerBlockKind.CodeFence || parsedBlk.kind == OutlinerBlockKind.MathBlock) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusSm))
+                                        .background(p.layer3)
+                                        .padding(10.dp),
+                                ) {
+                                    val codeBody = if (isFolded) {
+                                        parsedBlk.rawLines.first()
+                                    } else {
+                                        parsedBlk.rawLines.joinToString("\n")
+                                    }
+                                    Text(
+                                        text = codeBody,
+                                        color = if (parsedBlk.kind == OutlinerBlockKind.MathBlock) p.violet else p.ink,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = fonts.mono),
+                                    )
+                                }
+                            } else if (parsedBlk.kind == OutlinerBlockKind.Table) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusSm))
+                                        .background(p.layer2)
+                                        .border(1.dp, p.borderSubtle, RoundedCornerShape(BrulionMobileMetrics.RadiusSm))
+                                        .padding(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    parsedBlk.rawLines.forEach { tLine ->
+                                        Text(
+                                            text = tLine,
+                                            color = p.ink,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = fonts.mono),
+                                        )
+                                    }
+                                }
+                            } else if (parsedBlk.kind == OutlinerBlockKind.Heading) {
+                                val headingStyle = when (parsedBlk.headingLevel) {
+                                    1 -> MaterialTheme.typography.headlineSmall
+                                    2 -> MaterialTheme.typography.titleLarge
+                                    else -> MaterialTheme.typography.titleMedium
+                                }
+                                Text(
+                                    text = buildInlineMarkdownAnnotatedString(parsedBlk.displayText, p, fonts, onOpenWikilink, onOpenTag),
+                                    color = p.ink,
+                                    style = headingStyle,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .semantics { heading() },
+                                )
+                            } else if (parsedBlk.kind == OutlinerBlockKind.Quote || parsedBlk.kind == OutlinerBlockKind.Callout) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.dp)
+                                            .height(22.dp)
+                                            .background(if (parsedBlk.kind == OutlinerBlockKind.Callout) p.amber else p.borderStrong),
+                                    )
+                                    Text(
+                                        text = buildInlineMarkdownAnnotatedString(parsedBlk.displayText, p, fonts, onOpenWikilink, onOpenTag),
+                                        color = if (parsedBlk.kind == OutlinerBlockKind.Callout) p.amber else p.inkMuted,
+                                        style = MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic),
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    if (parsedBlk.kind == OutlinerBlockKind.Task || blk.isTask) {
+                                        val isDone = parsedBlk.taskChecked ?: blk.taskDone
+                                        val taskState = if (isDone) ToggleableState.On else ToggleableState.Off
+                                        val taskStateLabel = BrulionMobileI18n.t(loc, if (isDone) "a11y.task_done" else "a11y.task_open")
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(top = 5.dp)
+                                                .size(18.dp)
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(if (isDone) p.greenTint else androidx.compose.ui.graphics.Color.Transparent)
+                                                .border(1.5.dp, if (isDone) p.green else p.inkMuted, RoundedCornerShape(5.dp))
+                                                .semantics {
+                                                    role = Role.Checkbox
+                                                    toggleableState = taskState
+                                                    stateDescription = taskStateLabel
+                                                    contentDescription = blk.displayText.ifBlank { taskStateLabel }
+                                                }
+                                                .clickable(role = Role.Checkbox) { onToggleBlockTask(idx) },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (isDone) {
+                                                Icon(Icons.Outlined.Check, contentDescription = null, tint = p.green, modifier = Modifier.size(13.dp))
+                                            }
                                         }
-                                        Surface(shape = CircleShape, color = bg) {
-                                            Text(
-                                                text = BrulionMobileI18n.tickLabel(loc, blk.tick, blk.tickLabel),
-                                                color = fg,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                            )
+                                    } else if (parsedBlk.kind == OutlinerBlockKind.OrderedList) {
+                                        Text(
+                                            text = parsedBlk.listMarker,
+                                            color = p.inkMuted,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            modifier = Modifier.padding(top = 2.dp),
+                                        )
+                                    } else if (parsedBlk.kind == OutlinerBlockKind.Bullet) {
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(top = 11.dp)
+                                                .size(5.dp)
+                                                .clip(CircleShape)
+                                                .background(p.inkMuted),
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        val renderedBody = BrulionBlockParser.cleanDisplayText(parsedBlk.displayText.ifBlank { blk.displayText })
+                                        val isDone = parsedBlk.taskChecked == true || blk.taskDone
+                                        Text(
+                                            text = buildInlineMarkdownAnnotatedString(renderedBody.ifBlank { " " }, p, fonts, onOpenWikilink, onOpenTag),
+                                            color = if (isDone) p.inkMuted else p.ink,
+                                            style = MaterialTheme.typography.bodyLarge.copy(
+                                                textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None,
+                                            ),
+                                        )
+                                        if (blk.tick == MarginTickKind.Reminder || blk.tick == MarginTickKind.Overdue || blk.tick == MarginTickKind.Agent) {
+                                            val (bg, fg) = when (blk.tick) {
+                                                MarginTickKind.Reminder -> p.amberTint to p.amber
+                                                MarginTickKind.Overdue -> p.crimsonTint to p.crimsonText
+                                                else -> p.violetTint to p.violet
+                                            }
+                                            Surface(shape = CircleShape, color = bg) {
+                                                Text(
+                                                    text = BrulionMobileI18n.tickLabel(loc, blk.tick, blk.tickLabel),
+                                                    color = fg,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                )
+                                            }
                                         }
                                     }
                                 }
+                            }
+                        }
+
+                        // Compact action strip on the active block (indent/outdent/move/delete)
+                        if (isActive && !inFrontmatter) {
+                            FlowRow(
+                                modifier = Modifier.padding(start = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                CompactActionButton(
+                                    label = BrulionMobileI18n.t(loc, "editor.outdent"),
+                                    primary = false,
+                                    modifier = Modifier.testTag("editor-outdent-btn"),
+                                ) { onOutdentBlock(idx) }
+                                CompactActionButton(
+                                    label = BrulionMobileI18n.t(loc, "editor.indent"),
+                                    primary = false,
+                                    modifier = Modifier.testTag("editor-indent-btn"),
+                                ) { onIndentBlock(idx) }
+                                CompactActionButton(
+                                    label = BrulionMobileI18n.t(loc, "editor.move_up"),
+                                    primary = false,
+                                    modifier = Modifier.testTag("editor-move-up-btn"),
+                                ) { onMoveBlockUp(idx) }
+                                CompactActionButton(
+                                    label = BrulionMobileI18n.t(loc, "editor.move_down"),
+                                    primary = false,
+                                    modifier = Modifier.testTag("editor-move-down-btn"),
+                                ) { onMoveBlockDown(idx) }
+                                CompactActionButton(
+                                    label = BrulionMobileI18n.t(loc, "editor.delete_block"),
+                                    primary = false,
+                                    modifier = Modifier.testTag("editor-delete-btn"),
+                                ) { onDeleteBlock(idx) }
                             }
                         }
                     }
