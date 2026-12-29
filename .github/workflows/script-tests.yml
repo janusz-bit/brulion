@@ -92,6 +92,7 @@ on:
       - tests/scripts/tst_*
       - scripts/web-test.sh
       - scripts/desktop-test.sh
+      - scripts/desktop-test-partition.mjs
       - .agents/skills/**
       - .claude/skills/**
       - packaging/agent/**
@@ -169,6 +170,7 @@ on:
       - tests/scripts/tst_*
       - scripts/web-test.sh
       - scripts/desktop-test.sh
+      - scripts/desktop-test-partition.mjs
       - .agents/skills/**
       - .claude/skills/**
       - packaging/agent/**
@@ -254,5 +256,5 @@ jobs:
 
           - name: app-control scenes, labels and picture comparison (node --test)
             run: |
-              node --check scripts/app-control-scenes.mjs tests/desktop/lib/scenes.mjs tests/desktop/lib/png.mjs
-              node --test tests/scripts/tst_app_control_scenes.mjs
+              node --check scripts/app-control-scenes.mjs scripts/desktop-test-partition.mjs tests/desktop/lib/scenes.mjs tests/desktop/lib/png.mjs
+              node --test tests/scripts/tst_app_control_scenes.mjs tests/scripts/tst_desktop_test_workers.mjs

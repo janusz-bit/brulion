@@ -51,6 +51,7 @@ on:
       - nix/packages/ci-app-wrap.nix
       - nix/packages/desktop-runtime-inputs.nix
       - scripts/desktop-test.sh
+      - scripts/desktop-test-partition.mjs
       - scripts/rust-setup.sh
       - rust/rust-toolchain.toml
       - .github/workflows/desktop-e2e.yml
@@ -82,6 +83,7 @@ on:
       - nix/packages/ci-app-wrap.nix
       - nix/packages/desktop-runtime-inputs.nix
       - scripts/desktop-test.sh
+      - scripts/desktop-test-partition.mjs
       - scripts/rust-setup.sh
       - rust/rust-toolchain.toml
       - .github/workflows/desktop-e2e.yml
@@ -112,6 +114,7 @@ jobs:
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
       run_aarch64: ${{ steps.select.outputs.run_aarch64 }}
+      uxb_smoke_only: ${{ steps.select.outputs.uxb_smoke_only }}
     steps:
       - name: Select the systems
         id: select
@@ -126,6 +129,7 @@ jobs:
           run_macos_arm64=true
           run_windows=true
           run_aarch64=true
+          uxb_smoke_only=""
 
           if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
             run_macos_arm64=false
@@ -135,6 +139,7 @@ jobs:
               run_macos=false
               run_windows=false
               run_aarch64=false
+              uxb_smoke_only="first-run,phone,agent-start,agent-approve,agent-diff,agent-terminal"
               if files=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate --jq '.[].filename'); then
                 if grep -qiE '(macos|darwin|wkwebview|apple|wry_main_queue|src-tauri/tauri\.conf\.json|src-tauri/Cargo\.toml)' <<<"$files"; then
                   run_macos=true
@@ -145,11 +150,15 @@ jobs:
                 if grep -qE '^(nix/packages/(ci-app|desktop-runtime-inputs)|scripts/(ci-build\.sh|app-control\.sh|app-control-scenes))' <<<"$files"; then
                   run_aarch64=true
                 fi
+                if grep -qE '^(scripts/ux-bench/|scripts/app-control|tests/desktop/ux-bench|web/src/views/Agents|web/src/views/Code)' <<<"$files"; then
+                  uxb_smoke_only=""
+                fi
               else
                 echo "::warning::Failed to list PR files; falling back to all PR desktop OSes"
                 run_macos=true
                 run_windows=true
                 run_aarch64=true
+                uxb_smoke_only=""
               fi
             fi
           fi
@@ -189,8 +198,10 @@ jobs:
           ')
           echo "matrix=$matrix"
           echo "run_aarch64=$run_aarch64"
+          echo "uxb_smoke_only=$uxb_smoke_only"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "run_aarch64=$run_aarch64" >> "$GITHUB_OUTPUT"
+          echo "uxb_smoke_only=$uxb_smoke_only" >> "$GITHUB_OUTPUT"
 
   e2e:
     name: Desktop E2E (${{ matrix.name }})
@@ -336,10 +347,12 @@ jobs:
       - name: Run the desktop tests
         id: tests
         shell: bash
-        # 100+ sequential desktop E2E test files: 72 min on an Intel Mac of 2026-12-25, and a slower
-        # one was stopped by the limit of 90 there was (the job's limit leaves 50 min for a cold
-        # build and its cache).
+        # Linux partitions the 114 suites across 4 isolated Xvfb + dbus workers; macOS and Windows
+        # share one display and run sequentially.
         timeout-minutes: 130
+        env:
+          BRULION_E2E_WORKERS: ${{ runner.os == 'Linux' && '4' || '1' }}
+          UXB_SMOKE_ONLY: ${{ needs.plan.outputs.uxb_smoke_only }}
         run: scripts/desktop-test.sh --artifacts e2e-artifacts
 
       - name: Upload what the failed tests left
