@@ -73,7 +73,7 @@ const ABOUT_THE_NOTEBOOK: &[(&str, &[&str])] = &[
     ("workspaces", &["list", "save"]),
     ("format", &["convert"]),
     ("qr", &["encode", "receive"]),
-    ("spell", &["check", "suggest", "addWord", "ignoreWord", "getConfig", "setConfig"]),
+    ("spell", &["check", "checkBatch", "suggest", "addWord", "ignoreWord", "getConfig", "setConfig"]),
     ("writing", &["presets", "diff", "request", "finish"]),
     ("table", &["mutate", "exportCsv"]),
     ("pages", &["listMeta", "bulkAction"]),
