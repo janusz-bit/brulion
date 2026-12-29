@@ -136,6 +136,13 @@ expect(
     "nix-rust.yml push does not double-trigger on feature branches (pull_request covers them)",
     not branch_allowed(nix_rust, "push", "t3/some-feature"),
 )
+nix_rust_jobs = nix_rust.get("jobs") or {}
+expect(
+    "nix-rust.yml gates nixos-vm on a plan job for PRs (skips 30m KVM VMs on pure lockfile bumps)",
+    "plan" in nix_rust_jobs
+    and "plan" in (nix_rust_jobs.get("nixos-vm", {}).get("needs") or [])
+    and "needs.plan.outputs.run_vm == 'true'" in str(nix_rust_jobs.get("nixos-vm", {}).get("if", "")),
+)
 
 CHECK = re.compile(r"(^|[\s/])scripts/update-nix-npm-hash\.sh\s+--check\b", re.M)
 SELF = "tests/scripts/tst_nix_lock_drift.py"

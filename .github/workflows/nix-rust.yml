@@ -61,8 +61,39 @@ concurrency:
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
+  plan:
+    name: Select Nix checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run_vm: ${{ steps.select.outputs.run_vm }}
+    steps:
+      - name: Decide whether NixOS KVM VM tests are needed
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          # push (main), schedule (nightly), and workflow_dispatch always run the KVM VM tests.
+          if [[ "$EVENT" != "pull_request" ]]; then
+            echo "run_vm=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" --jq '.[].filename') || {
+            echo "run_vm=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          if printf '%s\n' "$files" | grep -Eq '^(nix/modules/|nix/tests/|flake\.nix$|flake\.lock$|scripts/ux-bench/fake-agent\.mjs$|\.github/workflows/nix-rust\.yml$)'; then
+            echo "run_vm=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_vm=false" >> "$GITHUB_OUTPUT"
+          fi
+
   nix-rust:
     name: Nix Rust CLI & Tauri v2 (x86_64-linux)
     if: github.event_name != 'schedule'
@@ -108,6 +139,8 @@ jobs:
 
   nixos-vm:
     name: NixOS VM tests (web-vm, acp-vm; KVM)
+    needs: [plan]
+    if: needs.plan.outputs.run_vm == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
