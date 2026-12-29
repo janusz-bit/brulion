@@ -185,7 +185,7 @@ export function ShellTimerBanner({ compact = false }: ShellTimerBannerProps) {
         data-testid="shell-timer-time"
       >
         <Timer size={15} className="shell-timer__icon" aria-hidden="true" />
-        <span>{formatCountdown(remaining)}</span>
+        <span data-testid="shell-timer-countdown">{formatCountdown(remaining)}</span>
       </span>
 
       {compact && canJump && primary.originDestination ? (

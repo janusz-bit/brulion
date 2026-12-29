@@ -6,6 +6,7 @@ import { EXTENSION_NOTIFY_EVENT, EXTENSION_TIMERS_EVENT } from '@/rpc/nativeBrid
 import { useAppStore } from '@/store/appStore';
 import { parseStylesheet } from '@/test/cssRules';
 import { readStylesheet } from '@/test/stylesheets';
+import { textOf } from './domItems';
 import { ShellTimerBanner } from './ShellTimerBanner';
 
 function declMap(
@@ -239,6 +240,8 @@ describe('Extension timers & brulion.notify frontend wiring (Wave B)', () => {
 
     render(<ShellTimerBanner />);
     expect(screen.getByTestId('shell-timer-time').textContent).toContain('00:05');
+    expect(textOf(screen.getByTestId('shell-timer-time'))).toBe('');
+    expect(textOf(screen.getByTestId('shell-timer-countdown'))).toBe('00:05');
     expect(screen.queryByTestId('shell-timer-pause-btn')).not.toBeInTheDocument();
     expect(screen.queryByTestId('shell-timer-add30-btn')).not.toBeInTheDocument();
 
@@ -246,6 +249,7 @@ describe('Extension timers & brulion.notify frontend wiring (Wave B)', () => {
       vi.advanceTimersByTime(2_100);
     });
     expect(screen.getByTestId('shell-timer-time').textContent).toMatch(/00:0[23]/);
+    expect(textOf(screen.getByTestId('shell-timer-countdown'))).toMatch(/00:0[23]/);
 
     // Stop directly from banner invokes ext_vm_stop_timer.
     fireEvent.click(screen.getByTestId('shell-timer-stop-btn'));

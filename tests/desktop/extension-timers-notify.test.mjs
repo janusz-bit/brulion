@@ -91,10 +91,11 @@ test('extension timer banner counts down across views, stops cleanly, completes 
   await app.waitFor({ route: 'tasks' }, 15_000);
   assert.equal(await app.exists({ objectName: 'shell-timer-banner' }), true);
 
-  const firstTime = (await app.find({ objectName: 'shell-timer-time' }))[0]?.text ?? '';
+  const firstTime = (await app.find({ objectName: 'shell-timer-countdown' }))[0]?.text ?? '';
+  assert.notEqual(firstTime, '', 'shell-timer-countdown text should be readable via DOM bridge');
   await until(
     async () => {
-      const nextTime = (await app.find({ objectName: 'shell-timer-time' }))[0]?.text ?? '';
+      const nextTime = (await app.find({ objectName: 'shell-timer-countdown' }))[0]?.text ?? '';
       return nextTime !== '' && nextTime !== firstTime;
     },
     `timer countdown to advance from "${firstTime}"`,
