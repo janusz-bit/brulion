@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 /// Auxiliary view 1: `StartView` — vault overview and quick launch actions.
@@ -136,58 +137,71 @@ struct IntroView: View {
     }
 }
 
-/// Auxiliary view 3: `DrawingBoard` — freehand SwiftUI `Canvas` stroke board.
+/// Auxiliary view 3: `DrawingBoard` — Excalidraw-compatible vector drawing board
+/// supporting Select, Pen (Freedraw), Rectangle, Ellipse, Arrow, and Polish UTF-8 Text tools,
+/// undo/redo, `.drawing.json` v1 persistence, and Excalidraw v2 round-trip.
 struct DrawingBoard: View {
     @ObservedObject var viewModel: BrulionViewModel
-    @State private var currentPoints: [CGPoint] = []
+    @State private var activeDragPoints: [CGPoint] = []
+    @State private var dragStartPoint: CGPoint?
+    @State private var dragCurrentPoint: CGPoint?
+    @State private var lastMovePoint: CGPoint?
 
-    private let paletteSwatches: [UInt32] = [0xff7a66, 0x7fd1a8, 0x86b7ff, 0xb9a2ff, 0xededf0]
+    private var strokeSwatches: [String] {
+        viewModel.isDarkMode ? BrulionDrawingPalette.nocny2StrokeHexes : BrulionDrawingPalette.papier2StrokeHexes
+    }
 
     var body: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 10) {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Text(AuxiliaryViewKind.drawingBoard.localizedTitle(for: viewModel.locale))
                     .font(.headline)
                     .foregroundStyle(viewModel.palette.fg)
                     .accessibilityAddTraits(.isHeader)
-                ForEach(paletteSwatches, id: \.self) { hex in
-                    let isSelected = viewModel.activeStrokeColorHex == hex
-                    Button {
-                        viewModel.activeStrokeColorHex = hex
-                    } label: {
-                        Circle()
-                            .fill(Color(hex: hex))
-                            .frame(width: 24, height: 24)
-                            .overlay(
-                                Circle()
-                                    .stroke(
-                                        isSelected ? viewModel.palette.fg : Color.clear,
-                                        lineWidth: 2
-                                    )
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel("\(AuxiliaryViewKind.drawingBoard.localizedTitle(for: viewModel.locale)) \(String(format: "#%06x", hex))")
-                    .accessibilityValue(isSelected ? viewModel.a11y(.stateSelected) : "")
-                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-                    .accessibilityIdentifier("DrawingBoard.color.\(String(format: "%06x", hex))")
-                }
                 Spacer()
-                Button("Undo") { viewModel.undoDrawingStroke() }
+                Button("Undo") {
+                    if !viewModel.drawingDocument.elements.isEmpty || viewModel.drawingDocument.canUndo {
+                        _ = viewModel.drawingUndo()
+                    } else {
+                        viewModel.undoDrawingStroke()
+                    }
+                }
+                .disabled(viewModel.appLocked || (!viewModel.drawingDocument.canUndo && viewModel.drawingStrokes.isEmpty))
+                .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityLabel(viewModel.a11y(.auxDrawingUndoButton))
+                .accessibilityIdentifier("DrawingBoard.undo")
+
+                Button("Redo") { _ = viewModel.drawingRedo() }
+                    .disabled(viewModel.appLocked || !viewModel.drawingDocument.canRedo)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel(viewModel.a11y(.auxDrawingUndoButton))
-                    .accessibilityIdentifier("DrawingBoard.undo")
+                    .accessibilityLabel(viewModel.a11y(.auxDrawingRedoButton))
+                    .accessibilityIdentifier("DrawingBoard.redo")
+
+                Button(role: .destructive) {
+                    _ = viewModel.drawingDeleteSelected()
+                } label: {
+                    Image(systemName: "trash")
+                        .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
+                }
+                .buttonStyle(.bordered)
+                .disabled(viewModel.appLocked || viewModel.drawingDocument.selectedElementId == nil)
+                .accessibilityLabel(viewModel.a11y(.auxDrawingDeleteSelectedButton))
+                .accessibilityIdentifier("DrawingBoard.deleteSelected")
+
                 Button("Clear") { viewModel.clearDrawingStrokes() }
+                    .disabled(viewModel.appLocked)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
                     .accessibilityLabel(viewModel.a11y(.auxDrawingClearButton))
                     .accessibilityIdentifier("DrawingBoard.clear")
-                Button("Save") { viewModel.saveDrawing() }
+
+                Button("Save") { _ = viewModel.saveDrawingDocument() }
                     .buttonStyle(.borderedProminent)
                     .tint(viewModel.palette.accent)
+                    .disabled(viewModel.appLocked)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
                     .accessibilityLabel(viewModel.a11y(.auxDrawingSaveButton))
                     .accessibilityIdentifier("DrawingBoard.save")
+
                 Button("Close") { viewModel.closeAuxiliary() }
                     .keyboardShortcut(.cancelAction)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
@@ -196,58 +210,33 @@ struct DrawingBoard: View {
                     .accessibilityIdentifier("DrawingBoard.close")
             }
 
-            Canvas { context, _ in
-                for stroke in viewModel.drawingStrokes {
-                    drawStroke(points: stroke.points, colorHex: stroke.colorHex, width: stroke.lineWidth, in: &context)
-                }
-                if !currentPoints.isEmpty {
-                    drawStroke(
-                        points: currentPoints,
-                        colorHex: viewModel.activeStrokeColorHex,
-                        width: viewModel.activeStrokeWidth,
-                        in: &context
-                    )
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 280, maxHeight: .infinity)
-            .background(viewModel.palette.bgPane)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        currentPoints.append(value.location)
-                    }
-                    .onEnded { _ in
-                        if !currentPoints.isEmpty {
-                            let stroke = DrawingStroke(
-                                points: currentPoints,
-                                colorHex: viewModel.activeStrokeColorHex,
-                                lineWidth: viewModel.activeStrokeWidth
-                            )
-                            viewModel.addDrawingStroke(stroke)
-                            currentPoints = []
-                        }
-                    }
-            )
-            .accessibilityLabel(viewModel.a11y(.auxDrawingCanvas))
-            .accessibilityValue("\(viewModel.drawingStrokes.count)")
-            .accessibilityIdentifier("DrawingBoard.canvas")
-
-            HStack {
-                Slider(value: $viewModel.activeStrokeWidth, in: 1...12)
-                    .frame(maxWidth: 200)
-                    .accessibilityLabel(viewModel.a11y(.auxDrawingBrushWidthSlider))
-                    .accessibilityValue("\(Int(viewModel.activeStrokeWidth.rounded()))")
-                    .accessibilityIdentifier("DrawingBoard.widthSlider")
-                Text("\(viewModel.drawingStrokes.count) strokes")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(viewModel.palette.fgMuted)
+            if viewModel.appLocked {
+                BrulionDomainStatusCard(
+                    icon: "lock.fill",
+                    message: viewModel.a11y(.auxDrawingLockedRedacted),
+                    isError: false,
+                    palette: viewModel.palette
+                )
+                .accessibilityLabel(viewModel.a11y(.auxDrawingLockedRedacted))
+                .accessibilityIdentifier("DrawingBoard.lockedCard")
                 Spacer()
-                if !viewModel.drawingSaveStatus.isEmpty {
-                    Text(viewModel.drawingSaveStatus)
-                        .font(.caption)
-                        .foregroundStyle(viewModel.palette.fgMuted)
+            } else {
+                drawingToolAndPaletteBar
+                drawingTextAndFileBar
+
+                if let drawErr = viewModel.drawingErrorMessage {
+                    BrulionDomainStatusCard(
+                        icon: "exclamationmark.triangle.fill",
+                        message: drawErr,
+                        isError: true,
+                        palette: viewModel.palette
+                    )
+                    .accessibilityLabel(drawErr)
+                    .accessibilityIdentifier("DrawingBoard.errorBanner")
                 }
+
+                drawingVectorCanvas
+                drawingFooterBar
             }
         }
         .padding(16)
@@ -257,7 +246,400 @@ struct DrawingBoard: View {
         .accessibilityIdentifier("DrawingBoard")
     }
 
-    private func drawStroke(points: [CGPoint], colorHex: UInt32, width: CGFloat, in context: inout GraphicsContext) {
+    private var drawingToolAndPaletteBar: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(BrulionDrawingTool.allCases) { tool in
+                    let isSelected = viewModel.drawingDocument.activeTool == tool
+                    Button {
+                        viewModel.setDrawingTool(tool)
+                    } label: {
+                        Image(systemName: tool.systemImage)
+                            .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(isSelected ? viewModel.palette.accent : viewModel.palette.fgMuted)
+                    .accessibilityLabel(toolAccessibilityLabel(tool))
+                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                    .accessibilityIdentifier("DrawingBoard.tool.\(tool.rawValue)")
+                }
+
+                Divider().frame(height: 24)
+
+                ForEach(strokeSwatches, id: \.self) { hex in
+                    let isSelected = viewModel.drawingDocument.strokeColor.lowercased() == hex.lowercased()
+                    let colorVal = BrulionDrawingPalette.parseHexUInt32(hex) ?? 0xff7a66
+                    Button {
+                        viewModel.setDrawingStrokeColor(hex)
+                    } label: {
+                        Circle()
+                            .fill(Color(hex: colorVal))
+                            .frame(width: 22, height: 22)
+                            .overlay(
+                                Circle()
+                                    .stroke(isSelected ? viewModel.palette.fg : Color.clear, lineWidth: 2)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel("\(AuxiliaryViewKind.drawingBoard.localizedTitle(for: viewModel.locale)) \(hex)")
+                    .accessibilityValue(isSelected ? viewModel.a11y(.stateSelected) : "")
+                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                    .accessibilityIdentifier("DrawingBoard.color.\(hex.dropFirst())")
+                }
+            }
+        }
+    }
+
+    private var drawingTextAndFileBar: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                TextField(viewModel.a11y(.auxDrawingTextField), text: $viewModel.drawingTextInput)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel(viewModel.a11y(.auxDrawingTextField))
+                    .accessibilityHint(viewModel.a11y(.hintEditorIme))
+                    .accessibilityIdentifier("DrawingBoard.textField")
+
+                Button(viewModel.a11y(.auxDrawingPlaceTextButton)) {
+                    let label = viewModel.drawingTextInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !label.isEmpty else { return }
+                    let yOff = 40.0 + Double(viewModel.drawingDocument.elements.count * 26)
+                    if viewModel.drawingAddText(x: 40.0, y: yOff, text: label) != nil {
+                        viewModel.drawingTextInput = ""
+                    }
+                }
+                .buttonStyle(.bordered)
+                .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityLabel(viewModel.a11y(.auxDrawingPlaceTextButton))
+                .accessibilityIdentifier("DrawingBoard.placeText")
+            }
+
+            HStack(spacing: 8) {
+                TextField(viewModel.a11y(.auxDrawingPathField), text: $viewModel.drawingFilePath)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled(true)
+                    .accessibilityLabel(viewModel.a11y(.auxDrawingPathField))
+                    .accessibilityIdentifier("DrawingBoard.pathField")
+
+                Button(viewModel.a11y(.auxDrawingLoadButton)) {
+                    _ = viewModel.loadDrawingDocument()
+                }
+                .buttonStyle(.bordered)
+                .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityLabel(viewModel.a11y(.auxDrawingLoadButton))
+                .accessibilityIdentifier("DrawingBoard.load")
+
+                Button(viewModel.a11y(.auxDrawingExportExcalidrawButton)) {
+                    _ = viewModel.exportDrawingExcalidrawV2()
+                }
+                .buttonStyle(.bordered)
+                .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityLabel(viewModel.a11y(.auxDrawingExportExcalidrawButton))
+                .accessibilityIdentifier("DrawingBoard.exportExcalidraw")
+
+                Button(viewModel.a11y(.auxDrawingImportExcalidrawButton)) {
+                    _ = viewModel.importDrawingJson(viewModel.drawingExcalidrawBuffer)
+                }
+                .buttonStyle(.bordered)
+                .disabled(viewModel.drawingExcalidrawBuffer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityLabel(viewModel.a11y(.auxDrawingImportExcalidrawButton))
+                .accessibilityIdentifier("DrawingBoard.importExcalidraw")
+            }
+
+            TextField(viewModel.a11y(.auxDrawingExcalidrawField), text: $viewModel.drawingExcalidrawBuffer)
+                .textFieldStyle(.roundedBorder)
+                .font(.caption.monospaced())
+                .autocorrectionDisabled(true)
+                .accessibilityLabel(viewModel.a11y(.auxDrawingExcalidrawField))
+                .accessibilityIdentifier("DrawingBoard.excalidrawField")
+        }
+    }
+
+    private var drawingVectorCanvas: some View {
+        let doc = viewModel.drawingDocument
+        let palette = viewModel.palette
+        return Canvas { context, _ in
+            for stroke in viewModel.drawingStrokes {
+                drawLegacyStroke(points: stroke.points, colorHex: stroke.colorHex, width: stroke.lineWidth, in: &context)
+            }
+            for el in doc.elements {
+                drawVectorElement(el, isSelected: doc.selectedElementId == el.id, palette: palette, in: &context)
+            }
+            drawActivePreview(doc: doc, in: &context)
+        }
+        .frame(maxWidth: .infinity, minHeight: 240, maxHeight: .infinity)
+        .background(palette.bgPane)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    handleDragChanged(value)
+                }
+                .onEnded { value in
+                    handleDragEnded(value)
+                }
+        )
+        .accessibilityLabel(viewModel.a11y(.auxDrawingCanvas))
+        .accessibilityValue("\(doc.elements.count + viewModel.drawingStrokes.count)")
+        .accessibilityIdentifier("DrawingBoard.canvas")
+    }
+
+    private var drawingFooterBar: some View {
+        HStack {
+            Slider(
+                value: Binding(
+                    get: { viewModel.drawingDocument.strokeWidth },
+                    set: { viewModel.setDrawingStrokeWidth($0) }
+                ),
+                in: 1...12
+            )
+            .frame(maxWidth: 180)
+            .accessibilityLabel(viewModel.a11y(.auxDrawingBrushWidthSlider))
+            .accessibilityValue("\(Int(viewModel.drawingDocument.strokeWidth.rounded()))")
+            .accessibilityIdentifier("DrawingBoard.widthSlider")
+
+            Text("\(viewModel.drawingDocument.elements.count) elements")
+                .font(.caption.monospaced())
+                .foregroundStyle(viewModel.palette.fgMuted)
+            Spacer()
+            if !viewModel.drawingSaveStatus.isEmpty {
+                Text(viewModel.drawingSaveStatus)
+                    .font(.caption)
+                    .foregroundStyle(viewModel.palette.fgMuted)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private func toolAccessibilityLabel(_ tool: BrulionDrawingTool) -> String {
+        switch tool {
+        case .select: return viewModel.a11y(.auxDrawingToolSelect)
+        case .pen: return viewModel.a11y(.auxDrawingToolPen)
+        case .rect: return viewModel.a11y(.auxDrawingToolRect)
+        case .ellipse: return viewModel.a11y(.auxDrawingToolEllipse)
+        case .arrow: return viewModel.a11y(.auxDrawingToolArrow)
+        case .text: return viewModel.a11y(.auxDrawingToolText)
+        }
+    }
+
+    private func handleDragChanged(_ value: DragGesture.Value) {
+        switch viewModel.drawingDocument.activeTool {
+        case .pen:
+            activeDragPoints.append(value.location)
+        case .rect, .ellipse, .arrow:
+            if dragStartPoint == nil {
+                dragStartPoint = value.startLocation
+            }
+            dragCurrentPoint = value.location
+        case .select:
+            if lastMovePoint == nil {
+                _ = viewModel.drawingSelectElement(at: value.startLocation)
+                lastMovePoint = value.startLocation
+            } else if let prev = lastMovePoint, viewModel.drawingDocument.selectedElementId != nil {
+                let dx = Double(value.location.x - prev.x)
+                let dy = Double(value.location.y - prev.y)
+                if abs(dx) >= 1.0 || abs(dy) >= 1.0 {
+                    _ = viewModel.drawingMoveSelected(dx: dx, dy: dy)
+                    lastMovePoint = value.location
+                }
+            }
+        case .text:
+            break
+        }
+    }
+
+    private func handleDragEnded(_ value: DragGesture.Value) {
+        switch viewModel.drawingDocument.activeTool {
+        case .pen:
+            if !activeDragPoints.isEmpty {
+                _ = viewModel.drawingAddFreehandStroke(points: activeDragPoints)
+                activeDragPoints = []
+            }
+        case .rect:
+            if let start = dragStartPoint {
+                let end = value.location
+                _ = viewModel.drawingAddRect(
+                    x: Double(start.x),
+                    y: Double(start.y),
+                    width: Double(end.x - start.x),
+                    height: Double(end.y - start.y)
+                )
+            }
+            dragStartPoint = nil
+            dragCurrentPoint = nil
+        case .ellipse:
+            if let start = dragStartPoint {
+                let end = value.location
+                _ = viewModel.drawingAddEllipse(
+                    x: Double(start.x),
+                    y: Double(start.y),
+                    width: Double(end.x - start.x),
+                    height: Double(end.y - start.y)
+                )
+            }
+            dragStartPoint = nil
+            dragCurrentPoint = nil
+        case .arrow:
+            if let start = dragStartPoint {
+                let end = value.location
+                _ = viewModel.drawingAddArrow(
+                    x1: Double(start.x),
+                    y1: Double(start.y),
+                    x2: Double(end.x),
+                    y2: Double(end.y)
+                )
+            }
+            dragStartPoint = nil
+            dragCurrentPoint = nil
+        case .select:
+            if lastMovePoint == nil {
+                _ = viewModel.drawingSelectElement(at: value.location)
+            }
+            lastMovePoint = nil
+        case .text:
+            let text = viewModel.drawingTextInput.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolved = text.isEmpty ? "Text" : text
+            _ = viewModel.drawingAddText(x: Double(value.location.x), y: Double(value.location.y), text: resolved)
+            if !text.isEmpty {
+                viewModel.drawingTextInput = ""
+            }
+        }
+    }
+
+    private func colorFromHexString(_ hex: String, fallback: Color) -> Color {
+        if hex.lowercased() == "transparent" {
+            return .clear
+        }
+        if let val = BrulionDrawingPalette.parseHexUInt32(hex) {
+            return Color(hex: val)
+        }
+        return fallback
+    }
+
+    private func drawVectorElement(
+        _ el: BrulionDrawingElement,
+        isSelected: Bool,
+        palette: BrulionPalette,
+        in context: inout GraphicsContext
+    ) {
+        let strokeColor = colorFromHexString(el.strokeColor, fallback: palette.accent)
+        let fillColor = colorFromHexString(el.backgroundColor, fallback: .clear)
+        let style = StrokeStyle(lineWidth: CGFloat(el.strokeWidth), lineCap: .round, lineJoin: .round)
+        let rect = CGRect(x: el.x, y: el.y, width: max(1.0, el.width), height: max(1.0, el.height))
+
+        switch el.kind {
+        case .freedraw:
+            guard let first = el.points.first else { break }
+            var path = Path()
+            path.move(to: CGPoint(x: el.x + first.x, y: el.y + first.y))
+            for pt in el.points.dropFirst() {
+                path.addLine(to: CGPoint(x: el.x + pt.x, y: el.y + pt.y))
+            }
+            context.stroke(path, with: .color(strokeColor), style: style)
+
+        case .rectangle:
+            let path = Path(roundedRect: rect, cornerRadius: 4)
+            if el.backgroundColor.lowercased() != "transparent" {
+                context.fill(path, with: .color(fillColor))
+            }
+            context.stroke(path, with: .color(strokeColor), style: style)
+
+        case .ellipse:
+            let path = Path(ellipseIn: rect)
+            if el.backgroundColor.lowercased() != "transparent" {
+                context.fill(path, with: .color(fillColor))
+            }
+            context.stroke(path, with: .color(strokeColor), style: style)
+
+        case .diamond:
+            var path = Path()
+            path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+            path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
+            path.closeSubpath()
+            if el.backgroundColor.lowercased() != "transparent" {
+                context.fill(path, with: .color(fillColor))
+            }
+            context.stroke(path, with: .color(strokeColor), style: style)
+
+        case .line, .arrow:
+            let p1 = el.points.first.map { CGPoint(x: el.x + $0.x, y: el.y + $0.y) }
+                ?? CGPoint(x: el.x, y: el.y)
+            let p2 = el.points.last.map { CGPoint(x: el.x + $0.x, y: el.y + $0.y) }
+                ?? CGPoint(x: el.x + el.width, y: el.y + el.height)
+            var path = Path()
+            path.move(to: p1)
+            path.addLine(to: p2)
+            if el.kind == .arrow {
+                let angle = atan2(p2.y - p1.y, p2.x - p1.x)
+                let headLen: CGFloat = 12.0
+                let wing1 = CGPoint(
+                    x: p2.x - headLen * cos(angle - .pi / 6.0),
+                    y: p2.y - headLen * sin(angle - .pi / 6.0)
+                )
+                let wing2 = CGPoint(
+                    x: p2.x - headLen * cos(angle + .pi / 6.0),
+                    y: p2.y - headLen * sin(angle + .pi / 6.0)
+                )
+                path.move(to: p2)
+                path.addLine(to: wing1)
+                path.move(to: p2)
+                path.addLine(to: wing2)
+            }
+            context.stroke(path, with: .color(strokeColor), style: style)
+
+        case .text:
+            context.draw(
+                Text(el.text).font(.body).foregroundColor(strokeColor),
+                at: CGPoint(x: el.x, y: el.y),
+                anchor: .topLeading
+            )
+        }
+
+        if isSelected {
+            let selRect = rect.insetBy(dx: -4, dy: -4)
+            context.stroke(
+                Path(selRect),
+                with: .color(palette.focusRing),
+                style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])
+            )
+        }
+    }
+
+    private func drawActivePreview(doc: BrulionDrawingDocument, in context: inout GraphicsContext) {
+        let previewColor = colorFromHexString(doc.strokeColor, fallback: viewModel.palette.accent)
+        let style = StrokeStyle(lineWidth: CGFloat(doc.strokeWidth), lineCap: .round, lineJoin: .round)
+
+        if !activeDragPoints.isEmpty, let first = activeDragPoints.first {
+            var path = Path()
+            path.move(to: first)
+            for pt in activeDragPoints.dropFirst() {
+                path.addLine(to: pt)
+            }
+            context.stroke(path, with: .color(previewColor), style: style)
+        } else if let start = dragStartPoint, let current = dragCurrentPoint {
+            let minX = min(start.x, current.x)
+            let minY = min(start.y, current.y)
+            let rect = CGRect(x: minX, y: minY, width: abs(current.x - start.x), height: abs(current.y - start.y))
+            switch doc.activeTool {
+            case .rect:
+                context.stroke(Path(roundedRect: rect, cornerRadius: 4), with: .color(previewColor), style: style)
+            case .ellipse:
+                context.stroke(Path(ellipseIn: rect), with: .color(previewColor), style: style)
+            case .arrow:
+                var path = Path()
+                path.move(to: start)
+                path.addLine(to: current)
+                context.stroke(path, with: .color(previewColor), style: style)
+            default:
+                break
+            }
+        }
+    }
+
+    private func drawLegacyStroke(points: [CGPoint], colorHex: UInt32, width: CGFloat, in context: inout GraphicsContext) {
         guard let first = points.first else { return }
         var path = Path()
         path.move(to: first)

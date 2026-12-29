@@ -287,6 +287,71 @@ public enum BrulionA11yString: String, CaseIterable, Sendable {
     case pdfErrorAppLocked
     case pdfRenderedOk
 
+    // MARK: - Wave 2 Canvas/Graph, Extension ViewTree, Excalidraw & Code Diff/PTY
+    case canvasZoomOutButton
+    case canvasZoomInButton
+    case canvasResetViewportButton
+    case canvasAddNodeButton
+    case canvasNodeKindPicker
+    case canvasNodeLabelField
+    case canvasDeleteNodeButton
+    case canvasAddEdgeButton
+    case canvasEdgeFromField
+    case canvasEdgeToField
+    case canvasEdgeLabelField
+    case canvasDeleteEdgeButton
+    case canvasSaveButton
+    case canvasDiscardButton
+    case canvasUnsavedBadge
+    case canvasLockedRedacted
+    case canvasErrorConflict
+    case canvasErrorDirtySwitch
+    case canvasErrorSaveFailed
+    case graphZoomOutButton
+    case graphZoomInButton
+    case graphResetViewportButton
+    case graphLockedRedacted
+    case extViewIdField
+    case extViewTreeContainer
+    case extErrorSandboxRequired
+    case extErrorMaxDepth
+    case extErrorMaxNodes
+    case extErrorUnsafeLink
+    case extErrorAppLocked
+    case auxDrawingToolSelect
+    case auxDrawingToolPen
+    case auxDrawingToolRect
+    case auxDrawingToolEllipse
+    case auxDrawingToolArrow
+    case auxDrawingToolText
+    case auxDrawingRedoButton
+    case auxDrawingDeleteSelectedButton
+    case auxDrawingTextField
+    case auxDrawingPlaceTextButton
+    case auxDrawingPathField
+    case auxDrawingLoadButton
+    case auxDrawingExportExcalidrawButton
+    case auxDrawingImportExcalidrawButton
+    case auxDrawingExcalidrawField
+    case auxDrawingLockedRedacted
+    case codeDiffHeader
+    case codeDiffRefreshButton
+    case codeDiffFilesList
+    case codeDiffLinesViewer
+    case codeDiffEmpty
+    case codeDiffLockedRedacted
+    case ptyHeader
+    case ptyOpenButton
+    case ptyCloseButton
+    case ptyReadButton
+    case ptySendButton
+    case ptyInputField
+    case ptyOutputViewer
+    case ptyEmptyOutput
+    case ptyErrorHostRequired
+    case ptyErrorNotOpen
+    case ptyErrorAppLocked
+
     public func localized(for locale: BrulionLocale) -> String {
         switch locale {
         case .en: return english
@@ -558,6 +623,70 @@ public enum BrulionA11yString: String, CaseIterable, Sendable {
         case .pdfErrorInvalidPdf: return "Selected file is not a valid PDF document."
         case .pdfErrorAppLocked: return "PDF preview is locked while app is locked."
         case .pdfRenderedOk: return "PDF page rendered."
+
+        case .canvasZoomOutButton: return "Zoom out canvas"
+        case .canvasZoomInButton: return "Zoom in canvas"
+        case .canvasResetViewportButton: return "Reset canvas viewport"
+        case .canvasAddNodeButton: return "Add canvas node"
+        case .canvasNodeKindPicker: return "New canvas node kind"
+        case .canvasNodeLabelField: return "New canvas node text, file path, or URL"
+        case .canvasDeleteNodeButton: return "Delete selected canvas node"
+        case .canvasAddEdgeButton: return "Add canvas edge"
+        case .canvasEdgeFromField: return "Source node ID"
+        case .canvasEdgeToField: return "Target node ID"
+        case .canvasEdgeLabelField: return "Edge label"
+        case .canvasDeleteEdgeButton: return "Delete canvas edge"
+        case .canvasSaveButton: return "Save canvas board"
+        case .canvasDiscardButton: return "Discard canvas edits"
+        case .canvasUnsavedBadge: return "Unsaved canvas edits"
+        case .canvasLockedRedacted: return "Canvas board hidden while app is locked."
+        case .canvasErrorConflict: return "Canvas changed on disk since it was loaded. Local edits were preserved."
+        case .canvasErrorDirtySwitch: return "Save or discard unsaved canvas edits before switching boards."
+        case .canvasErrorSaveFailed: return "Could not save Canvas board. Unsaved changes were preserved."
+        case .graphZoomOutButton: return "Zoom out graph"
+        case .graphZoomInButton: return "Zoom in graph"
+        case .graphResetViewportButton: return "Reset graph viewport"
+        case .graphLockedRedacted: return "Knowledge graph hidden while app is locked."
+        case .extViewIdField: return "Extension view ID"
+        case .extViewTreeContainer: return "Declarative extension view tree"
+        case .extErrorSandboxRequired: return "Running this extension requires the host Luau/WASM sandbox runtime (host_sandbox_vm_required)."
+        case .extErrorMaxDepth: return "Extension ViewTree exceeded maximum nesting depth (16)."
+        case .extErrorMaxNodes: return "Extension ViewTree exceeded maximum node count (512)."
+        case .extErrorUnsafeLink: return "Unsafe link in extension ViewTree was blocked by security policy."
+        case .extErrorAppLocked: return "Extension views are hidden while app is locked."
+        case .auxDrawingToolSelect: return "Select tool"
+        case .auxDrawingToolPen: return "Freehand pen tool"
+        case .auxDrawingToolRect: return "Rectangle tool"
+        case .auxDrawingToolEllipse: return "Ellipse tool"
+        case .auxDrawingToolArrow: return "Arrow tool"
+        case .auxDrawingToolText: return "Text tool"
+        case .auxDrawingRedoButton: return "Redo drawing action"
+        case .auxDrawingDeleteSelectedButton: return "Delete selected drawing element"
+        case .auxDrawingTextField: return "Drawing text label"
+        case .auxDrawingPlaceTextButton: return "Place text on canvas"
+        case .auxDrawingPathField: return "Drawing file path"
+        case .auxDrawingLoadButton: return "Load drawing from notebook"
+        case .auxDrawingExportExcalidrawButton: return "Export Excalidraw v2"
+        case .auxDrawingImportExcalidrawButton: return "Import Excalidraw v2"
+        case .auxDrawingExcalidrawField: return "Excalidraw exchange payload"
+        case .auxDrawingLockedRedacted: return "Drawing board hidden while app is locked."
+        case .codeDiffHeader: return "Unified Git Diff"
+        case .codeDiffRefreshButton: return "Refresh git diff"
+        case .codeDiffFilesList: return "Changed files list"
+        case .codeDiffLinesViewer: return "Unified diff lines"
+        case .codeDiffEmpty: return "No changes in git diff."
+        case .codeDiffLockedRedacted: return "Git diff hidden while app is locked."
+        case .ptyHeader: return "Terminal (PTY)"
+        case .ptyOpenButton: return "Open PTY session"
+        case .ptyCloseButton: return "Close PTY session"
+        case .ptyReadButton: return "Read PTY output"
+        case .ptySendButton: return "Send PTY command"
+        case .ptyInputField: return "Terminal command input"
+        case .ptyOutputViewer: return "Terminal output"
+        case .ptyEmptyOutput: return "No terminal output yet."
+        case .ptyErrorHostRequired: return "Interactive PTY terminal requires an attached Rust FFI host runtime (host_pty_required)."
+        case .ptyErrorNotOpen: return "No active PTY session — open a terminal session first."
+        case .ptyErrorAppLocked: return "Terminal session blocked while app is locked."
         }
     }
 
@@ -824,6 +953,70 @@ public enum BrulionA11yString: String, CaseIterable, Sendable {
         case .pdfErrorInvalidPdf: return "Wybrany plik nie jest prawidłowym dokumentem PDF."
         case .pdfErrorAppLocked: return "Podgląd PDF jest ukryty, gdy aplikacja jest zablokowana."
         case .pdfRenderedOk: return "Wyrenderowano stronę PDF."
+
+        case .canvasZoomOutButton: return "Pomniejsz tablicę"
+        case .canvasZoomInButton: return "Powiększ tablicę"
+        case .canvasResetViewportButton: return "Zresetuj widok tablicy"
+        case .canvasAddNodeButton: return "Dodaj węzeł tablicy"
+        case .canvasNodeKindPicker: return "Typ nowego węzła tablicy"
+        case .canvasNodeLabelField: return "Tekst, ścieżka notatki lub adres URL węzła"
+        case .canvasDeleteNodeButton: return "Usuń zaznaczony węzeł tablicy"
+        case .canvasAddEdgeButton: return "Dodaj połączenie tablicy"
+        case .canvasEdgeFromField: return "ID węzła źródłowego"
+        case .canvasEdgeToField: return "ID węzła docelowego"
+        case .canvasEdgeLabelField: return "Etykieta połączenia"
+        case .canvasDeleteEdgeButton: return "Usuń połączenie tablicy"
+        case .canvasSaveButton: return "Zapisz tablicę"
+        case .canvasDiscardButton: return "Odrzuć zmiany na tablicy"
+        case .canvasUnsavedBadge: return "Niezapisane zmiany na tablicy"
+        case .canvasLockedRedacted: return "Tablica Canvas jest ukryta, gdy aplikacja jest zablokowana."
+        case .canvasErrorConflict: return "Tablica została zmieniona na dysku od czasu wczytania. Lokalne zmiany zostały zachowane."
+        case .canvasErrorDirtySwitch: return "Zapisz lub odrzuć niezapisane zmiany przed zmianą tablicy."
+        case .canvasErrorSaveFailed: return "Nie udało się zapisać tablicy Canvas. Niezapisane zmiany zostały zachowane."
+        case .graphZoomOutButton: return "Pomniejsz graf"
+        case .graphZoomInButton: return "Powiększ graf"
+        case .graphResetViewportButton: return "Zresetuj widok grafu"
+        case .graphLockedRedacted: return "Graf wiedzy jest ukryty, gdy aplikacja jest zablokowana."
+        case .extViewIdField: return "Identyfikator widoku rozszerzenia"
+        case .extViewTreeContainer: return "Deklaratywne drzewo widoku rozszerzenia"
+        case .extErrorSandboxRequired: return "Uruchomienie tego rozszerzenia wymaga piaskownicy hosta Luau/WASM (host_sandbox_vm_required)."
+        case .extErrorMaxDepth: return "Widok rozszerzenia przekroczył maksymalną głębokość zagnieżdżenia (16)."
+        case .extErrorMaxNodes: return "Widok rozszerzenia przekroczył maksymalną liczbę węzłów (512)."
+        case .extErrorUnsafeLink: return "Zablokowano niebezpieczny odnośnik w widoku rozszerzenia."
+        case .extErrorAppLocked: return "Widoki rozszerzeń są ukryte, gdy aplikacja jest zablokowana."
+        case .auxDrawingToolSelect: return "Narzędzie zaznaczania"
+        case .auxDrawingToolPen: return "Narzędzie pióra odręcznego"
+        case .auxDrawingToolRect: return "Narzędzie prostokąta"
+        case .auxDrawingToolEllipse: return "Narzędzie elipsy"
+        case .auxDrawingToolArrow: return "Narzędzie strzałki"
+        case .auxDrawingToolText: return "Narzędzie tekstu"
+        case .auxDrawingRedoButton: return "Ponów operację rysowania"
+        case .auxDrawingDeleteSelectedButton: return "Usuń zaznaczony element rysunku"
+        case .auxDrawingTextField: return "Treść etykiety tekstowej rysunku"
+        case .auxDrawingPlaceTextButton: return "Umieść tekst na płótnie"
+        case .auxDrawingPathField: return "Ścieżka pliku rysunku"
+        case .auxDrawingLoadButton: return "Wczytaj rysunek z notatnika"
+        case .auxDrawingExportExcalidrawButton: return "Eksportuj Excalidraw v2"
+        case .auxDrawingImportExcalidrawButton: return "Importuj Excalidraw v2"
+        case .auxDrawingExcalidrawField: return "Dane wymiany Excalidraw"
+        case .auxDrawingLockedRedacted: return "Tablica rysunkowa jest ukryta, gdy aplikacja jest zablokowana."
+        case .codeDiffHeader: return "Zunifikowany diff Git"
+        case .codeDiffRefreshButton: return "Odśwież diff Git"
+        case .codeDiffFilesList: return "Lista zmienionych plików"
+        case .codeDiffLinesViewer: return "Wiersze zunifikowanego diffu"
+        case .codeDiffEmpty: return "Brak zmian w diffie Git."
+        case .codeDiffLockedRedacted: return "Diff Git jest ukryty, gdy aplikacja jest zablokowana."
+        case .ptyHeader: return "Terminal (PTY)"
+        case .ptyOpenButton: return "Otwórz sesję PTY"
+        case .ptyCloseButton: return "Zamknij sesję PTY"
+        case .ptyReadButton: return "Odczytaj wyjście PTY"
+        case .ptySendButton: return "Wyślij polecenie PTY"
+        case .ptyInputField: return "Pole polecenia terminala"
+        case .ptyOutputViewer: return "Wyjście terminala"
+        case .ptyEmptyOutput: return "Brak wyjścia terminala."
+        case .ptyErrorHostRequired: return "Interaktywny terminal PTY wymaga podłączonego środowiska hosta Rust FFI (host_pty_required)."
+        case .ptyErrorNotOpen: return "Brak aktywnej sesji PTY — najpierw otwórz terminal."
+        case .ptyErrorAppLocked: return "Sesja terminala jest zablokowana, gdy aplikacja jest zablokowana."
         }
     }
 
@@ -1090,6 +1283,70 @@ public enum BrulionA11yString: String, CaseIterable, Sendable {
         case .pdfErrorInvalidPdf: return "Die ausgewählte Datei ist kein gültiges PDF-Dokument."
         case .pdfErrorAppLocked: return "PDF-Vorschau ist bei gesperrter App ausgeblendet."
         case .pdfRenderedOk: return "PDF-Seite gerendert."
+
+        case .canvasZoomOutButton: return "Canvas verkleinern"
+        case .canvasZoomInButton: return "Canvas vergrößern"
+        case .canvasResetViewportButton: return "Canvas-Ansicht zurücksetzen"
+        case .canvasAddNodeButton: return "Canvas-Knoten hinzufügen"
+        case .canvasNodeKindPicker: return "Typ des neuen Canvas-Knotens"
+        case .canvasNodeLabelField: return "Text, Notizpfad oder URL des Knotens"
+        case .canvasDeleteNodeButton: return "Ausgewählten Canvas-Knoten löschen"
+        case .canvasAddEdgeButton: return "Canvas-Verbindung hinzufügen"
+        case .canvasEdgeFromField: return "Quellknoten-ID"
+        case .canvasEdgeToField: return "Zielknoten-ID"
+        case .canvasEdgeLabelField: return "Verbindungsbeschriftung"
+        case .canvasDeleteEdgeButton: return "Canvas-Verbindung löschen"
+        case .canvasSaveButton: return "Canvas speichern"
+        case .canvasDiscardButton: return "Canvas-Änderungen verwerfen"
+        case .canvasUnsavedBadge: return "Ungespeicherte Canvas-Änderungen"
+        case .canvasLockedRedacted: return "Canvas ist bei gesperrter App ausgeblendet."
+        case .canvasErrorConflict: return "Canvas wurde seit dem Laden auf dem Datenträger geändert. Lokale Änderungen bleiben erhalten."
+        case .canvasErrorDirtySwitch: return "Speichern oder verwerfen Sie ungespeicherte Canvas-Änderungen vor dem Wechsel."
+        case .canvasErrorSaveFailed: return "Canvas konnte nicht gespeichert werden. Ungespeicherte Änderungen bleiben erhalten."
+        case .graphZoomOutButton: return "Graph verkleinern"
+        case .graphZoomInButton: return "Graph vergrößern"
+        case .graphResetViewportButton: return "Graph-Ansicht zurücksetzen"
+        case .graphLockedRedacted: return "Wissensgraph ist bei gesperrter App ausgeblendet."
+        case .extViewIdField: return "Erweiterungsansichts-ID"
+        case .extViewTreeContainer: return "Deklarativer Ansichtsbaum der Erweiterung"
+        case .extErrorSandboxRequired: return "Diese Erweiterung erfordert die Host-Sandbox (Luau/WASM) (host_sandbox_vm_required)."
+        case .extErrorMaxDepth: return "Die Erweiterungsansicht hat die maximale Verschachtelungstiefe (16) überschritten."
+        case .extErrorMaxNodes: return "Die Erweiterungsansicht hat die maximale Knotenanzahl (512) überschritten."
+        case .extErrorUnsafeLink: return "Unsicherer Link in der Erweiterungsansicht wurde blockiert."
+        case .extErrorAppLocked: return "Erweiterungsansichten sind bei gesperrter App ausgeblendet."
+        case .auxDrawingToolSelect: return "Auswahlwerkzeug"
+        case .auxDrawingToolPen: return "Freihandstift-Werkzeug"
+        case .auxDrawingToolRect: return "Rechteck-Werkzeug"
+        case .auxDrawingToolEllipse: return "Ellipsen-Werkzeug"
+        case .auxDrawingToolArrow: return "Pfeil-Werkzeug"
+        case .auxDrawingToolText: return "Text-Werkzeug"
+        case .auxDrawingRedoButton: return "Zeichenschritt wiederholen"
+        case .auxDrawingDeleteSelectedButton: return "Ausgewähltes Zeichenelement löschen"
+        case .auxDrawingTextField: return "Textbeschriftung der Zeichnung"
+        case .auxDrawingPlaceTextButton: return "Text auf Zeichenfläche platzieren"
+        case .auxDrawingPathField: return "Dateipfad der Zeichnung"
+        case .auxDrawingLoadButton: return "Zeichnung aus Notizbuch laden"
+        case .auxDrawingExportExcalidrawButton: return "Excalidraw v2 exportieren"
+        case .auxDrawingImportExcalidrawButton: return "Excalidraw v2 importieren"
+        case .auxDrawingExcalidrawField: return "Excalidraw-Austauschdaten"
+        case .auxDrawingLockedRedacted: return "Zeichenfläche ist bei gesperrter App ausgeblendet."
+        case .codeDiffHeader: return "Vereinheitlichter Git-Diff"
+        case .codeDiffRefreshButton: return "Git-Diff aktualisieren"
+        case .codeDiffFilesList: return "Liste geänderter Dateien"
+        case .codeDiffLinesViewer: return "Zeilen des Git-Diffs"
+        case .codeDiffEmpty: return "Keine Änderungen im Git-Diff."
+        case .codeDiffLockedRedacted: return "Git-Diff ist bei gesperrter App ausgeblendet."
+        case .ptyHeader: return "Terminal (PTY)"
+        case .ptyOpenButton: return "PTY-Sitzung öffnen"
+        case .ptyCloseButton: return "PTY-Sitzung schließen"
+        case .ptyReadButton: return "PTY-Ausgabe lesen"
+        case .ptySendButton: return "PTY-Befehl senden"
+        case .ptyInputField: return "Terminal-Befehlseingabe"
+        case .ptyOutputViewer: return "Terminalausgabe"
+        case .ptyEmptyOutput: return "Noch keine Terminalausgabe."
+        case .ptyErrorHostRequired: return "Das interaktive PTY-Terminal erfordert die verbundene Rust-FFI-Hostlaufzeit (host_pty_required)."
+        case .ptyErrorNotOpen: return "Keine aktive PTY-Sitzung — öffnen Sie zuerst das Terminal."
+        case .ptyErrorAppLocked: return "Terminalsitzung ist bei gesperrter App blockiert."
         }
     }
 }

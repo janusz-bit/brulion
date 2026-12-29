@@ -652,6 +652,55 @@ def check_no_raw_json_views() -> list[str]:
     return errors
 
 
+def check_wave2_parity(src_text: str, test_text: str) -> list[str]:
+    """Verifies Wave 2 Canvas/Graph, Extension ViewTree, Excalidraw DrawingBoard, and Code Diff/PTY symbols."""
+    errors: list[str] = []
+    wave2_models = SOURCES_DIR / "BrulionWave2Models.swift"
+    wave2_tests = TESTS_DIR / "BrulionWave2ParityTests.swift"
+    if not wave2_models.is_file():
+        errors.append(f"Missing Wave 2 models source: {wave2_models}")
+    if not wave2_tests.is_file():
+        errors.append(f"Missing Wave 2 XCTest suite: {wave2_tests}")
+
+    for sym in (
+        "struct BrulionViewportState",
+        "enum BrulionCanvasHelpers",
+        "enum BrulionViewTreeDecoder",
+        "struct BrulionDrawingDocument",
+        "enum BrulionGitDiffParser",
+        "enum BrulionPtySessionState",
+        "struct CanvasInteractiveSurface",
+        "struct ExtensionViewTreeRenderer",
+        "struct CodeGitDiffPanel",
+        "struct CodePtyPanel",
+        "canvas.save",
+        "extensions.runCommand",
+        "host_pty_required",
+        "pty_spawn",
+        "pty_write",
+        "pty_read",
+        "pty_resize",
+        "pty_kill",
+        "serializeExcalidrawJson",
+    ):
+        if sym not in src_text:
+            errors.append(f"Swift sources missing Wave 2 symbol/contract: {sym}")
+
+    for test_sym in (
+        "testWave2CanvasPanZoomHitTestCrudPersistenceAndConflictGuards",
+        "testWave2GraphLayoutPanZoomHitTestAndActivation",
+        "testWave2ExtensionViewTreeDecodingCapsActionsAndFailClosed",
+        "testWave2ExcalidrawVectorToolsUndoRedoAndDiskRoundTrip",
+        "testWave2UnifiedGitDiffParserAndMultiFileSelection",
+        "testWave2HostWiredPtyFailClosedLiveFlowAndAppLockScrubbing",
+        "testWave2TrilingualAccessibilityLabelsAndPolishDiacritics",
+    ):
+        if test_sym not in test_text:
+            errors.append(f"BrulionAppTests missing Wave 2 test method: {test_sym}")
+
+    return errors
+
+
 def check_macos_pack_script() -> list[str]:
     """Verifies scripts/native-macos-pack.sh exists, is executable, passes bash -n, and preserves packaging invariants."""
     errors: list[str] = []
@@ -693,7 +742,7 @@ def check_macos_pack_script() -> list[str]:
 def main() -> int:
     errors: list[str] = []
 
-    print("==> [1/11] Checking C11 ABI headers with clang -std=c11 -Wall -Wextra -Werror -Wpedantic...")
+    print("==> [1/12] Checking C11 ABI headers with clang -std=c11 -Wall -Wextra -Werror -Wpedantic...")
     errors.extend(check_c_header())
 
     swift_sources = sorted(SOURCES_DIR.rglob("*.swift"))
@@ -706,14 +755,14 @@ def main() -> int:
     bridge_text = BRIDGE.read_text(encoding="utf-8")
     package_text = PACKAGE.read_text(encoding="utf-8")
 
-    print("==> [2/11] Verifying all 13 brulion_blood_* C11 ABI symbols...")
+    print("==> [2/12] Verifying all 13 brulion_blood_* C11 ABI symbols...")
     for sym in CABI_SYMBOLS:
         if sym not in header_text:
             errors.append(f"Header missing C11 ABI symbol: {sym}")
         if sym not in bridge_text:
             errors.append(f"BrulionFFIBridge.swift missing reference to C11 ABI symbol: {sym}")
 
-    print("==> [3/11] Verifying 21 destinations, 20 settings sections, and 6 auxiliary views...")
+    print("==> [3/12] Verifying 21 destinations, 20 settings sections, and 6 auxiliary views...")
     dest_file = SOURCES_DIR / "BrulionDestinations.swift"
     dest_text = dest_file.read_text(encoding="utf-8") if dest_file.is_file() else ""
     for dest in DESTINATIONS:
@@ -745,11 +794,11 @@ def main() -> int:
     if "BrulionAppTests" not in package_text:
         errors.append("Package.swift missing BrulionAppTests target")
 
-    print("==> [4/11] Checking Swift delimiter balance across all .swift files...")
+    print("==> [4/12] Checking Swift delimiter balance across all .swift files...")
     for path in all_swift:
         errors.extend(check_delimiters_exact(path, path.read_text(encoding="utf-8")))
 
-    print("==> [5/11] Checking for fake stubs and dangling UnsafePointer(& expressions...")
+    print("==> [5/12] Checking for fake stubs and dangling UnsafePointer(& expressions...")
     for path in swift_sources:
         text = path.read_text(encoding="utf-8")
         for pat in STUB_PATTERNS:
@@ -757,24 +806,27 @@ def main() -> int:
             if m:
                 errors.append(f"{path.name}: forbidden pattern '{m.group(0)}'")
 
-    print("==> [6/11] Checking #if os(macOS) / #if os(iOS) guards for platform-specific APIs...")
+    print("==> [6/12] Checking #if os(macOS) / #if os(iOS) guards for platform-specific APIs...")
     for path in swift_sources:
         errors.extend(check_platform_guards(path, path.read_text(encoding="utf-8")))
 
-    print("==> [7/11] Verifying BrulionHybridRouter.swift crypto TCB, HostEffect, iOS static linking & dlopen/dlclose ABI guards...")
+    print("==> [7/12] Verifying BrulionHybridRouter.swift crypto TCB, HostEffect, iOS static linking & dlopen/dlclose ABI guards...")
     errors.extend(check_hybrid_router(test_text))
 
-    print("==> [8/11] Verifying scripts/native-macos-pack.sh syntax & packaging invariants...")
+    print("==> [8/12] Verifying scripts/native-macos-pack.sh syntax & packaging invariants...")
     errors.extend(check_macos_pack_script())
 
-    print("==> [9/11] Verifying scripts/build-ios-xcframework.sh syntax & XCFramework invariants...")
+    print("==> [9/12] Verifying scripts/build-ios-xcframework.sh syntax & XCFramework invariants...")
     errors.extend(check_ios_xcframework_script())
 
-    print("==> [10/11] Verifying VoiceOver accessibility, EN/PL/DE localization, Escape dismissal & IME guards...")
+    print("==> [10/12] Verifying VoiceOver accessibility, EN/PL/DE localization, Escape dismissal & IME guards...")
     errors.extend(check_accessibility_and_ime())
 
-    print("==> [11/11] Verifying zero raw *Json display bindings in production SwiftUI views...")
+    print("==> [11/12] Verifying zero raw *Json display bindings in production SwiftUI views...")
     errors.extend(check_no_raw_json_views())
+
+    print("==> [12/12] Verifying Wave 2 parity models, views & XCTest coverage...")
+    errors.extend(check_wave2_parity(src_text, test_text))
 
     if errors:
         print(f"\nFAIL: {len(errors)} parity check failure(s):", file=sys.stderr)
