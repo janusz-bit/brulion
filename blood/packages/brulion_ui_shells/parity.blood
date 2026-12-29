@@ -748,7 +748,7 @@ priv fn push_finding(
 
 /// Audits a set of native shell manifests against Brulion's cross-platform parity,
 /// Nocny 2 / Papier 2 token, touch-target accessibility, keyboard shortcut, and
-/// hybrid Rust-TCB cryptography routing invariants across all 229 canonical RPCs.
+/// hybrid Rust-TCB cryptography routing invariants across all 230 canonical RPCs.
 pub fn audit_manifests(manifests: Vec<ShellManifest>) -> ParityReport {
     let findings: Vec<ParityFinding> = []
     let canonical_rpcs = brulion_shell.canonical_rpc_methods()
@@ -889,7 +889,7 @@ pub fn audit_manifests(manifests: Vec<ShellManifest>) -> ParityReport {
             )
         }
 
-        // 6. Hybrid TCB cryptography routing across ALL 229 canonical RPCs
+        // 6. Hybrid TCB cryptography routing across ALL 230 canonical RPCs
         if !m.crypto_via_audited_rust_ffi {
             push_finding(
                 mut findings

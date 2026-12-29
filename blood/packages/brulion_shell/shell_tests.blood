@@ -29,13 +29,13 @@ priv fn call_tracked(
 }
 
 // =============================================================================
-// 1. Exhaustive 229-Method Canonical Contract & Zero-Green-Stub Audit
+// 1. Exhaustive 230-Method Canonical Contract & Zero-Green-Stub Audit
 // =============================================================================
 
-test "canonical 229-method contract registry has exact count, zero duplicates, and honest routing" {
+test "canonical 230-method contract registry has exact count, zero duplicates, and honest routing" {
     let specs = canonical_rpc_methods()
     assert specs.len() == CANONICAL_RPC_METHOD_COUNT
-    assert specs.len() == 229u64
+    assert specs.len() == 230u64
 
     let seen = Set.new<str>()
     let native_count = 0u64
@@ -65,10 +65,10 @@ test "canonical 229-method contract registry has exact count, zero duplicates, a
     assert native_count == count_methods_by_route(.NativeBlood)
     assert crypto_count == count_methods_by_route(.RustCryptoFfi)
     assert deferred_count == count_methods_by_route(.Wave4Deferred)
-    assert native_count == 217u64
+    assert native_count == 218u64
     assert crypto_count == 12u64
     assert deferred_count == 0u64
-    assert native_count + crypto_count + deferred_count == 229u64
+    assert native_count + crypto_count + deferred_count == 230u64
     assert classify_rpc_method("unknown.method").is_none()
 
     // Execute every RustCryptoFfi and Wave4Deferred method against a real AppShell over MemFs
@@ -142,10 +142,10 @@ test "EventQueue enforces strict monotonic seq starting at 1 across multiple FIF
 }
 
 // =============================================================================
-// 3. Complete 217/217 NativeBlood Genuine Execution Coverage over MemFs
+// 3. Complete 218/218 NativeBlood Genuine Execution Coverage over MemFs
 // =============================================================================
 
-test "every single one of the 217 NativeBlood methods executes genuinely over MemFs" {
+test "every single one of the 218 NativeBlood methods executes genuinely over MemFs" {
     provide { std.sys.MemFs } {
         let shell = AppShell.new(fixed_now())
         let exercised = Set.new<str>()
@@ -153,7 +153,7 @@ test "every single one of the 217 NativeBlood methods executes genuinely over Me
         // --- App & Vault lifecycle (9) ---
         let boot0 = call_tracked(mut shell, mut exercised, "app.bootstrap", "{}")
         let boot0_dto = std.json.decode<BootstrapDto>(boot0.result_json)?
-        assert !boot0_dto.open && boot0_dto.canonical_method_count == 229u64
+        assert !boot0_dto.open && boot0_dto.canonical_method_count == 230u64
 
         let st0 = call_tracked(mut shell, mut exercised, "vault.status", "{}")
         assert !(std.json.decode<VaultStatusDto>(st0.result_json)?).open
@@ -718,6 +718,8 @@ test "every single one of the 217 NativeBlood methods executes genuinely over Me
         let _ = call_tracked(mut shell, mut exercised, "spell.ignoreWord", "{\"word\":\"XyzTemp\"}")
         let schk = call_tracked(mut shell, mut exercised, "spell.check", "{\"markdown\":\"Brulionek XyzTemp notatkaa\"}")
         assert schk.result_json.contains("notatkaa") && !schk.result_json.contains("Brulionek")
+        let sbatch = call_tracked(mut shell, mut exercised, "spell.checkBatch", "{\"texts\":[\"Brulionek XyzTemp notatkaa\",\"   \",\"zażółć błędnyy\"]}")
+        assert sbatch.result_json.contains("\"enabled\":true") && sbatch.result_json.contains("notatkaa") && sbatch.result_json.contains("dictionaryWords")
         let ssug = call_tracked(mut shell, mut exercised, "spell.suggest", "{\"word\":\"notatkaa\",\"maxResults\":3}")
         assert ssug.result_json.contains("notatka")
 
@@ -806,7 +808,7 @@ test "every single one of the 217 NativeBlood methods executes genuinely over Me
         let adel = call_tracked(mut shell, mut exercised, "agents.delete", "{\"threadId\":\"${forked_thr.id}\"}")
         assert adel.result_json.contains("\"deleted\":true")
 
-        // Mathematical guarantee: EVERY single NativeBlood method in canonical_rpc_methods() (217/217) was genuinely tested!
+        // Mathematical guarantee: EVERY single NativeBlood method in canonical_rpc_methods() (218/218) was genuinely tested!
         let missing: Vec<str> = []
         for item in canonical_rpc_methods() {
             if item.route == .NativeBlood && !exercised.contains(item.name) {
@@ -814,9 +816,9 @@ test "every single one of the 217 NativeBlood methods executes genuinely over Me
             }
         }
         assert missing.is_empty()
-        assert exercised.len() == 217u64
+        assert exercised.len() == 218u64
 
-        // Verify all drained HostEvents across the entire 217-method run are strictly monotonic starting at 1!
+        // Verify all drained HostEvents across the entire 218-method run are strictly monotonic starting at 1!
         let all_events = shell.poll_events()
         assert all_events.len() > 25u64
         for i in 0..all_events.len() {
@@ -1684,6 +1686,67 @@ test "regression P1: bookmarks.save persists .brulion/bookmarks.json, refuses co
         assert !raw_out.contains("\"id\":\"grp\"") && !raw_out.contains("\"id\": \"grp\"")
     }
 }
+
+test "spell.checkBatch checks Polish diacritics with UTF-16 offsets and enforces 256-item and 512 KiB caps" {
+    provide { std.sys.MemFs } {
+        let root = "/spell-batch-vault"
+        let shell = AppShell.new(fixed_now())
+        assert shell.call("vault.create", "{\"path\":\"${root}\"}").ok
+        assert shell.call("spell.setConfig", "{\"enabled\":true,\"languages\":[\"pl\",\"en\"]}").ok
+        assert shell.call("spell.addWord", "{\"word\":\"Brulionek\"}").ok
+
+        // Missing or invalid `texts` must fail with invalid_params.
+        let missing_err = shell.call("spell.checkBatch", "{}")
+        assert !missing_err.ok && missing_err.error_code == "invalid_params"
+        let bad_type = shell.call("spell.checkBatch", "{\"texts\":[123]}")
+        assert !bad_type.ok && bad_type.error_code == "invalid_params"
+
+        // Valid batch: Polish diacritics (BMP = 1 UTF-16 unit) + emoji surrogate pair (2 UTF-16 units)
+        // + personal word + blank item + language override.
+        let req = "{\"texts\":[\"Brulionek zażółć błędnyy\",\"   \",\"x 🚀 błędnyy\"],\"languages\":[\"PL\",\"pl\",\"en\"]}"
+        let ok = shell.call("spell.checkBatch", req)
+        assert ok.ok
+        assert ok.result_json.contains("\"enabled\":true")
+        assert ok.result_json.contains("\"languages\":[\"pl\",\"en\"]")
+        assert ok.result_json.contains("\"dictionaryWords\":[\"brulionek\"]")
+        assert ok.result_json.contains("\"word\":\"błędnyy\"")
+        assert !ok.result_json.contains("\"word\":\"Brulionek\"")
+        // In "Brulionek zażółć błędnyy": "błędnyy" starts at UTF-16 offset 17, ends at 24.
+        assert ok.result_json.contains("\"from\":17,\"to\":24")
+        // In "x 🚀 błędnyy": "x " (2) + "🚀" (2) + " " (1) = 5, ends at 12.
+        assert ok.result_json.contains("\"from\":5,\"to\":12")
+
+        // >256 items must fail closed with invalid_params.
+        let too_many = std.bytes.Bytes.with_capacity(1024u64)
+        too_many.push_str("{\"texts\":[")
+        for i in 0..257 {
+            if i > 0 {
+                too_many.push_str(",")
+            }
+            too_many.push_str("\"a\"")
+        }
+        too_many.push_str("]}")
+        let over_items = shell.call("spell.checkBatch", too_many.to_str() ?? "{}")
+        assert !over_items.ok && over_items.error_code == "invalid_params"
+
+        // >512 KiB total UTF-8 bytes must fail closed with invalid_params.
+        let big_buf = std.bytes.Bytes.with_capacity(524320u64)
+        for _ in 0..524289 {
+            big_buf.push_byte(97u8)
+        }
+        let big_text = big_buf.to_str() ?? ""
+        let over_bytes = shell.call("spell.checkBatch", "{\"texts\":[\"${big_text}\"]}")
+        assert !over_bytes.ok && over_bytes.error_code == "invalid_params"
+
+        // Disabled spellcheck returns 1:1 empty results arrays.
+        assert shell.call("spell.setConfig", "{\"enabled\":false,\"languages\":[\"pl\"]}").ok
+        let off = shell.call("spell.checkBatch", "{\"texts\":[\"błędnyy\",\"foo\"]}")
+        assert off.ok
+        assert off.result_json.contains("\"enabled\":false")
+        assert off.result_json.contains("\"results\":[[],[]]")
+    }
+}
+
 
 
 

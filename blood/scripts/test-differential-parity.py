@@ -575,6 +575,38 @@ def test_core_domain_and_tcb_parity(rust_lib: ctypes.CDLL, blood_lib: ctypes.CDL
         b_hab = bs.call("tasks.list", {})
         assert b_hab.ok, f"Blood tasks.list failed: {b_hab}"
 
+        # 3b. spell.checkBatch parity: valid Polish batch shape + 256-item & 512 KiB invalid_params bounds.
+        batch_params = {
+            "texts": ["Zażółć gęślą błędnyy", "   ", "x 🚀 błędnyy"],
+            "languages": ["pl", "en"],
+        }
+        r_sb = rs.call("spell.checkBatch", batch_params)
+        b_sb = bs.call("spell.checkBatch", batch_params)
+        assert r_sb.ok and b_sb.ok, f"spell.checkBatch failed: rust={r_sb} blood={b_sb}"
+        for k in ("enabled", "languages", "results", "dictionaryWords"):
+            assert k in r_sb.payload and k in b_sb.payload, f"spell.checkBatch missing key {k}: rust={r_sb} blood={b_sb}"
+        assert_eq("spell.checkBatch languages", r_sb.payload["languages"], b_sb.payload["languages"])
+        assert_eq("spell.checkBatch results len", len(r_sb.payload["results"]), len(b_sb.payload["results"]))
+        assert_eq("spell.checkBatch blank item", b_sb.payload["results"][1], [])
+        assert any(m.get("word") == "błędnyy" and m.get("from") == 13 and m.get("to") == 20 for m in b_sb.payload["results"][0]), (
+            f"Blood spell.checkBatch missing Polish UTF-16 mark: {b_sb.payload}"
+        )
+        assert any(m.get("word") == "błędnyy" and m.get("from") == 5 and m.get("to") == 12 for m in b_sb.payload["results"][2]), (
+            f"Blood spell.checkBatch missing emoji UTF-16 mark: {b_sb.payload}"
+        )
+
+        over_items = {"texts": ["a"] * 257}
+        r_oi = rs.call("spell.checkBatch", over_items)
+        b_oi = bs.call("spell.checkBatch", over_items)
+        assert not r_oi.ok and r_oi.error_code == "invalid_params", f"Rust >256 items expected invalid_params: {r_oi}"
+        assert not b_oi.ok and b_oi.error_code == "invalid_params", f"Blood >256 items expected invalid_params: {b_oi}"
+
+        over_bytes = {"texts": ["a" * (512 * 1024 + 1)]}
+        r_ob = rs.call("spell.checkBatch", over_bytes)
+        b_ob = bs.call("spell.checkBatch", over_bytes)
+        assert not r_ob.ok and r_ob.error_code == "invalid_params", f"Rust >512 KiB expected invalid_params: {r_ob}"
+        assert not b_ob.ok and b_ob.error_code == "invalid_params", f"Blood >512 KiB expected invalid_params: {b_ob}"
+
         # 4. Audited Rust TCB methods MUST stay fail-closed (`delegate_rust_ffi`) in Blood.
         for tcb_method in [
             "encryption.status",
@@ -587,7 +619,7 @@ def test_core_domain_and_tcb_parity(rust_lib: ctypes.CDLL, blood_lib: ctypes.CDL
             assert not bo.ok and bo.error_code == "delegate_rust_ffi", (
                 f"Blood MUST fail closed with delegate_rust_ffi on TCB method {tcb_method}, got {bo}"
             )
-        print("PASS [4/4]: core domain, Polish UTF-8, habits/gym/tasks, and Rust TCB pin parity passed")
+        print("PASS [4/4]: core domain, Polish UTF-8, spell.checkBatch, habits/gym/tasks, and Rust TCB pin parity passed")
     finally:
         rs.close()
         bs.close()

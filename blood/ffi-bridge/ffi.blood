@@ -40,7 +40,7 @@ pub enum FfiError {
 
 /// Narrow `extern service` binding the 9 C11 ABI symbols from `contracts/brulion_ffi.h`
 /// needed to delegate audited E2EE cryptography (`chacha20poly1305` / `argon2`), disk-backed
-/// `StdFs` sessions, and full 229-method RPC compatibility to `brulion-platform-ffi`.
+/// `StdFs` sessions, and full 230-method RPC compatibility to `brulion-platform-ffi`.
 pub extern service Native {
     priv fn abi_version() -> u32 = "brulion_ffi_abi_version"
     priv fn ffi_version(mut out: BrulionBytes) -> u32 = "brulion_ffi_version"
@@ -172,7 +172,7 @@ pub fn RustSession.close(move s: RustSession) needs { Native } {
     Native.session_free(raw)
 }
 
-/// Dispatches any of the 229 Brulion JSON-RPC methods (including audited E2EE encryption methods)
+/// Dispatches any of the 230 Brulion JSON-RPC methods (including audited E2EE encryption methods)
 /// across the C11 ABI boundary to Rust.
 pub fn RustSession.rpc_call(s: RustSession, method: str, params_json: str) -> str needs { Native, std.Unsafe } fails { FfiError } {
     let out = empty_bytes()

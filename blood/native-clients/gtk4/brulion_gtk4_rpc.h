@@ -15,8 +15,8 @@
 extern "C" {
 #endif
 
-#define BRULION_RPC_COUNT 229u
-#define BRULION_RPC_NATIVE_BLOOD_COUNT 217u
+#define BRULION_RPC_COUNT 230u
+#define BRULION_RPC_NATIVE_BLOOD_COUNT 218u
 #define BRULION_RPC_RUST_CRYPTO_COUNT 12u
 
 /* Canonical Nocny 2 / Papier 2 layout, breakpoint, and touch-target metrics. */
@@ -39,7 +39,7 @@ typedef enum BrulionRpcRoute {
     BRULION_RPC_ROUTE_RUST_CRYPTO_FFI = 1
 } BrulionRpcRoute;
 
-/* All 229 canonical JSON-RPC method wire names. */
+/* All 230 canonical JSON-RPC method wire names. */
 #define BRULION_RPC_APP_BOOTSTRAP "app.bootstrap"
 #define BRULION_RPC_THEME_GET_CSS_VARIABLES "theme.getCssVariables"
 #define BRULION_RPC_THEME_SET_APPEARANCE "theme.setAppearance"
@@ -234,6 +234,7 @@ typedef enum BrulionRpcRoute {
 #define BRULION_RPC_IO_IMPORT_FILES "io.importFiles"
 #define BRULION_RPC_IO_EXPORT_PAGE "io.exportPage"
 #define BRULION_RPC_SPELL_CHECK "spell.check"
+#define BRULION_RPC_SPELL_CHECK_BATCH "spell.checkBatch"
 #define BRULION_RPC_SPELL_SUGGEST "spell.suggest"
 #define BRULION_RPC_SPELL_ADD_WORD "spell.addWord"
 #define BRULION_RPC_SPELL_IGNORE_WORD "spell.ignoreWord"

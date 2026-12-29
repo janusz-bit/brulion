@@ -3,7 +3,7 @@ namespace brulion_host
 /// Total number of non-`commands::rpc` host commands registered in `src-tauri/src/lib.rs`.
 pub const CANONICAL_HOST_COMMAND_COUNT: u64 = 274u64
 
-/// Honest execution route for every host command outside `brulion_shell`'s 229-method RPC contract.
+/// Honest execution route for every host command outside `brulion_shell`'s 230-method RPC contract.
 ///
 /// - `NativeBlood`: genuinely executed in pure Blood over `HostServices` and `std.sys.Fs`.
 /// - `HostTlsRequired`: requires audited HTTPS/TLS (`rustls`) or remote peer transport; fails closed

@@ -14,7 +14,7 @@ test "canonical shell manifests cover all 4 platforms, 13 destinations, Nocny 2/
     assert report.findings.is_empty()
     assert report.platform_count == 4u64
     assert report.canonical_destination_count == 13u64
-    assert report.canonical_rpc_count == 229u64
+    assert report.canonical_rpc_count == 230u64
     assert report.rust_crypto_tcb_rpc_count == 12u64
 
     // Verify FFI mechanism & touch targets per platform
@@ -110,7 +110,7 @@ test "responsive layout solver handles key desktop, tablet, and phone viewports 
 
 test "hybrid TCB routing directs all 12 encryption.*/lock.* RPCs strictly to audited Rust FFI on every native platform" {
     let specs = brulion_shell.canonical_rpc_methods()
-    assert specs.len() == 229u64
+    assert specs.len() == 230u64
 
     for m in canonical_shell_manifests() {
         let rust_count = 0u64
@@ -126,7 +126,7 @@ test "hybrid TCB routing directs all 12 encryption.*/lock.* RPCs strictly to aud
             }
         }
         assert rust_count == 12u64
-        assert blood_count == 217u64
+        assert blood_count == 218u64
         assert route_shell_rpc(m, "brulion.nonexistent") == .UnknownMethod
     }
 }
@@ -574,7 +574,7 @@ test "PROVED Theorem 29A: Native UI Shell Spec.explore + Spec.conform + 5 Fail-F
 
 // =============================================================================
 // 4. FORMAL VERIFICATION — THEOREM 29B: 400-Trial Property Verification (PBT)
-//    Viewports 320..=3840 × 480..=2160 × 8 Toggle States × 4 Platforms × 229 RPCs
+//    Viewports 320..=3840 × 480..=2160 × 8 Toggle States × 4 Platforms × 230 RPCs
 // =============================================================================
 
 priv fn pick_viewport(mut t: std.Tape) -> (u64, u64) {
@@ -664,7 +664,7 @@ test "PROVED Theorem 29B: 400-Trial PBT Responsive Geometry + Cross-Platform Par
     sampled.assert_ok()
     if sampled is .Sampled { accepted, rejected, masked } {
         assert accepted == 400u64 && rejected == 0u64
-        let _ = dbg("PROOF[Theorem 29 - NativeUiShells PBT 320..=3840x480..=2160 x8 toggles x4 platforms x229 RPCs]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+        let _ = dbg("PROOF[Theorem 29 - NativeUiShells PBT 320..=3840x480..=2160 x8 toggles x4 platforms x230 RPCs]: accepted=${accepted} rejected=${rejected} masked=${masked}")
     }
 
     // Also verify all 5 fail-first mutants break under PBT sampling

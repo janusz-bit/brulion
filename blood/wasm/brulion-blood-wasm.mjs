@@ -306,7 +306,7 @@ export async function loadBrulionBloodWasm(wasmBytesOrUrl, options = {}) {
     buildId,
 
     /**
-     * Dispatches any of the 229 canonical Brulion JSON-RPC methods and delivers any
+     * Dispatches any of the 230 canonical Brulion JSON-RPC methods and delivers any
      * emitted `HostEvent` JSON payloads to subscribed listeners (re-entrancy safe).
      */
     rpc(method, paramsJson = '{}') {

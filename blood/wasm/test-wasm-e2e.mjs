@@ -54,7 +54,7 @@ function timedRpc(bridge, method, params = {}) {
   const bootEn = timedRpc(enBridge, 'app.bootstrap');
   checkEq(bootEn.open, true, 'EN bootstrap open');
   checkEq(bootEn.language, 'en', 'EN bootstrap language');
-  checkEq(bootEn.canonical_method_count, 229, 'canonical method count is 229');
+  checkEq(bootEn.canonical_method_count, 230, 'canonical method count is 230');
   check(bootEn.page_count >= 5, `EN seeded >= 5 pages (got ${bootEn.page_count})`);
 
   const treeEn = timedRpc(enBridge, 'tree.list');

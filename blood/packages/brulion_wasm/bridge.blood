@@ -294,7 +294,7 @@ pub fn wasm_dispose_session(handle: u64) -> u32 {
     }
 }
 
-/// Dispatches any of the 229 canonical JSON-RPC methods (`217 NativeBlood` + fail-closed
+/// Dispatches any of the 230 canonical JSON-RPC methods (`218 NativeBlood` + fail-closed
 /// `12 RustCryptoFfi` `delegate_rust_ffi`), bumping `persistence_rev` on mutating calls and
 /// caching the reply across `STATUS_BUFFER_TOO_SMALL` retries.
 pub fn wasm_rpc_call(
