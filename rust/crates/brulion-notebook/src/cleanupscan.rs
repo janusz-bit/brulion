@@ -19,7 +19,6 @@ use brulion_drawing::excalidrawmd::looks_like_excalidraw_markdown;
 use std::sync::Arc;
 
 use brulion_index::canvasglue::CanvasError;
-use brulion_index::query::{QueryFilterKind, find_query_names};
 use brulion_index::{VaultIndex, canvasglue};
 use brulion_markdown::lines::{MaskOptions, mask_inline};
 use brulion_markdown::{
@@ -27,14 +26,17 @@ use brulion_markdown::{
     may_contain_encrypted, parse_note,
 };
 use brulion_qt::ends_with_ignoring_case;
-use brulion_qtjson::{JsonFormat, Value, to_json};
+use brulion_qtjson::{JsonFormat, Value, parse as parse_json, to_json};
 use brulion_util::paths;
 use brulion_vault::config::{VAULT_CONFIG_PATH, VaultConfig, parse_vault_config};
 use brulion_vault::util::decode_utf8;
 use brulion_vault::{ChangeSource, Vault, VaultPath};
 use zeroize::Zeroizing;
 
-use crate::cleanup::{UnreferencedFile, is_hidden, is_in_templates_folder, unreferenced_files};
+use crate::cleanup::{
+    UnreferencedFile, collect_base_refs, collect_note_query_and_cover_refs, is_hidden,
+    is_in_templates_folder, property_string_values, unreferenced_files,
+};
 use crate::filenames::{FileNames, PageNames, Written, json_unescaped};
 
 /// Why a file could not be read.
@@ -156,6 +158,120 @@ pub fn load_favorites(vault: &Vault) -> HashSet<String> {
     out
 }
 
+const MAX_BOOKMARKS_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_BOOKMARK_DEPTH: usize = 64;
+const BOOKMARKS_PATHS: &[&str] = &[".brulion/bookmarks.json", ".obsidian/bookmarks.json"];
+
+fn collect_bookmark_paths(
+    val: &Value,
+    index: &VaultIndex,
+    depth: usize,
+    out: &mut HashSet<String>,
+) {
+    if depth > MAX_BOOKMARK_DEPTH {
+        return;
+    }
+    let Value::Array(items) = val else {
+        return;
+    };
+    for item in items {
+        let Value::Object(obj) = item else {
+            continue;
+        };
+        let kind = match (obj.get("kind"), obj.get("type")) {
+            (Some(Value::String(k)), _) => k.as_str(),
+            (_, Some(Value::String(t))) => t.as_str(),
+            _ => "file",
+        };
+        if kind == "file"
+            && let Some(Value::String(raw)) = obj.get("path")
+        {
+            let norm = paths::normalize(raw.as_str());
+            if !norm.is_empty() && !is_hidden(&norm) {
+                if norm == norm.trim()
+                    && let Some(resolved) = index.resolve_link(&norm, "")
+                {
+                    out.insert(resolved.to_string());
+                }
+                out.insert(norm);
+            }
+        }
+        if let Some(children) = obj.get("items") {
+            collect_bookmark_paths(children, index, depth + 1, out);
+        }
+    }
+}
+
+/// Load bookmarked file paths from `.brulion/bookmarks.json` (falling back to
+/// `.obsidian/bookmarks.json` only when the primary file does not exist), matching
+/// `obsidian_features::list_bookmarks`.
+fn load_bookmarked_paths(
+    vault: &Vault,
+    index: &VaultIndex,
+) -> (HashSet<String>, Option<UnreadFile>) {
+    let mut out = HashSet::new();
+    for rel in BOOKMARKS_PATHS {
+        let abs = vault.absolute_path(rel);
+        let Some(meta) = vault.fs().metadata(&abs) else {
+            continue;
+        };
+        if !meta.exists() {
+            continue;
+        }
+        let bytes = match vault.fs().read(&abs, MAX_BOOKMARKS_BYTES) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => {
+                return (
+                    out,
+                    Some(UnreadFile {
+                        path: (*rel).to_owned(),
+                        reason: UnreadReason::TooLarge,
+                        names_unknown: true,
+                    }),
+                );
+            }
+            Err(_) => {
+                return (
+                    out,
+                    Some(UnreadFile {
+                        path: (*rel).to_owned(),
+                        reason: UnreadReason::Unreadable,
+                        names_unknown: true,
+                    }),
+                );
+            }
+        };
+        if bytes.iter().all(u8::is_ascii_whitespace) {
+            return (out, None);
+        }
+        if std::str::from_utf8(&bytes).is_err() {
+            return (
+                out,
+                Some(UnreadFile {
+                    path: (*rel).to_owned(),
+                    reason: UnreadReason::NotUtf8,
+                    names_unknown: true,
+                }),
+            );
+        }
+        let Ok(Value::Object(root)) = parse_json(&bytes) else {
+            return (
+                out,
+                Some(UnreadFile {
+                    path: (*rel).to_owned(),
+                    reason: UnreadReason::Damaged,
+                    names_unknown: true,
+                }),
+            );
+        };
+        if let Some(items) = root.get("items") {
+            collect_bookmark_paths(items, index, 0, &mut out);
+        }
+        return (out, None);
+    }
+    (out, None)
+}
+
 /// What the scan asks its host.
 pub struct CleanupHost<'a> {
     pub favorites: &'a HashSet<String>,
@@ -180,8 +296,12 @@ pub fn scan_cleanup(
     index: &VaultIndex,
     host: &mut CleanupHost<'_>,
 ) -> CleanupScan {
-    let items = candidates(vault, index, host);
+    let (bookmarks, unread_bookmarks) = load_bookmarked_paths(vault, index);
+    let items = candidates(vault, index, host, &bookmarks);
     let mut reader = Reader::new(index, &items);
+    if let Some(file) = unread_bookmarks {
+        reader.unread.push(file);
+    }
     reader.read_settings(vault);
     for stat in vault.files() {
         if !stat.is_dir {
@@ -271,14 +391,22 @@ pub fn trash_unreferenced(
 }
 
 /// What the index says nothing refers to, without what is never offered.
-fn candidates(vault: &mut Vault, index: &VaultIndex, host: &CleanupHost<'_>) -> Vec<CleanupItem> {
+fn candidates(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    host: &CleanupHost<'_>,
+    bookmarks: &HashSet<String>,
+) -> Vec<CleanupItem> {
     let config = vault.config().clone();
     let settings_note = paths::normalize(vault.settings_note());
     let theme_page = paths::normalize(&config.theme_page);
     let mut out = Vec::new();
     for file in unreferenced_files(index, &config) {
-        // Nobody links to a favourite on purpose.
-        if host.favorites.contains(&file.path) || is_encrypted_note_path(&file.path) {
+        // Nobody links to a favourite or a bookmarked file on purpose.
+        if host.favorites.contains(&file.path)
+            || bookmarks.contains(&file.path)
+            || is_encrypted_note_path(&file.path)
+        {
             continue;
         }
         let stays = if file.attachment {
@@ -649,7 +777,14 @@ impl<'a> Reader<'a> {
             Kind::Canvas => self.read_canvas(path, &file, index, copy),
             Kind::Note => self.read_note(path, &file, index, copy),
             // (Its filters name pages; nothing of it is in the index.)
-            Kind::Base => self.take_file(path, &file, Written::Plainly, PageNames::InLinks),
+            Kind::Base => {
+                self.take_file(path, &file, Written::Plainly, PageNames::InLinks);
+                if file.is_utf8 {
+                    let mut targets = HashSet::new();
+                    collect_base_refs(&file.text, path, index, &mut targets);
+                    self.mark_targets(path, targets);
+                }
+            }
             Kind::Scene => self.read_scene(path, &file),
             Kind::Picture => {}
         }
@@ -699,24 +834,47 @@ impl<'a> Reader<'a> {
         note
     }
 
+    fn mark_targets(&mut self, path: &str, targets: HashSet<String>) {
+        for target in targets {
+            if let Some(&i) = self.by_path.get(target.as_str())
+                && target != path
+            {
+                self.named.insert(i);
+            }
+        }
+    }
+
     fn take_links(&mut self, path: &str, text: &str, note: &ParsedNote, index: &VaultIndex) {
         let links = note
             .links
             .iter()
             .filter_map(|l| index.resolve_link(&l.target, path));
         let tags = note.tags.iter().filter_map(|t| index.resolve_tag(t));
-        let queries = find_query_names(text, Some(note));
-        let queries = queries.iter().filter_map(|name| match name.kind {
-            QueryFilterKind::Tag => index.resolve_tag(&name.value),
-            QueryFilterKind::Ref | QueryFilterKind::Page => index.resolve_link(&name.value, path),
-            _ => None,
-        });
-        for target in links.chain(tags).chain(queries) {
+        for target in links.chain(tags) {
             if let Some(&i) = self.by_path.get(&*target)
                 && *target != *path
             {
                 self.named.insert(i);
             }
+        }
+        let mut extra = HashSet::new();
+        collect_note_query_and_cover_refs(path, text, Some(note), index, &mut extra);
+        self.mark_targets(path, extra);
+        // Decoded frontmatter properties cover YAML `\u` escapes and custom cover properties
+        // without matching ordinary property words against page titles.
+        let (items, named) = (self.items, &mut self.named);
+        let mut mark_attachment = |i: usize| {
+            if items[i].file.attachment && items[i].file.path != path {
+                named.insert(i);
+            }
+        };
+        for prop_val in property_string_values(note) {
+            self.names.find(
+                &prop_val,
+                Written::Plainly,
+                PageNames::InLinks,
+                &mut mark_attachment,
+            );
         }
     }
 

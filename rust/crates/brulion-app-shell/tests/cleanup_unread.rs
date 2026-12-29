@@ -899,3 +899,386 @@ fn one_passage_in_notes_of_two_passwords() {
     let last = (0..4).map(|_| app.scan().locked_notes).last();
     assert_eq!(last, Some(0));
 }
+
+/// Inline queries, dataview blocks, and ```base blocks keep the pages and pictures they name,
+/// while an ordinary word like `(Linux)` still leaves `Linux.md` offered.
+#[test]
+fn query_dataview_and_base_blocks_keep_only_referenced_files() {
+    let gora = "Góra.md";
+    let jezioro = "Jezioro.md";
+    let sniardwy = "Wody/Jezioro/Śniardwy.md";
+    let linux = "Linux.md";
+    let gory_pic = "assets/Góry 1.png";
+
+    let inline_rows: &[(&str, &str)] = &[
+        ("`=` wiki link", "- wynik: `= [[Góra]].h`\n"),
+        ("`=` wiki alias", "- wynik: `= [[Góra|Szczyt]].h`\n"),
+        ("`=` wiki section", "- wynik: `= [[Góra#Wysokość]].h`\n"),
+        ("`=` link() double", "- wynik: `= link(\"Góra\")`\n"),
+        ("`=` link() single", "- wynik: `= link('Góra', 'szczyt')`\n"),
+    ];
+    for (label, text) in inline_rows {
+        let mut app = App::new(&[
+            (gora, b"h:: 2000\n"),
+            (linux, b"- system\n"),
+            ("Widok.md", text.as_bytes()),
+        ]);
+        let scan = app.scan();
+        let found = offered(&scan);
+        assert!(!found.contains(&gora), "{label}: {found:?}");
+        assert!(found.contains(&ORPHAN_PAGE), "{label}: {found:?}");
+        assert!(found.contains(&linux), "{label}: {found:?}");
+    }
+
+    // Inline query naming a picture keeps it.
+    let mut app = App::new(&[
+        (gory_pic, b"\x89PNG-g"),
+        ("Widok.md", b"- `= [[G\xc3\xb3ry 1.png]]`\n"),
+    ]);
+    let scan = app.scan();
+    let found = offered(&scan);
+    assert!(!found.contains(&gory_pic), "{found:?}");
+    assert!(found.contains(&ORPHAN_PICTURE), "{found:?}");
+
+    // Negative cases: ordinary words, code spans without `=`, string literals, and fenced code
+    // blocks must NOT protect Linux.md or Góra.md.
+    let negative_rows: &[(&str, &str)] = &[
+        ("plain parens", "Opis systemu (Linux).\n"),
+        ("inline code no =", "Komenda `[[Linux]]` w tekście.\n"),
+        ("inline query string", "Tekst `= \"(Linux)\"`.\n"),
+        ("inline query quoted link", "Tekst `= \"[[Linux]]\"`.\n"),
+        ("fenced code", "```text\n`= [[Linux]].h`\n```\n"),
+        ("commented query", "%%`= [[Linux]].h`%%\n"),
+        (
+            "dataview string compare",
+            "```dataview\nLIST WHERE note = \"Linux\"\n```\n",
+        ),
+        (
+            "dataview invalid unquoted",
+            "```dataview\nLIST FROM Linux\n```\n",
+        ),
+        ("dataview empty FROM", "```dataview\nLIST FROM \"\"\n```\n"),
+        (
+            "base view name & order",
+            "```base\nviews:\n  - type: table\n    name: \"Linux\"\n    order:\n      - linux\n```\n",
+        ),
+        (
+            "base status compare",
+            "```base\nfilters:\n  - 'status == \"Linux\"'\n```\n",
+        ),
+    ];
+    for (label, text) in negative_rows {
+        let mut app = App::new(&[(linux, b"- system\n"), ("Opis.md", text.as_bytes())]);
+        let scan = app.scan();
+        let found = offered(&scan);
+        assert!(found.contains(&linux), "{label}: {found:?}");
+        assert!(found.contains(&ORPHAN_PAGE), "{label}: {found:?}");
+    }
+
+    // Dataview blocks.
+    let dv_rows: &[(&str, &str, &str)] = &[
+        (
+            "FROM quoted note",
+            "```dataview\nLIST FROM \"Jezioro\"\n```\n",
+            jezioro,
+        ),
+        (
+            "FROM quoted .md",
+            "```dataview\nLIST FROM \"Jezioro.md\"\n```\n",
+            jezioro,
+        ),
+        (
+            "FROM quoted folder",
+            "```dataview\nTABLE file.mtime FROM \"Wody/Jezioro/\"\n```\n",
+            sniardwy,
+        ),
+        (
+            "FROM wiki link",
+            "```dataview\nLIST FROM [[Góra]]\n```\n",
+            gora,
+        ),
+        (
+            "FROM outgoing",
+            "```dataview\nLIST FROM outgoing([[Góra]])\n```\n",
+            gora,
+        ),
+        (
+            "WHERE wiki link",
+            "```dataview\nLIST WHERE contains(file.inlinks, [[Góra]])\n```\n",
+            gora,
+        ),
+        (
+            "TABLE link()",
+            "```dataview\nTABLE link(\"Góra\") AS Cel\n```\n",
+            gora,
+        ),
+        (
+            "nested in list item",
+            "- Raport\n  ```dataview\n  LIST FROM \"Jezioro\"\n  ```\n",
+            jezioro,
+        ),
+    ];
+    for (label, text, kept) in dv_rows {
+        let mut app = App::new(&[
+            (gora, b"- szczyt\n"),
+            (jezioro, b"- woda\n"),
+            (sniardwy, b"- mazury\n"),
+            (linux, b"- system\n"),
+            ("Widok.md", format!("(Linux)\n{text}").as_bytes()),
+        ]);
+        let scan = app.scan();
+        let found = offered(&scan);
+        assert!(!found.contains(kept), "{label}: {found:?}");
+        assert!(found.contains(&ORPHAN_PAGE), "{label}: {found:?}");
+        assert!(found.contains(&linux), "{label}: {found:?}");
+    }
+
+    // Dataview FROM #tag resolving a page with the same name.
+    let mut app = App::new(&[
+        (jezioro, b"- woda\n"),
+        (linux, b"- system\n"),
+        ("Tag.md", b"- #jezioro\n"),
+        ("Widok.md", b"```dataview\nLIST FROM #jezioro\n```\n"),
+    ]);
+    let scan = app.scan();
+    let found = offered(&scan);
+    assert!(!found.contains(&jezioro), "FROM #jezioro: {found:?}");
+    assert!(found.contains(&ORPHAN_PAGE), "FROM #jezioro: {found:?}");
+    assert!(found.contains(&linux), "FROM #jezioro: {found:?}");
+
+    // ```base blocks inside notes (and standalone .base YAML escapes / inFolder).
+    let base_rows: &[(&str, &str, &str, &str)] = &[
+        (
+            "base hasLink",
+            "Widok.md",
+            "```base\nfilters:\n  and:\n    - file.hasLink(\"Góra\")\n```\n",
+            gora,
+        ),
+        (
+            "base inFolder",
+            "Widok.md",
+            "```base\nfilters:\n  - file.inFolder(\"Wody/Jezioro\")\n```\n",
+            sniardwy,
+        ),
+        (
+            "base yaml \\u escape",
+            "Widok.md",
+            "```base\nfilters:\n  - \"file.hasLink(\\\"G\\u00f3ra\\\")\"\n```\n",
+            gora,
+        ),
+        (
+            "base nested in list",
+            "Widok.md",
+            "- Baza\n  ```base\n  filters:\n    - file.hasLink(\"Góra\")\n  ```\n",
+            gora,
+        ),
+        (
+            "base file yaml \\u escape",
+            "Spis.base",
+            "filters:\n  - \"file.hasLink(\\\"G\\u00f3ra\\\")\"\n",
+            gora,
+        ),
+        (
+            "base file inFolder",
+            "Spis.base",
+            "filters:\n  - file.inFolder(\"Wody/Jezioro\")\n",
+            sniardwy,
+        ),
+    ];
+    for (label, path, text, kept) in base_rows {
+        let mut app = App::new(&[
+            (gora, b"- szczyt\n"),
+            (sniardwy, b"- mazury\n"),
+            (linux, b"- system\n"),
+            (path, text.as_bytes()),
+        ]);
+        let scan = app.scan();
+        let found = offered(&scan);
+        assert!(!found.contains(kept), "{label}: {found:?}");
+        assert!(found.contains(&ORPHAN_PAGE), "{label}: {found:?}");
+        assert!(found.contains(&linux), "{label}: {found:?}");
+    }
+
+    // ```base view image property with percent-encoding and YAML \u escape.
+    for (label, text) in [
+        (
+            "base image percent-encoded",
+            "```base\nviews:\n  - type: cards\n    image: \"[](assets/Góry%201.png)\"\n```\n",
+        ),
+        (
+            "base image yaml escape + %20",
+            "```base\nviews:\n  - type: cards\n    image: \"[](assets/G\\u00f3ry%201.png)\"\n```\n",
+        ),
+        (
+            "base image yaml escape angle brackets",
+            "```base\nviews:\n  - type: cards\n    image: \"[](<assets/G\\u00f3ry 1.png>)\"\n```\n",
+        ),
+        (
+            "base image wiki yaml escape",
+            "```base\nviews:\n  - type: cards\n    image: \"![[assets/G\\u00f3ry 1.png]]\"\n```\n",
+        ),
+    ] {
+        let mut app = App::new(&[(gory_pic, b"\x89PNG-g"), ("Widok.md", text.as_bytes())]);
+        let scan = app.scan();
+        let found = offered(&scan);
+        assert!(!found.contains(&gory_pic), "{label}: {found:?}");
+        assert!(found.contains(&ORPHAN_PICTURE), "{label}: {found:?}");
+    }
+}
+
+/// Gallery covers whose path is percent-encoded beside a Polish letter or uses YAML `\u` escapes
+/// (including surrogate pairs) are never offered for the trash.
+#[test]
+fn gallery_covers_percent_encoded_and_yaml_escaped_are_kept() {
+    let gory = "assets/Góry 1.png";
+    let zolc = "assets/Żółć.png";
+    let turtle = "assets/🐢 1.png";
+    let rows: &[(&str, &str, &str)] = &[
+        (
+            "md link percent beside Polish",
+            "---\nbanner: \"[](assets/Góry%201.png)\"\n---\n- tekst\n",
+            gory,
+        ),
+        (
+            "md link fully percent-encoded",
+            "---\nbanner: \"[](assets/G%C3%B3ry%201.png)\"\n---\n- tekst\n",
+            gory,
+        ),
+        (
+            "md link yaml escape",
+            "---\nbanner: \"[](assets/G\\u00f3ry 1.png)\"\n---\n- tekst\n",
+            gory,
+        ),
+        (
+            "md link yaml escape + %20",
+            "---\nbanner: \"[](assets/G\\u00f3ry%201.png)\"\n---\n- tekst\n",
+            gory,
+        ),
+        (
+            "wiki embed yaml escape",
+            "---\nbanner: \"![[assets/G\\u00f3ry 1.png]]\"\n---\n- tekst\n",
+            gory,
+        ),
+        (
+            "bare yaml escape",
+            "---\nbanner: \"assets/\\u017b\\u00f3\\u0142\\u0107.png\"\n---\n- tekst\n",
+            zolc,
+        ),
+        (
+            "surrogate pair + %20",
+            "---\nbanner: \"[](assets/\\uD83D\\uDC22%201.png)\"\n---\n- tekst\n",
+            turtle,
+        ),
+        (
+            "custom property yaml escape",
+            "---\nokladka: \"[](assets/G\\u00f3ry%201.png)\"\n---\n- tekst\n",
+            gory,
+        ),
+    ];
+    for (label, text, kept) in rows {
+        let mut app = App::new(&[
+            (gory, b"\x89PNG-g"),
+            (zolc, b"\x89PNG-z"),
+            (turtle, b"\x89PNG-t"),
+            ("Okładka.md", text.as_bytes()),
+        ]);
+        let scan = app.scan();
+        let found = offered(&scan);
+        assert!(!found.contains(kept), "{label}: {found:?}");
+        assert!(found.contains(&ORPHAN_PICTURE), "{label}: {found:?}");
+        assert!(found.contains(&ORPHAN_PAGE), "{label}: {found:?}");
+
+        // Conflict copy with the same cover keeps it too.
+        let copy = "Okładka.sync-conflict-20261224-101010-ABCDEFG.md";
+        let mut app = App::new(&[
+            (gory, b"\x89PNG-g"),
+            (zolc, b"\x89PNG-z"),
+            (turtle, b"\x89PNG-t"),
+            (copy, text.as_bytes()),
+        ]);
+        let scan = app.scan();
+        let found = offered(&scan);
+        assert!(!found.contains(kept), "copy {label}: {found:?}");
+        assert!(found.contains(&ORPHAN_PICTURE), "copy {label}: {found:?}");
+    }
+}
+
+/// Bookmarked pages and pictures (including nested groups and `.obsidian/bookmarks.json`
+/// fallback) are kept like favorites, while search bookmarks and ordinary words are not.
+#[test]
+fn bookmarked_files_and_groups_are_kept() {
+    let top = "Zakładka.md";
+    let grouped = "W grupie.md";
+    let deep = "Głęboko.md";
+    let pic = "assets/Góry 1.png";
+    let linux = "Linux.md";
+    let spaced = " Sierota.md";
+    let bookmarks = json!({
+        "items": [
+            { "id": "b1", "type": "file", "path": top },
+            { "id": "b2", "type": "file", "path": pic },
+            {
+                "id": "g1",
+                "type": "group",
+                "title": "Grupa",
+                "items": [
+                    { "id": "b3", "kind": "file", "path": grouped },
+                    {
+                        "id": "g2",
+                        "type": "group",
+                        "title": "Podgrupa",
+                        "items": [
+                            { "id": "b4", "type": "file", "path": deep }
+                        ]
+                    }
+                ]
+            },
+            { "id": "s1", "type": "search", "query": "Linux" },
+            { "id": "sp", "type": "file", "path": ORPHAN_PAGE }
+        ]
+    });
+    let bm_bytes = bookmarks.to_string();
+
+    for bm_path in [".brulion/bookmarks.json", ".obsidian/bookmarks.json"] {
+        let mut app = App::new(&[
+            (top, b"- z\n"),
+            (grouped, b"- w\n"),
+            (deep, b"- g\n"),
+            (pic, b"\x89PNG-g"),
+            (linux, b"- system\n"),
+            (spaced, b"- sp\n"),
+            ("Notatka.md", b"W tekscie (Linux).\n"),
+            (bm_path, bm_bytes.as_bytes()),
+        ]);
+        let scan = app.scan();
+        let found = offered(&scan);
+        for kept in [top, grouped, deep, pic, ORPHAN_PAGE] {
+            assert!(!found.contains(&kept), "{bm_path}: kept {kept}: {found:?}");
+        }
+        assert!(found.contains(&ORPHAN_PICTURE), "{bm_path}: {found:?}");
+        assert!(found.contains(&linux), "{bm_path}: {found:?}");
+        assert!(found.contains(&spaced), "{bm_path}: {found:?}");
+    }
+
+    // Saved via bookmarks.save RPC: stays kept immediately, and offered again after removal.
+    let mut app = App::new(&[(top, b"- z\n"), (linux, b"- system\n")]);
+    assert!(offered(&app.scan()).contains(&top));
+    let _: Value = app.rpc(
+        "bookmarks.save",
+        json!({
+            "items": [
+                { "id": "b1", "kind": "file", "title": "Zakładka", "path": top }
+            ]
+        }),
+    );
+    let scan = app.scan();
+    let found = offered(&scan);
+    assert!(!found.contains(&top), "after bookmarks.save: {found:?}");
+    assert!(found.contains(&ORPHAN_PAGE), "{found:?}");
+    assert!(found.contains(&linux), "{found:?}");
+
+    // Empty .brulion/bookmarks.json overrides .obsidian/bookmarks.json.
+    write(&app.fs, ".obsidian/bookmarks.json", bm_bytes.as_bytes());
+    let _: Value = app.rpc("bookmarks.save", json!({ "items": [] }));
+    assert!(offered(&app.scan()).contains(&top));
+}

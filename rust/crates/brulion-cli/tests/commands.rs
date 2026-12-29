@@ -2565,6 +2565,55 @@ fn cleanup_list_and_trash() {
     assert!(!r.describe().contains("Sejf"), "{}", r.describe());
 }
 
+/// Matching rows for `brulion-cli cleanup list`: inline queries, dataview, ```base blocks,
+/// gallery covers (percent-encoded and YAML `\u` escapes), and bookmarks (flat and grouped) stay
+/// protected, while an ordinary word `(Linux)` leaves `Linux.md` offered.
+#[test]
+fn cleanup_list_keeps_query_cover_and_bookmark_refs() {
+    let mut sandbox = Sandbox::new("cleanup_refs");
+    let bookmarks = r#"{"items":[{"id":"1","type":"file","path":"Zakładka.md"},{"id":"2","type":"group","title":"Grupa","items":[{"id":"3","type":"file","path":"W grupie.md"}]},{"id":"4","type":"search","query":"Linux"}]}"#;
+    let dir = sandbox.vault(&[
+        ("Góra.md", "h:: 2000\n"),
+        ("Jezioro.md", "- woda\n"),
+        ("Wody/Jezioro/Śniardwy.md", "- mazury\n"),
+        ("BazaCel.md", "- cel\n"),
+        ("Zakładka.md", "- z\n"),
+        ("W grupie.md", "- w\n"),
+        ("Linux.md", "- system\n"),
+        ("Sierota.md", "- nic\n"),
+        ("assets/Góry 1.png", "png"),
+        ("assets/Żółć.png", "png"),
+        ("assets/sierota.png", "png"),
+        (
+            "Widok.md",
+            concat!(
+                "---\n",
+                "banner: \"[](assets/Góry%201.png)\"\n",
+                "okladka: \"assets/\\u017b\\u00f3\\u0142\\u0107.png\"\n",
+                "---\n",
+                "W tekscie (Linux).\n",
+                "- inline: `= [[Góra]].h`\n",
+                "```dataview\nLIST FROM \"Jezioro\"\n```\n",
+                "```dataview\nTABLE file.mtime FROM \"Wody/Jezioro/\"\n```\n",
+                "```base\nfilters:\n  and:\n    - file.hasLink(\"BazaCel\")\nviews:\n  - type: table\n    name: \"Linux\"\n    order:\n      - linux\n```\n",
+            ),
+        ),
+        (".brulion/bookmarks.json", bookmarks),
+    ]);
+    let r = sandbox.run(&dir, &["cleanup", "list"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let mut paths: Vec<String> = r
+        .array("items")
+        .iter()
+        .map(|i| i.to_object().value("path").to_qstring())
+        .collect();
+    paths.sort();
+    assert_eq!(
+        paths,
+        ["Linux.md", "Sierota.md", "Widok.md", "assets/sierota.png"]
+    );
+}
+
 #[test]
 fn file_delete() {
     let mut sandbox = Sandbox::new("files");
