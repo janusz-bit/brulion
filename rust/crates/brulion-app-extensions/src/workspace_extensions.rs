@@ -938,7 +938,7 @@ impl WorkspaceExtensions {
             update_index: false,
             max_blocks: 20_000,
             dry_run: false,
-            module_allowed: Some(Rc::new(move |path: &str, hash: &str| {
+            module_allowed: Some(Rc::new(move |path: &str, hash: &str, _content: &str| {
                 let b = bridge_mod.borrow();
                 if !b.approved.contains(hash) {
                     return "waits for approval on this device (Settings → Extensions, or Run on its page)".into();
