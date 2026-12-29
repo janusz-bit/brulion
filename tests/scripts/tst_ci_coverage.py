@@ -324,8 +324,10 @@ for script, workdir, suite, want in [
     ("scripts/web-test.sh --dist d", ".", "tests/web/wasm-app.e2e.mjs", True),
     ("echo scripts/web-test.sh --publish", ".", "tests/web/publish.e2e.mjs", False),
     ("npx playwright test -c wasm-app.config.mjs", "tests/web", "tests/web/wasm-app.e2e.mjs", True),
+    ("npx playwright test -c wasm-app.config.mjs", "tests/web", "tests/web/wasm-app-scanner.e2e.mjs", True),
     ("npx playwright test --config=publish.config.mjs", "tests/web", "tests/web/publish.e2e.mjs", True),
     ("npx playwright test -c wasm-app.config.mjs", "tests/web", "tests/web/publish.e2e.mjs", False),
+    ("npx playwright test -c wasm-app.config.mjs", "tests/web", "tests/web/clipper.e2e.mjs", False),
     ("scripts/desktop-test.sh --artifacts a", ".", "tests/desktop/undo.test.mjs", True),
     ("scripts/desktop-test.sh --artifacts a", ".", "tests/desktop/sub/x.test.mjs", True),
     ("scripts/desktop-test.sh", ".", "tests/android/brulion.e2e.test.mjs", False),
@@ -345,7 +347,14 @@ expect("logic: branches [main] keeps feature branches out", not branch_allowed({
 web_test = (ROOT / "scripts" / "web-test.sh").read_text(encoding="utf-8")
 for config in [WEB_TEST_DEFAULT, *WEB_TEST_CONFIGS.values()]:
     expect(f"scripts/web-test.sh passes -c {config} to Playwright", f"-c {config}" in web_test)
-    expect(f"tests/web/{config} selects a test file that exists", any((ROOT / p).is_file() for p in config_suites(f"tests/web/{config}")))
+    expect(
+        f"tests/web/{config} selects a test file that exists",
+        any(
+            m.is_file()
+            for p in config_suites(f"tests/web/{config}")
+            for m in (ROOT.glob(p) if any(ch in p for ch in "*?[") else [ROOT / p])
+        ),
+    )
 desktop_test = (ROOT / "scripts" / "desktop-test.sh").read_text(encoding="utf-8")
 expect("scripts/desktop-test.sh runs `node --test` in tests/desktop", "node --test" in desktop_test and 'cd "$root/tests/desktop"' in desktop_test)
 
