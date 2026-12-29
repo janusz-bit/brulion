@@ -1505,7 +1505,11 @@ open. Checks on other pages, untagged tasks and blocks that define a habit are n
 template may list the habits as `- [ ] Medytacja #nawyk` lines: each day starts with them open.
 Two habits of the Habits view may differ in their tags alone (`Leki #rano`, `Leki #wieczór`): there
 a check belongs to the habit with its very tags, else to the first of them — but one with the name
-and tags of a habit deleted or renamed in the view to none of the others.
+and tags of a habit deleted or renamed in the view to none of the others. This holds when an
+untagged habit (`Bieg`) is deleted or renamed beside a tagged one (`Bieg #sport`): in the Habits
+view `- [x] Bieg #nawyk` belongs to none of the others, because past checks of the deleted habit
+cannot be told from new untagged checks, while the extension `nawyki` and `brulion-cli habit` ignore
+tags and `.brulion/habits.json`.
 
 **Days in `.brulion/habits.json`** (the Habits view; the extension `nawyki` and `brulion-cli habit`
 read the daily notes alone). The file has days of its own: those ticked in the view of an older
