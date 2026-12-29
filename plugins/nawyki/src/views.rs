@@ -275,7 +275,8 @@ pub fn month_view(nb: &NotebookCache, params: &Value) -> ApiResult<Value> {
     let today = day_of(&today_str).ok_or_else(|| format!("invalid today date: {today_str}"))?;
     let (ty, tm, _) = civil(today);
     let (y, m) = shown_month(params, ty, tm);
-    if nb.habits.is_empty() {
+    let has_visible = nb.habits.iter().any(|h| !h.archived);
+    if !has_visible {
         return on_its_page(
             t,
             params,
@@ -297,6 +298,9 @@ pub fn month_view(nb: &NotebookCache, params: &Value) -> ApiResult<Value> {
     let mut problems = 0;
     let mut cards = Vec::with_capacity(nb.habits.len());
     for (idx, h) in nb.habits.iter().enumerate() {
+        if h.archived {
+            continue;
+        }
         if !h.valid() {
             problems += 1;
             cards.push(problem_card(t, h));
@@ -305,7 +309,7 @@ pub fn month_view(nb: &NotebookCache, params: &Value) -> ApiResult<Value> {
         let st = stats_of(h, nb.marks_of(idx), today, week_start);
         if st.today_recorded && st.today_mark == Mark::Done {
             done += 1;
-        } else if st.due_today {
+        } else if st.due_today && !h.paused {
             due += 1;
         }
         cards.push(habit_card(

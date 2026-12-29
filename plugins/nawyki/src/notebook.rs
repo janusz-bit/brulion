@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use crate::dates::day_of;
+use crate::edit::habit_id;
 use crate::i18n::{simplify, trim_ascii_ws, written};
 use crate::model::{Check, Habit, Mark, Marks};
 use crate::schedule::{Schedule, parse_schedule};
@@ -195,10 +196,182 @@ impl NotebookCache {
     }
 }
 
+/// Result of resolving a target habit for `update` or `delete`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HabitLookup {
+    Found(usize),
+    NotFound,
+    Ambiguous(Vec<String>),
+}
+
 impl Habits {
     pub fn has_identity(&self, key: &str, tags: &BTreeSet<String>) -> bool {
         self.by_identity
             .contains_key(&(key.to_string(), tags.clone()))
+    }
+
+    /// Returns `true` if another active (non-archived, non-duplicate) habit already holds
+    /// `(key, tags)` — or, when `check_shown_name && tags.is_empty()`, is already displayed under
+    /// that canonical/shown name.
+    pub fn has_active_conflict(
+        &self,
+        lower: &mut LowerCache,
+        exclude_idx: Option<usize>,
+        key: &str,
+        tags: &BTreeSet<String>,
+        check_shown_name: bool,
+    ) -> ApiResult<bool> {
+        if let Some(&existing) = self.by_identity.get(&(key.to_string(), tags.clone()))
+            && Some(existing) != exclude_idx
+        {
+            return Ok(true);
+        }
+        if check_shown_name && tags.is_empty() {
+            for (idx, h) in self.habits.iter().enumerate() {
+                if Some(idx) == exclude_idx || h.duplicate || h.archived {
+                    continue;
+                }
+                if lower.key_of(&h.name)? == key {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// Resolves a habit (active or archived) by `id`, `reference`, or `name` (+ optional
+    /// disambiguating tags) for `update` / `delete`.
+    pub fn find_for_mutation(
+        &self,
+        lower: &mut LowerCache,
+        id: Option<&str>,
+        reference: Option<&str>,
+        raw_name: Option<&str>,
+        extra_tags: &BTreeSet<String>,
+    ) -> ApiResult<HabitLookup> {
+        if let Some(id) = id.map(str::trim).filter(|s| !s.is_empty()) {
+            let mut matches: Vec<usize> = self
+                .habits
+                .iter()
+                .enumerate()
+                .filter(|(_, h)| !h.duplicate && (h.id == id || h.reference == id))
+                .map(|(i, _)| i)
+                .collect();
+            return Ok(match matches.len() {
+                0 => HabitLookup::NotFound,
+                1 => HabitLookup::Found(matches.remove(0)),
+                _ => {
+                    // Prefer active habit over archived if IDs somehow collide.
+                    let active: Vec<usize> = matches
+                        .iter()
+                        .copied()
+                        .filter(|&i| !self.habits[i].archived)
+                        .collect();
+                    if active.len() == 1 {
+                        HabitLookup::Found(active[0])
+                    } else {
+                        HabitLookup::Ambiguous(
+                            matches
+                                .into_iter()
+                                .map(|i| self.habits[i].write_name.clone())
+                                .collect(),
+                        )
+                    }
+                }
+            });
+        }
+        if let Some(reference) = reference.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(idx) = self
+                .habits
+                .iter()
+                .position(|h| !h.duplicate && h.reference == reference)
+            {
+                return Ok(HabitLookup::Found(idx));
+            }
+            return Ok(HabitLookup::NotFound);
+        }
+        let Some(raw_name) = raw_name.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Ok(HabitLookup::NotFound);
+        };
+        let plain = lower.plain_cow(raw_name)?;
+        let plain_key = lower.key_of(&plain)?;
+        if plain_key.is_empty() {
+            return Ok(HabitLookup::NotFound);
+        }
+        let mut tags = lower.non_check_tags_in(raw_name)?;
+        for t in extra_tags {
+            tags.insert(t.clone());
+        }
+
+        // 1. Exact active identity `(plain_key, tags)`.
+        if let Some(&idx) = self.by_identity.get(&(plain_key.clone(), tags.clone())) {
+            return Ok(HabitLookup::Found(idx));
+        }
+
+        // 2. Exact archived identity `(plain_key, tags)`.
+        let archived_exact: Vec<usize> = self
+            .habits
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| h.archived && !h.duplicate && h.key == plain_key && h.tags == tags)
+            .map(|(i, _)| i)
+            .collect();
+        if archived_exact.len() == 1 {
+            return Ok(HabitLookup::Found(archived_exact[0]));
+        } else if archived_exact.len() > 1 {
+            return Ok(HabitLookup::Ambiguous(
+                archived_exact
+                    .into_iter()
+                    .map(|i| self.habits[i].write_name.clone())
+                    .collect(),
+            ));
+        }
+
+        // 3. When no tags were supplied, check unique shown name or plain key (and report ambiguity
+        //    when multiple tag-distinct habits share `plain_key`).
+        if tags.is_empty() {
+            let folded_raw = lower.key_of(raw_name)?;
+            let mut shown_matches = Vec::new();
+            for (idx, h) in self.habits.iter().enumerate() {
+                if !h.duplicate && !h.archived && lower.key_of(&h.name)? == folded_raw {
+                    shown_matches.push(idx);
+                }
+            }
+            if shown_matches.len() == 1 {
+                return Ok(HabitLookup::Found(shown_matches[0]));
+            }
+            if let Some(list) = self.by_plain_key.get(&plain_key) {
+                if list.len() == 1 {
+                    return Ok(HabitLookup::Found(list[0]));
+                }
+                if list.len() > 1 {
+                    return Ok(HabitLookup::Ambiguous(
+                        list.iter()
+                            .map(|&i| self.habits[i].write_name.clone())
+                            .collect(),
+                    ));
+                }
+            }
+            let archived_plain: Vec<usize> = self
+                .habits
+                .iter()
+                .enumerate()
+                .filter(|(_, h)| h.archived && !h.duplicate && h.key == plain_key)
+                .map(|(i, _)| i)
+                .collect();
+            if archived_plain.len() == 1 {
+                return Ok(HabitLookup::Found(archived_plain[0]));
+            }
+            if archived_plain.len() > 1 {
+                return Ok(HabitLookup::Ambiguous(
+                    archived_plain
+                        .into_iter()
+                        .map(|i| self.habits[i].write_name.clone())
+                        .collect(),
+                ));
+            }
+        }
+        Ok(HabitLookup::NotFound)
     }
 
     /// Resolves which habit owns a daily-note check with `(plain_key, non_check_tags)`:
@@ -215,7 +388,7 @@ impl Habits {
         candidates.first().copied()
     }
 
-    /// Looks up a non-duplicate habit from a user-supplied name (e.g. `brulion-cli habit set` or
+    /// Looks up a non-duplicate active habit from a user-supplied name (e.g. `brulion-cli habit set` or
     /// `{{ext:nawyki/seria ...}}`): matches exact `(plain_key, tags)` first, then unique displayed
     /// `name` or unique `plain_key` when no tags were given.
     pub fn find_habit(&self, lower: &mut LowerCache, raw_name: &str) -> ApiResult<Option<usize>> {
@@ -234,7 +407,7 @@ impl Habits {
             let folded_raw = lower.key_of(raw_name)?;
             let mut shown_matches = Vec::new();
             for (idx, h) in self.habits.iter().enumerate() {
-                if !h.duplicate && lower.key_of(&h.name)? == folded_raw {
+                if !h.duplicate && !h.archived && lower.key_of(&h.name)? == folded_raw {
                     shown_matches.push(idx);
                 }
             }
@@ -263,10 +436,12 @@ impl AsRef<str> for BorrowedStr<'_> {
     }
 }
 
-/// A property value that borrows strings directly from the JSON response and ignores any other
-/// non-null JSON type without allocating a `serde_json::Value`.
+/// A property value that borrows strings directly from the JSON response and keeps scalar
+/// numbers/booleans without allocating a `serde_json::Value`.
 enum PropVal<'a> {
     Str(Cow<'a, str>),
+    Num(f64),
+    Bool(bool),
     Other,
 }
 
@@ -274,7 +449,36 @@ impl PropVal<'_> {
     fn as_str(&self) -> Option<&str> {
         match self {
             Self::Str(s) => Some(s.as_ref()),
-            Self::Other => None,
+            _ => None,
+        }
+    }
+
+    fn as_f64(&self) -> Option<f64> {
+        match self {
+            Self::Num(n) if n.is_finite() => Some(*n),
+            Self::Str(s) => {
+                let t = s.trim();
+                if t.is_empty() {
+                    return None;
+                }
+                t.replace(',', ".")
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite())
+            }
+            _ => None,
+        }
+    }
+
+    fn as_bool(&self) -> Option<bool> {
+        match self {
+            Self::Bool(b) => Some(*b),
+            Self::Str(s) => match s.trim().to_ascii_lowercase().as_str() {
+                "true" | "yes" | "tak" | "1" => Some(true),
+                "false" | "no" | "nie" | "0" => Some(false),
+                _ => None,
+            },
+            _ => None,
         }
     }
 }
@@ -302,20 +506,20 @@ impl<'de: 'a, 'a> Deserialize<'de> for PropVal<'a> {
                 Ok(PropVal::Str(Cow::Owned(v)))
             }
 
-            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(PropVal::Other)
+            fn visit_bool<E>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(PropVal::Bool(v))
             }
 
-            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
-                Ok(PropVal::Other)
+            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(PropVal::Num(v as f64))
             }
 
-            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-                Ok(PropVal::Other)
+            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(PropVal::Num(v as f64))
             }
 
-            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
-                Ok(PropVal::Other)
+            fn visit_f64<E>(self, v: f64) -> Result<Self::Value, E> {
+                Ok(PropVal::Num(v))
             }
 
             fn visit_unit<E>(self) -> Result<Self::Value, E> {
@@ -353,6 +557,20 @@ struct HabitProps<'a> {
     start: Option<PropVal<'a>>,
     #[serde(default, borrow)]
     od: Option<PropVal<'a>>,
+    #[serde(default, borrow)]
+    goal: Option<PropVal<'a>>,
+    #[serde(default, borrow)]
+    target: Option<PropVal<'a>>,
+    #[serde(default, borrow)]
+    unit: Option<PropVal<'a>>,
+    #[serde(default, borrow)]
+    icon: Option<PropVal<'a>>,
+    #[serde(default, borrow)]
+    paused: Option<PropVal<'a>>,
+    #[serde(default, borrow)]
+    archived: Option<PropVal<'a>>,
+    #[serde(default, borrow)]
+    status: Option<PropVal<'a>>,
 }
 
 impl HabitProps<'_> {
@@ -383,6 +601,50 @@ impl HabitProps<'_> {
             s = simplify(inner);
         }
         day_of(&s)
+    }
+
+    fn goal(&self) -> Option<f64> {
+        self.goal
+            .as_ref()
+            .and_then(PropVal::as_f64)
+            .or_else(|| self.target.as_ref().and_then(PropVal::as_f64))
+            .filter(|&v| v > 0.0)
+    }
+
+    fn unit(&self) -> Option<String> {
+        self.unit
+            .as_ref()
+            .and_then(PropVal::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    }
+
+    fn icon(&self) -> Option<String> {
+        self.icon
+            .as_ref()
+            .and_then(PropVal::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    }
+
+    fn paused(&self) -> bool {
+        self.paused.as_ref().and_then(PropVal::as_bool) == Some(true)
+            || self
+                .status
+                .as_ref()
+                .and_then(PropVal::as_str)
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case("paused"))
+    }
+
+    fn archived(&self) -> bool {
+        self.archived.as_ref().and_then(PropVal::as_bool) == Some(true)
+            || self
+                .status
+                .as_ref()
+                .and_then(PropVal::as_str)
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case("archived"))
     }
 }
 
@@ -453,7 +715,19 @@ fn make_habit(
     let schedule_text = trim_ascii_ws(raw_sched).to_string();
     let schedule = lower.parse_schedule_cached(&schedule_text)?;
     let start = props.and_then(HabitProps::start);
+    let goal = props.and_then(HabitProps::goal);
+    let unit = props.and_then(HabitProps::unit);
+    let icon = props.and_then(HabitProps::icon);
+    let paused = props.is_some_and(HabitProps::paused);
+    let archived = props.is_some_and(HabitProps::archived);
+    let id_key = if tags.is_empty() && write_name == shown_plain {
+        key.clone()
+    } else {
+        lower.key_of(&write_name)?
+    };
+    let id = habit_id(&id_key);
     Ok(Habit {
+        id,
         name: shown_plain,
         write_name,
         key,
@@ -461,6 +735,11 @@ fn make_habit(
         schedule_text,
         schedule,
         start,
+        goal,
+        unit,
+        icon,
+        paused,
+        archived,
         path,
         line,
         reference,
@@ -668,11 +947,15 @@ pub fn scan_habits(lower: &mut LowerCache, revision: i64) -> ApiResult<Habits> {
             .then_with(|| a.line.cmp(&b.line))
     });
 
-    // Deduplicate by `(plain_key, non_check_tags)` so two habits differing only by tags
-    // (e.g. `Leki #rano` and `Leki #wieczór`) are distinct habits, never duplicates.
+    // Deduplicate active (non-archived) habits by `(plain_key, non_check_tags)` so two habits
+    // differing only by tags (e.g. `Leki #rano` and `Leki #wieczór`) are distinct habits, and
+    // archived habits never block active definitions.
     let mut by_identity: BTreeMap<HabitIdentity, usize> = BTreeMap::new();
     let mut by_plain_key: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (idx, h) in habits.iter_mut().enumerate() {
+        if h.archived {
+            continue;
+        }
         let id = (h.key.clone(), h.tags.clone());
         if let std::collections::btree_map::Entry::Vacant(e) = by_identity.entry(id) {
             e.insert(idx);
@@ -682,11 +965,11 @@ pub fn scan_habits(lower: &mut LowerCache, revision: i64) -> ApiResult<Habits> {
         }
     }
 
-    // Match `study.rs::shown_names`: when multiple non-duplicate habits share the same `plain_key`,
-    // show each with its full `write_name` (including its distinguishing tags).
+    // Match `study.rs::shown_names`: when multiple non-duplicate active habits share the same
+    // `plain_key`, show each with its full `write_name` (including its distinguishing tags).
     for h in &mut habits {
         let siblings = by_plain_key.get(&h.key).map_or(0, Vec::len);
-        if siblings > 1 {
+        if siblings > 1 || (h.archived && !h.tags.is_empty()) {
             h.name = h.write_name.clone();
         }
     }
@@ -1200,6 +1483,7 @@ mod tests {
 
     fn test_habit(name: &str, write_name: &str, key: &str, tags: &[&str]) -> Habit {
         Habit {
+            id: habit_id(write_name),
             name: name.to_string(),
             write_name: write_name.to_string(),
             key: key.to_string(),
@@ -1207,6 +1491,11 @@ mod tests {
             schedule_text: "codziennie".to_string(),
             schedule: None,
             start: None,
+            goal: None,
+            unit: None,
+            icon: None,
+            paused: false,
+            archived: false,
             path: "Nawyki.md".to_string(),
             line: 0,
             reference: "Nawyki.md#L1@00000000".to_string(),

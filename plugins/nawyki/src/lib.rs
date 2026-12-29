@@ -4,6 +4,7 @@
 
 mod commands;
 mod dates;
+mod edit;
 mod i18n;
 mod model;
 mod notebook;
@@ -76,6 +77,8 @@ impl Plugin for NawykiPlugin {
                 { "name": "list", "palette": false },
                 { "name": "set", "palette": false },
                 { "name": "schedule", "palette": false },
+                { "name": "update", "palette": false },
+                { "name": "delete", "palette": false },
                 { "name": "tick", "label": t.tick_label },
                 { "name": "add", "label": t.add_label }
             ],
@@ -138,7 +141,21 @@ impl Plugin for NawykiPlugin {
             }
             ("command", "add", _) => {
                 let cached = &mut self.habits;
-                commands::cmd_add(&mut self.lower, |lower| current_habits(cached, lower))
+                commands::cmd_add(&mut self.lower, &req.params, |lower| {
+                    current_habits(cached, lower)
+                })
+            }
+            ("command", "update", _) => {
+                let cached = &mut self.habits;
+                commands::cmd_update(&mut self.lower, &req.params, |lower| {
+                    current_habits(cached, lower)
+                })
+            }
+            ("command", "delete", _) => {
+                let cached = &mut self.habits;
+                commands::cmd_delete(&mut self.lower, &req.params, |lower| {
+                    current_habits(cached, lower)
+                })
             }
             _ => Err(format!(
                 "unknown call: {}/{}/{}",
