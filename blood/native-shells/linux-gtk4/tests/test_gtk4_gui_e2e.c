@@ -16,6 +16,37 @@
 #include <unistd.h>
 
 static int g_test_rc = 0;
+static int g_adwaita_warning_count = 0;
+static char g_last_adwaita_warning[512] = "";
+
+static GLogWriterOutput brulion_e2e_log_writer(
+    GLogLevelFlags log_level,
+    const GLogField *fields,
+    gsize n_fields,
+    gpointer user_data
+) {
+    if ((log_level & (G_LOG_LEVEL_WARNING | G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_ERROR)) != 0) {
+        const char *domain = NULL;
+        const char *message = NULL;
+        for (gsize i = 0u; i < n_fields; ++i) {
+            if (fields[i].key == NULL || fields[i].value == NULL) {
+                continue;
+            }
+            if (strcmp(fields[i].key, "GLIB_DOMAIN") == 0 && fields[i].length == -1) {
+                domain = (const char *)fields[i].value;
+            } else if (strcmp(fields[i].key, "MESSAGE") == 0 && fields[i].length == -1) {
+                message = (const char *)fields[i].value;
+            }
+        }
+        if (domain != NULL && strcmp(domain, "Adwaita") == 0) {
+            g_adwaita_warning_count++;
+            if (message != NULL) {
+                snprintf(g_last_adwaita_warning, sizeof(g_last_adwaita_warning), "%s", message);
+            }
+        }
+    }
+    return g_log_writer_default(log_level, fields, n_fields, user_data);
+}
 
 #define E2E_CHECK(cond, msg)                                                          \
     do {                                                                              \
@@ -1845,13 +1876,399 @@ sq_done:
     return rc;
 }
 
+static void flush_window_layout(GtkWindow *win, int expected_w, int expected_h) {
+    for (int i = 0; i < 20; ++i) {
+        pump_events();
+        int w = gtk_widget_get_width(GTK_WIDGET(win));
+        int h = gtk_widget_get_height(GTK_WIDGET(win));
+        if (w == expected_w && h == expected_h && i >= 2) {
+            break;
+        }
+        g_usleep(5000);
+    }
+    pump_events();
+    int w = gtk_widget_get_width(GTK_WIDGET(win));
+    int h = gtk_widget_get_height(GTK_WIDGET(win));
+    if (w > 0 && h > 0) {
+        int min_w = 0, nat_w = 0, min_h = 0, nat_h = 0;
+        gtk_widget_measure(GTK_WIDGET(win), GTK_ORIENTATION_HORIZONTAL, -1, &min_w, &nat_w, NULL, NULL);
+        gtk_widget_measure(GTK_WIDGET(win), GTK_ORIENTATION_VERTICAL, w, &min_h, &nat_h, NULL, NULL);
+        gtk_widget_allocate(GTK_WIDGET(win), w, h, -1, NULL);
+        pump_events();
+    }
+}
+
+static bool check_header_control_uncovered(
+    GtkWidget *window,
+    GtkWidget *header_bar,
+    GtkWidget *control,
+    const char *control_name,
+    const graphene_rect_t *header_bounds,
+    const graphene_rect_t *sidebar_bounds,
+    const char *phase_label
+) {
+    if (control == NULL || !gtk_widget_get_visible(control) || !gtk_widget_get_mapped(control)) {
+        fprintf(stderr, "INSPECTOR E2E FAIL (%s): %s is not visible/mapped\n", phase_label, control_name);
+        return false;
+    }
+    graphene_rect_t cb;
+    if (!gtk_widget_compute_bounds(control, window, &cb)) {
+        fprintf(stderr, "INSPECTOR E2E FAIL (%s): could not compute bounds for %s\n", phase_label, control_name);
+        return false;
+    }
+    int win_w = gtk_widget_get_width(window);
+    int win_h = gtk_widget_get_height(window);
+    if (cb.size.width <= 0.0f || cb.size.height <= 0.0f
+        || cb.origin.x < -0.5f || cb.origin.y < -0.5f
+        || cb.origin.x + cb.size.width > (float)win_w + 1.0f
+        || cb.origin.y + cb.size.height > (float)win_h + 1.0f) {
+        fprintf(
+            stderr,
+            "INSPECTOR E2E FAIL (%s): %s out of window bounds x=%.1f y=%.1f w=%.1f h=%.1f win=%dx%d\n",
+            phase_label, control_name, cb.origin.x, cb.origin.y, cb.size.width, cb.size.height, win_w, win_h
+        );
+        return false;
+    }
+    if (cb.origin.y + cb.size.height > header_bounds->origin.y + header_bounds->size.height + 1.0f) {
+        fprintf(
+            stderr,
+            "INSPECTOR E2E FAIL (%s): %s extends below header_bar (ctrl_bottom=%.1f header_bottom=%.1f)\n",
+            phase_label, control_name,
+            cb.origin.y + cb.size.height, header_bounds->origin.y + header_bounds->size.height
+        );
+        return false;
+    }
+    if (graphene_rect_intersection(&cb, sidebar_bounds, NULL)) {
+        fprintf(
+            stderr,
+            "INSPECTOR E2E FAIL (%s): Inspector sidebar (x=%.1f y=%.1f w=%.1f h=%.1f) intersects %s (x=%.1f y=%.1f w=%.1f h=%.1f)\n",
+            phase_label,
+            sidebar_bounds->origin.x, sidebar_bounds->origin.y, sidebar_bounds->size.width, sidebar_bounds->size.height,
+            control_name,
+            cb.origin.x, cb.origin.y, cb.size.width, cb.size.height
+        );
+        return false;
+    }
+    double cx = (double)cb.origin.x + (double)cb.size.width * 0.5;
+    double cy = (double)cb.origin.y + (double)cb.size.height * 0.5;
+    GtkWidget *picked = gtk_widget_pick(window, cx, cy, GTK_PICK_DEFAULT);
+    if (picked == NULL || (picked != control && !gtk_widget_is_ancestor(picked, control))) {
+        fprintf(
+            stderr,
+            "INSPECTOR E2E FAIL (%s): hit-test at %s center (%.1f, %.1f) hit %s instead of %s (covered by overlay)\n",
+            phase_label, control_name, cx, cy,
+            picked != NULL ? G_OBJECT_TYPE_NAME(picked) : "NULL",
+            control_name
+        );
+        return false;
+    }
+    if (!gtk_widget_is_ancestor(control, header_bar)) {
+        fprintf(stderr, "INSPECTOR E2E FAIL (%s): %s is not inside header_bar\n", phase_label, control_name);
+        return false;
+    }
+    return true;
+}
+
+static bool verify_inspector_layout_state(
+    BrulionAppState *app,
+    int expected_w,
+    int expected_h,
+    bool compact_mode,
+    const char *phase_label
+) {
+    GtkWidget *win_w = GTK_WIDGET(app->window);
+    flush_window_layout(GTK_WINDOW(app->window), expected_w, expected_h);
+
+    if (!adw_overlay_split_view_get_show_sidebar(app->inspector_split)) {
+        fprintf(stderr, "INSPECTOR E2E FAIL (%s): inspector_split show_sidebar is FALSE\n", phase_label);
+        return false;
+    }
+    GtkWidget *sidebar = adw_overlay_split_view_get_sidebar(app->inspector_split);
+    if (sidebar == NULL || !gtk_widget_get_visible(sidebar) || !gtk_widget_get_mapped(sidebar)) {
+        fprintf(stderr, "INSPECTOR E2E FAIL (%s): inspector sidebar widget is missing/unmapped\n", phase_label);
+        return false;
+    }
+
+    graphene_rect_t header_bounds;
+    graphene_rect_t sidebar_bounds;
+    if (!gtk_widget_compute_bounds(app->header_bar, win_w, &header_bounds)) {
+        fprintf(stderr, "INSPECTOR E2E FAIL (%s): could not compute header_bar bounds\n", phase_label);
+        return false;
+    }
+    if (!gtk_widget_compute_bounds(sidebar, win_w, &sidebar_bounds)) {
+        fprintf(stderr, "INSPECTOR E2E FAIL (%s): could not compute inspector sidebar bounds\n", phase_label);
+        return false;
+    }
+    if (header_bounds.size.width <= 0.0f || header_bounds.size.height <= 0.0f) {
+        fprintf(
+            stderr,
+            "INSPECTOR E2E FAIL (%s): invalid header_bar bounds w=%.1f h=%.1f\n",
+            phase_label, header_bounds.size.width, header_bounds.size.height
+        );
+        return false;
+    }
+    if (sidebar_bounds.size.width < 100.0f || sidebar_bounds.size.height < 100.0f) {
+        fprintf(
+            stderr,
+            "INSPECTOR E2E FAIL (%s): inspector sidebar collapsed or zero-sized w=%.1f h=%.1f\n",
+            phase_label, sidebar_bounds.size.width, sidebar_bounds.size.height
+        );
+        return false;
+    }
+
+    float header_bottom = header_bounds.origin.y + header_bounds.size.height;
+    if (sidebar_bounds.origin.y < header_bottom - 0.5f
+        || graphene_rect_intersection(&header_bounds, &sidebar_bounds, NULL)) {
+        fprintf(
+            stderr,
+            "INSPECTOR E2E FAIL (%s): inspector sidebar (x=%.1f y=%.1f w=%.1f h=%.1f) overlaps header_bar (x=%.1f y=%.1f w=%.1f h=%.1f, bottom=%.1f)\n",
+            phase_label,
+            sidebar_bounds.origin.x, sidebar_bounds.origin.y, sidebar_bounds.size.width, sidebar_bounds.size.height,
+            header_bounds.origin.x, header_bounds.origin.y, header_bounds.size.width, header_bounds.size.height,
+            header_bottom
+        );
+        return false;
+    }
+
+    /* Common controls visible at both desktop and phone widths */
+    if (!check_header_control_uncovered(win_w, app->header_bar, app->palette_btn, "palette_btn", &header_bounds, &sidebar_bounds, phase_label)
+        || !check_header_control_uncovered(win_w, app->header_bar, app->inspector_btn, "inspector_btn", &header_bounds, &sidebar_bounds, phase_label)
+        || !check_header_control_uncovered(win_w, app->header_bar, app->save_btn, "save_btn", &header_bounds, &sidebar_bounds, phase_label)) {
+        return false;
+    }
+
+    if (compact_mode) {
+        if (!check_header_control_uncovered(win_w, app->header_bar, app->mobile_menu_btn, "mobile_menu_btn", &header_bounds, &sidebar_bounds, phase_label)) {
+            return false;
+        }
+    } else {
+        if (!check_header_control_uncovered(win_w, app->header_bar, app->focus_btn, "focus_btn", &header_bounds, &sidebar_bounds, phase_label)
+            || !check_header_control_uncovered(win_w, app->header_bar, app->theme_btn, "theme_btn", &header_bounds, &sidebar_bounds, phase_label)
+            || !check_header_control_uncovered(win_w, app->header_bar, app->vim_toggle_btn, "vim_toggle_btn", &header_bounds, &sidebar_bounds, phase_label)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static int run_inspector_below_headerbar_e2e(AdwApplication *adw_app) {
+    int rc = 0;
+    BrulionAppState desktop_app;
+    BrulionAppState phone_app;
+    brulion_shell_init_state(&desktop_app);
+    brulion_shell_init_state(&phone_app);
+
+    char *tmp_root = g_dir_make_tmp("brulion-gtk4-insp-XXXXXX", NULL);
+    if (tmp_root == NULL) {
+        fprintf(stderr, "INSPECTOR E2E FAIL: failed to create temp dir\n");
+        return 1;
+    }
+    char *xdg_cfg = g_build_filename(tmp_root, "config", NULL);
+    char *xdg_data = g_build_filename(tmp_root, "data", NULL);
+    char *orig_cfg = g_strdup(g_getenv("XDG_CONFIG_HOME"));
+    char *orig_data = g_strdup(g_getenv("XDG_DATA_HOME"));
+    char *orig_vault = g_strdup(g_getenv("BRULION_VAULT_PATH"));
+    char *orig_mem = g_strdup(g_getenv("BRULION_GTK4_MEMORY_SESSION"));
+
+    g_setenv("XDG_CONFIG_HOME", xdg_cfg, TRUE);
+    g_setenv("XDG_DATA_HOME", xdg_data, TRUE);
+    g_unsetenv("BRULION_VAULT_PATH");
+    g_setenv("BRULION_GTK4_MEMORY_SESSION", "1", TRUE);
+
+    GtkSettings *settings = gtk_settings_get_default();
+    gboolean orig_anim = TRUE;
+    if (settings != NULL) {
+        g_object_get(settings, "gtk-enable-animations", &orig_anim, NULL);
+        g_object_set(settings, "gtk-enable-animations", FALSE, NULL);
+    }
+
+    int adw_warnings_before = g_adwaita_warning_count;
+    g_last_adwaita_warning[0] = '\0';
+
+#define INSP_CHECK(cond, msg)                                                                  \
+    do {                                                                                       \
+        if (!(cond)) {                                                                         \
+            fprintf(stderr, "INSPECTOR E2E FAIL [%s:%d]: %s\n", __FILE__, __LINE__, (msg));    \
+            rc = 1;                                                                            \
+            goto insp_done;                                                                    \
+        }                                                                                      \
+    } while (0)
+
+    /* 1. Desktop width (1280x800): Nocny 2, Papier 2, host_banner, and Focus Mode (F11) */
+    brulion_shell_build_window(adw_app, &desktop_app);
+    gtk_window_set_default_size(GTK_WINDOW(desktop_app.window), 1280, 800);
+    gtk_window_present(GTK_WINDOW(desktop_app.window));
+    flush_window_layout(GTK_WINDOW(desktop_app.window), 1280, 800);
+
+    INSP_CHECK(desktop_app.ctrl.session_open, "desktop inspector test session failed to open");
+    INSP_CHECK(gtk_widget_get_width(GTK_WIDGET(desktop_app.window)) >= 1200,
+               "desktop test window did not realize at desktop width");
+    INSP_CHECK(!adw_overlay_split_view_get_show_sidebar(desktop_app.inspector_split),
+               "inspector must start closed");
+
+    /* Open Inspector via real header button click */
+    g_signal_emit_by_name(desktop_app.inspector_btn, "clicked");
+    INSP_CHECK(
+        verify_inspector_layout_state(&desktop_app, 1280, 800, false, "desktop-1280x800-nocny2"),
+        "desktop Nocny 2 inspector overlapped header_bar or covered header actions"
+    );
+
+    /* Switch to Papier 2 via real theme button click while Inspector is open */
+    g_signal_emit_by_name(desktop_app.theme_btn, "clicked");
+    INSP_CHECK(!desktop_app.ctrl.dark_theme && gtk_widget_has_css_class(GTK_WIDGET(desktop_app.window), "papier2"),
+               "clicking theme_btn while Inspector is open did not switch to Papier 2");
+    INSP_CHECK(
+        verify_inspector_layout_state(&desktop_app, 1280, 800, false, "desktop-1280x800-papier2"),
+        "desktop Papier 2 inspector overlapped header_bar or covered header actions"
+    );
+    g_signal_emit_by_name(desktop_app.theme_btn, "clicked");
+    INSP_CHECK(desktop_app.ctrl.dark_theme, "clicking theme_btn again did not restore Nocny 2");
+
+    /* Reveal host_banner while Inspector is open, verify layout stays clean, then clear */
+    BrulionRpcResult hres;
+    uint32_t hst = brulion_gtk_controller_host_call(&desktop_app.ctrl, "github_sync_now", "{}", &hres);
+    INSP_CHECK(hst == BRULION_BLOOD_STATUS_RPC_ERROR, "github_sync_now must fail closed");
+    brulion_rpc_result_free(&hres);
+    brulion_shell_update_host_banner(&desktop_app);
+    flush_window_layout(GTK_WINDOW(desktop_app.window), 1280, 800);
+    INSP_CHECK(adw_banner_get_revealed(desktop_app.host_banner)
+                   && gtk_widget_get_visible(GTK_WIDGET(desktop_app.host_banner))
+                   && gtk_widget_get_height(GTK_WIDGET(desktop_app.host_banner)) > 0,
+               "host_banner did not reveal cleanly while Inspector is open");
+    INSP_CHECK(
+        verify_inspector_layout_state(&desktop_app, 1280, 800, false, "desktop-1280x800-host-banner"),
+        "desktop inspector with host_banner overlapped header_bar"
+    );
+    brulion_gtk_controller_clear_host_error(&desktop_app.ctrl);
+    brulion_shell_update_host_banner(&desktop_app);
+    flush_window_layout(GTK_WINDOW(desktop_app.window), 1280, 800);
+    INSP_CHECK(!adw_banner_get_revealed(desktop_app.host_banner)
+                   && !gtk_widget_get_visible(GTK_WIDGET(desktop_app.host_banner))
+                   && gtk_widget_get_height(GTK_WIDGET(desktop_app.host_banner)) == 0,
+               "host_banner did not collapse cleanly while Inspector is open");
+
+    /* Toggle Focus Mode (F11) ON and OFF while Inspector is open */
+    g_signal_emit_by_name(desktop_app.focus_btn, "clicked");
+    INSP_CHECK(desktop_app.ctrl.focus_mode && !gtk_widget_get_visible(desktop_app.rail_scroll)
+                   && !gtk_widget_get_visible(desktop_app.statusbar),
+               "Focus Mode ON failed while Inspector is open");
+    INSP_CHECK(
+        verify_inspector_layout_state(&desktop_app, 1280, 800, false, "desktop-1280x800-focus-on"),
+        "desktop Focus Mode ON inspector overlapped header_bar"
+    );
+    g_signal_emit_by_name(desktop_app.focus_btn, "clicked");
+    INSP_CHECK(!desktop_app.ctrl.focus_mode && gtk_widget_get_visible(desktop_app.rail_scroll)
+                   && gtk_widget_get_visible(desktop_app.statusbar),
+               "Focus Mode OFF failed while Inspector is open");
+    INSP_CHECK(
+        verify_inspector_layout_state(&desktop_app, 1280, 800, false, "desktop-1280x800-focus-off"),
+        "desktop Focus Mode OFF inspector overlapped header_bar"
+    );
+
+    /* Close Inspector via header button click */
+    g_signal_emit_by_name(desktop_app.inspector_btn, "clicked");
+    flush_window_layout(GTK_WINDOW(desktop_app.window), 1280, 800);
+    INSP_CHECK(!adw_overlay_split_view_get_show_sidebar(desktop_app.inspector_split),
+               "clicking inspector_btn must close desktop Inspector");
+
+    shutdown_session_window(&desktop_app);
+
+    /* 2. Phone width (412x915): compact breakpoint, Nocny 2, Papier 2, Focus Mode (F11) */
+    brulion_shell_build_window(adw_app, &phone_app);
+    gtk_window_set_default_size(GTK_WINDOW(phone_app.window), 412, 915);
+    gtk_window_present(GTK_WINDOW(phone_app.window));
+    flush_window_layout(GTK_WINDOW(phone_app.window), 412, 915);
+
+    INSP_CHECK(phone_app.ctrl.session_open, "phone inspector test session failed to open");
+    INSP_CHECK(gtk_widget_get_width(GTK_WIDGET(phone_app.window)) <= 450,
+               "phone test window did not realize at phone width 412x915");
+    INSP_CHECK(gtk_widget_get_visible(phone_app.mobile_menu_btn)
+                   && !gtk_widget_get_visible(phone_app.vim_toggle_btn)
+                   && adw_navigation_split_view_get_collapsed(phone_app.nav_split),
+               "compact 412x915 breakpoint did not activate on phone window");
+
+    g_signal_emit_by_name(phone_app.inspector_btn, "clicked");
+    INSP_CHECK(
+        verify_inspector_layout_state(&phone_app, 412, 915, true, "phone-412x915-nocny2"),
+        "phone Nocny 2 inspector overlapped header_bar or covered header actions"
+    );
+
+    /* Papier 2 at phone width */
+    brulion_shell_apply_theme(&phone_app, false);
+    INSP_CHECK(
+        verify_inspector_layout_state(&phone_app, 412, 915, true, "phone-412x915-papier2"),
+        "phone Papier 2 inspector overlapped header_bar or covered header actions"
+    );
+    brulion_shell_apply_theme(&phone_app, true);
+
+    /* Focus Mode ON and OFF at phone width (must not emit Adwaita-WARNING or uncollapse nav_split) */
+    brulion_shell_set_focus_mode(&phone_app, true);
+    INSP_CHECK(phone_app.ctrl.focus_mode && !gtk_widget_get_visible(phone_app.rail_scroll),
+               "phone Focus Mode ON failed");
+    INSP_CHECK(
+        verify_inspector_layout_state(&phone_app, 412, 915, true, "phone-412x915-focus-on"),
+        "phone Focus Mode ON inspector overlapped header_bar"
+    );
+    brulion_shell_set_focus_mode(&phone_app, false);
+    INSP_CHECK(!phone_app.ctrl.focus_mode && gtk_widget_get_visible(phone_app.rail_scroll),
+               "phone Focus Mode OFF failed");
+    INSP_CHECK(adw_navigation_split_view_get_collapsed(phone_app.nav_split),
+               "phone Focus Mode OFF must keep nav_split collapsed under compact breakpoint");
+    INSP_CHECK(
+        verify_inspector_layout_state(&phone_app, 412, 915, true, "phone-412x915-focus-off"),
+        "phone Focus Mode OFF inspector overlapped header_bar"
+    );
+
+    /* Close Inspector at phone width */
+    g_signal_emit_by_name(phone_app.inspector_btn, "clicked");
+    flush_window_layout(GTK_WINDOW(phone_app.window), 412, 915);
+    INSP_CHECK(!adw_overlay_split_view_get_show_sidebar(phone_app.inspector_split),
+               "clicking inspector_btn must close phone Inspector");
+
+    if (g_adwaita_warning_count != adw_warnings_before) {
+        fprintf(
+            stderr,
+            "INSPECTOR E2E FAIL: emitted %d Adwaita warning(s); last: %s\n",
+            g_adwaita_warning_count - adw_warnings_before,
+            g_last_adwaita_warning
+        );
+        rc = 1;
+        goto insp_done;
+    }
+
+    printf("PASS: test_gtk4_gui_e2e inspector below header_bar (1280x800 + 412x915, Nocny 2 & Papier 2, host_banner, Focus F11, hit-tests, 0 Adwaita warnings)\n");
+
+#undef INSP_CHECK
+
+insp_done:
+    if (settings != NULL) {
+        g_object_set(settings, "gtk-enable-animations", orig_anim, NULL);
+    }
+    shutdown_session_window(&desktop_app);
+    shutdown_session_window(&phone_app);
+    if (orig_cfg != NULL) { g_setenv("XDG_CONFIG_HOME", orig_cfg, TRUE); } else { g_unsetenv("XDG_CONFIG_HOME"); }
+    if (orig_data != NULL) { g_setenv("XDG_DATA_HOME", orig_data, TRUE); } else { g_unsetenv("XDG_DATA_HOME"); }
+    if (orig_vault != NULL) { g_setenv("BRULION_VAULT_PATH", orig_vault, TRUE); } else { g_unsetenv("BRULION_VAULT_PATH"); }
+    if (orig_mem != NULL) { g_setenv("BRULION_GTK4_MEMORY_SESSION", orig_mem, TRUE); } else { g_unsetenv("BRULION_GTK4_MEMORY_SESSION"); }
+    g_free(orig_cfg);
+    g_free(orig_data);
+    g_free(orig_vault);
+    g_free(orig_mem);
+    g_free(xdg_cfg);
+    g_free(xdg_data);
+    remove_dir_recursive(tmp_root);
+    g_free(tmp_root);
+    return rc;
+}
+
 static void on_e2e_activate(GtkApplication *gtk_app, gpointer user_data) {
     BrulionAppState *app = (BrulionAppState *)user_data;
 
     if (run_disk_persistence_e2e(ADW_APPLICATION(gtk_app)) != 0
         || run_interactive_views_e2e(ADW_APPLICATION(gtk_app)) != 0
         || run_system_date_journal_and_calendar_e2e(ADW_APPLICATION(gtk_app)) != 0
-        || run_host_banner_tcb_e2e(ADW_APPLICATION(gtk_app)) != 0) {
+        || run_host_banner_tcb_e2e(ADW_APPLICATION(gtk_app)) != 0
+        || run_inspector_below_headerbar_e2e(ADW_APPLICATION(gtk_app)) != 0) {
         g_test_rc = 1;
         g_application_quit(G_APPLICATION(gtk_app));
         return;
@@ -2242,6 +2659,8 @@ done:
 }
 
 int main(int argc, char **argv) {
+    g_log_set_writer_func(brulion_e2e_log_writer, NULL, NULL);
+
     BrulionAppState app;
     brulion_shell_init_state(&app);
 

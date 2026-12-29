@@ -1630,7 +1630,9 @@ void brulion_shell_set_focus_mode(BrulionAppState *app, bool focus_mode) {
         gtk_widget_set_visible(app->rail_scroll, !focus_mode);
     }
     if (app->nav_split != NULL) {
-        adw_navigation_split_view_set_collapsed(app->nav_split, focus_mode ? TRUE : FALSE);
+        bool compact = (app->window != NULL
+            && adw_application_window_get_current_breakpoint(app->window) != NULL);
+        adw_navigation_split_view_set_collapsed(app->nav_split, (focus_mode || compact) ? TRUE : FALSE);
         adw_navigation_split_view_set_show_content(app->nav_split, TRUE);
     }
     if (app->statusbar != NULL) {
@@ -2508,6 +2510,15 @@ void brulion_shell_register_actions(AdwApplication *adw_app, BrulionAppState *ap
     }
 }
 
+static void on_compact_breakpoint_unapply(AdwBreakpoint *bp, gpointer user_data) {
+    (void)bp;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app != NULL && app->ctrl.focus_mode && app->nav_split != NULL) {
+        adw_navigation_split_view_set_collapsed(app->nav_split, TRUE);
+        adw_navigation_split_view_set_show_content(app->nav_split, TRUE);
+    }
+}
+
 void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
     app->adw_app = adw_app;
     if (!app->css_loaded) {
@@ -2596,12 +2607,7 @@ void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
     AdwNavigationPage *sidebar_page = adw_navigation_page_new(tree_box, "Pages");
     adw_navigation_split_view_set_sidebar(app->nav_split, sidebar_page);
 
-    /* 3. Content toolbar + Banners + 21-view GtkStack + Right Inspector */
-    app->inspector_split = ADW_OVERLAY_SPLIT_VIEW(adw_overlay_split_view_new());
-    adw_overlay_split_view_set_sidebar_position(app->inspector_split, GTK_PACK_END);
-    adw_overlay_split_view_set_collapsed(app->inspector_split, TRUE);
-    adw_overlay_split_view_set_show_sidebar(app->inspector_split, FALSE);
-
+    /* 3. Content toolbar + Header bar + Below-header Inspector OverlaySplitView */
     GtkWidget *content_toolbar = adw_toolbar_view_new();
     gtk_widget_add_css_class(content_toolbar, "brulion-content");
     app->header_bar = adw_header_bar_new();
@@ -2657,6 +2663,13 @@ void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
 
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(content_toolbar), app->header_bar);
 
+    app->inspector_split = ADW_OVERLAY_SPLIT_VIEW(adw_overlay_split_view_new());
+    adw_overlay_split_view_set_sidebar_position(app->inspector_split, GTK_PACK_END);
+    adw_overlay_split_view_set_collapsed(app->inspector_split, TRUE);
+    adw_overlay_split_view_set_show_sidebar(app->inspector_split, FALSE);
+    gtk_widget_set_hexpand(GTK_WIDGET(app->inspector_split), TRUE);
+    gtk_widget_set_vexpand(GTK_WIDGET(app->inspector_split), TRUE);
+
     GtkWidget *center_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     app->tcb_banner = ADW_BANNER(
         adw_banner_new("E2EE & lock RPCs delegate fail-closed to audited Rust FFI (delegate_rust_ffi)")
@@ -2681,7 +2694,6 @@ void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
     brulion_views_build_settings(app);
 
     gtk_box_append(GTK_BOX(center_vbox), GTK_WIDGET(app->view_stack));
-    adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(content_toolbar), center_vbox);
 
     GtkWidget *inspector_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_widget_add_css_class(inspector_box, "brulion-inspector");
@@ -2695,10 +2707,11 @@ void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(inspector_scroll), GTK_WIDGET(app->inspector_label));
     gtk_box_append(GTK_BOX(inspector_box), inspector_scroll);
 
-    adw_overlay_split_view_set_content(app->inspector_split, content_toolbar);
+    adw_overlay_split_view_set_content(app->inspector_split, center_vbox);
     adw_overlay_split_view_set_sidebar(app->inspector_split, inspector_box);
+    adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(content_toolbar), GTK_WIDGET(app->inspector_split));
 
-    AdwNavigationPage *content_page = adw_navigation_page_new(GTK_WIDGET(app->inspector_split), "Workspace");
+    AdwNavigationPage *content_page = adw_navigation_page_new(content_toolbar, "Workspace");
     adw_navigation_split_view_set_content(app->nav_split, content_page);
     gtk_box_append(GTK_BOX(workspace_hbox), GTK_WIDGET(app->nav_split));
 
@@ -2747,6 +2760,7 @@ void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
     g_value_unset(&dec_val);
     g_value_unset(&true_val);
     g_value_unset(&false_val);
+    g_signal_connect(compact_bp, "unapply", G_CALLBACK(on_compact_breakpoint_unapply), app);
     adw_application_window_add_breakpoint(app->window, compact_bp);
 
     /* Bootstrap live Blood session & verify fail-closed Rust Crypto TCB */
