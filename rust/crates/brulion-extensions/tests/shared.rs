@@ -46,7 +46,7 @@ fn options(dry_run: bool, refused: &Rc<RefCell<Vec<String>>>) -> Options {
     let refused = refused.clone();
     Options {
         update_index: true,
-        module_allowed: Some(Rc::new(move |path: &str, _hash: &str| {
+        module_allowed: Some(Rc::new(move |path: &str, _hash: &str, _content: &str| {
             if refused.borrow().iter().any(|p| p == path) {
                 "waits for approval on this device".to_string()
             } else {
@@ -918,4 +918,243 @@ fn code_diff_of_a_long_code() {
     let lines = code_diff(&a, &b, 3);
     assert_eq!(lines.len(), 40000);
     assert!(started.elapsed().as_millis() < 30_000);
+}
+
+#[test]
+fn module_uses_fresh_parsed_note_when_disk_changes_without_index_refresh() {
+    let seen: Rc<RefCell<Vec<(String, String, String)>>> = Rc::new(RefCell::new(Vec::new()));
+    let seen_cb = seen.clone();
+    let mut opts = options_at(date(2026, 11, 14).at(10, 30, 0, 0), false);
+    opts.module_allowed = Some(Rc::new(move |path: &str, hash: &str, content: &str| {
+        seen_cb
+            .borrow_mut()
+            .push((path.to_string(), hash.to_string(), content.to_string()));
+        String::new()
+    }));
+
+    let mod_path = "Biblioteka żółć.md";
+    let v1 = "---\ntags: [extension]\n---\n\n```luau\nreturn { v = \"v1\" }\n```\n";
+    let v2_with_write = "---\ntags: [extension]\npermissions: [write]\n---\n\n```luau\nreturn { v = \"v1\" }\n```\n";
+    let v3_not_ext = "---\ntags: [notatka]\n---\n\n```luau\nreturn { v = \"v3\" }\n```\n";
+
+    let nb = Nb::open(&[(mod_path, v1)], opts);
+    let mut ext = Extension::new("caller", "");
+    ext.permissions = vec!["write".into()];
+    assert!(nb.engine.load(&ext).ok());
+
+    // Overwrite on disk (MemFs) adding `permissions: [write]` without refreshing `index`.
+    assert!(nb.fs.write_file(
+        &format!("{}/{mod_path}", common::nb::ROOT),
+        v2_with_write.as_bytes(),
+        None,
+    ));
+    let r = nb.engine.evaluate(
+        "caller",
+        r#"return brulion.require("Biblioteka żółć").v"#,
+        "caller",
+    );
+    assert!(r.ok(), "{}", r.error);
+
+    let expected_note = parse_note(
+        mod_path,
+        v2_with_write,
+        &VaultConfig::default(),
+        &TimeZone::UTC,
+    );
+    let expected_hash = read_page_extension(mod_path, &expected_note, v2_with_write).hash;
+    let recorded = seen.borrow();
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].0, mod_path);
+    assert_eq!(
+        recorded[0].1, expected_hash,
+        "module_allowed must receive hash computed from fresh disk frontmatter/permissions, not stale index"
+    );
+    assert_eq!(
+        recorded[0].2, v2_with_write,
+        "module_allowed must receive the exact loaded disk content"
+    );
+    drop(recorded);
+
+    // Overwrite on disk removing `tags: [extension]` without refreshing `index`.
+    assert!(nb.fs.write_file(
+        &format!("{}/{mod_path}", common::nb::ROOT),
+        v3_not_ext.as_bytes(),
+        None,
+    ));
+    let mut ext2 = Extension::new("caller2", "");
+    ext2.permissions = vec!["write".into()];
+    assert!(nb.engine.load(&ext2).ok());
+    let r2 = nb.engine.evaluate(
+        "caller2",
+        r#"return brulion.require("Biblioteka żółć").v"#,
+        "caller2",
+    );
+    assert!(
+        !r2.ok() && r2.error.contains("is no extension page"),
+        "note that is no longer an extension on disk must be refused, got: {:?}",
+        r2
+    );
+}
+
+#[test]
+fn module_reads_disk_once_and_gates_dry_run_rewrites() {
+    use std::io::Read;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use brulion_index::VaultIndex;
+    use brulion_vault::{CreateError, FsWriter, MemFs, Meta, Replaced, Vault, VaultFs};
+
+    struct CountingFs {
+        inner: MemFs,
+        target_abs: String,
+        reads: Arc<AtomicUsize>,
+    }
+
+    impl VaultFs for CountingFs {
+        fn metadata(&self, path: &str) -> Option<Meta> {
+            self.inner.metadata(path)
+        }
+        fn canonical_path(&self, path: &str) -> Option<String> {
+            self.inner.canonical_path(path)
+        }
+        fn read_dir(&self, path: &str) -> Result<Vec<String>, String> {
+            self.inner.read_dir(path)
+        }
+        fn read(&self, path: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {
+            if path == self.target_abs {
+                self.reads.fetch_add(1, Ordering::SeqCst);
+            }
+            self.inner.read(path, limit)
+        }
+        fn open_read(&self, path: &str) -> Result<Box<dyn Read + Send>, String> {
+            self.inner.open_read(path)
+        }
+        fn create_new(&self, path: &str) -> Result<Box<dyn FsWriter>, CreateError> {
+            self.inner.create_new(path)
+        }
+        fn create_truncate(&self, path: &str) -> Result<Box<dyn FsWriter>, String> {
+            self.inner.create_truncate(path)
+        }
+        fn sync_file(&self, path: &str) -> Result<(), String> {
+            self.inner.sync_file(path)
+        }
+        fn copy_permissions(&self, from: &str, to: &str) {
+            self.inner.copy_permissions(from, to);
+        }
+        fn rename(&self, from: &str, to: &str) -> bool {
+            self.inner.rename(from, to)
+        }
+        fn replace(&self, from: &str, to: &str) -> Replaced {
+            self.inner.replace(from, to)
+        }
+        fn remove_file(&self, path: &str) -> bool {
+            self.inner.remove_file(path)
+        }
+        fn remove_dir(&self, path: &str) -> bool {
+            self.inner.remove_dir(path)
+        }
+        fn remove_dir_all(&self, path: &str) -> bool {
+            self.inner.remove_dir_all(path)
+        }
+        fn create_dir(&self, path: &str) -> bool {
+            self.inner.create_dir(path)
+        }
+        fn create_dir_all(&self, path: &str) -> bool {
+            self.inner.create_dir_all(path)
+        }
+        fn storage_id(&self, path: &str) -> String {
+            self.inner.storage_id(path)
+        }
+        fn monotonic_ns(&self) -> u64 {
+            self.inner.monotonic_ns()
+        }
+        fn sleep_ms(&self, ms: u64) {
+            self.inner.sleep_ms(ms);
+        }
+    }
+
+    let mod_path = "Biblioteka żółć.md";
+    let mod_abs = format!("{}/{mod_path}", common::nb::ROOT);
+    let approved_v1 = "---\ntags: [extension]\n---\n\n```luau\nreturn { v = \"v1\" }\n```\n";
+    let dry_v2 = "---\ntags: [extension]\n---\n\n```luau\nreturn { v = \"v2\" }\n```\n";
+
+    let mem = MemFs::new();
+    assert!(mem.mkdir_p(common::nb::ROOT));
+    assert!(mem.write_file(&mod_abs, approved_v1.as_bytes(), None));
+    let reads = Arc::new(AtomicUsize::new(0));
+    let fs = Arc::new(CountingFs {
+        inner: mem.clone(),
+        target_abs: mod_abs.clone(),
+        reads: reads.clone(),
+    });
+
+    let mut vault_raw = Vault::new(
+        common::nb::ROOT,
+        common::nb::STATE,
+        fs,
+        Arc::new(common::nb::TestClock),
+    );
+    vault_raw.open().expect("vault opens");
+    let mut index_raw = VaultIndex::new(brulion_notebook::dialect_config(vault_raw.config()));
+    index_raw.update(mod_path, approved_v1);
+    vault_raw.take_events();
+    reads.store(0, Ordering::SeqCst);
+
+    let vault = Rc::new(RefCell::new(vault_raw));
+    let index = Rc::new(RefCell::new(index_raw));
+
+    // Gate approves ONLY the exact `approved_v1` content and never touches disk itself.
+    let gate_calls: Rc<RefCell<Vec<(String, String)>>> = Rc::new(RefCell::new(Vec::new()));
+    let gate_calls_cb = gate_calls.clone();
+    let approved_text = approved_v1.to_string();
+    let mut opts = options_at(date(2026, 11, 14).at(10, 30, 0, 0), false);
+    opts.module_allowed = Some(Rc::new(move |path: &str, hash: &str, content: &str| {
+        gate_calls_cb
+            .borrow_mut()
+            .push((path.to_string(), content.to_string()));
+        if content == approved_text && !hash.is_empty() {
+            String::new()
+        } else {
+            "waits for approval on this device".to_string()
+        }
+    }));
+
+    let mut host = NotebookHost::new(vault.clone(), index.clone(), opts.clone());
+    let loaded = host.module("caller", "Biblioteka żółć");
+    assert!(loaded.error.is_empty(), "{}", loaded.error);
+    assert_eq!(
+        reads.load(Ordering::SeqCst),
+        1,
+        "NotebookHost::module must read disk exactly once (no double-read TOCTOU)"
+    );
+    assert_eq!(gate_calls.borrow().len(), 1);
+    assert_eq!(gate_calls.borrow()[0].1, approved_v1);
+
+    // Dry-run rewrite of the module page passes the exact dry-run text to `module_allowed`
+    // without touching disk and refuses unapproved dry-run code.
+    let mut dry_opts = opts;
+    dry_opts.dry_run = true;
+    let dry_host = Rc::new(RefCell::new(NotebookHost::new(vault, index, dry_opts)));
+    let engine = Engine::new();
+    engine.start(dry_host, ROOMY).expect("engine starts");
+    let mut ext = Extension::new("caller", "");
+    ext.permissions = vec!["write".into()];
+    assert!(engine.load(&ext).ok());
+
+    reads.store(0, Ordering::SeqCst);
+    let script = format!(
+        "brulion.write({mod_path:?}, {dry_v2:?})\nreturn brulion.require(\"Biblioteka żółć\").v"
+    );
+    let res = engine.evaluate("caller", &script, "caller");
+    assert!(
+        !res.ok() && res.error.contains("waits for approval on this device"),
+        "dry-run rewrite must be checked by module_allowed and refused: {:?}",
+        res
+    );
+    assert_eq!(
+        gate_calls.borrow().last().map(|(_, c)| c.as_str()),
+        Some(dry_v2),
+        "module_allowed must receive the exact dry-run written content"
+    );
 }

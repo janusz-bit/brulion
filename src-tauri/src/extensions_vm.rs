@@ -2328,27 +2328,19 @@ fn canonical_ext_id(raw: &str) -> &str {
 }
 
 /// `brulion.require`'s gate: a module page runs only in the version approved on this device.
-/// Reads the page text from the in-memory `index` (falling back to `vault`) rather than raw disk
-/// so the approved text matches what `NotebookHost::module` executes, and accepts both `<path>`
-/// and `page:<path>` approval keys.
-fn module_gate(
-    vault_root: String,
-    index: Rc<RefCell<VaultIndex>>,
-    vault: Rc<RefCell<Vault>>,
-) -> ModuleAllowedFn {
-    Rc::new(move |path: &str, _code_hash: &str| {
+/// Checks the exact `content` already loaded by `NotebookHost::module` (never stale in-memory
+/// `index` text and never re-reading disk a second time / TOCTOU), accepting both `<path>` and
+/// `page:<path>` approval keys (including approvals recorded with a leading UTF-8 BOM stripped
+/// when `Vault::read_text` decoded the page).
+fn module_gate(vault_root: String) -> ModuleAllowedFn {
+    Rc::new(move |path: &str, _code_hash: &str, content: &str| {
         let approvals = read_policy_file(&vault_root, EXT_APPROVALS_REL)
             .map(|raw| parse_approvals(&raw))
             .unwrap_or_default();
-        let text = index
-            .borrow()
-            .content(path)
-            .map(|s| s.as_ref().to_owned())
-            .or_else(|| vault.borrow_mut().read_text(path));
         let page_key = format!("page:{path}");
-        let approved = text
-            .as_deref()
-            .is_some_and(|src| is_text_approved(&approvals, &page_key, path, src));
+        let approved = is_text_approved(&approvals, &page_key, path, content)
+            || (!content.starts_with('\u{feff}')
+                && is_text_approved(&approvals, &page_key, path, &format!("\u{feff}{content}")));
         if approved {
             String::new()
         } else {
@@ -2592,11 +2584,7 @@ impl VmSession {
                 update_index: true,
                 max_blocks: 20_000,
                 dry_run: false,
-                module_allowed: Some(module_gate(
-                    root_norm.clone(),
-                    Rc::clone(&index),
-                    Rc::clone(&vault),
-                )),
+                module_allowed: Some(module_gate(root_norm.clone())),
                 ..HostOptions::default()
             },
         );
@@ -8885,6 +8873,131 @@ pub(crate) mod tests {
             view.error
         );
         assert_eq!(view.title, "from-page-key");
+    }
+
+    #[test]
+    fn module_gate_refuses_unapproved_disk_overwrite_before_index_refresh() {
+        let dir = tempdir().expect("temp vault");
+        let root = dir.path().to_string_lossy().into_owned();
+        let mod_path = "Biblioteka żółć.md";
+        let mod_v1 = "---\ntags: [extension]\n---\n\n```luau\nreturn { version = \"v1\" }\n```\n";
+        let mod_v2 = "---\ntags: [extension]\n---\n\n```luau\nreturn { version = \"v2\" }\n```\n";
+        let mod_v3 = "---\ntags: [extension]\n---\n\n```luau\nreturn { version = \"v3\" }\n```\n";
+        fs::write(dir.path().join(mod_path), mod_v1).expect("write v1 module");
+        fs::write(
+            dir.path().join(PAGE),
+            concat!(
+                "---\ntags: [extension]\npermissions: [write]\n---\n\n",
+                "```luau\n",
+                "brulion.view(\"main\", function()\n",
+                "  local ok, lib = pcall(brulion.require, \"Biblioteka żółć\")\n",
+                "  local text = ok and lib.version or (\"ERR \" .. tostring(lib))\n",
+                "  return brulion.ui.column({ brulion.ui.heading(text) })\n",
+                "end)\n",
+                "brulion.command(\"dry_rewrite\", function(ctx)\n",
+                "  local check = brulion.checkExtension(\"DryCheck\", ctx.args.code)\n",
+                "  if check.ok then return \"OK\" end\n",
+                "  return \"ERR \" .. tostring(check.error)\n",
+                "end)\n",
+                "```\n",
+            ),
+        )
+        .expect("write main page");
+        approve(dir.path(), PAGE);
+        approve(dir.path(), mod_path);
+
+        // 1. Unmodified approved module still runs and returns "v1".
+        {
+            let mut session = VmSession::open_with(&root, "pl", switches(&[(PAGE_ID, true)]))
+                .expect("open VM session for v1");
+            let view = session.render_view(PAGE_ID, Some("main"), None);
+            assert!(view.error.is_none(), "{:?}", view.error);
+            assert_eq!(view.title, "v1");
+        }
+
+        // 2. Open VmSession (index holds approved v1), then overwrite on disk with unapproved v2
+        // without refreshing the index. `module_gate` MUST refuse v2 rather than approving stale
+        // indexed v1 while `NotebookHost::module` executes v2 from disk.
+        let mut session = VmSession::open_with(&root, "pl", switches(&[(PAGE_ID, true)]))
+            .expect("open VM session before overwrite");
+        fs::write(dir.path().join(mod_path), mod_v2).expect("overwrite module on disk with v2");
+
+        let refused = session.render_view(PAGE_ID, Some("main"), None);
+        assert!(refused.error.is_none(), "{:?}", refused.error);
+        assert!(
+            refused.title.contains("waits for approval"),
+            "unapproved disk overwrite must be refused, got: {}",
+            refused.title
+        );
+        assert!(
+            !refused.title.contains("v2"),
+            "unapproved v2 must never execute, got: {}",
+            refused.title
+        );
+
+        // 3. Approving the updated v2 allows it to run cleanly.
+        approve(dir.path(), mod_path);
+        let approved = session.render_view(PAGE_ID, Some("main"), None);
+        assert!(approved.error.is_none(), "{:?}", approved.error);
+        assert_eq!(approved.title, "v2");
+
+        // 4. An unapproved dry-run rewrite inside `brulion.checkExtension` must also be refused.
+        let dry_code = format!(
+            "---\ntags: [extension]\npermissions: [write]\n---\n```luau\nbrulion.write({mod_path:?}, {mod_v3:?})\nlocal lib = brulion.require(\"Biblioteka żółć\")\nassert(lib.version == \"v3\")\n```\n"
+        );
+        let dry = session.run_command(PAGE_ID, "dry_rewrite", Some(&json!({ "code": dry_code })));
+        assert!(dry.ok, "{:?}", dry.error);
+        assert!(
+            dry.output.contains("waits for approval"),
+            "unapproved dry-run rewrite must be refused, got: {}",
+            dry.output
+        );
+
+        // 5. Even after v2 was already required once in this session, overwriting on disk with
+        // unapproved v3 without refreshing the index causes the next require to fail closed.
+        fs::write(dir.path().join(mod_path), mod_v3).expect("overwrite module on disk with v3");
+        let after_cached = session.render_view(PAGE_ID, Some("main"), None);
+        assert!(after_cached.error.is_none(), "{:?}", after_cached.error);
+        assert!(
+            after_cached.title.contains("waits for approval"),
+            "overwrite after prior require must still fail closed, got: {}",
+            after_cached.title
+        );
+    }
+
+    #[test]
+    fn module_gate_accepts_bom_prefixed_approved_polish_module() {
+        let dir = tempdir().expect("temp vault");
+        let root = dir.path().to_string_lossy().into_owned();
+        let mod_path = "Biblioteka żółć.md";
+        let mod_bom =
+            "\u{feff}---\ntags: [extension]\n---\n\n```luau\nreturn { value = \"bom-ok\" }\n```\n";
+        fs::write(dir.path().join(mod_path), mod_bom).expect("write BOM module");
+        fs::write(
+            dir.path().join(PAGE),
+            "---\ntags: [extension]\n---\n\n```luau\nbrulion.view(\"main\", function()\n  local lib = brulion.require(\"Biblioteka żółć\")\n  return brulion.ui.column({ brulion.ui.heading(lib.value) })\nend)\n```\n",
+        )
+        .expect("write main page");
+        approve(dir.path(), PAGE);
+
+        // Approve the BOM-prefixed module under `page:<path>` (as `extensions.approveVersion` does
+        // on raw UTF-8 file bytes).
+        let approvals_file = dir.path().join(EXT_APPROVALS_REL);
+        let mut doc: JsonValue =
+            serde_json::from_slice(&fs::read(&approvals_file).unwrap()).unwrap();
+        doc["approvals"][format!("page:{mod_path}")] = json!({
+            "hash": source_fingerprint(mod_bom),
+            "source": mod_bom,
+            "permissions": [],
+            "approvedAtMs": 0,
+        });
+        fs::write(&approvals_file, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+
+        let mut session = VmSession::open_with(&root, "pl", switches(&[(PAGE_ID, true)]))
+            .expect("open VM session");
+        let view = session.render_view(PAGE_ID, Some("main"), None);
+        assert!(view.error.is_none(), "{:?}", view.error);
+        assert_eq!(view.title, "bom-ok");
     }
 
     #[test]

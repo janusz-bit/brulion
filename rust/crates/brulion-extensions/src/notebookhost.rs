@@ -78,8 +78,9 @@ pub fn settings_store_key(extension: &str) -> String {
     format!("extensions/settings/{extension}")
 }
 
-/// `brulion.require`'s gate: the page's path and the code's hash, "" when the page may run.
-pub type ModuleAllowedFn = Rc<dyn Fn(&str, &str) -> String>;
+/// `brulion.require`'s gate: the page's path, the code's hash (`PageExtension::hash`), and the
+/// exact page text loaded by [`NotebookHost::module`]; "" when the page may run.
+pub type ModuleAllowedFn = Rc<dyn Fn(&str, &str, &str) -> String>;
 
 /// How a host is set up.
 #[derive(Clone)]
@@ -97,8 +98,9 @@ pub struct Options {
     /// Write nothing: [`NotebookHost::dry_writes`] has what would have been written.
     pub dry_run: bool,
     /// `brulion.require`: whether this device lets the extension page `path` with the code `hash`
-    /// run — "" when it does, else why not ("waits for approval on this device"). Unset: every
-    /// extension page may (a sandbox: `brulion-cli extension …`, `brulion.checkExtension`).
+    /// and loaded page text `content` run — "" when it does, else why not ("waits for approval on
+    /// this device"). Unset: every extension page may (a sandbox: `brulion-cli extension …`,
+    /// `brulion.checkExtension`).
     pub module_allowed: Option<ModuleAllowedFn>,
     /// Luau's type checker for `brulion.checkExtension` (none: nothing is checked).
     pub type_checker: Option<Rc<dyn TypeChecker>>,
@@ -1671,10 +1673,14 @@ impl Host for NotebookHost {
         let config = self.dialect();
         let note: ParsedNote = {
             let index = self.index.borrow();
-            let indexed = if dry {
-                None
-            } else {
+            // Only reuse the cached parsed note when it still matches the exact text just loaded.
+            let indexed = if !dry
+                && content.is_some()
+                && index.content(&path).as_deref() == content.as_deref()
+            {
                 index.note(&path).cloned()
+            } else {
+                None
             };
             indexed.unwrap_or_else(|| {
                 parse_note(
@@ -1705,7 +1711,7 @@ impl Host for NotebookHost {
             return out;
         }
         if let Some(allowed) = &self.options.module_allowed {
-            let why = allowed(&path, &page.hash);
+            let why = allowed(&path, &page.hash, &content);
             if !why.is_empty() {
                 out.error = format!("“{}” {why}", page.title);
                 return out;
