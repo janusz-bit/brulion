@@ -566,28 +566,29 @@ internal fun CanvasDomainContent(
 
     if (state.canvases.isEmpty()) {
         DomainEmptyCard(BrulionMobileI18n.t(loc, "canvas.empty"))
-        return
-    }
-
-    state.canvases.forEachIndexed { idx, item ->
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = BrulionMobileMetrics.ComfortableTouchTarget)
-                .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
-                .background(p.layer2)
-                .testTag("canvas-item-$idx")
-                .clickable(role = Role.Button) { controller.inspectCanvas(item.path) }
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(item.name, color = p.ink, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(item.path, color = p.inkFaint, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    } else {
+        state.canvases.forEachIndexed { idx, item ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = BrulionMobileMetrics.ComfortableTouchTarget)
+                    .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
+                    .background(p.layer2)
+                    .testTag("canvas-item-$idx")
+                    .clickable(role = Role.Button) { controller.inspectCanvas(item.path) }
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(item.name, color = p.ink, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(item.path, color = p.inkFaint, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }
+
+    InteractiveCanvasBoardCard(controller = controller, state = state)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -957,12 +958,16 @@ internal fun AttachmentsDomainContent(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ProjectsDomainContent(
+    controller: BrulionMobileController,
     state: MobileUiState,
 ) {
     val p = LocalBrulionPalette.current
     val loc = state.locale
 
     state.domainErrors["projects"]?.let { DomainErrorCard(it) }
+
+    CodeDiffViewerCard(controller = controller, state = state)
+    CodePtyPanelCard(controller = controller, state = state)
 
     if (state.codeProjects.isEmpty() && state.projectThreads.isEmpty()) {
         DomainEmptyCard(BrulionMobileI18n.t(loc, "projects.empty"))
@@ -1060,6 +1065,8 @@ internal fun ExtensionDetailContent(
     } else {
         DomainEmptyCard(state.activeExtensionId)
     }
+
+    ExtensionViewTreeSection(controller = controller, state = state)
 
     Column(
         modifier = Modifier

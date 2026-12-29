@@ -99,6 +99,24 @@ data class MobileUiState(
     val gymBodyweightInput: String = "",
     val canvases: List<CanvasListItem> = emptyList(),
     val selectedCanvasSummary: CanvasSummaryInfo? = null,
+    val activeCanvasDoc: CanvasDocModel? = null,
+    val selectedCanvasNodeId: String? = null,
+    val canvasDirty: Boolean = false,
+    val canvasViewport: BrulionViewportState = BrulionViewportState(),
+    val canvasNewNodeKind: CanvasNodeKind = CanvasNodeKind.Text,
+    val canvasNewNodeText: String = "",
+    val canvasError: String = "",
+    val canvasStatus: String = "",
+    val graphData: GraphDataModel = GraphDataModel(),
+    val graphLayoutNodes: List<GraphLayoutNode> = emptyList(),
+    val selectedGraphNodeId: String? = null,
+    val graphViewport: BrulionViewportState = BrulionViewportState(),
+    val graphError: String = "",
+    val vectorDrawingDoc: BrulionDrawingDocumentState = BrulionDrawingDocumentState(),
+    val drawingTextInput: String = "",
+    val drawingImportInput: String = "",
+    val drawingError: String = "",
+    val drawingExportedNotice: String = "",
     val bases: List<BaseListItem> = emptyList(),
     val activeBaseEvaluation: BaseEvaluationItem? = null,
     val baseFilterQuery: String = "",
@@ -116,10 +134,30 @@ data class MobileUiState(
     val attachmentFilter: String = "",
     val projectThreads: List<ProjectThreadItem> = emptyList(),
     val codeProjects: List<ProjectThreadItem> = emptyList(),
+    val codeDiffInput: String = "",
+    val codeDiffFiles: List<DiffFile> = emptyList(),
+    val selectedCodeDiffPath: String? = null,
+    val codeDiffError: String = "",
+    val codeDiffStatus: String = "",
+    val ptySessionId: String = "",
+    val ptyState: PtySessionState = PtySessionState.Closed,
+    val ptyCols: Int = 80,
+    val ptyRows: Int = 24,
+    val ptyCommandInput: String = "",
+    val ptyLines: List<PtyOutputLine> = emptyList(),
+    val ptyError: String = "",
+    val ptyStatus: String = "",
     val extensions: List<ExtensionItem> = emptyList(),
     val extensionCommandInput: String = "status",
     val extensionCommandMessage: String = "",
     val activeExtensionId: String = "nawyki",
+    val activeExtensionViewId: String = "overview",
+    val extensionViewTitle: String = "",
+    val extensionViewNodes: List<ExtensionViewTreeNode> = emptyList(),
+    val extensionViewInputs: Map<String, String> = emptyMap(),
+    val extensionViewToggles: Map<String, Boolean> = emptyMap(),
+    val extensionViewError: String = "",
+    val extensionViewStatus: String = "",
     val pdfViewerPath: String = "",
     val pdfInfo: PdfInspectInfo? = null,
     val pdfCurrentPage: Int = 1,
@@ -1198,6 +1236,18 @@ class BrulionMobileController(
                     hostStatusBanner = if (rep.ok) state.hostStatusBanner else HostReplyClassifier.classify(dest.id, rep),
                 )
             }
+            MobileDestination.Graph -> {
+                val rep = engine.callRpc("graph.data", "{}")
+                val decoded = if (rep.ok) BrulionGraphLayout.decodeGraphData(rep.json) else GraphDataModel()
+                val effective = if (decoded.nodes.isNotEmpty()) decoded else BrulionGraphLayout.fromPagesFallback(state.pages)
+                val layout = BrulionGraphLayout.computeRadialLayout(effective)
+                state = state.copy(
+                    graphData = effective,
+                    graphLayoutNodes = layout,
+                    graphError = if (rep.ok || effective.nodes.isNotEmpty()) "" else humanErrorMessage(rep),
+                    selectedGraphNodeId = state.selectedGraphNodeId?.takeIf { id -> effective.nodes.any { it.id == id } },
+                )
+            }
             MobileDestination.Canvas -> {
                 val rep = engine.callRpc("canvas.list", "{}")
                 val items = if (rep.ok) BrulionDomainDecoders.decodeCanvasList(rep.json) else emptyList()
@@ -1251,6 +1301,9 @@ class BrulionMobileController(
                     extensions = if (rep.ok) items else state.extensions,
                     hostStatusBanner = if (rep.ok) state.hostStatusBanner else HostReplyClassifier.classify(dest.id, rep),
                 )
+                if (dest == MobileDestination.Extension && !state.appLocked && state.activeExtensionId.isNotBlank()) {
+                    renderExtensionView(state.activeExtensionId, state.activeExtensionViewId)
+                }
             }
             MobileDestination.Pdf -> {
                 val rep = engine.hostCall("pdf_inspect", BrulionJson.objectOf("path" to state.pdfViewerPath))
@@ -1438,16 +1491,34 @@ class BrulionMobileController(
     }
 
     fun inspectCanvas(path: String): RpcResponse {
-        val rep = engine.callRpc("canvas.read", BrulionJson.objectOf("path" to path))
+        if (state.appLocked) {
+            return wave2AppLockedResponse("canvas.read")
+        }
+        val safePath = BrulionWave2PathSafety.normalizeVaultPath(path)
+        if (safePath == null) {
+            val msg = BrulionWave2Errors.formatUnsafeLinkError(path, state.locale)
+            state = state.copy(canvasError = msg, statusMessage = msg)
+            return RpcResponse(false, BrulionJson.objectOf("code" to "invalid_path", "message" to msg), msg)
+        }
+        val rep = engine.callRpc("canvas.read", BrulionJson.objectOf("path" to safePath))
         if (rep.ok) {
+            val doc = BrulionCanvasCodec.decodeDoc(safePath, rep.json)
             state = state.copy(
-                selectedCanvasSummary = BrulionDomainDecoders.decodeCanvasSummary(path, rep.json),
+                selectedCanvasSummary = BrulionDomainDecoders.decodeCanvasSummary(safePath, rep.json),
+                activeCanvasDoc = doc,
+                selectedCanvasNodeId = null,
+                canvasDirty = false,
+                canvasViewport = BrulionViewportState(),
+                canvasError = "",
+                canvasStatus = "",
                 domainErrors = state.domainErrors - "canvas",
             )
         } else {
+            val msg = humanErrorMessage(rep)
             state = state.copy(
-                domainErrors = state.domainErrors + ("canvas" to humanErrorMessage(rep)),
-                statusMessage = humanErrorMessage(rep),
+                canvasError = msg,
+                domainErrors = state.domainErrors + ("canvas" to msg),
+                statusMessage = msg,
             )
         }
         return rep
@@ -1828,6 +1899,9 @@ class BrulionMobileController(
         commandId: String = state.extensionCommandInput,
         args: String = "",
     ): RpcResponse {
+        if (state.appLocked) {
+            return wave2AppLockedResponse("extensions.runCommand")
+        }
         val cleanCmd = commandId.trim()
         if (cleanCmd.isEmpty()) return RpcResponse(false, "", "Command ID must not be empty")
         val rep = engine.callRpc(
@@ -1837,10 +1911,15 @@ class BrulionMobileController(
         val msg = if (rep.ok) {
             BrulionJson.extractHumanMessage(rep.json) ?: BrulionMobileI18n.t(state.locale, "ext.command_ran")
         } else {
-            humanErrorMessage(rep)
+            val code = extractJsonStringField(rep.json, "code")
+                ?: extractJsonStringField(rep.json, "error_code")
+                ?: "error"
+            BrulionWave2Errors.formatExtensionError(code, humanErrorMessage(rep), state.locale)
         }
         state = state.copy(
             extensionCommandMessage = msg,
+            extensionViewError = if (rep.ok) "" else msg,
+            extensionViewStatus = if (rep.ok) msg else "",
             statusMessage = msg,
             hostStatusBanner = if (rep.ok) state.hostStatusBanner else HostReplyClassifier.classify("extensions.runCommand", rep),
         )
@@ -1988,6 +2067,45 @@ class BrulionMobileController(
             baseSaveError = "",
             baseSaveNotice = "",
             activeBaseEvaluation = null,
+            activeCanvasDoc = null,
+            selectedCanvasSummary = null,
+            selectedCanvasNodeId = null,
+            canvasDirty = false,
+            canvasViewport = BrulionViewportState(),
+            canvasNewNodeKind = CanvasNodeKind.Text,
+            canvasNewNodeText = "",
+            canvasError = "",
+            canvasStatus = "",
+            graphData = GraphDataModel(),
+            graphLayoutNodes = emptyList(),
+            selectedGraphNodeId = null,
+            graphViewport = BrulionViewportState(),
+            graphError = "",
+            extensionViewTitle = "",
+            extensionViewNodes = emptyList(),
+            extensionViewInputs = emptyMap(),
+            extensionViewToggles = emptyMap(),
+            extensionViewError = "",
+            extensionViewStatus = "",
+            extensionCommandMessage = "",
+            vectorDrawingDoc = BrulionDrawingDocumentState(),
+            drawingStrokes = emptyList(),
+            drawingTextInput = "",
+            drawingImportInput = "",
+            drawingSavedNotice = "",
+            drawingError = "",
+            drawingExportedNotice = "",
+            codeDiffInput = "",
+            codeDiffFiles = emptyList(),
+            selectedCodeDiffPath = null,
+            codeDiffError = "",
+            codeDiffStatus = "",
+            ptySessionId = "",
+            ptyState = PtySessionState.Closed,
+            ptyCommandInput = "",
+            ptyLines = emptyList(),
+            ptyError = "",
+            ptyStatus = "",
             drawerOpen = false,
             inspectorOpen = false,
             activeAuxiliaryView = null,
@@ -2607,6 +2725,758 @@ class BrulionMobileController(
         }
         state = state.copy(drawingSavedNotice = notice)
         if (savedOk) refreshAll()
+    }
+
+    // ── Wave 2: App-lock helper ──────────────────────────────────────────────
+
+    private fun wave2AppLockedResponse(action: String): RpcResponse {
+        val msg = BrulionMobileI18n.t(state.locale, "common.app_locked")
+        return RpcResponse(
+            ok = false,
+            json = BrulionJson.objectOf("code" to "app_locked", "error_code" to "app_locked", "action" to action, "message" to msg),
+            error = msg,
+        )
+    }
+
+    // ── Wave 2: Interactive Canvas & Graph ───────────────────────────────────
+
+    fun canvasPanBy(dx: Double, dy: Double) {
+        if (state.appLocked) return
+        state = state.copy(canvasViewport = state.canvasViewport.panBy(dx, dy))
+    }
+
+    fun canvasZoomBy(delta: Double) {
+        if (state.appLocked) return
+        state = state.copy(canvasViewport = state.canvasViewport.zoomBy(delta))
+    }
+
+    fun canvasSetZoom(zoom: Double) {
+        if (state.appLocked) return
+        state = state.copy(canvasViewport = state.canvasViewport.withZoom(zoom))
+    }
+
+    fun canvasResetViewport() {
+        if (state.appLocked) return
+        state = state.copy(canvasViewport = state.canvasViewport.reset())
+    }
+
+    fun selectCanvasNewNodeKind(kind: CanvasNodeKind) {
+        if (state.appLocked) return
+        state = state.copy(canvasNewNodeKind = kind, canvasError = "")
+    }
+
+    fun updateCanvasNewNodeText(text: String) {
+        if (state.appLocked) return
+        state = state.copy(canvasNewNodeText = text, canvasError = "")
+    }
+
+    fun selectCanvasNode(nodeId: String?) {
+        if (state.appLocked) return
+        val valid = nodeId?.takeIf { id -> state.activeCanvasDoc?.nodes?.any { it.id == id } == true }
+        state = state.copy(selectedCanvasNodeId = valid)
+    }
+
+    fun hitTestCanvasNode(screenX: Double, screenY: Double): CanvasNodeItem? {
+        if (state.appLocked) return null
+        val hit = BrulionCanvasCodec.hitTestNode(state.activeCanvasDoc, state.canvasViewport, screenX, screenY)
+        state = state.copy(selectedCanvasNodeId = hit?.id)
+        return hit
+    }
+
+    fun addCanvasNode(
+        kind: CanvasNodeKind = state.canvasNewNodeKind,
+        label: String = state.canvasNewNodeText,
+        x: Double = 24.0,
+        y: Double = 24.0,
+    ): CanvasNodeItem? {
+        if (state.appLocked) return null
+        val trimmed = label.trim()
+        if (trimmed.isEmpty()) {
+            val msg = BrulionWave2Errors.formatUnsafeLinkError("", state.locale)
+            state = state.copy(canvasError = msg)
+            return null
+        }
+        if (kind == CanvasNodeKind.Link && !BrulionWave2PathSafety.isSafeCanvasUrl(trimmed)) {
+            val msg = BrulionWave2Errors.formatUnsafeLinkError(trimmed, state.locale)
+            state = state.copy(canvasError = msg, statusMessage = msg)
+            return null
+        }
+        if (kind == CanvasNodeKind.File && BrulionWave2PathSafety.normalizeVaultPath(trimmed) == null) {
+            val msg = BrulionWave2Errors.formatUnsafeLinkError(trimmed, state.locale)
+            state = state.copy(canvasError = msg, statusMessage = msg)
+            return null
+        }
+        val baseDoc = state.activeCanvasDoc ?: CanvasDocModel(path = "Board.canvas")
+        var counter = baseDoc.nodes.size + 1
+        val existingIds = baseDoc.nodes.mapTo(HashSet()) { it.id }
+        var id = "node-$counter"
+        while (id in existingIds) {
+            counter++
+            id = "node-$counter"
+        }
+        val offset = ((baseDoc.nodes.size % 5) * 24.0)
+        val safeX = if (x.isFinite()) x + offset else 24.0
+        val safeY = if (y.isFinite()) y + offset else 24.0
+        val filePath = if (kind == CanvasNodeKind.File) BrulionWave2PathSafety.normalizeVaultPath(trimmed).orEmpty() else ""
+        val node = CanvasNodeItem(
+            id = id,
+            kind = kind,
+            x = safeX,
+            y = safeY,
+            label = if (kind == CanvasNodeKind.File) BrulionFormatters.fileDisplayName(filePath) else trimmed,
+            file = filePath,
+        )
+        val nextDoc = baseDoc.copy(nodes = baseDoc.nodes + node)
+        state = state.copy(
+            activeCanvasDoc = nextDoc,
+            selectedCanvasSummary = CanvasSummaryInfo(nextDoc.path, nextDoc.nodes.size, nextDoc.edges.size, 0),
+            selectedCanvasNodeId = node.id,
+            canvasDirty = true,
+            canvasNewNodeText = "",
+            canvasError = "",
+            canvasStatus = node.displayLabel,
+        )
+        return node
+    }
+
+    fun moveSelectedCanvasNode(dx: Double, dy: Double): Boolean {
+        if (state.appLocked) return false
+        val doc = state.activeCanvasDoc ?: return false
+        val selId = state.selectedCanvasNodeId ?: return false
+        if (!dx.isFinite() || !dy.isFinite()) return false
+        val idx = doc.nodes.indexOfFirst { it.id == selId }
+        if (idx < 0) return false
+        val nextNodes = doc.nodes.toMutableList()
+        val cur = nextNodes[idx]
+        nextNodes[idx] = cur.copy(
+            x = (cur.x + dx).coerceIn(-100_000.0, 100_000.0),
+            y = (cur.y + dy).coerceIn(-100_000.0, 100_000.0),
+        )
+        state = state.copy(
+            activeCanvasDoc = doc.copy(nodes = nextNodes),
+            canvasDirty = true,
+            canvasError = "",
+        )
+        return true
+    }
+
+    fun deleteSelectedCanvasNode(): Boolean {
+        if (state.appLocked) return false
+        val doc = state.activeCanvasDoc ?: return false
+        val selId = state.selectedCanvasNodeId ?: return false
+        val nextNodes = doc.nodes.filterNot { it.id == selId }
+        if (nextNodes.size == doc.nodes.size) return false
+        val nextEdges = doc.edges.filter { it.fromNode != selId && it.toNode != selId }
+        val nextDoc = doc.copy(nodes = nextNodes, edges = nextEdges)
+        state = state.copy(
+            activeCanvasDoc = nextDoc,
+            selectedCanvasSummary = CanvasSummaryInfo(nextDoc.path, nextDoc.nodes.size, nextDoc.edges.size, 0),
+            selectedCanvasNodeId = null,
+            canvasDirty = true,
+            canvasError = "",
+        )
+        return true
+    }
+
+    fun activateCanvasNode(nodeId: String): RpcResponse {
+        if (state.appLocked) return wave2AppLockedResponse("canvas.activateNode")
+        val node = state.activeCanvasDoc?.nodes?.firstOrNull { it.id == nodeId }
+            ?: return RpcResponse(false, BrulionJson.objectOf("code" to "not_found", "message" to "Canvas node not found."), "Canvas node not found.")
+        state = state.copy(selectedCanvasNodeId = node.id)
+        if (node.kind == CanvasNodeKind.File || node.file.isNotBlank()) {
+            val rawPath = node.file.ifBlank { node.label }
+            val safePath = BrulionWave2PathSafety.normalizeVaultPath(rawPath)
+            if (safePath == null) {
+                val msg = BrulionWave2Errors.formatUnsafeLinkError(rawPath, state.locale)
+                state = state.copy(canvasError = msg, statusMessage = msg)
+                return RpcResponse(false, BrulionJson.objectOf("code" to "invalid_path", "message" to msg), msg)
+            }
+            state = state.copy(canvasError = "")
+            openPage(safePath)
+            return RpcResponse(true, BrulionJson.objectOf("kind" to "file", "path" to safePath))
+        }
+        if (node.kind == CanvasNodeKind.Link) {
+            if (!BrulionWave2PathSafety.isSafeCanvasUrl(node.label)) {
+                val msg = BrulionWave2Errors.formatUnsafeLinkError(node.label, state.locale)
+                state = state.copy(canvasError = msg, statusMessage = msg)
+                return RpcResponse(false, BrulionJson.objectOf("code" to "unsafe_url", "message" to msg), msg)
+            }
+            val msg = "${BrulionMobileI18n.t(state.locale, "ext.link_ready")}: ${node.label}"
+            state = state.copy(canvasError = "", canvasStatus = msg, statusMessage = msg)
+            return RpcResponse(true, BrulionJson.objectOf("kind" to "link", "url" to node.label.trim()))
+        }
+        state = state.copy(canvasStatus = node.displayLabel, canvasError = "")
+        return RpcResponse(true, BrulionJson.objectOf("kind" to node.kind.wire, "id" to node.id))
+    }
+
+    fun saveActiveCanvas(): RpcResponse {
+        if (state.appLocked) return wave2AppLockedResponse("canvas.save")
+        val doc = state.activeCanvasDoc
+            ?: return RpcResponse(false, BrulionJson.objectOf("code" to "no_canvas", "message" to "No active canvas board."), "No active canvas board.")
+        val safePath = BrulionWave2PathSafety.normalizeVaultPath(doc.path)
+        if (safePath == null) {
+            val msg = BrulionWave2Errors.formatCanvasSaveError("invalid_path", state.locale)
+            state = state.copy(canvasError = msg, statusMessage = msg)
+            return RpcResponse(false, BrulionJson.objectOf("code" to "invalid_path", "message" to msg), msg)
+        }
+        val (serialized, serErr) = BrulionCanvasCodec.serializeJson(doc)
+        if (serialized == null) {
+            val msg = BrulionWave2Errors.formatCanvasSaveError(serErr, state.locale)
+            state = state.copy(canvasError = msg, statusMessage = msg)
+            return RpcResponse(false, BrulionJson.objectOf("code" to "invalid_canvas", "message" to msg), msg)
+        }
+        val rep = engine.callRpc("canvas.save", BrulionJson.objectOf("path" to safePath, "json" to serialized))
+        val okField = extractJsonBooleanField(rep.json, "ok")
+        val errField = extractJsonStringField(rep.json, "error")
+        if (!rep.ok || okField == false || errField != null) {
+            // Preserve canvasDirty = true and show honest localized error.
+            val msg = BrulionWave2Errors.formatCanvasSaveError(humanErrorMessage(rep), state.locale)
+            state = state.copy(canvasError = msg, statusMessage = msg)
+            return if (rep.ok) RpcResponse(false, rep.json, msg) else rep
+        }
+        val savedMsg = "${BrulionMobileI18n.t(state.locale, "canvas.saved")}: $safePath"
+        state = state.copy(
+            canvasDirty = false,
+            canvasError = "",
+            canvasStatus = savedMsg,
+            statusMessage = savedMsg,
+            selectedCanvasSummary = CanvasSummaryInfo(safePath, doc.nodes.size, doc.edges.size, 0),
+        )
+        return rep
+    }
+
+    fun graphPanBy(dx: Double, dy: Double) {
+        if (state.appLocked) return
+        state = state.copy(graphViewport = state.graphViewport.panBy(dx, dy))
+    }
+
+    fun graphZoomBy(delta: Double) {
+        if (state.appLocked) return
+        state = state.copy(graphViewport = state.graphViewport.zoomBy(delta))
+    }
+
+    fun graphResetViewport() {
+        if (state.appLocked) return
+        state = state.copy(graphViewport = state.graphViewport.reset())
+    }
+
+    fun selectGraphNode(nodeId: String?) {
+        if (state.appLocked) return
+        val valid = nodeId?.takeIf { id -> state.graphLayoutNodes.any { it.id == id } }
+        state = state.copy(selectedGraphNodeId = valid)
+    }
+
+    fun hitTestGraphNode(screenX: Double, screenY: Double): GraphLayoutNode? {
+        if (state.appLocked) return null
+        val nodes = state.graphLayoutNodes.ifEmpty {
+            BrulionGraphLayout.computeRadialLayout(BrulionGraphLayout.fromPagesFallback(state.pages))
+        }
+        val hit = BrulionGraphLayout.hitTestNode(nodes, state.graphViewport, screenX, screenY)
+        state = state.copy(graphLayoutNodes = nodes, selectedGraphNodeId = hit?.id)
+        return hit
+    }
+
+    fun activateGraphNode(nodeId: String): RpcResponse {
+        if (state.appLocked) return wave2AppLockedResponse("graph.activateNode")
+        val safePath = BrulionWave2PathSafety.normalizeVaultPath(nodeId)
+        if (safePath == null) {
+            val msg = BrulionWave2Errors.formatUnsafeLinkError(nodeId, state.locale)
+            state = state.copy(graphError = msg, statusMessage = msg)
+            return RpcResponse(false, BrulionJson.objectOf("code" to "invalid_path", "message" to msg), msg)
+        }
+        state = state.copy(selectedGraphNodeId = safePath, graphError = "")
+        openPage(safePath)
+        return RpcResponse(true, BrulionJson.objectOf("path" to safePath))
+    }
+
+    // ── Wave 2: Declarative Extension ViewTree Renderer ──────────────────────
+
+    fun updateExtensionViewIdInput(viewId: String) {
+        if (state.appLocked) return
+        state = state.copy(activeExtensionViewId = viewId, extensionViewError = "")
+    }
+
+    fun renderExtensionView(
+        extId: String = state.activeExtensionId,
+        viewId: String = state.activeExtensionViewId,
+    ): RpcResponse {
+        if (state.appLocked) return wave2AppLockedResponse("extensions.sandboxRenderView")
+        val cleanExt = extId.trim()
+        val cleanView = viewId.trim().ifBlank { "overview" }
+        val rep = engine.callRpc(
+            "extensions.sandboxRenderView",
+            BrulionJson.objectOf("extId" to cleanExt, "viewId" to cleanView),
+        )
+        if (!rep.ok) {
+            val code = extractJsonStringField(rep.json, "code")
+                ?: extractJsonStringField(rep.json, "error_code")
+                ?: "error"
+            val msg = BrulionWave2Errors.formatExtensionError(code, humanErrorMessage(rep), state.locale)
+            state = state.copy(
+                activeExtensionId = cleanExt,
+                activeExtensionViewId = cleanView,
+                extensionViewTitle = "",
+                extensionViewNodes = emptyList(),
+                extensionViewInputs = emptyMap(),
+                extensionViewToggles = emptyMap(),
+                extensionViewError = msg,
+                extensionViewStatus = "",
+                statusMessage = msg,
+                hostStatusBanner = HostReplyClassifier.classify("extensions.sandboxRenderView", rep),
+            )
+            return rep
+        }
+        loadExtensionViewTreeJson(rep.json, cleanExt, cleanView)
+        return rep
+    }
+
+    fun loadExtensionViewTreeJson(
+        viewTreeJson: String,
+        extId: String = state.activeExtensionId,
+        viewId: String = state.activeExtensionViewId,
+    ): ExtensionViewTreeDecodeResult {
+        if (state.appLocked) {
+            return ExtensionViewTreeDecodeResult(
+                ok = false,
+                extId = extId,
+                viewId = viewId,
+                errorCode = "app_locked",
+                errorMessage = BrulionMobileI18n.t(state.locale, "common.app_locked"),
+            )
+        }
+        val decoded = BrulionViewTreeDecoder.decode(viewTreeJson, extId, viewId)
+        if (!decoded.ok) {
+            val msg = BrulionWave2Errors.formatExtensionError(decoded.errorCode, decoded.errorMessage, state.locale)
+            state = state.copy(
+                extensionViewTitle = "",
+                extensionViewNodes = emptyList(),
+                extensionViewInputs = emptyMap(),
+                extensionViewToggles = emptyMap(),
+                extensionViewError = msg,
+                extensionViewStatus = "",
+                statusMessage = msg,
+            )
+            return decoded
+        }
+        val inputs = mutableMapOf<String, String>()
+        val toggles = mutableMapOf<String, Boolean>()
+        decoded.flatNodes.forEach { node ->
+            if (node.isInput) inputs[node.id] = node.value
+            if (node.isToggle) toggles[node.id] = node.checked
+        }
+        val statusMsg = "${BrulionMobileI18n.t(state.locale, "ext.view_rendered")}: ${decoded.title} (${decoded.flatNodes.size})"
+        state = state.copy(
+            activeExtensionId = decoded.extId,
+            activeExtensionViewId = decoded.viewId,
+            extensionViewTitle = decoded.title,
+            extensionViewNodes = decoded.flatNodes,
+            extensionViewInputs = inputs,
+            extensionViewToggles = toggles,
+            extensionViewError = "",
+            extensionViewStatus = statusMsg,
+            statusMessage = statusMsg,
+        )
+        return decoded
+    }
+
+    fun invokeExtensionViewAction(
+        extId: String = state.activeExtensionId,
+        commandId: String,
+        args: String = "",
+    ): RpcResponse {
+        if (state.appLocked) return wave2AppLockedResponse("extensions.runCommand")
+        val cleanExt = extId.trim().ifBlank { state.activeExtensionId }
+        val cleanCmd = commandId.trim()
+        if (cleanExt.isBlank() || cleanCmd.isBlank()) {
+            val msg = BrulionMobileI18n.t(state.locale, "ext.err_view_generic")
+            state = state.copy(extensionViewError = msg)
+            return RpcResponse(false, BrulionJson.objectOf("code" to "invalid_params", "message" to msg), msg)
+        }
+        return runExtensionCommand(cleanExt, cleanCmd, args)
+    }
+
+    fun setExtensionViewInput(controlId: String, value: String) {
+        if (state.appLocked || controlId.isBlank()) return
+        state = state.copy(extensionViewInputs = state.extensionViewInputs + (controlId to value))
+    }
+
+    fun toggleExtensionViewControl(controlId: String, checked: Boolean) {
+        if (state.appLocked || controlId.isBlank()) return
+        state = state.copy(extensionViewToggles = state.extensionViewToggles + (controlId to checked))
+    }
+
+    fun activateExtensionViewLink(target: String): RpcResponse {
+        if (state.appLocked) return wave2AppLockedResponse("extension.openLink")
+        if (!BrulionWave2PathSafety.isSafeExtensionLink(target)) {
+            val msg = BrulionWave2Errors.formatExtensionError("view_tree_unsafe_link", target, state.locale)
+            state = state.copy(extensionViewError = msg, statusMessage = msg)
+            return RpcResponse(false, BrulionJson.objectOf("code" to "view_tree_unsafe_link", "message" to msg), msg)
+        }
+        val trimmed = target.trim()
+        if (trimmed.contains(':')) {
+            val msg = "${BrulionMobileI18n.t(state.locale, "ext.link_ready")}: $trimmed"
+            state = state.copy(extensionViewError = "", extensionViewStatus = msg, statusMessage = msg)
+            return RpcResponse(true, BrulionJson.objectOf("url" to trimmed))
+        }
+        val safePath = BrulionWave2PathSafety.normalizeVaultPath(trimmed)
+            ?: return RpcResponse(false, BrulionJson.objectOf("code" to "view_tree_unsafe_link"), "Invalid path")
+        state = state.copy(extensionViewError = "")
+        openPage(safePath)
+        return RpcResponse(true, BrulionJson.objectOf("path" to safePath))
+    }
+
+    // ── Wave 2: Excalidraw-Compatible Vector DrawingBoard ────────────────────
+
+    fun selectVectorDrawingTool(tool: VectorDrawingTool) {
+        if (state.appLocked) return
+        state = state.copy(vectorDrawingDoc = state.vectorDrawingDoc.copy(activeTool = tool), drawingError = "")
+    }
+
+    fun setDrawingStrokeColor(hex: String) {
+        if (state.appLocked || hex.isBlank()) return
+        state = state.copy(vectorDrawingDoc = state.vectorDrawingDoc.copy(strokeColor = hex.trim()))
+    }
+
+    fun setDrawingFillColor(hex: String) {
+        if (state.appLocked || hex.isBlank()) return
+        state = state.copy(vectorDrawingDoc = state.vectorDrawingDoc.copy(fillColor = hex.trim()))
+    }
+
+    fun updateDrawingTextInput(text: String) {
+        if (state.appLocked) return
+        state = state.copy(drawingTextInput = text, drawingError = "")
+    }
+
+    fun updateDrawingImportInput(json: String) {
+        if (state.appLocked) return
+        state = state.copy(drawingImportInput = json, drawingError = "")
+    }
+
+    fun addVectorDrawingStroke(points: List<DrawingPoint>) {
+        if (state.appLocked || points.isEmpty()) return
+        val next = state.vectorDrawingDoc.addFreehandStroke(points)
+        state = state.copy(vectorDrawingDoc = next, drawingSavedNotice = "", drawingError = "")
+    }
+
+    fun addVectorDrawingRect(x: Double, y: Double, width: Double, height: Double) {
+        if (state.appLocked) return
+        state = state.copy(vectorDrawingDoc = state.vectorDrawingDoc.addRect(x, y, width, height), drawingSavedNotice = "", drawingError = "")
+    }
+
+    fun addVectorDrawingEllipse(x: Double, y: Double, width: Double, height: Double) {
+        if (state.appLocked) return
+        state = state.copy(vectorDrawingDoc = state.vectorDrawingDoc.addEllipse(x, y, width, height), drawingSavedNotice = "", drawingError = "")
+    }
+
+    fun addVectorDrawingArrow(x1: Double, y1: Double, x2: Double, y2: Double) {
+        if (state.appLocked) return
+        state = state.copy(vectorDrawingDoc = state.vectorDrawingDoc.addArrow(x1, y1, x2, y2), drawingSavedNotice = "", drawingError = "")
+    }
+
+    fun addVectorDrawingText(x: Double, y: Double, text: String = state.drawingTextInput) {
+        if (state.appLocked || text.isBlank()) return
+        state = state.copy(
+            vectorDrawingDoc = state.vectorDrawingDoc.addText(x, y, text.trim()),
+            drawingTextInput = "",
+            drawingSavedNotice = "",
+            drawingError = "",
+        )
+    }
+
+    fun selectDrawingElementAt(x: Double, y: Double) {
+        if (state.appLocked) return
+        state = state.copy(vectorDrawingDoc = state.vectorDrawingDoc.selectAt(x, y))
+    }
+
+    fun moveSelectedDrawingElement(dx: Double, dy: Double) {
+        if (state.appLocked) return
+        state = state.copy(vectorDrawingDoc = state.vectorDrawingDoc.moveSelected(dx, dy), drawingSavedNotice = "")
+    }
+
+    fun deleteSelectedDrawingElement() {
+        if (state.appLocked) return
+        state = state.copy(vectorDrawingDoc = state.vectorDrawingDoc.deleteSelected(), drawingSavedNotice = "")
+    }
+
+    fun undoVectorDrawing() {
+        if (state.appLocked) return
+        state = state.copy(vectorDrawingDoc = state.vectorDrawingDoc.undo(), drawingSavedNotice = "")
+    }
+
+    fun redoVectorDrawing() {
+        if (state.appLocked) return
+        state = state.copy(vectorDrawingDoc = state.vectorDrawingDoc.redo(), drawingSavedNotice = "")
+    }
+
+    fun clearVectorDrawing() {
+        if (state.appLocked) return
+        state = state.copy(
+            vectorDrawingDoc = state.vectorDrawingDoc.clear(),
+            drawingStrokes = emptyList(),
+            drawingSavedNotice = "",
+            drawingError = "",
+        )
+    }
+
+    fun exportExcalidrawV2(): String {
+        if (state.appLocked) return ""
+        val exported = state.vectorDrawingDoc.serializeExcalidrawJson()
+        val msg = "${BrulionMobileI18n.t(state.locale, "draw.exported_notice")} (${state.vectorDrawingDoc.elements.size})"
+        state = state.copy(drawingExportedNotice = msg, drawingError = "", statusMessage = msg)
+        return exported
+    }
+
+    fun importExcalidraw(rawJson: String = state.drawingImportInput): RpcResponse {
+        if (state.appLocked) return wave2AppLockedResponse("drawing.importExcalidraw")
+        if (rawJson.isBlank()) {
+            val msg = BrulionMobileI18n.t(state.locale, "draw.import_failed")
+            state = state.copy(drawingError = msg)
+            return RpcResponse(false, BrulionJson.objectOf("code" to "empty_json", "message" to msg), msg)
+        }
+        val rep = engine.callRpc("drawing.importExcalidraw", BrulionJson.objectOf("json" to rawJson))
+        if (!rep.ok) {
+            val msg = "${BrulionMobileI18n.t(state.locale, "draw.import_failed")} (${humanErrorMessage(rep)})"
+            state = state.copy(drawingError = msg, statusMessage = msg)
+            return rep
+        }
+        val sourceJson = if (rep.json.isNotBlank() && rep.json.trim() != "{}") rep.json else rawJson
+        val (doc, err) = BrulionDrawingDocumentState.loadFromJson(sourceJson, state.vectorDrawingDoc.backgroundHex)
+        if (doc == null) {
+            val msg = "${BrulionMobileI18n.t(state.locale, "draw.import_failed")} ($err)"
+            state = state.copy(drawingError = msg, statusMessage = msg)
+            return RpcResponse(false, BrulionJson.objectOf("code" to "invalid_drawing", "message" to msg), msg)
+        }
+        val msg = "${BrulionMobileI18n.t(state.locale, "draw.imported_notice")} (${doc.elements.size})"
+        state = state.copy(
+            vectorDrawingDoc = doc.copy(activeTool = state.vectorDrawingDoc.activeTool),
+            drawingImportInput = "",
+            drawingError = "",
+            drawingSavedNotice = msg,
+            statusMessage = msg,
+        )
+        return rep
+    }
+
+    fun saveVectorDrawingToVault(name: String = "Szkic.drawing.json"): RpcResponse {
+        if (state.appLocked) return wave2AppLockedResponse("drawing.save")
+        val safePath = BrulionWave2PathSafety.normalizeVaultPath(name)
+        if (safePath == null) {
+            val msg = BrulionWave2Errors.formatUnsafeLinkError(name, state.locale)
+            state = state.copy(drawingError = msg, drawingSavedNotice = msg)
+            return RpcResponse(false, BrulionJson.objectOf("code" to "invalid_path", "message" to msg), msg)
+        }
+        val doc = state.vectorDrawingDoc
+        val serialized = doc.serializeBrulionDrawingJson()
+        val expectedCount = doc.elements.size.toLong()
+        val rep = engine.callRpc("drawing.save", BrulionJson.objectOf("path" to safePath, "json" to serialized))
+        val okField = extractJsonBooleanField(rep.json, "ok")
+        val errField = extractJsonStringField(rep.json, "error")
+        val reportedCount = extractJsonLongField(rep.json, "element_count")
+        val savedOk = rep.ok &&
+            okField != false &&
+            errField == null &&
+            (reportedCount == null || reportedCount == expectedCount)
+        if (!savedOk) {
+            val msg = "${BrulionMobileI18n.t(state.locale, "draw.save_failed")} (${humanErrorMessage(rep)})"
+            state = state.copy(drawingError = msg, drawingSavedNotice = msg, statusMessage = msg)
+            return if (rep.ok) RpcResponse(false, rep.json, msg) else rep
+        }
+        val savedPath = extractJsonStringField(rep.json, "path") ?: safePath
+        val msg = "${BrulionMobileI18n.t(state.locale, "editor.saved")}: $savedPath ($expectedCount)"
+        state = state.copy(
+            vectorDrawingDoc = doc.copy(isDirty = false),
+            drawingError = "",
+            drawingSavedNotice = msg,
+            statusMessage = msg,
+        )
+        return rep
+    }
+
+    // ── Wave 2: Code Mode Git-Diff Viewer & Host-Wired PTY Panel ─────────────
+
+    fun updateCodeDiffInput(diffText: String) {
+        if (state.appLocked) return
+        state = state.copy(codeDiffInput = diffText, codeDiffError = "")
+    }
+
+    fun loadCodeDiff(unifiedDiff: String = state.codeDiffInput) {
+        if (state.appLocked) return
+        val files = BrulionGitDiffParser.parse(unifiedDiff)
+        if (files.isEmpty()) {
+            state = state.copy(
+                codeDiffFiles = emptyList(),
+                selectedCodeDiffPath = null,
+                codeDiffError = "",
+                codeDiffStatus = BrulionMobileI18n.t(state.locale, "code.diff_empty"),
+            )
+            return
+        }
+        val totalAdd = files.sumOf { it.additions }
+        val totalDel = files.sumOf { it.deletions }
+        state = state.copy(
+            codeDiffFiles = files,
+            selectedCodeDiffPath = files.first().displayPath,
+            codeDiffError = "",
+            codeDiffStatus = "${files.size} (+$totalAdd −$totalDel)",
+        )
+    }
+
+    fun selectCodeDiffFile(path: String?) {
+        if (state.appLocked) return
+        val match = if (path.isNullOrBlank()) {
+            state.codeDiffFiles.firstOrNull()
+        } else {
+            state.codeDiffFiles.firstOrNull { it.displayPath == path }
+        }
+        state = state.copy(selectedCodeDiffPath = match?.displayPath)
+    }
+
+    fun clearCodeDiff() {
+        if (state.appLocked) return
+        state = state.copy(
+            codeDiffInput = "",
+            codeDiffFiles = emptyList(),
+            selectedCodeDiffPath = null,
+            codeDiffError = "",
+            codeDiffStatus = "",
+        )
+    }
+
+    fun updatePtyCommandInput(cmd: String) {
+        if (state.appLocked) return
+        state = state.copy(ptyCommandInput = cmd)
+    }
+
+    fun openPtySession(cols: Int = 80, rows: Int = 24, cwd: String = ""): RpcResponse {
+        if (state.appLocked) return wave2AppLockedResponse("pty.open")
+        val clampedCols = cols.coerceIn(10, 500)
+        val clampedRows = rows.coerceIn(4, 200)
+        val payload = BrulionJson.objectOf(
+            "op" to "pty_open",
+            "cols" to clampedCols,
+            "rows" to clampedRows,
+            "cwd" to cwd,
+        )
+        val rep = engine.hostEffect("host_pty_required", payload)
+        if (!rep.ok) {
+            applyPtyFailure(rep)
+            return rep
+        }
+        val sid = extractJsonStringField(rep.json, "sessionId")
+            ?: extractJsonStringField(rep.json, "session_id")
+            ?: extractJsonStringField(rep.json, "id")
+            ?: ""
+        if (sid.isBlank()) {
+            val err = BrulionWave2Errors.formatPtyError("invalid_pty_response", "Missing sessionId", state.locale)
+            state = state.copy(ptyState = PtySessionState.Error, ptyError = err, ptyStatus = "")
+            return RpcResponse(false, BrulionJson.objectOf("code" to "invalid_pty_response", "message" to err), err)
+        }
+        val msg = "${BrulionMobileI18n.t(state.locale, "pty.opened")} ($clampedCols×$clampedRows)"
+        state = state.copy(
+            ptySessionId = sid,
+            ptyState = PtySessionState.Open,
+            ptyCols = clampedCols,
+            ptyRows = clampedRows,
+            ptyError = "",
+            ptyStatus = msg,
+            statusMessage = msg,
+        )
+        return rep
+    }
+
+    fun sendPtyInput(data: String = state.ptyCommandInput): RpcResponse {
+        if (state.appLocked) return wave2AppLockedResponse("pty.write")
+        if (state.ptyState != PtySessionState.Open || state.ptySessionId.isBlank()) {
+            val msg = BrulionWave2Errors.formatPtyError("pty_not_open", "", state.locale)
+            state = state.copy(ptyError = msg, statusMessage = msg)
+            return RpcResponse(false, BrulionJson.objectOf("code" to "pty_not_open", "message" to msg), msg)
+        }
+        val payload = BrulionJson.objectOf(
+            "op" to "pty_write",
+            "sessionId" to state.ptySessionId,
+            "data" to data,
+        )
+        val rep = engine.hostEffect("host_pty_required", payload)
+        if (!rep.ok) {
+            applyPtyFailure(rep)
+            return rep
+        }
+        val output = extractJsonStringField(rep.json, "output")
+            ?: extractJsonStringField(rep.json, "data")
+            ?: ""
+        val nextLines = if (output.isNotEmpty()) {
+            val seq = (state.ptyLines.lastOrNull()?.seq ?: 0L) + 1L
+            (state.ptyLines + PtyOutputLine(seq, "stdout", output)).takeLast(500)
+        } else {
+            state.ptyLines
+        }
+        state = state.copy(ptyLines = nextLines, ptyCommandInput = "", ptyError = "")
+        return rep
+    }
+
+    fun resizePtySession(cols: Int, rows: Int): RpcResponse {
+        if (state.appLocked) return wave2AppLockedResponse("pty.resize")
+        val clampedCols = cols.coerceIn(10, 500)
+        val clampedRows = rows.coerceIn(4, 200)
+        if (state.ptyState != PtySessionState.Open || state.ptySessionId.isBlank()) {
+            val msg = BrulionWave2Errors.formatPtyError("pty_not_open", "", state.locale)
+            state = state.copy(ptyCols = clampedCols, ptyRows = clampedRows, ptyError = msg)
+            return RpcResponse(false, BrulionJson.objectOf("code" to "pty_not_open", "message" to msg), msg)
+        }
+        val payload = BrulionJson.objectOf(
+            "op" to "pty_resize",
+            "sessionId" to state.ptySessionId,
+            "cols" to clampedCols,
+            "rows" to clampedRows,
+        )
+        val rep = engine.hostEffect("host_pty_required", payload)
+        if (!rep.ok) {
+            applyPtyFailure(rep)
+            return rep
+        }
+        val msg = "${BrulionMobileI18n.t(state.locale, "pty.resized")} ($clampedCols×$clampedRows)"
+        state = state.copy(ptyCols = clampedCols, ptyRows = clampedRows, ptyError = "", ptyStatus = msg)
+        return rep
+    }
+
+    fun closePtySession(): RpcResponse {
+        if (state.appLocked) return wave2AppLockedResponse("pty.close")
+        val sid = state.ptySessionId
+        if (sid.isBlank()) {
+            state = state.copy(ptyState = PtySessionState.Closed, ptyError = "", ptyStatus = BrulionMobileI18n.t(state.locale, "pty.closed"))
+            return RpcResponse(true, BrulionJson.objectOf("closed" to true))
+        }
+        val rep = engine.hostEffect("host_pty_required", BrulionJson.objectOf("op" to "pty_close", "sessionId" to sid))
+        state = state.copy(ptySessionId = "", ptyState = PtySessionState.Closed)
+        if (!rep.ok) {
+            applyPtyFailure(rep)
+            return rep
+        }
+        val msg = BrulionMobileI18n.t(state.locale, "pty.closed")
+        state = state.copy(ptyError = "", ptyStatus = msg, statusMessage = msg)
+        return rep
+    }
+
+    private fun applyPtyFailure(rep: RpcResponse) {
+        val code = extractJsonStringField(rep.json, "code")
+            ?: extractJsonStringField(rep.json, "error_code")
+            ?: "host_pty_required"
+        val isUnavailable = code == "host_pty_required" ||
+            code == "host_process_runtime_required" ||
+            rep.json.contains("host_pty_required") ||
+            rep.json.contains("HostRuntimeRequired")
+        val msg = BrulionWave2Errors.formatPtyError(
+            if (isUnavailable) "host_pty_required" else code,
+            humanErrorMessage(rep),
+            state.locale,
+        )
+        state = state.copy(
+            ptyState = if (isUnavailable) PtySessionState.Unavailable else PtySessionState.Error,
+            ptyError = msg,
+            ptyStatus = "",
+            statusMessage = msg,
+            hostStatusBanner = HostReplyClassifier.classify("pty", rep),
+        )
     }
 
     fun runScanRuntimeCheck() {

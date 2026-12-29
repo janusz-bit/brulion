@@ -126,7 +126,7 @@ internal fun CanonicalDomainDestinationView(
                             actionLabel = BrulionMobileI18n.t(loc, "dest.projects_action"),
                             onAction = { controller.runHostCommand("code_pty_spawn", "{}") },
                         )
-                        ProjectsDomainContent(state = state)
+                        ProjectsDomainContent(controller = controller, state = state)
                     }
                     MobileDestination.Extensions -> ExtensionsDomainContent(controller = controller, state = state)
                     MobileDestination.Extension -> ExtensionDetailContent(controller = controller, state = state)

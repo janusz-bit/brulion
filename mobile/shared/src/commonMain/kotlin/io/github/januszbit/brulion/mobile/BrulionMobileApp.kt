@@ -3380,6 +3380,13 @@ private fun SecondaryDestinationOverview(
                 val linked = state.pages.sortedByDescending { it.linkCount }
                 val totalLinks = linked.sumOf { it.linkCount }
                 item {
+                    InteractiveGraphBoardCard(
+                        controller = controller,
+                        state = state,
+                        onOpenPage = onOpenPage,
+                    )
+                }
+                item {
                     Text(
                         "${BrulionMobileI18n.t(loc, "graph.connections")} (${BrulionMobileI18n.tp(loc, "links", totalLinks)})",
                         color = p.inkMuted,
