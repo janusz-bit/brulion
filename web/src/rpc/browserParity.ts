@@ -1019,8 +1019,9 @@ export async function browserImportTextFiles(
     const cfg = await client.call('vault.getConfig', {});
     newPagesFolder = normalizeImportFolder(cfg.newPagesFolder);
     journalsFolder = normalizeImportFolder(cfg.journalsFolder) || 'journals';
-  } catch {
+  } catch (err) {
     // Minimal or mock transports may not implement `vault.getConfig`.
+    console.warn('[brulion] browserImportTextFiles: vault.getConfig failed; using default folders:', err);
   }
   const destFolder = explicitFolder || newPagesFolder;
   const destFolderKey = normalizeImportKey(destFolder);
@@ -1046,8 +1047,9 @@ export async function browserImportTextFiles(
         encryptedJournalByDate.set(day, page.id);
       }
     }
-  } catch {
+  } catch (err) {
     // Minimal transports may not support `tree.list`; `page.create` guard below still applies.
+    console.warn('[brulion] browserImportTextFiles: tree.list failed; relying on page.create guard:', err);
   }
 
   let importedPages = 0;
