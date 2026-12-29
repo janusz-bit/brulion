@@ -807,58 +807,220 @@ private struct BaseTableResultView: View {
     @ObservedObject var viewModel: BrulionViewModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
+        let rows = viewModel.filteredAndSortedBaseRows
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
                 Text("\(eval.viewName) · \(eval.viewType)")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(viewModel.palette.fg)
+                if viewModel.isBaseDirty {
+                    Text(viewModel.a11y(.basesUnsavedBadge))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(viewModel.palette.warning)
+                        .accessibilityLabel(viewModel.a11y(.basesUnsavedBadge))
+                        .accessibilityIdentifier("bases.dirtyBadge")
+                }
                 Spacer()
-                Text("\(eval.totalMatched) rows")
+                Text("\(rows.count)/\(viewModel.baseEditableRows.count) rows")
                     .font(.caption.monospaced())
                     .foregroundStyle(viewModel.palette.fgMuted)
+                if viewModel.isBaseDirty {
+                    Button(viewModel.a11y(.basesDiscardButton)) {
+                        viewModel.discardBaseEdits()
+                    }
+                    .buttonStyle(.bordered)
+                    .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.basesDiscardButton))
+                    .accessibilityIdentifier("bases.discardButton")
+                }
+                Button(viewModel.a11y(.basesSaveButton)) {
+                    _ = viewModel.saveBaseChanges()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(viewModel.palette.accent)
+                .disabled(!viewModel.isBaseDirty)
+                .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityLabel(viewModel.a11y(.basesSaveButton))
+                .accessibilityValue(viewModel.isBaseDirty ? viewModel.a11y(.pageUnsavedValue) : viewModel.a11y(.pageSavedValue))
+                .accessibilityIdentifier("bases.saveButton")
             }
+
+            if let saveErr = viewModel.baseSaveError {
+                BrulionDomainStatusCard(
+                    icon: "exclamationmark.triangle.fill",
+                    message: saveErr,
+                    isError: true,
+                    palette: viewModel.palette
+                )
+                .accessibilityLabel(saveErr)
+                .accessibilityIdentifier("bases.errorBanner")
+            }
+
             if !eval.notice.isEmpty {
                 Text(eval.notice)
                     .font(.caption)
                     .foregroundStyle(viewModel.palette.warning)
             }
+
+            TextField(
+                viewModel.a11y(.basesFilterField),
+                text: Binding(
+                    get: { viewModel.baseFilterQuery },
+                    set: { viewModel.setBaseFilter($0) }
+                )
+            )
+            .textFieldStyle(.roundedBorder)
+            .accessibilityLabel(viewModel.a11y(.basesFilterField))
+            .accessibilityIdentifier("bases.filterField")
+
             ScrollView([.horizontal, .vertical]) {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 12) {
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
                         ForEach(eval.columns) { col in
-                            Text(col.label)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(viewModel.palette.fgMuted)
-                                .frame(minWidth: 120, alignment: .leading)
+                            let sortState = viewModel.baseSortColumnId == col.id ? viewModel.baseSortDirection : .none
+                            Button {
+                                viewModel.cycleBaseSort(columnId: col.id)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(col.label)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(viewModel.palette.fgMuted)
+                                    if col.isReadOnly {
+                                        Image(systemName: "lock")
+                                            .font(.caption2)
+                                            .foregroundStyle(viewModel.palette.fgFaint)
+                                    }
+                                    sortIcon(for: sortState)
+                                }
+                                .frame(minWidth: 140, minHeight: 28, alignment: .leading)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(col.label), \(sortLabel(for: sortState))")
+                            .accessibilityValue(sortLabel(for: sortState))
+                            .accessibilityIdentifier("bases.sort.\(col.id)")
                         }
+                        Spacer()
+                            .frame(width: 96)
                     }
                     .padding(8)
                     .background(viewModel.palette.bgElevated)
                     .clipShape(RoundedRectangle(cornerRadius: 6))
 
-                    ForEach(eval.rows) { row in
-                        Button {
-                            viewModel.openNote(path: row.path)
-                        } label: {
-                            HStack(spacing: 12) {
+                    if rows.isEmpty {
+                        BrulionDomainStatusCard(
+                            icon: "tablecells",
+                            message: viewModel.a11y(.emptyStateNoItems),
+                            isError: false,
+                            palette: viewModel.palette
+                        )
+                    } else {
+                        ForEach(rows) { row in
+                            HStack(spacing: 10) {
                                 ForEach(eval.columns) { col in
-                                    Text(row.valuesByColumn[col.id] ?? (col.id == "file.name" ? row.title : "—"))
-                                        .font(.subheadline)
-                                        .foregroundStyle(viewModel.palette.fg)
-                                        .lineLimit(1)
-                                        .frame(minWidth: 120, alignment: .leading)
+                                    let cellText = row.valuesByColumn[col.id] ?? (col.id == "file.name" ? row.title : "")
+                                    if col.isReadOnly {
+                                        Text(cellText.isEmpty ? "—" : cellText)
+                                            .font(.subheadline)
+                                            .foregroundStyle(viewModel.palette.fgMuted)
+                                            .lineLimit(1)
+                                            .frame(minWidth: 140, alignment: .leading)
+                                            .accessibilityLabel("\(col.label): \(cellText) (\(viewModel.a11y(.basesReadOnlyBadge)))")
+                                    } else {
+                                        TextField(
+                                            col.label,
+                                            text: Binding(
+                                                get: { row.valuesByColumn[col.id] ?? "" },
+                                                set: { updated in
+                                                    _ = viewModel.updateBaseCell(
+                                                        rowPath: row.path,
+                                                        columnId: col.id,
+                                                        value: updated
+                                                    )
+                                                }
+                                            )
+                                        )
+                                        .textFieldStyle(.roundedBorder)
+                                        .frame(minWidth: 140)
+                                        .accessibilityLabel("\(viewModel.a11y(.basesCellLabel)) \(col.label): \(row.title)")
+                                        .accessibilityValue(cellText)
+                                        .accessibilityIdentifier("bases.cell.\(row.path).\(col.id)")
+                                    }
                                 }
+
+                                HStack(spacing: 4) {
+                                    Button {
+                                        viewModel.openNote(path: row.path)
+                                    } label: {
+                                        Image(systemName: "arrow.up.right.square")
+                                            .frame(minWidth: 36, minHeight: 36)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .accessibilityLabel("\(viewModel.a11y(.openNoteAction)): \(row.title)")
+                                    .accessibilityIdentifier("bases.row.\(row.path)")
+
+                                    Button {
+                                        viewModel.deleteBaseRow(path: row.path)
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .foregroundStyle(viewModel.palette.danger)
+                                            .frame(minWidth: 36, minHeight: 36)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .accessibilityLabel("\(viewModel.a11y(.basesDeleteRowButton)): \(row.title)")
+                                    .accessibilityIdentifier("bases.deleteRow.\(row.path)")
+                                }
+                                .frame(width: 96)
                             }
                             .padding(8)
-                            .background(viewModel.palette.bgPane)
+                            .background(row.isNew ? viewModel.palette.accent.opacity(0.08) : viewModel.palette.bgPane)
                             .clipShape(RoundedRectangle(cornerRadius: 6))
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("\(viewModel.a11y(.openNoteAction)): \(row.title)")
-                        .accessibilityIdentifier("bases.row.\(row.path)")
                     }
                 }
             }
+
+            HStack(spacing: 8) {
+                TextField(viewModel.a11y(.basesNewRowField), text: $viewModel.baseNewRowPath)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled(true)
+                    .onSubmit { _ = viewModel.addBaseRow() }
+                    .accessibilityLabel(viewModel.a11y(.basesNewRowField))
+                    .accessibilityHint(viewModel.a11y(.hintEditorIme))
+                    .accessibilityIdentifier("bases.newRowField")
+                Button(viewModel.a11y(.basesAddRowButton)) {
+                    _ = viewModel.addBaseRow()
+                }
+                .buttonStyle(.bordered)
+                .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityLabel(viewModel.a11y(.basesAddRowButton))
+                .accessibilityIdentifier("bases.addRowButton")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func sortIcon(for direction: BaseSortDirection) -> some View {
+        switch direction {
+        case .asc:
+            Image(systemName: "arrow.up")
+                .font(.caption2)
+                .foregroundStyle(viewModel.palette.accent)
+        case .desc:
+            Image(systemName: "arrow.down")
+                .font(.caption2)
+                .foregroundStyle(viewModel.palette.accent)
+        case .none:
+            Image(systemName: "arrow.up.arrow.down")
+                .font(.caption2)
+                .foregroundStyle(viewModel.palette.fgFaint)
+        }
+    }
+
+    private func sortLabel(for direction: BaseSortDirection) -> String {
+        switch direction {
+        case .asc: return viewModel.a11y(.basesSortAsc)
+        case .desc: return viewModel.a11y(.basesSortDesc)
+        case .none: return viewModel.a11y(.basesSortNone)
         }
     }
 }

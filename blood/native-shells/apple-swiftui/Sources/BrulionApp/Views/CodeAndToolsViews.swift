@@ -531,7 +531,8 @@ struct ExtensionDetailView: View {
     }
 }
 
-/// PDF document viewer (`pdf`) with honest host codec status and page navigation.
+/// PDF document viewer (`pdf`) wired to `brulion_session_host_effect` (`pdf_render_page`)
+/// with strict PNG signature verification, zoom/page controls, and honest fail-closed errors.
 struct PdfViewerView: View {
     @ObservedObject var viewModel: BrulionViewModel
 
@@ -547,7 +548,7 @@ struct PdfViewerView: View {
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
                     .accessibilityLabel(viewModel.a11y(.pdfInspectButton))
                     .accessibilityIdentifier("pdf.inspectButton")
-                Button("Render Page") { viewModel.renderPdfPage() }
+                Button("Render Page") { _ = viewModel.renderPdfPage() }
                     .buttonStyle(.borderedProminent)
                     .tint(viewModel.palette.accent)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
@@ -556,45 +557,119 @@ struct PdfViewerView: View {
             }
 
             HStack(spacing: 10) {
-                TextField("Document path...", text: $viewModel.pdfDocumentPath)
-                    .textFieldStyle(.roundedBorder)
-                    .autocorrectionDisabled(true)
-                    .onSubmit { viewModel.inspectPdf() }
-                    .accessibilityLabel(viewModel.a11y(.pdfPathField))
-                    .accessibilityIdentifier("pdf.pathField")
+                TextField(
+                    "Document path...",
+                    text: Binding(
+                        get: { viewModel.pdfDocumentPath },
+                        set: { viewModel.setPdfDocumentPath($0) }
+                    )
+                )
+                .textFieldStyle(.roundedBorder)
+                .autocorrectionDisabled(true)
+                .onSubmit { viewModel.inspectPdf() }
+                .accessibilityLabel(viewModel.a11y(.pdfPathField))
+                .accessibilityIdentifier("pdf.pathField")
+
                 Button {
-                    if viewModel.pdfPageIndex > 0 {
-                        viewModel.pdfPageIndex -= 1
-                        viewModel.renderPdfPage()
-                    }
+                    _ = viewModel.pdfPrevPage()
                 } label: {
                     Image(systemName: "chevron.left")
                         .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
                 }
+                .disabled(viewModel.pdfPageIndex <= 0)
                 .accessibilityLabel(viewModel.a11y(.pdfPrevPageButton))
                 .accessibilityIdentifier("pdf.prevPageButton")
-                Text("Page \(viewModel.pdfPageIndex + 1)")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(viewModel.palette.fgMuted)
+
+                Text(
+                    viewModel.pdfPageCount > 0
+                        ? "Page \(viewModel.pdfPageIndex + 1)/\(viewModel.pdfPageCount)"
+                        : "Page \(viewModel.pdfPageIndex + 1)"
+                )
+                .font(.caption.monospaced())
+                .foregroundStyle(viewModel.palette.fgMuted)
+
                 Button {
-                    viewModel.pdfPageIndex += 1
-                    viewModel.renderPdfPage()
+                    _ = viewModel.pdfNextPage()
                 } label: {
                     Image(systemName: "chevron.right")
                         .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
                 }
+                .disabled(viewModel.pdfPageCount > 0 && viewModel.pdfPageIndex + 1 >= viewModel.pdfPageCount)
                 .accessibilityLabel(viewModel.a11y(.pdfNextPageButton))
                 .accessibilityIdentifier("pdf.nextPageButton")
             }
 
-            Text("Raster page rendering requires an attached PDF codec runtime (`host_runtime_required` if unattached).")
-                .font(.caption)
-                .foregroundStyle(viewModel.palette.fgMuted)
+            HStack(spacing: 8) {
+                Button {
+                    _ = viewModel.pdfZoomOut()
+                } label: {
+                    Image(systemName: "minus.magnifyingglass")
+                        .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
+                }
+                .buttonStyle(.bordered)
+                .disabled(viewModel.pdfZoomPercent <= 50)
+                .accessibilityLabel(viewModel.a11y(.pdfZoomOutButton))
+                .accessibilityIdentifier("pdf.zoomOutButton")
 
-            ScrollView {
-                if let err = viewModel.pdfError {
-                    BrulionDomainStatusCard(icon: "exclamationmark.triangle", message: err, isError: true, palette: viewModel.palette)
-                } else {
+                Text("\(viewModel.pdfZoomPercent)% · \(viewModel.pdfDpi) DPI")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(viewModel.palette.fgMuted)
+                    .accessibilityLabel("\(viewModel.a11y(.pdfZoomLabel)): \(viewModel.pdfZoomPercent)%")
+                    .accessibilityIdentifier("pdf.zoomLabel")
+
+                Button {
+                    _ = viewModel.pdfZoomIn()
+                } label: {
+                    Image(systemName: "plus.magnifyingglass")
+                        .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
+                }
+                .buttonStyle(.bordered)
+                .disabled(viewModel.pdfZoomPercent >= 300)
+                .accessibilityLabel(viewModel.a11y(.pdfZoomInButton))
+                .accessibilityIdentifier("pdf.zoomInButton")
+                Spacer()
+            }
+
+            ScrollView([.horizontal, .vertical]) {
+                VStack(alignment: .leading, spacing: 12) {
+                    if viewModel.appLocked {
+                        BrulionDomainStatusCard(
+                            icon: "lock.fill",
+                            message: viewModel.a11y(.pdfErrorAppLocked),
+                            isError: false,
+                            palette: viewModel.palette
+                        )
+                        .accessibilityLabel(viewModel.a11y(.pdfErrorAppLocked))
+                        .accessibilityIdentifier("pdf.lockedCard")
+                    } else if let renderErr = viewModel.pdfRenderError {
+                        BrulionDomainStatusCard(
+                            icon: "exclamationmark.triangle.fill",
+                            message: renderErr,
+                            isError: true,
+                            palette: viewModel.palette
+                        )
+                        .accessibilityLabel(renderErr)
+                        .accessibilityIdentifier("pdf.renderError")
+                    } else if let rendered = viewModel.pdfRenderedPage,
+                              let swiftUIImage = BrulionPlatformImage.swiftUIImage(from: rendered.pngData)
+                    {
+                        VStack(alignment: .leading, spacing: 8) {
+                            swiftUIImage
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxWidth: .infinity)
+                                .background(Color.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .accessibilityLabel("\(viewModel.a11y(.pdfRenderedPreview)): \(rendered.path), page \(rendered.page)")
+                                .accessibilityIdentifier("pdf.renderedImage")
+                            Text("\(rendered.path) · p.\(rendered.page) · \(rendered.width)×\(rendered.height) · \(rendered.dpi) DPI · \(rendered.renderer)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(viewModel.palette.fgMuted)
+                        }
+                    } else if let err = viewModel.pdfError {
+                        BrulionDomainStatusCard(icon: "exclamationmark.triangle", message: err, isError: true, palette: viewModel.palette)
+                    }
+
                     VStack(alignment: .leading, spacing: 8) {
                         LabeledContent("Document", value: viewModel.pdfStatus.path.isEmpty ? viewModel.pdfDocumentPath : viewModel.pdfStatus.path)
                         LabeledContent("Page", value: "\(viewModel.pdfPageIndex + 1)")

@@ -1001,6 +1001,67 @@ public struct BaseColumnItem: Identifiable, Sendable, Equatable {
     public let id: String
     public let label: String
     public let isFormula: Bool
+
+    public var isReadOnly: Bool {
+        BrulionBaseYamlHelper.isReadOnlyColumn(id: id, isFormula: isFormula)
+    }
+
+    public init(id: String, label: String, isFormula: Bool) {
+        self.id = id
+        self.label = label
+        self.isFormula = isFormula
+    }
+}
+
+public enum BaseSortDirection: String, CaseIterable, Sendable, Equatable {
+    case none
+    case asc
+    case desc
+
+    public var next: BaseSortDirection {
+        switch self {
+        case .none: return .asc
+        case .asc: return .desc
+        case .desc: return .none
+        }
+    }
+}
+
+public struct BaseCellEdit: Sendable, Equatable {
+    public let expectedValue: String
+    public let newValue: String
+
+    public init(expectedValue: String, newValue: String) {
+        self.expectedValue = expectedValue
+        self.newValue = newValue
+    }
+}
+
+public struct BaseEditableRow: Identifiable, Sendable, Equatable {
+    public let path: String
+    public var title: String
+    public var folder: String
+    public var valuesByColumn: [String: String]
+    public let originalValuesByColumn: [String: String]
+    public let isNew: Bool
+
+    public var id: String { path }
+
+    public init(
+        path: String,
+        title: String,
+        folder: String,
+        valuesByColumn: [String: String],
+        originalValuesByColumn: [String: String],
+        isNew: Bool
+    ) {
+        self.path = path
+        self.title = title
+        self.folder = folder
+        self.valuesByColumn = valuesByColumn
+        self.originalValuesByColumn = originalValuesByColumn
+        self.isNew = isNew
+    }
 }
 
 public struct BaseRowItem: Identifiable, Sendable, Equatable {
@@ -1021,6 +1082,29 @@ public struct BaseEvaluationData: Sendable, Equatable {
     public let limited: Bool
     public let columns: [BaseColumnItem]
     public let rows: [BaseRowItem]
+    public let yamlHash: String?
+
+    public init(
+        path: String,
+        viewName: String,
+        viewType: String,
+        notice: String,
+        totalMatched: Int,
+        limited: Bool,
+        columns: [BaseColumnItem],
+        rows: [BaseRowItem],
+        yamlHash: String? = nil
+    ) {
+        self.path = path
+        self.viewName = viewName
+        self.viewType = viewType
+        self.notice = notice
+        self.totalMatched = totalMatched
+        self.limited = limited
+        self.columns = columns
+        self.rows = rows
+        self.yamlHash = yamlHash
+    }
 
     public static func decode(path: String, from rawJson: String) -> BrulionDecodedPayload<BaseEvaluationData> {
         let trimmed = rawJson.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1033,6 +1117,7 @@ public struct BaseEvaluationData: Sendable, Equatable {
         let notice = BrulionJsonCodec.stringValue(obj, keys: ["notice"])
         let totalMatched = BrulionJsonCodec.intValue(obj, keys: ["total_matched", "totalMatched"])
         let limited = BrulionJsonCodec.boolValue(obj, keys: ["limited"]) ?? false
+        let yamlHash = BrulionJsonCodec.optionalString(obj, keys: ["hash", "base_hash", "source_hash"])
 
         let rawCols = obj["columns"] as? [Any] ?? []
         let columns: [BaseColumnItem] = rawCols.compactMap { elem in
@@ -1073,7 +1158,8 @@ public struct BaseEvaluationData: Sendable, Equatable {
                 totalMatched: max(totalMatched, rows.count),
                 limited: limited,
                 columns: columns,
-                rows: rows
+                rows: rows,
+                yamlHash: yamlHash
             )
         )
     }
@@ -1515,6 +1601,37 @@ public struct PdfStatusSummary: Sendable, Equatable {
             statusMessage: err.isEmpty ? "Metadata ready" : err,
             isBoundaryBlocked: !err.isEmpty
         )
+    }
+}
+
+public struct PdfRenderedPage: Sendable, Equatable {
+    public let path: String
+    public let page: Int
+    public let dpi: Int
+    public let width: Int
+    public let height: Int
+    public let renderer: String
+    public let byteLen: Int
+    public let pngData: Data
+
+    public init(
+        path: String,
+        page: Int,
+        dpi: Int,
+        width: Int,
+        height: Int,
+        renderer: String,
+        byteLen: Int,
+        pngData: Data
+    ) {
+        self.path = path
+        self.page = page
+        self.dpi = dpi
+        self.width = width
+        self.height = height
+        self.renderer = renderer
+        self.byteLen = byteLen
+        self.pngData = pngData
     }
 }
 
