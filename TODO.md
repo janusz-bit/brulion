@@ -143,24 +143,11 @@ next round runs on the new `origin/main` until one finds 0 bugs.
       `web/src/views/AgentsView.tsx`; a start that fails puts the text back).
     - Forms (#1063): what is typed in a form of the calendar or the habits, in the title of a quick capture
       or in another dialog that asks before it closes (`useDiscardConfirm`) is not asked about at a quit.
-    - Start (read in the code, #1063): the start view closes although `openVault` answered `false`
-      (`web/src/views/StartView.tsx`), so the app shows the notebook that was open before.
     - Tests (#1063): seed 62 of the random walk in `web/src/shell/UnsavedWorkProtection.test.tsx` (1–20
       are run) fails on `main`, too; why is not known yet.
-    - Image viewer (seen in the desktop app, #1063): after the app was locked and unlocked over it, Escape and
-      the arrows do nothing until it is clicked: it hears keys on its own element alone (`ImageLightbox` in
-      `web/src/shell/OfmBlocks.tsx`, no `useOverlay`), and the lock gives the focus back to nothing.
-    - Media player (read in the code, #1063): where the engine has no full screen for elements
-      (`document.fullscreenEnabled` is false, Safari on an iPhone) the button "Full screen" does nothing
-      (`toggleNativeFullscreen` in `web/src/shell/MediaFullscreen.tsx`): it should not be there.
-    - Messages (#1063): a message closed with its button by the keyboard, or going by itself while the button
-      has the focus, leaves the focus nowhere (`ToastStack.tsx`): it should go back where it came from.
     - Messages (seen in the pictures of #1067): on a phone a long message with a button is squeezed into a
       column of about 130 px beside it, up to ten lines in a capsule that looks like a blot (`.b-toast` in
       `web/src/styles/app.css`): below 600 px the button belongs under the text, and the corners of a card.
-    - Desktop tests: `agents-changes-reload.test.mjs` and `agents-thread-composer-acp.test.mjs` fail on a computer with a real `claude` on the `PATH`; they should bring a `PATH` of their own.
-      `unsaved-work-question.test.mjs` presses Escape after the title is typed without waiting until it
-      is saved.
   - **Acceptance criteria:** the point taken no longer happens, and its line here goes.
   - **Test plan:** for each point a test that fails before, in the suite of its own area.
 
@@ -335,10 +322,11 @@ docs, and grandfathered UI ratchet items — now creates measurable CI, rebase, 
   * No "everything a plugin" rewrite (`Extensions as modules`, Stage 3), no weakening of
     `#![forbid(unsafe_code)]`, `cargo-deny`, or the existing UI/IPC ratchets.
 
-- [ ] **P2: UI stability — burn down the 36 hand-written `role="dialog"` sites and 104 raw `z-index` literals**
-  - **Scope:** `web/src/components/usageRatchet.baseline.json` (36 `dialogs` across 30 files, led by `CodeModals.tsx`, `SlashMenu.tsx`, `InkControls.tsx`, `MobileChrome.tsx`), `web/src/styles/scaleRatchet.baseline.json` (104 `zIndex` values across 23 stylesheets, led by `app.css`, `rich-blocks-views.css`, `ai-speech-media.css`, `views-polish.css`, `editor-outliner.css`, `AgentsView.css`, `views-parity-m10a.css`), and shared `Modal` / `Popover` / `Menu` primitives.
-  - **Problem:** Live QA rounds keep uncovering broken `Esc`/Android Back handling, lost focus return, and scrollbars or popovers stacking over overlays — directly traced to the 36 non-`Modal` dialogs and 104 hard-coded `z-index` values grandfathered into the ratchets.
-  - **Acceptance criteria:** every real dialog uses `Modal` (and popovers/drawers use `Popover` or `useOverlay` + `useAndroidBackHandler` + `useFocusReturn`), driving `usageRatchet.baseline.json` `dialogs` to `0` (or only documented non-modal drawer exceptions); every stylesheet uses `--brulion-z-*` stacking tokens so `scaleRatchet.baseline.json` reaches `zIndex: 0`; no visual or stacking regressions in Nocny 2 or Papier 2 at desktop and phone widths.
+- [ ] **P2: UI stability — burn down the 36 hand-written `role="dialog"` sites** *(Wave A raw `z-index` tokens completed in #1198)*
+  - **Scope:** `web/src/components/usageRatchet.baseline.json` (36 `dialogs` across 30 files, led by `CodeModals.tsx`, `SlashMenu.tsx`, `InkControls.tsx`, `MobileChrome.tsx`) and shared `Modal` / `Popover` / `Menu` primitives.
+  - **Done (#1198):** Replaced all 103 remaining raw `z-index` literals across 23 stylesheets with canonical `--brulion-z-*` stacking tokens (`scaleRatchet.baseline.json` `zIndex` total = `0`, pinned by `scaleRatchet.test.ts`).
+  - **Problem:** Live QA rounds keep uncovering broken `Esc`/Android Back handling and lost focus return — directly traced to the 36 non-`Modal` dialogs grandfathered into `usageRatchet.baseline.json`.
+  - **Acceptance criteria:** every real dialog uses `Modal` (and popovers/drawers use `Popover` or `useOverlay` + `useAndroidBackHandler` + `useFocusReturn`), driving `usageRatchet.baseline.json` `dialogs` to `0` (or only documented non-modal drawer exceptions); no visual or stacking regressions in Nocny 2 or Papier 2 at desktop and phone widths.
   - **Test plan:** `npm --prefix web run check` (`usageRatchet.test.ts`, `scaleRatchet.test.ts`, `tokenHygiene.test.ts`, `ResponsiveAndA11y.test.tsx`), `tests/scripts/tst_design_tokens.py`, `scripts/desktop-test.sh` (`layoutHealth`), and before/after desktop + 412×915 screenshots for migrated dialogs.
 
 - [ ] **P3: frontend — split `web/src/store/appStore.ts` (10,689 lines) into domain Zustand slices**
@@ -408,12 +396,8 @@ deterministic, declarative UI flow validation layer over Brulion's real in-memor
     `docs/THREAT_MODEL.md`.
   * Concurrency (`--workers` / `BRULION_WEB_WORKERS`) defaults conservatively on constrained hosts
     (3.7 GB RAM Raspberry Pi 4) and scales up on multi-core CI runners.
-
-- [ ] **P2: UI flow testing (F0) — reuse a persistent `Control` socket in `scripts/app-control-scenes.mjs` and parallelize `tests/web/wasm-app.e2e.mjs`**
-  - **Scope:** `scripts/app-control-scenes.mjs`, `tests/scripts/tst_app_control_scenes.mjs`, `tests/web/wasm-app.config.mjs`, `tests/web/wasm-app.e2e.mjs` (6,108 lines), `.github/workflows/web-e2e.yml`, `docs/UI-FLOW-SPEC.md`.
-  - **Problem:** (1) `scripts/app-control-scenes.mjs` spawns `bash scripts/app-control.sh cli …` (`spawnSync`) for every single scene step instead of reusing one persistent `Control` socket (`tests/desktop/lib/control.mjs`), adding per-step process startup overhead. (2) `tests/web/wasm-app.config.mjs` pins `workers: 1, fullyParallel: false` over a single 6,108-line `wasm-app.e2e.mjs` file, serializing all Desktop and Mobile Chromium E2E checks.
-  - **Acceptance criteria:** `scripts/app-control-scenes.mjs` connects once per launched instance through `Control` (keeping identical CLI arguments, PNG labels, `manifest.json`, and `diff` outputs); `tests/web/wasm-app.e2e.mjs` is split into independent spec modules running with configurable parallel workers (`BRULION_WEB_WORKERS`, safe low default locally, parallel in `.github/workflows/web-e2e.yml`), with zero shared mutable state between workers and a measurable wall-clock speedup recorded in the PR.
-  - **Test plan:** `node --test tests/scripts/tst_app_control_scenes.mjs`, `python3 tests/scripts/tst_ci_coverage.py`, `scripts/web-test.sh` (verify every test passes under both `--workers=1` and `--workers=4`), and a live `scripts/app-control.sh scenes scripts/app-control-scenes/core.json` run.
+* **Done (#1197):** F0 — persistent `Control` socket in `scripts/app-control-scenes.mjs` and
+  9-file parallel `tests/web/wasm-app*.e2e.mjs` (`BRULION_WEB_WORKERS`, 3.80× speedup).
 
 - [ ] **P2: UI flow testing (F1) — add opt-in fixed clock, in-place `resetForFlow`, motion suppression, and canonical `VaultSnapshot` fixtures for `brulion-wasm`**
   - **Scope:** `src-wasm/src/{lib,bridge,clock}.rs`, `web/src/rpc/{transports/wasm,wasmLoader,wasmPersistence}.ts`, `web/src/store/appStore.ts`, `web/src/shell/{jsErrorLog,qaCoverage}.ts`, new fixture builder module under `tests/web/lib/` reusing `tests/android/lib/qa-vault.mjs` (`buildQaVaultSpec(fixedNow)`).
@@ -575,13 +559,7 @@ Requested and chosen by the owner on 2026-12-27 (`docs/DECISIONS.md`, `docs/NATI
 
 #### Native Blood UI Live QA (`v0.58.0`, `3d943e61a`, 2026-12-28 — Linux GTK4 & Android Compose)
 
-Reproduced live against the published `v0.58.0` release artifacts (`brulion-native-0.58.0-linux-x86_64.{tar.gz,deb}`, `brulion-native-0.58.0-android-arm64-v8a.apk`) and live `openDisk` JVM/JNI runs (`libbrulion_mobile_jni.so` + shipped `libbrulion_blood.so` + `libbrulion_platform_ffi.so`). Line numbers are those of `3d943e61a`.
-
-- [ ] **P2: Linux GTK4 — missing symbolic icons render red placeholder icons across Adwaita and KDE/Breeze desktops**
-  - **Scope:** `blood/native-shells/linux-gtk4/src/brulion_gtk_controller.c:78-310`, `blood/native-shells/linux-gtk4/src/brulion_gtk_shell.c:909`.
-  - **Problem:** Six icon names (`application-pdf-symbolic`, `emblem-synchronizing-symbolic`, `globe-symbolic`, `office-calendar-symbolic`, `tag-symbolic`, `utilities-system-monitor-symbolic`) do not exist in `adwaita-icon-theme`, and additional icons (`view-paged-symbolic`, `sidebar-show-right-symbolic`, `application-x-addon-symbolic`, `web-browser-symbolic`) render as red missing-icon placeholders under KDE Plasma/Breeze.
-  - **Acceptance criteria:** All rail, header, and settings icons bundle their own symbolic SVGs (or resolve strictly from verified icon names) with zero missing-icon placeholders on both GNOME/Adwaita and KDE/Breeze.
-  - **Test plan:** Unit/GUI test checking `gtk_icon_theme_has_icon` for every destination, aux view, settings section, and header button against the app's bundled icon search path.
+Reproduced live against the published `v0.58.0` release artifacts (`brulion-native-0.58.0-linux-x86_64.{tar.gz,deb}`, `brulion-native-0.58.0-android-arm64-v8a.apk`) and live `openDisk` JVM/JNI runs (`libbrulion_mobile_jni.so` + shipped `libbrulion_blood.so` + `libbrulion_platform_ffi.so`). Line numbers are those of `3d943e61a`. Merged so far: `#1184`, `#1186`, `#1194`.
 
 - [ ] **P3: Linux GTK4 — `tasks.add` hardcodes `pageId: "Welcome.md"` and `on_tree_row_activated` truncates notes larger than 8192 bytes**
   - **Scope:** `blood/native-shells/linux-gtk4/src/views/views_notes.c:180`, `blood/native-shells/linux-gtk4/src/brulion_gtk_shell.c:167-170`.
