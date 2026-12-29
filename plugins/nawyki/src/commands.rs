@@ -46,6 +46,7 @@ fn parse_days_arg(v: Option<&Value>) -> i64 {
 fn habit_json(
     lang: &str,
     nb: &NotebookCache,
+    idx: usize,
     h: &Habit,
     today: i64,
     days: i64,
@@ -69,7 +70,7 @@ fn habit_json(
         return Ok(Value::Object(o));
     };
 
-    let m = nb.marks_of(h);
+    let m = nb.marks_of(idx);
     let st = stats_of(h, m, today, week_start);
     o.insert("scheduleText".into(), json!(format_schedule_in(s, lang)?));
     o.insert("start".into(), json!(date_of(st.start)));
@@ -147,15 +148,10 @@ pub fn cmd_list(nb: &NotebookCache, ctx: &Value) -> ApiResult<Value> {
     let days = parse_days_arg(args.get("days"));
     let week_start = brulion::week_start()?;
     let mut list = Vec::with_capacity(nb.habits.len());
-    for h in &nb.habits {
-        list.push(habit_json(lang, nb, h, today, days, week_start)?);
+    for (idx, h) in nb.habits.iter().enumerate() {
+        list.push(habit_json(lang, nb, idx, h, today, days, week_start)?);
     }
-    let undefined_raw: Vec<String> = nb
-        .marks
-        .keys()
-        .filter(|k| !nb.by_key.contains_key(*k))
-        .cloned()
-        .collect();
+    let undefined_raw: Vec<String> = nb.undefined.iter().cloned().collect();
     let undefined = brulion::sorted(&undefined_raw)?;
     let mut o = Map::new();
     o.insert("date".into(), json!(date_of(today)));
@@ -183,8 +179,7 @@ pub fn cmd_set(lower: &mut LowerCache, nb: &Habits, ctx: &Value) -> ApiResult<Va
 
     let raw = args.get("name").and_then(Value::as_str).unwrap_or("");
     let name = simplify(raw);
-    let key = lower.key_of(&brulion::plain(raw)?)?;
-    let Some(h) = nb.habit_by_key(&key) else {
+    let Some(idx) = nb.find_habit(lower, raw)? else {
         let names: Vec<&str> = nb
             .habits
             .iter()
@@ -198,6 +193,7 @@ pub fn cmd_set(lower: &mut LowerCache, nb: &Habits, ctx: &Value) -> ApiResult<Va
             "habits": names,
         }));
     };
+    let h = &nb.habits[idx];
 
     let date_val = args.get("date");
     let date = match date_val {
@@ -218,7 +214,16 @@ pub fn cmd_set(lower: &mut LowerCache, nb: &Habits, ctx: &Value) -> ApiResult<Va
         }));
     }
 
-    let Some(res) = set_check(lower, &h.name, h.is_page, &date, state)? else {
+    let Some(res) = set_check(
+        lower,
+        Some(nb),
+        Some(idx),
+        &h.write_name,
+        h.is_page,
+        &date,
+        state,
+    )?
+    else {
         return Ok(json!({
             "error": "bad_name",
             "message": t.bad_name,
@@ -257,24 +262,34 @@ pub fn cmd_tick(lower: &mut LowerCache, nb: &Habits) -> ApiResult<Value> {
         return Ok(json!(t.no_habits));
     }
     // What was done on other days takes nothing off the list: only today is read.
-    let marks = marks_on(lower, &brulion::today()?)?;
-    let open: Vec<&Habit> = nb
+    let marks = marks_on(lower, nb, &brulion::today()?)?;
+    let open: Vec<(usize, &Habit)> = nb
         .habits
         .iter()
-        .filter(|h| h.valid() && marks.get(&h.key) != Some(&Mark::Done))
+        .enumerate()
+        .filter(|(idx, h)| h.valid() && marks.get(idx) != Some(&Mark::Done))
         .collect();
     if open.is_empty() {
         return Ok(json!(t.all_done));
     }
-    let names: Vec<String> = open.iter().map(|h| h.name.clone()).collect();
+    let names: Vec<String> = open.iter().map(|(_, h)| h.name.clone()).collect();
     let Some(chosen) = brulion::choose(t.which_habit, &names)? else {
         return Ok(Value::Null);
     };
-    let Some(h) = open.iter().find(|h| h.name == chosen) else {
+    let Some(&(idx, h)) = open.iter().find(|(_, h)| h.name == chosen) else {
         return Ok(Value::Null);
     };
     let date = brulion::today()?;
-    let Some(res) = set_check(lower, &h.name, h.is_page, &date, Mark::Done)? else {
+    let Some(res) = set_check(
+        lower,
+        Some(nb),
+        Some(idx),
+        &h.write_name,
+        h.is_page,
+        &date,
+        Mark::Done,
+    )?
+    else {
         return Ok(json!({ "message": t.not_saved, "tone": "error" }));
     };
     if !res.changed {
@@ -320,12 +335,13 @@ pub fn cmd_add(
         name = value_as_display_str(answer.get("name"));
         schedule = value_as_display_str(answer.get("schedule"));
         let clean = brulion::plain(&name)?;
+        let tags = lower.non_check_tags_in(&name)?;
         let mut words = simplify(&schedule);
         let nb = refresh_notebook(lower)?;
 
         if clean.is_empty() {
             why = Some(t.no_name);
-        } else if nb.by_key.contains_key(&lower.key_of(&clean)?) {
+        } else if nb.has_identity(&lower.key_of(&clean)?, &tags) {
             why = Some(t.taken);
         } else if !words.is_empty() && parse_schedule(&words)?.is_none() {
             why = Some(t.schedule_not_understood);
@@ -364,7 +380,12 @@ pub fn cmd_add(
             if words.is_empty() {
                 words = w.every_day.to_string();
             }
-            brulion::append_to_page(&page, &format!("- {clean}\n  habit:: {words}"))?;
+            let written_name = if tags.is_empty() {
+                clean
+            } else {
+                simplify(&name)
+            };
+            brulion::append_to_page(&page, &format!("- {written_name}\n  habit:: {words}"))?;
             return Ok(json!({
                 "message": fmt_str(t.added, &title2),
                 "tone": "success",

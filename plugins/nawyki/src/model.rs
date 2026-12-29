@@ -1,6 +1,6 @@
 //! Core domain types (Habit, Mark, Marks, Check, Stats, DayState) and streak/grid statistics.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::i18n::UnitForms;
 use crate::schedule::{Period, Schedule, ScheduleKind, block_of, is_scheduled};
@@ -129,8 +129,14 @@ impl DayState {
 
 #[derive(Debug, Clone)]
 pub struct Habit {
+    /// Displayed name (plain when unique by `key`, else full name with tags e.g. `Leki #rano`).
     pub name: String,
+    /// Full name written into check lines (with tags intact, or page title for page habits).
+    pub write_name: String,
+    /// Folded plain key (without tags, links as labels; kept for JSON `key` compatibility).
     pub key: String,
+    /// Lower-cased non-check tags (excluding `nawyk` and `habit`).
+    pub tags: BTreeSet<String>,
     pub schedule_text: String,
     pub schedule: Option<Schedule>,
     pub start: Option<i64>,
@@ -171,6 +177,7 @@ impl Marks {
 pub struct Check {
     pub reference: String,
     pub key: String,
+    pub tags: BTreeSet<String>,
     pub mark: Mark,
     pub path: String,
     /// 1-based line number from `brulion.blocks`.
@@ -447,7 +454,9 @@ mod tests {
     fn habit(name: &str, schedule: Option<Schedule>, start: Option<i64>) -> Habit {
         Habit {
             name: name.to_string(),
+            write_name: name.to_string(),
             key: name.to_lowercase(),
+            tags: BTreeSet::new(),
             schedule_text: String::new(),
             schedule,
             start,
