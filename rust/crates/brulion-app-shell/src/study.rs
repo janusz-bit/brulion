@@ -37,7 +37,6 @@ use brulion_qt::simplified;
 use brulion_qtjson::{JsonString, Value as QtJsonValue};
 use brulion_text::{Eol, Line, fnv1a64_hex, fold_key, join_lines, split_lines};
 use brulion_util::paths;
-use brulion_util::unicode::is_mark;
 use brulion_vault::config::{FlashcardsConfig, normalize_flashcard_tags};
 use brulion_vault::{ChangeSource, Vault, VaultFs, WriteOutcome};
 use jiff::civil::DateTime;
@@ -3285,33 +3284,10 @@ fn skip_frontmatter(lines: &[&str]) -> usize {
     0
 }
 
-/// A line that reads as `key:: value` to a person: letters of any language, unlike the ASCII keys
-/// of `docs/SYNTAX.md` §4, so that a `powód::` hides no property around it and names no habit.
-fn is_property_line_syntax(trimmed: &str) -> bool {
-    let Some((key, _)) = trimmed.split_once("::") else {
-        return false;
-    };
-    !key.is_empty()
-        && key
-            .chars()
-            .all(|c| c.is_alphanumeric() || is_mark(c) || c == '-' || c == '_')
-}
-
 /// Whether the line gives the property `key`, in letters of either case.
 fn is_property_line_of(trimmed: &str, key: &str) -> bool {
     let name = trimmed.split_once("::").map(|(name, _)| name);
     name.is_some_and(|name| name.eq_ignore_ascii_case(key))
-}
-
-fn strip_bullet_prefix(trimmed: &str) -> &str {
-    if let Some(rest) = trimmed
-        .strip_prefix("- ")
-        .or_else(|| trimmed.strip_prefix("* "))
-    {
-        rest
-    } else {
-        trimmed
-    }
 }
 
 fn leading_indent_width(line: &str) -> usize {
@@ -4723,14 +4699,21 @@ pub fn create_habit(
         // No note defines the name: the first definition written is this habit's, also when a habit
         // of the same name was made without one. A hidden one may be in a note that is not here
         // yet: it stays hidden from a habit that writes none.
+        // If an active definition is already shown under this plain name (e.g. `- Bieg #zdrowie`
+        // or `- [[Bieg]]`), recognize it instead of appending a duplicate block.
         (None, _) => {
             let mut others = store.habits[..habit_idx].iter();
             let is_free = !store.deleted_ids.contains(&hidden_name(&key))
                 && !others.any(|h| fold_key(&h.name) == key);
-            if params.write_to_markdown || is_free {
+            let already_defined_as_shown = defined.iter().any(|d| {
+                !store.is_held_back(d)
+                    && fold_key(&d.shown_name) == key
+                    && store.follower(&d.habit.id, &d.key).is_some()
+            });
+            if (params.write_to_markdown && !already_defined_as_shown) || is_free {
                 store.follow(habit_idx, &defined_id, &key);
             }
-            if params.write_to_markdown {
+            if params.write_to_markdown && !already_defined_as_shown {
                 to_write = Some(DefinitionWrite::Append);
             }
         }
@@ -7608,205 +7591,230 @@ fn without_block_id<'a>(line: &'a str, block_id: &str) -> &'a str {
     }
 }
 
+/// Replaces byte ranges of `comments` overlapping `[line_start, line_start + line.len())` with
+/// ASCII spaces while preserving valid UTF-8 boundaries.
+fn mask_line_comments(line: &str, line_start: usize, comments: &[(usize, usize)]) -> String {
+    let line_end = line_start + line.len();
+    if !comments
+        .iter()
+        .any(|&(from, to)| from < line_end && line_start < to)
+    {
+        return line.to_string();
+    }
+    let mut out = String::with_capacity(line.len());
+    for (idx, ch) in line.char_indices() {
+        let pos = line_start + idx;
+        if comments.iter().any(|&(from, to)| from <= pos && pos < to) {
+            out.push(' ');
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn strip_quote_prefix(s: &str) -> &str {
+    let mut rest = s.trim_start();
+    while let Some(after) = rest.strip_prefix('>') {
+        rest = after.trim_start();
+    }
+    rest
+}
+
+fn parse_start_value(value: &Value) -> Option<String> {
+    let written = match value {
+        Value::StringList(items) => items.join(", "),
+        other => other.to_qstring(),
+    };
+    let written = written.trim();
+    let day = written
+        .strip_prefix("[[")
+        .and_then(|s| s.strip_suffix("]]"));
+    parse_iso_date(day.unwrap_or(written).trim()).map(iso_date)
+}
+
 /// Scans `body` (the text of the note `path`, without any leading UTF-8 BOM) for block and
-/// leading-property `habit::` / `nawyk::` definitions in document order, skipping YAML frontmatter
-/// and fenced code blocks.
+/// leading-property `habit::` / `nawyk::` definitions using `brulion_markdown::parse_note`,
+/// matching `brulion-cli habit list` / `plugins/nawyki` semantics.
 fn scan_markdown_habit_defs(
     path: &str,
     body: &str,
     page_title: &str,
     dialect: &DialectConfig,
 ) -> Vec<MarkdownHabitDef> {
+    if !contains_ascii_ci(body, "habit::") && !contains_ascii_ci(body, "nawyk::") {
+        return Vec::new();
+    }
     let split = split_lines(body);
     let lines: Vec<&str> = split.iter().map(|line| line.text).collect();
-    // Few notes define a habit: only those are parsed.
-    let mut parsed = None;
     let fm_end = skip_frontmatter(&lines);
-    let mut i = fm_end;
-    // The text above a property, and its line.
-    let mut prev_label: Option<(usize, String)> = None;
-    // The proper definition of each block, in `out`: the last one counts.
-    let mut proper_in = HashMap::new();
+    let note = parse_note(path, body, dialect, &TimeZone::UTC);
+    let mut comments = doc_comment_ranges(body, &split);
+    comments.extend(html_comment_ranges(body));
+    let math_spans = find_math_spans(body);
+
+    let own_block_of = |line: usize| {
+        note.blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.line <= line && line <= b.own_end_line)
+            .max_by_key(|(_, b)| b.line)
+            .map(|(at, _)| at)
+    };
+
     let mut out: Vec<MarkdownHabitDef> = Vec::new();
-
-    while i < lines.len() {
-        if let Some(open) = fence_open(lines[i]) {
-            prev_label = None;
-            i += 1;
-            while i < lines.len() && !is_fence_close(lines[i], &open) {
-                i += 1;
-            }
-            i += 1;
+    for (block_idx, block) in note.blocks.iter().enumerate() {
+        if block.kind == BlockKind::Frontmatter && block.line < fm_end {
             continue;
         }
-        let trimmed = lines[i].trim();
-        if trimmed.is_empty() {
-            prev_label = None;
-            i += 1;
+        let (prop_key, prop_val) = if let Some(v) = block.properties.get("habit") {
+            ("habit", v)
+        } else if let Some(v) = block.properties.get("nawyk") {
+            ("nawyk", v)
+        } else {
             continue;
-        }
+        };
 
-        // `habit::` in backticks is text about habits, never a definition of one.
-        let property = extract_habit_property(trimmed)
-            .filter(|_| extract_habit_property(&mask_inline_code(trimmed)).is_some());
-        if let Some((prefix, written)) = property {
-            let has_own_name = !prefix.is_empty();
-            let is_page = !has_own_name && prev_label.is_none();
-            let raw_name = if has_own_name {
-                prefix
-            } else if let Some((_, prev)) = &prev_label {
-                prev.clone()
-            } else {
-                page_title.to_string()
+        let is_page = block.kind == BlockKind::Frontmatter;
+        let (name, shown_name) = if is_page {
+            let name = page_title
+                .split_ascii_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            (name.clone(), name)
+        } else {
+            let raw_text: &str = match &block.task {
+                Some(task) => &task.text,
+                None => &block.text,
             };
-            let name = raw_name.trim().to_string();
-            let key = fold_key(&name);
+            let first_line = raw_text.lines().next().unwrap_or_default().trim();
+            let shown_name = plain_words(first_line);
+            if shown_name.is_empty() {
+                continue;
+            }
+            (first_line.to_string(), shown_name)
+        };
+        let key = fold_key(&name);
+        if key.is_empty() {
+            continue;
+        }
 
-            let (blocks, comments) = parsed.get_or_insert_with(|| {
-                let note = parse_note(path, body, dialect, &TimeZone::UTC);
-                let mut comments = doc_comment_ranges(body, &split);
-                comments.extend(html_comment_ranges(body));
-                (note.blocks, comments)
+        let block_id = block.id.as_str();
+        let mut in_fence = None;
+        let mut habit_match: Option<(usize, String)> = None;
+        let mut start_lines: Vec<usize> = Vec::new();
+
+        for (line_idx, split_line) in split
+            .iter()
+            .enumerate()
+            .take(block.own_end_line.saturating_add(1))
+            .skip(block.line)
+        {
+            if own_block_of(line_idx) != Some(block_idx) {
+                continue;
+            }
+            let raw_line = split_line.text;
+            let fence_text = strip_quote_prefix(raw_line);
+            if let Some(open) = in_fence.as_ref() {
+                if is_fence_close(fence_text, open) {
+                    in_fence = None;
+                }
+                continue;
+            }
+            if let Some(open) = fence_open(fence_text) {
+                in_fence = Some(open);
+                continue;
+            }
+            let line_start = split_line.start;
+            let line_end = line_start + raw_line.len();
+            if math_spans
+                .iter()
+                .any(|span| span.from <= line_start && line_end <= span.to)
+            {
+                continue;
+            }
+            let uncommented = mask_line_comments(raw_line, line_start, &comments);
+            let at_an_end = line_idx == block.line || line_idx == block.own_end_line;
+            let id_for_line = if at_an_end { block_id } else { "" };
+            let without_id = without_block_id(&uncommented, id_for_line);
+            let trimmed = strip_quote_prefix(without_id).trim();
+            if is_property_line_of(trimmed, prop_key) {
+                let val = trimmed
+                    .split_once("::")
+                    .map(|(_, v)| v.trim())
+                    .unwrap_or("");
+                // `brulion-markdown` preserves inline comments in `block.properties` values, so
+                // compare against the raw (comment-intact) value too while keeping `schedule`
+                // comment-free and `has_comment` set so commented lines are never rewritten.
+                let raw_without_id = without_block_id(raw_line, id_for_line);
+                let raw_val = strip_quote_prefix(raw_without_id)
+                    .trim()
+                    .split_once("::")
+                    .map(|(_, v)| v.trim())
+                    .unwrap_or("");
+                if parse_property_value(prop_key, val) == *prop_val
+                    || parse_property_value(prop_key, raw_val) == *prop_val
+                {
+                    habit_match = Some((line_idx, val.to_string()));
+                }
+            }
+            if (is_page || line_idx > block.line) && extract_habit_start_property(trimmed).is_some()
+            {
+                start_lines.push(line_idx);
+            }
+        }
+
+        let Some((habit_line, schedule)) = habit_match else {
+            continue;
+        };
+        let written = {
+            let raw = lines[habit_line];
+            let lower = raw.to_ascii_lowercase();
+            let marker = format!("{prop_key}::");
+            lower
+                .rfind(&marker)
+                .map_or(schedule.as_str(), |pos| raw[pos + marker.len()..].trim())
+                .to_string()
+        };
+        let start_date = block
+            .properties
+            .get("start")
+            .or_else(|| block.properties.get("od"))
+            .and_then(parse_start_value);
+
+        let has_id = |line: &usize| without_block_id(lines[*line], block_id) != lines[*line];
+        let id_moves_to = (!block_id.is_empty() && start_lines.iter().any(has_id))
+            .then(|| {
+                (block.line..=block.own_end_line).rfind(|&line| {
+                    own_block_of(line) == Some(block_idx) && !start_lines.contains(&line)
+                })
+            })
+            .flatten();
+        let has_comment = [habit_line]
+            .iter()
+            .chain(&start_lines)
+            .chain(&id_moves_to)
+            .any(|&line| {
+                let (start, end) = (split[line].start, split[line].start + lines[line].len());
+                comments.iter().any(|&(from, to)| from < end && start < to)
             });
-            // The innermost block has the line; a parent's own lines may go on below its children.
-            let block_of = |line: usize| {
-                blocks
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, b)| b.line <= line && line <= b.own_end_line)
-                    .max_by_key(|(_, b)| b.line)
-            };
-            let block = block_of(i);
-            let block_at = block.map(|(at, _)| at);
-            let is_own = |line: usize| block_of(line).map(|b| b.0) == block_at;
-            let block = block.map(|(_, block)| block);
-            let block_id = block.map_or("", |b| b.id.as_str());
-            // An id is that of the block at the end of its first or last line alone.
-            let value_line = |line: usize| {
-                let at_an_end = block.is_some_and(|b| line == b.line || line == b.own_end_line);
-                let id = if at_an_end { block_id } else { "" };
-                without_block_id(lines[line], id).trim()
-            };
-            let start_on = |line: usize| extract_habit_start_property(value_line(line));
 
-            // Check contiguous property lines of this block both before and after `habit::`
-            // for `start::` / `od::` (property order has no meaning in `docs/SYNTAX.md`). A
-            // `habit::` in the block's own first line has nothing of the block before it.
-            let mut start_date: Option<String> = None;
-            let mut start_lines: Vec<usize> = Vec::new();
-            let begins_block = has_own_name || strip_bullet_prefix(trimmed) != trimmed;
-            let mut back = if begins_block { fm_end } else { i };
-            while back > fm_end {
-                back -= 1;
-                let prev_trimmed = lines[back].trim();
-                if prev_trimmed.is_empty()
-                    || !is_property_line_syntax(prev_trimmed)
-                    || !is_own(back)
-                {
-                    break;
-                }
-                if let Some(d) = start_on(back) {
-                    if start_date.is_none() {
-                        start_date = Some(d);
-                    }
-                    start_lines.push(back);
-                }
-            }
-            let mut look = i + 1;
-            while look < lines.len() {
-                let next_trimmed = lines[look].trim();
-                if next_trimmed.is_empty()
-                    || !is_property_line_syntax(next_trimmed)
-                    || !is_own(look)
-                {
-                    break;
-                }
-                if let Some(d) = start_on(look) {
-                    start_date = Some(d);
-                    start_lines.push(look);
-                }
-                look += 1;
-            }
-            if !key.is_empty() {
-                let schedule = extract_habit_property(value_line(i)).map_or("", |(_, value)| value);
-                let named_by = block.filter(|_| prev_label.is_some());
-                let shown_name = named_by.map(|b| {
-                    let text: &str = b.task.as_ref().map_or(&b.text, |task| &task.text);
-                    plain_words(text.lines().next().unwrap_or_default())
-                });
-                let is_proper = !has_own_name
-                    && block.is_some_and(|b| {
-                        let is_named_here = match &prev_label {
-                            Some((label_line, _)) => {
-                                let text: &str = match &b.task {
-                                    Some(task) => &task.text,
-                                    None => &b.text,
-                                };
-                                // (An empty bullet has its name in the next line, or none.)
-                                let name = plain_words(text);
-                                let mut words = name.split_whitespace();
-                                let first = words.next();
-                                *label_line == b.line
-                                    && first.is_some_and(|word| lines[b.line].contains(word))
-                            }
-                            None => b.kind == BlockKind::Frontmatter,
-                        };
-                        // The habits extension takes the last `habit::` of a block, else `nawyk::`.
-                        let mut properties = ["habit", "nawyk"].into_iter();
-                        let property = properties.find_map(|p| Some((p, b.properties.get(p)?)));
-                        is_named_here
-                            && property.is_some_and(|(property, value)| {
-                                is_property_line_of(trimmed, property)
-                                    && *value == parse_property_value("habit", schedule)
-                            })
-                    });
-                if is_proper && let Some(earlier) = proper_in.insert(block_at, out.len()) {
-                    out[earlier].is_proper = false;
-                }
-                let has_id =
-                    |line: &usize| without_block_id(lines[*line], block_id) != lines[*line];
-                let id_moves_to = block
-                    .filter(|_| start_lines.iter().any(has_id))
-                    .and_then(|b| {
-                        let mut own = b.line..=b.own_end_line;
-                        own.rfind(|line| !start_lines.contains(line))
-                    });
-                let has_comment = [i]
-                    .iter()
-                    .chain(&start_lines)
-                    .chain(&id_moves_to)
-                    .any(|&line| {
-                        let (start, end) =
-                            (split[line].start, split[line].start + lines[line].len());
-                        comments.iter().any(|&(from, to)| from < end && start < to)
-                    });
-                out.push(MarkdownHabitDef {
-                    shown_name: shown_name
-                        .filter(|shown| is_proper && !shown.is_empty())
-                        .unwrap_or_else(|| name.clone()),
-                    name,
-                    key,
-                    schedule: schedule.to_string(),
-                    written: written.to_string(),
-                    start_date,
-                    is_page,
-                    habit_line: i,
-                    start_lines,
-                    block_id: block_id.to_string(),
-                    id_moves_to,
-                    is_proper,
-                    has_comment,
-                    is_nawyk: !is_property_line_of(trimmed, "habit"),
-                });
-            }
-        } else if !is_property_line_syntax(trimmed) {
-            let label = strip_bullet_prefix(trimmed)
-                .trim_start_matches('#')
-                .trim()
-                .to_string();
-            prev_label = (!label.is_empty()).then_some((i, label));
-        }
-        i += 1;
+        out.push(MarkdownHabitDef {
+            name,
+            shown_name,
+            key,
+            schedule,
+            written,
+            start_date,
+            is_page,
+            habit_line,
+            start_lines,
+            block_id: block_id.to_string(),
+            id_moves_to,
+            is_proper: true,
+            has_comment,
+            is_nawyk: prop_key != "habit",
+        });
     }
 
     out
@@ -7912,13 +7920,9 @@ fn page_habit(note: &ParsedNote) -> Option<PageHabit> {
     let name = note.title.split_ascii_whitespace().collect::<Vec<_>>();
     let name = name.join(" ");
     let key = fold_key(&name);
-    let start_date = text("start").or_else(|| text("od")).and_then(|written| {
-        let written = written.trim();
-        let day = written
-            .strip_prefix("[[")
-            .and_then(|s| s.strip_suffix("]]"));
-        parse_iso_date(day.unwrap_or(written).trim()).map(iso_date)
-    });
+    let start_date = text("start")
+        .or_else(|| text("od"))
+        .and_then(|written| parse_start_value(&Value::String(written)));
     (!key.is_empty()).then(|| PageHabit {
         name,
         key,
@@ -8125,18 +8129,6 @@ impl FirstOfName {
             }
         }
     }
-}
-
-fn extract_habit_property(trimmed: &str) -> Option<(String, &str)> {
-    let lower = trimmed.to_ascii_lowercase();
-    for marker in ["habit::", "nawyk::"] {
-        if let Some(pos) = lower.find(marker) {
-            let before = strip_bullet_prefix(trimmed[..pos].trim()).trim();
-            let after = trimmed[pos + marker.len()..].trim();
-            return Some((before.to_string(), after));
-        }
-    }
-    None
 }
 
 fn extract_habit_start_property(trimmed: &str) -> Option<String> {

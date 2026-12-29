@@ -3058,9 +3058,26 @@ pub fn save_graph_config(
     Ok(config.clone())
 }
 
+fn normalize_graph_tag(raw: &str) -> String {
+    let trimmed = raw.trim_matches('"').trim_start_matches('#');
+    to_lower(&nfc(trimmed))
+}
+
+fn graph_tag_matches(tag: &str, want: &str) -> bool {
+    if want.is_empty() {
+        return false;
+    }
+    let norm = normalize_graph_tag(tag);
+    norm == want
+        || norm
+            .strip_prefix(want)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
 fn node_matches_graph_query(
     node_id: &str,
     node_title: &str,
+    is_tag: bool,
     index: &VaultIndex,
     query: &str,
 ) -> bool {
@@ -3074,29 +3091,35 @@ fn node_matches_graph_query(
             Some(rest) if !rest.is_empty() => (true, rest),
             _ => (false, token),
         };
-        let matched =
-            if let Some(tag_q) = tok.strip_prefix("tag:").or_else(|| tok.strip_prefix('#')) {
-                let want = tag_q.trim_start_matches('#').to_lowercase();
-                if node_id.starts_with("tag:") {
-                    node_id.trim_start_matches("tag:").to_lowercase() == want
-                } else {
-                    note.is_some_and(|n| {
-                        n.tags.iter().any(|t| {
-                            t.to_lowercase() == want
-                                || t.to_lowercase().starts_with(&format!("{want}/"))
-                        })
-                    })
-                }
-            } else if let Some(path_q) = tok.strip_prefix("path:") {
-                let want = path_q.trim_matches('"').to_lowercase();
-                node_id.to_lowercase().contains(&want)
-            } else if let Some(file_q) = tok.strip_prefix("file:") {
-                let want = file_q.trim_matches('"').to_lowercase();
-                node_title.to_lowercase().contains(&want)
+        let tag_q = if tok
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("tag:"))
+        {
+            Some(&tok[4..])
+        } else {
+            tok.strip_prefix('#')
+        };
+        let matched = if let Some(tag_q) = tag_q {
+            let want = normalize_graph_tag(tag_q);
+            if is_tag {
+                let tag_name = node_id
+                    .strip_prefix('#')
+                    .or_else(|| node_id.strip_prefix("tag:"))
+                    .unwrap_or(node_id);
+                graph_tag_matches(tag_name, &want)
             } else {
-                let want = fold_key(tok);
-                fold_key(node_id).contains(&want) || fold_key(node_title).contains(&want)
-            };
+                note.is_some_and(|n| n.tags.iter().any(|t| graph_tag_matches(t, &want)))
+            }
+        } else if let Some(path_q) = tok.strip_prefix("path:") {
+            let want = path_q.trim_matches('"').to_lowercase();
+            node_id.to_lowercase().contains(&want)
+        } else if let Some(file_q) = tok.strip_prefix("file:") {
+            let want = file_q.trim_matches('"').to_lowercase();
+            node_title.to_lowercase().contains(&want)
+        } else {
+            let want = fold_key(tok);
+            fold_key(node_id).contains(&want) || fold_key(node_title).contains(&want)
+        };
         if negated == matched {
             return false;
         }
@@ -3175,7 +3198,9 @@ pub fn build_enhanced_graph_data(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        raw_nodes.retain(|(id, title, ..)| node_matches_graph_query(id, title, index, q));
+        raw_nodes.retain(|(id, title, kind, _)| {
+            node_matches_graph_query(id, title, kind == "tag", index, q)
+        });
     }
 
     // Apply local graph BFS depth filtering when depth is specified along with center_page_id
@@ -3273,7 +3298,7 @@ pub fn build_enhanced_graph_data(
         let group_color = config
             .color_groups
             .iter()
-            .find(|g| node_matches_graph_query(&id, &title, index, &g.query))
+            .find(|g| node_matches_graph_query(&id, &title, kind == "tag", index, &g.query))
             .map(|g| g.color.clone());
 
         let (x, y) = if center_id.as_deref() == Some(id.as_str()) {

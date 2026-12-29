@@ -756,8 +756,14 @@ impl<F: LogFiles> Logger<F> {
         if std::mem::replace(&mut self.session_ended, true) {
             return;
         }
-        self.append(Level::Info, "brulion.app", "=== session end ===", now);
-        self.write_repeats();
+        // Stored directly (bypassing the Info token bucket) so a burst before quit never drops
+        // the closing marker and triggers a false crash warning on the next start.
+        self.store(
+            Level::Info,
+            "brulion.app",
+            "=== session end ===".to_owned(),
+            now,
+        );
         self.flush_file();
     }
 }

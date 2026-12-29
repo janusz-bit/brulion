@@ -1026,7 +1026,7 @@ fn a_habit_in_the_first_line_of_its_block_takes_no_start_from_the_block_above() 
     let (mut shell, fs) = make_shell_with_vault_on(UiLanguage::Pl, date(2026, 12, 22));
     fs.write_file(
         "/vault/Nawyki.md",
-        "- Projekt\n  start:: 2026-01-01\n- Bieg habit:: codziennie\n".as_bytes(),
+        "- Projekt\n  start:: 2026-01-01\n- Bieg\n  habit:: codziennie\n".as_bytes(),
         None,
     );
     shell
@@ -1037,6 +1037,19 @@ fn a_habit_in_the_first_line_of_its_block_takes_no_start_from_the_block_above() 
     let run = summary.habits.iter().find(|h| h.name == "Bieg").unwrap();
     // Nothing recorded and no `start::`: it starts today, so there is no rate yet.
     assert_eq!(run.completion_rate, None);
+
+    // Inline `habit::` in the first line of a block is prose, not a habit definition.
+    fs.write_file(
+        "/vault/Nawyki.md",
+        "- Projekt\n  start:: 2026-01-01\n- Bieg habit:: codziennie\n".as_bytes(),
+        None,
+    );
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+    let summary: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    assert!(summary.habits.is_empty(), "{:?}", summary.habits);
 }
 
 /// The habits of the notebook opened again, by name: kind, times a week, weekdays, interval.

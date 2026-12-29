@@ -204,7 +204,7 @@ pub fn run() {
         .manage(tray::CloseToTray::default())
         .manage(notebook_windows::NotebookWindows::default())
         .manage(tray::StartupWindowState::default())
-        .manage(diagnostics::DiagnosticsRuntime)
+        .manage(diagnostics::DiagnosticsRuntime::default())
         .manage(platform_desktop::DesktopRuntime::default())
         .manage(webview_recovery::WebviewRecovery::default())
         .manage(extensions_vm::ExtensionsVmRuntime::new())
@@ -721,6 +721,9 @@ fn cleanup_on_exit<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
         acp.end_sharing_on_exit();
     }
     index_cache::on_exit(app);
+    if let Some(diag) = app.try_state::<diagnostics::DiagnosticsRuntime>() {
+        diag.end_session();
+    }
 }
 
 /// What a window may call, before any command runs: an external preview nothing
@@ -1363,6 +1366,97 @@ mod startup_order_tests {
         assert!(
             !local_ai::tests::is_pid_alive(pid),
             "RunEvent::Exit cleanup must terminate llama-server so no orphan survives"
+        );
+    }
+
+    #[test]
+    fn run_event_exit_cleanup_closes_log_session_idempotently_and_prevents_false_crash_warning() {
+        let t0: i64 = 1_700_000_000_000;
+        let opts = || brulion_log::LoggerOptions {
+            capacity: 100,
+            session_info: "Brulion restart test".to_owned(),
+            pid: 1234,
+            zone: jiff::tz::TimeZone::UTC,
+            ..brulion_log::LoggerOptions::default()
+        };
+
+        // 1. Clean exit via `cleanup_on_exit` called twice writes `=== session end ===` once.
+        let clean_tmp = tempfile::tempdir().expect("clean tempdir");
+        let clean_dir = clean_tmp.path().join("logs");
+        let clean_app = app_before_setup();
+        let clean_handle = clean_app.handle().clone();
+        clean_handle.manage(remote_threads::RemoteTerminalRuntime::new());
+        let diag = diagnostics::DiagnosticsRuntime::for_test_log_dir(clean_dir.clone(), t0);
+        diag.record_for_test(
+            "brulion.app",
+            brulion_log::Level::Info,
+            "zamykanie sesji: zażółć gęślą jaźń ąćęłńóśźż",
+            t0 + 100,
+        );
+        clean_handle.manage(diag);
+
+        cleanup_on_exit(&clean_handle);
+        cleanup_on_exit(&clean_handle);
+
+        let clean_text =
+            std::fs::read_to_string(clean_dir.join("brulion.log")).expect("clean brulion.log");
+        assert!(
+            clean_text.contains("zamykanie sesji: zażółć gęślą jaźń ąćęłńóśźż"),
+            "{clean_text}"
+        );
+        assert_eq!(
+            clean_text.matches("=== session end ===").count(),
+            1,
+            "cleanup_on_exit must close the log session exactly once:\n{clean_text}"
+        );
+
+        let next_clean = brulion_log::Logger::new(
+            opts(),
+            Some(diagnostics::OsLogFiles::new(clean_dir)),
+            t0 + 5_000,
+        );
+        assert!(next_clean.has_earlier_entries());
+        let clean_msgs: Vec<String> = next_clean
+            .entries(0)
+            .into_iter()
+            .map(|e| e.message)
+            .collect();
+        assert!(
+            clean_msgs
+                .iter()
+                .all(|m| !m.contains("ended without closing") && !m.contains("Previous session")),
+            "clean restart must not report unclosed previous session: {clean_msgs:?}"
+        );
+
+        // 2. Crash exit (no `cleanup_on_exit`) still accurately reports unclosed session.
+        let crash_tmp = tempfile::tempdir().expect("crash tempdir");
+        let crash_dir = crash_tmp.path().join("logs");
+        {
+            let crash_diag =
+                diagnostics::DiagnosticsRuntime::for_test_log_dir(crash_dir.clone(), t0);
+            crash_diag.record_for_test(
+                "brulion.app",
+                brulion_log::Level::Info,
+                "praca przed awarią: żółw",
+                t0 + 100,
+            );
+        }
+        let next_crash = brulion_log::Logger::new(
+            opts(),
+            Some(diagnostics::OsLogFiles::new(crash_dir)),
+            t0 + 5_000,
+        );
+        assert!(next_crash.has_earlier_entries());
+        let crash_msgs: Vec<String> = next_crash
+            .entries(0)
+            .into_iter()
+            .map(|e| e.message)
+            .collect();
+        assert!(
+            crash_msgs
+                .iter()
+                .any(|m| m.contains("ended without closing")),
+            "unclean restart must report unclosed previous session: {crash_msgs:?}"
         );
     }
 }

@@ -652,48 +652,148 @@ fn a_definition_in_a_comment_is_neither_changed_nor_followed() {
         // The second one says what is chosen in the form already.
         for schedule in ["codziennie", "wt, czw"] {
             let before = format!("{open}\n- Bieg\n  habit:: {schedule}\n{close}\n");
-            let (mut shell, fs, bieg) = added_again_over(&before);
-            assert_eq!(note(&fs, "Nawyki.md"), before);
-            put(&fs, "Nawyki.md", &before.replace(schedule, "pn, pt"));
+            let (mut shell, fs) = notebook(&[("Nawyki.md", &before)]);
+            assert!(summary(&mut shell).habits.is_empty(), "{before}");
+            agrees("comment", &mut shell, &[("Nawyki.md", &before)], "pl");
+            add(&mut shell, "Bieg", &[2, 4], true);
+            let after = note(&fs, "Nawyki.md");
+            assert!(after.starts_with(&before), "{after}");
+            assert!(after.contains("- Bieg\n  habit:: wt, czw"), "{after}");
+            let bieg = shown_of(&mut shell, "Bieg");
+            // Edit only the first occurrence (inside the comment), leaving the appended habit untouched.
+            put(&fs, "Nawyki.md", &after.replacen(schedule, "pn, pt", 1));
             reopen(&mut shell);
             assert_eq!(shown(&mut shell), [bieg], "{before}");
         }
     }
 }
 
-/// The view shows a habit for each of these, as it always has, but the text is the person's: the
-/// command line finds none in it or another one, or a line that would change has a comment.
-const NO_DEFINITIONS: &[&str] = &[
-    "| Nawyk | Zapis | Uwagi |\n| --- | --- | --- |\n| Łyżwy | habit:: codziennie | ważne |\n",
-    "- Łyżwy habit:: codziennie to tylko przykład zapisu, a dalej ważny tekst.\n",
-    "- Łyżwy [habit:: codziennie]\n",
-    "- Łyżwy habit:: codziennie\n",
-    // Comments, on a line that would change or around it.
+/// Non-definitions ignored by the Habits view (and by `brulion-cli habit list`, except for a
+/// nested HTML comment where `brulion-markdown` `structure.rs` does not mask `<!-- ... -->`
+/// across child list items).
+const IGNORED_NON_DEFINITIONS: &[(&str, bool)] = &[
+    (
+        "| Nawyk | Zapis | Uwagi |\n| --- | --- | --- |\n| Łyżwy | habit:: codziennie | ważne |\n",
+        true,
+    ),
+    (
+        "- Łyżwy habit:: codziennie to tylko przykład zapisu, a dalej ważny tekst.\n",
+        true,
+    ),
+    ("- Łyżwy [habit:: codziennie]\n", true),
+    ("- Łyżwy habit:: codziennie\n", true),
+    // Comments around the property or the whole block.
+    (
+        "- Zimą\n  <!--\n  - Łyżwy\n    habit:: codziennie\n    start:: 2026-10-01\n  -->\n",
+        false,
+    ),
+    (
+        "- Łyżwy\r\n  <!--\r\n  habit:: codziennie\r\n  -->\r\n",
+        true,
+    ),
+    // Code and formulas.
+    (
+        "- ```md\r\n  - Łyżwy\r\n    habit:: codziennie\r\n    start:: 2026-10-01\r\n  ```\r\n",
+        true,
+    ),
+    (
+        "> ```md\n> - Łyżwy\n>   habit:: codziennie\n>   start:: 2026-10-01\n> ```\n",
+        true,
+    ),
+    (
+        "$$\n- Łyżwy\n  habit:: codziennie\n  start:: 2026-10-01\n$$\n",
+        true,
+    ),
+    // A heading has no properties.
+    ("## Łyżwy\nhabit:: codziennie\n", true),
+    // A block without a name defines nothing.
+    ("-\n  habit:: codziennie\n", true),
+    ("- #zdrowie\n  habit:: codziennie\n", true),
+    ("- [ ] #nawyk\n  habit:: codziennie\n", true),
+];
+
+/// Real definitions whose line carries a comment: shown like `brulion-cli habit list`, never
+/// rewritten in place when added again.
+const COMMENTED_DEFINITIONS: &[&str] = &[
     "- Łyżwy\r\n  habit:: codziennie %%gęślą jaźń%%\r\n",
     "- Łyżwy\n  habit:: codziennie <!-- gęślą jaźń -->\n",
     "- Łyżwy\n  habit:: codziennie\n  powód:: zdrowie %%jaźń%%\n  start:: 2026-10-01 ^zima\n",
-    "- Zimą\n  <!--\n  - Łyżwy\n    habit:: codziennie\n    start:: 2026-10-01\n  -->\n",
-    "- Łyżwy\r\n  <!--\r\n  habit:: codziennie\r\n  -->\r\n",
-    // Code and formulas.
-    "- ```md\r\n  - Łyżwy\r\n    habit:: codziennie\r\n    start:: 2026-10-01\r\n  ```\r\n",
-    "> ```md\n> - Łyżwy\n>   habit:: codziennie\n>   start:: 2026-10-01\n> ```\n",
-    "$$\n- Łyżwy\n  habit:: codziennie\n  start:: 2026-10-01\n$$\n",
-    // A heading has no properties, and the habit of the last one is "Zimą".
-    "## Łyżwy\nhabit:: codziennie\n",
-    "- Zimą\n  Łyżwy\n  habit:: codziennie\n",
-    // A block without a name defines nothing, and the next one is called "powód:: zdrowie".
-    "-\n  habit:: codziennie\n",
-    "-\n  powód:: zdrowie\n  habit:: codziennie\n  start:: 2026-10-01\n",
-    "- #zdrowie\n  habit:: codziennie\n",
-    "- [ ] #nawyk\n  habit:: codziennie\n",
 ];
 
 #[test]
 fn text_that_only_looks_like_a_definition_is_never_changed() {
+    for &(text, check_cli_parity) in IGNORED_NON_DEFINITIONS {
+        let (mut shell, fs) = notebook(&[("Nawyki.md", text)]);
+        assert!(summary(&mut shell).habits.is_empty(), "{text:?}");
+        if check_cli_parity {
+            agrees("ignored", &mut shell, &[("Nawyki.md", text)], "pl");
+        }
+        let added = shows(&add(&mut shell, "Łyżwy", &[2, 4], true));
+        assert_eq!(
+            added, "Łyżwy: on [2, 4], from 2026-12-22, streak 0, None %, done []",
+            "{text:?}"
+        );
+        assert!(note(&fs, "Nawyki.md").starts_with(text), "{text:?}");
+    }
+
+    // Blocks whose first line actually names a habit different from "Łyżwy", matching CLI.
+    // `run_nawyki_list` uses a 90-day window here so `start:: 2026-10-01` is not clamped to 30 days.
+    let agrees_with_cli = |label: &str, shell: &mut AppShell, text: &str| {
+        let view = summary(shell);
+        let plugin = run_nawyki_list(&[("Nawyki.md", text)], TODAY, "pl", 90);
+        let plugin_habits = plugin.get("habits").to_list();
+        assert_eq!(view.habits.len(), plugin_habits.len(), "{label}: count");
+        let (ours, theirs) = (&view.habits[0], &plugin_habits[0]);
+        assert_eq!(ours.name, theirs.get("name").to_qstring(), "{label}: name");
+        // `brulion-markdown` (`parse.rs:983`) keeps inline comments inside `block.properties`
+        // values, so `plugins/nawyki` sees `"codziennie %%...%%"` / `"codziennie <!-- ... -->"`
+        // and marks it invalid while the Habits view keeps the comment-free `Daily` schedule.
+        let habit_line_commented =
+            text.contains("codziennie %%") || text.contains("codziennie <!--");
+        if !habit_line_commented {
+            assert!(theirs.get("valid").to_bool(), "{label}: valid");
+            assert_eq!(
+                i64::from(ours.streak),
+                theirs.get("streak").get("current").to_i64(),
+                "{label}: streak"
+            );
+        }
+        if text.contains("start:: 2026-10-01") {
+            assert_eq!(
+                ours.scheduled_dates
+                    .as_deref()
+                    .and_then(|d| d.first())
+                    .map(String::as_str),
+                Some("2026-10-01"),
+                "{label}: view start"
+            );
+            assert_eq!(
+                theirs.get("start").to_qstring(),
+                "2026-10-01",
+                "{label}: cli start"
+            );
+        }
+    };
+
+    for (text, expected_name) in [
+        ("- Zimą\n  Łyżwy\n  habit:: codziennie\n", "Zimą"),
+        (
+            "-\n  powód:: zdrowie\n  habit:: codziennie\n  start:: 2026-10-01\n",
+            "powód:: zdrowie",
+        ),
+    ] {
+        let (mut shell, _) = notebook(&[("Nawyki.md", text)]);
+        let found = only_habit(&mut shell);
+        assert_eq!(found.name, expected_name, "{text:?}");
+        assert_ne!(found.name, "Łyżwy", "{text:?}");
+        agrees_with_cli("named-otherwise", &mut shell, text);
+    }
+
     let mut wrong = Vec::new();
-    for text in NO_DEFINITIONS {
+    for text in COMMENTED_DEFINITIONS {
         let (mut shell, fs) = notebook(&[("Nawyki.md", text)]);
         let found = only_habit(&mut shell);
+        agrees_with_cli("commented", &mut shell, text);
         delete(&mut shell, &found.id);
         let added = shows(&add(&mut shell, &found.name, &[2, 4], true));
         let chosen = ": on [2, 4], from 2026-12-22, streak 0, None %, done []";
