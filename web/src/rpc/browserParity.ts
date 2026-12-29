@@ -962,6 +962,47 @@ export function browserListIoCapabilities(): IoCapabilitiesDto {
   };
 }
 
+/** True when `path` names a whole encrypted note (`.mdenc` or legacy `.encrypted`, any case). */
+function isEncryptedNotePath(path: string): boolean {
+  const lower = path.toLowerCase();
+  return lower.endsWith('.mdenc') || lower.endsWith('.encrypted');
+}
+
+/**
+ * Logical vault path stem of an encrypted note (`.mdenc`, legacy `.encrypted`, or
+ * `.md.encrypted` / `.markdown.encrypted`, any letter case), or `null` when `path` is not an
+ * encrypted note.
+ */
+function encryptedNoteStem(path: string): string | null {
+  if (!isEncryptedNotePath(path)) return null;
+  const withoutEnc = path.replace(/\.(mdenc|encrypted)$/i, '');
+  const stem = withoutEnc.replace(/\.(md|markdown)$/i, '');
+  const leaf = stem.split('/').pop() ?? '';
+  return leaf.length > 0 ? stem : null;
+}
+
+/** Normalizes a folder path for import collision checks (`\` → `/`, trims slashes, NFC). */
+function normalizeImportFolder(folder: string | undefined): string {
+  if (!folder) return '';
+  const cleaned = folder
+    .normalize('NFC')
+    .replace(/\\/g, '/')
+    .replace(/^\/+|\/+$/g, '')
+    .trim();
+  return cleaned === '.' ? '' : cleaned;
+}
+
+/** Case- and NFC/NFD-insensitive comparison key for vault paths and page stems. */
+function normalizeImportKey(path: string): string {
+  return path.normalize('NFC').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+}
+
+/** Canonical ISO date (`YYYY-MM-DD`) when `leaf` is a daily journal stem (`YYYY-MM-DD` or `YYYY_MM_DD`). */
+function canonicalJournalDate(leaf: string): string | null {
+  const m = /^(\d{4})[-_](\d{2})[-_](\d{2})$/.exec(leaf.normalize('NFC').trim());
+  return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
+}
+
 export async function browserImportTextFiles(
   files: Array<{ name: string; content: string }>,
   client: BrulionClient | null = getActiveBrowserClient(),
@@ -970,15 +1011,87 @@ export async function browserImportTextFiles(
   if (!client) {
     throw new Error('No active browser vault available.');
   }
+
+  const explicitFolder = normalizeImportFolder(options?.targetFolder);
+  let newPagesFolder = '';
+  let journalsFolder = 'journals';
+  try {
+    const cfg = await client.call('vault.getConfig', {});
+    newPagesFolder = normalizeImportFolder(cfg.newPagesFolder);
+    journalsFolder = normalizeImportFolder(cfg.journalsFolder) || 'journals';
+  } catch (err) {
+    // Minimal or mock transports may not implement `vault.getConfig`.
+    console.warn('[brulion] browserImportTextFiles: vault.getConfig failed; using default folders:', err);
+  }
+  const destFolder = explicitFolder || newPagesFolder;
+  const destFolderKey = normalizeImportKey(destFolder);
+  const journalsFolderKey = normalizeImportKey(journalsFolder);
+
+  const encryptedByStem = new Map<string, string>();
+  const encryptedJournalByDate = new Map<string, string>();
+  try {
+    const existingPages = await listAllPages(client);
+    for (const page of existingPages) {
+      if (!page.encrypted && !isEncryptedNotePath(page.id)) continue;
+      const stem = encryptedNoteStem(page.id);
+      if (!stem) continue;
+      const normStem = normalizeImportKey(stem);
+      if (!encryptedByStem.has(normStem)) {
+        encryptedByStem.set(normStem, page.id);
+      }
+      const slash = stem.lastIndexOf('/');
+      const pageFolderKey = slash >= 0 ? normalizeImportKey(stem.slice(0, slash)) : '';
+      const pageLeaf = slash >= 0 ? stem.slice(slash + 1) : stem;
+      const day = canonicalJournalDate(pageLeaf);
+      if (day && pageFolderKey === journalsFolderKey && !encryptedJournalByDate.has(day)) {
+        encryptedJournalByDate.set(day, page.id);
+      }
+    }
+  } catch (err) {
+    // Minimal transports may not support `tree.list`; `page.create` guard below still applies.
+    console.warn('[brulion] browserImportTextFiles: tree.list failed; relying on page.create guard:', err);
+  }
+
   let importedPages = 0;
+  let skipped = 0;
   const samplePaths: string[] = [];
+  const warnings: string[] = [];
   for (const file of files) {
     const cleanName = file.name.split(/[/\\]/).pop() || file.name;
     const title =
       cleanName.replace(/\.(md|markdown|txt|csv|tsv)$/i, '').trim() || `Import ${importedPages + 1}`;
+    const targetStemKey = normalizeImportKey(destFolder ? `${destFolder}/${title}` : title);
+    const targetDay = destFolderKey === journalsFolderKey ? canonicalJournalDate(title) : null;
+    const conflictingEncrypted =
+      encryptedByStem.get(targetStemKey) ??
+      (targetDay ? encryptedJournalByDate.get(targetDay) : undefined);
+    if (conflictingEncrypted) {
+      skipped += 1;
+      warnings.push(
+        `Skipped "${cleanName}": encrypted page "${conflictingEncrypted}" already exists.`,
+      );
+      continue;
+    }
+
     let name = title;
     if (!options?.dryRun) {
-      const created = await createNewPage(client, title);
+      const first = await client.call('page.create', {
+        title,
+        ...(explicitFolder ? { folderId: explicitFolder } : {}),
+      });
+      if (first.existing && (first.encrypted || isEncryptedNotePath(first.id))) {
+        skipped += 1;
+        warnings.push(`Skipped "${cleanName}": encrypted page "${first.id}" already exists.`);
+        continue;
+      }
+      const created = first.existing
+        ? await createNewPage(client, title, explicitFolder || undefined)
+        : first;
+      if (created.encrypted || isEncryptedNotePath(created.id)) {
+        skipped += 1;
+        warnings.push(`Skipped "${cleanName}": encrypted page "${created.id}" already exists.`);
+        continue;
+      }
       await client.call('page.write', { pageId: created.id, content: file.content });
       name = created.title;
     }
@@ -990,9 +1103,9 @@ export async function browserImportTextFiles(
     ...(options?.dryRun !== undefined ? { dryRun: options.dryRun } : {}),
     importedPages,
     importedAssets: 0,
-    skipped: 0,
+    skipped,
     samplePaths,
-    warnings: [],
+    warnings,
     targetFolder: options?.targetFolder || '/',
   };
 }

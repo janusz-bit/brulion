@@ -16,8 +16,8 @@ use brulion_markdown::{TaskStatus, find_frontmatter, is_encrypted_note_path};
 use brulion_notebook::cleanup::is_in_templates_folder;
 use brulion_notebook::periodicnotes::{period_of_encrypted, periodic_file_for};
 use brulion_notebook::{
-    CleanupHost, CleanupScan, OpenSecrets, UnreadReason, create_page, scan_cleanup,
-    trash_unreferenced,
+    CleanupHost, CleanupScan, OpenSecrets, UnreadReason, create_page, encrypted_page_at,
+    scan_cleanup, trash_unreferenced,
 };
 use brulion_periodic::{Period, date_from_path, parse_period_phrase, period_label, period_start};
 use brulion_stats::{CountOptions, TextStats, count_markdown, reading_minutes};
@@ -748,6 +748,12 @@ pub fn create_page_from_template(
             "Cannot create page '{title}': {detail}"
         )));
     }
+    if created.existing && is_encrypted_note_path(&created.path) {
+        return Err(RpcError::invalid_params(format!(
+            "Cannot create page '{title}': encrypted page already exists ({})",
+            created.path
+        )));
+    }
 
     Ok(TemplateCreatePageResult {
         page_id: created.path.clone(),
@@ -781,6 +787,11 @@ pub fn save_template_from_page(
     };
     let folder = vault.existing_case(base_folder);
     let template_path = paths::join(&folder, &format!("{sanitized}.md"));
+    if let Some(enc) = encrypted_page_at(vault, &template_path) {
+        return Err(RpcError::invalid_params(format!(
+            "Cannot save template '{sanitized}': encrypted page already exists ({enc})"
+        )));
+    }
     if !vault.write_text(&template_path, &content, ChangeSource::User) {
         return Err(RpcError::io(vault.error_string().to_string()));
     }

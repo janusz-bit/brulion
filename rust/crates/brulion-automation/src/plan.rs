@@ -15,13 +15,14 @@
 
 use brulion_dates::{Date, DateSpec, Now, UiLocale, Weekday, iso_date, parse_iso_date};
 use brulion_index::VaultIndex;
-use brulion_markdown::journal_date_from_path;
 use brulion_markdown::types::{NoteMode, VaultPath};
+use brulion_markdown::{is_encrypted_note_path, journal_date_from_path};
 use brulion_notebook::pages::destination_folder;
 use brulion_notebook::{
     CaptureKind, DayNote, Edit, Notebook, WriteOptions, WriteResult, WriteStatus, block_from_text,
-    build_capture_line, day_note, dialect_config, new_journal_text, new_page_path, new_page_text,
-    planned_page, template_text, without_md_extension,
+    build_capture_line, day_note, dialect_config, encrypted_note_stem, encrypted_page_at,
+    new_journal_text, new_page_path, new_page_text, planned_page, resolve_encrypted_page_link,
+    template_text, without_md_extension,
 };
 use brulion_qtjson::{Object, Value, parse};
 use brulion_text::{detect_eol, fold_key};
@@ -208,6 +209,9 @@ fn week_start_of(vault: &Vault) -> Weekday {
 }
 
 fn day_in(vault: &Vault, path: &str) -> Option<Date> {
+    if let Some(stem) = encrypted_note_stem(path) {
+        return journal_date_from_path(&format!("{stem}.md"), &dialect_config(vault.config()));
+    }
     journal_date_from_path(path, &dialect_config(vault.config()))
 }
 
@@ -275,6 +279,16 @@ fn resolve_page(
         if let Some(st) = vault.stat(&spelled)
             && !st.is_dir
         {
+            if is_encrypted_note_path(&spelled) {
+                let day = day_in(vault, &spelled);
+                return Resolved {
+                    path: spelled,
+                    exists: true,
+                    encrypted: true,
+                    day,
+                    ..Resolved::default()
+                };
+            }
             if !paths::is_markdown(&spelled) {
                 return Resolved {
                     error: "not_a_page".into(),
@@ -325,6 +339,17 @@ fn resolve_page(
             ..Resolved::default()
         };
     }
+    // 3b. An encrypted note of that name or path.
+    if let Some(encrypted) = resolve_encrypted_page_link(vault, name, "") {
+        let day = day_in(vault, &encrypted);
+        return Resolved {
+            path: encrypted,
+            exists: true,
+            encrypted: true,
+            day,
+            ..Resolved::default()
+        };
+    }
     // 4. A day a phrase names ("wczoraj", "w piątek").
     if !name.contains('/')
         && let Some(day) = day_of(name, &context.now, week_start, context.locale)
@@ -339,6 +364,16 @@ fn resolve_page(
         // The name of a day in the notebook's own form ("24.12.2026"), or its path.
         if let Some(day) = day_in(vault, &path) {
             return journal_of(vault, day);
+        }
+        if let Some(encrypted) = encrypted_page_at(vault, &path) {
+            let day = day_in(vault, &encrypted);
+            return Resolved {
+                path: encrypted,
+                exists: true,
+                encrypted: true,
+                day,
+                ..Resolved::default()
+            };
         }
         return Resolved {
             path,
@@ -697,7 +732,9 @@ pub fn plan(request: &Request, vault: &mut Vault, index: &VaultIndex, context: &
             if !name.is_empty() {
                 let page = resolve_page(&split_ref(&name).name, vault, index, context, false);
                 if page.error.is_empty() && page.exists {
-                    out.route.insert("page", s(paths::page_title(&page.path)));
+                    let title = encrypted_note_stem(&page.path)
+                        .map_or_else(|| paths::page_title(&page.path), paths::basename);
+                    out.route.insert("page", s(title));
                 } else {
                     out.route.insert("pageMissing", s(&name));
                 }

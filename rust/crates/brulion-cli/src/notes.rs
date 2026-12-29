@@ -14,7 +14,8 @@ use brulion_markdown::{is_encrypted_note_path, journal_date_from_path};
 use brulion_notebook::periodicnotes::encrypted_periodic_at;
 use brulion_notebook::{
     Current, DayNote, EncryptedDay, ItemRef, Notebook, WriteOptions, WriteResult, WriteStatus,
-    day_note, dialect_config, encrypted_day_at, format_line_ref, new_page_path, parse_item_ref,
+    day_note, dialect_config, encrypted_day_at, encrypted_note_stem, encrypted_page_at,
+    format_line_ref, new_page_path, parse_item_ref, resolve_encrypted_page_link,
     without_md_extension,
 };
 use brulion_qtjson::{Object, Value};
@@ -189,7 +190,11 @@ fn day_ref(vault: &mut Vault, day: Date, item: Option<ItemRef>) -> PageRef {
 
 fn finish(vault: &mut Vault, path: &str, item: Option<ItemRef>) -> PageRef {
     let exists = vault.exists(path) || is_file_on_disk(vault, path);
-    let journal = journal_date_from_path(path, &dialect_config(vault.config()));
+    let journal = if let Some(stem) = encrypted_note_stem(path) {
+        journal_date_from_path(&format!("{stem}.md"), &dialect_config(vault.config()))
+    } else {
+        journal_date_from_path(path, &dialect_config(vault.config()))
+    };
     PageRef {
         path: path.to_owned(),
         exists,
@@ -290,6 +295,9 @@ pub(crate) fn resolve_page(
         if let Some(st) = nb.vault().stat(&spelled)
             && !st.is_dir
         {
+            if is_encrypted_note_path(&spelled) {
+                return Some(finish(nb.vault(), &spelled, keep));
+            }
             if !paths::is_markdown(&spelled) {
                 let mut details = Object::new();
                 details.insert("path", spelled.as_str());
@@ -371,6 +379,14 @@ pub(crate) fn resolve_page(
         && paths::is_markdown(&resolved)
     {
         return Some(named(nb, name, &resolved, day, keep, diag));
+    }
+    // 4b. An encrypted note of that name (unless the caller asked for a specific missing `.md`
+    // path with `must_exist: true`, which reports `page_not_found` just like encrypted daily and
+    // periodic notes).
+    if (!must_exist || !paths::is_markdown(name))
+        && let Some(encrypted) = resolve_encrypted_page_link(nb.vault(), name, "")
+    {
+        return Some(named(nb, name, &encrypted, day, keep, diag));
     }
     // 5. The day of a date phrase.
     if let Some(day) = day {
@@ -543,6 +559,8 @@ impl Call<'_> {
                 day.path
             } else if let Some(period) = encrypted_periodic_at(vault, path) {
                 period.path
+            } else if let Some(page) = encrypted_page_at(vault, path) {
+                page
             } else {
                 return false;
             }

@@ -26,8 +26,9 @@ use brulion_markdown::{
 use brulion_notebook::{
     CaptureKind, DayNote, LoaderStats, PathProblemKind, Relocation, WorkerPool, append_block,
     build_capture_line, build_index, capture_kind_name, create_folder, create_page, day_note,
-    delete_path, dialect_config, move_path, new_page_path, parse_item_ref, rename_page,
-    resolve as resolve_item_ref,
+    delete_path, dialect_config, encrypted_note_stem, encrypted_page_at, move_path, new_page_path,
+    parse_item_ref, planned_page, rename_page, resolve as resolve_item_ref,
+    resolve_encrypted_page_link,
 };
 use brulion_reminders::ScheduledNotification;
 use brulion_util::paths;
@@ -3916,6 +3917,34 @@ impl AppShell {
                 let p: PageExtractParams = parse_params::<rpc_method::PageExtract>(method, params)?;
                 let (source_id, created_id, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let title = p.title.trim();
+                    if !title.is_empty() {
+                        let folder = p.folder_id.as_deref().map(paths::normalize);
+                        let plan = planned_page(&mut open.vault, title, folder.as_deref());
+                        if plan.existing && is_encrypted_note_path(&plan.path) {
+                            return Err(RpcError::invalid_params(format!(
+                                "Cannot extract to '{title}': encrypted page already exists ({})",
+                                plan.path
+                            )));
+                        }
+                        if !plan.wanted.is_empty() {
+                            let plain_base = open.vault.existing_case(&plan.wanted);
+                            let next_plain = paths::unique_path(&plain_base, |candidate| {
+                                let spelled = open.vault.existing_case(candidate);
+                                open.vault.exists(&spelled)
+                                    || open
+                                        .vault
+                                        .fs()
+                                        .metadata(&open.vault.absolute_path(&spelled))
+                                        .is_some()
+                            });
+                            if let Some(enc) = encrypted_page_at(&mut open.vault, &next_plain) {
+                                return Err(RpcError::invalid_params(format!(
+                                    "Cannot extract to '{title}': encrypted page already exists ({enc})"
+                                )));
+                            }
+                        }
+                    }
                     let (s, c) = extract_selection_in_vault(&mut open.vault, &mut open.index, &p)?;
                     (s, c, open.vault.root_path().to_string())
                 };
@@ -5725,6 +5754,11 @@ impl AppShell {
             )));
         }
         open.sync_events();
+        if created.existing && is_encrypted_note_path(&created.path) {
+            let mut detail = self.page_read(&created.path)?;
+            detail.existing = Some(true);
+            return Ok(detail);
+        }
         let content = open.vault.read_text(&created.path).unwrap_or_default();
         let session = self
             .sessions
@@ -5778,7 +5812,11 @@ impl AppShell {
             index
                 .note(path)
                 .map(|n| n.title.clone())
-                .unwrap_or_else(|| note_display_title(path))
+                .unwrap_or_else(|| {
+                    encrypted_note_stem(path)
+                        .map(|stem| paths::basename(stem).to_owned())
+                        .unwrap_or_else(|| note_display_title(path))
+                })
         };
 
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
@@ -5797,6 +5835,14 @@ impl AppShell {
                 "Attachment not found: {target}"
             )));
         }
+        if let Some(enc) = resolve_encrypted_page_link(&mut open.vault, &target, &from) {
+            open.sync_events();
+            return Ok(PageFollowLinkResult {
+                title: note_title(&open.index, &enc),
+                page_id: enc,
+                created: false,
+            });
+        }
         let wanted = new_page_path(&open.vault, &target);
         if wanted.is_empty() {
             return Err(RpcError::invalid_params(format!(
@@ -5810,13 +5856,6 @@ impl AppShell {
                 created: false,
             });
         }
-        if in_docs {
-            return Err(RpcError::new(
-                "refused",
-                "Cannot create pages in the documentation notebook",
-            ));
-        }
-
         let dialect = dialect_config(open.vault.config());
         if let Some(day) = journal_date_from_path(&wanted, &dialect) {
             // A day: where its note is (also under another name the journal folder accepts) or
@@ -5828,11 +5867,28 @@ impl AppShell {
                     iso_date(day)
                 )));
             }
+            if is_encrypted_note_path(&path) {
+                open.sync_events();
+            }
             return Ok(PageFollowLinkResult {
                 title: note_title(&open.index, &path),
                 page_id: path,
                 created: false,
             });
+        }
+        if let Some(enc) = encrypted_page_at(&mut open.vault, &wanted) {
+            open.sync_events();
+            return Ok(PageFollowLinkResult {
+                title: note_title(&open.index, &enc),
+                page_id: enc,
+                created: false,
+            });
+        }
+        if in_docs {
+            return Err(RpcError::new(
+                "refused",
+                "Cannot create pages in the documentation notebook",
+            ));
         }
         // The path is final (folders spelled as the vault spells them): created from the root.
         let made = create_page(

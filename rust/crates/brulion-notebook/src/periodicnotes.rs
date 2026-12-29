@@ -4,7 +4,6 @@
 //! daily notes. The names themselves: `brulion-periodic`.
 
 use brulion_dates::{Now, UiLocale};
-use brulion_markdown::is_encrypted_note_path;
 use brulion_markdown::templates::{TemplateVars, apply_template};
 use brulion_periodic::{
     Period, PeriodicSettings, date_from_path, folder, path_for, period_end, period_start,
@@ -79,10 +78,7 @@ pub fn period_of_encrypted(
     path: &str,
     settings: &PeriodicSettings,
 ) -> Option<Date> {
-    if !is_encrypted_note_path(path) {
-        return None;
-    }
-    let (stem, _) = path.rsplit_once('.')?;
+    let stem = crate::pages::encrypted_note_stem(path)?;
     date_from_path(period, &format!("{stem}.md"), settings)
 }
 
@@ -129,22 +125,22 @@ fn encrypted_periodic(
     let is_of_period = |path: &str| period_of_encrypted(period, path, &settings) == Some(start);
     // What a scan found, then the folders the period's file may be in as they are on the disk: a
     // file that just arrived is in no list yet, and has the name its own device gave it.
-    let listed = vault.files_where(|f| !f.is_dir && is_of_period(&f.path));
-    let mut found: Vec<VaultPath> = listed.into_iter().map(|f| f.path).collect();
+    let mut found = vault.encrypted_file_paths(is_of_period);
     found.retain(|path| on_disk(vault, path));
     if found.is_empty() {
         let plain_dir = paths::dirname(plain);
-        found = vault.files_on_disk(plain_dir, is_of_period);
         let config_folder = folder(period, &settings);
+        let mut folders = vec![plain_dir];
         if plain_dir != config_folder {
-            found.extend(vault.files_on_disk(&config_folder, is_of_period));
+            folders.push(&config_folder);
         }
         if let Some(extra) = extra_folder
             && extra != plain_dir
             && extra != config_folder
         {
-            found.extend(vault.files_on_disk(extra, is_of_period));
+            folders.push(extra);
         }
+        found = vault.encrypted_files_on_disk_in(&folders, is_of_period);
     }
     // Several: the name a plain file would have, the configured folder's spelling, else the first.
     let stem = paths::strip_markdown_extension(plain);

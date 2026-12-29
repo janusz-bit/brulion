@@ -92,11 +92,12 @@ pub use links::{
 pub use pages::{
     CreatedFolder, CreatedPage, DeletedPath, FolderInfo, PathProblem, PathProblemKind,
     PlannedRewrite, RebasedSetting, Relocation, RelocationImpact, SpecialPath, WriteText,
-    add_relocation_plan, build_index, create_folder, create_page, delete_path, file_moves,
-    folder_info, folder_paths, hidden_typed_segment, holds_utf8, leave_notes_not_utf8, move_path,
-    new_page_path, new_page_text, planned_folder, planned_page, relocate, relocation_checks,
+    add_relocation_plan, build_index, create_folder, create_page, create_planned_page, delete_path,
+    encrypted_note_stem, encrypted_page_at, file_moves, folder_info, folder_paths,
+    hidden_typed_segment, holds_utf8, leave_notes_not_utf8, move_path, new_page_path,
+    new_page_text, next_free_page_path, planned_folder, planned_page, relocate, relocation_checks,
     relocation_impact, relocation_problem, rename_folder, rename_page, renamed_path,
-    specials_within, spelled_folders, without_md_extension,
+    resolve_encrypted_page_link, specials_within, spelled_folders, without_md_extension,
 };
 pub use periodicnotes::{
     ensure_periodic_note, existing_periodic_note, new_periodic_text, periodic_file_for,

@@ -2,8 +2,10 @@
 //! Matches `docs/TEMPLATES.md` and `brulion-app-shell/src/lifecycle.rs`.
 
 use brulion_index::VaultIndex;
-use brulion_markdown::{TemplateVars, apply_template, find_frontmatter, parse_note_mode};
-use brulion_notebook::{create_page, new_page_text, planned_page};
+use brulion_markdown::{
+    TemplateVars, apply_template, find_frontmatter, is_encrypted_note_path, parse_note_mode,
+};
+use brulion_notebook::{create_page, new_page_text, next_free_page_path, planned_page};
 use brulion_qtjson::{Object, Value};
 use brulion_text::{compare_names, fold_key};
 use brulion_tr::tr;
@@ -277,12 +279,21 @@ pub(super) fn template_apply(call: &mut Call<'_>) -> CommandResult {
         return CommandResult::failure(problem_error(&planned.problem));
     }
     if planned.existing {
-        let message = tr!(
-            "brulion::cli",
-            "%1 is the page %2 (names that differ only in letter case are one page)",
-            planned.wanted,
-            planned.path
-        );
+        let message = if is_encrypted_note_path(&planned.path) {
+            tr!(
+                "brulion::cli",
+                "%1 is the encrypted page %2",
+                planned.wanted,
+                planned.path
+            )
+        } else {
+            tr!(
+                "brulion::cli",
+                "%1 is the page %2 (names that differ only in letter case are one page)",
+                planned.wanted,
+                planned.path
+            )
+        };
         call.warn("existing_page", &message, Object::new());
         let mut o = Object::new();
         o.insert("path", planned.path.as_str());
@@ -310,14 +321,7 @@ pub(super) fn template_apply(call: &mut Call<'_>) -> CommandResult {
         };
         let vault = nb.vault();
         let wanted = vault.existing_case(&planned.path);
-        let path = paths::unique_path(&wanted, |candidate| {
-            let spelled = vault.existing_case(candidate);
-            vault.exists(&spelled)
-                || vault
-                    .fs()
-                    .metadata(&vault.absolute_path(&spelled))
-                    .is_some()
-        });
+        let path = next_free_page_path(vault, &planned.path);
         let text = new_page_text(vault, &path, mode, &expanded.text);
         let mut o = Object::new();
         o.insert("path", path.as_str());
@@ -356,6 +360,30 @@ pub(super) fn template_apply(call: &mut Call<'_>) -> CommandResult {
     );
     if page.path.is_empty() {
         return CommandResult::failure(problem_error(&page.problem));
+    }
+    if page.existing {
+        let message = if is_encrypted_note_path(&page.path) {
+            tr!(
+                "brulion::cli",
+                "%1 is the encrypted page %2",
+                page.wanted,
+                page.path
+            )
+        } else {
+            tr!(
+                "brulion::cli",
+                "%1 is the page %2 (names that differ only in letter case are one page)",
+                page.wanted,
+                page.path
+            )
+        };
+        call.warn("existing_page", &message, Object::new());
+        let mut o = Object::new();
+        o.insert("path", page.path.as_str());
+        o.insert("template", template_path.as_str());
+        o.insert("created", false);
+        o.insert("existing", true);
+        return call.ok(o, "");
     }
     let written = nb.read(&page.path);
     if page.path != wanted {

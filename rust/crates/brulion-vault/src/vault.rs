@@ -223,6 +223,9 @@ pub struct Vault {
     pub(crate) unsettled: HashMap<VaultPath, i64>,
     pub(crate) child_files: HashMap<VaultPath, HashSet<VaultPath>>,
     pub(crate) child_dirs: HashMap<VaultPath, HashSet<VaultPath>>,
+    /// Tracked, non-ignored encrypted note paths (`.mdenc`, `.encrypted`, any case) so encrypted
+    /// collision checks stay O(E) without rebuilding `sorted_files` after every write.
+    pub(crate) encrypted_files: BTreeSet<VaultPath>,
     pub(crate) sorted_files: RefCell<Option<Vec<FileStat>>>,
     pub(crate) sorted_markdown: RefCell<Option<Vec<FileStat>>>,
     pub(crate) sorted_dirs: RefCell<Option<Vec<FileStat>>>,
@@ -447,6 +450,7 @@ impl Vault {
             unsettled: HashMap::new(),
             child_files: HashMap::new(),
             child_dirs: HashMap::new(),
+            encrypted_files: BTreeSet::new(),
             sorted_files: RefCell::new(None),
             sorted_markdown: RefCell::new(None),
             sorted_dirs: RefCell::new(None),
@@ -837,6 +841,12 @@ impl Vault {
         } else {
             self.add_lower(&p);
             add_child(&mut self.child_files, &p);
+            if !stat.is_dir
+                && brulion_markdown::is_encrypted_note_path(&p)
+                && !paths::is_ignored(&p)
+            {
+                self.encrypted_files.insert(p.clone());
+            }
             self.files.insert(p.clone(), stat.clone());
             self.invalidate_sorted_files();
         }
@@ -897,6 +907,9 @@ impl Vault {
         self.unsettled.remove(path);
         self.disk_names.remove(path);
         remove_child(&mut self.child_files, path);
+        if brulion_markdown::is_encrypted_note_path(path) {
+            self.encrypted_files.remove(path);
+        }
         self.invalidate_sorted_files();
         true
     }
@@ -1050,6 +1063,7 @@ impl Vault {
         self.unsettled.clear();
         self.child_files.clear();
         self.child_dirs.clear();
+        self.encrypted_files.clear();
         self.invalidate_sorted_files();
         *self.sorted_dirs.borrow_mut() = None;
         self.folder_stamps.clear();
@@ -2106,53 +2120,151 @@ impl Vault {
         list.filter(|stat| is_wanted(stat)).cloned().collect()
     }
 
+    /// Tracked, non-ignored encrypted note paths (`.mdenc`, `.encrypted`, any case) matching
+    /// `is_wanted`, without touching or rebuilding `sorted_files`.
+    pub fn encrypted_file_paths(&self, is_wanted: impl Fn(&str) -> bool) -> Vec<VaultPath> {
+        self.encrypted_files
+            .iter()
+            .filter(|path| is_wanted(path))
+            .cloned()
+            .collect()
+    }
+
+    /// Whether an on-disk directory entry name matches `wanted_nfc` (already in NFC) ignoring
+    /// letter case and Unicode normalization form, without allocating for ASCII or NFC names.
+    fn disk_segment_matches(name: &str, wanted_nfc: &str) -> bool {
+        if name.is_ascii() && wanted_nfc.is_ascii() {
+            return name.eq_ignore_ascii_case(wanted_nfc);
+        }
+        let name_nfc = brulion_util::unicode::nfc(name);
+        brulion_util::unicode::eq_ignore_case(&name_nfc, wanted_nfc)
+    }
+
+    fn read_dir_cached<'a>(
+        &self,
+        cache: &'a mut HashMap<String, Vec<String>>,
+        parent: &str,
+    ) -> &'a [String] {
+        if !cache.contains_key(parent) {
+            let names = self
+                .fs
+                .read_dir(&self.abs_of_disk_rel(parent))
+                .unwrap_or_default();
+            cache.insert(parent.to_owned(), names);
+        }
+        cache.get(parent).map_or(&[], Vec::as_slice)
+    }
+
+    fn files_on_disk_in_matching(
+        &self,
+        folders: &[&str],
+        raw_filter: impl Fn(&str) -> bool,
+        is_wanted: impl Fn(&str) -> bool,
+    ) -> Vec<VaultPath> {
+        // Cache directory listings for this single call so probing several folders (e.g. root +
+        // `journals` + `newPagesFolder`) reads shared ancestor directories only once.
+        let mut dir_cache: HashMap<String, Vec<String>> = HashMap::new();
+        let mut resolved_dirs: Vec<String> = Vec::new();
+        let mut seen_dirs: HashSet<String> = HashSet::new();
+        for &folder in folders {
+            let mut current = vec![String::new()];
+            for segment in folder.split('/').filter(|s| !s.is_empty()) {
+                let wanted_nfc = brulion_util::unicode::nfc(segment);
+                let mut next = Vec::new();
+                for parent in &current {
+                    let matching_rels: Vec<String> = self
+                        .read_dir_cached(&mut dir_cache, parent)
+                        .iter()
+                        .filter(|name| Self::disk_segment_matches(name, &wanted_nfc))
+                        .map(|name| {
+                            if parent.is_empty() {
+                                name.clone()
+                            } else {
+                                format!("{parent}/{name}")
+                            }
+                        })
+                        .collect();
+                    for rel in matching_rels {
+                        let abs = self.abs_of_disk_rel(&rel);
+                        let meta = self.fs.metadata(&abs);
+                        if meta.is_some_and(|m| {
+                            m.is_dir() && (!m.is_symlink || self.follows_link(&abs, parent))
+                        }) {
+                            next.push(rel);
+                        }
+                    }
+                }
+                current = next;
+                if current.is_empty() {
+                    break;
+                }
+            }
+            for dir in current {
+                if seen_dirs.insert(dir.clone()) {
+                    resolved_dirs.push(dir);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for parent in &resolved_dirs {
+            let matching_files: Vec<(VaultPath, String)> = self
+                .read_dir_cached(&mut dir_cache, parent)
+                .iter()
+                .filter(|name| raw_filter(name))
+                .filter_map(|name| {
+                    let rel = if parent.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{parent}/{name}")
+                    };
+                    let path = paths::normalize(&rel);
+                    is_wanted(&path).then_some((path, rel))
+                })
+                .collect();
+            for (path, rel) in matching_files {
+                let meta = self.fs.metadata(&self.abs_of_disk_rel(&rel));
+                if meta.is_some_and(|m| m.is_file() && !m.is_symlink) {
+                    out.push(path);
+                }
+            }
+        }
+        out
+    }
+
     /// The files right in `folder` as they are on the disk now, listed by a scan or not, that
     /// `is_wanted` takes by their vault path. The folder is found under every name on the disk that
     /// differs from `folder` in letter case and Unicode form alone, as a sync between devices may
     /// change both. Like a scan it goes into no linked folder the vault does not follow, and a link
     /// to a file is none of its files.
     pub fn files_on_disk(&self, folder: &str, is_wanted: impl Fn(&str) -> bool) -> Vec<VaultPath> {
-        let name_key =
-            |name: &str| brulion_util::unicode::case_fold(&brulion_util::unicode::nfc(name));
-        // (Paths as the disk spells them, below the root: the vault's own are normalized.)
-        let entries = |parent: &str| -> Vec<(String, String)> {
-            let names = self.fs.read_dir(&self.abs_of_disk_rel(parent));
-            names
-                .unwrap_or_default()
-                .into_iter()
-                .map(|name| match parent {
-                    "" => (name.clone(), name),
-                    _ => (format!("{parent}/{name}"), name),
-                })
-                .collect()
-        };
-        let is_own_folder = |parent: &str, rel: &str| {
-            let abs = self.abs_of_disk_rel(rel);
-            let meta = self.fs.metadata(&abs);
-            meta.is_some_and(|m| m.is_dir() && (!m.is_symlink || self.follows_link(&abs, parent)))
-        };
-        let mut folders = vec![String::new()];
-        for segment in folder.split('/').filter(|s| !s.is_empty()) {
-            let wanted = name_key(segment);
-            let below = |parent: &String| -> Vec<String> {
-                entries(parent)
-                    .into_iter()
-                    .filter(|(rel, name)| name_key(name) == wanted && is_own_folder(parent, rel))
-                    .map(|(rel, _)| rel)
-                    .collect()
-            };
-            folders = folders.iter().flat_map(below).collect();
-        }
-        let files = folders.iter().flat_map(|folder| entries(folder));
-        files
-            .map(|(rel, _)| (paths::normalize(&rel), rel))
-            .filter(|(path, _)| is_wanted(path))
-            .filter(|(_, rel)| {
-                let meta = self.fs.metadata(&self.abs_of_disk_rel(rel));
-                meta.is_some_and(|m| m.is_file() && !m.is_symlink)
-            })
-            .map(|(path, _)| path)
-            .collect()
+        self.files_on_disk_in_matching(&[folder], |_| true, is_wanted)
+    }
+
+    /// Encrypted note files (`.mdenc`, `.encrypted`, any case) right in `folder` as they are on
+    /// the disk now, listed by a scan or not, that `is_wanted` takes by their normalized vault
+    /// path. Pre-filters raw directory entries by encrypted extension before any path
+    /// normalization or metadata lookup so folders with hundreds of plain `.md` files incur
+    /// near-zero overhead.
+    pub fn encrypted_files_on_disk(
+        &self,
+        folder: &str,
+        is_wanted: impl Fn(&str) -> bool,
+    ) -> Vec<VaultPath> {
+        self.files_on_disk_in_matching(
+            &[folder],
+            brulion_markdown::is_encrypted_note_path,
+            is_wanted,
+        )
+    }
+
+    /// Like [`Self::encrypted_files_on_disk`], across multiple folders in one call (reading shared
+    /// ancestor directories such as the vault root at most once).
+    pub fn encrypted_files_on_disk_in(
+        &self,
+        folders: &[&str],
+        is_wanted: impl Fn(&str) -> bool,
+    ) -> Vec<VaultPath> {
+        self.files_on_disk_in_matching(folders, brulion_markdown::is_encrypted_note_path, is_wanted)
     }
 
     /// The notebook's own data files inside `.brulion/` ([`crate::config::is_notebook_data_file`]:
@@ -2949,5 +3061,197 @@ impl Drop for Vault {
         self.abandon_writes();
         self.stop_watching();
         self.store.flush();
+    }
+}
+
+#[cfg(test)]
+mod encrypted_scan_tests {
+    use std::collections::HashMap;
+    use std::io::Read;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use jiff::tz::TimeZone;
+
+    use crate::fs::{CreateError, FsWriter, Meta, Replaced, VaultClock, VaultFs};
+    use crate::memfs::MemFs;
+    use crate::{ChangeSource, Vault};
+
+    #[derive(Debug)]
+    struct FixedClock;
+    impl VaultClock for FixedClock {
+        fn now_ms(&self) -> i64 {
+            1_791_972_672_000
+        }
+        fn time_zone(&self) -> TimeZone {
+            TimeZone::UTC
+        }
+    }
+
+    struct CountingFs {
+        inner: MemFs,
+        read_dir_calls: Arc<Mutex<HashMap<String, usize>>>,
+        total_read_dirs: Arc<AtomicUsize>,
+    }
+
+    impl CountingFs {
+        fn new(inner: MemFs) -> Self {
+            Self {
+                inner,
+                read_dir_calls: Arc::new(Mutex::new(HashMap::new())),
+                total_read_dirs: Arc::new(AtomicUsize::new(0)),
+            }
+        }
+    }
+
+    impl VaultFs for CountingFs {
+        fn metadata(&self, path: &str) -> Option<Meta> {
+            self.inner.metadata(path)
+        }
+        fn canonical_path(&self, path: &str) -> Option<String> {
+            self.inner.canonical_path(path)
+        }
+        fn read_dir(&self, path: &str) -> Result<Vec<String>, String> {
+            self.total_read_dirs.fetch_add(1, Ordering::Relaxed);
+            *self
+                .read_dir_calls
+                .lock()
+                .expect("lock")
+                .entry(path.to_owned())
+                .or_insert(0) += 1;
+            self.inner.read_dir(path)
+        }
+        fn read(&self, path: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {
+            self.inner.read(path, limit)
+        }
+        fn open_read(&self, path: &str) -> Result<Box<dyn Read + Send>, String> {
+            self.inner.open_read(path)
+        }
+        fn create_new(&self, path: &str) -> Result<Box<dyn FsWriter>, CreateError> {
+            self.inner.create_new(path)
+        }
+        fn create_truncate(&self, path: &str) -> Result<Box<dyn FsWriter>, String> {
+            self.inner.create_truncate(path)
+        }
+        fn sync_file(&self, path: &str) -> Result<(), String> {
+            self.inner.sync_file(path)
+        }
+        fn copy_permissions(&self, from: &str, to: &str) {
+            self.inner.copy_permissions(from, to);
+        }
+        fn rename(&self, from: &str, to: &str) -> bool {
+            self.inner.rename(from, to)
+        }
+        fn replace(&self, from: &str, to: &str) -> Replaced {
+            self.inner.replace(from, to)
+        }
+        fn remove_file(&self, path: &str) -> bool {
+            self.inner.remove_file(path)
+        }
+        fn remove_dir(&self, path: &str) -> bool {
+            self.inner.remove_dir(path)
+        }
+        fn remove_dir_all(&self, path: &str) -> bool {
+            self.inner.remove_dir_all(path)
+        }
+        fn create_dir(&self, path: &str) -> bool {
+            self.inner.create_dir(path)
+        }
+        fn create_dir_all(&self, path: &str) -> bool {
+            self.inner.create_dir_all(path)
+        }
+        fn storage_id(&self, path: &str) -> String {
+            self.inner.storage_id(path)
+        }
+        fn syncs(&self) -> bool {
+            self.inner.syncs()
+        }
+        fn monotonic_ns(&self) -> u64 {
+            self.inner.monotonic_ns()
+        }
+        fn sleep_ms(&self, ms: u64) {
+            self.inner.sleep_ms(ms);
+        }
+    }
+
+    #[test]
+    fn encrypted_file_paths_tracks_encrypted_notes_without_rebuilding_sorted_files() {
+        let fs = MemFs::new();
+        let root = "/tmp/enc-track/v";
+        assert!(fs.mkdir_p(root));
+        assert!(fs.write_file(&format!("{root}/Plain.md"), b"hello", None));
+        assert!(fs.write_file(&format!("{root}/Secret.mdenc"), b"{}", None));
+        assert!(fs.write_file(&format!("{root}/.trash/Gone.mdenc"), b"{}", None));
+        let mut vault = Vault::new(
+            root,
+            "/tmp/enc-track/state",
+            Arc::new(fs.clone()),
+            Arc::new(FixedClock),
+        );
+        vault.open().expect("vault opens");
+
+        // Freshly opened vault has not built `sorted_files`; querying encrypted files must not build it.
+        assert!(vault.sorted_files.borrow().is_none());
+        assert_eq!(vault.encrypted_file_paths(|_| true), vec!["Secret.mdenc"]);
+        assert!(vault.sorted_files.borrow().is_none());
+
+        // Creating a plain file invalidates `sorted_files`; querying encrypted files still keeps it empty.
+        assert_eq!(
+            vault.create("Another.md", "body", ChangeSource::User),
+            "Another.md"
+        );
+        assert!(vault.sorted_files.borrow().is_none());
+        assert_eq!(vault.encrypted_file_paths(|_| true), vec!["Secret.mdenc"]);
+        assert!(vault.sorted_files.borrow().is_none());
+
+        // Creating and removing an encrypted file updates the tracked set cleanly.
+        assert_eq!(
+            vault.create("Legacy.md.encrypted", "{}", ChangeSource::User),
+            "Legacy.md.encrypted"
+        );
+        assert_eq!(
+            vault.encrypted_file_paths(|_| true),
+            vec!["Legacy.md.encrypted", "Secret.mdenc"]
+        );
+        assert!(vault.remove("Secret.mdenc", ChangeSource::User));
+        assert_eq!(
+            vault.encrypted_file_paths(|_| true),
+            vec!["Legacy.md.encrypted"]
+        );
+    }
+
+    #[test]
+    fn encrypted_files_on_disk_in_reads_root_once_and_finds_nfd_and_legacy_files() {
+        let mem = MemFs::new();
+        let root = "/tmp/enc-disk/v";
+        assert!(mem.mkdir_p(root));
+        for i in 0..100 {
+            assert!(mem.write_file(&format!("{root}/Żółw {i}.md"), b"plain", None));
+        }
+        // Untracked NFD folder + NFD encrypted note, plus legacy `.encrypted` in root.
+        assert!(mem.write_file(
+            &format!("{root}/S\u{0301}wia\u{0328}teczny/Z\u{0307}o\u{0301}\u{0142}w.mdenc"),
+            b"{}",
+            None
+        ));
+        assert!(mem.write_file(&format!("{root}/Stary.MD.ENCRYPTED"), b"{}", None));
+
+        let counting = Arc::new(CountingFs::new(mem.clone()));
+        let calls = Arc::clone(&counting.read_dir_calls);
+        let mut vault = Vault::new(root, "/tmp/enc-disk/state", counting, Arc::new(FixedClock));
+        vault.open().expect("vault opens");
+
+        // Reset counters after open().
+        calls.lock().expect("lock").clear();
+
+        let mut found = vault
+            .encrypted_files_on_disk_in(&["", "journals", "Notatki", "Świąteczny"], |_| true);
+        found.sort();
+        assert_eq!(found, vec!["Stary.MD.ENCRYPTED", "Świąteczny/Żółw.mdenc"]);
+        // Probing four folders sharing the vault root must read the root directory only once.
+        assert_eq!(
+            calls.lock().expect("lock").get(root).copied().unwrap_or(0),
+            1
+        );
     }
 }

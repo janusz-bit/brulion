@@ -31,12 +31,13 @@ use brulion_index::resolve::{NameTable, TargetForm};
 use brulion_index::{ParsedNote, ReplacedNote, VaultIndex, run_query};
 use brulion_markdown::types::{Block, BlockKind, LinkKind};
 use brulion_markdown::{
-    VaultConfig as DialectConfig, parse_note, set_task_status, status_char, status_from_checkbox,
+    VaultConfig as DialectConfig, is_encrypted_note_path, parse_note, set_task_status, status_char,
+    status_from_checkbox,
 };
 use brulion_notebook::{
-    EncryptedDay, ResolvedStatus, append_block, create_page, day_note, dialect_config,
+    EncryptedDay, ResolvedStatus, append_block, create_planned_page, day_note, dialect_config,
     ensure_journal, format_line_ref, new_journal_text, new_page_text, parse_item_ref, planned_page,
-    resolve, vault_config_json,
+    resolve, resolve_encrypted_page_link, vault_config_json,
 };
 use brulion_text::{compare_names, fold_key, split_lines};
 use brulion_util::paths;
@@ -488,6 +489,11 @@ impl NotebookHost {
     }
 
     fn write_file(&mut self, extension: &str, path: &str, content: &str) -> Result<(), HostError> {
+        if is_encrypted_note_path(path) {
+            return Err(format!(
+                "the page is encrypted ({path}): nothing was written"
+            ));
+        }
         self.writes += 1;
         if self.options.dry_run {
             if let Some(at) = self.dry_write_index(path) {
@@ -1221,63 +1227,82 @@ impl Host for NotebookHost {
 
     fn write(&mut self, extension: &str, page: &str, content: &str) -> Result<(), HostError> {
         let cannot = || format!("cannot create the page \"{page}\"");
+        let encrypted_err =
+            |enc: &str| format!("the page \"{page}\" is encrypted ({enc}): nothing was written");
         let mut path = self.path_of(page);
         self.leads_where_it_did(page, &path)?;
-        if path.is_empty() && self.options.dry_run {
+        if path.is_empty() {
+            if is_encrypted_note_path(page.trim()) {
+                return Err(encrypted_err(page.trim()));
+            }
+            if let Some(enc) = resolve_encrypted_page_link(&mut self.vault.borrow_mut(), page, "") {
+                return Err(encrypted_err(&enc));
+            }
             let planned = planned_page(&mut self.vault.borrow_mut(), page, None);
             if planned.path.is_empty() {
                 return Err(cannot());
             }
-            if !planned.existing {
-                self.writes += 1;
-                let after = new_page_text(&self.vault.borrow(), &planned.path, None, content);
-                self.dry_writes.push(DryWrite {
-                    path: planned.path.clone(),
-                    before: String::new(),
-                    after,
-                    existed: false,
-                });
-                self.dry_pages
-                    .insert(fold_key(page.trim()), planned.path.clone());
-                if let Some(f) = self.on_written.as_mut() {
-                    f(extension, &planned.path);
-                }
-                return Ok(());
+            if planned.existing && is_encrypted_note_path(&planned.path) {
+                return Err(encrypted_err(&planned.path));
             }
-            path = planned.path;
+            if self.options.dry_run {
+                if !planned.existing {
+                    self.writes += 1;
+                    let after = new_page_text(&self.vault.borrow(), &planned.path, None, content);
+                    self.dry_writes.push(DryWrite {
+                        path: planned.path.clone(),
+                        before: String::new(),
+                        after,
+                        existed: false,
+                    });
+                    self.dry_pages
+                        .insert(fold_key(page.trim()), planned.path.clone());
+                    if let Some(f) = self.on_written.as_mut() {
+                        f(extension, &planned.path);
+                    }
+                    return Ok(());
+                }
+                path = planned.path;
+            } else if planned.existing {
+                path = planned.path;
+            } else {
+                self.may_write(extension, content.len())?;
+                let created = create_planned_page(
+                    &mut self.vault.borrow_mut(),
+                    planned,
+                    None,
+                    content,
+                    ChangeSource::User,
+                );
+                if created.path.is_empty() {
+                    return Err(cannot());
+                }
+                if created.existing && is_encrypted_note_path(&created.path) {
+                    return Err(encrypted_err(&created.path));
+                }
+                if !created.existing {
+                    self.writes += 1;
+                    if self.options.update_index {
+                        let text = self
+                            .vault
+                            .borrow_mut()
+                            .read_text(&created.path)
+                            .unwrap_or_default();
+                        self.index.borrow_mut().update(&created.path, &text);
+                    }
+                    if let Some(f) = self.on_made.as_mut() {
+                        f(extension, &created.path);
+                    }
+                    if let Some(f) = self.on_written.as_mut() {
+                        f(extension, &created.path);
+                    }
+                    return Ok(());
+                }
+                path = created.path;
+            }
         }
-        if path.is_empty() {
-            self.may_write(extension, content.len())?;
-            let created = create_page(
-                &mut self.vault.borrow_mut(),
-                page,
-                None,
-                None,
-                content,
-                ChangeSource::User,
-            );
-            if created.path.is_empty() {
-                return Err(cannot());
-            }
-            if !created.existing {
-                self.writes += 1;
-                if self.options.update_index {
-                    let text = self
-                        .vault
-                        .borrow_mut()
-                        .read_text(&created.path)
-                        .unwrap_or_default();
-                    self.index.borrow_mut().update(&created.path, &text);
-                }
-                if let Some(f) = self.on_made.as_mut() {
-                    f(extension, &created.path);
-                }
-                if let Some(f) = self.on_written.as_mut() {
-                    f(extension, &created.path);
-                }
-                return Ok(());
-            }
-            path = created.path;
+        if is_encrypted_note_path(&path) {
+            return Err(encrypted_err(&path));
         }
         self.replace_page(extension, &path, content)
     }
@@ -1394,6 +1419,11 @@ impl Host for NotebookHost {
         let path = self.path_of(page);
         if path.is_empty() {
             return self.write(extension, page, &append_block("", markdown));
+        }
+        if is_encrypted_note_path(&path) {
+            return Err(format!(
+                "the page \"{page}\" is encrypted ({path}): nothing was written"
+            ));
         }
         self.leads_where_it_did(page, &path)?;
         self.append(extension, &path, markdown, false)

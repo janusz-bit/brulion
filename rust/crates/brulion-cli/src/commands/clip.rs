@@ -425,7 +425,7 @@ fn planned_clip_page(v: &mut Vault, title: &str, place: &ClipPlace, suffix: &str
             return planned;
         }
         let dialect = dialect_config(v.config());
-        if journal_date_from_path(&planned.path, &dialect).is_some() && n == 1 {
+        if journal_date_from_path(&planned.wanted, &dialect).is_some() && n == 1 {
             name.push_str(" – ");
             name.push_str(suffix);
             continue;
@@ -1020,6 +1020,14 @@ fn run_clip(
             }
             if planned.path.is_empty() {
                 return fail_with(problem_error(&planned.problem));
+            }
+            if planned.existing {
+                let prob = PathProblem {
+                    kind: PathProblemKind::PageExists,
+                    name: paths::page_title(&planned.wanted).to_owned(),
+                    detail: String::new(),
+                };
+                return fail_with(problem_error(&prob));
             }
             planned.path.clone()
         }
