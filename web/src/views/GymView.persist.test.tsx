@@ -538,4 +538,73 @@ describe('GymView set writes', () => {
     await waitFor(() => expect(h.saves.length).toBe(1));
     expect(lines(h.content())[3]).toBe(`- [x] ${SQUAT} 40 kg × 10`);
   });
+
+  it('ignores a second press on the same Today stepper while its save is in flight, and releases on success', async () => {
+    const h = setup(note('\n'));
+    render(<GymView />);
+    expand('squat');
+    h.hold();
+
+    const inc = screen.getByTestId('gym-set-weight-inc-squat-1');
+    const call = useAppStore.getState().client!.call;
+
+    try {
+      fireEvent.click(inc);
+      expect(screen.getByTestId('gym-set-weight-squat-1').textContent).toBe('42.5 kg');
+
+      // Wait until the debounced save RPC (page.read) is actually in flight.
+      await waitFor(() => expect(call).toHaveBeenCalledTimes(1), WAIT);
+      expect(inc).toBeDisabled();
+      expect(inc).toHaveAttribute('aria-busy', 'true');
+
+      // A second press while the first save is on its way must not advance or queue another write.
+      fireEvent.click(inc);
+      expect(screen.getByTestId('gym-set-weight-squat-1').textContent).toBe('42.5 kg');
+    } finally {
+      h.release();
+    }
+
+    await waitFor(() => expect(h.saves.length).toBe(1), WAIT);
+    await waitFor(() => expect(inc).not.toBeDisabled(), WAIT);
+    expect(inc).not.toHaveAttribute('aria-busy');
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(lines(h.content())[3]).toBe(`- [ ] ${SQUAT} 42.5 kg × 10`);
+
+    // Once settled, pressing the stepper again works normally.
+    fireEvent.click(inc);
+    expect(screen.getByTestId('gym-set-weight-squat-1').textContent).toBe('45 kg');
+    await waitFor(() => expect(h.saves.length).toBe(2), WAIT);
+    expect(lines(h.content())[3]).toBe(`- [ ] ${SQUAT} 45 kg × 10`);
+  });
+
+  it('releases the Today stepper guard cleanly when a save fails', async () => {
+    const h = setup(note('\n'));
+    render(<GymView />);
+    expand('squat');
+    h.failNextSave();
+    h.hold();
+
+    const repsInc = screen.getByTestId('gym-set-reps-inc-squat-1');
+    const call = useAppStore.getState().client!.call;
+
+    try {
+      fireEvent.click(repsInc);
+      expect(screen.getByTestId('gym-set-reps-squat-1').textContent).toBe('× 11');
+
+      await waitFor(() => expect(call).toHaveBeenCalledTimes(1), WAIT);
+      expect(repsInc).toBeDisabled();
+      expect(repsInc).toHaveAttribute('aria-busy', 'true');
+    } finally {
+      h.release();
+    }
+
+    await waitFor(() => expect(repsInc).not.toBeDisabled(), WAIT);
+    expect(repsInc).not.toHaveAttribute('aria-busy');
+
+    // Recovery: after the failed save releases the lock, the stepper responds again.
+    fireEvent.click(repsInc);
+    expect(screen.getByTestId('gym-set-reps-squat-1').textContent).toBe('× 12');
+    await waitFor(() => expect(h.saves.length).toBe(1), WAIT);
+    expect(lines(h.content())[3]).toBe(`- [ ] ${SQUAT} 40 kg × 12`);
+  });
 });
