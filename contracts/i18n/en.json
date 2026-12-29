@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "en",
-  "keyCount": 6271,
+  "keyCount": 6272,
   "messages": {
     "a11yCopyCode": "Copy code",
     "a11yDiagramZoomIn": "Zoom in diagram",
@@ -1931,6 +1931,7 @@
     "drawingInsertIntoNote": "Embed in current note",
     "drawingNotInsertedToast": "The drawing is saved, but was not put into the note: {error}",
     "drawingOpacityLabel": "Opacity",
+    "drawingOpenAsNote": "Open as note",
     "drawingOpenButton": "Draw",
     "drawingPalmRejection": "Stylus only",
     "drawingPalmRejectionHint": "Fingers and the palm do not draw; a finger pans the canvas.",

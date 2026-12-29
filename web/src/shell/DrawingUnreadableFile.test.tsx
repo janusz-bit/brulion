@@ -73,7 +73,7 @@ function answer(method: string, params: Record<string, unknown>): unknown {
         drawings: [...disk.keys()].map((path) => ({
           path,
           name: path.split('/').pop() ?? path,
-          isExcalidraw: path.endsWith('.excalidraw'),
+          isExcalidraw: path.endsWith('.excalidraw') || path.endsWith('.excalidraw.md'),
           elementCount: 0,
           sizeBytes: 1,
         })),
@@ -639,11 +639,16 @@ describe('A drawing file the board does not replace', () => {
     });
     await openBoard({ path: FILE });
     drawStroke();
+    expect(screen.getByTestId('drawing-save-btn')).toBeDisabled();
     await click('drawing-save-btn');
+    expect(sent).toEqual([]);
     expect(saves).toEqual([]);
+    expect(screen.queryByRole('alert')).toBeNull();
     answerRead();
     await settle();
+    expect(screen.getByTestId('drawing-save-btn')).toBeEnabled();
     await click('drawing-save-btn');
+    expect(screen.queryByRole('alert')).toBeNull();
     expect(strokesIn(FILE)).toEqual(['stary', expect.any(String)]);
   });
 
@@ -1151,5 +1156,75 @@ describe('A drawing file the board does not replace', () => {
         'Could not save the drawing: The notebook it belongs to is not open, so nothing was written.',
     });
     expect(useAppStore.getState().toasts.filter((toast) => toast.tone === 'success')).toEqual([]);
+  });
+
+  it('an import that fails while writing does not report that the file could not be read', async () => {
+    const source = 'Szkice/Szkic żółć.excalidraw.md';
+    disk.set(source, scene(source, ['plan']));
+    await openBoard({ insertIntoPageId: null });
+
+    const client = useAppStore.getState().client!;
+    const spy = vi.spyOn(client, 'call');
+    const prevImpl = spy.getMockImplementation()! as (m: string, p: unknown) => Promise<unknown>;
+    spy.mockImplementation((async (method: string, params: unknown) => {
+      if (method === 'drawing.importExcalidraw') {
+        throw new RpcCallError('assets/Szkic żółć.svg was not written: ENOSPC', 'io_error');
+      }
+      return prevImpl(method, params);
+    }) as typeof client.call);
+
+    await click('drawing-import-excalidraw-0');
+    expect(fileError()).toContain('Could not import “Szkic żółć.excalidraw.md”.');
+    expect(fileError()).toContain('assets/Szkic żółć.svg was not written: ENOSPC');
+    expect(fileError()).not.toContain('could not be read');
+  });
+
+  it('a damaged .excalidraw.md can be opened as a note from the drawing error banner', async () => {
+    const damagedNote = 'Szkice/Notatka żółć.excalidraw.md';
+    disk.set(damagedNote, DAMAGED);
+    const client = useAppStore.getState().client!;
+    const spy = vi.spyOn(client, 'call');
+    const prevImpl = spy.getMockImplementation()! as (m: string, p: unknown) => Promise<unknown>;
+    spy.mockImplementation((async (method: string, params: unknown) => {
+      if (method === 'page.read' && (params as { pageId?: string }).pageId === damagedNote) {
+        return {
+          id: damagedNote,
+          title: 'Notatka żółć.excalidraw',
+          blocks: [{ id: 'b1', text: 'Notatka żółć', indent: 0, order: 0 }],
+          properties: {},
+          tags: [],
+          backlinks: [],
+          updatedAtMs: 1,
+          hash: 'note-hash',
+        };
+      }
+      return prevImpl(method, params);
+    }) as typeof client.call);
+
+    await act(async () => {
+      await useAppStore.getState().openPage(damagedNote);
+    });
+    await settle();
+
+    expect(useAppStore.getState().drawingBoardOpen).toBe(true);
+    expect(fileError()).toContain('Could not open “Notatka żółć.excalidraw.md”.');
+    const openNoteBtn = screen.getByTestId('drawing-file-open-note');
+    expect(openNoteBtn).toBeInTheDocument();
+
+    await click('drawing-file-open-note');
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+    expect(useAppStore.getState().activeDestination).toBe('page');
+    expect(useAppStore.getState().activePageId).toBe(damagedNote);
+    expect(useAppStore.getState().activePage?.blocks[0]?.text).toContain('Notatka żółć');
+
+    // Damaged plain SVG and .excalidraw files do not offer "Open as note".
+    disk.set(FILE, DAMAGED);
+    await openBoard({ path: FILE });
+    expect(screen.queryByTestId('drawing-file-open-note')).toBeNull();
+    closeByOverlay();
+
+    disk.set(PLAN, DAMAGED);
+    await openBoard({ path: PLAN });
+    expect(screen.queryByTestId('drawing-file-open-note')).toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "pl",
-  "keyCount": 6271,
+  "keyCount": 6272,
   "messages": {
     "a11yCopyCode": "Kopiuj kod",
     "a11yDiagramZoomIn": "Powiększ diagram",
@@ -1931,6 +1931,7 @@
     "drawingInsertIntoNote": "Osadź w bieżącej notatce",
     "drawingNotInsertedToast": "Rysunek jest zapisany, ale nie trafił do notatki: {error}",
     "drawingOpacityLabel": "Krycie",
+    "drawingOpenAsNote": "Otwórz jako notatkę",
     "drawingOpenButton": "Rysuj",
     "drawingPalmRejection": "Tylko rysik",
     "drawingPalmRejectionHint": "Palce i dłoń nie rysują; palec przesuwa płótno.",

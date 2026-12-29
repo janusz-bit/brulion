@@ -5899,6 +5899,7 @@ export const pl = {
     drawingReadFailed: 'Nie udało się otworzyć „{name}”. {reason}',
     drawingImportFailed: 'Nie udało się zaimportować „{name}”. {reason}',
     drawingReadFailedOwn: 'Plik zostaje bez zmian. To, co tu narysujesz, zapisze się jako nowy rysunek.',
+    drawingOpenAsNote: 'Otwórz jako notatkę',
     drawingReasonDamaged: 'Plik jest uszkodzony albo urwany.',
     drawingReasonNoDrawing: 'Nie ma w nim rysunku, który da się edytować.',
     drawingReasonTooLarge: 'Rysunek może mieć do 16 MB, a ten jest większy.',

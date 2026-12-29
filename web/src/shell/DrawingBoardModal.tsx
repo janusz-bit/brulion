@@ -1,6 +1,7 @@
 import {
   Download,
   FileCode2,
+  FileText,
   FolderOpen,
   Moon,
   Redo2,
@@ -42,6 +43,7 @@ import { findVaultAttachment, joinVaultPath, resolveNoteAssetUrl } from './asset
 import { draftSave } from './draftFlush';
 import { draftPageTitle, fileNameOf } from './draftNames';
 import {
+  drawingImportReason,
   drawingReadReason,
   drawingSaveError,
   isDrawingBaseGone,
@@ -725,6 +727,7 @@ export function DrawingBoardModal() {
   const [historyIndex, setHistoryIndex] = useState(0);
   // The draft the work on the board belongs to; the store's `drawingDraftId` names the one to show.
   const [boardId, setBoardId] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
   const saving = useSyncExternalStore(watchDrawingSaves, () => isDrawingSaveRunning(boardId));
   const [baseline, setBaseline] = useState<DrawingBaselineSnapshot>(blankBaseline);
   // The drawing's pictures by their file ids. They stay in its file whatever the board does.
@@ -921,6 +924,7 @@ export function DrawingBoardModal() {
     if (!open) {
       keepGesture();
       setBoardId(null);
+      setReading(false);
       setStaleDraftId(null);
       return;
     }
@@ -941,6 +945,7 @@ export function DrawingBoardModal() {
     const leaveFile = (path: string, err: unknown) => {
       if (!shown) return;
       boardFileRef.current.reading = false;
+      setReading(false);
       setFileError(fileFailure(path, err, 'own'));
       // (Another name typed before stays, with its format.)
       setTarget((prev) => (prev.filePath === path ? newDrawingTarget() : prev));
@@ -968,10 +973,12 @@ export function DrawingBoardModal() {
     setIsPanning(false);
     setDraftElement(null);
     setBoardId(storeDraftId);
+    const isReading = !draft && store.activeDrawingPath !== null;
+    setReading(isReading);
     boardFileRef.current = {
       path: store.activeDrawingPath,
       hash: draft?.diskHash ?? null,
-      reading: !draft && store.activeDrawingPath !== null,
+      reading: isReading,
       startedNew: draft ? draft.startedNew : store.activeDrawingPath === null,
       vaultPath: draft ? draft.vaultPath : store.vaultPath,
     };
@@ -1040,6 +1047,7 @@ export function DrawingBoardModal() {
     const showScene = (scene: DrawingSceneDto | null) => {
       if (!shown) return;
       boardFileRef.current.reading = false;
+      setReading(false);
       if (!scene) return;
       const { baseline: loaded, backdrop: loadedBackdrop } = sceneOnDisk(scene);
       setWidth(loaded.width);
@@ -1859,7 +1867,7 @@ export function DrawingBoardModal() {
   };
 
   const handleSave = async () => {
-    if (saving || !boardId) return;
+    if (saving || !boardId || boardFileRef.current.reading) return;
     const draftId = boardId;
     setSaveError('');
     startDrawingSave(draftId);
@@ -1918,6 +1926,15 @@ export function DrawingBoardModal() {
   };
 
   const canRevealFile = isTauriRuntime() && platform !== 'android' && platform !== 'ios';
+  const canOpenAsNote =
+    fileError !== null &&
+    /\.excalidraw\.md$/i.test(fileError.path) &&
+    isDrawingFileThere(fileError.code) &&
+    fileError.code !== 'io_error';
+  const handleOpenAsNote = async (path: string) => {
+    closeDrawingBoard();
+    await openPage(path, { asNote: true });
+  };
   const handleRevealFile = async (path: string) => {
     const file = joinVaultPath(vaultPath, path);
     if (file && (await openExternalPath(file))) return;
@@ -2261,22 +2278,42 @@ export function DrawingBoardModal() {
             <span>
               {t(fileError.importing ? 'drawingImportFailed' : 'drawingReadFailed', {
                 name: fileError.path.split('/').pop() ?? fileError.path,
-                reason: drawingReadReason(t, fileError.code, fileError.message),
+                reason: fileError.importing
+                  ? drawingImportReason(t, fileError.code, fileError.message)
+                  : drawingReadReason(t, fileError.code, fileError.message),
               })}
               {fileError.own ? ` ${t('drawingReadFailedOwn')}` : ''}
             </span>
-            {canRevealFile && isDrawingFileThere(fileError.code) ? (
+            {canOpenAsNote || (canRevealFile && isDrawingFileThere(fileError.code)) ? (
               <div className="m10a-banner__actions">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  icon={<FolderOpen size={14} />}
-                  data-testid="drawing-file-reveal"
-                  onClick={() => void handleRevealFile(fileError.path)}
-                >
-                  {t('mediaImageReveal')}
-                </Button>
+                {canOpenAsNote ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    icon={<FileText size={14} />}
+                    data-testid="drawing-file-open-note"
+                    onClick={() =>
+                      guardDiscardAndRun(() => {
+                        void handleOpenAsNote(fileError.path);
+                      })
+                    }
+                  >
+                    {t('drawingOpenAsNote')}
+                  </Button>
+                ) : null}
+                {canRevealFile && isDrawingFileThere(fileError.code) ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    icon={<FolderOpen size={14} />}
+                    data-testid="drawing-file-reveal"
+                    onClick={() => void handleRevealFile(fileError.path)}
+                  >
+                    {t('mediaImageReveal')}
+                  </Button>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -2681,6 +2718,7 @@ export function DrawingBoardModal() {
                 variant="primary"
                 size="sm"
                 loading={saving}
+                disabled={reading}
                 icon={<Save size={14} />}
                 data-testid="drawing-save-btn"
                 onClick={() => draftSave(handleSave())}

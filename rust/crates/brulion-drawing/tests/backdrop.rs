@@ -1035,6 +1035,31 @@ fn reads_back_in_each_format() {
 }
 
 #[test]
+fn reads_back_rejects_svg_over_container_limit() {
+    let mut d = Drawing::default();
+    d.strokes.push(Element {
+        r#type: ElementType::Freedraw,
+        id: "punkty".into(),
+        simulate_pressure: true,
+        points: vec![
+            StrokePoint {
+                x: 0.0,
+                y: 0.0,
+                pressure: 0.5,
+            };
+            500_001
+        ],
+        ..Element::default()
+    });
+    assert!(
+        scene_json(&d).len() <= MAX_SCENE_BYTES / 8,
+        "scene fits under the fast-path byte threshold yet exceeds MAX_SCENE_CONTAINERS"
+    );
+    let svg = DrawingFile::default();
+    assert!(!reads_back(&svg, &d, 0));
+}
+
+#[test]
 fn new_drawing_on_backdrop_rows() {
     let rows: [(&str, &[u8], &str, (i32, i32), String, i32, bool, PaperTheme); 5] = [
         (

@@ -5880,6 +5880,7 @@ export const de: TranslationDict = {
     drawingReadFailed: '„{name}“ konnte nicht geöffnet werden. {reason}',
     drawingImportFailed: '„{name}“ konnte nicht importiert werden. {reason}',
     drawingReadFailedOwn: 'Die Datei bleibt, wie sie ist. Was du hier zeichnest, wird als neue Zeichnung gespeichert.',
+    drawingOpenAsNote: 'Als Notiz öffnen',
     drawingReasonDamaged: 'Die Datei ist beschädigt oder abgeschnitten.',
     drawingReasonNoDrawing: 'Sie enthält keine Zeichnung, die sich bearbeiten lässt.',
     drawingReasonTooLarge: 'Eine Zeichnung darf bis zu 16 MB groß sein, und diese ist größer.',

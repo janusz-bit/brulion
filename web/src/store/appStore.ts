@@ -1532,6 +1532,7 @@ export interface AppState {
       fromLink?: boolean;
       line?: number;
       heading?: string;
+      asNote?: boolean;
     },
   ) => Promise<void>;
   clearPendingJumpLine: () => void;
@@ -6485,7 +6486,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
         : null;
     const clean = stripPageTargetFragment(pageId);
-    if (DRAWING_FILE_RE.test(clean)) {
+    if (!options?.asNote && DRAWING_FILE_RE.test(clean)) {
       const hit = findVaultAttachment(clean, get().attachments);
       const resolvedPath = hit ? hit.path : clean;
       const client = get().client;

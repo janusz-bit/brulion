@@ -5869,6 +5869,7 @@ export const en: TranslationDict = {
     drawingReadFailed: 'Could not open “{name}”. {reason}',
     drawingImportFailed: 'Could not import “{name}”. {reason}',
     drawingReadFailedOwn: 'The file stays as it is. What you draw here is saved as a new drawing.',
+    drawingOpenAsNote: 'Open as note',
     drawingReasonDamaged: 'The file is damaged or cut off.',
     drawingReasonNoDrawing: 'It holds no drawing that can be edited.',
     drawingReasonTooLarge: 'A drawing can take up to 16 MB, and this one is larger.',
