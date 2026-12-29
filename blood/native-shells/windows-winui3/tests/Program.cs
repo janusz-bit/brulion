@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Xml.Linq;
 using Brulion.WinUI;
 
 static void Require(bool condition, string message)
@@ -81,8 +82,224 @@ Require(
     BrulionRegistries.SettingsSections.Count(s => s.IsAndroidOnly) == 1,
     "Only the android settings section should be marked IsAndroidOnly");
 Require(
-    BrulionRegistries.Shortcuts.Count == 5,
-    "Expected 5 canonical keyboard accelerators (Ctrl+K, Ctrl+N, Ctrl+S, Ctrl+Shift+F, F11)");
+    BrulionRegistries.Shortcuts.Count == BrulionRegistries.ExpectedShortcutCount,
+    $"Expected {BrulionRegistries.ExpectedShortcutCount} canonical keyboard accelerators (Ctrl+K, Ctrl+N, Ctrl+S, Ctrl+Shift+F, F11, Escape), got {BrulionRegistries.Shortcuts.Count}");
+Require(
+    BrulionRegistries.Shortcuts.Any(s => s.Accelerator == "Escape"),
+    "Shortcuts registry must include Escape overlay dismissal");
+
+// 2a. Localized EN / PL / DE UIA metadata parity across all 21 destinations, 6 aux dialogs, 20 settings sections, and controls
+foreach (string loc in new[] { "en", "pl", "de" })
+{
+    foreach (BrulionDestinationDescriptor dest in BrulionRegistries.Destinations)
+    {
+        string title = BrulionRegistries.GetLocalizedDestinationTitle(dest.Kind, loc);
+        string autoName = BrulionRegistries.GetLocalizedDestinationAutomationName(dest.Kind, loc);
+        string help = BrulionRegistries.GetLocalizedDestinationHelpText(dest.Kind, loc);
+        Require(!string.IsNullOrWhiteSpace(title) && !string.IsNullOrWhiteSpace(autoName) && !string.IsNullOrWhiteSpace(help),
+            $"Missing localized destination UIA metadata for '{dest.Id}' ({loc})");
+    }
+    foreach (BrulionAuxiliaryDescriptor aux in BrulionRegistries.AuxiliaryViews)
+    {
+        string title = BrulionRegistries.GetLocalizedAuxiliaryTitle(aux.View, loc);
+        string autoName = BrulionRegistries.GetLocalizedAuxiliaryAutomationName(aux.View, loc);
+        string help = BrulionRegistries.GetLocalizedAuxiliaryHelpText(aux.View, loc);
+        Require(!string.IsNullOrWhiteSpace(title) && !string.IsNullOrWhiteSpace(autoName) && !string.IsNullOrWhiteSpace(help),
+            $"Missing localized auxiliary UIA metadata for '{aux.Id}' ({loc})");
+    }
+    foreach (BrulionSettingsSectionDescriptor sec in BrulionRegistries.SettingsSections)
+    {
+        string title = BrulionRegistries.GetLocalizedSettingsSectionTitle(sec.Section, loc);
+        string autoName = BrulionRegistries.GetLocalizedSettingsSectionAutomationName(sec.Section, loc);
+        Require(!string.IsNullOrWhiteSpace(title) && !string.IsNullOrWhiteSpace(autoName),
+            $"Missing localized settings UIA metadata for '{sec.Id}' ({loc})");
+    }
+    foreach (string ctrlId in BrulionRegistries.RegisteredControlAutomationIds)
+    {
+        string label = BrulionRegistries.GetLocalizedControlLabel(ctrlId, loc);
+        string autoName = BrulionRegistries.GetLocalizedControlAutomationName(ctrlId, loc);
+        Require(!string.IsNullOrWhiteSpace(label) && !string.IsNullOrWhiteSpace(autoName),
+            $"Missing localized control UIA metadata for '{ctrlId}' ({loc})");
+    }
+}
+// Spot-check Polish diacritics & German established terms (docs/UI-COPY.md / contracts/i18n)
+Require(BrulionRegistries.GetLocalizedDestinationTitle(BrulionDestinationKind.Gym, "pl") == "Siłownia", "PL Gym diacritic mismatch");
+Require(BrulionRegistries.GetLocalizedDestinationTitle(BrulionDestinationKind.Attachments, "pl") == "Załączniki", "PL Attachments diacritic mismatch");
+Require(BrulionRegistries.GetLocalizedDestinationTitle(BrulionDestinationKind.Flashcards, "de") == "Lernkarten", "DE Flashcards must use Lernkarten");
+Require(BrulionRegistries.GetLocalizedSettingsSectionTitle(BrulionSettingsSectionId.Appearance, "pl") == "Wygląd", "PL Appearance diacritic mismatch");
+Require(BrulionRegistries.GetLocalizedSettingsSectionTitle(BrulionSettingsSectionId.Security, "pl") == "Bezpieczeństwo", "PL Security diacritic mismatch");
+Require(BrulionRegistries.GetLocalizedSettingsSectionTitle(BrulionSettingsSectionId.Shortcuts, "pl") == "Skróty klawiszowe", "PL Shortcuts diacritic mismatch");
+Require(BrulionRegistries.GetLocalizedAuxiliaryTitle(BrulionAuxiliaryView.BackupsView, "pl") == "Kopie zapasowe", "PL Backups aux title mismatch");
+
+// 2b. Automated XAML UIA Parity Audit (`MainWindow.xaml` parsed with XDocument)
+static string LocateMainWindowXaml()
+{
+    string[] searchRoots = [Directory.GetCurrentDirectory(), AppContext.BaseDirectory];
+    foreach (string root in searchRoots)
+    {
+        DirectoryInfo? dir = new(root);
+        while (dir is not null)
+        {
+            string direct = Path.Combine(dir.FullName, "MainWindow.xaml");
+            if (File.Exists(direct))
+            {
+                return direct;
+            }
+            string nested = Path.Combine(dir.FullName, "blood", "native-shells", "windows-winui3", "MainWindow.xaml");
+            if (File.Exists(nested))
+            {
+                return nested;
+            }
+            dir = dir.Parent;
+        }
+    }
+    throw new FileNotFoundException("Could not locate blood/native-shells/windows-winui3/MainWindow.xaml");
+}
+
+{
+    string xamlPath = LocateMainWindowXaml();
+    XDocument xamlDoc = XDocument.Load(xamlPath);
+    Require(xamlDoc.Root is not null, "MainWindow.xaml root element missing");
+
+    string? GetAttr(XElement el, string localName) =>
+        el.Attributes().FirstOrDefault(a => string.Equals(a.Name.LocalName, localName, StringComparison.Ordinal))?.Value;
+
+    var allElements = xamlDoc.Descendants().ToList();
+
+    // Zero duplicate AutomationProperties.AutomationId values
+    var seenIds = new HashSet<string>(StringComparer.Ordinal);
+    var duplicateIds = new List<string>();
+    var elementsByAutoId = new Dictionary<string, XElement>(StringComparer.Ordinal);
+    foreach (XElement el in allElements)
+    {
+        string? autoId = GetAttr(el, "AutomationProperties.AutomationId");
+        if (!string.IsNullOrWhiteSpace(autoId))
+        {
+            if (!seenIds.Add(autoId))
+            {
+                duplicateIds.Add(autoId);
+            }
+            else
+            {
+                elementsByAutoId[autoId] = el;
+            }
+        }
+    }
+    Require(duplicateIds.Count == 0, $"Duplicate AutomationId(s) in MainWindow.xaml: {string.Join(", ", duplicateIds)}");
+
+    // 100% of interactive controls MUST have non-empty AutomationId AND Name
+    string[] interactiveTypes =
+    [
+        "NavigationViewItem", "Button", "TextBox", "PasswordBox",
+        "ToggleSwitch", "ComboBox", "ComboBoxItem", "ListBox", "ListBoxItem",
+        "CheckBox", "Slider", "HyperlinkButton",
+    ];
+    var missingAutoId = new List<string>();
+    var missingAutoName = new List<string>();
+    foreach (XElement el in allElements)
+    {
+        if (!interactiveTypes.Contains(el.Name.LocalName, StringComparer.Ordinal))
+        {
+            continue;
+        }
+        string? autoId = GetAttr(el, "AutomationProperties.AutomationId");
+        string? autoName = GetAttr(el, "AutomationProperties.Name");
+        string label = GetAttr(el, "Name") ?? GetAttr(el, "Content") ?? GetAttr(el, "Tag") ?? el.Name.LocalName;
+        if (string.IsNullOrWhiteSpace(autoId))
+        {
+            missingAutoId.Add($"{el.Name.LocalName}({label})");
+        }
+        if (string.IsNullOrWhiteSpace(autoName))
+        {
+            missingAutoName.Add($"{el.Name.LocalName}({autoId ?? label})");
+        }
+    }
+    Require(missingAutoId.Count == 0, $"Interactive control(s) missing AutomationId: {string.Join(", ", missingAutoId)}");
+    Require(missingAutoName.Count == 0, $"Interactive control(s) missing AutomationProperties.Name: {string.Join(", ", missingAutoName)}");
+
+    // Every InfoBar and status/lock announcement banner MUST carry AutomationProperties.LiveSetting
+    string[] validLiveSettings = ["Polite", "Assertive"];
+    var infoBars = allElements.Where(e => e.Name.LocalName == "InfoBar").ToList();
+    Require(infoBars.Count >= 4, $"Expected at least 4 InfoBar surfaces (cryptoTcb, failClosed, statusAnnouncement, appLock), got {infoBars.Count}");
+    foreach (XElement ib in infoBars)
+    {
+        string? autoId = GetAttr(ib, "AutomationProperties.AutomationId");
+        string? autoName = GetAttr(ib, "AutomationProperties.Name");
+        string? live = GetAttr(ib, "AutomationProperties.LiveSetting");
+        Require(!string.IsNullOrWhiteSpace(autoId) && !string.IsNullOrWhiteSpace(autoName), $"InfoBar missing AutomationId/Name: {ib}");
+        Require(
+            !string.IsNullOrWhiteSpace(live) && validLiveSettings.Contains(live, StringComparer.Ordinal),
+            $"InfoBar '{autoId}' missing valid AutomationProperties.LiveSetting (Polite/Assertive), got '{live}'");
+    }
+    foreach (string liveSurfaceId in new[] { "banner.cryptoTcb", "banner.failClosed", "banner.statusAnnouncement", "banner.appLock", "lock.errorStatus", "status.message" })
+    {
+        Require(elementsByAutoId.TryGetValue(liveSurfaceId, out XElement? liveEl), $"Missing live status/lock surface '{liveSurfaceId}' in MainWindow.xaml");
+        string? liveVal = GetAttr(liveEl!, "AutomationProperties.LiveSetting");
+        Require(
+            !string.IsNullOrWhiteSpace(liveVal) && validLiveSettings.Contains(liveVal, StringComparer.Ordinal),
+            $"Surface '{liveSurfaceId}' missing AutomationProperties.LiveSetting, got '{liveVal}'");
+    }
+
+    // App Lock overlay controls must exist in MainWindow.xaml
+    Require(elementsByAutoId.ContainsKey("overlay.appLock"), "Missing App Lock cover overlay 'overlay.appLock'");
+    Require(elementsByAutoId.TryGetValue("lock.pinInput", out XElement? pinEl) && pinEl!.Name.LocalName == "PasswordBox", "Missing PasswordBox 'lock.pinInput'");
+    Require(elementsByAutoId.TryGetValue("lock.unlockButton", out XElement? unlockEl) && unlockEl!.Name.LocalName == "Button", "Missing unlock Button 'lock.unlockButton'");
+
+    // Escape + all 5 core keyboard accelerators MUST exist in MainWindow.xaml
+    var accelerators = allElements
+        .Where(e => e.Name.LocalName == "KeyboardAccelerator")
+        .Select(e => (Key: GetAttr(e, "Key") ?? "", Modifiers: GetAttr(e, "Modifiers") ?? ""))
+        .ToList();
+    (string Key, string Modifiers)[] requiredAccelerators =
+    [
+        ("K", "Control"),
+        ("N", "Control"),
+        ("S", "Control"),
+        ("F", "Control,Shift"),
+        ("F11", ""),
+        ("Escape", ""),
+    ];
+    foreach ((string reqKey, string reqMod) in requiredAccelerators)
+    {
+        Require(
+            accelerators.Any(a => string.Equals(a.Key, reqKey, StringComparison.Ordinal)
+                && string.Equals(a.Modifiers, reqMod, StringComparison.Ordinal)),
+            $"Missing KeyboardAccelerator Key='{reqKey}' Modifiers='{reqMod}' in MainWindow.xaml");
+    }
+
+    // All 21 destinations, 6 auxiliary dialogs, and 20 settings sections MUST be wired with matching AutomationIds
+    foreach (BrulionDestinationDescriptor dest in BrulionRegistries.Destinations)
+    {
+        Require(
+            elementsByAutoId.TryGetValue(dest.AutomationId, out XElement? navEl)
+                && navEl!.Name.LocalName == "NavigationViewItem",
+            $"Destination '{dest.Id}' missing NavigationViewItem with AutomationId='{dest.AutomationId}' in MainWindow.xaml");
+    }
+    foreach (BrulionAuxiliaryDescriptor aux in BrulionRegistries.AuxiliaryViews)
+    {
+        Require(
+            elementsByAutoId.TryGetValue(aux.AutomationId, out XElement? auxEl)
+                && auxEl!.Name.LocalName == "Button",
+            $"Auxiliary view '{aux.Id}' missing Button with AutomationId='{aux.AutomationId}' in MainWindow.xaml");
+    }
+    foreach (BrulionSettingsSectionDescriptor sec in BrulionRegistries.SettingsSections)
+    {
+        Require(
+            elementsByAutoId.TryGetValue(sec.AutomationId, out XElement? secEl)
+                && secEl!.Name.LocalName == "ListBoxItem",
+            $"Settings section '{sec.Id}' missing ListBoxItem with AutomationId='{sec.AutomationId}' in MainWindow.xaml");
+    }
+
+    // Verify zero `unsafe` blocks across all WinUI 3 C# sources
+    string winUiDir = Path.GetDirectoryName(xamlPath)!;
+    foreach (string csFile in Directory.GetFiles(winUiDir, "*.cs"))
+    {
+        string src = File.ReadAllText(csFile);
+        Require(
+            !System.Text.RegularExpressions.Regex.IsMatch(src, @"\bunsafe\b"),
+            $"Forbidden 'unsafe' keyword found in {Path.GetFileName(csFile)}");
+    }
+}
 
 // 3. Live ViewModel + Polish UTF-8 round-trips + CRUD across Notes, Journal, Tasks, Habits,
 //    Flashcards, Gym, Bases, Graph, Canvas, Search, and Backups
@@ -109,6 +326,108 @@ _ = vm.ReadPage(polishNotePath);
 vm.EditorContent = polishContent + "\nDodatkowa linia: ćma, źrebię, łąka.";
 string saved = vm.SaveActivePage();
 Require(saved.Contains("Łódź-Zażółć.md", StringComparison.Ordinal), $"SaveActivePage failed: {saved}");
+
+// 3a-ii. Dirty-buffer protection, ReadPage sync, tasks.add guard, save-failure refusal, & Windows path normalization
+_ = vm.CreatePage("DirtyAlpha.md", "# DirtyAlpha\nPoczątek\n");
+_ = vm.CreatePage("CleanBeta.md", "# CleanBeta\nInna notatka\n");
+_ = vm.ReadPage("DirtyAlpha.md");
+Require(
+    vm.EditorContent.Contains("Początek", StringComparison.Ordinal) && !vm.IsEditorDirty,
+    $"ReadPage must load target page content into EditorContent cleanly, got '{vm.EditorContent}' dirty={vm.IsEditorDirty}");
+vm.EditorContent = "# DirtyAlpha\nZażółć gęślą jaźń — niezapisane zmiany\n";
+Require(vm.IsEditorDirty, "Editing EditorContent must mark IsEditorDirty=true");
+Require(
+    vm.TrayAndQuit.WindowHoldCount >= 1UL,
+    $"Editing EditorContent without saving must arm window hold, got WindowHoldCount={vm.TrayAndQuit.WindowHoldCount}");
+BrulionRpcResponse dirtyQuitCheck = vm.RequestQuitWithGuard(forceDiscard: false);
+Require(
+    BrulionTrayAndQuitCoordinator.IsCloseConfirmationRequired(dirtyQuitCheck),
+    $"Dirty editor must require quit confirmation, got: {dirtyQuitCheck}");
+
+// Adding a task to today's journal MUST NOT discard unsaved edits in DirtyAlpha.md
+BrulionRpcResponse taskToJournal = vm.AddTask("Zadanie do dziennika bez utraty bufora");
+Require(taskToJournal.IsOk, $"AddTask to today's journal failed: {taskToJournal}");
+Require(
+    vm.ActivePageId == "DirtyAlpha.md"
+        && vm.IsEditorDirty
+        && vm.EditorContent.Contains("Zażółć gęślą jaźń — niezapisane zmiany", StringComparison.Ordinal),
+    "AddTask to today's journal must leave DirtyAlpha.md unsaved buffer intact");
+
+// Adding a task to the active dirty page MUST flush edits first and preserve both edits and new task
+BrulionRpcResponse taskToActive = vm.AddTask("Zadanie w aktywnej notatce ąćęłńóśźż", "DirtyAlpha.md");
+Require(taskToActive.IsOk, $"AddTask to active dirty page failed: {taskToActive}");
+Require(
+    !vm.IsEditorDirty
+        && vm.EditorContent.Contains("Zażółć gęślą jaźń — niezapisane zmiany", StringComparison.Ordinal)
+        && vm.EditorContent.Contains("Zadanie w aktywnej notatce ąćęłńóśźż", StringComparison.Ordinal),
+    $"AddTask to active dirty page lost edits or new task: '{vm.EditorContent}'");
+
+// Switching pages while dirty MUST flush dirty edits instead of silently losing them
+vm.EditorContent = vm.EditorContent + "\nDruga niezapisana linia — żółw\n";
+Require(vm.IsEditorDirty, "Second edit must mark IsEditorDirty=true");
+_ = vm.ReadPage("CleanBeta.md");
+Require(
+    vm.ActivePageId == "CleanBeta.md" && !vm.IsEditorDirty && vm.EditorContent.Contains("Inna notatka", StringComparison.Ordinal),
+    "Switching to CleanBeta.md failed to update ActivePageId/EditorContent cleanly");
+BrulionRpcResponse dirtyFlushedCheck = vm.CallRawRpc("page.read", "{\"pageId\":\"DirtyAlpha.md\"}");
+Require(
+    dirtyFlushedCheck.IsOk && dirtyFlushedCheck.Json.Contains("Druga niezapisana linia — żółw", StringComparison.Ordinal),
+    $"Switching pages silently dropped unsaved edits in DirtyAlpha.md: {dirtyFlushedCheck}");
+
+// Refusal of silent data loss when save fails: switching, creating, opening journal, or active tasks.add MUST refuse!
+_ = vm.ReadPage("DirtyAlpha.md");
+const string protectedUnsaved = "# DirtyAlpha\nKrytyczna nieutracona treść ąćęłńóśźż\n";
+vm.EditorContent = protectedUnsaved;
+Require(vm.IsEditorDirty && vm.TrayAndQuit.WindowHoldCount >= 1UL, "Dirty state must be armed before save-failure check");
+vm.SavePageOverride = (_, _) => new BrulionRpcResponse(BrulionStatus.RpcError, "{\"code\":\"io_error\",\"message\":\"Simulated disk full\"}");
+try
+{
+    bool switchThrew = false;
+    try { _ = vm.ReadPage("CleanBeta.md"); } catch (BrulionFfiException) { switchThrew = true; }
+    Require(switchThrew, "ReadPage MUST throw instead of silently discarding dirty edits when save fails");
+    Require(vm.ActivePageId == "DirtyAlpha.md" && vm.IsEditorDirty && vm.EditorContent == protectedUnsaved,
+        "Failed save during page switch must keep ActivePageId, IsEditorDirty, and EditorContent intact");
+
+    bool createThrew = false;
+    try { _ = vm.CreatePage("ShouldNotSwitch.md", "# Nope\n"); } catch (BrulionFfiException) { createThrew = true; }
+    Require(createThrew && vm.ActivePageId == "DirtyAlpha.md" && vm.EditorContent == protectedUnsaved,
+        "CreatePage MUST refuse silent data loss when dirty flush fails");
+
+    bool journalThrew = false;
+    try { _ = vm.OpenJournal("2026-12-29"); } catch (BrulionFfiException) { journalThrew = true; }
+    Require(journalThrew && vm.ActivePageId == "DirtyAlpha.md" && vm.EditorContent == protectedUnsaved,
+        "OpenJournal MUST refuse silent data loss when dirty flush fails");
+
+    bool activeTaskThrew = false;
+    try { _ = vm.AddTask("Should not clobber", "DirtyAlpha.md"); } catch (BrulionFfiException) { activeTaskThrew = true; }
+    Require(activeTaskThrew && vm.ActivePageId == "DirtyAlpha.md" && vm.EditorContent == protectedUnsaved,
+        "AddTask on active dirty page MUST refuse silent data loss when flush fails");
+
+    Require(
+        BrulionTrayAndQuitCoordinator.IsCloseConfirmationRequired(vm.RequestQuitWithGuard(forceDiscard: false)),
+        "Quit guard must remain armed after failed save");
+}
+finally
+{
+    vm.SavePageOverride = null;
+}
+_ = vm.SaveActivePage();
+Require(!vm.IsEditorDirty && vm.TrayAndQuit.WindowHoldCount == 0UL, "Saving after recovery must clear dirty flag and window hold");
+Require(vm.LiveAnnouncementText.Contains("DirtyAlpha.md", StringComparison.Ordinal),
+    $"SaveActivePage must emit live save confirmation announcement, got '{vm.LiveAnnouncementText}'");
+
+// Windows backslash relative path normalization (`\` -> `/`) with Polish UTF-8 filename + traversal rejection
+string winSlashCreated = vm.CreatePage("Projekty\\Żółć i gęś.md", "# Żółć i gęś\nŚcieżka Windows z polskimi znakami ąćęłńóśźż\n");
+Require(
+    winSlashCreated.Contains("Żółć i gęś.md", StringComparison.Ordinal),
+    $"CreatePage with Windows backslash path failed: {winSlashCreated}");
+string winSlashRead = vm.ReadPage("Projekty\\Żółć i gęś.md");
+Require(
+    winSlashRead.Contains("Ścieżka Windows z polskimi znakami ąćęłńóśźż", StringComparison.Ordinal),
+    $"ReadPage with Windows backslash path failed: {winSlashRead}");
+bool traversalRejected = false;
+try { _ = BrulionViewModel.NormalizeNotePath("..\\secret.md"); } catch (ArgumentException) { traversalRejected = true; }
+Require(traversalRejected, "NormalizeNotePath MUST reject '..' traversal segments");
 
 // 3b. Search CRUD (Polish diacritics)
 string sq = vm.Search("Zażółć");
@@ -346,6 +665,29 @@ BrulionRpcResponse logsAfterClear = vm.Auxiliary.GetLogs();
 Require(logsAfterClear.IsOk && !logsAfterClear.Json.Contains("Test żółtego logu", StringComparison.Ordinal), $"Logs were not cleared: {logsAfterClear}");
 vm.CloseAuxiliary();
 
+// 6b. Auxiliary dialogs & command palette Escape dismissal + focus target tracking across all 6 aux views
+_ = vm.NavigateTo(BrulionDestinationKind.Page, polishNotePath);
+Require(vm.FocusTargetAutomationId == "editor.body", $"Expected initial editor focus, got '{vm.FocusTargetAutomationId}'");
+foreach (BrulionAuxiliaryDescriptor auxDesc in vm.AuxiliaryViews)
+{
+    _ = vm.OpenAuxiliary(auxDesc.View);
+    Require(vm.ActiveAuxiliaryView == auxDesc.View, $"ActiveAuxiliaryView mismatch for {auxDesc.Id}");
+    Require(vm.FocusTargetAutomationId == auxDesc.AutomationId,
+        $"Opening '{auxDesc.Id}' must move focus target to '{auxDesc.AutomationId}', got '{vm.FocusTargetAutomationId}'");
+    Require(vm.DismissActiveOverlay(), $"Escape dismissal must dismiss auxiliary dialog '{auxDesc.Id}'");
+    Require(vm.ActiveAuxiliaryView is null, $"ActiveAuxiliaryView must be null after Escape on '{auxDesc.Id}'");
+    Require(vm.FocusTargetAutomationId == "editor.body",
+        $"Escape dismissal of '{auxDesc.Id}' must restore focus to 'editor.body', got '{vm.FocusTargetAutomationId}'");
+}
+Require(vm.OpenCommandPalette() && vm.IsCommandPaletteOpen && vm.FocusTargetAutomationId == "pane.searchBox",
+    "OpenCommandPalette must open palette and focus pane.searchBox");
+Require(vm.DismissActiveOverlay() && !vm.IsCommandPaletteOpen && vm.FocusTargetAutomationId == "editor.body",
+    "Escape dismissal must close command palette and restore focus to editor.body");
+Require(vm.SetFocusMode(true).IsOk && vm.IsFocusMode, "SetFocusMode(true) failed before Escape check");
+Require(vm.DismissActiveOverlay() && !vm.IsFocusMode && vm.FocusTargetAutomationId == "editor.body",
+    "Escape dismissal must exit Focus Mode when no modal or palette is open");
+Require(!vm.DismissActiveOverlay(), "DismissActiveOverlay must return false when nothing is open");
+
 // 7. Vim mode (`vim.feed` & `vim.reset`)
 BrulionRpcResponse vimFeed = vm.Vim.Feed("Pierwsza linia\nDruga żółta linia\nTrzecia", "jdd");
 Require(vimFeed.IsOk, $"vim.feed jdd failed: {vimFeed}");
@@ -372,14 +714,35 @@ Require(BrulionNative.I18nTranslate("de", "count.tasks", 1UL) == "1 Aufgabe", "D
 Require(BrulionNative.I18nTranslate("de", "count.tasks", 5UL) == "5 Aufgaben", "DE plural mismatch");
 
 Require(vm.SetLocale("pl").IsOk && vm.GetDestinationLabel(BrulionDestinationKind.Journal) == "Dziennik", "PL SetLocale failed");
-Require(vm.SetLocale("de").IsOk && vm.GetDestinationLabel(BrulionDestinationKind.Journal) == "Tagebuch", "DE SetLocale failed");
-Require(vm.SetLocale("en").IsOk && vm.GetDestinationLabel(BrulionDestinationKind.Journal) == "Journal", "EN SetLocale failed");
+Require(vm.GetDestinationAutomationName(BrulionDestinationKind.Gym) == "Siłownia — widok", "PL UIA destination name mismatch");
+Require(vm.GetAuxiliaryAutomationName(BrulionAuxiliaryView.BackupsView) == "Okno kopii zapasowych", "PL UIA aux name mismatch");
+Require(vm.GetSettingsSectionAutomationName(BrulionSettingsSectionId.Security) == "Ustawienia: Bezpieczeństwo", "PL UIA settings name mismatch");
+Require(vm.GetControlAutomationName("action.save") == "Zapisz aktywną notatkę", "PL UIA save button name mismatch");
+Require(
+    vm.CryptoTcbBannerText.Contains("kryptografii", StringComparison.OrdinalIgnoreCase)
+        || vm.CryptoTcbBannerText.Contains("Szyfrowanie", StringComparison.Ordinal),
+    $"PL CryptoTcbBannerText not localized: '{vm.CryptoTcbBannerText}'");
+Require(vm.LiveAnnouncementText.Contains("Polski", StringComparison.Ordinal), $"PL locale live announcement missing: '{vm.LiveAnnouncementText}'");
 
-// 9. Theme tokens (Nocny 2 <-> Papier 2) & Focus Mode
+Require(vm.SetLocale("de").IsOk && vm.GetDestinationLabel(BrulionDestinationKind.Journal) == "Tagebuch", "DE SetLocale failed");
+Require(vm.GetDestinationAutomationName(BrulionDestinationKind.Flashcards) == "Lernkarten — Ansicht", "DE UIA destination name mismatch");
+Require(vm.GetAuxiliaryAutomationName(BrulionAuxiliaryView.DrawingBoard) == "Zeichenbrett-Dialog", "DE UIA aux name mismatch");
+Require(vm.GetSettingsSectionAutomationName(BrulionSettingsSectionId.Appearance) == "Einstellungen: Aussehen", "DE UIA settings name mismatch");
+Require(vm.GetControlAutomationName("action.save") == "Aktive Notiz speichern", "DE UIA save button name mismatch");
+Require(vm.CryptoTcbBannerText.Contains("Krypto", StringComparison.Ordinal) || vm.CryptoTcbBannerText.Contains("Rust-FFI", StringComparison.Ordinal),
+    $"DE CryptoTcbBannerText not localized: '{vm.CryptoTcbBannerText}'");
+
+Require(vm.SetLocale("en").IsOk && vm.GetDestinationLabel(BrulionDestinationKind.Journal) == "Journal", "EN SetLocale failed");
+Require(vm.GetControlAutomationName("action.save") == "Save active note", "EN UIA save button name mismatch");
+
+// 9. Theme tokens (Nocny 2 <-> Papier 2), Close-to-tray & Focus Mode
 Require(vm.SurfaceBackgroundHex == BrulionThemeTokens.Nocny2Bg && vm.AccentHex == BrulionThemeTokens.Nocny2Accent, "Default theme must be Nocny 2");
 vm.IsDarkTheme = false;
 Require(vm.SurfaceBackgroundHex == BrulionThemeTokens.Papier2Bg && vm.AccentHex == BrulionThemeTokens.Papier2Accent && vm.ThemeName == "Papier 2", "Light theme must be Papier 2");
+Require(vm.LiveAnnouncementText.Contains("Papier 2", StringComparison.Ordinal), $"Theme switch must emit live announcement: '{vm.LiveAnnouncementText}'");
 vm.IsDarkTheme = true;
+Require(vm.SetCloseToTray(true).IsOk && vm.CloseToTray, "SetCloseToTray(true) failed");
+Require(vm.SetCloseToTray(false).IsOk && !vm.CloseToTray, "SetCloseToTray(false) failed");
 Require(vm.SetFocusMode(true).IsOk && vm.IsFocusMode, "SetFocusMode(true) failed");
 Require(vm.UiStateJson().Contains("\"focus_mode\":true", StringComparison.Ordinal), "UiState missing focus_mode:true");
 Require(vm.ToggleFocusMode().IsOk && !vm.IsFocusMode, "ToggleFocusMode() did not turn off Focus Mode");
@@ -523,6 +886,164 @@ try
         string dSearch = disk2.Rpc("search.query", "{\"query\":\"ponowne\"}");
         Require(dSearch.Contains("Trwałość-Łódź.md", StringComparison.Ordinal), $"Disk reopen search missed note: {dSearch}");
     }
+
+    // 14b. Full Desktop Parity Flow on disk via BrulionViewModel.CreateDisk:
+    //      rename + incoming wikilink rewrite, move, orphan-protected trash & restore,
+    //      tasks includeDone filtering, calendar dated Polish events, templates lifecycle,
+    //      backup create & restore, local folder sync, and disk reopen verification.
+    string parityVault = Path.Combine(tempRoot, "parity-sejf-łódź");
+    string paritySyncDir = Path.Combine(tempRoot, "parity-sync-remote");
+    Directory.CreateDirectory(parityVault);
+    Directory.CreateDirectory(paritySyncDir);
+
+    string backupIdToRestore = "";
+    using (BrulionViewModel dvm1 = BrulionViewModel.CreateDisk(cfgDir, dataDir, BrulionPlatform.Windows))
+    {
+        _ = dvm1.CreateVault(parityVault);
+
+        // Windows backslash path with Polish UTF-8 filename
+        _ = dvm1.CreatePage("Projekty\\Żółć i gęś.md", "# Żółć i gęś\nTreść źródłowa: ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ\n");
+        _ = dvm1.CreatePage("Indeks_Linków.md", "# Indeks\nOdniesienie: [[Projekty/Żółć i gęś]]\n");
+        _ = dvm1.CreatePage("Dziennik_Kopia.md", "# Dziennik Kopia\nOryginalna treść przed kopią zapasową\n");
+
+        // Snapshot backup before mutating Dziennik_Kopia.md
+        BrulionRpcResponse parityBkp = dvm1.Auxiliary.CreateBackup();
+        Require(parityBkp.IsOk, $"Parity backups.create failed: {parityBkp}");
+        using (JsonDocument bDoc = JsonDocument.Parse(parityBkp.Json))
+        {
+            if (bDoc.RootElement.TryGetProperty("id", out JsonElement idEl))
+            {
+                backupIdToRestore = idEl.GetString() ?? "";
+            }
+            else if (bDoc.RootElement.TryGetProperty("backup_id", out JsonElement bidEl))
+            {
+                backupIdToRestore = bidEl.GetString() ?? "";
+            }
+        }
+        Require(!string.IsNullOrEmpty(backupIdToRestore), $"backups.create did not return backup id: {parityBkp.Json}");
+
+        // Rename with incoming wikilink rewrite
+        BrulionRpcResponse ren = dvm1.RenamePage("Projekty\\Żółć i gęś.md", "Projekty\\Przemianowana_Żółć.md");
+        Require(ren.IsOk, $"RenamePage failed: {ren}");
+        string idxAfterRen = dvm1.ReadPage("Indeks_Linków.md");
+        Require(idxAfterRen.Contains("Przemianowana_Żółć", StringComparison.Ordinal),
+            $"RenamePage did not rewrite wikilink in Indeks_Linków.md: {idxAfterRen}");
+
+        // Move into Archiwum
+        BrulionRpcResponse mov = dvm1.MovePage("Projekty\\Przemianowana_Żółć.md", "Archiwum");
+        Require(mov.IsOk, $"MovePage to Archiwum failed: {mov}");
+        string movedRead = dvm1.ReadPage("Archiwum/Przemianowana_Żółć.md");
+        Require(movedRead.Contains("ąćęłńóśźż", StringComparison.Ordinal),
+            $"Moved note missing Polish UTF-8 content: {movedRead}");
+
+        // Linked note must be refused by orphan cleanup.trash
+        BrulionRpcResponse linkedTrash = dvm1.TrashPage("Archiwum/Przemianowana_Żółć.md");
+        Require(!linkedTrash.IsOk, $"TrashPage must refuse linked note with incoming wikilinks: {linkedTrash}");
+
+        // Trash and restore an unlinked Polish orphan note
+        _ = dvm1.CreatePage("Archiwum\\Do_Kosza_Żółć.md", "# Do kosza\nPrzywracana treść: zażółć gęślą jaźń\n");
+        BrulionRpcResponse orphanTrash = dvm1.TrashPage("Archiwum\\Do_Kosza_Żółć.md");
+        Require(orphanTrash.IsOk, $"TrashPage on unlinked Polish orphan failed: {orphanTrash}");
+        string trashEntryId = "";
+        using (JsonDocument trDoc = JsonDocument.Parse(orphanTrash.Json))
+        {
+            if (trDoc.RootElement.TryGetProperty("entry_id", out JsonElement eidEl))
+            {
+                trashEntryId = eidEl.GetString() ?? "";
+            }
+            else if (trDoc.RootElement.TryGetProperty("entryId", out JsonElement eid2El))
+            {
+                trashEntryId = eid2El.GetString() ?? "";
+            }
+        }
+        Require(!string.IsNullOrEmpty(trashEntryId), $"cleanup.trash did not return entry_id: {orphanTrash.Json}");
+        BrulionRpcResponse trashList = dvm1.ListTrash();
+        Require(trashList.IsOk && trashList.Json.Contains(trashEntryId, StringComparison.Ordinal),
+            $"trash.list missing trashed entry: {trashList}");
+        BrulionRpcResponse trashRestore = dvm1.RestoreTrash(trashEntryId);
+        Require(trashRestore.IsOk, $"trash.restore failed: {trashRestore}");
+
+        // Tasks includeDone:false vs includeDone:true + Calendar dated Polish event
+        _ = dvm1.CreatePage(
+            "Plan_Zadań.md",
+            "# Plan\n- [ ] Otwarte zadanie żółć 📅 2026-12-29\n- [x] Zakończone zadanie łódź\n");
+        BrulionRpcResponse openOnlyTasks = dvm1.ListTasks(includeDone: false);
+        Require(
+            openOnlyTasks.IsOk
+                && openOnlyTasks.Json.Contains("Otwarte zadanie żółć", StringComparison.Ordinal)
+                && !openOnlyTasks.Json.Contains("Zakończone zadanie łódź", StringComparison.Ordinal),
+            $"tasks.list includeDone:false filtering mismatch: {openOnlyTasks}");
+        BrulionRpcResponse allTasks = dvm1.ListTasks(includeDone: true);
+        Require(
+            allTasks.IsOk
+                && allTasks.Json.Contains("Otwarte zadanie żółć", StringComparison.Ordinal)
+                && allTasks.Json.Contains("Zakończone zadanie łódź", StringComparison.Ordinal),
+            $"tasks.list includeDone:true missing tasks: {allTasks}");
+        BrulionRpcResponse calRange = dvm1.Domain.OpenCalendarRange("2026-12-01", "2026-12-31");
+        Require(calRange.IsOk && calRange.Json.Contains("2026-12-29", StringComparison.Ordinal),
+            $"calendar.range missing 2026-12-29 dated Polish event: {calRange}");
+
+        // Templates: saveFromPage -> list -> createPage -> insert
+        _ = dvm1.CreatePage("Wzór_Notatki.md", "# {{title}}\nSzablon polski: ąćęłńóśźż\n");
+        BrulionRpcResponse tplSave = dvm1.SaveTemplateFromPage("Wzór_Notatki.md", "Spotkanie_Żółć");
+        Require(tplSave.IsOk, $"templates.saveFromPage failed: {tplSave}");
+        BrulionRpcResponse tplList = dvm1.ListTemplates();
+        Require(tplList.IsOk && tplList.Json.Contains("Spotkanie_Żółć", StringComparison.Ordinal),
+            $"templates.list missing Polish template: {tplList}");
+        BrulionRpcResponse tplCreate = dvm1.CreatePageFromTemplate(
+            "Templates\\Spotkanie_Żółć.md",
+            "Notatka_Z_Szablonu.md",
+            "Narada Łódź");
+        Require(tplCreate.IsOk, $"templates.createPage failed: {tplCreate}");
+        string tplRead = dvm1.ReadPage("Notatka_Z_Szablonu.md");
+        Require(
+            tplRead.Contains("Narada Łódź", StringComparison.Ordinal)
+                && tplRead.Contains("ąćęłńóśźż", StringComparison.Ordinal),
+            $"templates.createPage did not expand Polish title/body: {tplRead}");
+        BrulionRpcResponse tplInsert = dvm1.InsertTemplate("Templates/Spotkanie_Żółć.md", "Wstawka Żółć");
+        Require(tplInsert.IsOk && tplInsert.Json.Contains("Wstawka Żółć", StringComparison.Ordinal),
+            $"templates.insert failed: {tplInsert}");
+
+        // Backup restore round-trip (tested after verifying rename/move/restore persistence across disk reopen below)
+        // Local folder sync round-trip
+        BrulionRpcResponse syncSt = dvm1.GetLocalSyncStatus(paritySyncDir);
+        Require(syncSt.IsOk, $"sync.status local folder failed: {syncSt}");
+        BrulionRpcResponse syncTrig = dvm1.TriggerLocalSync(paritySyncDir);
+        Require(syncTrig.IsOk, $"sync.trigger local folder failed: {syncTrig}");
+    }
+
+    // Reopen from disk completely fresh and confirm rename + move + wikilink + restore + template persisted
+    using (BrulionViewModel dvm2 = BrulionViewModel.CreateDisk(cfgDir, dataDir, BrulionPlatform.Windows))
+    {
+        _ = dvm2.OpenVault(parityVault);
+        string rMoved = dvm2.ReadPage("Archiwum/Przemianowana_Żółć.md");
+        Require(rMoved.Contains("Treść źródłowa: ąćęłńóśźż", StringComparison.Ordinal),
+            $"Renamed+moved note did not survive disk close & reopen: {rMoved}");
+        string rRestored = dvm2.ReadPage("Archiwum/Do_Kosza_Żółć.md");
+        Require(rRestored.Contains("Przywracana treść: zażółć gęślą jaźń", StringComparison.Ordinal),
+            $"Restored orphan note did not survive disk close & reopen: {rRestored}");
+        string rLinks = dvm2.ReadPage("Indeks_Linków.md");
+        Require(rLinks.Contains("Przemianowana_Żółć", StringComparison.Ordinal),
+            $"Rewritten wikilink did not survive disk close & reopen: {rLinks}");
+        string rTpl = dvm2.ReadPage("Notatka_Z_Szablonu.md");
+        Require(rTpl.Contains("Narada Łódź", StringComparison.Ordinal),
+            $"Template-created note did not survive disk close & reopen: {rTpl}");
+        string rSearch = dvm2.Search("zażółć");
+        Require(rSearch.Contains("Do_Kosza_Żółć.md", StringComparison.Ordinal),
+            $"Search with Polish diacritics after disk reopen missed restored note: {rSearch}");
+
+        // Now verify backup restore round-trip rolls back overwritten Dziennik_Kopia.md cleanly
+        _ = dvm2.ReadPage("Dziennik_Kopia.md");
+        dvm2.EditorContent = "# OVERWRITTEN_BEFORE_RESTORE\n";
+        _ = dvm2.SaveActivePage();
+        BrulionRpcResponse bkpRestore = dvm2.Auxiliary.RestoreBackup(backupIdToRestore);
+        Require(bkpRestore.IsOk, $"backups.restore failed: {bkpRestore}");
+        string restoredBkpRead = dvm2.ReadPage("Dziennik_Kopia.md");
+        Require(
+            !restoredBkpRead.Contains("OVERWRITTEN_BEFORE_RESTORE", StringComparison.Ordinal)
+                && restoredBkpRead.Contains("Oryginalna treść przed kopią zapasową", StringComparison.Ordinal),
+            $"backups.restore did not restore original note content: {restoredBkpRead}");
+    }
 }
 finally
 {
@@ -532,12 +1053,29 @@ finally
     }
 }
 
-// 15. Fail-closed Rust Crypto TCB verification on raw Blood
+// 15. Fail-closed Rust Crypto TCB verification on raw Blood (including ViewModel App Lock & E2EE methods)
 BrulionRpcResponse enc = vm.CallRawRpc("encryption.status", "{}");
 BrulionRpcResponse lck = vm.CallRawRpc("lock.status", "{}");
 Require(enc.IsDelegatedToRustFfi, $"encryption.status must fail closed with delegate_rust_ffi: {enc}");
 Require(lck.IsDelegatedToRustFfi, $"lock.status must fail closed with delegate_rust_ffi: {lck}");
 Require(vm.VerifyCryptoTcb() && vm.CryptoTcbVerified, "VerifyCryptoTcb() must pass for encryption.* & lock.*");
+
+const string standaloneSecretPin = "591827";
+const string standaloneSecretPw = "TajneHasłoStandalone!9";
+Require(vm.ConfigureAppLock(standaloneSecretPin).IsDelegatedToRustFfi, "Standalone ConfigureAppLock must fail closed");
+Require(!vm.AppLockAnnouncement.Contains(standaloneSecretPin, StringComparison.Ordinal)
+    && !vm.AppLockErrorText.Contains(standaloneSecretPin, StringComparison.Ordinal),
+    "Standalone ConfigureAppLock must never echo PIN");
+Require(vm.LockApp().IsDelegatedToRustFfi && !vm.IsAppLocked, "Standalone LockApp must fail closed without locking");
+Require(vm.UnlockApp(standaloneSecretPin).IsDelegatedToRustFfi, "Standalone UnlockApp must fail closed");
+Require(!vm.AppLockAnnouncement.Contains(standaloneSecretPin, StringComparison.Ordinal),
+    "Standalone UnlockApp must never echo PIN");
+Require(vm.EncryptNote(polishNotePath, standaloneSecretPw).IsDelegatedToRustFfi, "Standalone EncryptNote must fail closed");
+Require(!vm.LiveAnnouncementText.Contains(standaloneSecretPw, StringComparison.Ordinal),
+    "Standalone EncryptNote must never echo password");
+Require(vm.LockNote(polishNotePath).IsDelegatedToRustFfi, "Standalone LockNote must fail closed");
+Require(vm.UnlockNote(polishNotePath, standaloneSecretPw).IsDelegatedToRustFfi, "Standalone UnlockNote must fail closed");
+Require(vm.DecryptNotePermanently(polishNotePath, standaloneSecretPw).IsDelegatedToRustFfi, "Standalone DecryptNotePermanently must fail closed");
 
 // 16. BrulionHybridRouter classification, unattached fail-closed routing, and live Rust FFI round-trip
 Require(BrulionHybridRouter.CanonicalCryptoMethods.Count == 12, "Expected 12 canonical crypto RPC methods");
@@ -738,20 +1276,27 @@ if (!string.IsNullOrWhiteSpace(rustFfiEnv))
         rightPw.IsOk && rightPw.Json.Contains("Zażółć gęślą jaźń ąćęłńóśźż", StringComparison.Ordinal),
         $"Right password unlockNote lost Polish UTF-8: {rightPw}");
 
-    // App Lock PIN round-trip via audited Rust FFI
-    BrulionRpcResponse cfgLock = rustRouter.RouteCryptoRpc(
-        "lock.configure",
-        "{\"newPassphrase\":\"7391\",\"idleTimeoutMinutes\":5}");
-    Require(cfgLock.IsOk, $"Rust lock.configure failed: {cfgLock}");
-    BrulionRpcResponse doLock = rustRouter.RouteCryptoRpc("lock.lock", "{}");
-    Require(doLock.IsOk && doLock.Json.Contains("\"locked\":true", StringComparison.Ordinal), $"Rust lock.lock failed: {doLock}");
-    BrulionRpcResponse badPin = rustRouter.RouteCryptoRpc("lock.unlock", "{\"passphrase\":\"0000\"}");
-    Require(badPin.IsOk && badPin.Json.Contains("\"unlocked\":false", StringComparison.Ordinal), $"Wrong PIN must not unlock: {badPin}");
-    BrulionRpcResponse goodPin = rustRouter.RouteCryptoRpc("lock.unlock", "{\"passphrase\":\"7391\"}");
-    Require(goodPin.IsOk && goodPin.Json.Contains("\"unlocked\":true", StringComparison.Ordinal), $"Right PIN failed unlock: {goodPin}");
+    // Complete .md -> .mdenc -> decryptNotePermanently -> .md round-trip
+    BrulionRpcResponse permDec = rustRouter.RouteCryptoRpc(
+        "encryption.decryptNotePermanently",
+        $"{{\"pageId\":\"{BrulionViewModel.EscapeJson(encPath)}\",\"password\":\"HasłoŁódź!42\"}}");
+    Require(
+        permDec.IsOk
+            && permDec.Json.Contains("\"ok\":true", StringComparison.Ordinal)
+            && !permDec.Json.Contains(".mdenc", StringComparison.Ordinal),
+        $"Rust encryption.decryptNotePermanently failed: {permDec}");
+    BrulionRpcResponse decryptedRead = rustRouter.CallRustSessionRaw(
+        "page.read",
+        $"{{\"pageId\":\"{BrulionViewModel.EscapeJson(secretPageId)}\"}}");
+    Require(
+        decryptedRead.IsOk && decryptedRead.Json.Contains("Zażółć gęślą jaźń ąćęłńóśźż", StringComparison.Ordinal),
+        $"Permanently decrypted note lost Polish UTF-8 content: {decryptedRead}");
 
-    // Verify ViewModel banner reports attached Rust FFI + HostEffects honestly
-    using var hybridVmLive = new BrulionViewModel(n3, rustRouter, ownsRouter: false);
+    // App Lock PIN round-trip via audited Rust FFI + ViewModel App Lock cover state (zero plaintext leak, zero PIN echo)
+    using var hybridVmLive = new BrulionViewModel(
+        BrulionSession.OpenMemory(BrulionPlatform.Windows),
+        rustRouter,
+        ownsRouter: false);
     Require(
         hybridVmLive.IsRustCryptoAttached && hybridVmLive.IsRustHostEffectAttached,
         "Live hybrid VM must report IsRustCryptoAttached=true and IsRustHostEffectAttached=true");
@@ -759,6 +1304,100 @@ if (!string.IsNullOrWhiteSpace(rustFfiEnv))
         hybridVmLive.CryptoTcbBannerText.Contains("ABI v1", StringComparison.Ordinal)
             && hybridVmLive.CryptoTcbBannerText.Contains("HostEffects", StringComparison.Ordinal),
         $"Unexpected live banner: {hybridVmLive.CryptoTcbBannerText}");
+
+    _ = hybridVmLive.CreateVault("/hybrid-lock-łódź");
+    _ = hybridVmLive.CreatePage("Tajna_Notatka.md", "# Poufne\nSekretna treść: zażółć gęślą jaźń\n");
+    Require(hybridVmLive.EditorContent.Contains("Sekretna treść", StringComparison.Ordinal),
+        "Hybrid VM editor must hold plaintext before lock");
+
+    const string livePin = "7391";
+    const string wrongPin = "0000";
+    BrulionRpcResponse cfgLock = hybridVmLive.ConfigureAppLock(livePin, idleTimeoutMinutes: 5);
+    Require(cfgLock.IsOk, $"Hybrid ConfigureAppLock failed: {cfgLock}");
+    Require(!hybridVmLive.AppLockAnnouncement.Contains(livePin, StringComparison.Ordinal),
+        "ConfigureAppLock announcement must never echo PIN");
+
+    BrulionRpcResponse doLock = hybridVmLive.LockApp();
+    Require(doLock.IsOk && hybridVmLive.IsAppLocked && hybridVmLive.TrayAndQuit.IsAppLocked,
+        $"Hybrid LockApp failed: {doLock}");
+    // Zero plaintext leaked while locked; focus locked onto PIN box; overlays & Escape refused!
+    Require(
+        string.IsNullOrEmpty(hybridVmLive.EditorContent)
+            && hybridVmLive.TreeJson == "{}"
+            && hybridVmLive.ActiveViewPayloadJson == "{}"
+            && hybridVmLive.SearchResultsJson == "[]",
+        "LockApp MUST scrub all visible plaintext buffers while locked");
+    Require(hybridVmLive.FocusTargetAutomationId == "lock.pinInput",
+        $"LockApp must focus lock.pinInput, got '{hybridVmLive.FocusTargetAutomationId}'");
+    Require(!hybridVmLive.OpenCommandPalette(), "Command palette must be refused while locked");
+    Require(!hybridVmLive.OpenAuxiliary(BrulionAuxiliaryView.LogsView).IsOk, "Auxiliary dialogs must be refused while locked");
+    Require(!hybridVmLive.NavigateTo(BrulionDestinationKind.Journal).IsOk, "Navigation must be refused while locked");
+    Require(!hybridVmLive.DismissActiveOverlay() && hybridVmLive.IsAppLocked,
+        "Escape MUST NOT dismiss the App Lock cover");
+
+    // Live EN -> PL -> DE App Lock announcement switch without echoing PIN
+    _ = hybridVmLive.SetLocale("pl");
+    Require(hybridVmLive.AppLockAnnouncement == "Brulion jest zablokowany"
+        && !hybridVmLive.AppLockAnnouncement.Contains(livePin, StringComparison.Ordinal),
+        $"PL AppLockAnnouncement mismatch: '{hybridVmLive.AppLockAnnouncement}'");
+    _ = hybridVmLive.SetLocale("de");
+    Require(hybridVmLive.AppLockAnnouncement == "Brulion ist gesperrt",
+        $"DE AppLockAnnouncement mismatch: '{hybridVmLive.AppLockAnnouncement}'");
+    _ = hybridVmLive.SetLocale("en");
+
+    BrulionRpcResponse badPin = hybridVmLive.UnlockApp(wrongPin);
+    Require(
+        badPin.IsOk
+            && badPin.Json.Contains("\"unlocked\":false", StringComparison.Ordinal)
+            && hybridVmLive.IsAppLocked
+            && !string.IsNullOrWhiteSpace(hybridVmLive.AppLockErrorText)
+            && !hybridVmLive.AppLockErrorText.Contains(wrongPin, StringComparison.Ordinal)
+            && !hybridVmLive.AppLockAnnouncement.Contains(wrongPin, StringComparison.Ordinal),
+        $"Wrong PIN must stay locked with assertive error and zero PIN echo: {badPin}");
+
+    BrulionRpcResponse goodPin = hybridVmLive.UnlockApp(livePin);
+    Require(
+        goodPin.IsOk
+            && goodPin.Json.Contains("\"unlocked\":true", StringComparison.Ordinal)
+            && !hybridVmLive.IsAppLocked
+            && !hybridVmLive.TrayAndQuit.IsAppLocked
+            && hybridVmLive.FocusTargetAutomationId == "editor.body"
+            && !hybridVmLive.AppLockAnnouncement.Contains(livePin, StringComparison.Ordinal),
+        $"Right PIN failed to unlock cleanly: {goodPin}");
+
+    // Exercise BrulionViewModel E2EE note wrappers live against audited Rust FFI (zero password echo)
+    const string vmNotePw = "HasłoViewModel!77";
+    BrulionRpcResponse vmEnc = hybridVmLive.EncryptNote(secretPageId, vmNotePw, "vm-hint");
+    Require(vmEnc.IsOk && !hybridVmLive.LiveAnnouncementText.Contains(vmNotePw, StringComparison.Ordinal),
+        $"ViewModel EncryptNote failed or echoed password: {vmEnc}");
+    string vmEncPath;
+    using (JsonDocument vmEncDoc = JsonDocument.Parse(vmEnc.Json))
+    {
+        vmEncPath = vmEncDoc.RootElement.GetProperty("path").GetString() ?? "";
+    }
+    Require(vmEncPath.EndsWith(".mdenc", StringComparison.Ordinal), $"ViewModel EncryptNote expected .mdenc path: {vmEnc.Json}");
+    BrulionRpcResponse vmLock = hybridVmLive.LockNote(vmEncPath);
+    Require(vmLock.IsOk, $"ViewModel LockNote failed: {vmLock}");
+    BrulionRpcResponse vmBadUnlock = hybridVmLive.UnlockNote(vmEncPath, "złe-vm-hasło");
+    Require(
+        (!vmBadUnlock.IsOk || vmBadUnlock.Json.Contains("\"ok\":false", StringComparison.Ordinal))
+            && !hybridVmLive.LiveAnnouncementText.Contains("złe-vm-hasło", StringComparison.Ordinal),
+        $"ViewModel UnlockNote with wrong password must fail without echoing password: {vmBadUnlock}");
+    BrulionRpcResponse vmGoodUnlock = hybridVmLive.UnlockNote(vmEncPath, vmNotePw);
+    Require(
+        vmGoodUnlock.IsOk
+            && hybridVmLive.EditorContent.Contains("Zażółć gęślą jaźń ąćęłńóśźż", StringComparison.Ordinal)
+            && !hybridVmLive.LiveAnnouncementText.Contains(vmNotePw, StringComparison.Ordinal),
+        $"ViewModel UnlockNote failed to restore Polish UTF-8 cleanly: {vmGoodUnlock}");
+    BrulionRpcResponse vmLockAfterUnlock = hybridVmLive.LockNote(vmEncPath);
+    Require(vmLockAfterUnlock.IsOk && string.IsNullOrEmpty(hybridVmLive.EditorContent),
+        "ViewModel LockNote on active unlocked .mdenc note must scrub EditorContent to empty");
+    BrulionRpcResponse vmPermDec = hybridVmLive.DecryptNotePermanently(vmEncPath, vmNotePw);
+    Require(
+        vmPermDec.IsOk
+            && !vmPermDec.Json.Contains(".mdenc", StringComparison.Ordinal)
+            && !hybridVmLive.LiveAnnouncementText.Contains(vmNotePw, StringComparison.Ordinal),
+        $"ViewModel DecryptNotePermanently failed: {vmPermDec}");
 
     // Live brulion_session_host_effect tests:
     // (a) Luau Polish UTF-8 execution

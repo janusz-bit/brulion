@@ -9,7 +9,7 @@
         Background="#000000"
         RequestedTheme="Dark"
         AutomationProperties.AutomationId="shell.root"
-        AutomationProperties.Name="Brulion WinUI 3 Shell">
+        AutomationProperties.Name="Brulion WinUI 3 shell">
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
             <RowDefinition Height="26" />
@@ -21,6 +21,7 @@
             <KeyboardAccelerator Key="S" Modifiers="Control" Invoked="SaveNoteAccelerator_Invoked" />
             <KeyboardAccelerator Key="F" Modifiers="Control,Shift" Invoked="SearchAccelerator_Invoked" />
             <KeyboardAccelerator Key="F11" Invoked="FocusModeAccelerator_Invoked" />
+            <KeyboardAccelerator Key="Escape" Invoked="DismissOverlayAccelerator_Invoked" />
         </Grid.KeyboardAccelerators>
 
         <NavigationView
@@ -28,7 +29,7 @@
             Grid.Row="0"
             Background="#08080a"
             IsBackButtonVisible="Collapsed"
-            IsSettingsVisible="True"
+            IsSettingsVisible="False"
             PaneDisplayMode="LeftCompact"
             CompactPaneLength="56"
             OpenPaneLength="212"
@@ -36,30 +37,34 @@
             AutomationProperties.Name="Primary navigation"
             SelectionChanged="NavView_SelectionChanged">
             <NavigationView.MenuItems>
-                <NavigationViewItem Content="Journal" Tag="journal" Icon="Calendar" AutomationProperties.AutomationId="nav.journal" AutomationProperties.Name="Journal destination" />
-                <NavigationViewItem Content="Calendar" Tag="calendar" Icon="CalendarDay" AutomationProperties.AutomationId="nav.calendar" AutomationProperties.Name="Calendar destination" />
-                <NavigationViewItem Content="Tasks" Tag="tasks" Icon="Accept" AutomationProperties.AutomationId="nav.tasks" AutomationProperties.Name="Tasks destination" />
-                <NavigationViewItem Content="Flashcards" Tag="flashcards" Icon="Library" AutomationProperties.AutomationId="nav.flashcards" AutomationProperties.Name="Flashcards destination" />
-                <NavigationViewItem Content="Habits" Tag="habits" Icon="OutlineStar" AutomationProperties.AutomationId="nav.habits" AutomationProperties.Name="Habits destination" />
-                <NavigationViewItem Content="Gym" Tag="gym" Icon="Play" AutomationProperties.AutomationId="nav.gym" AutomationProperties.Name="Gym destination" />
+                <NavigationViewItem x:Name="NavJournalItem" Content="Journal" Tag="journal" Icon="Calendar" AutomationProperties.AutomationId="nav.journal" AutomationProperties.Name="Journal destination" AutomationProperties.HelpText="Open daily journal notes" />
+                <NavigationViewItem x:Name="NavCalendarItem" Content="Calendar" Tag="calendar" Icon="CalendarDay" AutomationProperties.AutomationId="nav.calendar" AutomationProperties.Name="Calendar destination" AutomationProperties.HelpText="Open calendar and dated events" />
+                <NavigationViewItem x:Name="NavTasksItem" Content="Tasks" Tag="tasks" Icon="Accept" AutomationProperties.AutomationId="nav.tasks" AutomationProperties.Name="Tasks destination" AutomationProperties.HelpText="Open task list across the notebook" />
+                <NavigationViewItem x:Name="NavFlashcardsItem" Content="Flashcards" Tag="flashcards" Icon="Library" AutomationProperties.AutomationId="nav.flashcards" AutomationProperties.Name="Flashcards destination" AutomationProperties.HelpText="Review spaced-repetition flashcards" />
+                <NavigationViewItem x:Name="NavHabitsItem" Content="Habits" Tag="habits" Icon="OutlineStar" AutomationProperties.AutomationId="nav.habits" AutomationProperties.Name="Habits destination" AutomationProperties.HelpText="Track daily and weekly habits" />
+                <NavigationViewItem x:Name="NavGymItem" Content="Gym" Tag="gym" Icon="Play" AutomationProperties.AutomationId="nav.gym" AutomationProperties.Name="Gym destination" AutomationProperties.HelpText="Log workout plans, sets, and body weight" />
                 <NavigationViewItemSeparator />
-                <NavigationViewItem Content="Page" Tag="page" Icon="Document" AutomationProperties.AutomationId="nav.page" AutomationProperties.Name="Note editor destination" />
-                <NavigationViewItem Content="All pages" Tag="allPages" Icon="AllApps" AutomationProperties.AutomationId="nav.allPages" AutomationProperties.Name="All pages destination" />
-                <NavigationViewItem Content="Tags" Tag="tags" Icon="Tag" AutomationProperties.AutomationId="nav.tags" AutomationProperties.Name="Tags destination" />
-                <NavigationViewItem Content="Graph" Tag="graph" Icon="Globe" AutomationProperties.AutomationId="nav.graph" AutomationProperties.Name="Graph destination" />
-                <NavigationViewItem Content="Canvas" Tag="canvas" Icon="Edit" AutomationProperties.AutomationId="nav.canvas" AutomationProperties.Name="Canvas destination" />
-                <NavigationViewItem Content="Bases" Tag="bases" Icon="ViewAll" AutomationProperties.AutomationId="nav.bases" AutomationProperties.Name="Bases destination" />
-                <NavigationViewItem Content="Search" Tag="search" Icon="Find" AutomationProperties.AutomationId="nav.search" AutomationProperties.Name="Search destination" />
-                <NavigationViewItem Content="Attachments" Tag="attachments" Icon="Attach" AutomationProperties.AutomationId="nav.attachments" AutomationProperties.Name="Attachments destination" />
+                <NavigationViewItem x:Name="NavPageItem" Content="Page" Tag="page" Icon="Document" AutomationProperties.AutomationId="nav.page" AutomationProperties.Name="Note editor destination" AutomationProperties.HelpText="Edit the active Markdown note" />
+                <NavigationViewItem x:Name="NavAllPagesItem" Content="All pages" Tag="allPages" Icon="AllApps" AutomationProperties.AutomationId="nav.allPages" AutomationProperties.Name="All pages destination" AutomationProperties.HelpText="Browse all pages in the notebook" />
+                <NavigationViewItem x:Name="NavTagsItem" Content="Tags" Tag="tags" Icon="Tag" AutomationProperties.AutomationId="nav.tags" AutomationProperties.Name="Tags destination" AutomationProperties.HelpText="Browse canonical notebook tags" />
+                <NavigationViewItem x:Name="NavGraphItem" Content="Graph" Tag="graph" Icon="Globe" AutomationProperties.AutomationId="nav.graph" AutomationProperties.Name="Graph destination" AutomationProperties.HelpText="Explore wikilink connections between notes" />
+                <NavigationViewItem x:Name="NavCanvasItem" Content="Canvas" Tag="canvas" Icon="Edit" AutomationProperties.AutomationId="nav.canvas" AutomationProperties.Name="Canvas destination" AutomationProperties.HelpText="Open visual JSON Canvas boards" />
+                <NavigationViewItem x:Name="NavBasesItem" Content="Bases" Tag="bases" Icon="ViewAll" AutomationProperties.AutomationId="nav.bases" AutomationProperties.Name="Bases destination" AutomationProperties.HelpText="Open structured database views" />
+                <NavigationViewItem x:Name="NavSearchItem" Content="Search" Tag="search" Icon="Find" AutomationProperties.AutomationId="nav.search" AutomationProperties.Name="Search destination" AutomationProperties.HelpText="Search across all unlocked notes" />
+                <NavigationViewItem x:Name="NavAttachmentsItem" Content="Attachments" Tag="attachments" Icon="Attach" AutomationProperties.AutomationId="nav.attachments" AutomationProperties.Name="Attachments destination" AutomationProperties.HelpText="Browse notebook files and media attachments" />
                 <NavigationViewItemSeparator />
-                <NavigationViewItem Content="Agents" Tag="agents" Icon="People" AutomationProperties.AutomationId="nav.agents" AutomationProperties.Name="Agents destination" />
-                <NavigationViewItem Content="Projects" Tag="projects" Icon="Folder" AutomationProperties.AutomationId="nav.projects" AutomationProperties.Name="Projects destination" />
-                <NavigationViewItem Content="Extensions" Tag="extensions" Icon="Manage" AutomationProperties.AutomationId="nav.extensions" AutomationProperties.Name="Extensions destination" />
-                <NavigationViewItem Content="Extension" Tag="extension" Icon="Page" AutomationProperties.AutomationId="nav.extension" AutomationProperties.Name="Active extension destination" />
+                <NavigationViewItem x:Name="NavAgentsItem" Content="Agents" Tag="agents" Icon="People" AutomationProperties.AutomationId="nav.agents" AutomationProperties.Name="Agents destination" AutomationProperties.HelpText="Open AI agent threads and projects" />
+                <NavigationViewItem x:Name="NavProjectsItem" Content="Projects" Tag="projects" Icon="Folder" AutomationProperties.AutomationId="nav.projects" AutomationProperties.Name="Projects destination" AutomationProperties.HelpText="Manage code projects and workspaces" />
+                <NavigationViewItem x:Name="NavExtensionsItem" Content="Extensions" Tag="extensions" Icon="Manage" AutomationProperties.AutomationId="nav.extensions" AutomationProperties.Name="Extensions destination" AutomationProperties.HelpText="Manage Luau and WebAssembly extensions" />
+                <NavigationViewItem x:Name="NavExtensionItem" Content="Extension" Tag="extension" Icon="Page" AutomationProperties.AutomationId="nav.extension" AutomationProperties.Name="Active extension destination" AutomationProperties.HelpText="Open the active extension view" />
                 <NavigationViewItemSeparator />
-                <NavigationViewItem Content="PDF" Tag="pdf" Icon="Page2" AutomationProperties.AutomationId="nav.pdf" AutomationProperties.Name="PDF viewer destination" />
-                <NavigationViewItem Content="Web viewer" Tag="webViewer" Icon="World" AutomationProperties.AutomationId="nav.webViewer" AutomationProperties.Name="Web viewer destination" />
+                <NavigationViewItem x:Name="NavPdfItem" Content="PDF" Tag="pdf" Icon="Page2" AutomationProperties.AutomationId="nav.pdf" AutomationProperties.Name="PDF viewer destination" AutomationProperties.HelpText="Inspect PDF documents and outlines" />
+                <NavigationViewItem x:Name="NavWebViewerItem" Content="Web viewer" Tag="webViewer" Icon="World" AutomationProperties.AutomationId="nav.webViewer" AutomationProperties.Name="Web viewer destination" AutomationProperties.HelpText="Inspect external web viewer media boundaries" />
             </NavigationView.MenuItems>
+
+            <NavigationView.FooterMenuItems>
+                <NavigationViewItem x:Name="NavSettingsItem" Content="Settings" Tag="settings" Icon="Setting" AutomationProperties.AutomationId="nav.settings" AutomationProperties.Name="Settings destination" AutomationProperties.HelpText="Open application and notebook settings" />
+            </NavigationView.FooterMenuItems>
 
             <Grid Background="#000000">
                 <Grid.ColumnDefinitions>
@@ -70,15 +75,19 @@
 
                 <!-- Layer 1: Page Tree & Quick Search -->
                 <StackPanel Grid.Column="0" Background="#0e0e11" Padding="12" Spacing="8">
+                    <TextBlock x:Name="SearchBoxLabel" Text="Search" Foreground="#ededf0" FontWeight="SemiBold" />
                     <TextBox
                         x:Name="SearchBox"
-                        PlaceholderText="Search vault (Ctrl+Shift+F)..."
+                        PlaceholderText="Search vault (Ctrl+Shift+F)…"
                         Text="{x:Bind ViewModel.SearchQuery, Mode=TwoWay}"
                         AutomationProperties.AutomationId="pane.searchBox"
                         AutomationProperties.Name="Vault search input"
+                        AutomationProperties.LabeledBy="{Binding ElementName=SearchBoxLabel}"
+                        AutomationProperties.HelpText="Type a search query and press Enter, or press Escape to return to the editor"
                         KeyDown="SearchBox_KeyDown" />
-                    <TextBlock Text="Pages" Foreground="#ededf0" FontWeight="SemiBold" />
+                    <TextBlock x:Name="PagesHeaderText" Text="Pages" Foreground="#ededf0" FontWeight="SemiBold" />
                     <TextBlock
+                        x:Name="PageTreeText"
                         Text="{x:Bind ViewModel.TreeJson, Mode=OneWay}"
                         Foreground="#a9a9b1"
                         TextWrapping="Wrap"
@@ -86,20 +95,21 @@
                         FontSize="12"
                         AutomationProperties.AutomationId="pane.pageTree"
                         AutomationProperties.Name="Vault page tree" />
-                    <TextBlock Text="Auxiliary Dialogs" Foreground="#ededf0" FontWeight="SemiBold" Margin="0,12,0,0" />
+                    <TextBlock x:Name="AuxHeaderText" Text="Auxiliary dialogs" Foreground="#ededf0" FontWeight="SemiBold" Margin="0,12,0,0" />
                     <StackPanel Spacing="4">
-                        <Button Content="Start" Tag="StartView" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="36" AutomationProperties.AutomationId="aux.start" AutomationProperties.Name="Start view dialog" />
-                        <Button Content="Intro" Tag="IntroView" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="36" AutomationProperties.AutomationId="aux.intro" AutomationProperties.Name="Introduction dialog" />
-                        <Button Content="Drawing board" Tag="DrawingBoard" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="36" AutomationProperties.AutomationId="aux.drawing" AutomationProperties.Name="Drawing board dialog" />
-                        <Button Content="Scan" Tag="ScanView" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="36" AutomationProperties.AutomationId="aux.scan" AutomationProperties.Name="Document scan dialog" />
-                        <Button Content="Backups" Tag="BackupsView" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="36" AutomationProperties.AutomationId="aux.backups" AutomationProperties.Name="Backups dialog" />
-                        <Button Content="Logs" Tag="LogsView" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="36" AutomationProperties.AutomationId="aux.logs" AutomationProperties.Name="Diagnostic logs dialog" />
+                        <Button x:Name="AuxStartButton" Content="Start" Tag="StartView" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="36" AutomationProperties.AutomationId="aux.start" AutomationProperties.Name="Start view dialog" AutomationProperties.HelpText="Open or create a notebook and inspect engine status" />
+                        <Button x:Name="AuxIntroButton" Content="Introduction" Tag="IntroView" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="36" AutomationProperties.AutomationId="aux.intro" AutomationProperties.Name="Introduction dialog" AutomationProperties.HelpText="Open onboarding overview and localization preview" />
+                        <Button x:Name="AuxDrawingButton" Content="Drawing board" Tag="DrawingBoard" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="36" AutomationProperties.AutomationId="aux.drawing" AutomationProperties.Name="Drawing board dialog" AutomationProperties.HelpText="Draw and save vector sketches in the notebook" />
+                        <Button x:Name="AuxScanButton" Content="Document scan" Tag="ScanView" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="36" AutomationProperties.AutomationId="aux.scan" AutomationProperties.Name="Document scan dialog" AutomationProperties.HelpText="Detect document corners and export scanned pages to PDF" />
+                        <Button x:Name="AuxBackupsButton" Content="Backups" Tag="BackupsView" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="36" AutomationProperties.AutomationId="aux.backups" AutomationProperties.Name="Backups dialog" AutomationProperties.HelpText="Create, inspect, and restore local notebook backups" />
+                        <Button x:Name="AuxLogsButton" Content="Diagnostic logs" Tag="LogsView" Click="AuxiliaryButton_Click" HorizontalAlignment="Stretch" MinHeight="36" AutomationProperties.AutomationId="aux.logs" AutomationProperties.Name="Diagnostic logs dialog" AutomationProperties.HelpText="Inspect and clear structured engine diagnostic logs" />
                     </StackPanel>
                 </StackPanel>
 
-                <!-- Ground: Editor, Domain Payload, Settings (20 sections) & Fail-Closed Banners -->
+                <!-- Ground: Editor, Domain Payload, Settings (20 sections) & Live Status Banners -->
                 <Grid Grid.Column="1" Background="#000000" Padding="16">
                     <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
@@ -108,14 +118,16 @@
                     </Grid.RowDefinitions>
 
                     <InfoBar
+                        x:Name="CryptoTcbInfoBar"
                         Grid.Row="0"
                         IsOpen="True"
                         IsClosable="False"
                         Severity="Informational"
-                        Title="Hybrid Rust Crypto TCB"
+                        Title="Hybrid Rust crypto TCB"
                         Message="{x:Bind ViewModel.CryptoTcbBannerText, Mode=OneWay}"
                         AutomationProperties.AutomationId="banner.cryptoTcb"
-                        AutomationProperties.Name="Hybrid Rust Crypto TCB status" />
+                        AutomationProperties.Name="Hybrid Rust crypto TCB status"
+                        AutomationProperties.LiveSetting="Polite" />
 
                     <InfoBar
                         x:Name="FailClosedInfoBar"
@@ -124,46 +136,71 @@
                         IsOpen="False"
                         IsClosable="True"
                         Severity="Warning"
-                        Title="Fail-Closed Host Boundary"
+                        Title="Fail-closed host boundary"
                         Message="{x:Bind ViewModel.LastFailClosedNotice, Mode=OneWay}"
                         AutomationProperties.AutomationId="banner.failClosed"
-                        AutomationProperties.Name="Fail-closed host runtime notice" />
+                        AutomationProperties.Name="Fail-closed host runtime notice"
+                        AutomationProperties.LiveSetting="Assertive" />
 
-                    <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" Margin="0,8,0,8">
-                        <Button Content="Save (Ctrl+S)" Click="SaveButton_Click" MinHeight="36" Background="#ff7a66" Foreground="#1a0703" AutomationProperties.AutomationId="action.save" AutomationProperties.Name="Save active note" />
-                        <Button Content="New (Ctrl+N)" Click="NewNoteButton_Click" MinHeight="36" AutomationProperties.AutomationId="action.newNote" AutomationProperties.Name="Create new note" />
-                        <Button Content="Today" Click="JournalButton_Click" MinHeight="36" AutomationProperties.AutomationId="action.journalToday" AutomationProperties.Name="Open today's journal" />
-                        <Button Content="Focus (F11)" Click="FocusModeButton_Click" MinHeight="36" AutomationProperties.AutomationId="action.focusMode" AutomationProperties.Name="Toggle focus mode" />
-                        <Button Content="Theme" Click="ThemeButton_Click" MinHeight="36" AutomationProperties.AutomationId="action.toggleTheme" AutomationProperties.Name="Toggle Nocny 2 and Papier 2 theme" />
+                    <InfoBar
+                        x:Name="StatusAnnouncementInfoBar"
+                        Grid.Row="2"
+                        Margin="0,6,0,0"
+                        IsOpen="False"
+                        IsClosable="True"
+                        Severity="Success"
+                        Title="Status"
+                        Message="{x:Bind ViewModel.LiveAnnouncementText, Mode=OneWay}"
+                        AutomationProperties.AutomationId="banner.statusAnnouncement"
+                        AutomationProperties.Name="Workspace status announcement"
+                        AutomationProperties.LiveSetting="Polite" />
+
+                    <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" Margin="0,8,0,8">
+                        <Button x:Name="SaveButton" Content="Save (Ctrl+S)" Click="SaveButton_Click" MinHeight="36" Background="#ff7a66" Foreground="#1a0703" AutomationProperties.AutomationId="action.save" AutomationProperties.Name="Save active note" AutomationProperties.HelpText="Save pending edits to the active note (Ctrl+S)" />
+                        <Button x:Name="NewNoteButton" Content="New (Ctrl+N)" Click="NewNoteButton_Click" MinHeight="36" AutomationProperties.AutomationId="action.newNote" AutomationProperties.Name="Create new note" AutomationProperties.HelpText="Flush unsaved changes and create a new Markdown note (Ctrl+N)" />
+                        <Button x:Name="JournalButton" Content="Today" Click="JournalButton_Click" MinHeight="36" AutomationProperties.AutomationId="action.journalToday" AutomationProperties.Name="Open today's journal" AutomationProperties.HelpText="Open today's daily journal page" />
+                        <Button x:Name="FocusModeButton" Content="Focus (F11)" Click="FocusModeButton_Click" MinHeight="36" AutomationProperties.AutomationId="action.focusMode" AutomationProperties.Name="Toggle focus mode" AutomationProperties.HelpText="Toggle distraction-free focus mode (F11)" />
+                        <Button x:Name="ThemeButton" Content="Theme" Click="ThemeButton_Click" MinHeight="36" AutomationProperties.AutomationId="action.toggleTheme" AutomationProperties.Name="Toggle Nocny 2 and Papier 2 theme" AutomationProperties.HelpText="Switch between Nocny 2 dark and Papier 2 light themes" />
+                        <Button x:Name="LockNowButton" Content="Lock" Click="LockNowButton_Click" MinHeight="36" AutomationProperties.AutomationId="action.lockNow" AutomationProperties.Name="Lock Brulion now" AutomationProperties.HelpText="Engage App Lock and clear visible note content" />
                         <ComboBox
                             x:Name="LocaleCombo"
                             MinHeight="36"
                             SelectedIndex="0"
                             SelectionChanged="LocaleCombo_SelectionChanged"
                             AutomationProperties.AutomationId="action.localePicker"
-                            AutomationProperties.Name="Interface language">
-                            <ComboBoxItem Content="English" Tag="en" />
-                            <ComboBoxItem Content="Polski" Tag="pl" />
-                            <ComboBoxItem Content="Deutsch" Tag="de" />
+                            AutomationProperties.Name="Interface language"
+                            AutomationProperties.HelpText="Switch interface language between English, Polski, and Deutsch">
+                            <ComboBoxItem x:Name="LocaleEnItem" Content="English" Tag="en" AutomationProperties.AutomationId="locale.en" AutomationProperties.Name="English language" />
+                            <ComboBoxItem x:Name="LocalePlItem" Content="Polski" Tag="pl" AutomationProperties.AutomationId="locale.pl" AutomationProperties.Name="Polish language (Polski)" />
+                            <ComboBoxItem x:Name="LocaleDeItem" Content="Deutsch" Tag="de" AutomationProperties.AutomationId="locale.de" AutomationProperties.Name="German language (Deutsch)" />
                         </ComboBox>
                     </StackPanel>
 
-                    <TextBox
-                        x:Name="EditorBox"
-                        Grid.Row="3"
-                        AcceptsReturn="True"
-                        TextWrapping="Wrap"
-                        Background="#000000"
-                        Foreground="#ededf0"
-                        FontFamily="Georgia"
-                        FontSize="16"
-                        Text="{x:Bind ViewModel.EditorContent, Mode=TwoWay}"
-                        AutomationProperties.AutomationId="editor.body"
-                        AutomationProperties.Name="Markdown note editor" />
+                    <Grid Grid.Row="4">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <TextBlock x:Name="EditorHeaderText" Grid.Row="0" Text="Note editor" Foreground="#a9a9b1" FontSize="12" Margin="0,0,0,4" />
+                        <TextBox
+                            x:Name="EditorBox"
+                            Grid.Row="1"
+                            AcceptsReturn="True"
+                            TextWrapping="Wrap"
+                            Background="#000000"
+                            Foreground="#ededf0"
+                            FontFamily="Georgia"
+                            FontSize="16"
+                            Text="{x:Bind ViewModel.EditorContent, Mode=TwoWay}"
+                            AutomationProperties.AutomationId="editor.body"
+                            AutomationProperties.Name="Markdown note editor"
+                            AutomationProperties.LabeledBy="{Binding ElementName=EditorHeaderText}"
+                            AutomationProperties.HelpText="Edit Markdown content for the active note; press Ctrl+S to save" />
+                    </Grid>
 
                     <!-- Active view / auxiliary JSON & DrawingBoard canvas preview -->
-                    <StackPanel Grid.Row="4" Margin="0,8,0,0" Spacing="4">
-                        <TextBlock Text="Active View Data" Foreground="#ededf0" FontWeight="SemiBold" FontSize="12" />
+                    <StackPanel Grid.Row="5" Margin="0,8,0,0" Spacing="4">
+                        <TextBlock x:Name="ActiveViewDataHeaderText" Text="Active view data" Foreground="#ededf0" FontWeight="SemiBold" FontSize="12" />
                         <TextBlock
                             Text="{x:Bind ViewModel.ActiveViewPayloadJson, Mode=OneWay}"
                             Foreground="#94949c"
@@ -179,34 +216,43 @@
                 <!-- Layer 1: Inspector, 20 Settings Sections & Events -->
                 <ScrollViewer Grid.Column="2" Background="#0e0e11">
                     <StackPanel Padding="12" Spacing="8">
-                        <TextBlock Text="Settings Sections (20)" Foreground="#ededf0" FontWeight="SemiBold" />
+                        <TextBlock x:Name="SettingsHeaderText" Text="Settings sections" Foreground="#ededf0" FontWeight="SemiBold" />
                         <ListBox
                             x:Name="SettingsSectionList"
                             Background="#0e0e11"
                             SelectionChanged="SettingsSectionList_SelectionChanged"
                             AutomationProperties.AutomationId="settings.sectionList"
-                            AutomationProperties.Name="Settings sections list">
-                            <ListBoxItem Content="Appearance" Tag="appearance" AutomationProperties.AutomationId="settings.appearance" />
-                            <ListBoxItem Content="Editor" Tag="editor" AutomationProperties.AutomationId="settings.editor" />
-                            <ListBoxItem Content="Layout" Tag="layout" AutomationProperties.AutomationId="settings.layout" />
-                            <ListBoxItem Content="Shortcuts" Tag="shortcuts" AutomationProperties.AutomationId="settings.shortcuts" />
-                            <ListBoxItem Content="Language" Tag="language" AutomationProperties.AutomationId="settings.language" />
-                            <ListBoxItem Content="Vault" Tag="vault" AutomationProperties.AutomationId="settings.vault" />
-                            <ListBoxItem Content="Sync" Tag="sync" AutomationProperties.AutomationId="settings.sync" />
-                            <ListBoxItem Content="AI" Tag="ai" AutomationProperties.AutomationId="settings.ai" />
-                            <ListBoxItem Content="Media" Tag="media" AutomationProperties.AutomationId="settings.media" />
-                            <ListBoxItem Content="Security" Tag="security" AutomationProperties.AutomationId="settings.security" />
-                            <ListBoxItem Content="Reminders" Tag="reminders" AutomationProperties.AutomationId="settings.reminders" />
-                            <ListBoxItem Content="Backups" Tag="backups" AutomationProperties.AutomationId="settings.backups" />
-                            <ListBoxItem Content="System" Tag="system" AutomationProperties.AutomationId="settings.system" />
-                            <ListBoxItem Content="About" Tag="about" AutomationProperties.AutomationId="settings.about" />
-                            <ListBoxItem Content="Integrations" Tag="integrations" AutomationProperties.AutomationId="settings.integrations" />
-                            <ListBoxItem Content="Automation" Tag="automation" AutomationProperties.AutomationId="settings.automation" />
-                            <ListBoxItem Content="Import &amp; export" Tag="io" AutomationProperties.AutomationId="settings.io" />
-                            <ListBoxItem Content="Publish" Tag="publish" AutomationProperties.AutomationId="settings.publish" />
-                            <ListBoxItem Content="Extensions" Tag="extensions" AutomationProperties.AutomationId="settings.extensions" />
-                            <ListBoxItem Content="Android (Android-only)" Tag="android" AutomationProperties.AutomationId="settings.android" />
+                            AutomationProperties.Name="Settings sections list"
+                            AutomationProperties.LabeledBy="{Binding ElementName=SettingsHeaderText}"
+                            AutomationProperties.HelpText="Choose one of the 20 settings categories">
+                            <ListBoxItem x:Name="SettingsAppearanceItem" Content="Appearance" Tag="appearance" AutomationProperties.AutomationId="settings.appearance" AutomationProperties.Name="Appearance settings" />
+                            <ListBoxItem x:Name="SettingsEditorItem" Content="Editor" Tag="editor" AutomationProperties.AutomationId="settings.editor" AutomationProperties.Name="Editor settings" />
+                            <ListBoxItem x:Name="SettingsLayoutItem" Content="Layout" Tag="layout" AutomationProperties.AutomationId="settings.layout" AutomationProperties.Name="Layout settings" />
+                            <ListBoxItem x:Name="SettingsShortcutsItem" Content="Keyboard shortcuts" Tag="shortcuts" AutomationProperties.AutomationId="settings.shortcuts" AutomationProperties.Name="Shortcuts settings" />
+                            <ListBoxItem x:Name="SettingsLanguageItem" Content="Language" Tag="language" AutomationProperties.AutomationId="settings.language" AutomationProperties.Name="Language settings" />
+                            <ListBoxItem x:Name="SettingsVaultItem" Content="Notebook" Tag="vault" AutomationProperties.AutomationId="settings.vault" AutomationProperties.Name="Vault settings" />
+                            <ListBoxItem x:Name="SettingsSyncItem" Content="Sync" Tag="sync" AutomationProperties.AutomationId="settings.sync" AutomationProperties.Name="Sync settings" />
+                            <ListBoxItem x:Name="SettingsAiItem" Content="AI assistant" Tag="ai" AutomationProperties.AutomationId="settings.ai" AutomationProperties.Name="AI settings" />
+                            <ListBoxItem x:Name="SettingsMediaItem" Content="Attachments &amp; speech" Tag="media" AutomationProperties.AutomationId="settings.media" AutomationProperties.Name="Media settings" />
+                            <ListBoxItem x:Name="SettingsSecurityItem" Content="Security" Tag="security" AutomationProperties.AutomationId="settings.security" AutomationProperties.Name="Security settings" />
+                            <ListBoxItem x:Name="SettingsRemindersItem" Content="Reminders" Tag="reminders" AutomationProperties.AutomationId="settings.reminders" AutomationProperties.Name="Reminders settings" />
+                            <ListBoxItem x:Name="SettingsBackupsItem" Content="Backups" Tag="backups" AutomationProperties.AutomationId="settings.backups" AutomationProperties.Name="Backups settings" />
+                            <ListBoxItem x:Name="SettingsSystemItem" Content="Application" Tag="system" AutomationProperties.AutomationId="settings.system" AutomationProperties.Name="System settings" />
+                            <ListBoxItem x:Name="SettingsAboutItem" Content="About" Tag="about" AutomationProperties.AutomationId="settings.about" AutomationProperties.Name="About settings" />
+                            <ListBoxItem x:Name="SettingsIntegrationsItem" Content="Integrations" Tag="integrations" AutomationProperties.AutomationId="settings.integrations" AutomationProperties.Name="Integrations settings" />
+                            <ListBoxItem x:Name="SettingsAutomationItem" Content="Automation" Tag="automation" AutomationProperties.AutomationId="settings.automation" AutomationProperties.Name="Automation settings" />
+                            <ListBoxItem x:Name="SettingsIoItem" Content="Import / export" Tag="io" AutomationProperties.AutomationId="settings.io" AutomationProperties.Name="Import and export settings" />
+                            <ListBoxItem x:Name="SettingsPublishItem" Content="Publish" Tag="publish" AutomationProperties.AutomationId="settings.publish" AutomationProperties.Name="Publish settings" />
+                            <ListBoxItem x:Name="SettingsExtensionsItem" Content="Extensions" Tag="extensions" AutomationProperties.AutomationId="settings.extensions" AutomationProperties.Name="Extensions settings" />
+                            <ListBoxItem x:Name="SettingsAndroidItem" Content="Android (Android-only)" Tag="android" AutomationProperties.AutomationId="settings.android" AutomationProperties.Name="Android settings (Android-only on Windows)" />
                         </ListBox>
+                        <ToggleSwitch
+                            x:Name="CloseToTrayToggle"
+                            Header="Close to system tray"
+                            Toggled="CloseToTrayToggle_Toggled"
+                            AutomationProperties.AutomationId="settings.closeToTrayToggle"
+                            AutomationProperties.Name="Close to system tray"
+                            AutomationProperties.HelpText="Keep Brulion running in the Windows system tray when closing the main window" />
                         <TextBlock
                             Text="{x:Bind ViewModel.ActiveSectionSummary, Mode=OneWay}"
                             Foreground="#ff7a66"
@@ -224,7 +270,7 @@
                             AutomationProperties.AutomationId="settings.sectionJson"
                             AutomationProperties.Name="Selected settings section payload" />
 
-                        <TextBlock Text="Tasks &amp; Events" Foreground="#ededf0" FontWeight="SemiBold" Margin="0,8,0,0" />
+                        <TextBlock x:Name="TasksEventsHeaderText" Text="Tasks and events" Foreground="#ededf0" FontWeight="SemiBold" Margin="0,8,0,0" />
                         <TextBlock
                             Text="{x:Bind ViewModel.TasksJson, Mode=OneWay}"
                             Foreground="#a9a9b1"
@@ -248,6 +294,7 @@
 
         <!-- Layer 0: 26px Desktop Status Bar -->
         <Grid
+            x:Name="StatusBarGrid"
             Grid.Row="1"
             Background="#08080a"
             Padding="12,0"
@@ -256,8 +303,84 @@
             <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
                 <TextBlock Text="Brulion WinUI 3" Foreground="#ededf0" FontFamily="Cascadia Mono" FontSize="11" />
                 <TextBlock Text="{x:Bind ViewModel.ThemeName, Mode=OneWay}" Foreground="#a9a9b1" FontFamily="Cascadia Mono" FontSize="11" />
-                <TextBlock Text="{x:Bind ViewModel.ActiveDestination, Mode=OneWay}" Foreground="#ff7a66" FontFamily="Cascadia Mono" FontSize="11" AutomationProperties.AutomationId="status.destination" />
-                <TextBlock Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}" Foreground="#a9a9b1" FontFamily="Cascadia Mono" FontSize="11" AutomationProperties.AutomationId="status.message" />
+                <TextBlock
+                    x:Name="StatusDestinationText"
+                    Text="{x:Bind ViewModel.ActiveDestination, Mode=OneWay}"
+                    Foreground="#ff7a66"
+                    FontFamily="Cascadia Mono"
+                    FontSize="11"
+                    AutomationProperties.AutomationId="status.destination"
+                    AutomationProperties.Name="Active destination" />
+                <TextBlock
+                    x:Name="StatusMessageText"
+                    Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
+                    Foreground="#a9a9b1"
+                    FontFamily="Cascadia Mono"
+                    FontSize="11"
+                    AutomationProperties.AutomationId="status.message"
+                    AutomationProperties.Name="Status message"
+                    AutomationProperties.LiveSetting="Polite" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Full-Window App Lock Cover Overlay (hides workspace while locked; never echoes PIN/password) -->
+        <Grid
+            x:Name="AppLockCoverOverlay"
+            Grid.Row="0"
+            Grid.RowSpan="2"
+            Background="#000000"
+            Visibility="Collapsed"
+            AutomationProperties.AutomationId="overlay.appLock"
+            AutomationProperties.Name="Brulion app lock cover">
+            <StackPanel
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Width="360"
+                Spacing="12"
+                Padding="24"
+                Background="#0e0e11">
+                <InfoBar
+                    x:Name="AppLockBanner"
+                    IsOpen="True"
+                    IsClosable="False"
+                    Severity="Warning"
+                    Title="Brulion is locked"
+                    Message="{x:Bind ViewModel.AppLockAnnouncement, Mode=OneWay}"
+                    AutomationProperties.AutomationId="banner.appLock"
+                    AutomationProperties.Name="App lock status announcement"
+                    AutomationProperties.LiveSetting="Assertive" />
+                <TextBlock
+                    x:Name="AppLockPinLabel"
+                    Text="Enter your passphrase to unlock Brulion."
+                    Foreground="#ededf0"
+                    TextWrapping="Wrap" />
+                <PasswordBox
+                    x:Name="AppLockPinBox"
+                    PlaceholderText="PIN or passphrase"
+                    KeyDown="AppLockPinBox_KeyDown"
+                    AutomationProperties.AutomationId="lock.pinInput"
+                    AutomationProperties.Name="App lock PIN or passphrase"
+                    AutomationProperties.LabeledBy="{Binding ElementName=AppLockPinLabel}"
+                    AutomationProperties.HelpText="Enter your PIN or passphrase and press Enter to unlock Brulion" />
+                <Button
+                    x:Name="AppLockUnlockButton"
+                    Content="Unlock"
+                    Click="AppLockUnlockButton_Click"
+                    HorizontalAlignment="Stretch"
+                    MinHeight="40"
+                    Background="#ff7a66"
+                    Foreground="#1a0703"
+                    AutomationProperties.AutomationId="lock.unlockButton"
+                    AutomationProperties.Name="Unlock Brulion"
+                    AutomationProperties.HelpText="Unlock the workspace with the entered PIN or passphrase" />
+                <TextBlock
+                    x:Name="AppLockErrorText"
+                    Text="{x:Bind ViewModel.AppLockErrorText, Mode=OneWay}"
+                    Foreground="#ff7a66"
+                    TextWrapping="Wrap"
+                    AutomationProperties.AutomationId="lock.errorStatus"
+                    AutomationProperties.Name="App lock error message"
+                    AutomationProperties.LiveSetting="Assertive" />
             </StackPanel>
         </Grid>
     </Grid>

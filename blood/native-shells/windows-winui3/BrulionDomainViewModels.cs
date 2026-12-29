@@ -109,6 +109,58 @@ public sealed class BrulionWorkspaceDomainViewModel
     public BrulionRpcResponse OpenPage(string pageId) =>
         _session.RpcRaw("page.read", $"{{\"pageId\":\"{BrulionViewModel.EscapeJson(pageId)}\"}}");
 
+    public BrulionRpcResponse RenamePage(string pageId, string newPath) =>
+        _session.RpcRaw(
+            "page.rename",
+            $"{{\"pageId\":\"{BrulionViewModel.EscapeJson(pageId)}\",\"newPath\":\"{BrulionViewModel.EscapeJson(newPath)}\"}}");
+
+    public BrulionRpcResponse MovePage(string pageId, string targetFolder) =>
+        _session.RpcRaw(
+            "page.move",
+            $"{{\"pageId\":\"{BrulionViewModel.EscapeJson(pageId)}\",\"targetFolder\":\"{BrulionViewModel.EscapeJson(targetFolder)}\"}}");
+
+    public BrulionRpcResponse TrashPage(string path) =>
+        _session.RpcRaw("cleanup.trash", $"{{\"path\":\"{BrulionViewModel.EscapeJson(path)}\"}}");
+
+    public BrulionRpcResponse ListTrash() => _session.RpcRaw("trash.list", "{}");
+
+    public BrulionRpcResponse RestoreTrash(string entryId) =>
+        _session.RpcRaw("trash.restore", $"{{\"entryId\":\"{BrulionViewModel.EscapeJson(entryId)}\"}}");
+
+    public BrulionRpcResponse AddTask(string text, string? pageId = null) =>
+        string.IsNullOrWhiteSpace(pageId)
+            ? _session.RpcRaw("tasks.add", $"{{\"text\":\"{BrulionViewModel.EscapeJson(text)}\"}}")
+            : _session.RpcRaw(
+                "tasks.add",
+                $"{{\"pageId\":\"{BrulionViewModel.EscapeJson(pageId)}\",\"text\":\"{BrulionViewModel.EscapeJson(text)}\"}}");
+
+    public BrulionRpcResponse SaveTemplateFromPage(string sourcePath, string templateName) =>
+        _session.RpcRaw(
+            "templates.saveFromPage",
+            $"{{\"sourcePath\":\"{BrulionViewModel.EscapeJson(sourcePath)}\",\"templateName\":\"{BrulionViewModel.EscapeJson(templateName)}\"}}");
+
+    public BrulionRpcResponse ListTemplates() => _session.RpcRaw("templates.list", "{}");
+
+    public BrulionRpcResponse CreatePageFromTemplate(string templatePath, string targetPath, string title) =>
+        _session.RpcRaw(
+            "templates.createPage",
+            $"{{\"templatePath\":\"{BrulionViewModel.EscapeJson(templatePath)}\",\"targetPath\":\"{BrulionViewModel.EscapeJson(targetPath)}\",\"title\":\"{BrulionViewModel.EscapeJson(title)}\"}}");
+
+    public BrulionRpcResponse InsertTemplate(string templatePath, string title) =>
+        _session.RpcRaw(
+            "templates.insert",
+            $"{{\"templatePath\":\"{BrulionViewModel.EscapeJson(templatePath)}\",\"title\":\"{BrulionViewModel.EscapeJson(title)}\"}}");
+
+    public BrulionRpcResponse GetLocalSyncStatus(string targetDir) =>
+        _session.RpcRaw(
+            "sync.status",
+            $"{{\"backend\":\"local\",\"target\":\"{BrulionViewModel.EscapeJson(BrulionViewModel.NormalizeVaultRootPath(targetDir))}\",\"enabled\":true}}");
+
+    public BrulionRpcResponse TriggerLocalSync(string targetDir) =>
+        _session.RpcRaw(
+            "sync.trigger",
+            $"{{\"backend\":\"local\",\"target\":\"{BrulionViewModel.EscapeJson(BrulionViewModel.NormalizeVaultRootPath(targetDir))}\",\"enabled\":true}}");
+
     public BrulionRpcResponse InspectPdf(string path) =>
         _session.HostCallRaw("pdf_inspect", $"{{\"path\":\"{BrulionViewModel.EscapeJson(path)}\"}}");
 
@@ -268,6 +320,8 @@ public sealed class BrulionAuxiliaryDomainViewModel
     // BackupsView
     public BrulionRpcResponse ListBackups() => _session.RpcRaw("backups.list", "{}");
     public BrulionRpcResponse CreateBackup() => _session.RpcRaw("backups.create", "{}");
+    public BrulionRpcResponse RestoreBackup(string backupId) =>
+        _session.RpcRaw("backups.restore", $"{{\"backupId\":\"{BrulionViewModel.EscapeJson(backupId)}\"}}");
 
     // LogsView
     public BrulionRpcResponse LogEvent(string level, string source, string message) =>
