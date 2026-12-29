@@ -1205,6 +1205,32 @@
   margin: 0;
 }
 
+.ofm-web-img-gate {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  border: 1px solid var(--brulion-border);
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-well);
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-meta);
+  line-height: 1.4;
+}
+
+.ofm-web-img-gate__icon {
+  flex: 0 0 auto;
+}
+
+.ofm-web-img-gate__label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .met-img {
   position: relative;
   display: inline-block;

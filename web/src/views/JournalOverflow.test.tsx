@@ -39,6 +39,9 @@ function journalTransport(): RpcTransport {
     subscribe: (listener) => inner.subscribe(listener),
     async call(method, params) {
       const result = await inner.call(method, params);
+      if (method === 'settings.get') {
+        return { ...(result as Record<string, unknown>), webPicturesShown: true };
+      }
       if (method === 'journal.list') {
         const list = result as Awaited<ReturnType<RpcTransport['call']>> & {
           days: Array<{ blocks: unknown[] }>;

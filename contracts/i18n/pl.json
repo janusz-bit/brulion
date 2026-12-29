@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "pl",
-  "keyCount": 6250,
+  "keyCount": 6254,
   "messages": {
     "a11yCopyCode": "Kopiuj kod",
     "a11yDiagramZoomIn": "Powiększ diagram",
@@ -3446,6 +3446,10 @@
     "mediaImageShareFailed": "Nie udało się udostępnić obrazu",
     "mediaImageToolbarAria": "Akcje obrazu",
     "mediaImageUrlCopied": "Skopiowano adres obrazu",
+    "mediaImageWebFrom": "Obraz z {host}",
+    "mediaImageWebPrivateFrom": "Obraz z {host} (sieć prywatna)",
+    "mediaImageWebShow": "Pokaż",
+    "mediaImageWebShowAria": "Pokaż obraz z {host}",
     "mediaImageWidthValue": "{width} px",
     "mediaNpClose": "Zamknij odtwarzacz",
     "mediaNpCopyLink": "Kopiuj link #t=",

@@ -1,6 +1,6 @@
-import { Lock, Power } from 'lucide-react';
-import { Fragment, useEffect, useMemo, type MouseEvent, type ReactNode } from 'react';
-import { BrulionIcon, Menu } from '@/components';
+import { ImageOff, Lock, Power } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { BrulionIcon, Button, Menu } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { isSafeExternalUrl, isTauriRuntime, openExternalUrl, type SpellMarkDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -48,6 +48,7 @@ import {
   type ParsedFileLink,
   type VaultPageRefLike,
 } from './markdownLinks';
+import { isPrivateHost, parseWebPictureUrl } from './webPictures';
 import { XPostEmbedCard } from './XPostEmbedCard';
 import { parseXEmbedFallback } from './xEmbedFallback';
 import { YouTubeEmbedCard } from './YouTubeEmbedCard';
@@ -871,6 +872,82 @@ function decoratePlainSegment(segment: string, ctx: InlineRenderCtx, keyBase: st
   return out;
 }
 
+interface WebImageGateProps {
+  index: number;
+  src: string;
+  host: string;
+  hostname: string;
+  alt: string;
+  width?: number;
+  height?: number;
+  onOpenLightbox?: (src: string, alt: string, vaultPath?: string) => void;
+  onResizeWidth?: (width: number | null) => void;
+}
+
+/**
+ * Consent gate for pictures from the internet (`docs/SYNTAX.md` §2 "Pictures from the internet").
+ * While "Show pictures from the web" (`AppSettings.webPicturesShown`) is off or not yet loaded,
+ * renders no `<img>` and keeps the full URL out of the DOM until the user clicks "Show".
+ * Private-network hosts always wait for "Show" even when the setting is on.
+ */
+function WebImageGate({
+  index,
+  src,
+  host,
+  hostname,
+  alt,
+  width,
+  height,
+  onOpenLightbox,
+  onResizeWidth,
+}: WebImageGateProps) {
+  const { t } = useI18n();
+  const webPicturesShown = useAppStore((s) => s.settings?.webPicturesShown === true);
+  const [allowedSrc, setAllowedSrc] = useState<string | null>(null);
+  const privateHost = isPrivateHost(hostname);
+  const allowed = (webPicturesShown && !privateHost) || allowedSrc === src;
+
+  if (!allowed) {
+    const label = t(privateHost ? 'mediaImageWebPrivateFrom' : 'mediaImageWebFrom', { host });
+    return (
+      <span
+        className="ofm-web-img-gate"
+        data-testid="web-image-gate"
+        data-private-host={privateHost ? 'true' : 'false'}
+      >
+        <ImageOff size={14} className="ofm-web-img-gate__icon" aria-hidden="true" />
+        <span className="ofm-web-img-gate__label">{label}</span>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          data-testid="web-image-show"
+          aria-label={t('mediaImageWebShowAria', { host })}
+          onClick={(e) => {
+            e.stopPropagation();
+            setAllowedSrc(src);
+          }}
+        >
+          {t('mediaImageWebShow')}
+        </Button>
+      </span>
+    );
+  }
+
+  return (
+    <ImageEmbed
+      index={index}
+      src={src}
+      alt={alt}
+      width={width}
+      height={height}
+      isWebImage
+      onOpenLightbox={onOpenLightbox}
+      onResizeWidth={onResizeWidth}
+    />
+  );
+}
+
 function renderEmbedElement(
   rawInner: string,
   key: string,
@@ -909,23 +986,43 @@ function renderEmbedElement(
   }
 
   if (IMAGE_EXT_RE.test(filePart)) {
-    if (resolvedUrl) {
-      const isWeb = isSafeExternalUrl(filePart);
-      const vaultPath = !isWeb
-        ? (ctx.resolveAssetPath?.(filePart) ??
-            resolveNoteAssetPath(filePart, useAppStore.getState().attachments) ??
-            undefined)
-        : undefined;
+    const webUrl = parseWebPictureUrl(filePart);
+    if (webUrl) {
+      return (
+        <span key={key} className="ofm-embed ofm-embed--image" data-testid="ofm-embed-image">
+          <WebImageGate
+            index={embedIdx}
+            src={filePart}
+            host={webUrl.host}
+            hostname={webUrl.hostname}
+            alt={alt}
+            width={dims.width}
+            height={dims.height}
+            onOpenLightbox={ctx.onOpenImage}
+            onResizeWidth={
+              ctx.onResizeImage ? (w) => ctx.onResizeImage?.(rawToken, w) : undefined
+            }
+          />
+        </span>
+      );
+    }
+    const localUrl = !/^[a-z][a-z0-9+.-]*:/i.test(filePart)
+      ? (ctx.resolveAssetUrl?.(filePart) ?? null)
+      : null;
+    if (localUrl) {
+      const vaultPath =
+        ctx.resolveAssetPath?.(filePart) ??
+        resolveNoteAssetPath(filePart, useAppStore.getState().attachments) ??
+        undefined;
       return (
         <span key={key} className="ofm-embed ofm-embed--image" data-testid="ofm-embed-image">
           <ImageEmbed
             index={embedIdx}
-            src={resolvedUrl}
+            src={localUrl}
             alt={alt}
             vaultPath={vaultPath}
             width={dims.width}
             height={dims.height}
-            isWebImage={isWeb}
             onOpenLightbox={ctx.onOpenImage}
             onResizeWidth={
               ctx.onResizeImage ? (w) => ctx.onResizeImage?.(rawToken, w) : undefined
@@ -1279,27 +1376,21 @@ function parseInlineNodes(
         const imgMatch = /^!\[([^\]\n]*)\]\(([^\s)]+)\)$/.exec(token);
         if (imgMatch) {
           const dims = parseEmbedDimensions(imgMatch[1] ?? '');
-          const rawSrc = imgMatch[2] ?? '';
-          const isWeb = isSafeExternalUrl(rawSrc);
-          const src = isWeb ? rawSrc : ctx.resolveAssetUrl?.(rawSrc) ?? null;
-          if (src) {
+          const rawSrc = (imgMatch[2] ?? '').trim();
+          const webUrl = parseWebPictureUrl(rawSrc);
+          if (webUrl) {
             const embedIdx = ctx.embedCounter.count;
             ctx.embedCounter.count += 1;
-            const vaultPath = !isWeb
-              ? (ctx.resolveAssetPath?.(rawSrc) ??
-                  resolveNoteAssetPath(rawSrc, useAppStore.getState().attachments) ??
-                  undefined)
-              : undefined;
             nodes.push(
               <span key={key} className="ofm-embed ofm-embed--image" data-testid="ofm-md-image">
-                <ImageEmbed
+                <WebImageGate
                   index={embedIdx}
-                  src={src}
+                  src={rawSrc}
+                  host={webUrl.host}
+                  hostname={webUrl.hostname}
                   alt={dims.alt}
-                  vaultPath={vaultPath}
                   width={dims.width}
                   height={dims.height}
-                  isWebImage={isWeb}
                   onOpenLightbox={ctx.onOpenImage}
                   onResizeWidth={
                     ctx.onResizeImage ? (w) => ctx.onResizeImage?.(token, w) : undefined
@@ -1308,11 +1399,39 @@ function parseInlineNodes(
               </span>,
             );
           } else {
-            nodes.push(
-              <span key={key} className="ofm-embed ofm-embed--placeholder">
-                {dims.alt || rawSrc}
-              </span>,
-            );
+            const src = !/^[a-z][a-z0-9+.-]*:/i.test(rawSrc)
+              ? (ctx.resolveAssetUrl?.(rawSrc) ?? null)
+              : null;
+            if (src) {
+              const embedIdx = ctx.embedCounter.count;
+              ctx.embedCounter.count += 1;
+              const vaultPath =
+                ctx.resolveAssetPath?.(rawSrc) ??
+                resolveNoteAssetPath(rawSrc, useAppStore.getState().attachments) ??
+                undefined;
+              nodes.push(
+                <span key={key} className="ofm-embed ofm-embed--image" data-testid="ofm-md-image">
+                  <ImageEmbed
+                    index={embedIdx}
+                    src={src}
+                    alt={dims.alt}
+                    vaultPath={vaultPath}
+                    width={dims.width}
+                    height={dims.height}
+                    onOpenLightbox={ctx.onOpenImage}
+                    onResizeWidth={
+                      ctx.onResizeImage ? (w) => ctx.onResizeImage?.(token, w) : undefined
+                    }
+                  />
+                </span>,
+              );
+            } else {
+              nodes.push(
+                <span key={key} className="ofm-embed ofm-embed--placeholder">
+                  {dims.alt || rawSrc}
+                </span>,
+              );
+            }
           }
         } else {
           nodes.push(token);

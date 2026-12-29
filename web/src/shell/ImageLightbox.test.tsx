@@ -861,6 +861,9 @@ function journalWithPictures(): RpcTransport {
     kind: base.kind,
     async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
       const result = await base.call(method, params);
+      if (method === 'settings.get') {
+        return { ...(result as RpcResult<'settings.get'>), webPicturesShown: true } as RpcResult<M>;
+      }
       if (method === 'journal.list') {
         const journal = result as RpcResult<'journal.list'>;
         const pictures = [
