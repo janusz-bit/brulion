@@ -331,6 +331,13 @@ import {
   type WebhookListDto,
 } from '@/rpc';
 import {
+  extVmListTimers,
+  extVmStopTimer,
+  type ExtNotificationEventDto,
+  type ExtRunningTimerDto,
+  type ExtTimersEventDto,
+} from '@/rpc/nativeBridge';
+import {
   applyEditorSettingsToDom,
   applyThemeCssVars,
   applyUiZoom,
@@ -431,6 +438,11 @@ export type SettingsSectionId =
 export interface GlobalTimerItem {
   id: string;
   kind: 'rest' | 'quick';
+  source?: 'builtin' | 'extension';
+  extensionId?: string;
+  extensionTitle?: string;
+  timerId?: string;
+  message?: string;
   subject: string;
   durationSeconds: number;
   remainingSeconds: number;
@@ -2063,6 +2075,9 @@ export interface AppState {
   dismissGlobalTimer: (id: string) => void;
   markGlobalTimerDone: (id: string) => void;
   selectPrimaryTimer: (id: string) => void;
+  hydrateExtensionTimers: () => Promise<void>;
+  applyExtensionTimersEvent: (event: ExtTimersEventDto) => void;
+  handleExtensionNotifyEvent: (event: ExtNotificationEventDto) => void;
   setMaintenanceModalOpen: (open: boolean) => void;
   openMaintenanceTab: (tab: MaintenanceTab) => Promise<void>;
   setTemplatePickerOpen: (open: boolean) => void;
@@ -2871,6 +2886,77 @@ export function extensionToastTone(tone: string | undefined, ok: boolean): Toast
 
 /** What the VM was last asked to follow (`followLuauExtensions`), and whether any Luau ran then. */
 let luauFollowed = { key: '', ran: false };
+
+const extTimersGuard = createLatestWins();
+const EXT_NOTIFY_TOAST_PREFIX = 'ext-notify-';
+
+function mapExtTimerDtoToGlobal(dto: ExtRunningTimerDto, nowMs: number): GlobalTimerItem {
+  const durationSeconds = Math.max(1, dto.totalSeconds || dto.remainingSeconds || 1);
+  return {
+    id: dto.id,
+    kind: 'quick',
+    source: 'extension',
+    extensionId: dto.extensionId,
+    extensionTitle: dto.extensionTitle,
+    timerId: dto.timerId,
+    message: dto.message,
+    subject: dto.label || dto.extensionTitle || dto.extensionId,
+    durationSeconds,
+    remainingSeconds: Math.max(0, dto.remainingSeconds),
+    endAtMs: dto.endAtMs,
+    state: dto.endAtMs <= nowMs ? 'done' : 'running',
+  };
+}
+
+function clearExtensionTimersPatch(
+  state: Pick<AppState, 'activeTimers' | 'primaryTimerId'>,
+): Partial<AppState> {
+  const hasExt = state.activeTimers.some((tm) => tm.source === 'extension');
+  if (!hasExt) return {};
+  const next = state.activeTimers.filter((tm) => tm.source !== 'extension');
+  const primaryStillExists =
+    state.primaryTimerId !== null && next.some((tm) => tm.id === state.primaryTimerId);
+  return {
+    activeTimers: next,
+    primaryTimerId: primaryStillExists ? state.primaryTimerId : (next[0]?.id ?? null),
+  };
+}
+
+function clearExtensionNotifyToasts(toasts: ToastItem[]): ToastItem[] {
+  const removed = toasts.filter((toast) => toast.id.startsWith(EXT_NOTIFY_TOAST_PREFIX));
+  if (removed.length === 0) return toasts;
+  for (const toast of removed) {
+    clearToastTimer(toast.id);
+  }
+  return toasts.filter((toast) => !toast.id.startsWith(EXT_NOTIFY_TOAST_PREFIX));
+}
+
+function replaceExtensionTimers(
+  get: () => AppState,
+  set: StoreSetter,
+  event: ExtTimersEventDto,
+  options: { invalidateHydration: boolean },
+): void {
+  if (options.invalidateHydration) {
+    extTimersGuard.invalidate();
+  }
+  if (get().lockStatus.locked || !get().vaultPath) {
+    set((state) => clearExtensionTimersPatch(state));
+    return;
+  }
+  const nowMs = Date.now();
+  const extTimers = event.timers.map((dto) => mapExtTimerDtoToGlobal(dto, nowMs));
+  set((state) => {
+    const builtin = state.activeTimers.filter((tm) => tm.source !== 'extension');
+    const next = [...builtin, ...extTimers];
+    const primaryStillExists =
+      state.primaryTimerId !== null && next.some((tm) => tm.id === state.primaryTimerId);
+    return {
+      activeTimers: next,
+      primaryTimerId: primaryStillExists ? state.primaryTimerId : (next[0]?.id ?? null),
+    };
+  });
+}
 
 const disabledTabsReconcileGuard = createLatestWins();
 let disabledTabsReconcileInFlight: Promise<void> | null = null;
@@ -4076,13 +4162,23 @@ function answeredLock(
 /** The answer to question `asked` about the app's lock, and what a lock takes off the screen. */
 function shownLockStatus(state: AppState, asked: number, answer: LockStatus): Partial<AppState> {
   const lockStatus = answeredLock(state, asked, answer);
-  if (lockStatus.locked && !state.lockStatus.locked) textLocked();
+  const locking = lockStatus.locked && !state.lockStatus.locked;
+  if (locking) {
+    textLocked();
+    extTimersGuard.invalidate();
+  }
+  const boardPatch = locking ? lockDrawingBoard(state) : null;
+  const nextToasts = boardPatch
+    ? clearExtensionNotifyToasts(boardPatch.toasts ?? state.toasts)
+    : undefined;
   return {
     lockStatus,
-    ...(lockStatus.locked && !state.lockStatus.locked
+    ...(locking
       ? {
           ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
-          ...lockDrawingBoard(state),
+          ...boardPatch,
+          ...(nextToasts !== undefined ? { toasts: nextToasts } : {}),
+          ...clearExtensionTimersPatch(state),
           appLockModalOpen: false,
         }
       : {}),
@@ -4354,10 +4450,12 @@ function createVaultScopedResetState(nextVaultPath: string) {
   // The shell forgets every key when another notebook opens or this one closes, not when the same
   // one is opened again (`same_vault_refresh`). What held a secret goes with the keys, and an
   // answer about the lock asked for before is about the notebook that is left.
-  const { vaultPath, lockStatus, toasts, activeCanvas } = useAppStore.getState();
+  const { vaultPath, lockStatus, toasts, activeCanvas, activeTimers, primaryTimerId } =
+    useAppStore.getState();
   const keysGone = nextVaultPath !== vaultPath;
   if (keysGone) {
     forgetSecretSessionDrafts();
+    extTimersGuard.invalidate();
     const { asked } = lockOrder;
     Object.assign(lockOrder, { status: asked, keys: asked, unlocked: asked, opened: asked });
   }
@@ -4368,7 +4466,10 @@ function createVaultScopedResetState(nextVaultPath: string) {
     lockStatus: keysGone
       ? { ...lockStatus, keyringCount: 0, fileProblem: undefined }
       : lockStatus,
-    toasts: keysGone ? toasts.map((toast) => lockedToast(toast, 'drop')) : toasts,
+    toasts: keysGone
+      ? clearExtensionNotifyToasts(toasts.map((toast) => lockedToast(toast, 'drop')))
+      : toasts,
+    ...(keysGone ? clearExtensionTimersPatch({ activeTimers, primaryTimerId }) : {}),
     activePageId: null as string | null,
     activeFilePath: null as string | null,
     attachmentOpenRequest: null as { path: string; seq: number } | null,
@@ -6118,6 +6219,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     conflictsGuard.invalidate();
     extensionsGuard.invalidate();
     contributionsGuard.invalidate();
+    extTimersGuard.invalidate();
     luauFollowed = { key: '', ran: false };
     docsVaultTransitionInFlight = false;
     cleanupActiveAcpThreadStream();
@@ -10904,28 +11006,37 @@ export const useAppStore = create<AppState>((set, get) => ({
     const asked = askLock();
     const res = await client.call('lock.lock', {});
     textLocked();
-    set((state) => ({
-      ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
-      ...(res.locked ? lockDrawingBoard(state) : {}),
-      lockStatus: answeredLock(state, asked, {
-        ...state.lockStatus,
-        locked: res.locked,
-        keyringCount: 0,
-      }),
-      paletteOpen: false,
-      switcherOpen: false,
-      shortcutsOpen: false,
-      componentGalleryOpen: false,
-      conflictModalOpen: false,
-      vaultSwitcherOpen: false,
-      globalReplaceOpen: false,
-      notificationsOpen: false,
-      maintenanceModalOpen: false,
-      templatePickerOpen: false,
-      appLockModalOpen: false,
-      mobileDrawerOpen: false,
-      mobileInspectorOpen: false,
-    }));
+    if (res.locked) extTimersGuard.invalidate();
+    set((state) => {
+      const boardPatch = res.locked ? lockDrawingBoard(state) : null;
+      const nextToasts = boardPatch
+        ? clearExtensionNotifyToasts(boardPatch.toasts ?? state.toasts)
+        : undefined;
+      return {
+        ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
+        ...boardPatch,
+        ...(nextToasts !== undefined ? { toasts: nextToasts } : {}),
+        ...(res.locked ? clearExtensionTimersPatch(state) : {}),
+        lockStatus: answeredLock(state, asked, {
+          ...state.lockStatus,
+          locked: res.locked,
+          keyringCount: 0,
+        }),
+        paletteOpen: false,
+        switcherOpen: false,
+        shortcutsOpen: false,
+        componentGalleryOpen: false,
+        conflictModalOpen: false,
+        vaultSwitcherOpen: false,
+        globalReplaceOpen: false,
+        notificationsOpen: false,
+        maintenanceModalOpen: false,
+        templatePickerOpen: false,
+        appLockModalOpen: false,
+        mobileDrawerOpen: false,
+        mobileInspectorOpen: false,
+      };
+    });
   },
 
   unlockVault: async (passphrase, options) => {
@@ -12299,7 +12410,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   addTimerSeconds: (id, seconds) =>
     set((s) => ({
       activeTimers: s.activeTimers.map((tm) => {
-        if (tm.id !== id) return tm;
+        if (tm.id !== id || tm.source === 'extension') return tm;
         if (tm.state === 'running' && tm.endAtMs != null) {
           const rem = Math.max(0, (tm.endAtMs - Date.now()) / 1000) + seconds;
           return {
@@ -12321,7 +12432,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   toggleTimerPause: (id) =>
     set((s) => ({
       activeTimers: s.activeTimers.map((tm) => {
-        if (tm.id !== id) return tm;
+        if (tm.id !== id || tm.source === 'extension') return tm;
         if (tm.state === 'running') {
           const rem = tm.endAtMs != null ? Math.max(0, (tm.endAtMs - Date.now()) / 1000) : tm.remainingSeconds;
           return { ...tm, state: 'paused', remainingSeconds: rem, endAtMs: null };
@@ -12337,19 +12448,43 @@ export const useAppStore = create<AppState>((set, get) => ({
       }),
     })),
 
-  stopGlobalTimer: (id) =>
+  stopGlobalTimer: (id) => {
+    const target = get().activeTimers.find((tm) => tm.id === id);
     set((s) => {
       const next = s.activeTimers.filter((tm) => tm.id !== id);
       return {
         activeTimers: next,
         primaryTimerId: s.primaryTimerId === id ? (next[0]?.id ?? null) : s.primaryTimerId,
       };
-    }),
+    });
+    if (target?.source === 'extension' && isTauriRuntime()) {
+      const ticket = extTimersGuard.begin();
+      const expectedVault = get().vaultPath;
+      void extVmStopTimer(id).then(
+        (res) => {
+          if (!ticket.isCurrent() || get().vaultPath !== expectedVault || get().lockStatus.locked) {
+            return;
+          }
+          replaceExtensionTimers(get, set, res, { invalidateHydration: true });
+        },
+        (err: unknown) => {
+          void diagLogEvent(
+            'app',
+            'warning',
+            `cannot stop extension timer ${id}: ${err instanceof Error ? err.message : String(err)}`,
+          );
+          if (ticket.isCurrent() && get().vaultPath === expectedVault && !get().lockStatus.locked) {
+            void get().hydrateExtensionTimers();
+          }
+        },
+      );
+    }
+  },
 
   restartGlobalTimer: (id) =>
     set((s) => ({
       activeTimers: s.activeTimers.map((tm) =>
-        tm.id === id
+        tm.id === id && tm.source !== 'extension'
           ? {
               ...tm,
               remainingSeconds: tm.durationSeconds,
@@ -12377,6 +12512,62 @@ export const useAppStore = create<AppState>((set, get) => ({
     })),
 
   selectPrimaryTimer: (id) => set({ primaryTimerId: id }),
+
+  hydrateExtensionTimers: async () => {
+    if (!isTauriRuntime()) return;
+    const { ready, vaultPath, lockStatus } = get();
+    if (!ready || !vaultPath || lockStatus.locked) {
+      set((state) => clearExtensionTimersPatch(state));
+      return;
+    }
+    const ticket = extTimersGuard.begin();
+    try {
+      const res = await extVmListTimers();
+      if (!ticket.isCurrent() || get().vaultPath !== vaultPath || get().lockStatus.locked) {
+        return;
+      }
+      replaceExtensionTimers(get, set, res, { invalidateHydration: false });
+    } catch (err) {
+      void diagLogEvent(
+        'app',
+        'warning',
+        `cannot list extension timers: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  },
+
+  applyExtensionTimersEvent: (event) => {
+    replaceExtensionTimers(get, set, event, { invalidateHydration: true });
+  },
+
+  handleExtensionNotifyEvent: (event) => {
+    const { ready, vaultPath, lockStatus, pushToast } = get();
+    if (!ready || !vaultPath || lockStatus.locked) return;
+    if (event.deliveredOs) return;
+    const extTitle = event.extensionTitle?.trim() ?? '';
+    const subTitle = event.title?.trim() ?? '';
+    const heading = extTitle && subTitle ? `${extTitle} — ${subTitle}` : extTitle || subTitle;
+    const body = event.text?.trim() ?? '';
+    const message = heading && body ? `${heading}: ${body}` : body || heading;
+    if (!message) return;
+    const targetPage = event.pagePath?.trim() || event.page?.trim() || '';
+    const actionLabel = event.page?.trim() || targetPage;
+    pushToast({
+      id: `${EXT_NOTIFY_TOAST_PREFIX}${event.id}`,
+      message,
+      tone: 'neutral',
+      ...(targetPage
+        ? {
+            actionLabel,
+            onAction: () => {
+              const current = get();
+              if (current.lockStatus.locked || current.vaultPath !== vaultPath) return;
+              openExtensionPage(get, targetPage);
+            },
+          }
+        : {}),
+    });
+  },
 
   loadSpellConfig: async () => {
     const { client } = get();
