@@ -4,7 +4,6 @@
 //! daily notes. The names themselves: `brulion-periodic`.
 
 use brulion_dates::{Now, UiLocale};
-use brulion_markdown::is_encrypted_note_path;
 use brulion_markdown::templates::{TemplateVars, apply_template};
 use brulion_periodic::{
     Period, PeriodicSettings, date_from_path, folder, path_for, period_end, period_start,
@@ -79,10 +78,7 @@ pub fn period_of_encrypted(
     path: &str,
     settings: &PeriodicSettings,
 ) -> Option<Date> {
-    if !is_encrypted_note_path(path) {
-        return None;
-    }
-    let (stem, _) = path.rsplit_once('.')?;
+    let stem = crate::pages::encrypted_note_stem(path)?;
     date_from_path(period, &format!("{stem}.md"), settings)
 }
 

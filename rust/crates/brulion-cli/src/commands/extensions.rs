@@ -30,7 +30,9 @@ use brulion_extensions::{
     CallResult, Engine, Extension, Host, Limits, Status, Variant, VariantExt, VariantMap,
     resolved_data, source_text, vtext,
 };
-use brulion_markdown::{journal_date_from_path, macro_arguments, macro_view_text, parse_note};
+use brulion_markdown::{
+    is_encrypted_note_path, journal_date_from_path, macro_arguments, macro_view_text, parse_note,
+};
 use brulion_notebook::{
     Current, ResolvedStatus, WriteOptions, device_state_path, dialect_config, planned_page, resolve,
 };
@@ -1514,6 +1516,10 @@ pub(crate) fn extension_write(call: &mut Call<'_>) -> CommandResult {
         let planned = planned_page(nb.vault(), &name, Some(folder.as_str()));
         if planned.path.is_empty() {
             return fail_with(problem_error(&planned.problem));
+        }
+        if planned.existing && is_encrypted_note_path(&planned.path) {
+            let _ = call.is_encrypted(&planned.path);
+            return call.failed();
         }
         let current = if planned.existing {
             nb.read(&planned.path)

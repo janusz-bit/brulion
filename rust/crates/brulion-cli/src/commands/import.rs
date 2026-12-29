@@ -24,7 +24,7 @@ use brulion_io::importers::builtin_registry;
 use brulion_io::zip::ZipReadOptions;
 use brulion_markdown::{find_frontmatter, journal_date_from_path};
 use brulion_notebook::periodicnotes::{EncryptedPeriod, encrypted_periodic_at};
-use brulion_notebook::{EncryptedDay, EncryptedDays, dialect_config};
+use brulion_notebook::{EncryptedDay, EncryptedDays, dialect_config, encrypted_page_at};
 use brulion_periodic::Period;
 use brulion_qt::{ends_with_ignoring_case, from_utf8};
 use brulion_qtjson::{Object, Value};
@@ -786,12 +786,14 @@ pub(super) fn import_command(call: &mut Call<'_>) -> CommandResult {
     enum EncryptedTarget {
         Day(EncryptedDay),
         Period(EncryptedPeriod),
+        Page(String),
     }
     impl EncryptedTarget {
         fn path(&self) -> &str {
             match self {
                 Self::Day(day) => &day.path,
                 Self::Period(period) => &period.path,
+                Self::Page(path) => path,
             }
         }
     }
@@ -804,6 +806,10 @@ pub(super) fn import_command(call: &mut Call<'_>) -> CommandResult {
         }
         if let Some(period) = encrypted_periodic_at(vault, &f.path) {
             encrypted.push((f.path.clone(), EncryptedTarget::Period(period)));
+            continue;
+        }
+        if let Some(enc_page) = encrypted_page_at(vault, &f.path) {
+            encrypted.push((f.path.clone(), EncryptedTarget::Page(enc_page)));
             continue;
         }
         let journal = f.append || journal_date_from_path(&f.path, &dialect).is_some();
@@ -904,6 +910,12 @@ pub(super) fn import_command(call: &mut Call<'_>) -> CommandResult {
                     period.path
                 ),
             },
+            EncryptedTarget::Page(enc) => tr!(
+                "brulion::cli",
+                "%1 was not imported: that page is encrypted (%2)",
+                path,
+                enc
+            ),
         };
         call.warn("note_encrypted", &message, details);
     }

@@ -52,6 +52,96 @@ describe('browser import never writes over a note already there', () => {
     const added = tree.folders.flatMap((f) => f.pages).find((p) => p.title === `${imported} 2`);
     expect((await client.call('page.read', { pageId: added!.id })).content).toBe('- z importu\n');
   });
+
+  it.each([
+    ['Dom.mdenc', 'Dom.md', undefined, ''],
+    ['DOM.mdenc', 'dom.md', undefined, ''],
+    ['Dom.encrypted', 'Dom.md', undefined, ''],
+    ['Dom.md.encrypted', 'Dom.md', undefined, ''],
+    ['Z\u0307o\u0301\u0142w.mdenc', 'Żółw.md', undefined, ''],
+    ['Żółw.mdenc', 'Z\u0307o\u0301\u0142w.md', undefined, ''],
+    ['journals/2026-12-24.mdenc', '2026-12-24.md', 'journals', ''],
+    ['Journals/2026_12_24.mdenc', '2026-12-24.md', 'journals', ''],
+    ['journals/2026-12-24.mdenc', '2026-12-24.md', undefined, 'journals'],
+    ['journals/2026-12-24.md.encrypted', '2026-12-24.md', undefined, 'journals'],
+  ])(
+    'skips %s when importing %s (targetFolder=%s, newPagesFolder=%s) and writes no plain sibling',
+    async (encryptedId, importName, targetFolder, newPagesFolder) => {
+      const createdCalls: unknown[] = [];
+      const writeCalls: unknown[] = [];
+      const folderOf = encryptedId.includes('/') ? encryptedId.slice(0, encryptedId.lastIndexOf('/')) : '';
+      const client = new BrulionClient({
+        kind: 'mock',
+        subscribe: () => () => {},
+        call: async (method, params) => {
+          if (method === 'vault.getConfig') {
+            return {
+              journalsFolder: 'journals',
+              newPagesFolder,
+              templatesFolder: 'templates',
+              attachmentsFolder: 'attachments',
+              journalFileFormat: 'yyyy-MM-dd',
+            } as never;
+          }
+          if (method === 'tree.list') {
+            return {
+              folders: [
+                {
+                  id: folderOf || 'root',
+                  name: folderOf || 'Root',
+                  pageCount: 1,
+                  pages: [
+                    {
+                      id: encryptedId,
+                      title: encryptedId.split('/').pop()!.replace(/\.(mdenc|encrypted)$/i, ''),
+                      folderId: folderOf || 'root',
+                      folderName: folderOf || 'Root',
+                      updatedAt: 'now',
+                      openTasks: 0,
+                      overdueTasks: 0,
+                      encrypted: true,
+                    },
+                  ],
+                },
+              ],
+              favorites: [],
+              recent: [],
+              totalPages: 1,
+              openTasks: 0,
+              overdueTasks: 0,
+            } as never;
+          }
+          if (method === 'page.create') {
+            createdCalls.push(params);
+            const p = params as { title?: string; folderId?: string };
+            const title = p.title ?? 'Untitled';
+            const id = p.folderId ? `${p.folderId}/${title}.md` : `${title}.md`;
+            return { id, title, content: '' } as never;
+          }
+          if (method === 'page.write') {
+            writeCalls.push(params);
+            return { ok: true } as never;
+          }
+          throw new Error(`Unexpected RPC: ${method}`);
+        },
+      });
+
+      for (const dryRun of [false, true]) {
+        const res = await browserImportTextFiles(
+          [{ name: importName, content: '- jawna treść\n' }],
+          client,
+          { ...(targetFolder ? { targetFolder } : {}), dryRun },
+        );
+        expect(res.importedPages, `dryRun=${dryRun}`).toBe(0);
+        expect(res.skipped, `dryRun=${dryRun}`).toBe(1);
+        expect(res.samplePaths, `dryRun=${dryRun}`).toEqual([]);
+        expect(res.warnings.length, `dryRun=${dryRun}`).toBe(1);
+        expect(res.warnings[0]).toContain(encryptedId);
+      }
+      expect(createdCalls).toEqual([]);
+      expect(writeCalls).toEqual([]);
+    },
+  );
 });
 
 describe('browser AI: the stored API key stays with its provider and server', () => {

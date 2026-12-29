@@ -94,10 +94,7 @@ impl std::error::Error for EncryptedDay {}
 
 /// The day of the encrypted daily note `path`.
 fn day_of_encrypted(path: &str, dialect: &DialectConfig) -> Option<Date> {
-    if !is_encrypted_note_path(path) {
-        return None;
-    }
-    let (stem, _) = path.rsplit_once('.')?;
+    let stem = crate::pages::encrypted_note_stem(path)?;
     journal_date_from_path(&format!("{stem}.md"), dialect)
 }
 

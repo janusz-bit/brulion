@@ -2,13 +2,15 @@
 //! list/create/move/rename/delete, file delete (`commands_pages.cpp`).
 
 use brulion_dates::iso_date;
-use brulion_markdown::{note_mode_name, parse_note, parse_note_mode, resolve_note_mode};
+use brulion_markdown::{
+    is_encrypted_note_path, note_mode_name, parse_note, parse_note_mode, resolve_note_mode,
+};
 use brulion_notebook::{
     PathProblem, PathProblemKind, RelocationImpact, ResolvedStatus, WriteOptions, append_block,
     block_from_text, block_json, create_folder, create_page, delete_path as notebook_delete,
     dialect_config, folder_info, folder_paths, format_block_ref, hidden_typed_segment, move_path,
-    new_page_text, planned_folder, planned_page, relocation_impact, rename_folder, rename_page,
-    renamed_path, resolve,
+    new_page_text, next_free_page_path, planned_folder, planned_page, relocation_impact,
+    rename_folder, rename_page, renamed_path, resolve,
 };
 use brulion_qtjson::{Object, Value};
 use brulion_text::compare_names;
@@ -506,12 +508,21 @@ pub(super) fn page_create(call: &mut Call<'_>) -> CommandResult {
         return CommandResult::failure(problem_error(&planned.problem));
     }
     if planned.existing {
-        let message = tr!(
-            "brulion::cli",
-            "%1 is the page %2 (names that differ only in letter case are one page)",
-            planned.wanted,
-            planned.path
-        );
+        let message = if is_encrypted_note_path(&planned.path) {
+            tr!(
+                "brulion::cli",
+                "%1 is the encrypted page %2",
+                planned.wanted,
+                planned.path
+            )
+        } else {
+            tr!(
+                "brulion::cli",
+                "%1 is the page %2 (names that differ only in letter case are one page)",
+                planned.wanted,
+                planned.path
+            )
+        };
         call.warn("existing_page", &message, Object::new());
         let mut o = Object::new();
         o.insert("path", planned.path.as_str());
@@ -525,16 +536,9 @@ pub(super) fn page_create(call: &mut Call<'_>) -> CommandResult {
         };
         let vault = nb.vault();
         // The page the run would make (create_page): its folders as the notebook spells them,
-        // and " 2", " 3", … when the name is taken.
+        // and " 2", " 3", … when the name is taken (skipping encrypted siblings too).
         let wanted = vault.existing_case(&planned.path);
-        let path = paths::unique_path(&wanted, |candidate| {
-            let spelled = vault.existing_case(candidate);
-            vault.exists(&spelled)
-                || vault
-                    .fs()
-                    .metadata(&vault.absolute_path(&spelled))
-                    .is_some()
-        });
+        let path = next_free_page_path(vault, &planned.path);
         let text = new_page_text(vault, &path, mode, &content);
         let mut o = Object::new();
         o.insert("path", path.as_str());
@@ -571,6 +575,20 @@ pub(super) fn page_create(call: &mut Call<'_>) -> CommandResult {
     );
     if page.path.is_empty() {
         return CommandResult::failure(problem_error(&page.problem));
+    }
+    if page.existing && is_encrypted_note_path(&page.path) {
+        let message = tr!(
+            "brulion::cli",
+            "%1 is the encrypted page %2",
+            page.wanted,
+            page.path
+        );
+        call.warn("existing_page", &message, Object::new());
+        let mut o = Object::new();
+        o.insert("path", page.path.as_str());
+        o.insert("created", false);
+        o.insert("existing", true);
+        return call.ok(o, "");
     }
     let hash = nb.read(&page.path).hash;
     if page.path != wanted {

@@ -19,15 +19,20 @@ use brulion_dates::{QtLocale, qt_format};
 use brulion_index::relocate::RelocationPlan;
 use brulion_index::{FileMove, VaultIndex, reads_text};
 use brulion_markdown::types::NoteMode;
-use brulion_markdown::{journal_date_from_path, journal_path_for_date, with_note_mode_choice};
+use brulion_markdown::{
+    is_encrypted_note_path, journal_date_from_path, journal_path_for_date, with_note_mode_choice,
+};
 use brulion_text::compare_names;
 use brulion_util::paths;
+use brulion_util::strings::utf16_len;
 use brulion_util::unicode::{eq_ignore_case, nfc};
 use brulion_vault::config::{VaultConfig, same_vault_config};
 use brulion_vault::{ChangeSource, TRASH_FOLDER, Vault, VaultPath};
 use jiff::civil::Date;
 
-use crate::support::{dialect_config, trimmed};
+use crate::journals::{encrypted_day_at, journal_file_for};
+use crate::periodicnotes::encrypted_periodic_at;
+use crate::support::{dialect_config, on_disk, trimmed};
 
 /// Writes a note's new text ([`relocate`]'s rewritten notes). Default: `Vault::write_text`.
 pub type WriteText<'a> = &'a mut dyn FnMut(&str, &str) -> bool;
@@ -264,9 +269,228 @@ fn refused_page(kind: PathProblemKind, name: &str) -> CreatedPage {
     }
 }
 
-/// Where [`create_page`] would put the page, without writing: `path` is the case twin
-/// (`existing`) or the path asked for (`create_page` picks "Dom 2.md" when that is taken).
-/// `folder`: `None` the vault's `newPagesFolder`, `Some("")` the root.
+/// The logical vault path stem of a whole encrypted note (`.mdenc`, legacy `.encrypted`, or
+/// `.md.encrypted` / `.markdown.encrypted`, any letter case), or `None` when `path` is not an
+/// encrypted note or has an empty basename stem (such as `".mdenc"`).
+///
+/// Examples: `"Dom.mdenc"` → `Some("Dom")`, `"Projekty/DOM.md.encrypted"` →
+/// `Some("Projekty/DOM")`, `"Dom.md"` → `None`.
+pub fn encrypted_note_stem(path: &str) -> Option<&str> {
+    if !is_encrypted_note_path(path) {
+        return None;
+    }
+    let without_enc = [".mdenc", ".encrypted"].iter().find_map(|ext| {
+        (path.len() >= ext.len()
+            && path.is_char_boundary(path.len() - ext.len())
+            && path[path.len() - ext.len()..].eq_ignore_ascii_case(ext))
+        .then(|| &path[..path.len() - ext.len()])
+    })?;
+    let stem = paths::strip_markdown_extension(without_enc);
+    if paths::basename(stem).is_empty() {
+        return None;
+    }
+    Some(stem)
+}
+
+/// Rank an encrypted note candidate against `wanted_stem` (exact case before case-folded, `.mdenc`
+/// before legacy `.encrypted`, then lexicographical).
+fn encrypted_candidate_rank<'a>(candidate: &'a str, wanted_stem: &str) -> (bool, bool, &'a str) {
+    let exact_stem = encrypted_note_stem(candidate).is_some_and(|s| s == wanted_stem);
+    let is_mdenc = candidate.len() >= 6
+        && candidate.is_char_boundary(candidate.len() - 6)
+        && candidate[candidate.len() - 6..].eq_ignore_ascii_case(".mdenc");
+    (!exact_stem, !is_mdenc, candidate)
+}
+
+/// The existing encrypted note whose logical page name collides with the plain Markdown path
+/// `plain_path` (same folder and stem ignoring letter case and NFC/NFD normalization, across
+/// `.mdenc`, legacy `.encrypted`, and `.md.encrypted`, as well as encrypted daily journal and
+/// weekly/monthly periodic notes under any accepted folder/date spelling).
+///
+/// Returns `None` when `plain_path` is not a Markdown path, is ignored, or already exists on disk
+/// as a plain file.
+pub fn encrypted_page_at(vault: &mut Vault, plain_path: &str) -> Option<VaultPath> {
+    let plain = paths::normalize(plain_path);
+    if plain.is_empty() || !paths::is_markdown(&plain) || paths::is_ignored(&plain) {
+        return None;
+    }
+    if on_disk(vault, &plain) {
+        return None;
+    }
+    if let Some(day) = encrypted_day_at(vault, &plain) {
+        return Some(day.path);
+    }
+    if let Some(period) = encrypted_periodic_at(vault, &plain) {
+        return Some(period.path);
+    }
+    let wanted_stem = paths::strip_markdown_extension(&plain);
+    let wanted_folder = paths::dirname(&plain);
+    let matches_wanted = |candidate: &str| {
+        !paths::is_ignored(candidate)
+            && encrypted_note_stem(candidate)
+                .is_some_and(|stem| eq_ignore_case(&nfc(stem), wanted_stem))
+    };
+    let listed = vault.files_where(|f| !f.is_dir && matches_wanted(&f.path));
+    let mut found: Vec<VaultPath> = listed.into_iter().map(|f| f.path).collect();
+    found.retain(|path| on_disk(vault, path));
+    if found.is_empty() {
+        found = vault.files_on_disk(wanted_folder, matches_wanted);
+    }
+    found.sort_by(|a, b| {
+        encrypted_candidate_rank(a, wanted_stem).cmp(&encrypted_candidate_rank(b, wanted_stem))
+    });
+    let path = found.into_iter().next()?;
+    if !on_disk(vault, &path) {
+        // Discovered on disk under another Unicode form (e.g. NFD) not yet in `vault.disk_names`.
+        vault.rescan();
+    }
+    Some(path)
+}
+
+/// Resolves a wiki/page link target (such as `"Dom"`, `"dom"`, `"Sub/Dom"`, `"./Dom"`, `"/Dom"`,
+/// or `"Żółw"`) written in note `from` against encrypted notes in `vault`, mirroring
+/// `VaultIndex::resolve_link`'s priority order (exact vault path → path relative to `from` →
+/// basename / path-suffix match; shortest path wins ties).
+pub fn resolve_encrypted_page_link(
+    vault: &mut Vault,
+    raw_target: &str,
+    from: &str,
+) -> Option<VaultPath> {
+    let mut target = trimmed(raw_target).replace('\\', "/");
+    if target.is_empty() {
+        return None;
+    }
+    let root_anchored = target.starts_with('/');
+    while let Some(rest) = target.strip_prefix('/') {
+        target = rest.to_owned();
+    }
+    let explicit_relative = target.starts_with("./") || target.starts_with("../");
+    let without_ext = without_md_extension(&target);
+    let target_stem = paths::normalize(&without_ext);
+    if target_stem.is_empty() {
+        return None;
+    }
+    let from_dir = paths::dirname(&paths::normalize(from)).to_owned();
+    let rel_stem = if !root_anchored && (!from_dir.is_empty() || explicit_relative) {
+        let joined = if from_dir.is_empty() {
+            without_ext.clone()
+        } else {
+            format!("{from_dir}/{without_ext}")
+        };
+        let norm = paths::normalize(&joined);
+        (!norm.is_empty()).then_some(norm)
+    } else {
+        None
+    };
+
+    // Gather listed encrypted notes still on disk, plus a direct disk check of the target,
+    // relative, newPages, journals, and root folders so newly-arrived or NFD files are found too.
+    let mut candidates: Vec<VaultPath> = vault
+        .files_where(|f| {
+            !f.is_dir && !paths::is_ignored(&f.path) && is_encrypted_note_path(&f.path)
+        })
+        .into_iter()
+        .map(|f| f.path)
+        .filter(|p| on_disk(vault, p))
+        .collect();
+    let mut folders_to_probe: Vec<String> = Vec::new();
+    let mut push_folder = |folder: &str| {
+        let f = paths::normalize(folder);
+        if !folders_to_probe.iter().any(|seen| eq_ignore_case(seen, &f)) {
+            folders_to_probe.push(f);
+        }
+    };
+    push_folder(paths::dirname(&target_stem));
+    if let Some(ref rel) = rel_stem {
+        push_folder(paths::dirname(rel));
+    }
+    push_folder(&from_dir);
+    push_folder(&vault.config().new_pages_folder.clone());
+    push_folder(&vault.config().journals_folder.clone());
+    push_folder("");
+    for folder in &folders_to_probe {
+        for disk_path in vault.files_on_disk(folder, |p| {
+            !paths::is_ignored(p) && is_encrypted_note_path(p)
+        }) {
+            if !candidates.contains(&disk_path) {
+                candidates.push(disk_path);
+            }
+        }
+    }
+
+    let suffix_match = |stem: &str, wanted: &str| -> bool {
+        if eq_ignore_case(stem, wanted) {
+            return true;
+        }
+        if wanted.contains('/') {
+            let suffix = format!("/{wanted}");
+            stem.len() > suffix.len()
+                && stem.is_char_boundary(stem.len() - suffix.len())
+                && eq_ignore_case(&stem[stem.len() - suffix.len()..], &suffix)
+        } else {
+            eq_ignore_case(paths::basename(stem), wanted)
+        }
+    };
+
+    let mut best: Option<(u8, usize, bool, bool, VaultPath)> = None;
+    for path in candidates {
+        let Some(raw_stem) = encrypted_note_stem(&path) else {
+            continue;
+        };
+        let stem = nfc(raw_stem);
+        let priority = if explicit_relative {
+            if rel_stem
+                .as_deref()
+                .is_some_and(|rel| eq_ignore_case(&stem, rel))
+            {
+                0u8
+            } else {
+                continue;
+            }
+        } else if eq_ignore_case(&stem, &target_stem) {
+            0u8
+        } else if !root_anchored
+            && rel_stem
+                .as_deref()
+                .is_some_and(|rel| eq_ignore_case(&stem, rel))
+        {
+            1u8
+        } else if !root_anchored && suffix_match(&stem, &target_stem) {
+            2u8
+        } else {
+            continue;
+        };
+        let (_, not_mdenc, _) = encrypted_candidate_rank(&path, &target_stem);
+        let exact_case = stem.as_ref() == target_stem;
+        let key = (priority, utf16_len(&path), !exact_case, not_mdenc, path);
+        if best.as_ref().is_none_or(|cur| key < *cur) {
+            best = Some(key);
+        }
+    }
+
+    let found = best?.4;
+    if !on_disk(vault, &found) {
+        vault.rescan();
+    }
+    Some(found)
+}
+
+/// The first free plain Markdown path starting from `wanted` (`"Dom.md"`, `"Dom 2.md"`, …) that
+/// collides with neither a plain file nor an encrypted note (in any letter case, Unicode form, or
+/// encrypted extension).
+pub fn next_free_page_path(vault: &mut Vault, wanted: &str) -> VaultPath {
+    let base = vault.existing_case(wanted);
+    paths::unique_path(&base, |candidate| {
+        let spelled = vault.existing_case(candidate);
+        vault.exists(&spelled)
+            || on_disk(vault, &spelled)
+            || encrypted_page_at(vault, candidate).is_some()
+    })
+}
+
+/// Where [`create_page`] would put the page, without writing: `path` is the case twin or existing
+/// encrypted page (`existing`), or the path asked for (`create_page` picks `"Dom 2.md"` when that
+/// plain path is taken). `folder`: `None` the vault's `newPagesFolder`, `Some("")` the root.
 pub fn planned_page(vault: &mut Vault, title: &str, folder: Option<&str>) -> CreatedPage {
     // "Projekty/Dom" creates the page "Dom" in the folder "Projekty".
     let title = without_md_extension(title);
@@ -299,6 +523,14 @@ pub fn planned_page(vault: &mut Vault, title: &str, folder: Option<&str>) -> Cre
         && !existing.is_dir
     {
         out.path = spelled;
+        out.existing = true;
+        return out;
+    }
+    // An encrypted note of the same logical page name (any case, NFC/NFD, `.mdenc`, legacy
+    // `.encrypted` / `.md.encrypted`, or an encrypted daily/periodic note) is the page of that
+    // name: never create a plain `.md` sibling beside it.
+    if let Some(encrypted) = encrypted_page_at(vault, &wanted) {
+        out.path = encrypted;
         out.existing = true;
     }
     out
@@ -337,8 +569,9 @@ pub fn create_page(
     if out.path.is_empty() || out.existing {
         return out;
     }
-    let text = new_page_text(vault, &out.wanted, mode, content);
-    out.path = vault.create(&out.wanted, &text, source);
+    let target = next_free_page_path(vault, &out.wanted);
+    let text = new_page_text(vault, &target, mode, content);
+    out.path = vault.create(&target, &text, source);
     if out.path.is_empty() {
         out.problem = problem(PathProblemKind::Failed, "", vault.error_string());
     }
@@ -726,6 +959,40 @@ pub fn relocation_problem(
             if eq_ignore_case(other, to) && !eq_ignore_case(other, from) {
                 return problem(PathProblemKind::PageExists, paths::page_title(other), "");
             }
+        }
+    }
+    // Never rename or move a plain page onto a name already held by an encrypted note (`.mdenc`,
+    // legacy `.encrypted`/`.md.encrypted`, case/NFD variants, or encrypted daily/periodic notes).
+    if !source.is_dir && paths::is_markdown(to) {
+        if let Some(encrypted) = encrypted_page_at(vault, to)
+            && !eq_ignore_case(&encrypted, from)
+        {
+            let title = encrypted_note_stem(&encrypted)
+                .map_or_else(|| paths::page_title(to), paths::basename);
+            return problem(PathProblemKind::PageExists, title, "");
+        }
+    } else if !source.is_dir
+        && is_encrypted_note_path(to)
+        && let Some(stem) = encrypted_note_stem(to)
+    {
+        let plain_candidate = format!("{stem}.md");
+        let plain_spelled = vault.existing_case(&plain_candidate);
+        if vault.exists(&plain_spelled) || on_disk(vault, &plain_spelled) {
+            return problem(PathProblemKind::PageExists, paths::basename(stem), "");
+        }
+        // Also check if `stem` is a journal day whose plain note exists under another spelling.
+        let dialect = dialect_config(vault.config());
+        if let Some(day) = journal_date_from_path(&plain_candidate, &dialect) {
+            let existing_day = journal_file_for(vault, day);
+            if !existing_day.is_empty() && on_disk(vault, &existing_day) {
+                return problem(PathProblemKind::PageExists, paths::basename(stem), "");
+            }
+        }
+        // Another encrypted note of the same stem (e.g. `.encrypted` vs `.mdenc`), excluding `from`.
+        if let Some(other_enc) = encrypted_page_at(vault, &plain_candidate)
+            && !eq_ignore_case(&other_enc, from)
+        {
+            return problem(PathProblemKind::PageExists, paths::basename(stem), "");
         }
     }
     PathProblem::default()
