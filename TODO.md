@@ -547,11 +547,5 @@ Requested and chosen by the owner on 2026-12-27 (`docs/DECISIONS.md`, `docs/NATI
 
 #### Native Blood UI Live QA (`v0.58.0`, `3d943e61a`, 2026-12-28 — Linux GTK4 & Android Compose)
 
-Reproduced live against the published `v0.58.0` release artifacts (`brulion-native-0.58.0-linux-x86_64.{tar.gz,deb}`, `brulion-native-0.58.0-android-arm64-v8a.apk`) and live `openDisk` JVM/JNI runs (`libbrulion_mobile_jni.so` + shipped `libbrulion_blood.so` + `libbrulion_platform_ffi.so`). Line numbers are those of `3d943e61a`. Merged so far: `#1184`, `#1186`, `#1194`.
-
-- [ ] **P3: Linux GTK4 — `tasks.add` hardcodes `pageId: "Welcome.md"` and `on_tree_row_activated` truncates notes larger than 8192 bytes**
-  - **Scope:** `blood/native-shells/linux-gtk4/src/views/views_notes.c:180`, `blood/native-shells/linux-gtk4/src/brulion_gtk_shell.c:167-170`.
-  - **Problem:** Adding a task always targets `"Welcome.md"` (failing when switched to another vault or if `Welcome.md` is renamed/deleted), and reading a page copies content into a fixed `char body[8192]` buffer.
-  - **Acceptance criteria:** `tasks.add` targets the active note (or today's journal when none is active), and `on_tree_row_activated` dynamically allocates the decoded content buffer so notes > 8 KB load intact.
-  - **Test plan:** `test_gtk4_gui_e2e` creates a > 12 KB Polish note, opens it via the page tree asserting full length preservation, and adds a task in a vault without `Welcome.md`.
+All items from this QA round are merged (`#1184`, `#1186`, `#1194`, `#1204`).
 
