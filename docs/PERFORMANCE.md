@@ -13,6 +13,18 @@ compared with `ef90077`) and a smooth graph (L16, compared with `64d0380` on a G
 
 ### What got better
 
+* **Linux / Wayland high-refresh-rate WebKitGTK presentation** (2026-12-29, verified live against
+  `libwebkit2gtk-4.1.so.0` 2.54.2 in headless unit tests; physical 360 Hz monitor confirmation
+  tracked as a manual check). `src-tauri/src/webview_presentation.rs` dynamically resolves the
+  WebKitGTK 2.42+ `WebKitFeature` API at runtime (keeping `ubuntu-22.04` / WebKitGTK < 2.42
+  compatibility without changing `src-tauri/Cargo.toml`), disables
+  `PreferPageRenderingUpdatesNear60FPS` (`STABLE`, default `true` → `false`) so high-refresh
+  Wayland displays can render above 60 FPS while respecting `prefers-reduced-motion` and keeping
+  idle wakeups near zero, and enables `AcceleratedCompositingForFixedPosition` (`EMBEDDER`,
+  default `false` → `true`, skipped if `WEBKIT_DISABLE_COMPOSITING_MODE=1`). `LayerBasedSVGEngine`
+  remains disabled because WebKitGTK 2.54.2 still marks it `UNSTABLE`. See "Linux / Wayland
+  WebKitGTK presentation & damage audit" below and `docs/TAURI.md`.
+
 * **Linux and NixOS memory management** (2026-12-25, unit-tested; live desktop RSS/PSS delta
   pending CI/Linux desktop measurement). Defaulted `MALLOC_ARENA_MAX=2` (with `mallopt` on glibc
   and `--set-default` in `nix/packages/{tauri,ci-app-wrap}.nix`, preserving user overrides), added
@@ -5404,3 +5416,44 @@ Loaded later, by what uses them: `browserParity` 33.00 kB (gzip 11.25), `ipcDomB
 (5.25), `CalendarView` 21.63 (3.65), `GymView` 9.24, `PdfViewer` 8.09, `ScanView` 7.19,
 `HabitsView` 7.05, `GraphView` 6.45, `FlashcardsView` 6.10, `InkControls` 5.60, `LogsView` 4.46,
 `CanvasView` 3.57, `GlobalReplaceModal` 3.13, `AttachmentsView` 2.99, `ExtensionsView` 2.93 kB.
+
+### Linux / Wayland WebKitGTK presentation & damage audit (2026-12-29)
+
+Baseline measurements on NixOS 27.05 (`brulion-tauri-0.58.0`, `webkitgtk_4_1` `2.54.3`, KDE Plasma
+6.8.4 Wayland, `DP-1` `2560×1440@360 Hz`, Intel i915 `/dev/dri/renderD128` + NVIDIA PRIME offload,
+isolated `kwin_wayland --virtual` with `KWIN_RENDER_NODES=/dev/igpu-render` and
+`WAYLAND_DEBUG=client`):
+
+* **Baseline `wl_surface` commit intervals (508 active frames):** `p50 = 16.85 ms`,
+  `p90 = 34.99 ms`, `p95 = 94.04 ms`, `p99 = 187.18 ms`, `max = 243.85 ms` (114 / 508 frames
+  > `20 ms` / 22.4%, 55 frames > `33.4 ms`, 39 frames > `50 ms`), with 526 / 528 commits (99.6%)
+  issuing full-surface `wl_surface.damage(0, 0, 2147483647, 2147483647)` and per-frame
+  `xdg_toplevel.set_min_size`/`set_max_size`/`set_window_geometry`.
+* **Verified live WebKitGTK 2.54.2 feature states & defaults** (`libwebkit2gtk-4.1.so.0` queried
+  directly via `WebKitSettings` in `webview_presentation.rs` unit tests):
+  * `PreferPageRenderingUpdatesNear60FPS` (`STABLE`): default `true` → configured **`false`** on
+    WebKitGTK ≥ 2.42 (opt back in via `BRULION_WEBKIT_CAP_60FPS=1`).
+  * `AcceleratedCompositingForFixedPosition` (`EMBEDDER`): default `false` → configured **`true`**
+    (skipped when `WEBKIT_DISABLE_COMPOSITING_MODE=1` or
+    `BRULION_WEBKIT_DISABLE_PRESENTATION_TUNING=1`).
+  * `ForceCompositingMode` (`EMBEDDER`): already `true` on fresh `WebKitSettings` in WebKitGTK
+    2.54.2 because `WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS` is the default (`ON_DEMAND` is
+    deprecated in 2.54); left untouched on older 2.42–2.52 runtimes to keep headless Xvfb CI safe.
+  * `LayerBasedSVGEngine` (`UNSTABLE`): default `false` → **kept `false`** due to upstream
+    `WEBKIT_FEATURE_STATUS_UNSTABLE` stability caveats on complex SVGs.
+* **Verified `wry` / `tao` / GTK3 Wayland damage & geometry audit:**
+  * Inspected `src-tauri/vendor/wry/src/webkitgtk/{mod,web_context,drag_drop,synthetic_mouse_events}.rs`,
+    `tao`'s Linux backend (`window.rs`, `util.rs`), and `src-tauri/src/tray.rs`: neither `wry` nor
+    Brulion emits per-frame `xdg_toplevel` geometry calls (`set_size_constraints` / `set_min_size`
+    only run at window creation or startup `--size`).
+  * A minimal GTK3 `GtkWindow` + `WebKitWebView` probe under `kwin_wayland --virtual` likewise
+    emitted `xdg_toplevel.set_min_size`/`set_max_size` and `xdg_surface.set_window_geometry` on
+    surface commit without `wry` or `tao` in the process, confirming that the per-commit geometry
+    calls and full-window `wl_surface.damage` originate upstream in GTK3's `gdkwayland` backend
+    and WebKitGTK 4.1's `WebKitWebViewBase` GTK3 draw path (which cannot forward sub-region damage
+    rects from WebKit's internal `UseDamagingInformationForCompositing` through GTK3 to Wayland).
+  * Because those damage-tracking limits are inherent to GTK3/WebKitGTK 4.1, eliminating them
+    completely is addressed long-term by the native Linux GTK4/Libadwaita shell
+    (`docs/DECISIONS.md`, `docs/NATIVE-UI.md`). Post-change physical 360 Hz monitor frame-pacing
+    confirmation (`p50`/`p90`/`p95`/`p99` on real hardware alongside the `web/` outliner/virtualization
+    optimizations) is tracked as a manual check rather than simulated in headless CI.
