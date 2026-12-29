@@ -1732,11 +1732,17 @@ pub fn test_github_connection_blocking(cfg: &PersistedGitHubConfig) -> GitHubTes
 
 /// Runs a real `brulion-github` pull, push, or bidirectional sync against `vault_root`.
 ///
+/// `device_state_dir` should be the active notebook's device state folder
+/// (`AppBackend::device_state_dir`) when syncing an open vault so replaced or merged files are
+/// recorded in its version history with reason `"sync"`; pass `None` when cloning into a fresh
+/// destination folder.
+///
 /// Returns `(result, vault_changed)`.
 pub fn run_github_sync_blocking(
     vault_root: &str,
     cfg: &PersistedGitHubConfig,
     state_dir: Option<&Path>,
+    device_state_dir: Option<&str>,
     mode: GitHubSyncMode,
     commit_message: Option<&str>,
 ) -> Result<(GitHubSyncResultDto, bool), String> {
@@ -1755,7 +1761,8 @@ pub fn run_github_sync_blocking(
 
     let fs: Arc<dyn VaultFs> = Arc::new(StdFs::new());
     let clock: Arc<dyn VaultClock> = Arc::new(SystemClock);
-    let mut vault = Vault::new(&vault_root_norm, "", Arc::clone(&fs), clock);
+    let device_state = device_state_dir.unwrap_or("");
+    let mut vault = Vault::new(&vault_root_norm, device_state, Arc::clone(&fs), clock);
     vault
         .open()
         .map_err(|e| format!("Cannot open vault for repository sync: {e}"))?;
@@ -4031,7 +4038,7 @@ pub async fn github_sync_now<R: Runtime>(
     }
     let _guard = InFlightGuard(&GITHUB_SYNC_IN_FLIGHT);
 
-    let (vault_root, state_dir) = {
+    let (vault_root, state_dir, device_state_dir) = {
         let state = app.state::<Mutex<AppBackend>>();
         let backend = state.lock().unwrap_or_else(|e| e.into_inner());
         let vault = backend
@@ -4044,7 +4051,8 @@ pub async fn github_sync_now<R: Runtime>(
                 .or_else(|_| app.path().app_config_dir())
                 .ok()
         });
-        (vault, state_dir)
+        let device_state_dir = backend.device_state_dir().map(str::to_owned);
+        (vault, state_dir, device_state_dir)
     };
 
     let cfg = {
@@ -4059,6 +4067,7 @@ pub async fn github_sync_now<R: Runtime>(
             &vault_for_sync,
             &cfg,
             state_dir.as_deref(),
+            device_state_dir.as_deref(),
             mode,
             commit_message.as_deref(),
         )
@@ -4238,6 +4247,7 @@ pub async fn github_clone_as_vault<R: Runtime>(
             &dir_for_clone,
             &cfg_for_clone,
             state_dir.as_deref(),
+            None,
             GitHubSyncMode::Pull,
             None,
         )?;
@@ -8942,6 +8952,444 @@ END:VEVENT\r\nEND:VCALENDAR\r\n";
                 "",
                 "malformed stored api_url {bad:?} must not send api_key on saved status"
             );
+        }
+    }
+
+    #[test]
+    fn github_sync_now_records_sync_version_history_without_watcher() {
+        use std::collections::BTreeMap;
+        use std::io::{Read, Write};
+        use std::net::{TcpListener, TcpStream};
+        use std::sync::atomic::AtomicBool;
+        use std::thread;
+
+        use brulion_app_shell::{HistoryListResult, HistoryReadResult, PlatformKind};
+        use brulion_github::gitobjects::blob_sha;
+        use brulion_vault::History;
+        use serde_json::json;
+
+        struct MockRepoState {
+            head_commit: String,
+            commits: HashMap<String, String>,
+            trees: HashMap<String, Vec<(String, String, usize)>>,
+            blobs: HashMap<String, Vec<u8>>,
+        }
+
+        impl MockRepoState {
+            fn new() -> Self {
+                Self {
+                    head_commit: String::new(),
+                    commits: HashMap::new(),
+                    trees: HashMap::new(),
+                    blobs: HashMap::new(),
+                }
+            }
+
+            fn publish_commit(
+                &mut self,
+                commit_sha: &str,
+                tree_sha: &str,
+                files: BTreeMap<&str, &[u8]>,
+            ) {
+                let mut entries = Vec::with_capacity(files.len());
+                for (path, bytes) in files {
+                    let sha = blob_sha(bytes);
+                    self.blobs
+                        .entry(sha.clone())
+                        .or_insert_with(|| bytes.to_vec());
+                    entries.push((path.to_owned(), sha, bytes.len()));
+                }
+                self.trees.insert(tree_sha.to_owned(), entries);
+                self.commits
+                    .insert(commit_sha.to_owned(), tree_sha.to_owned());
+                self.head_commit = commit_sha.to_owned();
+            }
+        }
+
+        struct MockForgejoServer {
+            url: String,
+            addr: std::net::SocketAddr,
+            state: Arc<Mutex<MockRepoState>>,
+            stop: Arc<AtomicBool>,
+            handle: Option<thread::JoinHandle<()>>,
+        }
+
+        impl MockForgejoServer {
+            fn start(initial: MockRepoState) -> Self {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let addr = listener.local_addr().unwrap();
+                let url = format!("http://127.0.0.1:{}", addr.port());
+                let state = Arc::new(Mutex::new(initial));
+                let stop = Arc::new(AtomicBool::new(false));
+                let state_bg = Arc::clone(&state);
+                let stop_bg = Arc::clone(&stop);
+
+                let handle = thread::spawn(move || {
+                    for incoming in listener.incoming() {
+                        if stop_bg.load(Ordering::Acquire) {
+                            break;
+                        }
+                        let Ok(mut stream) = incoming else {
+                            continue;
+                        };
+                        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                        let mut buf = [0u8; 8192];
+                        let Ok(n) = stream.read(&mut buf) else {
+                            continue;
+                        };
+                        if n == 0 {
+                            continue;
+                        }
+                        let req = String::from_utf8_lossy(&buf[..n]);
+                        let first_line = req.lines().next().unwrap_or("");
+                        let raw_target = first_line.split_whitespace().nth(1).unwrap_or("");
+                        let path = raw_target.split('?').next().unwrap_or("");
+
+                        let (status, body) = {
+                            let repo = state_bg.lock().unwrap_or_else(|e| e.into_inner());
+                            let prefix = "/api/v1/repos/jan/notes";
+                            if path == format!("{prefix}/branches/main") {
+                                (
+                                    "200 OK",
+                                    json!({ "commit": { "id": repo.head_commit } }).to_string(),
+                                )
+                            } else if let Some(commit_id) =
+                                path.strip_prefix(&format!("{prefix}/git/commits/"))
+                            {
+                                match repo.commits.get(commit_id) {
+                                    Some(tree_sha) => (
+                                        "200 OK",
+                                        json!({ "commit": { "tree": { "sha": tree_sha } } })
+                                            .to_string(),
+                                    ),
+                                    None => (
+                                        "404 Not Found",
+                                        json!({ "message": "commit" }).to_string(),
+                                    ),
+                                }
+                            } else if let Some(tree_sha) =
+                                path.strip_prefix(&format!("{prefix}/git/trees/"))
+                            {
+                                match repo.trees.get(tree_sha) {
+                                    Some(entries) => {
+                                        let items: Vec<_> = entries
+                                            .iter()
+                                            .map(|(p, sha, size)| {
+                                                json!({
+                                                    "path": p,
+                                                    "mode": "100644",
+                                                    "type": "blob",
+                                                    "sha": sha,
+                                                    "size": size,
+                                                })
+                                            })
+                                            .collect();
+                                        (
+                                            "200 OK",
+                                            json!({
+                                                "sha": tree_sha,
+                                                "truncated": false,
+                                                "tree": items,
+                                            })
+                                            .to_string(),
+                                        )
+                                    }
+                                    None => {
+                                        ("404 Not Found", json!({ "message": "tree" }).to_string())
+                                    }
+                                }
+                            } else if let Some(sha) =
+                                path.strip_prefix(&format!("{prefix}/git/blobs/"))
+                            {
+                                match repo.blobs.get(sha) {
+                                    Some(bytes) => (
+                                        "200 OK",
+                                        json!({
+                                            "sha": sha,
+                                            "content": brulion_qt::base64::encode(bytes),
+                                            "encoding": "base64",
+                                        })
+                                        .to_string(),
+                                    ),
+                                    None => {
+                                        ("404 Not Found", json!({ "message": "blob" }).to_string())
+                                    }
+                                }
+                            } else {
+                                ("404 Not Found", json!({ "message": path }).to_string())
+                            }
+                        };
+
+                        let resp = format!(
+                            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                        let _ = stream.flush();
+                    }
+                });
+
+                Self {
+                    url,
+                    addr,
+                    state,
+                    stop,
+                    handle: Some(handle),
+                }
+            }
+        }
+
+        impl Drop for MockForgejoServer {
+            fn drop(&mut self) {
+                self.stop.store(true, Ordering::Release);
+                let _ = TcpStream::connect(self.addr);
+                if let Some(handle) = self.handle.take() {
+                    let _ = handle.join();
+                }
+            }
+        }
+
+        for platform in [PlatformKind::Linux, PlatformKind::Android] {
+            let tmp = tempfile::tempdir().unwrap();
+            let vault_dir = tmp.path().join("Notatnik zażółć");
+            let state_path = tmp.path().join("config").join("shell-state.json");
+            let docs_dir = tmp.path().join("docs");
+            let shared_app_data = tmp.path().join("shared-app-data");
+            let android_app_data = tmp.path().join("android-private-data");
+            fs::create_dir_all(&vault_dir).unwrap();
+            fs::create_dir_all(state_path.parent().unwrap()).unwrap();
+
+            let replaced_page = "Zażółć gęślą.md";
+            let replaced_original = "# Stara treść\nPierwszy wiersz: żółw\nDrugi wiersz: źdźbło\n";
+            let replaced_remote = "# Jedna linia\n";
+
+            let merged_page = "Wspólna ąę.md";
+            let merged_base =
+                "Wiersz 1: początkowy\nWiersz 2: środek ąćęłńóśźż\nWiersz 3: koniec\n";
+            let merged_local =
+                "Wiersz 1: zmiana lokalna żółć\nWiersz 2: środek ąćęłńóśźż\nWiersz 3: koniec\n";
+            let merged_remote =
+                "Wiersz 1: początkowy\nWiersz 2: środek ąćęłńóśźż\nWiersz 3: zmiana zdalna gęś\n";
+            let merged_expected = "Wiersz 1: zmiana lokalna żółć\nWiersz 2: środek ąćęłńóśźż\nWiersz 3: zmiana zdalna gęś\n";
+
+            let untouched_page = "Niezmieniona śńź.md";
+            let untouched_text = "# Bez zmian\nTreść zostaje taka sama.\n";
+
+            fs::write(vault_dir.join(replaced_page), replaced_original).unwrap();
+            fs::write(vault_dir.join(merged_page), merged_base).unwrap();
+            fs::write(vault_dir.join(untouched_page), untouched_text).unwrap();
+
+            let mut repo = MockRepoState::new();
+            let commit1 = "1111111111111111111111111111111111111111";
+            let tree1 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+            repo.publish_commit(
+                commit1,
+                tree1,
+                BTreeMap::from([
+                    (replaced_page, replaced_original.as_bytes()),
+                    (merged_page, merged_base.as_bytes()),
+                    (untouched_page, untouched_text.as_bytes()),
+                ]),
+            );
+            let server = MockForgejoServer::start(repo);
+
+            let shared_str = shared_app_data.to_string_lossy().into_owned();
+            let device_state = crate::backend::device_state_config_for_platform(
+                platform,
+                &shared_str,
+                Some(&android_app_data),
+            );
+            assert!(device_state.is_some());
+
+            let backend = AppBackend::with_persisted_and_legacy(
+                Some(state_path.clone()),
+                crate::paths::load_vault_state(&state_path),
+                Some(vault_dir.clone()),
+                Some(docs_dir),
+                None,
+                device_state,
+            );
+
+            let expected_base = match platform {
+                PlatformKind::Android => &android_app_data,
+                _ => &shared_app_data,
+            };
+            let device_state_dir = backend
+                .device_state_dir()
+                .expect("open vault must have device_state_dir")
+                .to_owned();
+            assert!(
+                Path::new(&device_state_dir).starts_with(expected_base),
+                "platform {platform:?}: device_state_dir {device_state_dir} must live under {}",
+                expected_base.display()
+            );
+
+            let mut integrations = IntegrationsState::with_state_path(Some(state_path));
+            integrations
+                .set_github_config(PersistedGitHubConfig {
+                    host_kind: GitHostKind::Forgejo,
+                    api_base_url: server.url.clone(),
+                    owner: "jan".to_owned(),
+                    repo: "notes".to_owned(),
+                    branch: "main".to_owned(),
+                    token: "test-token".to_owned(),
+                    ..PersistedGitHubConfig::default()
+                })
+                .unwrap();
+
+            let app = tauri::test::mock_app();
+            app.manage(Mutex::new(backend));
+            app.manage(Mutex::new(integrations));
+            let handle = app.handle().clone();
+
+            let run_pass = || {
+                tauri::async_runtime::block_on(github_sync_now(
+                    handle.clone(),
+                    GitHubSyncMode::Pull,
+                    None,
+                ))
+                .expect("github_sync_now")
+            };
+            let list_history = |page_id: &str| -> HistoryListResult {
+                let state = app.state::<Mutex<AppBackend>>();
+                let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                serde_json::from_value(
+                    backend
+                        .dispatch("history.list", json!({ "pageId": page_id }))
+                        .expect("history.list"),
+                )
+                .expect("HistoryListResult")
+            };
+            let read_history = |page_id: &str, snapshot_id: &str| -> HistoryReadResult {
+                let state = app.state::<Mutex<AppBackend>>();
+                let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                serde_json::from_value(
+                    backend
+                        .dispatch(
+                            "history.read",
+                            json!({ "pageId": page_id, "snapshotId": snapshot_id }),
+                        )
+                        .expect("history.read"),
+                )
+                .expect("HistoryReadResult")
+            };
+
+            // Pass 1: initial pull matching local files establishes the common base.
+            let run1 = run_pass();
+            assert!(
+                run1.ok,
+                "platform {platform:?} run1 failed: {}",
+                run1.message
+            );
+            assert!(list_history(replaced_page).entries.is_empty());
+            assert!(list_history(merged_page).entries.is_empty());
+            assert!(list_history(untouched_page).entries.is_empty());
+
+            // Pass 2: unchanged pull adds no versions.
+            let run2 = run_pass();
+            assert!(
+                run2.ok,
+                "platform {platform:?} run2 failed: {}",
+                run2.message
+            );
+            assert_eq!(run2.pulled_files, 0);
+            assert!(list_history(replaced_page).entries.is_empty());
+            assert!(list_history(merged_page).entries.is_empty());
+            assert!(list_history(untouched_page).entries.is_empty());
+
+            // Pass 3: remote replaces one Polish-named page; both sides edit another page on
+            // non-overlapping lines so GitHub pull performs a 3-way merge.
+            {
+                let mut repo = server.state.lock().unwrap_or_else(|e| e.into_inner());
+                let commit2 = "2222222222222222222222222222222222222222";
+                let tree2 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+                repo.publish_commit(
+                    commit2,
+                    tree2,
+                    BTreeMap::from([
+                        (replaced_page, replaced_remote.as_bytes()),
+                        (merged_page, merged_remote.as_bytes()),
+                        (untouched_page, untouched_text.as_bytes()),
+                    ]),
+                );
+            }
+            fs::write(vault_dir.join(merged_page), merged_local).unwrap();
+
+            let run3 = run_pass();
+            assert!(
+                run3.ok,
+                "platform {platform:?} run3 failed: {}",
+                run3.message
+            );
+            assert!(
+                run3.conflicts.is_empty(),
+                "unexpected conflicts: {:?}",
+                run3.conflicts
+            );
+            assert!(
+                run3.pulled_files >= 2,
+                "expected download + merge, got pulled_files={}",
+                run3.pulled_files
+            );
+            assert_eq!(
+                fs::read_to_string(vault_dir.join(replaced_page)).unwrap(),
+                replaced_remote
+            );
+            assert_eq!(
+                fs::read_to_string(vault_dir.join(merged_page)).unwrap(),
+                merged_expected
+            );
+
+            // Both overwritten texts must be recorded with reason "sync" immediately (no watcher).
+            let replaced_hist = list_history(replaced_page);
+            assert_eq!(
+                replaced_hist.entries.len(),
+                1,
+                "platform {platform:?}: expected 1 version for {replaced_page}, got {:?}",
+                replaced_hist.entries
+            );
+            assert_eq!(replaced_hist.entries[0].reason, "sync");
+            let replaced_snapshot = read_history(replaced_page, &replaced_hist.entries[0].id);
+            assert_eq!(replaced_snapshot.content, replaced_original);
+
+            let merged_hist = list_history(merged_page);
+            assert_eq!(
+                merged_hist.entries.len(),
+                1,
+                "platform {platform:?}: expected 1 version for {merged_page}, got {:?}",
+                merged_hist.entries
+            );
+            assert_eq!(merged_hist.entries[0].reason, "sync");
+            let merged_snapshot = read_history(merged_page, &merged_hist.entries[0].id);
+            assert_eq!(merged_snapshot.content, merged_local);
+
+            assert!(list_history(untouched_page).entries.is_empty());
+
+            // Also verify directly on disk in the device state folder.
+            let disk_history = History::new(
+                Arc::new(StdFs::new()),
+                Arc::new(SystemClock),
+                &format!("{device_state_dir}/history"),
+            );
+            assert_eq!(disk_history.list(replaced_page).len(), 1);
+            assert_eq!(disk_history.list(merged_page).len(), 1);
+            assert!(disk_history.list(untouched_page).is_empty());
+
+            // Pass 4: unchanged pull after download/merge adds no new versions.
+            let run4 = run_pass();
+            assert!(
+                run4.ok,
+                "platform {platform:?} run4 failed: {}",
+                run4.message
+            );
+            assert_eq!(run4.pulled_files, 0);
+            assert_eq!(list_history(replaced_page).entries.len(), 1);
+            assert_eq!(list_history(merged_page).entries.len(), 1);
+            assert!(list_history(untouched_page).entries.is_empty());
+
+            // History stays strictly outside the notebook folder.
+            assert!(!vault_dir.join(".brulion/state").exists());
+            assert!(!vault_dir.join("history").exists());
         }
     }
 }
