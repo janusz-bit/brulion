@@ -216,21 +216,21 @@ describe('Milestone 5 — Desktop Platform, Windows, Diagnostics & Onboarding', 
     useAppStore.setState({ platform: 'linux', language: 'pl', openVault: open, deleteVault: remove });
     try {
       useAppStore.getState().setStartScreenOpen(true, 'switch');
-      const locate = async () => {
-        fireEvent.click(await screen.findByText('Nie znaleziono folderu'));
-        fireEvent.click(await screen.findByRole('button', { name: 'Wskaż folder…' }));
-        await waitFor(() => expect(screen.queryByTestId('start-view')).not.toBeInTheDocument());
-      };
-      await locate();
-      expect(open).toHaveBeenCalledExactlyOnceWith('/home/demo/Notatki');
+      fireEvent.click(await screen.findByText('Nie znaleziono folderu'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Wskaż folder…' }));
+      await waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith('/home/demo/Notatki'));
       expect(remove).not.toHaveBeenCalled();
+      expect(screen.getByTestId('start-view')).toBeInTheDocument();
+      // Wait for busyAction to clear so the second click is not ignored.
+      expect(await screen.findByTestId('start-recent-remove-0')).toBeInTheDocument();
 
       open.mockResolvedValue(true);
-      act(() => useAppStore.getState().setStartScreenOpen(true, 'switch'));
       const draftOf = (path: string) =>
         window.localStorage.getItem(`brulion.quickCapture.draft.v2:${path}`);
       window.localStorage.setItem(`brulion.quickCapture.draft.v2:${missing}`, 'Kupić żółty ser');
-      await locate();
+      fireEvent.click(screen.getByRole('button', { name: 'Wskaż folder…' }));
+      await waitFor(() => expect(screen.queryByTestId('start-view')).not.toBeInTheDocument());
+      expect(open).toHaveBeenCalledTimes(2);
       expect(remove).toHaveBeenCalledExactlyOnceWith(missing, false);
       // What was typed for it is where it is now.
       expect(draftOf(missing)).toBeNull();
