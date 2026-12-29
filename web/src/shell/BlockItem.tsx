@@ -40,7 +40,9 @@ import type {
   EditorBlockRefDto,
   EditorHeadingRefDto,
   EditorInputRuleResult,
+  ExtensionInputRuleDto,
   ExtensionSummary,
+  ExtensionTagStyleDto,
   FlashcardsSettingsDto,
   MarginTick,
   PageRichBlocksResult,
@@ -128,6 +130,212 @@ function isInsideInlineCodeOrMath(text: string, pos: number): boolean {
   const dollars = (before.match(/\$/g) ?? []).length;
   if (dollars % 2 === 1) return true;
   return false;
+}
+
+const BUILTIN_INPUT_RULE_TRIGGERS = new Set(['>', '-', '=', '.']);
+const WORD_CHAR_RE = /^[_ \p{L}\p{N}\p{M}]$/u;
+
+/** Matches `brulion_app_editor::inputrules::is_word_char` (letter, digit, mark, or `_`). */
+export function isInputRuleWordChar(ch: string): boolean {
+  return ch.length > 0 && ch !== ' ' && WORD_CHAR_RE.test(ch);
+}
+
+/**
+ * Returns true when typing `ch` at `cursor` may fire either a built-in smart typographic rule or
+ * one of the active extension `brulion.app.inputRule` rules. Only queries the backend when a rule
+ * actually matches before the caret (avoids unnecessary IPC on every keystroke).
+ */
+export function shouldCheckInputRule(
+  ch: string,
+  val: string,
+  cursor: number,
+  extRules?: readonly ExtensionInputRuleDto[],
+): boolean {
+  if (BUILTIN_INPUT_RULE_TRIGGERS.has(ch)) return true;
+  if (!extRules || extRules.length === 0 || cursor <= 0) return false;
+  const before = val.slice(0, cursor);
+  const isBoundary = !isInputRuleWordChar(ch);
+  const beforeWord = isBoundary ? val.slice(0, cursor - ch.length) : '';
+  for (const rule of extRules) {
+    if (!rule.match) continue;
+    if (rule.word) {
+      if (isBoundary && beforeWord.endsWith(rule.match)) return true;
+    } else if (before.endsWith(rule.match)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const HEX_TINT_3 = /^#([0-9a-fA-F]{3})$/;
+const HEX_TINT_6 = /^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/;
+
+const NAMED_TAG_TINTS: Record<string, { bg: string; bar: string }> = {
+  accent: { bg: 'var(--brulion-accent-bg)', bar: 'var(--brulion-accent)' },
+  success: { bg: 'var(--brulion-success-bg)', bar: 'var(--brulion-success)' },
+  danger: { bg: 'var(--brulion-danger-bg)', bar: 'var(--brulion-danger)' },
+  warning: { bg: 'var(--brulion-warning-bg)', bar: 'var(--brulion-warning-text)' },
+  info: { bg: 'var(--brulion-info-bg)', bar: 'var(--brulion-info)' },
+  neutral: { bg: 'var(--brulion-bg-hover)', bar: 'var(--brulion-border-strong)' },
+};
+
+function normalizeTagStyleKey(raw: string): string {
+  let name = raw.trim();
+  if (name.startsWith('#')) name = name.slice(1);
+  if (name.startsWith('[[') && name.endsWith(']]') && name.length >= 4) {
+    name = name.slice(2, -2);
+  }
+  name = name.trim().normalize('NFC');
+  while (name.endsWith('/')) name = name.slice(0, -1);
+  return name.toLowerCase();
+}
+
+function maskInlineCodeSpans(text: string): string {
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '\\' && text[i + 1] === '`') {
+      out += '  ';
+      i += 2;
+      continue;
+    }
+    if (text[i] === '`') {
+      let run = 0;
+      while (i + run < text.length && text[i + run] === '`') run += 1;
+      const needle = '`'.repeat(run);
+      const close = text.indexOf(needle, i + run);
+      if (close !== -1) {
+        out += ' '.repeat(close + run - i);
+        i = close + run;
+        continue;
+      }
+      out += ' '.repeat(run);
+      i += run;
+      continue;
+    }
+    out += text[i];
+    i += 1;
+  }
+  return out;
+}
+
+function extractInlineTags(text: string): string[] {
+  const masked = maskInlineCodeSpans(text);
+  const tags: string[] = [];
+  let i = 0;
+  while (i < masked.length) {
+    const hash = masked.indexOf('#', i);
+    if (hash === -1) break;
+    const prev = hash > 0 ? masked[hash - 1]! : '';
+    // A `#` preceded by a word character (or `/` as in URL anchors) is not a tag.
+    if (prev && (isInputRuleWordChar(prev) || prev === '/')) {
+      i = hash + 1;
+      continue;
+    }
+    if (masked.startsWith('#[[', hash)) {
+      const close = masked.indexOf(']]', hash + 3);
+      if (close !== -1) {
+        const name = masked.slice(hash + 3, close).trim();
+        if (name) tags.push(name);
+        i = close + 2;
+        continue;
+      }
+    }
+    let end = hash + 1;
+    while (end < masked.length) {
+      const ch = masked[end]!;
+      if (isInputRuleWordChar(ch) || ch === '-' || ch === '/') {
+        end += 1;
+      } else {
+        break;
+      }
+    }
+    let raw = masked.slice(hash + 1, end);
+    while (raw.endsWith('/')) raw = raw.slice(0, -1);
+    if (raw) tags.push(raw);
+    i = Math.max(end, hash + 1);
+  }
+  return tags;
+}
+
+/**
+ * Resolves the `brulion.app.tagStyle` entry for a block (matching `brulion_markdown::tag_style_of`):
+ * skips code/frontmatter/html/rule blocks and inline code spans, matches tags case-insensitively
+ * with parent fallback (`#projekt/dom` → `projekt`), and lets later declarations win ties.
+ */
+export function resolveBlockTagStyle(
+  text: string,
+  tagStyles?: readonly ExtensionTagStyleDto[],
+  kind?: string,
+): ExtensionTagStyleDto | null {
+  if (!tagStyles || tagStyles.length === 0 || !text) return null;
+  if (kind === 'code' || kind === 'frontmatter' || kind === 'html' || kind === 'rule') return null;
+  const trimmed = text.trimStart();
+  if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) return null;
+
+  const map = new Map<string, ExtensionTagStyleDto>();
+  for (const style of tagStyles) {
+    if (!style.fill && !style.bar) continue;
+    const key = normalizeTagStyleKey(style.tag);
+    if (key) map.set(key, style);
+  }
+  if (map.size === 0) return null;
+
+  for (const rawTag of extractInlineTags(text)) {
+    let key = normalizeTagStyleKey(rawTag);
+    while (key) {
+      const hit = map.get(key);
+      if (hit) return hit;
+      const slash = key.lastIndexOf('/');
+      if (slash === -1) break;
+      key = key.slice(0, slash);
+    }
+  }
+  return null;
+}
+
+/** Converts a validated `ExtensionTagStyleDto` into safe inline CSS using theme tokens or hex. */
+export function tagStyleCss(
+  style: ExtensionTagStyleDto | null,
+  options?: { preservePaddingLeft?: boolean },
+): CSSProperties | undefined {
+  if (!style || (!style.fill && !style.bar)) return undefined;
+  const tint = style.tint.trim();
+  let bg: string | null = null;
+  let bar: string | null = null;
+
+  const named = NAMED_TAG_TINTS[tint];
+  if (named) {
+    bg = named.bg;
+    bar = named.bar;
+  } else {
+    const m6 = HEX_TINT_6.exec(tint);
+    if (m6) {
+      bar = tint.toLowerCase();
+      bg = `color-mix(in srgb, ${bar} 14%, transparent)`;
+    } else {
+      const m3 = HEX_TINT_3.exec(tint);
+      if (m3) {
+        const chars = m3[1]!;
+        bar = `#${chars[0]}${chars[0]}${chars[1]}${chars[1]}${chars[2]}${chars[2]}`.toLowerCase();
+        bg = `color-mix(in srgb, ${bar} 14%, transparent)`;
+      }
+    }
+  }
+  if (!bg || !bar) return undefined;
+
+  const css: CSSProperties = {};
+  if (style.fill) {
+    css.backgroundColor = bg;
+    css.borderRadius = 'var(--brulion-radius-xs, 4px)';
+  }
+  if (style.bar) {
+    css.borderLeft = `3px solid ${bar}`;
+    if (!options?.preservePaddingLeft) {
+      css.paddingLeft = '8px';
+    }
+  }
+  return css;
 }
 
 /** A text handed to the shell while the editor stays open with it. */
@@ -952,6 +1160,9 @@ function BlockItemInner({
   const splitCompSettledTimerRef = useRef<number | null>(null);
   const heldInputRulesRef = useRef<Array<{ mark: EditMark; hit: EditorInputRuleResult }>>([]);
   const heldInputRulesTimerRef = useRef<number | null>(null);
+  const justPastedRef = useRef(false);
+  const inputRuleUndoRef = useRef<Array<{ textBefore: string; textAfter: string; caretBefore: number }>>([]);
+  const tagStyles = useAppStore((s) => (s.restrictedMode ? undefined : s.extensionOverlay?.tagStyles));
 
   // What is typed is never thrown away for a text that arrives from elsewhere.
   //
@@ -1727,21 +1938,26 @@ function BlockItemInner({
     skipBlurCommitRef.current = false;
     lastCommittedRef.current = null;
     pendingProgrammaticSelectionRef.current = null;
+    const wasPaste = justPastedRef.current;
+    justPastedRef.current = false;
+    const undoTop = inputRuleUndoRef.current[inputRuleUndoRef.current.length - 1];
+    if (undoTop && val !== undoTop.textAfter) {
+      inputRuleUndoRef.current = [];
+    }
     const cursor = el.selectionStart ?? val.length;
     editLog.note(draft, val, (el.selectionEnd ?? cursor) === cursor ? cursor : null);
     draftRef.current = val;
     setDraft(val);
     syncTextareaSelection(el);
 
-    // Evaluate smart typographic input rules via brulion-app-editor::inputrules when trigger char typed
-    if (cursor > 0 && val.length === draft.length + 1) {
-      const ch = val[cursor - 1];
-      if (ch === '>' || ch === '-' || ch === '=' || ch === '.') {
+    // Evaluate built-in and extension input rules via brulion-app-editor::inputrules on typing only
+    if (!wasPaste && cursor > 0 && val.length === draft.length + 1) {
+      const ch = val[cursor - 1]!;
+      const store = useAppStore.getState();
+      const extRules = store.restrictedMode ? undefined : store.extensionOverlay?.inputRules;
+      if (shouldCheckInputRule(ch, val, cursor, extRules)) {
         const mark = editLog.open();
-        void useAppStore
-          .getState()
-          .evaluateInputRule(val, cursor, false)
-          .then((hit) => settleInputRule(mark, hit));
+        void store.evaluateInputRule(val, cursor, false).then((hit) => settleInputRule(mark, hit));
       }
     }
   };
@@ -1777,6 +1993,15 @@ function BlockItemInner({
     });
     const input = textareaRef.current;
     if (!input || input.value !== next.text) return;
+    draftRef.current = next.text;
+    inputRuleUndoRef.current.push({
+      textBefore: current,
+      textAfter: next.text,
+      caretBefore: selStart,
+    });
+    if (inputRuleUndoRef.current.length > 16) {
+      inputRuleUndoRef.current.shift();
+    }
     editLog.note(current, next.text, null, {
       start: span.from,
       removed: span.to - span.from,
@@ -2103,6 +2328,28 @@ function BlockItemInner({
     if (event.nativeEvent.isComposing) return;
     const mod = event.ctrlKey || event.metaKey;
     const lower = event.key.toLowerCase();
+
+    // One undo (Ctrl+Z / Cmd+Z) brings back the text as typed before an input rule fired.
+    if (mod && !event.altKey && !event.shiftKey && lower === 'z') {
+      const top = inputRuleUndoRef.current[inputRuleUndoRef.current.length - 1];
+      if (top && draftRef.current === top.textAfter) {
+        event.preventDefault();
+        event.stopPropagation();
+        inputRuleUndoRef.current.pop();
+        draftRef.current = top.textBefore;
+        flushSync(() => {
+          setDraft(top.textBefore);
+        });
+        const input = textareaRef.current;
+        if (input) {
+          input.setSelectionRange(top.caretBefore, top.caretBefore);
+          setCaret(top.caretBefore);
+          onCaretPositionChangeRef.current?.(block.id, top.caretBefore);
+          setSelectionRange(null);
+        }
+        return;
+      }
+    }
 
     // Ctrl/Cmd+Shift+V: the paste that follows is plain text. The engine pastes while handling
     // this very key; one that does not (no such shortcut) gets the text from the clipboard API.
@@ -2742,6 +2989,17 @@ function BlockItemInner({
       ? detectInlineRichBlock(block.text, richBlocks, richOccurrenceIndex)
       : null;
 
+  const activeTagText = isFocused ? draft : block.text;
+  const blockTagStyle = useMemo(
+    () =>
+      isSeparator || detectedRich
+        ? null
+        : resolveBlockTagStyle(activeTagText, tagStyles, block.kind),
+    [activeTagText, block.kind, detectedRich, isSeparator, tagStyles],
+  );
+  const bodyTagCss = useMemo(() => tagStyleCss(blockTagStyle), [blockTagStyle]);
+  const bodyStyle = bodyTagCss ? ({ ...indentStyle, ...bodyTagCss } as CSSProperties) : indentStyle;
+
   // The Markdown the rendered text (the `data-caret-root` element) is drawn from and where it
   // starts in the block's text: the order of the branches below. A task's text is drawn without
   // the tokens its chips stand for; the mapping lines the two up.
@@ -2916,7 +3174,8 @@ function BlockItemInner({
         ]
           .filter(Boolean)
           .join(' ')}
-        style={indentStyle}
+        style={bodyStyle}
+        data-tag-style={blockTagStyle?.tint}
         onContextMenu={handleBodyContextMenu}
       >
         {block.hasChildren && !documentMode ? (
@@ -3101,6 +3360,10 @@ function BlockItemInner({
                     e.preventDefault();
                     return;
                   }
+                  justPastedRef.current = true;
+                  window.setTimeout(() => {
+                    justPastedRef.current = false;
+                  }, 0);
                   // Ctrl/Cmd+Shift+V: plain text, as the engine pastes it.
                   const plain = plainPasteArm.consume();
                   const imageFiles = onPasteImageFiles

@@ -4294,10 +4294,18 @@ impl AppShell {
                 let p: IoExportPageParams =
                     parse_params::<rpc_method::IoExportPage>(method, params)?;
                 let now_local = self.clock.now_local();
+                let tag_styles = crate::ext_overlay::overlay_tag_styles(
+                    &self.current_extension_overlay(false).tag_styles,
+                );
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::IoExportPage>(
                     method,
-                    crate::io_bridge::export_single_page(&mut open.vault, &p, now_local)?,
+                    crate::io_bridge::export_single_page(
+                        &mut open.vault,
+                        &p,
+                        now_local,
+                        tag_styles,
+                    )?,
                 )
             }
             "spell.check" => {
@@ -4393,9 +4401,12 @@ impl AppShell {
             "editor.inputRule" => {
                 let p: EditorInputRuleParams =
                     parse_params::<rpc_method::EditorInputRule>(method, params)?;
+                let ext_rules = self
+                    .current_extension_overlay(self.settings.dark)
+                    .input_rules;
                 reply::<rpc_method::EditorInputRule>(
                     method,
-                    crate::spell_writing::evaluate_input_rule(&p),
+                    crate::spell_writing::evaluate_input_rule_with_extensions(&p, &ext_rules),
                 )
             }
             "editor.pasteHtml" => {

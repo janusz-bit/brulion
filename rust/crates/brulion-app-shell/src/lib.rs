@@ -81,7 +81,8 @@ pub use docs_vault::{
     docs_vault_path, docs_welcome_page_for, embedded_guide_pages, is_docs_vault_path,
 };
 pub use ext_overlay::{
-    MAX_EXTENSION_LABEL_CHARS, MAX_PALETTE_COMMANDS, one_line_label, palette_commands,
+    MAX_EXTENSION_LABEL_CHARS, MAX_PALETTE_COMMANDS, normalize_replaceable_view_id, one_line_label,
+    overlay_tag_styles, palette_commands, variant_map_to_json_map,
 };
 pub use extensions_m9b::{approval_fingerprint_bytes, source_fingerprint};
 pub use external_changes::{

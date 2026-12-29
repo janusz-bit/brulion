@@ -15292,6 +15292,10 @@
         "extensionTitle": {
           "type": "string"
         },
+        "params": {
+          "additionalProperties": true,
+          "type": "object"
+        },
         "view": {
           "type": "string"
         }

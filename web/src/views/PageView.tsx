@@ -49,6 +49,7 @@ import {
   useState,
   type ChangeEvent,
   type ClipboardEvent,
+  type CSSProperties,
   type DragEvent,
   type FormEvent,
   type KeyboardEvent,
@@ -78,7 +79,15 @@ import {
 } from '@/rpc';
 import { diagLogEvent } from '@/rpc/nativeBridge';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
-import { isFlashcardDeckPage, ReadOnlyTaskChips, taskDisplayText } from '@/shell/BlockItem';
+import {
+  isFlashcardDeckPage,
+  ReadOnlyTaskChips,
+  resolveBlockTagStyle,
+  shouldCheckInputRule,
+  tagStyleCss,
+  taskDisplayText,
+} from '@/shell/BlockItem';
+import { DraftEditLog, replaceSpan } from '@/shell/inputRuleRebase';
 import {
   BlockOutliner,
   wasRenamed,
@@ -1005,6 +1014,14 @@ export function PageView({
   const articleRef = useRef<HTMLElement>(null);
   const splitDragCleanupRef = useRef<(() => void) | null>(null);
   const sourceTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const [sourceEditLog] = useState(() => new DraftEditLog());
+  const sourceJustPastedRef = useRef(false);
+  const sourceInputRuleUndoRef = useRef<
+    Array<{ textBefore: string; textAfter: string; caretBefore: number }>
+  >([]);
+  const tagStyles = useAppStore((s) =>
+    s.restrictedMode ? undefined : s.extensionOverlay?.tagStyles,
+  );
   const sourceHighlightRef = useRef<HTMLPreElement>(null);
   const sourceScrollRafRef = useRef<number | null>(null);
   const readingBodyRef = useRef<HTMLDivElement>(null);
@@ -2362,6 +2379,10 @@ export function PageView({
   };
 
   const handleSourcePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    sourceJustPastedRef.current = true;
+    window.setTimeout(() => {
+      sourceJustPastedRef.current = false;
+    }, 0);
     const imageFiles = extractImageFilesFromDataTransfer(event.clipboardData);
     if (imageFiles.length === 0) return;
     event.preventDefault();
@@ -2930,6 +2951,28 @@ export function PageView({
       (event.ctrlKey || event.metaKey) &&
       !event.shiftKey &&
       !event.altKey &&
+      event.key.toLowerCase() === 'z'
+    ) {
+      const top = sourceInputRuleUndoRef.current[sourceInputRuleUndoRef.current.length - 1];
+      if (top && sourceSessionRef.current.draft === top.textAfter) {
+        event.preventDefault();
+        event.stopPropagation();
+        sourceInputRuleUndoRef.current.pop();
+        flushSync(() => {
+          updateSourceDraft(top.textBefore);
+        });
+        const ta = sourceTextareaRef.current;
+        if (ta) {
+          ta.setSelectionRange(top.caretBefore, top.caretBefore);
+          syncSourceSelection(ta);
+        }
+        return;
+      }
+    }
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      !event.altKey &&
       event.key.toLowerCase() === 's'
     ) {
       event.preventDefault();
@@ -3037,8 +3080,14 @@ export function PageView({
     if (!block || readingRich.has(block.id) || sourceBlockText.get(block.id) !== block.text) {
       return node;
     }
+    const existingProps = node.props as { style?: CSSProperties };
+    const matchedTagStyle = resolveBlockTagStyle(block.text, tagStyles, block.kind);
+    const hasExistingPaddingLeft = existingProps.style?.paddingLeft !== undefined;
+    const tintCss = tagStyleCss(matchedTagStyle, { preservePaddingLeft: hasExistingPaddingLeft });
     return cloneElement(node as ReactElement<Record<string, unknown>>, {
       'data-reading-block': block.id,
+      ...(matchedTagStyle ? { 'data-tag-style': matchedTagStyle.tint } : {}),
+      ...(tintCss ? { style: { ...existingProps.style, ...tintCss } } : {}),
     });
   };
   const noteFootnotes = extractNoteFootnotes(page.content);
@@ -5104,8 +5153,72 @@ export function PageView({
                 onMouseUp={(e) => syncSourceSelection(e.currentTarget)}
                 onKeyUp={(e) => syncSourceSelection(e.currentTarget)}
                 onChange={(e) => {
-                  updateSourceDraft(e.target.value);
-                  syncSourceSelection(e.target);
+                  const prev = sourceSessionRef.current.draft;
+                  const val = e.target.value;
+                  const el = e.target;
+                  const wasPaste = sourceJustPastedRef.current;
+                  sourceJustPastedRef.current = false;
+                  const undoTop =
+                    sourceInputRuleUndoRef.current[sourceInputRuleUndoRef.current.length - 1];
+                  if (undoTop && val !== undoTop.textAfter) {
+                    sourceInputRuleUndoRef.current = [];
+                  }
+                  const cursor = el.selectionStart ?? val.length;
+                  sourceEditLog.note(prev, val, (el.selectionEnd ?? cursor) === cursor ? cursor : null);
+                  updateSourceDraft(val);
+                  syncSourceSelection(el);
+
+                  if (!wasPaste && !isComposingSource && cursor > 0 && val.length === prev.length + 1) {
+                    const ch = val[cursor - 1]!;
+                    const store = useAppStore.getState();
+                    const extRules = store.restrictedMode
+                      ? undefined
+                      : store.extensionOverlay?.inputRules;
+                    if (shouldCheckInputRule(ch, val, cursor, extRules)) {
+                      const mark = sourceEditLog.open();
+                      void store.evaluateInputRule(val, cursor, true).then((hit) => {
+                        const ta = sourceTextareaRef.current;
+                        const current = ta ? ta.value : null;
+                        if (!hit?.matched) {
+                          sourceEditLog.close(mark);
+                          return;
+                        }
+                        const span =
+                          current !== null
+                            ? sourceEditLog.locate(mark, { from: hit.from, to: hit.to }, current)
+                            : null;
+                        sourceEditLog.close(mark);
+                        if (!ta || current === null || !span) return;
+                        const selStart = ta.selectionStart ?? current.length;
+                        const next = replaceSpan(current, span, hit.replace, {
+                          start: selStart,
+                          end: ta.selectionEnd ?? selStart,
+                        });
+                        if (next.text === current) return;
+                        const direction = ta.selectionDirection;
+                        flushSync(() => {
+                          updateSourceDraft(next.text);
+                        });
+                        const input = sourceTextareaRef.current;
+                        if (!input || input.value !== next.text) return;
+                        sourceInputRuleUndoRef.current.push({
+                          textBefore: current,
+                          textAfter: next.text,
+                          caretBefore: selStart,
+                        });
+                        if (sourceInputRuleUndoRef.current.length > 16) {
+                          sourceInputRuleUndoRef.current.shift();
+                        }
+                        sourceEditLog.note(current, next.text, null, {
+                          start: span.from,
+                          removed: span.to - span.from,
+                          inserted: hit.replace.length,
+                        });
+                        input.setSelectionRange(next.start, next.end, direction ?? undefined);
+                        syncSourceSelection(input);
+                      });
+                    }
+                  }
                 }}
               />
             </div>

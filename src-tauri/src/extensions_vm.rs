@@ -5678,20 +5678,23 @@ impl VmSession {
         }
 
         for rep in self.engine.view_replacements() {
+            let norm = brulion_app_shell::normalize_replaceable_view_id(&rep.builtin);
             if rep.extension == CONSOLE_EXT_ID
                 || !self.loaded.contains_key(&rep.extension)
-                || matches!(rep.builtin.as_str(), "settings" | "extensions")
+                || matches!(norm, "settings" | "extensions")
             {
                 continue;
             }
             let title = ext_title(&rep.extension);
-            out.view_replacements
-                .retain(|existing| existing.builtin != rep.builtin);
+            out.view_replacements.retain(|existing| {
+                brulion_app_shell::normalize_replaceable_view_id(&existing.builtin) != norm
+            });
             out.view_replacements.push(ExtensionViewReplacementDto {
                 extension: rep.extension,
                 extension_title: title,
                 builtin: rep.builtin,
                 view: rep.view,
+                params: brulion_app_shell::variant_map_to_json_map(&rep.params),
             });
         }
 

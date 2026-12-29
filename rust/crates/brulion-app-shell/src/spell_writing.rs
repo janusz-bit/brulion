@@ -1192,7 +1192,19 @@ fn default_input_rules() -> Vec<InputRule> {
 /// spans, math formulas, URLs, and frontmatter via `brulion-app-editor::inputrules`.
 ///
 /// Returned `from`/`to` offsets are in UTF-16 code units of `params.text`.
+#[cfg(test)]
 pub fn evaluate_input_rule(params: &EditorInputRuleParams) -> EditorInputRuleResult {
+    evaluate_input_rule_with_extensions(params, &[])
+}
+
+/// Evaluates built-in smart input rules together with active extension `brulion.app.inputRule`
+/// declarations at `cursor` (UTF-16 code-unit offset). Extension rules are appended after the
+/// built-in rules, so longest match wins (in UTF-16 units) and an equally long extension rule
+/// overrides a built-in rule or an earlier extension rule.
+pub fn evaluate_input_rule_with_extensions(
+    params: &EditorInputRuleParams,
+    ext_rules: &[crate::protocol::ExtensionInputRuleDto],
+) -> EditorInputRuleResult {
     let cursor_byte = utf16_to_byte_offset(&params.text, params.cursor);
     if params.source_mode.unwrap_or(false) && source_input_rule_protected(&params.text, cursor_byte)
     {
@@ -1203,7 +1215,17 @@ pub fn evaluate_input_rule(params: &EditorInputRuleParams) -> EditorInputRuleRes
             replace: String::new(),
         };
     }
-    let rules = default_input_rules();
+    let mut rules = default_input_rules();
+    rules.extend(
+        ext_rules
+            .iter()
+            .filter(|r| !r.r#match.is_empty())
+            .map(|r| InputRule {
+                r#match: r.r#match.clone(),
+                replace: r.replace.clone(),
+                word: r.word,
+            }),
+    );
     let typed_utf16 = params.typed.unwrap_or(1);
     let cursor_utf16 = byte_to_utf16_offset(&params.text, cursor_byte);
     let typed_bytes = if typed_utf16 == 0 || cursor_utf16 < typed_utf16 {
