@@ -1357,6 +1357,13 @@
     },
     "BaseCellEditDto": {
       "properties": {
+        "expectedValue": {
+          "description": "The cell's text when editing began (or prior value for undo/redo). When the note holds\nanother value now (not `expected_value` and not `value`), the cell is refused with code\n`conflict` and nothing is written for it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "property": {
           "type": "string"
         },
@@ -1449,6 +1456,24 @@
     },
     "BasesSaveParams": {
       "properties": {
+        "expectedHash": {
+          "description": "For saving a `.base` file: content hash of the file as it was opened or last saved. When\nthe file changed externally meanwhile, nothing is written and the call fails with code\n`conflict`; when it was deleted meanwhile, nothing is written and the call fails with code\n`not_found`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expectedValue": {
+          "description": "For editing a single row property (`row_page_id` + `property`): the cell's text when\nediting began. When the note holds another value now (not `expected_value` and not\n`value`), nothing is written and the call fails with code `conflict`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "onlyNew": {
+          "description": "For creating a new `.base` file: never replace an existing base (including letter case or\nNFC/NFD diacritic variants). Fails with code `exists`.",
+          "type": "boolean"
+        },
         "path": {
           "default": null,
           "type": [
@@ -11195,6 +11220,12 @@
     },
     "BaseCellSaveOutcomeDto": {
       "properties": {
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "error": {
           "type": [
             "string",
@@ -11464,6 +11495,13 @@
     },
     "BasesEvaluateResult": {
       "properties": {
+        "hash": {
+          "description": "Content hash of the `.base` file as read from disk, for\n[`BasesSaveParams::expected_hash`]. Absent when evaluating unsaved YAML or the default view.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "path": {
           "type": [
             "string",
@@ -11535,6 +11573,13 @@
     },
     "BasesSaveResult": {
       "properties": {
+        "hash": {
+          "description": "Content hash of the saved `.base` file, for the next [`BasesSaveParams::expected_hash`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "message": {
           "type": [
             "string",
