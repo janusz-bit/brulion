@@ -183,6 +183,10 @@ int main(void) {
             && strcmp(brulion_gtk_classify_fail_closed(&tcb_detail), "delegate_rust_ffi") == 0,
         "encryption.status did not classify as delegate_rust_ffi"
     );
+    CHECK(
+        ctrl.last_host_error_code[0] == '\0' && ctrl.last_host_error_detail[0] == '\0',
+        "passing verify_crypto_tcb must not leave stale delegate_rust_ffi host error"
+    );
     brulion_rpc_result_free(&tcb_detail);
 
     /* Explicit invalid Rust FFI path must fail closed without falsely marking attached */
@@ -206,6 +210,16 @@ int main(void) {
     );
     CHECK(strcmp(ctrl.last_host_error_code, "host_tls_required") == 0, "controller did not record last_host_error_code");
     brulion_rpc_result_free(&res);
+
+    /* Passing TCB verification must preserve an active real runtime host error. */
+    tcb_ok = brulion_gtk_controller_verify_crypto_tcb(&ctrl, &tcb_detail);
+    CHECK(tcb_ok && ctrl.crypto_tcb_verified, "repeat crypto TCB verification failed");
+    CHECK(
+        strcmp(ctrl.last_host_error_code, "host_tls_required") == 0
+            && strstr(ctrl.last_host_error_detail, "github_sync_now") != NULL,
+        "passing verify_crypto_tcb must preserve pre-existing real host error"
+    );
+    brulion_rpc_result_free(&tcb_detail);
 
     st = brulion_gtk_controller_host_call(&ctrl, "sync_save_config", "{\"enabled\":true,\"provider\":\"syncthing\"}", &res);
     CHECK(st == BRULION_BLOOD_STATUS_OK && res.json != NULL, "host_call sync_save_config native CRUD failed");
