@@ -1,9 +1,8 @@
 import { ChevronLeft, ChevronRight, Grid, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button } from '@/components';
+import { Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
-import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { resolveNoteAssetUrl } from './assetUrls';
 import { InlineMarkdown } from './InlineMarkdown';
 import { MathRenderer } from './MathRenderer';
@@ -238,12 +237,6 @@ export function SlidesModal({
   const [index, setIndex] = useState(0);
   const [overview, setOverview] = useState(false);
   const overlayRef = useRef<HTMLDivElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
-
-  useAndroidBackHandler(open, BACK_PRIORITY.MODAL, () => {
-    onClose();
-    return true;
-  });
 
   useEffect(() => {
     if (open) {
@@ -251,18 +244,6 @@ export function SlidesModal({
       setOverview(false);
     }
   }, [open, markdown]);
-
-  useEffect(() => {
-    if (!open) return;
-    previousFocusRef.current = document.activeElement as HTMLElement | null;
-    const raf = requestAnimationFrame(() => {
-      overlayRef.current?.focus();
-    });
-    return () => {
-      cancelAnimationFrame(raf);
-      previousFocusRef.current?.focus();
-    };
-  }, [open]);
 
   const resolveAssetUrl = useCallback(
     (target: string) => resolveNoteAssetUrl(target, vaultPath, attachments, { attachmentsHydrated }),
@@ -291,12 +272,6 @@ export function SlidesModal({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-        return;
-      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       const isInteractive = Boolean(
@@ -326,22 +301,21 @@ export function SlidesModal({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, slides.length, onClose]);
-
-  if (!open) return null;
+  }, [open, slides.length]);
 
   const current = slides[index] ?? '';
   const progress = slides.length > 0 ? ((index + 1) / slides.length) * 100 : 100;
 
   return (
-    <div
-      ref={overlayRef}
-      tabIndex={-1}
+    <Modal
+      open={open}
+      onClose={onClose}
+      dismissOnBackdrop={false}
+      bare
       className="slides-overlay"
-      data-testid="slides-modal"
-      role="dialog"
-      aria-modal="true"
-      aria-label={title}
+      ariaLabel={title}
+      testId="slides-modal"
+      dialogRef={overlayRef}
     >
       <div
         className="slides-overlay__bar"
@@ -591,6 +565,6 @@ export function SlidesModal({
       <div className="slides-progress">
         <div className="slides-progress__fill" style={{ width: `${progress}%` }} />
       </div>
-    </div>
+    </Modal>
   );
 }

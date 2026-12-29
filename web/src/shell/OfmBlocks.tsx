@@ -6,7 +6,6 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
-import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   AlertTriangle,
@@ -32,9 +31,9 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
-import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { mayTakeFocus } from './focusGuard';
 import {
   copyNotebookImage,
@@ -43,7 +42,7 @@ import {
   saveNotebookImageCopy,
   shareNotebookImage,
 } from './imageActions';
-import { isTopOverlay, useOverlay } from './overlayStack';
+import { isTopOverlay } from './overlayStack';
 import { recordQaOverlay } from './qaCoverage';
 import { useViewport } from './useViewport';
 
@@ -632,6 +631,7 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
     message: string;
   } | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const overlayIdRef = useRef<string | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const viewRef = useRef<LightboxView>(LIGHTBOX_FIT_VIEW);
@@ -669,19 +669,6 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
   };
 
   useEffect(() => () => clearFeedbackTimers(), []);
-
-  const overlayId = useOverlay(hasImage, {
-    blocking: true,
-    onEscape: () => {
-      onClose();
-      return true;
-    },
-  });
-
-  useAndroidBackHandler(hasImage, BACK_PRIORITY.MODAL, () => {
-    onClose();
-    return true;
-  });
 
   const showStatus = (kind: 'ok' | 'error', message: string) => {
     if (statusTimerRef.current !== null) {
@@ -904,7 +891,7 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
   useEffect(() => {
     const wasLocked = wasLockedRef.current;
     wasLockedRef.current = locked;
-    if (!hasImage || !wasLocked || locked || !isTopOverlay(overlayId)) return;
+    if (!hasImage || !wasLocked || locked || !isTopOverlay(overlayIdRef.current ?? '')) return;
     const active = document.activeElement;
     if (
       (!active || active === document.body || active === document.documentElement) &&
@@ -913,7 +900,7 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
     ) {
       rootRef.current.focus({ preventScroll: true });
     }
-  }, [hasImage, locked, overlayId]);
+  }, [hasImage, locked]);
 
   const handleKeyAction = (event: KeyboardEvent): boolean => {
     if (
@@ -943,7 +930,7 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
   useEffect(() => {
     if (!hasImage) return;
     const onWindowKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || !isTopOverlay(overlayId)) return;
+      if (event.defaultPrevented || !isTopOverlay(overlayIdRef.current ?? '')) return;
       if (keyActionRef.current(event)) {
         event.preventDefault();
         event.stopPropagation();
@@ -951,7 +938,7 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
     };
     window.addEventListener('keydown', onWindowKeyDown);
     return () => window.removeEventListener('keydown', onWindowKeyDown);
-  }, [hasImage, overlayId]);
+  }, [hasImage]);
 
   if (!current) return null;
 
@@ -1083,7 +1070,7 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
   };
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (!isTopOverlay(overlayId)) return;
+    if (!isTopOverlay(overlayIdRef.current ?? '')) return;
     if (event.key === 'Tab') {
       // The focus stays among the viewer's buttons.
       const buttons = Array.from(rootRef.current?.querySelectorAll<HTMLElement>('button') ?? []);
@@ -1113,18 +1100,22 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
   const copyShortcutHint = platform === 'macos' ? '⌘C' : 'Ctrl+C';
   const showFooter = isPhone && showActionButtons;
 
-  // On the body: `position: fixed` covers the window only when no ancestor is transformed or
-  // contained, which a view cannot promise.
-  return createPortal(
-    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog or alert handles its own keys (Escape, Tab, Enter); eslint-plugin-jsx-a11y allows key handlers on them by default, oxlint does not
-    <div
-      ref={rootRef}
+  // On the body via Modal: `position: fixed` covers the window only when no ancestor is
+  // transformed or contained, which a view cannot promise.
+  return (
+    <Modal
+      open={hasImage}
+      onClose={onClose}
+      dismissOnBackdrop={false}
+      bare
       className={`ofm-lightbox ofm-lightbox--viewer${showFooter ? ' ofm-lightbox--has-footer' : ''}`}
-      data-testid="ofm-image-lightbox"
-      role="dialog"
-      aria-modal="true"
-      aria-label={current.alt || t('a11yImageViewer')}
-      tabIndex={-1}
+      ariaLabel={current.alt || t('a11yImageViewer')}
+      testId="ofm-image-lightbox"
+      dialogRef={rootRef}
+      overlayIdRef={overlayIdRef}
+      initialFocus="none"
+      restoreFocus={false}
+      onTab={false}
       onKeyDown={handleKeyDown}
       // A portal's events still bubble to the view that opened it: a click in the viewer is not a
       // click on the note under it.
@@ -1366,8 +1357,7 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
           ) : null}
         </div>
       ) : null}
-    </div>,
-    document.body,
+    </Modal>
   );
 }
 

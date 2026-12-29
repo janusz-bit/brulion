@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  type KeyboardEventHandler,
+  type MouseEventHandler,
+  type PointerEventHandler,
+  type ReactNode,
+  type RefObject,
+  type TouchEventHandler,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { ViewErrorBoundary } from '@/shell/ErrorBoundary';
@@ -30,6 +40,8 @@ export interface ModalProps {
   className?: string;
   /** Additional classes applied to the backdrop wrapper. */
   backdropClassName?: string;
+  /** Optional `data-testid` on the backdrop wrapper. */
+  backdropTestId?: string;
   /** Omit default `.b-modal` / `.b-modal-backdrop` styling for custom-framed overlays. */
   bare?: boolean;
   /** Optional `data-testid` on the dialog element. */
@@ -38,6 +50,19 @@ export interface ModalProps {
   dialogData?: Record<`data-${string}`, string | undefined>;
   /** Optional external ref to the dialog element. */
   dialogRef?: RefObject<HTMLDivElement | null>;
+  /** Optional ref populated with the registered overlay-stack id. */
+  overlayIdRef?: RefObject<string | null>;
+  /** Where focus returns on close; defaults to the element focused when opened. */
+  returnFocusTo?: HTMLElement | null;
+  /** Optional event handlers forwarded to the dialog element. */
+  onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
+  onTouchStart?: TouchEventHandler<HTMLDivElement>;
+  onTouchEnd?: TouchEventHandler<HTMLDivElement>;
+  onMouseMove?: MouseEventHandler<HTMLDivElement>;
+  onClick?: MouseEventHandler<HTMLDivElement>;
+  onDoubleClick?: MouseEventHandler<HTMLDivElement>;
+  onPointerDown?: PointerEventHandler<HTMLDivElement>;
+  onMouseDown?: MouseEventHandler<HTMLDivElement>;
   /** Whether pressing the backdrop triggers escape/close (default `true`). */
   dismissOnBackdrop?: boolean;
   /** Override Android Back handler priority (default `BACK_PRIORITY.MODAL`). */
@@ -46,6 +71,10 @@ export interface ModalProps {
   active?: boolean;
   /** Whether `Modal` moves initial focus inside on open (default `'auto'`). */
   initialFocus?: 'auto' | 'none';
+  /** Whether `Modal` returns focus on close via `useFocusReturn` (default `true`). */
+  restoreFocus?: boolean;
+  /** Override overlay-stack Tab trap, or pass `false` when the dialog traps Tab in `onKeyDown`. */
+  onTab?: ((event: KeyboardEvent) => void) | false;
 }
 
 /** Keeps Tab and Shift+Tab inside `currentDialog` (`useOverlay`'s `onTab`). */
@@ -84,14 +113,27 @@ export function Modal({
   children,
   className = '',
   backdropClassName = '',
+  backdropTestId,
   bare = false,
   testId,
   dialogData,
   dialogRef: externalDialogRef,
+  overlayIdRef,
+  returnFocusTo,
+  onKeyDown,
+  onTouchStart,
+  onTouchEnd,
+  onMouseMove,
+  onClick,
+  onDoubleClick,
+  onPointerDown,
+  onMouseDown,
   dismissOnBackdrop = true,
   backPriority = BACK_PRIORITY.MODAL,
   active = true,
   initialFocus = 'auto',
+  restoreFocus = true,
+  onTab: customOnTab,
 }: ModalProps) {
   const internalDialogRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = externalDialogRef ?? internalDialogRef;
@@ -116,18 +158,30 @@ export function Modal({
     handleEscapeOrBack();
   }, [handleEscapeOrBack]);
 
-  const handleTabTrap = useCallback((event: KeyboardEvent) => trapTab(event, dialogRef.current), [dialogRef]);
+  const handleTabTrap = useCallback(
+    (event: KeyboardEvent) => {
+      if (typeof customOnTab === 'function') {
+        customOnTab(event);
+      } else {
+        trapTab(event, dialogRef.current);
+      }
+    },
+    [customOnTab, dialogRef],
+  );
 
   useAndroidBackHandler(open && active, backPriority, handleBack);
-  useOverlay(open && active, {
+  const overlayId = useOverlay(open && active, {
     blocking: true,
     onEscape: handleEscapeOrBack,
-    onTab: handleTabTrap,
+    onTab: customOnTab === false ? undefined : handleTabTrap,
   });
+  if (overlayIdRef) {
+    overlayIdRef.current = overlayId;
+  }
 
   // The focus goes back where it was when the dialog opened (`useFocusReturn`, shared with
   // `Popover`); it is recorded before the dialog moves the focus inside below.
-  useFocusReturn(open, dialogRef);
+  useFocusReturn(open && restoreFocus, dialogRef, returnFocusTo);
 
   useEffect(() => {
     if (!open || initialFocus === 'none') return;
@@ -149,29 +203,45 @@ export function Modal({
 
   const boundaryName = ariaLabel ?? '';
   const dialogClass = bare ? className.trim() : `b-modal ${className}`.trim();
-  const dialogNode = (
-    <div
-      ref={dialogRef}
-      role={role}
-      aria-modal="true"
-      aria-label={ariaLabelledBy ? undefined : ariaLabel}
-      aria-labelledby={ariaLabelledBy}
-      data-testid={testId}
-      {...dialogData}
-      tabIndex={-1}
-      className={dialogClass}
+  const dialogContent = (
+    /* A dialog whose content fails to render says so in its own frame and can be closed. */
+    <ViewErrorBoundary
+      scope="dialog"
+      name={boundaryName}
+      layout="dialog"
+      onClose={handleEscapeOrBack}
     >
-      {/* A dialog whose content fails to render says so in its own frame and can be closed. */}
-      <ViewErrorBoundary
-        scope="dialog"
-        name={boundaryName}
-        layout="dialog"
-        onClose={handleEscapeOrBack}
-      >
-        {children}
-      </ViewErrorBoundary>
-    </div>
+      {children}
+    </ViewErrorBoundary>
   );
+  const dialogProps = {
+    ref: dialogRef,
+    'aria-modal': true as const,
+    'aria-label': ariaLabelledBy ? undefined : ariaLabel,
+    'aria-labelledby': ariaLabelledBy,
+    'data-testid': testId,
+    ...dialogData,
+    tabIndex: -1,
+    className: dialogClass,
+    onKeyDown,
+    onTouchStart,
+    onTouchEnd,
+    onMouseMove,
+    onClick,
+    onDoubleClick,
+    onPointerDown,
+    onMouseDown,
+  };
+  const dialogNode =
+    role === 'alertdialog' ? (
+      <div role="alertdialog" {...dialogProps}>
+        {dialogContent}
+      </div>
+    ) : (
+      <div role="dialog" {...dialogProps}>
+        {dialogContent}
+      </div>
+    );
 
   const wrapperClass = bare
     ? backdropClassName.trim()
@@ -184,6 +254,7 @@ export function Modal({
       <div
         className={wrapperClass}
         role="presentation"
+        data-testid={backdropTestId}
         onMouseDown={(event) => {
           if (dismissOnBackdrop && event.target === event.currentTarget) {
             // Prevent the press from moving focus away from an active confirmation button.

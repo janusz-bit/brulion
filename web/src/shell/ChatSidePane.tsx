@@ -17,7 +17,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
-import { Button, Chip, Spinner } from '@/components';
+import { Button, Chip, Modal, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   isTauriRuntime,
@@ -25,7 +25,6 @@ import {
   type AgentDrawingPreview,
   type AgentMessage,
 } from '@/rpc';
-import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { ChatMarkdownBody } from '@/shell/ChatMarkdownBody';
 import { enterSends } from '@/shell/composerEnter';
 import { useSaveMadeFrom } from '@/shell/PropertiesModal';
@@ -152,14 +151,6 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
     activeDestination === 'journal'
       ? t('navJournal')
       : activePage?.title || t('navAllPages');
-
-  useAndroidBackHandler(Boolean(compact && open), BACK_PRIORITY.MODAL, () => {
-    if (isStreamingThis) {
-      void cancelActiveAiStream();
-    } else {
-      setOpen(false);
-    }
-  });
 
   useEffect(() => {
     if (open) {
@@ -337,28 +328,8 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
     ((isTauriRuntime() || isWasmRuntime()) && !aiConfigHydrated && aiConfig.provider === 'none');
   const aiConfigured = isAiConfigConfigured(aiConfig);
 
-  return (
+  const paneInner = (
     <>
-      {open && compact ? (
-        <div
-          className="chat-pane-scrim"
-          aria-hidden="true"
-          onClick={() => setOpen(false)}
-        />
-      ) : null}
-
-      {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog or alert handles its own keys (Escape, Tab, Enter); eslint-plugin-jsx-a11y allows key handlers on them by default, oxlint does not */}
-      <aside
-        id="chat-pane"
-        className="chat-pane"
-        data-testid="chat-pane"
-        data-open={open ? 'true' : 'false'}
-        role={compact ? 'dialog' : 'complementary'}
-        aria-modal={compact && open ? true : undefined}
-        aria-label={t('aiChatPaneTitle')}
-        style={!compact ? ({ '--asm-pane-width': `${paneWidth}px` } as React.CSSProperties) : undefined}
-        onKeyDown={handleKeyDown}
-      >
         {compact ? <div className="mobile-sheet-handle" aria-hidden="true" /> : null}
 
         {!compact ? (
@@ -673,7 +644,47 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
             )}
           </form>
         </footer>
-      </aside>
     </>
+  );
+
+  if (compact) {
+    return (
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        onEscape={() => {
+          if (isStreamingThis) {
+            void cancelActiveAiStream();
+            return true;
+          }
+          return false;
+        }}
+        bare
+        backdropClassName="chat-pane-scrim"
+        className="chat-pane"
+        ariaLabel={t('aiChatPaneTitle')}
+        testId="chat-pane"
+        dialogData={{ 'data-open': 'true' }}
+        initialFocus="none"
+        onKeyDown={handleKeyDown}
+      >
+        {paneInner}
+      </Modal>
+    );
+  }
+
+  return (
+    <aside
+      id="chat-pane"
+      className="chat-pane"
+      data-testid="chat-pane"
+      data-open={open ? 'true' : 'false'}
+      aria-label={t('aiChatPaneTitle')}
+      style={{ '--asm-pane-width': `${paneWidth}px` } as React.CSSProperties}
+    >
+      <div role="presentation" style={{ display: 'contents' }} onKeyDown={handleKeyDown}>
+        {paneInner}
+      </div>
+    </aside>
   );
 }

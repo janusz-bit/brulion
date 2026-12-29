@@ -767,11 +767,11 @@ describe('Android / Mobile UI polish inspired by Brulion v0.38.3', () => {
 
     // Open mobile Threads bottom sheet, verify dialog semantics, and close via X
     fireEvent.click(within(agents).getByTestId('agents-mobile-threads-btn'));
-    const sheet = await within(agents).findByTestId('agents-mobile-threads-sheet');
+    const sheet = await screen.findByTestId('agents-mobile-threads-sheet');
     expect(sheet).toHaveAttribute('role', 'dialog');
     expect(sheet).toHaveAttribute('aria-modal', 'true');
     fireEvent.click(within(sheet).getByTestId('agents-mobile-threads-close'));
-    expect(within(agents).queryByTestId('agents-mobile-threads-sheet')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('agents-mobile-threads-sheet')).not.toBeInTheDocument();
   });
 
   it('supports Tasks quick reminder picker, Journal empty brief hiding, Calendar swipe, Graph/Canvas collapsible tools, and Polish plurals', async () => {

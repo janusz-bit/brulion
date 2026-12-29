@@ -9,11 +9,11 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect } from 'react';
-import { Badge, Button } from '@/components';
+import { Badge, Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { NotificationItem, NotificationKind } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
-import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
+import { BACK_PRIORITY } from './androidBack';
 
 function iconForNotification(kind: NotificationKind) {
   switch (kind) {
@@ -40,24 +40,10 @@ export function NotificationCenterPopover({ mobile = false }: { mobile?: boolean
   const markAllNotificationsRead = useAppStore((s) => s.markAllNotificationsRead);
   const navigate = useAppStore((s) => s.navigate);
 
-  useAndroidBackHandler(open, BACK_PRIORITY.POPOVER, () => {
-    setOpen(false);
-    return true;
-  });
-
   useEffect(() => {
     if (!open) return;
     void loadNotifications();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        setOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [open, loadNotifications, setOpen]);
+  }, [open, loadNotifications]);
 
   if (!open) {
     return null;
@@ -76,21 +62,16 @@ export function NotificationCenterPopover({ mobile = false }: { mobile?: boolean
   })();
 
   return (
-    <div
-      className="notif-backdrop"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          setOpen(false);
-        }
-      }}
+    <Modal
+      open={open}
+      onClose={() => setOpen(false)}
+      backPriority={BACK_PRIORITY.POPOVER}
+      bare
+      backdropClassName="notif-backdrop"
+      className={`notif-popover ${mobile ? 'notif-popover--mobile' : ''}`.trim()}
+      ariaLabel={t('notificationsTitle')}
+      testId="notification-center-popover"
     >
-      <section
-        role="dialog"
-        aria-label={t('notificationsTitle')}
-        data-testid="notification-center-popover"
-        className={`notif-popover ${mobile ? 'notif-popover--mobile' : ''}`.trim()}
-      >
         <header className="notif-popover__head">
           <div className="notif-popover__title-group">
             <Bell size={16} className="notif-popover__head-icon" aria-hidden="true" />
@@ -155,7 +136,6 @@ export function NotificationCenterPopover({ mobile = false }: { mobile?: boolean
             ))
           )}
         </div>
-      </section>
-    </div>
+    </Modal>
   );
 }

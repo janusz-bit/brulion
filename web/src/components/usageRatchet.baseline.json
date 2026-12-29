@@ -3,7 +3,7 @@
   "files": {
     "shell/AndroidShareSheet.tsx": {
       "buttons": 1,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 0,
@@ -23,7 +23,7 @@
     },
     "shell/AppShell.tsx": {
       "buttons": 1,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 0,
@@ -83,7 +83,7 @@
     },
     "shell/ChatSidePane.tsx": {
       "buttons": 6,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 0,
@@ -253,7 +253,7 @@
     },
     "shell/LockScreenOverlay.tsx": {
       "buttons": 0,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 0,
@@ -273,7 +273,7 @@
     },
     "shell/MediaFullscreen.tsx": {
       "buttons": 10,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 0,
@@ -293,7 +293,7 @@
     },
     "shell/MobileChrome.tsx": {
       "buttons": 31,
-      "dialogs": 2,
+      "dialogs": 0,
       "menus": 1,
       "listboxes": 0,
       "switches": 0,
@@ -323,7 +323,7 @@
     },
     "shell/NotificationCenterPopover.tsx": {
       "buttons": 1,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 0,
@@ -343,7 +343,7 @@
     },
     "shell/OfmBlocks.tsx": {
       "buttons": 16,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 0,
@@ -393,7 +393,7 @@
     },
     "shell/QuickCaptureWindow.tsx": {
       "buttons": 3,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 0,
@@ -523,7 +523,7 @@
     },
     "shell/SlashMenu.tsx": {
       "buttons": 6,
-      "dialogs": 3,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 1,
       "switches": 0,
@@ -533,7 +533,7 @@
     },
     "shell/SlidesModal.tsx": {
       "buttons": 3,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 0,
@@ -643,7 +643,7 @@
     },
     "shell/VaultSwitcherModal.tsx": {
       "buttons": 2,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 0,
@@ -733,7 +733,7 @@
     },
     "views/AgentsView.tsx": {
       "buttons": 63,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 1,
       "listboxes": 0,
       "switches": 0,

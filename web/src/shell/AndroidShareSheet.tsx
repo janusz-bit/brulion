@@ -15,11 +15,9 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
   type TouchEvent,
 } from 'react';
-import { createPortal } from 'react-dom';
-import { Button, SegmentedControl } from '@/components';
+import { Button, Modal, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   resolveVaultAssetUrl,
@@ -28,7 +26,6 @@ import {
 } from '@/rpc';
 import { InlineConfirm } from '@/views/SettingsM7Primitives';
 import { useAppStore } from '@/store/appStore';
-import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 
 export type AndroidShareTarget = 'journal' | 'newPage' | 'currentPage';
 
@@ -103,9 +100,8 @@ export function AndroidShareSheet({
   const { t } = useI18n();
   const vaultPath = useAppStore((s) => s.vaultPath);
   const titleId = useId();
-  const sheetRef = useRef<HTMLElement | null>(null);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
   const touchStartYRef = useRef<number | null>(null);
   const swipeEligibleRef = useRef(false);
 
@@ -137,9 +133,8 @@ export function AndroidShareSheet({
     setConfirmDiscard(false);
   }, [initialTarget, initTitle, initText, initFiles]);
 
-  // Save/restore focus and focus initial target segment (never textarea so IME stays closed).
+  // Focus initial target segment (never textarea so IME stays closed); Modal handles focus return.
   useEffect(() => {
-    previousFocusRef.current = document.activeElement as HTMLElement | null;
     const raf = requestAnimationFrame(() => {
       const sheet = sheetRef.current;
       if (!sheet) return;
@@ -157,7 +152,6 @@ export function AndroidShareSheet({
     });
     return () => {
       cancelAnimationFrame(raf);
-      previousFocusRef.current?.focus();
     };
   }, [mode, payload]);
 
@@ -178,35 +172,13 @@ export function AndroidShareSheet({
     onClose();
   };
 
-  // Android's system Back closes the sheet (asking first about edits) instead of leaving the app.
-  useAndroidBackHandler(true, BACK_PRIORITY.MODAL, () => {
-    requestClose();
-  });
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      requestClose();
-      return;
+  const handleEscape = () => {
+    if (saving) return true;
+    if (isDirty && !confirmDiscard) {
+      setConfirmDiscard(true);
+      return true;
     }
-    if (event.key === 'Tab' && sheetRef.current) {
-      const focusables = Array.from(
-        sheetRef.current.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0]!;
-      const last = focusables[focusables.length - 1]!;
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    }
+    return false;
   };
 
   const hasScrolledBody = (target: EventTarget | null): boolean => {
@@ -255,27 +227,28 @@ export function AndroidShareSheet({
   const hasFailedSummary = summaryItems.some((item) => !item.ok);
 
   // (In the body, where the dialogs are: what is shared while one is open comes over it.)
-  return createPortal(
-    <div
-      role="presentation"
-      className="as-scrim"
-      data-testid="android-share-scrim"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) requestClose();
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      onEscape={handleEscape}
+      onBack={() => {
+        requestClose();
+        return true;
       }}
-      onKeyDown={handleKeyDown}
+      dismissOnBackdrop={!saving}
+      bare
+      backdropClassName="as-scrim"
+      backdropTestId="android-share-scrim"
+      className="as-sheet"
+      ariaLabelledBy={titleId}
+      testId="android-share-sheet"
+      dialogData={{ 'data-mode': mode }}
+      dialogRef={sheetRef}
+      initialFocus="none"
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
     >
-      <section
-        ref={sheetRef}
-        className="as-sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        data-testid="android-share-sheet"
-        data-mode={mode}
-        onTouchStart={handleTouchStart}
-        onTouchEnd={handleTouchEnd}
-      >
         <span className="mobile-sheet-handle" aria-hidden="true" />
 
         <header className="as-sheet__head">
@@ -549,8 +522,6 @@ export function AndroidShareSheet({
             </>
           )}
         </footer>
-      </section>
-    </div>,
-    document.body,
+    </Modal>
   );
 }
