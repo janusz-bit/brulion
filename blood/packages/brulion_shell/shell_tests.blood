@@ -1497,5 +1497,194 @@ test "Wave 8 canonical RPCs: writing, inputRule, pasteHtml, io.formats, page.qr,
     }
 }
 
+test "regression P1: encrypted notes refuse plaintext .md siblings across create, rename, move, followLink, extract, and journal" {
+    provide { std.sys.MemFs } {
+        let shell = AppShell.new(fixed_now())
+        let root = "/enc-siblings"
+        assert (shell.call("vault.create", "{\"path\":\"${root}\"}")).ok
+        let cipher = "{\"version\":\"3.0\",\"hint\":\"haslo\",\"encodedData\":\"QUJD\"}"
+
+        std.sys.write_text("${root}/Dom.mdenc", cipher)?
+        std.sys.write_text("${root}/Leg.encrypted", cipher)?
+        std.sys.write_text("${root}/Double.md.encrypted", cipher)?
+        std.sys.write_text("${root}/Z\u{0307}o\u{0301}\u{0142}w.mdenc", cipher)?
+        std.sys.Fs.make_dir_all("${root}/Projekty")?
+        std.sys.write_text("${root}/Projekty/Tajny.MDENC", cipher)?
+        std.sys.write_text("${root}/journals/2026-12-26.mdenc", cipher)?
+
+        // Re-open vault so any scan behavior is realistic.
+        assert (shell.call("vault.open", "{\"path\":\"${root}\"}")).ok
+
+        // page.create: exact, case-folded, legacy .encrypted, .md.encrypted, NFC vs NFD Polish name
+        let c1 = shell.call("page.create", "{\"path\":\"Dom.md\",\"content\":\"plain\"}")
+        assert !c1.ok && c1.error_code == "already_exists"
+        assert !(std.sys.Fs.exists("${root}/Dom.md")?)
+
+        let c2 = shell.call("page.create", "{\"path\":\"dom.md\",\"content\":\"plain\"}")
+        assert !c2.ok && c2.error_code == "already_exists"
+        assert !(std.sys.Fs.exists("${root}/dom.md")?)
+
+        let c3 = shell.call("page.create", "{\"path\":\"Leg.md\",\"content\":\"plain\"}")
+        assert !c3.ok && c3.error_code == "already_exists"
+        assert !(std.sys.Fs.exists("${root}/Leg.md")?)
+
+        let c4 = shell.call("page.create", "{\"path\":\"Double.md\",\"content\":\"plain\"}")
+        assert !c4.ok && c4.error_code == "already_exists"
+        assert !(std.sys.Fs.exists("${root}/Double.md")?)
+
+        let c5 = shell.call("page.create", "{\"path\":\"Żółw.md\",\"content\":\"plain\"}")
+        assert !c5.ok && c5.error_code == "already_exists"
+        assert !(std.sys.Fs.exists("${root}/Żółw.md")?)
+
+        let c6 = shell.call("page.create", "{\"path\":\"projekty/tajny.md\",\"content\":\"plain\"}")
+        assert !c6.ok && c6.error_code == "already_exists"
+        assert !(std.sys.Fs.exists("${root}/projekty/tajny.md")?)
+
+        // page.rename & page.move & page.extract
+        assert (shell.call("page.create", "{\"path\":\"Zwykla.md\",\"content\":\"# Zwykla\\nlinia 1\\nlinia 2\\n\"}")).ok
+        let r1 = shell.call("page.rename", "{\"pageId\":\"Zwykla.md\",\"newTitle\":\"dom\"}")
+        assert !r1.ok && r1.error_code == "already_exists"
+        assert !(std.sys.Fs.exists("${root}/dom.md")?)
+        assert std.sys.Fs.exists("${root}/Zwykla.md")?
+
+        assert (shell.call("page.create", "{\"path\":\"Tajny.md\",\"content\":\"# Tajny\\n\"}")).ok
+        let m1 = shell.call("page.move", "{\"pageId\":\"Tajny.md\",\"targetFolder\":\"Projekty\"}")
+        assert !m1.ok && m1.error_code == "already_exists"
+        assert !(std.sys.Fs.exists("${root}/Projekty/Tajny.md")?)
+        assert std.sys.Fs.exists("${root}/Tajny.md")?
+
+        let ex1 = shell.call("page.extract", "{\"pageId\":\"Zwykla.md\",\"targetPath\":\"Dom.md\",\"startLine\":0,\"endLine\":1}")
+        assert !ex1.ok && ex1.error_code == "already_exists"
+        assert !(std.sys.Fs.exists("${root}/Dom.md")?)
+
+        // page.followLink opens existing encrypted note without creating plain sibling
+        let fl = shell.call("page.followLink", "{\"target\":\"Żółw\",\"create\":true}")
+        assert fl.ok
+        let fl_dto = std.json.decode<PageFollowLinkDto>(fl.result_json)?
+        assert fl_dto.exists && !fl_dto.created
+        assert !(std.sys.Fs.exists("${root}/Żółw.md")?)
+
+        // journal.dayPage & journal.capture refuse plaintext sibling for encrypted day
+        let jd = shell.call("journal.dayPage", "{\"date\":\"2026-12-26\",\"create\":true}")
+        assert !jd.ok && jd.error_code == "already_exists"
+        assert !(std.sys.Fs.exists("${root}/journals/2026-12-26.md")?)
+
+        let jc = shell.call("journal.capture", "{\"text\":\"Kupić mleko\"}")
+        assert !jc.ok && jc.error_code == "already_exists"
+        assert !(std.sys.Fs.exists("${root}/journals/2026-12-26.md")?)
+
+        // Original ciphertexts must remain untouched.
+        assert (std.sys.Fs.read_text("${root}/Dom.mdenc")?) == cipher
+        assert (std.sys.Fs.read_text("${root}/Leg.encrypted")?) == cipher
+        assert (std.sys.Fs.read_text("${root}/Double.md.encrypted")?) == cipher
+        assert (std.sys.Fs.read_text("${root}/journals/2026-12-26.mdenc")?) == cipher
+    }
+}
+
+test "regression P1: bases.save enforces onlyNew duplicate guard and expectedHash CAS conflict guard" {
+    provide { std.sys.MemFs } {
+        let shell = AppShell.new(fixed_now())
+        let root = "/bases-cas"
+        assert (shell.call("vault.create", "{\"path\":\"${root}\"}")).ok
+
+        let yaml_v1 = "views:\n  - type: table\n    name: Pierwsza\n"
+        let yaml_v2 = "views:\n  - type: table\n    name: Druga\n"
+        let yaml_ext = "views:\n  - type: table\n    name: Zewnętrzna\n"
+
+        let created = shell.call("bases.save", "{\"path\":\"Zażółć.base\",\"yaml\":\"views:\\n  - type: table\\n    name: Pierwsza\\n\",\"onlyNew\":true}")
+        assert created.ok
+        let c_dto = std.json.decode<BaseSaveDto>(created.result_json)?
+        assert c_dto.hash.len() == 16u64
+
+        // onlyNew refuses duplicate (exact, case-folded, NFD Polish variant) without overwriting.
+        let dup_exact = shell.call("bases.save", "{\"path\":\"Zażółć.base\",\"yaml\":\"views:\\n  - type: table\\n    name: Druga\\n\",\"onlyNew\":true}")
+        assert !dup_exact.ok && dup_exact.error_code == "exists"
+        let dup_case = shell.call("bases.save", "{\"path\":\"zażółć.base\",\"yaml\":\"views:\\n  - type: table\\n    name: Druga\\n\",\"onlyNew\":true}")
+        assert !dup_case.ok && dup_case.error_code == "exists"
+        let dup_nfd = shell.call("bases.save", "{\"path\":\"Zaz\u{0307}o\u{0301}\u{0142}c\u{0301}.base\",\"yaml\":\"views:\\n  - type: table\\n    name: Druga\\n\",\"onlyNew\":true}")
+        assert !dup_nfd.ok && dup_nfd.error_code == "exists"
+        assert (std.sys.Fs.read_text("${root}/Zażółć.base")?) == yaml_v1
+
+        // External modification makes stale expectedHash fail with conflict.
+        std.sys.write_text("${root}/Zażółć.base", yaml_ext)?
+        let stale = shell.call("bases.save", "{\"path\":\"Zażółć.base\",\"yaml\":\"views:\\n  - type: table\\n    name: Druga\\n\",\"expectedHash\":\"${c_dto.hash}\"}")
+        assert !stale.ok && stale.error_code == "conflict"
+        assert (std.sys.Fs.read_text("${root}/Zażółć.base")?) == yaml_ext
+
+        // Restore v1, verify matching expectedHash succeeds and advances hash.
+        std.sys.write_text("${root}/Zażółć.base", yaml_v1)?
+        let upd = shell.call("bases.save", "{\"path\":\"Zażółć.base\",\"yaml\":\"views:\\n  - type: table\\n    name: Druga\\n\",\"expectedHash\":\"${c_dto.hash}\"}")
+        assert upd.ok
+        let u_dto = std.json.decode<BaseSaveDto>(upd.result_json)?
+        assert u_dto.hash != c_dto.hash && u_dto.hash.len() == 16u64
+        assert (std.sys.Fs.read_text("${root}/Zażółć.base")?) == yaml_v2
+
+        // Deleting file externally causes expectedHash save to fail with not_found (no resurrection).
+        std.sys.Fs.remove("${root}/Zażółć.base")?
+        let gone = shell.call("bases.save", "{\"path\":\"Zażółć.base\",\"yaml\":\"views:\\n  - type: table\\n    name: Pierwsza\\n\",\"expectedHash\":\"${u_dto.hash}\"}")
+        assert !gone.ok && gone.error_code == "not_found"
+        assert !(std.sys.Fs.exists("${root}/Zażółć.base")?)
+    }
+}
+
+test "regression P1: bookmarks.save persists .brulion/bookmarks.json, refuses corrupt files, and 3-way merges concurrent edits" {
+    provide { std.sys.MemFs } {
+        let root = "/bm-safety"
+        let s1 = AppShell.new(fixed_now())
+        assert (s1.call("vault.create", "{\"path\":\"${root}\"}")).ok
+
+        // Legacy string list save persists to .brulion/bookmarks.json across vault reopen.
+        let saved = s1.call("bookmarks.save", "{\"bookmarks\":[\"Zażółć.md\",\"Projekty/Dom.md\"]}")
+        assert saved.ok
+        assert std.sys.Fs.exists("${root}/.brulion/bookmarks.json")?
+
+        let s2 = AppShell.new(fixed_now())
+        assert (s2.call("vault.open", "{\"path\":\"${root}\"}")).ok
+        let reopened = s2.call("bookmarks.list", "{}")
+        assert reopened.ok
+        let reopened_list = std.json.decode<Vec<str>>(reopened.result_json)?
+        assert reopened_list == ["Zażółć.md", "Projekty/Dom.md"]
+
+        // Corrupt JSON refuses both list and save with store_unreadable and leaves bytes intact.
+        let bad_json = "{corrupt"
+        std.sys.write_text("${root}/.brulion/bookmarks.json", bad_json)?
+        let l_bad = s2.call("bookmarks.list", "{}")
+        assert !l_bad.ok && l_bad.error_code == "store_unreadable"
+        let sv_bad = s2.call("bookmarks.save", "{\"bookmarks\":[\"Nowa.md\"]}")
+        assert !sv_bad.ok && sv_bad.error_code == "store_unreadable"
+        assert (std.sys.Fs.read_text("${root}/.brulion/bookmarks.json")?) == bad_json
+
+        // Non-array 'items' also fails with store_unreadable.
+        let bad_shape = "{\"items\":\"not-an-array\"}"
+        std.sys.write_text("${root}/.brulion/bookmarks.json", bad_shape)?
+        let l_shape = s2.call("bookmarks.list", "{}")
+        assert !l_shape.ok && l_shape.error_code == "store_unreadable"
+        assert (std.sys.Fs.read_text("${root}/.brulion/bookmarks.json")?) == bad_shape
+
+        // 3-way merge with canonical items + baseItems preserves external additions and unknown fields.
+        let seed = "{\"customRoot\":42,\"items\":[{\"id\":\"a\",\"type\":\"file\",\"title\":\"Alpha\",\"path\":\"A.md\",\"color\":\"coral\"},{\"id\":\"grp\",\"type\":\"group\",\"title\":\"Grupa\",\"items\":[{\"id\":\"c1\",\"type\":\"file\",\"title\":\"Child 1\",\"path\":\"C1.md\"}]},\"unknown-entry\"]}"
+        std.sys.write_text("${root}/.brulion/bookmarks.json", seed)?
+        // External device adds 'ext' at root and 'c_ext' inside 'grp'.
+        let disk_after_ext = "{\"customRoot\":42,\"items\":[{\"id\":\"a\",\"type\":\"file\",\"title\":\"Alpha\",\"path\":\"A.md\",\"color\":\"coral\"},{\"id\":\"grp\",\"type\":\"group\",\"title\":\"Grupa\",\"items\":[{\"id\":\"c1\",\"type\":\"file\",\"title\":\"Child 1\",\"path\":\"C1.md\"},{\"id\":\"c_ext\",\"type\":\"file\",\"title\":\"External Child\",\"path\":\"ExtC.md\"}]},{\"id\":\"ext\",\"type\":\"file\",\"title\":\"External\",\"path\":\"Ext.md\"},\"unknown-entry\"]}"
+        std.sys.write_text("${root}/.brulion/bookmarks.json", disk_after_ext)?
+
+        // Local device deletes 'grp' and adds 'b', using baseItems before external edits.
+        let merge_req = "{\"canonical\":true,\"baseItems\":[{\"id\":\"a\",\"kind\":\"file\",\"title\":\"Alpha\",\"path\":\"A.md\"},{\"id\":\"grp\",\"kind\":\"group\",\"title\":\"Grupa\",\"items\":[{\"id\":\"c1\",\"kind\":\"file\",\"title\":\"Child 1\",\"path\":\"C1.md\"}]}],\"items\":[{\"id\":\"a\",\"kind\":\"file\",\"title\":\"Alpha Renamed\",\"path\":\"A.md\"},{\"id\":\"b\",\"kind\":\"file\",\"title\":\"Beta\",\"path\":\"B.md\"}]}"
+        let merged = s2.call("bookmarks.save", merge_req)
+        assert merged.ok
+        let raw_out = std.sys.Fs.read_text("${root}/.brulion/bookmarks.json")?
+        assert raw_out.contains("\"customRoot\":42") || raw_out.contains("\"customRoot\": 42")
+        assert raw_out.contains("\"color\":\"coral\"") || raw_out.contains("\"color\": \"coral\"")
+        assert raw_out.contains("unknown-entry")
+        assert raw_out.contains("Alpha Renamed")
+        assert raw_out.contains("\"id\":\"b\"") || raw_out.contains("\"id\": \"b\"")
+        assert raw_out.contains("\"id\":\"ext\"") || raw_out.contains("\"id\": \"ext\"")
+        // Externally added child inside deleted group must be rescued.
+        assert raw_out.contains("\"id\":\"c_ext\"") || raw_out.contains("\"id\": \"c_ext\"")
+        assert !raw_out.contains("\"id\":\"grp\"") && !raw_out.contains("\"id\": \"grp\"")
+    }
+}
+
+
 
 

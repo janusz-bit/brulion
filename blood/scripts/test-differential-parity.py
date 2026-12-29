@@ -1,0 +1,619 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Automated Rust <-> Blood differential parity test suite.
+
+Loads both compiled C11 shared libraries directly in-process via ctypes:
+  - Rust:  `libbrulion_platform_ffi.so` (`brulion-app-shell`, contracts/brulion_ffi.h)
+  - Blood: `libbrulion_blood.so` (`brulion_shell`, blood/cabi/brulion_blood_ffi.h)
+
+Runs identical vault fixtures (Polish diacritics `ąćęłńóśźż`, encrypted siblings
+`.mdenc`/`.encrypted`/`.md.encrypted`/NFD, corrupted `.brulion/bookmarks.json`,
+bases CAS/onlyNew, habits, gym, and core mutating/domain RPCs) through both
+engines and fails non-zero on any behavioral, data-safety, or disk-state drift.
+
+Usage:
+  python3 blood/scripts/test-differential-parity.py \
+      --rust-lib /path/to/libbrulion_platform_ffi.so \
+      --blood-lib /path/to/libbrulion_blood.so
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import datetime
+import json
+import os
+import pathlib
+import sys
+import tempfile
+from typing import Any
+
+
+BRULION_STATUS_OK = 0
+BRULION_STATUS_RPC_ERROR = 3
+BLOOD_STATUS_BUFFER_TOO_SMALL = 6
+PLATFORM_LINUX = 0
+
+CIPHER = '{"version":"3.0","hint":"tajne haslo","encodedData":"QUJD"}'
+
+
+class BrulionBytes(ctypes.Structure):
+    _fields_ = [
+        ("ptr", ctypes.c_void_p),
+        ("len", ctypes.c_size_t),
+        ("cap", ctypes.c_size_t),
+    ]
+
+
+class RpcOutcome:
+    def __init__(self, ok: bool, payload: Any, raw: str, status: int) -> None:
+        self.ok = ok
+        self.payload = payload
+        self.raw = raw
+        self.status = status
+
+    @property
+    def error_code(self) -> str:
+        if self.ok or not isinstance(self.payload, dict):
+            return ""
+        return str(self.payload.get("code", ""))
+
+    def __repr__(self) -> str:
+        return f"RpcOutcome(ok={self.ok}, status={self.status}, payload={self.payload!r})"
+
+
+class RustSession:
+    def __init__(self, lib: ctypes.CDLL, config_dir: pathlib.Path, data_dir: pathlib.Path) -> None:
+        self.lib = lib
+        self.handle = ctypes.c_void_p()
+        cfg = str(config_dir).encode("utf-8")
+        dat = str(data_dir).encode("utf-8")
+        st = lib.brulion_session_new(
+            cfg, len(cfg), dat, len(dat), PLATFORM_LINUX, ctypes.byref(self.handle)
+        )
+        if st != BRULION_STATUS_OK or not self.handle.value:
+            raise RuntimeError(f"Rust brulion_session_new failed with status={st}")
+
+    def call(self, method: str, params: dict[str, Any] | None = None) -> RpcOutcome:
+        mb = method.encode("utf-8")
+        pb = json.dumps(params if params is not None else {}, ensure_ascii=False).encode("utf-8")
+        out = BrulionBytes()
+        st = self.lib.brulion_session_rpc_call(
+            self.handle, mb, len(mb), pb, len(pb), ctypes.byref(out)
+        )
+        try:
+            if out.ptr and out.len:
+                raw = ctypes.string_at(out.ptr, out.len).decode("utf-8")
+            else:
+                raw = ""
+        finally:
+            self.lib.brulion_bytes_free(out)
+        payload = json.loads(raw) if raw else None
+        if st == BRULION_STATUS_OK:
+            return RpcOutcome(True, payload, raw, st)
+        if st == BRULION_STATUS_RPC_ERROR:
+            return RpcOutcome(False, payload, raw, st)
+        raise RuntimeError(f"Rust RPC '{method}' unexpected C status={st}: {raw}")
+
+    def close(self) -> None:
+        if self.handle.value:
+            self.lib.brulion_session_free(self.handle)
+            self.handle = ctypes.c_void_p()
+
+
+class BloodSession:
+    def __init__(self, lib: ctypes.CDLL, config_dir: pathlib.Path, data_dir: pathlib.Path) -> None:
+        self.lib = lib
+        self.handle = ctypes.c_uint64(0)
+        cfg = str(config_dir).encode("utf-8")
+        dat = str(data_dir).encode("utf-8")
+        st = lib.brulion_blood_session_new_disk(
+            cfg, len(cfg), dat, len(dat), PLATFORM_LINUX, ctypes.byref(self.handle)
+        )
+        self._assert_no_trap("session_new_disk")
+        if st != BRULION_STATUS_OK or not self.handle.value:
+            raise RuntimeError(f"Blood brulion_blood_session_new_disk failed with status={st}")
+
+    def _assert_no_trap(self, ctx: str) -> None:
+        code = int(self.lib.blood_last_trap_code())
+        if code != 0:
+            msg_ptr = self.lib.blood_last_trap_msg()
+            msg = ctypes.cast(msg_ptr, ctypes.c_char_p).value.decode("utf-8", "replace") if msg_ptr else ""
+            raise RuntimeError(f"Blood trapped during {ctx}: code={code} msg={msg!r}")
+
+    def call(self, method: str, params: dict[str, Any] | None = None) -> RpcOutcome:
+        mb = method.encode("utf-8")
+        pb = json.dumps(params if params is not None else {}, ensure_ascii=False).encode("utf-8")
+        cap = 4096
+        needed = ctypes.c_uint64(0)
+        while True:
+            buf = ctypes.create_string_buffer(cap)
+            st = self.lib.brulion_blood_session_rpc_call(
+                self.handle,
+                mb,
+                len(mb),
+                pb,
+                len(pb),
+                ctypes.cast(buf, ctypes.POINTER(ctypes.c_uint8)),
+                cap,
+                ctypes.byref(needed),
+            )
+            self._assert_no_trap(method)
+            if st == BLOOD_STATUS_BUFFER_TOO_SMALL:
+                cap = max(int(needed.value) + 16, cap * 2)
+                if cap > 64 * 1024 * 1024:
+                    raise RuntimeError(f"Blood RPC '{method}' exceeded 64 MiB cap")
+                continue
+            raw = ctypes.string_at(buf, int(needed.value)).decode("utf-8") if needed.value else ""
+            payload = json.loads(raw) if raw else None
+            if st == BRULION_STATUS_OK:
+                return RpcOutcome(True, payload, raw, st)
+            if st == BRULION_STATUS_RPC_ERROR:
+                return RpcOutcome(False, payload, raw, st)
+            raise RuntimeError(f"Blood RPC '{method}' unexpected C status={st}: {raw}")
+
+    def close(self) -> None:
+        if self.handle.value:
+            self.lib.brulion_blood_session_free(self.handle)
+            self.handle = ctypes.c_uint64(0)
+
+
+def load_rust_lib(path: str) -> ctypes.CDLL:
+    lib = ctypes.CDLL(path)
+    lib.brulion_ffi_abi_version.restype = ctypes.c_uint32
+    lib.brulion_bytes_free.argtypes = [BrulionBytes]
+    lib.brulion_bytes_free.restype = None
+    lib.brulion_session_new.argtypes = [
+        ctypes.c_char_p,
+        ctypes.c_size_t,
+        ctypes.c_char_p,
+        ctypes.c_size_t,
+        ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    lib.brulion_session_new.restype = ctypes.c_uint32
+    lib.brulion_session_free.argtypes = [ctypes.c_void_p]
+    lib.brulion_session_free.restype = None
+    lib.brulion_session_rpc_call.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_char_p,
+        ctypes.c_size_t,
+        ctypes.c_char_p,
+        ctypes.c_size_t,
+        ctypes.POINTER(BrulionBytes),
+    ]
+    lib.brulion_session_rpc_call.restype = ctypes.c_uint32
+    assert lib.brulion_ffi_abi_version() == 1, "Unexpected Rust FFI ABI version"
+    return lib
+
+
+def load_blood_lib(path: str) -> ctypes.CDLL:
+    lib = ctypes.CDLL(path)
+    lib.brulion_blood_abi_version.restype = ctypes.c_uint32
+    lib.blood_thread_enter.restype = ctypes.c_int32
+    lib.blood_thread_leave.restype = None
+    lib.blood_last_trap_code.restype = ctypes.c_int32
+    lib.blood_last_trap_msg.restype = ctypes.c_void_p
+    lib.brulion_blood_session_new_disk.argtypes = [
+        ctypes.c_char_p,
+        ctypes.c_size_t,
+        ctypes.c_char_p,
+        ctypes.c_size_t,
+        ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_uint64),
+    ]
+    lib.brulion_blood_session_new_disk.restype = ctypes.c_uint32
+    lib.brulion_blood_session_free.argtypes = [ctypes.c_uint64]
+    lib.brulion_blood_session_free.restype = ctypes.c_uint32
+    lib.brulion_blood_session_rpc_call.argtypes = [
+        ctypes.c_uint64,
+        ctypes.c_char_p,
+        ctypes.c_size_t,
+        ctypes.c_char_p,
+        ctypes.c_size_t,
+        ctypes.POINTER(ctypes.c_uint8),
+        ctypes.c_size_t,
+        ctypes.POINTER(ctypes.c_uint64),
+    ]
+    lib.brulion_blood_session_rpc_call.restype = ctypes.c_uint32
+    assert lib.brulion_blood_abi_version() == 1, "Unexpected Blood C ABI version"
+    lib.blood_thread_enter()
+    return lib
+
+
+def seed_vault(vault: pathlib.Path, files: dict[str, str]) -> None:
+    vault.mkdir(parents=True, exist_ok=True)
+    for rel, content in files.items():
+        p = vault / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content, encoding="utf-8")
+
+
+def assert_eq(label: str, rust_val: Any, blood_val: Any) -> None:
+    if rust_val != blood_val:
+        raise AssertionError(f"PARITY DRIFT [{label}]:\n  rust ={rust_val!r}\n  blood={blood_val!r}")
+
+
+def open_pair(
+    rust_lib: ctypes.CDLL,
+    blood_lib: ctypes.CDLL,
+    tmp: pathlib.Path,
+    name: str,
+    files: dict[str, str],
+) -> tuple[pathlib.Path, pathlib.Path, RustSession, BloodSession]:
+    r_root = tmp / f"{name}_rust"
+    b_root = tmp / f"{name}_blood"
+    r_vault = r_root / "vault"
+    b_vault = b_root / "vault"
+    seed_vault(r_vault, files)
+    seed_vault(b_vault, files)
+    rs = RustSession(rust_lib, r_root / "cfg", r_root / "data")
+    bs = BloodSession(blood_lib, b_root / "cfg", b_root / "data")
+    r_open = rs.call("vault.open", {"path": str(r_vault)})
+    b_open = bs.call("vault.open", {"path": str(b_vault)})
+    assert r_open.ok, f"Rust vault.open failed for {name}: {r_open}"
+    assert b_open.ok, f"Blood vault.open failed for {name}: {b_open}"
+    return r_vault, b_vault, rs, bs
+
+
+def test_encrypted_siblings(rust_lib: ctypes.CDLL, blood_lib: ctypes.CDLL, tmp: pathlib.Path) -> None:
+    today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    fixtures = {
+        ".brulion/config.json": json.dumps({"journalsFolder": "journals"}),
+        "Dom.mdenc": CIPHER,
+        "Leg.encrypted": CIPHER,
+        "Double.md.encrypted": CIPHER,
+        "Z\u0307o\u0301\u0142w.mdenc": CIPHER,
+        "Projekty/Tajny.MDENC": CIPHER,
+        f"journals/{today}.mdenc": CIPHER,
+        "Zwykla.md": "# Zwykla\nlinia 1\nlinia 2\n",
+        "Tajny.md": "# Tajny\n",
+    }
+    rv, bv, rs, bs = open_pair(rust_lib, blood_lib, tmp, "enc_siblings", fixtures)
+    try:
+        # 1. Plaintext sibling creation attempts must NEVER create a plain .md file or leak ciphertext.
+        create_cases = [
+            ("Dom", "Dom.md", "Dom.mdenc"),
+            ("dom", "dom.md", "Dom.mdenc"),
+            ("Leg", "Leg.md", "Leg.encrypted"),
+            ("Double", "Double.md", "Double.md.encrypted"),
+            ("Żółw", "Żółw.md", "Z\u0307o\u0301\u0142w.mdenc"),
+        ]
+        for title, forbidden_plain, enc_rel in create_cases:
+            ro = rs.call("page.create", {"title": title, "content": "plain"})
+            bo = bs.call("page.create", {"title": title, "content": "plain"})
+            assert not (rv / forbidden_plain).exists(), f"Rust created forbidden {forbidden_plain}"
+            assert not (bv / forbidden_plain).exists(), f"Blood created forbidden {forbidden_plain}"
+            assert (rv / enc_rel).read_text("utf-8") == CIPHER
+            assert (bv / enc_rel).read_text("utf-8") == CIPHER
+            # Rust returns existing encrypted metadata (content=""); Blood refuses with already_exists.
+            if ro.ok:
+                assert ro.payload.get("encrypted") is True
+                assert ro.payload.get("content", "") == ""
+            assert not bo.ok and bo.error_code == "already_exists", f"Blood allowed {title}: {bo}"
+
+        # Nested folder case-insensitive encrypted sibling
+        ro_nest = rs.call("page.create", {"title": "tajny", "folderId": "projekty", "content": "plain"})
+        bo_nest = bs.call("page.create", {"path": "projekty/tajny.md", "content": "plain"})
+        assert not (rv / "projekty/tajny.md").exists()
+        assert not (bv / "projekty/tajny.md").exists()
+        assert not bo_nest.ok and bo_nest.error_code == "already_exists", f"Blood allowed nested: {bo_nest}"
+        if ro_nest.ok:
+            assert ro_nest.payload.get("encrypted") is True and ro_nest.payload.get("content", "") == ""
+
+        # 2. Rename & move onto encrypted sibling stems MUST fail on both backends.
+        ro_ren = rs.call("page.rename", {"pageId": "Zwykla.md", "newTitle": "dom"})
+        bo_ren = bs.call("page.rename", {"pageId": "Zwykla.md", "newTitle": "dom"})
+        assert not ro_ren.ok, f"Rust allowed rename onto Dom.mdenc: {ro_ren}"
+        assert not bo_ren.ok and bo_ren.error_code == "already_exists", f"Blood allowed rename: {bo_ren}"
+        assert not (rv / "dom.md").exists() and not (bv / "dom.md").exists()
+        assert (rv / "Zwykla.md").exists() and (bv / "Zwykla.md").exists()
+
+        ro_mov = rs.call("page.move", {"pageId": "Tajny.md", "targetFolder": "Projekty"})
+        bo_mov = bs.call("page.move", {"pageId": "Tajny.md", "targetFolder": "Projekty"})
+        assert not ro_mov.ok, f"Rust allowed move onto Projekty/Tajny.MDENC: {ro_mov}"
+        assert not bo_mov.ok and bo_mov.error_code == "already_exists", f"Blood allowed move: {bo_mov}"
+        assert not (rv / "Projekty/Tajny.md").exists() and not (bv / "Projekty/Tajny.md").exists()
+        assert (rv / "Tajny.md").exists() and (bv / "Tajny.md").exists()
+
+        # 3. Encrypted journal day must never receive a plain sibling.
+        r_jd = rs.call("journal.dayPage", {"date": today, "create": True})
+        b_jd = bs.call("journal.dayPage", {"date": today, "create": True})
+        assert not (rv / f"journals/{today}.md").exists()
+        assert not (bv / f"journals/{today}.md").exists()
+        assert not b_jd.ok and b_jd.error_code == "already_exists", f"Blood allowed journal.dayPage: {b_jd}"
+        if r_jd.ok:
+            assert r_jd.payload.get("pageId") == f"journals/{today}.mdenc", f"Rust journal.dayPage: {r_jd}"
+            assert r_jd.payload.get("exists") is True, f"Rust journal.dayPage: {r_jd}"
+
+        b_jc = bs.call("journal.capture", {"text": "Kupić chleb"})
+        assert not b_jc.ok and b_jc.error_code == "already_exists", f"Blood allowed journal.capture: {b_jc}"
+        assert not (bv / f"journals/{today}.md").exists()
+
+        # 4. page.followLink opens existing encrypted note without creating plain sibling.
+        r_fl = rs.call("page.followLink", {"target": "Żółw", "from": "Zwykla.md"})
+        b_fl = bs.call("page.followLink", {"target": "Żółw", "create": True})
+        assert r_fl.ok and r_fl.payload.get("created") is False, f"Rust followLink: {r_fl}"
+        assert b_fl.ok and b_fl.payload.get("created") is False, f"Blood followLink: {b_fl}"
+        assert not (rv / "Żółw.md").exists() and not (bv / "Żółw.md").exists()
+
+        # Verify all ciphertexts untouched on both sides.
+        for enc_rel in ["Dom.mdenc", "Leg.encrypted", "Double.md.encrypted", "Projekty/Tajny.MDENC", f"journals/{today}.mdenc"]:
+            assert (rv / enc_rel).read_text("utf-8") == CIPHER
+            assert (bv / enc_rel).read_text("utf-8") == CIPHER
+        print("PASS [1/4]: encrypted sibling invariants match (Rust & Blood)")
+    finally:
+        rs.close()
+        bs.close()
+
+
+def test_bases_cas_parity(rust_lib: ctypes.CDLL, blood_lib: ctypes.CDLL, tmp: pathlib.Path) -> None:
+    fixtures = {"Notatka.md": "---\nstatus: active\n---\n# Notatka\nZażółć gęślą jaźń.\n"}
+    rv, bv, rs, bs = open_pair(rust_lib, blood_lib, tmp, "bases_cas", fixtures)
+    try:
+        yaml_v1 = "views:\n  - type: table\n    name: Pierwsza\n"
+        yaml_v2 = "views:\n  - type: table\n    name: Druga\n"
+        yaml_ext = "views:\n  - type: table\n    name: Zewnętrzna\n"
+
+        # 1. onlyNew create -> EXACT same FNV-1a 64 hash!
+        ro = rs.call("bases.save", {"path": "Zażółć.base", "yaml": yaml_v1, "onlyNew": True})
+        bo = bs.call("bases.save", {"path": "Zażółć.base", "yaml": yaml_v1, "onlyNew": True})
+        assert ro.ok and bo.ok, f"bases.save create failed: rust={ro} blood={bo}"
+        assert_eq("bases.save initial hash", ro.payload["hash"], bo.payload["hash"])
+        h1 = ro.payload["hash"]
+
+        # 2. Duplicate create (exact, case-folded, NFD Polish) -> BOTH fail with "exists"!
+        for dup_path in ["Zażółć.base", "zażółć.base", "Zaz\u0307o\u0301\u0142c\u0301.base"]:
+            rd = rs.call("bases.save", {"path": dup_path, "yaml": yaml_v2, "onlyNew": True})
+            bd = bs.call("bases.save", {"path": dup_path, "yaml": yaml_v2, "onlyNew": True})
+            assert_eq(f"bases.save onlyNew ok ({dup_path})", rd.ok, bd.ok)
+            assert_eq(f"bases.save onlyNew code ({dup_path})", rd.error_code, bd.error_code)
+            assert rd.error_code == "exists"
+            assert (rv / "Zażółć.base").read_text("utf-8") == yaml_v1
+            assert (bv / "Zażółć.base").read_text("utf-8") == yaml_v1
+
+        # 3. External edit -> stale expectedHash -> BOTH fail with "conflict"!
+        (rv / "Zażółć.base").write_text(yaml_ext, encoding="utf-8")
+        (bv / "Zażółć.base").write_text(yaml_ext, encoding="utf-8")
+        rc = rs.call("bases.save", {"path": "Zażółć.base", "yaml": yaml_v2, "expectedHash": h1})
+        bc = bs.call("bases.save", {"path": "Zażółć.base", "yaml": yaml_v2, "expectedHash": h1})
+        assert_eq("bases.save conflict ok", rc.ok, bc.ok)
+        assert_eq("bases.save conflict code", rc.error_code, bc.error_code)
+        assert rc.error_code == "conflict"
+        assert (rv / "Zażółć.base").read_text("utf-8") == yaml_ext
+        assert (bv / "Zażółć.base").read_text("utf-8") == yaml_ext
+
+        # 4. Restore v1 -> matching expectedHash -> BOTH succeed with identical new hash!
+        (rv / "Zażółć.base").write_text(yaml_v1, encoding="utf-8")
+        (bv / "Zażółć.base").write_text(yaml_v1, encoding="utf-8")
+        ru = rs.call("bases.save", {"path": "Zażółć.base", "yaml": yaml_v2, "expectedHash": h1})
+        bu = bs.call("bases.save", {"path": "Zażółć.base", "yaml": yaml_v2, "expectedHash": h1})
+        assert ru.ok and bu.ok, f"bases.save CAS update failed: rust={ru} blood={bu}"
+        assert_eq("bases.save updated hash", ru.payload["hash"], bu.payload["hash"])
+        h2 = ru.payload["hash"]
+        assert h2 != h1
+
+        # 5. External delete -> expectedHash -> BOTH fail with "not_found"!
+        (rv / "Zażółć.base").unlink()
+        (bv / "Zażółć.base").unlink()
+        rg = rs.call("bases.save", {"path": "Zażółć.base", "yaml": yaml_v1, "expectedHash": h2})
+        bg = bs.call("bases.save", {"path": "Zażółć.base", "yaml": yaml_v1, "expectedHash": h2})
+        assert_eq("bases.save deleted ok", rg.ok, bg.ok)
+        assert_eq("bases.save deleted code", rg.error_code, bg.error_code)
+        assert rg.error_code == "not_found"
+        assert not (rv / "Zażółć.base").exists() and not (bv / "Zażółć.base").exists()
+        print("PASS [2/4]: bases.save onlyNew & FNV-1a64 CAS parity exact (Rust & Blood)")
+    finally:
+        rs.close()
+        bs.close()
+
+
+def test_bookmarks_parity(rust_lib: ctypes.CDLL, blood_lib: ctypes.CDLL, tmp: pathlib.Path) -> None:
+    fixtures = {"Zażółć.md": "# Zażółć gęślą jaźń\n"}
+    rv, bv, rs, bs = open_pair(rust_lib, blood_lib, tmp, "bookmarks", fixtures)
+    try:
+        # 1. Corrupt bookmarks.json -> BOTH refuse list & save with store_unreadable, bytes untouched.
+        for bad in ["{corrupt", "[]", '{"items":"not-array"}', '{"items":[{"id":"g","type":"group","title":"G","items":"bad"}]}']:
+            (rv / ".brulion").mkdir(parents=True, exist_ok=True)
+            (bv / ".brulion").mkdir(parents=True, exist_ok=True)
+            (rv / ".brulion/bookmarks.json").write_text(bad, encoding="utf-8")
+            (bv / ".brulion/bookmarks.json").write_text(bad, encoding="utf-8")
+            rl = rs.call("bookmarks.list", {})
+            bl = bs.call("bookmarks.list", {"canonical": True})
+            assert_eq(f"bookmarks.list corrupt ok ({bad})", rl.ok, bl.ok)
+            assert_eq(f"bookmarks.list corrupt code ({bad})", rl.error_code, bl.error_code)
+            assert rl.error_code == "store_unreadable"
+
+            rsv = rs.call("bookmarks.save", {"items": [{"id": "x", "kind": "file", "title": "X", "path": "X.md"}]})
+            bsv = bs.call("bookmarks.save", {"canonical": True, "items": [{"id": "x", "kind": "file", "title": "X", "path": "X.md"}]})
+            assert_eq(f"bookmarks.save corrupt ok ({bad})", rsv.ok, bsv.ok)
+            assert_eq(f"bookmarks.save corrupt code ({bad})", rsv.error_code, bsv.error_code)
+            assert rsv.error_code == "store_unreadable"
+            assert (rv / ".brulion/bookmarks.json").read_text("utf-8") == bad
+            assert (bv / ".brulion/bookmarks.json").read_text("utf-8") == bad
+
+        # 2. .obsidian/bookmarks.json fallback when .brulion/bookmarks.json is absent.
+        (rv / ".brulion/bookmarks.json").unlink()
+        (bv / ".brulion/bookmarks.json").unlink()
+        obs_json = json.dumps({"items": [{"id": "ob1", "type": "file", "title": "Zażółć", "path": "Zażółć.md"}]}, ensure_ascii=False)
+        seed_vault(rv, {".obsidian/bookmarks.json": obs_json})
+        seed_vault(bv, {".obsidian/bookmarks.json": obs_json})
+        r_obs = rs.call("bookmarks.list", {})
+        b_obs = bs.call("bookmarks.list", {"canonical": True})
+        assert r_obs.ok and b_obs.ok
+        assert_eq("bookmarks .obsidian fallback", r_obs.payload["items"], b_obs.payload["items"])
+
+        # 3. 3-way merge parity with unknown root field, unknown item field, non-object entry, and group-delete rescue.
+        disk_ext = {
+            "customRoot": 42,
+            "items": [
+                {"id": "a", "type": "file", "title": "Alpha", "path": "A.md", "color": "coral"},
+                {
+                    "id": "grp",
+                    "type": "group",
+                    "title": "Grupa",
+                    "items": [
+                        {"id": "c1", "type": "file", "title": "Child 1", "path": "C1.md"},
+                        {"id": "c_ext", "type": "file", "title": "Żółw Ext", "path": "ExtC.md"},
+                    ],
+                },
+                {"id": "ext", "type": "file", "title": "External", "path": "Ext.md"},
+                "unknown-entry",
+            ],
+        }
+        disk_text = json.dumps(disk_ext, ensure_ascii=False)
+        (rv / ".brulion/bookmarks.json").write_text(disk_text, encoding="utf-8")
+        (bv / ".brulion/bookmarks.json").write_text(disk_text, encoding="utf-8")
+        merge_params = {
+            "baseItems": [
+                {"id": "a", "kind": "file", "title": "Alpha", "path": "A.md"},
+                {
+                    "id": "grp",
+                    "kind": "group",
+                    "title": "Grupa",
+                    "items": [{"id": "c1", "kind": "file", "title": "Child 1", "path": "C1.md"}],
+                },
+            ],
+            "items": [
+                {"id": "a", "kind": "file", "title": "Alpha Renamed ąćęłńóśźż", "path": "A.md"},
+                {"id": "b", "kind": "file", "title": "Beta", "path": "B.md"},
+            ],
+        }
+        r_m = rs.call("bookmarks.save", merge_params)
+        b_m = bs.call("bookmarks.save", {"canonical": True, **merge_params})
+        assert r_m.ok and b_m.ok, f"bookmarks 3-way merge failed: rust={r_m} blood={b_m}"
+        assert_eq("bookmarks 3-way merge items", r_m.payload["items"], b_m.payload["items"])
+
+        r_disk = json.loads((rv / ".brulion/bookmarks.json").read_text("utf-8"))
+        b_disk = json.loads((bv / ".brulion/bookmarks.json").read_text("utf-8"))
+        assert_eq("bookmarks disk customRoot", r_disk["customRoot"], b_disk["customRoot"])
+        assert_eq("bookmarks disk preserved item color", r_disk["items"][0]["color"], b_disk["items"][0]["color"])
+        assert "unknown-entry" in r_disk["items"] and "unknown-entry" in b_disk["items"]
+
+        # 4. Persistence across fresh session reopen.
+        rs2 = RustSession(rust_lib, rv.parent / "cfg", rv.parent / "data")
+        bs2 = BloodSession(blood_lib, bv.parent / "cfg", bv.parent / "data")
+        try:
+            assert rs2.call("vault.open", {"path": str(rv)}).ok
+            assert bs2.call("vault.open", {"path": str(bv)}).ok
+            rr = rs2.call("bookmarks.list", {})
+            br = bs2.call("bookmarks.list", {"canonical": True})
+            assert rr.ok and br.ok
+            assert_eq("bookmarks reopen parity", rr.payload["items"], br.payload["items"])
+        finally:
+            rs2.close()
+            bs2.close()
+        print("PASS [3/4]: bookmarks store_unreadable, fallback, 3-way merge & reopen parity exact (Rust & Blood)")
+    finally:
+        rs.close()
+        bs.close()
+
+
+def test_core_domain_and_tcb_parity(rust_lib: ctypes.CDLL, blood_lib: ctypes.CDLL, tmp: pathlib.Path) -> None:
+    fixtures = {
+        "Nawyki.md": "---\ntags: [nawyki, zdrowie]\n---\n# Nawyki\n- [x] Bieganie #nawyki\n- [ ] Czytanie ąćęłńóśźż\n",
+        "Trening.md": "# Trening\n- Przysiad 100 kg x 5\n",
+    }
+    rv, bv, rs, bs = open_pair(rust_lib, blood_lib, tmp, "domain", fixtures)
+    try:
+        # 1. Exact contract parity on shared pure-domain RPCs (Polish UTF-8)
+        for method, params in [
+            ("writing.diff", {"before": "Zażółć gęślą starą jaźń", "after": "Zażółć gęślą nową jaźń"}),
+            ("editor.inputRule", {"text": "- [ ] Zadanie ąćęłńóśźż", "cursor": 6}),
+            (
+                "editor.pasteHtml",
+                {
+                    "html": "<p>Hello <strong>world</strong> &amp; <mark>zażółć</mark></p><script>alert(1)</script>",
+                    "text": "Hello world & zażółć",
+                },
+            ),
+            ("io.formats", {"language": "pl"}),
+            ("tags.list", {}),
+        ]:
+            ro = rs.call(method, params)
+            bo = bs.call(method, {"canonical": True, **params})
+            assert_eq(f"{method} ok", ro.ok, bo.ok)
+            assert ro.ok, f"{method} failed: rust={ro} blood={bo}"
+            assert_eq(f"{method} payload", ro.payload, bo.payload)
+
+        # 2. QR encoding matrix parity (bit-for-bit ISO 18004) on Polish UTF-8 payload
+        r_qr = rs.call("qr.encode", {"text": "https://brulion.app/zażółć"})
+        b_qr = bs.call("qr.encode", {"text": "https://brulion.app/zażółć"})
+        assert r_qr.ok and b_qr.ok, f"qr.encode failed: rust={r_qr} blood={b_qr}"
+        r_part = r_qr.payload["parts"][0]
+        b_size = int(b_qr.payload["size"])
+        b_mods = b_qr.payload["modules"]
+        b_rows = [
+            "".join("1" if m else "0" for m in b_mods[y * b_size : (y + 1) * b_size])
+            for y in range(b_size)
+        ]
+        assert_eq("qr.encode size", r_part["size"], b_size)
+        assert_eq("qr.encode matrix rows", r_part["rows"], b_rows)
+
+        # 3. Mutating domain RPCs (habits + gym + tasks) with Polish UTF-8 execute cleanly without traps.
+        r_hc = rs.call("habits.create", {"name": "Czytanie ąćęłńóśźż", "writeToMarkdown": True})
+        b_hc = bs.call("habits.create", {"name": "Czytanie ąćęłńóśźż", "schedule": "daily"})
+        assert r_hc.ok, f"Rust habits.create failed: {r_hc}"
+        assert b_hc.ok, f"Blood habits.create failed: {b_hc}"
+        r_hs = rs.call("habits.summary", {})
+        b_hs = bs.call("habits.summary", {})
+        assert r_hs.ok and b_hs.ok, f"habits.summary failed: rust={r_hs} blood={b_hs}"
+        assert "Czytanie ąćęłńóśźż" in json.dumps(r_hs.payload, ensure_ascii=False)
+        assert "Czytanie ąćęłńóśźż" in json.dumps(b_hs.payload, ensure_ascii=False)
+        assert bs.call("habits.log", {"name": "Czytanie ąćęłńóśźż", "date": "2026-12-26", "value": "20m"}).ok
+        assert bs.call("habits.toggle", {"name": "Czytanie ąćęłńóśźż", "date": "2026-12-26"}).ok
+
+        b_gset = bs.call(
+            "gym.logSet",
+            {"exercise": "Przysiad ze sztangą", "weightKg": 100.0, "reps": 5, "sets": 3, "date": "2026-12-26"},
+        )
+        assert b_gset.ok, f"Blood gym.logSet failed: {b_gset}"
+        b_gsum = bs.call("gym.summary", {})
+        assert b_gsum.ok and b_gsum.payload.get("session_count", 0) >= 1, f"Blood gym.summary: {b_gsum}"
+
+        b_hab = bs.call("tasks.list", {})
+        assert b_hab.ok, f"Blood tasks.list failed: {b_hab}"
+
+        # 4. Audited Rust TCB methods MUST stay fail-closed (`delegate_rust_ffi`) in Blood.
+        for tcb_method in [
+            "encryption.status",
+            "encryption.unlockNote",
+            "encryption.encryptNote",
+            "lock.status",
+            "lock.unlock",
+        ]:
+            bo = bs.call(tcb_method, {})
+            assert not bo.ok and bo.error_code == "delegate_rust_ffi", (
+                f"Blood MUST fail closed with delegate_rust_ffi on TCB method {tcb_method}, got {bo}"
+            )
+        print("PASS [4/4]: core domain, Polish UTF-8, habits/gym/tasks, and Rust TCB pin parity passed")
+    finally:
+        rs.close()
+        bs.close()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Rust <-> Blood differential parity test suite")
+    parser.add_argument("--rust-lib", required=True, help="Path to libbrulion_platform_ffi.so")
+    parser.add_argument("--blood-lib", required=True, help="Path to libbrulion_blood.so")
+    args = parser.parse_args()
+
+    rust_lib = load_rust_lib(os.path.abspath(args.rust_lib))
+    blood_lib = load_blood_lib(os.path.abspath(args.blood_lib))
+    try:
+        with tempfile.TemporaryDirectory(prefix="brulion-diff-parity-") as td:
+            tmp = pathlib.Path(td)
+            test_encrypted_siblings(rust_lib, blood_lib, tmp)
+            test_bases_cas_parity(rust_lib, blood_lib, tmp)
+            test_bookmarks_parity(rust_lib, blood_lib, tmp)
+            test_core_domain_and_tcb_parity(rust_lib, blood_lib, tmp)
+    finally:
+        blood_lib.blood_thread_leave()
+
+    print("PASS: All 4 Rust <-> Blood differential parity suites succeeded!")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

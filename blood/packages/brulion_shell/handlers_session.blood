@@ -246,24 +246,94 @@ priv fn dispatch_session_methods(
 ) -> Option<ShellReply> needs { std.sys.Fs } {
     // --- Bookmarks (2) ---
     if method == "bookmarks.list" {
-        return .Some(ok_reply(method, std.json.encode(s.bookmarks)))
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let loaded = match read_bookmarks_store(root) {
+            .Ok(l) => l
+            .Err(msg) => return .Some(err_reply(method, .NativeBlood, "store_unreadable", msg))
+        }
+        let paths = items_to_legacy_paths(loaded.items)
+        s.bookmarks = paths.clone()
+        let canonical = param_bool_or(params_json, "canonical", "", false)
+        if canonical {
+            return .Some(ok_reply(method, encode_bookmarks_rpc_result(loaded.items)))
+        }
+        return .Some(ok_reply(method, std.json.encode(paths)))
     }
 
     if method == "bookmarks.save" {
-        let items = match param_str_vec(params_json, "bookmarks", "items") {
-            .Some(vs) => vs
-            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'bookmarks' string array"))
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
         }
-        let dedup: Vec<str> = []
-        let seen = Set.new<str>()
-        for it in items {
-            let trimmed = it.trim()
-            if !trimmed.is_empty() && seen.insert(trimmed.clone()) {
-                dedup.push(trimmed)
+        let canonical_flag = param_bool_or(params_json, "canonical", "", false)
+        let items_raw = param_field_json(params_json, "items", "")
+        let base_items_raw = param_field_json(params_json, "baseItems", "base_items")
+        let use_canonical = canonical_flag
+            || base_items_raw.is_some()
+            || match items_raw {
+                .Some(ir) => json_array_looks_canonical(ir)
+                .None => false
+            }
+
+        let disk = match read_bookmarks_store(root) {
+            .Ok(l) => l
+            .Err(msg) => return .Some(err_reply(method, .NativeBlood, "store_unreadable", msg))
+        }
+
+        let final_items: Vec<BookmarkItemDto> = if use_canonical {
+            let ir = match items_raw {
+                .Some(raw) => raw
+                .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'items' bookmark array"))
+            }
+            let seen_ids = Map.new<str, u64>()
+            let tmp_extras = Map.new<str, Vec<RawJsonField>>()
+            let tmp_kept: Vec<str> = []
+            let next_items = match parse_bookmark_items_strict("params.items", ir, mut seen_ids, mut tmp_extras, mut tmp_kept, false) {
+                .Ok(vs) => vs
+                .Err(msg) => return .Some(err_reply(method, .NativeBlood, "invalid_params", msg))
+            }
+            match base_items_raw {
+                .Some(br) => {
+                    let b_seen = Map.new<str, u64>()
+                    let b_extras = Map.new<str, Vec<RawJsonField>>()
+                    let b_kept: Vec<str> = []
+                    let base_items = match parse_bookmark_items_strict("params.baseItems", br, mut b_seen, mut b_extras, mut b_kept, false) {
+                        .Ok(vs) => vs
+                        .Err(msg) => return .Some(err_reply(method, .NativeBlood, "invalid_params", msg))
+                    }
+                    merge_bookmark_lists(base_items, disk.items, next_items)
+                }
+                .None => next_items
+            }
+        } else {
+            let paths = match param_str_vec(params_json, "bookmarks", "items") {
+                .Some(vs) => vs
+                .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'bookmarks' string array"))
+            }
+            let next_items = legacy_paths_to_items(paths)
+            match param_str_vec(params_json, "baseBookmarks", "base_bookmarks") {
+                .Some(bps) => {
+                    let base_items = legacy_paths_to_items(bps)
+                    merge_bookmark_lists(base_items, disk.items, next_items)
+                }
+                .None => next_items
             }
         }
-        s.bookmarks = dedup
-        let encoded = std.json.encode(s.bookmarks)
+
+        match write_bookmarks_store(root, final_items, disk) {
+            .Ok(_) => {}
+            .Err(msg) => return .Some(err_reply(method, .NativeBlood, "io_error", msg))
+        }
+        let legacy_paths = items_to_legacy_paths(final_items)
+        s.bookmarks = legacy_paths.clone()
+        let encoded = if use_canonical {
+            encode_bookmarks_rpc_result(final_items)
+        } else {
+            std.json.encode(legacy_paths)
+        }
         let _ = s.events.push(.SettingsChanged, encoded)
         return .Some(ok_reply(method, encoded))
     }

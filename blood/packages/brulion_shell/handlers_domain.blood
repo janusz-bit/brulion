@@ -113,6 +113,7 @@ pub struct PropertyManageDto {
 pub struct BaseSaveDto {
     pub path: str
     pub view_count: u64
+    pub hash: str = ""
 }
 
 @derive(Eq, Show, std.Json)
@@ -1514,7 +1515,36 @@ priv fn dispatch_domain_methods(
             .Ok(p) => p
             .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
         }
-        let parent = brulion_vault.parent_folder(clean_rel)
+        let only_new = param_bool_or(params_json, "onlyNew", "only_new", false)
+        let expected_hash = param_str(params_json, "expectedHash", "expected_hash")
+        let target_rel = clean_rel.clone()
+
+        if only_new {
+            if find_existing_file_case_nfc(root, clean_rel) is .Some(existing) {
+                return .Some(err_reply(method, .NativeBlood, "exists", "Nothing was written: there is a base named '$existing' already"))
+            }
+        } else if expected_hash is .Some(expected) {
+            let existing = match find_existing_file_case_nfc(root, clean_rel) {
+                .Some(p) => p
+                .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Nothing was written: '$clean_rel' was deleted since it was opened"))
+            }
+            let existing_full = match (try brulion_vault.resolve_in_vault(root, existing)) {
+                .Ok(f) => f
+                .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+            }
+            let current = std.sys.Fs.read_text(existing_full) catch {
+                std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "not_found", "Nothing was written: '$existing' was deleted since it was opened"))
+                std.Malformed { .. } => return .Some(err_reply(method, .NativeBlood, "utf8_error", "Base file invalid UTF-8"))
+            }
+            if fnv1a64_hex(current) != expected {
+                return .Some(err_reply(method, .NativeBlood, "conflict", "Nothing was written: '$existing' changed since it was opened"))
+            }
+            target_rel = existing
+        } else if find_existing_file_case_nfc(root, clean_rel) is .Some(existing) {
+            target_rel = existing
+        }
+
+        let parent = brulion_vault.parent_folder(target_rel)
         if !parent.is_empty() {
             let parent_full = match (try brulion_vault.resolve_in_vault(root, parent)) {
                 .Ok(pf) => pf
@@ -1524,16 +1554,17 @@ priv fn dispatch_domain_methods(
                 std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to create base parent folder"))
             }
         }
-        let full = match (try brulion_vault.resolve_in_vault(root, clean_rel)) {
+        let full = match (try brulion_vault.resolve_in_vault(root, target_rel)) {
             .Ok(f) => f
             .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
         }
-        let _ = std.sys.write_text(full, yaml_src) catch {
+        let _ = atomic_write_text(full, yaml_src) catch {
             std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to save base file"))
         }
         return .Some(ok_reply(method, std.json.encode(BaseSaveDto {
-            path: clean_rel
+            path: target_rel
             view_count: spec.views.len()
+            hash: fnv1a64_hex(yaml_src)
         })))
     }
 
@@ -1557,6 +1588,23 @@ priv fn dispatch_domain_methods(
         }
         let prev = s.index.read(actual) catch {
             e => return .Some(index_error_reply(method, e))
+        }
+        if param_str(params_json, "expectedValue", "expected_value") is .Some(expected) {
+            let key_lo = brulion_vault.fold_case(key)
+            let idx_key = brulion_vault.fold_case(actual)
+            let current_val = match s.index.pages.get_view(idx_key) {
+                .Some(pg) => for prop in pg.parsed.frontmatter {
+                    if brulion_vault.fold_case(prop.key) == key_lo {
+                        break prop.value.clone()
+                    }
+                } else {
+                    ""
+                }
+                .None => ""
+            }
+            if current_val != expected && current_val != value {
+                return .Some(err_reply(method, .NativeBlood, "conflict", "The property '$key' changed since you opened this cell; nothing was written"))
+            }
         }
         let next = upsert_frontmatter_key(prev, key, value)
         let saved = match write_page_to_disk_and_index(mut s, root, actual, next) {

@@ -339,6 +339,12 @@ jobs:
           - name: Run dual-backend C11 hybrid adapter & live HostEffect executor suite
             run: ./blood/ffi-bridge/scripts/test-hybrid-adapter.sh
 
+          - name: Run Rust <-> Blood differential parity suite (data-safety, Polish UTF-8, TCB)
+            run: |
+              python3 blood/scripts/test-differential-parity.py \
+                --rust-lib /tmp/brulion-libs/libbrulion_platform_ffi.so \
+                --blood-lib /tmp/brulion-n3-host-blood/libbrulion_blood.so
+
           - name: Run Linux GTK4 + Libadwaita GUI E2E with live audited Rust FFI
             run: |
               set -euo pipefail

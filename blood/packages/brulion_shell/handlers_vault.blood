@@ -379,6 +379,9 @@ priv fn rename_page_impl(
     if old_key != new_key && s.index.pages.contains(new_key) {
         return err_reply(method, .NativeBlood, "already_exists", "Target page '$new_norm' already exists")
     }
+    if find_encrypted_sibling(root, new_norm) is .Some(enc) {
+        return err_reply(method, .NativeBlood, "already_exists", "Encrypted note '$enc' already exists; refusing plaintext sibling '$new_norm'")
+    }
 
     // Snapshot existing contents so we know which incoming-link notes must also be persisted.
     let before_contents = Map.new<str, str>()
@@ -526,6 +529,7 @@ priv fn dispatch_vault_methods(
         }
         s.vault_root = .Some(clean.clone())
         s.index = idx
+        s.bookmarks = []
         s.append_undos = Map.new<str, PageAppendUndoRecord>()
         s.replace_undos = Map.new<str, ReplaceUndoRecord>()
         s.reminders_state = Map.new<str, brulion_dates.ReminderEntry>()
@@ -562,6 +566,7 @@ priv fn dispatch_vault_methods(
         }
         s.vault_root = .Some(clean.clone())
         s.index = idx
+        s.bookmarks = []
         s.append_undos = Map.new<str, PageAppendUndoRecord>()
         s.replace_undos = Map.new<str, ReplaceUndoRecord>()
         s.reminders_state = Map.new<str, brulion_dates.ReminderEntry>()
@@ -583,6 +588,7 @@ priv fn dispatch_vault_methods(
         }
         s.vault_root = .None
         s.index = brulion_index.VaultIndex.new()
+        s.bookmarks = []
         s.append_undos = Map.new<str, PageAppendUndoRecord>()
         s.replace_undos = Map.new<str, ReplaceUndoRecord>()
         s.reminders_state = Map.new<str, brulion_dates.ReminderEntry>()
@@ -808,6 +814,9 @@ priv fn dispatch_vault_methods(
         if !create_flag {
             return .Some(err_reply(method, .NativeBlood, "not_found", "Journal day '$ds' does not exist"))
         }
+        if find_encrypted_sibling(root, rel) is .Some(enc) {
+            return .Some(err_reply(method, .NativeBlood, "already_exists", "Encrypted journal note '$enc' already exists; refusing plaintext sibling '$rel'"))
+        }
         let initial = "# $ds\n"
         let saved = match write_page_to_disk_and_index(mut s, root, rel, initial) {
             .Ok(p) => p
@@ -865,6 +874,11 @@ priv fn dispatch_vault_methods(
         let rel = "${cfg.journals_folder}/${ds}.md"
         let cap = brulion_dates.capture_task_line(text, s.now)
         let existed = find_canonical_page_path(s.index, rel).is_some()
+        if !existed {
+            if find_encrypted_sibling(root, rel) is .Some(enc) {
+                return .Some(err_reply(method, .NativeBlood, "already_exists", "Encrypted journal note '$enc' already exists; refusing plaintext capture '$rel'"))
+            }
+        }
         let existing = match (try s.index.read(rel)) {
             .Ok(c) => c
             .Err(_) => "# $ds\n"
@@ -950,6 +964,9 @@ priv fn dispatch_vault_methods(
                 content: body
             })))
         }
+        if find_encrypted_sibling(root, rel) is .Some(enc) {
+            return .Some(err_reply(method, .NativeBlood, "already_exists", "Encrypted periodic note '$enc' already exists; refusing plaintext sibling '$rel'"))
+        }
         let initial = "# $key\n"
         let saved = match write_page_to_disk_and_index(mut s, root, rel, initial) {
             .Ok(p) => p
@@ -993,6 +1010,9 @@ priv fn dispatch_vault_methods(
         let key = brulion_vault.fold_case(norm)
         if s.index.pages.contains(key) {
             return .Some(err_reply(method, .NativeBlood, "already_exists", "Page '$norm' already exists"))
+        }
+        if find_encrypted_sibling(root, norm) is .Some(enc) {
+            return .Some(err_reply(method, .NativeBlood, "already_exists", "Encrypted note '$enc' already exists; refusing plaintext sibling '$norm'"))
         }
         let title = brulion_vault.page_title_from_rel(norm)
         let body = param_str_or(params_json, ["content", "body"], "# $title\n")
@@ -1145,6 +1165,16 @@ priv fn dispatch_vault_methods(
                 path: found
             })))
         }
+        let norm_opt = (try brulion_vault.note_rel_path(target)).ok()
+        if norm_opt is .Some(cand) {
+            if find_encrypted_sibling(root, cand) is .Some(enc) {
+                return .Some(ok_reply(method, std.json.encode(PageFollowLinkDto {
+                    exists: true
+                    created: false
+                    path: enc
+                })))
+            }
+        }
         let create_if_missing = param_bool_or(params_json, "create", "createIfMissing", true)
         if !create_if_missing {
             return .Some(ok_reply(method, std.json.encode(PageFollowLinkDto {
@@ -1153,9 +1183,12 @@ priv fn dispatch_vault_methods(
                 path: ""
             })))
         }
-        let norm = match (try brulion_vault.note_rel_path(target)) {
-            .Ok(p) => p
-            .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+        let norm = match norm_opt {
+            .Some(p) => p
+            .None => match (try brulion_vault.note_rel_path(target)) {
+                .Ok(p) => p
+                .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+            }
         }
         let title = brulion_vault.page_title_from_rel(norm)
         let saved = match write_page_to_disk_and_index(mut s, root, norm, "# $title\n") {
@@ -1502,6 +1535,9 @@ priv fn dispatch_vault_methods(
         if s.index.pages.contains(brulion_vault.fold_case(dest_norm)) {
             return .Some(err_reply(method, .NativeBlood, "already_exists", "Extracted destination '$dest_norm' already exists"))
         }
+        if find_encrypted_sibling(root, dest_norm) is .Some(enc) {
+            return .Some(err_reply(method, .NativeBlood, "already_exists", "Encrypted note '$enc' already exists; refusing extracted plaintext sibling '$dest_norm'"))
+        }
         let content = s.index.read(src) catch {
             e => return .Some(index_error_reply(method, e))
         }
@@ -1549,17 +1585,33 @@ priv fn dispatch_vault_methods(
         }
         let folder = param_str_or(params_json, ["folder", ""], "")
         let prefix = param_str_or(params_json, ["prefix", "title"], brulion_dates.format_date(s.now.date))
-        let seq = s.next_unique_seq
-        s.next_unique_seq += 1u64
-        let stem = "${prefix}-${seq}"
-        let raw_rel = if folder.trim().is_empty() {
-            "${stem}.md"
+        let stem = ""
+        let norm = ""
+        let found_free = for _ in 0..1000u64 {
+            let seq = s.next_unique_seq
+            s.next_unique_seq += 1u64
+            let cand_stem = "${prefix}-${seq}"
+            let raw_rel = if folder.trim().is_empty() {
+                "${cand_stem}.md"
+            } else {
+                "${folder.trim()}/${cand_stem}.md"
+            }
+            let cand_norm = match (try brulion_vault.note_rel_path(raw_rel)) {
+                .Ok(p) => p
+                .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+            }
+            if !s.index.pages.contains(brulion_vault.fold_case(cand_norm))
+                && find_encrypted_sibling(root, cand_norm).is_none()
+            {
+                stem = cand_stem
+                norm = cand_norm
+                break true
+            }
         } else {
-            "${folder.trim()}/${stem}.md"
+            false
         }
-        let norm = match (try brulion_vault.note_rel_path(raw_rel)) {
-            .Ok(p) => p
-            .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+        if !found_free {
+            return .Some(err_reply(method, .NativeBlood, "already_exists", "Could not allocate a unique page path"))
         }
         let body = param_str_or(params_json, ["content", ""], "# ${stem}\n")
         let saved = match write_page_to_disk_and_index(mut s, root, norm, body) {
