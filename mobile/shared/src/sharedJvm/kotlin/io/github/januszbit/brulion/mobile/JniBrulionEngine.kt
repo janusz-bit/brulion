@@ -1,6 +1,7 @@
 package io.github.januszbit.brulion.mobile
 
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 /**
@@ -15,6 +16,8 @@ class JniBrulionEngine(
     private val bloodHandle: Long,
     private val rustHandle: Long,
     override val todayIso: String = "2026-12-27",
+    private val isDiskSession: Boolean = false,
+    private val diskVaultDir: String? = null,
 ) : BrulionEngine {
 
     private var closed = false
@@ -59,7 +62,12 @@ class JniBrulionEngine(
                 BrulionHybridJni.bloodClose(blood)
                 throw t
             }
-            val engine = JniBrulionEngine(blood, rust)
+            val engine = JniBrulionEngine(
+                bloodHandle = blood,
+                rustHandle = rust,
+                isDiskSession = true,
+                diskVaultDir = vaultDir,
+            )
             val openParams = JSONObject().put("path", vaultDir).toString()
             val createParams = JSONObject()
                 .put("name", "Brulion")
@@ -157,7 +165,9 @@ class JniBrulionEngine(
         for ((path, content) in notes) {
             val payload = JSONObject().put("path", path).put("content", content).toString()
             callBlood("page.create", payload)
-            syncPageToRust(path, content)
+            if (!isDiskSession) {
+                syncPageToRust(path, content)
+            }
         }
         callBlood("page.toggleFavorite", JSONObject().put("pageId", "Projects/Mobile Compose Roadmap.md").toString())
     }
@@ -180,12 +190,74 @@ class JniBrulionEngine(
         return rustId
     }
 
-    override fun callRpc(method: String, paramsJson: String): RpcResponse =
-        if (isAuditedCryptoMethod(method)) {
-            callRust(method, paramsJson)
-        } else {
-            callBlood(method, paramsJson)
+    private fun refreshVaultFromDisk(call: (String, String) -> RpcResponse): RpcResponse? {
+        val dir = diskVaultDir?.takeIf { it.isNotBlank() } ?: return null
+        return call("vault.open", JSONObject().put("path", dir).toString())
+    }
+
+    private fun needsRustDiskRefresh(method: String): Boolean =
+        when (method.trim()) {
+            "encryption.status",
+            "encryption.unlockNote",
+            "encryption.encryptNote",
+            "encryption.decryptNotePermanently",
+            "encryption.encryptInline",
+            "encryption.decryptInline",
+            -> true
+            else -> false
         }
+
+    private fun mutatesDiskForEncryption(method: String, paramsJson: String): Boolean =
+        when (method.trim()) {
+            "encryption.encryptNote",
+            "encryption.decryptNotePermanently",
+            "encryption.encryptInline",
+            -> true
+            "encryption.decryptInline" -> try {
+                JSONObject(paramsJson.ifBlank { "{}" }).optBoolean("permanent", false)
+            } catch (_: JSONException) {
+                false
+            }
+            else -> false
+        }
+
+    private fun isLogicalEncryptionOk(rep: RpcResponse): Boolean {
+        if (!rep.ok) return false
+        val trimmed = rep.json.trim()
+        if (!trimmed.startsWith("{")) return true
+        return try {
+            val obj = JSONObject(trimmed)
+            !obj.has("ok") || obj.optBoolean("ok", true)
+        } catch (_: JSONException) {
+            true
+        }
+    }
+
+    override fun callRpc(method: String, paramsJson: String): RpcResponse {
+        if (!isAuditedCryptoMethod(method)) {
+            return callBlood(method, paramsJson)
+        }
+        if (isDiskSession && needsRustDiskRefresh(method)) {
+            val refreshed = refreshVaultFromDisk(::callRust)
+            if (refreshed != null && !refreshed.ok) {
+                return refreshed
+            }
+        }
+        val rep = callRust(method, paramsJson)
+        if (isDiskSession && mutatesDiskForEncryption(method, paramsJson) && isLogicalEncryptionOk(rep)) {
+            val bloodRefreshed = refreshVaultFromDisk(::callBlood)
+            if (bloodRefreshed != null && !bloodRefreshed.ok) {
+                // Disk mutation already succeeded in Rust; surface refresh failure explicitly
+                // rather than silently leaving Blood with a stale plaintext index.
+                return RpcResponse(
+                    ok = false,
+                    json = rep.json,
+                    error = "Encryption succeeded on disk, but refreshing Blood vault index failed: ${bloodRefreshed.error}",
+                )
+            }
+        }
+        return rep
+    }
 
     override fun hostCall(command: String, paramsJson: String): RpcResponse {
         check(!closed) { "JniBrulionEngine is closed" }
@@ -286,8 +358,10 @@ class JniBrulionEngine(
         val payload = JSONObject().put("pageId", path).put("content", content).toString()
         val rep = callBlood("page.write", payload)
         if (!rep.ok || rep.json.isBlank()) return null
-        // Mirror plaintext update to Rust session for consistent E2EE/lock state in memory mode
-        callRust("page.write", payload)
+        if (!isDiskSession) {
+            // Mirror plaintext update to Rust session for consistent E2EE/lock state in memory mode
+            callRust("page.write", payload)
+        }
         return parsePageDetail(JSONObject(rep.json))
     }
 
@@ -295,7 +369,9 @@ class JniBrulionEngine(
         val payload = JSONObject().put("path", path).put("content", content).toString()
         val rep = callBlood("page.create", payload)
         if (!rep.ok || rep.json.isBlank()) return null
-        syncPageToRust(path, content)
+        if (!isDiskSession) {
+            syncPageToRust(path, content)
+        }
         return parsePageDetail(JSONObject(rep.json))
     }
 
