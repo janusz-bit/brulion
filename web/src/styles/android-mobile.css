@@ -1539,6 +1539,19 @@ input[type='search']::-webkit-search-decoration {
   scroll-padding-bottom: calc(116px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
 }
 
+/* Phone held sideways: the pill is 52 px tall instead of 86 px. */
+:root[data-mobile-shell='true'][data-landscape-phone='true'] .shell-sheet:not(:has(.ap-bulk)) {
+  scroll-padding-bottom: calc(
+    var(--mobile-pill-clearance) + var(--brulion-space-2) +
+      max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom))
+  );
+}
+
+/* Soft keyboard open: the pill is hidden and .app-shell already pads above the keyboard. */
+:root[data-mobile-shell='true'].mobile-keyboard-open .shell-sheet:not(:has(.ap-bulk)) {
+  scroll-padding-bottom: var(--brulion-space-2);
+}
+
 :root[data-mobile-shell='true'] .shell-main {
   padding-bottom: calc(116px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
 }

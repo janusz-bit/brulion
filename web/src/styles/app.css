@@ -743,6 +743,58 @@ input[type='radio'] {
   color: var(--brulion-danger-text);
 }
 
+/* Phone (< 600 px): card corners, full-width message, action button stacked underneath. */
+@media (max-width: 599px) {
+  .b-toast-stack {
+    left: var(--brulion-space-4);
+    align-items: flex-end;
+  }
+
+  .b-toast {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: var(--brulion-space-2);
+    row-gap: var(--brulion-space-2);
+    max-width: 100%;
+    padding: var(--brulion-space-2) var(--brulion-space-2) var(--brulion-space-2)
+      var(--brulion-space-4);
+    border-radius: var(--brulion-radius-lg);
+  }
+
+  .b-toast > .b-toast__mark {
+    grid-column: 1;
+    grid-row: 1;
+    margin-left: 0;
+  }
+
+  .b-toast > span {
+    grid-column: 1 / 3;
+    grid-row: 1;
+  }
+
+  .b-toast > .b-toast__mark + span {
+    grid-column: 2;
+  }
+
+  .b-toast > .b-btn--icon {
+    grid-column: 3;
+    grid-row: 1;
+    align-self: start;
+    min-width: var(--brulion-touch-target);
+    min-height: var(--brulion-touch-target);
+  }
+
+  .b-toast > .b-btn:not(.b-btn--icon) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: end;
+    max-width: 100%;
+    min-height: var(--brulion-touch-target);
+    padding-inline: var(--brulion-space-3);
+  }
+}
+
 /* --- Desktop / Tablet / Phone AppShell ------------------------------------------------------- */
 
 .app-shell {

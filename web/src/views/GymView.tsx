@@ -483,10 +483,57 @@ export function GymView() {
   const persistTimersRef = useRef<
     Map<string, { timer: ReturnType<typeof setTimeout>; flush: () => void }>
   >(new Map());
+  // Stepper buttons with a debounced edit waiting to be sent, by exercise id.
+  const pendingStepKeysRef = useRef<Map<string, Set<string>>>(new Map());
+  // Stepper buttons whose save RPC is currently in flight (ref-counted for safe release).
+  const inFlightStepKeysRef = useRef<Map<string, number>>(new Map());
+  const [busyStepKeys, setBusyStepKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   // Exercises whose weights or reps were changed here and are not yet written, each with the
   // number of its last change. Only these have their sets rewritten: a tick changes the box.
   const unsavedSetsRef = useRef<Map<string, number>>(new Map());
   const editCountRef = useRef(0);
+
+  const stepActionKey = (
+    exId: string,
+    setIdx: number,
+    field: 'weight' | 'reps',
+    dir: 'inc' | 'dec',
+  ) => `${exId}:${setIdx}:${field}:${dir}`;
+
+  const claimPendingStepKeys = useCallback((exId: string): string[] => {
+    const pending = pendingStepKeysRef.current.get(exId);
+    if (!pending || pending.size === 0) return [];
+    const claimed = [...pending];
+    pendingStepKeysRef.current.delete(exId);
+    const active = inFlightStepKeysRef.current;
+    for (const key of claimed) {
+      active.set(key, (active.get(key) ?? 0) + 1);
+    }
+    if (mountedRef.current) {
+      setBusyStepKeys(new Set(active.keys()));
+    }
+    return claimed;
+  }, []);
+
+  const releaseStepKeys = useCallback((claimed: string[]) => {
+    if (claimed.length === 0) return;
+    const active = inFlightStepKeysRef.current;
+    for (const key of claimed) {
+      const nextCount = (active.get(key) ?? 0) - 1;
+      if (nextCount > 0) active.set(key, nextCount);
+      else active.delete(key);
+    }
+    if (mountedRef.current) {
+      setBusyStepKeys(new Set(active.keys()));
+    }
+  }, []);
 
   /** Starts every write still waiting; resolves once the writes of all pages have landed. */
   const flushPendingSets = useCallback(async (): Promise<void> => {
@@ -516,6 +563,7 @@ export function GymView() {
     if (of.vaultPath !== vaultPath) {
       for (const { timer } of persistTimersRef.current.values()) clearTimeout(timer);
       persistTimersRef.current.clear();
+      pendingStepKeysRef.current.clear();
     } else if (of.unit !== shownUnit) {
       void flushPendingSets();
     } else {
@@ -540,6 +588,7 @@ export function GymView() {
       if (!client) return false;
       const targetDone = doneOverride ?? ex.done;
       const edit = unsavedSetsRef.current.get(ex.id);
+      const claimedStepKeys = claimPendingStepKeys(ex.id);
       return enqueuePageWrite(ex.pageId, async () => {
         try {
           // Read inside the queue: the content the writes before this one left.
@@ -561,10 +610,12 @@ export function GymView() {
         } catch (err) {
           setErrorMsg(err instanceof Error ? err.message : String(err));
           return false;
+        } finally {
+          releaseStepKeys(claimedStepKeys);
         }
       });
     },
-    [client, activeUnit, savePageContent, loadGymSummary],
+    [client, activeUnit, savePageContent, loadGymSummary, claimPendingStepKeys, releaseStepKeys],
   );
 
   // The plugin's own toggle rewrites the same page: it waits its turn behind the set writes.
@@ -592,8 +643,17 @@ export function GymView() {
     ex: GymExerciseEntryDto,
     setIdx: number,
     patch: Partial<LocalSetRow>,
-    options?: { immediate?: boolean },
+    options?: { immediate?: boolean; stepKey?: string },
   ) => {
+    if (options?.stepKey) {
+      if ((inFlightStepKeysRef.current.get(options.stepKey) ?? 0) > 0) return;
+      let pending = pendingStepKeysRef.current.get(ex.id);
+      if (!pending) {
+        pending = new Set<string>();
+        pendingStepKeysRef.current.set(ex.id, pending);
+      }
+      pending.add(options.stepKey);
+    }
     const base = setDrafts[ex.id] ?? getExerciseSets(ex);
     const next = base.map((row, idx) => (idx === setIdx ? { ...row, ...patch } : row));
     if (patch.weight !== undefined || patch.reps !== undefined) {
@@ -1501,6 +1561,14 @@ export function GymView() {
                               <div className="gym-exercise__sets">
                                 {rows.map((setRow, sIdx) => {
                                   const setNum = sIdx + 1;
+                                  const weightDecKey = stepActionKey(ex.id, sIdx, 'weight', 'dec');
+                                  const weightIncKey = stepActionKey(ex.id, sIdx, 'weight', 'inc');
+                                  const repsDecKey = stepActionKey(ex.id, sIdx, 'reps', 'dec');
+                                  const repsIncKey = stepActionKey(ex.id, sIdx, 'reps', 'inc');
+                                  const weightDecBusy = busyStepKeys.has(weightDecKey);
+                                  const weightIncBusy = busyStepKeys.has(weightIncKey);
+                                  const repsDecBusy = busyStepKeys.has(repsDecKey);
+                                  const repsIncBusy = busyStepKeys.has(repsIncKey);
                                   return (
                                     <div
                                       key={setNum}
@@ -1519,10 +1587,17 @@ export function GymView() {
                                           type="button"
                                           className="suite-stepper__btn"
                                           data-testid={`gym-set-weight-dec-${ex.id}-${setNum}`}
+                                          disabled={weightDecBusy}
+                                          aria-busy={weightDecBusy || undefined}
                                           onClick={() =>
-                                            updateLocalSet(ex, sIdx, {
-                                              weight: Math.max(0, setRow.weight - weightStep),
-                                            })
+                                            updateLocalSet(
+                                              ex,
+                                              sIdx,
+                                              {
+                                                weight: Math.max(0, setRow.weight - weightStep),
+                                              },
+                                              { stepKey: weightDecKey },
+                                            )
                                           }
                                         >
                                           <Minus size={13} />
@@ -1537,10 +1612,17 @@ export function GymView() {
                                           type="button"
                                           className="suite-stepper__btn"
                                           data-testid={`gym-set-weight-inc-${ex.id}-${setNum}`}
+                                          disabled={weightIncBusy}
+                                          aria-busy={weightIncBusy || undefined}
                                           onClick={() =>
-                                            updateLocalSet(ex, sIdx, {
-                                              weight: setRow.weight + weightStep,
-                                            })
+                                            updateLocalSet(
+                                              ex,
+                                              sIdx,
+                                              {
+                                                weight: setRow.weight + weightStep,
+                                              },
+                                              { stepKey: weightIncKey },
+                                            )
                                           }
                                         >
                                           <Plus size={13} />
@@ -1558,10 +1640,17 @@ export function GymView() {
                                           type="button"
                                           className="suite-stepper__btn"
                                           data-testid={`gym-set-reps-dec-${ex.id}-${setNum}`}
+                                          disabled={repsDecBusy}
+                                          aria-busy={repsDecBusy || undefined}
                                           onClick={() =>
-                                            updateLocalSet(ex, sIdx, {
-                                              reps: Math.max(1, setRow.reps - 1),
-                                            })
+                                            updateLocalSet(
+                                              ex,
+                                              sIdx,
+                                              {
+                                                reps: Math.max(1, setRow.reps - 1),
+                                              },
+                                              { stepKey: repsDecKey },
+                                            )
                                           }
                                         >
                                           <Minus size={13} />
@@ -1576,10 +1665,17 @@ export function GymView() {
                                           type="button"
                                           className="suite-stepper__btn"
                                           data-testid={`gym-set-reps-inc-${ex.id}-${setNum}`}
+                                          disabled={repsIncBusy}
+                                          aria-busy={repsIncBusy || undefined}
                                           onClick={() =>
-                                            updateLocalSet(ex, sIdx, {
-                                              reps: setRow.reps + 1,
-                                            })
+                                            updateLocalSet(
+                                              ex,
+                                              sIdx,
+                                              {
+                                                reps: setRow.reps + 1,
+                                              },
+                                              { stepKey: repsIncKey },
+                                            )
                                           }
                                         >
                                           <Plus size={13} />
