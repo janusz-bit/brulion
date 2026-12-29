@@ -31,6 +31,15 @@ void brulion_shell_set_a11y(GtkWidget *widget, const char *label, const char *de
             -1
         );
     }
+    if (GTK_IS_DROP_DOWN(widget)) {
+        for (GtkWidget *c = gtk_widget_get_first_child(widget);
+             c != NULL;
+             c = gtk_widget_get_next_sibling(c)) {
+            if (GTK_IS_TOGGLE_BUTTON(c)) {
+                brulion_shell_set_a11y(c, label, desc);
+            }
+        }
+    }
 }
 
 void brulion_shell_set_a11y_labelled_by(GtkWidget *widget, GtkWidget *label_widget) {
@@ -238,6 +247,9 @@ void brulion_shell_init_state(BrulionAppState *app) {
     app->draw_color_g = 0.48;
     app->draw_color_b = 0.40;
     app->draw_width = 3.0;
+    app->bases_sort_col = -1;
+    app->pdf_current_page = 1u;
+    app->pdf_current_dpi = 150u;
     app->seed_vault_on_activate = true;
 }
 
@@ -1142,6 +1154,9 @@ void brulion_views_clear_cached_data(BrulionAppState *app) {
     app->canvas_edge_count = 0u;
     app->canvas_board_count = 0u;
     app->canvas_active_path[0] = '\0';
+
+    brulion_views_clear_flashcards_cache(app);
+    brulion_views_clear_knowledge_wave1_caches(app);
 }
 
 void brulion_shell_clear_editor_buffer(BrulionAppState *app) {
@@ -4121,6 +4136,57 @@ void brulion_shell_shutdown(BrulionAppState *app) {
     app->sec_lock_note_btn = NULL;
     app->sec_unlock_note_btn = NULL;
     app->sec_note_status_label = NULL;
+    if (app->habits_refresh_idle_id != 0u) {
+        g_source_remove(app->habits_refresh_idle_id);
+        app->habits_refresh_idle_id = 0u;
+    }
+    if (app->bases_rebuild_idle_id != 0u) {
+        g_source_remove(app->bases_rebuild_idle_id);
+        app->bases_rebuild_idle_id = 0u;
+    }
+    app->flashcards_review_card = NULL;
+    app->flashcards_deck_label = NULL;
+    app->flashcards_question_label = NULL;
+    app->flashcards_answer_label = NULL;
+    app->flashcards_open_note_btn = NULL;
+    app->flashcards_flip_btn = NULL;
+    app->flashcards_rating_box = NULL;
+    for (size_t k = 0u; k < 4u; ++k) {
+        app->flashcards_rate_btns[k] = NULL;
+    }
+    app->flashcards_error_label = NULL;
+    app->habit_date_entry = NULL;
+    app->habits_error_label = NULL;
+    app->gym_exercise_entry = NULL;
+    app->gym_weight_entry = NULL;
+    app->gym_reps_entry = NULL;
+    app->gym_sets_entry = NULL;
+    app->gym_unit_combo = NULL;
+    app->gym_log_set_btn = NULL;
+    app->gym_plan_entry = NULL;
+    app->gym_plan_exercises_entry = NULL;
+    app->gym_start_plan_btn = NULL;
+    app->gym_error_label = NULL;
+    app->bases_filter_entry = NULL;
+    app->bases_sort_combo = NULL;
+    app->bases_sort_dir_btn = NULL;
+    app->bases_new_row_entry = NULL;
+    app->bases_add_row_btn = NULL;
+    app->bases_save_btn = NULL;
+    app->bases_table_grid = NULL;
+    app->bases_error_label = NULL;
+    app->bases_yaml_expander = NULL;
+    app->bases_yaml_view = NULL;
+    app->bases_yaml_buffer = NULL;
+    app->bases_yaml_save_btn = NULL;
+    app->pdf_prev_btn = NULL;
+    app->pdf_page_label = NULL;
+    app->pdf_next_btn = NULL;
+    app->pdf_zoom_combo = NULL;
+    app->pdf_render_btn = NULL;
+    app->pdf_status_label = NULL;
+    app->pdf_picture = NULL;
+    app->pdf_preview_scroll = NULL;
     if (app->active_quit_dialog != NULL) {
         gtk_window_destroy(app->active_quit_dialog);
         app->active_quit_dialog = NULL;

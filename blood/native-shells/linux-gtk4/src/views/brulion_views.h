@@ -51,6 +51,27 @@ void brulion_views_clear_cached_data(BrulionAppState *app);
 char *brulion_view_format_bytes(uint64_t bytes);
 char *brulion_view_extract_rpc_error(const char *json);
 
+/* Wave 1 helpers: safe vault-jail reads, FNV-1a hash, PDF PNG validation, Bases grid */
+bool brulion_view_read_vault_file_safe(
+    const char *vault_root,
+    const char *rel_path,
+    uint8_t **out_bytes,
+    size_t *out_len
+);
+void brulion_view_fnv1a64_hex(const uint8_t *data, size_t len, char out_hex[17]);
+bool brulion_pdf_validate_png_magic(const uint8_t *bytes, size_t len);
+GdkTexture *brulion_pdf_texture_from_png_bytes(const uint8_t *bytes, size_t len, GError **err);
+bool brulion_pdf_apply_render_response(
+    BrulionAppState *app,
+    uint32_t status,
+    const BrulionRpcResult *res
+);
+void brulion_pdf_clear_render(BrulionAppState *app);
+bool brulion_bases_load_file(BrulionAppState *app, const char *rel_path);
+void brulion_bases_rebuild_grid(BrulionAppState *app);
+void brulion_views_clear_flashcards_cache(BrulionAppState *app);
+void brulion_views_clear_knowledge_wave1_caches(BrulionAppState *app);
+
 /* Minimal leak-free C11 JSON DOM parser for structured Blood RPC responses */
 typedef enum BrulionJsonKind {
     BRULION_JSON_NULL = 0,

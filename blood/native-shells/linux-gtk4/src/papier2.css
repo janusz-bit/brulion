@@ -181,3 +181,40 @@ window.brulion-window.papier2 .brulion-settings-nav row:focus-visible,
 window.brulion-window.papier2 button:focus-visible {
   outline-color: @brulion_p2_focus;
 }
+
+window.brulion-window.papier2 .brulion-error-label {
+  color: @brulion_p2_danger;
+  background-color: alpha(@brulion_p2_danger, 0.10);
+  border-color: alpha(@brulion_p2_danger, 0.35);
+}
+
+window.brulion-window.papier2 .brulion-flashcard-question {
+  color: @brulion_p2_fg;
+}
+
+window.brulion-window.papier2 .brulion-flashcard-answer {
+  color: @brulion_p2_fg;
+  background-color: @brulion_p2_bg_pane;
+  border-color: @brulion_p2_border;
+}
+
+window.brulion-window.papier2 .brulion-habit-day-btn:checked {
+  background-color: alpha(@brulion_p2_success, 0.16);
+  color: @brulion_p2_success;
+  border-color: alpha(@brulion_p2_success, 0.40);
+}
+
+window.brulion-window.papier2 .brulion-base-grid {
+  background-color: @brulion_p2_bg_elevated;
+  border-color: @brulion_p2_border;
+}
+
+window.brulion-window.papier2 .brulion-base-header-btn {
+  color: @brulion_p2_fg_muted;
+}
+
+window.brulion-window.papier2 .brulion-pdf-surface {
+  background-color: @brulion_p2_bg_pane;
+  border-color: @brulion_p2_border;
+}
+

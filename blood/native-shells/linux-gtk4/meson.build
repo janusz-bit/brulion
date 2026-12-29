@@ -145,4 +145,24 @@ if gtk4_dep.found() and adw_dep.found()
     },
     timeout: 90,
   )
+
+  wave1_e2e_exe = executable(
+    'test_gtk4_wave1_e2e',
+    sources: ['tests/test_gtk4_wave1_e2e.c'],
+    include_directories: include_directories('src', 'src/views'),
+    link_with: [shell_lib, controller_lib],
+    dependencies: [gtk4_dep, adw_dep, brulion_blood_dep, math_dep, dl_dep],
+    override_options: ['warning_level=2'],
+  )
+
+  test(
+    'gtk4_wave1_e2e',
+    wave1_e2e_exe,
+    env: {
+      'G_DEBUG': 'fatal-criticals',
+      'GTK_A11Y': 'test',
+      'BRULION_GTK4_CSS_DIR': meson.current_source_dir() / 'src',
+    },
+    timeout: 90,
+  )
 endif
