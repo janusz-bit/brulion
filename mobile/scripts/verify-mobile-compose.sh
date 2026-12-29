@@ -12,13 +12,21 @@ export ANDROID_HOME="${ANDROID_HOME:-/opt/android-sdk}"
 
 mkdir -p "$JNI_BUILD"
 
-echo "==> 1. Building libbrulion_blood.so (pure Blood 217-RPC core)..."
-(
-  cd "$BLOOD_DIR"
-  blood build brulion_cabi --emit cdylib --opt=2 \
-    --emit-header "$JNI_BUILD/brulion_blood_ffi.h" \
-    -o "$JNI_BUILD/libbrulion_blood.so"
-)
+echo "==> 1. Locating or building libbrulion_blood.so (pure Blood 217-RPC core)..."
+if [[ -n "${BRULION_BLOOD_SO:-}" && -f "$BRULION_BLOOD_SO" ]]; then
+  echo "Using prebuilt $BRULION_BLOOD_SO"
+  cp "$BRULION_BLOOD_SO" "$JNI_BUILD/libbrulion_blood.so"
+elif [[ -f "/tmp/brulion-n3-host-blood/libbrulion_blood.so" ]]; then
+  echo "Using existing /tmp/brulion-n3-host-blood/libbrulion_blood.so"
+  cp "/tmp/brulion-n3-host-blood/libbrulion_blood.so" "$JNI_BUILD/libbrulion_blood.so"
+else
+  (
+    cd "$BLOOD_DIR"
+    blood build brulion_cabi --emit cdylib --opt=2 \
+      --emit-header "$JNI_BUILD/brulion_blood_ffi.h" \
+      -o "$JNI_BUILD/libbrulion_blood.so"
+  )
+fi
 
 echo "==> 2. Locating or building audited Rust libbrulion_platform_ffi.so..."
 if [[ -f "$JNI_BUILD/libbrulion_platform_ffi.so" ]]; then
