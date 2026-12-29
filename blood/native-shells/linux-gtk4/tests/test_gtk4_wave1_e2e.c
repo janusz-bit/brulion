@@ -627,17 +627,28 @@ int main(void) {
         W1CHECK(brulion_shell_navigate(app, "pdf"), "navigate to pdf view failed");
         pump_events();
 
-        /* No host executor attached -> MUST fail closed honestly */
+        /* Standalone (no host executor) MUST fail closed explaining missing brulion_session_host_effect;
+         * hybrid (audited Rust FFI attached) runs the real executor and must either render a valid
+         * visible PNG texture or fail closed with a non-empty honest error status. */
         (void)snprintf(app->pdf_active_path, sizeof(app->pdf_active_path), "%s", "attachments/sample.pdf");
+        const bool host_fx_available = brulion_gtk_controller_rust_host_effect_available(&app->ctrl);
         g_signal_emit_by_name(app->pdf_render_btn, "clicked");
         pump_events();
-        W1CHECK(gtk_picture_get_paintable(app->pdf_picture) == NULL,
-                "unattached host executor must never render a placeholder PDF image");
-        W1CHECK(!gtk_widget_get_visible(GTK_WIDGET(app->pdf_picture)),
-                "pdf_picture must stay hidden when host executor fails closed");
         const char *fail_msg = gtk_label_get_text(app->pdf_status_label);
-        W1CHECK(fail_msg != NULL && strstr(fail_msg, "brulion_session_host_effect") != NULL,
-                "PDF status label must honestly explain missing host executor");
+        if (!host_fx_available) {
+            W1CHECK(gtk_picture_get_paintable(app->pdf_picture) == NULL,
+                    "unattached host executor must never render a placeholder PDF image");
+            W1CHECK(!gtk_widget_get_visible(GTK_WIDGET(app->pdf_picture)),
+                    "pdf_picture must stay hidden when host executor fails closed");
+            W1CHECK(fail_msg != NULL && strstr(fail_msg, "brulion_session_host_effect") != NULL,
+                    "PDF status label must honestly explain missing host executor");
+        } else {
+            const bool rendered = gtk_picture_get_paintable(app->pdf_picture) != NULL;
+            W1CHECK(gtk_widget_get_visible(GTK_WIDGET(app->pdf_picture)) == rendered,
+                    "pdf_picture visibility must match whether a real PNG texture was rendered");
+            W1CHECK(fail_msg != NULL && fail_msg[0] != '\0',
+                    "hybrid PDF render must always report an honest status or error message");
+        }
 
         /* Non-PNG bytes returned with STATUS_OK -> MUST reject and clear image */
         BrulionRpcResult bad_res;
