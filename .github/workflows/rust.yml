@@ -46,26 +46,38 @@ jobs:
       # Keep rust/target small across 90+ workspace crates (avoids ENOSPC on ubuntu-24.04 runners).
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
+      # Link the ~900 test binaries with mold (installed below from the flake's nixpkgs).
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
     steps:
-      - name: Free runner disk space
-        working-directory: .
-        run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/share/swift
-          df -h /
-
       - uses: actions/checkout@v7
 
       - uses: DeterminateSystems/nix-installer-action@v23
 
-      - name: cargo-deny from the flake's nixpkgs
-        working-directory: .
-        run: |
-          path=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#cargo-deny)
-          echo "$path/bin" >> "$GITHUB_PATH"
+      - name: Free disk space and install CI tools in parallel
+        parallel:
+          - name: Free runner disk space
+            working-directory: .
+            run: |
+              sudo rm -rf /usr/share/dotnet &
+              sudo rm -rf /opt/ghc &
+              sudo rm -rf /usr/local/lib/android &
+              sudo rm -rf /opt/hostedtoolcache/CodeQL &
+              sudo rm -rf /usr/share/swift &
+              wait
+              df -h /
 
-      - name: Rust
-        working-directory: .
-        run: scripts/rust-setup.sh
+          - name: cargo-deny, cargo-nextest, and mold from the flake's nixpkgs
+            working-directory: .
+            run: |
+              paths=$(nix build --no-link --print-out-paths --inputs-from . \
+                nixpkgs#cargo-deny nixpkgs#cargo-nextest nixpkgs#mold-unwrapped)
+              for p in $paths; do
+                echo "$p/bin" >> "$GITHUB_PATH"
+              done
+
+          - name: Rust
+            working-directory: .
+            run: scripts/rust-setup.sh
 
       - name: Restore Cargo's cache
         id: restore
@@ -83,22 +95,29 @@ jobs:
         id: lock
         run: cargo metadata --format-version 1 --locked > /dev/null
 
-      - name: rustfmt
+      - name: rustfmt and clippy
         if: ${{ !cancelled() }}
-        run: cargo fmt --all --check
+        parallel:
+          - name: rustfmt
+            run: cargo fmt --all --check
 
-      - name: clippy
-        if: ${{ !cancelled() }}
-        # --keep-going: every crate that compiles is linted, so one run reports every crate's
-        # findings instead of stopping at the first crate that fails.
-        run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
+          - name: clippy
+            # --keep-going: every crate that compiles is linted, so one run reports every crate's
+            # findings instead of stopping at the first crate that fails.
+            run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
 
       # A test that hangs fails the step after 30 minutes instead of holding the runner for the
-      # job's 75 (cargo test names a test running over 60 s in the log).
-      - name: Tests
+      # job's 75. cargo-nextest schedules tests across all ~900 binaries on every core.
+      - name: Tests (nextest)
         if: ${{ !cancelled() }}
         timeout-minutes: 30
-        run: cargo test --workspace --no-fail-fast
+        run: cargo nextest run --workspace --no-fail-fast
+
+      # cargo-nextest does not execute rustdoc tests, so run them separately right after.
+      - name: Doc-tests
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: cargo test --workspace --doc --no-fail-fast
 
       # The frontend's RPC types and language-neutral native-UI contracts are generated from Rust
       # types (docs/TAURI.md, docs/NATIVE-UI.md): regenerating must leave committed files unchanged.
