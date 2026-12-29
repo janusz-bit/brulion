@@ -496,7 +496,12 @@ static void on_activate(AdwApplication *adw_app, gpointer user_data) {
     brulion_graph_reset_view(app);
     double *gxs = (double *)calloc(app->graph_node_count, sizeof(double));
     double *gys = (double *)calloc(app->graph_node_count, sizeof(double));
-    brulion_graph_compute_layout(app->graph_node_count, 260.0, 130.0, 95.0, gxs, gys);
+    int gw = app->graph_area != NULL ? gtk_widget_get_width(GTK_WIDGET(app->graph_area)) : 520;
+    int gh = app->graph_area != NULL ? gtk_widget_get_height(GTK_WIDGET(app->graph_area)) : 260;
+    if (gw <= 0) gw = 520;
+    if (gh <= 0) gh = 260;
+    double grad = (double)((gw < gh ? gw : gh) > 200 ? (gw < gh ? gw : gh) / 3 : 80);
+    brulion_graph_compute_layout(app->graph_node_count, (double)gw * 0.5, (double)gh * 0.5, grad, gxs, gys);
     const BrulionGraphNode *ghit = brulion_graph_hit_test_select(app, gxs[0], gys[0]);
     free(gxs);
     free(gys);
