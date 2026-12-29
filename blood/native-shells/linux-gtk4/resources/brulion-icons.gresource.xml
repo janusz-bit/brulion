@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/io/github/januszbit/brulion/icons">
+    <file>scalable/actions/alarm-symbolic.svg</file>
+    <file>scalable/actions/application-pdf-symbolic.svg</file>
+    <file>scalable/actions/application-x-addon-symbolic.svg</file>
+    <file>scalable/actions/applications-engineering-symbolic.svg</file>
+    <file>scalable/actions/applications-graphics-symbolic.svg</file>
+    <file>scalable/actions/audio-x-generic-symbolic.svg</file>
+    <file>scalable/actions/avatar-default-symbolic.svg</file>
+    <file>scalable/actions/camera-photo-symbolic.svg</file>
+    <file>scalable/actions/channel-secure-symbolic.svg</file>
+    <file>scalable/actions/checkbox-checked-symbolic.svg</file>
+    <file>scalable/actions/dialog-information-symbolic.svg</file>
+    <file>scalable/actions/document-edit-symbolic.svg</file>
+    <file>scalable/actions/document-save-as-symbolic.svg</file>
+    <file>scalable/actions/drive-harddisk-symbolic.svg</file>
+    <file>scalable/actions/emblem-synchronizing-symbolic.svg</file>
+    <file>scalable/actions/emblem-system-symbolic.svg</file>
+    <file>scalable/actions/folder-documents-symbolic.svg</file>
+    <file>scalable/actions/folder-open-symbolic.svg</file>
+    <file>scalable/actions/globe-symbolic.svg</file>
+    <file>scalable/actions/help-about-symbolic.svg</file>
+    <file>scalable/actions/input-tablet-symbolic.svg</file>
+    <file>scalable/actions/mail-attachment-symbolic.svg</file>
+    <file>scalable/actions/media-playback-start-symbolic.svg</file>
+    <file>scalable/actions/network-server-symbolic.svg</file>
+    <file>scalable/actions/network-workgroup-symbolic.svg</file>
+    <file>scalable/actions/office-calendar-symbolic.svg</file>
+    <file>scalable/actions/phone-symbolic.svg</file>
+    <file>scalable/actions/preferences-desktop-appearance-symbolic.svg</file>
+    <file>scalable/actions/preferences-desktop-keyboard-shortcuts-symbolic.svg</file>
+    <file>scalable/actions/preferences-desktop-locale-symbolic.svg</file>
+    <file>scalable/actions/preferences-system-symbolic.svg</file>
+    <file>scalable/actions/sidebar-show-right-symbolic.svg</file>
+    <file>scalable/actions/starred-symbolic.svg</file>
+    <file>scalable/actions/system-run-symbolic.svg</file>
+    <file>scalable/actions/system-search-symbolic.svg</file>
+    <file>scalable/actions/tag-symbolic.svg</file>
+    <file>scalable/actions/utilities-system-monitor-symbolic.svg</file>
+    <file>scalable/actions/utilities-terminal-symbolic.svg</file>
+    <file>scalable/actions/view-app-grid-symbolic.svg</file>
+    <file>scalable/actions/view-fullscreen-symbolic.svg</file>
+    <file>scalable/actions/view-grid-symbolic.svg</file>
+    <file>scalable/actions/view-list-symbolic.svg</file>
+    <file>scalable/actions/view-more-symbolic.svg</file>
+    <file>scalable/actions/view-paged-symbolic.svg</file>
+    <file>scalable/actions/weather-clear-night-symbolic.svg</file>
+    <file>scalable/actions/web-browser-symbolic.svg</file>
+    <file>scalable/actions/x-office-calendar-symbolic.svg</file>
+  </gresource>
+</gresources>
