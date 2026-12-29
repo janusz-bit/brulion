@@ -350,6 +350,25 @@
   --brulion-press-scale: 1;
 }
 
+/* Opt-in UI flow test-harness motion suppression (docs/UI-FLOW-SPEC.md §4.1).
+   Inactive unless explicitly enabled by the test harness via `data-flow-no-motion="true"`. */
+:root[data-flow-no-motion='true'] {
+  --brulion-duration-instant: 0ms;
+  --brulion-duration-fast: 0ms;
+  --brulion-duration: 0ms;
+  --brulion-duration-slow: 0ms;
+  --brulion-press-scale: 1;
+}
+
+:root[data-flow-no-motion='true'],
+:root[data-flow-no-motion='true'] *,
+:root[data-flow-no-motion='true'] *::before,
+:root[data-flow-no-motion='true'] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
 /* Surface variant presets & miniature previews (matching brulion-app-ui/src/palette.rs) */
 [data-surface-preview='papier2'] {
   --brulion-bg: #fbfcfd;

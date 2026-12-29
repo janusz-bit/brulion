@@ -23,8 +23,10 @@ import './styles/components.css';
 import { initPwaRuntime, initWebRuntime, installWasmAutoBoot, isTauriRuntime } from '@/rpc';
 import { hasWebKitGtkOverlayScrollbars, installCoveredScrollbars } from '@/shell/coveredScrollbars';
 import { revealDesktopWindowAfterFirstPaint } from '@/shell/desktopFirstPaint';
+import { prepareFlowHarnessBoot, readFlowHarnessBootConfig } from '@/shell/flowHarness';
 import { installJsErrorLog } from '@/shell/jsErrorLog';
 import { installNativeAppFeel } from '@/shell/nativeFeel';
+import { finalizeFlowHarnessBoot } from '@/store/appStore';
 import { hydrateCachedStartupTheme } from '@/styles/theme';
 import { startApp } from './boot';
 
@@ -33,6 +35,11 @@ installJsErrorLog();
 installNativeAppFeel();
 if (hasWebKitGtkOverlayScrollbars()) installCoveredScrollbars();
 hydrateCachedStartupTheme();
+
+const flowHarnessConfig = readFlowHarnessBootConfig();
+if (flowHarnessConfig) {
+  prepareFlowHarnessBoot(flowHarnessConfig);
+}
 
 const rootEl = document.getElementById('root');
 if (!rootEl) {
@@ -43,12 +50,24 @@ if (import.meta.env.VITE_ENABLE_WASM_AUTOBOOT === 'true') {
   installWasmAutoBoot();
 }
 
-if (!isTauriRuntime()) {
+if (!isTauriRuntime() && !flowHarnessConfig) {
   initPwaRuntime();
 }
 
 const requireWasm = import.meta.env.VITE_ENABLE_WASM_AUTOBOOT === 'true' && !isTauriRuntime();
 
 // The boot frame paints at once in the active theme; the app replaces it when the runtime is up.
-void startApp(rootEl, { initRuntime: () => initWebRuntime({ requireWasm }) });
+void startApp(rootEl, {
+  initRuntime: async () => {
+    const runtime = await initWebRuntime(
+      flowHarnessConfig
+        ? { requireWasm, persistence: { harnessBypass: true }, tabs: null }
+        : { requireWasm },
+    );
+    if (flowHarnessConfig) {
+      finalizeFlowHarnessBoot(flowHarnessConfig);
+    }
+    return runtime;
+  },
+});
 void revealDesktopWindowAfterFirstPaint();

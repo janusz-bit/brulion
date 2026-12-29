@@ -32,5 +32,6 @@ afterEach(() => {
   document.documentElement.dataset.theme = 'dark';
   document.documentElement.removeAttribute('data-outline-style');
   document.documentElement.removeAttribute('data-reduce-motion');
+  document.documentElement.removeAttribute('data-flow-no-motion');
   stopFocusTracking();
 });

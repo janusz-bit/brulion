@@ -1,11 +1,30 @@
 import { invoke } from '@tauri-apps/api/core';
 import { create } from 'zustand';
 import type { ToastItem } from '@/components';
-import { normalizePolishCountdown, translate, translatePlural } from '@/i18n';
+import { loadLanguage, normalizePolishCountdown, translate, translatePlural } from '@/i18n';
 import { caldavSyncResultText } from '@/i18n/caldavSyncText';
 import { createNewPage as createNewPageRpc } from '@/rpc/createNewPage';
 import { createAnswerOrder, createLatestWins, type LatestTicket } from '@/utils/latestWins';
-import { releaseCaptureDrafts } from '@/shell/captureDraft';
+import { forgetCaptureDrafts, releaseCaptureDrafts } from '@/shell/captureDraft';
+import {
+  assertFlowHarnessActive,
+  getFixedDateMirror,
+  installFlowHarnessHandle,
+  isFlowHarnessActive,
+  isFlowMotionSuppressed,
+  parseAndValidateFlowSnapshot,
+  setFlowFixedClock,
+  setFlowHarnessActive,
+  setFlowMotionSuppressed,
+  teardownFlowHarnessRuntime,
+  validateFixedClockInputs,
+  type FlowHarnessBootConfig,
+  type FlowHarnessHandle,
+  type FlowResetOptions,
+  type FlowResetResult,
+} from '@/shell/flowHarness';
+import { getJsErrorSnapshot, resetJsErrorLog } from '@/shell/jsErrorLog';
+import { getQaCoverageSnapshot, resetQaCoverage } from '@/shell/qaCoverage';
 import { localTodayIso } from '@/shell/localDay';
 import { findVaultAttachment } from '@/shell/assetUrls';
 import { sentIsSaved } from '@/shell/androidRetire';
@@ -91,6 +110,7 @@ import {
   caldavRsvpEvent,
   caldavSyncNow,
   caldavUpdateEvent,
+  cancelActiveWasmPersistenceSaves,
   DEFAULT_AI_CONFIG,
   DEFAULT_CALDAV_CONFIG,
   DEFAULT_DESKTOP_SETTINGS,
@@ -104,7 +124,9 @@ import {
   extVmList,
   extVmRunCommand,
   fetchAndroidCaldavAlarms,
+  getActiveVaultAssetUrls,
   getAiConfig,
+  getGlobalWasmBridge,
   getSyncConfig,
   initWebRuntime,
   ioListCapabilities,
@@ -123,6 +145,8 @@ import {
   runNativeSync,
   scheduleAndroidReminders,
   scheduleList,
+  setWasmFixedClock,
+  setWasmPersistenceHarnessBypass,
   subscribeAcpEvents,
   subscribeAiStream,
   subscribeAndroidActivation,
@@ -1278,6 +1302,12 @@ export interface AppState {
    * show the notebook before it: `AppShell` makes both anew.
    */
   openedBehindLock: number;
+  /**
+   * Monotonic counter incremented exclusively by opt-in harness `resetForFlow()` so `App`
+   * cleanly remounts `AppShell` between flows without reloading the browser page. Always `0` in
+   * normal production sessions.
+   */
+  flowResetEpoch: number;
 
   // Navigation & tabs
   activeDestination: DestinationKind;
@@ -1521,6 +1551,13 @@ export interface AppState {
 
   // Actions
   bootstrap: (client?: BrulionClient) => Promise<void>;
+  /**
+   * Opt-in UI flow test harness reset (`docs/UI-FLOW-SPEC.md` §4.1): cancels pending WASM
+   * persistence saves, clears all transient Zustand state/drafts/timers/guards/probes, imports
+   * `snapshotJson` in place via `bridge.importSnapshot`, and cleanly re-hydrates the store while
+   * keeping the mounted WASM client alive. Refuses with an explicit error outside harness mode.
+   */
+  resetForFlow: (snapshotJson: string, opts?: FlowResetOptions) => Promise<FlowResetResult>;
   dispose: () => void;
   navigate: (
     target: NavigateTarget,
@@ -5175,6 +5212,31 @@ async function refreshLocalizedData(
   }
 }
 
+let flowResetInFlight = false;
+let flowResetSuppressingEvents = false;
+
+const FLOW_TRANSIENT_STORAGE_KEYS = [
+  BORDERLESS_SHEET_STORAGE_KEY,
+  RESTRICTED_MODE_STORAGE_KEY,
+  UI_ZOOM_STORAGE_KEY,
+  'brulion.fontUi',
+  'brulion.fontReading',
+  'brulion.fontMono',
+] as const;
+
+function clearFlowTransientLocalStorage(): void {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
+    return;
+  }
+  try {
+    for (const key of FLOW_TRANSIENT_STORAGE_KEYS) {
+      window.localStorage.removeItem(key);
+    }
+  } catch (err) {
+    console.warn('[brulion-flow-harness] failed to clear transient localStorage keys:', err);
+  }
+}
+
 const INITIAL_DATA_STATE = {
   windowTie: 'leads' as WindowTie,
   notebookIsAway: false,
@@ -5215,6 +5277,7 @@ const INITIAL_DATA_STATE = {
   previousVaultPath: null as string | null,
   widgetRevision: 0,
   openedBehindLock: 0,
+  flowResetEpoch: 0,
 
   activeDestination: 'journal' as DestinationKind,
   activePageId: null as string | null,
@@ -5572,6 +5635,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       const handleEvent = (event: ShellEvent) => {
+        if (flowResetSuppressingEvents) return;
         if (!isAboutThisWindow(get, set, event)) return;
         switch (event.type) {
           case 'theme.changed': {
@@ -6208,6 +6272,184 @@ export const useAppStore = create<AppState>((set, get) => ({
         loading: false,
         error: failure.message,
       });
+    }
+  },
+
+  resetForFlow: async (snapshotJson, opts) => {
+    const tTotalStart = performance.now();
+    assertFlowHarnessActive('resetForFlow');
+    if (flowResetInFlight) {
+      throw new Error('resetForFlow is already in progress');
+    }
+
+    const currentClient = get().client;
+    if (!currentClient) {
+      throw new Error('resetForFlow requires an active mounted BrulionClient');
+    }
+    if (currentClient.transportKind !== 'wasm') {
+      throw new Error(
+        `resetForFlow requires a brulion-wasm transport (active: '${currentClient.transportKind}')`,
+      );
+    }
+    const bridge = opts?.bridge ?? getGlobalWasmBridge();
+    if (!bridge) {
+      throw new Error('resetForFlow requires an initialized brulion-wasm bridge');
+    }
+    if (typeof bridge.importSnapshot !== 'function') {
+      throw new Error('brulion-wasm bridge does not support importSnapshot');
+    }
+
+    const parsedHeader = parseAndValidateFlowSnapshot(snapshotJson);
+    const hasClockOption = opts?.clockUtcMs !== undefined;
+    if (hasClockOption) {
+      validateFixedClockInputs(opts.clockUtcMs ?? null, opts.timeZone ?? null);
+      if (typeof bridge.setFixedClock !== 'function') {
+        throw new Error('brulion-wasm bridge does not support setFixedClock');
+      }
+    }
+
+    flowResetInFlight = true;
+    const prevClock = getFixedDateMirror();
+    let clockUpdated = false;
+    try {
+      setWasmPersistenceHarnessBypass(true);
+      await cancelActiveWasmPersistenceSaves();
+
+      if (hasClockOption) {
+        setFlowFixedClock(opts.clockUtcMs ?? null, opts.timeZone ?? null, bridge);
+        clockUpdated = true;
+      }
+
+      const tImportStart = performance.now();
+      flowResetSuppressingEvents = true;
+      try {
+        bridge.importSnapshot(snapshotJson);
+      } catch (importErr) {
+        if (clockUpdated) {
+          if (prevClock) {
+            setFlowFixedClock(prevClock.utcMs, prevClock.timeZone, bridge);
+          } else {
+            setFlowFixedClock(null, null, bridge);
+          }
+        }
+        throw importErr;
+      } finally {
+        flowResetSuppressingEvents = false;
+      }
+      const backendResetMs = performance.now() - tImportStart;
+
+      if (opts?.suppressMotion !== undefined) {
+        setFlowMotionSuppressed(opts.suppressMotion);
+      }
+
+      if (parsedHeader.language) {
+        await loadLanguage(parsedHeader.language);
+      }
+
+      const {
+        unsubscribe,
+        nativeCleanup,
+        windowTie: currentWindowTie,
+        vaultPath: prevVaultPath,
+        flowResetEpoch: prevFlowResetEpoch,
+        encryptionLockRevision: prevEncryptionLockRevision,
+      } = get();
+
+      unsubscribe?.();
+      nativeCleanup?.();
+
+      bootstrapGuard.invalidate();
+      navGuard.invalidate();
+      drawingOpenGuard.invalidate();
+      calendarLoadGuard.invalidate();
+      androidReminderSyncGuard.invalidate();
+      canvasLoadGuard.invalidate();
+      canvasSaveGuard.invalidate();
+      canvasFollowGuard.invalidate();
+      calendarPickGuard.invalidate();
+      tasksLoadGuard.invalidate();
+      searchGuard.invalidate();
+      attachmentsLoadGuard.invalidate();
+      aiConfigLoadGuard.invalidate();
+      macrosGuard.invalidate();
+      conflictsGuard.invalidate();
+      extensionsGuard.invalidate();
+      contributionsGuard.invalidate();
+      extTimersGuard.invalidate();
+      agentsListOrder.begin().take();
+
+      lockOrder.asked += 1;
+      Object.assign(lockOrder, {
+        status: lockOrder.asked,
+        keys: lockOrder.asked,
+        unlocked: lockOrder.asked,
+        opened: lockOrder.asked,
+      });
+      textLocks.notes.clear();
+      textLocks.every = lockOrder.asked;
+
+      luauFollowed = { key: '', ran: false };
+      docsVaultTransitionInFlight = false;
+      cleanupActiveAcpThreadStream();
+      resetCoreRefreshCoordination();
+      clearAllToastTimers();
+      cancelScrollToFragment();
+      recentToastSignatures.clear();
+      if (prevVaultPath) {
+        forgetCaptureDrafts(prevVaultPath);
+      }
+      if (parsedHeader.vaultPath && parsedHeader.vaultPath !== prevVaultPath) {
+        forgetCaptureDrafts(parsedHeader.vaultPath);
+      }
+      forgetSecretSessionDrafts();
+      clearAllSessionDrafts();
+      useUnsavedSources.getState().answer(true);
+      getActiveVaultAssetUrls()?.clear();
+      suspendedDrawingBoard = null;
+      encryptedTextUsedAt = null;
+      listsBehindLock = null;
+      isJournalBehindLock = false;
+      refusedByLock.clear();
+      answeredThreadIds.clear();
+      deletedHere.clear();
+      unreadAppLockToast = '';
+      lastNavigateEvent = { count: 0, target: '' };
+
+      clearFlowTransientLocalStorage();
+      syncBorderlessSheetAttribute(true);
+      applyUiZoom(1);
+
+      set({
+        ...INITIAL_DATA_STATE,
+        windowTie: currentWindowTie,
+        client: currentClient,
+        borderlessSheet: true,
+        restrictedMode: false,
+        uiZoom: 1,
+        flowResetEpoch: prevFlowResetEpoch + 1,
+        encryptionLockRevision: prevEncryptionLockRevision + 1,
+      });
+
+      resetJsErrorLog();
+      resetQaCoverage();
+
+      await get().bootstrap(currentClient);
+      await loadLanguage(get().language);
+
+      const settled = get();
+      if (settled.error) {
+        throw new Error(`resetForFlow bootstrap failed: ${settled.error}`);
+      }
+      return {
+        ok: true,
+        vaultPath: settled.vaultPath,
+        language: settled.language,
+        dark: settled.dark,
+        backendResetMs,
+        totalResetMs: performance.now() - tTotalStart,
+      };
+    } finally {
+      flowResetInFlight = false;
     }
   },
 
@@ -12995,3 +13237,66 @@ useAppStore.subscribe((now, before) => {
   isCoreBehindCanvas = false;
   void now.refreshCoreData();
 });
+
+/**
+ * Installs the frozen opt-in `window.__BRULION_FLOW_HARNESS__` controller bound to `useAppStore`.
+ * Never called on default/production browser boot.
+ */
+export function installStoreFlowHarness(config?: FlowHarnessBootConfig): FlowHarnessHandle {
+  setFlowHarnessActive(true);
+  setWasmPersistenceHarnessBypass(true);
+  if (config?.motionSuppressed !== undefined) {
+    setFlowMotionSuppressed(config.motionSuppressed);
+  }
+
+  return installFlowHarnessHandle({
+    version: 1,
+    isActive: () => isFlowHarnessActive(),
+    resetForFlow: (snapshotJson, opts) => useAppStore.getState().resetForFlow(snapshotJson, opts),
+    setFixedClock: (utcMs, timeZone = null) => setFlowFixedClock(utcMs, timeZone),
+    getFixedClock: () => getFixedDateMirror(),
+    setMotionSuppressed: (suppressed) => setFlowMotionSuppressed(suppressed),
+    isMotionSuppressed: () => isFlowMotionSuppressed(),
+    exportSnapshot: () => {
+      assertFlowHarnessActive('exportSnapshot');
+      const bridge = getGlobalWasmBridge();
+      if (!bridge || typeof bridge.exportSnapshot !== 'function') {
+        throw new Error('brulion-wasm bridge does not support exportSnapshot');
+      }
+      return bridge.exportSnapshot();
+    },
+    getStateSummary: () => {
+      const s = useAppStore.getState();
+      return {
+        ready: s.ready,
+        vaultPath: s.vaultPath,
+        language: s.language,
+        dark: s.dark,
+        activeDestination: s.activeDestination,
+        activePageId: s.activePageId,
+        tabsCount: s.tabs.length,
+        toastsCount: s.toasts.length,
+        activeTimersCount: s.activeTimers.length,
+        jsErrorsCount: getJsErrorSnapshot().count,
+        qaCoverageDestinations: getQaCoverageSnapshot().destinations.length,
+        flowResetEpoch: s.flowResetEpoch,
+      };
+    },
+    dispose: () => {
+      teardownFlowHarnessRuntime();
+    },
+  });
+}
+
+/**
+ * Post-runtime harness hook called from `main.tsx` ONLY when opt-in flow harness boot was
+ * explicitly requested. Synchronizes any pre-boot fixed clock onto the initialized WASM bridge
+ * before `App` runs its initial `bootstrap`, then registers `window.__BRULION_FLOW_HARNESS__`.
+ */
+export function finalizeFlowHarnessBoot(config: FlowHarnessBootConfig): FlowHarnessHandle {
+  if (typeof config.fixedClockUtcMs === 'number') {
+    setWasmFixedClock(config.fixedClockUtcMs, config.fixedClockTimeZone ?? null);
+  }
+  return installStoreFlowHarness(config);
+}
+
