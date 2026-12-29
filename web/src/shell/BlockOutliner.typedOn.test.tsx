@@ -1158,3 +1158,121 @@ describe('a click back into the block an arrow key leaves', () => {
     expect(toasts()).toEqual([]);
   });
 });
+
+describe('a click back into the block an Enter leaves', () => {
+  it('keeps text typed after clicking back behind "r" in the original block', async () => {
+    const { shell } = await openOutliner(['raz']);
+    const field = openBlock(0);
+    press('Enter');
+    field.setSelectionRange(1, 1);
+    fireEvent.click(field);
+    type('X');
+    await shell.settle();
+    expect(shown()).toBe('rX|az');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['rXaz', '']);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('keeps text typed before the click in the new block and text after the click in the original', async () => {
+    const { shell } = await openOutliner(['raz']);
+    const field = openBlock(0);
+    press('Enter');
+    type('druga');
+    field.setSelectionRange(1, 1);
+    fireEvent.click(field);
+    type('X');
+    await shell.settle();
+    expect(shown()).toBe('rX|az');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['rXaz', 'druga']);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('keeps text typed after clicking back when Enter was typed with the block text still unsaved', async () => {
+    const { shell } = await openOutliner(['ra']);
+    const field = openBlock(0);
+    type('z');
+    press('Enter');
+    field.setSelectionRange(1, 1);
+    fireEvent.click(field);
+    type('X');
+    await shell.settle();
+    expect(shown()).toBe('rX|az');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['rXaz', '']);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('keeps text typed after clicking back when Enter waited for a Tab before it', async () => {
+    const { shell } = await openOutliner(['ala', 'raz']);
+    const field = openBlock(1);
+    press('Tab');
+    press('Enter');
+    field.setSelectionRange(1, 1);
+    fireEvent.click(field);
+    type('X');
+    await shell.settle();
+    expect(shown()).toBe('rX|az');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala', '  rXaz', '  ']);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('keeps text typed after clicking back when Enter splits in the middle of the block', async () => {
+    const { shell } = await openOutliner(['raz dwa']);
+    const field = openBlock(0, 3);
+    press('Enter');
+    field.setSelectionRange(1, 1);
+    fireEvent.click(field);
+    type('X');
+    await shell.settle();
+    expect(shown()).toBe('rX|az');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['rXaz', ' dwa']);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('still places typed text in the new block when Enter is not followed by a click back', async () => {
+    const { shell } = await openOutliner(['raz']);
+    openBlock(0);
+    press('Enter');
+    type('X');
+    await shell.settle();
+    expect(shown()).toBe('X|');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['raz', 'X']);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('keeps the caret behind "r" when clicking back before a delayed split resolves without typing yet', async () => {
+    const { shell } = await openOutliner(['raz']);
+    const field = openBlock(0);
+    press('Enter');
+    field.setSelectionRange(1, 1);
+    fireEvent.click(field);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    await shell.settle();
+    expect(shown()).toBe('r|az');
+    type('X');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['rXaz', '']);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('keeps text typed after clicking back when Enter is pressed at the start of a non-empty block', async () => {
+    const { shell } = await openOutliner(['raz']);
+    const field = openBlock(0, 0);
+    press('Enter');
+    field.setSelectionRange(1, 1);
+    fireEvent.click(field);
+    type('X');
+    await shell.settle();
+    expect(shown()).toBe('rX|az');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['', 'rXaz']);
+    expect(toasts()).toEqual([]);
+  });
+});
