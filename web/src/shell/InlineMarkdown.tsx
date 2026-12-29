@@ -48,7 +48,7 @@ import {
   type ParsedFileLink,
   type VaultPageRefLike,
 } from './markdownLinks';
-import { isPrivateHost, parseWebPictureUrl } from './webPictures';
+import { isPrivateHost, parseWebPictureUrl, remoteMediaDisplayName } from './webPictures';
 import { XPostEmbedCard } from './XPostEmbedCard';
 import { parseXEmbedFallback } from './xEmbedFallback';
 import { YouTubeEmbedCard } from './YouTubeEmbedCard';
@@ -961,8 +961,8 @@ function renderEmbedElement(
   const fragPart = hashIdx >= 0 ? rawTarget.slice(hashIdx + 1).trim() : '';
   const dims = parseEmbedDimensions(rawDisplay);
   const alt = dims.alt || filePart.split('/').pop() || rawTarget;
-  const resolvedUrl =
-    isSafeExternalUrl(filePart) ? filePart : ctx.resolveAssetUrl?.(filePart) ?? null;
+  const webTargetUrl = parseWebPictureUrl(filePart);
+  const hasOtherScheme = !webTargetUrl && /^[a-z][a-z0-9+.-]*:/i.test(filePart);
   const embedIdx = ctx.embedCounter.count;
   ctx.embedCounter.count += 1;
   const rawToken = `![[${rawInner}]]`;
@@ -1050,32 +1050,49 @@ function renderEmbedElement(
     );
   }
 
-  // A sound or a video by the file's name; a `.webm` is a video (`embeddedMediaKind` has the rule).
-  const mediaKind = embeddedMediaKind(filePart);
+  // A sound or a video by the file's name (or pathname for http(s) URLs so `?token=…` does not
+  // hide the extension); a `.webm` is a video (`embeddedMediaKind` has the rule).
+  const mediaTarget = webTargetUrl ? webTargetUrl.pathname : filePart;
+  const mediaKind = embeddedMediaKind(mediaTarget);
 
-  if (mediaKind === 'audio' && resolvedUrl) {
+  if (mediaKind && hasOtherScheme) {
+    return (
+      <span key={key} className="ofm-embed ofm-embed--placeholder">
+        {dims.alt || filePart}
+      </span>
+    );
+  }
+
+  const mediaUrl = webTargetUrl
+    ? filePart
+    : hasOtherScheme
+      ? null
+      : (ctx.resolveAssetUrl?.(filePart) ?? null);
+  const mediaName = webTargetUrl ? remoteMediaDisplayName(webTargetUrl, dims.alt) : alt;
+
+  if (mediaKind === 'audio' && mediaUrl) {
     return (
       <span key={key} className="ofm-embed ofm-embed--audio" data-testid="ofm-embed-audio">
         <MediaEmbedTile
           index={embedIdx}
           kind="audio"
-          src={fragPart ? `${resolvedUrl}#${fragPart}` : resolvedUrl}
-          name={alt}
+          src={fragPart ? `${mediaUrl}#${fragPart}` : mediaUrl}
+          name={mediaName}
           transcript={ctx.mediaTranscript}
         />
       </span>
     );
   }
 
-  if (mediaKind === 'video' && resolvedUrl) {
+  if (mediaKind === 'video' && mediaUrl) {
     return (
       <span key={key} className="ofm-embed ofm-embed--video" data-testid="ofm-embed-video">
         <MediaEmbedTile
           index={embedIdx}
           kind="video"
-          soundWithoutPicture={mayBeSoundOnly(filePart)}
-          src={fragPart ? `${resolvedUrl}#${fragPart}` : resolvedUrl}
-          name={alt}
+          soundWithoutPicture={mayBeSoundOnly(mediaTarget)}
+          src={fragPart ? `${mediaUrl}#${fragPart}` : mediaUrl}
+          name={mediaName}
           transcript={ctx.mediaTranscript}
         />
       </span>
@@ -1381,23 +1398,45 @@ function parseInlineNodes(
           if (webUrl) {
             const embedIdx = ctx.embedCounter.count;
             ctx.embedCounter.count += 1;
-            nodes.push(
-              <span key={key} className="ofm-embed ofm-embed--image" data-testid="ofm-md-image">
-                <WebImageGate
-                  index={embedIdx}
-                  src={rawSrc}
-                  host={webUrl.host}
-                  hostname={webUrl.hostname}
-                  alt={dims.alt}
-                  width={dims.width}
-                  height={dims.height}
-                  onOpenLightbox={ctx.onOpenImage}
-                  onResizeWidth={
-                    ctx.onResizeImage ? (w) => ctx.onResizeImage?.(token, w) : undefined
-                  }
-                />
-              </span>,
-            );
+            const webMediaKind = embeddedMediaKind(webUrl.pathname);
+            if (webMediaKind) {
+              nodes.push(
+                <span
+                  key={key}
+                  className={`ofm-embed ofm-embed--${webMediaKind}`}
+                  data-testid={`ofm-md-${webMediaKind}`}
+                >
+                  <MediaEmbedTile
+                    index={embedIdx}
+                    kind={webMediaKind}
+                    soundWithoutPicture={
+                      webMediaKind === 'video' && mayBeSoundOnly(webUrl.pathname)
+                    }
+                    src={rawSrc}
+                    name={remoteMediaDisplayName(webUrl, dims.alt)}
+                    transcript={ctx.mediaTranscript}
+                  />
+                </span>,
+              );
+            } else {
+              nodes.push(
+                <span key={key} className="ofm-embed ofm-embed--image" data-testid="ofm-md-image">
+                  <WebImageGate
+                    index={embedIdx}
+                    src={rawSrc}
+                    host={webUrl.host}
+                    hostname={webUrl.hostname}
+                    alt={dims.alt}
+                    width={dims.width}
+                    height={dims.height}
+                    onOpenLightbox={ctx.onOpenImage}
+                    onResizeWidth={
+                      ctx.onResizeImage ? (w) => ctx.onResizeImage?.(token, w) : undefined
+                    }
+                  />
+                </span>,
+              );
+            }
           } else {
             const src = !/^[a-z][a-z0-9+.-]*:/i.test(rawSrc)
               ? (ctx.resolveAssetUrl?.(rawSrc) ?? null)

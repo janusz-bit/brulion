@@ -12,6 +12,7 @@ import {
 } from '@/rpc';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
 import { canPlayEmbeddedMedia } from '@/shell/MediaEmbedTiles';
+import { isPrivateHost, parseWebPictureUrl } from '@/shell/webPictures';
 import { useAppStore } from '@/store/appStore';
 
 /** How long one frame of the start ↔ end preview stays, in ms. */
@@ -125,7 +126,10 @@ export function ExerciseMedia({
   const attachments = useAppStore((s) => s.attachments);
   const webPicturesShown = useAppStore((s) => s.settings?.webPicturesShown === true);
   const [webConsent, setWebConsent] = useState(false);
+  const [allowedPrivateUrls, setAllowedPrivateUrls] = useState<Set<string>>(() => new Set());
   const webAllowed = webPicturesShown || webConsent;
+  const isNoteImageAllowed = (url: string, privateHost: boolean) =>
+    privateHost ? allowedPrivateUrls.has(url) : webAllowed;
 
   const frames = useMemo(
     () =>
@@ -194,17 +198,44 @@ export function ExerciseMedia({
   const noteItems = useMemo(
     () =>
       media.flatMap((item) => {
-        if (item.missing) return [{ item, url: null as string | null }];
-        if (item.remote) return [{ item, url: safeHttpsUrl(item.src) }];
+        if (item.missing) {
+          return [{ item, url: null as string | null, privateHost: false, host: '' }];
+        }
+        if (item.remote) {
+          const url = safeHttpsUrl(item.src);
+          if (!url) {
+            return [{ item, url: null as string | null, privateHost: false, host: '' }];
+          }
+          const parsed = parseWebPictureUrl(url);
+          return [
+            {
+              item,
+              url,
+              privateHost: parsed ? isPrivateHost(parsed.hostname) : false,
+              host: parsed?.host ?? item.label,
+            },
+          ];
+        }
         const path = safeNotebookPath(item.src);
         if (!path) return [];
-        return [{ item, url: resolveNoteAssetUrl(path, vaultPath, attachments) }];
+        return [
+          {
+            item,
+            url: resolveNoteAssetUrl(path, vaultPath, attachments),
+            privateHost: false,
+            host: '',
+          },
+        ];
       }),
     [media, vaultPath, attachments],
   );
 
   const hasRemoteImages =
-    frames.length > 0 || noteItems.some(({ item }) => item.remote && item.kind === 'image');
+    frames.length > 0 ||
+    noteItems.some(
+      ({ item, url, privateHost }) =>
+        item.remote && item.kind === 'image' && Boolean(url) && !privateHost,
+    );
 
   const lightboxItems: LightboxItem[] = useMemo(() => {
     const out: LightboxItem[] = [];
@@ -220,13 +251,23 @@ export function ExerciseMedia({
         }
       });
     }
-    for (const { item, url } of noteItems) {
+    for (const { item, url, privateHost } of noteItems) {
       if (item.kind !== 'image' || !url || failed.has(url)) continue;
-      if (item.remote && !webAllowed) continue;
+      if (item.remote && !isNoteImageAllowed(url, privateHost)) continue;
       out.push({ key: url, src: url, alt: `${name}: ${item.label}` });
     }
     return out;
-  }, [frames, resolvedFrames, usePhotoCache, noteItems, failed, webAllowed, name, t]);
+  }, [
+    frames,
+    resolvedFrames,
+    usePhotoCache,
+    noteItems,
+    failed,
+    webAllowed,
+    allowedPrivateUrls,
+    name,
+    t,
+  ]);
 
   const openLightboxAt = (key: string) => {
     const idx = lightboxItems.findIndex((i) => i.key === key);
@@ -342,7 +383,7 @@ export function ExerciseMedia({
         <div className="gym-media__note" data-testid={`${testIdPrefix}-note`}>
           <div className="gym-media__label">{t('gymMediaFromNote')}</div>
           <div className="gym-media__grid">
-            {noteItems.map(({ item, url }, idx) => {
+            {noteItems.map(({ item, url, privateHost, host }, idx) => {
               const key = `${item.kind}-${item.src}-${idx}`;
               if (item.missing || !url) {
                 return (
@@ -429,7 +470,40 @@ export function ExerciseMedia({
                   </button>
                 );
               }
-              if (item.remote && !webAllowed) return null;
+              if (item.remote && !isNoteImageAllowed(url, privateHost)) {
+                if (privateHost) {
+                  return (
+                    <div
+                      key={key}
+                      className="ofm-web-img-gate"
+                      data-testid={`${testIdPrefix}-image-gate-${idx}`}
+                      data-private-host="true"
+                    >
+                      <ImageOff size={14} className="ofm-web-img-gate__icon" aria-hidden="true" />
+                      <span className="ofm-web-img-gate__label">
+                        {t('mediaImageWebPrivateFrom', { host })}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        data-testid={`${testIdPrefix}-image-show-${idx}`}
+                        aria-label={t('mediaImageWebShowAria', { host })}
+                        onClick={() =>
+                          setAllowedPrivateUrls((prev) => {
+                            const next = new Set(prev);
+                            next.add(url);
+                            return next;
+                          })
+                        }
+                      >
+                        {t('mediaImageWebShow')}
+                      </Button>
+                    </div>
+                  );
+                }
+                return null;
+              }
               return failed.has(url) ? (
                 <div
                   key={key}

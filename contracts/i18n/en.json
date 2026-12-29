@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "en",
-  "keyCount": 6254,
+  "keyCount": 6260,
   "messages": {
     "a11yCopyCode": "Copy code",
     "a11yDiagramZoomIn": "Zoom in diagram",
@@ -3404,6 +3404,9 @@
     "mcpRemoteStateStarting": "Starting",
     "mcpRemoteToggleAria": "Remote MCP server",
     "mediaAudioAria": "Audio: {name}",
+    "mediaAudioWebFrom": "Audio from {host}",
+    "mediaAudioWebPrivateFrom": "Audio from {host} (private network)",
+    "mediaAudioWebShowAria": "Show audio from {host}",
     "mediaCaptureTimeBtn": "Capture current time (#t=)",
     "mediaCopySnippetBtn": "Copy embed",
     "mediaFragmentLabel": "Timestamp (#t=)",
@@ -3554,6 +3557,9 @@
     "mediaTranscriptTextLabel": "Transcript text",
     "mediaTranscriptTextPlaceholder": "Type or paste transcript text…",
     "mediaVideoAria": "Video: {name}",
+    "mediaVideoWebFrom": "Video from {host}",
+    "mediaVideoWebPrivateFrom": "Video from {host} (private network)",
+    "mediaVideoWebShowAria": "Show video from {host}",
     "mobileKbAi": "Writing assistant",
     "mobileKbBullet": "Toggle list",
     "mobileKbDate": "Date",

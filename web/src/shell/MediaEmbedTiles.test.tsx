@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mockAppSettings } from '@/rpc/transports/mock';
+import { useAppStore } from '@/store/appStore';
 import { ImageLightbox } from '@/shell/OfmBlocks';
 import {
   ImageEmbed,
@@ -529,5 +531,50 @@ describe('ImageEmbed: the viewer opened from the toolbar closes with one Escape'
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(figure).toHaveAttribute('data-bar-open', 'false');
     expect(screen.queryByTestId('ofm-image-lightbox')).toBeNull();
+  });
+});
+
+describe('MediaEmbedTile: remote http(s) consent and private-host gate', () => {
+  const initialState = useAppStore.getState();
+
+  afterEach(() => {
+    useAppStore.setState(initialState, true);
+  });
+
+  it('gates remote audio/video when webPicturesShown is off and asks again when src changes', () => {
+    useAppStore.setState({ language: 'en', settings: mockAppSettings({ webPicturesShown: false }) });
+    const first = 'https://example.org/one.mp3';
+    const second = 'https://example.org/two.mp3';
+    const { container, rerender } = render(
+      <MediaEmbedTile index={0} kind="audio" src={first} name="one.mp3" />,
+    );
+
+    expect(container.querySelector('audio')).toBeNull();
+    expect(screen.getByTestId('web-media-gate')).toHaveTextContent('Audio from example.org');
+    expect(container.querySelector('.met-media')).not.toHaveAttribute('data-media-src');
+
+    fireEvent.click(screen.getByTestId('web-media-show'));
+    expect(container.querySelector('audio')).toHaveAttribute('src', first);
+    expect(container.querySelector('.met-media')).toHaveAttribute('data-media-src', first);
+
+    rerender(<MediaEmbedTile index={0} kind="audio" src={second} name="two.mp3" />);
+    expect(container.querySelector('audio')).toBeNull();
+    expect(screen.getByTestId('web-media-gate')).toBeInTheDocument();
+  });
+
+  it('gates private-network remote video even when webPicturesShown is on', () => {
+    useAppStore.setState({ language: 'en', settings: mockAppSettings({ webPicturesShown: true }) });
+    const url = 'http://192.168.1.5:8080/klip-żółw.mp4';
+    const { container } = render(
+      <MediaEmbedTile index={0} kind="video" src={url} name="klip-żółw.mp4" />,
+    );
+
+    expect(container.querySelector('video')).toBeNull();
+    const gate = screen.getByTestId('web-media-gate');
+    expect(gate).toHaveAttribute('data-private-host', 'true');
+    expect(gate).toHaveTextContent('Video from 192.168.1.5:8080 (private network)');
+
+    fireEvent.click(screen.getByTestId('web-media-show'));
+    expect(container.querySelector('video')).toHaveAttribute('src', url);
   });
 });

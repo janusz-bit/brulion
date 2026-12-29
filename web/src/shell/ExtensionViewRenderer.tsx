@@ -24,6 +24,7 @@ import {
 import { useAppStore } from '@/store/appStore';
 import { ViewErrorBoundary } from './ErrorBoundary';
 import { InlineMarkdown } from './InlineMarkdown';
+import { isPrivateHost, parseWebPictureUrl } from './webPictures';
 
 export interface ExtensionViewRendererProps {
   node: ExtNodeDto;
@@ -505,7 +506,7 @@ function DeclarativeSvgChart({
 
 /** What a `pictures` item's `src` names: a picture on the internet or a file of the notebook. */
 type ExtPictureSource =
-  | { kind: 'web'; url: string; host: string }
+  | { kind: 'web'; url: string; host: string; hostname: string }
   | { kind: 'notebook'; path: string };
 
 /**
@@ -518,14 +519,9 @@ function extPictureSource(rawSrc: string): ExtPictureSource | null {
   const src = rawSrc.trim();
   if (!src) return null;
   if (!/^[a-z][a-z0-9+.-]*:/i.test(src)) return { kind: 'notebook', path: src };
-  if (!/^https?:\/\//i.test(src)) return null;
-  try {
-    const url = new URL(src);
-    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname) return null;
-    return { kind: 'web', url: url.href, host: url.host };
-  } catch {
-    return null;
-  }
+  const url = parseWebPictureUrl(src);
+  if (!url) return null;
+  return { kind: 'web', url: url.href, host: url.host, hostname: url.hostname };
 }
 
 interface ExtPicturesNodeProps {
@@ -533,21 +529,24 @@ interface ExtPicturesNodeProps {
   /** The node's `items` as they came: texts or `{ src, alt?, caption? }`. */
   items: unknown;
   vaultPath: string;
-  /** May this host's pictures be fetched: "Show pictures from the web", or allowed here. */
-  hostAllowed: (host: string) => boolean;
+  /** Whether Settings → Editor → "Show pictures from the web" is currently on. */
+  webPicturesShown: boolean;
+  /** May this host's pictures be fetched: public host with setting on, or explicitly allowed here. */
+  hostAllowed: (host: string, hostname: string) => boolean;
   /** "Show the pictures": the user allows the hosts that wait in this node. */
   onAllowHosts: (hosts: string[]) => void;
 }
 
 /**
  * A `pictures` node. The notebook's pictures show at once; one from the web is not fetched until
- * its host is allowed — loading it tells its server the device's IP address — and says "Picture
- * from <host>" in its box meanwhile, with one "Show the pictures" under the node for them all.
+ * its host is allowed — loading it tells its server the device's IP address — and private-network
+ * hosts always wait even when "Show pictures from the web" is on.
  */
 function ExtPicturesNode({
   label,
   items,
   vaultPath,
+  webPicturesShown,
   hostAllowed,
   onAllowHosts,
 }: ExtPicturesNodeProps) {
@@ -560,11 +559,12 @@ function ExtPicturesNode({
     const caption = asString(item.caption);
     const alt = asString(item.alt) || caption;
     if (source.kind === 'web') {
-      const waiting = !hostAllowed(source.host);
-      return [{ url: source.url, host: source.host, web: true, waiting, alt, caption }];
+      const privateHost = isPrivateHost(source.hostname);
+      const waiting = !hostAllowed(source.host, source.hostname);
+      return [{ url: source.url, host: source.host, web: true, privateHost, waiting, alt, caption }];
     }
     const url = resolveVaultAssetUrl(vaultPath, source.path);
-    return url ? [{ url, host: '', web: false, waiting: false, alt, caption }] : [];
+    return url ? [{ url, host: '', web: false, privateHost: false, waiting: false, alt, caption }] : [];
   });
   const waitingHosts = [...new Set(figures.filter((f) => f.waiting).map((f) => f.host))];
 
@@ -575,9 +575,18 @@ function ExtPicturesNode({
         {figures.map((figure, idx) => (
           <figure key={idx} className="ext-picture">
             {figure.waiting ? (
-              <div className="ext-picture__waiting" data-testid="ext-picture-waiting">
+              <div
+                className="ext-picture__waiting"
+                data-testid="ext-picture-waiting"
+                data-private-host={figure.privateHost ? 'true' : 'false'}
+              >
                 <ImageOff size={16} aria-hidden="true" />
-                <span>{t('extensionsLivePictureFrom', { host: figure.host })}</span>
+                <span>
+                  {t(
+                    figure.privateHost ? 'mediaImageWebPrivateFrom' : 'extensionsLivePictureFrom',
+                    { host: figure.host },
+                  )}
+                </span>
               </div>
             ) : (
               <img
@@ -593,7 +602,7 @@ function ExtPicturesNode({
       </div>
       {waitingHosts.length > 0 ? (
         <div className="ext-pictures__web-off" data-testid="ext-pictures-web-off">
-          <span>{t('gymMediaWebOff')}</span>
+          {!webPicturesShown ? <span>{t('gymMediaWebOff')}</span> : null}
           <Button
             type="button"
             size="sm"
@@ -642,8 +651,9 @@ function ExtensionViewTree({
   // on the screen: the view drawn anew (another exercise) does not ask again, a new host does.
   const webPicturesShown = useAppStore((s) => s.settings?.webPicturesShown === true);
   const [allowedPictureHosts, setAllowedPictureHosts] = useState<Record<string, string[]>>({});
-  const pictureHostAllowed = (host: string) =>
-    webPicturesShown || (allowedPictureHosts[activeViewId] ?? []).includes(host);
+  const pictureHostAllowed = (host: string, hostname: string) =>
+    (webPicturesShown && !isPrivateHost(hostname)) ||
+    (allowedPictureHosts[activeViewId] ?? []).includes(host);
   const allowPictureHosts = (hosts: string[]) =>
     setAllowedPictureHosts((prev) => ({
       ...prev,
@@ -1378,6 +1388,7 @@ function ExtensionViewTree({
             label={current.label}
             items={current.items}
             vaultPath={vaultPath}
+            webPicturesShown={webPicturesShown}
             hostAllowed={pictureHostAllowed}
             onAllowHosts={allowPictureHosts}
           />

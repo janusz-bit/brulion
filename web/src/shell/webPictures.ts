@@ -40,6 +40,23 @@ export function isWebPictureUrl(target: string): boolean {
   return parseWebPictureUrl(target) !== null;
 }
 
+/**
+ * Display name for a remote media embed (`![[https://…/clip.mp3?token=…|Alias]]`):
+ * prefers an explicit alias, else the decoded last path segment (query/fragment dropped so
+ * secret query tokens are never shown before consent), else the host.
+ */
+export function remoteMediaDisplayName(url: URL, explicitLabel?: string): string {
+  const label = explicitLabel?.trim();
+  if (label) return label;
+  const lastSegment = url.pathname.split('/').filter(Boolean).pop();
+  if (!lastSegment) return url.host;
+  try {
+    return decodeURIComponent(lastSegment);
+  } catch {
+    return lastSegment;
+  }
+}
+
 /** Parses a strict dotted-quad IPv4 address (`a.b.c.d`) into an unsigned 32-bit integer. */
 function parseIpv4(input: string): number | null {
   const parts = input.split('.');
