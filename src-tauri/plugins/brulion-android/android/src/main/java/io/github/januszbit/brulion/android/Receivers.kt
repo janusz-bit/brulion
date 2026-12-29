@@ -5,18 +5,23 @@ package io.github.januszbit.brulion.android
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import androidx.core.app.NotificationManagerCompat
 
-/** A reminder came due (AlarmManager): forget it and show the notification once. */
+/** A reminder or extension timer came due (AlarmManager): forget it and show once. */
 class ReminderReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
-    if (intent.action != Actions.FIRE) return
-    val reminder = Reminder.fromIntent(intent) ?: return
-    val shouldShow =
-      synchronized(AlarmScheduler.lock) {
-        ReminderStore(context).recordFired(reminder, System.currentTimeMillis())
+    when (intent.action) {
+      Actions.FIRE -> {
+        val reminder = Reminder.fromIntent(intent) ?: return
+        val shouldShow =
+          synchronized(AlarmScheduler.lock) {
+            ReminderStore(context).recordFired(reminder, System.currentTimeMillis())
+          }
+        if (shouldShow) {
+          ReminderNotifier.show(context, reminder)
+        }
       }
-    if (shouldShow) {
-      ReminderNotifier.show(context, reminder)
+      Actions.FIRE_TIMER -> TimerAlarms.onFired(context, intent)
     }
   }
 }
@@ -24,6 +29,14 @@ class ReminderReceiver : BroadcastReceiver() {
 /** Notification buttons: "Snooze 10 min" (the length from the app's settings) and "OK". */
 class ActionReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
+    if (intent.action == Actions.DISMISS && intent.hasExtra(Extras.NOTIFICATION_TAG)) {
+      val tag = intent.getStringExtra(Extras.NOTIFICATION_TAG)
+      val id = intent.getIntExtra(Extras.NOTIFICATION_ID, 0)
+      if (!tag.isNullOrEmpty()) {
+        NotificationManagerCompat.from(context).cancel(tag, id)
+      }
+      return
+    }
     val reminder = Reminder.fromIntent(intent) ?: return
     when (intent.action) {
       Actions.SNOOZE -> {
@@ -56,6 +69,7 @@ class BootReceiver : BroadcastReceiver() {
       Intent.ACTION_TIMEZONE_CHANGED,
       ACTION_EXACT_ALARM_PERMISSION_CHANGED -> {
         AlarmScheduler.rearmFromStore(context)
+        TimerAlarms.rearmFromStore(context)
         WidgetUpdater.refreshAll(context)
       }
     }

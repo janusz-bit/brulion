@@ -325,6 +325,51 @@ export interface KeychainStatusDto {
 
 export const SYNC_PROGRESS_EVENT = 'brulion:sync-progress';
 export const VIEW_WANTED_EVENT = 'brulion://view-wanted';
+export const EXTENSION_TIMERS_EVENT = 'brulion://extension-timers';
+export const EXTENSION_NOTIFY_EVENT = 'brulion://extension-notify';
+
+export interface ExtRunningTimerDto {
+  id: string;
+  extensionId: string;
+  timerId: string;
+  extensionTitle: string;
+  label: string;
+  message: string;
+  totalSeconds: number;
+  remainingSeconds: number;
+  startedAtMs: number;
+  endAtMs: number;
+  nativeArmed: boolean;
+}
+
+export interface ExtTimerEndedDto {
+  id: string;
+  extensionId: string;
+  timerId: string;
+  extensionTitle: string;
+  label: string;
+  message: string;
+  seconds: number;
+  endedAtMs: number;
+  late: boolean;
+}
+
+export interface ExtTimersEventDto {
+  timers: ExtRunningTimerDto[];
+  ended?: ExtTimerEndedDto[];
+}
+
+export interface ExtNotificationEventDto {
+  id: string;
+  extensionId: string;
+  extensionTitle: string;
+  title: string;
+  text: string;
+  page?: string;
+  pagePath?: string;
+  timestampMs: number;
+  deliveredOs: boolean;
+}
 
 export interface SyncRunResult {
   ok: boolean;
@@ -3887,6 +3932,96 @@ export function subscribeViewWanted(onAsked: (asked: number) => void): () => voi
     },
     (error: unknown) => {
       void diagLogEvent('app', 'warning', `cannot listen to ${VIEW_WANTED_EVENT}: ${String(error)}`);
+    },
+  );
+  return () => {
+    disposed = true;
+    safeUnlisten(unlisten);
+  };
+}
+
+function normalizeExtTimersEvent(
+  raw: Partial<ExtTimersEventDto> | null | undefined,
+): ExtTimersEventDto {
+  const timers = Array.isArray(raw?.timers)
+    ? raw.timers.filter(
+        (item): item is ExtRunningTimerDto =>
+          Boolean(item && typeof item.id === 'string' && typeof item.extensionId === 'string'),
+      )
+    : [];
+  const ended = Array.isArray(raw?.ended)
+    ? raw.ended.filter(
+        (item): item is ExtTimerEndedDto =>
+          Boolean(item && typeof item.id === 'string' && typeof item.extensionId === 'string'),
+      )
+    : [];
+  return ended.length > 0 ? { timers, ended } : { timers };
+}
+
+/** Lists all persisted active extension timers from the desktop/Android VM runtime. */
+export async function extVmListTimers(): Promise<ExtTimersEventDto> {
+  if (!isTauriRuntime()) return { timers: [] };
+  const raw = await invoke<Partial<ExtTimersEventDto>>('ext_vm_list_timers');
+  return normalizeExtTimersEvent(raw);
+}
+
+/** Stops an active extension timer by its UI id (`ext:<extensionId>` or `ext:<extensionId>:<timerId>`). */
+export async function extVmStopTimer(id: string): Promise<ExtTimersEventDto> {
+  if (!isTauriRuntime()) return { timers: [] };
+  const raw = await invoke<Partial<ExtTimersEventDto>>('ext_vm_stop_timer', { id });
+  return normalizeExtTimersEvent(raw);
+}
+
+/** Subscribes to live extension timer state updates and completions (`brulion://extension-timers`). */
+export function subscribeExtensionTimers(
+  onUpdate: (event: ExtTimersEventDto) => void,
+): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let disposed = false;
+  let unlisten: UnlistenFn | null = null;
+  listen<Partial<ExtTimersEventDto>>(EXTENSION_TIMERS_EVENT, (event) => {
+    if (!disposed) onUpdate(normalizeExtTimersEvent(event.payload));
+  }).then(
+    (fn) => {
+      if (disposed) safeUnlisten(fn);
+      else unlisten = fn;
+    },
+    (error: unknown) => {
+      void diagLogEvent(
+        'app',
+        'warning',
+        `cannot listen to ${EXTENSION_TIMERS_EVENT}: ${String(error)}`,
+      );
+    },
+  );
+  return () => {
+    disposed = true;
+    safeUnlisten(unlisten);
+  };
+}
+
+/** Subscribes to genuine `brulion.notify` deliveries (`brulion://extension-notify`). */
+export function subscribeExtensionNotify(
+  onNotify: (event: ExtNotificationEventDto) => void,
+): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let disposed = false;
+  let unlisten: UnlistenFn | null = null;
+  listen<ExtNotificationEventDto>(EXTENSION_NOTIFY_EVENT, (event) => {
+    if (!disposed && event.payload && typeof event.payload.id === 'string') {
+      onNotify(event.payload);
+    }
+  }).then(
+    (fn) => {
+      if (disposed) safeUnlisten(fn);
+      else unlisten = fn;
+    },
+    (error: unknown) => {
+      void diagLogEvent(
+        'app',
+        'warning',
+        `cannot listen to ${EXTENSION_NOTIFY_EVENT}: ${String(error)}`,
+      );
     },
   );
   return () => {

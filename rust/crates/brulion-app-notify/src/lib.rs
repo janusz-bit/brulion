@@ -65,7 +65,7 @@ pub use desktop::{
 };
 pub use notifier::{
     DEFAULT_SNOOZE_MINUTES, MAX_SNOOZE_MINUTES, MESSAGE_ID_PREFIX, MIN_SNOOZE_MINUTES, Notifier,
-    NotifierEvent, NotifierState, SoundText, is_message, sound_text,
+    NotifierEvent, NotifierState, SoundText, TIMER_ID_PREFIX, is_message, is_timer, sound_text,
 };
 pub use remindersounds::{ReminderSounds, ReminderSoundsEvent, SoundStorage};
 pub use soundchoice::{

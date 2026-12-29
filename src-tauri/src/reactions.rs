@@ -22,9 +22,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use brulion_app_shell::protocol::{ShellEvent, ToastTone};
-use brulion_extensions::TimerSpec;
 use brulion_extensions::events::Origin;
-use brulion_qtjson::{Object as StoreObject, Value as StoreValue};
 use brulion_tr::tr;
 use brulion_util::paths as vault_paths;
 use brulion_vault::config::VAULT_CONFIG_PATH;
@@ -111,8 +109,10 @@ pub(crate) struct VmReport {
     pub untold: bool,
     /// Calls wait that can be made now.
     pub turns: bool,
-    /// When the next timer of an extension that reacts to its end is over (wall clock).
+    /// When the next timer (with or without a `"timer"` hook) ends (wall clock).
     pub timer_ms: Option<i64>,
+    /// When the next built-in extension timer ends (wall clock); wakes even in Restricted Mode.
+    pub builtin_timer_ms: Option<i64>,
 }
 
 impl VmReport {
@@ -155,6 +155,8 @@ pub(crate) struct News {
     pub opened_ms: i64,
     /// Restricted Mode was on in between: nothing of what happened until now is to run.
     pub drop_waiting: bool,
+    /// Restricted Mode is on right now and the worker woke solely to finish expired built-in timers.
+    pub timers_only: bool,
 }
 
 /// The feed's state; every decision takes its [`Moment`].
@@ -405,10 +407,17 @@ impl FeedState {
     /// How long until the next round; `None`: until something happens.
     fn due_in(&self, at: Moment) -> Option<Duration> {
         // (Locked: the unlock is told, and wakes whoever waits.)
-        if self.notebook.is_none()
-            || self.allowed != Some(true)
-            || self.locked
-            || self.report.events.is_empty()
+        if self.notebook.is_none() || self.locked {
+            return None;
+        }
+        if self.allowed == Some(false) {
+            return self.report.builtin_timer_ms.map(|end| {
+                let left = u64::try_from(end.saturating_sub(at.wall_ms)).unwrap_or(0);
+                Duration::from_millis(left).min(CLOCK_CHECK)
+            });
+        }
+        if self.allowed != Some(true)
+            || (self.report.events.is_empty() && self.report.timer_ms.is_none())
         {
             return None;
         }
@@ -515,108 +524,15 @@ impl FeedState {
         }
         news
     }
-}
-
-/// The key of the device state that keeps the timers over a restart.
-pub(crate) const TIMERS_KEY: &str = "extensions/timers";
-/// A timer that ended while the app was closed is still told of for this long.
-const LATE_TIMER_MS: i64 = 24 * 60 * 60 * 1000;
-/// The longest a timer runs (`brulion.startTimer`), in seconds.
-const LONGEST_TIMER: i64 = 24 * 60 * 60;
-
-/// A timer an extension started.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RunningTimer {
-    pub spec: TimerSpec,
-    /// When it is over (wall clock).
-    pub end_ms: i64,
-}
-
-/// The timers whose end an extension reacts to (`"timer"`), one for each extension; kept in the
-/// device state, so one that ends while the app is closed is told of at the next start.
-#[derive(Debug, Default)]
-pub(crate) struct ReactionTimers {
-    running: BTreeMap<String, RunningTimer>,
-}
-
-impl ReactionTimers {
-    /// The timers as [`Self::to_store`] kept them. What is damaged, too far away to be true or
-    /// was over more than a day ago is left out.
-    pub fn from_store(kept: &StoreValue, now_ms: i64) -> Self {
-        let mut running = BTreeMap::new();
-        for (extension, kept) in kept.as_object().into_iter().flat_map(StoreObject::iter) {
-            let Some(kept) = kept.as_object() else {
-                continue;
-            };
-            let timer = RunningTimer {
-                spec: TimerSpec {
-                    seconds: kept.value("seconds").to_integer().clamp(1, LONGEST_TIMER),
-                    label: kept.value("label").to_qstring(),
-                    message: kept.value("message").to_qstring(),
-                },
-                end_ms: kept.value("end").to_integer(),
-            };
-            if timer.end_ms > now_ms - LATE_TIMER_MS
-                && timer.end_ms <= now_ms + LONGEST_TIMER * 1000 + 60_000
-            {
-                running.insert(extension.as_str().to_string(), timer);
-            }
-        }
-        Self { running }
-    }
-
-    /// `None`: nothing to keep.
-    pub fn to_store(&self) -> Option<StoreValue> {
-        let mut kept = StoreObject::new();
-        for (extension, timer) in &self.running {
-            let mut item = StoreObject::new();
-            item.insert("label", timer.spec.label.as_str());
-            item.insert("message", timer.spec.message.as_str());
-            item.insert("seconds", timer.spec.seconds);
-            item.insert("end", timer.end_ms);
-            kept.insert(extension.as_str(), StoreValue::Object(item));
-        }
-        (!kept.is_empty()).then_some(StoreValue::Object(kept))
-    }
-
-    /// `extension` started a timer: a new one replaces the one it has.
-    pub fn start(&mut self, extension: &str, spec: TimerSpec, now_ms: i64) {
-        let end_ms = now_ms + spec.seconds.clamp(1, LONGEST_TIMER) * 1000;
-        self.running
-            .insert(extension.to_owned(), RunningTimer { spec, end_ms });
-    }
-
-    pub fn stop(&mut self, extension: &str) -> bool {
-        self.running.remove(extension).is_some()
-    }
-
-    /// When the next timer of an extension that `reacts` is over.
-    pub fn next_end(&self, reacts: impl Fn(&str) -> bool) -> Option<i64> {
-        self.running
-            .iter()
-            .filter(|(extension, _)| reacts(extension))
-            .map(|(_, timer)| timer.end_ms)
-            .min()
-    }
-
-    /// Takes out the timers that are over, of the extensions that `react`, the first ended first.
-    pub fn take_ended(
-        &mut self,
-        now_ms: i64,
-        reacts: impl Fn(&str) -> bool,
-    ) -> Vec<(String, RunningTimer)> {
-        let ended: Vec<String> = self
-            .running
-            .iter()
-            .filter(|(extension, timer)| timer.end_ms <= now_ms && reacts(extension))
-            .map(|(extension, _)| extension.clone())
-            .collect();
-        let mut out: Vec<(String, RunningTimer)> = ended
-            .into_iter()
-            .filter_map(|extension| self.running.remove_entry(&extension))
-            .collect();
-        out.sort_by_key(|(_, timer)| timer.end_ms);
-        out
+    fn builtin_timer_due(&self, notebook: &VmNotebook, at: Moment) -> bool {
+        self.allowed == Some(false)
+            && !self.locked
+            && !self.halted
+            && self.notebook.as_ref() == Some(notebook)
+            && self
+                .report
+                .builtin_timer_ms
+                .is_some_and(|end| end <= at.wall_ms)
     }
 }
 
@@ -639,6 +555,8 @@ pub struct ReactionFeed {
     wake: Condvar,
     /// Whether anything listens: what the app's requests look at before anything else.
     listening: AtomicBool,
+    /// Whether any extension timer is running (even without `"timer"` hooks).
+    has_timers: AtomicBool,
     links: OnceLock<Links>,
     /// What the window was told last.
     told_view: Mutex<u64>,
@@ -663,7 +581,10 @@ impl ReactionFeed {
             let before = state.view_asked;
             change(&mut state);
             let listening = state.report.notebook.is_some() && !state.report.events.is_empty();
+            let has_timers = state.report.notebook.is_some()
+                && (state.report.timer_ms.is_some() || state.report.builtin_timer_ms.is_some());
             self.listening.store(listening, Ordering::Release);
+            self.has_timers.store(has_timers, Ordering::Release);
             state.view_asked != before
         };
         self.wake.notify_all();
@@ -744,11 +665,16 @@ impl ReactionFeed {
     /// What the VM's session says after a request.
     pub(crate) fn reported(&self, report: VmReport) {
         self.with(|state| state.reported(report, Moment::now()));
-        if self.is_listening()
+        if (self.is_listening() || self.has_timers.load(Ordering::Acquire))
             && let Some(links) = self.links.get()
         {
             (links.start)();
         }
+    }
+
+    /// Whether Restricted Mode is currently reported on by the main window.
+    pub fn is_restricted(&self) -> bool {
+        self.state().allowed == Some(false)
     }
 
     /// Whether the window lets reactions run: it said that Restricted Mode is off, and no round
@@ -795,9 +721,18 @@ impl ReactionFeed {
     /// reaction may run there (any more), and what happened stays here.
     pub(crate) fn take_for(&self, notebook: &VmNotebook) -> Option<News> {
         let mut state = self.state();
-        state
-            .may_go_on(notebook, true)
-            .then(|| state.take(Moment::now()))
+        let at = Moment::now();
+        if state.may_go_on(notebook, true) {
+            Some(state.take(at))
+        } else if state.builtin_timer_due(notebook, at) {
+            Some(News {
+                timers_only: true,
+                opened_ms: state.opened_ms,
+                ..News::default()
+            })
+        } else {
+            None
+        }
     }
 
     /// The notes the app was told to have written since the news were taken: a scan of the whole
@@ -1906,21 +1841,84 @@ mod tests {
     }
 
     #[test]
+    fn a_timer_without_hooks_wakes_the_feed_when_due() {
+        let mut feed = Feed::listens(&[]);
+        feed.report(VmReport {
+            timer_ms: Some(START_MS + 3_000),
+            ..listening(&[])
+        });
+        assert_eq!(feed.due(), Some(3_000));
+        feed.wait(3_000);
+        assert_eq!(feed.due(), Some(0));
+    }
+
+    #[test]
+    fn a_builtin_timer_still_wakes_in_restricted_mode_while_notebook_timers_do_not() {
+        let mut feed = Feed::listens(&[]);
+        feed.state.restricted(true, feed.at);
+        feed.report(VmReport {
+            timer_ms: Some(START_MS + 1_000),
+            builtin_timer_ms: None,
+            ..listening(&[])
+        });
+        assert_eq!(feed.due(), None);
+
+        feed.report(VmReport {
+            timer_ms: Some(START_MS + 1_000),
+            builtin_timer_ms: Some(START_MS + 1_000),
+            ..listening(&[])
+        });
+        assert_eq!(feed.due(), Some(1_000));
+        feed.wait(1_000);
+        assert_eq!(feed.due(), Some(0));
+        assert!(feed.state.builtin_timer_due(&notebook("Żółw"), feed.at));
+    }
+
+    #[test]
     fn timers_are_kept_and_the_damaged_the_far_and_the_old_are_not() {
+        use crate::extension_timers::{DEFAULT_TIMER_ID, ExtensionTimerManager, LATE_TIMER_MS};
+        use brulion_extensions::TimerSpec;
+        use brulion_qtjson::Value as StoreValue;
+
         let spec = |label: &str, seconds| TimerSpec {
             seconds,
             label: label.to_owned(),
             message: "Czas na przerwę".to_owned(),
         };
-        let mut timers = ReactionTimers::default();
-        timers.start("skupienie", spec("Skupienie", 1_500), START_MS);
-        timers.start("herbata", spec("Herbata", 180), START_MS);
-        timers.start("herbata", spec("Żółta herbata", 120), START_MS);
-        timers.start("pranie", spec("Pranie", 60), START_MS);
-        assert!(timers.stop("pranie") && !timers.stop("pranie"));
+        let mut timers = ExtensionTimerManager::default();
+        timers.start(
+            "skupienie",
+            DEFAULT_TIMER_ID,
+            "Skupienie",
+            spec("Skupienie", 1_500),
+            START_MS,
+        );
+        timers.start(
+            "herbata",
+            DEFAULT_TIMER_ID,
+            "Herbata",
+            spec("Herbata", 180),
+            START_MS,
+        );
+        timers.start(
+            "herbata",
+            DEFAULT_TIMER_ID,
+            "Herbata",
+            spec("Żółta herbata", 120),
+            START_MS,
+        );
+        timers.start(
+            "pranie",
+            DEFAULT_TIMER_ID,
+            "Pranie",
+            spec("Pranie", 60),
+            START_MS,
+        );
+        assert!(!timers.stop("pranie", Some(DEFAULT_TIMER_ID)).is_empty());
+        assert!(timers.stop("pranie", Some(DEFAULT_TIMER_ID)).is_empty());
         let kept = timers.to_store().expect("two run");
-        let again = ReactionTimers::from_store(&kept, START_MS);
-        assert_eq!(again.running, timers.running);
+        let again = ExtensionTimerManager::from_store(&kept, START_MS);
+        assert_eq!(again, timers);
         assert_eq!(again.next_end(|_| true), Some(START_MS + 120_000));
         assert_eq!(
             again.next_end(|id| id == "skupienie"),
@@ -1929,15 +1927,18 @@ mod tests {
 
         // A day later: the tea's end is forgotten, the longer one is still told of.
         let late = START_MS + LATE_TIMER_MS + 130_000;
-        let mut later = ReactionTimers::from_store(&kept, late);
-        let ended = later.take_ended(late, |_| true);
+        let mut later = ExtensionTimerManager::from_store(&kept, late);
+        let ended = later.take_ended(late, late, "v1", "pl", |_| true, |_| String::new());
         assert_eq!(ended.len(), 1);
-        assert_eq!(ended[0].1.spec.label, "Skupienie");
+        assert_eq!(ended[0].spec.label, "Skupienie");
         assert_eq!(later.to_store(), None);
         // A clock set back by years, and a store that is no store.
-        assert_eq!(ReactionTimers::from_store(&kept, 0).to_store(), None);
+        assert_eq!(ExtensionTimerManager::from_store(&kept, 0).to_store(), None);
         for damaged in [StoreValue::from("żółw"), StoreValue::Null] {
-            assert_eq!(ReactionTimers::from_store(&damaged, 0).to_store(), None);
+            assert_eq!(
+                ExtensionTimerManager::from_store(&damaged, 0).to_store(),
+                None
+            );
         }
     }
 

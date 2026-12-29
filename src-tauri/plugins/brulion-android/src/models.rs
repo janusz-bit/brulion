@@ -557,6 +557,50 @@ pub struct ShareFileResult {
     pub status: String,
 }
 
+/// Rust-only payload for arming an isolated extension timer alarm on Android (`TimerAlarms.kt`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AndroidTimerAlarm {
+    pub id: i32,
+    pub key: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    pub at: i64,
+    #[serde(default)]
+    pub vault: String,
+    #[serde(default)]
+    pub path: String,
+}
+
+/// Rust-only arguments for cancelling an Android extension timer alarm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CancelTimerArgs {
+    pub id: i32,
+}
+
+/// Rust-only payload for posting an immediate `brulion.notify` notification on Android.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AndroidExtensionNotification {
+    pub id: i32,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub path: String,
+}
+
+/// Result returned by Android's `showExtensionNotification` command.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShowExtensionNotificationResult {
+    pub shown: bool,
+}
+
 fn int32_id<'de, D: Deserializer<'de>>(d: D) -> Result<i32, D::Error> {
     let n = i64::deserialize(d)?;
     if !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&n) {
@@ -1075,5 +1119,39 @@ mod tests {
             serde_json::from_value::<ShareFileArgs>(share_val).unwrap(),
             share_args
         );
+    }
+
+    #[test]
+    fn android_timer_alarm_and_extension_notification_round_trip() {
+        let timer = AndroidTimerAlarm {
+            id: 42,
+            key: "brulion-timer:zeszyt-ąę:herbata".into(),
+            title: "Minutnik żółć".into(),
+            body: "Gotowe ąćęłńóśźż".into(),
+            at: 1_800_000_060_000,
+            vault: "zeszyt-ąę".into(),
+            path: "Notatki/Łódź.md".into(),
+        };
+        let encoded = serde_json::to_value(&timer).unwrap();
+        assert_eq!(
+            serde_json::from_value::<AndroidTimerAlarm>(encoded).unwrap(),
+            timer
+        );
+
+        let notif = AndroidExtensionNotification {
+            id: 99,
+            title: "Powiadomienie żółć".into(),
+            body: "Treść ąćęłńóśźż".into(),
+            path: "Żółć/Łódź.md".into(),
+        };
+        let notif_val = serde_json::to_value(&notif).unwrap();
+        assert_eq!(
+            serde_json::from_value::<AndroidExtensionNotification>(notif_val).unwrap(),
+            notif
+        );
+
+        let shown: ShowExtensionNotificationResult =
+            serde_json::from_value(json!({ "shown": true })).unwrap();
+        assert!(shown.shown);
     }
 }

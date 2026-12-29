@@ -2135,3 +2135,24 @@ fn desktop_notifier_redacts_when_locked_including_rering_fallback_and_actions() 
     assert_eq!(escaped.actions.len(), 2);
     assert_eq!(escaped.actions[0], "ok");
 }
+
+#[test]
+fn desktop_timer_notification_shows_ok_only_without_snooze_or_done() {
+    let mut timer = ScheduledNotification::new(
+        "brulion-timer:vault-żółć:skupienie",
+        dt(2026, 12, 29, 16, 0),
+    );
+    timer.title = "Sesja żółwia is over".to_owned();
+    timer.body = "Czas na przerwę ąćęłńóśźż".to_owned();
+    timer.task_line = Some(3);
+    let d = build_desktop_notification(
+        &timer,
+        &["actions".to_owned(), "body-markup".to_owned()],
+        10,
+        0,
+        &SoundChoice::default(),
+    );
+    assert_eq!(d.summary, "Sesja żółwia is over");
+    assert_eq!(d.body, "Czas na przerwę ąćęłńóśźż");
+    assert_eq!(d.actions, vec!["ok".to_owned(), "OK".to_owned()]);
+}

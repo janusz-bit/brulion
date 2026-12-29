@@ -18,7 +18,7 @@ use jiff::{SignedDuration, ZonedDateTime};
 
 use crate::notifier::{
     MAX_SNOOZE_MINUTES, MIN_SNOOZE_MINUTES, Notifier, NotifierEvent, NotifierState, SoundText,
-    is_message, sound_text,
+    is_message, is_timer, sound_text,
 };
 use crate::soundchoice::{
     HintValue, Hints, SoundChoice, SoundKind, SoundMode, apply_desktop_sound_hints,
@@ -117,7 +117,13 @@ pub fn build_desktop_notification(
     };
 
     if has_cap("actions") {
-        if is_message(notification) {
+        if is_timer(notification) {
+            // Extension timer end: "OK" alone, never "Snooze" or "Done".
+            d.actions = vec![
+                "ok".to_owned(),
+                tr!("brulion::notify::DesktopNotifier", "OK"),
+            ];
+        } else if is_message(notification) {
             // A message of the app (an AI chat's answer): nothing to snooze or mark done.
             d.actions = vec![
                 "default".to_owned(),

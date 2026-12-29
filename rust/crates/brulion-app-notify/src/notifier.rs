@@ -16,6 +16,9 @@ use crate::soundchoice::{SoundChoice, SoundKind, SoundMode, normalized_sound};
 /// no "Snooze", no "Done"; a click opens `path`.
 pub const MESSAGE_ID_PREFIX: &str = "brulion-message:";
 
+/// The id prefix of an extension timer's end notification: "OK" alone, no "Snooze", no "Done".
+pub const TIMER_ID_PREFIX: &str = "brulion-timer:";
+
 /// Default snooze duration offered by notifications (minutes).
 pub const DEFAULT_SNOOZE_MINUTES: i32 = 10;
 /// Shortest allowed snooze duration (minutes).
@@ -27,6 +30,11 @@ pub const MAX_SNOOZE_MINUTES: i32 = 120;
 /// than a reminder occurrence.
 pub fn is_message(notification: &ScheduledNotification) -> bool {
     notification.id.starts_with(MESSAGE_ID_PREFIX)
+}
+
+/// True when `notification` is an extension timer's end notification.
+pub fn is_timer(notification: &ScheduledNotification) -> bool {
+    notification.id.starts_with(TIMER_ID_PREFIX)
 }
 
 /// Translated texts shared by the notifiers' sound settings and errors (context

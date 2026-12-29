@@ -29,8 +29,14 @@ import {
   extVmEvalConsole,
   extVmExercisesSearch,
   extVmList,
+  extVmListTimers,
   extVmRenderView,
   extVmRunCommand,
+  extVmStopTimer,
+  EXTENSION_NOTIFY_EVENT,
+  EXTENSION_TIMERS_EVENT,
+  subscribeExtensionNotify,
+  subscribeExtensionTimers,
   getAiConfig,
   getAndroidPermissions,
   getRemindersStatus,
@@ -4110,6 +4116,119 @@ describe('appStore native bridge lifecycle', () => {
         needsAcpSetup: true,
         setupReason: 'No ACP agent installed',
       });
+    });
+  });
+
+  describe('extension timers & notifications wrappers', () => {
+    it('returns empty timer lists outside Tauri runtime', async () => {
+      expect(await extVmListTimers()).toEqual({ timers: [] });
+      expect(await extVmStopTimer('ext:silownia')).toEqual({ timers: [] });
+      const unsubTimers = subscribeExtensionTimers(() => {});
+      const unsubNotify = subscribeExtensionNotify(() => {});
+      unsubTimers();
+      unsubNotify();
+    });
+
+    it('invokes ext_vm_list_timers and ext_vm_stop_timer and subscribes to live events', async () => {
+      const harness = installMockTauri((cmd, args) => {
+        if (cmd === 'ext_vm_list_timers') {
+          return {
+            timers: [
+              {
+                id: 'ext:herbata',
+                extensionId: 'herbata',
+                timerId: 'default',
+                extensionTitle: 'Herbata ąćęłńóśźż',
+                label: 'Zielona herbata żółć',
+                message: 'Gotowa!',
+                totalSeconds: 180,
+                remainingSeconds: 120,
+                startedAtMs: 1_790_000_000_000,
+                endAtMs: 1_790_000_180_000,
+                nativeArmed: false,
+              },
+            ],
+          };
+        }
+        if (cmd === 'ext_vm_stop_timer') {
+          expect(args).toEqual({ id: 'ext:herbata' });
+          return { timers: [] };
+        }
+        return undefined;
+      });
+
+      const listed = await extVmListTimers();
+      expect(listed.timers).toHaveLength(1);
+      expect(listed.timers[0]?.label).toBe('Zielona herbata żółć');
+      expect(harness.invoke).toHaveBeenCalledWith('ext_vm_list_timers', {}, undefined);
+
+      const stopped = await extVmStopTimer('ext:herbata');
+      expect(stopped.timers).toEqual([]);
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'ext_vm_stop_timer',
+        { id: 'ext:herbata' },
+        undefined,
+      );
+
+      const timerEvents: unknown[] = [];
+      const notifyEvents: unknown[] = [];
+      const stopTimers = subscribeExtensionTimers((ev) => timerEvents.push(ev));
+      const stopNotify = subscribeExtensionNotify((ev) => notifyEvents.push(ev));
+      await flushMicrotasks();
+
+      harness.emitEvent(EXTENSION_TIMERS_EVENT, {
+        timers: [],
+        ended: [
+          {
+            id: 'ext:herbata',
+            extensionId: 'herbata',
+            timerId: 'default',
+            extensionTitle: 'Herbata ąćęłńóśźż',
+            label: 'Zielona herbata żółć',
+            message: 'Gotowa!',
+            seconds: 180,
+            endedAtMs: 1_790_000_180_000,
+            late: false,
+          },
+        ],
+      });
+      harness.emitEvent(EXTENSION_NOTIFY_EVENT, {
+        id: 'ext-notify-1',
+        extensionId: 'page:Powiadamiacz.md',
+        extensionTitle: 'Powiadamiacz',
+        title: 'Temat żółć',
+        text: 'Treść ąćęłńóśźż',
+        page: 'Łódź',
+        pagePath: 'Żółć/Łódź.md',
+        timestampMs: 1_790_000_000_000,
+        deliveredOs: true,
+      });
+
+      expect(timerEvents).toHaveLength(1);
+      expect(notifyEvents).toHaveLength(1);
+      expect((notifyEvents[0] as { pagePath?: string }).pagePath).toBe('Żółć/Łódź.md');
+
+      stopTimers();
+      stopNotify();
+      await flushMicrotasks();
+      expect(harness.unregisterListener).toHaveBeenCalledWith(
+        EXTENSION_TIMERS_EVENT,
+        expect.any(Number),
+      );
+      expect(harness.unregisterListener).toHaveBeenCalledWith(
+        EXTENSION_NOTIFY_EVENT,
+        expect.any(Number),
+      );
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'plugin:event|unlisten',
+        expect.objectContaining({ event: EXTENSION_TIMERS_EVENT }),
+        undefined,
+      );
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'plugin:event|unlisten',
+        expect.objectContaining({ event: EXTENSION_NOTIFY_EVENT }),
+        undefined,
+      );
     });
   });
 });

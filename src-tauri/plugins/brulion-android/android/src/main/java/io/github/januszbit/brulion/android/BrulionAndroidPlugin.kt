@@ -175,6 +175,33 @@ class ScheduleRemindersArgs {
 }
 
 @InvokeArg
+class ScheduleTimerArgs {
+  var id: Int = 0
+  var key: String = ""
+  var title: String = ""
+  var body: String = ""
+  var at: Long = 0
+  var vault: String = ""
+  var path: String = ""
+
+  internal fun toTimerAlarm(): TimerAlarm =
+    TimerAlarm(id = id, key = key, title = title, body = body, at = at, vault = vault, path = path)
+}
+
+@InvokeArg
+class CancelTimerArgs {
+  var id: Int = 0
+}
+
+@InvokeArg
+class ShowExtensionNotificationArgs {
+  var id: Int = 0
+  var title: String = ""
+  var body: String = ""
+  var path: String = ""
+}
+
+@InvokeArg
 class SystemBarsArgs {
   var light: Boolean = false
   var background: String? = null
@@ -738,6 +765,56 @@ class BrulionAndroidPlugin(firstActivity: Activity) : Plugin(firstActivity) {
       ReminderSounds.applyMode(activity, SoundKind.ALARM, settings.alarmSound)
     } catch (e: RuntimeException) {
       Log.w(TAG, "could not apply the reminder settings", e)
+    }
+  }
+
+  /**
+   * Rust-only command invoked from `src-tauri/src/extensions_vm.rs` to arm an isolated extension
+   * timer alarm via `AlarmManager` (never exposed in `permissions/default.toml`).
+   */
+  @Command
+  fun scheduleTimer(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(ScheduleTimerArgs::class.java)
+      val result = TimerAlarms.schedule(activity, args.toTimerAlarm())
+      val answer = JSObject()
+      answer.put("scheduled", result.scheduled)
+      answer.put("exact", result.exact)
+      invoke.resolve(answer)
+    } catch (e: Exception) {
+      invoke.reject("scheduleTimer failed: ${e.message}", e)
+    }
+  }
+
+  /**
+   * Rust-only command invoked from `src-tauri/src/extensions_vm.rs` to cancel an extension timer
+   * alarm and dismiss its notification.
+   */
+  @Command
+  fun cancelTimer(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(CancelTimerArgs::class.java)
+      TimerAlarms.cancel(activity, args.id)
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject("cancelTimer failed: ${e.message}", e)
+    }
+  }
+
+  /**
+   * Rust-only command invoked from `src-tauri/src/extensions_vm.rs` to post an immediate
+   * `brulion.notify` notification. Returns `{ shown: false }` honestly when disallowed or locked.
+   */
+  @Command
+  fun showExtensionNotification(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(ShowExtensionNotificationArgs::class.java)
+      val shown = TimerAlarms.showExtensionNotification(activity, args.id, args.title, args.body, args.path)
+      val answer = JSObject()
+      answer.put("shown", shown)
+      invoke.resolve(answer)
+    } catch (e: Exception) {
+      invoke.reject("showExtensionNotification failed: ${e.message}", e)
     }
   }
 
@@ -1473,15 +1550,25 @@ class BrulionAndroidPlugin(firstActivity: Activity) : Plugin(firstActivity) {
     val path = intent.getStringExtra(Extras.PATH)
     val line = intent.getIntExtra(Extras.LINE, 0)
     val notificationId = if (intent.hasExtra(Extras.NOTIFICATION_ID)) intent.getIntExtra(Extras.NOTIFICATION_ID, 0) else null
+    val notificationTag = intent.getStringExtra(Extras.NOTIFICATION_TAG)
     intent.removeExtra(Extras.PATH)
     intent.removeExtra(Extras.LINE)
     intent.removeExtra(Extras.NOTIFICATION_ID)
+    intent.removeExtra(Extras.NOTIFICATION_TAG)
     if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return null
     if (notificationId != null) {
       // The tapped notification goes away without the UI thread waiting on NotificationManager.
       OffMainThread.run(
         worker,
-        listOf(OffMainThread.Task("cancel notification") { ReminderNotifier.cancel(activity, notificationId) }),
+        listOf(
+          OffMainThread.Task("cancel notification") {
+            if (!notificationTag.isNullOrEmpty()) {
+              NotificationManagerCompat.from(activity).cancel(notificationTag, notificationId)
+            } else {
+              ReminderNotifier.cancel(activity, notificationId)
+            }
+          }
+        ),
         this::logOffMainThreadFailure
       )
     }

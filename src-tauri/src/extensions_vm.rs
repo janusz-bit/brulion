@@ -40,11 +40,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use brulion_app_shell::ext_registry::builtin_extension_title;
+use brulion_app_shell::protocol::{ShellEvent, ToastTone};
 use brulion_app_shell::{
     ExtensionAppOverlayDto, ExtensionContributionDto, ExtensionDestinationDto,
     ExtensionInputRuleDto, ExtensionTagStyleDto, ExtensionViewReplacementDto, GymExercisesParams,
-    GymExercisesResult, MAX_PALETTE_COMMANDS, UiLanguage, note_display_title, one_line_label,
-    palette_commands, search_gym_exercises,
+    GymExercisesResult, MAX_PALETTE_COMMANDS, NotificationKind, UiLanguage, note_display_title,
+    one_line_label, palette_commands, search_gym_exercises,
 };
 use brulion_extensions::appapi::{
     Contribution, normalized_theme_color, notebook_setting, notebook_setting_change,
@@ -73,6 +74,8 @@ use brulion_index::{Links, SharedPath, VaultIndex, reads_text};
 use brulion_markdown::types::NoteMode;
 use brulion_notebook::{dialect_config, index_file, vault_config_json};
 use brulion_qtjson::{Object as StoreObject, Value as StoreValue};
+#[cfg(target_os = "android")]
+use brulion_reminders::native_id_for;
 use brulion_text::fold_key;
 use brulion_util::paths as vault_paths;
 use brulion_util::strings::utf16_len;
@@ -93,6 +96,14 @@ use tokio::sync::oneshot;
 
 use crate::ai::effective_model_for;
 use crate::backend::AppBackend;
+#[cfg(test)]
+use crate::extension_timers::MAX_NOTIFICATIONS_PER_HOUR;
+use crate::extension_timers::{
+    DEFAULT_TIMER_ID, EXTENSION_NOTIFY_EVENT, EXTENSION_TIMERS_EVENT, EndedExtensionTimer,
+    ExtNotificationEventDto, ExtTimerEndedDto, ExtTimersEventDto, ExtensionNotifyLimiter,
+    ExtensionTimerManager, TIMERS_KEY, TimerArmRequest, build_arm_request,
+    resolve_notify_page_path, timer_notification_id,
+};
 use crate::extensions_ai::{AiTicket, MODEL_TIME, model_answer, refusal};
 use crate::ipc_server::{
     IpcRuntime, ParsedNavigate, app_dispatch_back, app_dispatch_backend_rpc, app_dispatch_navigate,
@@ -102,8 +113,8 @@ use crate::ipc_server::{
 use crate::local_ai::{ModelKind, models_dir_for, resolve_local_model};
 use crate::paths::{AiProviderKind, PersistedAiConfig, normalize_root_str, validate_root};
 use crate::reactions::{
-    News, ReactionFeed, ReactionTimers, RunningTimer, Stopped, TIMERS_KEY, VmReport, WindowRoute,
-    chain_stopped, stopped, taken_off, too_many_at_once, written_in_turns,
+    News, ReactionFeed, Stopped, VmReport, WindowRoute, chain_stopped, stopped, taken_off,
+    too_many_at_once, written_in_turns,
 };
 use crate::rpc::{RpcError, SHELL_EVENT};
 
@@ -150,13 +161,17 @@ const MAX_REACTION_GROWTH: usize = 4_000_000;
 const MAX_REACTION_ASKS: usize = 30;
 const REACTION_WRITES_TIME: Duration = Duration::from_secs(60 * 60);
 
-/// The notifications one extension may show in an hour (docs/EXTENSIONS.md "Notifications").
-const MAX_NOTIFICATIONS: usize = 10;
-const NOTIFICATIONS_TIME: Duration = Duration::from_secs(60 * 60);
-
 /// Names each `brulion.ai` call of this run of the app: a late answer finds the call it belongs
 /// to or none, never another session's.
 static AI_CALL_SEQ: AtomicU64 = AtomicU64::new(1);
+/// Monotonic id generator for `brulion.notify` deliveries (`brulion://extension-notify`).
+static NOTIFY_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn is_builtin_id(ext_id: &str) -> bool {
+    builtin_extensions()
+        .iter()
+        .any(|b| b.extension.id == ext_id)
+}
 
 type EnabledMap = HashMap<String, bool>;
 type ViewParamsCache = HashMap<(String, String), VariantMap>;
@@ -1635,6 +1650,21 @@ trait AppHostBridge: Send + Sync {
         value: &Variant,
     ) -> Result<DeviceSettingOutcome, String>;
     fn apply_app_actions(&self, actions: Vec<PendingAppAction>) -> Result<(), String>;
+    fn is_locked(&self) -> bool;
+    fn extension_notifications_enabled(&self) -> bool;
+    fn can_deliver_notifications(&self) -> bool;
+    /// Delivers a `brulion.notify` notification. Returns `Ok(delivered_os)` when at least one
+    /// real surface accepted it (OS notification or open app window), or `Err(reason)` matching
+    /// `docs/EXTENSIONS.md` ("Notifications") when nothing could show it.
+    fn deliver_extension_notification(
+        &self,
+        delivery: &ExtNotificationEventDto,
+    ) -> Result<bool, String>;
+    fn emit_timers_update(&self, event: &ExtTimersEventDto);
+    /// Arms a platform alarm for an extension timer; returns `true` only for an exact OS alarm.
+    fn arm_platform_timer(&self, req: &TimerArmRequest) -> bool;
+    fn cancel_platform_timer(&self, notification_id: &str);
+    fn deliver_timer_ended(&self, ended: &EndedExtensionTimer);
 }
 
 struct TauriAppHostBridge<R: Runtime>(AppHandle<R>);
@@ -2939,6 +2969,192 @@ impl<R: Runtime> AppHostBridge for TauriAppHostBridge<R> {
     fn apply_app_actions(&self, actions: Vec<PendingAppAction>) -> Result<(), String> {
         apply_pending_app_actions(&self.0, actions)
     }
+
+    fn is_locked(&self) -> bool {
+        self.0
+            .try_state::<Mutex<AppBackend>>()
+            .is_some_and(|s| s.lock().unwrap_or_else(|e| e.into_inner()).is_locked())
+    }
+
+    fn extension_notifications_enabled(&self) -> bool {
+        self.0.try_state::<Mutex<AppBackend>>().is_none_or(|s| {
+            s.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .settings_snapshot()
+                .extension_notifications
+        })
+    }
+
+    fn can_deliver_notifications(&self) -> bool {
+        if cfg!(target_os = "android") {
+            return true;
+        }
+        self.0
+            .get_webview_window(crate::tray::MAIN_WINDOW)
+            .is_some()
+            || self
+                .0
+                .try_state::<crate::reminders::ReminderRuntime>()
+                .is_some()
+    }
+
+    fn deliver_extension_notification(
+        &self,
+        delivery: &ExtNotificationEventDto,
+    ) -> Result<bool, String> {
+        if self.is_locked() {
+            return Err("locked".to_owned());
+        }
+        if !self.extension_notifications_enabled() {
+            return Err("turned off".to_owned());
+        }
+        let os_title = if delivery.title.trim().is_empty() {
+            delivery.extension_title.clone()
+        } else {
+            format!("{} — {}", delivery.extension_title, delivery.title)
+        };
+        #[cfg(not(target_os = "android"))]
+        let delivered_os = self
+            .0
+            .try_state::<crate::reminders::ReminderRuntime>()
+            .is_some_and(|rt| {
+                rt.show_extension_notification(
+                    delivery.id.clone(),
+                    os_title.clone(),
+                    delivery.text.clone(),
+                    delivery.page_path.clone(),
+                )
+            });
+        #[cfg(target_os = "android")]
+        let delivered_os = {
+            let payload = tauri_plugin_brulion_android::AndroidExtensionNotification {
+                id: native_id_for(&delivery.id),
+                title: os_title.clone(),
+                body: delivery.text.clone(),
+                path: delivery.page_path.clone().unwrap_or_default(),
+            };
+            tauri::async_runtime::block_on(
+                tauri_plugin_brulion_android::show_extension_notification(&self.0, payload),
+            )
+            .unwrap_or(false)
+        };
+        let has_window = self
+            .0
+            .get_webview_window(crate::tray::MAIN_WINDOW)
+            .is_some();
+        if !delivered_os && !has_window {
+            return Err("not available here".to_owned());
+        }
+        if let Some(state) = self.0.try_state::<Mutex<AppBackend>>() {
+            let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+            backend.record_runtime_notification(
+                delivery.id.clone(),
+                NotificationKind::System,
+                os_title,
+                delivery.text.clone(),
+                delivery.page_path.clone(),
+            );
+        }
+        let mut event_payload = delivery.clone();
+        event_payload.delivered_os = delivered_os;
+        if let Err(e) = self.0.emit(EXTENSION_NOTIFY_EVENT, &event_payload) {
+            log::warn!("cannot emit {EXTENSION_NOTIFY_EVENT}: {e}");
+            if !delivered_os {
+                return Err("not available here".to_owned());
+            }
+        }
+        Ok(delivered_os)
+    }
+
+    fn emit_timers_update(&self, event: &ExtTimersEventDto) {
+        if let Err(e) = self.0.emit(EXTENSION_TIMERS_EVENT, event) {
+            log::warn!("cannot emit {EXTENSION_TIMERS_EVENT}: {e}");
+        }
+    }
+
+    fn arm_platform_timer(&self, req: &TimerArmRequest) -> bool {
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = req;
+            false
+        }
+        #[cfg(target_os = "android")]
+        {
+            let alarm = tauri_plugin_brulion_android::AndroidTimerAlarm {
+                id: req.native_id,
+                key: req.notification_id.clone(),
+                title: req.title.clone(),
+                body: req.body.clone(),
+                at: req.end_ms,
+                vault: req.vault_id.clone(),
+                path: String::new(),
+            };
+            matches!(
+                tauri::async_runtime::block_on(tauri_plugin_brulion_android::schedule_timer(
+                    &self.0, alarm
+                )),
+                Ok(res) if res.scheduled == 1 && res.exact
+            )
+        }
+    }
+
+    fn cancel_platform_timer(&self, notification_id: &str) {
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = notification_id;
+        }
+        #[cfg(target_os = "android")]
+        {
+            let _ = tauri::async_runtime::block_on(tauri_plugin_brulion_android::cancel_timer(
+                &self.0,
+                native_id_for(notification_id),
+            ));
+        }
+    }
+
+    fn deliver_timer_ended(&self, ended: &EndedExtensionTimer) {
+        if ended.late {
+            if !ended.native_armed {
+                self.cancel_platform_timer(&ended.notification_id);
+            }
+            return;
+        }
+        if !ended.native_armed {
+            self.cancel_platform_timer(&ended.notification_id);
+            #[cfg(not(target_os = "android"))]
+            if !self.is_locked()
+                && self.extension_notifications_enabled()
+                && let Some(rt) = self.0.try_state::<crate::reminders::ReminderRuntime>()
+            {
+                let _ = rt.show_extension_notification(
+                    ended.notification_id.clone(),
+                    ended.heading.clone(),
+                    ended.body.clone(),
+                    None,
+                );
+            }
+        }
+        if let Some(state) = self.0.try_state::<Mutex<AppBackend>>() {
+            let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+            backend.record_runtime_notification(
+                ended.notification_id.clone(),
+                NotificationKind::Reminder,
+                ended.heading.clone(),
+                ended.body.clone(),
+                None,
+            );
+        }
+        let toast = ShellEvent::Toast {
+            id: ended.id.clone(),
+            message: ended.toast_message.clone(),
+            tone: Some(ToastTone::Neutral),
+            action_label: None,
+            action_command_id: None,
+        };
+        if let Err(e) = self.0.emit(SHELL_EVENT, toast) {
+            log::warn!("cannot emit timer end toast: {e}");
+        }
+    }
 }
 
 /// Executes queued `brulion.app` UI/deferred actions in order after a Luau/WASM call returns.
@@ -3012,6 +3228,8 @@ struct CallCapture {
     logs: Vec<String>,
     mutated_paths: Vec<String>,
     notices: Vec<String>,
+    #[cfg(test)]
+    notifications: Vec<ExtNotificationEventDto>,
     last_timer: Option<ExtTimerDto>,
     open_page: Option<String>,
     app_actions: Vec<PendingAppAction>,
@@ -3022,6 +3240,9 @@ impl CallCapture {
         self.logs.clear();
         self.mutated_paths.clear();
         self.notices.clear();
+        #[cfg(test)]
+        self.notifications.clear();
+        self.last_timer = None;
         self.open_page = None;
         self.app_actions.clear();
     }
@@ -3034,6 +3255,12 @@ impl CallCapture {
             self.push_mutated(path);
         }
         self.notices.extend(later.notices.iter().cloned());
+        #[cfg(test)]
+        self.notifications
+            .extend(later.notifications.iter().cloned());
+        if later.last_timer.is_some() {
+            self.last_timer.clone_from(&later.last_timer);
+        }
         if later.open_page.is_some() {
             self.open_page.clone_from(&later.open_page);
         }
@@ -3133,6 +3360,8 @@ enum CallDone {
 struct ReactionDone {
     mutated_paths: Vec<String>,
     notices: Vec<String>,
+    #[cfg(test)]
+    notifications: Vec<ExtNotificationEventDto>,
 }
 
 /// What a round of reactions did.
@@ -3140,6 +3369,10 @@ struct ReactionDone {
 pub(crate) struct ReactionRound {
     pub mutated_paths: Vec<String>,
     pub notices: Vec<String>,
+    #[cfg(test)]
+    pub notifications: Vec<ExtNotificationEventDto>,
+    #[cfg(test)]
+    pub ended_timers: Vec<ExtTimerEndedDto>,
     /// The reactions that wait for the model ([`answer_reaction`]).
     pub waiting: Vec<WaitingReaction>,
 }
@@ -3158,6 +3391,8 @@ impl ReactionRound {
                     }
                 }
                 self.notices.extend(done.notices);
+                #[cfg(test)]
+                self.notifications.extend(done.notifications);
             }
             CallStep::Done(CallDone::Action(_) | CallDone::Command(_)) => {}
             waiting @ CallStep::Model { .. } => self.waiting.push(WaitingReaction(waiting)),
@@ -3440,7 +3675,7 @@ struct SharedVmState {
     feed: Arc<ReactionFeed>,
     /// What the extensions of the notebooks that were open wrote and showed in the last hour, by the
     /// notebook's folder: opening it again begins no new hour.
-    spent: Arc<Mutex<HashMap<String, (ReactionWrites, Shown)>>>,
+    spent: Arc<Mutex<HashMap<String, (ReactionWrites, ExtensionNotifyLimiter)>>>,
     /// Live Tauri app host bridge serving `brulion.app` state, commands, device settings, and UI
     /// actions (attached lazily on the first request with an `AppHandle`).
     host_bridge: Arc<Mutex<Option<Arc<dyn AppHostBridge>>>>,
@@ -3490,22 +3725,6 @@ impl VmNotebook {
         let root = normalize_root_str(root);
         let device_state = format!("{}/.brulion/state", root.trim_end_matches('/'));
         Self { root, device_state }
-    }
-}
-
-/// When each extension showed its notifications.
-#[derive(Debug, Default)]
-struct Shown(HashMap<String, VecDeque<Instant>>);
-
-impl Shown {
-    fn one_more(&mut self, extension: &str) -> Result<(), String> {
-        let times = self.0.entry(extension.to_owned()).or_default();
-        times.retain(|then| then.elapsed() < NOTIFICATIONS_TIME);
-        if times.len() >= MAX_NOTIFICATIONS {
-            return Err(format!("too many: at most {MAX_NOTIFICATIONS} an hour"));
-        }
-        times.push_back(Instant::now());
-        Ok(())
     }
 }
 
@@ -3636,11 +3855,15 @@ struct VmSession {
     /// of.
     steps: Rc<RefCell<Vec<Step>>>,
     reaction_writes: Rc<RefCell<ReactionWrites>>,
-    shown: Rc<RefCell<Shown>>,
+    shown: Rc<RefCell<ExtensionNotifyLimiter>>,
+    ext_titles: Rc<RefCell<HashMap<String, String>>>,
     /// The extensions whose reactions were stopped ([`Stopped`]), and why; kept in the device state.
     stopped: BTreeMap<String, String>,
-    /// The clock those answers are counted by (tests set another).
+    /// The monotonic clock those answers are counted by (tests set another).
     now: Box<dyn Fn() -> Instant>,
+    /// The wall clock in epoch ms used by persistent timers and `brulion.notify` rate limiting
+    /// (tests swap in a fake clock).
+    wall_now_ms: Rc<RefCell<Box<dyn Fn() -> i64>>>,
     /// What the user has yet to hear of that.
     untold: Vec<String>,
     /// The calls that wait for an answer, by their number and engine.
@@ -3649,7 +3872,7 @@ struct VmSession {
     seen: Rc<RefCell<SeenPages>>,
     /// Of the calls since the last [`Self::settle`].
     timer_calls: TimerCalls,
-    timers: ReactionTimers,
+    timers: ExtensionTimerManager,
     /// Whether reactions may run ([`ReactionFeed::may_run`]).
     feed: Arc<ReactionFeed>,
     /// Live app host bridge (when running inside the Tauri app).
@@ -4018,9 +4241,17 @@ impl VmSession {
             .map(|(id, why)| (id.as_str().to_string(), why.to_qstring()))
             .collect();
         let timer_calls = TimerCalls::default();
-        let timers = ReactionTimers::from_store(
+        let wall_now_ms: Rc<RefCell<Box<dyn Fn() -> i64>>> =
+            Rc::new(RefCell::new(Box::new(|| {
+                jiff::Timestamp::now().as_millisecond()
+            })));
+        let ext_titles = Rc::new(RefCell::new(HashMap::from([(
+            CONSOLE_EXT_ID.to_owned(),
+            "Luau console".to_owned(),
+        )])));
+        let timers = ExtensionTimerManager::from_store(
             &vault.borrow().store_ref().get(TIMERS_KEY),
-            jiff::Timestamp::now().as_millisecond(),
+            (wall_now_ms.borrow())(),
         );
 
         let mut host_raw = NotebookHost::new(
@@ -4126,16 +4357,95 @@ impl VmSession {
             }));
         }
         {
+            #[cfg(test)]
             let cap = Rc::clone(&capture);
             let shown = Rc::clone(&shown);
+            let ext_titles_for_notify = Rc::clone(&ext_titles);
+            let index_for_notify = Rc::clone(&index);
+            let bridge_for_notify = Arc::clone(&host_bridge);
+            let feed_for_notify = Arc::clone(&feed);
+            let live_for_notify = Arc::clone(&live_registry);
+            let wall_now_for_notify = Rc::clone(&wall_now_ms);
+            let lang_for_notify = lang.clone();
             host_raw.on_notify = Some(Box::new(move |ext, spec| {
-                shown.borrow_mut().one_more(ext)?;
-                let msg = if spec.title.is_empty() {
-                    spec.text.clone()
-                } else {
-                    format!("{}: {}", spec.title, spec.text)
+                if spec.text.trim().is_empty() {
+                    return Err("empty".to_owned());
+                }
+                let is_live = live_for_notify
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .running_ids
+                    .iter()
+                    .any(|running| running == ext);
+                if feed_for_notify.is_restricted()
+                    && !is_builtin_id(ext)
+                    && ext != CONSOLE_EXT_ID
+                    && !is_live
+                {
+                    return Err("restricted mode".to_owned());
+                }
+                let Some(host) = bridge_for_notify
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone()
+                else {
+                    return Err("not available here".to_owned());
                 };
-                cap.borrow_mut().notices.push(msg);
+                if host.is_locked() {
+                    return Err("locked".to_owned());
+                }
+                if !host.extension_notifications_enabled() {
+                    return Err("turned off".to_owned());
+                }
+                if !host.can_deliver_notifications() {
+                    return Err("not available here".to_owned());
+                }
+                // Validate/resolve `page` before checking quota so a missing or traversal target
+                // never burns one of the extension's 10 hourly slots.
+                let page_raw = spec.page.trim();
+                let (page, page_path) = if page_raw.is_empty() {
+                    (None, None)
+                } else {
+                    let resolved = resolve_notify_page_path(&index_for_notify.borrow(), page_raw)?;
+                    (Some(page_raw.to_owned()), Some(resolved))
+                };
+                let now_ms = (wall_now_for_notify.borrow())();
+                shown.borrow_mut().check_available(ext, now_ms)?;
+                let ext_title = {
+                    let titles = ext_titles_for_notify.borrow();
+                    titles
+                        .get(ext)
+                        .filter(|s| !s.trim().is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            let builtin = builtin_name(ext, &lang_for_notify);
+                            if !builtin.trim().is_empty() {
+                                builtin
+                            } else {
+                                ext.to_owned()
+                            }
+                        })
+                };
+                let delivery = ExtNotificationEventDto {
+                    id: format!("ext-notify-{}", NOTIFY_SEQ.fetch_add(1, Ordering::Relaxed)),
+                    extension_id: ext.to_owned(),
+                    extension_title: one_line_label(&ext_title, ext),
+                    title: spec.title.clone(),
+                    text: spec.text.clone(),
+                    page,
+                    page_path,
+                    timestamp_ms: now_ms,
+                    delivered_os: false,
+                };
+                let _delivered_os = host.deliver_extension_notification(&delivery)?;
+                shown.borrow_mut().record(ext, now_ms);
+                #[cfg(test)]
+                cap.borrow_mut()
+                    .notifications
+                    .push(ExtNotificationEventDto {
+                        delivered_os: _delivered_os,
+                        ..delivery
+                    });
                 Ok(())
             }));
         }
@@ -4148,6 +4458,7 @@ impl VmSession {
             let index_for_app = Rc::clone(&index);
             let shown = Rc::clone(&shown);
             let writes = Rc::clone(&reaction_writes);
+            let wall_now_for_app = Rc::clone(&wall_now_ms);
             let lang_for_app = lang.clone();
             let bridge_for_app = Arc::clone(&host_bridge);
             host_raw.on_app = Some(Box::new(move |ext, operation, args| {
@@ -4396,7 +4707,10 @@ impl VmSession {
                                 .then_some((label, cmd))
                         });
                         if in_reaction {
-                            if let Err(why) = shown.borrow_mut().one_more(ext) {
+                            if let Err(why) = shown
+                                .borrow_mut()
+                                .one_more(ext, (wall_now_for_app.borrow())())
+                            {
                                 log::debug!("extension {ext}: a message is not shown: {why}");
                                 return Ok(Variant::Null);
                             }
@@ -4458,8 +4772,10 @@ impl VmSession {
             steps,
             reaction_writes,
             shown,
+            ext_titles,
             stopped,
             now: Box::new(Instant::now),
+            wall_now_ms,
             untold: Vec::new(),
             parked: RefCell::default(),
             seen,
@@ -4476,6 +4792,32 @@ impl VmSession {
         session.refresh_extensions(true);
         session.sync_live_registry();
         session.settle(1);
+        let now_ms = (session.wall_now_ms.borrow())();
+        let vault_id = session.vault.borrow().id().to_owned();
+        let locale = session.locale.clone();
+        let rearm_requests = session
+            .timers
+            .arm_requests(now_ms, &vault_id, &locale, |id| {
+                session.extension_display_title(id)
+            });
+        if !rearm_requests.is_empty() {
+            if let Some(host) = session.current_host_bridge() {
+                let before = session.timers.to_store();
+                for req in &rearm_requests {
+                    let armed = host.arm_platform_timer(req);
+                    session.timers.set_native_armed(
+                        &req.extension_id,
+                        &req.timer_id,
+                        req.end_ms,
+                        armed,
+                    );
+                }
+                if session.timers.to_store() != before {
+                    session.keep_timers();
+                }
+            }
+            session.emit_timers_state(Vec::new());
+        }
         Ok(session)
     }
 
@@ -5205,6 +5547,15 @@ impl VmSession {
             metas.push(meta);
         }
         self.meta = metas;
+        let mut titles = self.ext_titles.borrow_mut();
+        titles.clear();
+        titles.insert(CONSOLE_EXT_ID.to_owned(), "Luau console".to_owned());
+        for m in &self.meta {
+            titles.insert(m.id.clone(), m.name.clone());
+            if let Some(runs_as) = &m.runs_as {
+                titles.insert(runs_as.clone(), m.name.clone());
+            }
+        }
     }
 
     /// Collects the declarative `brulion.app.*` overlay registered by running Luau extensions
@@ -5562,10 +5913,22 @@ impl VmSession {
         } else {
             self.engine.render(ext_id, &view_id, &params)
         };
-        let (logs, timer) = {
+        self.apply_timer_calls();
+        let (logs, mut timer) = {
             let cap = self.capture.borrow();
             (cap.logs.clone(), cap.last_timer.clone())
         };
+        if timer.is_none() {
+            timer = self
+                .timers
+                .active_for(ext_id, (self.wall_now_ms.borrow())())
+                .map(|(remaining, spec)| ExtTimerDto {
+                    extension_id: ext_id.to_owned(),
+                    seconds: remaining,
+                    label: spec.label.clone(),
+                    message: spec.message.clone(),
+                });
+        }
 
         if !result.ok() {
             if result.status == Status::Suspended {
@@ -5998,6 +6361,8 @@ impl VmSession {
                 CallDone::Reaction(ReactionDone {
                     mutated_paths: call.done.mutated_paths,
                     notices: notices.map(|n| format!("{title}: {n}")).collect(),
+                    #[cfg(test)]
+                    notifications: call.done.notifications,
                 })
             }
         })
@@ -6043,7 +6408,7 @@ impl VmSession {
         view_id: String,
     ) -> ExtActionResultDto {
         let ext_id = call.extension.as_str();
-        let feedback = extract_action_feedback(result, &call.done.notices);
+        let feedback = extract_action_feedback(result);
         let question = self.build_suspended_question(result, &call);
         let open_page = feedback.open_page.or(call.done.open_page);
         let action_error = if result.ok() || question.is_some() {
@@ -6108,7 +6473,7 @@ impl VmSession {
     }
 
     fn finish_command(&mut self, result: CallResult, call: OpenCall) -> ExtCommandResultDto {
-        let feedback = extract_action_feedback(&result, &call.done.notices);
+        let feedback = extract_action_feedback(&result);
         let question = self.build_suspended_question(&result, &call);
         let result_ok = result.ok();
         let ok = result_ok || question.is_some();
@@ -6199,21 +6564,106 @@ impl VmSession {
             .borrow_mut()
             .record_replaced(self.reactions.follows_notes());
 
-        let mut timers_changed = false;
-        for (extension, timer) in self.timer_calls.take() {
+        self.apply_timer_calls();
+    }
+
+    fn current_host_bridge(&self) -> Option<Arc<dyn AppHostBridge>> {
+        self.host_bridge
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn emit_timers_state(&self, ended: Vec<ExtTimerEndedDto>) {
+        if let Some(host) = self.current_host_bridge() {
+            let now_ms = (self.wall_now_ms.borrow())();
+            let timers = self
+                .timers
+                .active_dtos(now_ms, |id| self.extension_display_title(id));
+            host.emit_timers_update(&ExtTimersEventDto { timers, ended });
+        }
+    }
+
+    fn apply_timer_calls(&mut self) -> bool {
+        let calls = self.timer_calls.take();
+        if calls.is_empty() {
+            return false;
+        }
+        let now_ms = (self.wall_now_ms.borrow())();
+        let vault_id = self.vault.borrow().id().to_owned();
+        let locale = self.locale.clone();
+        let host = self.current_host_bridge();
+        let mut changed = false;
+        for (extension, timer) in calls {
+            let ext_title = self.extension_display_title(&extension);
             match timer {
-                // (Of a timer whose end nobody hears there is nothing to keep.)
-                Some(spec) if self.reacts(&extension, "timer") => {
-                    let now = jiff::Timestamp::now().as_millisecond();
-                    self.timers.start(&extension, spec, now);
-                    timers_changed = true;
+                Some(spec) => {
+                    let running =
+                        self.timers
+                            .start(&extension, DEFAULT_TIMER_ID, &ext_title, spec, now_ms);
+                    let armed = if let Some(host) = host.as_ref() {
+                        let req = build_arm_request(
+                            &extension,
+                            DEFAULT_TIMER_ID,
+                            &ext_title,
+                            &running,
+                            &vault_id,
+                            &locale,
+                        );
+                        host.arm_platform_timer(&req)
+                    } else {
+                        false
+                    };
+                    self.timers.set_native_armed(
+                        &extension,
+                        DEFAULT_TIMER_ID,
+                        running.end_ms,
+                        armed,
+                    );
+                    changed = true;
                 }
-                Some(_) | None => timers_changed |= self.timers.stop(&extension),
+                None => {
+                    let removed = self.timers.stop(&extension, None);
+                    if !removed.is_empty() {
+                        if let Some(host) = host.as_ref() {
+                            for (ext_id, tid) in &removed {
+                                host.cancel_platform_timer(&timer_notification_id(
+                                    &vault_id, ext_id, tid,
+                                ));
+                            }
+                        }
+                        changed = true;
+                    }
+                }
             }
         }
-        if timers_changed {
+        if changed {
             self.keep_timers();
+            self.emit_timers_state(Vec::new());
         }
+        changed
+    }
+
+    fn list_timers_dto(&self) -> ExtTimersEventDto {
+        let now_ms = (self.wall_now_ms.borrow())();
+        ExtTimersEventDto {
+            timers: self
+                .timers
+                .active_dtos(now_ms, |id| self.extension_display_title(id)),
+            ended: Vec::new(),
+        }
+    }
+
+    fn stop_timer_by_id(&mut self, id: &str) -> ExtTimersEventDto {
+        if let Some((ext_id, tid)) = self.timers.stop_by_id(id) {
+            let vault_id = self.vault.borrow().id().to_owned();
+            if let Some(host) = self.current_host_bridge() {
+                host.cancel_platform_timer(&timer_notification_id(&vault_id, &ext_id, &tid));
+            }
+            self.keep_timers();
+            self.emit_timers_state(Vec::new());
+        }
+        self.list_timers_dto()
     }
 
     /// The user switched `extension` on: its reactions run again, and count from nothing.
@@ -6324,7 +6774,8 @@ impl VmSession {
             burst: self.reactions.has_burst(),
             untold: self.reactions.has_found(),
             turns: self.reactions.has_turn(|h| held.contains(&h.extension)),
-            timer_ms: self.timers.next_end(|id| self.reacts(id, "timer")),
+            timer_ms: self.timers.next_end(|_| true),
+            builtin_timer_ms: self.timers.next_end(is_builtin_id),
         }
     }
 
@@ -6369,12 +6820,53 @@ impl VmSession {
     /// ([`VmReport::turns`]). `switches`: which extensions are on now.
     fn react(&mut self, switches: Vec<(String, bool)>, news: News) -> ReactionRound {
         self.reload_device_state();
+        if news.timers_only {
+            // Restricted Mode is active right now: silently drop expired notebook-extension timers
+            // and cancel their alarms, while delivering and hooking ONLY built-in timers.
+            self.sync_from_disk();
+            let mut enabled_map = self.enabled_map.clone();
+            enabled_map.extend(switches);
+            self.follow_loaded(Some(&enabled_map), false);
+            self.reactions.drop_waiting();
+            let dropped = self.drop_expired_timers(|id| !is_builtin_id(id));
+            let ended = self.take_ended_timers(is_builtin_id, news.opened_ms);
+            let ended_dtos = self.deliver_ended_timers(&ended);
+            let mut round = ReactionRound::default();
+            #[cfg(test)]
+            {
+                round.ended_timers = ended_dtos.clone();
+            }
+            if !dropped.is_empty() || !ended.is_empty() {
+                self.emit_timers_state(ended_dtos);
+            }
+            self.raise_timers(&ended);
+            let until = Instant::now() + REACTIONS_SLICE;
+            while Instant::now() < until {
+                if self.current_host_bridge().is_some_and(|h| h.is_locked()) {
+                    break;
+                }
+                let held = self.held();
+                let Some(turn) = self
+                    .reactions
+                    .next(|h| held.contains(&h.extension) || !is_builtin_id(&h.extension))
+                else {
+                    break;
+                };
+                let step = self.run_reaction(turn);
+                round.add(step);
+            }
+            round.notices.append(&mut self.untold);
+            return round;
+        }
         if news.drop_waiting {
             self.sync_from_disk();
             self.settle(1);
             self.reactions.drop_waiting();
-            // (Nor is the end of a timer that ran out meanwhile told of.)
-            self.take_ended_timers();
+            // (Nor is the end of a notebook-extension timer that ran out meanwhile told of.)
+            let dropped = self.drop_expired_timers(|id| !is_builtin_id(id));
+            if !dropped.is_empty() {
+                self.emit_timers_state(Vec::new());
+            }
         }
         // Every note that changed is read before a reaction reads it, also of a burst that goes on:
         // what it makes of an old text it would write over the new one. And so are the pages of the
@@ -6405,8 +6897,17 @@ impl VmSession {
             let arg = VariantMap::from([("date".to_owned(), vtext(today))]);
             self.reactions.raise("open", &arg, None);
         }
-        let ended = self.take_ended_timers();
-        self.raise_timers(ended, news.opened_ms);
+        let ended = self.take_ended_timers(|_| true, news.opened_ms);
+        let ended_dtos = self.deliver_ended_timers(&ended);
+        let mut round = ReactionRound::default();
+        #[cfg(test)]
+        {
+            round.ended_timers = ended_dtos.clone();
+        }
+        if !ended.is_empty() {
+            self.emit_timers_state(ended_dtos);
+        }
+        self.raise_timers(&ended);
         if let Some((day, previous)) = news.day {
             let arg = VariantMap::from([
                 ("date".to_owned(), vtext(day.to_string())),
@@ -6426,7 +6927,6 @@ impl VmSession {
         }
         self.tell_left_out();
 
-        let mut round = ReactionRound::default();
         let notebook = self.notebook();
         let until = Instant::now() + REACTIONS_SLICE;
         while Instant::now() < until && self.feed.may_go_on(&notebook) {
@@ -6450,30 +6950,93 @@ impl VmSession {
             .to_string()
     }
 
-    /// The timers that are over, each with its extension.
-    fn take_ended_timers(&mut self) -> Vec<(String, RunningTimer)> {
-        let now = jiff::Timestamp::now().as_millisecond();
-        let hooks = self.reactions.hooks().to_vec();
-        let ended = self.timers.take_ended(now, |id| {
-            hooks
-                .iter()
-                .any(|h| h.extension == id && h.event == "timer")
-        });
+    fn drop_expired_timers(&mut self, predicate: impl Fn(&str) -> bool) -> Vec<(String, String)> {
+        let now_ms = (self.wall_now_ms.borrow())();
+        let dropped = self.timers.drop_expired(now_ms, predicate);
+        if !dropped.is_empty() {
+            let vault_id = self.vault.borrow().id().to_owned();
+            if let Some(host) = self.current_host_bridge() {
+                for (ext_id, tid) in &dropped {
+                    host.cancel_platform_timer(&timer_notification_id(&vault_id, ext_id, tid));
+                }
+            }
+            self.keep_timers();
+        }
+        dropped
+    }
+
+    /// Removes and returns expired timers matching `predicate`, persisting immediately so each
+    /// timer fires at most once even across restarts.
+    fn take_ended_timers(
+        &mut self,
+        predicate: impl Fn(&str) -> bool,
+        opened_ms: i64,
+    ) -> Vec<EndedExtensionTimer> {
+        let now_ms = (self.wall_now_ms.borrow())();
+        let vault_id = self.vault.borrow().id().to_owned();
+        let locale = self.locale.clone();
+        let titles = self.ext_titles.borrow().clone();
+        let ended =
+            self.timers
+                .take_ended(now_ms, opened_ms, &vault_id, &locale, predicate, |id| {
+                    titles
+                        .get(id)
+                        .filter(|s| !s.trim().is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            let builtin = builtin_name(id, &locale);
+                            if !builtin.trim().is_empty() {
+                                builtin
+                            } else {
+                                id.to_owned()
+                            }
+                        })
+                });
         if !ended.is_empty() {
             self.keep_timers();
         }
         ended
     }
 
-    /// The ends of timers: `late` when it was over before the notebook was opened.
-    fn raise_timers(&mut self, ended: Vec<(String, RunningTimer)>, opened_ms: i64) {
-        for (extension, timer) in ended {
+    fn is_timer_extension_runnable(&self, ext_id: &str) -> bool {
+        self.loaded.contains_key(ext_id)
+            || (is_builtin_id(ext_id) && builtin_enabled(&self.enabled_map, ext_id))
+    }
+
+    fn deliver_ended_timers(&self, ended: &[EndedExtensionTimer]) -> Vec<ExtTimerEndedDto> {
+        let host = self.current_host_bridge();
+        let mut dtos = Vec::new();
+        for timer in ended {
+            if !self.is_timer_extension_runnable(&timer.extension_id) {
+                if let Some(host) = host.as_ref() {
+                    host.cancel_platform_timer(&timer.notification_id);
+                }
+                continue;
+            }
+            if let Some(host) = host.as_ref() {
+                host.deliver_timer_ended(timer);
+            }
+            dtos.push(timer.to_dto());
+        }
+        dtos
+    }
+
+    /// Dispatches `"timer"` hooks for runnable extensions whose timers just ended.
+    fn raise_timers(&mut self, ended: &[EndedExtensionTimer]) {
+        for timer in ended {
+            if !self.is_timer_extension_runnable(&timer.extension_id) {
+                continue;
+            }
+            if !self.reacts(&timer.extension_id, "timer") {
+                continue;
+            }
             let arg = VariantMap::from([
                 ("label".to_owned(), vtext(&timer.spec.label)),
                 ("seconds".to_owned(), Variant::Int(timer.spec.seconds)),
-                ("late".to_owned(), Variant::Bool(timer.end_ms < opened_ms)),
+                ("late".to_owned(), Variant::Bool(timer.late)),
             ]);
-            self.reactions.raise("timer", &arg, Some(&extension));
+            self.reactions
+                .raise("timer", &arg, Some(&timer.extension_id));
         }
     }
 
@@ -7415,7 +7978,7 @@ struct ActionFeedback {
     open_page: Option<String>,
 }
 
-fn extract_action_feedback(result: &CallResult, notices: &[String]) -> ActionFeedback {
+fn extract_action_feedback(result: &CallResult) -> ActionFeedback {
     if result.ok() {
         match &result.value {
             Variant::String(s) if !s.trim().is_empty() => {
@@ -7450,13 +8013,8 @@ fn extract_action_feedback(result: &CallResult, notices: &[String]) -> ActionFee
             _ => {}
         }
     }
-    if let Some(first) = notices.first() {
-        return ActionFeedback {
-            toast: Some(first.clone()),
-            toast_tone: Some("neutral".to_owned()),
-            open_page: None,
-        };
-    }
+    // `brulion.notify` delivers independently via OS notifications, Notification Center, and
+    // `brulion://extension-notify`, so we never fall back to `notices.first()` as a fake toast.
     ActionFeedback {
         toast: None,
         toast_tone: None,
@@ -7626,6 +8184,19 @@ enum WorkerCommand {
         enabled_map: Option<EnabledMap>,
         dark: bool,
         reply: mpsc::Sender<Result<(LiveReloadResultDto, ExtensionAppOverlayDto), String>>,
+    },
+    ListTimers {
+        notebook: VmNotebook,
+        locale: String,
+        enabled_map: EnabledMap,
+        reply: mpsc::Sender<Result<ExtTimersEventDto, String>>,
+    },
+    StopTimer {
+        notebook: VmNotebook,
+        locale: String,
+        enabled_map: EnabledMap,
+        id: String,
+        reply: mpsc::Sender<Result<ExtTimersEventDto, String>>,
     },
 }
 
@@ -8006,6 +8577,39 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>, shared: SharedVmState) {
                     &shared,
                 )
                 .map(|s| s.reload_all(enabled_map.as_ref(), dark));
+                let _ = reply.send(res);
+            }
+            WorkerCommand::ListTimers {
+                notebook,
+                locale,
+                enabled_map,
+                reply,
+            } => {
+                let res = ensure_session(
+                    &mut session,
+                    &notebook,
+                    Some(&locale),
+                    Some(&enabled_map),
+                    &shared,
+                )
+                .map(|s| s.list_timers_dto());
+                let _ = reply.send(res);
+            }
+            WorkerCommand::StopTimer {
+                notebook,
+                locale,
+                enabled_map,
+                id,
+                reply,
+            } => {
+                let res = ensure_session(
+                    &mut session,
+                    &notebook,
+                    Some(&locale),
+                    Some(&enabled_map),
+                    &shared,
+                )
+                .map(|s| s.stop_timer_by_id(&id));
                 let _ = reply.send(res);
             }
         }
@@ -8975,6 +9579,58 @@ fn search_exercises_if_enabled(
         return Err("Extension \"silownia\" is switched off on this device.".to_owned());
     }
     Ok(search_exercises(query, muscle_group, locale, limit))
+}
+
+/// Lists active persistent extension timers for the open notebook.
+#[tauri::command]
+pub async fn ext_vm_list_timers<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<ExtTimersEventDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ctx = read_backend_context(&app, None)?;
+        let Some(notebook) = ctx.notebook else {
+            return Ok(ExtTimersEventDto::default());
+        };
+        let (tx, rx) = mpsc::channel();
+        app.state::<ExtensionsVmRuntime>()
+            .send(WorkerCommand::ListTimers {
+                notebook,
+                locale: ctx.locale,
+                enabled_map: ctx.enabled_map,
+                reply: tx,
+            })?;
+        rx.recv()
+            .map_err(|_| "Luau VM worker disconnected".to_owned())?
+    })
+    .await
+    .map_err(|e| format!("ext_vm_list_timers worker failed: {e}"))?
+}
+
+/// Stops an active extension timer by its UI id (`ext:<extId>` or `ext:<extId>:<timerId>`).
+#[tauri::command]
+pub async fn ext_vm_stop_timer<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+) -> Result<ExtTimersEventDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ctx = read_backend_context(&app, None)?;
+        let notebook = ctx
+            .notebook
+            .ok_or_else(|| "No active vault is open.".to_owned())?;
+        let (tx, rx) = mpsc::channel();
+        app.state::<ExtensionsVmRuntime>()
+            .send(WorkerCommand::StopTimer {
+                notebook,
+                locale: ctx.locale,
+                enabled_map: ctx.enabled_map,
+                id,
+                reply: tx,
+            })?;
+        rx.recv()
+            .map_err(|_| "Luau VM worker disconnected".to_owned())?
+    })
+    .await
+    .map_err(|e| format!("ext_vm_stop_timer worker failed: {e}"))?
 }
 
 /// Searches the offline bundled Gym Log exercise catalog (`exercises.json` + localized PL/EN
@@ -10938,10 +11594,130 @@ end
 brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia" }) end)
 "#;
 
+    #[derive(Default)]
+    struct RecordedBridgeState {
+        locked: bool,
+        notifications_enabled: bool,
+        available: bool,
+        delivered_os: bool,
+        native_exact_alarms: bool,
+        delivered_notifications: Vec<ExtNotificationEventDto>,
+        timer_updates: Vec<ExtTimersEventDto>,
+        armed_alarms: Vec<TimerArmRequest>,
+        cancelled_alarms: Vec<String>,
+        ended_timers: Vec<EndedExtensionTimer>,
+    }
+
+    #[derive(Clone)]
+    struct TestAppHostBridge(Arc<Mutex<RecordedBridgeState>>);
+
+    impl TestAppHostBridge {
+        fn new() -> Self {
+            Self(Arc::new(Mutex::new(RecordedBridgeState {
+                notifications_enabled: true,
+                available: true,
+                delivered_os: true,
+                ..RecordedBridgeState::default()
+            })))
+        }
+
+        fn state(&self) -> std::sync::MutexGuard<'_, RecordedBridgeState> {
+            self.0.lock().unwrap_or_else(|e| e.into_inner())
+        }
+    }
+
+    impl AppHostBridge for TestAppHostBridge {
+        fn app_state(&self, _locale: &str) -> Result<VariantMap, String> {
+            Ok(VariantMap::new())
+        }
+
+        fn app_commands(&self) -> Result<Vec<VariantMap>, String> {
+            Ok(Vec::new())
+        }
+
+        fn app_device_settings(&self) -> Result<Vec<Variant>, String> {
+            Ok(Vec::new())
+        }
+
+        fn app_get_device_setting(&self, _key: &str) -> Result<Option<Variant>, String> {
+            Ok(None)
+        }
+
+        fn app_set_device_setting(
+            &self,
+            _key: &str,
+            _value: &Variant,
+        ) -> Result<DeviceSettingOutcome, String> {
+            Ok(DeviceSettingOutcome::NotFound)
+        }
+
+        fn apply_app_actions(&self, _actions: Vec<PendingAppAction>) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn is_locked(&self) -> bool {
+            self.state().locked
+        }
+
+        fn extension_notifications_enabled(&self) -> bool {
+            self.state().notifications_enabled
+        }
+
+        fn can_deliver_notifications(&self) -> bool {
+            self.state().available
+        }
+
+        fn deliver_extension_notification(
+            &self,
+            delivery: &ExtNotificationEventDto,
+        ) -> Result<bool, String> {
+            let mut st = self.state();
+            if st.locked {
+                return Err("locked".to_owned());
+            }
+            if !st.notifications_enabled {
+                return Err("turned off".to_owned());
+            }
+            if !st.available {
+                return Err("not available here".to_owned());
+            }
+            let delivered_os = st.delivered_os;
+            let mut recorded = delivery.clone();
+            recorded.delivered_os = delivered_os;
+            st.delivered_notifications.push(recorded);
+            Ok(delivered_os)
+        }
+
+        fn emit_timers_update(&self, event: &ExtTimersEventDto) {
+            self.state().timer_updates.push(event.clone());
+        }
+
+        fn arm_platform_timer(&self, req: &TimerArmRequest) -> bool {
+            let mut st = self.state();
+            st.armed_alarms.push(req.clone());
+            st.native_exact_alarms
+        }
+
+        fn cancel_platform_timer(&self, notification_id: &str) {
+            self.state()
+                .cancelled_alarms
+                .push(notification_id.to_owned());
+        }
+
+        fn deliver_timer_ended(&self, ended: &EndedExtensionTimer) {
+            let mut st = self.state();
+            if ended.late && !ended.native_armed {
+                st.cancelled_alarms.push(ended.notification_id.clone());
+            }
+            st.ended_timers.push(ended.clone());
+        }
+    }
+
     /// The session of a notebook whose extension pages are approved and switched on.
     struct Notebook {
         session: VmSession,
         dir: tempfile::TempDir,
+        bridge: TestAppHostBridge,
         /// The console's lines read so far.
         read: u64,
     }
@@ -10970,8 +11746,27 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
         }
 
         fn opened(dir: tempfile::TempDir, on: EnabledMap) -> Self {
+            Self::opened_with_bridge(dir, on, TestAppHostBridge::new())
+        }
+
+        fn opened_with_bridge(
+            dir: tempfile::TempDir,
+            on: EnabledMap,
+            bridge: TestAppHostBridge,
+        ) -> Self {
             let root = dir.path().to_string_lossy().into_owned();
-            let mut session = VmSession::open_with(&root, "pl", on).expect("open VM session");
+            let shared = SharedVmState {
+                host_bridge: Arc::new(Mutex::new(Some(Arc::new(bridge.clone())))),
+                ..SharedVmState::default()
+            };
+            let mut session = VmSession::open_with_shared(
+                &VmNotebook::in_notebook_state(&root),
+                "pl",
+                on,
+                shared,
+                BTreeMap::new(),
+            )
+            .expect("open VM session");
             session.switches_known = true;
             session.feed.notebook_opened(Some(session.notebook()));
             session.feed.window(false, None);
@@ -10979,8 +11774,16 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
             Self {
                 session,
                 dir,
+                bridge,
                 read: 0,
             }
+        }
+
+        fn attach_fake_clock(&self, start_ms: i64) -> Arc<std::sync::atomic::AtomicI64> {
+            let clock = Arc::new(std::sync::atomic::AtomicI64::new(start_ms));
+            let c = Arc::clone(&clock);
+            *self.session.wall_now_ms.borrow_mut() = Box::new(move || c.load(Ordering::Relaxed));
+            clock
         }
 
         fn write(&self, path: &str, text: &str) {
@@ -11013,6 +11816,8 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
                 self.session.settle(1);
                 round.mutated_paths.extend(more.mutated_paths);
                 round.notices.extend(more.notices);
+                round.notifications.extend(more.notifications);
+                round.ended_timers.extend(more.ended_timers);
                 round.waiting.extend(more.waiting);
             }
             round
@@ -12181,8 +12986,10 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
         let here = notebook.session.notebook();
         let id = "page:Słuchacz.md";
         let shared = SharedVmState::default();
-        let mut shown = Shown::default();
-        shown.one_more(id).unwrap();
+        let mut shown = ExtensionNotifyLimiter::default();
+        shown
+            .one_more(id, jiff::Timestamp::now().as_millisecond())
+            .unwrap();
         let of = Arc::clone(&shared.spent);
         let spent = (ReactionWrites::default(), shown);
         of.lock().unwrap().insert(here.root.clone(), spent);
@@ -12203,7 +13010,7 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
         list(Some(here.clone()));
         assert!(of.lock().unwrap().is_empty(), "the open notebook has it");
         list(None);
-        assert_eq!(of.lock().unwrap()[&here.root].1.0[id].len(), 1);
+        assert_eq!(of.lock().unwrap()[&here.root].1.count_for(id), 1);
         drop(tx);
         worker.join().unwrap();
     }
@@ -12223,8 +13030,11 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
             ensure_session(slot, of, Some(locale), None, &shared).expect("a session");
         };
         let shown = |slot: &Option<VmSession>| {
-            let shown = &slot.as_ref().unwrap().shown.borrow().0;
-            shown.get("page:Słuchacz.md").map_or(0, VecDeque::len)
+            slot.as_ref()
+                .unwrap()
+                .shown
+                .borrow()
+                .count_for("page:Słuchacz.md")
         };
         open(&mut slot, &here, "pl");
         {
@@ -12232,7 +13042,7 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
             session
                 .shown
                 .borrow_mut()
-                .one_more("page:Słuchacz.md")
+                .one_more("page:Słuchacz.md", jiff::Timestamp::now().as_millisecond())
                 .unwrap();
             let mut writes = session.reaction_writes.borrow_mut();
             writes.ask("page:Słuchacz.md", Instant::now()).unwrap();
@@ -12316,7 +13126,7 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
             saved: vec!["Żółw.md".to_owned()],
             ..News::default()
         });
-        assert_eq!(round.notices.len(), MAX_NOTIFICATIONS);
+        assert_eq!(round.notices.len(), MAX_NOTIFICATIONS_PER_HOUR);
         assert_eq!(round.notices[0], "Gaduła: Sesja wygasła 1");
         // One too many is no failure, which would take the reaction off.
         assert_eq!(notebook.heard(), ["do końca"]);
@@ -12413,8 +13223,11 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
             )),
             ..News::default()
         });
-        assert_eq!(round.notices.len(), 10);
-        assert_eq!(round.notices[0], "Pytalski: Żółw 1");
+        assert_eq!(round.notifications.len(), MAX_NOTIFICATIONS_PER_HOUR);
+        assert_eq!(round.notifications[0].extension_title, "Pytalski");
+        assert_eq!(round.notifications[0].text, "Żółw 1");
+        assert!(round.notifications[0].delivered_os);
+        assert!(round.notices.is_empty(), "{:?}", round.notices);
         let heard = notebook.heard();
         assert!(
             heard.len() == 1 && heard[0].starts_with("11: ") && heard[0].contains("10 an hour"),
@@ -12524,8 +13337,8 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
         let report = notebook.session.report();
         assert!(report.events.is_empty());
         assert!(!report.burst && !report.untold && !report.turns);
-        assert_eq!(report.timer_ms, None);
-        assert!(notebook.session.timers.to_store().is_none());
+        assert!(report.timer_ms.is_some());
+        assert!(notebook.session.timers.to_store().is_some());
     }
 
     fn approve_with_companion(root: &Path, note_rel: &str, companion_rel: &str) {
@@ -12977,5 +13790,478 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
             );
             assert!(!s.ok, "set({key}) must be refused");
         }
+    }
+
+    #[test]
+    fn fail_first_timer_without_hook_is_persisted_and_reported() {
+        let mut notebook = Notebook::new(&[(
+            "Herbata",
+            "",
+            "brulion.command('start', function()\n\
+                 brulion.timer(3, { label = 'Herbata ąćęłńóśźż', message = 'Gotowa!' })\n\
+             end)",
+        )]);
+        let started = notebook
+            .session
+            .run_command("page:Herbata.md", "start", None);
+        assert!(started.ok, "{:?}", started.error);
+        notebook.session.settle(1);
+        assert!(
+            notebook.session.report().timer_ms.is_some(),
+            "a timer without a hook must still schedule a deadline in report().timer_ms"
+        );
+        assert!(
+            notebook.session.timers.to_store().is_some(),
+            "a timer without a hook must be persisted in LocalStore"
+        );
+    }
+
+    #[test]
+    fn fail_first_notify_checks_page_and_does_not_drop_when_command_returns_message() {
+        let mut notebook = Notebook::new(&[(
+            "Powiadamiacz",
+            "",
+            "brulion.command('run', function()\n\
+                 local bad_ok, bad_why = brulion.notify('Treść żółć', { title = 'Temat', page = 'Brak.md' })\n\
+                 return { badOk = bad_ok, badWhy = bad_why }\n\
+             end)",
+        )]);
+        let res = notebook
+            .session
+            .run_command("page:Powiadamiacz.md", "run", None);
+        assert!(res.ok, "{:?}", res.error);
+        assert_eq!(
+            res.value.get("badOk").and_then(JsonValue::as_bool),
+            Some(false),
+            "brulion.notify must return false for a missing page, got {:?}",
+            res.value
+        );
+        let feedback = extract_action_feedback(&CallResult {
+            status: Status::Ok,
+            value: vtext("Gotowe"),
+            error: String::new(),
+            call: 0,
+        });
+        assert_eq!(feedback.toast.as_deref(), Some("Gotowe"));
+    }
+
+    #[test]
+    fn fail_first_render_view_does_not_leak_another_extensions_timer() {
+        let mut notebook = Notebook::new(&[
+            (
+                "ZegarA",
+                "",
+                "brulion.command('start', function() brulion.timer(30, 'Sesja A żółć') end)",
+            ),
+            (
+                "WidokB",
+                "",
+                "brulion.view('main', function() return brulion.ui.text('B') end, { title = 'B' })",
+            ),
+        ]);
+        let started = notebook
+            .session
+            .run_command("page:ZegarA.md", "start", None);
+        assert!(started.ok, "{:?}", started.error);
+        let view_b = notebook
+            .session
+            .render_view("page:WidokB.md", Some("main"), None);
+        assert!(
+            view_b.timer.is_none(),
+            "extension B's view must never inherit extension A's last_timer: {:?}",
+            view_b.timer
+        );
+    }
+
+    #[test]
+    fn timer_lifecycle_live_end_replace_stop_and_banner_stop_with_fake_clock() {
+        let base_ms = jiff::Timestamp::now().as_millisecond();
+        let mut notebook = Notebook::new(&[
+            (
+                "Skupienie",
+                "",
+                "brulion.on('timer', function(e)\n\
+                     return 'koniec:' .. e.label .. ':' .. e.seconds .. ':' .. tostring(e.late)\n\
+                 end)\n\
+                 brulion.command('start10', function()\n\
+                     brulion.timer(10, { label = 'Sesja 1 ąćęłńóśźż', message = 'Pierwsza!' })\n\
+                 end)\n\
+                 brulion.command('replace30', function()\n\
+                     brulion.timer(30, { label = 'Sesja 2 ąćęłńóśźż', message = 'Przerwa żółć!' })\n\
+                 end)\n\
+                 brulion.command('stop', function()\n\
+                     brulion.stopTimer()\n\
+                 end)",
+            ),
+            (
+                "Herbata",
+                "",
+                "brulion.command('zaparz', function()\n\
+                     brulion.timer(20, { label = 'Herbata', message = 'Gotowa!' })\n\
+                 end)",
+            ),
+        ]);
+        let clock = notebook.attach_fake_clock(base_ms);
+
+        let started = notebook
+            .session
+            .run_command("page:Skupienie.md", "start10", None);
+        assert!(started.ok, "{:?}", started.error);
+        notebook.session.settle(1);
+        assert_eq!(notebook.session.report().timer_ms, Some(base_ms + 10_000));
+        assert!(notebook.session.timers.to_store().is_some());
+        assert_eq!(notebook.bridge.state().armed_alarms.len(), 1);
+        assert_eq!(
+            notebook
+                .bridge
+                .state()
+                .timer_updates
+                .last()
+                .map(|u| u.timers.len()),
+            Some(1)
+        );
+
+        // Replace before the 10s deadline expires: old deadline must never fire.
+        clock.store(base_ms + 5_000, Ordering::Relaxed);
+        let replaced = notebook
+            .session
+            .run_command("page:Skupienie.md", "replace30", None);
+        assert!(replaced.ok, "{:?}", replaced.error);
+        notebook.session.settle(1);
+        assert_eq!(notebook.session.report().timer_ms, Some(base_ms + 35_000));
+
+        clock.store(base_ms + 11_000, Ordering::Relaxed);
+        let none_yet = notebook.react(News::default());
+        assert!(none_yet.ended_timers.is_empty());
+        assert!(notebook.heard().is_empty());
+        assert!(notebook.bridge.state().ended_timers.is_empty());
+
+        // Start a second extension's timer; both coexist sorted soonest-first.
+        let tea = notebook
+            .session
+            .run_command("page:Herbata.md", "zaparz", None);
+        assert!(tea.ok, "{:?}", tea.error);
+        notebook.session.settle(1);
+        let listed = notebook.session.list_timers_dto();
+        assert_eq!(listed.timers.len(), 2);
+        assert_eq!(listed.timers[0].extension_id, "page:Herbata.md");
+        assert_eq!(listed.timers[1].extension_id, "page:Skupienie.md");
+
+        // Stop Herbata from the banner via stop_timer_by_id: alarm cancelled, Skupienie kept.
+        let after_stop = notebook.session.stop_timer_by_id("ext:page:Herbata.md");
+        assert_eq!(after_stop.timers.len(), 1);
+        assert_eq!(after_stop.timers[0].extension_id, "page:Skupienie.md");
+        assert_eq!(notebook.bridge.state().cancelled_alarms.len(), 1);
+
+        // Advance to Skupienie's deadline: fires exactly once with Polish diacritics intact.
+        clock.store(base_ms + 35_000, Ordering::Relaxed);
+        let fired = notebook.react(News::default());
+        assert_eq!(fired.ended_timers.len(), 1);
+        assert_eq!(fired.ended_timers[0].label, "Sesja 2 ąćęłńóśźż");
+        assert_eq!(fired.ended_timers[0].message, "Przerwa żółć!");
+        assert!(!fired.ended_timers[0].late);
+        assert_eq!(notebook.heard(), ["koniec:Sesja 2 ąćęłńóśźż:30:false"]);
+        assert_eq!(notebook.bridge.state().ended_timers.len(), 1);
+        assert_eq!(notebook.session.report().timer_ms, None);
+        assert!(notebook.session.timers.to_store().is_none());
+
+        // Subsequent react tick must never re-fire.
+        let again = notebook.react(News::default());
+        assert!(again.ended_timers.is_empty());
+        assert!(notebook.heard().is_empty());
+        assert_eq!(notebook.bridge.state().ended_timers.len(), 1);
+
+        // Stopping from code (`brulion.stopTimer()`) cancels cleanly and never fires.
+        clock.store(base_ms + 40_000, Ordering::Relaxed);
+        let restarted = notebook
+            .session
+            .run_command("page:Skupienie.md", "start10", None);
+        assert!(restarted.ok, "{:?}", restarted.error);
+        notebook.session.settle(1);
+        let stopped = notebook
+            .session
+            .run_command("page:Skupienie.md", "stop", None);
+        assert!(stopped.ok, "{:?}", stopped.error);
+        notebook.session.settle(1);
+        assert_eq!(notebook.session.report().timer_ms, None);
+        assert!(notebook.session.timers.to_store().is_none());
+        clock.store(base_ms + 60_000, Ordering::Relaxed);
+        let silent = notebook.react(News::default());
+        assert!(silent.ended_timers.is_empty());
+        assert!(notebook.heard().is_empty());
+    }
+
+    #[test]
+    fn timer_survives_restart_and_expired_while_closed_fires_once_or_skips_unapproved() {
+        let code = "brulion.on('open', function() return 'open' end)\n\
+                    brulion.on('timer', function(e)\n\
+                        return 'timer:' .. e.label .. ':' .. tostring(e.late)\n\
+                    end)\n\
+                    brulion.command('start', function()\n\
+                        brulion.timer(60, { label = 'Zegar ąćęłńóśźż', message = 'Koniec' })\n\
+                    end)";
+        let base_ms = jiff::Timestamp::now().as_millisecond();
+        let mut notebook = Notebook::new(&[("Zegar", "", code)]);
+        let _clock = notebook.attach_fake_clock(base_ms);
+        let started = notebook.session.run_command("page:Zegar.md", "start", None);
+        assert!(started.ok, "{:?}", started.error);
+        let mut on = notebook.session.enabled_map.clone();
+        let Notebook {
+            mut session, dir, ..
+        } = notebook;
+        session.settle(1);
+        session.persist_device_state();
+        drop(session);
+
+        // Reopen while still running: persisted timer stays active and gets re-armed.
+        let bridge_running = TestAppHostBridge::new();
+        let reopened = Notebook::opened_with_bridge(dir, on.clone(), bridge_running.clone());
+        assert_eq!(reopened.session.report().timer_ms, Some(base_ms + 60_000));
+        assert_eq!(bridge_running.state().armed_alarms.len(), 1);
+        assert_eq!(
+            bridge_running
+                .state()
+                .timer_updates
+                .last()
+                .map(|u| u.timers.len()),
+            Some(1)
+        );
+        let Notebook { session, dir, .. } = reopened;
+        drop(session);
+
+        // Reopen past expiry: fires once retroactively as late=true after "open", then clears store.
+        let bridge_late = TestAppHostBridge::new();
+        let mut late_nb = Notebook::opened_with_bridge(dir, on.clone(), bridge_late.clone());
+        late_nb.attach_fake_clock(base_ms + 61_000);
+        let round = late_nb.react(News {
+            opened: true,
+            opened_ms: base_ms + 61_000,
+            ..News::default()
+        });
+        assert_eq!(round.ended_timers.len(), 1);
+        assert!(round.ended_timers[0].late);
+        assert_eq!(late_nb.heard(), ["open", "timer:Zegar ąćęłńóśźż:true"]);
+        assert_eq!(bridge_late.state().ended_timers.len(), 1);
+        assert!(bridge_late.state().ended_timers[0].late);
+        assert!(late_nb.session.timers.to_store().is_none());
+
+        let second = late_nb.react(News::default());
+        assert!(second.ended_timers.is_empty());
+        assert!(late_nb.heard().is_empty());
+
+        // Start another timer, revoke approval before reopening past expiry: must be skipped.
+        late_nb.attach_fake_clock(base_ms);
+        let started2 = late_nb.session.run_command("page:Zegar.md", "start", None);
+        assert!(started2.ok, "{:?}", started2.error);
+        let Notebook {
+            mut session, dir, ..
+        } = late_nb;
+        session.settle(1);
+        session.persist_device_state();
+        drop(session);
+        fs::write(dir.path().join(EXT_APPROVALS_REL), r#"{"approvals":{}}"#)
+            .expect("revoke approvals");
+        on.insert("page:Zegar.md".to_owned(), true);
+        let bridge_revoked = TestAppHostBridge::new();
+        let mut revoked_nb = Notebook::opened_with_bridge(dir, on, bridge_revoked.clone());
+        revoked_nb.attach_fake_clock(base_ms + 61_000);
+        let skipped = revoked_nb.react(News {
+            opened: true,
+            opened_ms: base_ms + 61_000,
+            ..News::default()
+        });
+        assert!(skipped.ended_timers.is_empty());
+        assert!(bridge_revoked.state().ended_timers.is_empty());
+        assert!(revoked_nb.heard().is_empty());
+        assert_eq!(bridge_revoked.state().cancelled_alarms.len(), 1);
+        assert!(revoked_nb.session.timers.to_store().is_none());
+    }
+
+    #[test]
+    fn notify_delivers_independently_resolves_page_and_refuses_traversal_without_burning_quota() {
+        let base_ms = 1_800_000_000_000;
+        let mut notebook = Notebook::new(&[(
+            "Kurier",
+            "",
+            "brulion.command('both', function()\n\
+                 local ok1 = brulion.notify('Pierwsza ąćęłńóśźż', { title = 'Temat żółć', page = 'Notatka' })\n\
+                 local ok2 = brulion.notify('Druga wiadomość', { title = 'Drugi' })\n\
+                 return { ok1 = ok1, ok2 = ok2, message = 'Gotowe' }\n\
+             end)\n\
+             brulion.command('bad_pages', function()\n\
+                 local miss, miss_why = brulion.notify('A', { page = 'Brak.md' })\n\
+                 local trav, trav_why = brulion.notify('B', { page = '../secret.md' })\n\
+                 local abs, abs_why = brulion.notify('C', { page = '/etc/passwd' })\n\
+                 local goods = 0\n\
+                 for i = 1, 10 do\n\
+                     if brulion.notify('Dobra ' .. i) then goods = goods + 1 end\n\
+                 end\n\
+                 return { miss = miss, missWhy = miss_why, trav = trav, travWhy = trav_why, abs = abs, absWhy = abs_why, goods = goods }\n\
+             end)",
+        )]);
+        notebook.write("Notatka.md", "# Notatka\n");
+        notebook.session.sync_and_refresh();
+        notebook.attach_fake_clock(base_ms);
+
+        let both = notebook.session.run_command("page:Kurier.md", "both", None);
+        assert!(both.ok, "{:?}", both.error);
+        assert_eq!(both.toast.as_deref(), Some("Gotowe"));
+        assert_eq!(both.value["ok1"], json!(true));
+        assert_eq!(both.value["ok2"], json!(true));
+        let delivered = notebook.bridge.state().delivered_notifications.clone();
+        assert_eq!(delivered.len(), 2);
+        assert_eq!(delivered[0].extension_title, "Kurier");
+        assert_eq!(delivered[0].title, "Temat żółć");
+        assert_eq!(delivered[0].text, "Pierwsza ąćęłńóśźż");
+        assert_eq!(delivered[0].page.as_deref(), Some("Notatka"));
+        assert_eq!(delivered[0].page_path.as_deref(), Some("Notatka.md"));
+        assert!(delivered[0].delivered_os);
+        assert_eq!(delivered[1].text, "Druga wiadomość");
+
+        // Fresh clock window for invalid-page quota check.
+        let clock = notebook.attach_fake_clock(base_ms + 3_600_000);
+        let _ = &clock;
+        let bad = notebook
+            .session
+            .run_command("page:Kurier.md", "bad_pages", None);
+        assert!(bad.ok, "{:?}", bad.error);
+        assert_eq!(bad.value["miss"], json!(false));
+        assert!(
+            bad.value["missWhy"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("no page ")
+        );
+        assert_eq!(bad.value["trav"], json!(false));
+        assert!(
+            bad.value["travWhy"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("no page ")
+        );
+        assert_eq!(bad.value["abs"], json!(false));
+        assert!(
+            bad.value["absWhy"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("no page ")
+        );
+        assert_eq!(bad.value["goods"], json!(10));
+    }
+
+    #[test]
+    fn notify_sliding_window_rate_limit_and_suppression_reasons_with_fake_clock() {
+        let code = "brulion.command('send', function(ctx)\n\
+                        local ok, why = brulion.notify(ctx.args.text or 'Hej ąćęłńóśźż', { title = 'Info' })\n\
+                        return { ok = ok, why = why }\n\
+                    end)";
+        let base_ms = 1_800_000_000_000;
+        let mut notebook = Notebook::new(&[("Pierwsze", "", code), ("Drugie", "", code)]);
+        let clock = notebook.attach_fake_clock(base_ms);
+
+        for i in 1..=10 {
+            let res = notebook.session.run_command(
+                "page:Pierwsze.md",
+                "send",
+                Some(&json!({ "text": format!("Wiadomość {i}") })),
+            );
+            assert!(res.ok, "{:?}", res.error);
+            assert_eq!(res.value["ok"], json!(true), "call {i}: {:?}", res.value);
+        }
+
+        // 11th at +59m59s is refused with rate-limit reason.
+        clock.store(base_ms + 3_599_000, Ordering::Relaxed);
+        let limited = notebook.session.run_command(
+            "page:Pierwsze.md",
+            "send",
+            Some(&json!({ "text": "Za dużo" })),
+        );
+        assert_eq!(limited.value["ok"], json!(false));
+        assert!(
+            limited.value["why"]
+                .as_str()
+                .unwrap_or("")
+                .contains("10 an hour"),
+            "{:?}",
+            limited.value
+        );
+
+        // Separate extension is not affected by Pierwsze's quota.
+        let other = notebook.session.run_command(
+            "page:Drugie.md",
+            "send",
+            Some(&json!({ "text": "Osobno" })),
+        );
+        assert_eq!(other.value["ok"], json!(true));
+
+        // Exactly +1h after base_ms, Pierwsze may notify again.
+        clock.store(base_ms + 3_600_000, Ordering::Relaxed);
+        let recovered = notebook.session.run_command(
+            "page:Pierwsze.md",
+            "send",
+            Some(&json!({ "text": "Znowu" })),
+        );
+        assert_eq!(recovered.value["ok"], json!(true));
+
+        // Suppression reasons: turned off, locked, unavailable, restricted mode, empty.
+        notebook.bridge.state().notifications_enabled = false;
+        let off = notebook.session.run_command("page:Drugie.md", "send", None);
+        assert_eq!(off.value["ok"], json!(false));
+        assert_eq!(off.value["why"], json!("turned off"));
+        notebook.bridge.state().notifications_enabled = true;
+
+        notebook.bridge.state().locked = true;
+        let locked = notebook.session.run_command("page:Drugie.md", "send", None);
+        assert_eq!(locked.value["ok"], json!(false));
+        assert_eq!(locked.value["why"], json!("locked"));
+        notebook.bridge.state().locked = false;
+
+        notebook.bridge.state().available = false;
+        let unavail = notebook.session.run_command("page:Drugie.md", "send", None);
+        assert_eq!(unavail.value["ok"], json!(false));
+        assert_eq!(unavail.value["why"], json!("not available here"));
+        notebook.bridge.state().available = true;
+
+        // Headless OS bus with open window: event emitted honestly with delivered_os = false.
+        notebook.bridge.state().delivered_os = false;
+        let window_only = notebook.session.run_command(
+            "page:Drugie.md",
+            "send",
+            Some(&json!({ "text": "Tylko okno" })),
+        );
+        assert_eq!(window_only.value["ok"], json!(true));
+        let last = notebook
+            .bridge
+            .state()
+            .delivered_notifications
+            .last()
+            .cloned()
+            .expect("delivered notification");
+        assert!(!last.delivered_os);
+        assert_eq!(last.text, "Tylko okno");
+        notebook.bridge.state().delivered_os = true;
+
+        // Whitespace-only text is refused as "empty".
+        let empty = notebook.session.run_command(
+            "page:Drugie.md",
+            "send",
+            Some(&json!({ "text": "   \t\n" })),
+        );
+        assert_eq!(empty.value["ok"], json!(false));
+        assert_eq!(empty.value["why"], json!("empty"));
+
+        // Restricted Mode refuses notebook extensions.
+        notebook.session.feed.window(true, None);
+        let restricted = notebook.session.run_command("page:Drugie.md", "send", None);
+        assert_eq!(restricted.value["ok"], json!(false));
+        assert_eq!(restricted.value["why"], json!("restricted mode"));
+        notebook.session.feed.window(false, None);
+
+        // Detached bridge returns "not available here".
+        let saved_bridge = notebook.session.host_bridge.lock().unwrap().take();
+        let detached = notebook.session.run_command("page:Drugie.md", "send", None);
+        assert_eq!(detached.value["ok"], json!(false));
+        assert_eq!(detached.value["why"], json!("not available here"));
+        *notebook.session.host_bridge.lock().unwrap() = saved_bridge;
     }
 }
