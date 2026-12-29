@@ -409,6 +409,16 @@ static char *decode_next_json_array_string(const char **cursor) {
     return g_string_free(out, FALSE);
 }
 
+void brulion_shell_clear_editor_buffer(BrulionAppState *app) {
+    if (app == NULL || app->editor_buffer == NULL) {
+        return;
+    }
+    app->suppress_editor_dirty = true;
+    gtk_text_buffer_set_text(app->editor_buffer, "", -1);
+    app->suppress_editor_dirty = false;
+    app->editor_dirty = false;
+}
+
 static bool load_page_into_editor(BrulionAppState *app, const char *page_id) {
     if (app == NULL || page_id == NULL || page_id[0] == '\0' || app->editor_buffer == NULL) {
         return false;
@@ -416,8 +426,21 @@ static bool load_page_into_editor(BrulionAppState *app, const char *page_id) {
     BrulionRpcResult res;
     uint32_t st = brulion_gtk_controller_page_read(&app->ctrl, page_id, &res);
     if (st != BRULION_BLOOD_STATUS_OK || res.json == NULL) {
+        if (brulion_gtk_is_encrypted_note_path(page_id)) {
+            brulion_shell_clear_editor_buffer(app);
+        }
         brulion_rpc_result_free(&res);
         return false;
+    }
+    bool is_encrypted = false;
+    bool is_unlocked = true;
+    if (brulion_gtk_json_extract_bool(res.json, "encrypted", &is_encrypted)
+        && is_encrypted
+        && brulion_gtk_json_extract_bool(res.json, "unlocked", &is_unlocked)
+        && !is_unlocked) {
+        brulion_shell_clear_editor_buffer(app);
+        brulion_rpc_result_free(&res);
+        return true;
     }
     size_t cap = res.len + 1u;
     char *body = (char *)malloc(cap);
@@ -432,6 +455,7 @@ static bool load_page_into_editor(BrulionAppState *app, const char *page_id) {
         app->suppress_editor_dirty = false;
         app->editor_dirty = false;
     }
+    brulion_gtk_secure_zero(body, cap);
     free(body);
     brulion_rpc_result_free(&res);
     return ok;
@@ -457,12 +481,7 @@ bool brulion_shell_load_first_page(BrulionAppState *app) {
 
     if (!loaded) {
         app->ctrl.active_page_id[0] = '\0';
-        if (app->editor_buffer != NULL) {
-            app->suppress_editor_dirty = true;
-            gtk_text_buffer_set_text(app->editor_buffer, "", -1);
-            app->suppress_editor_dirty = false;
-            app->editor_dirty = false;
-        }
+        brulion_shell_clear_editor_buffer(app);
     }
     return loaded;
 }
@@ -637,8 +656,19 @@ bool brulion_shell_open_or_create_disk_vault(
 
     brulion_gtk_controller_clear_host_error(&app->ctrl);
     brulion_shell_update_host_banner(app);
-    (void)brulion_shell_load_first_page(app);
-    brulion_shell_refresh_tree(app);
+    if (brulion_gtk_controller_rust_ffi_attached(&app->ctrl)) {
+        BrulionRpcResult lock_st;
+        brulion_rpc_result_init(&lock_st);
+        (void)brulion_gtk_controller_rpc(&app->ctrl, "lock.status", "{}", &lock_st);
+        brulion_rpc_result_free(&lock_st);
+    }
+    if (!app->ctrl.app_locked) {
+        (void)brulion_shell_load_first_page(app);
+        brulion_shell_refresh_tree(app);
+    } else {
+        brulion_shell_clear_editor_buffer(app);
+    }
+    brulion_shell_apply_lock_state(app, app->ctrl.app_locked);
     brulion_shell_drain_events(app);
 
     if (out_res != NULL) {
@@ -815,6 +845,252 @@ void brulion_shell_apply_theme(BrulionAppState *app, bool dark_theme) {
     brulion_shell_update_status_bar(app, dark_theme ? "Nocny 2" : "Papier 2");
 }
 
+static void clear_password_entry_widget(GtkPasswordEntry *entry) {
+    if (entry != NULL) {
+        gtk_editable_set_text(GTK_EDITABLE(entry), "");
+    }
+}
+
+static void on_lock_unlock_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || app->lock_pin_entry == NULL) {
+        return;
+    }
+
+    const char *raw_pin = gtk_editable_get_text(GTK_EDITABLE(app->lock_pin_entry));
+    size_t pin_len = raw_pin != NULL ? strlen(raw_pin) : 0u;
+    char *pin_copy = (char *)malloc(pin_len + 1u);
+    if (pin_copy == NULL) {
+        clear_password_entry_widget(app->lock_pin_entry);
+        if (app->lock_error_label != NULL) {
+            gtk_label_set_text(app->lock_error_label, "Out of memory while checking PIN.");
+        }
+        return;
+    }
+    if (pin_len > 0u) {
+        memcpy(pin_copy, raw_pin, pin_len);
+    }
+    pin_copy[pin_len] = '\0';
+    clear_password_entry_widget(app->lock_pin_entry);
+
+    char *esc = brulion_gtk_json_escape(pin_copy);
+    brulion_gtk_secure_zero(pin_copy, pin_len + 1u);
+    free(pin_copy);
+    if (esc == NULL) {
+        if (app->lock_error_label != NULL) {
+            gtk_label_set_text(app->lock_error_label, "Failed to encode unlock request.");
+        }
+        return;
+    }
+    size_t esc_len = strlen(esc);
+    size_t cap = esc_len + 32u;
+    char *payload = (char *)malloc(cap);
+    if (payload == NULL) {
+        brulion_gtk_secure_zero(esc, esc_len);
+        free(esc);
+        if (app->lock_error_label != NULL) {
+            gtk_label_set_text(app->lock_error_label, "Out of memory while encoding unlock request.");
+        }
+        return;
+    }
+    (void)snprintf(payload, cap, "{\"passphrase\":\"%s\"}", esc);
+    brulion_gtk_secure_zero(esc, esc_len);
+    free(esc);
+
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "lock.unlock", payload, &res);
+    brulion_gtk_secure_zero(payload, cap);
+    free(payload);
+
+    bool unlocked = false;
+    if (st == BRULION_BLOOD_STATUS_OK && res.json != NULL) {
+        bool flag = false;
+        if (brulion_gtk_json_extract_bool(res.json, "unlocked", &flag) && flag) {
+            unlocked = true;
+        }
+    }
+
+    if (unlocked) {
+        brulion_shell_apply_lock_state(app, false);
+        if (brulion_gtk_is_encrypted_note_path(app->ctrl.active_page_id)) {
+            brulion_shell_clear_editor_buffer(app);
+        }
+        brulion_shell_refresh_tree(app);
+        if (strcmp(app->ctrl.active_destination, "settings") == 0
+            && strcmp(app->ctrl.active_settings_section, "security") == 0) {
+            brulion_views_refresh_settings(app, "security");
+        }
+        brulion_shell_update_status_bar(app, "Unlocked");
+    } else {
+        const char *fc = brulion_gtk_classify_fail_closed(&res);
+        char err_msg[256];
+        if (fc != NULL) {
+            (void)snprintf(
+                err_msg,
+                sizeof(err_msg),
+                "Honest fail-closed: lock.unlock -> %s",
+                fc
+            );
+        } else if (res.json != NULL
+                   && brulion_gtk_json_extract_string(res.json, "error", err_msg, sizeof(err_msg))
+                   && err_msg[0] != '\0') {
+            /* use extracted error */
+        } else if (res.json != NULL
+                   && brulion_gtk_json_extract_string(res.json, "message", err_msg, sizeof(err_msg))
+                   && err_msg[0] != '\0') {
+            /* use extracted message */
+        } else {
+            (void)snprintf(err_msg, sizeof(err_msg), "Wrong PIN. Brulion remains locked.");
+        }
+        if (app->lock_error_label != NULL) {
+            gtk_label_set_text(app->lock_error_label, err_msg);
+        }
+        app->app_locked = true;
+        app->ctrl.app_locked = true;
+    }
+    brulion_rpc_result_free(&res);
+}
+
+static void on_lock_pin_activate(GtkPasswordEntry *entry, gpointer user_data) {
+    (void)entry;
+    on_lock_unlock_clicked(NULL, user_data);
+}
+
+static GtkWidget *build_lock_cover(BrulionAppState *app) {
+    GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_add_css_class(outer, "brulion-content");
+    gtk_widget_set_hexpand(outer, TRUE);
+    gtk_widget_set_vexpand(outer, TRUE);
+    gtk_widget_set_halign(outer, GTK_ALIGN_FILL);
+    gtk_widget_set_valign(outer, GTK_ALIGN_FILL);
+
+    GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
+    gtk_widget_add_css_class(card, "brulion-view-card");
+    gtk_widget_set_halign(card, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(card, GTK_ALIGN_CENTER);
+    gtk_widget_set_size_request(card, 320, -1);
+    gtk_widget_set_margin_top(card, 24);
+    gtk_widget_set_margin_bottom(card, 24);
+    gtk_widget_set_margin_start(card, 24);
+    gtk_widget_set_margin_end(card, 24);
+
+    GtkWidget *icon = gtk_image_new_from_icon_name("channel-secure-symbolic");
+    gtk_image_set_pixel_size(GTK_IMAGE(icon), 48);
+    gtk_widget_set_halign(icon, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(card), icon);
+
+    GtkWidget *title = gtk_label_new("Brulion is locked");
+    gtk_widget_add_css_class(title, "brulion-view-title");
+    gtk_widget_set_halign(title, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(card), title);
+
+    GtkWidget *subtitle = gtk_label_new("Enter your PIN to unlock this notebook.");
+    gtk_widget_add_css_class(subtitle, "brulion-muted");
+    gtk_label_set_wrap(GTK_LABEL(subtitle), TRUE);
+    gtk_label_set_justify(GTK_LABEL(subtitle), GTK_JUSTIFY_CENTER);
+    gtk_box_append(GTK_BOX(card), subtitle);
+
+    app->lock_pin_entry = GTK_PASSWORD_ENTRY(gtk_password_entry_new());
+    gtk_password_entry_set_show_peek_icon(app->lock_pin_entry, TRUE);
+    gtk_widget_set_hexpand(GTK_WIDGET(app->lock_pin_entry), TRUE);
+    brulion_shell_set_a11y(
+        GTK_WIDGET(app->lock_pin_entry),
+        "App Lock PIN",
+        "Enter your PIN to unlock Brulion"
+    );
+    g_signal_connect(app->lock_pin_entry, "activate", G_CALLBACK(on_lock_pin_activate), app);
+    gtk_box_append(GTK_BOX(card), GTK_WIDGET(app->lock_pin_entry));
+
+    app->lock_unlock_btn = GTK_BUTTON(gtk_button_new_with_label("Unlock"));
+    gtk_widget_add_css_class(GTK_WIDGET(app->lock_unlock_btn), "brulion-accent-button");
+    gtk_widget_set_hexpand(GTK_WIDGET(app->lock_unlock_btn), TRUE);
+    brulion_shell_set_a11y(
+        GTK_WIDGET(app->lock_unlock_btn),
+        "Unlock Brulion",
+        "Verify PIN and show the workspace"
+    );
+    g_signal_connect(app->lock_unlock_btn, "clicked", G_CALLBACK(on_lock_unlock_clicked), app);
+    gtk_box_append(GTK_BOX(card), GTK_WIDGET(app->lock_unlock_btn));
+
+    app->lock_error_label = GTK_LABEL(gtk_label_new(""));
+    gtk_widget_add_css_class(GTK_WIDGET(app->lock_error_label), "brulion-muted");
+    gtk_label_set_wrap(GTK_LABEL(app->lock_error_label), TRUE);
+    gtk_label_set_justify(GTK_LABEL(app->lock_error_label), GTK_JUSTIFY_CENTER);
+    brulion_shell_set_a11y(
+        GTK_WIDGET(app->lock_error_label),
+        "Unlock error",
+        "Displays why unlocking failed"
+    );
+    gtk_box_append(GTK_BOX(card), GTK_WIDGET(app->lock_error_label));
+
+    gtk_box_append(GTK_BOX(outer), card);
+    return outer;
+}
+
+void brulion_shell_apply_lock_state(BrulionAppState *app, bool locked) {
+    if (app == NULL) {
+        return;
+    }
+    bool was_locked = app->app_locked;
+    app->app_locked = locked;
+    app->ctrl.app_locked = locked;
+
+    if (locked) {
+        /* Close any dialogs that might display titles or content over the lock screen. */
+        if (app->active_quit_dialog != NULL) {
+            gtk_window_destroy(app->active_quit_dialog);
+            app->active_quit_dialog = NULL;
+        }
+        if (app->active_palette_dialog != NULL) {
+            gtk_window_destroy(app->active_palette_dialog);
+            app->active_palette_dialog = NULL;
+        }
+        if (app->active_aux_dialog != NULL) {
+            gtk_window_destroy(app->active_aux_dialog);
+            app->active_aux_dialog = NULL;
+        }
+        if (brulion_gtk_is_encrypted_note_path(app->ctrl.active_page_id)) {
+            brulion_shell_clear_editor_buffer(app);
+        }
+        if (!was_locked) {
+            clear_password_entry_widget(app->lock_pin_entry);
+            if (app->lock_error_label != NULL) {
+                gtk_label_set_text(app->lock_error_label, "");
+            }
+        }
+        if (app->window != NULL) {
+            gtk_window_set_title(GTK_WINDOW(app->window), "Brulion");
+        }
+        if (app->window_root != NULL) {
+            gtk_widget_set_visible(app->window_root, FALSE);
+        }
+        if (app->lock_cover != NULL) {
+            gtk_widget_set_visible(app->lock_cover, TRUE);
+        }
+        if (app->root_stack != NULL) {
+            gtk_stack_set_visible_child_name(app->root_stack, "locked");
+        }
+        if (app->lock_pin_entry != NULL) {
+            gtk_widget_grab_focus(GTK_WIDGET(app->lock_pin_entry));
+        }
+    } else {
+        clear_password_entry_widget(app->lock_pin_entry);
+        if (app->lock_error_label != NULL) {
+            gtk_label_set_text(app->lock_error_label, "");
+        }
+        if (app->lock_cover != NULL) {
+            gtk_widget_set_visible(app->lock_cover, FALSE);
+        }
+        if (app->window_root != NULL) {
+            gtk_widget_set_visible(app->window_root, TRUE);
+        }
+        if (app->root_stack != NULL) {
+            gtk_stack_set_visible_child_name(app->root_stack, "workspace");
+        }
+    }
+}
+
 void brulion_shell_set_focus_mode(BrulionAppState *app, bool focus_mode) {
     if (app == NULL) {
         return;
@@ -891,7 +1167,7 @@ bool brulion_shell_apply_locale(BrulionAppState *app, const char *locale) {
 }
 
 void brulion_shell_new_note(BrulionAppState *app, const char *path_or_null, const char *content_or_null) {
-    if (app == NULL || !app->ctrl.session_open) {
+    if (app == NULL || !app->ctrl.session_open || app->app_locked) {
         return;
     }
     char path_buf[128];
@@ -917,7 +1193,7 @@ void brulion_shell_new_note(BrulionAppState *app, const char *path_or_null, cons
 }
 
 void brulion_shell_save_active_note(BrulionAppState *app) {
-    if (app == NULL || app->ctrl.active_page_id[0] == '\0' || app->editor_buffer == NULL) {
+    if (app == NULL || app->app_locked || app->ctrl.active_page_id[0] == '\0' || app->editor_buffer == NULL) {
         return;
     }
     GtkTextIter start, end;
@@ -965,7 +1241,7 @@ static void on_palette_destroy(GtkWidget *w, gpointer user_data) {
 }
 
 void brulion_shell_open_command_palette(BrulionAppState *app) {
-    if (app == NULL || app->window == NULL) {
+    if (app == NULL || app->window == NULL || app->app_locked) {
         return;
     }
     if (app->active_palette_dialog != NULL) {
@@ -1027,7 +1303,7 @@ void brulion_shell_open_command_palette(BrulionAppState *app) {
 }
 
 void brulion_shell_open_aux_view(BrulionAppState *app, const char *aux_id) {
-    if (app == NULL || aux_id == NULL) {
+    if (app == NULL || aux_id == NULL || app->app_locked) {
         return;
     }
     if (app->active_aux_dialog != NULL) {
@@ -1482,7 +1758,16 @@ void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
 
     gtk_box_append(GTK_BOX(app->window_root), workspace_hbox);
     gtk_box_append(GTK_BOX(app->window_root), app->statusbar);
-    adw_application_window_set_content(app->window, app->window_root);
+
+    app->lock_cover = build_lock_cover(app);
+    gtk_widget_set_visible(app->lock_cover, FALSE);
+
+    app->root_stack = GTK_STACK(gtk_stack_new());
+    gtk_stack_set_transition_type(app->root_stack, GTK_STACK_TRANSITION_TYPE_NONE);
+    gtk_stack_add_named(app->root_stack, app->window_root, "workspace");
+    gtk_stack_add_named(app->root_stack, app->lock_cover, "locked");
+    gtk_stack_set_visible_child_name(app->root_stack, "workspace");
+    adw_application_window_set_content(app->window, GTK_WIDGET(app->root_stack));
 
     /* Responsive mobile breakpoint: collapse page tree and compact header bar below 680sp (e.g. 412x915) */
     AdwBreakpoint *compact_bp = adw_breakpoint_new(adw_breakpoint_condition_parse("max-width: 680sp"));
@@ -1586,13 +1871,37 @@ void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
 
     (void)brulion_shell_navigate(app, "page");
     brulion_shell_apply_theme(app, true);
-    brulion_shell_update_status_bar(app, startup_status);
+    brulion_shell_apply_lock_state(app, app->ctrl.app_locked);
+    brulion_shell_update_status_bar(app, app->ctrl.app_locked ? "Locked" : startup_status);
 }
 
 void brulion_shell_shutdown(BrulionAppState *app) {
     if (app == NULL) {
         return;
     }
+    if (app->window != NULL) {
+        clear_password_entry_widget(app->lock_pin_entry);
+        clear_password_entry_widget(app->sec_current_pin_entry);
+        clear_password_entry_widget(app->sec_new_pin_entry);
+        clear_password_entry_widget(app->sec_note_password_entry);
+    }
+    app->lock_pin_entry = NULL;
+    app->lock_unlock_btn = NULL;
+    app->lock_error_label = NULL;
+    app->lock_cover = NULL;
+    app->root_stack = NULL;
+    app->sec_current_pin_entry = NULL;
+    app->sec_new_pin_entry = NULL;
+    app->sec_set_pin_btn = NULL;
+    app->sec_remove_pin_btn = NULL;
+    app->sec_lock_now_btn = NULL;
+    app->sec_pin_status_label = NULL;
+    app->sec_note_password_entry = NULL;
+    app->sec_note_hint_entry = NULL;
+    app->sec_encrypt_note_btn = NULL;
+    app->sec_lock_note_btn = NULL;
+    app->sec_unlock_note_btn = NULL;
+    app->sec_note_status_label = NULL;
     if (app->active_quit_dialog != NULL) {
         gtk_window_destroy(app->active_quit_dialog);
         app->active_quit_dialog = NULL;

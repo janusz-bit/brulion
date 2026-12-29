@@ -982,6 +982,237 @@ static void on_parity_activate(GtkApplication *gtk_app, gpointer user_data) {
     pump_events();
     PCHECK(app->active_aux_dialog == NULL, "DrawingBoard dialog did not close cleanly");
 
+    /* Settings -> Security UI: App Lock (PIN) cover + per-note E2EE (.mdenc) */
+    PCHECK(brulion_shell_navigate(app, "settings"), "navigate settings for security UI test failed");
+    PCHECK(brulion_shell_select_settings(app, "security"), "select security section failed");
+    pump_events();
+    PCHECK(app->root_stack != NULL && app->lock_cover != NULL, "outer root_stack and lock_cover must exist");
+    PCHECK(app->sec_new_pin_entry != NULL && app->sec_current_pin_entry != NULL, "PIN entries must exist");
+    PCHECK(app->sec_set_pin_btn != NULL && app->sec_remove_pin_btn != NULL && app->sec_lock_now_btn != NULL, "PIN buttons must exist");
+    PCHECK(app->sec_note_password_entry != NULL && app->sec_note_hint_entry != NULL, "E2EE note entries must exist");
+    PCHECK(app->sec_encrypt_note_btn != NULL && app->sec_lock_note_btn != NULL && app->sec_unlock_note_btn != NULL, "E2EE note buttons must exist");
+    PCHECK(check_a11y_label(GTK_WIDGET(app->sec_new_pin_entry), "New App Lock PIN"), "new PIN entry AT-SPI label mismatch");
+    PCHECK(check_a11y_label(GTK_WIDGET(app->lock_pin_entry), "App Lock PIN"), "lock cover PIN entry AT-SPI label mismatch");
+    PCHECK(check_a11y_label(GTK_WIDGET(app->sec_note_password_entry), "Encrypted note password"), "note password entry AT-SPI label mismatch");
+
+    if (brulion_gtk_controller_rust_ffi_attached(&app->ctrl)) {
+        const char *test_pin = "482913";
+        const char *bad_pin = "000000";
+        const char *note_pw = "ZażółćHasło!99";
+        const char *bad_pw = "ZłeHasło!00";
+        const char *pl_secret_name = "Sekret_Żółć.md";
+        const char *pl_secret_body = "# Sekret\nTajna treść: ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ\n";
+
+        /* 1. Configure PIN via Settings -> Security */
+        gtk_editable_set_text(GTK_EDITABLE(app->sec_new_pin_entry), test_pin);
+        g_signal_emit_by_name(app->sec_set_pin_btn, "clicked");
+        pump_events();
+        PCHECK(strlen(gtk_editable_get_text(GTK_EDITABLE(app->sec_new_pin_entry))) == 0u,
+               "sec_new_pin_entry must be cleared after Set PIN");
+        PCHECK(app->sec_pin_status_label != NULL
+                   && strstr(gtk_label_get_text(app->sec_pin_status_label), "saved") != NULL
+                   && strstr(gtk_label_get_text(app->sec_pin_status_label), test_pin) == NULL,
+               "Set PIN must succeed without echoing PIN in status label");
+        PCHECK(strstr(app->log_buffer, test_pin) == NULL, "PIN must NEVER appear in log_buffer");
+
+        /* 2. Lock shell and verify full-window cover hides workspace completely */
+        g_signal_emit_by_name(app->sec_lock_now_btn, "clicked");
+        pump_events();
+        PCHECK(app->app_locked && app->ctrl.app_locked, "Lock now must set app_locked");
+        PCHECK(strcmp(gtk_stack_get_visible_child_name(app->root_stack), "locked") == 0,
+               "root_stack must show 'locked' child when locked");
+        PCHECK(gtk_widget_get_visible(app->lock_cover), "lock_cover must be visible when locked");
+        PCHECK(!gtk_widget_get_visible(app->window_root), "window_root must be hidden when locked");
+        brulion_shell_open_command_palette(app);
+        PCHECK(app->active_palette_dialog == NULL, "command palette must not open while locked");
+
+        /* 3. Wrong PIN must stay locked with honest error and clear entry */
+        gtk_editable_set_text(GTK_EDITABLE(app->lock_pin_entry), bad_pin);
+        g_signal_emit_by_name(app->lock_unlock_btn, "clicked");
+        pump_events();
+        PCHECK(strlen(gtk_editable_get_text(GTK_EDITABLE(app->lock_pin_entry))) == 0u,
+               "lock_pin_entry must be cleared after wrong PIN submit");
+        PCHECK(app->app_locked
+                   && strcmp(gtk_stack_get_visible_child_name(app->root_stack), "locked") == 0
+                   && !gtk_widget_get_visible(app->window_root),
+               "wrong PIN must keep workspace hidden and shell locked");
+        PCHECK(app->lock_error_label != NULL
+                   && strlen(gtk_label_get_text(app->lock_error_label)) > 0u
+                   && strstr(gtk_label_get_text(app->lock_error_label), bad_pin) == NULL,
+               "wrong PIN must show non-empty error without echoing PIN");
+
+        /* 4. Correct PIN unlocks and shows workspace */
+        gtk_editable_set_text(GTK_EDITABLE(app->lock_pin_entry), test_pin);
+        g_signal_emit_by_name(app->lock_unlock_btn, "clicked");
+        pump_events();
+        PCHECK(strlen(gtk_editable_get_text(GTK_EDITABLE(app->lock_pin_entry))) == 0u,
+               "lock_pin_entry must be cleared after successful unlock");
+        PCHECK(!app->app_locked && !app->ctrl.app_locked, "correct PIN must clear app_locked");
+        PCHECK(strcmp(gtk_stack_get_visible_child_name(app->root_stack), "workspace") == 0,
+               "root_stack must show 'workspace' child after unlock");
+        PCHECK(gtk_widget_get_visible(app->window_root) && !gtk_widget_get_visible(app->lock_cover),
+               "workspace must be visible and lock_cover hidden after unlock");
+
+        /* 5. Create Polish note and encrypt via Security UI controls */
+        brulion_shell_new_note(app, pl_secret_name, pl_secret_body);
+        pump_events();
+        PCHECK(strcmp(app->ctrl.active_page_id, pl_secret_name) == 0,
+               "new Polish note must become active_page_id");
+        PCHECK(brulion_shell_navigate(app, "settings") && brulion_shell_select_settings(app, "security"),
+               "navigate back to security for note encryption failed");
+        pump_events();
+
+        gtk_editable_set_text(GTK_EDITABLE(app->sec_note_password_entry), note_pw);
+        gtk_editable_set_text(GTK_EDITABLE(app->sec_note_hint_entry), "ptak");
+        g_signal_emit_by_name(app->sec_encrypt_note_btn, "clicked");
+        pump_events();
+        PCHECK(strlen(gtk_editable_get_text(GTK_EDITABLE(app->sec_note_password_entry))) == 0u,
+               "sec_note_password_entry must be cleared after Encrypt");
+        PCHECK(brulion_gtk_is_encrypted_note_path(app->ctrl.active_page_id),
+               "active_page_id must switch to .mdenc after encryption");
+        PCHECK(strstr(gtk_label_get_text(app->sec_note_status_label), note_pw) == NULL,
+               "note password must NEVER be echoed in status label");
+        PCHECK(strstr(app->log_buffer, note_pw) == NULL,
+               "note password must NEVER appear in log_buffer");
+
+        /* Verify plaintext file is gone and .mdenc file holds zero plaintext on disk */
+        char *plain_disk = g_build_filename(app->ctrl.active_vault_path, pl_secret_name, NULL);
+        char *enc_disk = g_build_filename(app->ctrl.active_vault_path, app->ctrl.active_page_id, NULL);
+        PCHECK(!g_file_test(plain_disk, G_FILE_TEST_EXISTS),
+               "plaintext Sekret_Żółć.md must be deleted from disk after encryption");
+        size_t enc_sz = 0u;
+        char *enc_bytes = read_file_all(enc_disk, &enc_sz);
+        PCHECK(enc_bytes != NULL && enc_sz > 0u && strstr(enc_bytes, "ąćęłńóśźż") == NULL,
+               ".mdenc file must exist and contain zero plaintext Polish content");
+        free(enc_bytes);
+        g_free(plain_disk);
+        g_free(enc_disk);
+
+        /* Blood tree.list must have refreshed and dropped stale plaintext Sekret_Żółć.md */
+        BrulionRpcResult tree_after;
+        PCHECK(brulion_gtk_controller_tree_list(&app->ctrl, &tree_after) == BRULION_BLOOD_STATUS_OK
+                   && tree_after.json != NULL
+                   && strstr(tree_after.json, "Sekret_Żółć.md\"") == NULL,
+               "Blood tree.list must not retain stale plaintext Sekret_Żółć.md after encrypt");
+        brulion_rpc_result_free(&tree_after);
+
+        /* 6. Lock note via Security button -> editor buffer cleared immediately */
+        g_signal_emit_by_name(app->sec_lock_note_btn, "clicked");
+        pump_events();
+        GtkTextIter es, ee;
+        gtk_text_buffer_get_bounds(app->editor_buffer, &es, &ee);
+        char *locked_ed = gtk_text_buffer_get_text(app->editor_buffer, &es, &ee, FALSE);
+        PCHECK(locked_ed != NULL && locked_ed[0] == '\0',
+               "locking active .mdenc note must clear editor buffer completely");
+        g_free(locked_ed);
+
+        /* Reading locked .mdenc through controller routes to Rust FFI and returns encrypted:true, unlocked:false */
+        BrulionRpcResult rd_locked;
+        PCHECK(brulion_gtk_controller_page_read(&app->ctrl, app->ctrl.active_page_id, &rd_locked)
+                   == BRULION_BLOOD_STATUS_OK
+                   && rd_locked.json != NULL
+                   && strstr(rd_locked.json, "\"encrypted\":true") != NULL
+                   && strstr(rd_locked.json, "\"unlocked\":false") != NULL
+                   && strstr(rd_locked.json, "ąćęłńóśźż") == NULL,
+               "reading locked .mdenc must route to Rust and return encrypted:true, unlocked:false without plaintext");
+        brulion_rpc_result_free(&rd_locked);
+
+        /* 7. Wrong note password fails honestly and keeps editor empty */
+        gtk_editable_set_text(GTK_EDITABLE(app->sec_note_password_entry), bad_pw);
+        g_signal_emit_by_name(app->sec_unlock_note_btn, "clicked");
+        pump_events();
+        PCHECK(strlen(gtk_editable_get_text(GTK_EDITABLE(app->sec_note_password_entry))) == 0u,
+               "sec_note_password_entry must be cleared after failed unlock");
+        gtk_text_buffer_get_bounds(app->editor_buffer, &es, &ee);
+        char *still_empty = gtk_text_buffer_get_text(app->editor_buffer, &es, &ee, FALSE);
+        PCHECK(still_empty != NULL && still_empty[0] == '\0',
+               "wrong note password must leave editor buffer empty");
+        g_free(still_empty);
+        PCHECK(strstr(gtk_label_get_text(app->sec_note_status_label), bad_pw) == NULL,
+               "wrong note password must not be echoed in status label");
+
+        /* 8. Correct note password unlocks and restores exact Polish UTF-8 content */
+        gtk_editable_set_text(GTK_EDITABLE(app->sec_note_password_entry), note_pw);
+        g_signal_emit_by_name(app->sec_unlock_note_btn, "clicked");
+        pump_events();
+        PCHECK(strlen(gtk_editable_get_text(GTK_EDITABLE(app->sec_note_password_entry))) == 0u,
+               "sec_note_password_entry must be cleared after unlock");
+        gtk_text_buffer_get_bounds(app->editor_buffer, &es, &ee);
+        char *unlocked_ed = gtk_text_buffer_get_text(app->editor_buffer, &es, &ee, FALSE);
+        PCHECK(unlocked_ed != NULL
+                   && strstr(unlocked_ed, "Tajna treść: ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ") != NULL,
+               "unlocking .mdenc with correct password must restore Polish UTF-8 body");
+        g_free(unlocked_ed);
+
+        /* Locking shell while an .mdenc is active clears editor buffer too */
+        brulion_shell_apply_lock_state(app, true);
+        gtk_text_buffer_get_bounds(app->editor_buffer, &es, &ee);
+        char *after_applock = gtk_text_buffer_get_text(app->editor_buffer, &es, &ee, FALSE);
+        PCHECK(after_applock != NULL && after_applock[0] == '\0',
+               "apply_lock_state(true) must clear decrypted .mdenc buffer");
+        g_free(after_applock);
+        brulion_shell_apply_lock_state(app, false);
+
+        printf("PASS: Settings -> Security UI App Lock cover + Sekret_Żółć.mdenc round-trip verified\n");
+    } else {
+        /* Standalone Blood-only mode: every Security action fails closed honestly */
+        gtk_editable_set_text(GTK_EDITABLE(app->sec_new_pin_entry), "1234");
+        g_signal_emit_by_name(app->sec_set_pin_btn, "clicked");
+        pump_events();
+        PCHECK(strlen(gtk_editable_get_text(GTK_EDITABLE(app->sec_new_pin_entry))) == 0u,
+               "standalone sec_new_pin_entry must still be cleared on submit");
+        PCHECK(strstr(gtk_label_get_text(app->sec_pin_status_label), "delegate_rust_ffi") != NULL,
+               "standalone Set PIN must fail closed with delegate_rust_ffi");
+
+        g_signal_emit_by_name(app->sec_remove_pin_btn, "clicked");
+        pump_events();
+        PCHECK(strstr(gtk_label_get_text(app->sec_pin_status_label), "delegate_rust_ffi") != NULL,
+               "standalone Remove PIN must fail closed with delegate_rust_ffi");
+
+        g_signal_emit_by_name(app->sec_lock_now_btn, "clicked");
+        pump_events();
+        PCHECK(strstr(gtk_label_get_text(app->sec_pin_status_label), "delegate_rust_ffi") != NULL
+                   && !app->app_locked
+                   && strcmp(gtk_stack_get_visible_child_name(app->root_stack), "workspace") == 0,
+               "standalone Lock now must fail closed with delegate_rust_ffi without locking");
+
+        gtk_editable_set_text(GTK_EDITABLE(app->sec_note_password_entry), "pw-test");
+        g_signal_emit_by_name(app->sec_encrypt_note_btn, "clicked");
+        pump_events();
+        PCHECK(strlen(gtk_editable_get_text(GTK_EDITABLE(app->sec_note_password_entry))) == 0u
+                   && strstr(gtk_label_get_text(app->sec_note_status_label), "delegate_rust_ffi") != NULL,
+               "standalone Encrypt must clear entry and fail closed with delegate_rust_ffi");
+
+        g_signal_emit_by_name(app->sec_lock_note_btn, "clicked");
+        pump_events();
+        PCHECK(strstr(gtk_label_get_text(app->sec_note_status_label), "delegate_rust_ffi") != NULL,
+               "standalone Lock note must fail closed with delegate_rust_ffi");
+
+        gtk_editable_set_text(GTK_EDITABLE(app->sec_note_password_entry), "pw-test");
+        g_signal_emit_by_name(app->sec_unlock_note_btn, "clicked");
+        pump_events();
+        PCHECK(strlen(gtk_editable_get_text(GTK_EDITABLE(app->sec_note_password_entry))) == 0u
+                   && strstr(gtk_label_get_text(app->sec_note_status_label), "delegate_rust_ffi") != NULL,
+               "standalone Unlock note must clear entry and fail closed with delegate_rust_ffi");
+
+        /* Reading or writing .mdenc without Rust FFI must fail closed honestly */
+        BrulionRpcResult fc_res;
+        PCHECK(brulion_gtk_controller_page_read(&app->ctrl, "Sekret_Żółć.mdenc", &fc_res)
+                   == BRULION_BLOOD_STATUS_RPC_ERROR
+                   && brulion_gtk_classify_fail_closed(&fc_res) != NULL
+                   && strcmp(brulion_gtk_classify_fail_closed(&fc_res), "delegate_rust_ffi") == 0,
+               "standalone page_read(.mdenc) must fail closed with delegate_rust_ffi");
+        brulion_rpc_result_free(&fc_res);
+        PCHECK(brulion_gtk_controller_page_write(&app->ctrl, "Sekret_Żółć.mdenc", "leak", &fc_res)
+                   == BRULION_BLOOD_STATUS_RPC_ERROR
+                   && brulion_gtk_classify_fail_closed(&fc_res) != NULL
+                   && strcmp(brulion_gtk_classify_fail_closed(&fc_res), "delegate_rust_ffi") == 0,
+               "standalone page_write(.mdenc) must fail closed with delegate_rust_ffi");
+        brulion_rpc_result_free(&fc_res);
+
+        printf("PASS: Standalone Settings -> Security UI verified 100%% fail-closed (delegate_rust_ffi)\n");
+    }
+
     printf("PASS: GTK4 AT-SPI labels + Polish UTF-8 buffer + desktop (1280x800) & phone (412x915) resize + PNG snapshots verified\n");
 
 done:

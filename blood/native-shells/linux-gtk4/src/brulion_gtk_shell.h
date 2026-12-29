@@ -31,7 +31,13 @@ typedef struct BrulionAppState {
     BrulionGtkController ctrl;
     AdwApplication *adw_app;
     AdwApplicationWindow *window;
+    GtkStack *root_stack;
     GtkWidget *window_root;
+    GtkWidget *lock_cover;
+    GtkPasswordEntry *lock_pin_entry;
+    GtkButton *lock_unlock_btn;
+    GtkLabel *lock_error_label;
+    bool app_locked;
     GtkWidget *rail_scroll;
     GtkWidget *rail_box;
     GtkWidget *rail_buttons[BRULION_DESTINATION_COUNT];
@@ -112,6 +118,20 @@ typedef struct BrulionAppState {
     GtkSwitch *focus_switch;
     GtkLabel *i18n_preview_label;
 
+    /* Settings -> Security: App Lock (PIN) & per-note E2EE (.mdenc) */
+    GtkPasswordEntry *sec_current_pin_entry;
+    GtkPasswordEntry *sec_new_pin_entry;
+    GtkButton *sec_set_pin_btn;
+    GtkButton *sec_remove_pin_btn;
+    GtkButton *sec_lock_now_btn;
+    GtkLabel *sec_pin_status_label;
+    GtkPasswordEntry *sec_note_password_entry;
+    GtkEntry *sec_note_hint_entry;
+    GtkButton *sec_encrypt_note_btn;
+    GtkButton *sec_lock_note_btn;
+    GtkButton *sec_unlock_note_btn;
+    GtkLabel *sec_note_status_label;
+
     /* Active auxiliary dialog window (only one open at a time) */
     GtkWindow *active_aux_dialog;
     GtkWindow *active_palette_dialog;
@@ -171,6 +191,8 @@ void brulion_shell_refresh_tree(BrulionAppState *app);
 bool brulion_shell_navigate(BrulionAppState *app, const char *dest_id);
 bool brulion_shell_select_settings(BrulionAppState *app, const char *section_id);
 void brulion_shell_apply_theme(BrulionAppState *app, bool dark_theme);
+void brulion_shell_apply_lock_state(BrulionAppState *app, bool locked);
+void brulion_shell_clear_editor_buffer(BrulionAppState *app);
 void brulion_shell_set_focus_mode(BrulionAppState *app, bool focus_mode);
 void brulion_shell_set_vim_mode(BrulionAppState *app, bool vim_mode);
 bool brulion_shell_apply_locale(BrulionAppState *app, const char *locale);

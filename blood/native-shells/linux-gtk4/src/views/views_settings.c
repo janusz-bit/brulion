@@ -64,6 +64,8 @@ static void on_locale_btn_clicked(GtkButton *btn, gpointer user_data) {
     }
 }
 
+static void refresh_security_cards(BrulionAppState *app);
+
 static void on_verify_tcb_clicked(GtkButton *btn, gpointer user_data) {
     (void)btn;
     BrulionAppState *app = (BrulionAppState *)user_data;
@@ -96,7 +98,718 @@ static void on_verify_tcb_clicked(GtkButton *btn, gpointer user_data) {
         }
     }
     brulion_shell_update_status_bar(app, ok ? "TCB verified" : "TCB unverified");
+    refresh_security_cards(app);
     brulion_rpc_result_free(&detail);
+}
+
+static char *dup_and_clear_password_entry(GtkPasswordEntry *entry) {
+    if (entry == NULL) {
+        return NULL;
+    }
+    const char *raw = gtk_editable_get_text(GTK_EDITABLE(entry));
+    size_t len = raw != NULL ? strlen(raw) : 0u;
+    char *copy = (char *)malloc(len + 1u);
+    if (copy != NULL) {
+        if (len > 0u) {
+            memcpy(copy, raw, len);
+        }
+        copy[len] = '\0';
+    }
+    gtk_editable_set_text(GTK_EDITABLE(entry), "");
+    return copy;
+}
+
+static void free_secret_str(char *s) {
+    if (s == NULL) {
+        return;
+    }
+    brulion_gtk_secure_zero(s, strlen(s));
+    free(s);
+}
+
+static void format_sec_rpc_error(const char *method, const BrulionRpcResult *res, char *out, size_t out_cap) {
+    const char *fc = brulion_gtk_classify_fail_closed(res);
+    if (fc != NULL) {
+        (void)snprintf(
+            out,
+            out_cap,
+            "Honest fail-closed: %s -> %s (status=%u)",
+            method,
+            fc,
+            res != NULL ? res->status : 0u
+        );
+        return;
+    }
+    if (res != NULL && res->json != NULL) {
+        char extracted[256];
+        if (brulion_gtk_json_extract_string(res->json, "error", extracted, sizeof(extracted))
+            && extracted[0] != '\0') {
+            (void)snprintf(out, out_cap, "%s", extracted);
+            return;
+        }
+        if (brulion_gtk_json_extract_string(res->json, "message", extracted, sizeof(extracted))
+            && extracted[0] != '\0') {
+            (void)snprintf(out, out_cap, "%s", extracted);
+            return;
+        }
+    }
+    (void)snprintf(out, out_cap, "%s failed (status=%u).", method, res != NULL ? res->status : 0u);
+}
+
+static void refresh_security_cards(BrulionAppState *app) {
+    if (app == NULL) {
+        return;
+    }
+    bool attached = brulion_gtk_controller_rust_ffi_attached(&app->ctrl);
+
+    if (app->sec_pin_status_label != NULL) {
+        if (!attached) {
+            gtk_label_set_text(
+                app->sec_pin_status_label,
+                "App Lock requires audited Rust FFI (delegate_rust_ffi)."
+            );
+        } else {
+            BrulionRpcResult res;
+            uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "lock.status", "{}", &res);
+            if (st == BRULION_BLOOD_STATUS_OK && res.json != NULL) {
+                bool configured = false;
+                bool locked = false;
+                (void)brulion_gtk_json_extract_bool(res.json, "pinConfigured", &configured);
+                if (!configured) {
+                    (void)brulion_gtk_json_extract_bool(res.json, "configured", &configured);
+                }
+                (void)brulion_gtk_json_extract_bool(res.json, "locked", &locked);
+                char msg[160];
+                (void)snprintf(
+                    msg,
+                    sizeof(msg),
+                    "App Lock: %s · %s",
+                    configured ? "PIN configured" : "No PIN set",
+                    locked ? "Locked" : "Unlocked"
+                );
+                gtk_label_set_text(app->sec_pin_status_label, msg);
+            } else {
+                char err[256];
+                format_sec_rpc_error("lock.status", &res, err, sizeof(err));
+                gtk_label_set_text(app->sec_pin_status_label, err);
+            }
+            brulion_rpc_result_free(&res);
+        }
+    }
+
+    if (app->sec_note_status_label != NULL) {
+        if (!attached) {
+            gtk_label_set_text(
+                app->sec_note_status_label,
+                "Per-note E2EE (.mdenc) requires audited Rust FFI (delegate_rust_ffi)."
+            );
+        } else if (app->ctrl.active_page_id[0] == '\0') {
+            gtk_label_set_text(app->sec_note_status_label, "No active note selected.");
+        } else {
+            char *esc_id = brulion_gtk_json_escape(app->ctrl.active_page_id);
+            if (esc_id != NULL) {
+                size_t cap = strlen(esc_id) + 32u;
+                char *payload = (char *)malloc(cap);
+                if (payload != NULL) {
+                    (void)snprintf(payload, cap, "{\"pageId\":\"%s\"}", esc_id);
+                    BrulionRpcResult res;
+                    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "encryption.status", payload, &res);
+                    free(payload);
+                    if (st == BRULION_BLOOD_STATUS_OK && res.json != NULL) {
+                        bool is_enc = false;
+                        bool is_open = false;
+                        char hint[128];
+                        hint[0] = '\0';
+                        (void)brulion_gtk_json_extract_bool(res.json, "isEncryptedNote", &is_enc);
+                        (void)brulion_gtk_json_extract_bool(res.json, "isUnlocked", &is_open);
+                        (void)brulion_gtk_json_extract_string(res.json, "hint", hint, sizeof(hint));
+                        char msg[768];
+                        if (!is_enc) {
+                            (void)snprintf(
+                                msg,
+                                sizeof(msg),
+                                "Active note: %s (plaintext)",
+                                app->ctrl.active_page_id
+                            );
+                        } else if (hint[0] != '\0') {
+                            (void)snprintf(
+                                msg,
+                                sizeof(msg),
+                                "Active note: %s (encrypted · %s · hint: %s)",
+                                app->ctrl.active_page_id,
+                                is_open ? "unlocked" : "locked",
+                                hint
+                            );
+                        } else {
+                            (void)snprintf(
+                                msg,
+                                sizeof(msg),
+                                "Active note: %s (encrypted · %s)",
+                                app->ctrl.active_page_id,
+                                is_open ? "unlocked" : "locked"
+                            );
+                        }
+                        gtk_label_set_text(app->sec_note_status_label, msg);
+                    } else {
+                        char err[256];
+                        format_sec_rpc_error("encryption.status", &res, err, sizeof(err));
+                        gtk_label_set_text(app->sec_note_status_label, err);
+                    }
+                    brulion_rpc_result_free(&res);
+                }
+                free(esc_id);
+            }
+        }
+    }
+}
+
+static void on_sec_set_pin_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    char *cur_pin = dup_and_clear_password_entry(app->sec_current_pin_entry);
+    char *new_pin = dup_and_clear_password_entry(app->sec_new_pin_entry);
+
+    bool attached = brulion_gtk_controller_rust_ffi_attached(&app->ctrl);
+    if (!attached) {
+        free_secret_str(cur_pin);
+        free_secret_str(new_pin);
+        BrulionRpcResult res;
+        (void)brulion_gtk_controller_rpc(&app->ctrl, "lock.configure", "{}", &res);
+        char msg[256];
+        format_sec_rpc_error("lock.configure", &res, msg, sizeof(msg));
+        if (app->sec_pin_status_label != NULL) {
+            gtk_label_set_text(app->sec_pin_status_label, msg);
+        }
+        brulion_shell_update_host_banner(app);
+        brulion_rpc_result_free(&res);
+        return;
+    }
+
+    if (new_pin == NULL || new_pin[0] == '\0') {
+        free_secret_str(cur_pin);
+        free_secret_str(new_pin);
+        if (app->sec_pin_status_label != NULL) {
+            gtk_label_set_text(app->sec_pin_status_label, "Enter a new PIN (at least 4 characters).");
+        }
+        return;
+    }
+
+    char *esc_new = brulion_gtk_json_escape(new_pin);
+    char *esc_cur = (cur_pin != NULL && cur_pin[0] != '\0') ? brulion_gtk_json_escape(cur_pin) : NULL;
+    free_secret_str(cur_pin);
+    free_secret_str(new_pin);
+    if (esc_new == NULL) {
+        free_secret_str(esc_cur);
+        if (app->sec_pin_status_label != NULL) {
+            gtk_label_set_text(app->sec_pin_status_label, "Failed to encode PIN request.");
+        }
+        return;
+    }
+
+    size_t cap = strlen(esc_new) + (esc_cur != NULL ? strlen(esc_cur) : 0u) + 96u;
+    char *payload = (char *)malloc(cap);
+    if (payload == NULL) {
+        free_secret_str(esc_new);
+        free_secret_str(esc_cur);
+        if (app->sec_pin_status_label != NULL) {
+            gtk_label_set_text(app->sec_pin_status_label, "Out of memory encoding PIN request.");
+        }
+        return;
+    }
+    if (esc_cur != NULL) {
+        (void)snprintf(
+            payload,
+            cap,
+            "{\"currentPassphrase\":\"%s\",\"newPassphrase\":\"%s\",\"idleTimeoutMinutes\":5}",
+            esc_cur,
+            esc_new
+        );
+    } else {
+        (void)snprintf(
+            payload,
+            cap,
+            "{\"newPassphrase\":\"%s\",\"idleTimeoutMinutes\":5}",
+            esc_new
+        );
+    }
+    free_secret_str(esc_new);
+    free_secret_str(esc_cur);
+
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "lock.configure", payload, &res);
+    brulion_gtk_secure_zero(payload, cap);
+    free(payload);
+
+    bool configured = false;
+    if (st == BRULION_BLOOD_STATUS_OK && res.json != NULL) {
+        (void)brulion_gtk_json_extract_bool(res.json, "configured", &configured);
+        if (!configured) {
+            (void)brulion_gtk_json_extract_bool(res.json, "pinConfigured", &configured);
+        }
+    }
+    if (st == BRULION_BLOOD_STATUS_OK && configured) {
+        if (app->sec_pin_status_label != NULL) {
+            gtk_label_set_text(app->sec_pin_status_label, "App Lock PIN saved.");
+        }
+        brulion_shell_append_log(app, "App Lock PIN configured.");
+    } else {
+        char msg[256];
+        format_sec_rpc_error("lock.configure", &res, msg, sizeof(msg));
+        if (app->sec_pin_status_label != NULL) {
+            gtk_label_set_text(app->sec_pin_status_label, msg);
+        }
+        brulion_shell_update_host_banner(app);
+    }
+    brulion_rpc_result_free(&res);
+}
+
+static void on_sec_remove_pin_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    char *cur_pin = dup_and_clear_password_entry(app->sec_current_pin_entry);
+    char *new_pin = dup_and_clear_password_entry(app->sec_new_pin_entry);
+    free_secret_str(new_pin);
+
+    if (!brulion_gtk_controller_rust_ffi_attached(&app->ctrl)) {
+        free_secret_str(cur_pin);
+        BrulionRpcResult res;
+        (void)brulion_gtk_controller_rpc(&app->ctrl, "lock.configure", "{\"removePin\":true}", &res);
+        char msg[256];
+        format_sec_rpc_error("lock.configure", &res, msg, sizeof(msg));
+        if (app->sec_pin_status_label != NULL) {
+            gtk_label_set_text(app->sec_pin_status_label, msg);
+        }
+        brulion_shell_update_host_banner(app);
+        brulion_rpc_result_free(&res);
+        return;
+    }
+
+    char *esc_cur = (cur_pin != NULL && cur_pin[0] != '\0') ? brulion_gtk_json_escape(cur_pin) : NULL;
+    free_secret_str(cur_pin);
+
+    size_t cap = (esc_cur != NULL ? strlen(esc_cur) : 0u) + 64u;
+    char *payload = (char *)malloc(cap);
+    if (payload == NULL) {
+        free_secret_str(esc_cur);
+        if (app->sec_pin_status_label != NULL) {
+            gtk_label_set_text(app->sec_pin_status_label, "Out of memory encoding PIN removal.");
+        }
+        return;
+    }
+    if (esc_cur != NULL) {
+        (void)snprintf(payload, cap, "{\"currentPassphrase\":\"%s\",\"removePin\":true}", esc_cur);
+    } else {
+        (void)snprintf(payload, cap, "{\"removePin\":true}");
+    }
+    free_secret_str(esc_cur);
+
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "lock.configure", payload, &res);
+    brulion_gtk_secure_zero(payload, cap);
+    free(payload);
+
+    bool still_configured = false;
+    if (st == BRULION_BLOOD_STATUS_OK && res.json != NULL) {
+        (void)brulion_gtk_json_extract_bool(res.json, "pinConfigured", &still_configured);
+        if (!still_configured) {
+            (void)brulion_gtk_json_extract_bool(res.json, "configured", &still_configured);
+        }
+    }
+    if (st == BRULION_BLOOD_STATUS_OK && res.json != NULL && !still_configured) {
+        if (app->sec_pin_status_label != NULL) {
+            gtk_label_set_text(app->sec_pin_status_label, "App Lock PIN removed.");
+        }
+        brulion_shell_append_log(app, "App Lock PIN removed.");
+    } else {
+        char msg[256];
+        format_sec_rpc_error("lock.configure", &res, msg, sizeof(msg));
+        if (app->sec_pin_status_label != NULL) {
+            gtk_label_set_text(app->sec_pin_status_label, msg);
+        }
+        brulion_shell_update_host_banner(app);
+    }
+    brulion_rpc_result_free(&res);
+}
+
+static void on_sec_lock_now_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    char *cur_pin = dup_and_clear_password_entry(app->sec_current_pin_entry);
+    char *new_pin = dup_and_clear_password_entry(app->sec_new_pin_entry);
+    free_secret_str(cur_pin);
+    free_secret_str(new_pin);
+
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "lock.lock", "{}", &res);
+    bool locked = false;
+    if (st == BRULION_BLOOD_STATUS_OK && res.json != NULL) {
+        (void)brulion_gtk_json_extract_bool(res.json, "locked", &locked);
+    }
+    if (st == BRULION_BLOOD_STATUS_OK && locked) {
+        if (app->sec_pin_status_label != NULL) {
+            gtk_label_set_text(app->sec_pin_status_label, "App Lock: Locked.");
+        }
+        brulion_shell_apply_lock_state(app, true);
+        brulion_shell_update_status_bar(app, "Locked");
+    } else {
+        char msg[256];
+        format_sec_rpc_error("lock.lock", &res, msg, sizeof(msg));
+        if (app->sec_pin_status_label != NULL) {
+            gtk_label_set_text(app->sec_pin_status_label, msg);
+        }
+        brulion_shell_update_host_banner(app);
+    }
+    brulion_rpc_result_free(&res);
+}
+
+static void on_sec_encrypt_note_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    char *pw = dup_and_clear_password_entry(app->sec_note_password_entry);
+    const char *raw_hint = app->sec_note_hint_entry != NULL
+        ? gtk_editable_get_text(GTK_EDITABLE(app->sec_note_hint_entry))
+        : "";
+    char hint_copy[128];
+    (void)snprintf(hint_copy, sizeof(hint_copy), "%s", raw_hint != NULL ? raw_hint : "");
+
+    if (!brulion_gtk_controller_rust_ffi_attached(&app->ctrl)) {
+        free_secret_str(pw);
+        BrulionRpcResult res;
+        (void)brulion_gtk_controller_rpc(&app->ctrl, "encryption.encryptNote", "{}", &res);
+        char msg[256];
+        format_sec_rpc_error("encryption.encryptNote", &res, msg, sizeof(msg));
+        if (app->sec_note_status_label != NULL) {
+            gtk_label_set_text(app->sec_note_status_label, msg);
+        }
+        brulion_shell_update_host_banner(app);
+        brulion_rpc_result_free(&res);
+        return;
+    }
+
+    if (app->ctrl.active_page_id[0] == '\0') {
+        free_secret_str(pw);
+        if (app->sec_note_status_label != NULL) {
+            gtk_label_set_text(app->sec_note_status_label, "Open a note before encrypting.");
+        }
+        return;
+    }
+    if (brulion_gtk_is_encrypted_note_path(app->ctrl.active_page_id)) {
+        free_secret_str(pw);
+        if (app->sec_note_status_label != NULL) {
+            gtk_label_set_text(app->sec_note_status_label, "Active note is already encrypted (.mdenc).");
+        }
+        return;
+    }
+    if (pw == NULL || pw[0] == '\0') {
+        free_secret_str(pw);
+        if (app->sec_note_status_label != NULL) {
+            gtk_label_set_text(app->sec_note_status_label, "Enter a password to encrypt the active note.");
+        }
+        return;
+    }
+
+    if (app->editor_dirty && app->editor_buffer != NULL) {
+        brulion_shell_save_active_note(app);
+        if (app->editor_dirty) {
+            free_secret_str(pw);
+            if (app->sec_note_status_label != NULL) {
+                gtk_label_set_text(
+                    app->sec_note_status_label,
+                    "Save failed; refusing to encrypt stale note content."
+                );
+            }
+            return;
+        }
+    }
+
+    char *esc_id = brulion_gtk_json_escape(app->ctrl.active_page_id);
+    char *esc_pw = brulion_gtk_json_escape(pw);
+    char *esc_hint = brulion_gtk_json_escape(hint_copy);
+    free_secret_str(pw);
+    if (esc_id == NULL || esc_pw == NULL || esc_hint == NULL) {
+        free(esc_id);
+        free_secret_str(esc_pw);
+        free(esc_hint);
+        if (app->sec_note_status_label != NULL) {
+            gtk_label_set_text(app->sec_note_status_label, "Failed to encode encrypt request.");
+        }
+        return;
+    }
+
+    size_t cap = strlen(esc_id) + strlen(esc_pw) + strlen(esc_hint) + 96u;
+    char *payload = (char *)malloc(cap);
+    if (payload == NULL) {
+        free(esc_id);
+        free_secret_str(esc_pw);
+        free(esc_hint);
+        if (app->sec_note_status_label != NULL) {
+            gtk_label_set_text(app->sec_note_status_label, "Out of memory encoding encrypt request.");
+        }
+        return;
+    }
+    (void)snprintf(
+        payload,
+        cap,
+        "{\"pageId\":\"%s\",\"password\":\"%s\",\"hint\":\"%s\"}",
+        esc_id,
+        esc_pw,
+        esc_hint
+    );
+    free(esc_id);
+    free_secret_str(esc_pw);
+    free(esc_hint);
+
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "encryption.encryptNote", payload, &res);
+    brulion_gtk_secure_zero(payload, cap);
+    free(payload);
+
+    bool ok = false;
+    if (st == BRULION_BLOOD_STATUS_OK && res.json != NULL) {
+        (void)brulion_gtk_json_extract_bool(res.json, "ok", &ok);
+    }
+    if (ok) {
+        char new_id[512];
+        new_id[0] = '\0';
+        if (brulion_gtk_json_extract_string(res.json, "pageId", new_id, sizeof(new_id))
+            && new_id[0] != '\0') {
+            (void)snprintf(app->ctrl.active_page_id, sizeof(app->ctrl.active_page_id), "%s", new_id);
+        }
+        if (app->sec_note_hint_entry != NULL) {
+            gtk_editable_set_text(GTK_EDITABLE(app->sec_note_hint_entry), "");
+        }
+        brulion_shell_refresh_tree(app);
+        brulion_shell_drain_events(app);
+        char msg[640];
+        (void)snprintf(
+            msg,
+            sizeof(msg),
+            "Encrypted to %s (unlocked in memory; click Lock note to clear).",
+            app->ctrl.active_page_id
+        );
+        if (app->sec_note_status_label != NULL) {
+            gtk_label_set_text(app->sec_note_status_label, msg);
+        }
+        brulion_shell_append_log(app, "Note encrypted to .mdenc.");
+    } else {
+        char msg[256];
+        format_sec_rpc_error("encryption.encryptNote", &res, msg, sizeof(msg));
+        if (app->sec_note_status_label != NULL) {
+            gtk_label_set_text(app->sec_note_status_label, msg);
+        }
+        brulion_shell_update_host_banner(app);
+    }
+    brulion_rpc_result_free(&res);
+}
+
+static void on_sec_lock_note_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    char *pw = dup_and_clear_password_entry(app->sec_note_password_entry);
+    free_secret_str(pw);
+
+    if (!brulion_gtk_controller_rust_ffi_attached(&app->ctrl)) {
+        BrulionRpcResult res;
+        (void)brulion_gtk_controller_rpc(&app->ctrl, "encryption.lockNote", "{}", &res);
+        char msg[256];
+        format_sec_rpc_error("encryption.lockNote", &res, msg, sizeof(msg));
+        if (app->sec_note_status_label != NULL) {
+            gtk_label_set_text(app->sec_note_status_label, msg);
+        }
+        brulion_shell_update_host_banner(app);
+        brulion_rpc_result_free(&res);
+        return;
+    }
+
+    char *payload = NULL;
+    if (app->ctrl.active_page_id[0] != '\0') {
+        char *esc_id = brulion_gtk_json_escape(app->ctrl.active_page_id);
+        if (esc_id == NULL) {
+            if (app->sec_note_status_label != NULL) {
+                gtk_label_set_text(app->sec_note_status_label, "Failed to encode lock request.");
+            }
+            return;
+        }
+        size_t cap = strlen(esc_id) + 32u;
+        payload = (char *)malloc(cap);
+        if (payload == NULL) {
+            free(esc_id);
+            if (app->sec_note_status_label != NULL) {
+                gtk_label_set_text(app->sec_note_status_label, "Out of memory encoding lock request.");
+            }
+            return;
+        }
+        (void)snprintf(payload, cap, "{\"pageId\":\"%s\"}", esc_id);
+        free(esc_id);
+    }
+
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(
+        &app->ctrl,
+        "encryption.lockNote",
+        payload != NULL ? payload : "{}",
+        &res
+    );
+    free(payload);
+
+    bool ok = false;
+    if (st == BRULION_BLOOD_STATUS_OK && res.json != NULL) {
+        (void)brulion_gtk_json_extract_bool(res.json, "ok", &ok);
+    }
+    if (ok) {
+        brulion_shell_clear_editor_buffer(app);
+        BrulionRpcResult rel;
+        (void)brulion_gtk_controller_window_release(&app->ctrl, "main", &rel);
+        brulion_rpc_result_free(&rel);
+        char msg[640];
+        if (app->ctrl.active_page_id[0] != '\0') {
+            (void)snprintf(
+                msg,
+                sizeof(msg),
+                "Locked %s and cleared editor buffer.",
+                app->ctrl.active_page_id
+            );
+        } else {
+            (void)snprintf(msg, sizeof(msg), "All encrypted notes locked and cleared.");
+        }
+        if (app->sec_note_status_label != NULL) {
+            gtk_label_set_text(app->sec_note_status_label, msg);
+        }
+        brulion_shell_append_log(app, "Encrypted note locked.");
+    } else {
+        char msg[256];
+        format_sec_rpc_error("encryption.lockNote", &res, msg, sizeof(msg));
+        if (app->sec_note_status_label != NULL) {
+            gtk_label_set_text(app->sec_note_status_label, msg);
+        }
+        brulion_shell_update_host_banner(app);
+    }
+    brulion_rpc_result_free(&res);
+}
+
+static void on_sec_unlock_note_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    char *pw = dup_and_clear_password_entry(app->sec_note_password_entry);
+
+    if (!brulion_gtk_controller_rust_ffi_attached(&app->ctrl)) {
+        free_secret_str(pw);
+        BrulionRpcResult res;
+        (void)brulion_gtk_controller_rpc(&app->ctrl, "encryption.unlockNote", "{}", &res);
+        char msg[256];
+        format_sec_rpc_error("encryption.unlockNote", &res, msg, sizeof(msg));
+        if (app->sec_note_status_label != NULL) {
+            gtk_label_set_text(app->sec_note_status_label, msg);
+        }
+        brulion_shell_update_host_banner(app);
+        brulion_rpc_result_free(&res);
+        return;
+    }
+
+    if (app->ctrl.active_page_id[0] == '\0') {
+        free_secret_str(pw);
+        if (app->sec_note_status_label != NULL) {
+            gtk_label_set_text(app->sec_note_status_label, "No active encrypted note selected.");
+        }
+        return;
+    }
+    if (pw == NULL || pw[0] == '\0') {
+        free_secret_str(pw);
+        if (app->sec_note_status_label != NULL) {
+            gtk_label_set_text(app->sec_note_status_label, "Enter the note password to unlock.");
+        }
+        return;
+    }
+
+    char *esc_id = brulion_gtk_json_escape(app->ctrl.active_page_id);
+    char *esc_pw = brulion_gtk_json_escape(pw);
+    free_secret_str(pw);
+    if (esc_id == NULL || esc_pw == NULL) {
+        free(esc_id);
+        free_secret_str(esc_pw);
+        if (app->sec_note_status_label != NULL) {
+            gtk_label_set_text(app->sec_note_status_label, "Failed to encode unlock request.");
+        }
+        return;
+    }
+
+    size_t cap = strlen(esc_id) + strlen(esc_pw) + 64u;
+    char *payload = (char *)malloc(cap);
+    if (payload == NULL) {
+        free(esc_id);
+        free_secret_str(esc_pw);
+        if (app->sec_note_status_label != NULL) {
+            gtk_label_set_text(app->sec_note_status_label, "Out of memory encoding unlock request.");
+        }
+        return;
+    }
+    (void)snprintf(
+        payload,
+        cap,
+        "{\"pageId\":\"%s\",\"password\":\"%s\"}",
+        esc_id,
+        esc_pw
+    );
+    free(esc_id);
+    free_secret_str(esc_pw);
+
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "encryption.unlockNote", payload, &res);
+    brulion_gtk_secure_zero(payload, cap);
+    free(payload);
+
+    bool ok = false;
+    if (st == BRULION_BLOOD_STATUS_OK && res.json != NULL) {
+        (void)brulion_gtk_json_extract_bool(res.json, "ok", &ok);
+    }
+    if (ok) {
+        size_t body_cap = res.len + 1u;
+        char *body = (char *)malloc(body_cap);
+        bool extracted = false;
+        if (body != NULL) {
+            extracted = brulion_gtk_json_extract_string(res.json, "content", body, body_cap);
+            if (extracted && app->editor_buffer != NULL) {
+                app->suppress_editor_dirty = true;
+                gtk_text_buffer_set_text(app->editor_buffer, body, -1);
+                app->suppress_editor_dirty = false;
+                app->editor_dirty = false;
+            }
+            brulion_gtk_secure_zero(body, body_cap);
+            free(body);
+        }
+        if (extracted) {
+            char msg[640];
+            (void)snprintf(msg, sizeof(msg), "Unlocked %s.", app->ctrl.active_page_id);
+            if (app->sec_note_status_label != NULL) {
+                gtk_label_set_text(app->sec_note_status_label, msg);
+            }
+            brulion_shell_append_log(app, "Encrypted note unlocked.");
+        } else {
+            if (app->sec_note_status_label != NULL) {
+                gtk_label_set_text(
+                    app->sec_note_status_label,
+                    "Note unlocked, but failed to parse note content."
+                );
+            }
+        }
+    } else {
+        char msg[256];
+        format_sec_rpc_error("encryption.unlockNote", &res, msg, sizeof(msg));
+        if (app->sec_note_status_label != NULL) {
+            gtk_label_set_text(app->sec_note_status_label, msg);
+        }
+        brulion_shell_update_host_banner(app);
+    }
+    brulion_rpc_result_free(&res);
+}
+
+static GtkWidget *make_sec_flow_row(void) {
+    GtkWidget *fb = gtk_flow_box_new();
+    gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(fb), GTK_SELECTION_NONE);
+    gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(fb), 8);
+    gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(fb), 8);
+    gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(fb), FALSE);
+    return fb;
 }
 
 static void on_settings_host_probe_clicked(GtkButton *btn, gpointer user_data) {
@@ -278,6 +991,166 @@ void brulion_views_build_settings(BrulionAppState *app) {
             GtkWidget *btn = gtk_button_new_with_label("Re-verify Rust TCB fail-closed delegation");
             g_signal_connect(btn, "clicked", G_CALLBACK(on_verify_tcb_clicked), app);
             gtk_box_append(GTK_BOX(page), btn);
+
+            /* App Lock (PIN) card */
+            GtkWidget *pin_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+            gtk_widget_add_css_class(pin_card, "brulion-view-card");
+            GtkWidget *pin_heading = gtk_label_new("App Lock (PIN)");
+            gtk_widget_add_css_class(pin_heading, "brulion-view-title");
+            gtk_label_set_xalign(GTK_LABEL(pin_heading), 0.0f);
+            gtk_box_append(GTK_BOX(pin_card), pin_heading);
+
+            GtkWidget *pin_help = gtk_label_new(
+                "PINs are hashed by audited Rust (PBKDF2-SHA512) and never logged or echoed."
+            );
+            gtk_widget_add_css_class(pin_help, "brulion-muted");
+            gtk_label_set_wrap(GTK_LABEL(pin_help), TRUE);
+            gtk_label_set_xalign(GTK_LABEL(pin_help), 0.0f);
+            gtk_box_append(GTK_BOX(pin_card), pin_help);
+
+            GtkWidget *cur_pin_lbl = gtk_label_new("Current PIN (only when changing or removing)");
+            gtk_widget_add_css_class(cur_pin_lbl, "brulion-muted");
+            gtk_label_set_xalign(GTK_LABEL(cur_pin_lbl), 0.0f);
+            gtk_box_append(GTK_BOX(pin_card), cur_pin_lbl);
+
+            app->sec_current_pin_entry = GTK_PASSWORD_ENTRY(gtk_password_entry_new());
+            gtk_password_entry_set_show_peek_icon(app->sec_current_pin_entry, TRUE);
+            brulion_shell_set_a11y(
+                GTK_WIDGET(app->sec_current_pin_entry),
+                "Current App Lock PIN",
+                "Required only when changing or removing an existing PIN"
+            );
+            gtk_box_append(GTK_BOX(pin_card), GTK_WIDGET(app->sec_current_pin_entry));
+
+            GtkWidget *new_pin_lbl = gtk_label_new("New PIN (4+ characters)");
+            gtk_widget_add_css_class(new_pin_lbl, "brulion-muted");
+            gtk_label_set_xalign(GTK_LABEL(new_pin_lbl), 0.0f);
+            gtk_box_append(GTK_BOX(pin_card), new_pin_lbl);
+
+            app->sec_new_pin_entry = GTK_PASSWORD_ENTRY(gtk_password_entry_new());
+            gtk_password_entry_set_show_peek_icon(app->sec_new_pin_entry, TRUE);
+            brulion_shell_set_a11y(
+                GTK_WIDGET(app->sec_new_pin_entry),
+                "New App Lock PIN",
+                "Enter a new App Lock PIN or passphrase"
+            );
+            gtk_box_append(GTK_BOX(pin_card), GTK_WIDGET(app->sec_new_pin_entry));
+
+            GtkWidget *pin_btns = make_sec_flow_row();
+            app->sec_set_pin_btn = GTK_BUTTON(gtk_button_new_with_label("Set / Change PIN"));
+            gtk_widget_add_css_class(GTK_WIDGET(app->sec_set_pin_btn), "brulion-accent-button");
+            brulion_shell_set_a11y(
+                GTK_WIDGET(app->sec_set_pin_btn),
+                "Set or change App Lock PIN",
+                "Configure App Lock PIN through audited Rust FFI"
+            );
+            g_signal_connect(app->sec_set_pin_btn, "clicked", G_CALLBACK(on_sec_set_pin_clicked), app);
+            gtk_flow_box_append(GTK_FLOW_BOX(pin_btns), GTK_WIDGET(app->sec_set_pin_btn));
+
+            app->sec_remove_pin_btn = GTK_BUTTON(gtk_button_new_with_label("Remove PIN"));
+            brulion_shell_set_a11y(
+                GTK_WIDGET(app->sec_remove_pin_btn),
+                "Remove App Lock PIN",
+                "Disable App Lock PIN through audited Rust FFI"
+            );
+            g_signal_connect(app->sec_remove_pin_btn, "clicked", G_CALLBACK(on_sec_remove_pin_clicked), app);
+            gtk_flow_box_append(GTK_FLOW_BOX(pin_btns), GTK_WIDGET(app->sec_remove_pin_btn));
+
+            app->sec_lock_now_btn = GTK_BUTTON(gtk_button_new_with_label("Lock now"));
+            brulion_shell_set_a11y(
+                GTK_WIDGET(app->sec_lock_now_btn),
+                "Lock Brulion now",
+                "Hide the workspace behind the App Lock cover and wipe unlocked note keys"
+            );
+            g_signal_connect(app->sec_lock_now_btn, "clicked", G_CALLBACK(on_sec_lock_now_clicked), app);
+            gtk_flow_box_append(GTK_FLOW_BOX(pin_btns), GTK_WIDGET(app->sec_lock_now_btn));
+            gtk_box_append(GTK_BOX(pin_card), pin_btns);
+
+            gtk_box_append(
+                GTK_BOX(pin_card),
+                brulion_view_make_output_card("App Lock status pending.", &app->sec_pin_status_label)
+            );
+            gtk_box_append(GTK_BOX(page), pin_card);
+
+            /* Per-note E2EE (.mdenc) card */
+            GtkWidget *e2ee_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+            gtk_widget_add_css_class(e2ee_card, "brulion-view-card");
+            GtkWidget *e2ee_heading = gtk_label_new("Per-note E2EE (.mdenc)");
+            gtk_widget_add_css_class(e2ee_heading, "brulion-view-title");
+            gtk_label_set_xalign(GTK_LABEL(e2ee_heading), 0.0f);
+            gtk_box_append(GTK_BOX(e2ee_card), e2ee_heading);
+
+            GtkWidget *e2ee_help = gtk_label_new(
+                "Encrypt, lock, or unlock the active note using audited Rust Meld Encrypt (.mdenc)."
+            );
+            gtk_widget_add_css_class(e2ee_help, "brulion-muted");
+            gtk_label_set_wrap(GTK_LABEL(e2ee_help), TRUE);
+            gtk_label_set_xalign(GTK_LABEL(e2ee_help), 0.0f);
+            gtk_box_append(GTK_BOX(e2ee_card), e2ee_help);
+
+            GtkWidget *pw_lbl = gtk_label_new("Note password");
+            gtk_widget_add_css_class(pw_lbl, "brulion-muted");
+            gtk_label_set_xalign(GTK_LABEL(pw_lbl), 0.0f);
+            gtk_box_append(GTK_BOX(e2ee_card), pw_lbl);
+
+            app->sec_note_password_entry = GTK_PASSWORD_ENTRY(gtk_password_entry_new());
+            gtk_password_entry_set_show_peek_icon(app->sec_note_password_entry, TRUE);
+            brulion_shell_set_a11y(
+                GTK_WIDGET(app->sec_note_password_entry),
+                "Encrypted note password",
+                "Password for encrypting or unlocking the active .mdenc note"
+            );
+            gtk_box_append(GTK_BOX(e2ee_card), GTK_WIDGET(app->sec_note_password_entry));
+
+            GtkWidget *hint_lbl = gtk_label_new("Optional password hint");
+            gtk_widget_add_css_class(hint_lbl, "brulion-muted");
+            gtk_label_set_xalign(GTK_LABEL(hint_lbl), 0.0f);
+            gtk_box_append(GTK_BOX(e2ee_card), hint_lbl);
+
+            app->sec_note_hint_entry = GTK_ENTRY(gtk_entry_new());
+            gtk_entry_set_placeholder_text(app->sec_note_hint_entry, "Optional password hint");
+            brulion_shell_set_a11y(
+                GTK_WIDGET(app->sec_note_hint_entry),
+                "Encrypted note password hint",
+                "Optional plaintext hint stored with the .mdenc file"
+            );
+            gtk_box_append(GTK_BOX(e2ee_card), GTK_WIDGET(app->sec_note_hint_entry));
+
+            GtkWidget *e2ee_btns = make_sec_flow_row();
+            app->sec_encrypt_note_btn = GTK_BUTTON(gtk_button_new_with_label("Encrypt active note"));
+            gtk_widget_add_css_class(GTK_WIDGET(app->sec_encrypt_note_btn), "brulion-accent-button");
+            brulion_shell_set_a11y(
+                GTK_WIDGET(app->sec_encrypt_note_btn),
+                "Encrypt active note to .mdenc",
+                "Encrypts the active note via audited Rust FFI and removes plaintext from disk"
+            );
+            g_signal_connect(app->sec_encrypt_note_btn, "clicked", G_CALLBACK(on_sec_encrypt_note_clicked), app);
+            gtk_flow_box_append(GTK_FLOW_BOX(e2ee_btns), GTK_WIDGET(app->sec_encrypt_note_btn));
+
+            app->sec_lock_note_btn = GTK_BUTTON(gtk_button_new_with_label("Lock note"));
+            brulion_shell_set_a11y(
+                GTK_WIDGET(app->sec_lock_note_btn),
+                "Lock active encrypted note",
+                "Wipes the decrypted note key and clears visible editor text"
+            );
+            g_signal_connect(app->sec_lock_note_btn, "clicked", G_CALLBACK(on_sec_lock_note_clicked), app);
+            gtk_flow_box_append(GTK_FLOW_BOX(e2ee_btns), GTK_WIDGET(app->sec_lock_note_btn));
+
+            app->sec_unlock_note_btn = GTK_BUTTON(gtk_button_new_with_label("Unlock note"));
+            brulion_shell_set_a11y(
+                GTK_WIDGET(app->sec_unlock_note_btn),
+                "Unlock active encrypted note",
+                "Decrypts the active .mdenc note via audited Rust FFI into the editor"
+            );
+            g_signal_connect(app->sec_unlock_note_btn, "clicked", G_CALLBACK(on_sec_unlock_note_clicked), app);
+            gtk_flow_box_append(GTK_FLOW_BOX(e2ee_btns), GTK_WIDGET(app->sec_unlock_note_btn));
+            gtk_box_append(GTK_BOX(e2ee_card), e2ee_btns);
+
+            gtk_box_append(
+                GTK_BOX(e2ee_card),
+                brulion_view_make_output_card("Per-note E2EE status pending.", &app->sec_note_status_label)
+            );
+            gtk_box_append(GTK_BOX(page), e2ee_card);
         } else if (strcmp(s->id, "reminders") == 0) {
             GtkWidget *btn = gtk_button_new_with_label("Check next due reminder (ui_action)");
             g_signal_connect(btn, "clicked", G_CALLBACK(on_reminders_probe_clicked), app);
@@ -346,6 +1219,7 @@ void brulion_views_refresh_settings(BrulionAppState *app, const char *section_id
                     : "UNVERIFIED (fail-closed)"
             );
         }
+        refresh_security_cards(app);
     }
 }
 
