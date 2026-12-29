@@ -17,16 +17,21 @@ const CIPHER: &str = r#"{"version":"3.0","hint":"tajne","encodedData":"QUJD"}"#;
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
 struct TempVault {
+    root: PathBuf,
     dir: PathBuf,
+    home: PathBuf,
 }
 
 impl TempVault {
     fn new(files: &[(&str, &str)]) -> Self {
         let id = SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir =
+        let root =
             std::env::temp_dir().join(format!("brulion-cli-enc-coll-{}-{id}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("vault");
+        let home = root.join("home");
         std::fs::create_dir_all(&dir).expect("create temp vault");
+        std::fs::create_dir_all(&home).expect("create temp home");
         for (rel, body) in files {
             let full = dir.join(rel);
             if let Some(parent) = full.parent() {
@@ -34,7 +39,7 @@ impl TempVault {
             }
             std::fs::write(&full, body).expect("write file");
         }
-        Self { dir }
+        Self { root, dir, home }
     }
 
     fn run(&self, args: &[&str]) -> (i32, Object, String) {
@@ -50,7 +55,15 @@ impl TempVault {
         full_args.extend(args.iter().map(|s| (*s).to_owned()));
         let mut out_buf: Vec<u8> = Vec::new();
         let mut err_buf: Vec<u8> = Vec::new();
-        let ctx = Context::new();
+        let env_home = self.home.to_string_lossy().into_owned();
+        let ctx = Context::new().with_environment(Box::new(move |name| match name {
+            "HOME" | "USERPROFILE" => Some(env_home.clone()),
+            "XDG_CONFIG_HOME" | "APPDATA" => Some(format!("{env_home}/config")),
+            "XDG_DATA_HOME" => Some(format!("{env_home}/data")),
+            "XDG_CACHE_HOME" => Some(format!("{env_home}/cache")),
+            "XDG_RUNTIME_DIR" => Some(format!("{env_home}/run")),
+            _ => None,
+        }));
         let mut streams = Streams {
             stdin: &mut Cursor::new(Vec::<u8>::new()),
             stdout: &mut out_buf,
@@ -78,7 +91,7 @@ impl TempVault {
 
 impl Drop for TempVault {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 
@@ -205,34 +218,48 @@ fn cli_clip_save_and_extension_write_and_page_append_never_create_plain_sibling(
     }
 
     // 2. extension write refuses when encrypted note of that name exists in Extensions/ or Rozszerzenia/.
-    for &(encrypted, name, folder, forbidden_plain) in &[
+    for &(encrypted, name, lang, folder, forbidden_plain) in &[
         (
             "Extensions/Pomocnik.mdenc",
             "Pomocnik",
+            None,
             Some("Extensions"),
             "Extensions/Pomocnik.md",
         ),
         (
             "Extensions/Z\u{0307}o\u{0301}\u{0142}w.encrypted",
             "Żółw",
+            None,
             Some("Extensions"),
             "Extensions/Żółw.md",
         ),
         (
+            "Extensions/DefaultEn.mdenc",
+            "DefaultEn",
+            Some("en"),
+            None,
+            "Extensions/DefaultEn.md",
+        ),
+        (
             "Rozszerzenia/Sekret.md.encrypted",
             "Sekret",
+            Some("pl"),
             None,
             "Rozszerzenia/Sekret.md",
         ),
     ] {
         let v = TempVault::new(&[(encrypted, CIPHER)]);
-        let mut args = vec![
+        let mut args: Vec<&str> = Vec::new();
+        if let Some(l) = lang {
+            args.extend(["--lang", l]);
+        }
+        args.extend([
             "extension",
             "write",
             name,
             "--code",
             "brulion.command('hi', function() return 'ok' end)",
-        ];
+        ]);
         if let Some(f) = folder {
             args.extend(["--folder", f]);
         }
