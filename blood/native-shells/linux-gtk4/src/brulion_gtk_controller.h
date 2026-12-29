@@ -180,6 +180,7 @@ typedef struct BrulionGtkController {
     bool dark_theme;
     bool focus_mode;
     bool vim_mode;
+    bool app_locked;
     char locale[8];
     char active_destination[32];
     char active_settings_section[32];
@@ -233,6 +234,12 @@ bool brulion_gtk_json_extract_string(
     size_t out_cap
 );
 
+/** Extracts a top-level (depth-1) JSON boolean field value. Returns true if found. */
+bool brulion_gtk_json_extract_bool(const char *json, const char *key, bool *out_val);
+
+/** Overwrites sensitive memory (PINs, passwords) so the compiler cannot optimize it away. */
+void brulion_gtk_secure_zero(void *ptr, size_t len);
+
 /**
  * Classifies fail-closed host/TCB delegation errors (`delegate_rust_ffi`, `host_tls_required`,
  * `host_runtime_required`, etc.). Returns the static error code string, or NULL otherwise.
@@ -260,6 +267,9 @@ void brulion_gtk_controller_clear_host_error(BrulionGtkController *ctrl);
 
 /** Returns true for RPC method names routed strictly to audited Rust (`encryption.*`, `lock.*`). */
 bool brulion_gtk_is_crypto_or_lock_rpc(const char *method);
+
+/** Returns true for encrypted note paths (`.mdenc` or `.encrypted`, case-insensitive). */
+bool brulion_gtk_is_encrypted_note_path(const char *path);
 
 /**
  * Optionally loads audited Rust `libbrulion_platform_ffi.so` via POSIX `dlopen`/`dlsym`

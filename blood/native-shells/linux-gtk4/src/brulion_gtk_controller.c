@@ -761,6 +761,90 @@ bool brulion_gtk_json_extract_string(
     return false;
 }
 
+void brulion_gtk_secure_zero(void *ptr, size_t len) {
+    if (ptr == NULL || len == 0u) {
+        return;
+    }
+    volatile unsigned char *vp = (volatile unsigned char *)ptr;
+    for (size_t i = 0u; i < len; ++i) {
+        vp[i] = 0u;
+    }
+}
+
+bool brulion_gtk_json_extract_bool(const char *json, const char *key, bool *out_val) {
+    if (out_val != NULL) {
+        *out_val = false;
+    }
+    if (json == NULL || key == NULL || out_val == NULL) {
+        return false;
+    }
+    size_t key_len = strlen(key);
+    int depth = 0;
+    const char *p = json;
+    while (*p != '\0') {
+        char c = *p;
+        if (c == '{' || c == '[') {
+            depth++;
+            p++;
+            continue;
+        }
+        if (c == '}' || c == ']') {
+            if (depth > 0) {
+                depth--;
+            }
+            p++;
+            continue;
+        }
+        if (c == '"') {
+            const char *start = p + 1;
+            p = start;
+            while (*p != '\0' && *p != '"') {
+                if (*p == '\\' && p[1] != '\0') {
+                    p += 2;
+                } else {
+                    p++;
+                }
+            }
+            if (*p != '"') {
+                return false;
+            }
+            size_t tok_len = (size_t)(p - start);
+            p++;
+            if (depth == 1 && tok_len == key_len && strncmp(start, key, key_len) == 0) {
+                const char *colon = p;
+                while (*colon == ' ' || *colon == '\t' || *colon == '\n' || *colon == '\r') {
+                    colon++;
+                }
+                if (*colon == ':') {
+                    const char *val = colon + 1;
+                    while (*val == ' ' || *val == '\t' || *val == '\n' || *val == '\r') {
+                        val++;
+                    }
+                    if (strncmp(val, "true", 4u) == 0) {
+                        char after = val[4];
+                        if (after == '\0' || after == ',' || after == '}' || after == ' '
+                            || after == '\t' || after == '\n' || after == '\r') {
+                            *out_val = true;
+                            return true;
+                        }
+                    } else if (strncmp(val, "false", 5u) == 0) {
+                        char after = val[5];
+                        if (after == '\0' || after == ',' || after == '}' || after == ' '
+                            || after == '\t' || after == '\n' || after == '\r') {
+                            *out_val = false;
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+            }
+            continue;
+        }
+        p++;
+    }
+    return false;
+}
+
 const char *brulion_gtk_classify_fail_closed(const BrulionRpcResult *res) {
     if (res == NULL || res->json == NULL) {
         return NULL;
@@ -923,6 +1007,36 @@ bool brulion_gtk_is_crypto_or_lock_rpc(const char *method) {
     return strncmp(method, "encryption.", 11u) == 0 || strncmp(method, "lock.", 5u) == 0;
 }
 
+static bool ascii_ends_with_ci(const char *s, const char *suffix) {
+    size_t slen = strlen(s);
+    size_t xlen = strlen(suffix);
+    if (slen < xlen) {
+        return false;
+    }
+    const char *tail = s + (slen - xlen);
+    for (size_t i = 0u; i < xlen; ++i) {
+        unsigned char a = (unsigned char)tail[i];
+        unsigned char b = (unsigned char)suffix[i];
+        if (a >= 'A' && a <= 'Z') {
+            a = (unsigned char)(a - 'A' + 'a');
+        }
+        if (b >= 'A' && b <= 'Z') {
+            b = (unsigned char)(b - 'A' + 'a');
+        }
+        if (a != b) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool brulion_gtk_is_encrypted_note_path(const char *path) {
+    if (path == NULL || path[0] == '\0') {
+        return false;
+    }
+    return ascii_ends_with_ci(path, ".mdenc") || ascii_ends_with_ci(path, ".encrypted");
+}
+
 bool brulion_gtk_controller_rust_ffi_attached(const BrulionGtkController *ctrl) {
     if (ctrl == NULL || !ctrl->rust_ffi_attached || ctrl->rust_ffi == NULL) {
         return false;
@@ -1050,43 +1164,6 @@ static bool load_rust_sym(void *dl_handle, const char *name, void *out_fn_ptr, s
     return true;
 }
 
-static bool json_has_bool_true(const char *json, const char *key) {
-    if (json == NULL || key == NULL) {
-        return false;
-    }
-    size_t key_len = strlen(key);
-    const char *p = json;
-    while (*p != '\0') {
-        const char *q = strchr(p, '"');
-        if (q == NULL) {
-            return false;
-        }
-        q++;
-        if (strncmp(q, key, key_len) == 0 && q[key_len] == '"') {
-            const char *colon = q + key_len + 1u;
-            while (*colon == ' ' || *colon == '\t' || *colon == '\n' || *colon == '\r') {
-                colon++;
-            }
-            if (*colon == ':') {
-                const char *val = colon + 1u;
-                while (*val == ' ' || *val == '\t' || *val == '\n' || *val == '\r') {
-                    val++;
-                }
-                if (strncmp(val, "true", 4u) == 0) {
-                    char after = val[4];
-                    if (after == '\0' || after == ',' || after == '}' || after == ' '
-                        || after == '\t' || after == '\n' || after == '\r') {
-                        return true;
-                    }
-                }
-                return false;
-            }
-        }
-        p = q;
-    }
-    return false;
-}
-
 static uint32_t rust_ffi_raw_call(
     BrulionRustFfiState *rust,
     const char *method,
@@ -1143,11 +1220,15 @@ static uint32_t rust_ffi_raw_call(
     return st;
 }
 
-static uint32_t rust_ffi_mirror_vault(
+static uint32_t rust_ffi_mirror_vault_res(
     BrulionGtkController *ctrl,
     const char *vault_path,
-    bool allow_create_memory
+    bool allow_create_memory,
+    BrulionRpcResult *out_res
 ) {
+    if (out_res != NULL) {
+        brulion_rpc_result_init(out_res);
+    }
     if (!brulion_gtk_controller_rust_ffi_attached(ctrl) || vault_path == NULL || vault_path[0] == '\0') {
         return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
     }
@@ -1192,9 +1273,96 @@ static uint32_t rust_ffi_mirror_vault(
     BrulionRpcResult res;
     brulion_rpc_result_init(&res);
     uint32_t st = rust_ffi_raw_call(rust, allow_create_memory ? "vault.create" : "vault.open", payload, &res);
-    brulion_rpc_result_free(&res);
     free(payload);
+    if (out_res != NULL) {
+        *out_res = res;
+    } else {
+        brulion_rpc_result_free(&res);
+    }
     return st;
+}
+
+static uint32_t rust_ffi_mirror_vault(
+    BrulionGtkController *ctrl,
+    const char *vault_path,
+    bool allow_create_memory
+) {
+    return rust_ffi_mirror_vault_res(ctrl, vault_path, allow_create_memory, NULL);
+}
+
+static uint32_t blood_refresh_vault_from_disk(
+    BrulionGtkController *ctrl,
+    BrulionRpcResult *out_err
+) {
+    if (out_err != NULL) {
+        brulion_rpc_result_init(out_err);
+    }
+    if (ctrl == NULL || !ctrl->session_open || !ctrl->is_disk_session
+        || ctrl->active_vault_path[0] == '\0') {
+        return BRULION_BLOOD_STATUS_OK;
+    }
+    char *esc = brulion_gtk_json_escape(ctrl->active_vault_path);
+    if (esc == NULL) {
+        return BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+    }
+    size_t cap = strlen(esc) + 32u;
+    char *payload = (char *)malloc(cap);
+    if (payload == NULL) {
+        free(esc);
+        return BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+    }
+    (void)snprintf(payload, cap, "{\"path\":\"%s\"}", esc);
+    free(esc);
+
+    BrulionRpcResult res;
+    brulion_rpc_result_init(&res);
+    uint32_t st = brulion_gtk_controller_raw_blood_rpc(ctrl, "vault.open", payload, &res);
+    free(payload);
+    if (st != BRULION_BLOOD_STATUS_OK && out_err != NULL) {
+        *out_err = res;
+    } else {
+        brulion_rpc_result_free(&res);
+    }
+    return st;
+}
+
+static bool needs_rust_disk_refresh(const char *method) {
+    if (method == NULL) {
+        return false;
+    }
+    return strcmp(method, "encryption.status") == 0
+        || strcmp(method, "encryption.unlockNote") == 0
+        || strcmp(method, "encryption.encryptNote") == 0
+        || strcmp(method, "encryption.decryptNotePermanently") == 0
+        || strcmp(method, "encryption.encryptInline") == 0
+        || strcmp(method, "encryption.decryptInline") == 0;
+}
+
+static bool mutates_disk_for_encryption(const char *method, const char *params_json) {
+    if (method == NULL) {
+        return false;
+    }
+    if (strcmp(method, "encryption.encryptNote") == 0
+        || strcmp(method, "encryption.decryptNotePermanently") == 0
+        || strcmp(method, "encryption.encryptInline") == 0) {
+        return true;
+    }
+    if (strcmp(method, "encryption.decryptInline") == 0 && params_json != NULL) {
+        bool perm = false;
+        return brulion_gtk_json_extract_bool(params_json, "permanent", &perm) && perm;
+    }
+    return false;
+}
+
+static bool is_logical_encryption_ok(const BrulionRpcResult *res) {
+    if (res == NULL || res->status != BRULION_BLOOD_STATUS_OK || res->json == NULL) {
+        return false;
+    }
+    bool ok_val = true;
+    if (brulion_gtk_json_extract_bool(res->json, "ok", &ok_val)) {
+        return ok_val;
+    }
+    return true;
 }
 
 static void rust_ffi_sync_lock_ui_state(BrulionGtkController *ctrl, const char *method, const BrulionRpcResult *res) {
@@ -1205,14 +1373,22 @@ static void rust_ffi_sync_lock_ui_state(BrulionGtkController *ctrl, const char *
         return;
     }
     const char *sync_action = NULL;
-    if (strcmp(method, "lock.lock") == 0 && json_has_bool_true(res->json, "locked")) {
-        sync_action = "{\"action\":\"lock_app\"}";
-    } else if (strcmp(method, "lock.unlock") == 0 && json_has_bool_true(res->json, "unlocked")) {
-        sync_action = "{\"action\":\"unlock_app\"}";
-    } else if (strcmp(method, "lock.status") == 0) {
-        sync_action = json_has_bool_true(res->json, "locked")
-            ? "{\"action\":\"lock_app\"}"
-            : "{\"action\":\"unlock_app\"}";
+    bool flag = false;
+    if (strcmp(method, "lock.lock") == 0) {
+        if (brulion_gtk_json_extract_bool(res->json, "locked", &flag) && flag) {
+            ctrl->app_locked = true;
+            sync_action = "{\"action\":\"lock_app\"}";
+        }
+    } else if (strcmp(method, "lock.unlock") == 0) {
+        if (brulion_gtk_json_extract_bool(res->json, "unlocked", &flag) && flag) {
+            ctrl->app_locked = false;
+            sync_action = "{\"action\":\"unlock_app\"}";
+        }
+    } else if (strcmp(method, "lock.status") == 0 || strcmp(method, "lock.configure") == 0) {
+        if (brulion_gtk_json_extract_bool(res->json, "locked", &flag)) {
+            ctrl->app_locked = flag;
+            sync_action = flag ? "{\"action\":\"lock_app\"}" : "{\"action\":\"unlock_app\"}";
+        }
     }
     if (sync_action != NULL) {
         BrulionRpcResult sync_res;
@@ -1371,6 +1547,7 @@ uint32_t brulion_gtk_controller_open_memory(BrulionGtkController *ctrl) {
     ctrl->active_page_id[0] = '\0';
     ctrl->persistence_rev = 0u;
     ctrl->crypto_tcb_verified = false;
+    ctrl->app_locked = false;
     brulion_gtk_controller_clear_host_error(ctrl);
 
     uint32_t rust_st = maybe_auto_attach_rust_ffi(ctrl);
@@ -1423,6 +1600,7 @@ uint32_t brulion_gtk_controller_open_disk(
     ctrl->active_page_id[0] = '\0';
     ctrl->persistence_rev = 0u;
     ctrl->crypto_tcb_verified = false;
+    ctrl->app_locked = false;
     brulion_gtk_controller_clear_host_error(ctrl);
 
     uint32_t rust_st = maybe_auto_attach_rust_ffi(ctrl);
@@ -1452,6 +1630,7 @@ uint32_t brulion_gtk_controller_close(BrulionGtkController *ctrl) {
     ctrl->handle = 0u;
     ctrl->session_open = false;
     ctrl->crypto_tcb_verified = false;
+    ctrl->app_locked = false;
     return brulion_blood_session_free(handle);
 }
 
@@ -1488,8 +1667,35 @@ uint32_t brulion_gtk_controller_rpc(
 
     if (brulion_gtk_is_crypto_or_lock_rpc(method) && brulion_gtk_controller_rust_ffi_attached(ctrl)) {
         BrulionRustFfiState *rust = (BrulionRustFfiState *)ctrl->rust_ffi;
+        if (ctrl->is_disk_session && ctrl->active_vault_path[0] != '\0'
+            && needs_rust_disk_refresh(method)) {
+            BrulionRpcResult ref_err;
+            uint32_t ref_st = rust_ffi_mirror_vault_res(ctrl, ctrl->active_vault_path, false, &ref_err);
+            if (ref_st != BRULION_BLOOD_STATUS_OK) {
+                *out = ref_err;
+                return ref_st;
+            }
+            brulion_rpc_result_free(&ref_err);
+        }
         uint32_t st = rust_ffi_raw_call(rust, method, params_json, out);
         rust_ffi_sync_lock_ui_state(ctrl, method, out);
+        if (ctrl->is_disk_session && ctrl->active_vault_path[0] != '\0'
+            && mutates_disk_for_encryption(method, params_json)
+            && is_logical_encryption_ok(out)) {
+            BrulionRpcResult blood_err;
+            uint32_t bst = blood_refresh_vault_from_disk(ctrl, &blood_err);
+            if (bst != BRULION_BLOOD_STATUS_OK) {
+                brulion_rpc_result_free(&blood_err);
+                brulion_rpc_result_free(out);
+                return fail_closed_rpc_result(
+                    ctrl,
+                    method,
+                    "{\"code\":\"blood_refresh_failed\",\"message\":\"Encryption succeeded on disk, but refreshing Blood vault index failed\"}",
+                    out
+                );
+            }
+            brulion_rpc_result_free(&blood_err);
+        }
         return st;
     }
 
@@ -2019,8 +2225,58 @@ uint32_t brulion_gtk_controller_page_read(
     const char *page_id,
     BrulionRpcResult *out
 ) {
-    uint32_t st = rpc_with_single_string_field(ctrl, "page.read", "pageId", page_id, out);
-    if (st == BRULION_BLOOD_STATUS_OK && ctrl != NULL) {
+    if (ctrl == NULL || page_id == NULL || out == NULL) {
+        if (out != NULL) {
+            brulion_rpc_result_init(out);
+        }
+        return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
+    }
+
+    uint32_t st;
+    if (brulion_gtk_is_encrypted_note_path(page_id)) {
+        brulion_rpc_result_init(out);
+        if (!ctrl->session_open) {
+            return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
+        }
+        if (!brulion_gtk_controller_rust_ffi_attached(ctrl)) {
+            return fail_closed_rpc_result(
+                ctrl,
+                "page.read",
+                "{\"code\":\"delegate_rust_ffi\",\"message\":\"Encrypted .mdenc notes require audited Rust FFI\"}",
+                out
+            );
+        }
+        if (ctrl->is_disk_session && ctrl->active_vault_path[0] != '\0') {
+            BrulionRpcResult ref_err;
+            uint32_t ref_st = rust_ffi_mirror_vault_res(ctrl, ctrl->active_vault_path, false, &ref_err);
+            if (ref_st != BRULION_BLOOD_STATUS_OK) {
+                *out = ref_err;
+                return ref_st;
+            }
+            brulion_rpc_result_free(&ref_err);
+        }
+        char *esc = brulion_gtk_json_escape(page_id);
+        if (esc == NULL) {
+            out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+            return out->status;
+        }
+        size_t payload_cap = strlen(esc) + 32u;
+        char *payload = (char *)malloc(payload_cap);
+        if (payload == NULL) {
+            free(esc);
+            out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+            return out->status;
+        }
+        (void)snprintf(payload, payload_cap, "{\"pageId\":\"%s\"}", esc);
+        BrulionRustFfiState *rust = (BrulionRustFfiState *)ctrl->rust_ffi;
+        st = rust_ffi_raw_call(rust, "page.read", payload, out);
+        free(payload);
+        free(esc);
+    } else {
+        st = rpc_with_single_string_field(ctrl, "page.read", "pageId", page_id, out);
+    }
+
+    if (st == BRULION_BLOOD_STATUS_OK) {
         copy_cstr_bounded(ctrl->active_page_id, sizeof(ctrl->active_page_id), page_id);
     }
     return st;
@@ -2038,6 +2294,22 @@ uint32_t brulion_gtk_controller_page_write(
         }
         return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
     }
+
+    if (brulion_gtk_is_encrypted_note_path(page_id)) {
+        brulion_rpc_result_init(out);
+        if (!ctrl->session_open) {
+            return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
+        }
+        if (!brulion_gtk_controller_rust_ffi_attached(ctrl)) {
+            return fail_closed_rpc_result(
+                ctrl,
+                "page.write",
+                "{\"code\":\"delegate_rust_ffi\",\"message\":\"Encrypted .mdenc notes require audited Rust FFI\"}",
+                out
+            );
+        }
+    }
+
     char *esc_id = brulion_gtk_json_escape(page_id);
     char *esc_content = brulion_gtk_json_escape(content);
     if (esc_id == NULL || esc_content == NULL) {
@@ -2051,6 +2323,7 @@ uint32_t brulion_gtk_controller_page_write(
     size_t payload_cap = strlen(esc_id) + strlen(esc_content) + 48u;
     char *payload = (char *)malloc(payload_cap);
     if (payload == NULL) {
+        brulion_gtk_secure_zero(esc_content, strlen(esc_content));
         free(esc_id);
         free(esc_content);
         brulion_rpc_result_init(out);
@@ -2065,7 +2338,15 @@ uint32_t brulion_gtk_controller_page_write(
         esc_id,
         esc_content
     );
-    uint32_t st = brulion_gtk_controller_rpc(ctrl, "page.write", payload, out);
+    uint32_t st;
+    if (brulion_gtk_is_encrypted_note_path(page_id)) {
+        BrulionRustFfiState *rust = (BrulionRustFfiState *)ctrl->rust_ffi;
+        st = rust_ffi_raw_call(rust, "page.write", payload, out);
+        brulion_gtk_secure_zero(payload, strlen(payload));
+        brulion_gtk_secure_zero(esc_content, strlen(esc_content));
+    } else {
+        st = brulion_gtk_controller_rpc(ctrl, "page.write", payload, out);
+    }
     free(payload);
     free(esc_id);
     free(esc_content);
