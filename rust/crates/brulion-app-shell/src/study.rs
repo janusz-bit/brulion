@@ -2,8 +2,10 @@
 //! fitting) and habit tracking persisted in `.brulion/habits.json` over `VaultFs` (plus Markdown
 //! `habit::` / `nawyk::` discovery and optional Markdown export).
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use brulion_dates::{
     Date, Freq, Now, RecurrenceRule, Weekday, add_days, add_months, add_years, days_to,
@@ -20,7 +22,7 @@ use brulion_index::VaultIndex;
 use brulion_markdown::frontmatter::{split_yaml_key_line, yaml_comment_start};
 use brulion_markdown::lines::{doc_comment_ranges, fence_open, is_fence_close};
 use brulion_markdown::properties::{frontmatter_properties, parse_property_value};
-use brulion_markdown::types::ParsedNote;
+use brulion_markdown::types::{NoteMode, ParsedNote};
 use brulion_markdown::value::Value;
 use brulion_markdown::{
     Block, BlockKind, TaskStatus, VaultConfig as DialectConfig, block_id_at_end, find_frontmatter,
@@ -4577,6 +4579,7 @@ pub fn build_habits_summary(
     today: Date,
     language: UiLanguage,
 ) -> HabitsSummaryResult {
+    clear_pending_toggle();
     let week_start = sanitize_week_start(i64::from(vault.config().week_starts_on));
     // Without the file no habit has its ticks: none is shown rather than each with an empty
     // history.
@@ -4613,6 +4616,7 @@ pub fn create_habit(
     today: Date,
     language: UiLanguage,
 ) -> Result<HabitsToggleResult, RpcError> {
+    clear_pending_toggle();
     let name = params.name.trim();
     if name.is_empty() {
         return Err(RpcError::invalid_params("Habit name cannot be empty"));
@@ -5000,6 +5004,7 @@ pub fn update_habit(
     today: Date,
     language: UiLanguage,
 ) -> Result<HabitsToggleResult, RpcError> {
+    clear_pending_toggle();
     if let Some(sk) = params.schedule_kind {
         match sk {
             HabitScheduleKind::Daily
@@ -5279,6 +5284,7 @@ pub fn delete_habit(
     params: &HabitsDeleteParams,
     language: UiLanguage,
 ) -> Result<HabitsDeleteResult, RpcError> {
+    clear_pending_toggle();
     let merged = load_merged_habits(fs, vault, index).map_err(|e| e.refusal(language))?;
     let MergedHabits {
         mut store,
@@ -5340,6 +5346,48 @@ pub fn delete_habit(
     })
 }
 
+/// Remembered toggle decision across a single `with_newest` retry so a concurrent sync bringing
+/// the same tick in between does not make `habits.toggle` flip the day back.
+struct PendingToggle {
+    fs: Weak<dyn VaultFs>,
+    vault_root: String,
+    habit_id: String,
+    target_iso: String,
+    now_local: DateTime,
+    state: HabitLogState,
+}
+
+thread_local! {
+    static PENDING_TOGGLE: RefCell<Option<PendingToggle>> = const { RefCell::new(None) };
+}
+
+fn clear_pending_toggle() {
+    PENDING_TOGGLE.with(|slot| {
+        slot.borrow_mut().take();
+    });
+}
+
+fn take_matching_pending_toggle(
+    vault: &Vault,
+    habit_id: &str,
+    target_iso: &str,
+    now_local: DateTime,
+) -> Option<HabitLogState> {
+    let pending = PENDING_TOGGLE.with(|slot| slot.borrow_mut().take())?;
+    let fs_weak = Arc::downgrade(&vault.fs());
+    if pending.fs.strong_count() > 0
+        && Weak::ptr_eq(&pending.fs, &fs_weak)
+        && pending.vault_root == vault.root_path()
+        && pending.habit_id == habit_id
+        && pending.target_iso == target_iso
+        && pending.now_local == now_local
+    {
+        Some(pending.state)
+    } else {
+        None
+    }
+}
+
 /// Log a habit check-in state (`done | skipped | clear`) or numeric `value` for any date, writing
 /// the day's check into its daily note(s) per `docs/SYNTAX.md` ("Habits", "What Brulion writes").
 /// Returns the updated [`HabitsToggleResult`] together with any modified daily-note `(path, text)`
@@ -5361,8 +5409,91 @@ pub fn log_habit(
     };
     let target_iso = iso_date(target_date);
 
-    let week_start = sanitize_week_start(i64::from(vault.config().week_starts_on));
+    if params.state.is_some() || params.value.is_some() {
+        clear_pending_toggle();
+        let merged = load_merged_habits(fs, vault, index).map_err(|e| e.refusal(language))?;
+        return log_habit_with_merged(
+            fs,
+            vault,
+            index,
+            merged,
+            params,
+            params.state,
+            target_date,
+            now_local,
+            tz,
+            language,
+        );
+    }
+
+    let pending = take_matching_pending_toggle(vault, &params.habit_id, &target_iso, now_local);
+    let is_retry = pending.is_some();
     let merged = load_merged_habits(fs, vault, index).map_err(|e| e.refusal(language))?;
+    let decided_state = match pending {
+        Some(state) => state,
+        None => {
+            let habit = merged
+                .store
+                .habits
+                .iter()
+                .find(|h| h.id == params.habit_id)
+                .ok_or_else(|| {
+                    RpcError::not_found(format!("Habit not found: {}", params.habit_id))
+                })?;
+            if habit.schedule_kind == HabitScheduleKind::Invalid {
+                return Err(RpcError::invalid_params("Habit schedule is not understood"));
+            }
+            if habit.completed_dates.contains(&target_iso) {
+                HabitLogState::Clear
+            } else {
+                HabitLogState::Done
+            }
+        }
+    };
+
+    let result = log_habit_with_merged(
+        fs,
+        vault,
+        index,
+        merged,
+        params,
+        Some(decided_state),
+        target_date,
+        now_local,
+        tz,
+        language,
+    );
+    if !is_retry && matches!(&result, Err(e) if e.code == STORE_CHANGED) {
+        PENDING_TOGGLE.with(|slot| {
+            *slot.borrow_mut() = Some(PendingToggle {
+                fs: Arc::downgrade(&vault.fs()),
+                vault_root: vault.root_path().to_string(),
+                habit_id: params.habit_id.clone(),
+                target_iso,
+                now_local,
+                state: decided_state,
+            });
+        });
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn log_habit_with_merged(
+    fs: &dyn VaultFs,
+    vault: &mut Vault,
+    index: &mut VaultIndex,
+    merged: MergedHabits,
+    params: &HabitsLogParams,
+    explicit_state: Option<HabitLogState>,
+    target_date: Date,
+    now_local: DateTime,
+    tz: &TimeZone,
+    language: UiLanguage,
+) -> Result<(HabitsToggleResult, Vec<(String, String)>), RpcError> {
+    let today = now_local.date();
+    let target_iso = iso_date(target_date);
+    let week_start = sanitize_week_start(i64::from(vault.config().week_starts_on));
     let MergedHabits {
         mut store, defined, ..
     } = merged;
@@ -5400,7 +5531,7 @@ pub fn log_habit(
                 HabitDayState::Open
             }
         }
-    } else if let Some(state) = params.state {
+    } else if let Some(state) = explicit_state {
         match state {
             HabitLogState::Done => {
                 if habit_kind == HabitKind::Numeric
@@ -5553,10 +5684,74 @@ fn has_ticks(index: &VaultIndex, path: &str) -> bool {
     })
 }
 
+/// The day of a sync conflict copy of a daily note.
+fn conflict_day_of_note(path: &str, dialect: &DialectConfig) -> Option<Date> {
+    let original = conflict_original(path)?;
+    day_of_note(&original, dialect)
+}
+
+/// If exactly one plain daily note exists in `vault` that is not yet in `index`, returns its day.
+fn renamed_to_daily_note(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    dialect: &DialectConfig,
+) -> Option<Date> {
+    let candidates: Vec<(String, Date)> = vault
+        .markdown_files()
+        .into_iter()
+        .filter(|file| !is_any_conflict_copy(&file.path) && index.note(&file.path).is_none())
+        .filter_map(|file| Some((file.path.clone(), day_of_note(&file.path, dialect)?)))
+        .collect();
+    let mut readable = None;
+    for (path, date) in candidates {
+        if vault.read_text(&path).is_some() {
+            if readable.is_some() {
+                return None;
+            }
+            readable = Some(date);
+        }
+    }
+    readable
+}
+
+/// Non-open habit checks from a conflict copy that has just been deleted or moved out of conflict.
+fn checks_of_gone_conflict_copy(
+    vault: &mut Vault,
+    trash: &[brulion_vault::FileStat],
+    copy_path: &str,
+    dialect: &DialectConfig,
+) -> Vec<(String, HabitDayState)> {
+    let norm = paths::normalize(copy_path);
+    let trashed = trash
+        .iter()
+        .filter_map(|item| {
+            let info = vault.trash_info(&item.path);
+            (info.original == norm).then_some((info.deleted_at_ms.unwrap_or(0), &item.path))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)))
+        .map(|(_, path)| path.clone());
+    let cached = take_cached_conflict_copy_checks(vault, copy_path);
+    let checks = if let Some(trash_path) = trashed
+        && let Some(text) = vault.read_text(&trash_path)
+    {
+        extract_checks_from_text(copy_path, &text, dialect)
+    } else {
+        cached.unwrap_or_default()
+    };
+    invalidate_conflict_copy_cache(vault, copy_path);
+    checks
+        .into_iter()
+        .filter(|(_, state)| *state != HabitDayState::Open)
+        .collect()
+}
+
 /// After the notes `paths` were deleted or given other names, before the index hears of it: the
 /// days ticked in the daily ones are `.brulion/habits.json`'s own from now on, as a new note of
-/// such a day says nothing of them. A file that cannot take them stays as it is: the checks are in
-/// the notes still, in the trash or under their other names.
+/// such a day says nothing of them. When a single plain daily note is renamed to another day, its
+/// own journal-backed ticks move off the old day while leaving file-owned ticks and sibling notes
+/// untouched. Deleting a conflict copy preserves ticks that only that copy carried. A file that
+/// cannot take them stays as it is: the checks are in the notes still, in the trash or under their
+/// other names.
 pub(crate) fn own_habit_days_of(
     fs: &dyn VaultFs,
     vault: &mut Vault,
@@ -5564,20 +5759,136 @@ pub(crate) fn own_habit_days_of(
     paths: &[String],
 ) {
     let dialect = dialect_config(vault.config());
-    let gone = paths.iter().filter(|path| !vault.exists(path));
-    let days: Vec<(String, &String)> = gone
-        .filter_map(|path| Some((iso_date(day_of_note(path, &dialect)?), path)))
-        .collect();
-    if days.is_empty() {
+    let gone: Vec<&String> = paths.iter().filter(|path| !vault.exists(path)).collect();
+    let language = UiLanguage::default(); // Of a reason nobody hears.
+
+    // A single plain daily note renamed to another day moves its own ticks off the old day.
+    if gone.len() == 1
+        && let Some(old_path) = gone.first().copied()
+        && !is_encrypted_note_path(old_path)
+        && let Some(old_date) = day_of_note(old_path, &dialect)
+        && let Some(new_date) = renamed_to_daily_note(vault, index, &dialect)
+    {
+        if new_date == old_date {
+            return;
+        }
+        let old_day = iso_date(old_date);
+        let _ = with_newest(|| {
+            let store = load_habits_file(fs, vault.root_path());
+            let store = store.map_err(|e| e.refusal(language))?;
+            let mentions_old = store.habits.iter().any(|h| {
+                h.completed_dates.contains(&old_day)
+                    || h.skipped_dates.contains(&old_day)
+                    || h.open_dates.contains(&old_day)
+                    || h.journal_dates.contains(&old_day)
+            });
+            if !mentions_old {
+                return Ok(());
+            }
+            let mut store = merged_with_notes(store, vault, index, None).store;
+            if encrypted_days(vault).contains(&old_date) {
+                return Ok(());
+            }
+            for habit in &mut store.habits {
+                if habit.journal_dates.remove(&old_day) {
+                    habit.completed_dates.remove(&old_day);
+                    habit.skipped_dates.remove(&old_day);
+                }
+                habit.open_dates.remove(&old_day);
+                habit.follow_notes(&DAYS_FROM_NOTES);
+            }
+            // Restore checks from any sibling notes or conflict copies still standing on old_date.
+            let checks = HabitChecks::new(&store);
+            let mut owners: HashMap<String, Option<usize>> = HashMap::new();
+            let mut found: Vec<Option<HabitDayState>> = vec![None; store.habits.len()];
+            for journal in index.journals().iter() {
+                if journal.date == old_date
+                    && journal.path.as_ref() != old_path.as_str()
+                    && let Some(note) = index.note(&journal.path)
+                {
+                    for (text, state) in note.blocks.iter().filter_map(check_of) {
+                        let owner = *owners
+                            .entry(text.to_string())
+                            .or_insert_with(|| checks.owner(text));
+                        if let Some(owner) = owner {
+                            found[owner] = Some(found[owner].map_or(state, |prev| state.max(prev)));
+                        }
+                    }
+                }
+            }
+            for (date, copy_checks) in conflict_copy_checks_of_days(vault, &dialect) {
+                if date == old_date {
+                    for (text, state) in copy_checks {
+                        let owner = *owners
+                            .entry(text.clone())
+                            .or_insert_with(|| checks.owner(&text));
+                        if let Some(owner) = owner {
+                            found[owner] = Some(found[owner].map_or(state, |prev| state.max(prev)));
+                        }
+                    }
+                }
+            }
+            for (owner, state) in found.into_iter().enumerate() {
+                if let Some(state) = state {
+                    let habit = &mut store.habits[owner];
+                    let is_done = habit.completed_dates.contains(&old_day);
+                    let is_taken = match state {
+                        HabitDayState::Open => !is_done && !habit.skipped_dates.contains(&old_day),
+                        HabitDayState::Skipped => !is_done,
+                        HabitDayState::Done => true,
+                    };
+                    if is_taken {
+                        habit.set_day(&old_day, state, true);
+                    }
+                    habit.follow_notes(&DAYS_FROM_NOTES);
+                }
+            }
+            save_habits_store(fs, vault.root_path(), &store, language)?;
+            Ok(())
+        });
         return;
     }
-    let language = UiLanguage::default(); // Of a reason nobody hears.
+
+    let mut days: Vec<(String, &String)> = Vec::new();
+    let mut conflict_days: Vec<(Date, &String)> = Vec::new();
+    for path in gone {
+        if let Some(date) = day_of_note(path, &dialect) {
+            days.push((iso_date(date), path));
+        } else if let Some(date) = conflict_day_of_note(path, &dialect) {
+            conflict_days.push((date, path));
+        }
+    }
+    if days.is_empty() && conflict_days.is_empty() {
+        return;
+    }
+    let deleted_conflict_checks: Vec<(Date, Vec<(String, HabitDayState)>)> =
+        if conflict_days.is_empty() {
+            Vec::new()
+        } else {
+            let trash = vault.trash();
+            conflict_days
+                .iter()
+                .map(|(date, path)| {
+                    (
+                        *date,
+                        checks_of_gone_conflict_copy(vault, &trash, path, &dialect),
+                    )
+                })
+                .collect()
+        };
     let _ = with_newest(|| {
         let store = load_habits_file(fs, vault.root_path());
         let mut store = store.map_err(|e| e.refusal(language))?;
-        let had_copies = days.iter().any(|(day, _)| store.has_copies(day));
+        let had_copies = days.iter().any(|(day, _)| store.has_copies(day))
+            || conflict_days
+                .iter()
+                .any(|(day, _)| store.has_copies(&iso_date(*day)));
+        let any_regular_ticks = days.iter().any(|(_, path)| has_ticks(index, path));
+        let any_conflict_ticks = deleted_conflict_checks
+            .iter()
+            .any(|(_, checks)| !checks.is_empty());
         // Merging reads every note: not for days without a tick.
-        if !had_copies && !days.iter().any(|(_, path)| has_ticks(index, path)) {
+        if !had_copies && !any_regular_ticks && !any_conflict_ticks {
             return Ok(());
         }
         // The index has no encrypted note: what was ticked in it is in the file alone.
@@ -5586,8 +5897,42 @@ pub(crate) fn own_habit_days_of(
         }
         let mut store = merged_with_notes(store, vault, index, None).store;
         let owned = days.iter().filter(|(day, _)| store.own_day(day)).count();
+        let mut conflict_owned = false;
+        if any_conflict_ticks {
+            let checks = HabitChecks::new(&store);
+            for (date, checks_in_copy) in &deleted_conflict_checks {
+                if checks_in_copy.is_empty() {
+                    continue;
+                }
+                let mut best_by_owner: HashMap<usize, HabitDayState> = HashMap::new();
+                for (text, state) in checks_in_copy {
+                    if let Some(owner) = checks.owner(text) {
+                        best_by_owner
+                            .entry(owner)
+                            .and_modify(|prev| *prev = (*prev).max(*state))
+                            .or_insert(*state);
+                    }
+                }
+                let day = iso_date(*date);
+                for (owner, state) in best_by_owner {
+                    let habit = &mut store.habits[owner];
+                    let current = if habit.completed_dates.contains(&day) {
+                        HabitDayState::Done
+                    } else if habit.skipped_dates.contains(&day) {
+                        HabitDayState::Skipped
+                    } else {
+                        HabitDayState::Open
+                    };
+                    if state > current {
+                        habit.set_day(&day, state, false);
+                        habit.follow_notes(&DAYS_FROM_NOTES);
+                        conflict_owned = true;
+                    }
+                }
+            }
+        }
         // A copy whose check was taken out by hand goes, or it would count again without the note.
-        if had_copies || owned > 0 {
+        if had_copies || owned > 0 || conflict_owned {
             save_habits_store(fs, vault.root_path(), &store, language)?;
         }
         Ok(())
@@ -6275,6 +6620,219 @@ impl StoredHabit {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ConflictCopyStamp {
+    size: i64,
+    mtime_ms: i64,
+    fine_mtime: Option<i64>,
+    ctime_ms: Option<i64>,
+}
+
+type HabitCheckList = Vec<(String, HabitDayState)>;
+
+struct CachedConflictChecks {
+    stamp: ConflictCopyStamp,
+    checks: HabitCheckList,
+}
+
+struct VaultConflictCache {
+    fs: Weak<dyn VaultFs>,
+    vault_root: String,
+    journal_mode: NoteMode,
+    entries: HashMap<String, CachedConflictChecks>,
+}
+
+const MAX_CACHED_CONFLICT_VAULTS: usize = 16;
+const MAX_CACHED_CONFLICT_COPIES: usize = 4096;
+
+static CONFLICT_COPY_CACHE: OnceLock<Mutex<Vec<VaultConflictCache>>> = OnceLock::new();
+
+fn conflict_copy_cache() -> &'static Mutex<Vec<VaultConflictCache>> {
+    CONFLICT_COPY_CACHE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
+    let needle_bytes = needle.as_bytes();
+    if needle_bytes.is_empty() {
+        return true;
+    }
+    haystack
+        .as_bytes()
+        .windows(needle_bytes.len())
+        .any(|window| window.eq_ignore_ascii_case(needle_bytes))
+}
+
+fn conflict_copy_stamp(vault: &Vault, path: &str) -> Option<ConflictCopyStamp> {
+    let abs = vault.absolute_path(path);
+    let meta = vault.fs().metadata(&abs)?;
+    if meta.is_symlink {
+        return None;
+    }
+    let target = meta.target?;
+    Some(ConflictCopyStamp {
+        size: target.size,
+        mtime_ms: target.mtime_ms,
+        fine_mtime: target.fine_mtime,
+        ctime_ms: target.ctime_ms,
+    })
+}
+
+fn extract_checks_from_text(
+    path: &str,
+    text: &str,
+    dialect: &DialectConfig,
+) -> Vec<(String, HabitDayState)> {
+    if !contains_ascii_ci(text, "nawyk") && !contains_ascii_ci(text, "habit") {
+        return Vec::new();
+    }
+    let note = parse_note(path, text, dialect, &TimeZone::UTC);
+    note.blocks
+        .iter()
+        .filter_map(check_of)
+        .map(|(text, state)| (text.to_string(), state))
+        .collect()
+}
+
+fn invalidate_conflict_copy_cache(vault: &Vault, path: &str) {
+    let fs_weak = Arc::downgrade(&vault.fs());
+    let vault_root = vault.root_path();
+    if let Ok(mut buckets) = conflict_copy_cache().lock() {
+        buckets.retain(|b| b.fs.strong_count() > 0);
+        for bucket in buckets.iter_mut() {
+            if Weak::ptr_eq(&bucket.fs, &fs_weak) && bucket.vault_root == vault_root {
+                bucket.entries.remove(path);
+            }
+        }
+    }
+}
+
+fn take_cached_conflict_copy_checks(
+    vault: &Vault,
+    path: &str,
+) -> Option<Vec<(String, HabitDayState)>> {
+    let fs_weak = Arc::downgrade(&vault.fs());
+    let vault_root = vault.root_path();
+    let mut found = None;
+    if let Ok(mut buckets) = conflict_copy_cache().lock() {
+        buckets.retain(|b| b.fs.strong_count() > 0);
+        for bucket in buckets.iter_mut() {
+            if Weak::ptr_eq(&bucket.fs, &fs_weak)
+                && bucket.vault_root == vault_root
+                && let Some(entry) = bucket.entries.remove(path)
+            {
+                found = Some(entry.checks);
+            }
+        }
+    }
+    found
+}
+
+fn conflict_copy_checks_of_days(
+    vault: &mut Vault,
+    dialect: &DialectConfig,
+) -> Vec<(Date, Vec<(String, HabitDayState)>)> {
+    let copies = conflict_copies_of_days(vault);
+    let fs_weak = Arc::downgrade(&vault.fs());
+    let vault_root = vault.root_path().to_string();
+    let journal_mode = dialect.journal_mode;
+
+    if copies.is_empty() {
+        if let Ok(mut buckets) = conflict_copy_cache().lock() {
+            buckets.retain(|b| {
+                b.fs.strong_count() > 0
+                    && !(Weak::ptr_eq(&b.fs, &fs_weak)
+                        && b.vault_root == vault_root
+                        && b.journal_mode == journal_mode)
+            });
+        }
+        return Vec::new();
+    }
+
+    let mut results: Vec<(Date, Option<HabitCheckList>)> = Vec::with_capacity(copies.len());
+    let mut misses: Vec<(usize, String, Option<ConflictCopyStamp>)> = Vec::new();
+    if let Ok(mut buckets) = conflict_copy_cache().lock() {
+        buckets.retain(|b| b.fs.strong_count() > 0);
+        let bucket = buckets.iter().find(|b| {
+            Weak::ptr_eq(&b.fs, &fs_weak)
+                && b.vault_root == vault_root
+                && b.journal_mode == journal_mode
+        });
+        for (date, path) in &copies {
+            let stamp = conflict_copy_stamp(vault, path);
+            if let (Some(stamp), Some(entry)) = (stamp, bucket.and_then(|b| b.entries.get(path)))
+                && entry.stamp == stamp
+            {
+                results.push((*date, Some(entry.checks.clone())));
+            } else {
+                let idx = results.len();
+                results.push((*date, None));
+                misses.push((idx, path.clone(), stamp));
+            }
+        }
+    } else {
+        for (date, path) in &copies {
+            let idx = results.len();
+            results.push((*date, None));
+            misses.push((idx, path.clone(), None));
+        }
+    }
+
+    let mut to_store: Vec<(String, ConflictCopyStamp, HabitCheckList)> =
+        Vec::with_capacity(misses.len());
+    for (idx, path, stamp) in misses {
+        let Some(text) = vault.read_text(&path) else {
+            continue;
+        };
+        let checks = extract_checks_from_text(&path, &text, dialect);
+        results[idx].1 = Some(checks.clone());
+        if let Some(stamp) = stamp {
+            to_store.push((path, stamp, checks));
+        }
+    }
+
+    if let Ok(mut buckets) = conflict_copy_cache().lock() {
+        buckets.retain(|b| b.fs.strong_count() > 0);
+        let pos = buckets.iter().position(|b| {
+            Weak::ptr_eq(&b.fs, &fs_weak)
+                && b.vault_root == vault_root
+                && b.journal_mode == journal_mode
+        });
+        let bucket = match pos {
+            Some(pos) => &mut buckets[pos],
+            None => {
+                if buckets.len() >= MAX_CACHED_CONFLICT_VAULTS {
+                    buckets.remove(0);
+                }
+                buckets.push(VaultConflictCache {
+                    fs: fs_weak,
+                    vault_root,
+                    journal_mode,
+                    entries: HashMap::new(),
+                });
+                buckets.last_mut().expect("just pushed bucket")
+            }
+        };
+        let live: HashSet<&str> = copies.iter().map(|(_, p)| p.as_str()).collect();
+        bucket
+            .entries
+            .retain(|path, _| live.contains(path.as_str()));
+        for (path, stamp, checks) in to_store {
+            if bucket.entries.contains_key(&path)
+                || bucket.entries.len() < MAX_CACHED_CONFLICT_COPIES
+            {
+                bucket
+                    .entries
+                    .insert(path, CachedConflictChecks { stamp, checks });
+            }
+        }
+    }
+
+    results
+        .into_iter()
+        .filter_map(|(date, checks)| Some((date, checks?)))
+        .collect()
+}
+
 /// Bring the checks of the daily notes into `store`, the open ones too: without `start::` the first
 /// check of any state starts the habit. An open check takes nothing from a day
 /// `.brulion/habits.json` has of its own: a journal template writes `- [ ] Name #nawyk` into every
@@ -6282,6 +6840,9 @@ impl StoredHabit {
 /// from a day that is done there. A copy goes with its check; it stays while its day has no note, or
 /// one that cannot be read — that of an open check only for the latter.
 fn apply_journal_checks(store: &mut HabitsStoreFile, vault: &mut Vault, index: &VaultIndex) {
+    if store.habits.is_empty() {
+        return;
+    }
     let checks = HabitChecks::new(store);
     let journals = index.journals();
     let notes: Vec<_> = journals
@@ -6289,23 +6850,27 @@ fn apply_journal_checks(store: &mut HabitsStoreFile, vault: &mut Vault, index: &
         .filter_map(|day| Some((day.date, index.note(&day.path)?)))
         .collect();
     let dialect = dialect_config(vault.config());
-    let copies: Vec<_> = conflict_copies_of_days(vault)
-        .into_iter()
-        .filter_map(|(date, path)| {
-            let text = vault.read_text(&path)?;
-            Some((date, parse_note(&path, &text, &dialect, &TimeZone::UTC)))
-        })
-        .collect();
-    let copies = copies.iter().map(|(date, note)| (*date, note));
+    let copies = conflict_copy_checks_of_days(vault, &dialect);
     // A habit's checks have the same text in all the notes: whose they are is asked once.
     let mut owners: HashMap<&str, Option<usize>> = HashMap::new();
     let mut found: Vec<BTreeMap<Date, HabitDayState>> = vec![BTreeMap::new(); store.habits.len()];
-    for (date, note) in notes.iter().copied().chain(copies) {
+    for (date, note) in notes.iter().copied() {
         for (text, state) in note.blocks.iter().filter_map(check_of) {
             let owner = owners.entry(text).or_insert_with(|| checks.owner(text));
             if let Some(owner) = *owner {
                 let known = found[owner].entry(date).or_insert(state);
                 *known = state.max(*known);
+            }
+        }
+    }
+    for (date, copy_checks) in &copies {
+        for (text, state) in copy_checks {
+            let owner = owners
+                .entry(text.as_str())
+                .or_insert_with(|| checks.owner(text));
+            if let Some(owner) = *owner {
+                let known = found[owner].entry(*date).or_insert(*state);
+                *known = (*state).max(*known);
             }
         }
     }
@@ -6551,10 +7116,10 @@ fn plan_habit_check(
     if to_set.is_empty() && !is_so_already {
         to_set.extend(mine.iter().find(|c| c.note < own_notes));
     }
-    // From the last line up: a check may put its next occurrence above itself (🔁).
+    // From the last line up: a repeating check is updated in place without spawning a new copy.
     for check in to_set.iter().rev() {
         let edit = &mut notes[check.note];
-        edit.after = set_task_status(&edit.after, check.line, status, now.date());
+        edit.after = set_habit_check_status(&edit.after, check.line, status, now.date());
     }
 
     if to_set.is_empty() && !is_so_already && wanted.state != HabitDayState::Open {
@@ -6632,13 +7197,56 @@ fn new_check_line(wanted: &WantedCheck<'_>, today: Date, language: UiLanguage) -
     format!("- {mark} {shown} #{tag} {sign} {}", iso_date(today))
 }
 
+/// Like [`set_task_status`], except a repeating habit check is updated in place instead of
+/// inserting a fresh open occurrence above it on every completion.
+fn set_habit_check_status(content: &str, line: usize, status: TaskStatus, today: Date) -> String {
+    let after = set_task_status(content, line, status, today);
+    if status != TaskStatus::Done {
+        return after;
+    }
+    let before_lines = split_lines(content);
+    let after_lines = split_lines(&after);
+    if after_lines.len() <= before_lines.len() {
+        return after;
+    }
+    let inserted = after_lines.len() - before_lines.len();
+    if line >= before_lines.len()
+        || line + inserted >= after_lines.len()
+        || !before_lines[..line]
+            .iter()
+            .zip(&after_lines[..line])
+            .all(|(a, b)| a.text == b.text)
+    {
+        return after;
+    }
+    let orig = &before_lines[line];
+    let updated_text = after_lines[line + inserted].text;
+    let body = updated_text
+        .strip_prefix('\u{feff}')
+        .unwrap_or(updated_text);
+    let bom = if line == 0 && content.starts_with('\u{feff}') {
+        "\u{feff}"
+    } else {
+        ""
+    };
+    format!(
+        "{}{bom}{body}{}",
+        &content[..orig.start],
+        &content[orig.start + orig.text.len()..]
+    )
+}
+
 /// Write `edits`, all or none: a note that cannot be written, or that another program has just
 /// changed, leaves the others as they were.
 fn write_note_edits(vault: &mut Vault, edits: &[NoteEdit]) -> Result<(), RpcError> {
     for (at, edit) in edits.iter().enumerate() {
         let there = edit.text_before();
         match vault.write_text_if_unchanged(&edit.path, &edit.after, there, ChangeSource::User) {
-            WriteOutcome::Written => {}
+            WriteOutcome::Written => {
+                if is_any_conflict_copy(&edit.path) {
+                    invalidate_conflict_copy_cache(vault, &edit.path);
+                }
+            }
             outcome => {
                 let error = not_written(vault, &edit.path, outcome);
                 for done in &edits[..at] {
@@ -6648,6 +7256,9 @@ fn write_note_edits(vault: &mut Vault, edits: &[NoteEdit]) -> Result<(), RpcErro
                         &done.after,
                         ChangeSource::User,
                     );
+                    if is_any_conflict_copy(&done.path) {
+                        invalidate_conflict_copy_cache(vault, &done.path);
+                    }
                 }
                 return Err(error);
             }

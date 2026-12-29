@@ -1434,3 +1434,511 @@ fn what_a_sync_brings_beside_a_change_stays() {
         assert_eq!(device.stored("Medytacja")["completedDates"], json!(done));
     }
 }
+
+// ---- Rare cases where journal and .brulion/habits.json differed ---------------------------------
+
+#[test]
+fn a_daily_note_renamed_to_another_day_moves_its_ticks_off_the_old_day() {
+    let defined = concat!(
+        "- Ćwiczenia\n  habit:: codziennie\n",
+        "- Żółć\n  habit:: codziennie\n",
+        "- Medytacja\n  habit:: codziennie\n",
+    );
+    let old_day = "journals/2026-12-08.md";
+    let old_tick = "- [x] Ćwiczenia #nawyk ✅ 2026-12-08\r\n";
+
+    // Case A: page.rename moves a plain daily note to another day; file-owned ticks on the old
+    // day stay intact while the renamed note's own tick moves to the new day only.
+    let seed = of_0_53_0("Żółć", json!({ "completedDates": ["2026-12-08"] }));
+    let mut device = Device::with(&[("Nawyki.md", defined), (STORE, &seed)]);
+    device.log("Ćwiczenia", "2026-12-08", "done");
+    device.put(old_day, old_tick);
+    device.open();
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-08"]);
+    assert_eq!(device.done("Żółć"), ["2026-12-08"]);
+    device.call(
+        "page.rename",
+        json!({ "pageId": old_day, "title": "2026-12-09" }),
+    );
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"]);
+    assert_eq!(device.done("Żółć"), ["2026-12-08"]);
+    device.open();
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"]);
+    assert_eq!(device.done("Żółć"), ["2026-12-08"]);
+
+    // Case B: page.write with a new date title moves the renamed note's tick while leaving ticks
+    // from a sibling daily note for the old day untouched.
+    let mut device = Device::with(&[("Nawyki.md", defined)]);
+    device.log("Ćwiczenia", "2026-12-08", "done");
+    device.put(old_day, old_tick);
+    device.put("journals/2026_12_08.md", "- [x] Medytacja #nawyk\n");
+    device.open();
+    device.call(
+        "page.write",
+        json!({ "pageId": old_day, "title": "2026-12-09", "content": old_tick }),
+    );
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"]);
+    assert_eq!(device.done("Medytacja"), ["2026-12-08"]);
+    device.open();
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"]);
+    assert_eq!(device.done("Medytacja"), ["2026-12-08"]);
+
+    // Case C: renaming to another filename format of the same day keeps the tick journal-owned.
+    let mut device = Device::with(&[("Nawyki.md", defined)]);
+    device.log("Ćwiczenia", "2026-12-08", "done");
+    device.put(old_day, old_tick);
+    device.open();
+    device.call(
+        "page.rename",
+        json!({ "pageId": old_day, "title": "2026_12_08" }),
+    );
+    device.put("journals/2026_12_08.md", "- [ ] Ćwiczenia #nawyk\n");
+    device.open();
+    assert_eq!(device.done("Ćwiczenia"), Vec::<String>::new());
+}
+
+#[test]
+fn untagged_checks_follow_a_tagged_habit_unless_the_untagged_habit_was_deleted_or_renamed() {
+    // Case A: without a deleted/renamed untagged habit, `- [x] Ćwiczenia #nawyk` counts for
+    // `Ćwiczenia #sport` in the view (matching the extension).
+    let mut device = Device::with(&[
+        ("Nawyki.md", "- Ćwiczenia #sport\n  habit:: codziennie\n"),
+        (DAY, "- [x] Ćwiczenia #nawyk\n"),
+    ]);
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"]);
+
+    // Case B: once an untagged habit `Bieg` was deleted in the view, `- [x] Bieg #nawyk` cannot
+    // be told apart from an old check of the deleted habit, so it does not count for `Bieg #sport`.
+    let defined = "- Bieg\n  habit:: codziennie\n- Bieg #sport\n  habit:: codziennie\n";
+    let mut device = Device::with(&[("Nawyki.md", defined)]);
+    device.log("Bieg", "2026-12-08", "done");
+    let bieg_id = device.habit("Bieg").id;
+    device.call("habits.delete", json!({ "habitId": bieg_id }));
+    device.put(DAY, "- [x] Bieg #nawyk\n");
+    device.open();
+    assert_eq!(device.done("Bieg #sport"), Vec::<String>::new());
+}
+
+#[test]
+fn habits_toggle_keeps_its_intended_state_when_a_sync_brings_the_same_change() {
+    let defined = concat!(
+        "- Ćwiczenia\n  habit:: codziennie\n",
+        "- Żółć\n  habit:: codziennie\n",
+        "- Bieg\n  habit:: codziennie\n",
+    );
+
+    // Direction 1: undone -> done; sync brings the same day already done before the write.
+    let mut device = Device::with(&[("Nawyki.md", defined)]);
+    device.log("Bieg", "2026-12-08", "done");
+    let id = device.habit("Ćwiczenia").id;
+    let brought = of_0_53_0(
+        "Ćwiczenia",
+        json!({ "id": id, "completedDates": ["2026-12-05", "2026-12-09"] }),
+    );
+    let sync = {
+        let fs = device.fs.clone();
+        move || {
+            fs.write_file(&format!("/vault/{STORE}"), brought.as_bytes(), None);
+        }
+    };
+    device
+        .fs
+        .refuse_replaces(Some("habits.json"), 1, true, "zajęty", Some(Arc::new(sync)));
+    device.call(
+        "habits.toggle",
+        json!({ "habitId": id, "date": "2026-12-09" }),
+    );
+    assert_ne!(device.fs.replace_calls(), 0, "the sync never came");
+    device.fs.refuse_replaces(None, 0, false, "", None);
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-05", "2026-12-09"]);
+    assert!(
+        device.text(DAY).unwrap().contains("- [x] Ćwiczenia #nawyk"),
+        "expected done check in note, got {:?}",
+        device.text(DAY)
+    );
+
+    // Direction 2: done -> clear; sync brings the same day already cleared before the write.
+    let mut device = Device::with(&[("Nawyki.md", defined)]);
+    device.log("Żółć", "2026-12-09", "done");
+    let id = device.habit("Żółć").id;
+    let brought = of_0_53_0(
+        "Żółć",
+        json!({ "id": id, "completedDates": ["2026-12-04"] }),
+    );
+    let sync = {
+        let fs = device.fs.clone();
+        move || {
+            fs.write_file(&format!("/vault/{STORE}"), brought.as_bytes(), None);
+        }
+    };
+    device
+        .fs
+        .refuse_replaces(Some("habits.json"), 1, true, "zajęty", Some(Arc::new(sync)));
+    device.call(
+        "habits.toggle",
+        json!({ "habitId": id, "date": "2026-12-09" }),
+    );
+    assert_ne!(device.fs.replace_calls(), 0, "the sync never came");
+    device.fs.refuse_replaces(None, 0, false, "", None);
+    assert_eq!(device.done("Żółć"), ["2026-12-04"]);
+    assert!(
+        !device.text(DAY).unwrap().contains("[x] Żółć"),
+        "expected cleared check in note, got {:?}",
+        device.text(DAY)
+    );
+}
+
+#[test]
+fn deleting_a_conflict_copy_keeps_a_tick_only_that_copy_had() {
+    let defined = "- Ćwiczenia\n  habit:: codziennie\n- Żółć\n  habit:: codziennie\n";
+    let main_note = "- [x] Żółć #nawyk\r\n- [ ] Ćwiczenia #nawyk\r\n";
+    let copy_note = "- [x] Ćwiczenia #nawyk ✅ 2026-12-09\r\n- [x] Żółć #nawyk\r\n";
+
+    for (copy, method) in [
+        (
+            "journals/2026-12-09.sync-conflict-20261209-101010-ABCDEFG.md",
+            "page.delete",
+        ),
+        (
+            "journals/2026-12-09.conflict-laptop-20261209-101010.md",
+            "pages.bulkAction",
+        ),
+    ] {
+        let mut device =
+            Device::with(&[("Nawyki.md", defined), (DAY, main_note), (copy, copy_note)]);
+        assert_eq!(device.text(STORE), None);
+        let params = if method == "page.delete" {
+            json!({ "pageId": copy })
+        } else {
+            json!({ "action": "delete", "pageIds": [copy] })
+        };
+        device.call(method, params);
+        assert_eq!(device.text(copy), None, "{copy} {method}");
+        assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"], "{copy} {method}");
+        device.open();
+        assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"], "{copy} {method}");
+
+        // Żółć remained in the main note, so opening it by hand there still clears Żółć while
+        // keeping Ćwiczenia (which only the deleted conflict copy had).
+        device.put(DAY, "- [ ] Żółć #nawyk\r\n- [ ] Ćwiczenia #nawyk\r\n");
+        device.open();
+        assert_eq!(device.done("Żółć"), Vec::<String>::new(), "{copy} {method}");
+        assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"], "{copy} {method}");
+    }
+
+    // A conflict copy with only open checks writes no `.brulion/habits.json`.
+    let copy = "journals/2026-12-09.sync-conflict-20261209-101010-ABCDEFG.md";
+    let mut device = Device::with(&[
+        ("Nawyki.md", defined),
+        (DAY, "- wpis\n"),
+        (copy, "- [ ] Ćwiczenia #nawyk\n"),
+    ]);
+    device.call("page.delete", json!({ "pageId": copy }));
+    assert_eq!(device.text(STORE), None);
+}
+
+#[test]
+fn a_repeating_check_does_not_grow_lines_after_clearing_and_ticking_again() {
+    let defined = concat!(
+        "- Ćwiczenia\n  habit:: codziennie\n",
+        "- Żółć\n  habit:: codziennie\n",
+        "- Medytacja\n  habit:: codziennie\n",
+    );
+    for (habit, initial) in [
+        ("Ćwiczenia", "- [ ] Ćwiczenia #nawyk 🔁 every day\n"),
+        (
+            "Żółć",
+            "\u{feff}- [ ] Żółć #nawyk 📅 2026-12-09 🔁 co dzień\r\n- inny wpis\r\n",
+        ),
+        (
+            "Medytacja",
+            "- TODO Medytacja #nawyk\n  SCHEDULED: <2026-12-09 Wed +1d>\n",
+        ),
+    ] {
+        let mut device = Device::with(&[("Nawyki.md", defined), (DAY, initial)]);
+        let initial_lines = initial.lines().count();
+        let had_bom = initial.starts_with('\u{feff}');
+        let had_crlf = initial.contains("\r\n");
+        for cycle in 0..4 {
+            device.log(habit, "2026-12-09", "done");
+            let after_done = device.text(DAY).unwrap();
+            assert_eq!(
+                after_done.lines().count(),
+                initial_lines,
+                "{habit} cycle {cycle} done: {after_done:?}"
+            );
+            assert_eq!(after_done.starts_with('\u{feff}'), had_bom, "{habit}");
+            if had_crlf {
+                assert!(after_done.contains("\r\n"), "{habit}: {after_done:?}");
+                assert!(
+                    after_done.contains("- inny wpis\r\n"),
+                    "{habit}: {after_done:?}"
+                );
+            }
+            device.log(habit, "2026-12-09", "clear");
+            let after_clear = device.text(DAY).unwrap();
+            assert_eq!(
+                after_clear.lines().count(),
+                initial_lines,
+                "{habit} cycle {cycle} clear: {after_clear:?}"
+            );
+            device.log(habit, "2026-12-09", "done");
+            let after_redone = device.text(DAY).unwrap();
+            assert_eq!(
+                after_redone.lines().count(),
+                initial_lines,
+                "{habit} cycle {cycle} redone: {after_redone:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn looking_at_the_habits_view_does_not_reread_unchanged_conflict_copies() {
+    let defined = "- Żółć\n  habit:: codziennie\n";
+    let mut device = Device::with(&[("Nawyki.md", defined)]);
+    let start = jiff::civil::date(2026, 2, 12);
+    let mut target_copy = String::new();
+    for i in 0..300_i64 {
+        let day = start.checked_add(jiff::Span::new().days(i)).unwrap();
+        let copy = format!("journals/{day}.sync-conflict-20261209-101010-ABCDEFG.md");
+        if day == jiff::civil::date(2026, 12, 8) {
+            device.put(&copy, "- [x] Żółć #nawyk\n");
+        } else {
+            if day == jiff::civil::date(2026, 12, 7) {
+                target_copy = copy.clone();
+            }
+            device.put(&copy, &format!("- wpis z dnia {day}\n"));
+        }
+    }
+    assert!(!target_copy.is_empty());
+    device.open();
+    assert_eq!(device.done("Żółć"), ["2026-12-08"]);
+
+    let reads_before = device.fs.reads();
+    for _ in 0..5 {
+        assert_eq!(device.done("Żółć"), ["2026-12-08"]);
+    }
+    let reread = device.fs.reads() - reads_before;
+    assert!(
+        reread <= 10,
+        "expected cached conflict copies, but 5 views did {reread} reads"
+    );
+
+    // Updating one conflict copy picks up the new tick without re-reading the other 300+.
+    device.put(&target_copy, "- [x] Żółć #nawyk\n");
+    let reads_before = device.fs.reads();
+    assert_eq!(device.done("Żółć"), ["2026-12-07", "2026-12-08"]);
+    let reread_after_one = device.fs.reads() - reads_before;
+    assert!(
+        reread_after_one <= 10,
+        "expected only changed conflict copy read, got {reread_after_one} reads"
+    );
+}
+
+#[test]
+fn two_devices_random_sync_converges_without_losing_ticks() {
+    let defined = concat!(
+        "- Ćwiczenia\n  habit:: codziennie\n",
+        "- Żółć\n  habit:: codziennie\n",
+        "- Medytacja\n  habit:: codziennie\n",
+    );
+    let habit_names = ["Ćwiczenia", "Żółć", "Medytacja"];
+    let day_list = days(5..=9);
+    let mut seq_copy = 0_u64;
+
+    let mut next_copy = |day: &str| {
+        seq_copy += 1;
+        format!("journals/{day}.sync-conflict-20261209-{seq_copy:06}-ABCDEFG.md")
+    };
+
+    for seed in 1_u64..=40 {
+        let mut rng = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03;
+        let mut below = |n: usize| {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            usize::try_from(rng % n as u64).unwrap()
+        };
+
+        let notebook = [("Nawyki.md", defined)];
+        let (mut a, mut b) = (Device::with(&notebook), Device::with(&notebook));
+        let mut all_paths: Vec<String> = Vec::new();
+        let mut repeating_day = String::new();
+        let mut repeating_initial_lines = 0_usize;
+
+        for _ in 0..25 {
+            let pick_a = below(2) == 0;
+            let action = below(7);
+            let habit = habit_names[below(habit_names.len())];
+            let day = day_list[below(day_list.len())].clone();
+            let note_path = format!("journals/{day}.md");
+
+            match action {
+                0 | 1 => {
+                    let state = ["done", "skipped", "clear"][below(3)];
+                    let dev = if pick_a { &mut a } else { &mut b };
+                    dev.log(habit, &day, state);
+                    if dev.text(&note_path).is_some() && !all_paths.contains(&note_path) {
+                        all_paths.push(note_path.clone());
+                    }
+                }
+                2 => {
+                    let (dev, other_store) = if pick_a {
+                        let s = b.text(STORE);
+                        (&mut a, s)
+                    } else {
+                        let s = a.text(STORE);
+                        (&mut b, s)
+                    };
+                    let id = dev.habit(habit).id;
+                    if let Some(synced) = other_store
+                        && below(2) == 0
+                    {
+                        let fs = dev.fs.clone();
+                        let sync = move || {
+                            fs.write_file(&format!("/vault/{STORE}"), synced.as_bytes(), None);
+                        };
+                        dev.fs.refuse_replaces(
+                            Some("habits.json"),
+                            1,
+                            true,
+                            "zajęty",
+                            Some(Arc::new(sync)),
+                        );
+                        let _ = dev
+                            .shell
+                            .handle_rpc("habits.toggle", json!({ "habitId": id, "date": day }));
+                        dev.fs.refuse_replaces(None, 0, false, "", None);
+                    } else {
+                        dev.call("habits.toggle", json!({ "habitId": id, "date": day }));
+                    }
+                    if dev.text(&note_path).is_some() && !all_paths.contains(&note_path) {
+                        all_paths.push(note_path.clone());
+                    }
+                }
+                3 => {
+                    // Seed or exercise a repeating check in a daily note and assert no line growth.
+                    let dev = if pick_a { &mut a } else { &mut b };
+                    if repeating_day.is_empty() {
+                        repeating_day = day.clone();
+                        let line = format!("- [ ] {habit} #nawyk 🔁 every day\n");
+                        repeating_initial_lines = line.lines().count();
+                        dev.put(&note_path, &line);
+                        dev.open();
+                        if !all_paths.contains(&note_path) {
+                            all_paths.push(note_path.clone());
+                        }
+                    } else {
+                        let rep_path = format!("journals/{repeating_day}.md");
+                        if let Some(text) = dev.text(&rep_path) {
+                            assert!(
+                                text.lines().count() <= repeating_initial_lines + 4,
+                                "seed {seed}: repeating note grew: {text:?}"
+                            );
+                        }
+                    }
+                }
+                4 => {
+                    // Rename a daily note to an empty day if present.
+                    let to_day = day_list[below(day_list.len())].clone();
+                    let to_path = format!("journals/{to_day}.md");
+                    let dev = if pick_a { &mut a } else { &mut b };
+                    if day != to_day
+                        && dev.text(&note_path).is_some()
+                        && dev.text(&to_path).is_none()
+                    {
+                        dev.call(
+                            "page.rename",
+                            json!({ "pageId": note_path, "title": to_day }),
+                        );
+                        if !all_paths.contains(&to_path) {
+                            all_paths.push(to_path);
+                        }
+                    }
+                }
+                5 => {
+                    // Sync one daily note (creating a conflict copy if both changed it differently).
+                    let (src, dst) = if pick_a { (&a, &mut b) } else { (&b, &mut a) };
+                    if let Some(src_text) = src.text(&note_path) {
+                        match dst.text(&note_path) {
+                            Some(dst_text) if dst_text != src_text => {
+                                let copy = next_copy(&day);
+                                dst.put(&copy, &src_text);
+                                dst.open();
+                                all_paths.push(copy);
+                            }
+                            None => {
+                                dst.put(&note_path, &src_text);
+                                dst.open();
+                                if !all_paths.contains(&note_path) {
+                                    all_paths.push(note_path.clone());
+                                }
+                            }
+                            Some(_) => {}
+                        }
+                    }
+                }
+                _ => {
+                    // Delete a conflict copy in the app if any exists on this device.
+                    let dev = if pick_a { &mut a } else { &mut b };
+                    if let Some(copy) = all_paths
+                        .iter()
+                        .find(|p| p.contains(".sync-conflict-") && dev.text(p).is_some())
+                        .cloned()
+                    {
+                        dev.call("page.delete", json!({ "pageId": copy }));
+                    }
+                }
+            }
+
+            let dev = if pick_a { &mut a } else { &mut b };
+            let before_reopen = dev.habits();
+            dev.open();
+            assert_eq!(before_reopen, dev.habits(), "seed {seed} action {action}");
+        }
+
+        // Converge both devices: keep union of every daily note/conflict copy (turning differing
+        // main notes into conflict copies on both sides) and share the final store from A so
+        // merged notes + store agree strictly.
+        for path in &all_paths {
+            if path.contains(".sync-conflict-") {
+                if let Some(text) = a.text(path).or_else(|| b.text(path)) {
+                    a.put(path, &text);
+                    b.put(path, &text);
+                }
+            } else {
+                match (a.text(path), b.text(path)) {
+                    (Some(ta), Some(tb)) if ta != tb => {
+                        let day = path
+                            .strip_prefix("journals/")
+                            .and_then(|s| s.strip_suffix(".md"))
+                            .unwrap();
+                        let copy = next_copy(day);
+                        a.put(&copy, &tb);
+                        b.put(&copy, &tb);
+                    }
+                    (Some(ta), None) => b.put(path, &ta),
+                    (None, Some(tb)) => a.put(path, &tb),
+                    _ => {}
+                }
+            }
+        }
+        // Align main notes to A's snapshot and ensure both sides also share A's final habits.json.
+        for path in &all_paths {
+            if !path.contains(".sync-conflict-")
+                && let Some(ta) = a.text(path)
+            {
+                b.put(path, &ta);
+            }
+        }
+        if let Some(sa) = a.text(STORE) {
+            b.put(STORE, &sa);
+        } else if let Some(sb) = b.text(STORE) {
+            a.put(STORE, &sb);
+        }
+        a.open();
+        b.open();
+        assert_eq!(a.habits(), b.habits(), "seed {seed}: devices diverged");
+    }
+}
