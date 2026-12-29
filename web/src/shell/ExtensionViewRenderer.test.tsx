@@ -298,4 +298,46 @@ describe('an extension view’s pictures and “Show pictures from the web”', 
     expect(imageSources()).toEqual([]);
     expect(screen.getByTestId('ext-picture-waiting')).toHaveTextContent(`Picture from ${HOST}`);
   });
+
+  it('requires explicit consent for private-network hosts even when webPicturesShown is on', () => {
+    setWebPicturesShown(true);
+    const privateA = 'http://127.0.0.1:8080/a.png';
+    const privateB = 'http://nas.local/b.png';
+    const privateC = 'http://[::1]:8080/c.png';
+    const privateD = 'http://192.168.1.50/d.png';
+
+    render(
+      view(
+        pictures([
+          web(START, 'Public'),
+          web(privateA, 'Localhost'),
+          web(privateB, 'NAS'),
+          web(privateC, 'IPv6 loopback'),
+          web(privateD, 'LAN'),
+        ]),
+      ),
+    );
+
+    // Only the public host renders immediately.
+    expect(imageSources()).toEqual([START]);
+    const waiting = screen.getAllByTestId('ext-picture-waiting');
+    expect(waiting).toHaveLength(4);
+    expect(waiting[0]).toHaveAttribute('data-private-host', 'true');
+    expect(waiting[0]).toHaveTextContent('Picture from 127.0.0.1:8080 (private network)');
+    expect(waiting[1]).toHaveTextContent('Picture from nas.local (private network)');
+    expect(waiting[2]).toHaveTextContent('Picture from [::1]:8080 (private network)');
+    expect(waiting[3]).toHaveTextContent('Picture from 192.168.1.50 (private network)');
+    // The setting is on, so the banner must not claim web pictures are off.
+    expect(screen.queryByText('Pictures from the web are off.')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('ext-pictures-show'));
+    expect(imageSources()).toEqual([START, privateA, privateB, privateC, privateD]);
+    expect(screen.queryByTestId('ext-picture-waiting')).toBeNull();
+
+    // Turning webPicturesShown off hides the unconsented public host again while keeping consented hosts.
+    act(() => setWebPicturesShown(false));
+    expect(imageSources()).toEqual([privateA, privateB, privateC, privateD]);
+    expect(screen.getAllByTestId('ext-picture-waiting')).toHaveLength(1);
+    expect(screen.getByTestId('ext-picture-waiting')).toHaveTextContent(`Picture from ${HOST}`);
+  });
 });

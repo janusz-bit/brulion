@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "pl",
-  "keyCount": 6254,
+  "keyCount": 6260,
   "messages": {
     "a11yCopyCode": "Kopiuj kod",
     "a11yDiagramZoomIn": "Powiększ diagram",
@@ -3404,6 +3404,9 @@
     "mcpRemoteStateStarting": "Uruchamianie",
     "mcpRemoteToggleAria": "Zdalny serwer MCP",
     "mediaAudioAria": "Dźwięk: {name}",
+    "mediaAudioWebFrom": "Dźwięk z {host}",
+    "mediaAudioWebPrivateFrom": "Dźwięk z {host} (sieć prywatna)",
+    "mediaAudioWebShowAria": "Pokaż dźwięk z {host}",
     "mediaCaptureTimeBtn": "Pobierz bieżący czas (#t=)",
     "mediaCopySnippetBtn": "Kopiuj osadzenie",
     "mediaFragmentLabel": "Znacznik czasu (#t=)",
@@ -3554,6 +3557,9 @@
     "mediaTranscriptTextLabel": "Treść transkrypcji",
     "mediaTranscriptTextPlaceholder": "Wpisz lub wklej tekst transkrypcji…",
     "mediaVideoAria": "Wideo: {name}",
+    "mediaVideoWebFrom": "Wideo z {host}",
+    "mediaVideoWebPrivateFrom": "Wideo z {host} (sieć prywatna)",
+    "mediaVideoWebShowAria": "Pokaż wideo z {host}",
     "mobileKbAi": "Asystent pisania",
     "mobileKbBullet": "Przełącz listę",
     "mobileKbDate": "Data",

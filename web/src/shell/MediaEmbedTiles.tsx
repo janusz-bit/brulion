@@ -36,6 +36,7 @@ import {
   shareNotebookImage,
 } from './imageActions';
 import { recordQaMenu } from './qaCoverage';
+import { isPrivateHost, parseWebPictureUrl } from './webPictures';
 
 const TRANSPARENT_IMAGE_RE = /\.(?:png|svg|webp|gif)(?:[?#]|$)/i;
 const MIN_IMG_WIDTH = 64;
@@ -816,6 +817,7 @@ export function mayBeSoundOnly(path: string): boolean {
  */
 export type MediaEmbedState =
   | 'unsupported'
+  | 'gated'
   | 'loading'
   | 'ready'
   | 'playing'
@@ -850,6 +852,11 @@ export function MediaEmbedTile({
   soundWithoutPicture = false,
 }: MediaEmbedTileProps) {
   const { t } = useI18n();
+  const webPicturesShown = useAppStore((s) => s.settings?.webPicturesShown === true);
+  const [allowedSrc, setAllowedSrc] = useState<string | null>(null);
+  const remoteUrl = parseWebPictureUrl(src);
+  const privateHost = remoteUrl ? isPrivateHost(remoteUrl.hostname) : false;
+  const remoteAllowed = !remoteUrl || (webPicturesShown && !privateHost) || allowedSrc === src;
   const [transcriptOpen, setTranscriptOpen] = useState(transcript.length > 0);
   const [currentTime, setCurrentTime] = useState(0);
   const [detectedDuration, setDetectedDuration] = useState<string>(durationLabel ?? '');
@@ -981,8 +988,8 @@ export function MediaEmbedTile({
       ref={rootRef}
       className="met-media"
       data-kind={shownKind}
-      data-media-src={src}
-      data-state={state}
+      {...(remoteAllowed ? { 'data-media-src': src } : {})}
+      data-state={remoteAllowed ? state : 'gated'}
       role="group"
       aria-label={
         shownKind === 'audio' ? t('mediaAudioAria', { name }) : t('mediaVideoAria', { name })
@@ -1002,7 +1009,42 @@ export function MediaEmbedTile({
         ) : null}
       </div>
 
-      {state === 'unsupported' || state === 'error' ? (
+      {!remoteAllowed && remoteUrl ? (
+        <div
+          className="ofm-web-img-gate"
+          data-testid="web-media-gate"
+          data-private-host={privateHost ? 'true' : 'false'}
+        >
+          <span className="ofm-web-img-gate__label">
+            {t(
+              shownKind === 'audio'
+                ? privateHost
+                  ? 'mediaAudioWebPrivateFrom'
+                  : 'mediaAudioWebFrom'
+                : privateHost
+                  ? 'mediaVideoWebPrivateFrom'
+                  : 'mediaVideoWebFrom',
+              { host: remoteUrl.host },
+            )}
+          </span>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            data-testid="web-media-show"
+            aria-label={t(
+              shownKind === 'audio' ? 'mediaAudioWebShowAria' : 'mediaVideoWebShowAria',
+              { host: remoteUrl.host },
+            )}
+            onClick={(e) => {
+              e.stopPropagation();
+              setAllowedSrc(src);
+            }}
+          >
+            {t('mediaImageWebShow')}
+          </Button>
+        </div>
+      ) : state === 'unsupported' || state === 'error' ? (
         <span className="rich-error-inline" role="alert" data-testid={`media-embed-error-${index}`}>
           {t('mediaNpError')}
         </span>

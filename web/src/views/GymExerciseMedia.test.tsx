@@ -697,4 +697,70 @@ describe('GymView exercise photos and videos', () => {
       URL.revokeObjectURL = prevRevokeObjectUrl;
     }
   });
+
+  it('requires explicit consent for private-network remote note images even when webPicturesShown is on', async () => {
+    const privateImg = 'https://192.168.1.5/ex.png';
+    const localHostImg = 'https://localhost:8443/łydki.png';
+    const publicImg = 'https://cdn.example.org/public-ex.png';
+    const httpPrivateImg = 'http://192.168.1.5/http-ex.png';
+    const remoteVideo = 'https://192.168.1.5/demo.mp4';
+
+    const s = summary();
+    s.catalog[0]!.media = [
+      { kind: 'image', src: privateImg, remote: true, missing: false, label: '192.168.1.5' },
+      { kind: 'image', src: localHostImg, remote: true, missing: false, label: 'localhost' },
+      { kind: 'image', src: publicImg, remote: true, missing: false, label: 'cdn.example.org' },
+      { kind: 'image', src: httpPrivateImg, remote: true, missing: false, label: 'http-ex.png' },
+      { kind: 'video', src: remoteVideo, remote: true, missing: false, label: 'demo.mp4' },
+    ];
+    useAppStore.setState({ gymSummary: s, settings: mockAppSettings({ language: 'en', webPicturesShown: true }) });
+
+    const gallery = await openCatalogDetail();
+    const note = within(gallery).getByTestId('gym-catalog-media-back-squat-note');
+
+    // Public note image renders immediately when webPicturesShown is on.
+    const pubImgEl = within(note).getByTestId('gym-catalog-media-back-squat-image-2').querySelector('img');
+    expect(pubImgEl).toHaveAttribute('src', publicImg);
+    expect(pubImgEl).toHaveAttribute('referrerpolicy', 'no-referrer');
+
+    // Private-network HTTPS note images must NOT render <img> until explicit Show.
+    expect(note.querySelector(`img[src="${privateImg}"]`)).toBeNull();
+    expect(note.querySelector(`img[src="${localHostImg}"]`)).toBeNull();
+    expect(note.querySelector(`img[src="${httpPrivateImg}"]`)).toBeNull();
+    expect(note.querySelector('video')).toBeNull();
+
+    const gate0 = within(note).getByTestId('gym-catalog-media-back-squat-image-gate-0');
+    expect(gate0).toHaveAttribute('data-private-host', 'true');
+    expect(gate0).toHaveTextContent('Picture from 192.168.1.5 (private network)');
+    const gate1 = within(note).getByTestId('gym-catalog-media-back-squat-image-gate-1');
+    expect(gate1).toHaveTextContent('Picture from localhost:8443 (private network)');
+
+    // Clicking Show on the first private image reveals only that one, with no-referrer.
+    fireEvent.click(within(note).getByTestId('gym-catalog-media-back-squat-image-show-0'));
+    const shownPrivate = within(note).getByTestId('gym-catalog-media-back-squat-image-0').querySelector('img');
+    expect(shownPrivate).toHaveAttribute('src', privateImg);
+    expect(shownPrivate).toHaveAttribute('referrerpolicy', 'no-referrer');
+    expect(note.querySelector(`img[src="${localHostImg}"]`)).toBeNull();
+    expect(within(note).getByTestId('gym-catalog-media-back-squat-image-gate-1')).toBeInTheDocument();
+  });
+
+  it('does not auto-load private-network note images when clicking Load photos for public frames', async () => {
+    const privateImg = 'https://192.168.1.5/ex.png';
+    const publicImg = 'https://cdn.example.org/public-ex.png';
+    const s = summary();
+    s.catalog[0]!.media = [
+      { kind: 'image', src: privateImg, remote: true, missing: false, label: '192.168.1.5' },
+      { kind: 'image', src: publicImg, remote: true, missing: false, label: 'cdn.example.org' },
+    ];
+    useAppStore.setState({ gymSummary: s, settings: mockAppSettings({ language: 'en', webPicturesShown: false }) });
+
+    const gallery = await openCatalogDetail();
+    fireEvent.click(within(gallery).getByTestId('gym-catalog-media-back-squat-web-load'));
+
+    // Public frames & public note image load, private-network image still waits.
+    expect(within(gallery).getByTestId('gym-catalog-media-back-squat-frame-img')).toHaveAttribute('src', START);
+    expect(gallery.querySelector(`img[src="${publicImg}"]`)).not.toBeNull();
+    expect(gallery.querySelector(`img[src="${privateImg}"]`)).toBeNull();
+    expect(within(gallery).getByTestId('gym-catalog-media-back-squat-image-gate-0')).toBeInTheDocument();
+  });
 });
