@@ -76,9 +76,7 @@ next round runs on the new `origin/main` until one finds 0 bugs.
 - [ ] **P3: small faults found in the independent reviews of 2026-12-23**
   - **Scope:** one line each; every point stands by itself and can be its own pull request.
   - **Problem:** each was seen in a scratch test, in the running app or in the code; most are older than the pull request they were found in.
-    - Drawings (#1033): an SVG drawing with more than 500,000 points is saved although it cannot be opened again (`drawing_file` in `editor_extras.rs` reads back the Excalidraw formats only; `drawingfile::reads_back` knows the limits). An import that fails while it writes says that the file could not be read (`web/src/shell/drawingErrors.ts`). The text of a damaged `.excalidraw.md` can no longer be opened as a note.
     - Graph (#1027): the query `tag:name` hides the node of the tag itself (`node_matches_graph_query` looks for ids with `tag:`, the index writes `#name`).
-    - Pages: undo and redo have no error handling (`PageView.tsx`), so one that fails says nothing.
     - Pages: the word count comes about 0.1 s after the text; in a window of 1200×800 with the side
       panel open it takes another line of the toolbar and pushes the text 41 px down. Keeping room for
       it is a choice of look: ask the owner.
@@ -102,21 +100,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
     - Windows (#1057): "Discard" given to a quit that waits for another window's answer also closes a
       window by its own button without a question (`mayLeaveWindow` and `keptTextIsLetGo` in
       `web/src/store/appStore.ts`).
-    - Drawings (#1057): after drawings of the same content were opened under two names, a save under a
-      third name is compared with the one read last (`DrawingBases`).
-    - Drawings (#1057): "Save" pressed before a drawing from the disk is on the board says that there
-      is such a file already (`handleSave` in `DrawingBoardModal.tsx`); nothing is written over.
-    - Pages (#1057): Ctrl+S in Source mode while the new title that Home saves is on its way can say
-      that the note is not found (`handleSaveSource` in `PageView.tsx`); the text stays in the editor.
-    - Fields (#1057): what is typed on while Home's save is on its way is saved after it, and a lock
-      or a quit that comes between the two does not wait for the second save (`leave` in
-      `web/src/shell/typedField.ts`, "Apply" of `FrontmatterEditor` in `TypedPropertyRow.tsx`).
-    - Fields (#1057): a text given up with Escape after Home, and typed anew before Home's save is
-      answered, is told as changed outside (`keptOf` in `typedField.ts` compares the base by
-      reference); nothing is lost.
-    - Blocks (#1057): a list pasted into an "add a block" row that Home has saved, and the page left
-      before the paste fails: what stood in the row is in the note twice (`flushPendingAppend` in
-      `BlockOutliner.tsx`).
     - Tasks (#1059): on a phone held sideways, or with the keyboard open and the focus in the card,
       the list scrolls a little further than it has to: the room kept for the pill
       (`scroll-padding-bottom` of `.shell-sheet` in `android-mobile.css`) is more than is needed there.
@@ -143,8 +126,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
       `web/src/views/AgentsView.tsx`; a start that fails puts the text back).
     - Forms (#1063): what is typed in a form of the calendar or the habits, in the title of a quick capture
       or in another dialog that asks before it closes (`useDiscardConfirm`) is not asked about at a quit.
-    - Tests (#1063): seed 62 of the random walk in `web/src/shell/UnsavedWorkProtection.test.tsx` (1–20
-      are run) fails on `main`, too; why is not known yet.
     - Messages (seen in the pictures of #1067): on a phone a long message with a button is squeezed into a
       column of about 130 px beside it, up to ten lines in a capsule that looks like a blot (`.b-toast` in
       `web/src/styles/app.css`): below 600 px the button belongs under the text, and the corners of a card.
