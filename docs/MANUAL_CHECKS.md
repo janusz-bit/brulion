@@ -335,3 +335,9 @@ third-party accounts. Delete an entry once verified by hand.
   scrolling, CSS transitions, and `requestAnimationFrame` cadence with default settings vs
   `BRULION_WEBKIT_CAP_60FPS=1` (confirming idle CPU/wakeups stay near zero and
   `prefers-reduced-motion` is respected).
+* **Linux GTK4 native shell — live Wayland/X11 IBus/fcitx5 IME & Orca speech synthesis** (PR #1215)
+  — in a real interactive Wayland/X11 desktop session with IBus or fcitx5 and Orca running, compose
+  Polish diacritics (`zażółć gęślą jaźń`) and dead-key sequences in the GTK4 Markdown editor and
+  search/title inputs while debounced saves occur, and confirm Orca speaks view labels, ARIA states,
+  save/error announcements, and App Lock lock/unlock transitions without ever speaking PIN/password
+  characters.
