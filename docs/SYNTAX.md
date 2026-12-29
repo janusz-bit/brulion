@@ -2931,6 +2931,60 @@ The HTML exports render embedded YouTube videos as static, HTML-escaped `<figure
 cards with zero `<script>` or `<iframe>` tags (inline YouTube embeds inside a paragraph become plain
 external links). Markdown, Obsidian, and Logseq exports preserve the source verbatim.
 
+### Embedded Vimeo, Spotify, SoundCloud, and Loom media
+
+Vimeo, Spotify, SoundCloud, and Loom embeds are kept untouched in the Markdown file and parsed
+offline in pure Rust (`brulion-markdown::mediaembed`, `#![forbid(unsafe_code)]`, linear-time,
+zero regex, zero new dependencies):
+
+1. **Obsidian-compatible URL embeds** — `![](<url>)`, `![Caption](<url>)`, `![](<<url>>)`,
+   `![[<url>]]`, or `![[<url>|Caption]]` (UTF-8 captions including Polish diacritics `ąćęłńóśźż`
+   are preserved verbatim).
+2. **Logseq-compatible video macro** — `{{video <url>}}` for video providers (**Vimeo** and
+   **Loom** only; rejected for audio-only Spotify and SoundCloud).
+3. **Official `<iframe>` snippets** — `<iframe … src="<url>" …></iframe>` (including
+   protocol-relative `//…` sources and self-closing `<iframe … />`). Duplicate `src` attributes,
+   unclosed `<iframe>` tags, nested tags inside `<iframe>`, trailing markup after `</iframe>`, and
+   oversized snippets (`> 8 192` bytes for HTML, `> 4 096` bytes for URL/Markdown/macro forms) are
+   rejected.
+
+Supported hosts, paths, and canonical privacy-safe embed URLs:
+
+* **Vimeo** — hosts `vimeo.com`, `www.vimeo.com`, and `player.vimeo.com`; paths `/<id>`,
+  `/<id>/<hash>`, `/video/<id>`, and `/manage/videos/<id>[/<hash>]` (numeric non-zero IDs up to
+  20 digits; optional 6–32 hex privacy hash; optional `#t=` / `?t=` start timestamp up to
+  86 400 s). Canonical watch URL: `https://vimeo.com/<id>[/<hash>][#t=<n>s]`. Canonical embed URL:
+  `https://player.vimeo.com/video/<id>?[h=<hash>&]dnt=1[#t=<n>s]` (always `dnt=1`, never
+  `autoplay=1`).
+* **Spotify** — host `open.spotify.com` only; paths `/{track,album,playlist,episode,show}/<id>`,
+  `/intl-<locale>/<kind>/<id>`, `/embed/<kind>/<id>`, and `/embed-podcast/{episode,show}/<id>`
+  (exact 22-character alphanumeric IDs; optional `?t=` start timestamp). Canonical URL:
+  `https://open.spotify.com/<kind>/<id>[?t=<n>]`. Canonical embed URL:
+  `https://open.spotify.com/embed/<kind>/<id>[?t=<n>]` (never `autoplay=1`).
+* **SoundCloud** — web hosts `soundcloud.com`, `www.soundcloud.com`, `m.soundcloud.com` with
+  `/<user>/<track>` or `/<user>/sets/<set>` (ASCII slugs `[A-Za-z0-9_-]{1,128}` excluding reserved
+  routes/tabs), and player host `w.soundcloud.com/player/?url=<encoded>` (strict single-pass
+  percent-decoding validating inner `soundcloud.com` web paths or
+  `api.soundcloud.com/{tracks,playlists}/<id>`). Canonical embed URL:
+  `https://w.soundcloud.com/player/?url=<percent-encoded-target>&auto_play=false` (never
+  `auto_play=true`).
+* **Loom** — hosts `loom.com` and `www.loom.com`; paths `/share/<id>` and `/embed/<id>` (exact
+  32-character hex IDs lowercased; optional `?t=` / `#t=` start timestamp). Canonical share URL:
+  `https://www.loom.com/share/<id>[?t=<n>]`. Canonical embed URL:
+  `https://www.loom.com/embed/<id>[?t=<n>]` (never `autoplay=1`).
+
+All four parsers enforce `http://`/`https://` schemes only and reject userinfo credentials
+(`user@host`), explicit or non-standard ports, backslashes, control/whitespace characters, and
+disallowed or spoofed hosts (including inside SoundCloud's percent-encoded `url=` parameter).
+Matched Vimeo, Spotify, SoundCloud, and Loom URLs are excluded from web-picture downloading
+(`brulion-app-editor`, `brulion-io`) and page transclusions.
+
+Static HTML exports render standalone Vimeo, Spotify, SoundCloud, and Loom embeds as escaped,
+zero-`<script>`, zero-`<iframe>` `<figure class="media-embed media-embed-<provider>">` offline
+cards showing the provider badge, caption or ID, optional start timestamp, and canonical link to
+the original URL (inline embeds inside a paragraph become plain external links). Markdown, Obsidian,
+and Logseq exports preserve the source verbatim.
+
 ### Encrypted text
 
 Text under a password, in the format of Obsidian's **Meld Encrypt** plugin, so one notebook opens

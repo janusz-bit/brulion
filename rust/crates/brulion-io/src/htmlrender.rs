@@ -636,6 +636,14 @@ impl<'a> HtmlRenderer<'a> {
                     };
                     return external_anchor_tag(&yturl.canonical_url, &esc(label));
                 }
+                if let Some(murl) = brulion_markdown::parse_media_embed_url(&l.target) {
+                    let label = if l.display.is_empty() {
+                        murl.canonical_url.as_str()
+                    } else {
+                        &l.display
+                    };
+                    return external_anchor_tag(&murl.canonical_url, &esc(label));
+                }
                 // `![[https://…/kot.jpg]]`: a picture from the internet, like `![](https://…)` —
                 // never a missing attachment for its extension.
                 if is_web_picture_target(&l.target) {
@@ -749,6 +757,14 @@ impl<'a> HtmlRenderer<'a> {
                     &l.display
                 };
                 return external_anchor_tag(&yturl.canonical_url, &esc(label));
+            }
+            if image && let Some(murl) = brulion_markdown::parse_media_embed_url(&l.target) {
+                let label = if l.display.is_empty() {
+                    murl.canonical_url.as_str()
+                } else {
+                    &l.display
+                };
+                return external_anchor_tag(&murl.canonical_url, &esc(label));
             }
             if image && is_web_picture_target(&l.target) {
                 return self.web_picture_html(&l.target, &l.display);
@@ -985,7 +1001,11 @@ impl<'a> HtmlRenderer<'a> {
             return String::new();
         };
         let target = m.get(1).map_or("", |c| c.as_str());
-        if is_attachment_target(target) {
+        if is_attachment_target(target)
+            || brulion_markdown::is_x_post_url(target)
+            || brulion_markdown::is_youtube_url(target)
+            || brulion_markdown::is_media_embed_url(target)
+        {
             return String::new();
         }
         let is_block = m.get(2).is_some_and(|c| !c.as_str().is_empty());
@@ -1200,6 +1220,11 @@ impl<'a> HtmlRenderer<'a> {
                 {
                     return render_youtube_embed_html(&ytembed, &id);
                 }
+                if let Some(membed) = brulion_markdown::parse_media_embed_markdown_image(&b.text)
+                    .or_else(|| brulion_markdown::parse_media_embed_macro(&b.text))
+                {
+                    return render_media_embed_html(&membed, &id);
+                }
                 format!(
                     "<p{id}>{}{}</p>",
                     self.render_inline(&b.text, false),
@@ -1292,6 +1317,8 @@ impl<'a> HtmlRenderer<'a> {
                     render_x_embed_html(&xembed, &id)
                 } else if let Some(ytembed) = brulion_markdown::parse_youtube_embed_html(&b.text) {
                     render_youtube_embed_html(&ytembed, &id)
+                } else if let Some(membed) = brulion_markdown::parse_media_embed_html(&b.text) {
+                    render_media_embed_html(&membed, &id)
                 } else {
                     format!("<pre class=\"raw-html\"{id}>{}</pre>", esc(&b.text))
                 }
@@ -1391,6 +1418,45 @@ fn render_youtube_embed_html(embed: &brulion_markdown::YouTubeEmbed, id: &str) -
     out.push_str(&format!(
         "<span class=\"youtube-embed-meta\">{platform} · {}</span>",
         esc(&embed.video_id)
+    ));
+    out.push_str(&external_anchor_tag(&embed.url, &esc(&embed.url)));
+    out.push_str("</figcaption></figure>");
+    out
+}
+
+fn render_media_embed_html(embed: &brulion_markdown::MediaEmbed, id: &str) -> String {
+    let provider_slug = embed.provider.as_str();
+    let provider_label = embed.provider.display_name();
+    let title = embed.caption.as_deref().unwrap_or(embed.item_id.as_str());
+    let mut out = format!("<figure class=\"media-embed media-embed-{provider_slug}\"{id}>");
+    out.push_str("<div class=\"media-embed-head\">");
+    out.push_str(&format!(
+        "<span class=\"media-embed-badge\">{}</span>",
+        esc(provider_label)
+    ));
+    out.push_str(&format!(
+        "<span class=\"media-embed-title\">{}</span>",
+        esc(title)
+    ));
+    if let Some(secs) = embed.start_seconds {
+        out.push_str(&format!(
+            "<span class=\"media-embed-meta\">{}</span>",
+            esc(&brulion_markdown::format_youtube_timestamp(secs))
+        ));
+    }
+    out.push_str("</div>");
+    out.push_str("<figcaption class=\"media-embed-foot\">");
+    let provider_meta = if embed.provider.is_audio() {
+        format!(
+            "{provider_label} · {} · {}",
+            embed.resource_kind, embed.item_id
+        )
+    } else {
+        format!("{provider_label} · {}", embed.item_id)
+    };
+    out.push_str(&format!(
+        "<span class=\"media-embed-meta\">{}</span>",
+        esc(&provider_meta)
     ));
     out.push_str(&external_anchor_tag(&embed.url, &esc(&embed.url)));
     out.push_str("</figcaption></figure>");

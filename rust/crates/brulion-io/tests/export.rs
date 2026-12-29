@@ -1868,3 +1868,80 @@ fn html_youtube_embeds_render_static_cards_without_iframe_or_script() {
     let md = zip_of(&export_with("markdown-zip", &input));
     assert_eq!(text_of(&md, "Skarbiec/YouTube.md"), note);
 }
+
+#[test]
+fn html_media_embeds_vimeo_spotify_soundcloud_loom_render_static_cards_without_iframe_or_script() {
+    let note = concat!(
+        "# Media ąćęłńóśźż\n\n",
+        "![Wykład <Rust> & żółw](https://vimeo.com/123456789?autoplay=1#t=1m23s)\n\n",
+        "{{video https://vimeo.com/987654321}}\n\n",
+        "<iframe src=\"https://player.vimeo.com/video/11223344?autoplay=1\" title=\"Film &amp; ąćęłńóśźż\"></iframe>\n\n",
+        "![Podcast ąćęłńóśźż](https://open.spotify.com/episode/4cOdK2wGLETKBW3PvgPWqT?si=trackme&t=45)\n\n",
+        "<iframe src=\"https://open.spotify.com/embed/track/37i9dQZF1DXcBWIGoYBM5M?utm_source=generator\" title=\"Muzyka &lt;test&gt;\"></iframe>\n\n",
+        "![[https://soundcloud.com/jan-kowalski/sets/album-zolw|Album ąćęłńóśźż]]\n\n",
+        "<iframe src=\"https://w.soundcloud.com/player/?url=https%3A//api.soundcloud.com/tracks/555666777&amp;auto_play=true\" title=\"Nagranie &amp; głos\"></iframe>\n\n",
+        "{{video https://www.loom.com/share/e5b8c04bca094dd8a5507925ab887002?sid=abc&t=30}}\n\n",
+        "<iframe src=\"https://www.loom.com/embed/0123456789abcdef0123456789abcdef\" title=\"Demo żółwia\"></iframe>\n\n",
+        "Posłuchaj ![](https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT) i ![[https://vimeo.com/123456789|Klip]] oraz ![](https://example.com/okladka.png)\n\n",
+        "<iframe src=\"https://evil.example/embed/123\"><script>alert(1)</script></iframe>\n",
+    );
+    let input = ExportInput {
+        files: vec![text("Media.md", note)],
+        vault_name: "Skarbiec".to_owned(),
+        ..ExportInput::default()
+    };
+
+    let pics = web_picture_targets(&input);
+    assert_eq!(pics, vec!["https://example.com/okladka.png".to_owned()]);
+
+    let html = html_of("html-single", &input, "");
+    for cls in [
+        "class=\"media-embed media-embed-vimeo\"",
+        "class=\"media-embed media-embed-spotify\"",
+        "class=\"media-embed media-embed-soundcloud\"",
+        "class=\"media-embed media-embed-loom\"",
+        "class=\"raw-html\"",
+    ] {
+        assert!(html.contains(cls), "missing {cls} in:\n{html}");
+    }
+    for text in [
+        "Vimeo",
+        "Spotify",
+        "SoundCloud",
+        "Loom",
+        "Wykład &lt;Rust&gt; &amp; żółw",
+        "Film &amp; ąćęłńóśźż",
+        "Podcast ąćęłńóśźż",
+        "Muzyka &lt;test&gt;",
+        "Album ąćęłńóśźż",
+        "Nagranie &amp; głos",
+        "Demo żółwia",
+        "1:23",
+        "0:45",
+        "0:30",
+        "href=\"https://vimeo.com/123456789#t=83s\"",
+        "href=\"https://open.spotify.com/episode/4cOdK2wGLETKBW3PvgPWqT?t=45\"",
+        "href=\"https://soundcloud.com/jan-kowalski/sets/album-zolw\"",
+        "href=\"https://www.loom.com/share/e5b8c04bca094dd8a5507925ab887002?t=30\"",
+    ] {
+        assert!(html.contains(text), "missing {text} in:\n{html}");
+    }
+    for forbidden in [
+        "<iframe",
+        "<script",
+        "autoplay=1",
+        "auto_play=true",
+        "<img src=\"https://vimeo.com/",
+        "<img src=\"https://open.spotify.com/",
+        "<img src=\"https://soundcloud.com/",
+        "<img src=\"https://www.loom.com/",
+    ] {
+        assert!(
+            !html.contains(forbidden),
+            "unexpected {forbidden} in:\n{html}"
+        );
+    }
+
+    let md = zip_of(&export_with("markdown-zip", &input));
+    assert_eq!(text_of(&md, "Skarbiec/Media.md"), note);
+}

@@ -4,7 +4,8 @@
 
 use brulion_markdown::{
     BlockDocument, InlineRenderer, RenderContext, VaultConfig, extract_inline, find_math_spans,
-    parse_frontmatter, parse_note, parse_x_embed, parse_yaml, render_math, stringify_yaml,
+    parse_frontmatter, parse_media_embed, parse_note, parse_x_embed, parse_yaml, render_math,
+    stringify_yaml,
 };
 use jiff::tz::TimeZone;
 
@@ -161,6 +162,26 @@ fn x_embed_nesting_ladder() {
 }
 
 #[test]
+fn media_embed_nesting_ladder() {
+    run_on_bounded_stack(|| {
+        for &depth in LADDER_DEPTHS {
+            let nested_iframe = format!(
+                "<iframe src=\"https://player.vimeo.com/video/123456789\">{}<p>{POLISH_SAMPLE}</p>{}</iframe>",
+                "<div>".repeat(depth),
+                "</div>".repeat(depth),
+            );
+            assert!(parse_media_embed(&nested_iframe).is_none());
+
+            let deep_encoded = format!(
+                "https://w.soundcloud.com/player/?url={}",
+                "https%3A%2F%2Fw.soundcloud.com%2Fplayer%3Furl%3D".repeat(depth.min(200))
+            );
+            assert!(parse_media_embed(&format!("![]({deep_encoded})")).is_none());
+        }
+    });
+}
+
+#[test]
 fn mid_utf8_and_structural_truncation_ladder() {
     run_on_bounded_stack(|| {
         let rich_note = concat!(
@@ -193,6 +214,7 @@ fn mid_utf8_and_structural_truncation_ladder() {
             let _ = render_math(&prefix, false);
             let _ = renderer.render(&prefix);
             let _ = parse_x_embed(&prefix);
+            let _ = parse_media_embed(&prefix);
         }
     });
 }
