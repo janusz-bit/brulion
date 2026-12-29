@@ -40,7 +40,7 @@
 .intro {
   position: fixed;
   inset: 0;
-  z-index: 85;
+  z-index: var(--brulion-z-overlay);
   display: flex;
   overflow-y: auto;
   background: var(--brulion-bg);
@@ -784,7 +784,7 @@
 .start-screen {
   position: fixed;
   inset: 0;
-  z-index: 84;
+  z-index: var(--brulion-z-overlay);
   overflow-y: auto;
   background: var(--brulion-bg);
   color: var(--brulion-fg);
@@ -1189,7 +1189,7 @@
 :root[data-mobile-shell='true'] .intro__footer {
   position: sticky;
   bottom: 0;
-  z-index: 2;
+  z-index: var(--brulion-z-raised);
   background: var(--brulion-bg);
   padding-bottom: max(var(--brulion-space-4), var(--brulion-safe-bottom), var(--brulion-ime-bottom));
 }

@@ -157,7 +157,7 @@
   cursor: pointer;
 }
 .pdfv-pin:focus-visible { outline: 2px solid var(--brulion-focus-ring); outline-offset: 2px; }
-.pdfv-selpop { position: absolute; z-index: 25; transform: translate(-50%, calc(-100% - 10px)); gap: 6px; padding: 6px 8px; white-space: nowrap; }
+.pdfv-selpop { position: absolute; z-index: var(--brulion-z-sticky); transform: translate(-50%, calc(-100% - 10px)); gap: 6px; padding: 6px 8px; white-space: nowrap; }
 .pdfv-selpop[data-flip='true'] { transform: translate(-50%, 10px); }
 .pdfv-notecard__text {
   width: 100%;
@@ -174,7 +174,7 @@
 @media (max-width: 899px) {
   .pdfv-body,
   .pdfv-body[data-rail='closed'] { grid-template-columns: minmax(0, 1fr); }
-  .pdfv-rail { position: absolute; top: 0; bottom: 0; left: 0; z-index: 28; width: min(276px, 86%); background: var(--brulion-bg-elevated); box-shadow: var(--brulion-shadow-float); }
+  .pdfv-rail { position: absolute; top: 0; bottom: 0; left: 0; z-index: var(--brulion-z-floating); width: min(276px, 86%); background: var(--brulion-bg-elevated); box-shadow: var(--brulion-shadow-float); }
   .pdfv-body[data-rail='closed'] .pdfv-rail { display: none; }
   .pdfv-scroll[data-spread='two'] { display: flex; }
 }

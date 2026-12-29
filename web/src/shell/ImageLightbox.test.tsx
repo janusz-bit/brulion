@@ -883,9 +883,11 @@ describe('the lightbox stylesheet', () => {
   });
 
   it('keeps the toolbar and the gallery buttons above the picture', () => {
-    expect(rule('.ofm-lightbox__img')).toMatch(/z-index: 1;/);
-    expect(rule('.ofm-lightbox__toolbar')).toMatch(/z-index: 2;/);
-    expect(rule('.ofm-lightbox__stage .ofm-lightbox__nav')).toMatch(/z-index: 2;/);
+    expect(rule('.ofm-lightbox__img')).toMatch(/z-index: auto;/);
+    expect(rule('.ofm-lightbox__toolbar')).toMatch(/z-index: var\(--brulion-z-sticky\);/);
+    expect(rule('.ofm-lightbox__stage .ofm-lightbox__nav')).toMatch(
+      /z-index: var\(--brulion-z-raised\);/,
+    );
   });
 
   it("keeps the toolbar under a phone's status bar and the stage over its gesture bar", () => {

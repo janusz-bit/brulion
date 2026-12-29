@@ -159,7 +159,7 @@
   bottom: 0;
   display: flex;
   align-items: stretch;
-  z-index: 1;
+  z-index: auto;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -196,7 +196,7 @@
 
 .task-row--swipeable {
   position: relative;
-  z-index: 2;
+  z-index: var(--brulion-z-raised);
   background: var(--brulion-bg-canvas);
   transition: transform var(--brulion-duration-fast) var(--brulion-ease-enter);
   cursor: pointer;
@@ -481,7 +481,7 @@
   left: 0;
   right: 0;
   bottom: var(--brulion-ime-bottom, 0px);
-  z-index: 70;
+  z-index: var(--brulion-z-floating);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -835,7 +835,7 @@
 }
 .ofm-lightbox__toolbar {
   position: relative;
-  z-index: 2;
+  z-index: var(--brulion-z-sticky);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -890,7 +890,7 @@
   flex: 1;
   min-height: 0;
   position: relative;
-  z-index: 1;
+  z-index: var(--brulion-z-raised);
   overflow: hidden;
   touch-action: none;
   user-select: none;
@@ -902,7 +902,7 @@
 .ofm-lightbox__img {
   position: absolute;
   inset: 24px;
-  z-index: 1;
+  z-index: auto;
   margin: auto;
   max-width: calc(100% - 48px);
   max-height: calc(100% - 48px);
@@ -934,7 +934,7 @@
 .ofm-lightbox__nav--next { right: 16px; }
 /* Over the picture however far it is zoomed, clear of a phone's cut-out in landscape. */
 .ofm-lightbox__stage .ofm-lightbox__nav {
-  z-index: 2;
+  z-index: var(--brulion-z-raised);
 }
 .ofm-lightbox__stage .ofm-lightbox__nav--prev {
   left: max(16px, env(safe-area-inset-left, 0px));
@@ -1002,7 +1002,7 @@
 }
 .ofm-lightbox__footer {
   position: relative;
-  z-index: 2;
+  z-index: var(--brulion-z-sticky);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1053,7 +1053,7 @@
   left: 50%;
   bottom: 16px;
   transform: translateX(-50%);
-  z-index: 3;
+  z-index: var(--brulion-z-sticky);
   max-width: calc(100% - 32px);
   padding: 7px 14px;
   border-radius: var(--brulion-radius-full);
@@ -2994,7 +2994,7 @@
   position: absolute;
   top: calc(100% + 4px);
   right: 0;
-  z-index: 64;
+  z-index: var(--brulion-z-popover);
   width: 280px;
   max-width: calc(100vw - 32px);
   max-height: min(72vh, 620px);

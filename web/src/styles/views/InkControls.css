@@ -227,7 +227,7 @@
   .ink-dock .drawing-tool-btn > span { display: none; }
 }
 @media (max-width: 899px) {
-  .ink-panel { position: absolute; top: 60px; left: var(--brulion-space-3); bottom: 56px; z-index: 22; width: min(280px, calc(100% - 2 * var(--brulion-space-3))); background: var(--brulion-bg-elevated); box-shadow: var(--brulion-shadow-float); }
+  .ink-panel { position: absolute; top: 60px; left: var(--brulion-space-3); bottom: 56px; z-index: var(--brulion-z-floating); width: min(280px, calc(100% - 2 * var(--brulion-space-3))); background: var(--brulion-bg-elevated); box-shadow: var(--brulion-shadow-float); }
   .ink-panel:not([data-open='true']) { display: none; }
   .ink-dock { max-width: calc(100% - 2 * var(--brulion-space-3)); overflow-x: auto; scrollbar-width: none; }
 }
