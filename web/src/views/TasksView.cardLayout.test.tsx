@@ -293,6 +293,28 @@ describe('TasksView card layout', () => {
       expect(inPane('tasks-filter-search')).toBe(true);
     });
 
+    it('typing a search that refreshes taskSections does not yank scroll back to a picked row far below', async () => {
+      useAppStore.setState({
+        loadTasks: vi.fn(async (_filter, query) => {
+          // Real tasks.list returns a fresh taskSections array reference on every search.
+          useAppStore.setState({
+            taskListParams: { filter: 'all', query: query ?? '' },
+            taskSections: [{ key: 'today', items: Array.from({ length: 24 }, (_, i) => taskAt(i)) }],
+          });
+        }),
+      });
+      renderTasks({ filters: true });
+      pick(FAR);
+      scrollTo(0);
+      const search = screen.getByTestId('tasks-filter-search');
+      search.focus();
+      fireEvent.change(search, { target: { value: 'zadanie' } });
+      expect(await screen.findByTestId('tasks-active-filter-search')).toBeInTheDocument();
+      expect(paneScroll).toBe(0);
+      expect(inPane('tasks-filter-toggle')).toBe(true);
+      expect(inPane('tasks-filter-search')).toBe(true);
+    });
+
     it('typing a search beside the picked row moves nothing, though its pill pushes the row down', async () => {
       // Tall enough for a part of the row above the card.
       paneHeight = 880;

@@ -655,18 +655,22 @@ export function TasksView() {
     pinnedIndices: pinnedTaskIndices,
   });
   const scrollToVirtualTask = virtualTasks.scrollToIndex;
+  const flatTaskIndexByIdRef = useRef(flatTaskIndexById);
+  flatTaskIndexByIdRef.current = flatTaskIndexById;
+  const scrollToVirtualTaskRef = useRef(scrollToVirtualTask);
+  scrollToVirtualTaskRef.current = scrollToVirtualTask;
 
   // The card docked at the bottom of a narrow column lies over the lower rows: a row picked there
   // or wholly below it is scrolled up just above it. Only a new pick takes the user to the row, from
-  // anywhere in the list.
+  // anywhere in the list — filtering, collapsing, or virtual measurement updates must not yank scroll.
   useLayoutEffect(() => {
     if (selectedTaskId) {
-      const idx = flatTaskIndexById.get(selectedTaskId);
-      if (idx !== undefined) scrollToVirtualTask(idx, 'nearest');
+      const idx = flatTaskIndexByIdRef.current.get(selectedTaskId);
+      if (idx !== undefined) scrollToVirtualTaskRef.current(idx, 'nearest');
     }
     const picked = selectedTaskId && selectedPresent ? findPickedRow() : null;
     if (picked) keepRowAboveCard(picked.row, picked.card);
-  }, [selectedTaskId, selectedPresent, findPickedRow, flatTaskIndexById, scrollToVirtualTask]);
+  }, [selectedTaskId, selectedPresent, findPickedRow]);
 
   // Something opened or closed above the list: the filters, the reminder's times, the saved queries.
   // (The filters' pills take one line, while a filter is being typed or picked: nothing moves then.)

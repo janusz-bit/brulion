@@ -258,4 +258,152 @@ describe('Long list virtualization & WebKitGTK perf optimizations', () => {
     expect(document.querySelector('[data-block-id="fn-1"]')).toHaveClass('block-row--footnote-def');
     expect(document.querySelector('[data-block-id="rich-1"]')).toHaveClass('block-row--has-rich');
   });
+
+  it('keeps off-screen dependency chips unmounted at scrollTop=0 in a 400-task list and live-updates them when scrolled into view', async () => {
+    const scroller = makeScrollViewport(600);
+    const makeDepsSections = (fundDone: boolean): TaskSection[] => {
+      const filler = Array.from({ length: 360 }, (_, i) => ({
+        id: `Dużo zadań.md#L${i + 2}`,
+        pageId: 'Dużo zadań.md',
+        pageTitle: 'Dużo zadań',
+        blockId: `d-${i}`,
+        text: `Dużo ${String(i + 1).padStart(3, '0')}`,
+        done: false,
+        status: 'todo' as const,
+        overdue: false,
+        section: 'later' as const,
+        tags: [],
+      }));
+      const chainPrefix = 'Łańcuch zależności.md';
+      const chainItems = [
+        {
+          id: `${chainPrefix}#L2`,
+          pageId: chainPrefix,
+          pageTitle: 'Łańcuch zależności',
+          blockId: 'c-2',
+          text: 'Wylać fundament',
+          done: fundDone,
+          status: (fundDone ? 'done' : 'todo') as 'done' | 'todo',
+          overdue: false,
+          section: 'later' as const,
+          tags: [],
+        },
+        {
+          id: `${chainPrefix}#L3`,
+          pageId: chainPrefix,
+          pageTitle: 'Łańcuch zależności',
+          blockId: 'c-3',
+          text: 'Postawić ściany',
+          done: false,
+          status: 'todo' as const,
+          overdue: false,
+          section: 'later' as const,
+          tags: [],
+          dependsOn: [
+            {
+              id: 'fund',
+              taskId: `${chainPrefix}#L2`,
+              text: 'Wylać fundament',
+              state: (fundDone ? 'closed' : 'open') as 'closed' | 'open',
+            },
+          ],
+        },
+        {
+          id: `${chainPrefix}#L4`,
+          pageId: chainPrefix,
+          pageTitle: 'Łańcuch zależności',
+          blockId: 'c-4',
+          text: 'Dach',
+          done: false,
+          status: 'todo' as const,
+          overdue: false,
+          section: 'later' as const,
+          tags: [],
+          dependsOn: [
+            {
+              id: 'fund',
+              taskId: `${chainPrefix}#L2`,
+              text: 'Wylać fundament',
+              state: (fundDone ? 'closed' : 'open') as 'closed' | 'open',
+            },
+            { id: 'brak', state: 'missing' as const },
+          ],
+        },
+        {
+          id: `${chainPrefix}#L5`,
+          pageId: chainPrefix,
+          pageTitle: 'Łańcuch zależności',
+          blockId: 'c-5',
+          text: 'Kura',
+          done: false,
+          status: 'todo' as const,
+          overdue: false,
+          section: 'later' as const,
+          tags: [],
+          dependencyCycle: true,
+        },
+      ];
+      return [{ key: 'later', items: [...filler, ...chainItems] }];
+    };
+
+    useAppStore.setState({
+      taskSections: makeDepsSections(false),
+      taskCounts: { all: 364, open: 364, overdue: 0, today: 0, reminder: 0, done: 0 },
+    });
+    render(<TasksView />, { container: scroller });
+
+    // At scrollTop = 0, rows past index 359 are intentionally unmounted by virtualization.
+    expect(scroller.querySelector('[data-testid="task-dep-open-Łańcuch zależności.md#L3-fund"]')).toBeNull();
+
+    // Scroll down to bring the dependency chain into view.
+    await act(async () => {
+      scroller.scrollTop = 24800;
+      fireEvent.scroll(scroller);
+    });
+    expect(scroller.querySelector('[data-testid="task-dep-open-Łańcuch zależności.md#L3-fund"]')).not.toBeNull();
+    expect(scroller.querySelector('[data-testid="task-dep-open-Łańcuch zależności.md#L4-fund"]')).not.toBeNull();
+    expect(scroller.querySelector('[data-testid="task-dep-missing-Łańcuch zależności.md#L4-brak"]')).not.toBeNull();
+    expect(scroller.querySelector('[data-testid="task-dep-cycle-Łańcuch zależności.md#L5"]')).not.toBeNull();
+
+    // Live update from disk marks the blocker done without reload.
+    await act(async () => {
+      useAppStore.setState({ taskSections: makeDepsSections(true) });
+    });
+    expect(scroller.querySelector('[data-testid="task-dep-closed-Łańcuch zależności.md#L3-fund"]')).not.toBeNull();
+    expect(scroller.querySelector('[data-testid="task-dep-closed-Łańcuch zależności.md#L4-fund"]')).not.toBeNull();
+    expect(scroller.querySelector('[data-testid="task-dep-open-Łańcuch zależności.md#L3-fund"]')).toBeNull();
+  });
+
+  it('does not yank scroll back to a selected off-screen row when taskSections refreshes in a virtualized TasksView', async () => {
+    const scroller = makeScrollViewport(600);
+    useAppStore.setState({
+      taskSections: makeTaskSections(400),
+      taskCounts: { all: 400, open: 400, overdue: 0, today: 400, reminder: 0, done: 0 },
+    });
+    render(<TasksView />, { container: scroller });
+
+    // Scroll to row 300 and select it.
+    await act(async () => {
+      scroller.scrollTop = 20400;
+      fireEvent.scroll(scroller);
+    });
+    const row300 = scroller.querySelector('[data-testid="task-row-task-300"]');
+    expect(row300).not.toBeNull();
+    await act(async () => {
+      fireEvent.click(row300!);
+    });
+
+    // Scroll back to top of list.
+    await act(async () => {
+      scroller.scrollTop = 0;
+      fireEvent.scroll(scroller);
+    });
+    expect(scroller.scrollTop).toBe(0);
+
+    // Refresh taskSections (as happens when typing a filter search).
+    await act(async () => {
+      useAppStore.setState({ taskSections: makeTaskSections(400) });
+    });
+    expect(scroller.scrollTop).toBe(0);
+  });
 });
