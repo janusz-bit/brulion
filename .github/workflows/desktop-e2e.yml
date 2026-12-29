@@ -344,6 +344,22 @@ jobs:
           compression-level: 0
           retention-days: ${{ github.event_name == 'push' && 14 || 7 }}
 
+      # Capture full Windows Error Reporting dumps for `brulion.exe` into `e2e-artifacts\crash-dumps`
+      # so intermittent early-startup crashes (0xC0000005 / 0xC0000374) produce actionable .dmp files.
+      - name: Configure Windows Error Reporting LocalDumps for brulion.exe
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dumpDir = Join-Path (Get-Location).Path 'e2e-artifacts\crash-dumps'
+          New-Item -ItemType Directory -Force -Path $dumpDir | Out-Null
+          $regPath = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\brulion.exe'
+          New-Item -Path $regPath -Force | Out-Null
+          New-ItemProperty -Path $regPath -Name 'DumpFolder' -Value $dumpDir -PropertyType ExpandString -Force | Out-Null
+          New-ItemProperty -Path $regPath -Name 'DumpCount' -Value 10 -PropertyType DWord -Force | Out-Null
+          New-ItemProperty -Path $regPath -Name 'DumpType' -Value 2 -PropertyType DWord -Force | Out-Null
+          Write-Host "Configured WER LocalDumps for brulion.exe -> $dumpDir (DumpType=2, DumpCount=10)"
+
       - name: Run the desktop tests
         id: tests
         shell: bash
@@ -355,6 +371,42 @@ jobs:
           UXB_SMOKE_ONLY: ${{ needs.plan.outputs.uxb_smoke_only }}
         run: scripts/desktop-test.sh --artifacts e2e-artifacts
 
+      - name: Inspect Windows crash dumps (WER LocalDumps)
+        id: dumps
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $dumpDir = Join-Path (Get-Location).Path 'e2e-artifacts\crash-dumps'
+          $dumps = @(Get-ChildItem -Path $dumpDir -Filter '*.dmp' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime)
+          if ($dumps.Count -eq 0) {
+            "has_dumps=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            Write-Host "No Windows crash dumps captured in $dumpDir."
+            exit 0
+          }
+          "has_dumps=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "::warning::Captured $($dumps.Count) Windows crash dump(s) for brulion.exe in $dumpDir"
+          $cdbCandidates = @(
+            (Get-Command cdb.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source),
+            "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe",
+            "$env:ProgramFiles\Windows Kits\10\Debuggers\x64\cdb.exe"
+          ) | Where-Object { $_ -and (Test-Path $_) }
+          $cdb = $cdbCandidates | Select-Object -First 1
+          $pdbDir = Join-Path (Get-Location).Path 'src-tauri\target\debug'
+          foreach ($dump in $dumps) {
+            Write-Host "Crash dump: $($dump.FullName) ($($dump.Length) bytes)"
+            if ($cdb) {
+              $outFile = "$($dump.FullName).cdb.txt"
+              & $cdb -z $dump.FullName -y "$pdbDir;srv*https://msdl.microsoft.com/download/symbols" -c ".ecxr; !analyze -v; ~*kb; q" -logo $outFile 2>&1 | Out-Null
+              if (Test-Path $outFile) {
+                Write-Host "--- cdb triage ($($dump.Name)) ---"
+                Get-Content -Path $outFile -TotalCount 120 | Write-Host
+              }
+            } else {
+              Write-Host "cdb.exe not installed on runner; raw .dmp will be uploaded in artifacts."
+            }
+          }
+
       - name: Upload what the failed tests left
         if: ${{ failure() && steps.tests.outcome == 'failure' }}
         uses: actions/upload-artifact@v7
@@ -363,6 +415,15 @@ jobs:
           path: e2e-artifacts/
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Upload unexpected Windows crash dumps
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.dumps.outputs.has_dumps == 'true' && steps.tests.outcome != 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-e2e-Windows-crash-dumps
+          path: e2e-artifacts/crash-dumps/
+          if-no-files-found: ignore
+          retention-days: 14
 
       # A green run keeps the pictures it took too (Linux is where the app takes them).
       - name: Upload the sweep's pictures
