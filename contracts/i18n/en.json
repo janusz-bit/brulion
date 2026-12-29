@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "en",
-  "keyCount": 6266,
+  "keyCount": 6271,
   "messages": {
     "a11yCopyCode": "Copy code",
     "a11yDiagramZoomIn": "Zoom in diagram",
@@ -4189,6 +4189,11 @@
     "scanDiscard": "Discard",
     "scanDiscardConfirm": "Discard the scanned pages ({count})?",
     "scanDownloadedToast": "Downloaded {name}",
+    "scanDraftClearFailed": "Could not remove the saved scan draft: {error}",
+    "scanDraftCorrupt": "The saved scan draft is damaged and could not be restored",
+    "scanDraftLoadFailed": "Could not load the saved scan draft: {error}",
+    "scanDraftRestored": "Restored your unsaved scan",
+    "scanDraftSaveFailed": "Could not keep the scan draft: {error}",
     "scanDropActive": "Release to add pages",
     "scanDropHint": "Drop photos or scans here",
     "scanEmptyPages": "No pages yet. Capture or import the first one.",

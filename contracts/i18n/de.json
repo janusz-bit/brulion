@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "de",
-  "keyCount": 6266,
+  "keyCount": 6271,
   "messages": {
     "a11yCopyCode": "Code kopieren",
     "a11yDiagramZoomIn": "Diagramm vergrößern",
@@ -4189,6 +4189,11 @@
     "scanDiscard": "Verwerfen",
     "scanDiscardConfirm": "Gescannte Seiten ({count}) verwerfen?",
     "scanDownloadedToast": "{name} heruntergeladen",
+    "scanDraftClearFailed": "Gespeicherter Scan-Entwurf konnte nicht entfernt werden: {error}",
+    "scanDraftCorrupt": "Der gespeicherte Scan-Entwurf ist beschädigt und konnte nicht wiederhergestellt werden",
+    "scanDraftLoadFailed": "Gespeicherter Scan-Entwurf konnte nicht geladen werden: {error}",
+    "scanDraftRestored": "Nicht gespeicherter Scan wiederhergestellt",
+    "scanDraftSaveFailed": "Scan-Entwurf konnte nicht gesichert werden: {error}",
     "scanDropActive": "Loslassen, um Seiten hinzuzufügen",
     "scanDropHint": "Fotos oder Scans hier ablegen",
     "scanEmptyPages": "Noch keine Seiten. Nimm die erste auf oder importiere sie.",

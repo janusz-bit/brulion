@@ -30,6 +30,7 @@ import {
 import { Button, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { isEncryptedPageId, refuseLockedPage } from '@/shell/androidShareSave';
+import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from '@/shell/draftFlush';
 import { ToastSlot } from '@/shell/toastSlot';
 import { useLatestWins, type LatestTicket } from '@/utils/latestWins';
 import {
@@ -62,6 +63,17 @@ import {
   type ScanPage,
   type ScanWork,
 } from './scanPages';
+import {
+  clearScanDraft,
+  createScanDraftWriter,
+  flushScanDraft,
+  isScanDraftSnapshotEqual,
+  isScanDraftStorageAvailable,
+  loadScanDraft,
+  maxScanPageSeq,
+  type ScanDraftSnapshot,
+  type ScanDraftWriter,
+} from './scanDraft';
 import { downloadPdf, lookFilter, pagePicture, PREVIEW_SIDE, SAVED_SIDE, wholePhoto } from './scanPicture';
 import '@/styles/views/ScanView.css';
 
@@ -108,6 +120,8 @@ export function ScanView() {
   const isAndroid = useAppStore((s) => s.platform === 'android');
   const open = useAppStore((s) => s.scanViewOpen);
   const insertTargetPageId = useAppStore((s) => s.scanInsertTargetPageId);
+  const vaultPath = useAppStore((s) => s.vaultPath);
+  const isLocked = useAppStore((s) => s.lockStatus.locked);
   const closeScanView = useAppStore((s) => s.closeScanView);
   const loadAttachments = useAppStore((s) => s.loadAttachments);
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
@@ -115,7 +129,11 @@ export function ScanView() {
   const dismissToast = useAppStore((s) => s.dismissToast);
 
   const [mode, setMode] = useState<'capture' | 'edit'>('capture');
+  const modeRef = useRef<'capture' | 'edit'>('capture');
+  modeRef.current = mode;
   const [title, setTitle] = useState('');
+  const titleRef = useRef('');
+  titleRef.current = title;
   const [work, showWork] = useState<ScanWork>(NO_WORK);
   const { pages, draft: draftPage, currentId } = work;
   /** The pages as they are by now, for what comes back between two renders; none once closed. */
@@ -126,6 +144,18 @@ export function ScanView() {
   }, []);
   const hasPage = (id: string) => allPages(workRef.current).some((p) => p.id === id);
   const [insertLink, setInsertLink] = useState<boolean>(Boolean(insertTargetPageId));
+  /** Once an opening targets an encrypted note, keep its pages in memory only even if unlinked. */
+  const encryptedSessionRef = useRef(false);
+  if (open && insertTargetPageId && isEncryptedPageId(insertTargetPageId)) {
+    encryptedSessionRef.current = true;
+  }
+  const draftHydratedRef = useRef(false);
+  const draftHydrationKeyRef = useRef<string | null>(null);
+  const draftStoredRef = useRef(false);
+  const lastDraftRef = useRef<ScanDraftSnapshot | null>(null);
+  const draftSaveErrorShownRef = useRef(false);
+  const draftWriterRef = useRef<ScanDraftWriter | null>(null);
+  const discardingRef = useRef(false);
 
   const [cameraState, setCameraState] = useState<CameraState>(
     isAndroid ? 'unavailable' : 'requesting',
@@ -289,12 +319,20 @@ export function ScanView() {
     setConfirmDiscard(false);
   }, []);
 
-  /** Nothing of this opening is left for the next one. */
+  /** Nothing of this opening is left in memory for the next one (persisted draft stays until saved or discarded). */
   const reset = useCallback(() => {
     opening.invalidate();
     savingRef.current = false;
+    encryptedSessionRef.current = false;
+    draftHydratedRef.current = false;
+    draftHydrationKeyRef.current = null;
+    draftStoredRef.current = false;
+    lastDraftRef.current = null;
+    draftSaveErrorShownRef.current = false;
+    discardingRef.current = false;
     setSaving(false);
     setSavingPage(null);
+    setPhoto(null);
     setWork(() => NO_WORK);
     setReading(0);
     setDragged(null);
@@ -312,11 +350,227 @@ export function ScanView() {
     return reset;
   }, [open, reset]);
 
+  const getDraftWriter = useCallback(
+    (targetVault: string) => {
+      if (draftWriterRef.current?.vaultPath === targetVault) {
+        return draftWriterRef.current;
+      }
+      const writer = createScanDraftWriter(targetVault, {
+        onSaveOk: () => {
+          draftSaveErrorShownRef.current = false;
+        },
+        onSaveError: (error) => {
+          logFailure('the scan draft could not be saved', error);
+          if (draftSaveErrorShownRef.current) return;
+          draftSaveErrorShownRef.current = true;
+          pushToast({
+            id: 'scan-draft-save-err',
+            message: t('scanDraftSaveFailed', { error }),
+            tone: 'warning',
+          });
+        },
+        onClearError: (error) => {
+          logFailure('the scan draft could not be cleared', error);
+          pushToast({
+            id: 'scan-draft-clear-err',
+            message: t('scanDraftClearFailed', { error }),
+            tone: 'warning',
+          });
+        },
+      });
+      draftWriterRef.current = writer;
+      return writer;
+    },
+    [pushToast, t],
+  );
+
+  const clearPersistedDraft = useCallback((): Promise<void> | null => {
+    const targetVault = draftHydrationKeyRef.current ?? useAppStore.getState().vaultPath;
+    draftStoredRef.current = false;
+    draftSaveErrorShownRef.current = false;
+    lastDraftRef.current = null;
+    if (
+      !encryptedSessionRef.current &&
+      !useAppStore.getState().lockStatus.locked &&
+      isScanDraftStorageAvailable()
+    ) {
+      return getDraftWriter(targetVault).clear();
+    }
+    return null;
+  }, [getDraftWriter]);
+
+  // Restore any persisted unsaved scan for this vault when opening without active work.
+  useEffect(() => {
+    if (!open || isLocked || encryptedSessionRef.current) {
+      draftHydratedRef.current = true;
+      return;
+    }
+    if (draftHydrationKeyRef.current === vaultPath) return;
+    if (draftHydrationKeyRef.current !== null && allPages(workRef.current).length > 0) {
+      // Never adopt pages opened in another vault into the newly active vault.
+      return;
+    }
+    if (draftHydrationKeyRef.current !== null && draftHydrationKeyRef.current !== vaultPath) {
+      lastDraftRef.current = null;
+      draftStoredRef.current = false;
+      draftSaveErrorShownRef.current = false;
+    }
+    draftHydrationKeyRef.current = vaultPath;
+    if (allPages(workRef.current).length > 0 || readingRef.current > 0) {
+      draftHydratedRef.current = true;
+      return;
+    }
+    draftHydratedRef.current = false;
+    const ticket = opening.watch();
+    const targetVault = vaultPath;
+    void loadScanDraft(targetVault).then(async (result) => {
+      if (!ticket.isCurrent()) return;
+      if (useAppStore.getState().lockStatus.locked || encryptedSessionRef.current) return;
+      if (useAppStore.getState().vaultPath !== targetVault) return;
+      if (allPages(workRef.current).length > 0 || readingRef.current > 0) {
+        draftHydratedRef.current = true;
+        return;
+      }
+      if (result.status === 'restored') {
+        const { draft } = result;
+        const keptTitle = titleRef.current.length > 0 ? titleRef.current : draft.title;
+        seqRef.current = Math.max(seqRef.current, maxScanPageSeq(draft.work));
+        workRef.current = draft.work;
+        showWork(draft.work);
+        setTitle(keptTitle);
+        setMode(draft.mode);
+        draftStoredRef.current = true;
+        lastDraftRef.current =
+          keptTitle === draft.title
+            ? { title: draft.title, mode: draft.mode, work: draft.work }
+            : null;
+        draftHydratedRef.current = true;
+        pushToast({
+          id: 'scan-draft-restored',
+          message: t('scanDraftRestored'),
+          tone: 'neutral',
+        });
+        return;
+      }
+      draftHydratedRef.current = true;
+      if (result.status === 'corrupt') {
+        logFailure('the saved scan draft was corrupt', result.error);
+        const cleared = await clearScanDraft(targetVault);
+        if (!cleared.ok && cleared.reason === 'error') {
+          logFailure('the corrupt scan draft could not be cleared', cleared.error);
+        }
+        if (!ticket.isCurrent()) return;
+        pushToast({
+          id: 'scan-draft-corrupt',
+          message: t('scanDraftCorrupt'),
+          tone: 'warning',
+        });
+      } else if (result.status === 'error') {
+        logFailure('the saved scan draft could not be loaded', result.error);
+        pushToast({
+          id: 'scan-draft-load-err',
+          message: t('scanDraftLoadFailed', { error: result.error }),
+          tone: 'warning',
+        });
+      }
+    });
+  }, [open, isLocked, vaultPath, opening, pushToast, t]);
+
+  // Persist unsaved scan pages as they change (coalesced by serial writer; skip mid-drag frames).
+  useEffect(() => {
+    if (!open || isLocked || encryptedSessionRef.current || discardingRef.current) return;
+    if (draftHydrationKeyRef.current !== vaultPath) return;
+    const count = allPages(work).length;
+    if (!draftHydratedRef.current) {
+      if (count === 0) return;
+      // User started a new scan before the async load resolved; own the draft from now on.
+      draftHydratedRef.current = true;
+    }
+    if (count === 0) {
+      if (reading === 0 && draftStoredRef.current) {
+        draftStoredRef.current = false;
+        draftSaveErrorShownRef.current = false;
+        lastDraftRef.current = null;
+        getDraftWriter(vaultPath).clear();
+      }
+      return;
+    }
+    if (dragged !== null) return;
+    const snapshot: ScanDraftSnapshot = { title, mode, work };
+    if (isScanDraftSnapshotEqual(lastDraftRef.current, snapshot)) return;
+    lastDraftRef.current = snapshot;
+    draftStoredRef.current = true;
+    getDraftWriter(vaultPath).save(snapshot);
+  }, [open, isLocked, vaultPath, work, title, mode, reading, dragged, getDraftWriter]);
+
+  // Flush immediately when Android moves the WebView to the background or desktop quits.
+  useEffect(() => {
+    if (!open) return;
+    const flushDraft = (): Promise<void> | null => {
+      const currentVault = useAppStore.getState().vaultPath;
+      if (
+        !draftHydratedRef.current ||
+        draftHydrationKeyRef.current !== currentVault ||
+        encryptedSessionRef.current ||
+        discardingRef.current ||
+        useAppStore.getState().lockStatus.locked ||
+        allPages(workRef.current).length === 0
+      ) {
+        return flushScanDraft(currentVault);
+      }
+      const snapshot: ScanDraftSnapshot = {
+        title: titleRef.current,
+        mode: modeRef.current,
+        work: workRef.current,
+      };
+      if (isScanDraftSnapshotEqual(lastDraftRef.current, snapshot)) {
+        return flushScanDraft(currentVault);
+      }
+      lastDraftRef.current = snapshot;
+      draftStoredRef.current = true;
+      return getDraftWriter(currentVault).save(snapshot);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') void flushDraft();
+    };
+    const onPageHide = () => {
+      void flushDraft();
+    };
+    const onFlushActiveEdit = (e: Event) => {
+      const detail = (e as CustomEvent<FlushActiveEditDetail>).detail;
+      const pending = flushDraft();
+      if (pending && detail?.promises) detail.promises.push(pending);
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, onFlushActiveEdit);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, onFlushActiveEdit);
+    };
+  }, [open, getDraftWriter]);
+
   const resetAndClose = useCallback(() => {
     stopCamera();
     reset();
     closeScanView();
   }, [closeScanView, reset, stopCamera]);
+
+  const discardAndClose = useCallback(() => {
+    if (discardingRef.current) return;
+    const clearing = clearPersistedDraft();
+    if (!clearing) {
+      resetAndClose();
+      return;
+    }
+    discardingRef.current = true;
+    const ticket = opening.watch();
+    void clearing.finally(() => {
+      discardingRef.current = false;
+      if (ticket.isCurrent()) resetAndClose();
+    });
+  }, [clearPersistedDraft, opening, resetAndClose]);
 
   const requestClose = useCallback(() => {
     if (confirmDiscard) {
@@ -688,8 +942,14 @@ export function ScanView() {
       if (!isSaved || !ticket.isCurrent()) return;
       // A photo chosen during the save is a page that is not saved yet.
       const ids = new Set(saved.map((p) => p.id));
-      if (allPages(workRef.current).every((p) => ids.has(p.id)) && readingRef.current === 0) resetAndClose();
-      else setWork((prev) => withoutPages(prev, ids));
+      if (allPages(workRef.current).every((p) => ids.has(p.id)) && readingRef.current === 0) {
+        discardingRef.current = true;
+        await clearPersistedDraft();
+        if (!ticket.isCurrent()) return;
+        resetAndClose();
+      } else {
+        setWork((prev) => withoutPages(prev, ids));
+      }
     } catch (err) {
       if (!ticket.isCurrent()) return;
       pushToast({ id: `scan-save-err-${Date.now()}`, message: t('scanSaveFailed', { error: reason(err) }), tone: 'danger' });
@@ -1383,7 +1643,7 @@ export function ScanView() {
               message={t('scanDiscardConfirm', { count: totalCount + reading })}
               confirmLabel={t('scanDiscard')}
               cancelLabel={t('scanKeepScanning')}
-              onConfirm={resetAndClose}
+              onConfirm={discardAndClose}
               onCancel={endQuestion}
               testId="scan-discard-confirm"
             />
