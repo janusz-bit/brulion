@@ -675,6 +675,192 @@ static size_t encode_utf8(uint32_t cp, char *dst, size_t avail) {
     return 0u;
 }
 
+static const char *find_top_level_json_value(const char *json, const char *key, char expected_lead) {
+    if (json == NULL || key == NULL || key[0] == '\0') {
+        return NULL;
+    }
+    size_t key_len = strlen(key);
+    int depth = 0;
+    const char *p = json;
+    while (*p != '\0') {
+        char c = *p;
+        if (c == '{' || c == '[') {
+            depth++;
+            p++;
+            continue;
+        }
+        if (c == '}' || c == ']') {
+            if (depth > 0) {
+                depth--;
+                if (depth == 0) {
+                    return NULL;
+                }
+            }
+            p++;
+            continue;
+        }
+        if (c == '"') {
+            const char *start = p + 1;
+            p = start;
+            while (*p != '\0' && *p != '"') {
+                if (*p == '\\' && p[1] != '\0') {
+                    p += 2;
+                } else {
+                    p++;
+                }
+            }
+            if (*p != '"') {
+                return NULL;
+            }
+            size_t tok_len = (size_t)(p - start);
+            p++;
+            if (depth == 1 && tok_len == key_len && strncmp(start, key, key_len) == 0) {
+                const char *colon = p;
+                while (*colon == ' ' || *colon == '\t' || *colon == '\n' || *colon == '\r') {
+                    colon++;
+                }
+                if (*colon == ':') {
+                    const char *val = colon + 1;
+                    while (*val == ' ' || *val == '\t' || *val == '\n' || *val == '\r') {
+                        val++;
+                    }
+                    if (*val == expected_lead) {
+                        return val;
+                    }
+                    return NULL;
+                }
+            }
+            continue;
+        }
+        p++;
+    }
+    return NULL;
+}
+
+static const char *find_top_level_json_string_value(const char *json, const char *key) {
+    return find_top_level_json_value(json, key, '"');
+}
+
+static size_t utf8_char_width(unsigned char lead) {
+    if (lead < 0x80u) {
+        return 1u;
+    }
+    if ((lead & 0xe0u) == 0xc0u) {
+        return 2u;
+    }
+    if ((lead & 0xf0u) == 0xe0u) {
+        return 3u;
+    }
+    if ((lead & 0xf8u) == 0xf0u) {
+        return 4u;
+    }
+    return 1u;
+}
+
+static bool decode_json_string_into(
+    const char *quote_start,
+    char *out_buf,
+    size_t out_cap,
+    size_t *out_written
+) {
+    if (quote_start == NULL || *quote_start != '"' || out_buf == NULL || out_cap == 0u) {
+        return false;
+    }
+    const char *val = quote_start + 1;
+    size_t pos = 0u;
+    while (*val != '\0' && *val != '"') {
+        if (*val == '\\') {
+            val++;
+            if (*val == '\0') {
+                return false;
+            }
+            if (*val == 'u') {
+                if (val[1] && val[2] && val[3] && val[4]) {
+                    int d0 = hex_digit(val[1]);
+                    int d1 = hex_digit(val[2]);
+                    int d2 = hex_digit(val[3]);
+                    int d3 = hex_digit(val[4]);
+                    if (d0 >= 0 && d1 >= 0 && d2 >= 0 && d3 >= 0) {
+                        uint32_t cp = (uint32_t)((d0 << 12) | (d1 << 8) | (d2 << 4) | d3);
+                        val += 5u;
+                        if (cp >= 0xd800u && cp <= 0xdbffu) {
+                            if (val[0] == '\\' && val[1] == 'u'
+                                && val[2] && val[3] && val[4] && val[5]) {
+                                int l0 = hex_digit(val[2]);
+                                int l1 = hex_digit(val[3]);
+                                int l2 = hex_digit(val[4]);
+                                int l3 = hex_digit(val[5]);
+                                if (l0 >= 0 && l1 >= 0 && l2 >= 0 && l3 >= 0) {
+                                    uint32_t low = (uint32_t)((l0 << 12) | (l1 << 8) | (l2 << 4) | l3);
+                                    if (low >= 0xdc00u && low <= 0xdfffu) {
+                                        cp = 0x10000u + (((cp - 0xd800u) << 10u) | (low - 0xdc00u));
+                                        val += 6u;
+                                    } else {
+                                        cp = 0xfffdu;
+                                    }
+                                } else {
+                                    cp = 0xfffdu;
+                                }
+                            } else {
+                                cp = 0xfffdu;
+                            }
+                        } else if (cp >= 0xdc00u && cp <= 0xdfffu) {
+                            cp = 0xfffdu;
+                        }
+                        char tmp[4];
+                        size_t n = encode_utf8(cp, tmp, sizeof(tmp));
+                        if (pos + n >= out_cap) {
+                            break;
+                        }
+                        memcpy(out_buf + pos, tmp, n);
+                        pos += n;
+                        continue;
+                    }
+                }
+                if (pos + 1u >= out_cap) {
+                    break;
+                }
+                out_buf[pos++] = *val++;
+                continue;
+            }
+            if (pos + 1u >= out_cap) {
+                break;
+            }
+            switch (*val) {
+                case '"': out_buf[pos++] = '"'; val++; break;
+                case '\\': out_buf[pos++] = '\\'; val++; break;
+                case '/': out_buf[pos++] = '/'; val++; break;
+                case 'b': out_buf[pos++] = '\b'; val++; break;
+                case 'f': out_buf[pos++] = '\f'; val++; break;
+                case 'n': out_buf[pos++] = '\n'; val++; break;
+                case 'r': out_buf[pos++] = '\r'; val++; break;
+                case 't': out_buf[pos++] = '\t'; val++; break;
+                default: out_buf[pos++] = *val++; break;
+            }
+        } else {
+            size_t seq_len = utf8_char_width((unsigned char)*val);
+            size_t avail = 0u;
+            while (avail < seq_len && val[avail] != '\0' && val[avail] != '"' && val[avail] != '\\') {
+                avail++;
+            }
+            if (avail == 0u) {
+                avail = 1u;
+            }
+            if (pos + avail >= out_cap) {
+                break;
+            }
+            memcpy(out_buf + pos, val, avail);
+            pos += avail;
+            val += avail;
+        }
+    }
+    out_buf[pos] = '\0';
+    if (out_written != NULL) {
+        *out_written = pos;
+    }
+    return true;
+}
+
 bool brulion_gtk_json_extract_string(
     const char *json,
     const char *key,
@@ -687,79 +873,85 @@ bool brulion_gtk_json_extract_string(
     if (json == NULL || key == NULL || out_buf == NULL || out_cap < 2u) {
         return false;
     }
-
-    size_t key_len = strlen(key);
-    const char *p = json;
-    while (*p != '\0') {
-        const char *q = strchr(p, '"');
-        if (q == NULL) {
-            return false;
-        }
-        q++;
-        if (strncmp(q, key, key_len) == 0 && q[key_len] == '"') {
-            const char *colon = q + key_len + 1u;
-            while (*colon == ' ' || *colon == '\t' || *colon == '\n' || *colon == '\r') {
-                colon++;
-            }
-            if (*colon == ':') {
-                const char *val = colon + 1u;
-                while (*val == ' ' || *val == '\t' || *val == '\n' || *val == '\r') {
-                    val++;
-                }
-                if (*val != '"') {
-                    return false;
-                }
-                val++;
-                size_t pos = 0u;
-                while (*val != '\0' && *val != '"') {
-                    if (pos + 1u >= out_cap) {
-                        break;
-                    }
-                    if (*val == '\\') {
-                        val++;
-                        if (*val == '\0') {
-                            break;
-                        }
-                        switch (*val) {
-                            case '"': out_buf[pos++] = '"'; val++; break;
-                            case '\\': out_buf[pos++] = '\\'; val++; break;
-                            case '/': out_buf[pos++] = '/'; val++; break;
-                            case 'b': out_buf[pos++] = '\b'; val++; break;
-                            case 'f': out_buf[pos++] = '\f'; val++; break;
-                            case 'n': out_buf[pos++] = '\n'; val++; break;
-                            case 'r': out_buf[pos++] = '\r'; val++; break;
-                            case 't': out_buf[pos++] = '\t'; val++; break;
-                            case 'u': {
-                                if (val[1] && val[2] && val[3] && val[4]) {
-                                    int d0 = hex_digit(val[1]);
-                                    int d1 = hex_digit(val[2]);
-                                    int d2 = hex_digit(val[3]);
-                                    int d3 = hex_digit(val[4]);
-                                    if (d0 >= 0 && d1 >= 0 && d2 >= 0 && d3 >= 0) {
-                                        uint32_t cp = (uint32_t)((d0 << 12) | (d1 << 8) | (d2 << 4) | d3);
-                                        pos += encode_utf8(cp, out_buf + pos, out_cap - pos - 1u);
-                                        val += 5u;
-                                        break;
-                                    }
-                                }
-                                out_buf[pos++] = *val++;
-                                break;
-                            }
-                            default:
-                                out_buf[pos++] = *val++;
-                                break;
-                        }
-                    } else {
-                        out_buf[pos++] = *val++;
-                    }
-                }
-                out_buf[pos] = '\0';
-                return true;
-            }
-        }
-        p = q;
+    const char *val = find_top_level_json_string_value(json, key);
+    if (val == NULL) {
+        return false;
     }
-    return false;
+    return decode_json_string_into(val, out_buf, out_cap, NULL);
+}
+
+bool brulion_gtk_json_extract_string_alloc(
+    const char *json,
+    const char *key,
+    char **out_str,
+    size_t *out_len
+) {
+    if (out_str != NULL) {
+        *out_str = NULL;
+    }
+    if (out_len != NULL) {
+        *out_len = 0u;
+    }
+    if (json == NULL || key == NULL || out_str == NULL) {
+        return false;
+    }
+    const char *val = find_top_level_json_string_value(json, key);
+    if (val == NULL || *val != '"') {
+        return false;
+    }
+    const char *scan = val + 1;
+    while (*scan != '\0' && *scan != '"') {
+        if (*scan == '\\') {
+            if (scan[1] == '\0') {
+                return false;
+            }
+            scan += 2;
+        } else {
+            scan++;
+        }
+    }
+    if (*scan != '"') {
+        return false;
+    }
+    size_t raw_len = (size_t)(scan - (val + 1));
+    char *buf = (char *)malloc(raw_len + 1u);
+    if (buf == NULL) {
+        return false;
+    }
+    size_t written = 0u;
+    if (!decode_json_string_into(val, buf, raw_len + 1u, &written)) {
+        brulion_gtk_secure_zero(buf, raw_len + 1u);
+        free(buf);
+        return false;
+    }
+    *out_str = buf;
+    if (out_len != NULL) {
+        *out_len = written;
+    }
+    return true;
+}
+
+bool brulion_gtk_json_extract_nested_string_alloc(
+    const char *json,
+    const char *parent_key,
+    const char *key,
+    char **out_str,
+    size_t *out_len
+) {
+    if (out_str != NULL) {
+        *out_str = NULL;
+    }
+    if (out_len != NULL) {
+        *out_len = 0u;
+    }
+    if (json == NULL || parent_key == NULL || key == NULL || out_str == NULL) {
+        return false;
+    }
+    const char *obj = find_top_level_json_value(json, parent_key, '{');
+    if (obj == NULL) {
+        return false;
+    }
+    return brulion_gtk_json_extract_string_alloc(obj, key, out_str, out_len);
 }
 
 void brulion_gtk_secure_zero(void *ptr, size_t len) {
@@ -1081,6 +1273,47 @@ bool brulion_gtk_controller_today_iso(
     int day = tm_buf.tm_mday;
     int n = snprintf(out_buf, out_cap, "%04d-%02d-%02d", year, month, day);
     return n == 10;
+}
+
+bool brulion_gtk_controller_today_journal_path(
+    const BrulionGtkController *ctrl,
+    char *out_buf,
+    size_t out_cap
+) {
+    if (out_buf != NULL && out_cap > 0u) {
+        out_buf[0] = '\0';
+    }
+    if (out_buf == NULL || out_cap < 23u) {
+        return false;
+    }
+    char today_iso[16];
+    if (!brulion_gtk_controller_today_iso(ctrl, today_iso, sizeof(today_iso))) {
+        return false;
+    }
+    int n = snprintf(out_buf, out_cap, "journals/%s.md", today_iso);
+    return n == 22;
+}
+
+bool brulion_gtk_controller_resolve_task_target_page(
+    const BrulionGtkController *ctrl,
+    char *out_buf,
+    size_t out_cap
+) {
+    if (out_buf != NULL && out_cap > 0u) {
+        out_buf[0] = '\0';
+    }
+    if (out_buf == NULL || out_cap == 0u) {
+        return false;
+    }
+    if (ctrl != NULL && ctrl->active_page_id[0] != '\0') {
+        size_t len = strlen(ctrl->active_page_id);
+        if (len + 1u > out_cap) {
+            return false;
+        }
+        memcpy(out_buf, ctrl->active_page_id, len + 1u);
+        return true;
+    }
+    return brulion_gtk_controller_today_journal_path(ctrl, out_buf, out_cap);
 }
 
 bool brulion_gtk_controller_set_today_iso_override(

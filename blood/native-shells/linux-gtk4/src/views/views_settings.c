@@ -792,18 +792,26 @@ static void on_sec_unlock_note_clicked(GtkButton *btn, gpointer user_data) {
         (void)brulion_gtk_json_extract_bool(res.json, "ok", &ok);
     }
     if (ok) {
-        size_t body_cap = res.len + 1u;
-        char *body = (char *)malloc(body_cap);
-        bool extracted = false;
+        char *body = NULL;
+        size_t body_len = 0u;
+        bool extracted = brulion_gtk_json_extract_nested_string_alloc(
+            res.json,
+            "page",
+            "content",
+            &body,
+            &body_len
+        );
+        if (!extracted) {
+            extracted = brulion_gtk_json_extract_string_alloc(res.json, "content", &body, &body_len);
+        }
+        if (extracted && body != NULL && app->editor_buffer != NULL) {
+            app->suppress_editor_dirty = true;
+            gtk_text_buffer_set_text(app->editor_buffer, body, -1);
+            app->suppress_editor_dirty = false;
+            app->editor_dirty = false;
+        }
         if (body != NULL) {
-            extracted = brulion_gtk_json_extract_string(res.json, "content", body, body_cap);
-            if (extracted && app->editor_buffer != NULL) {
-                app->suppress_editor_dirty = true;
-                gtk_text_buffer_set_text(app->editor_buffer, body, -1);
-                app->suppress_editor_dirty = false;
-                app->editor_dirty = false;
-            }
-            brulion_gtk_secure_zero(body, body_cap);
+            brulion_gtk_secure_zero(body, body_len);
             free(body);
         }
         if (extracted) {

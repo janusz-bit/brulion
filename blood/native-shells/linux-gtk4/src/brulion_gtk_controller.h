@@ -229,12 +229,36 @@ void brulion_rpc_result_free(BrulionRpcResult *res);
 /** Allocates a newly escaped JSON string body (without surrounding quotes). Caller frees. */
 char *brulion_gtk_json_escape(const char *src);
 
-/** Extracts a JSON string field value into `out_buf` (unescaped UTF-8). Returns true if found. */
+/** Extracts a top-level (depth-1) JSON string field value into `out_buf` (unescaped UTF-8,
+ *  bounded at UTF-8 codepoint boundaries). Returns true if found. */
 bool brulion_gtk_json_extract_string(
     const char *json,
     const char *key,
     char *out_buf,
     size_t out_cap
+);
+
+/**
+ * Extracts a top-level (depth-1) JSON string field value into a newly heap-allocated
+ * NUL-terminated UTF-8 string (never truncates). Caller frees `*out_str` with `free()`.
+ */
+bool brulion_gtk_json_extract_string_alloc(
+    const char *json,
+    const char *key,
+    char **out_str,
+    size_t *out_len
+);
+
+/**
+ * Extracts a string field `key` inside a top-level object field `parent_key` into a newly
+ * heap-allocated NUL-terminated UTF-8 string (never truncates). Caller frees `*out_str`.
+ */
+bool brulion_gtk_json_extract_nested_string_alloc(
+    const char *json,
+    const char *parent_key,
+    const char *key,
+    char **out_str,
+    size_t *out_len
 );
 
 /** Extracts a top-level (depth-1) JSON boolean field value. Returns true if found. */
@@ -281,6 +305,16 @@ bool brulion_gtk_format_month_range(
     size_t end_cap
 );
 bool brulion_gtk_controller_today_iso(
+    const BrulionGtkController *ctrl,
+    char *out_buf,
+    size_t out_cap
+);
+bool brulion_gtk_controller_today_journal_path(
+    const BrulionGtkController *ctrl,
+    char *out_buf,
+    size_t out_cap
+);
+bool brulion_gtk_controller_resolve_task_target_page(
     const BrulionGtkController *ctrl,
     char *out_buf,
     size_t out_cap

@@ -113,6 +113,105 @@ int main(void) {
     CHECK(strstr(extracted, "Cześć") != NULL && strstr(extracted, "żółć") != NULL && strstr(extracted, "ąćęłńóśźż") != NULL,
           "json_extract_string lost Polish UTF-8");
 
+    /* 3b. JSON depth-1 key isolation, UTF-16 surrogate pairs, UTF-8 boundary truncation & alloc */
+    CHECK(
+        brulion_gtk_json_extract_string(
+            "{\"nested\":{\"content\":\"WRONG\"},\"content\":\"RIGHT żółć \\uD83D\\uDE00 \\\"ok\\\" \\\\ end\"}",
+            "content",
+            extracted,
+            sizeof(extracted)
+        ),
+        "json_extract_string depth-1 + surrogate failed"
+    );
+    CHECK(
+        strcmp(extracted, "RIGHT żółć \xF0\x9F\x98\x80 \"ok\" \\ end") == 0,
+        "json_extract_string must extract top-level key and decode UTF-16 surrogate pairs"
+    );
+
+    /* UTF-8 boundary truncation: "żółć" is 8 bytes (4x 2-byte chars); cap 6 fits at most 2 chars (4 bytes) */
+    char small_utf8[6];
+    CHECK(
+        brulion_gtk_json_extract_string("{\"content\":\"żółć\"}", "content", small_utf8, sizeof(small_utf8)),
+        "json_extract_string bounded UTF-8 failed"
+    );
+    CHECK(
+        strcmp(small_utf8, "żó") == 0,
+        "json_extract_string must not split a multi-byte UTF-8 sequence on truncation"
+    );
+
+    /* Dynamic zero-truncation extraction > 16 KiB */
+    {
+        size_t body_cap = 24000u;
+        char *big_src = (char *)malloc(body_cap);
+        CHECK(big_src != NULL, "malloc big_src failed");
+        size_t w = 0u;
+        w += (size_t)snprintf(big_src + w, body_cap - w, "START_ŻÓŁĆ ");
+        for (int i = 0; i < 400; ++i) {
+            w += (size_t)snprintf(
+                big_src + w,
+                body_cap - w,
+                "W%03d ąćęłńóśźż \"q\" \\ linia\n",
+                i
+            );
+        }
+        w += (size_t)snprintf(big_src + w, body_cap - w, "TAIL_ŻÓŁĆ");
+        CHECK(w > 12000u, "big_src fixture must exceed 12 KB");
+        char *big_esc = brulion_gtk_json_escape(big_src);
+        CHECK(big_esc != NULL, "json_escape big_src failed");
+        size_t jcap = strlen(big_esc) + 128u;
+        char *big_json = (char *)malloc(jcap);
+        CHECK(big_json != NULL, "malloc big_json failed");
+        (void)snprintf(
+            big_json,
+            jcap,
+            "{\"nested\":{\"content\":\"IGNORE\"},\"content\":\"%s\"}",
+            big_esc
+        );
+        char *decoded = NULL;
+        size_t decoded_len = 0u;
+        CHECK(
+            brulion_gtk_json_extract_string_alloc(big_json, "content", &decoded, &decoded_len)
+                && decoded != NULL
+                && decoded_len == w
+                && strcmp(decoded, big_src) == 0,
+            "json_extract_string_alloc must decode >12 KB Polish JSON string without truncation"
+        );
+        free(decoded);
+        free(big_json);
+        free(big_esc);
+        free(big_src);
+    }
+
+    /* Nested object extraction (e.g. encryption.unlockNote -> {"ok":true,"page":{"content":"..."}}) */
+    {
+        char *nested = NULL;
+        size_t nested_len = 0u;
+        CHECK(
+            brulion_gtk_json_extract_nested_string_alloc(
+                "{\"ok\":true,\"page\":{\"id\":\"Sekret.mdenc\",\"content\":\"Tajna treść żółć \\\"ok\\\"\"},\"content\":\"OUTER\"}",
+                "page",
+                "content",
+                &nested,
+                &nested_len
+            )
+                && nested != NULL
+                && strcmp(nested, "Tajna treść żółć \"ok\"") == 0
+                && nested_len == strlen(nested),
+            "json_extract_nested_string_alloc failed to extract page.content"
+        );
+        free(nested);
+        CHECK(
+            !brulion_gtk_json_extract_nested_string_alloc(
+                "{\"page\":{\"id\":\"Sekret.mdenc\"},\"content\":\"OUTER\"}",
+                "page",
+                "content",
+                &nested,
+                &nested_len
+            ) && nested == NULL,
+            "json_extract_nested_string_alloc must not leak past closing brace of parent object"
+        );
+    }
+
     /* 4. Open in-memory Linux session & create vault */
     BrulionGtkController ctrl;
     brulion_gtk_controller_init(&ctrl);
@@ -346,6 +445,27 @@ int main(void) {
     CHECK(brulion_gtk_controller_today_iso(&ctrl, overridden_today, sizeof(overridden_today))
           && strcmp(overridden_today, "2026-12-28") == 0,
           "today_iso override not applied");
+
+    char target_page[64];
+    CHECK(
+        brulion_gtk_controller_today_journal_path(&ctrl, target_page, sizeof(target_page))
+            && strcmp(target_page, "journals/2026-12-28.md") == 0,
+        "today_journal_path must format journals/YYYY-MM-DD.md"
+    );
+    /* With active_page_id set, task target resolves to active_page_id */
+    CHECK(
+        brulion_gtk_controller_resolve_task_target_page(&ctrl, target_page, sizeof(target_page))
+            && strcmp(target_page, "Projekty/Żółć.md") == 0,
+        "resolve_task_target_page must prefer active_page_id when set"
+    );
+    /* With active_page_id cleared, task target falls back to today's journal, never Welcome.md */
+    ctrl.active_page_id[0] = '\0';
+    CHECK(
+        brulion_gtk_controller_resolve_task_target_page(&ctrl, target_page, sizeof(target_page))
+            && strcmp(target_page, "journals/2026-12-28.md") == 0
+            && strcmp(target_page, "Welcome.md") != 0,
+        "resolve_task_target_page must fall back to today's journal, never Welcome.md"
+    );
     CHECK(brulion_gtk_controller_set_today_iso_override(&ctrl, NULL), "clearing today override failed");
     CHECK(brulion_gtk_controller_today_iso(&ctrl, overridden_today, sizeof(overridden_today))
           && strcmp(overridden_today, live_today) == 0,

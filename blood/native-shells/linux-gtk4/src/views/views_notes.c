@@ -520,32 +520,66 @@ static void on_journal_capture_clicked(GtkButton *btn, gpointer user_data) {
 static void on_task_add_clicked(GtkButton *btn, gpointer user_data) {
     (void)btn;
     BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || !app->ctrl.session_open || app->task_add_entry == NULL) {
+        return;
+    }
     const char *text = gtk_editable_get_text(GTK_EDITABLE(app->task_add_entry));
     if (text == NULL || text[0] == '\0') {
         return;
     }
-    char *esc = brulion_gtk_json_escape(text);
-    if (esc == NULL) {
+    char target_page[sizeof(app->ctrl.active_page_id)];
+    if (!brulion_gtk_controller_resolve_task_target_page(&app->ctrl, target_page, sizeof(target_page))) {
+        if (app->tasks_output != NULL) {
+            gtk_label_set_text(app->tasks_output, "Could not resolve target note for new task.");
+        }
         return;
     }
-    const char *target_page = app->ctrl.active_page_id[0] != '\0' ? app->ctrl.active_page_id : "Welcome.md";
+    char *esc = brulion_gtk_json_escape(text);
     char *page_esc = brulion_gtk_json_escape(target_page);
-    if (page_esc != NULL) {
-        size_t pcap = strlen(esc) + strlen(page_esc) + 64u;
-        char *payload = (char *)malloc(pcap);
-        if (payload != NULL) {
-            (void)snprintf(payload, pcap, "{\"pageId\":\"%s\",\"text\":\"%s\"}", page_esc, esc);
-            BrulionRpcResult res;
-            (void)brulion_gtk_controller_rpc(&app->ctrl, "tasks.add", payload, &res);
-            brulion_rpc_result_free(&res);
-            free(payload);
-        }
+    if (esc == NULL || page_esc == NULL) {
+        free(esc);
         free(page_esc);
+        return;
     }
+    size_t pcap = strlen(esc) + strlen(page_esc) + 64u;
+    char *payload = (char *)malloc(pcap);
+    if (payload == NULL) {
+        free(esc);
+        free(page_esc);
+        return;
+    }
+    (void)snprintf(payload, pcap, "{\"pageId\":\"%s\",\"text\":\"%s\"}", page_esc, esc);
     free(esc);
+    free(page_esc);
+
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "tasks.add", payload, &res);
+    free(payload);
+
+    if (st != BRULION_BLOOD_STATUS_OK || res.is_rpc_error) {
+        char *err = brulion_view_extract_rpc_error(res.json);
+        if (app->tasks_output != NULL) {
+            gtk_label_set_text(app->tasks_output, err);
+        }
+        g_free(err);
+        brulion_rpc_result_free(&res);
+        brulion_shell_update_host_banner(app);
+        return;
+    }
+    brulion_rpc_result_free(&res);
+
     gtk_editable_set_text(GTK_EDITABLE(app->task_add_entry), "");
+    if (app->ctrl.active_page_id[0] != '\0' && strcmp(target_page, app->ctrl.active_page_id) == 0) {
+        brulion_shell_reload_active_page_if_clean(app);
+    }
     brulion_views_refresh_notes_dest(app, "tasks");
     brulion_shell_drain_events(app);
+    brulion_shell_refresh_tree(app);
+}
+
+static void on_task_add_activate(GtkEntry *entry, gpointer user_data) {
+    (void)entry;
+    on_task_add_clicked(NULL, user_data);
 }
 
 static void on_habit_add_clicked(GtkButton *btn, gpointer user_data) {
@@ -700,6 +734,7 @@ void brulion_views_build_notes(BrulionAppState *app) {
         gtk_entry_set_placeholder_text(app->task_add_entry, "New task…");
         gtk_widget_set_hexpand(GTK_WIDGET(app->task_add_entry), TRUE);
         brulion_shell_set_a11y(GTK_WIDGET(app->task_add_entry), "New task text", "Adds a task via tasks.add RPC");
+        g_signal_connect(app->task_add_entry, "activate", G_CALLBACK(on_task_add_activate), app);
         GtkWidget *add_btn = gtk_button_new_with_label("Add task");
         gtk_widget_add_css_class(add_btn, "brulion-accent-button");
         g_signal_connect(add_btn, "clicked", G_CALLBACK(on_task_add_clicked), app);
