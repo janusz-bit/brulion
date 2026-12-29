@@ -63,6 +63,8 @@ GtkWidget *brulion_view_make_output_card(const char *initial_text, GtkLabel **ou
 
     GtkWidget *lbl = gtk_label_new(initial_text != NULL ? initial_text : "");
     gtk_label_set_wrap(GTK_LABEL(lbl), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(lbl), PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_max_width_chars(GTK_LABEL(lbl), 60);
     gtk_label_set_selectable(GTK_LABEL(lbl), TRUE);
     gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
     gtk_widget_add_css_class(lbl, "brulion-mono");
@@ -81,6 +83,8 @@ GtkWidget *brulion_view_make_banner(const char *text, const char *extra_css) {
     }
     GtkWidget *lbl = gtk_label_new(text != NULL ? text : "");
     gtk_label_set_wrap(GTK_LABEL(lbl), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(lbl), PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_max_width_chars(GTK_LABEL(lbl), 64);
     gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
     gtk_box_append(GTK_BOX(box), lbl);
     return box;
