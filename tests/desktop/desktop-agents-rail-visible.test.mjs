@@ -22,11 +22,13 @@ async function openAgents(app) {
 }
 
 async function getRailAndSidebar(app) {
+  const [slot] = await app.find({ objectName: 'desktop-rail-slot' });
   const [rail] = await app.find({ objectName: 'desktop-rail' });
   const [sidebar] = await app.find({ objectName: 'agents-unified-sidebar' });
+  assert.ok(slot, 'desktop-rail-slot is visible in Agents mode');
   assert.ok(rail, 'desktop-rail is visible in Agents mode');
   assert.ok(sidebar, 'agents-unified-sidebar is visible in Agents mode');
-  return { rail, sidebar };
+  return { slot, rail, sidebar };
 }
 
 async function clickRailButton(app, text) {
@@ -40,11 +42,11 @@ test('desktop 1200×800: rail stays visible beside Agents sidebar, fold affects 
   const app = await session.app();
   await openAgents(app);
 
-  const { rail, sidebar } = await getRailAndSidebar(app);
+  const { slot, rail, sidebar } = await getRailAndSidebar(app);
   assert.ok(rail.geometry.width >= 50, `expected unfolded desktop rail, got ${JSON.stringify(rail.geometry)}`);
   assert.ok(
-    rail.geometry.x + rail.geometry.width <= sidebar.geometry.x + 2,
-    `rail (${JSON.stringify(rail.geometry)}) and sidebar (${JSON.stringify(sidebar.geometry)}) should sit side by side`,
+    slot.geometry.width >= 50 && slot.geometry.x + slot.geometry.width <= sidebar.geometry.x + 2,
+    `rail slot (${JSON.stringify(slot.geometry)}) and sidebar (${JSON.stringify(sidebar.geometry)}) should sit side by side`,
   );
 
   // Folding the Agents sidebar collapses only the sidebar; the rail keeps its exact position/width.
@@ -67,14 +69,19 @@ test('desktop 1200×800: rail stays visible beside Agents sidebar, fold affects 
   await app.waitFor({ route: 'calendar' }, 15_000);
 
   // Projects route also keeps desktop-rail visible alongside agents-unified-sidebar.
+  // Note: the pointer may still rest over desktop-rail after clicking Kalendarz, keeping the
+  // hover-expanded rail overlay open (width ~212 px), so compare the fixed layout slot against
+  // the sidebar's left edge.
   await app.control.call('navigate', { route: 'projects' });
   await app.waitFor({ objectName: 'agents-unified-sidebar' }, 20_000);
   await app.idle();
   const projectsLayout = await getRailAndSidebar(app);
   assert.ok(
     projectsLayout.rail.geometry.width >= 50 &&
-      projectsLayout.rail.geometry.x + projectsLayout.rail.geometry.width <= projectsLayout.sidebar.geometry.x + 2,
-    `projects: rail ${JSON.stringify(projectsLayout.rail.geometry)} vs sidebar ${JSON.stringify(projectsLayout.sidebar.geometry)}`,
+      projectsLayout.slot.geometry.width >= 50 &&
+      projectsLayout.slot.geometry.x + projectsLayout.slot.geometry.width <=
+        projectsLayout.sidebar.geometry.x + 2,
+    `projects: rail slot ${JSON.stringify(projectsLayout.slot.geometry)} (rail ${JSON.stringify(projectsLayout.rail.geometry)}) vs sidebar ${JSON.stringify(projectsLayout.sidebar.geometry)}`,
   );
 
   // Direct jump to Journal (Dziennik) from the desktop rail.
@@ -89,10 +96,12 @@ test('desktop widths 900×800, 1200×800, and 1440×900: rail + sidebar + diff/t
     await openAgents(app);
 
     if (win.width >= 900) {
-      const { rail, sidebar } = await getRailAndSidebar(app);
+      const { slot, rail, sidebar } = await getRailAndSidebar(app);
       assert.ok(
-        rail.geometry.width >= 50 && rail.geometry.x + rail.geometry.width <= sidebar.geometry.x + 2,
-        `${size} (${win.width}×${win.height}): rail ${JSON.stringify(rail.geometry)} vs sidebar ${JSON.stringify(sidebar.geometry)}`,
+        rail.geometry.width >= 50 &&
+          slot.geometry.width >= 50 &&
+          slot.geometry.x + slot.geometry.width <= sidebar.geometry.x + 2,
+        `${size} (${win.width}×${win.height}): rail slot ${JSON.stringify(slot.geometry)} (rail ${JSON.stringify(rail.geometry)}) vs sidebar ${JSON.stringify(sidebar.geometry)}`,
       );
     }
 
