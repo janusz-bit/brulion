@@ -121,6 +121,10 @@ function createFakeVim() {
     } else if (key === 'i') {
       mode = 'insert';
       settle();
+    } else if (key === 'A') {
+      column = lines[line]!.length;
+      mode = 'insert';
+      settle();
     } else {
       settle();
     }
@@ -593,22 +597,29 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
       document.querySelector('[data-test-search]')?.remove();
     });
 
-    it('a composition ends it, and Enter ends it after what was typed before', async () => {
+    it('a composition ends it', async () => {
       const composed = await heldO(letters('d'));
       fireEvent.compositionStart(composed.b);
       await composed.release();
       expect(composed.commands).toEqual([]);
       expect(texts()).toEqual(ALL);
-      cleanup();
-      useAppStore.getState().dispose();
+    });
 
-      // What follows Enter would go where it did not lead: it goes nowhere.
-      const { release } = await heldO([...letters('ab'), { key: 'Enter' }, ...letters('dd')]);
+    it('Enter after typing before `o` answers splits the block and types follow-up keys into the new block', async () => {
+      const { container, feeds, commands, release } = await heldO([
+        ...letters('ab'),
+        { key: 'Enter' },
+        ...letters('dd'),
+      ]);
       await release();
-      await waitFor(() => expect(document.activeElement).toBe(document.body));
-      await userEvent.keyboard('dd');
+      await waitFor(() => expect(focusedBlock(container).index).toBe(4));
+      await waitFor(() => expect(document.activeElement).toHaveValue('dd'));
+      expect(mode()).toBe('insert');
+      expect(feeds.map((f) => f.key)).toEqual(['o']);
+      expect(commands.some((c) => c.type === 'deleteBlock' || c.type === 'removeRange')).toBe(false);
+      await press(document.activeElement as HTMLElement, ['Escape']);
       await waitFor(() =>
-        expect(texts()).toEqual([`# ${TITLE}`, 'Wiersz A', 'Wiersz B', 'ab', 'Wiersz C']),
+        expect(texts()).toEqual([`# ${TITLE}`, 'Wiersz A', 'Wiersz B', 'ab', 'dd', 'Wiersz C']),
       );
     });
 
@@ -627,6 +638,195 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
       ]);
       await release();
       await waitFor(() => expect(document.activeElement).toHaveValue('@{ął'));
+    });
+
+    it('A, Enter, X pressed at once on "raz" with 80 ms late vim.feed yields "raz", "X" in Insert mode', async () => {
+      const { container, feeds, gate, answered } = await mount(`# ${TITLE}\n\n- raz`);
+      const raz = await edit(container, 'raz');
+      await press(raz, ['Escape']);
+      await answered();
+      feeds.length = 0;
+      gate.before = async (method) => {
+        if (method === 'vim.feed') {
+          await new Promise((resolve) => setTimeout(resolve, 80));
+        }
+      };
+      act(() => {
+        fireEvent.keyDown(raz, { key: 'A', shiftKey: true });
+        fireEvent.keyDown(raz, { key: 'Enter' });
+        fireEvent.keyDown(raz, { key: 'X', shiftKey: true });
+      });
+      await waitFor(() => expect(focusedBlock(container).index).toBe(2), { timeout: 3000 });
+      await waitFor(() => expect(document.activeElement).toHaveValue('X'));
+      expect((document.activeElement as HTMLTextAreaElement).selectionStart).toBe(1);
+      expect(mode()).toBe('insert');
+      expect(feeds.map((f) => f.key)).toEqual(['A']);
+      await press(document.activeElement as HTMLElement, ['Escape']);
+      await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, 'raz', 'X']));
+    });
+
+    it('cc, Enter, X pressed at once on "raz" with 80 ms late vim.feed yields "", "X" in Insert mode', async () => {
+      const { container, feeds, gate, answered } = await mount(`# ${TITLE}\n\n- raz`);
+      const raz = await edit(container, 'raz');
+      await press(raz, ['Escape']);
+      await answered();
+      feeds.length = 0;
+      gate.before = async (method) => {
+        if (method === 'vim.feed') {
+          await new Promise((resolve) => setTimeout(resolve, 80));
+        }
+      };
+      act(() => {
+        fireEvent.keyDown(raz, { key: 'c' });
+        fireEvent.keyDown(raz, { key: 'c' });
+        fireEvent.keyDown(raz, { key: 'Enter' });
+        fireEvent.keyDown(raz, { key: 'X', shiftKey: true });
+      });
+      await waitFor(() => expect(focusedBlock(container).index).toBe(2), { timeout: 3000 });
+      await waitFor(() => expect(document.activeElement).toHaveValue('X'));
+      expect(mode()).toBe('insert');
+      expect(feeds.map((f) => f.key)).toEqual(['c', 'c']);
+      await press(document.activeElement as HTMLElement, ['Escape']);
+      await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, '', 'X']));
+    });
+
+    it('A, Enter, dd pressed at once while vim.feed is held types "dd" in the new block, never runs dd', async () => {
+      const { container, feeds, commands, gate, release, answered } = await mount(`# ${TITLE}\n\n- raz`);
+      const raz = await edit(container, 'raz');
+      await press(raz, ['Escape']);
+      await answered();
+      feeds.length = 0;
+      commands.length = 0;
+      gate.held = true;
+      act(() => {
+        fireEvent.keyDown(raz, { key: 'A', shiftKey: true });
+        fireEvent.keyDown(raz, { key: 'Enter' });
+        fireEvent.keyDown(raz, { key: 'd' });
+        fireEvent.keyDown(raz, { key: 'd' });
+      });
+      await waitFor(() => expect(feeds.map((f) => f.key)).toEqual(['A']));
+      await act(async () => release());
+      await waitFor(() => expect(focusedBlock(container).index).toBe(2), { timeout: 3000 });
+      await waitFor(() => expect(document.activeElement).toHaveValue('dd'));
+      expect(mode()).toBe('insert');
+      expect(feeds.map((f) => f.key)).toEqual(['A']);
+      expect(commands.some((c) => c.type === 'deleteBlock' || c.type === 'removeRange')).toBe(false);
+      await press(document.activeElement as HTMLElement, ['Escape']);
+      await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, 'raz', 'dd']));
+    });
+
+    it('A, Enter, X, Escape pressed at once while vim.feed is held saves "X" and returns to Normal mode', async () => {
+      const { container, feeds, gate, release, answered } = await mount(`# ${TITLE}\n\n- raz`);
+      const raz = await edit(container, 'raz');
+      await press(raz, ['Escape']);
+      await answered();
+      feeds.length = 0;
+      gate.held = true;
+      act(() => {
+        fireEvent.keyDown(raz, { key: 'A', shiftKey: true });
+        fireEvent.keyDown(raz, { key: 'Enter' });
+        fireEvent.keyDown(raz, { key: 'X', shiftKey: true });
+        fireEvent.keyDown(raz, { key: 'Escape' });
+      });
+      await waitFor(() => expect(feeds.map((f) => f.key)).toEqual(['A']));
+      await act(async () => release());
+      await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, 'raz', 'X']), { timeout: 3000 });
+      await waitFor(() => expect(mode()).toBe('normal'));
+      await waitFor(() => expect(focusedBlock(container).index).toBe(2));
+      expect(feeds.map((f) => f.key)).toEqual(['A', 'Escape']);
+    });
+
+    it('A, Enter, Enter, X pressed at once while vim.feed is held yields "raz", "", "X"', async () => {
+      const { container, gate, release, answered } = await mount(`# ${TITLE}\n\n- raz`);
+      const raz = await edit(container, 'raz');
+      await press(raz, ['Escape']);
+      await answered();
+      gate.held = true;
+      act(() => {
+        fireEvent.keyDown(raz, { key: 'A', shiftKey: true });
+        fireEvent.keyDown(raz, { key: 'Enter' });
+        fireEvent.keyDown(raz, { key: 'Enter' });
+        fireEvent.keyDown(raz, { key: 'X', shiftKey: true });
+      });
+      await act(async () => release());
+      await waitFor(() => expect(focusedBlock(container).index).toBe(3), { timeout: 3000 });
+      await waitFor(() => expect(document.activeElement).toHaveValue('X'));
+      expect(mode()).toBe('insert');
+      await press(document.activeElement as HTMLElement, ['Escape']);
+      await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, 'raz', '', 'X']));
+    });
+
+    it('A, Enter, X with splitBlock delayed keeps Y typed during the split after X', async () => {
+      const { container, gate, answered } = await mount(`# ${TITLE}\n\n- raz`);
+      const raz = await edit(container, 'raz');
+      await press(raz, ['Escape']);
+      await answered();
+      let releaseSplit: (() => void) | null = null;
+      const splitStarted = new Promise<void>((resolve) => {
+        gate.before = async (method, command) => {
+          if (method === 'vim.feed') {
+            await new Promise((r) => setTimeout(r, 40));
+          } else if (method === 'editor.command' && command === 'splitBlock') {
+            resolve();
+            await new Promise<void>((r) => {
+              releaseSplit = r;
+            });
+          }
+        };
+      });
+      act(() => {
+        fireEvent.keyDown(raz, { key: 'A', shiftKey: true });
+        fireEvent.keyDown(raz, { key: 'Enter' });
+        fireEvent.keyDown(raz, { key: 'X', shiftKey: true });
+      });
+      await splitStarted;
+      act(() => {
+        fireEvent.keyDown(raz, { key: 'Y', shiftKey: true });
+      });
+      await act(async () => releaseSplit?.());
+      await waitFor(() => expect(focusedBlock(container).index).toBe(2), { timeout: 3000 });
+      await waitFor(() => expect(document.activeElement).toHaveValue('XY'));
+      expect(mode()).toBe('insert');
+      gate.before = null;
+      await press(document.activeElement as HTMLElement, ['Escape']);
+      await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, 'raz', 'XY']));
+    });
+
+    it('A, Shift+Enter, X pressed at once while vim.feed is held inserts a newline instead of splitting', async () => {
+      const { container, gate, release, answered } = await mount(`# ${TITLE}\n\n- raz`);
+      const raz = await edit(container, 'raz');
+      await press(raz, ['Escape']);
+      await answered();
+      gate.held = true;
+      act(() => {
+        fireEvent.keyDown(raz, { key: 'A', shiftKey: true });
+        fireEvent.keyDown(raz, { key: 'Enter', shiftKey: true });
+        fireEvent.keyDown(raz, { key: 'X', shiftKey: true });
+      });
+      await act(async () => release());
+      await waitFor(() => expect(raz.value).toBe('raz\nX'));
+      expect(texts()).toEqual([`# ${TITLE}`, 'raz']);
+      expect(mode()).toBe('insert');
+    });
+
+    it('sequential A, Enter, X on "raz" yields "raz", "X" in Insert mode', async () => {
+      const { container, answered } = await mount(`# ${TITLE}\n\n- raz`);
+      const raz = await edit(container, 'raz');
+      await press(raz, ['Escape', 'A']);
+      await answered();
+      await waitFor(() => expect(mode()).toBe('insert'));
+      expect(raz.selectionStart).toBe(3);
+      act(() => {
+        fireEvent.keyDown(raz, { key: 'Enter' });
+      });
+      await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, 'raz', '']));
+      await waitFor(() => expect(focusedBlock(container).index).toBe(2));
+      const next = focusedBlock(container).el as HTMLTextAreaElement;
+      fireEvent.change(next, { target: { value: 'X', selectionStart: 1 } });
+      await waitFor(() => expect(next).toHaveValue('X'));
+      expect(mode()).toBe('insert');
+      await press(next, ['Escape']);
+      await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, 'raz', 'X']));
     });
   });
 

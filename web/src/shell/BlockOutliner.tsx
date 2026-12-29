@@ -116,6 +116,7 @@ import {
   placeInReading,
   splitKeyOf,
   type SplitBufferOp,
+  type SplitKeyLike,
 } from './splitKeystrokeBuffer';
 import { PageLine } from './pageLine';
 import { SpellPopover } from './SpellPopover';
@@ -243,6 +244,8 @@ function isTouchLikePointer(pointerType: string | undefined): boolean {
 interface PressedVimKey {
   /** The key as `vim.feed` takes it. */
   key: string;
+  /** Event snapshot, for handing queued keys to `outlineSteps` after an Insert-mode `Enter`. */
+  splitKey: SplitKeyLike;
   /** What it does in a text field, where it types something (`classifySplitKey`). */
   typed: SplitBufferOp | null;
   ctrl: boolean;
@@ -257,8 +260,20 @@ function readVimKey(event: globalThis.KeyboardEvent, mode: string): PressedVimKe
   const typed = classifySplitKey(event);
   // AltGr is Control and Alt on Windows: the character it types is no chord.
   const chord = typed?.type !== 'insert';
-  if (event.ctrlKey && key === '[' && chord) return { key: 'Escape', typed: null, ctrl: false, alt: false, shift: false };
-  return { key, typed, ctrl: event.ctrlKey && chord, alt: event.altKey && chord, shift: event.shiftKey };
+  const altGraph = event.getModifierState?.('AltGraph') ?? false;
+  const splitKey: SplitKeyLike = {
+    key: event.key,
+    ctrlKey: event.ctrlKey,
+    metaKey: event.metaKey,
+    altKey: event.altKey,
+    shiftKey: event.shiftKey,
+    isComposing: event.isComposing,
+    getModifierState: (name) => name === 'AltGraph' && altGraph,
+  };
+  if (event.ctrlKey && key === '[' && chord) {
+    return { key: 'Escape', splitKey, typed: null, ctrl: false, alt: false, shift: false };
+  }
+  return { key, splitKey, typed, ctrl: event.ctrlKey && chord, alt: event.altKey && chord, shift: event.shiftKey };
 }
 
 /**
@@ -4059,6 +4074,21 @@ export function BlockOutliner({
         return false;
       }
     } else if (key !== 'Escape') {
+      if (typed?.type === 'split') {
+        const blockId = field.getAttribute('data-block-input');
+        const run = vimRunRef.current;
+        if (!blockId || run.id !== runId) return false;
+        // Hand Enter and everything queued behind it to `outlineSteps` before ending the Vim run
+        // so the focus change caused by splitting cannot drop them through `leaveVimRun`.
+        const rest = run.queue.splice(0);
+        endVimRun();
+        const started = handleSplitBlock(blockId, field.selectionStart, field.value);
+        if (!started && !steps.isMoving(blockId)) return false;
+        for (const next of rest) {
+          steps.holdKey(blockId, next.splitKey, next.key === 'Escape');
+        }
+        return true;
+      }
       const start = field.selectionStart;
       let text = '';
       let from = start;
