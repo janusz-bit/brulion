@@ -1625,6 +1625,226 @@ cp_done:
     return rc;
 }
 
+static void flush_scan_dialog_layout(GtkWindow *dlg) {
+    for (int i = 0; i < 6; ++i) {
+        pump_events();
+        int w = gtk_widget_get_width(GTK_WIDGET(dlg));
+        int h = gtk_widget_get_height(GTK_WIDGET(dlg));
+        int min_w = 0, nat_w = 0, min_h = 0, nat_h = 0;
+        gtk_widget_measure(GTK_WIDGET(dlg), GTK_ORIENTATION_HORIZONTAL, -1, &min_w, &nat_w, NULL, NULL);
+        int target_w = w > min_w ? w : min_w;
+        if (target_w <= 0) {
+            target_w = nat_w > 0 ? nat_w : 660;
+        }
+        gtk_widget_measure(GTK_WIDGET(dlg), GTK_ORIENTATION_VERTICAL, target_w, &min_h, &nat_h, NULL, NULL);
+        int target_h = h > min_h ? h : min_h;
+        if (target_h <= 0) {
+            target_h = nat_h > 0 ? nat_h : 480;
+        }
+        if (target_w > 0 && target_h > 0) {
+            gtk_widget_allocate(GTK_WIDGET(dlg), target_w, target_h, -1, NULL);
+        }
+    }
+}
+
+static bool scan_check_bounds(
+    GtkWindow *dlg,
+    GtkButton *close_btn,
+    const char *label,
+    bool expect_qr_area,
+    bool expect_no_raw_json
+) {
+    flush_scan_dialog_layout(dlg);
+
+    int min_w = 0;
+    int nat_w = 0;
+    gtk_widget_measure(GTK_WIDGET(dlg), GTK_ORIENTATION_HORIZONTAL, -1, &min_w, &nat_w, NULL, NULL);
+    int dlg_w = gtk_widget_get_width(GTK_WIDGET(dlg));
+    int dlg_h = gtk_widget_get_height(GTK_WIDGET(dlg));
+
+    if (min_w > 700 || nat_w > 700 || dlg_w > 700) {
+        fprintf(
+            stderr,
+            "SCAN QR E2E FAIL (%s): dialog width overflow min_w=%d nat_w=%d alloc=%dx%d (limit <= 700)\n",
+            label, min_w, nat_w, dlg_w, dlg_h
+        );
+        return false;
+    }
+
+    if (!gtk_widget_get_visible(GTK_WIDGET(close_btn))) {
+        fprintf(stderr, "SCAN QR E2E FAIL (%s): Close button is not visible\n", label);
+        return false;
+    }
+
+    graphene_rect_t close_bounds;
+    if (!gtk_widget_compute_bounds(GTK_WIDGET(close_btn), GTK_WIDGET(dlg), &close_bounds)) {
+        fprintf(stderr, "SCAN QR E2E FAIL (%s): could not compute Close button bounds\n", label);
+        return false;
+    }
+    if (close_bounds.size.width <= 0.0f || close_bounds.size.height <= 0.0f
+        || close_bounds.origin.x < -0.5f || close_bounds.origin.y < -0.5f
+        || close_bounds.origin.x + close_bounds.size.width > (float)dlg_w + 1.0f
+        || close_bounds.origin.y + close_bounds.size.height > (float)dlg_h + 1.0f) {
+        fprintf(
+            stderr,
+            "SCAN QR E2E FAIL (%s): Close button out of dialog bounds x=%.1f y=%.1f w=%.1f h=%.1f dialog=%dx%d\n",
+            label,
+            close_bounds.origin.x, close_bounds.origin.y,
+            close_bounds.size.width, close_bounds.size.height,
+            dlg_w, dlg_h
+        );
+        return false;
+    }
+
+    if (expect_qr_area) {
+        GtkWidget *area = find_first_widget_of_type(GTK_WIDGET(dlg), GTK_TYPE_DRAWING_AREA);
+        if (area == NULL || !gtk_widget_get_visible(area)) {
+            fprintf(stderr, "SCAN QR E2E FAIL (%s): QR GtkDrawingArea missing or hidden\n", label);
+            return false;
+        }
+        graphene_rect_t area_bounds;
+        if (!gtk_widget_compute_bounds(area, GTK_WIDGET(dlg), &area_bounds)
+            || area_bounds.size.width < 120.0f || area_bounds.size.height < 120.0f
+            || area_bounds.size.width > 360.0f || area_bounds.size.height > 360.0f
+            || area_bounds.origin.x + area_bounds.size.width > (float)dlg_w + 1.0f
+            || area_bounds.origin.y + area_bounds.size.height > (float)dlg_h + 1.0f) {
+            fprintf(stderr, "SCAN QR E2E FAIL (%s): QR GtkDrawingArea bounds invalid\n", label);
+            return false;
+        }
+    }
+
+    if (expect_no_raw_json) {
+        /* Walk labels inside the scrolled window and reject raw QR JSON/SVG dumps */
+        GtkWidget *sc = find_first_widget_of_type(GTK_WIDGET(dlg), GTK_TYPE_SCROLLED_WINDOW);
+        GtkWidget *lbl_w = sc != NULL ? find_first_widget_of_type(sc, GTK_TYPE_LABEL) : NULL;
+        if (lbl_w == NULL) {
+            fprintf(stderr, "SCAN QR E2E FAIL (%s): ScanView output label must be inside a GtkScrolledWindow\n", label);
+            return false;
+        }
+        const char *txt = gtk_label_get_text(GTK_LABEL(lbl_w));
+        if (txt == NULL || txt[0] == '\0') {
+            fprintf(stderr, "SCAN QR E2E FAIL (%s): ScanView output label is empty\n", label);
+            return false;
+        }
+        if (strstr(txt, "\"modules\"") != NULL || strstr(txt, "<svg") != NULL) {
+            fprintf(stderr, "SCAN QR E2E FAIL (%s): ScanView dumped raw QR JSON/SVG into label\n", label);
+            return false;
+        }
+        if (gtk_label_get_wrap_mode(GTK_LABEL(lbl_w)) != PANGO_WRAP_WORD_CHAR) {
+            fprintf(stderr, "SCAN QR E2E FAIL (%s): ScanView output label must use PANGO_WRAP_WORD_CHAR\n", label);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static int run_scan_qr_e2e(BrulionAppState *app) {
+    int rc = 0;
+
+#define SQ_CHECK(cond, msg)                                                                  \
+    do {                                                                                     \
+        if (!(cond)) {                                                                       \
+            fprintf(stderr, "SCAN QR E2E FAIL [%s:%d]: %s\n", __FILE__, __LINE__, (msg));    \
+            rc = 1;                                                                          \
+            goto sq_done;                                                                    \
+        }                                                                                    \
+    } while (0)
+
+    const char *long_url =
+        "https://example.org/notes/very_long_unbroken_path_segment_with_zero_spaces_"
+        "0123456789abcdef_0123456789abcdef_0123456789abcdef_0123456789abcdef/index.md";
+    char oversized[360];
+    memset(oversized, 'x', sizeof(oversized) - 1u);
+    oversized[sizeof(oversized) - 1u] = '\0';
+
+    /* 1. Nocny 2 (dark theme): UTF-8 Polish note link */
+    brulion_shell_apply_theme(app, true);
+    brulion_shell_open_aux_view(app, "ScanView");
+    pump_events();
+    SQ_CHECK(app->active_aux_dialog != NULL, "ScanView dialog did not open");
+    SQ_CHECK(!gtk_widget_has_css_class(GTK_WIDGET(app->active_aux_dialog), "papier2"),
+             "Nocny 2 ScanView must not have papier2 CSS class");
+
+    GtkWidget *entry_w = find_first_widget_of_type(GTK_WIDGET(app->active_aux_dialog), GTK_TYPE_ENTRY);
+    GtkButton *enc_btn = find_button_by_label(GTK_WIDGET(app->active_aux_dialog), "Encode QR (qr.encode)");
+    GtkButton *close_btn = find_button_by_label(GTK_WIDGET(app->active_aux_dialog), "Close");
+    SQ_CHECK(entry_w != NULL && enc_btn != NULL && close_btn != NULL, "ScanView controls missing");
+    SQ_CHECK(strcmp(gtk_editable_get_text(GTK_EDITABLE(entry_w)), "brulion://note/Żółć.md") == 0,
+             "ScanView default entry should be brulion://note/Żółć.md");
+
+    g_signal_emit_by_name(enc_btn, "clicked");
+    SQ_CHECK(
+        scan_check_bounds(app->active_aux_dialog, close_btn, "dark-polish", true, true),
+        "ScanView overflowed or hid Close/QR on dark-theme Polish payload"
+    );
+    GtkWidget *sc_dark = find_first_widget_of_type(GTK_WIDGET(app->active_aux_dialog), GTK_TYPE_SCROLLED_WINDOW);
+    GtkWidget *lbl_dark = sc_dark != NULL ? find_first_widget_of_type(sc_dark, GTK_TYPE_LABEL) : NULL;
+    SQ_CHECK(lbl_dark != NULL
+                 && strstr(gtk_label_get_text(GTK_LABEL(lbl_dark)), "QR v") != NULL
+                 && strstr(gtk_label_get_text(GTK_LABEL(lbl_dark)), "brulion://note/Żółć.md") != NULL,
+             "ScanView summary missing encoded Polish payload metadata");
+
+    /* 2. Long unbroken URL without spaces */
+    gtk_editable_set_text(GTK_EDITABLE(entry_w), long_url);
+    g_signal_emit_by_name(enc_btn, "clicked");
+    SQ_CHECK(
+        scan_check_bounds(app->active_aux_dialog, close_btn, "dark-long-url", true, true),
+        "ScanView overflowed or hid Close/QR on long unbroken URL"
+    );
+    SQ_CHECK(strstr(gtk_label_get_text(GTK_LABEL(lbl_dark)), "QR v") != NULL
+                 && strstr(gtk_label_get_text(GTK_LABEL(lbl_dark)), long_url) != NULL,
+             "ScanView summary missing long unbroken URL metadata");
+
+    /* 3. Oversized unbroken payload (> 271 bytes) -> honest error, still bounded */
+    gtk_editable_set_text(GTK_EDITABLE(entry_w), oversized);
+    g_signal_emit_by_name(enc_btn, "clicked");
+    SQ_CHECK(
+        scan_check_bounds(app->active_aux_dialog, close_btn, "dark-oversized", true, true),
+        "ScanView overflowed or hid Close on oversized payload error"
+    );
+    SQ_CHECK(strstr(gtk_label_get_text(GTK_LABEL(lbl_dark)), "QR v") == NULL,
+             "ScanView must clear stale QR success summary on oversized payload error");
+
+    /* 4. Escape closes ScanView cleanly */
+    SQ_CHECK(send_palette_key(app->active_aux_dialog, GDK_KEY_Escape),
+             "Escape key must be handled by ScanView capture key controller");
+    SQ_CHECK(app->active_aux_dialog == NULL, "Escape must destroy ScanView dialog");
+
+    /* 5. Papier 2 (light theme): UTF-8 Polish note link + Close button closes cleanly */
+    brulion_shell_apply_theme(app, false);
+    brulion_shell_open_aux_view(app, "ScanView");
+    pump_events();
+    SQ_CHECK(app->active_aux_dialog != NULL, "Papier 2 ScanView dialog did not open");
+    SQ_CHECK(gtk_widget_has_css_class(GTK_WIDGET(app->active_aux_dialog), "papier2"),
+             "Papier 2 ScanView must have papier2 CSS class");
+
+    entry_w = find_first_widget_of_type(GTK_WIDGET(app->active_aux_dialog), GTK_TYPE_ENTRY);
+    enc_btn = find_button_by_label(GTK_WIDGET(app->active_aux_dialog), "Encode QR (qr.encode)");
+    close_btn = find_button_by_label(GTK_WIDGET(app->active_aux_dialog), "Close");
+    SQ_CHECK(entry_w != NULL && enc_btn != NULL && close_btn != NULL, "Papier 2 ScanView controls missing");
+
+    g_signal_emit_by_name(enc_btn, "clicked");
+    SQ_CHECK(
+        scan_check_bounds(app->active_aux_dialog, close_btn, "light-polish", true, true),
+        "ScanView overflowed or hid Close/QR on light-theme Polish payload"
+    );
+
+    g_signal_emit_by_name(close_btn, "clicked");
+    pump_events();
+    SQ_CHECK(app->active_aux_dialog == NULL, "Close button must destroy ScanView dialog");
+
+    printf("PASS: test_gtk4_gui_e2e ScanView QR (bounded <=700px, Close visible, QR area, long URL, oversized error, Escape/Close, Nocny 2 & Papier 2)\n");
+
+#undef SQ_CHECK
+
+sq_done:
+    brulion_shell_close_aux_view(app);
+    brulion_shell_apply_theme(app, true);
+    pump_events();
+    return rc;
+}
+
 static void on_e2e_activate(GtkApplication *gtk_app, gpointer user_data) {
     BrulionAppState *app = (BrulionAppState *)user_data;
 
@@ -1841,6 +2061,9 @@ static void on_e2e_activate(GtkApplication *gtk_app, gpointer user_data) {
 
     /* 7. Command palette (Ctrl+K) */
     E2E_CHECK(run_command_palette_e2e(ADW_APPLICATION(gtk_app), app) == 0, "command palette E2E failed");
+
+    /* 7b. Scan & QR (ScanView) bounded dialog & visual QR rendering */
+    E2E_CHECK(run_scan_qr_e2e(app) == 0, "ScanView QR E2E failed");
 
     /* 8. Vim mode + live vim.feed bar writeback (Polish UTF-8, dirty tracking, cursor, escapes, large buffer) */
     const char *vim_initial = "Pierwsza linia żółć\nDruga linia ąćęłńóśźż\nTrzecia linia";

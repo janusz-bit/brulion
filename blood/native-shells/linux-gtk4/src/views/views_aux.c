@@ -18,10 +18,20 @@ typedef struct StartCtx {
     GtkLabel *status_lbl;
 } StartCtx;
 
+#define BRULION_QR_MIN_SIZE 21u
+#define BRULION_QR_MAX_SIZE 177u
+#define BRULION_QR_QUIET_ZONE 4u
+
 typedef struct ScanCtx {
     BrulionAppState *app;
     GtkEntry *qr_entry;
+    GtkDrawingArea *qr_area;
     GtkLabel *output_lbl;
+    uint8_t *qr_modules;
+    size_t qr_size;
+    uint64_t qr_version;
+    uint64_t qr_mask;
+    bool qr_valid;
 } ScanCtx;
 
 typedef struct BackupsCtx {
@@ -475,6 +485,190 @@ static void on_start_open_vault(GtkButton *btn, gpointer user_data) {
     g_free(trimmed);
 }
 
+static void scan_ctx_free(gpointer data) {
+    ScanCtx *ctx = (ScanCtx *)data;
+    if (ctx == NULL) {
+        return;
+    }
+    free(ctx->qr_modules);
+    g_free(ctx);
+}
+
+static bool parse_qr_matrix_json(
+    const char *json,
+    uint8_t **out_modules,
+    size_t *out_size,
+    uint64_t *out_version,
+    uint64_t *out_mask
+) {
+    if (json == NULL || out_modules == NULL || out_size == NULL
+        || out_version == NULL || out_mask == NULL) {
+        return false;
+    }
+    *out_modules = NULL;
+    *out_size = 0u;
+    *out_version = 0u;
+    *out_mask = 0u;
+
+    BrulionJsonValue *root = brulion_json_parse(json);
+    if (root == NULL || root->kind != BRULION_JSON_OBJECT) {
+        brulion_json_free(root);
+        return false;
+    }
+
+    const BrulionJsonValue *size_val = brulion_json_get(root, "size");
+    const BrulionJsonValue *mods_val = brulion_json_get(root, "modules");
+    if (size_val == NULL || size_val->kind != BRULION_JSON_NUMBER
+        || !isfinite(size_val->u.num_val) || size_val->u.num_val < (double)BRULION_QR_MIN_SIZE
+        || size_val->u.num_val > (double)BRULION_QR_MAX_SIZE
+        || floor(size_val->u.num_val) != size_val->u.num_val
+        || mods_val == NULL || mods_val->kind != BRULION_JSON_ARRAY) {
+        brulion_json_free(root);
+        return false;
+    }
+
+    size_t sz = (size_t)size_val->u.num_val;
+    if ((sz - 17u) % 4u != 0u) {
+        brulion_json_free(root);
+        return false;
+    }
+    size_t total = sz * sz;
+    if (mods_val->u.arr.len != total) {
+        brulion_json_free(root);
+        return false;
+    }
+
+    uint8_t *mods = (uint8_t *)malloc(total);
+    if (mods == NULL) {
+        brulion_json_free(root);
+        return false;
+    }
+    for (size_t i = 0u; i < total; ++i) {
+        const BrulionJsonValue *cell = mods_val->u.arr.items[i];
+        if (cell == NULL || cell->kind != BRULION_JSON_BOOL) {
+            free(mods);
+            brulion_json_free(root);
+            return false;
+        }
+        mods[i] = cell->u.bool_val ? 1u : 0u;
+    }
+
+    uint64_t ver = (uint64_t)((sz - 17u) / 4u);
+    const BrulionJsonValue *ver_val = brulion_json_get(root, "version");
+    if (ver_val != NULL && ver_val->kind == BRULION_JSON_NUMBER
+        && isfinite(ver_val->u.num_val) && ver_val->u.num_val >= 1.0 && ver_val->u.num_val <= 40.0
+        && floor(ver_val->u.num_val) == ver_val->u.num_val) {
+        ver = (uint64_t)ver_val->u.num_val;
+    }
+
+    uint64_t mask = 0u;
+    const BrulionJsonValue *mask_val = brulion_json_get(root, "mask");
+    if (mask_val != NULL && mask_val->kind == BRULION_JSON_NUMBER
+        && isfinite(mask_val->u.num_val) && mask_val->u.num_val >= 0.0 && mask_val->u.num_val <= 7.0
+        && floor(mask_val->u.num_val) == mask_val->u.num_val) {
+        mask = (uint64_t)mask_val->u.num_val;
+    }
+
+    brulion_json_free(root);
+    *out_modules = mods;
+    *out_size = sz;
+    *out_version = ver;
+    *out_mask = mask;
+    return true;
+}
+
+static void scan_qr_draw_render(
+    GtkDrawingArea *area,
+    cairo_t *cr,
+    int width,
+    int height,
+    gpointer user_data
+) {
+    (void)area;
+    const ScanCtx *ctx = (const ScanCtx *)user_data;
+    if (ctx == NULL || cr == NULL || width <= 0 || height <= 0) {
+        return;
+    }
+
+    bool dark_theme = ctx->app != NULL && ctx->app->ctrl.dark_theme;
+    if (dark_theme) {
+        cairo_set_source_rgb(cr, 0.08, 0.08, 0.09);
+    } else {
+        cairo_set_source_rgb(cr, 0.94, 0.95, 0.96);
+    }
+    cairo_paint(cr);
+
+    if (!ctx->qr_valid || ctx->qr_modules == NULL || ctx->qr_size < BRULION_QR_MIN_SIZE) {
+        if (dark_theme) {
+            cairo_set_source_rgb(cr, 0.23, 0.23, 0.26);
+        } else {
+            cairo_set_source_rgb(cr, 0.72, 0.75, 0.80);
+        }
+        cairo_set_line_width(cr, 1.5);
+        cairo_rectangle(cr, 18.0, 18.0, (double)width - 36.0, (double)height - 36.0);
+        cairo_stroke(cr);
+        return;
+    }
+
+    size_t total_modules = ctx->qr_size + 2u * BRULION_QR_QUIET_ZONE;
+    double min_dim = (double)(width < height ? width : height);
+    double cell = floor(min_dim / (double)total_modules);
+    if (cell < 1.0) {
+        cell = min_dim / (double)total_modules;
+    }
+    double side = cell * (double)total_modules;
+    double ox = floor(((double)width - side) * 0.5);
+    double oy = floor(((double)height - side) * 0.5);
+
+    cairo_set_antialias(cr, CAIRO_ANTIALIAS_NONE);
+    /* Always render a high-contrast white quiet zone and black modules for scannability. */
+    cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+    cairo_rectangle(cr, ox, oy, side, side);
+    cairo_fill(cr);
+
+    cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
+    for (size_t y = 0u; y < ctx->qr_size; ++y) {
+        size_t x = 0u;
+        while (x < ctx->qr_size) {
+            if (ctx->qr_modules[y * ctx->qr_size + x] != 0u) {
+                size_t run = 1u;
+                while (x + run < ctx->qr_size
+                       && ctx->qr_modules[y * ctx->qr_size + x + run] != 0u) {
+                    run++;
+                }
+                cairo_rectangle(
+                    cr,
+                    ox + (double)(x + BRULION_QR_QUIET_ZONE) * cell,
+                    oy + (double)(y + BRULION_QR_QUIET_ZONE) * cell,
+                    (double)run * cell,
+                    cell
+                );
+                x += run;
+            } else {
+                x++;
+            }
+        }
+    }
+    cairo_fill(cr);
+}
+
+static gboolean on_scan_dialog_key_pressed(
+    GtkEventControllerKey *controller,
+    guint keyval,
+    guint keycode,
+    GdkModifierType state,
+    gpointer user_data
+) {
+    (void)controller;
+    (void)keycode;
+    (void)state;
+    if (keyval == GDK_KEY_Escape) {
+        gtk_window_destroy(GTK_WINDOW(user_data));
+        return TRUE;
+    }
+    return FALSE;
+}
+
 static void on_scan_encode_qr(GtkButton *btn, gpointer user_data) {
     (void)btn;
     ScanCtx *ctx = (ScanCtx *)user_data;
@@ -486,20 +680,95 @@ static void on_scan_encode_qr(GtkButton *btn, gpointer user_data) {
     if (esc == NULL) {
         return;
     }
+    free(ctx->qr_modules);
+    ctx->qr_modules = NULL;
+    ctx->qr_size = 0u;
+    ctx->qr_version = 0u;
+    ctx->qr_mask = 0u;
+    ctx->qr_valid = false;
+
     size_t cap = strlen(esc) + 48u;
     char *payload = (char *)malloc(cap);
     if (payload != NULL) {
         (void)snprintf(payload, cap, "{\"text\":\"%s\"}", esc);
         BrulionRpcResult res;
         uint32_t st = brulion_gtk_controller_rpc(&ctx->app->ctrl, "qr.encode", payload, &res);
-        gtk_label_set_text(
-            ctx->output_lbl,
-            (st == BRULION_BLOOD_STATUS_OK || st == BRULION_BLOOD_STATUS_RPC_ERROR) && res.json != NULL
-                ? res.json
-                : "qr.encode unavailable"
-        );
+        if (st == BRULION_BLOOD_STATUS_OK && !res.is_rpc_error && res.json != NULL) {
+            uint8_t *mods = NULL;
+            size_t sz = 0u;
+            uint64_t ver = 0u;
+            uint64_t mask = 0u;
+            if (parse_qr_matrix_json(res.json, &mods, &sz, &ver, &mask)) {
+                ctx->qr_modules = mods;
+                ctx->qr_size = sz;
+                ctx->qr_version = ver;
+                ctx->qr_mask = mask;
+                ctx->qr_valid = true;
+
+                char *summary = g_strdup_printf(
+                    "QR v%" PRIu64 " · %zu×%zu modules · mask %" PRIu64 " · %zu B\n\nPayload:\n%s",
+                    ver,
+                    sz,
+                    sz,
+                    mask,
+                    strlen(text),
+                    text
+                );
+                gtk_label_set_text(ctx->output_lbl, summary);
+                if (ctx->qr_area != NULL) {
+                    char a11y_desc[192];
+                    (void)snprintf(
+                        a11y_desc,
+                        sizeof(a11y_desc),
+                        "QR code version %" PRIu64 ", %zu by %zu modules, %zu bytes",
+                        ver,
+                        sz,
+                        sz,
+                        strlen(text)
+                    );
+                    brulion_shell_set_a11y(GTK_WIDGET(ctx->qr_area), "Encoded QR code", a11y_desc);
+                }
+                g_free(summary);
+            } else {
+                gtk_label_set_text(
+                    ctx->output_lbl,
+                    "Could not parse QR matrix returned by qr.encode."
+                );
+                if (ctx->qr_area != NULL) {
+                    brulion_shell_set_a11y(
+                        GTK_WIDGET(ctx->qr_area),
+                        "QR code preview",
+                        "No valid QR matrix available"
+                    );
+                }
+            }
+        } else if ((st == BRULION_BLOOD_STATUS_OK || st == BRULION_BLOOD_STATUS_RPC_ERROR)
+                   && res.json != NULL) {
+            char *err_msg = brulion_view_extract_rpc_error(res.json);
+            gtk_label_set_text(ctx->output_lbl, err_msg);
+            g_free(err_msg);
+            if (ctx->qr_area != NULL) {
+                brulion_shell_set_a11y(
+                    GTK_WIDGET(ctx->qr_area),
+                    "QR code preview",
+                    "QR encoding failed"
+                );
+            }
+        } else {
+            gtk_label_set_text(ctx->output_lbl, "qr.encode unavailable");
+            if (ctx->qr_area != NULL) {
+                brulion_shell_set_a11y(
+                    GTK_WIDGET(ctx->qr_area),
+                    "QR code preview",
+                    "QR encoding unavailable"
+                );
+            }
+        }
         brulion_rpc_result_free(&res);
         free(payload);
+    }
+    if (ctx->qr_area != NULL) {
+        gtk_widget_queue_draw(GTK_WIDGET(ctx->qr_area));
     }
     free(esc);
 }
@@ -576,7 +845,15 @@ GtkWindow *brulion_views_create_aux_dialog(BrulionAppState *app, const char *aux
     GtkWindow *win = GTK_WINDOW(gtk_window_new());
     gtk_window_set_title(win, brulion_gtk_aux_view_label(spec, app->ctrl.locale));
     gtk_window_set_transient_for(win, GTK_WINDOW(app->window));
-    gtk_window_set_default_size(win, strcmp(aux_id, "DrawingBoard") == 0 ? 640 : 520, 440);
+    int default_w = 520;
+    int default_h = 440;
+    if (strcmp(aux_id, "ScanView") == 0) {
+        default_w = 660;
+        default_h = 480;
+    } else if (strcmp(aux_id, "DrawingBoard") == 0) {
+        default_w = 640;
+    }
+    gtk_window_set_default_size(win, default_w, default_h);
     gtk_widget_add_css_class(GTK_WIDGET(win), "brulion-window");
     if (!app->ctrl.dark_theme) {
         gtk_widget_add_css_class(GTK_WIDGET(win), "papier2");
@@ -682,14 +959,60 @@ GtkWindow *brulion_views_create_aux_dialog(BrulionAppState *app, const char *aux
             )
         );
         ctx->qr_entry = GTK_ENTRY(gtk_entry_new());
+        gtk_editable_set_width_chars(GTK_EDITABLE(ctx->qr_entry), 40);
+        gtk_widget_set_hexpand(GTK_WIDGET(ctx->qr_entry), TRUE);
         gtk_editable_set_text(GTK_EDITABLE(ctx->qr_entry), "brulion://note/Żółć.md");
         gtk_box_append(GTK_BOX(root), GTK_WIDGET(ctx->qr_entry));
         GtkWidget *enc_btn = gtk_button_new_with_label("Encode QR (qr.encode)");
         gtk_widget_add_css_class(enc_btn, "brulion-accent-button");
         g_signal_connect(enc_btn, "clicked", G_CALLBACK(on_scan_encode_qr), ctx);
         gtk_box_append(GTK_BOX(root), enc_btn);
-        gtk_box_append(GTK_BOX(root), brulion_view_make_output_card("Ready to encode QR payload.", &ctx->output_lbl));
-        g_object_set_data_full(G_OBJECT(win), "brulion-aux-ctx", ctx, g_free);
+
+        GtkWidget *content_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+        gtk_widget_set_hexpand(content_row, TRUE);
+        gtk_widget_set_vexpand(content_row, TRUE);
+
+        ctx->qr_area = GTK_DRAWING_AREA(gtk_drawing_area_new());
+        gtk_widget_add_css_class(GTK_WIDGET(ctx->qr_area), "brulion-canvas-surface");
+        gtk_widget_set_hexpand(GTK_WIDGET(ctx->qr_area), FALSE);
+        gtk_widget_set_vexpand(GTK_WIDGET(ctx->qr_area), FALSE);
+        gtk_widget_set_halign(GTK_WIDGET(ctx->qr_area), GTK_ALIGN_CENTER);
+        gtk_widget_set_valign(GTK_WIDGET(ctx->qr_area), GTK_ALIGN_CENTER);
+        gtk_drawing_area_set_content_width(ctx->qr_area, 196);
+        gtk_drawing_area_set_content_height(ctx->qr_area, 196);
+        gtk_drawing_area_set_draw_func(ctx->qr_area, scan_qr_draw_render, ctx, NULL);
+        brulion_shell_set_a11y(
+            GTK_WIDGET(ctx->qr_area),
+            "QR code preview",
+            "Click Encode QR to render a QR matrix from Blood qr.encode"
+        );
+        gtk_box_append(GTK_BOX(content_row), GTK_WIDGET(ctx->qr_area));
+
+        GtkWidget *sc = gtk_scrolled_window_new();
+        gtk_scrolled_window_set_policy(
+            GTK_SCROLLED_WINDOW(sc),
+            GTK_POLICY_NEVER,
+            GTK_POLICY_AUTOMATIC
+        );
+        gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(sc), FALSE);
+        gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sc), FALSE);
+        gtk_scrolled_window_set_min_content_width(GTK_SCROLLED_WINDOW(sc), 220);
+        gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sc), 120);
+        gtk_widget_set_hexpand(sc, TRUE);
+        gtk_widget_set_vexpand(sc, TRUE);
+        gtk_scrolled_window_set_child(
+            GTK_SCROLLED_WINDOW(sc),
+            brulion_view_make_output_card("Ready to encode QR payload.", &ctx->output_lbl)
+        );
+        gtk_box_append(GTK_BOX(content_row), sc);
+        gtk_box_append(GTK_BOX(root), content_row);
+
+        GtkEventController *key_ctrl = gtk_event_controller_key_new();
+        gtk_event_controller_set_propagation_phase(key_ctrl, GTK_PHASE_CAPTURE);
+        g_signal_connect(key_ctrl, "key-pressed", G_CALLBACK(on_scan_dialog_key_pressed), win);
+        gtk_widget_add_controller(GTK_WIDGET(win), key_ctrl);
+
+        g_object_set_data_full(G_OBJECT(win), "brulion-aux-ctx", ctx, scan_ctx_free);
     } else if (strcmp(aux_id, "BackupsView") == 0) {
         BackupsCtx *ctx = g_new0(BackupsCtx, 1);
         ctx->app = app;
