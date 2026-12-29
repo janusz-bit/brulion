@@ -126,6 +126,8 @@ on:
       - scripts/export-i18n-contracts.mjs
       - rust/crates/brulion-platform-ffi/src/lib.rs
       - blood/packages/brulion_host/registry.blood
+      - scripts/bench-linux-webview.mjs
+      - docs/LINUX-WEBVIEW-EVALUATION.md
       - TODO.md
       - .github/workflows/**
   pull_request:
@@ -213,6 +215,8 @@ on:
       - scripts/export-i18n-contracts.mjs
       - rust/crates/brulion-platform-ffi/src/lib.rs
       - blood/packages/brulion_host/registry.blood
+      - scripts/bench-linux-webview.mjs
+      - docs/LINUX-WEBVIEW-EVALUATION.md
       - TODO.md
       - .github/workflows/**
   workflow_dispatch:
@@ -282,5 +286,5 @@ jobs:
 
           - name: app-control scenes, labels and picture comparison (node --test)
             run: |
-              node --check scripts/app-control-scenes.mjs scripts/desktop-test-partition.mjs scripts/windows-startup-soak.mjs tests/desktop/lib/scenes.mjs tests/desktop/lib/png.mjs tests/web/flow-runner.mjs tests/web/lib/flow-fixtures.mjs tests/web/lib/flow-spec.mjs tests/web/lib/flow-gates.mjs tests/web/lib/flow-runner.mjs
-              node --test tests/scripts/tst_app_control_scenes.mjs tests/scripts/tst_desktop_test_workers.mjs tests/scripts/tst_windows_startup_soak.mjs tests/scripts/tst_flow_fixtures.mjs tests/scripts/tst_flow_runner.mjs
+              node --check scripts/app-control-scenes.mjs scripts/desktop-test-partition.mjs scripts/windows-startup-soak.mjs scripts/bench-linux-webview.mjs tests/desktop/lib/scenes.mjs tests/desktop/lib/png.mjs tests/web/flow-runner.mjs tests/web/lib/flow-fixtures.mjs tests/web/lib/flow-spec.mjs tests/web/lib/flow-gates.mjs tests/web/lib/flow-runner.mjs
+              node --test tests/scripts/tst_app_control_scenes.mjs tests/scripts/tst_desktop_test_workers.mjs tests/scripts/tst_windows_startup_soak.mjs tests/scripts/tst_bench_linux_webview.mjs tests/scripts/tst_flow_fixtures.mjs tests/scripts/tst_flow_runner.mjs
