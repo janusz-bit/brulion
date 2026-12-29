@@ -638,12 +638,6 @@ Reproduced live against the published `v0.58.0` release artifacts (`brulion-nati
   - **Acceptance criteria:** All rail, header, and settings icons bundle their own symbolic SVGs (or resolve strictly from verified icon names) with zero missing-icon placeholders on both GNOME/Adwaita and KDE/Breeze.
   - **Test plan:** Unit/GUI test checking `gtk_icon_theme_has_icon` for every destination, aux view, settings section, and header button against the app's bundled icon search path.
 
-- [ ] **P2: Android APK / `MainActivity` — missing launcher icon, `OpenDocument` picker validates without importing bytes, and emptying vault re-seeds sample notes**
-  - **Scope:** `mobile/androidApp/src/main/AndroidManifest.xml:7-11`, `mobile/androidApp/src/main/kotlin/io/github/januszbit/brulion/mobile/app/MainActivity.kt:80-110`.
-  - **Problem:** `aapt2 dump badging` reports `icon=''` (no `android:icon` / mipmap resources); `handlePickedDocument` only sets a `"Validated ..."` status message without copying the selected document stream into `vaultDir`; `if (eng.listPages().isEmpty()) eng.seedSampleNotebook()` recreates sample notes whenever a user deletes their last note and restarts.
-  - **Acceptance criteria:** APK defines `android:icon`/`android:roundIcon` using Brulion's icon; `handlePickedDocument` copies validated document streams into the vault path atomically; sample seeding runs only once on fresh install (tracked in `SharedPreferences`).
-  - **Test plan:** `aapt2 dump badging` asserts non-empty `icon`; unit tests for `handlePickedDocument` import helper and one-time seed preference flag.
-
 - [ ] **P3: Android/Mobile — Tablet rail clips Polish labels (`Ws...`, `Tagi`), `Settings -> Reminders` injects hardcoded demo reminder, and Blood core reports stale `v0.55.0` with raw debug strings**
   - **Scope:** `mobile/shared/src/commonMain/kotlin/io/github/januszbit/brulion/mobile/BrulionMobileApp.kt`, `BrulionSettingsViews.kt:150,175`, `BrulionMobileController.kt:991-996`, `blood/cabi/`.
   - **Problem:** At `1024×768` in Polish, `Wszystkie strony` clips to `Ws...` and `Tagi` clips at the bottom of the tablet rail; `Settings -> Reminders` button calls `reconcileSampleReminders()` with a hardcoded `"Spotkanie w Łodzi"` demo item; `libbrulion_blood` reports `v0.55.0` inside `v0.58.0`, and Polish UI surfaces developer strings (`FLAG_SECURE=true`, `keys=0`, `delegate_rust_ffi`).
