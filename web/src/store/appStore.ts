@@ -109,7 +109,9 @@ import {
   initWebRuntime,
   ioListCapabilities,
   ipcGetStatus,
+  ipcReportUiState,
   ipcSetEnabled,
+  type IpcLiveUiStatePayload,
   isAndroidTauri,
   isDesktopTauri,
   isTauriRuntime,
@@ -3005,6 +3007,75 @@ function quitIsOff(isAsking: boolean): void {
   if (isAsking) useUnsavedSources.getState().answer(false);
 }
 
+export function buildLiveUiStatePayload(state: AppState): IpcLiveUiStatePayload {
+  const win = typeof window !== 'undefined' ? window : undefined;
+  const width = win && Number.isFinite(win.innerWidth) ? Math.max(0, Math.round(win.innerWidth)) : 0;
+  const height =
+    win && Number.isFinite(win.innerHeight) ? Math.max(0, Math.round(win.innerHeight)) : 0;
+  const touch =
+    typeof win?.matchMedia === 'function'
+      ? win.matchMedia('(pointer: coarse)').matches
+      : typeof navigator !== 'undefined' && (navigator.maxTouchPoints ?? 0) > 0;
+  const narrow = width > 0 && width < 768;
+  const sidePanel = narrow
+    ? state.mobileInspectorOpen
+    : state.inspectorOpen || state.splitPageId !== null;
+  const date =
+    state.activeDestination === 'calendar'
+      ? state.selectedCalendarDate
+      : state.activeDestination === 'journal'
+        ? state.activePage?.id.startsWith('journal:')
+          ? state.activePage.id.slice('journal:'.length)
+          : state.todaySummary?.date || state.calendarToday
+        : '';
+  return {
+    destination: state.activeDestination,
+    pageId: state.activePage?.id ?? '',
+    pageTitle: state.activePage?.title ?? '',
+    focused: typeof document !== 'undefined' ? document.hasFocus() : true,
+    sidePanel,
+    width,
+    height,
+    touch,
+    date,
+    tag: state.activeDestination === 'tags' ? (state.activeTag ?? '') : '',
+    extensionId:
+      state.activeDestination === 'extension' ? (state.activeExtensionId ?? '') : '',
+    viewId:
+      state.activeDestination === 'extension' ? (state.activeExtensionViewId ?? '') : '',
+  };
+}
+
+function subscribeLiveUiStateReporting(): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let lastKey = '';
+  const push = () => {
+    const payload = buildLiveUiStatePayload(useAppStore.getState());
+    const key = JSON.stringify(payload);
+    if (key === lastKey) return;
+    lastKey = key;
+    void ipcReportUiState(payload);
+  };
+  push();
+  const unsubStore = useAppStore.subscribe(() => {
+    push();
+  });
+  const onWindowChange = () => push();
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', onWindowChange);
+    window.addEventListener('focus', onWindowChange);
+    window.addEventListener('blur', onWindowChange);
+  }
+  return () => {
+    unsubStore();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('resize', onWindowChange);
+      window.removeEventListener('focus', onWindowChange);
+      window.removeEventListener('blur', onWindowChange);
+    }
+  };
+}
+
 const subscribeQuit = () =>
   subscribeQuitRequested(flushActiveEditorBeforeQuit, mayQuit, quitIsOff);
 
@@ -5428,14 +5499,23 @@ export const useAppStore = create<AppState>((set, get) => ({
             break;
           }
           case 'toast': {
+            const actionCommandId = event.actionCommandId;
             get().pushToast({
               id: event.id,
               message: event.message,
               tone: event.tone,
               actionLabel: event.actionLabel,
-              onAction: event.actionCommandId
+              onAction: actionCommandId
                 ? () => {
-                    void get().runCommand(event.actionCommandId!);
+                    if (actionCommandId.startsWith('ext-cmd:')) {
+                      const rest = actionCommandId.slice('ext-cmd:'.length);
+                      const tab = rest.indexOf('\t');
+                      if (tab > 0 && tab < rest.length - 1) {
+                        void get().runExtensionCommand(rest.slice(0, tab), rest.slice(tab + 1));
+                        return;
+                      }
+                    }
+                    void get().runCommand(actionCommandId);
                   }
                 : undefined,
             });
@@ -5481,6 +5561,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       if (!boot.vaultPath) {
         const emptyCleanups: Array<() => void> = [subscribeSystemColorScheme()];
+        if (isTauriRuntime()) {
+          emptyCleanups.push(subscribeLiveUiStateReporting());
+        }
         if (isDesktopTauri(boot.platform)) {
           emptyCleanups.push(subscribeQuit());
         }
@@ -5558,6 +5641,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       const dayTicket = calendarPickGuard.begin();
 
       const nativeCleanups: Array<() => void> = [subscribeSystemColorScheme()];
+      if (isTauriRuntime()) {
+        nativeCleanups.push(subscribeLiveUiStateReporting());
+      }
       if (isDesktopTauri(boot.platform)) {
         nativeCleanups.push(subscribeQuit());
       }
@@ -9511,6 +9597,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
 
     if (isTauriRuntime()) {
+      await ipcReportUiState(buildLiveUiStatePayload(get()));
       // The app's VM runs every extension; what it answers is the answer, an error too.
       const res = await whileExtensionWorks(get, name, () =>
         extVmRunCommand({ extensionId, commandId, ...(page ? { page } : {}) }),

@@ -7576,12 +7576,22 @@ export async function ipcTakePendingActions(): Promise<IpcActionPayload[]> {
   }
 }
 
-export async function ipcReportUiState(state: {
+export interface IpcLiveUiStatePayload {
   destination: string;
   pageId: string;
   pageTitle: string;
   focused: boolean;
-}): Promise<void> {
+  sidePanel?: boolean;
+  width?: number;
+  height?: number;
+  touch?: boolean;
+  date?: string;
+  tag?: string;
+  extensionId?: string;
+  viewId?: string;
+}
+
+export async function ipcReportUiState(state: IpcLiveUiStatePayload): Promise<void> {
   if (!isTauriRuntime()) return;
   try {
     await invoke<void>('ipc_report_ui_state', { state });
