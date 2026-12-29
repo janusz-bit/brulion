@@ -603,6 +603,8 @@ export function startWebReminderWatcher(
     if (disposed || !currentState.notificationsEnabled) return;
     if (readNotificationPermission() !== 'granted') return;
     try {
+      const lockBefore = (await client.call('lock.status', {})) as { locked?: boolean } | null;
+      if (lockBefore?.locked) return;
       const now = new Date();
       const todayIso = formatLocalIsoDate(now);
       const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
@@ -614,6 +616,8 @@ export function startWebReminderWatcher(
         const key = `${item.id}@${item.date}T${item.time}`;
         if (firedIds.has(key)) continue;
         if (item.date === todayIso && item.time <= hhmm) {
+          const lockAtSend = (await client.call('lock.status', {})) as { locked?: boolean } | null;
+          if (lockAtSend?.locked) return;
           firedIds.add(key);
           await sendWebNotification({
             title: item.title,

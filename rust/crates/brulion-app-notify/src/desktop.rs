@@ -173,6 +173,78 @@ pub fn build_desktop_notification(
     d
 }
 
+/// Builds the redacted desktop notification payload shown while App Lock is engaged.
+///
+/// Replaces the title and body with generic localized placeholder text, omits note-opening and
+/// mutation actions (`"default"`, `"open"`, `"snooze"`, `"done"`), and preserves sound, urgency,
+/// and alarm residency hints so reminders and alarms still alert the user.
+pub fn build_redacted_desktop_notification(
+    notification: &ScheduledNotification,
+    capabilities: &[String],
+    title: &str,
+    body: &str,
+    replaces_id: u32,
+    sound: &SoundChoice,
+) -> DesktopNotification {
+    let mut d = DesktopNotification {
+        app_name: "Brulion".to_owned(),
+        replaces_id,
+        app_icon: desktop_app_id().to_owned(),
+        ..DesktopNotification::default()
+    };
+
+    let clean_title = brulion_qt::simplified(title);
+    d.summary = if clean_title.is_empty() {
+        "Brulion".to_owned()
+    } else {
+        clean_title
+    };
+
+    let has_cap = |cap: &str| capabilities.iter().any(|c| c == cap);
+    d.body = if has_cap("body-markup") {
+        brulion_qt::to_html_escaped(body).into_owned()
+    } else {
+        body.to_owned()
+    };
+
+    if has_cap("actions") {
+        d.actions = vec![
+            "ok".to_owned(),
+            tr!("brulion::notify::DesktopNotifier", "OK"),
+        ];
+    }
+
+    d.hints.insert(
+        "urgency".to_owned(),
+        HintValue::Byte(if notification.alarm { 2 } else { 1 }),
+    );
+    d.hints.insert(
+        "desktop-entry".to_owned(),
+        HintValue::String(desktop_app_id().to_owned()),
+    );
+    apply_desktop_sound_hints(
+        &mut d.hints,
+        &normalized_sound(sound.clone()),
+        if notification.alarm {
+            SoundKind::Alarm
+        } else {
+            SoundKind::Reminder
+        },
+    );
+    if notification.alarm {
+        d.hints.insert("resident".to_owned(), HintValue::Bool(true));
+        d.expire_timeout = 0; // never expires: an alarm waits for the user
+    } else {
+        d.expire_timeout = -1; // the server's default
+    }
+    d
+}
+
+/// Optional redaction callback evaluated right before dispatching a notification, alarm re-ring,
+/// or tray fallback. Returning `Some((title, body))` hides sensitive note content while App Lock
+/// is engaged; returning `None` shows the full notification.
+pub type DesktopRedactor = Box<dyn Fn(&ScheduledNotification) -> Option<(String, String)>>;
+
 /// Builds the sample notification of "Play sample": `choice` as `kind` sounds, no actions,
 /// transient, expiring after 5 seconds (replacing `replaces_id`).
 pub fn build_sound_preview(
@@ -302,6 +374,7 @@ pub struct DesktopNotifier {
     clock: Clock,
     activation_token: String,
     preview_id: u32,
+    redactor: Option<DesktopRedactor>,
 }
 
 impl fmt::Debug for DesktopNotifier {
@@ -333,6 +406,40 @@ impl DesktopNotifier {
             clock,
             activation_token: String::new(),
             preview_id: 0,
+            redactor: None,
+        }
+    }
+
+    /// Installs (or clears) a redaction callback evaluated before every notification dispatch,
+    /// alarm re-ring, tray fallback, and action callback.
+    pub fn set_redactor(&mut self, redactor: Option<DesktopRedactor>) {
+        self.redactor = redactor;
+    }
+
+    fn build_message(
+        &self,
+        notification: &ScheduledNotification,
+        capabilities: &[String],
+        replaces_id: u32,
+        sound: &SoundChoice,
+    ) -> DesktopNotification {
+        if let Some((title, body)) = self.redactor.as_ref().and_then(|f| f(notification)) {
+            build_redacted_desktop_notification(
+                notification,
+                capabilities,
+                &title,
+                &body,
+                replaces_id,
+                sound,
+            )
+        } else {
+            build_desktop_notification(
+                notification,
+                capabilities,
+                self.state.snooze_minutes(),
+                replaces_id,
+                sound,
+            )
         }
     }
 
@@ -415,19 +522,33 @@ impl DesktopNotifier {
         if let Some(bus) = self.bus.as_mut() {
             bus.close(id);
         }
+        let redacted = self
+            .redactor
+            .as_ref()
+            .and_then(|f| f(&notification))
+            .is_some();
         match action {
-            "snooze" => self.state.push_event(NotifierEvent::SnoozeRequested {
+            "snooze" if !redacted => self.state.push_event(NotifierEvent::SnoozeRequested {
                 notification: Box::new(notification),
                 minutes: self.state.snooze_minutes(),
             }),
-            "done" => self.state.push_event(NotifierEvent::DoneRequested {
+            "done" if !redacted => self.state.push_event(NotifierEvent::DoneRequested {
                 notification: Box::new(notification),
                 day: None,
             }),
-            "default" | "open" => self.state.push_event(NotifierEvent::Activated {
-                path: notification.path,
-                line: notification.line,
-            }),
+            "default" | "open" => {
+                if redacted {
+                    self.state.push_event(NotifierEvent::Activated {
+                        path: String::new(),
+                        line: 0,
+                    });
+                } else {
+                    self.state.push_event(NotifierEvent::Activated {
+                        path: notification.path,
+                        line: notification.line,
+                    });
+                }
+            }
             _ => {}
         }
     }
@@ -460,42 +581,41 @@ impl DesktopNotifier {
             .unwrap_or_default();
         let alarm_sound = self.state.sound(SoundKind::Alarm).clone();
         let silent = SoundChoice::new(SoundMode::Silent, "", "");
-        let snooze_minutes = self.state.snooze_minutes();
 
         let mut again: Vec<(u32, DesktopNotification)> = Vec::new();
-        for (&id, shown) in &mut self.shown {
+        let ids: Vec<u32> = self.shown.keys().copied().collect();
+        for id in ids {
+            let Some(shown) = self.shown.get(&id) else {
+                continue;
+            };
             let Some(ring_until) = shown.ring_until.as_ref() else {
                 continue;
             };
+            let expired = current.timestamp() >= ring_until.timestamp();
+            let notification = shown.notification.clone();
+            let was_looping = shown.looping;
             // A notification looping its own sound (Windows alarm toasts with a Looping.* sound)
             // is left alone while it rings and replaced by a silent one when the time is over;
             // any other is sent again (and once more if switched to a looping sound meanwhile).
-            if current.timestamp() >= ring_until.timestamp() {
-                shown.ring_until = None; // rang long enough: stays on screen, silently
-                if std::mem::take(&mut shown.looping) {
+            if expired {
+                if let Some(s) = self.shown.get_mut(&id) {
+                    s.ring_until = None; // rang long enough: stays on screen, silently
+                    s.looping = false;
+                }
+                if was_looping {
                     again.push((
                         id,
-                        build_desktop_notification(
-                            &shown.notification,
-                            &capabilities,
-                            snooze_minutes,
-                            id,
-                            &silent,
-                        ),
+                        self.build_message(&notification, &capabilities, id, &silent),
                     ));
                 }
                 continue;
             }
-            let loud = build_desktop_notification(
-                &shown.notification,
-                &capabilities,
-                snooze_minutes,
-                id,
-                &alarm_sound,
-            );
+            let loud = self.build_message(&notification, &capabilities, id, &alarm_sound);
             let loops = self.bus.as_ref().is_some_and(|b| b.rings_itself(&loud));
-            if !loops || !shown.looping {
-                shown.looping = loops;
+            if !loops || !was_looping {
+                if let Some(s) = self.shown.get_mut(&id) {
+                    s.looping = loops;
+                }
                 again.push((id, loud));
             }
         }
@@ -582,13 +702,7 @@ impl DesktopNotifier {
 
     fn fallback(&mut self, notification: &ScheduledNotification) {
         // No notification service (or it refused): the tray shows it as plain text.
-        let message = build_desktop_notification(
-            notification,
-            &[],
-            self.state.snooze_minutes(),
-            0,
-            &SoundChoice::default(),
-        );
+        let message = self.build_message(notification, &[], 0, &SoundChoice::default());
         self.state.push_event(NotifierEvent::TrayMessageRequested {
             title: message.summary,
             body: message.body,
@@ -633,13 +747,7 @@ impl NotificationSink for DesktopNotifier {
                 SoundKind::Reminder
             })
             .clone();
-        let message = build_desktop_notification(
-            notification,
-            &capabilities,
-            self.state.snooze_minutes(),
-            replaces,
-            &sound,
-        );
+        let message = self.build_message(notification, &capabilities, replaces, &sound);
         let looping = self.bus.as_ref().is_some_and(|b| b.rings_itself(&message));
         let ticket = self.allocate_ticket();
         let outcome = self

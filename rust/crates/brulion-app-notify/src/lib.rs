@@ -60,8 +60,8 @@ pub use androidpayload::{
 pub use dbus::{DBusNotificationBus, DBusTransport};
 pub use desktop::{
     BusEvent, DEFAULT_RING_INTERVAL_MS, DESKTOP_APP_ID, DesktopNotification, DesktopNotifier,
-    NotificationBus, NotifyOutcome, build_desktop_notification, build_sound_preview,
-    desktop_app_id,
+    DesktopRedactor, NotificationBus, NotifyOutcome, build_desktop_notification,
+    build_redacted_desktop_notification, build_sound_preview, desktop_app_id,
 };
 pub use notifier::{
     DEFAULT_SNOOZE_MINUTES, MAX_SNOOZE_MINUTES, MESSAGE_ID_PREFIX, MIN_SNOOZE_MINUTES, Notifier,

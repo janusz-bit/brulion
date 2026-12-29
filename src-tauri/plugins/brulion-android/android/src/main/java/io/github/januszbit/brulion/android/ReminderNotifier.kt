@@ -19,6 +19,63 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import java.util.Date
 
+/** Resolved notification title/text after applying App Lock redaction. */
+internal data class NotificationCopy(
+  val title: String,
+  val text: String,
+  val redacted: Boolean
+)
+
+/** Pure, JVM-unit-testable redaction logic keeping reminder details hidden while App Lock is active. */
+internal object ReminderRedaction {
+  fun isLocked(context: Context): Boolean = WidgetStore.snapshot(context).locked
+
+  fun resolve(
+    reminder: Reminder,
+    locked: Boolean,
+    missed: Boolean,
+    silencedAlarm: Boolean,
+    timeText: String,
+    defaultTitle: String,
+    missedLabel: String,
+    missedAlarmLabel: String,
+    lockedReminderText: String,
+    lockedAlarmText: String
+  ): NotificationCopy {
+    if (locked) {
+      return NotificationCopy(
+        title = "Brulion",
+        text = if (reminder.alarm) lockedAlarmText else lockedReminderText,
+        redacted = true
+      )
+    }
+    val title = reminder.title.ifBlank { defaultTitle }
+    val text =
+      when {
+        silencedAlarm -> missedAlarmLabel + (if (reminder.body.isBlank()) "" else " · " + reminder.body)
+        missed -> missedLabel + (if (reminder.body.isBlank()) "" else " · " + reminder.body)
+        else -> reminder.body.ifBlank { timeText }
+      }
+    return NotificationCopy(title = title, text = text, redacted = false)
+  }
+
+  fun alarmScreenCopy(
+    reminder: Reminder,
+    locked: Boolean,
+    defaultTitle: String,
+    lockedAlarmText: String
+  ): Pair<String, String> {
+    if (locked) {
+      return "Brulion" to lockedAlarmText
+    }
+    val title = reminder.title.ifBlank { defaultTitle }
+    val body = if (reminder.body.isNotBlank() && reminder.body != reminder.title) reminder.body else ""
+    return title to body
+  }
+
+  fun shouldAttachNoteExtras(locked: Boolean): Boolean = !locked
+}
+
 /** Builds and posts reminder notifications. */
 internal object ReminderNotifier {
   /** Regular reminders: heads-up, default sound. */
@@ -134,17 +191,22 @@ internal object ReminderNotifier {
     ensureChannels(context)
 
     val ringing = reminder.alarm && !missed
+    val locked = ReminderRedaction.isLocked(context)
     val strings = AppLanguage.localized(context)
     val time = DateFormat.getTimeFormat(context).format(Date(reminder.at))
-    val title = reminder.title.ifBlank { strings.getString(R.string.brulion_reminder_default_title) }
-    val details = reminder.body.ifBlank { time }
-    val text =
-      if (missed) {
-        strings.getString(R.string.brulion_missed, time) +
-          (if (reminder.body.isBlank()) "" else " · " + reminder.body)
-      } else {
-        details
-      }
+    val copy =
+      ReminderRedaction.resolve(
+        reminder = reminder,
+        locked = locked,
+        missed = missed,
+        silencedAlarm = false,
+        timeText = time,
+        defaultTitle = strings.getString(R.string.brulion_reminder_default_title),
+        missedLabel = strings.getString(R.string.brulion_missed, time),
+        missedAlarmLabel = strings.getString(R.string.brulion_missed_alarm, time),
+        lockedReminderText = strings.getString(R.string.brulion_reminder_locked),
+        lockedAlarmText = strings.getString(R.string.brulion_alarm_locked)
+      )
 
     val kind = if (ringing) SoundKind.ALARM else SoundKind.REMINDER
     val soundChannel = SoundStore(context).channel(kind)
@@ -152,9 +214,9 @@ internal object ReminderNotifier {
       NotificationCompat.Builder(context, soundChannel.id)
         .setSmallIcon(R.drawable.ic_stat_brulion)
         .setColor(ACCENT)
-        .setContentTitle(title)
-        .setContentText(text)
-        .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+        .setContentTitle(copy.title)
+        .setContentText(copy.text)
+        .setStyle(NotificationCompat.BigTextStyle().bigText(copy.text))
         .setWhen(reminder.at)
         .setShowWhen(true)
         .setCategory(if (ringing) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER)
@@ -175,7 +237,9 @@ internal object ReminderNotifier {
       val stopAt = RingTimeout.arm(context, reminder)
       builder
         .setOngoing(true)
-        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .setVisibility(
+          if (copy.redacted) NotificationCompat.VISIBILITY_PRIVATE else NotificationCompat.VISIBILITY_PUBLIC
+        )
         .setTimeoutAfter(RingTimeout.durationMs(reminder.ringMinutes) + RING_CAP_SLACK_MS)
       // Swiped away (allowed on Android 14+ while unlocked): like "OK", drops the ring timeout.
       dismiss?.let { builder.setDeleteIntent(it) }
@@ -232,21 +296,31 @@ internal object ReminderNotifier {
     if (!canPost(context)) return
     ensureChannels(context)
 
+    val locked = ReminderRedaction.isLocked(context)
     val strings = AppLanguage.localized(context)
     val time = DateFormat.getTimeFormat(context).format(Date(reminder.at))
-    val title = reminder.title.ifBlank { strings.getString(R.string.brulion_reminder_default_title) }
-    val text =
-      strings.getString(R.string.brulion_missed_alarm, time) +
-        (if (reminder.body.isBlank()) "" else " · " + reminder.body)
+    val copy =
+      ReminderRedaction.resolve(
+        reminder = reminder,
+        locked = locked,
+        missed = false,
+        silencedAlarm = true,
+        timeText = time,
+        defaultTitle = strings.getString(R.string.brulion_reminder_default_title),
+        missedLabel = strings.getString(R.string.brulion_missed, time),
+        missedAlarmLabel = strings.getString(R.string.brulion_missed_alarm, time),
+        lockedReminderText = strings.getString(R.string.brulion_reminder_locked),
+        lockedAlarmText = strings.getString(R.string.brulion_alarm_locked)
+      )
 
     // Before Android 8 no sound or vibration is set, so it is silent there too.
     val builder =
       NotificationCompat.Builder(context, CHANNEL_MISSED_ALARMS)
         .setSmallIcon(R.drawable.ic_stat_brulion)
         .setColor(ACCENT)
-        .setContentTitle(title)
-        .setContentText(text)
-        .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+        .setContentTitle(copy.title)
+        .setContentText(copy.text)
+        .setStyle(NotificationCompat.BigTextStyle().bigText(copy.text))
         .setWhen(reminder.at)
         .setShowWhen(true)
         .setCategory(NotificationCompat.CATEGORY_REMINDER)
@@ -289,8 +363,10 @@ internal object ReminderNotifier {
   fun launchIntent(context: Context, reminder: Reminder): Intent? {
     val intent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-    intent.putExtra(Extras.PATH, reminder.path)
-    intent.putExtra(Extras.LINE, reminder.line)
+    if (ReminderRedaction.shouldAttachNoteExtras(ReminderRedaction.isLocked(context))) {
+      intent.putExtra(Extras.PATH, reminder.path)
+      intent.putExtra(Extras.LINE, reminder.line)
+    }
     intent.putExtra(Extras.NOTIFICATION_ID, reminder.id)
     return intent
   }
