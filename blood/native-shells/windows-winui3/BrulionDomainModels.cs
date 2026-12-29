@@ -285,6 +285,68 @@ public sealed record BrulionBaseResultModel(
         : $"{ViewName} ({ViewType}) · {TotalMatched} rows";
 }
 
+/// <summary>Editable row model for the interactive WinUI 3 Bases table.</summary>
+public sealed record BrulionBaseEditableRowModel(
+    string Path,
+    string Title,
+    string Folder,
+    IReadOnlyDictionary<string, string> CellsByColumn,
+    IReadOnlyList<string> OrderedColumnIds,
+    bool IsNew = false,
+    bool IsModified = false)
+{
+    public string DisplayTitle => string.IsNullOrWhiteSpace(Title) ? Path : Title;
+
+    public string GetCellValue(string columnId)
+    {
+        if (string.IsNullOrWhiteSpace(columnId))
+        {
+            return string.Empty;
+        }
+        if (CellsByColumn.TryGetValue(columnId, out string? value))
+        {
+            return value;
+        }
+        if (string.Equals(columnId, "file.name", StringComparison.OrdinalIgnoreCase))
+        {
+            return DisplayTitle;
+        }
+        if (string.Equals(columnId, "file.folder", StringComparison.OrdinalIgnoreCase))
+        {
+            return Folder;
+        }
+        if (string.Equals(columnId, "file.path", StringComparison.OrdinalIgnoreCase))
+        {
+            return Path;
+        }
+        return string.Empty;
+    }
+
+    public string CellsSummary
+    {
+        get
+        {
+            var parts = new List<string>(OrderedColumnIds.Count);
+            foreach (string colId in OrderedColumnIds)
+            {
+                string val = GetCellValue(colId);
+                if (!string.IsNullOrWhiteSpace(val))
+                {
+                    parts.Add($"{colId}: {val}");
+                }
+            }
+            if (parts.Count == 0)
+            {
+                return Folder;
+            }
+            string marker = IsNew ? " [new]" : IsModified ? " [edited]" : string.Empty;
+            return string.Join(" · ", parts) + marker;
+        }
+    }
+
+    public string AutomationId => $"bases.row.{BrulionJsonDecoders.SanitizeId(string.IsNullOrWhiteSpace(Path) ? Title : Path)}";
+}
+
 /// <summary>Graph node decoded from <c>graph.data</c>.</summary>
 public sealed record BrulionGraphNodeModel(string Id, string Title, ulong Degree)
 {
@@ -400,6 +462,23 @@ public sealed record BrulionPdfInfoModel(
     public string Summary => IsAvailable
         ? $"{Title} · {PageCount} pages · {FormattedSize}"
         : StatusMessage;
+}
+
+/// <summary>Rendered PDF page result decoded from <c>brulion_session_host_effect</c> (<c>pdf_render_page</c>).</summary>
+public sealed record BrulionPdfRenderedPageModel(
+    string Path,
+    int Page,
+    int Dpi,
+    uint Width,
+    uint Height,
+    ulong ByteLen,
+    string Renderer,
+    string PngBase64,
+    bool IsSuccess,
+    string ErrorCode,
+    string StatusMessage)
+{
+    public string FormattedSize => BrulionJsonDecoders.FormatByteSize(ByteLen);
 }
 
 /// <summary>External web viewer boundary check decoded from <c>webpicture_download</c>.</summary>
@@ -1126,6 +1205,153 @@ public static class BrulionJsonDecoders
         }
     }
 
+    public static (IReadOnlyList<BrulionBaseColumnModel> Columns, List<BrulionBaseEditableRowModel> Rows) DecodeBaseEditableTable(string? json)
+    {
+        if (!TryParseUnwrapped(json, out JsonDocument? doc, out JsonElement root) || root.ValueKind != JsonValueKind.Object)
+        {
+            return ([], []);
+        }
+        using (doc)
+        {
+            var cols = new List<BrulionBaseColumnModel>();
+            var colIds = new List<string>();
+            if (TryGetPropertyIgnoreCase(root, out JsonElement colsArr, "columns") && colsArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement el in colsArr.EnumerateArray())
+                {
+                    if (el.ValueKind != JsonValueKind.Object) continue;
+                    string colId = GetString(el, "id");
+                    string colLabel = GetString(el, "label", "name");
+                    bool isFormula = GetBool(el, "is_formula", "isFormula");
+                    cols.Add(new BrulionBaseColumnModel(colId, string.IsNullOrWhiteSpace(colLabel) ? colId : colLabel, isFormula));
+                    if (!string.IsNullOrWhiteSpace(colId))
+                    {
+                        colIds.Add(colId);
+                    }
+                }
+            }
+
+            var rows = new List<BrulionBaseEditableRowModel>();
+            if (TryGetPropertyIgnoreCase(root, out JsonElement rowsArr, "rows") && rowsArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement el in rowsArr.EnumerateArray())
+                {
+                    if (el.ValueKind != JsonValueKind.Object) continue;
+                    string rPath = GetString(el, "path");
+                    string rTitle = GetString(el, "title");
+                    string rFolder = GetString(el, "folder");
+                    var cellMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+                    if (TryGetPropertyIgnoreCase(el, out JsonElement cellsArr, "cells") && cellsArr.ValueKind == JsonValueKind.Array)
+                    {
+                        int cellIdx = 0;
+                        foreach (JsonElement c in cellsArr.EnumerateArray())
+                        {
+                            string colId = cellIdx < colIds.Count ? colIds[cellIdx] : string.Empty;
+                            string val = string.Empty;
+                            if (c.ValueKind == JsonValueKind.Object)
+                            {
+                                string explicitCol = GetString(c, "column_id", "columnId");
+                                if (!string.IsNullOrWhiteSpace(explicitCol))
+                                {
+                                    colId = explicitCol;
+                                }
+                                val = GetString(c, "display", "value");
+                            }
+                            else if (c.ValueKind == JsonValueKind.String)
+                            {
+                                val = c.GetString() ?? string.Empty;
+                            }
+                            if (!string.IsNullOrWhiteSpace(colId))
+                            {
+                                cellMap[colId] = val;
+                            }
+                            cellIdx++;
+                        }
+                    }
+
+                    rows.Add(new BrulionBaseEditableRowModel(
+                        rPath,
+                        string.IsNullOrWhiteSpace(rTitle) ? BaseName(rPath) : rTitle,
+                        rFolder,
+                        cellMap,
+                        colIds));
+                }
+            }
+
+            return (cols, rows);
+        }
+    }
+
+    public static string BuildBaseYaml(
+        string viewName,
+        string viewType,
+        IReadOnlyList<BrulionBaseColumnModel> columns,
+        string sortColumnId = "",
+        bool sortDescending = false)
+    {
+        var sb = new System.Text.StringBuilder();
+        string safeName = string.IsNullOrWhiteSpace(viewName) ? "Table" : viewName.Trim();
+        string safeType = string.IsNullOrWhiteSpace(viewType) ? "table" : viewType.Trim().ToLowerInvariant();
+        if (safeType is not ("table" or "cards" or "list" or "map"))
+        {
+            safeType = "table";
+        }
+        sb.Append("views:\n");
+        sb.Append("  - type: ").Append(safeType).Append('\n');
+        sb.Append("    name: ").Append(QuoteYamlScalar(safeName)).Append('\n');
+        if (columns.Count > 0)
+        {
+            sb.Append("    order:\n");
+            foreach (BrulionBaseColumnModel col in columns)
+            {
+                if (!string.IsNullOrWhiteSpace(col.Id))
+                {
+                    sb.Append("      - ").Append(QuoteYamlScalar(col.Id)).Append('\n');
+                }
+            }
+        }
+        else
+        {
+            sb.Append("    order:\n      - file.name\n");
+        }
+        if (!string.IsNullOrWhiteSpace(sortColumnId))
+        {
+            sb.Append("    sort:\n");
+            sb.Append("      - property: ").Append(QuoteYamlScalar(sortColumnId.Trim())).Append('\n');
+            sb.Append("        direction: ").Append(sortDescending ? "DESC" : "ASC").Append('\n');
+        }
+        return sb.ToString();
+    }
+
+    private static string QuoteYamlScalar(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return "\"\"";
+        }
+        bool needsQuote = value.Contains(':')
+            || value.Contains('#')
+            || value.Contains('\n')
+            || value.Contains('\r')
+            || value.Contains('"')
+            || value.Contains('\'')
+            || value.Contains('[')
+            || value.Contains(']')
+            || value.StartsWith(' ')
+            || value.EndsWith(' ');
+        if (!needsQuote)
+        {
+            return value;
+        }
+        string escaped = value
+            .Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("\"", "\\\"", StringComparison.Ordinal)
+            .Replace("\r", string.Empty, StringComparison.Ordinal)
+            .Replace("\n", "\\n", StringComparison.Ordinal);
+        return $"\"{escaped}\"";
+    }
+
     public static BrulionGraphDataModel DecodeGraphData(string? json)
     {
         if (!TryParseUnwrapped(json, out JsonDocument? doc, out JsonElement root))
@@ -1353,6 +1579,155 @@ public static class BrulionJsonDecoders
             bool exists = !TryGetPropertyIgnoreCase(root, out JsonElement exEl, "exists") || exEl.ValueKind != JsonValueKind.False;
             string msg = exists ? $"PDF metadata loaded ({pages} pages)" : "PDF file not found in notebook.";
             return new BrulionPdfInfoModel(resolvedPath, title, pages, bytes, exists, exists ? string.Empty : "not_found", msg);
+        }
+    }
+
+    public static BrulionPdfRenderedPageModel DecodePdfRenderedPage(
+        string path,
+        int page,
+        int dpi,
+        BrulionRpcResponse resp,
+        string? locale = "en")
+    {
+        string loc = BrulionRegistries.NormalizeLocale(locale);
+        if (!resp.IsOk)
+        {
+            string code = resp.ExtractErrorCode() ?? resp.Status.ToString();
+            string rawMsg = resp.ExtractErrorMessage() ?? string.Empty;
+            string localized = FormatPdfRenderErrorMessage(code, rawMsg, loc);
+            return new BrulionPdfRenderedPageModel(
+                path, page, dpi, 0, 0, 0, string.Empty, string.Empty, false, code, localized);
+        }
+
+        if (!TryParseUnwrapped(resp.Json, out JsonDocument? doc, out JsonElement root) || root.ValueKind != JsonValueKind.Object)
+        {
+            string msg = FormatPdfRenderErrorMessage("invalid_png_output", "Empty or malformed PDF render payload.", loc);
+            return new BrulionPdfRenderedPageModel(
+                path, page, dpi, 0, 0, 0, string.Empty, string.Empty, false, "invalid_png_output", msg);
+        }
+
+        using (doc)
+        {
+            // Check nested ok=false inside JSON envelope
+            if (TryGetPropertyIgnoreCase(root, out JsonElement okEl, "ok") && okEl.ValueKind == JsonValueKind.False)
+            {
+                string code = GetString(root, "error_code", "code");
+                if (string.IsNullOrWhiteSpace(code)) code = "host_pdf_renderer_unavailable";
+                string rawMsg = GetString(root, "error_message", "message");
+                string localized = FormatPdfRenderErrorMessage(code, rawMsg, loc);
+                return new BrulionPdfRenderedPageModel(
+                    path, page, dpi, 0, 0, 0, string.Empty, string.Empty, false, code, localized);
+            }
+
+            string pngBase64 = GetString(root, "pngBase64", "png_base64");
+            string renderer = GetString(root, "renderer");
+            uint width = (uint)GetUInt64(root, "width");
+            uint height = (uint)GetUInt64(root, "height");
+            ulong byteLen = GetUInt64(root, "byteLen", "byte_len");
+            int renderedPage = (int)GetUInt64(root, "page");
+            int renderedDpi = (int)GetUInt64(root, "dpi");
+            if (renderedPage <= 0) renderedPage = page;
+            if (renderedDpi <= 0) renderedDpi = dpi;
+
+            if (!IsValidPngBase64(pngBase64, out int decodedLen))
+            {
+                string msg = FormatPdfRenderErrorMessage("invalid_png_output", "Renderer did not return a valid PNG image.", loc);
+                return new BrulionPdfRenderedPageModel(
+                    path, renderedPage, renderedDpi, 0, 0, 0, renderer, string.Empty, false, "invalid_png_output", msg);
+            }
+
+            if (byteLen == 0)
+            {
+                byteLen = (ulong)decodedLen;
+            }
+            string okMsg = loc switch
+            {
+                "pl" => $"Wyrenderowano stronę {renderedPage} ({width}×{height}, {renderedDpi} DPI, {renderer}).",
+                "de" => $"Seite {renderedPage} gerendert ({width}×{height}, {renderedDpi} DPI, {renderer}).",
+                _ => $"Rendered page {renderedPage} ({width}×{height}, {renderedDpi} DPI, {renderer}).",
+            };
+            return new BrulionPdfRenderedPageModel(
+                path, renderedPage, renderedDpi, width, height, byteLen, renderer, pngBase64, true, string.Empty, okMsg);
+        }
+    }
+
+    public static string FormatPdfRenderErrorMessage(string errorCode, string rawMessage, string? locale)
+    {
+        string loc = BrulionRegistries.NormalizeLocale(locale);
+        return errorCode switch
+        {
+            "host_pdf_codec_required" => loc switch
+            {
+                "pl" => "Renderowanie stron PDF wymaga podłączonego modułu Rust FFI z obsługą kodeka PDF (host_pdf_codec_required).",
+                "de" => "Das Rendern von PDF-Seiten erfordert das verbundene Rust-FFI mit PDF-Codec (host_pdf_codec_required).",
+                _ => "PDF page rendering requires an attached Rust FFI runtime with PDF codec support (host_pdf_codec_required).",
+            },
+            "host_pdf_renderer_unavailable" => loc switch
+            {
+                "pl" => "Brak renderera PDF (pdftoppm / mutool) w systemie — podłącz natywny silnik PDF lub zainstaluj poppler-utils / mupdf-tools.",
+                "de" => "Kein PDF-Renderer (pdftoppm / mutool) verfügbar — nativen PDF-Renderer einbinden oder poppler-utils / mupdf-tools installieren.",
+                _ => "No PDF renderer (pdftoppm / mutool) is available — attach a native PDF renderer or install poppler-utils / mupdf-tools.",
+            },
+            "pdf_not_found" => loc switch
+            {
+                "pl" => "Nie znaleziono pliku PDF w otwartym notatniku.",
+                "de" => "PDF-Datei wurde im geöffneten Notizbuch nicht gefunden.",
+                _ => "PDF file was not found in the open notebook.",
+            },
+            "pdf_invalid_path" => loc switch
+            {
+                "pl" => "Ścieżka pliku PDF jest nieprawidłowa lub wykracza poza katalog notatnika.",
+                "de" => "Der PDF-Dateipfad ist ungültig oder liegt außerhalb des Notizbuchs.",
+                _ => "PDF file path is invalid or escapes the notebook folder.",
+            },
+            "invalid_pdf" => loc switch
+            {
+                "pl" => "Plik nie jest prawidłowym dokumentem PDF (brak nagłówka %PDF-).",
+                "de" => "Die Datei ist kein gültiges PDF-Dokument (%PDF--Header fehlt).",
+                _ => "The file is not a valid PDF document (missing %PDF- header).",
+            },
+            "invalid_png_output" => loc switch
+            {
+                "pl" => "Renderer PDF nie zwrócił prawidłowego obrazu PNG.",
+                "de" => "Der PDF-Renderer hat kein gültiges PNG-Bild zurückgegeben.",
+                _ => "The PDF renderer did not return a valid PNG image.",
+            },
+            _ => string.IsNullOrWhiteSpace(rawMessage)
+                ? loc switch
+                {
+                    "pl" => $"Nie udało się wyrenderować strony PDF ({errorCode}).",
+                    "de" => $"PDF-Seite konnte nicht gerendert werden ({errorCode}).",
+                    _ => $"Could not render PDF page ({errorCode}).",
+                }
+                : $"{rawMessage} ({errorCode})",
+        };
+    }
+
+    private static bool IsValidPngBase64(string base64, out int byteLength)
+    {
+        byteLength = 0;
+        if (string.IsNullOrWhiteSpace(base64))
+        {
+            return false;
+        }
+        try
+        {
+            byte[] bytes = Convert.FromBase64String(base64);
+            byteLength = bytes.Length;
+            // PNG signature: 89 50 4E 47 0D 0A 1A 0A
+            return bytes.Length >= 8
+                && bytes[0] == 0x89
+                && bytes[1] == 0x50
+                && bytes[2] == 0x4E
+                && bytes[3] == 0x47
+                && bytes[4] == 0x0D
+                && bytes[5] == 0x0A
+                && bytes[6] == 0x1A
+                && bytes[7] == 0x0A;
+        }
+        catch (FormatException)
+        {
+            return false;
         }
     }
 

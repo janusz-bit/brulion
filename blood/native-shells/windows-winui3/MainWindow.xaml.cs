@@ -2,23 +2,37 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Foundation;
+using Windows.Storage.Streams;
 using Windows.System;
 using Windows.UI;
 
 namespace Brulion.WinUI;
 
+public sealed class BrulionBoolToVisibilityConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, string language) =>
+        value is true ? Visibility.Visible : Visibility.Collapsed;
+
+    public object ConvertBack(object value, Type targetType, object parameter, string language) =>
+        value is Visibility.Visible;
+}
+
 public sealed partial class MainWindow : Window
 {
     private ContentDialog? _activeDialog;
     private bool _initialized;
+    private string _renderedPdfPngCache = string.Empty;
 
     public BrulionViewModel ViewModel { get; }
 
@@ -88,6 +102,15 @@ public sealed partial class MainWindow : Window
         SaveButton.Foreground = dark ? BrushFromHex("#1a0703") : BrushFromHex("#ffffff");
         AppLockUnlockButton.Background = accent;
         AppLockUnlockButton.Foreground = dark ? BrushFromHex("#1a0703") : BrushFromHex("#ffffff");
+        OutlinerPanel.Background = bg;
+        OutlinerBlocksList.Background = pane;
+        OutlinerLinksList.Background = pane;
+        OutlinerApplyEditButton.Background = accent;
+        OutlinerApplyEditButton.Foreground = dark ? BrushFromHex("#1a0703") : BrushFromHex("#ffffff");
+        BasesSaveButton.Background = accent;
+        BasesSaveButton.Foreground = dark ? BrushFromHex("#1a0703") : BrushFromHex("#ffffff");
+        PdfRenderButton.Background = accent;
+        PdfRenderButton.Foreground = dark ? BrushFromHex("#1a0703") : BrushFromHex("#ffffff");
     }
 
     private static SolidColorBrush BrushFromHex(string hex)
@@ -135,7 +158,18 @@ public sealed partial class MainWindow : Window
         PanelWebViewer.Visibility = kind == BrulionDestinationKind.WebViewer ? Visibility.Visible : Visibility.Collapsed;
         PanelSettingsOverview.Visibility = kind == BrulionDestinationKind.Settings ? Visibility.Visible : Visibility.Collapsed;
 
+        SyncEditorModeView();
         SyncDomainPanelDetails();
+    }
+
+    private void SyncEditorModeView()
+    {
+        bool outliner = ViewModel.IsOutlinerMode;
+        EditorBox.Visibility = outliner ? Visibility.Collapsed : Visibility.Visible;
+        OutlinerPanel.Visibility = outliner ? Visibility.Visible : Visibility.Collapsed;
+        EditorModeToggleButton.Content = outliner
+            ? LocText("Source mode", "Tryb źródła", "Quellmodus")
+            : LocText("Outliner mode", "Tryb konspektu", "Gliederungsmodus");
     }
 
     private void SyncDomainPanelDetails()
@@ -169,19 +203,36 @@ public sealed partial class MainWindow : Window
         GymPrsList.ItemsSource = ViewModel.GymSummary.PersonalRecords;
         GymVolumeList.ItemsSource = ViewModel.GymSummary.MuscleVolume;
 
-        // Bases
+        // Bases (editable table)
         if (ViewModel.SelectedBaseResult is BrulionBaseResultModel baseRes)
         {
-            BasesHeaderSummaryText.Text = string.IsNullOrWhiteSpace(baseRes.Notice)
+            string dirtySuffix = ViewModel.IsBaseDirty
+                ? LocText(" · unsaved changes", " · niezapisane zmiany", " · ungespeicherte Änderungen")
+                : string.Empty;
+            BasesHeaderSummaryText.Text = (string.IsNullOrWhiteSpace(baseRes.Notice)
                 ? baseRes.HeaderSummary
-                : $"{baseRes.HeaderSummary} — {baseRes.Notice}";
-            BaseRowsList.ItemsSource = baseRes.Rows;
+                : $"{baseRes.HeaderSummary} — {baseRes.Notice}") + dirtySuffix;
+            var colIds = ViewModel.BaseColumns.Select(c => c.Id).Where(id => !string.IsNullOrWhiteSpace(id)).ToList();
+            BasesSortColumnCombo.ItemsSource = colIds;
+            BasesCellColumnCombo.ItemsSource = colIds;
+            if (!string.IsNullOrWhiteSpace(ViewModel.SelectedBaseColumnId) && colIds.Contains(ViewModel.SelectedBaseColumnId))
+            {
+                BasesCellColumnCombo.SelectedItem = ViewModel.SelectedBaseColumnId;
+            }
+            if (!string.IsNullOrWhiteSpace(ViewModel.BaseSortColumnId) && colIds.Contains(ViewModel.BaseSortColumnId))
+            {
+                BasesSortColumnCombo.SelectedItem = ViewModel.BaseSortColumnId;
+            }
         }
         else
         {
-            BasesHeaderSummaryText.Text = ViewModel.Bases.Count == 0 ? "No database files found." : "Select a database.";
-            BaseRowsList.ItemsSource = null;
+            BasesHeaderSummaryText.Text = ViewModel.Bases.Count == 0
+                ? LocText("No database files found.", "Nie znaleziono plików baz danych.", "Keine Datenbankdateien gefunden.")
+                : LocText("Select a database.", "Wybierz bazę danych.", "Datenbank auswählen.");
+            BasesSortColumnCombo.ItemsSource = null;
+            BasesCellColumnCombo.ItemsSource = null;
         }
+        BasesErrorInfoBar.IsOpen = !string.IsNullOrEmpty(ViewModel.BaseErrorMessage);
 
         // Canvas
         if (ViewModel.SelectedCanvas is BrulionCanvasDocModel canvasDoc)
@@ -220,6 +271,11 @@ public sealed partial class MainWindow : Window
             PdfTitleText.Text = string.Empty;
             PdfSummaryText.Text = string.Empty;
         }
+        PdfRenderStatusInfoBar.IsOpen = !string.IsNullOrEmpty(ViewModel.PdfRenderStatusMessage);
+        PdfRenderStatusInfoBar.Severity = ViewModel.PdfRenderHasError
+            ? InfoBarSeverity.Warning
+            : InfoBarSeverity.Success;
+        SyncPdfRenderedSurface();
 
         // Web viewer
         if (ViewModel.WebViewerStatus is BrulionWebViewerStatusModel wv)
@@ -230,6 +286,37 @@ public sealed partial class MainWindow : Window
         else
         {
             WebViewerStatusMessageText.Text = string.Empty;
+        }
+    }
+
+    private async void SyncPdfRenderedSurface()
+    {
+        BrulionPdfRenderedPageModel? rendered = ViewModel.PdfRenderedPage;
+        if (rendered is null || !rendered.IsSuccess || string.IsNullOrWhiteSpace(rendered.PngBase64))
+        {
+            _renderedPdfPngCache = string.Empty;
+            PdfRenderImage.Source = null;
+            return;
+        }
+        if (string.Equals(_renderedPdfPngCache, rendered.PngBase64, StringComparison.Ordinal))
+        {
+            return;
+        }
+        try
+        {
+            byte[] pngBytes = Convert.FromBase64String(rendered.PngBase64);
+            using var stream = new InMemoryRandomAccessStream();
+            _ = await stream.WriteAsync(pngBytes.AsBuffer());
+            stream.Seek(0);
+            var bitmap = new BitmapImage();
+            await bitmap.SetSourceAsync(stream);
+            _renderedPdfPngCache = rendered.PngBase64;
+            PdfRenderImage.Source = bitmap;
+        }
+        catch (Exception)
+        {
+            _renderedPdfPngCache = string.Empty;
+            PdfRenderImage.Source = null;
         }
     }
 
@@ -245,6 +332,14 @@ public sealed partial class MainWindow : Window
             NewHabitBox.Text = string.Empty;
             AgentPromptBox.Text = string.Empty;
             PdfPathBox.Text = string.Empty;
+            OutlinerEditBox.Text = string.Empty;
+            BasesFilterBox.Text = string.Empty;
+            BasesNewRowBox.Text = string.Empty;
+            BasesCellValueBox.Text = string.Empty;
+            BasesErrorInfoBar.IsOpen = false;
+            PdfRenderStatusInfoBar.IsOpen = false;
+            _renderedPdfPngCache = string.Empty;
+            PdfRenderImage.Source = null;
             SyncDomainPanelDetails();
             AppLockBanner.Title = ViewModel.LocalizedString("lock.app_locked_title");
             _ = AppLockPinBox.Focus(FocusState.Programmatic);
@@ -272,6 +367,7 @@ public sealed partial class MainWindow : Window
             "aux.scan" => AuxScanButton,
             "aux.backups" => AuxBackupsButton,
             "aux.logs" => AuxLogsButton,
+            "outliner.list" => OutlinerBlocksList,
             _ => EditorBox,
         };
         if (target is not null && target.Visibility == Visibility.Visible)
@@ -314,6 +410,68 @@ public sealed partial class MainWindow : Window
 
         EditorHeaderText.Text = ViewModel.GetControlLabel("editor.body");
         ApplyControlAccessibility(EditorBox, "editor.body");
+        SyncEditorModeView();
+        ApplyControlAccessibility(EditorModeToggleButton, "editor.modeToggle");
+        ApplyControlAccessibility(OutlinerBlocksList, "outliner.list");
+        OutlinerEditBox.PlaceholderText = ViewModel.GetControlLabel("outliner.blockEditInput");
+        ApplyControlAccessibility(OutlinerEditBox, "outliner.blockEditInput");
+        OutlinerApplyEditButton.Content = ViewModel.GetControlLabel("outliner.applyEditButton");
+        ApplyControlAccessibility(OutlinerApplyEditButton, "outliner.applyEditButton");
+        OutlinerIndentButton.Content = ViewModel.GetControlLabel("outliner.indentButton");
+        ApplyControlAccessibility(OutlinerIndentButton, "outliner.indentButton");
+        OutlinerOutdentButton.Content = ViewModel.GetControlLabel("outliner.outdentButton");
+        ApplyControlAccessibility(OutlinerOutdentButton, "outliner.outdentButton");
+        OutlinerMoveUpButton.Content = ViewModel.GetControlLabel("outliner.moveUpButton");
+        ApplyControlAccessibility(OutlinerMoveUpButton, "outliner.moveUpButton");
+        OutlinerMoveDownButton.Content = ViewModel.GetControlLabel("outliner.moveDownButton");
+        ApplyControlAccessibility(OutlinerMoveDownButton, "outliner.moveDownButton");
+        OutlinerFoldButton.Content = ViewModel.GetControlLabel("outliner.foldButton");
+        ApplyControlAccessibility(OutlinerFoldButton, "outliner.foldButton");
+        OutlinerInsertButton.Content = ViewModel.GetControlLabel("outliner.insertButton");
+        ApplyControlAccessibility(OutlinerInsertButton, "outliner.insertButton");
+        OutlinerDeleteButton.Content = ViewModel.GetControlLabel("outliner.deleteButton");
+        ApplyControlAccessibility(OutlinerDeleteButton, "outliner.deleteButton");
+        OutlinerLinksHeaderText.Text = ViewModel.GetControlLabel("outliner.linksList");
+        ApplyControlAccessibility(OutlinerLinksList, "outliner.linksList");
+
+        // Editable Bases controls
+        BasesErrorInfoBar.Title = ViewModel.GetControlLabel("bases.errorBanner");
+        ApplyControlAccessibility(BasesErrorInfoBar, "bases.errorBanner");
+        AutomationProperties.SetLiveSetting(BasesErrorInfoBar, AutomationLiveSetting.Assertive);
+        BasesFilterBox.PlaceholderText = ViewModel.GetControlLabel("bases.filterInput");
+        ApplyControlAccessibility(BasesFilterBox, "bases.filterInput");
+        ApplyControlAccessibility(BasesSortColumnCombo, "bases.sortColumnPicker");
+        BasesSortDirButton.Content = ViewModel.GetControlLabel("bases.sortDirButton");
+        ApplyControlAccessibility(BasesSortDirButton, "bases.sortDirButton");
+        BasesNewRowBox.PlaceholderText = ViewModel.GetControlLabel("bases.newRowInput");
+        ApplyControlAccessibility(BasesNewRowBox, "bases.newRowInput");
+        BasesAddRowButton.Content = ViewModel.GetControlLabel("bases.addRowButton");
+        ApplyControlAccessibility(BasesAddRowButton, "bases.addRowButton");
+        ApplyControlAccessibility(BasesCellColumnCombo, "bases.cellColumnPicker");
+        BasesCellValueBox.PlaceholderText = ViewModel.GetControlLabel("bases.cellValueInput");
+        ApplyControlAccessibility(BasesCellValueBox, "bases.cellValueInput");
+        BasesApplyCellButton.Content = ViewModel.GetControlLabel("bases.applyCellButton");
+        ApplyControlAccessibility(BasesApplyCellButton, "bases.applyCellButton");
+        BasesDeleteRowButton.Content = ViewModel.GetControlLabel("bases.deleteRowButton");
+        ApplyControlAccessibility(BasesDeleteRowButton, "bases.deleteRowButton");
+        BasesSaveButton.Content = ViewModel.GetControlLabel("bases.saveButton");
+        ApplyControlAccessibility(BasesSaveButton, "bases.saveButton");
+
+        // Host-wired PDF render controls
+        PdfPrevPageButton.Content = ViewModel.GetControlLabel("pdf.prevPageButton");
+        ApplyControlAccessibility(PdfPrevPageButton, "pdf.prevPageButton");
+        PdfNextPageButton.Content = ViewModel.GetControlLabel("pdf.nextPageButton");
+        ApplyControlAccessibility(PdfNextPageButton, "pdf.nextPageButton");
+        PdfZoomOutButton.Content = ViewModel.GetControlLabel("pdf.zoomOutButton");
+        ApplyControlAccessibility(PdfZoomOutButton, "pdf.zoomOutButton");
+        PdfZoomInButton.Content = ViewModel.GetControlLabel("pdf.zoomInButton");
+        ApplyControlAccessibility(PdfZoomInButton, "pdf.zoomInButton");
+        PdfRenderButton.Content = ViewModel.GetControlLabel("pdf.renderButton");
+        ApplyControlAccessibility(PdfRenderButton, "pdf.renderButton");
+        PdfRenderStatusInfoBar.Title = ViewModel.GetControlLabel("pdf.renderStatus");
+        ApplyControlAccessibility(PdfRenderStatusInfoBar, "pdf.renderStatus");
+        AutomationProperties.SetLiveSetting(PdfRenderStatusInfoBar, AutomationLiveSetting.Polite);
+        ApplyControlAccessibility(PdfRenderImage, "pdf.renderSurface");
 
         SaveButton.Content = ViewModel.GetControlLabel("action.save");
         ApplyControlAccessibility(SaveButton, "action.save");
@@ -660,6 +818,120 @@ public sealed partial class MainWindow : Window
         SyncStatusBanners();
     }
 
+    private void EditorModeToggleButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked)
+        {
+            return;
+        }
+        ViewModel.ToggleOutlinerMode();
+        SyncEditorModeView();
+        RestoreFocusToTarget(ViewModel.FocusTargetAutomationId);
+        SyncStatusBanners();
+    }
+
+    private void OutlinerBlocksList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked || OutlinerBlocksList.SelectedItem is not BrulionBlockNode node)
+        {
+            return;
+        }
+        ViewModel.SelectOutlineBlock(node.Index);
+    }
+
+    private void OutlinerTaskCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked || sender is not CheckBox { Tag: int blockIndex })
+        {
+            return;
+        }
+        try
+        {
+            _ = ViewModel.ToggleOutlineTask(blockIndex, persistNow: !string.IsNullOrWhiteSpace(ViewModel.ActivePageId));
+        }
+        catch (Exception)
+        {
+            // ViewModel keeps dirty state intact on persistence failure.
+        }
+        SyncStatusBanners();
+    }
+
+    private void OutlinerIndentButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        _ = ViewModel.IndentOutlineBlock(ViewModel.SelectedBlockIndex);
+        SyncStatusBanners();
+    }
+
+    private void OutlinerOutdentButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        _ = ViewModel.OutdentOutlineBlock(ViewModel.SelectedBlockIndex);
+        SyncStatusBanners();
+    }
+
+    private void OutlinerMoveUpButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        _ = ViewModel.MoveOutlineBlockUp(ViewModel.SelectedBlockIndex);
+        SyncStatusBanners();
+    }
+
+    private void OutlinerMoveDownButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        _ = ViewModel.MoveOutlineBlockDown(ViewModel.SelectedBlockIndex);
+        SyncStatusBanners();
+    }
+
+    private void OutlinerFoldButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        _ = ViewModel.ToggleBlockFold(ViewModel.SelectedBlockIndex);
+        SyncStatusBanners();
+    }
+
+    private void OutlinerApplyEditButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        _ = ViewModel.EditOutlineBlock(ViewModel.SelectedBlockIndex, ViewModel.SelectedBlockEditText);
+        SyncStatusBanners();
+    }
+
+    private void OutlinerInsertButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        _ = ViewModel.InsertOutlineBlockAfter(ViewModel.SelectedBlockIndex, string.Empty, BrulionBlockKind.Bullet);
+        SyncStatusBanners();
+    }
+
+    private void OutlinerDeleteButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        _ = ViewModel.DeleteOutlineBlock(ViewModel.SelectedBlockIndex);
+        SyncStatusBanners();
+    }
+
+    private void OutlinerLinksList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked || OutlinerLinksList.SelectedItem is not BrulionInlineSpan span)
+        {
+            return;
+        }
+        OutlinerLinksList.SelectedItem = null;
+        if (span.Kind == BrulionInlineSpanKind.Wikilink)
+        {
+            _ = ViewModel.ActivateWikilink(span.Target);
+            SyncActiveDestinationView();
+        }
+        else if (span.Kind == BrulionInlineSpanKind.Tag)
+        {
+            _ = ViewModel.ActivateTag(span.Target);
+            SyncActiveDestinationView();
+        }
+        SyncStatusBanners();
+    }
+
     private void BasesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (BasesList.SelectedItem is BrulionBaseSummaryModel b)
@@ -672,13 +944,84 @@ public sealed partial class MainWindow : Window
 
     private void BaseRowsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (BaseRowsList.SelectedItem is BrulionBaseRowModel row && !string.IsNullOrWhiteSpace(row.Path))
+        if (ViewModel.IsAppLocked)
         {
-            BaseRowsList.SelectedItem = null;
-            _ = ViewModel.OpenNote(row.Path);
-            SyncActiveDestinationView();
-            SyncStatusBanners();
+            return;
         }
+        int idx = BaseRowsList.SelectedIndex;
+        if (idx >= 0)
+        {
+            ViewModel.SelectBaseRow(idx);
+            SyncDomainPanelDetails();
+        }
+    }
+
+    private void BasesSortColumnCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_initialized || ViewModel.IsAppLocked) return;
+        if (BasesSortColumnCombo.SelectedItem is string colId && !string.IsNullOrWhiteSpace(colId))
+        {
+            ViewModel.SortBaseByColumn(colId, ViewModel.BaseSortDescending);
+            SyncDomainPanelDetails();
+        }
+    }
+
+    private void BasesSortDirButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        string colId = string.IsNullOrWhiteSpace(ViewModel.BaseSortColumnId)
+            ? ViewModel.BaseColumns.FirstOrDefault()?.Id ?? string.Empty
+            : ViewModel.BaseSortColumnId;
+        if (!string.IsNullOrWhiteSpace(colId))
+        {
+            ViewModel.SortBaseByColumn(colId, !ViewModel.BaseSortDescending);
+            SyncDomainPanelDetails();
+        }
+    }
+
+    private void BasesAddRowButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        _ = ViewModel.AddBaseRow(ViewModel.BaseNewRowTitle);
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
+    }
+
+    private void BasesDeleteRowButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        _ = ViewModel.DeleteBaseRow(ViewModel.SelectedBaseRowIndex);
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
+    }
+
+    private void BasesCellColumnCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_initialized || ViewModel.IsAppLocked) return;
+        if (BasesCellColumnCombo.SelectedItem is string colId && !string.IsNullOrWhiteSpace(colId))
+        {
+            ViewModel.SelectedBaseColumnId = colId;
+            if (ViewModel.SelectedBaseRowIndex >= 0 && ViewModel.SelectedBaseRowIndex < ViewModel.BaseEditableRows.Count)
+            {
+                ViewModel.BaseCellEditValue = ViewModel.BaseEditableRows[ViewModel.SelectedBaseRowIndex].GetCellValue(colId);
+            }
+        }
+    }
+
+    private void BasesApplyCellButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        _ = ViewModel.EditBaseCell(ViewModel.SelectedBaseRowIndex, ViewModel.SelectedBaseColumnId, ViewModel.BaseCellEditValue);
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
+    }
+
+    private void BasesSaveButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        _ = ViewModel.SaveActiveBase();
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
     }
 
     private void CanvasList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -765,6 +1108,51 @@ public sealed partial class MainWindow : Window
         }
         string path = string.IsNullOrWhiteSpace(PdfPathBox.Text) ? "document.pdf" : PdfPathBox.Text.Trim();
         _ = ViewModel.InspectPdfDocument(path);
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
+    }
+
+    private void PdfRenderButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        string path = string.IsNullOrWhiteSpace(PdfPathBox.Text) ? "document.pdf" : PdfPathBox.Text.Trim();
+        _ = ViewModel.RenderPdfPage(path);
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
+    }
+
+    private void PdfPrevPageButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        string path = string.IsNullOrWhiteSpace(PdfPathBox.Text) ? "document.pdf" : PdfPathBox.Text.Trim();
+        _ = ViewModel.PdfPrevPage(path);
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
+    }
+
+    private void PdfNextPageButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        string path = string.IsNullOrWhiteSpace(PdfPathBox.Text) ? "document.pdf" : PdfPathBox.Text.Trim();
+        _ = ViewModel.PdfNextPage(path);
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
+    }
+
+    private void PdfZoomOutButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        string path = string.IsNullOrWhiteSpace(PdfPathBox.Text) ? "document.pdf" : PdfPathBox.Text.Trim();
+        _ = ViewModel.PdfZoomOut(path);
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
+    }
+
+    private void PdfZoomInButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        string path = string.IsNullOrWhiteSpace(PdfPathBox.Text) ? "document.pdf" : PdfPathBox.Text.Trim();
+        _ = ViewModel.PdfZoomIn(path);
         SyncDomainPanelDetails();
         SyncStatusBanners();
     }
