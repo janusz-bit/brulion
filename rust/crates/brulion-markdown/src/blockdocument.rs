@@ -73,7 +73,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 use brulion_text::{Eol, Line, detect_eol, split_lines};
 use jiff::civil::Date;
@@ -1470,9 +1470,57 @@ struct Item {
     /// which fences count with it, depends on the blocks before it too.
     may_fence: bool,
     may_comment: bool,
+    /// Cached line-break counts for `own`, `closing`, and `entry.trailing` (avoids rescanning all
+    /// bytes of every block on `recompute()` / `index_at_line()`).
+    own_line_breaks: usize,
+    closing_line_breaks: usize,
+    trailing_line_breaks: usize,
+    /// Cached `own.split(['\n', '\r']).any(|line| !is_blank(line))`.
+    has_text: bool,
+    /// Cached ordered list marker `(number, delimiter_byte)` when `entry.kind == ListItem` and
+    /// ordered; `None` otherwise.
+    ordered_marker: Option<(u32, u8)>,
+    /// Lazily extracted `(tags, links)` for the displayed body (after any task marker), invalidated
+    /// whenever `own` changes.
+    inline_summary: OnceLock<(Vec<String>, Vec<String>)>,
+}
+
+/// Summary booleans tracked incrementally as document-level counters on `BlockDocument`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct ItemFlags {
+    may_fence: bool,
+    may_comment: bool,
+    display_math_open: bool,
+    ordered: bool,
 }
 
 impl Item {
+    fn flags(&self) -> ItemFlags {
+        ItemFlags {
+            may_fence: self.may_fence || !self.closing.is_empty(),
+            may_comment: self.may_comment,
+            display_math_open: self.display_math_open,
+            ordered: self.ordered_marker.is_some(),
+        }
+    }
+
+    fn set_own_arc(&mut self, own: Arc<str>) {
+        self.own_line_breaks = count_line_breaks(&own);
+        self.has_text = own.split(['\n', '\r']).any(|line| !is_blank(line));
+        self.own = own;
+        self.inline_summary = OnceLock::new();
+    }
+
+    fn set_closing_arc(&mut self, closing: Arc<str>) {
+        self.closing_line_breaks = count_line_breaks(&closing);
+        self.closing = closing;
+    }
+
+    fn set_trailing_arc(&mut self, trailing: Arc<str>) {
+        self.trailing_line_breaks = count_line_breaks(&trailing);
+        self.entry.trailing = trailing;
+    }
+
     /// Its lines in the document's text up to the blank ones, with the last one's terminator.
     fn lines(&self) -> [&str; 3] {
         [&self.own, &self.closing, self.eol.as_str()]
@@ -1480,7 +1528,7 @@ impl Item {
 
     /// The line breaks in [`lines`](Self::lines).
     fn line_breaks(&self) -> usize {
-        self.lines().into_iter().map(count_line_breaks).sum()
+        self.own_line_breaks + self.closing_line_breaks + usize::from(!self.eol.is_none())
     }
 
     /// The line that closes its open `fence`: indented as the text of the line that opened it.
@@ -1495,7 +1543,7 @@ impl Item {
     }
 
     fn has_text(&self) -> bool {
-        self.own.split(['\n', '\r']).any(|line| !is_blank(line))
+        self.has_text
     }
 
     /// The block can be a comment and nothing else. A reader takes that for a blank line: code left
@@ -1542,7 +1590,17 @@ struct Typing {
 /// The editable model behind the block editor (see the module docs).
 #[derive(Debug, Clone)]
 pub struct BlockDocument {
-    items: Vec<Item>,
+    items: Vec<Arc<Item>>,
+    /// O(log N) lookup from block `uid` to its current row index in `items` (shared across clones).
+    uid_index: Arc<BTreeMap<u64, usize>>,
+    /// Incremental document-level counts of structural features so single-block edits skip
+    /// whole-document fence/comment/math/renumbering passes in O(1) when none are present.
+    fence_count: usize,
+    comment_count: usize,
+    open_math_count: usize,
+    ordered_count: usize,
+    /// Cached truth of `compute_ends_fixed()`: avoids O(N) scans in `ends_fixed()` when true.
+    ends_are_fixed: bool,
     /// U+FEFF at the very start, kept separately.
     bom: bool,
     /// Blank lines before the first block.
@@ -1563,6 +1621,12 @@ impl Default for BlockDocument {
     fn default() -> Self {
         BlockDocument {
             items: Vec::new(),
+            uid_index: Arc::new(BTreeMap::new()),
+            fence_count: 0,
+            comment_count: 0,
+            open_math_count: 0,
+            ordered_count: 0,
+            ends_are_fixed: true,
             bom: false,
             leading: String::new(),
             eol: Eol::Lf,
@@ -1631,7 +1695,7 @@ impl BlockDocument {
         self.set_content_from(content, &previous);
     }
 
-    fn set_content_from(&mut self, content: &str, previous: &[Item]) {
+    fn set_content_from(&mut self, content: &str, previous: &[Arc<Item>]) {
         // The parsed blocks of `previous` by text and options, and those with a line that closes
         // their code by the text they have with it.
         let mut parsed: BTreeMap<(&str, bool, bool), usize> = BTreeMap::new();
@@ -1644,6 +1708,10 @@ impl BlockDocument {
         }
 
         self.items.clear();
+        self.fence_count = 0;
+        self.comment_count = 0;
+        self.open_math_count = 0;
+        self.ordered_count = 0;
         self.bom = content.starts_with(BYTE_ORDER_MARK);
         let text = if self.bom {
             &content[BYTE_ORDER_MARK.len_utf8()..]
@@ -1681,7 +1749,7 @@ impl BlockDocument {
                 lines[last].eol,
                 &join_line_range(lines, last + 1, to, true),
             );
-            self.items.push(item);
+            self.items.push(Arc::new(item));
         }
         for i in 0..self.items.len() {
             let options = self.positional_options(i);
@@ -1693,19 +1761,26 @@ impl BlockDocument {
             if known(&own).is_none()
                 && let Some(&k) = closed.get(&*own)
             {
-                self.items[i].own = previous[k].own.clone();
-                self.items[i].closing = previous[k].closing.clone();
+                let item = Arc::make_mut(&mut self.items[i]);
+                item.set_own_arc(previous[k].own.clone());
+                item.set_closing_arc(previous[k].closing.clone());
             }
             let known = known(&self.items[i].own);
             match known {
-                Some(k) => Self::take_derived(&mut self.items[i], &previous[k]),
-                None => self.derive(i),
+                Some(k) => {
+                    Self::take_derived(Arc::make_mut(&mut self.items[i]), &previous[k]);
+                }
+                None => {
+                    Self::derive_item(Arc::make_mut(&mut self.items[i]), options);
+                }
             }
         }
+        self.rebuild_summary_and_index();
         if !closed.is_empty() {
             self.keep_needed_closings();
         }
         self.recompute();
+        self.ends_are_fixed = self.compute_ends_fixed();
     }
 
     /// The document text with one allocation of the final size (the editor asks for it at every
@@ -1745,6 +1820,51 @@ impl BlockDocument {
         &self.items[i].own
     }
 
+    /// Shared handle to the raw Markdown of block `i` without its trailing blank lines.
+    pub fn block_source_arc(&self, i: usize) -> Arc<str> {
+        Arc::clone(&self.items[i].own)
+    }
+
+    /// True when block `i` of `self` and block `j` of `other` share the exact same underlying
+    /// immutable item snapshot (implying identical UID, kind, body, and metadata).
+    pub fn block_ptr_eq(&self, i: usize, other: &BlockDocument, j: usize) -> bool {
+        self.items
+            .get(i)
+            .zip(other.items.get(j))
+            .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+    }
+
+    /// Cached inline tags and link targets (`Wiki`, `Embed`, `Markdown`) for the displayed body of
+    /// block `i` (after any leading task marker). Computed lazily on first request and invalidated
+    /// automatically whenever block `i`'s text changes.
+    pub fn block_inline_tags_and_links(&self, i: usize) -> (&[String], &[String]) {
+        let item = &self.items[i];
+        let (tags, links) = item.inline_summary.get_or_init(|| {
+            let body = &item.entry.body;
+            let start = match_task_marker(body, 0).map_or(0, |m| m.content_start);
+            let display = &body[start..];
+            if !display.contains('[') && !display.contains('#') {
+                return (Vec::new(), Vec::new());
+            }
+            let inline = crate::inlines::extract_inline(display, 0, 0);
+            let links = inline
+                .links
+                .into_iter()
+                .filter(|l| {
+                    matches!(
+                        l.kind,
+                        crate::types::LinkKind::Wiki
+                            | crate::types::LinkKind::Embed
+                            | crate::types::LinkKind::Markdown
+                    ) && !l.target.is_empty()
+                })
+                .map(|l| l.target)
+                .collect();
+            (inline.tags, links)
+        });
+        (tags.as_slice(), links.as_slice())
+    }
+
     /// [`block_source`](Self::block_source) as the document's text has it: with the line that
     /// closes code the block leaves open, where the code would take in the blocks after it.
     pub fn closed_source(&self, i: usize) -> Cow<'_, str> {
@@ -1758,7 +1878,7 @@ impl BlockDocument {
 
     /// Index of the block with `uid`.
     pub fn index_of_uid(&self, uid: u64) -> Option<usize> {
-        self.items.iter().position(|it| it.entry.uid == uid)
+        self.uid_index.get(&uid).copied()
     }
 
     /// Index of the block containing document line `line` (incl. its trailing blank lines).
@@ -1770,7 +1890,7 @@ impl BlockDocument {
             .checked_sub(1)?;
         if found == self.count() - 1 {
             let it = &self.items[found];
-            let end = it.entry.line + it.line_breaks() + count_line_breaks(&it.entry.trailing);
+            let end = it.entry.line + it.line_breaks() + it.trailing_line_breaks;
             if line > end {
                 return None;
             }
@@ -1856,10 +1976,14 @@ impl BlockDocument {
             let end = index + b.lines; // one past the block's last line
             let mut x = Self::make_item("", Eol::None, "");
             if end <= run_count {
-                x.own = Arc::from(join_line_range(&run_lines, index, end, false));
+                x.set_own_arc(Arc::from(join_line_range(&run_lines, index, end, false)));
                 x.eol = run_lines[end - 1].eol;
-                x.entry.trailing =
-                    Arc::from(join_line_range(&run_lines, end, run_lines.len(), true));
+                x.set_trailing_arc(Arc::from(join_line_range(
+                    &run_lines,
+                    end,
+                    run_lines.len(),
+                    true,
+                )));
             } else {
                 // Its last line one past the end of a text that ends with a line break: an empty
                 // paragraph at the very end of a page without a final newline (fix_ends() writes
@@ -1873,21 +1997,25 @@ impl BlockDocument {
                 if !last || end != run_count + 1 || !terminated {
                     continue;
                 }
-                x.own = Arc::from(join_line_range(&run_lines, index, run_count, true));
+                x.set_own_arc(Arc::from(join_line_range(
+                    &run_lines, index, run_count, true,
+                )));
                 self.final_newline = false;
             }
             let rest = join_line_range(&run_lines, 0, index, true);
             match pos.checked_sub(1) {
                 None => self.leading = rest,
-                Some(k) => self.items[k].entry.trailing = Arc::from(rest),
+                Some(k) => Arc::make_mut(&mut self.items[k]).set_trailing_arc(Arc::from(rest)),
             }
             x.entry.line = b.line;
-            self.items.insert(pos, x);
+            self.items.insert(pos, Arc::new(x));
             self.derive(pos);
             made += 1;
         }
         if made > 0 {
+            self.rebuild_summary_and_index();
             self.recompute();
+            self.ends_are_fixed = self.compute_ends_fixed();
         }
         made
     }
@@ -1922,6 +2050,7 @@ impl BlockDocument {
         self.leading = edges.leading.clone();
         self.eol = edges.eol;
         self.final_newline = edges.final_newline;
+        self.ends_are_fixed = false;
     }
 
     pub fn version(&self) -> Version {
@@ -2012,13 +2141,13 @@ impl BlockDocument {
         // The version's run: a block that is here keeps its parse unless its own text changes (its
         // version goes up when its text does: a Changed row); a block only that version has is new
         // here (an Inserted row) and is parsed.
-        let mut run: Vec<Item> = Vec::with_capacity(target.len());
+        let mut run: Vec<Arc<Item>> = Vec::with_capacity(target.len());
         let mut parse: Vec<bool> = Vec::with_capacity(target.len());
         for b in target {
             let mut it = Item::default();
             let mut own_changed = true;
             if let Some(&at) = current.get(&b.uid) {
-                it = self.items[at].clone();
+                it = (*self.items[at]).clone();
                 own_changed = !same_text(&it.own, &b.own);
                 if own_changed
                     || !same_text(&it.closing, &b.closing)
@@ -2029,11 +2158,15 @@ impl BlockDocument {
                 }
             }
             it.entry.uid = b.uid;
-            it.own = b.own;
-            it.closing = b.closing;
+            if own_changed {
+                it.set_own_arc(b.own);
+            } else {
+                it.own = b.own;
+            }
+            it.set_closing_arc(b.closing);
             it.eol = b.eol;
-            it.entry.trailing = b.trailing;
-            run.push(it);
+            it.set_trailing_arc(b.trailing);
+            run.push(Arc::new(it));
             parse.push(own_changed);
         }
         self.items.splice(d.first..d.first + n, run);
@@ -2042,10 +2175,14 @@ impl BlockDocument {
         // (recompute() then re-derives blocks whose options changed).
         for (k, &p) in parse.iter().enumerate() {
             if p {
-                self.derive(d.first + k);
+                let pos = d.first + k;
+                let positional = self.positional_options(pos);
+                Self::derive_item(Arc::make_mut(&mut self.items[pos]), positional);
             }
         }
+        self.rebuild_summary_and_index();
         self.recompute();
+        self.ends_are_fixed = self.compute_ends_fixed();
         let mut r = self.row_changes(&before, None, None);
         // Only the edges changed (a BOM, the blank lines before the first block): the text did,
         // which a caller learns from changed rows. A document with no blocks has no row to report
@@ -2140,27 +2277,80 @@ impl BlockDocument {
             return;
         }
         for &(i, uid) in uids {
-            if i < self.count() && uid != 0 {
-                self.items[i].entry.uid = uid;
+            if i < self.count() && uid != 0 && self.items[i].entry.uid != uid {
+                Arc::make_mut(&mut self.items[i]).entry.uid = uid;
             }
         }
+        self.rebuild_uid_index();
         self.recompute(); // the parents' uids
+    }
+
+    // --- summary counters & uid index ------------------------------------------------------------
+
+    fn add_flags(&mut self, f: ItemFlags) {
+        self.fence_count += usize::from(f.may_fence);
+        self.comment_count += usize::from(f.may_comment);
+        self.open_math_count += usize::from(f.display_math_open);
+        self.ordered_count += usize::from(f.ordered);
+    }
+
+    fn adjust_flags(&mut self, old: ItemFlags, new: ItemFlags) {
+        if old == new {
+            return;
+        }
+        self.fence_count =
+            self.fence_count + usize::from(new.may_fence) - usize::from(old.may_fence);
+        self.comment_count =
+            self.comment_count + usize::from(new.may_comment) - usize::from(old.may_comment);
+        self.open_math_count = self.open_math_count + usize::from(new.display_math_open)
+            - usize::from(old.display_math_open);
+        self.ordered_count =
+            self.ordered_count + usize::from(new.ordered) - usize::from(old.ordered);
+    }
+
+    fn rebuild_uid_index(&mut self) {
+        let mut map = BTreeMap::new();
+        for (idx, it) in self.items.iter().enumerate() {
+            map.entry(it.entry.uid).or_insert(idx);
+        }
+        self.uid_index = Arc::new(map);
+    }
+
+    fn rebuild_summary_and_index(&mut self) {
+        let mut fence = 0;
+        let mut comment = 0;
+        let mut math = 0;
+        let mut ordered = 0;
+        let mut map = BTreeMap::new();
+        for (idx, it) in self.items.iter().enumerate() {
+            let f = it.flags();
+            fence += usize::from(f.may_fence);
+            comment += usize::from(f.may_comment);
+            math += usize::from(f.display_math_open);
+            ordered += usize::from(f.ordered);
+            map.entry(it.entry.uid).or_insert(idx);
+        }
+        self.fence_count = fence;
+        self.comment_count = comment;
+        self.open_math_count = math;
+        self.ordered_count = ordered;
+        self.uid_index = Arc::new(map);
     }
 
     // --- items -----------------------------------------------------------------------------------
 
     fn make_item(own: &str, eol: Eol, trailing: &str) -> Item {
         let mut it = Item {
-            own: Arc::from(own),
             eol,
             ..Item::default()
         };
+        it.set_own_arc(Arc::from(own));
         it.entry.uid = next_uid();
-        it.entry.trailing = if trailing.is_empty() {
+        it.set_trailing_arc(if trailing.is_empty() {
             empty_text()
         } else {
             Arc::from(trailing)
-        };
+        });
         it
     }
 
@@ -2179,7 +2369,10 @@ impl BlockDocument {
 
     fn derive(&mut self, i: usize) {
         let positional = self.positional_options(i);
-        Self::derive_item(&mut self.items[i], positional);
+        let old = self.items[i].flags();
+        Self::derive_item(Arc::make_mut(&mut self.items[i]), positional);
+        let new = self.items[i].flags();
+        self.adjust_flags(old, new);
     }
 
     fn derive_item(it: &mut Item, positional: PositionalOptions) {
@@ -2192,6 +2385,7 @@ impl BlockDocument {
         };
         it.frontmatter_allowed = options.frontmatter;
         it.properties_allowed = options.page_properties;
+        it.inline_summary = OnceLock::new();
         let own = it.own.clone();
         let read = parse_structure(&own, options);
         it.display_math_open = read.display_math_open_at_end;
@@ -2228,6 +2422,7 @@ impl BlockDocument {
             }
             e.prefix.clear();
             it.marker_col = None;
+            it.ordered_marker = None;
             it.cont_indent.clear();
             e.body = normalize_newlines(&it.own).into_owned(); // its lines joined by "\n"
             return;
@@ -2236,6 +2431,7 @@ impl BlockDocument {
         let first = lines[0].text;
         e.prefix = first[..lm.content_start].to_string();
         it.marker_col = Some(lm.indent.col);
+        it.ordered_marker = lm.ordered.then_some((lm.number, lm.bullet));
         let mut body = String::with_capacity(it.own.len());
         body.push_str(&first[lm.content_start..]);
         let code = shown_code(&read, lm.content_col);
@@ -2279,6 +2475,7 @@ impl BlockDocument {
         to.entry.prefix.clone_from(&from.entry.prefix);
         to.entry.body.clone_from(&from.entry.body);
         to.marker_col = from.marker_col;
+        to.ordered_marker = from.ordered_marker;
         to.cont_indent.clone_from(&from.cont_indent);
         to.frontmatter_allowed = from.frontmatter_allowed;
         to.properties_allowed = from.properties_allowed;
@@ -2286,13 +2483,14 @@ impl BlockDocument {
         to.open_fence = from.open_fence;
         to.may_fence = from.may_fence;
         to.may_comment = from.may_comment;
+        to.inline_summary = from.inline_summary.clone();
     }
 
     fn set_own(&mut self, i: usize, own: &str) {
         if *self.items[i].own == *own {
             return;
         }
-        self.items[i].own = Arc::from(own);
+        Arc::make_mut(&mut self.items[i]).set_own_arc(Arc::from(own));
         self.derive(i);
         self.touch(i);
     }
@@ -2313,7 +2511,7 @@ impl BlockDocument {
     }
 
     fn touch(&mut self, i: usize) {
-        self.items[i].version += 1;
+        Arc::make_mut(&mut self.items[i]).version += 1;
         self.epoch += 1;
     }
 
@@ -2390,11 +2588,9 @@ impl BlockDocument {
         let mut line = count_line_breaks(&self.leading);
         for i in 0..self.count() {
             let old_depth = self.items[i].entry.depth;
-            if self.items[i].entry.kind != BlockKind::ListItem {
+            let (new_depth, new_parent) = if self.items[i].entry.kind != BlockKind::ListItem {
                 stack.clear();
-                let e = &mut self.items[i].entry;
-                e.depth = 0;
-                e.parent = None;
+                (0, None)
             } else {
                 let col = self.items[i].marker_col;
                 while let Some(&top) = stack.last() {
@@ -2404,28 +2600,38 @@ impl BlockDocument {
                         break;
                     }
                 }
-                let e = &mut self.items[i].entry;
-                e.parent = stack.last().copied();
-                e.depth = stack.len();
+                let parent = stack.last().copied();
+                let depth = stack.len();
                 stack.push(i);
+                (depth, parent)
+            };
+            let parent_uid = new_parent.map_or(0, |p| self.items[p].entry.uid);
+            let structural_changed =
+                new_depth != old_depth || parent_uid != self.items[i].parent_uid;
+            if structural_changed
+                || self.items[i].entry.parent != new_parent
+                || self.items[i].entry.line != line
+            {
+                let it = Arc::make_mut(&mut self.items[i]);
+                it.entry.depth = new_depth;
+                it.entry.parent = new_parent;
+                it.parent_uid = parent_uid;
+                it.entry.line = line;
+                if structural_changed {
+                    it.version += 1;
+                    self.epoch += 1;
+                }
             }
-            let parent_uid = self.items[i]
-                .entry
-                .parent
-                .map_or(0, |p| self.items[p].entry.uid);
-            if self.items[i].entry.depth != old_depth || parent_uid != self.items[i].parent_uid {
-                self.touch(i);
-            }
-            let it = &mut self.items[i];
-            it.parent_uid = parent_uid;
-            it.entry.line = line;
-            line += it.line_breaks() + count_line_breaks(&it.entry.trailing);
+            let it = &self.items[i];
+            line += it.line_breaks() + it.trailing_line_breaks;
         }
         for i in 0..self.count() {
             let kids = self.has_children(i);
             if kids != self.items[i].has_children {
-                self.items[i].has_children = kids;
-                self.touch(i);
+                let it = Arc::make_mut(&mut self.items[i]);
+                it.has_children = kids;
+                it.version += 1;
+                self.epoch += 1;
             }
         }
     }
@@ -2445,6 +2651,7 @@ impl BlockDocument {
         }
         if find_frontmatter(&self.text()).is_some() {
             self.leading = self.eol.as_str().to_string();
+            self.ends_are_fixed = false;
         }
     }
 
@@ -2472,8 +2679,11 @@ impl BlockDocument {
 
     /// The blocks that can begin in a comment, as in [`CommentsRead::inside`].
     fn inside_comments(&self, comments: &mut CommentsRead) -> Range<usize> {
+        if self.comment_count == 0 {
+            return 0..0;
+        }
         let find = || {
-            let may_comment = |it: &Item| it.may_comment;
+            let may_comment = |it: &Arc<Item>| it.may_comment;
             let last = self.items.iter().rposition(may_comment)?;
             Some(self.items.iter().position(may_comment)? + 1..last + 1)
         };
@@ -2798,12 +3008,18 @@ impl BlockDocument {
     /// Outside lists code left open goes on to the end of the note, as Markdown has it: there the
     /// blocks typed after its first line are its next lines.
     fn close_fences(&mut self) {
+        if self.fence_count == 0 {
+            return;
+        }
         let mut open: Vec<usize> = Vec::new();
         let mut comments = CommentsRead::default();
         for i in 0..self.count() {
             let closing = self.needed_closing(i, &open, &mut comments);
             if *closing != *self.items[i].closing {
-                self.items[i].closing = Arc::from(closing);
+                let old = self.items[i].flags();
+                Arc::make_mut(&mut self.items[i]).set_closing_arc(Arc::from(closing));
+                let new = self.items[i].flags();
+                self.adjust_flags(old, new);
                 self.touch(i);
             }
             self.read_on(i, &mut open, &mut comments);
@@ -2813,6 +3029,9 @@ impl BlockDocument {
     /// A line that closes the code of a block, and that the blocks after it do not need (any more),
     /// is the block's own text: something else than close_fences() wrote it.
     fn keep_needed_closings(&mut self) {
+        if self.fence_count == 0 {
+            return;
+        }
         let mut open: Vec<usize> = Vec::new();
         let mut comments = CommentsRead::default();
         for i in 0..self.count() {
@@ -2820,8 +3039,13 @@ impl BlockDocument {
             if !it.closing.is_empty()
                 && *self.needed_closing(i, &open, &mut comments) != *it.closing
             {
-                self.items[i].own = Arc::from(self.closed_source(i));
-                self.items[i].closing = empty_text();
+                let old = self.items[i].flags();
+                let closed = Arc::from(self.closed_source(i));
+                let item = Arc::make_mut(&mut self.items[i]);
+                item.set_own_arc(closed);
+                item.set_closing_arc(empty_text());
+                let mid = self.items[i].flags();
+                self.adjust_flags(old, mid);
                 self.derive(i);
             }
             self.read_on(i, &mut open, &mut comments);
@@ -2853,8 +3077,14 @@ impl BlockDocument {
     /// The text of block `i` can decide on the code that another block leaves open: on what is in a
     /// comment, and with it on the items that the lines behind it stand in.
     fn decides_on_open_code(&self, i: usize) -> bool {
+        if self.fence_count == 0 {
+            return false;
+        }
         let (before, later) = (&self.items[..i], &self.items[i + 1..]);
-        let (may_fence, may_comment) = (|it: &Item| it.may_fence, |it: &Item| it.may_comment);
+        let (may_fence, may_comment) = (
+            |it: &Arc<Item>| it.may_fence,
+            |it: &Arc<Item>| it.may_comment,
+        );
         let is_code_later = later.iter().any(may_fence);
         if self.items[i].may_comment {
             return is_code_later || before.iter().any(may_fence);
@@ -2862,8 +3092,11 @@ impl BlockDocument {
         if self.items[i].may_fence && is_code_later && later.iter().any(may_comment) {
             return true;
         }
+        if self.comment_count == 0 {
+            return false;
+        }
         // (In a note with comments any text can: see closes_code().)
-        let leaves_open = |it: &Item| it.open_fence.is_some() || !it.closing.is_empty();
+        let leaves_open = |it: &Arc<Item>| it.open_fence.is_some() || !it.closing.is_empty();
         let mut comments = CommentsRead::default();
         let inside = self.inside_comments(&mut comments);
         inside.end > 0
@@ -2879,6 +3112,9 @@ impl BlockDocument {
     /// there would close it — every block in between would be formula text. A blank line after the
     /// block keeps the blocks the editor shows (SYNTAX §11: a blank line ends such a formula).
     fn separate_display_math(&mut self) {
+        if self.open_math_count == 0 {
+            return;
+        }
         // A line that closes the formula: only `$$`, comments aside (as the parser reads it).
         fn may_close(line: &str) -> bool {
             if !line.contains("%%") {
@@ -2923,11 +3159,12 @@ impl BlockDocument {
                 continue;
             }
             let doc_eol = self.eol;
-            let it = &mut self.items[i];
+            let it = Arc::make_mut(&mut self.items[i]);
             if it.eol.is_none() {
                 it.eol = doc_eol;
             }
-            it.entry.trailing = Arc::from(doc_eol.as_str());
+            it.set_trailing_arc(Arc::from(doc_eol.as_str()));
+            self.ends_are_fixed = false;
             self.touch(i);
             i += 1;
         }
@@ -3295,7 +3532,7 @@ impl BlockDocument {
     /// The rows as the outline shows them, for keep_outline().
     fn shown_rows(&self) -> Vec<ShownRow> {
         let (mut open, mut comments) = (Vec::new(), CommentsRead::default());
-        let row = |(i, it): (usize, &Item)| {
+        let row = |(i, it): (usize, &Arc<Item>)| {
             let mut above = Vec::new();
             if let Some(col) = it.marker_col.filter(|_| self.shows_ancestors_text(i)) {
                 let further_out = &open[..open.partition_point(|&c| c < col)];
@@ -3443,6 +3680,9 @@ impl BlockDocument {
     /// What renumber_children() writes: (block, number) for every ordered item among the children
     /// of `parent` (`None`: the top level) whose number is not the one its run gives it.
     fn renumbering(&self, parent: Option<usize>, restart_uid: u64) -> Vec<(usize, u32)> {
+        if self.ordered_count == 0 {
+            return Vec::new();
+        }
         let mut out = Vec::new();
         let mut children = Vec::new();
         for i in parent.map_or(0, |p| p + 1)..self.count() {
@@ -3456,31 +3696,21 @@ impl BlockDocument {
                 children.push(i);
             }
         }
-        let marker = |i: usize| {
-            if self.is_list_item(i) {
-                marker_of_prefix(&self.at(i).prefix)
-            } else {
-                None
-            }
-        };
         // Runs of consecutive ordered items with the same delimiter.
         let mut k = 0;
         while k < children.len() {
-            let lm = match marker(children[k]) {
-                Some(lm) if lm.ordered => lm,
-                _ => {
-                    k += 1;
-                    continue;
-                }
+            let Some((first_num, first_bullet)) = self.items[children[k]].ordered_marker else {
+                k += 1;
+                continue;
             };
             let mut run = vec![children[k]];
-            let mut numbers = vec![lm.number];
+            let mut numbers = vec![first_num];
             let mut j = k + 1;
             while j < children.len() {
-                match marker(children[j]) {
-                    Some(next) if next.ordered && next.bullet == lm.bullet => {
+                match self.items[children[j]].ordered_marker {
+                    Some((num, bullet)) if bullet == first_bullet => {
                         run.push(children[j]);
-                        numbers.push(next.number);
+                        numbers.push(num);
                     }
                     _ => break,
                 }
@@ -3634,55 +3864,74 @@ impl BlockDocument {
         }
         let next_kind = self.at(i + 1).kind;
         let doc_eol = self.eol;
-        let it = &mut self.items[i];
-        if !it.entry.trailing.is_empty() || !needs_blank_line(it.entry.kind, next_kind) {
+        if !self.items[i].entry.trailing.is_empty()
+            || !needs_blank_line(self.items[i].entry.kind, next_kind)
+        {
             return;
         }
+        let it = Arc::make_mut(&mut self.items[i]);
         if it.eol.is_none() {
             it.eol = doc_eol;
         }
-        it.entry.trailing = Arc::from(doc_eol.as_str());
+        it.set_trailing_arc(Arc::from(doc_eol.as_str()));
+        self.ends_are_fixed = false;
         self.touch(i);
     }
 
     fn fix_ends(&mut self) {
+        if self.ends_are_fixed {
+            return;
+        }
         let doc_eol = self.eol;
         if !self.items.is_empty() && !self.leading.is_empty() && !ends_with_eol(&self.leading) {
             self.leading.push_str(doc_eol.as_str());
         }
         for i in 0..self.count().saturating_sub(1) {
-            let it = &mut self.items[i];
-            if it.eol.is_none() {
-                it.eol = doc_eol;
-            }
-            if !it.entry.trailing.is_empty() && !ends_with_eol(&it.entry.trailing) {
-                it.entry.trailing = Arc::from(format!("{}{}", it.entry.trailing, doc_eol.as_str()));
-                self.touch(i);
+            let needs_eol = self.items[i].eol.is_none();
+            let needs_trailing_eol = !self.items[i].entry.trailing.is_empty()
+                && !ends_with_eol(&self.items[i].entry.trailing);
+            if needs_eol || needs_trailing_eol {
+                let it = Arc::make_mut(&mut self.items[i]);
+                if needs_eol {
+                    it.eol = doc_eol;
+                }
+                if needs_trailing_eol {
+                    let next = Arc::from(format!("{}{}", it.entry.trailing, doc_eol.as_str()));
+                    it.set_trailing_arc(next);
+                    it.version += 1;
+                    self.epoch += 1;
+                }
             }
         }
         let final_newline = self.final_newline;
-        let Some(last) = self.items.last_mut() else {
-            return;
-        };
-        let tail_eol = if last.entry.trailing.is_empty() {
-            !last.eol.is_none()
-        } else {
-            ends_with_eol(&last.entry.trailing)
-        };
-        if final_newline && !tail_eol {
-            if last.entry.trailing.is_empty() {
-                last.eol = doc_eol;
+        if let Some(last) = self.items.last() {
+            let tail_eol = if last.entry.trailing.is_empty() {
+                !last.eol.is_none()
             } else {
-                last.entry.trailing =
-                    Arc::from(format!("{}{}", last.entry.trailing, doc_eol.as_str()));
+                ends_with_eol(&last.entry.trailing)
+            };
+            if final_newline && !tail_eol {
+                let last = Arc::make_mut(self.items.last_mut().unwrap());
+                if last.entry.trailing.is_empty() {
+                    last.eol = doc_eol;
+                } else {
+                    let next = Arc::from(format!("{}{}", last.entry.trailing, doc_eol.as_str()));
+                    last.set_trailing_arc(next);
+                }
+            } else if !final_newline && tail_eol && last.entry.trailing.is_empty() {
+                let last = Arc::make_mut(self.items.last_mut().unwrap());
+                last.eol = Eol::None;
             }
-        } else if !final_newline && tail_eol && last.entry.trailing.is_empty() {
-            last.eol = Eol::None;
         }
+        self.ends_are_fixed = true;
     }
 
     /// fix_ends() would change nothing.
     fn ends_fixed(&self) -> bool {
+        self.ends_are_fixed || self.compute_ends_fixed()
+    }
+
+    fn compute_ends_fixed(&self) -> bool {
         let Some(last) = self.items.last() else {
             return true;
         };
@@ -3711,8 +3960,10 @@ impl BlockDocument {
     fn insert_item(&mut self, pos: usize, mut item: Item, take_trailing_from_previous: bool) {
         let doc_eol = self.eol;
         if take_trailing_from_previous && pos > 0 {
-            let prev = &mut self.items[pos - 1];
-            item.entry.trailing = std::mem::replace(&mut prev.entry.trailing, empty_text());
+            let prev = Arc::make_mut(&mut self.items[pos - 1]);
+            let taken_trailing = std::mem::replace(&mut prev.entry.trailing, empty_text());
+            prev.trailing_line_breaks = 0;
+            item.set_trailing_arc(taken_trailing);
             item.eol = if prev.eol.is_none() {
                 Eol::None
             } else {
@@ -3726,9 +3977,12 @@ impl BlockDocument {
             }
         } else {
             item.eol = doc_eol;
-            item.entry.trailing = empty_text();
+            item.set_trailing_arc(empty_text());
         }
-        self.items.insert(pos, item);
+        self.add_flags(item.flags());
+        self.items.insert(pos, Arc::new(item));
+        self.ends_are_fixed = false;
+        self.rebuild_uid_index();
     }
 
     fn remove_items(&mut self, first: usize, end: usize) {
@@ -3737,8 +3991,10 @@ impl BlockDocument {
         let no_final_break = end == self.count() && self.items[end - 1].eol.is_none();
         self.items.drain(first..end);
         if no_final_break && first > 0 && self.items[first - 1].entry.trailing.is_empty() {
-            self.items[first - 1].eol = Eol::None;
+            Arc::make_mut(&mut self.items[first - 1]).eol = Eol::None;
         }
+        self.ends_are_fixed = false;
+        self.rebuild_summary_and_index();
     }
 
     fn swap_ranges(&mut self, a0: usize, b0: usize, b1: usize) {
@@ -3748,18 +4004,28 @@ impl BlockDocument {
         // Separators stay where they are: the one between the two ranges and the one after them.
         let (last_a, last_b) = (b0 - 1, b1 - 1);
         if self.items[last_a].entry.trailing != self.items[last_b].entry.trailing {
-            self.items[last_a].version += 1;
-            self.items[last_b].version += 1;
+            Arc::make_mut(&mut self.items[last_a]).version += 1;
+            Arc::make_mut(&mut self.items[last_b]).version += 1;
         }
-        let trailing_a = std::mem::take(&mut self.items[last_a].entry.trailing);
-        let trailing_b = std::mem::replace(&mut self.items[last_b].entry.trailing, trailing_a);
-        self.items[last_a].entry.trailing = trailing_b;
+        let trailing_a = self.items[last_a].entry.trailing.clone();
+        let trailing_b = self.items[last_b].entry.trailing.clone();
         let eol_a = self.items[last_a].eol;
-        self.items[last_a].eol = self.items[last_b].eol;
-        self.items[last_b].eol = eol_a;
+        let eol_b = self.items[last_b].eol;
+        {
+            let a = Arc::make_mut(&mut self.items[last_a]);
+            a.set_trailing_arc(trailing_b);
+            a.eol = eol_b;
+        }
+        {
+            let b = Arc::make_mut(&mut self.items[last_b]);
+            b.set_trailing_arc(trailing_a);
+            b.eol = eol_a;
+        }
         let mut shown = self.shown_rows();
         shown[a0..b1].rotate_left(b0 - a0);
         self.items[a0..b1].rotate_left(b0 - a0);
+        self.ends_are_fixed = false;
+        self.rebuild_uid_index();
         // Keep each position's indentation so siblings stay siblings.
         let nb = b1 - b0;
         if both_lists && ws_a != ws_b {
@@ -3783,54 +4049,70 @@ impl BlockDocument {
             return EditResult::default();
         }
         let own = self.serialize_body(&self.items[i], &body);
-        // The second edit in a row of the block the last set_body() normalised around: typing.
-        // Looked into only now — a loop setting the bodies of many blocks never pays for the
-        // question.
-        let mut typing = self.typing_shortcut
-            && self.typing.epoch == self.epoch
-            && self.typing.uid == self.items[i].entry.uid
-            && *own != *self.items[i].own;
-        if typing && !self.typing.checked {
-            typing = self.typing_settled(i);
-            self.typing.checked = typing;
-        }
-        if !typing {
+        self.set_own_or_fast(i, &own)
+    }
+
+    /// Update block `i`'s raw `own` lines via an O(1) incremental fast path when all cross-block
+    /// structural invariants are provably preserved, falling back transparently to
+    /// [`Self::normalised_body`] whenever any document-level normalisation might apply.
+    fn set_own_or_fast(&mut self, i: usize, own: &str) -> EditResult {
+        if *own == *self.items[i].own {
             let before = self.snapshot();
-            self.set_own(i, &own);
+            self.set_own(i, own);
+            return self.normalised_body(&before, i);
+        }
+        let uid = self.items[i].entry.uid;
+        let typing_already_checked =
+            self.typing.epoch == self.epoch && self.typing.uid == uid && self.typing.checked;
+        let fast_allowed = self.typing_shortcut
+            && (typing_already_checked
+                || (self.ends_are_fixed
+                    && self.open_math_count == 0
+                    && (self.fence_count == 0 || !self.decides_on_open_code(i))
+                    && (self.ordered_count == 0 || self.numbering_settled(i))));
+        if !fast_allowed {
+            let before = self.snapshot();
+            self.set_own(i, own);
             return self.normalised_body(&before, i);
         }
         // As long as the new text leaves alone everything the rest of the document reads of this
         // block — its kind, its list marker and its column, an open `$$` or code fence — and the
         // blocks next to it need no blank line or unindenting for it, the long way would change
         // this block and the line numbers after it, nothing else.
-        let kind = self.items[i].entry.kind;
-        let marker_col = self.items[i].marker_col;
-        let prefix = self.items[i].entry.prefix.clone();
-        let (had_text, line_breaks) = {
+        let (kind, marker_col, prefix, had_text, line_breaks) = {
             let was = &self.items[i];
-            (was.has_text(), count_line_breaks(&was.own))
+            (
+                was.entry.kind,
+                was.marker_col,
+                was.entry.prefix.clone(),
+                was.has_text(),
+                was.own_line_breaks,
+            )
         };
-        self.set_own(i, &own);
+        self.set_own(i, own);
         let now = &self.items[i];
         if now.entry.kind == kind
             && now.has_text() == had_text
             && now.marker_col == marker_col
             && now.entry.prefix == prefix
             && !now.display_math_open
-            && !self.decides_on_open_code(i)
-            && self.closings_stand(i)
+            && (self.fence_count == 0 || (!self.decides_on_open_code(i) && self.closings_stand(i)))
             && self.leading_rule_safe()
             && self.separated(i.checked_sub(1))
             && self.separated(Some(i))
         {
-            let lines_now = count_line_breaks(&now.own);
+            let lines_now = now.own_line_breaks;
             if lines_now != line_breaks {
                 for j in i + 1..self.count() {
-                    let line = &mut self.items[j].entry.line;
+                    let line = &mut Arc::make_mut(&mut self.items[j]).entry.line;
                     *line = *line + lines_now - line_breaks;
                 }
             }
-            self.typing.epoch = self.epoch; // (set_own() counted this change)
+            self.typing = Typing {
+                uid,
+                epoch: self.epoch,
+                checked: true,
+            };
             return EditResult {
                 changes: vec![BlockChange::new(BlockChangeType::Changed, i, 1)],
                 ..EditResult::default()
@@ -3867,9 +4149,7 @@ impl BlockDocument {
         if *own == *self.items[i].own {
             return EditResult::default();
         }
-        let before = self.snapshot();
-        self.set_own(i, &own);
-        self.normalised_body(&before, i)
+        self.set_own_or_fast(i, &own)
     }
 
     /// The rest of set_body() after the block's text is in place: the long way.
@@ -3895,7 +4175,7 @@ impl BlockDocument {
     /// numbering of the lists the block is in. The rest is looked at with the new text.
     fn typing_settled(&self, i: usize) -> bool {
         self.ends_fixed()
-            && !self.items.iter().any(|it| it.display_math_open)
+            && self.open_math_count == 0
             && !self.decides_on_open_code(i)
             && self.numbering_settled(i)
     }
@@ -4131,8 +4411,12 @@ impl BlockDocument {
             let joined = format!("{}{}", self.at(p).body, self.at(i).body);
             let trailing = self.items[i].entry.trailing.clone();
             let eol = self.items[i].eol;
-            self.items[p].entry.trailing = trailing;
-            self.items[p].eol = eol;
+            {
+                let prev = Arc::make_mut(&mut self.items[p]);
+                prev.set_trailing_arc(trailing);
+                prev.eol = eol;
+            }
+            self.ends_are_fixed = false;
             let own = self.serialize_body(&self.items[p], &joined);
             self.set_own(p, &own);
             self.touch(p);
@@ -4595,6 +4879,14 @@ impl BlockDocument {
         let before = self.snapshot();
         let saved_items = self.items.clone();
         let saved_leading = self.leading.clone();
+        let saved_uid_index = self.uid_index.clone();
+        let saved_counts = (
+            self.fence_count,
+            self.comment_count,
+            self.open_math_count,
+            self.ordered_count,
+            self.ends_are_fixed,
+        );
         for &uid in &tops {
             let Some(i) = self.index_of_uid(uid) else {
                 continue;
@@ -4609,6 +4901,14 @@ impl BlockDocument {
                 // All or nothing: one block that cannot go deeper keeps the whole range as it was.
                 self.items = saved_items;
                 self.leading = saved_leading;
+                self.uid_index = saved_uid_index;
+                (
+                    self.fence_count,
+                    self.comment_count,
+                    self.open_math_count,
+                    self.ordered_count,
+                    self.ends_are_fixed,
+                ) = saved_counts;
                 self.renumbered.clear();
                 return EditResult::default();
             }
