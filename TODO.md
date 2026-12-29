@@ -102,41 +102,23 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** a dump of the crash says where it is, the cause is named and mended (or the library's fault is reported and worked around), and at least 2,000 starts in a row on Windows end none of them this way.
   - **Test plan:** `desktop-e2e.yml` on Windows: Windows Error Reporting keeps dumps of `brulion.exe` (`LocalDumps`) and uploads them with the artifact when a test failed; a script, started by hand, that starts and ends the app many times.
 
-- [ ] **P1: blocks — Vim `A` (or `cc`), Enter and a letter before `vim.feed` answers loses the letter** *(proposed by PR #1066, 2026-12-25)*
-  - **Scope:** `readVimKeys` in `web/src/shell/BlockOutliner.tsx:4079`.
-  - **Problem:** seen on `main` during #1066 (probe with answers 80 ms late) and unchanged by #1066: `A`, Enter, `X` at once on `"raz"` drops `X` without a word before `vim.feed` answers.
-  - **Acceptance criteria:** `A`, Enter, `X` at once on `"raz"` yields `"raz"`, `"X"`.
-  - **Test plan:** `OutlinerVimBlocks.test.tsx` with a delayed `vim.feed` response.
-
-- [ ] **P1: blocks — Enter, then a click back into the same block before the answer puts typed text in the new block** *(proposed by PR #1066, 2026-12-25)*
-  - **Scope:** `placeCaret` in `web/src/shell/outlineSteps.ts:619`.
-  - **Problem:** seen on `main` during #1066 (probe with answers 80 ms late) and unchanged by #1066: `"raz"`, Enter, click behind `"r"`, `X` before the split answers puts `X` into the new block instead of `"rXaz"`.
-  - **Acceptance criteria:** `"raz"`, Enter, click behind `"r"`, `X` produces `"rXaz"` and an empty block below.
-  - **Test plan:** `BlockOutliner.typedOn.test.tsx` with a delayed split response.
-
-- [ ] **P1: cleanup — offers pages and pictures that only a query, a cover or a bookmark shows** *(proposed by PR #1080, 2026-12-25)*
-  - **Scope:** `rust/crates/brulion-notebook/src/cleanup.rs:51`, `cleanupscan.rs` (`find_query_names`), `rust/crates/brulion-views/src/cells.rs:453`, `rust/crates/brulion-app-shell/src/obsidian_features.rs:1105`.
-  - **Problem:** verified on `main` during #1080 (items moved by clean-up go to `.trash/`): `cleanup.rs:51` and `find_query_names` only know names in ```` ```query ```` blocks. Not recognized: pages named by inline queries (`= [[Góra]].h`), dataview (`FROM "Jezioro"`), or ```` ```base ```` blocks; gallery covers (`cells.rs:453`) whose path is percent-encoded beside a Polish letter (`banner: "[](assets/Góry%201.png)"`) or uses YAML `\u` escapes; and bookmarked pages (`list_bookmarks`, `obsidian_features.rs:1105`), even though favourites are kept.
-  - **Acceptance criteria:** none of these files is offered by `cleanup.scan` or `brulion-cli cleanup list`; a page whose title is only an ordinary word in a note still is (e.g. `(Linux)` does not protect `Linux.md`).
-  - **Test plan:** a row for each form in `rust/crates/brulion-app-shell/tests/cleanup_unread.rs` with Polish names, each beside an unreferenced page that stays offered; the same rows through `brulion-cli cleanup list`.
-
 - [ ] **P1: notes — a picture from the web is fetched as soon as a note is opened, with "Show pictures from the internet without asking" off** *(proposed by PR #1068, 2026-12-25)*
   - **Scope:** `web/src/shell/InlineMarkdown.tsx` (the embed `![[https://…]]` and `![](https://…)`), `webPicturesShown`.
   - **Problem:** read in the code, older than #1068. Both forms give the address straight to an `<img>`; `webPicturesShown` is read by the settings, the gym's exercises and the pages of extensions alone. `docs/SYNTAX.md` ("Pictures from the internet") and the guide promise that opening a synced or imported note contacts no server, so whoever wrote the note learns when, and from which address, it is read.
   - **Acceptance criteria:** with the setting off a note asks for no address until "Show" is pressed on that picture; a host of a private network waits for "Show" also with it on.
   - **Test plan:** Vitest: both forms with the setting off render no `<img>` with a web address, "Show" does; `tests/web`: a server of the test's own hears nothing when the note is opened.
 
-- [ ] **P1: drawings — `drawing.save` does not name its notebook** *(proposed by PR #1068, 2026-12-25)*
-  - **Scope:** `DrawingSaveParams` in `rust/crates/brulion-app-shell/src/protocol.rs`, `drawing.save` in `editor_extras.rs`, its callers in `web/src/views/DrawingBoard.tsx` and `web/src/shell/DrawingBoardModal.tsx`.
-  - **Problem:** shown in review with a simulated shell, not as a race in the app; older than #1068. A new drawing that is saved while another notebook is being opened is written there. `page.write` and `canvas.save` refuse that with `other_vault`.
-  - **Acceptance criteria:** a save names the notebook its drawing was begun in, and is refused in another one; the drawing stays unsaved and says so.
-  - **Test plan:** Rust: `drawing.save` with another notebook's path; Vitest: a save on its way while the notebook changes.
+- [ ] **P1: GitHub repo sync — `run_github_sync_blocking` opens `Vault` with empty device state, dropping `"sync"` version history** *(proposed by PR #1141, 2026-12-29)*
+  - **Scope:** `run_github_sync_blocking` and its callers in `src-tauri/src/integrations.rs:1758,4058,4237`; `rust/crates/brulion-github/src/reposync.rs:1673,1821` (`ChangeSource::Sync`).
+  - **Problem:** verified in code (`src-tauri/src/integrations.rs:1758`): `run_github_sync_blocking` constructs `Vault::new(&vault_root_norm, "", Arc::clone(&fs), clock)` with an empty device-state directory even though `brulion-github` writes downloads/merges (`reposync.rs:1821`) and deletes (`reposync.rs:1673`) with `ChangeSource::Sync`. Because a vault without a device folder has no `History`, every note replaced or merged by a GitHub pull leaves no `"sync"` version history entry (same data-loss defect fixed for folder/WebDAV/Syncthing sync in #1141).
+  - **Acceptance criteria:** the active vault's device state directory (`backend.device_state_dir()` on desktop and Android) is passed into `run_github_sync_blocking` so replaced or merged notes record `"sync"` entries in device version history immediately without waiting for the watcher; unchanged passes add no entries and history stays outside the synced notebook.
+  - **Test plan:** Rust (`src-tauri/src/integrations.rs`): fail-first test exercising `run_github_sync_blocking` replacing and merging a Polish-named note (`Zażółć gęślą.md`) and asserting the previous content is recorded in device `History` with reason `"sync"`.
 
-- [ ] **P1: sync — what the app's own sync writes over is in no version history** *(found in the review of PR #1081, 2026-12-25)*
-  - **Scope:** `run_sync_blocking_with_options` and `execute_sync_pass` in `src-tauri/src/sync.rs`; `History` in `rust/crates/brulion-vault/src/history.rs` is only used.
-  - **Problem:** seen in the desktop app with a folder sync: a page that another device had replaced by one line came down, and the page's version history is empty; what it held is nowhere on this device. (A page deleted there is in `.trash/`.) The pass opens the notebook with `Vault::new(&vault_root_norm, "", …)`, and a vault without a device folder has no `History` (`Vault::new` in `vault.rs`), so `snapshot_cached` keeps nothing for a write with `ChangeSource::Sync`, although `history.rs` says that versions with the reason "sync" are always kept. After the pass `on_external_change` opens the notebook again and drops the old contents, so the file watcher leaves a version only when it happens to be faster.
-  - **Acceptance criteria:** the text that a pass replaces or merges into is in the page's version history with the reason "sync", in the device folder the app reads, on desktop and Android, without waiting for the watcher; a pass that changes nothing adds no version; the history stays outside the notebook and is never synced.
-  - **Test plan:** `src-tauri/src/sync.rs` with the folder provider: a download over a page and a merge, then the page's versions and their texts, with Polish names; the same with the app's shell open and no watcher.
+- [ ] **P1: GitHub — a pull replaces what was written here while it ran** *(proposed by PR #1088, 2026-12-29)*
+  - **Scope:** `local_sha` and `apply_download` in `rust/crates/brulion-github/src/reposync.rs:862,1798`, their tests in `rust/crates/brulion-github/tests/`.
+  - **Problem:** verified in code (`rust/crates/brulion-github/src/reposync.rs:862-887,1798-1825`): `apply_download` checks whether the file changed during the download via `core.local_sha(&job.path)`, which queries `vault.borrow_mut().stat(path)` — the vault's cached in-memory tree from `Vault::open()` (with no watcher attached inside `run_github_sync_blocking`), not fresh disk state. A note created or edited locally while GitHub blobs are downloading is silently overwritten by `write_binary(..., ChangeSource::Sync)` with status `"downloaded"`, losing the local edit without error or conflict copy.
+  - **Acceptance criteria:** `local_sha` / `apply_download` verifies fresh on-disk state before overwriting; a note written or created locally while the pull ran stays intact on disk, the report records `changed-meanwhile`, and the next pull merges both versions.
+  - **Test plan:** `brulion-github`: fail-first tests that modify an existing note and create a new local note (including Polish UTF-8 text) while `FakeGitHub` answers `/git/blobs/`, asserting both preserve local edits and report `changed-meanwhile`.
 
 - [ ] **P1: extensions — a plugin's companion `.wasm` is read again after its approval was checked** *(proposed by PR #1081, 2026-12-25)*
   - **Scope:** `wasm_note_code_state`, `discover` and `load_code` in `src-tauri/src/extensions_vm.rs`.
