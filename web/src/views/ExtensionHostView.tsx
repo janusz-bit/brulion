@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BrulionIcon, Button, EmptyState, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   extVmDispatchAction,
   extVmRenderView,
   isTauriRuntime,
+  type DestinationKind,
   type ExtNodeDto,
   type ExtViewResultDto,
 } from '@/rpc';
+import { findViewReplacement } from '@/shell/destinations';
 import { ExtensionViewRenderer } from '@/shell/ExtensionViewRenderer';
 import { useAppStore } from '@/store/appStore';
 import { useLatestWins } from '@/utils/latestWins';
@@ -35,12 +37,70 @@ export function ExtensionHostView({
   const dark = useAppStore((s) => s.dark);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const locked = useAppStore((s) => s.lockStatus.locked);
+  const extensions = useAppStore((s) => s.extensions);
+  const extensionOverlay = useAppStore((s) => s.extensionOverlay);
+  const restrictedMode = useAppStore((s) => s.restrictedMode);
+  const activePageId = useAppStore((s) => s.activePageId);
+  const todayDate = useAppStore((s) => s.todaySummary?.date ?? s.calendarToday ?? '');
+  const selectedCalendarDate = useAppStore((s) => s.selectedCalendarDate);
+  const activeTag = useAppStore((s) => s.activeTag);
+  const searchQuery = useAppStore((s) => s.searchQuery);
   const openPage = useAppStore((s) => s.openPage);
   const navigate = useAppStore((s) => s.navigate);
   const runExtensionCommand = useAppStore((s) => s.runExtensionCommand);
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
   const pushToast = useAppStore((s) => s.pushToast);
   const openExtensionQuestion = useAppStore((s) => s.openExtensionQuestion);
+
+  const replacementParams = useMemo<Record<string, unknown> | undefined>(() => {
+    if (!replacedBuiltin) return undefined;
+    const match = findViewReplacement({
+      destination: replacedBuiltin as DestinationKind,
+      overlay: extensionOverlay,
+      extensions,
+      restrictedMode,
+    });
+    const base =
+      match &&
+      typeof match === 'object' &&
+      'params' in match &&
+      match.params &&
+      typeof match.params === 'object' &&
+      !Array.isArray(match.params)
+        ? (match.params as Record<string, unknown>)
+        : {};
+    const route: Record<string, unknown> = {};
+    if (replacedBuiltin === 'journal') {
+      const date = activePageId?.startsWith('journal:')
+        ? activePageId.slice('journal:'.length)
+        : todayDate;
+      if (date) route.date = date;
+    } else if (replacedBuiltin === 'calendar') {
+      if (selectedCalendarDate) route.date = selectedCalendarDate;
+    } else if (replacedBuiltin === 'tags') {
+      if (activeTag) route.tag = activeTag;
+    } else if (replacedBuiltin === 'search') {
+      if (searchQuery) route.query = searchQuery;
+    }
+    const replaces = match?.builtin ?? (replacedBuiltin === 'journal' ? 'journals' : replacedBuiltin);
+    return { ...base, ...route, replaces };
+  }, [
+    activePageId,
+    activeTag,
+    extensionOverlay,
+    extensions,
+    replacedBuiltin,
+    restrictedMode,
+    searchQuery,
+    selectedCalendarDate,
+    todayDate,
+  ]);
+  const replacementParamsRef = useRef(replacementParams);
+  replacementParamsRef.current = replacementParams;
+  const replacementParamsKey = useMemo(
+    () => (replacementParams ? JSON.stringify(replacementParams) : ''),
+    [replacementParams],
+  );
 
   const [currentViewId, setCurrentViewId] = useState(viewId);
   const [result, setResult] = useState<ExtViewResultDto | null>(null);
@@ -109,14 +169,14 @@ export function ExtensionHostView({
     setResult(null);
     setCurrentViewId(viewId);
     setLoading(true);
-    void renderView(viewId);
-  }, [extensionId, viewId, renderView]);
+    void renderView(viewId, replacementParamsRef.current);
+  }, [extensionId, viewId, replacementParamsKey, renderView]);
 
   // The VM runs nothing while the app is locked: what met the lock (a request to the AI model, a
   // new look) is drawn again after the unlock.
   const wasLocked = useRef(locked);
   useEffect(() => {
-    if (wasLocked.current && !locked) void renderView(currentViewId);
+    if (wasLocked.current && !locked) void renderView(currentViewId, replacementParamsRef.current);
     wasLocked.current = locked;
   }, [currentViewId, locked, renderView]);
 
@@ -151,7 +211,7 @@ export function ExtensionHostView({
               nativeVm: true,
               isWasm: Boolean(res.question.isWasm),
               onResolved: (resolved) => {
-                void renderView(currentViewId);
+                void renderView(currentViewId, replacementParamsRef.current);
                 if (resolved.mutatedPaths.length > 0) void refreshCoreData();
               },
             });

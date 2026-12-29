@@ -2338,7 +2338,10 @@ the user writes.
   declared last. Declaring the same `match` again replaces the extension's rule in its place.
   Each extension has at most 64 rules, all of them together 256.
 
-Brulion has none of its own: an extension declares the ones its user wants.
+Brulion also ships nine built-in smart typographic rules that run alongside extension rules:
+`<->` → `↔`, `->` → `→`, `<-` → `←`, `=>` → `⇒`, `!=` → `≠`, `<=` → `≤`, `>=` → `≥`, `...` → `…`,
+and `--` → `—`. Extension rules are evaluated after the built-in ones, so a longer extension rule
+wins over a shorter built-in rule and an equally long extension rule overrides the built-in one.
 
 ```luau
 -- Arrows and typographic signs as they are typed, and two corrections of whole words.

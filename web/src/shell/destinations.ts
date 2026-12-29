@@ -583,6 +583,15 @@ export function getPluginDestinations(options: {
  */
 const PROTECTED_BUILTIN_VIEWS = new Set<string>(['settings', 'extensions']);
 
+/**
+ * Normalize a `replaceView` target name (e.g. `"journals"` from `docs/EXTENSIONS.md` → `"journal"`)
+ * to its `DestinationKind`.
+ */
+export function normalizeReplaceableBuiltin(builtin: string): string {
+  const match = BUILTIN_DESTINATIONS.find((spec) => spec.layoutId === builtin);
+  return match ? match.id : builtin;
+}
+
 /** Find an active `replaceView` override for `destination`, if allowed (not in Restricted Mode). */
 export function findViewReplacement(options: {
   destination: DestinationKind;
@@ -592,10 +601,13 @@ export function findViewReplacement(options: {
 }) {
   if (options.restrictedMode || !options.overlay) return null;
   if (PROTECTED_BUILTIN_VIEWS.has(options.destination)) return null;
-  const match = options.overlay.viewReplacements.find(
-    (rep) =>
-      rep.builtin === options.destination &&
-      isExtensionRunnable(options.extensions, options.overlay, rep.extension),
-  );
+  const match = options.overlay.viewReplacements.find((rep) => {
+    const target = normalizeReplaceableBuiltin(rep.builtin);
+    if (PROTECTED_BUILTIN_VIEWS.has(target)) return false;
+    return (
+      target === options.destination &&
+      isExtensionRunnable(options.extensions, options.overlay, rep.extension)
+    );
+  });
   return match ?? null;
 }

@@ -2227,6 +2227,7 @@ export interface ExtensionViewReplacementDto {
   builtin: string;
   extension: string;
   extensionTitle: string;
+  params?: Record<string, unknown>;
   view: string;
 }
 

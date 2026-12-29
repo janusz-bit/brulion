@@ -598,6 +598,7 @@ pub fn export_single_page(
     vault: &mut Vault,
     params: &IoExportPageParams,
     now_local: DateTime,
+    tag_styles: brulion_markdown::TagStyles,
 ) -> Result<IoExportPageResult, RpcError> {
     let norm = paths::normalize(params.page_id.trim());
     if norm.is_empty() {
@@ -663,6 +664,7 @@ pub fn export_single_page(
             .as_deref()
             .unwrap_or("a4")
             .to_ascii_lowercase(),
+        tag_styles,
         ..ExportInput::default()
     };
     let prepared = prepare_export_input(exporter_id, &input);

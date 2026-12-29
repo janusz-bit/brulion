@@ -626,6 +626,44 @@ pub fn palette_commands<'a>(
         .collect()
 }
 
+/// Canonical target view key used to deduplicate and guard `replaceView` targets
+/// (`"journals"` from `docs/EXTENSIONS.md` maps to the app destination `"journal"`).
+pub fn normalize_replaceable_view_id(raw: &str) -> &str {
+    match raw {
+        "journals" => "journal",
+        other => other,
+    }
+}
+
+/// Converts a `brulion_extensions::VariantMap` into a `serde_json::Map` for RPC DTOs.
+pub fn variant_map_to_json_map(map: &VariantMap) -> serde_json::Map<String, serde_json::Value> {
+    let mut out = serde_json::Map::with_capacity(map.len());
+    for (k, v) in map {
+        out.insert(k.clone(), variant_to_json(v));
+    }
+    out
+}
+
+/// Converts active overlay `ExtensionTagStyleDto` entries into `brulion_markdown::TagStyles`
+/// for HTML/PDF/DOCX exports (last declared style wins per normalized tag key).
+pub fn overlay_tag_styles(styles: &[ExtensionTagStyleDto]) -> brulion_markdown::TagStyles {
+    let mut out = brulion_markdown::TagStyles::new();
+    for style in styles {
+        if !style.fill && !style.bar {
+            continue;
+        }
+        let key = brulion_extensions::appapi::tag_style_key(&style.tag);
+        if key.is_empty() {
+            continue;
+        }
+        out.insert(
+            key,
+            brulion_markdown::TagStyle::new(style.tint.clone(), style.fill, style.bar),
+        );
+    }
+    out
+}
+
 /// Bridge `brulion_host::Clock` into `brulion_vault::VaultClock` for on-demand WASM host calls.
 struct OverlayVaultClock {
     clock: Arc<dyn Clock>,
@@ -994,13 +1032,19 @@ impl ExtensionRuntimeState {
                 }
 
                 for rep in &summary.view_replacements {
-                    out.view_replacements
-                        .retain(|existing| existing.builtin != rep.builtin);
+                    let norm = normalize_replaceable_view_id(&rep.builtin);
+                    if matches!(norm, "settings" | "extensions") {
+                        continue;
+                    }
+                    out.view_replacements.retain(|existing| {
+                        normalize_replaceable_view_id(&existing.builtin) != norm
+                    });
                     out.view_replacements.push(ExtensionViewReplacementDto {
                         extension: ext_id.clone(),
                         extension_title: wp.title.clone(),
                         builtin: rep.builtin.clone(),
                         view: rep.view.clone(),
+                        params: variant_map_to_json_map(&rep.params),
                     });
                 }
             }
@@ -1092,11 +1136,11 @@ impl ExtensionRuntimeState {
                     .cloned(),
             );
             for rep in &host_ov.view_replacements {
-                if !matches!(rep.builtin.as_str(), "settings" | "extensions")
-                    && may_run(&rep.extension)
-                {
-                    out.view_replacements
-                        .retain(|existing| existing.builtin != rep.builtin);
+                let norm = normalize_replaceable_view_id(&rep.builtin);
+                if !matches!(norm, "settings" | "extensions") && may_run(&rep.extension) {
+                    out.view_replacements.retain(|existing| {
+                        normalize_replaceable_view_id(&existing.builtin) != norm
+                    });
                     out.view_replacements.push(rep.clone());
                 }
             }
