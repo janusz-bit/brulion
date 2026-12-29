@@ -6530,4 +6530,15 @@ export const en: TranslationDict = {
   gallerySampleSortName: 'Name',
   gallerySampleSortDate: 'Date modified',
   gallerySampleShowHidden: 'Show hidden pages',
+  basesCreateExistsToast: 'A base named “{name}” already exists. Choose another name.',
+  basesYamlConflictToast:
+    'This base file changed outside Brulion while you were editing it. Nothing was written, and your YAML stays in the panel.',
+  basesYamlDeletedToast:
+    'This base file was deleted outside Brulion. Nothing was written, and your YAML stays in the panel.',
+  baseGridCellsConflictOne:
+    '{count} cell changed in the file and was not overwritten. Your values were not saved.',
+  baseGridCellsConflictFew:
+    '{count} cells changed in the file and were not overwritten. Your values were not saved.',
+  baseGridCellsConflictMany:
+    '{count} cells changed in the file and were not overwritten. Your values were not saved.',
 };

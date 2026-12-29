@@ -587,6 +587,25 @@ const SENTENCES: Array<{ key: PluralKey; params?: Record<string, string | number
       de: ['1 Erinnerung wurde verpasst', '2 Erinnerungen wurden verpasst'],
     },
   },
+  {
+    key: 'baseGridCellsConflict',
+    text: {
+      pl: [
+        '1 komórka zmieniła się w pliku — nie nadpisano. Twoje wartości nie zostały zapisane.',
+        '2 komórki zmieniły się w pliku — nie nadpisano. Twoje wartości nie zostały zapisane.',
+        '5 komórek zmieniło się w pliku — nie nadpisano. Twoje wartości nie zostały zapisane.',
+        '22 komórki zmieniły się w pliku — nie nadpisano. Twoje wartości nie zostały zapisane.',
+      ],
+      en: [
+        '1 cell changed in the file and was not overwritten. Your values were not saved.',
+        '2 cells changed in the file and were not overwritten. Your values were not saved.',
+      ],
+      de: [
+        '1 Zelle wurde in der Datei geändert und nicht überschrieben. Deine Werte wurden nicht gespeichert.',
+        '2 Zellen wurden in der Datei geändert und nicht überschrieben. Deine Werte wurden nicht gespeichert.',
+      ],
+    },
+  },
 ];
 
 describe('count sentences read right at the counts 1, 2, 5 and 22', () => {

@@ -8981,9 +8981,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const path = p.path?.trim() || (p.yaml ? undefined : 'Projekty.base');
         const yaml = p.yaml ?? (path ? mockBases.get(path) : undefined) ?? 'views:\n  - type: table\n    name: Tabela\n';
         const viewIdx = p.viewIndex ?? (p.viewName?.toLowerCase().includes('tablica') ? 1 : 0);
+        const diskHash = p.yaml === undefined && path && mockBases.has(path) ? mockContentHash(yaml) : undefined;
         return reply<'bases.evaluate'>({
           ...(path ? { path } : {}),
           yaml,
+          ...(diskHash ? { hash: diskHash } : {}),
           result: buildMockBaseBlock(path, yaml, viewIdx),
         });
       }
@@ -8993,6 +8995,15 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         if (p.rowPageId && p.property) {
           const page = getPageOrThrow(p.rowPageId);
           const cleanKey = p.property.replace(/^note\./, '');
+          const current =
+            page.properties.find((pr) => pr.key.toLowerCase() === cleanKey.toLowerCase())?.value ?? '';
+          const wanted = p.value ?? '';
+          if (p.expectedValue !== undefined && current !== p.expectedValue && current !== wanted) {
+            throw new RpcCallError(
+              `The property '${cleanKey}' changed since you opened this cell; nothing was written`,
+              'conflict',
+            );
+          }
           const nextProps = page.properties.filter((pr) => pr.key.toLowerCase() !== cleanKey.toLowerCase());
           if (p.value !== undefined && p.value.trim() !== '') {
             nextProps.push({ key: cleanKey, value: p.value });
@@ -9001,12 +9012,42 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
           return reply<'bases.save'>({ ok: true, path: page.id, message: 'Property updated' });
         }
-        const target = (p.path?.trim() || 'Nowa.base').endsWith('.base')
-          ? p.path!.trim()
-          : `${p.path?.trim() || 'Nowa'}.base`;
-        mockBases.set(target, p.yaml ?? 'views:\n  - type: table\n    name: Table\n');
+        const rawTarget = (p.path?.trim() || 'Nowa.base').normalize('NFC');
+        const fullTarget = /\.base$/i.test(rawTarget) ? rawTarget : `${rawTarget}.base`;
+        const targetKey = fullTarget.toLowerCase();
+        const existingKey = Array.from(mockBases.keys()).find(
+          (k) => k.normalize('NFC').toLowerCase() === targetKey,
+        );
+        if (p.onlyNew && existingKey) {
+          throw new RpcCallError(
+            `Nothing was written: there is a base named ${existingKey} already`,
+            'exists',
+          );
+        }
+        if (p.expectedHash !== undefined) {
+          if (!existingKey) {
+            throw new RpcCallError(
+              `Nothing was written: ${fullTarget} was deleted since it was opened`,
+              'not_found',
+            );
+          }
+          if (mockContentHash(mockBases.get(existingKey) ?? '') !== p.expectedHash) {
+            throw new RpcCallError(
+              `Nothing was written: ${existingKey} changed since it was opened`,
+              'conflict',
+            );
+          }
+        }
+        const target = existingKey ?? fullTarget;
+        const savedYaml = p.yaml ?? 'views:\n  - type: table\n    name: Table\n';
+        mockBases.set(target, savedYaml);
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return reply<'bases.save'>({ ok: true, path: target, message: 'Base saved' });
+        return reply<'bases.save'>({
+          ok: true,
+          path: target,
+          message: 'Base saved',
+          hash: mockContentHash(savedYaml),
+        });
       }
 
       case 'bases.saveCells': {
@@ -9040,12 +9081,26 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               rowPageId: cell.rowPageId,
               property: cell.property,
               ok: false,
+              code: 'not_found',
               error: `Page not found: ${rowPageId}`,
             };
           }
           const prevProps = page.properties;
-          const nextProps = prevProps.filter((pr) => pr.key.toLowerCase() !== cleanKey.toLowerCase());
+          const current =
+            prevProps.find((pr) => pr.key.toLowerCase() === cleanKey.toLowerCase())?.value ?? '';
           const nextValue = cell.value !== undefined && cell.value.trim() !== '' ? cell.value : undefined;
+          const wanted = nextValue ?? '';
+          if (cell.expectedValue !== undefined && current !== cell.expectedValue && current !== wanted) {
+            return {
+              index,
+              rowPageId: cell.rowPageId,
+              property: cell.property,
+              ok: false,
+              code: 'conflict',
+              error: `The property '${cleanKey}' changed since you opened this cell; nothing was written`,
+            };
+          }
+          const nextProps = prevProps.filter((pr) => pr.key.toLowerCase() !== cleanKey.toLowerCase());
           if (nextValue !== undefined) {
             nextProps.push({ key: cleanKey, value: nextValue });
           }

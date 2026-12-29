@@ -27,6 +27,7 @@ use brulion_backup::{EntryPath, check_entry_path};
 use brulion_dataview::English;
 use brulion_dates::{Date, iso_date};
 use brulion_index::VaultIndex;
+use brulion_index::query::query_property_key;
 use brulion_index::textutil::{EXCERPT_LENGTH, excerpt_start, line_excerpt};
 use brulion_index::vaultindex::{FileMove, SearchHit};
 use brulion_io::zip::{ZipReadOptions, read_zip};
@@ -38,7 +39,7 @@ use brulion_markdown::{
     strip_inline_markup,
 };
 use brulion_notebook::{create_page, delete_path, dialect_config, planned_page};
-use brulion_text::{compare_names, detect_eol, fold_key, fold_key_with_map};
+use brulion_text::{compare_names, content_hash, detect_eol, fold_key, fold_key_with_map};
 use brulion_util::paths;
 use brulion_util::unicode::{nfc, to_lower};
 use brulion_vault::{ChangeSource, Vault, VaultFs};
@@ -411,14 +412,14 @@ pub fn evaluate_base_request(
     now: DateTime,
     tz: TimeZone,
 ) -> Result<BasesEvaluateResult, RpcError> {
-    let (resolved_path, yaml, title) = if let Some(raw_yaml) = &params.yaml {
+    let (resolved_path, yaml, title, disk_hash) = if let Some(raw_yaml) = &params.yaml {
         let title = params
             .path
             .as_deref()
             .map(|p| paths::basename(p).trim_end_matches(".base").to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "Base".to_string());
-        (params.path.clone(), raw_yaml.clone(), title)
+        (params.path.clone(), raw_yaml.clone(), title, None)
     } else if let Some(path) = params
         .path
         .as_deref()
@@ -435,13 +436,14 @@ pub fn evaluate_base_request(
             .read_text(&full)
             .ok_or_else(|| RpcError::not_found(format!("Base file not found: {full}")))?;
         let title = paths::basename(&full).trim_end_matches(".base").to_string();
-        (Some(full), raw, title)
+        let hash = Some(content_hash(&raw));
+        (Some(full), raw, title, hash)
     } else {
         // Default live "All Notes" base if no path/yaml supplied
         let default_yaml =
             "views:\n  - type: table\n    name: Table\n    order:\n      - file.name\n      - file.folder\n      - file.tags\n"
                 .to_string();
-        (None, default_yaml, "All Notes".to_string())
+        (None, default_yaml, "All Notes".to_string(), None)
     };
 
     let week_start = brulion_dates::weekday_of(i32::from(vault.config().week_starts_on))
@@ -474,8 +476,51 @@ pub fn evaluate_base_request(
     Ok(BasesEvaluateResult {
         path: resolved_path,
         yaml,
+        hash: disk_hash,
         result,
     })
+}
+
+fn existing_base_path_case_insensitive(vault: &Vault, full: &str) -> Option<String> {
+    let target_lower = to_lower(full);
+    let target_key = nfc(&target_lower);
+    vault.files().into_iter().map(|f| f.path).find(|p| {
+        let p_lower = to_lower(p);
+        nfc(&p_lower) == target_key
+    })
+}
+
+/// Property text matching what `brulion_views::cells::page_property_cell` exposes in `cell.text`.
+fn base_property_text(content: &str, key: &str) -> String {
+    let existing = read_page_properties(content);
+    let folded = query_property_key(key);
+    existing
+        .items
+        .iter()
+        .find(|p| query_property_key(&p.key) == folded)
+        .filter(|p| !p.empty)
+        .map(|p| p.text.clone())
+        .unwrap_or_default()
+}
+
+fn check_base_cell_expected(
+    content: &str,
+    key: &str,
+    expected: Option<&str>,
+    wanted: Option<&str>,
+) -> Result<(), RpcError> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    let current = base_property_text(content, key);
+    let wanted_str = wanted.unwrap_or("");
+    if current == expected || current == wanted_str {
+        return Ok(());
+    }
+    Err(RpcError::new(
+        "conflict",
+        format!("The property '{key}' changed since you opened this cell; nothing was written"),
+    ))
 }
 
 fn build_row_property_edit(
@@ -535,6 +580,12 @@ pub fn save_base_or_row_edit(
         // and one that is there but cannot be read is an error, not a missing page.
         let content = read_utf8_for_edit(vault, page_id)?
             .ok_or_else(|| RpcError::not_found(format!("Page not found: {page_id}")))?;
+        check_base_cell_expected(
+            &content,
+            &edit.key,
+            params.expected_value.as_deref(),
+            params.value.as_deref(),
+        )?;
         let outcome = apply_row_edit(&content, &edit, today, &English);
         if !outcome.error.is_empty() {
             return Err(RpcError::invalid_params(outcome.error));
@@ -549,6 +600,7 @@ pub fn save_base_or_row_edit(
             ok: true,
             path: Some(page_id.to_string()),
             message: Some("Property updated".to_string()),
+            hash: None,
         });
     }
 
@@ -574,14 +626,52 @@ pub fn save_base_or_row_edit(
         .ok_or_else(|| RpcError::invalid_params("Base YAML content is required"))?;
     // Validate YAML before saving
     parse_base(yaml, &English).map_err(RpcError::invalid_params)?;
-    if !vault.write_text(&full, yaml, ChangeSource::User) {
+
+    let mut target = full.clone();
+    if params.only_new {
+        if let Some(existing) = existing_base_path_case_insensitive(vault, &full) {
+            let listed = vault.absolute_path(&existing);
+            vault.on_watcher_event(&listed, false);
+            vault.process_pending_events();
+        }
+        if existing_base_path_case_insensitive(vault, &full).is_some()
+            || vault.free_path(&full, false) != full
+        {
+            return Err(RpcError::new(
+                "exists",
+                format!("Nothing was written: there is a base named {full} already"),
+            ));
+        }
+    } else if let Some(expected_hash) = params.expected_hash.as_deref() {
+        if let Some(existing) = existing_base_path_case_insensitive(vault, &full) {
+            target = existing;
+        }
+        let listed = vault.absolute_path(&target);
+        vault.on_watcher_event(&listed, false);
+        vault.process_pending_events();
+        let current = read_utf8_for_edit(vault, &target)?.ok_or_else(|| {
+            RpcError::new(
+                "not_found",
+                format!("Nothing was written: {target} was deleted since it was opened"),
+            )
+        })?;
+        if content_hash(&current) != expected_hash {
+            return Err(RpcError::new(
+                "conflict",
+                format!("Nothing was written: {target} changed since it was opened"),
+            ));
+        }
+    }
+
+    if !vault.write_text(&target, yaml, ChangeSource::User) {
         return Err(RpcError::io(vault.error_string().to_string()));
     }
     sync_vault_events(vault, index);
     Ok(BasesSaveResult {
         ok: true,
-        path: Some(full),
+        path: Some(target),
         message: Some("Base saved".to_string()),
+        hash: Some(content_hash(yaml)),
     })
 }
 
@@ -610,6 +700,7 @@ pub fn save_base_cells(
                 row_page_id: cell.row_page_id.clone(),
                 property: cell.property.clone(),
                 ok: false,
+                code: None,
                 error: Some("Row page ID is required".to_string()),
             });
             continue;
@@ -620,6 +711,7 @@ pub fn save_base_cells(
                 row_page_id: cell.row_page_id.clone(),
                 property: cell.property.clone(),
                 ok: false,
+                code: None,
                 error: Some(format!("Invalid page path: {norm_page_id}")),
             });
             continue;
@@ -630,6 +722,7 @@ pub fn save_base_cells(
                 row_page_id: cell.row_page_id.clone(),
                 property: cell.property.clone(),
                 ok: false,
+                code: None,
                 error: Some("Encrypted note cannot be edited via Bases".to_string()),
             });
             continue;
@@ -646,6 +739,7 @@ pub fn save_base_cells(
                 row_page_id: cell.row_page_id.clone(),
                 property: cell.property.clone(),
                 ok: false,
+                code: None,
                 error: Some("Property name is required".to_string()),
             });
             continue;
@@ -666,9 +760,12 @@ pub fn save_base_cells(
         // Strict: a note that is not UTF-8 would be written back with U+FFFD in its letters.
         let read = read_utf8_for_edit(vault, &norm_page_id);
         let Ok(Some(original_content)) = read else {
-            let err = match read {
-                Err(error) => error.message,
-                _ => format!("Page not found: {norm_page_id}"),
+            let (code, err) = match read {
+                Err(error) => (Some(error.code), error.message),
+                _ => (
+                    Some("not_found".to_string()),
+                    format!("Page not found: {norm_page_id}"),
+                ),
             };
             for idx in indices {
                 let cell = &params.cells[idx];
@@ -677,6 +774,7 @@ pub fn save_base_cells(
                     row_page_id: cell.row_page_id.clone(),
                     property: cell.property.clone(),
                     ok: false,
+                    code: code.clone(),
                     error: Some(err.clone()),
                 });
             }
@@ -698,10 +796,27 @@ pub fn save_base_cells(
                     row_page_id: cell.row_page_id.clone(),
                     property: cell.property.clone(),
                     ok: false,
+                    code: None,
                     error: Some("Property name is required".to_string()),
                 });
                 continue;
             };
+            if let Err(err) = check_base_cell_expected(
+                &current_content,
+                &edit.key,
+                cell.expected_value.as_deref(),
+                cell.value.as_deref(),
+            ) {
+                results[idx] = Some(BaseCellSaveOutcomeDto {
+                    index: idx,
+                    row_page_id: cell.row_page_id.clone(),
+                    property: cell.property.clone(),
+                    ok: false,
+                    code: Some(err.code),
+                    error: Some(err.message),
+                });
+                continue;
+            }
             let outcome = apply_row_edit(&current_content, &edit, today, &English);
             if !outcome.error.is_empty() {
                 results[idx] = Some(BaseCellSaveOutcomeDto {
@@ -709,6 +824,7 @@ pub fn save_base_cells(
                     row_page_id: cell.row_page_id.clone(),
                     property: cell.property.clone(),
                     ok: false,
+                    code: None,
                     error: Some(outcome.error),
                 });
             } else {
@@ -721,6 +837,7 @@ pub fn save_base_cells(
                     row_page_id: cell.row_page_id.clone(),
                     property: cell.property.clone(),
                     ok: true,
+                    code: None,
                     error: None,
                 });
             }
@@ -738,6 +855,7 @@ pub fn save_base_cells(
                         row_page_id: cell.row_page_id.clone(),
                         property: cell.property.clone(),
                         ok: false,
+                        code: None,
                         error: Some(io_err.clone()),
                     });
                 }
@@ -756,6 +874,7 @@ pub fn save_base_cells(
                     row_page_id: cell.row_page_id.clone(),
                     property: cell.property.clone(),
                     ok: false,
+                    code: None,
                     error: Some("Internal batch error".to_string()),
                 }
             })
