@@ -7,6 +7,7 @@
 #include "brulion_views.h"
 
 #include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -162,24 +163,260 @@ static void on_draw_clear_clicked(GtkButton *btn, gpointer user_data) {
     brulion_views_draw_clear((BrulionAppState *)user_data);
 }
 
+static bool append_json_double(GString *out, double val) {
+    if (out == NULL || !isfinite(val) || fabs(val) > 1000000.0) {
+        return false;
+    }
+    if (val == 0.0) {
+        val = 0.0;
+    }
+    char buf[G_ASCII_DTOSTR_BUF_SIZE + 16];
+    char *res = g_ascii_formatd(buf, sizeof(buf), "%.6f", val);
+    if (res == NULL || res[0] == '\0') {
+        return false;
+    }
+    char *dot = strchr(res, '.');
+    if (dot != NULL) {
+        size_t len = strlen(res);
+        while (len > 0u && res[len - 1u] == '0') {
+            res[--len] = '\0';
+        }
+        if (len > 0u && res[len - 1u] == '.') {
+            res[--len] = '\0';
+        }
+    }
+    g_string_append(out, res);
+    return true;
+}
+
+static bool format_rgb_hex(double r, double g, double b, char out[8]) {
+    if (!isfinite(r) || !isfinite(g) || !isfinite(b)) {
+        return false;
+    }
+    double cr = fmin(1.0, fmax(0.0, r));
+    double cg = fmin(1.0, fmax(0.0, g));
+    double cb = fmin(1.0, fmax(0.0, b));
+    unsigned int ri = (unsigned int)floor(cr * 255.0 + 0.5);
+    unsigned int gi = (unsigned int)floor(cg * 255.0 + 0.5);
+    unsigned int bi = (unsigned int)floor(cb * 255.0 + 0.5);
+    int n = snprintf(out, 8u, "#%02x%02x%02x", ri, gi, bi);
+    return n == 7;
+}
+
+static bool parse_element_count(const char *json, uint64_t *out_count) {
+    if (json == NULL || out_count == NULL) {
+        return false;
+    }
+    const char *key = strstr(json, "\"element_count\"");
+    if (key == NULL) {
+        return false;
+    }
+    const char *p = key + strlen("\"element_count\"");
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') {
+        p++;
+    }
+    if (*p != ':') {
+        return false;
+    }
+    p++;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') {
+        p++;
+    }
+    if (*p < '0' || *p > '9') {
+        return false;
+    }
+    char *endptr = NULL;
+    guint64 val = g_ascii_strtoull(p, &endptr, 10);
+    if (endptr == p) {
+        return false;
+    }
+    *out_count = (uint64_t)val;
+    return true;
+}
+
+static GString *build_drawing_save_payload(
+    const BrulionAppState *app,
+    const char *path,
+    size_t *out_strokes,
+    size_t *out_points,
+    char *err_buf,
+    size_t err_cap
+) {
+    if (app == NULL || path == NULL || path[0] == '\0') {
+        (void)snprintf(err_buf, err_cap, "Could not save drawing: invalid app state or path.");
+        return NULL;
+    }
+    if (app->draw_stroke_count > BRULION_DRAW_MAX_STROKES
+        || app->draw_point_count > BRULION_DRAW_MAX_POINTS) {
+        (void)snprintf(err_buf, err_cap, "Could not save drawing: stroke buffer bounds exceeded.");
+        return NULL;
+    }
+
+    char *esc_path = brulion_gtk_json_escape(path);
+    if (esc_path == NULL) {
+        (void)snprintf(err_buf, err_cap, "Could not save drawing: out of memory escaping path.");
+        return NULL;
+    }
+
+    const char *bg = app->ctrl.dark_theme ? "#141417" : "#fcfcff";
+    GString *out = g_string_sized_new(256u + app->draw_point_count * 40u);
+    g_string_append_printf(
+        out,
+        "{\"path\":\"%s\",\"doc\":{\"version\":1,\"background\":\"%s\",\"elements\":[",
+        esc_path,
+        bg
+    );
+    free(esc_path);
+
+    size_t emitted = 0u;
+    size_t total_points = 0u;
+
+    for (size_t i = 0u; i < app->draw_stroke_count; ++i) {
+        const BrulionDrawStroke *s = &app->draw_strokes[i];
+        if (s->start > app->draw_point_count || s->count > app->draw_point_count - s->start) {
+            (void)snprintf(err_buf, err_cap, "Could not save drawing: stroke %zu point range out of bounds.", i + 1u);
+            g_string_free(out, TRUE);
+            return NULL;
+        }
+        if (s->count == 0u) {
+            continue;
+        }
+        if (!isfinite(s->width) || s->width <= 0.0 || s->width > 200.0) {
+            (void)snprintf(err_buf, err_cap, "Could not save drawing: stroke %zu has invalid width.", i + 1u);
+            g_string_free(out, TRUE);
+            return NULL;
+        }
+        char color_hex[8];
+        if (!format_rgb_hex(s->r, s->g, s->b, color_hex)) {
+            (void)snprintf(err_buf, err_cap, "Could not save drawing: stroke %zu has invalid color.", i + 1u);
+            g_string_free(out, TRUE);
+            return NULL;
+        }
+
+        const BrulionDrawPoint *pts = &app->draw_points[s->start];
+        if (!isfinite(pts[0].x) || !isfinite(pts[0].y)) {
+            (void)snprintf(err_buf, err_cap, "Could not save drawing: stroke %zu has non-finite point.", i + 1u);
+            g_string_free(out, TRUE);
+            return NULL;
+        }
+        double min_x = pts[0].x;
+        double min_y = pts[0].y;
+        double max_x = min_x;
+        double max_y = min_y;
+        for (size_t k = 1u; k < s->count; ++k) {
+            if (!isfinite(pts[k].x) || !isfinite(pts[k].y)) {
+                (void)snprintf(err_buf, err_cap, "Could not save drawing: stroke %zu has non-finite point.", i + 1u);
+                g_string_free(out, TRUE);
+                return NULL;
+            }
+            if (pts[k].x < min_x) { min_x = pts[k].x; }
+            if (pts[k].y < min_y) { min_y = pts[k].y; }
+            if (pts[k].x > max_x) { max_x = pts[k].x; }
+            if (pts[k].y > max_y) { max_y = pts[k].y; }
+        }
+
+        if (emitted > 0u) {
+            g_string_append_c(out, ',');
+        }
+        emitted++;
+
+        g_string_append_printf(out, "{\"id\":\"stroke-%zu\",\"type\":\"freedraw\",\"x\":", emitted);
+        bool ok = append_json_double(out, min_x);
+        g_string_append(out, ",\"y\":");
+        ok = ok && append_json_double(out, min_y);
+        g_string_append(out, ",\"width\":");
+        ok = ok && append_json_double(out, max_x - min_x);
+        g_string_append(out, ",\"height\":");
+        ok = ok && append_json_double(out, max_y - min_y);
+        g_string_append_printf(out, ",\"strokeColor\":\"%s\",\"backgroundColor\":\"transparent\",\"strokeWidth\":", color_hex);
+        ok = ok && append_json_double(out, s->width);
+        g_string_append(out, ",\"opacity\":100,\"points\":[");
+        for (size_t k = 0u; k < s->count && ok; ++k) {
+            if (k > 0u) {
+                g_string_append_c(out, ',');
+            }
+            g_string_append(out, "{\"x\":");
+            ok = append_json_double(out, pts[k].x - min_x);
+            g_string_append(out, ",\"y\":");
+            ok = ok && append_json_double(out, pts[k].y - min_y);
+            g_string_append(out, ",\"pressure\":0.5}");
+        }
+        if (!ok) {
+            (void)snprintf(err_buf, err_cap, "Could not save drawing: failed to format stroke %zu coordinates.", i + 1u);
+            g_string_free(out, TRUE);
+            return NULL;
+        }
+        g_string_append(out, "]}");
+        total_points += s->count;
+    }
+
+    g_string_append(out, "]}}");
+    if (out_strokes != NULL) {
+        *out_strokes = emitted;
+    }
+    if (out_points != NULL) {
+        *out_points = total_points;
+    }
+    return out;
+}
+
 static void on_draw_save_clicked(GtkButton *btn, gpointer user_data) {
     (void)btn;
     BrulionAppState *app = (BrulionAppState *)user_data;
+    size_t saved_strokes = 0u;
+    size_t saved_points = 0u;
+    char msg[512];
+    msg[0] = '\0';
+
+    GString *payload = build_drawing_save_payload(
+        app,
+        "Rysunki/Sketch.drawing.json",
+        &saved_strokes,
+        &saved_points,
+        msg,
+        sizeof(msg)
+    );
+    if (payload == NULL) {
+        if (app->draw_status_label != NULL) {
+            gtk_label_set_text(app->draw_status_label, msg);
+        }
+        brulion_shell_append_log(app, msg);
+        return;
+    }
+
     BrulionRpcResult res;
     uint32_t st = brulion_gtk_controller_rpc(
         &app->ctrl,
         "drawing.save",
-        "{\"path\":\"Rysunki/Sketch.drawing.json\"}",
+        payload->str,
         &res
     );
-    char msg[512];
-    if (st == BRULION_BLOOD_STATUS_OK) {
+    g_string_free(payload, TRUE);
+
+    uint64_t reported_count = 0u;
+    bool has_valid_reply = (st == BRULION_BLOOD_STATUS_OK
+                            && !res.is_rpc_error
+                            && res.json != NULL
+                            && res.json[0] != '\0'
+                            && strstr(res.json, "\"error\"") == NULL
+                            && strstr(res.json, "\"ok\":false") == NULL
+                            && parse_element_count(res.json, &reported_count));
+
+    if (has_valid_reply && reported_count == (uint64_t)saved_strokes) {
         (void)snprintf(
             msg,
             sizeof(msg),
             "Saved %zu stroke(s) (%zu pts) via drawing.save.",
-            app->draw_stroke_count,
-            app->draw_point_count
+            saved_strokes,
+            saved_points
+        );
+    } else if (has_valid_reply) {
+        (void)snprintf(
+            msg,
+            sizeof(msg),
+            "Could not save drawing: saved %" PRIu64 " of %zu stroke(s).",
+            reported_count,
+            saved_strokes
         );
     } else {
         (void)snprintf(
