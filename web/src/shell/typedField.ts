@@ -7,6 +7,7 @@ import {
   FLUSH_ACTIVE_EDIT_EVENT,
   NOT_SAVED_TOAST,
   UNSAVED_TEXT_EVENT,
+  textOnItsWay,
   type FlushActiveEditDetail,
   type UnsavedTextDetail,
 } from './draftFlush';
@@ -64,9 +65,33 @@ export interface TypedField<B, H = never> {
 /** A text on its way to the note while it stays in its field. */
 interface KeptText<B> {
   typed: Typed<B>;
+  /** What the field may show optimistically as its base until `base` answers (`keep().base`). */
+  nextBase: B;
   /** What the field's text is made from after the answer: as before when it was not written. */
   base: Promise<B>;
   done: Promise<unknown>;
+}
+
+/** Whether two `Typed.base` values name the same state of the field (shallowly for objects). */
+function sameBase(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, i) => Object.is(item, b[i]))
+    );
+  }
+  const keysA = Object.keys(a as Record<string, unknown>);
+  const keysB = Object.keys(b as Record<string, unknown>);
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every(
+    (key) =>
+      Object.prototype.hasOwnProperty.call(b, key) &&
+      Object.is((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
+  );
 }
 
 /**
@@ -114,7 +139,8 @@ export function useTypedField<B, H = never>({
   /** The save on its way of the text that `now` is, or is typed on from. */
   const keptOf = (now: Typed<B> | null) => {
     const kept = keptRef.current;
-    return kept?.typed.field === now?.field && kept?.typed.base === now?.base ? kept : null;
+    if (!kept || !now || kept.typed.field !== now.field) return null;
+    return sameBase(kept.typed.base, now.base) || sameBase(kept.nextBase, now.base) ? kept : null;
   };
   const take = useCallback(() => {
     if (useAppStore.getState().notebookIsAway) return null;
@@ -136,10 +162,14 @@ export function useTypedField<B, H = never>({
         return undefined;
       };
       const kept = keptOf(taken);
-      if (!kept) return save(taken);
-      const saving = kept.base.then((base) => save({ ...taken, base }));
-      // (Whoever waits for the one on its way waits for this one too.)
-      kept.done = Promise.allSettled([kept.done, saving]);
+      const saving = kept ? kept.base.then((base) => save({ ...taken, base })) : save(taken);
+      if (saving) {
+        // (Whoever waits for the one on its way — or locks/quits between saves — waits for this one too.)
+        if (kept) kept.done = Promise.allSettled([kept.done, saving]);
+        textOnItsWay(saving, () =>
+          !kept && savers.current.isInNote(taken) ? null : taken.text,
+        );
+      }
       return saving;
     },
     [take],
@@ -148,7 +178,12 @@ export function useTypedField<B, H = never>({
     const before = typedRef.current;
     if (!before) return undefined;
     const last = keptOf(before);
-    if (last) return last.typed.text === before.text ? last.done : last.base.then(keepNow);
+    if (last) {
+      if (last.typed.text === before.text) return last.done;
+      const next = last.base.then(keepNow);
+      last.done = Promise.allSettled([last.done, next]);
+      return next;
+    }
     const sent = savers.current.keep(before);
     if (!sent) return undefined;
     const base = sent.saving
@@ -169,7 +204,7 @@ export function useTypedField<B, H = never>({
         if (keptRef.current === mine) keptRef.current = null;
         return madeFrom;
       });
-    const mine: KeptText<B> = { typed: before, base, done: base };
+    const mine: KeptText<B> = { typed: before, nextBase: sent.base, base, done: base };
     keptRef.current = mine;
     return base;
   }, []);
