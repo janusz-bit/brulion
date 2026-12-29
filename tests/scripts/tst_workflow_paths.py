@@ -288,7 +288,24 @@ harness = [
     ".github/workflows/web-e2e.yml",
     ".github/workflows/wasm-pages.yml",
 ]
-check("web-e2e.yml", ["push", "pull_request"], paths + harness)
+# Full transitive crate closure runs on push to main (and wasm-shell.yml checks wasm32 on every PR);
+# PRs trigger web-e2e directly on browser-edition sources, brulion-app-shell, and its harness.
+check("web-e2e.yml", ["push"], paths + harness)
+check(
+    "web-e2e.yml",
+    ["pull_request"],
+    harness
+    + [
+        "src-wasm/Cargo.toml",
+        "rust/crates/brulion-app-shell/src/lib.rs",
+        "rust/crates/brulion-app-shell/Cargo.toml",
+        "rust/rust-toolchain.toml",
+    ],
+)
+expect(
+    "web-e2e.yml pull_request skips unrelated core crate changes (wasm-shell.yml checks wasm32; main runs full E2E)",
+    not trigger_matches(e2e["on"].get("pull_request", False), "rust/crates/brulion-spell/src/lib.rs"),
+)
 expect(
     "web-e2e.yml runs after a push to main (or nightly)",
     branch_allowed(e2e["on"].get("push", False), "main") or "schedule" in e2e["on"],
@@ -310,8 +327,9 @@ expect(
 check(
     "web-e2e.yml",
     ["pull_request"],
-    paths
-    + [
+    [
+        "src-wasm/src/lib.rs",
+        "rust/crates/brulion-app-shell/src/lib.rs",
         "scripts/wasm-web-pack.sh",
         ".github/workflows/wasm-pages.yml",
         "web/scripts/wasm-verify.mjs",
@@ -362,28 +380,34 @@ expect(f"brulion-cli's native messaging entry uses brulion-clipper ({len(host_us
 clipper_crates = rust_closure(host_uses)
 for name in ("brulion-clipper", "brulion-markdown", "brulion-qtjson", "brulion-webpicture", "brulion-qurl", "brulion-io", "brulion-util"):
     expect(f"clipper.yml: {name} is among the {len(clipper_crates)} crates the clip host reaches", name in clipper_crates)
+clipper_direct = [
+    "rust/crates/brulion-clipper/src/lib.rs",
+    "rust/crates/brulion-clipper/Cargo.toml",
+    "rust/crates/brulion-cli/Cargo.toml",
+    "rust/crates/brulion-cli/src/run.rs",
+    "rust/crates/brulion-cli/src/commands/clip.rs",
+    "clipper/manifest.json",
+    "clipper/test/request.test.mjs",
+    "tests/web/clipper.e2e.mjs",
+    "tests/web/clipper.config.mjs",
+    "tests/web/lib/servers.mjs",
+    "tests/web/package.json",
+    "tests/web/package-lock.json",
+    "scripts/web-test.sh",
+    "scripts/clipper-pack.sh",
+    "tests/scripts/tst_clipper_pack.sh",
+    ".github/workflows/clipper.yml",
+]
 check(
     "clipper.yml",
-    ["push", "pull_request"],
-    crate_paths(clipper_crates)
-    + shared
-    + [
-        "rust/crates/brulion-cli/Cargo.toml",
-        "rust/crates/brulion-cli/src/main.rs",
-        "rust/crates/brulion-cli/src/run.rs",
-        "rust/crates/brulion-cli/src/commands/clip.rs",
-        "clipper/manifest.json",
-        "clipper/test/request.test.mjs",
-        "tests/web/clipper.e2e.mjs",
-        "tests/web/clipper.config.mjs",
-        "tests/web/lib/servers.mjs",
-        "tests/web/package.json",
-        "tests/web/package-lock.json",
-        "scripts/web-test.sh",
-        "scripts/clipper-pack.sh",
-        "tests/scripts/tst_clipper_pack.sh",
-        ".github/workflows/clipper.yml",
-    ],
+    ["push"],
+    crate_paths(clipper_crates) + shared + ["rust/crates/brulion-cli/src/main.rs"] + clipper_direct,
+)
+check("clipper.yml", ["pull_request"], clipper_direct)
+clipper_doc = load("clipper.yml")
+expect(
+    "clipper.yml pull_request skips unrelated transitive crate changes (push to main runs full closure)",
+    not trigger_matches(clipper_doc["on"].get("pull_request", False), "rust/crates/brulion-calc/src/lib.rs"),
 )
 
 # --- integration-sync.yml: real Radicale and Syncthing ----------------------------------------------
@@ -402,10 +426,29 @@ expect(f"integration-sync.yml's scripts run the live tests of {tested}", {"bruli
 sync_crates = rust_closure(["brulion-cli", *tested, "brulion-app-io"], [*tested, "brulion-app-io"])
 for name in ("brulion-cli", "brulion-drawing", "brulion-canvas", "brulion-vault", "brulion-app-io", "brulion-caldav", "brulion-sync"):
     expect(f"integration-sync.yml: {name} is among the {len(sync_crates)} crates it builds", name in sync_crates)
+sync_direct = [
+    "rust/crates/brulion-caldav/src/lib.rs",
+    "rust/crates/brulion-sync/src/lib.rs",
+    "rust/crates/brulion-publish/src/lib.rs",
+    "rust/crates/brulion-app-io/src/lib.rs",
+    "rust/crates/brulion-crypto/src/lib.rs",
+    "rust/crates/brulion-encryption/src/lib.rs",
+    "rust/crates/brulion-drawing/src/lib.rs",
+    "rust/crates/brulion-canvas/src/lib.rs",
+    "rust/crates/brulion-cli/src/main.rs",
+    *sync_scripts,
+    ".github/workflows/integration-sync.yml",
+]
 check(
     "integration-sync.yml",
-    ["push", "pull_request"],
+    ["push"],
     crate_paths(sync_crates) + shared + sync_scripts + [".github/workflows/integration-sync.yml"],
+)
+check("integration-sync.yml", ["pull_request"], sync_direct)
+sync_doc = load("integration-sync.yml")
+expect(
+    "integration-sync.yml pull_request skips unrelated transitive crate changes (push to main runs full closure)",
+    not trigger_matches(sync_doc["on"].get("pull_request", False), "rust/crates/brulion-spell/src/lib.rs"),
 )
 
 print()

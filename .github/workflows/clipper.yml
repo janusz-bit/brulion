@@ -61,41 +61,15 @@ on:
       - tests/web/lib/servers.mjs
       - tests/web/package-lock.json
       - tests/web/package.json
+  # Direct extension, clip host, and E2E harness paths on PRs; full 27-crate closure runs on push to main.
   pull_request:
     paths:
       - .github/workflows/clipper.yml
       - clipper/**
-      - flake.lock
-      - rust/Cargo.lock
-      - rust/Cargo.toml
-      - rust/crates/brulion-calc/**
-      - rust/crates/brulion-canvas/**
-      - rust/crates/brulion-chart/**
-      - rust/crates/brulion-cli/**
+      - rust/crates/brulion-cli/Cargo.toml
+      - rust/crates/brulion-cli/src/commands/clip.rs
+      - rust/crates/brulion-cli/src/run.rs
       - rust/crates/brulion-clipper/**
-      - rust/crates/brulion-dataview/**
-      - rust/crates/brulion-dates/**
-      - rust/crates/brulion-diagram/**
-      - rust/crates/brulion-drawing/**
-      - rust/crates/brulion-fsrsfit/**
-      - rust/crates/brulion-index/**
-      - rust/crates/brulion-io/**
-      - rust/crates/brulion-log/**
-      - rust/crates/brulion-markdown/**
-      - rust/crates/brulion-notebook/**
-      - rust/crates/brulion-periodic/**
-      - rust/crates/brulion-qt/**
-      - rust/crates/brulion-qtjson/**
-      - rust/crates/brulion-qurl/**
-      - rust/crates/brulion-qxml/**
-      - rust/crates/brulion-reminders/**
-      - rust/crates/brulion-text-offsets/**
-      - rust/crates/brulion-text/**
-      - rust/crates/brulion-tr/**
-      - rust/crates/brulion-util/**
-      - rust/crates/brulion-vault/**
-      - rust/crates/brulion-views/**
-      - rust/crates/brulion-webpicture/**
       - scripts/clipper-pack.sh
       - scripts/web-test.sh
       - tests/scripts/tst_clipper_pack.sh

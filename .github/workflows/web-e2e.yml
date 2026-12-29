@@ -28,14 +28,13 @@ on:
       - tests/web/package-lock.json
       - .github/workflows/web-e2e.yml
       - .github/workflows/wasm-pages.yml
+  # Direct browser-edition paths on PRs (wasm-shell.yml checks wasm32 across all 59 crates on every PR;
+  # push to main runs the full Chromium E2E suite on any rust/crates/** change).
   pull_request:
     paths:
       - web/**
       - src-wasm/**
-      # The rust/ crates src-wasm compiles and their workspace (tests/scripts/tst_workflow_paths.py).
-      - rust/crates/**
-      - rust/Cargo.toml
-      - rust/Cargo.lock
+      - rust/crates/brulion-app-shell/**
       - rust/rust-toolchain.toml
       - scripts/wasm-web-pack.sh
       - scripts/web-test.sh
