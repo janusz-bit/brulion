@@ -21,6 +21,10 @@ async function openNote(app, name, lines, first) {
     await app.control.call('open', { ref: name }).catch(() => {});
     return (await app.state()).pageTitle === name;
   }, `${name} is open`);
+  // Large notes (1,500–3,000 blocks) take longer to mount and settle in macOS WKWebView; wait for
+  // the block and page quiet before clicking so `click` does not race the 15 s IPC reply timeout.
+  await app.waitFor({ text: first, exact: true }, 30_000);
+  await app.idle(30_000);
   await app.openBlock({ text: first, exact: true });
   await app.key('End');
 }
@@ -133,9 +137,11 @@ test('a text whose first save is refused lands in its own block once it can be w
   fs.mkdirSync(file);
   await app.key('Tab, Space, i');
   await until(async () => (await app.state()).lastToasts.length > 0, 'the refusal is said');
+  await caretIn(app, 'drugi żółw i');
+  // Let delayed macOS FSEvents watcher notifications (~300 ms) arrive before restoring the file.
+  await sleep(400);
   fs.rmdirSync(file);
   fs.renameSync(aside, file);
-  await caretIn(app, 'drugi żółw i');
   await app.type(' ryś');
   await app.key('Escape');
   await fileBecomes(
