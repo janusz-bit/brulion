@@ -977,7 +977,7 @@ end, { description = "Open tasks, of a tag or all of them", args = { "tag" }, ex
   dialog, `brulion.setSetting`), the macro is computed again and the text shows its new value — the old
   one meanwhile. Only the rows whose
   macro shows something else are drawn again.
-* **Bounded.** A macro call has 250 ms in the design target (`run_macro` currently enforces 2 s in `src-tauri/src/extensions_vm.rs`; a command has 5 s in the app and 2 s in the console); one that runs out twice in a row is not run
+* **Bounded.** A macro call has 250 ms in the design target (`run_macro` currently enforces 2 s in `src-tauri/src/extensions_vm/`; a command has 5 s in the app and 2 s in the console); one that runs out twice in a row is not run
   again until its extension loads again. The macros of one note have 2 s together in a round of
   changes (the rest show "the page's macros took too long" until the next change) and at most 200
   of them are computed ("more than 200 macros on this page"). A macro cannot ask (`brulion.ask`,
@@ -1308,7 +1308,7 @@ values stay.
   **Approve** button either: it runs without the notebook's approval and nothing of it is in the
   notebook to approve.
 * Every host reads and writes the same values. The desktop app's Luau/WASM VM worker
-  (`src-tauri/src/extensions_vm.rs`, the commands and views of the Extensions view and of a
+  (`src-tauri/src/extensions_vm/`, the commands and views of the Extensions view and of a
   built-in's page) opens the notebook on the device state folder `AppShell` resolved for it
   (`VmNotebook`: `<app data>/vaults/<id>`, the one `brulion-cli` uses), reads `store.json` again
   before each request — so a value saved in the dialog or by `brulion-cli extension settings` is
@@ -2852,7 +2852,7 @@ Home:7
 
 | Limit | |
 |---|---|
-| Time | 5 s per call, load, and continuation in the app (`DEFAULT_VM_LIMITS`, `src-tauri/src/extensions_vm.rs`); 2 s in the console (`CONSOLE_VM_LIMITS`) |
+| Time | 5 s per call, load, and continuation in the app (`DEFAULT_VM_LIMITS`, `src-tauri/src/extensions_vm/`); 2 s in the console (`CONSOLE_VM_LIMITS`) |
 | Memory | 64 MB for all extensions of the notebook together |
 | A view | 2000 lines, 24 controls in a row, 32 levels of columns |
 | A macro | 250 ms a call (two timeouts in a row: not run again until the extension loads again), 32 pieces and 400 characters; 200 macros and 2 s of calls per note and round of changes; 256 macros (and as many template variables) per extension |
@@ -2889,7 +2889,7 @@ Home:7
   notebook's folder — `.git/config`, `.brulion/config.json`, `.obsidian/`, the attachments —
   whatever text a script passes as a name or a ref (`rust/crates/brulion-extensions/tests/host.rs`: `refs_name_notes_only`).
 * **Time**: 5 s per call (and per resume and load) in the app (`DEFAULT_VM_LIMITS`,
-  `src-tauri/src/extensions_vm.rs`); 2 s in the console (`CONSOLE_VM_LIMITS`). The VM's interrupt
+  `src-tauri/src/extensions_vm/`); 2 s in the console (`CONSOLE_VM_LIMITS`). The VM's interrupt
   callback runs on the engine's own thread at loop back edges, calls, returns, and every step of
   the pattern matcher (the plain string search uses a linear search in
   `rust/crates/brulion-extensions/src/search.rs`); past the deadline the call's thread is yielded
@@ -2922,17 +2922,17 @@ The Rust extension engine (`brulion-extensions`) implements the full API describ
 tracks every function, `brulion.app` operation, `brulion.on` event, UI slot, and replaceable view
 against either a real desktop E2E test or an explicit gap tied to `TODO.md`.
 
-In the current desktop app (`src-tauri/src/extensions_vm.rs` + `web/src/`), the following gaps remain:
+In the current desktop app (`src-tauri/src/extensions_vm/` + `web/src/`), the following gaps remain:
 
 | Area | Missing or partial items | Closing `TODO.md` item |
 |---|---|---|
 | **A new day (`brulion.on("day")`)** | It runs, and is tested in Rust alone (`src-tauri/src/{reactions,extensions_vm}.rs`): no desktop test makes midnight pass. The browser edition runs no reactions at all, by design ("Hooks"). | untracked |
 | **Timers & notifications** | Persistent extension timers (`brulion.timer`, `brulion.stopTimer`), global `ShellTimerBanner` countdown/stop, restart persistence, completion reactions, and `brulion.notify` (OS delivery / foreground toast, 10/hr limiter, vault-jailed page link, honest `false` + reason) shipped in `#1242` and `#1247` (`tests/desktop/extension-timers-notify.test.mjs`). `brulion.ui.timer` still renders inside the Extensions preview without a dedicated desktop E2E test. | untracked |
-| **UI slots, `run`, context, icons & shortcuts** | Six slots are accepted by the engine but not rendered in `web/src/`: `toolbar`, `slash`, `tabMenu`, `folderMenu`, `bottomNav`, `share`. `statusbar`, `sidebar`, `pageMenu`, and `blockMenu` are verified rendered in desktop E2E; `keyboardToolbar` renders on phone width in `web/src/shell/MobileKeyboardBar.tsx` without a running-app test yet. The side rail (`railSlotIcon`, `web/src/shell/ShellContributionItems.tsx:53`) accepts every icon in `BRULION_ICONS`; `slotIcon` for the other slots maps only 4 icon names (`dumbbell`, `flame`, `layers`, `sparkles`). An item with `run = "go.tasks"` does not run the palette command and returns `ok: false` (“cannot be run here.”, `rust/crates/brulion-app-shell/src/shell.rs:8379`). Every command receives only `ctx.page`, always-empty `ctx.selection`, and `ctx.args` (`src-tauri/src/extensions_vm.rs:3754`) — `block`, `folder`, `path`, and `shared` are missing for all commands. `brulion.command` also ignores its `key` shortcut option. | `P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored` |
+| **UI slots, `run`, context, icons & shortcuts** | Six slots are accepted by the engine but not rendered in `web/src/`: `toolbar`, `slash`, `tabMenu`, `folderMenu`, `bottomNav`, `share`. `statusbar`, `sidebar`, `pageMenu`, and `blockMenu` are verified rendered in desktop E2E; `keyboardToolbar` renders on phone width in `web/src/shell/MobileKeyboardBar.tsx` without a running-app test yet. The side rail (`railSlotIcon`, `web/src/shell/ShellContributionItems.tsx:53`) accepts every icon in `BRULION_ICONS`; `slotIcon` for the other slots maps only 4 icon names (`dumbbell`, `flame`, `layers`, `sparkles`). An item with `run = "go.tasks"` does not run the palette command and returns `ok: false` (“cannot be run here.”, `rust/crates/brulion-app-shell/src/shell.rs:8379`). Every command receives only `ctx.page`, always-empty `ctx.selection`, and `ctx.args` (`src-tauri/src/extensions_vm/`) — `block`, `folder`, `path`, and `shared` are missing for all commands. `brulion.command` also ignores its `key` shortcut option. | `P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored` |
 | **Macros, template variables, view blocks & panels** | `brulion.macro` chips show the extension/macro names without calling `expandMacro`; `brulion.variable` stays unexpanded in `expand_template_text`; fenced ```` ```view ```` blocks with `extension/view` are treated as Obsidian bases; `brulion.view` `panel` views are not shown in the side panel. | `P2: extensions inside a note — a macro shows its name instead of its value, a view block never finishes, panels and template variables do nothing` |
 | **Input rules, tag styles & view replacement** | Shipped in `#1249` (`tests/desktop/extension-input-rules-tag-styles-replace.test.mjs`, `rust/crates/brulion-app-shell/tests/ext_input_rules_tag_styles_replace_view.rs`): `brulion.app.inputRule` runs alongside the 9 built-in rules, `brulion.app.tagStyle` tints blocks in edit/reading mode and single-page exports, `replaceView("journals", ...)` normalizes to `"journal"`, and `params` are forwarded. | untracked |
 | **Other missing app features** | Also described above but missing in the desktop app: **New extension** in the palette, **Copy to another notebook** (only `brulion-cli`), **Run Luau block**, chat partners (`chat = true`), and settings of non-built-in extensions (`extension_settings_schema` in `extensions_m9b.rs` returns `unsupported`). | Untracked (proposed follow-up TODOs) |
-| **Status line** | `brulion.status` is not wired in `src-tauri/src/extensions_vm.rs` (`host_raw.on_status` is unset), so status updates are ignored in the desktop app. | Untracked (proposed follow-up TODO) |
+| **Status line** | `brulion.status` is not wired in `src-tauri/src/extensions_vm/` (`host_raw.on_status` is unset), so status updates are ignored in the desktop app. | Untracked (proposed follow-up TODO) |
 | **Type checking** | Luau's C++ Analysis library has no Rust binding (`NoTypeChecker` in `rust/crates/brulion-extensions/src/typecheck.rs`), so saving or checking a page emits no type warnings. | Not yet tracked (see "Types") |
 
 ## Layers
@@ -2962,8 +2962,8 @@ In the current desktop app (`src-tauri/src/extensions_vm.rs` + `web/src/`), the 
 | `rust/crates/brulion-ai/` | Provider request/response formatting, HTTP client, local model metadata and chat formats |
 | `rust/crates/brulion-app-shell/src/` | Shared RPC contract and overlay (`ext_overlay.rs`, `ext_command.rs`, `ext_registry.rs`, `extensions_m9b.rs`, `protocol.rs`, `shell.rs`) — the live app layer |
 | `rust/crates/brulion-cli/src/commands/` | CLI subcommands: `extensions.rs`, `habits.rs`, `cards.rs`, `gym.rs` |
-| `src-tauri/src/extensions_vm.rs` & `src-tauri/src/extensions_ai.rs` | Dedicated desktop/Android VM worker actor hosting both Luau (`Engine`) and WASM (`WasmEngine`) plugins, console ring buffer, approvals, and AI provider execution |
-| `src-tauri/src/reactions.rs` | when they run: `ReactionFeed` collects what happens in the app (writes, the watcher, a sync, the view, the day, the ends of timers), `connect` asks the app whether anything may run and hands each round to the VM's thread (`VmSession::react` in `extensions_vm.rs`) |
+| `src-tauri/src/extensions_vm/` & `src-tauri/src/extensions_ai.rs` | Dedicated desktop/Android VM worker actor hosting both Luau (`Engine`) and WASM (`WasmEngine`) plugins, console ring buffer, approvals, and AI provider execution |
+| `src-tauri/src/reactions.rs` | when they run: `ReactionFeed` collects what happens in the app (writes, the watcher, a sync, the view, the day, the ends of timers), `connect` asks the app whether anything may run and hands each round to the VM's thread (`VmSession::react` in `extensions_vm/`) |
 | `web/src/views/ExtensionsView.tsx` & `web/src/views/ExtensionHostView.tsx` | Settings → Extensions management screen and routed extension view host |
 | `web/src/views/{GymView,HabitsView,FlashcardsView}.tsx` | Built-in domain screens |
 | `web/src/shell/ExtensionViewRenderer.tsx` | React renderer for `brulion.ui` typed view trees |

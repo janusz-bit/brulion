@@ -60,8 +60,6 @@ pub(crate) use self::app_bridge::apply_pending_app_actions;
 pub(crate) use self::calls::ReactionRound;
 // Re-export Tauri commands via glob so `#[tauri::command]` macro-generated `__cmd__*` and
 // `__tauri_command_name_*` items remain visible to `tauri::generate_handler!` in `lib.rs`.
-pub use self::commands::*;
-pub(crate) use self::commands::{ai_model_info, show_extension_writes};
 #[cfg(any(
     all(unix, not(any(target_os = "android", target_os = "ios"))),
     windows,
@@ -69,6 +67,8 @@ pub(crate) use self::commands::{ai_model_info, show_extension_writes};
     feature = "e2e"
 ))]
 pub(crate) use self::commands::list_blocking;
+pub use self::commands::*;
+pub(crate) use self::commands::{ai_model_info, show_extension_writes};
 pub use self::dto::*;
 pub use self::session::VmNotebook;
 pub use self::worker::{ExtensionsVmRuntime, search_exercises};
