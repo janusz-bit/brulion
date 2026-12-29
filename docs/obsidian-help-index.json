@@ -1,0 +1,1338 @@
+{
+  "schema_version": 1,
+  "source": "obsidianmd/obsidian-help",
+  "commit": "470806064063320db1336cf748d74d2479edc650",
+  "language": "en",
+  "license_note": "Clean-room index of upstream page paths and Brulion's own original parity audit. Zero verbatim upstream documentation prose.",
+  "page_count": 186,
+  "status_counts": {
+    "implemented": 106,
+    "missing": 15,
+    "n/a": 38,
+    "partial": 27
+  },
+  "folder_counts": {
+    "Bases": 11,
+    "Contributing to Obsidian": 4,
+    "Editing and formatting": 14,
+    "Extending Obsidian": 9,
+    "Files and folders": 6,
+    "Getting started": 11,
+    "Import notes": 19,
+    "Licenses and payment": 6,
+    "Linking notes and files": 4,
+    "Mobile": 7,
+    "Obsidian": 6,
+    "Obsidian Publish": 16,
+    "Obsidian Sync": 15,
+    "Obsidian Web Clipper": 10,
+    "Plugins": 28,
+    "Teams": 6,
+    "User interface": 12,
+    "(root)": 2
+  },
+  "pages": [
+    {
+      "path": "Bases/Bases syntax.md",
+      "folder": "Bases",
+      "status": "partial",
+      "evidence": "`rust/crates/brulion-views/src/bases.rs`, `rust/crates/brulion-dataview/src/bases.rs`, `rust/crates/brulion-app-shell/src/obsidian_features.rs`",
+      "notes": "Parses `.base` YAML and inline ```base blocks (`filters` with `and`/`or`/`not`, `formulas`, `properties` display names, `summaries`, `views`); depth-capped at 64 and size-capped at 1 MiB. Missing: full upstream schema parity for edge-case view-specific YAML options and plugin view extensions."
+    },
+    {
+      "path": "Bases/Create a base.md",
+      "folder": "Bases",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-app-shell/src/obsidian_features.rs`, `web/src/views/BasesView.tsx`, `tests/desktop/bases-overwrite-and-live-refresh.test.mjs`",
+      "notes": "Creates, lists, opens, embeds (```base / `![[File.base#View]]`), and saves `.base` files with live refresh and conflict-safe overwrite guards."
+    },
+    {
+      "path": "Bases/Formulas.md",
+      "folder": "Bases",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-views/src/bases.rs`, `rust/crates/brulion-dataview/src/bases.rs`",
+      "notes": "Evaluates dependency-ordered `formulas:` in Bases' JS-like expression language with cycle detection and step-budget protection (`brulion-dataview`)."
+    },
+    {
+      "path": "Bases/Functions.md",
+      "folder": "Bases",
+      "status": "partial",
+      "evidence": "`rust/crates/brulion-dataview/src/bases.rs` (`find_bases_builtin`), `rust/crates/brulion-dataview/src/functions.rs`",
+      "notes": "Implements 66 Bases builtins (`if`, `date`, `duration`, `file`, `link`, `list`, `max`/`min`, `now`, `today`, `number`, `random`, `escapeHTML`, `html`, `image`, `icon`, `inFolder`, `hasTag`, `hasProperty`, `hasLink`/`linksTo`, `asLink`, string/list/date/math/stat methods like `mean`/`median`/`stddev`). Verify/add any newer upstream `RegExp` or specialized date/link helper methods as needed."
+    },
+    {
+      "path": "Bases/Introduction to Bases.md",
+      "folder": "Bases",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-views/src/bases.rs`, `web/src/views/BasesView.tsx`, `docs/OBSIDIAN-PARITY.md`",
+      "notes": "Native Bases destination (`DestinationKind::Bases`) and inline base embeds evaluating vault properties and links without plugins."
+    },
+    {
+      "path": "Bases/Layouts/Cards view.md",
+      "folder": "Bases",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-views/src/view.rs` (`ViewKind::Gallery`), `web/src/views/BasesView.tsx`",
+      "notes": "Gallery/Cards layout with cover image extraction (`image:` property, note banner, or first picture/color swatch)."
+    },
+    {
+      "path": "Bases/Layouts/Kanban view.md",
+      "folder": "Bases",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-views/src/view.rs` (`ViewKind::Board`), `web/src/views/BasesView.tsx`, `web/src/views/BasesView.pointerDnd.test.tsx`",
+      "notes": "Kanban board layout grouped by property with pointer drag-and-drop card moves writing updated property values back to notes."
+    },
+    {
+      "path": "Bases/Layouts/List view.md",
+      "folder": "Bases",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-views/src/view.rs` (`ViewKind::List`), `web/src/views/BasesView.tsx`",
+      "notes": "Compact list layout rendering configured properties and row navigation."
+    },
+    {
+      "path": "Bases/Layouts/Map view.md",
+      "folder": "Bases",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-views/src/map.rs`, `web/src/views/BasesMapView.tsx`, `tests/desktop/canvas-portals-bases-map.test.mjs`",
+      "notes": "Native offline coordinate map view (`coordinates`, `lat`/`lon`, `markerIcon`, `markerColor`, `defaultZoom`, `defaultCenter`) with pan/zoom and pin selection. Missing: live external tile server layers (kept offline-first by default)."
+    },
+    {
+      "path": "Bases/Layouts/Table view.md",
+      "folder": "Bases",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-views/src/view.rs` (`ViewKind::Table`), `rust/crates/brulion-views/src/summary.rs`, `web/src/views/BasesView.tsx`, `web/src/views/basesGrid.ts`",
+      "notes": "Table layout with sorting, column order persistence back to `.base` YAML (byte-preserving outside `order:`/`sort:`), summaries, and inline cell editing."
+    },
+    {
+      "path": "Bases/Views.md",
+      "folder": "Bases",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-views/src/bases.rs`, `web/src/views/BasesView.tsx`",
+      "notes": "Multi-view switching inside a single `.base` file covering Table, Board/Kanban, Gallery/Cards, List, Calendar, and Map layouts plus live YAML view editing."
+    },
+    {
+      "path": "Contributing to Obsidian/Developers.md",
+      "folder": "Contributing to Obsidian",
+      "status": "n/a",
+      "evidence": "`docs/DECISIONS.md`, `docs/ARCHITECTURE.md`",
+      "notes": "Obsidian upstream contributor portal; Brulion has its own `CLAUDE.md`, `docs/ARCHITECTURE.md`, and MIT contribution model."
+    },
+    {
+      "path": "Contributing to Obsidian/Financial contributions.md",
+      "folder": "Contributing to Obsidian",
+      "status": "n/a",
+      "evidence": "`docs/DECISIONS.md`",
+      "notes": "Obsidian commercial sponsorship/contribution policy; not applicable to Brulion."
+    },
+    {
+      "path": "Contributing to Obsidian/Style guide.md",
+      "folder": "Contributing to Obsidian",
+      "status": "n/a",
+      "evidence": "`docs/UI-COPY.md`",
+      "notes": "Obsidian documentation writing style guide; Brulion uses `docs/UI-COPY.md` for its own UI and guides."
+    },
+    {
+      "path": "Contributing to Obsidian/Translations.md",
+      "folder": "Contributing to Obsidian",
+      "status": "n/a",
+      "evidence": "`web/src/i18n/en.ts`, `web/src/i18n/pl.ts`, `web/src/i18n/de.ts`, `docs/guide/`",
+      "notes": "Obsidian community translation portal; Brulion maintains EN/PL/DE translations in-repo."
+    },
+    {
+      "path": "Editing and formatting/Advanced formatting syntax.md",
+      "folder": "Editing and formatting",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-markdown/src/math.rs`, `rust/crates/brulion-diagram/src/extended.rs`, `web/src/shell/MathRenderer.tsx`, `docs/SYNTAX.md`",
+      "notes": "Supports GFM tables, LaTeX math (`$` / `$$`) via pure React + KaTeX CSS, and pure-Rust Mermaid diagrams (flowchart, sequence, class, state, ER, Gantt, pie, mindmap, timeline, gitGraph, quadrantChart, journey, kanban)."
+    },
+    {
+      "path": "Editing and formatting/Attachments.md",
+      "folder": "Editing and formatting",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-vault/src/config.rs`, `rust/crates/brulion-app-shell/src/workspace_tools.rs`, `web/src/views/AttachmentsView.tsx`",
+      "notes": "Configurable `attachmentsFolder`, pasted/imported base64 attachments, attachment indexing, viewer/gallery (`AttachmentsView.tsx`), and link rewriting on rename/move."
+    },
+    {
+      "path": "Editing and formatting/Basic formatting syntax.md",
+      "folder": "Editing and formatting",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-markdown/src/parse.rs`, `rust/crates/brulion-markdown/src/inlines.rs`, `docs/SYNTAX.md`",
+      "notes": "Full CommonMark + GFM formatting (headings, emphasis, strikethrough, lists, tasks, blockquotes, code blocks, horizontal rules, links, images) verified against `docs/SYNTAX.md`."
+    },
+    {
+      "path": "Editing and formatting/Callouts.md",
+      "folder": "Editing and formatting",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-markdown/src/blockdocument.rs`, `web/src/shell/OfmBlocks.tsx`, `docs/OBSIDIAN-PARITY.md`",
+      "notes": "All Obsidian callout types with foldable `+`/`-` states and nested callouts."
+    },
+    {
+      "path": "Editing and formatting/Editing shortcuts.md",
+      "folder": "Editing and formatting",
+      "status": "partial",
+      "evidence": "`web/src/shell/BlockItem.tsx`, `web/src/shell/ShortcutsModal.tsx`, `rust/crates/brulion-vim/`",
+      "notes": "Strong block-outliner shortcuts, Source mode editing, custom hotkeys, and optional Vim mode (`brulion-vim`). Missing: multi-cursor editing shortcuts and some desktop CodeMirror-style line-move/select-word bindings."
+    },
+    {
+      "path": "Editing and formatting/Embed web pages.md",
+      "folder": "Editing and formatting",
+      "status": "partial",
+      "evidence": "`rust/crates/brulion-markdown/src/xembed.rs`, `rust/crates/brulion-markdown/src/youtubeembed.rs`, `web/src/shell/XPostEmbedCard.tsx`, `web/src/shell/YouTubeEmbedCard.tsx`, `docs/THREAT_MODEL.md`",
+      "notes": "Deliberately blocks arbitrary raw `<iframe>` embeds in notes (Boundary 1 in `docs/THREAT_MODEL.md`). Provides offline-first cards with opt-in sandboxed players for X posts and YouTube videos; additional providers (Vimeo/Spotify/SoundCloud/Loom/Bluesky/Reddit/CodePen/Figma) are tracked as backlog candidates."
+    },
+    {
+      "path": "Editing and formatting/Find and replace.md",
+      "folder": "Editing and formatting",
+      "status": "implemented",
+      "evidence": "`web/src/views/PageView.tsx`, `web/src/shell/AppShell.tsx`, `rust/crates/brulion-app-shell/src/workspace_tools.rs` (`preview_replace`, `apply_replace`)",
+      "notes": "In-file find & replace (`Ctrl+F` / `Ctrl+H`) plus vault-wide preview/apply find & replace."
+    },
+    {
+      "path": "Editing and formatting/Folding.md",
+      "folder": "Editing and formatting",
+      "status": "partial",
+      "evidence": "`web/src/shell/BlockItem.tsx` (`Ctrl+.`), `web/src/shell/OfmBlocks.tsx`, `web/src/views/PageView.tsx`",
+      "notes": "Outline blocks fold/unfold with persisted collapse state and callouts fold via `+`/`-`. Missing: collapsible heading/code-block gutter folding in Document/Source mode."
+    },
+    {
+      "path": "Editing and formatting/HTML content.md",
+      "folder": "Editing and formatting",
+      "status": "partial",
+      "evidence": "`rust/crates/brulion-markdown/src/highlight.rs`, `rust/crates/brulion-markdown/src/inlinerenderer.rs`, `docs/THREAT_MODEL.md`",
+      "notes": "Intentionally escapes raw untrusted HTML to prevent XSS (`CLAUDE.md` / `docs/THREAT_MODEL.md`), while supporting safe styled `<mark>` highlights and parsed embed snippets (X/YouTube). Arbitrary inline HTML/CSS/JS inside notes is a deliberate security non-goal."
+    },
+    {
+      "path": "Editing and formatting/Multiple cursors.md",
+      "folder": "Editing and formatting",
+      "status": "missing",
+      "evidence": "`web/src/shell/BlockItem.tsx`, `web/src/views/PageView.tsx`",
+      "notes": "No multi-cursor/multi-range caret editing in Source mode or Block outliner (P3, medium scope; requires moving Source mode from plain `<textarea>` to a multi-selection editor or implementing range array state)."
+    },
+    {
+      "path": "Editing and formatting/Obsidian Flavored Markdown.md",
+      "folder": "Editing and formatting",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-markdown/src/lib.rs`, `rust/crates/brulion-markdown/src/highlight.rs`, `rust/crates/brulion-markdown/src/footnotes.rs`, `docs/SYNTAX.md`",
+      "notes": "Supports wikilinks, embeds, callouts, `==highlights==` + 6-color `<mark>` swatches, `%%comments%%`, `[^id]` & `^[inline]` footnotes, tags, math, task metadata, and YAML properties."
+    },
+    {
+      "path": "Editing and formatting/Properties.md",
+      "folder": "Editing and formatting",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-markdown/src/properties.rs`, `rust/crates/brulion-app-shell/src/obsidian_features.rs` (`list_vault_properties`, `manage_vault_properties`), `web/src/shell/PropertiesModal.tsx`, `web/src/shell/TypedPropertyRow.tsx`",
+      "notes": "Typed YAML frontmatter properties (`text`, `number`, `checkbox`, `date`, `datetime`, `list`, `tags`, `aliases`) backed by `.brulion/types.json` (with `.obsidian/types.json` fallback) and vault-wide property management."
+    },
+    {
+      "path": "Editing and formatting/Tags.md",
+      "folder": "Editing and formatting",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-markdown/src/notetags.rs`, `web/src/views/TagsView.tsx`, `rust/crates/brulion-app-shell/src/editor_views_m6b.rs` (`rename_vault_tag`)",
+      "notes": "Hierarchical `#nested/tags`, frontmatter `tags:`, `#[[Page]]` tags-as-links, dedicated Tags view, and vault-wide tag renaming."
+    },
+    {
+      "path": "Editing and formatting/Views and editing mode.md",
+      "folder": "Editing and formatting",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-markdown/src/notemode.rs`, `web/src/views/PageView.tsx`, `web/src/views/PageView.reading.test.tsx`",
+      "notes": "Supports Reading view, Outline/Block editing mode, Document mode, and raw Source mode per note with configured defaults (`journalMode`, `pageMode`)."
+    },
+    {
+      "path": "Extending Obsidian/CSS snippets.md",
+      "folder": "Extending Obsidian",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-app-shell/src/obsidian_features.rs` (`list_snippets`, `save_snippet`, `toggle_snippet`, `delete_snippet`), `web/src/shell/ObsidianSettingsPanels.tsx`",
+      "notes": "Loads and toggles live CSS snippets from `.brulion/snippets/*.css` and `.obsidian/snippets/*.css` (with `.obsidian/appearance.json` fallback)."
+    },
+    {
+      "path": "Extending Obsidian/Community directory.md",
+      "folder": "Extending Obsidian",
+      "status": "n/a",
+      "evidence": "`docs/EXTENSIONS.md`, `docs/WASM-PLUGINS.md`, `docs/DECISIONS.md`",
+      "notes": "Obsidian's hosted community plugin/theme marketplace directory; Brulion uses note-based Luau extensions and sandboxed WASM plugins (`Plugins/` / `Wtyczki/` / `Erweiterungen/`) without a central store."
+    },
+    {
+      "path": "Extending Obsidian/Community plugins.md",
+      "folder": "Extending Obsidian",
+      "status": "partial",
+      "evidence": "`rust/crates/brulion-extensions/src/lib.rs`, `rust/crates/brulion-wasm-plugins/src/engine.rs`, `web/src/views/ExtensionsView.tsx`, `docs/EXTENSIONS.md`, `docs/WASM-PLUGINS.md`",
+      "notes": "Brulion ships its own sandboxed Luau and WebAssembly (`wasmi`) plugin ecosystems with per-device approval and Restricted Mode, NOT JavaScript/Node Obsidian community plugin runtime compatibility (note: `.obsidian/community-plugins.json` is not read by `rust/crates/`)."
+    },
+    {
+      "path": "Extending Obsidian/Connectors.md",
+      "folder": "Extending Obsidian",
+      "status": "partial",
+      "evidence": "`rust/crates/brulion-cli/src/commands/serve.rs`, `rust/crates/brulion-app-services/`, `docs/CLI.md`",
+      "notes": "Exposes AI/agent connectors through `brulion-cli mcp`, `brulion-cli mcp serve` (HTTPS + OAuth sign-in), `brulion-cli acp serve`, and loopback webhooks (`brulion-webhook`). Not compatible with proprietary Obsidian Connector endpoints."
+    },
+    {
+      "path": "Extending Obsidian/Obsidian CLI.md",
+      "folder": "Extending Obsidian",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-cli/src/registry/defs.rs`, `rust/crates/brulion-cli/src/commands/`, `docs/CLI.md`",
+      "notes": "Standalone pure-Rust `brulion-cli` providing JSON/text output, `--dry-run`, `--diff`, `--read-only`, `--allow-destructive`, MCP server, and live `brulion-cli app …` remote control over the desktop app."
+    },
+    {
+      "path": "Extending Obsidian/Obsidian Headless.md",
+      "folder": "Extending Obsidian",
+      "status": "partial",
+      "evidence": "`rust/crates/brulion-cli/src/commands/serve.rs`, `rust/crates/brulion-cli/src/commands/serve_sync.rs`, `rust/crates/brulion-cli/src/commands/publish.rs`, `docs/CLI.md`",
+      "notes": "Headless CLI operations cover indexing, search, editing, MCP serving, `acp serve --nextcloud`, and static site publishing. Missing: headless standalone multi-provider WebDAV/E2EE sync daemon CLI subcommand matching `ob sync`."
+    },
+    {
+      "path": "Extending Obsidian/Obsidian URI.md",
+      "folder": "Extending Obsidian",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-automation/src/uri.rs`, `src-tauri/src/automation.rs`, `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/Automation.kt`",
+      "notes": "Brulion provides `brulion://` URI automation (`open`, `daily`/`journal`/`today`, `new`/`create`, `append`, `prepend`, `task`, `capture`, `search`, `view`, `run`/`command`, `pair`, `chat`) with `ask|key|off` policy and device-local key. Missing: compatibility alias handling for raw `obsidian://` URIs."
+    },
+    {
+      "path": "Extending Obsidian/Plugin security.md",
+      "folder": "Extending Obsidian",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-extensions/src/sandbox.rs`, `rust/crates/brulion-wasm-plugins/src/sandbox.rs`, `web/src/shell/ShellExtensionApproval.tsx`, `docs/THREAT_MODEL.md`",
+      "notes": "Restricted Mode, explicit per-device approval hashes, capability permissions, Luau/wasmi memory & timeout caps, and App Lock gating."
+    },
+    {
+      "path": "Extending Obsidian/Themes.md",
+      "folder": "Extending Obsidian",
+      "status": "partial",
+      "evidence": "`rust/crates/brulion-app-shell/src/editor_extras.rs` (`list_theme_pages`, `load_theme_page_layer`), `web/src/shell/ThemePagesModal.tsx`, `DESIGN.md`",
+      "notes": "Supports Nocny 2 / Papier 2 palettes, accent tokens, theme pages (`themePage` in `.brulion/config.json`), and live CSS snippets. Does not import third-party Obsidian `.obsidian/themes/` packages directly."
+    },
+    {
+      "path": "Files and folders/Accepted file formats.md",
+      "folder": "Files and folders",
+      "status": "partial",
+      "evidence": "`rust/crates/brulion-util/src/paths.rs`, `rust/crates/brulion-vault/src/scan.rs`, `rust/crates/brulion-canvas/src/canvas.rs`",
+      "notes": "Indexes `.md`, `.mdenc`, `.canvas`, `.base`, `.pdf`, common images, 10 audio formats, and 6 video formats (`paths.rs`). Missing: non-Markdown files are currently hidden inside `PageTree` folders (shown in `AttachmentsView` only; tracked in `TODO.md` Variant A)."
+    },
+    {
+      "path": "Files and folders/Configuration folder.md",
+      "folder": "Files and folders",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-vault/src/config.rs`, `rust/crates/brulion-vault/src/obsidian.rs`, `rust/crates/brulion-app-shell/src/obsidian_features.rs`",
+      "notes": "Uses `.brulion/` for shared vault config/bookmarks/types/hotkeys/workspaces/snippets/graph/comments and keeps device-local state outside the vault; reads `.obsidian/*.json` (`app`, `appearance`, `bookmarks`, `core-plugins`, `daily-notes`, `graph`, `hotkeys`, `templates`, `types`, `workspaces`, `zk-prefixer`) and `snippets/` read-only as fallback."
+    },
+    {
+      "path": "Files and folders/How Obsidian stores data.md",
+      "folder": "Files and folders",
+      "status": "implemented",
+      "evidence": "`docs/SYNTAX.md`, `docs/NOTEBOOK-SETTINGS.md`, `rust/crates/brulion-vault/src/localstore.rs`, `PRODUCT.md`",
+      "notes": "Plain UTF-8 `.md` files in a local folder, JSON settings in `.brulion/`, device-local history/index cache in OS app-data dir, no proprietary database lock-in."
+    },
+    {
+      "path": "Files and folders/Manage notes.md",
+      "folder": "Files and folders",
+      "status": "partial",
+      "evidence": "`rust/crates/brulion-notebook/src/pages.rs`, `rust/crates/brulion-app-shell/src/vault_ops.rs`, `web/src/shell/PageTree.tsx`",
+      "notes": "Supports creating, renaming, moving, and trashing (`.trash/`) notes with link/tag/`canvas`/`base` reference rewriting and case-collision protection. Missing: `folder.rename`/`folder.move`/`folder.delete` RPCs and folder drag-and-drop in `PageTree` (tracked in `TODO.md`)."
+    },
+    {
+      "path": "Files and folders/Manage vaults.md",
+      "folder": "Files and folders",
+      "status": "implemented",
+      "evidence": "`web/src/shell/VaultSwitcherModal.tsx`, `src-tauri/src/shell.rs`, `rust/crates/brulion-app-shell/src/lifecycle.rs`",
+      "notes": "Create, open, switch, list recent vaults, and remove-from-list/delete vaults across desktop and Android (single-vault MemFs + IndexedDB in browser WASM)."
+    },
+    {
+      "path": "Files and folders/Symbolic links and junctions.md",
+      "folder": "Files and folders",
+      "status": "partial",
+      "evidence": "`rust/crates/brulion-vault/src/scan.rs`, `rust/crates/brulion-vault/src/moves.rs`, `rust/crates/brulion-vault/src/stdfs.rs`, `docs/CLI.md`",
+      "notes": "Supports opt-in `followOutsideLinks` (off by default) for folder symlinks while safely refusing file symlinks and symlinked trash/destination escapes (`docs/THREAT_MODEL.md`). Windows NTFS junction handling lacks dedicated regression tests."
+    },
+    {
+      "path": "Getting started/Back up your Obsidian files.md",
+      "folder": "Getting started",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-backup/src/backup.rs`, `rust/crates/brulion-backup/src/restore.rs`, `web/src/views/BackupsView.tsx`",
+      "notes": "Built-in scheduled and on-demand ZIP backups with restore dialog and sync provider guidance (`BackupsView.tsx`)."
+    },
+    {
+      "path": "Getting started/Create a vault.md",
+      "folder": "Getting started",
+      "status": "implemented",
+      "evidence": "`web/src/shell/VaultSwitcherModal.tsx`, `rust/crates/brulion-app-shell/src/lifecycle.rs`, `rust/crates/brulion-cli/src/commands/meta.rs`",
+      "notes": "First-run onboarding, `vault.create` RPC, and `brulion-cli init <folder>`."
+    },
+    {
+      "path": "Getting started/Create your first note.md",
+      "folder": "Getting started",
+      "status": "implemented",
+      "evidence": "`web/src/views/PageView.tsx`, `web/src/views/JournalView.tsx`, `docs/guide/en/`",
+      "notes": "Quick creation from journal, `Ctrl+N`, Quick Switcher create-on-Enter, and in-app trilingual starter guide."
+    },
+    {
+      "path": "Getting started/Download and install Obsidian.md",
+      "folder": "Getting started",
+      "status": "implemented",
+      "evidence": "`docs/RELEASE_TAURI.md`, `flake.nix`, `packaging/fdroid/`",
+      "notes": "Brulion ships Linux (AppImage/deb/rpm/Nix), Windows (NSIS/MSI/ZIP), macOS (DMG), Android (APK/AAB + F-Droid repo), and browser WASM packages."
+    },
+    {
+      "path": "Getting started/Glossary.md",
+      "folder": "Getting started",
+      "status": "implemented",
+      "evidence": "`docs/SYNTAX.md`, `docs/guide/en/`, `docs/guide/pl/`, `docs/guide/de/`",
+      "notes": "Equivalent concepts documented in Brulion's trilingual in-app guide notebooks (`docs/guide/{en,pl,de}/`, 35 pages each) and `docs/SYNTAX.md`."
+    },
+    {
+      "path": "Getting started/Import notes.md",
+      "folder": "Getting started",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-io/src/importers.rs`, `web/src/views/ImportWizardPanels.tsx`, `docs/IMPORT.md`",
+      "notes": "19 built-in importers accessible via GUI wizard and `brulion-cli import` with dry-run previews."
+    },
+    {
+      "path": "Getting started/Link notes.md",
+      "folder": "Getting started",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-markdown/src/inlines.rs`, `web/src/shell/InlineMarkdown.tsx`, `docs/SYNTAX.md`",
+      "notes": "Wikilinks, autocomplete, backlinks, and automatic link rewriting on rename/move."
+    },
+    {
+      "path": "Getting started/Mobile app.md",
+      "folder": "Getting started",
+      "status": "partial",
+      "evidence": "`src-tauri/plugins/brulion-android/`, `web/src/shell/MobileChrome.tsx`, `docs/ANDROID.md`",
+      "notes": "Full Android app via Tauri v2 + Kotlin plugin (plus browser PWA). iOS/iPadOS is not shipped on Tauri/web (native SwiftUI shell is tracked separately per `docs/DECISIONS.md`)."
+    },
+    {
+      "path": "Getting started/Sandbox vault.md",
+      "folder": "Getting started",
+      "status": "partial",
+      "evidence": "`rust/crates/brulion-app-shell/src/docs_vault.rs`, `scripts/ux-bench/lib/sample-notebook-en.json`",
+      "notes": "Ships a read-only/isolated in-app documentation notebook (`docs_vault.rs`, EN/PL/DE), though no one-click disposable scratch Sandbox Vault command matching Obsidian's Help sandbox."
+    },
+    {
+      "path": "Getting started/Sync your notes across devices.md",
+      "folder": "Getting started",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-sync/src/syncengine.rs`, `rust/crates/brulion-github/`, `src-tauri/src/sync.rs`, `docs/SYNC-ENCRYPTION.md`",
+      "notes": "Supports Nextcloud/WebDAV (with E2EE), folder sync, Syncthing (`.stignore` generator & status API), and GitHub/GitLab/Forgejo repository sync."
+    },
+    {
+      "path": "Getting started/Update Obsidian.md",
+      "folder": "Getting started",
+      "status": "partial",
+      "evidence": "`rust/crates/brulion-appupdate/src/lib.rs`, `web/src/shell/ShellUpdateBanner.tsx`",
+      "notes": "Checks GitHub Releases API for newer versions and surfaces an in-app update banner linking to releases; no built-in automatic binary self-updater."
+    },
+    {
+      "path": "Help and support.md",
+      "folder": "(root)",
+      "status": "n/a",
+      "evidence": "`docs/guide/en/`, `docs/guide/pl/`, `docs/guide/de/`",
+      "notes": "Obsidian upstream support channels/community links; Brulion uses its own GitHub repo and trilingual in-app guide."
+    },
+    {
+      "path": "Home.md",
+      "folder": "(root)",
+      "status": "n/a",
+      "evidence": "`docs/OBSIDIAN-PARITY.md`, `docs/guide/en/`",
+      "notes": "Obsidian Help site landing page; Brulion's equivalent is `docs/guide/{en,pl,de}/`."
+    },
+    {
+      "path": "Import notes/Import CSV files.md",
+      "folder": "Import notes",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-io/src/import_csv.rs`, `rust/crates/brulion-io/src/csvmap.rs`, `src-tauri/src/io_publish.rs` (`io_analyze_csv_file`)",
+      "notes": "CSV/TSV importer with encoding/delimiter detection, header preview, column mapping, and dry-run support."
+    },
+    {
+      "path": "Import notes/Import HTML files.md",
+      "folder": "Import notes",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-io/src/import_html.rs`, `rust/crates/brulion-io/src/htmlmarkdown.rs`",
+      "notes": "Converts HTML files/folders to Markdown notes preserving links and headings."
+    },
+    {
+      "path": "Import notes/Import Markdown files.md",
+      "folder": "Import notes",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-io/src/import_tree.rs` (`make_markdown_importer`)",
+      "notes": "Imports folders/archives of Markdown notes and attachments safely without clobbering existing files."
+    },
+    {
+      "path": "Import notes/Import Textbundle files.md",
+      "folder": "Import notes",
+      "status": "partial",
+      "evidence": "`rust/crates/brulion-io/src/import_tree.rs` (`TEXT_BUNDLE_EXTENSION`)",
+      "notes": "`.textbundle` subfolder asset rewriting is handled inside tree importers (Bear/Markdown), but there is no standalone `.textbundle`/`.textpack` importer entry in `importers.rs`."
+    },
+    {
+      "path": "Import notes/Import from Airtable.md",
+      "folder": "Import notes",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-io/src/import_csv.rs` (`make_airtable_importer`), `src-tauri/src/cloud_import.rs` (`cloud_airtable_import`)",
+      "notes": "Supports both exported Airtable CSV import and live RAM-only PAT API import of bases, tables, and attachments."
+    },
+    {
+      "path": "Import notes/Import from Apple Journal.md",
+      "folder": "Import notes",
+      "status": "missing",
+      "evidence": "`rust/crates/brulion-io/src/importers.rs`",
+      "notes": "No Apple Journal HTML export importer in `brulion-io` (P3, small-to-medium scope; HTML export + date/photo parsing)."
+    },
+    {
+      "path": "Import notes/Import from Apple Notes.md",
+      "folder": "Import notes",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-io/src/import_applenotes.rs`, `docs/IMPORT.md`",
+      "notes": "Imports Apple Notes SQLite/protobuf exports including attachments and formatting."
+    },
+    {
+      "path": "Import notes/Import from Bear.md",
+      "folder": "Import notes",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-io/src/import_tree.rs` (`make_bear_importer`)",
+      "notes": "Imports Bear `.bear2bk` / Markdown + Textbundle exports."
+    },
+    {
+      "path": "Import notes/Import from Craft.md",
+      "folder": "Import notes",
+      "status": "missing",
+      "evidence": "`rust/crates/brulion-io/src/importers.rs`",
+      "notes": "No dedicated Craft export importer in `brulion-io` (P3, small scope; Markdown/Textbundle imports work partially via generic importer)."
+    },
+    {
+      "path": "Import notes/Import from Evernote.md",
+      "folder": "Import notes",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-io/src/import_evernote.rs`",
+      "notes": "Imports Evernote `.enex` XML exports including notes, tags, metadata, and embedded resources."
+    },
+    {
+      "path": "Import notes/Import from Google Keep.md",
+      "folder": "Import notes",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-io/src/import_keep.rs`",
+      "notes": "Imports Google Takeout Keep JSON exports including checklists, labels, colors, and attachments."
+    },
+    {
+      "path": "Import notes/Import from Logseq.md",
+      "folder": "Import notes",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-io/src/import_logseq.rs`",
+      "notes": "Imports Logseq graphs (journals, pages, block references, properties, tasks, assets)."
+    },
+    {
+      "path": "Import notes/Import from Microsoft OneNote.md",
+      "folder": "Import notes",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-io/src/import_onenote.rs`, `src-tauri/src/cloud_import.rs` (`cloud_onenote_import`), `docs/IMPORT.md`",
+      "notes": "RAM-only OAuth 2.0 device-code import of OneNote notebooks, sections, pages, and resources."
+    },
+    {
+      "path": "Import notes/Import from Notion.md",
+      "folder": "Import notes",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-io/src/import_notion.rs`",
+      "notes": "Imports Notion Markdown/CSV ZIP exports, normalizing Notion IDs, links, and nested databases."
+    },
+    {
+      "path": "Import notes/Import from Roam Research.md",
+      "folder": "Import notes",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-io/src/import_roam.rs`",
+      "notes": "Imports Roam Research JSON exports (pages, block trees, refs, todos, dates)."
+    },
+    {
+      "path": "Import notes/Import from Samsung Notes.md",
+      "folder": "Import notes",
+      "status": "missing",
+      "evidence": "`rust/crates/brulion-io/src/importers.rs`",
+      "notes": "No Samsung Notes `.sdocx` importer in `brulion-io` (P3, medium scope; proprietary ZIP/XML archive format)."
+    },
+    {
+      "path": "Import notes/Import from Tomboy and Gnote.md",
+      "folder": "Import notes",
+      "status": "missing",
+      "evidence": "`rust/crates/brulion-io/src/importers.rs`",
+      "notes": "No Tomboy/Gnote `.note` XML importer in `brulion-io` (P3, small scope)."
+    },
+    {
+      "path": "Import notes/Importer templates.md",
+      "folder": "Import notes",
+      "status": "missing",
+      "evidence": "`rust/crates/brulion-io/src/import_csv.rs`, `rust/crates/brulion-io/src/csvmap.rs`",
+      "notes": "CSV import supports column mapping, but there is no Handlebars/template-file formatter matching Obsidian Importer templates (P3, small-to-medium scope)."
+    },
+    {
+      "path": "Import notes/Importer.md",
+      "folder": "Import notes",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-io/src/importers.rs`, `web/src/views/ImportWizardPanels.tsx`, `src-tauri/src/io_publish.rs`",
+      "notes": "Unified import framework with 19 built-in importers (also includes Joplin, Simplenote, Trilium, Microsoft To Do, Todoist, and ICS beyond Obsidian's list)."
+    },
+    {
+      "path": "Licenses and payment/Catalyst license.md",
+      "folder": "Licenses and payment",
+      "status": "n/a",
+      "evidence": "`docs/DECISIONS.md`",
+      "notes": "Obsidian commercial supporter license; Brulion is free MIT-licensed open source."
+    },
+    {
+      "path": "Licenses and payment/Education and non-profit discount.md",
+      "folder": "Licenses and payment",
+      "status": "n/a",
+      "evidence": "`docs/DECISIONS.md`",
+      "notes": "Obsidian commercial discount policy; Brulion is MIT-licensed and free."
+    },
+    {
+      "path": "Licenses and payment/Introduction to licenses and payment.md",
+      "folder": "Licenses and payment",
+      "status": "n/a",
+      "evidence": "`docs/DECISIONS.md`",
+      "notes": "Obsidian billing overview; Brulion has no paid license tiers."
+    },
+    {
+      "path": "Licenses and payment/Obsidian Credit.md",
+      "folder": "Licenses and payment",
+      "status": "n/a",
+      "evidence": "`docs/DECISIONS.md`",
+      "notes": "Obsidian prepaid account credit system; not applicable."
+    },
+    {
+      "path": "Licenses and payment/Refund policy.md",
+      "folder": "Licenses and payment",
+      "status": "n/a",
+      "evidence": "`docs/DECISIONS.md`",
+      "notes": "Obsidian commercial refund terms; not applicable."
+    },
+    {
+      "path": "Licenses and payment/Sales tax.md",
+      "folder": "Licenses and payment",
+      "status": "n/a",
+      "evidence": "`docs/DECISIONS.md`",
+      "notes": "Obsidian commercial sales tax documentation; not applicable."
+    },
+    {
+      "path": "Linking notes and files/Aliases.md",
+      "folder": "Linking notes and files",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-markdown/src/frontmatter.rs`, `rust/crates/brulion-index/`, `docs/SYNTAX.md`",
+      "notes": "Frontmatter `aliases:` resolve in wikilinks, Quick Switcher, autocomplete, and unlinked mentions."
+    },
+    {
+      "path": "Linking notes and files/Embed files.md",
+      "folder": "Linking notes and files",
+      "status": "implemented",
+      "evidence": "`web/src/shell/OfmBlocks.tsx`, `web/src/shell/InlineMarkdown.tsx`, `rust/crates/brulion-markdown/src/inlines.rs`, `docs/SYNTAX.md`",
+      "notes": "Embeds notes, headings, block refs, images with `|width` / `|WxH` sizing and lightbox, PDF `#page=N`, audio/video `#t=`, and `.base#View`."
+    },
+    {
+      "path": "Linking notes and files/Internal links.md",
+      "folder": "Linking notes and files",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-markdown/src/inlines.rs`, `rust/crates/brulion-vault/src/moves.rs`, `docs/SYNTAX.md`",
+      "notes": "Supports `[[Page]]`, `[[Folder/Page]]` (with clickable path parts), `[[Page|Alias]]`, `[[Page#Heading]]`, `[[Page#Parent#Heading]]`, `[[Page#^id]]`, `((id))`, and Markdown links with auto-rewriting on rename/move."
+    },
+    {
+      "path": "Linking notes and files/PDFs.md",
+      "folder": "Linking notes and files",
+      "status": "implemented",
+      "evidence": "`web/src/views/PdfTabView.tsx`, `rust/crates/brulion-pdfoutline/`, `rust/crates/brulion-app-shell/src/paper_pdf.rs`",
+      "notes": "Embedded PDF `#page=N` links, dedicated PDF viewer tab (`DestinationKind::Pdf`), outline parsing, and text extraction (`pdf_text`)."
+    },
+    {
+      "path": "Mobile/Android.md",
+      "folder": "Mobile",
+      "status": "implemented",
+      "evidence": "`src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/BrulionAndroidPlugin.kt`, `docs/ANDROID.md`",
+      "notes": "Native Kotlin plugin providing vault SAF/storage access, exact alarms, App Lock, back gesture handling, insets, quick tiles, spell check, audio encoding, and PDF printing."
+    },
+    {
+      "path": "Mobile/Keyboard.md",
+      "folder": "Mobile",
+      "status": "implemented",
+      "evidence": "`web/src/shell/MobileKeyboardBar.tsx`, `web/src/shell/MobileKeyboardBar.test.tsx`",
+      "notes": "Customizable on-screen mobile formatting & action toolbar above the soft keyboard with extension slot support."
+    },
+    {
+      "path": "Mobile/Navigation.md",
+      "folder": "Mobile",
+      "status": "implemented",
+      "evidence": "`web/src/shell/MobileChrome.tsx`, `web/src/shell/MobilePillOnAgents.test.tsx`, `docs/REDESIGN.md`",
+      "notes": "Floating bottom pill navigation, swipeable drawer, Android Back stack integration, and thumb-friendly 44 px targets."
+    },
+    {
+      "path": "Mobile/Quick capture.md",
+      "folder": "Mobile",
+      "status": "implemented",
+      "evidence": "`src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/QuickAddActivity.kt`, `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/QuickTiles.kt`, `web/src/shell/QuickCaptureWindow.tsx`",
+      "notes": "Android Quick Settings tiles, standalone Quick Add activity, launcher shortcuts, and desktop Quick Capture window."
+    },
+    {
+      "path": "Mobile/Share sheet.md",
+      "folder": "Mobile",
+      "status": "implemented",
+      "evidence": "`src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/ShareActivity.kt`, `web/src/shell/AndroidShareSheet.tsx`",
+      "notes": "Receives shared text, URLs, images, and files from Android apps directly into a note or today's journal."
+    },
+    {
+      "path": "Mobile/Widgets.md",
+      "folder": "Mobile",
+      "status": "implemented",
+      "evidence": "`src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/Widgets.kt`, `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/WidgetStore.kt`",
+      "notes": "Home screen Android widgets for Calendar, Tasks, and Notes with quick-add actions."
+    },
+    {
+      "path": "Mobile/iOS and iPadOS.md",
+      "folder": "Mobile",
+      "status": "missing",
+      "evidence": "`blood/native-shells/apple-swiftui/`, `docs/DECISIONS.md`",
+      "notes": "No shipped iOS/iPadOS Tauri build; native Apple SwiftUI shell lives separately under `blood/native-shells/apple-swiftui/` and is not yet released for App Store."
+    },
+    {
+      "path": "Obsidian Publish/Analytics.md",
+      "folder": "Obsidian Publish",
+      "status": "n/a",
+      "evidence": "`docs/PRIVACY.md`, `docs/DECISIONS.md`",
+      "notes": "Proprietary hosted analytics integration; Brulion stays offline-first with zero built-in telemetry."
+    },
+    {
+      "path": "Obsidian Publish/Collaborate on a Publish site.md",
+      "folder": "Obsidian Publish",
+      "status": "n/a",
+      "evidence": "`rust/crates/brulion-publish/src/backend_github.rs`",
+      "notes": "Obsidian hosted multi-user Publish ACLs; Brulion users collaborate via shared Git repos (GitHub/GitLab/Forgejo) or Nextcloud shares."
+    },
+    {
+      "path": "Obsidian Publish/Custom domains.md",
+      "folder": "Obsidian Publish",
+      "status": "n/a",
+      "evidence": "`rust/crates/brulion-publish/src/backend_github.rs`, `docs/CLI.md`",
+      "notes": "Obsidian hosted proxy domain binding; static exports to GitHub/GitLab/Forgejo Pages or WebDAV leave custom domains to the host."
+    },
+    {
+      "path": "Obsidian Publish/Customize your site.md",
+      "folder": "Obsidian Publish",
+      "status": "partial",
+      "evidence": "`rust/crates/brulion-publish/src/site.rs`, `rust/crates/brulion-io/src/exporthtml.rs`",
+      "notes": "Supports custom site title, footer, `.nojekyll`, and single-document vs multi-page static site. Missing: custom `publish.css`/`publish.js`, favicon/logo upload, and configurable navigation tree ordering."
+    },
+    {
+      "path": "Obsidian Publish/Headless Publish.md",
+      "folder": "Obsidian Publish",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-cli/src/commands/publish.rs`, `docs/CLI.md`",
+      "notes": "Full headless publishing via `brulion-cli publish` (local folder, GitHub/GitLab/Forgejo Pages, WebDAV, Nextcloud OCS, optional `BRL1` password protection)."
+    },
+    {
+      "path": "Obsidian Publish/Introduction to Obsidian Publish.md",
+      "folder": "Obsidian Publish",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-publish/src/publisher.rs`, `src-tauri/src/io_publish.rs`, `web/src/views/RemotePublishPanel.tsx`",
+      "notes": "Brulion ships free self-hosted static site publishing to Git Pages, WebDAV, Nextcloud OCS public shares, and local folders."
+    },
+    {
+      "path": "Obsidian Publish/Manage sites.md",
+      "folder": "Obsidian Publish",
+      "status": "partial",
+      "evidence": "`src-tauri/src/io_publish.rs` (`publish_list_targets`, `publish_save_target`, `publish_delete_target`), `web/src/views/RemotePublishPanel.tsx`",
+      "notes": "Manages multiple local/remote publish targets with manifest tracking and keychain-stored credentials; proprietary Obsidian hosted billing/site-slot admin is `n/a`."
+    },
+    {
+      "path": "Obsidian Publish/Media files.md",
+      "folder": "Obsidian Publish",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-publish/src/site.rs`, `rust/crates/brulion-publish/src/selection.rs`",
+      "notes": "Includes referenced/selected attachments in static builds with incremental SHA-256 tracking and encrypted-file exclusion."
+    },
+    {
+      "path": "Obsidian Publish/Permalinks.md",
+      "folder": "Obsidian Publish",
+      "status": "missing",
+      "evidence": "`rust/crates/brulion-io/src/exporthtml.rs`, `rust/crates/brulion-publish/src/site.rs`",
+      "notes": "Static exports currently mirror vault folder paths rather than honoring frontmatter `permalink:` overrides (P3, small scope)."
+    },
+    {
+      "path": "Obsidian Publish/Publish limitations.md",
+      "folder": "Obsidian Publish",
+      "status": "n/a",
+      "evidence": "`rust/crates/brulion-publish/src/site.rs`",
+      "notes": "Obsidian cloud hosting quotas and feature matrix; Brulion static sites have no vendor hosting limits."
+    },
+    {
+      "path": "Obsidian Publish/Publish your content.md",
+      "folder": "Obsidian Publish",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-publish/src/selection.rs`, `src-tauri/src/io_publish.rs` (`publish_preview`, `publish_run_target`, `publish_unpublish_target`)",
+      "notes": "Dry-run preview, scope selection (vault/page/tag), `publish: false` exclusion, incremental upload, and clean unpublish."
+    },
+    {
+      "path": "Obsidian Publish/SEO.md",
+      "folder": "Obsidian Publish",
+      "status": "missing",
+      "evidence": "`rust/crates/brulion-io/src/exporthtml.rs`",
+      "notes": "`page_html` emits only `viewport`, `generator`, and `<title>`. Missing: `sitemap.xml`, `robots.txt`, `<meta name=\"description\">`, and canonical URLs (P3, small scope)."
+    },
+    {
+      "path": "Obsidian Publish/Security and privacy.md",
+      "folder": "Obsidian Publish",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-publish/src/protect.rs`, `rust/crates/brulion-publish/src/selection.rs`, `tests/web/publish.e2e.mjs`",
+      "notes": "Strips encrypted fragments, skips `.mdenc` and `publish: false` notes, sets `noindex, nofollow, noarchive` on protected sites, and encrypts static sites with PBKDF2-HMAC-SHA256 (600k iterations) + AES-256-GCM (`BRL1`)."
+    },
+    {
+      "path": "Obsidian Publish/Set up Obsidian Publish.md",
+      "folder": "Obsidian Publish",
+      "status": "n/a",
+      "evidence": "`web/src/views/RemotePublishPanel.tsx`",
+      "notes": "Obsidian paid subscription activation; Brulion configures self-hosted targets directly in Settings → Publish."
+    },
+    {
+      "path": "Obsidian Publish/Social media link previews.md",
+      "folder": "Obsidian Publish",
+      "status": "missing",
+      "evidence": "`rust/crates/brulion-io/src/exporthtml.rs`",
+      "notes": "Static exports do not emit OpenGraph (`og:title`, `og:description`, `og:image`) or Twitter Card meta tags from frontmatter (P3, small scope)."
+    },
+    {
+      "path": "Obsidian Publish/Troubleshoot Obsidian Publish.md",
+      "folder": "Obsidian Publish",
+      "status": "n/a",
+      "evidence": "`docs/CLI.md`",
+      "notes": "Obsidian hosted CDN/support troubleshooting; not applicable."
+    },
+    {
+      "path": "Obsidian Sync/Collaborate on a shared vault.md",
+      "folder": "Obsidian Sync",
+      "status": "partial",
+      "evidence": "`rust/crates/brulion-app-shell/src/editor_extras.rs` (comments), `rust/crates/brulion-github/`, `rust/crates/brulion-sync/`",
+      "notes": "Shared folders, Nextcloud, Syncthing, and Git PR proposals work with page comments (`.brulion/comments/`), without Obsidian's hosted real-time team ACLs."
+    },
+    {
+      "path": "Obsidian Sync/Frequently asked questions.md",
+      "folder": "Obsidian Sync",
+      "status": "n/a",
+      "evidence": "`docs/SYNC-ENCRYPTION.md`",
+      "notes": "Obsidian Sync commercial FAQ; not applicable."
+    },
+    {
+      "path": "Obsidian Sync/Headless Sync.md",
+      "folder": "Obsidian Sync",
+      "status": "partial",
+      "evidence": "`rust/crates/brulion-cli/src/commands/serve_sync.rs`, `docs/CLI.md`",
+      "notes": "`brulion-cli acp serve --nextcloud` runs headless Nextcloud sync for served agents; no general-purpose standalone `brulion-cli sync` subcommand yet (P3, medium scope)."
+    },
+    {
+      "path": "Obsidian Sync/Introduction to Obsidian Sync.md",
+      "folder": "Obsidian Sync",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-sync/src/syncengine.rs`, `src-tauri/src/sync.rs`, `docs/SYNC-ENCRYPTION.md`",
+      "notes": "Brulion ships free 3-way sync via Nextcloud/WebDAV (optional E2EE), local folder sync, Syncthing integration, and GitHub/GitLab/Forgejo sync."
+    },
+    {
+      "path": "Obsidian Sync/Local and remote vaults.md",
+      "folder": "Obsidian Sync",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-sync/src/syncrun.rs`, `src-tauri/src/sync.rs`, `rust/crates/brulion-github/`",
+      "notes": "Local-first vault with independent remote sync targets and mass-deletion guard (`sync_get_pending_deletions`, `sync_resolve_deletion_guard`)."
+    },
+    {
+      "path": "Obsidian Sync/Plans and storage limits.md",
+      "folder": "Obsidian Sync",
+      "status": "n/a",
+      "evidence": "`docs/DECISIONS.md`",
+      "notes": "Obsidian Sync paid storage tiers; Brulion uses user-owned storage with no vendor limits."
+    },
+    {
+      "path": "Obsidian Sync/Security and privacy.md",
+      "folder": "Obsidian Sync",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-sync/src/encryptingtransport.rs`, `rust/crates/brulion-sync/src/encryption.rs`, `docs/SYNC-ENCRYPTION.md`",
+      "notes": "Client-side E2EE transport with recovery keys, OS keychain storage (`src-tauri/src/keychain.rs`), and `.brulion/chats/` kept strictly device-local."
+    },
+    {
+      "path": "Obsidian Sync/Set up Obsidian Sync.md",
+      "folder": "Obsidian Sync",
+      "status": "n/a",
+      "evidence": "`src-tauri/src/sync.rs`",
+      "notes": "Obsidian hosted account onboarding; Brulion configures WebDAV/Nextcloud/Syncthing/Git in Settings → Sync."
+    },
+    {
+      "path": "Obsidian Sync/Status icon and messages.md",
+      "folder": "Obsidian Sync",
+      "status": "implemented",
+      "evidence": "`src-tauri/src/sync.rs`, `rust/crates/brulion-sync/src/synchistory.rs`, `web/src/shell/ConflictResolverModal.tsx`",
+      "notes": "Live sync status events, progress bar, persistent sync run history log (`sync_get_history`), and conflict resolution UI."
+    },
+    {
+      "path": "Obsidian Sync/Switch to Obsidian Sync.md",
+      "folder": "Obsidian Sync",
+      "status": "n/a",
+      "evidence": "`docs/DECISIONS.md`",
+      "notes": "Migration marketing/guide for Obsidian's hosted sync subscription; not applicable."
+    },
+    {
+      "path": "Obsidian Sync/Sync regions.md",
+      "folder": "Obsidian Sync",
+      "status": "n/a",
+      "evidence": "`docs/DECISIONS.md`",
+      "notes": "Obsidian-operated regional datacenter selection; Brulion connects directly to the user's chosen host."
+    },
+    {
+      "path": "Obsidian Sync/Sync settings and selective syncing.md",
+      "folder": "Obsidian Sync",
+      "status": "partial",
+      "evidence": "`rust/crates/brulion-sync/src/syncengine.rs`, `rust/crates/brulion-sync/src/syncthing.rs` (`stignore_template`), `docs/NOTEBOOK-SETTINGS.md`",
+      "notes": "Excludes hidden/temp paths, device-local state, and `.brulion/chats/`, and generates `.stignore` for Syncthing. Missing: per-folder and per-file-type (images/audio/video/PDF/unsupported) selective sync toggles inside WebDAV/Folder sync (P2/P3, medium scope)."
+    },
+    {
+      "path": "Obsidian Sync/Troubleshoot Obsidian Sync.md",
+      "folder": "Obsidian Sync",
+      "status": "n/a",
+      "evidence": "`rust/crates/brulion-sync/src/synchistory.rs`",
+      "notes": "Obsidian hosted server troubleshooting; Brulion provides local sync history, conflict resolver, and mass-deletion guard."
+    },
+    {
+      "path": "Obsidian Sync/Upgrade Sync encryption.md",
+      "folder": "Obsidian Sync",
+      "status": "n/a",
+      "evidence": "`docs/SYNC-ENCRYPTION.md`",
+      "notes": "Obsidian legacy cloud encryption migration; not applicable."
+    },
+    {
+      "path": "Obsidian Sync/Version history.md",
+      "folder": "Obsidian Sync",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-vault/src/history.rs`, `web/src/shell/PageHistoryModal.tsx`, `rust/crates/brulion-cli/src/commands/trash.rs`",
+      "notes": "Device-local per-note version history snapshots with diff/restore shared between the desktop app and `brulion-cli` (note: local to each device, not synced to a cloud history server)."
+    },
+    {
+      "path": "Obsidian Web Clipper/Clip web pages.md",
+      "folder": "Obsidian Web Clipper",
+      "status": "implemented",
+      "evidence": "`clipper/manifest.json`, `clipper/lib/clip.js`, `rust/crates/brulion-clipper/src/article.rs`, `tests/web/clipper.e2e.mjs`",
+      "notes": "Chromium & Firefox Manifest V3 Web Clipper with native messaging host (`brulion-clipper::hostinstall`) and CLI preview/save."
+    },
+    {
+      "path": "Obsidian Web Clipper/Filters.md",
+      "folder": "Obsidian Web Clipper",
+      "status": "missing",
+      "evidence": "`rust/crates/brulion-clipper/src/cliptemplate.rs`, `clipper/lib/templates.js`",
+      "notes": "Supports only `:quote`/`:text` on content/selection and `:FORMAT` on dates — no general piped transformation filter chain (e.g., `|lowercase`, `|replace`, `|slice`, `|wikilink`) (P3, medium scope)."
+    },
+    {
+      "path": "Obsidian Web Clipper/Highlighter.md",
+      "folder": "Obsidian Web Clipper",
+      "status": "missing",
+      "evidence": "`clipper/content/`, `clipper/popup.js`",
+      "notes": "No interactive in-page highlighter overlay for collecting multiple annotated highlights before clipping (P3, medium scope)."
+    },
+    {
+      "path": "Obsidian Web Clipper/Interpreter.md",
+      "folder": "Obsidian Web Clipper",
+      "status": "missing",
+      "evidence": "`clipper/lib/clip.js`, `rust/crates/brulion-clipper/src/lib.rs`",
+      "notes": "No LLM prompt-variable interpreter running inside the Web Clipper extension (P3, medium scope; Brulion runs AI inside the app after clipping)."
+    },
+    {
+      "path": "Obsidian Web Clipper/Introduction to Obsidian Web Clipper.md",
+      "folder": "Obsidian Web Clipper",
+      "status": "implemented",
+      "evidence": "`clipper/README.md`, `docs/CLIPPER.md`, `web/src/views/WebClipperCard.tsx`",
+      "notes": "Brulion ships its own open-source MIT Web Clipper extension integrated with Settings and `brulion-cli clip`."
+    },
+    {
+      "path": "Obsidian Web Clipper/Logic.md",
+      "folder": "Obsidian Web Clipper",
+      "status": "missing",
+      "evidence": "`rust/crates/brulion-clipper/src/cliptemplate.rs`",
+      "notes": "No `{% if %}` / `{% for %}` conditional or loop template tags inside clipper templates (P3, medium scope)."
+    },
+    {
+      "path": "Obsidian Web Clipper/Reader.md",
+      "folder": "Obsidian Web Clipper",
+      "status": "missing",
+      "evidence": "`clipper/content/`, `rust/crates/brulion-clipper/src/article.rs`",
+      "notes": "Article extraction runs in Rust when clipping, but the browser extension has no live in-tab distraction-free Reader view toggle (P3, medium scope)."
+    },
+    {
+      "path": "Obsidian Web Clipper/Templates.md",
+      "folder": "Obsidian Web Clipper",
+      "status": "partial",
+      "evidence": "`rust/crates/brulion-clipper/src/cliptemplate.rs`, `clipper/lib/templates.js`, `clipper/options.js`",
+      "notes": "4 built-in templates (`brulion`, `obsidian`, `joplin`, `link`) and custom templates with YAML/body/property escaping. Missing: per-URL auto-trigger rules, JSON import/export of Obsidian Clipper template packs, filters, and logic."
+    },
+    {
+      "path": "Obsidian Web Clipper/Troubleshoot Web Clipper.md",
+      "folder": "Obsidian Web Clipper",
+      "status": "implemented",
+      "evidence": "`docs/CLIPPER.md`, `src-tauri/src/clipper.rs` (`clipper_get_status`), `web/src/views/WebClipperCard.tsx`",
+      "notes": "Native host status diagnostics (including NixOS detection), install/uninstall helpers, and troubleshooting docs in `docs/CLIPPER.md`."
+    },
+    {
+      "path": "Obsidian Web Clipper/Variables.md",
+      "folder": "Obsidian Web Clipper",
+      "status": "partial",
+      "evidence": "`rust/crates/brulion-clipper/src/cliptemplate.rs`",
+      "notes": "Supports `{{title}}`, `{{url}}`, `{{domain}}`, `{{site}}`, `{{author}}`, `{{published}}`, `{{description}}`, `{{content}}`, `{{selection}}`, `{{tags}}`, `{{image}}`, `{{screenshot}}`, and date/time vars. Missing: `{{selector:...}}`, `{{meta:...}}`, `{{schema:...}}`, and `{{highlights}}`."
+    },
+    {
+      "path": "Obsidian/2-factor authentication.md",
+      "folder": "Obsidian",
+      "status": "n/a",
+      "evidence": "`PRODUCT.md`, `docs/DECISIONS.md`",
+      "notes": "Obsidian cloud account 2FA; Brulion has no user accounts (uses local App Lock/PIN and E2EE recovery keys instead)."
+    },
+    {
+      "path": "Obsidian/About Obsidian.md",
+      "folder": "Obsidian",
+      "status": "n/a",
+      "evidence": "`PRODUCT.md`",
+      "notes": "Obsidian company/product overview; Brulion's equivalent is `PRODUCT.md`."
+    },
+    {
+      "path": "Obsidian/Community code of conduct.md",
+      "folder": "Obsidian",
+      "status": "n/a",
+      "evidence": "`docs/DECISIONS.md`",
+      "notes": "Obsidian forum/Discord moderation policy; not applicable."
+    },
+    {
+      "path": "Obsidian/Credits.md",
+      "folder": "Obsidian",
+      "status": "n/a",
+      "evidence": "`THIRD_PARTY_NOTICES.md`",
+      "notes": "Obsidian team credits; Brulion tracks open-source attributions in `THIRD_PARTY_NOTICES.md`."
+    },
+    {
+      "path": "Obsidian/Early access versions.md",
+      "folder": "Obsidian",
+      "status": "n/a",
+      "evidence": "`docs/RELEASE_TAURI.md`",
+      "notes": "Obsidian Catalyst insider channel; Brulion publishes tagged releases openly on GitHub and F-Droid."
+    },
+    {
+      "path": "Obsidian/Official website.md",
+      "folder": "Obsidian",
+      "status": "n/a",
+      "evidence": "`docs/RELEASE_TAURI.md`",
+      "notes": "Obsidian domain/URL verification page; not applicable."
+    },
+    {
+      "path": "Plugins/Audio recorder.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`web/src/shell/AudioRecorderModal.tsx`, `web/src/shell/VoiceNoteStrip.tsx`, `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/AudioEncoder.kt`",
+      "notes": "Records audio via `MediaRecorder` directly to a vault attachment and embeds it in the note (plus live dictation)."
+    },
+    {
+      "path": "Plugins/Backlinks.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`web/src/shell/Inspector.tsx`, `rust/crates/brulion-app-shell/src/obsidian_features.rs` (`link_unlinked_mention`)",
+      "notes": "Linked and unlinked backlinks in the Inspector with one-click linking of unlinked mentions."
+    },
+    {
+      "path": "Plugins/Bookmarks.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-app-shell/src/obsidian_features.rs` (`list_bookmarks`, `save_bookmarks`), `web/src/shell/PageTree.tsx`",
+      "notes": "Hierarchical bookmark groups persisted in `.brulion/bookmarks.json` with `.obsidian/bookmarks.json` fallback (see open P1 overwrite-safety bug in `TODO.md`)."
+    },
+    {
+      "path": "Plugins/Canvas.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-canvas/src/canvas.rs`, `rust/crates/brulion-canvas/src/svg.rs`, `web/src/views/CanvasView.tsx`, `tests/desktop/canvas-saves.test.mjs`",
+      "notes": "Lossless JSON Canvas 1.0 editor (Text/File/Link/Group cards, resize, edges/labels, colors, snap-to-grid, unknown field preservation, merge, SVG export, portal cards)."
+    },
+    {
+      "path": "Plugins/Command palette.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`web/src/shell/CommandPalette.tsx`, `web/src/shell/uiPaletteActions.ts`",
+      "notes": "Fuzzy command palette (`Ctrl+K`) covering navigation, actions, extensions, and note operations."
+    },
+    {
+      "path": "Plugins/Core plugins.md",
+      "folder": "Plugins",
+      "status": "partial",
+      "evidence": "`rust/crates/brulion-vault/src/obsidian.rs` (`OBSIDIAN_CORE_PLUGINS_PATH`), `web/src/views/SettingsView.tsx`",
+      "notes": "Brulion builds equivalent capabilities directly into the app and reads `.obsidian/core-plugins.json` for daily-note fallback detection, rather than exposing a per-core-plugin on/off registry for every feature."
+    },
+    {
+      "path": "Plugins/Daily notes.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`web/src/views/JournalView.tsx`, `rust/crates/brulion-vault/src/config.rs`, `rust/crates/brulion-periodic/`",
+      "notes": "Daily journal stream plus weekly and monthly periodic notes with configurable folder, date format (incl. moment.js conversion from `.obsidian/daily-notes.json`), and template."
+    },
+    {
+      "path": "Plugins/File explorer.md",
+      "folder": "Plugins",
+      "status": "partial",
+      "evidence": "`web/src/shell/PageTree.tsx`, `rust/crates/brulion-app-shell/src/vault_ops.rs`",
+      "notes": "Folder tree with collapse/expand, sort, Bookmarks, Recent, and new page/subfolder creation. Missing: inline tree filter, reveal active file, resizable width, showing non-Markdown files inside folders, drag-and-drop moves, and full folder rename/move/delete UI (tracked in `TODO.md` Variant A)."
+    },
+    {
+      "path": "Plugins/File recovery.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-vault/src/history.rs`, `web/src/shell/PageHistoryModal.tsx`, `rust/crates/brulion-backup/`",
+      "notes": "Automatic device-local note snapshots (`PageHistoryModal.tsx`), `.trash/` restore, and ZIP backups."
+    },
+    {
+      "path": "Plugins/Footnotes view.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`web/src/shell/Inspector.tsx` (`inspector-footnotes`), `rust/crates/brulion-markdown/src/footnotes.rs`",
+      "notes": "Dedicated Footnotes section inside the Inspector panel listing all parsed footnotes with jump navigation."
+    },
+    {
+      "path": "Plugins/Format converter.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-app-shell/src/obsidian_features.rs` (`convert_vault_format`), `web/src/views/BackupsView.tsx`",
+      "notes": "Normalizes legacy YAML frontmatter and converts Markdown ↔ Wikilink formats across the vault."
+    },
+    {
+      "path": "Plugins/Graph view.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`web/src/views/GraphView.tsx`, `rust/crates/brulion-app-shell/src/obsidian_features.rs` (`load_graph_config`, `save_graph_config`, `build_enhanced_graph_data`)",
+      "notes": "Global and local graph with depth 1–3, incoming/outgoing/tags/attachments/orphans/arrows toggles, color groups (`.brulion/graph.json` / `.obsidian/graph.json`), force controls, and time-lapse playback."
+    },
+    {
+      "path": "Plugins/Note composer.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-app-shell/src/obsidian_features.rs` (`merge_pages_in_vault`, `extract_selection_in_vault`), `web/src/shell/NoteComposerModal.tsx`",
+      "notes": "Merge notes and extract selections into new notes with automatic link updating."
+    },
+    {
+      "path": "Plugins/Outgoing links.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`web/src/shell/Inspector.tsx` (`inspector-outgoing-links`)",
+      "notes": "Dedicated Outgoing links section in the Inspector showing both linked and unlinked outgoing references."
+    },
+    {
+      "path": "Plugins/Outline.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`web/src/shell/Inspector.tsx`, `rust/crates/brulion-app-shell/src/shell.rs`",
+      "notes": "Live heading outline in the Inspector with click-to-jump navigation."
+    },
+    {
+      "path": "Plugins/Page preview.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`web/src/shell/LinkHoverPreview.tsx`, `web/src/shell/LinkHoverPreview.test.tsx`",
+      "notes": "Hover preview popover for internal wikilinks across editor and reading views."
+    },
+    {
+      "path": "Plugins/Properties view.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`web/src/shell/PropertiesModal.tsx`, `web/src/shell/TypedPropertyRow.tsx`, `rust/crates/brulion-app-shell/src/obsidian_features.rs` (`list_vault_properties`, `manage_vault_properties`)",
+      "notes": "Per-note typed property editor and vault-wide All Properties management (retype, rename, delete)."
+    },
+    {
+      "path": "Plugins/Quick switcher.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`web/src/shell/QuickSwitcher.tsx`",
+      "notes": "Fuzzy page opener (`Ctrl+O`) with create-on-Enter, new-tab (`Ctrl+Enter`), and split (`Ctrl+Alt+Enter`)."
+    },
+    {
+      "path": "Plugins/Random note.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-app-shell/src/obsidian_features.rs` (`pick_random_page`)",
+      "notes": "Opens a random note from the vault via command palette / RPC."
+    },
+    {
+      "path": "Plugins/Search.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-app-shell/src/obsidian_features.rs` (`run_obsidian_search`), `web/src/views/SearchView.tsx`, `rust/crates/brulion-app-shell/src/editor_views_m6b.rs` (`load_saved_searches`)",
+      "notes": "Supports `path:`, `file:`, `tag:`, `line:`, `block:`, `section:`, `task:`, `task-todo:`, `task-done:`, `[prop:val]`, `/regex/`, phrases, `OR`, `-NOT`, match case, sort, explain, saved searches, plus semantic search."
+    },
+    {
+      "path": "Plugins/Slash commands.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`web/src/shell/SlashMenu.tsx`, `web/src/shell/SlashMenu.test.tsx`",
+      "notes": "Inline `/` slash command menu in the editor for blocks, templates, rich inserts, and embeds."
+    },
+    {
+      "path": "Plugins/Slides.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`web/src/shell/SlidesModal.tsx`",
+      "notes": "Fullscreen Markdown presentation mode splitting notes on `---` dividers."
+    },
+    {
+      "path": "Plugins/Tags view.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`web/src/views/TagsView.tsx`, `rust/crates/brulion-app-shell/src/editor_views_m6b.rs` (`list_tag_blocks`, `rename_vault_tag`)",
+      "notes": "Hierarchical tag browser with counts, block previews, and vault-wide tag rename."
+    },
+    {
+      "path": "Plugins/Templates.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-markdown/src/templates.rs`, `rust/crates/brulion-app-shell/src/obsidian_features.rs` (`expand_template_text`, `expand_template_for_insert`), `web/src/shell/TemplatePickerModal.tsx`",
+      "notes": "Insert templates and create notes from templates expanding `{{title}}`, `{{date}}`, `{{time}}`, `{{weekday}}`, `{{week}}`, `{{cursor}}` (extension variables in templates tracked in `TODO.md`)."
+    },
+    {
+      "path": "Plugins/Unique note creator.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-app-shell/src/obsidian_features.rs` (`create_unique_note_path`, `format_moment_pattern`)",
+      "notes": "Timestamp-prefixed Zettelkasten note creation respecting `.brulion/unique-note.json` and `.obsidian/zk-prefixer.json`."
+    },
+    {
+      "path": "Plugins/Web viewer.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`web/src/views/WebViewerView.tsx`, `web/src/views/WebViewerView.refusedUrl.test.tsx`",
+      "notes": "Dedicated Web Viewer destination (`DestinationKind::WebViewer`) with URL scheme validation (blocking `javascript:`/`data:`) and clip-to-vault action."
+    },
+    {
+      "path": "Plugins/Word count.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`web/src/shell/StatusBar.tsx`, `web/src/shell/StatusBar.test.tsx`",
+      "notes": "Live grapheme-accurate word and character count (with and without spaces) in the status bar."
+    },
+    {
+      "path": "Plugins/Workspaces.md",
+      "folder": "Plugins",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-app-shell/src/obsidian_features.rs` (`list_workspaces`, `save_workspace`)",
+      "notes": "Save and restore named workspace layouts in `.brulion/workspaces.json` with `.obsidian/workspaces.json` fallback."
+    },
+    {
+      "path": "Teams/Commercial license.md",
+      "folder": "Teams",
+      "status": "n/a",
+      "evidence": "`docs/DECISIONS.md`",
+      "notes": "Obsidian commercial team licensing; Brulion is MIT-licensed and free for commercial use."
+    },
+    {
+      "path": "Teams/Deploy Obsidian across your team.md",
+      "folder": "Teams",
+      "status": "n/a",
+      "evidence": "`docs/NIXOS.md`, `docs/RELEASE_TAURI.md`",
+      "notes": "Obsidian enterprise MDM/deployment guide; Brulion provides NixOS declarative packaging and standard installers."
+    },
+    {
+      "path": "Teams/Obsidian for teams.md",
+      "folder": "Teams",
+      "status": "n/a",
+      "evidence": "`PRODUCT.md`, `docs/DECISIONS.md`",
+      "notes": "Obsidian enterprise product offering; Brulion targets individual local-first users and self-hosted sync."
+    },
+    {
+      "path": "Teams/Publishing for teams.md",
+      "folder": "Teams",
+      "status": "n/a",
+      "evidence": "`rust/crates/brulion-publish/src/backend_github.rs`",
+      "notes": "Obsidian enterprise Publish administration; not applicable."
+    },
+    {
+      "path": "Teams/Security considerations for teams.md",
+      "folder": "Teams",
+      "status": "n/a",
+      "evidence": "`docs/THREAT_MODEL.md`",
+      "notes": "Obsidian enterprise security brief; Brulion's security architecture lives in `docs/THREAT_MODEL.md`."
+    },
+    {
+      "path": "Teams/Syncing for teams.md",
+      "folder": "Teams",
+      "status": "n/a",
+      "evidence": "`docs/SYNC-ENCRYPTION.md`",
+      "notes": "Obsidian enterprise shared-vault licensing; Brulion supports self-hosted Nextcloud/Syncthing/Git instead."
+    },
+    {
+      "path": "User interface/Appearance.md",
+      "folder": "User interface",
+      "status": "implemented",
+      "evidence": "`web/src/views/SettingsAppearanceLook.tsx`, `web/src/styles/tokens.css`, `DESIGN.md`, `web/src/shell/ObsidianSettingsPanels.tsx`",
+      "notes": "Nocny 2 (dark) and Papier 2 (light) themes, surface/accent choices, readable line length, zoom/scale, custom bundled fonts (Inter, Literata, JetBrains Mono), and CSS snippets."
+    },
+    {
+      "path": "User interface/Drag and drop.md",
+      "folder": "User interface",
+      "status": "partial",
+      "evidence": "`web/src/views/PageView.tsx` (`onDrop`), `web/src/views/BasesView.pointerDnd.test.tsx`, `web/src/views/CalendarView.pointerDnd.test.tsx`",
+      "notes": "Supports drag-and-drop in Source mode, Bases Kanban boards, Canvas cards, and Calendar events. Missing: dragging notes/folders between folders in `PageTree` and dropping OS files onto folders (tracked in `TODO.md` Variant A)."
+    },
+    {
+      "path": "User interface/Hotkeys.md",
+      "folder": "User interface",
+      "status": "implemented",
+      "evidence": "`rust/crates/brulion-app-shell/src/obsidian_features.rs` (`list_hotkeys`, `set_hotkey`, `reset_all_hotkeys`), `web/src/shell/ShortcutsModal.tsx`, `web/src/shell/ShortcutField.tsx`",
+      "notes": "Customizable keyboard shortcuts with conflict inspection and `.obsidian/hotkeys.json` fallback."
+    },
+    {
+      "path": "User interface/Language settings.md",
+      "folder": "User interface",
+      "status": "implemented",
+      "evidence": "`web/src/i18n/en.ts`, `web/src/i18n/pl.ts`, `web/src/i18n/de.ts`, `rust/crates/brulion-tr/src/lib.rs`",
+      "notes": "Full UI localization in English, Polish, and German (plus separate written date/template language option in CLI)."
+    },
+    {
+      "path": "User interface/More options menu.md",
+      "folder": "User interface",
+      "status": "implemented",
+      "evidence": "`web/src/shell/pageActions.tsx`, `web/src/views/PageView.tsx`",
+      "notes": "Note `⋯` menu offering mode toggle, export, history, encryption, compose/extract, move/rename/delete, and extension actions."
+    },
+    {
+      "path": "User interface/Pop-out windows.md",
+      "folder": "User interface",
+      "status": "implemented",
+      "evidence": "`src-tauri/src/notebook_windows.rs`, `web/src/shell/PageWindowShell.tsx`, `docs/TAURI.md`",
+      "notes": "Dedicated desktop pop-out windows per note with notebook-binding safety and unsaved-work quit guards."
+    },
+    {
+      "path": "User interface/Ribbon.md",
+      "folder": "User interface",
+      "status": "implemented",
+      "evidence": "`web/src/shell/Rail.tsx`, `web/src/shell/Rail.tabletLabels.test.tsx`",
+      "notes": "Left navigation Rail with primary destinations and extension sidebar contributions."
+    },
+    {
+      "path": "User interface/Settings.md",
+      "folder": "User interface",
+      "status": "implemented",
+      "evidence": "`web/src/views/SettingsView.tsx`, `web/src/views/SettingsEditorSection.tsx`, `web/src/shell/ObsidianSettingsPanels.tsx`",
+      "notes": "Searchable Settings hub grouped into Connections, Core, Integrations, and About across 20 sections (note: Files/Links and core-plugin toggles are merged across Vault/Editor/Layout)."
+    },
+    {
+      "path": "User interface/Sidebar.md",
+      "folder": "User interface",
+      "status": "implemented",
+      "evidence": "`web/src/shell/PageTree.tsx`, `web/src/shell/Inspector.tsx`, `web/src/shell/AppShell.tsx`",
+      "notes": "Collapsible left explorer sidebar and right Inspector panel (outline, backlinks, outgoing links, footnotes, local graph, day plan)."
+    },
+    {
+      "path": "User interface/Status bar.md",
+      "folder": "User interface",
+      "status": "implemented",
+      "evidence": "`web/src/shell/StatusBar.tsx`, `web/src/shell/ShellContributionItems.tsx`, `web/src/shell/VimStatusBar.tsx`",
+      "notes": "Displays word/character counts, Vim mode status, and extension statusbar contributions."
+    },
+    {
+      "path": "User interface/Tabs.md",
+      "folder": "User interface",
+      "status": "implemented",
+      "evidence": "`web/src/shell/TabStrip.tsx`, `web/src/shell/TabStrip.contextMenu.test.tsx`",
+      "notes": "Multi-tab strip, pinned tabs, stacked tabs mode, Split Right / Split Down, and tab context menu."
+    },
+    {
+      "path": "User interface/Workspace.md",
+      "folder": "User interface",
+      "status": "implemented",
+      "evidence": "`web/src/shell/AppShell.tsx`, `web/src/shell/Rail.tsx`, `web/src/shell/PageTree.tsx`, `web/src/shell/TabStrip.tsx`, `web/src/shell/Inspector.tsx`, `docs/REDESIGN.md`",
+      "notes": "Unified Nocny 2 workspace shell adapting between desktop (Rail, PageTree, tabs/splits, Inspector) and mobile (floating bottom pill, drawer, sheets)."
+    }
+  ]
+}
