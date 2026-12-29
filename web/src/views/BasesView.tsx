@@ -114,6 +114,9 @@ export interface BaseBlockRendererProps {
   onCreateRow?: (title: string, inheritedTags: string[]) => Promise<void>;
   onRunQuery?: (source: string) => Promise<void>;
   onOpenPage?: (pageId: string) => void;
+  /** Incremented by a parent when `block` updates from an external `vault.changed` refresh so an
+   * edited cell's row stays held if the refresh filters it out mid-typing. */
+  externalRefreshSeq?: number;
 }
 
 const VIEW_KINDS = ['table', 'board', 'gallery', 'calendar', 'list', 'map'] as const;
@@ -443,6 +446,7 @@ export function BaseBlockRenderer({
   onCreateRow,
   onRunQuery,
   onOpenPage,
+  externalRefreshSeq,
 }: BaseBlockRendererProps) {
   const { t, tp, language } = useI18n();
   const client = useAppStore((s) => s.client);
@@ -458,18 +462,45 @@ export function BaseBlockRenderer({
   // into: by its new value the row may be filtered out or stand elsewhere, and the field with it.
   const [held, setHeld] = useState<RichBaseBlock | null>(null);
   const isHeld = held?.path === given.path && held?.activeView === given.activeView;
+  // Hold a row filtered out by an external `vault.changed` refresh only while the user is actively
+  // typing in it on the same base/view. Direct `block` prop changes (view switch or dropped row
+  // without an external refresh or Home hold) close the editor and flush typed text.
+  const [externalHold, setExternalHold] = useState<{
+    block: RichBaseBlock;
+    rowPath: string;
+  } | null>(null);
   const hasTypedCellRef = useRef(false);
   const lastBlockRef = useRef<RichBaseBlock>(given);
-  const isRowHeldForEdit =
-    Boolean(editingCell) &&
+  const lastExternalSeqRef = useRef<number | undefined>(externalRefreshSeq);
+  const externalSeqChanged =
+    externalRefreshSeq !== undefined && externalRefreshSeq !== lastExternalSeqRef.current;
+  const isExternalHeld =
+    externalHold !== null &&
+    editingCell !== null &&
+    editingCell.rowPath === externalHold.rowPath &&
+    externalHold.block.path === given.path &&
+    externalHold.block.activeView === given.activeView &&
+    !given.rows.some((row) => row.path === externalHold.rowPath);
+  const shouldStartExternalHold =
+    externalSeqChanged &&
+    editingCell !== null &&
     hasTypedCellRef.current &&
     lastBlockRef.current.path === given.path &&
     lastBlockRef.current.activeView === given.activeView &&
-    !given.rows.some((row) => row.path === editingCell!.rowPath);
-  const block = held && isHeld ? held : isRowHeldForEdit ? lastBlockRef.current : given;
-  if (!isRowHeldForEdit) {
-    lastBlockRef.current = given;
-  }
+    !given.rows.some((row) => row.path === editingCell.rowPath);
+  const isRowHeldForEdit = isExternalHeld || shouldStartExternalHold;
+  const block = held && isHeld ? held : isExternalHeld ? externalHold.block : shouldStartExternalHold ? lastBlockRef.current : given;
+  useEffect(() => {
+    lastExternalSeqRef.current = externalRefreshSeq;
+    if (shouldStartExternalHold && editingCell) {
+      setExternalHold({ block: lastBlockRef.current, rowPath: editingCell.rowPath });
+    } else if (externalHold && !isExternalHeld) {
+      setExternalHold(null);
+    }
+    if (!isRowHeldForEdit) {
+      lastBlockRef.current = given;
+    }
+  }, [externalRefreshSeq, shouldStartExternalHold, editingCell, externalHold, isExternalHeld, isRowHeldForEdit, given]);
   const [savingKeys, setSavingKeys] = useState<ReadonlySet<string>>(NO_CELL_KEYS);
   const [cellErrorKeys, setCellErrorKeys] = useState<ReadonlySet<string>>(NO_CELL_KEYS);
 
@@ -858,13 +889,10 @@ export function BaseBlockRenderer({
   });
 
   // A row that went away while its cell was open (a re-evaluation dropped it) takes the editor
-  // with it, unless the user has already typed text (then the row stays held until commit/cancel).
+  // with it, flushing any typed text. During an external `vault.changed` refresh that keeps the
+  // same base/view open, `block` is held above so typed text is not dropped mid-edit.
   useEffect(() => {
-    if (
-      editingCell &&
-      !hasTypedCellRef.current &&
-      !gridRows.some((row) => row.path === editingCell.rowPath)
-    ) {
+    if (editingCell && !gridRows.some((row) => row.path === editingCell.rowPath)) {
       editingRef.current = null;
       setEditingCellState(null);
     }
@@ -3426,6 +3454,7 @@ export function BasesView() {
   const [activePath, setActivePath] = useState<string | undefined>(undefined);
   const [yaml, setYaml] = useState<string>(DEFAULT_NEW_BASE_YAML);
   const [evaluated, setEvaluated] = useState<RichBaseBlock | null>(null);
+  const [externalRefreshSeq, setExternalRefreshSeq] = useState(0);
   const [viewIndex, setViewIndex] = useState(0);
   const [showYaml, setShowYaml] = useState(false);
   const [newName, setNewName] = useState('');
@@ -3537,6 +3566,7 @@ export function BasesView() {
           baseHashRef.current = evalRes.hash ?? baseHashRef.current;
         }
         setEvaluated(evalRes.result);
+        setExternalRefreshSeq((n) => n + 1);
         setViewIndex(evalRes.result.activeView);
         viewIndexRef.current = evalRes.result.activeView;
       } catch (err) {
@@ -3883,6 +3913,7 @@ export function BasesView() {
         <BaseBlockRenderer
           block={evaluated}
           querySource={yaml}
+          externalRefreshSeq={externalRefreshSeq}
           onSelectView={(idx) => void handleSelectView(idx)}
           onCellSave={handleCellSave}
           onCellsSave={handleCellsSave}
