@@ -2841,15 +2841,21 @@ fn spawn_builtin_ai_turn<R: Runtime>(
         if let Some(ai_rt) = app.try_state::<AiStreamRuntime>() {
             if failed_or_cancelled {
                 ai_rt.hold_thread_queue(&thread_id);
-            } else if let Some(next_prompt) = ai_rt.pop_next_queued(&thread_id, false) {
-                let _ = start_builtin_ai_followup(
+            } else if let Some(next_prompt) = ai_rt.peek_next_queued(&thread_id, false) {
+                if start_builtin_ai_followup(
                     &app,
                     &thread_id,
                     &next_prompt,
                     Some(&mode),
                     model_override.as_deref(),
                     None,
-                );
+                )
+                .is_ok()
+                {
+                    ai_rt.consume_front_queued(&thread_id, &next_prompt);
+                } else {
+                    ai_rt.hold_thread_queue(&thread_id);
+                }
             }
         }
     });
@@ -4336,9 +4342,12 @@ pub(crate) fn host_chat_resume<R: Runtime>(
         });
     let next_prompt = app
         .try_state::<AiStreamRuntime>()
-        .and_then(|rt| rt.pop_next_queued(&target_id, true));
+        .and_then(|rt| rt.peek_next_queued(&target_id, true));
     if let Some(prompt) = next_prompt {
         let _ = start_builtin_ai_followup(app, &target_id, &prompt, None, None, None)?;
+        if let Some(rt) = app.try_state::<AiStreamRuntime>() {
+            rt.consume_front_queued(&target_id, &prompt);
+        }
         return Ok(json!({
             "path": saved_thread_path(&target_id),
             "resumed": true,
@@ -7443,26 +7452,30 @@ fn acp_thread_send_blocking<R: Runtime>(
                     .map(str::trim)
                     .unwrap_or("")
                     .to_ascii_lowercase();
-                if delivery == "queue" || delivery == "steer" {
+                if delivery != "now" {
                     let steer = delivery == "steer";
+                    let send_mode = if steer { "steer" } else { "queue" };
                     if let Some(parent_to_wake) = wake_parent {
                         set_acp_link_wake_parent(app, &session.session_id, parent_to_wake);
                     }
                     let (delivery_id, ticket) =
                         delivery_ticket(&acp, &session.session_id, asks_delivery);
-                    if let Err(err) = acp.session_send_with_ticket(
+                    let was_queued = match acp.session_send_with_ticket_status(
                         &session.session_id,
                         trimmed_prompt.to_owned(),
-                        &delivery,
+                        send_mode,
                         pictures.clone(),
                         ticket,
                     ) {
-                        return if has_just_ended(&session.session_id) {
-                            send_anew(pictures)
-                        } else {
-                            Err(err)
-                        };
-                    }
+                        Ok(was_queued) => was_queued,
+                        Err(err) => {
+                            return if has_just_ended(&session.session_id) {
+                                send_anew(pictures)
+                            } else {
+                                Err(err)
+                            };
+                        }
+                    };
                     let poll = acp.session_poll_by_id(&session.session_id);
                     let tid = trimmed_tid
                         .clone()
@@ -7498,7 +7511,7 @@ fn acp_thread_send_blocking<R: Runtime>(
                             .as_ref()
                             .and_then(|p| p.acp_session_id.clone())
                             .or_else(|| saved.and_then(|t| t.acp_session_id.clone())),
-                        queued: !steer,
+                        queued: !steer && was_queued,
                         queued_prompts: poll
                             .as_ref()
                             .map(|p| p.queued_prompts.clone())
@@ -7606,19 +7619,22 @@ fn acp_thread_send_blocking<R: Runtime>(
 
                 let (delivery_id, ticket) =
                     delivery_ticket(&acp, &session.session_id, asks_delivery);
-                if let Err(err) = acp.session_send_with_ticket(
+                let was_queued = match acp.session_send_with_ticket_status(
                     &session.session_id,
                     trimmed_prompt.to_owned(),
                     "",
                     pictures.clone(),
                     ticket,
                 ) {
-                    return if saved.is_some() && has_just_ended(&session.session_id) {
-                        send_anew(pictures)
-                    } else {
-                        Err(err)
-                    };
-                }
+                    Ok(was_queued) => was_queued,
+                    Err(err) => {
+                        return if saved.is_some() && has_just_ended(&session.session_id) {
+                            send_anew(pictures)
+                        } else {
+                            Err(err)
+                        };
+                    }
+                };
                 let _ = mirror_acp_session(app, &session.session_id);
                 ensure_acp_thread_mirror(app, &session.session_id);
 
@@ -7631,7 +7647,11 @@ fn acp_thread_send_blocking<R: Runtime>(
                     thread_id: Some(target_thread_id),
                     agent_id: Some(session.agent_id),
                     agent_name: Some(session.agent_name),
-                    status: Some("working".to_owned()),
+                    status: Some(
+                        poll.as_ref()
+                            .map(|p| p.status.clone())
+                            .unwrap_or_else(|| "working".to_owned()),
+                    ),
                     notes_access: Some(
                         poll.as_ref()
                             .map(|p| p.notes_access)
@@ -7647,7 +7667,7 @@ fn acp_thread_send_blocking<R: Runtime>(
                         .as_ref()
                         .and_then(|p| p.acp_session_id.clone())
                         .or_else(|| saved.and_then(|t| t.acp_session_id.clone())),
-                    queued: false,
+                    queued: was_queued,
                     queued_prompts: poll
                         .as_ref()
                         .map(|p| p.queued_prompts.clone())
@@ -16023,6 +16043,47 @@ for line in sys.stdin:
             session_for(&stage.thread_id).map(|s| s.session_id),
             Some(stage.session_id.clone())
         );
+    }
+
+    #[test]
+    fn p3_fault3_acp_thread_send_during_busy_turn_joins_queue_instead_of_refusing() {
+        let stage = HalfAnswerStage::new();
+        stage.queue("Czekam — jaźń");
+        let res = acp_thread_send_blocking(
+            &stage.handle,
+            Some(&stage.thread_id),
+            "Trzecia — ąćęłńóśźż",
+            Some("Sklep"),
+            Some("build"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(true),
+            None,
+            Vec::new(),
+            None,
+            false,
+        )
+        .expect("default UI send during turn-end race must join the queue instead of refusing");
+        assert!(res.routed);
+        assert!(res.queued);
+        assert_eq!(
+            res.queued_prompts,
+            vec!["Czekam — jaźń".to_owned(), "Trzecia — ąćęłńóśźż".to_owned()]
+        );
+        stage.tell_agent("end");
+        stage.thread_becomes(&[
+            "DŁUGO żółw",
+            "Połowa i reszta.",
+            "Czekam — jaźń",
+            "Odpowiedź: Czekam — jaźń",
+            "Trzecia — ąćęłńóśźż",
+            "Odpowiedź: Trzecia — ąćęłńóśźż",
+        ]);
     }
 
     #[test]

@@ -222,6 +222,44 @@ impl AiStreamRuntime {
         next
     }
 
+    /// Peeks the next queued prompt without removing it from the queue so a crash or failure
+    /// before the turn is persisted never loses the message.
+    pub fn peek_next_queued(&self, thread_id: &str, force_unhold: bool) -> Option<String> {
+        let mut guard = self.queues.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = guard.get_mut(thread_id)?;
+        if force_unhold {
+            entry.held = false;
+        }
+        if entry.held {
+            return None;
+        }
+        let next = entry.queued.front().cloned();
+        drop(guard);
+        if force_unhold {
+            crate::acp_agents::bump_chat_live_revision();
+        }
+        next
+    }
+
+    /// Removes the front queued prompt only if it still matches `expected` (called after the
+    /// follow-up user message has been durably recorded in the thread).
+    pub fn consume_front_queued(&self, thread_id: &str, expected: &str) -> bool {
+        let mut guard = self.queues.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(entry) = guard.get_mut(thread_id) else {
+            return false;
+        };
+        if entry.queued.front().map(String::as_str) != Some(expected) {
+            return false;
+        }
+        entry.queued.pop_front();
+        if entry.queued.is_empty() {
+            guard.remove(thread_id);
+        }
+        drop(guard);
+        crate::acp_agents::bump_chat_live_revision();
+        true
+    }
+
     pub fn thread_queue_snapshot(&self, thread_id: &str) -> (Vec<String>, bool) {
         let guard = self.queues.lock().unwrap_or_else(|e| e.into_inner());
         match guard.get(thread_id) {
@@ -4548,5 +4586,40 @@ mod tests {
         assert_eq!(writing_instruction(&args), "kropka");
         let args = writing_args(r#"{"action":"summarize","preset":"shorter","text":"x"}"#);
         assert_eq!(writing_instruction(&args), "");
+    }
+
+    #[test]
+    fn p3_fault4_builtin_queue_peek_preserves_prompt_until_consumed() {
+        let rt = AiStreamRuntime::default();
+        let tid = "thread-kolejka-1";
+        let first = "Pierwsza — zażółć gęślą jaźń".to_owned();
+        let second = "Druga — ąćęłńóśźż".to_owned();
+        rt.enqueue_thread_prompt(tid, first.clone()).unwrap();
+        rt.enqueue_thread_prompt(tid, second.clone()).unwrap();
+
+        // Peeking does not drop the front item if persisting fails or app exits before commit.
+        assert_eq!(
+            rt.peek_next_queued(tid, false).as_deref(),
+            Some(first.as_str())
+        );
+        let (snapshot, held) = rt.thread_queue_snapshot(tid);
+        assert_eq!(snapshot, vec![first.clone(), second.clone()]);
+        assert!(!held);
+
+        // Consuming with a mismatched prompt is a no-op; matching prompt removes only the front.
+        assert!(!rt.consume_front_queued(tid, "inna"));
+        assert!(rt.consume_front_queued(tid, &first));
+        let (after_first, _) = rt.thread_queue_snapshot(tid);
+        assert_eq!(after_first, vec![second.clone()]);
+
+        // Holding prevents peek until force_unhold is passed.
+        rt.hold_thread_queue(tid);
+        assert_eq!(rt.peek_next_queued(tid, false), None);
+        assert_eq!(
+            rt.peek_next_queued(tid, true).as_deref(),
+            Some(second.as_str())
+        );
+        assert!(rt.consume_front_queued(tid, &second));
+        assert_eq!(rt.thread_queue_snapshot(tid), (Vec::new(), false));
     }
 }

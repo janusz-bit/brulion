@@ -493,7 +493,7 @@ pub struct AcpActivityDto {
 #[serde(rename_all = "camelCase")]
 pub struct AcpEventDto {
     pub session_id: String,
-    /// `"delta" | "toolApproval" | "sessionInfo" | "activity" | "status" | "done" | "error"`
+    /// `"delta" | "toolApproval" | "toolApprovalResolved" | "sessionInfo" | "activity" | "status" | "done" | "error"`
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
@@ -1265,19 +1265,22 @@ enum SessionMsg {
         pictures: Vec<AcpPromptPicture>,
         mode: Option<String>,
         ticket: Option<Ticket>,
-        reply: mpsc::Sender<Result<(), String>>,
+        /// `Ok(true)` if the prompt joined the session queue; `Ok(false)` if dispatched immediately.
+        reply: mpsc::Sender<Result<bool, String>>,
     },
     QueuePrompt {
         prompt: String,
         pictures: Vec<AcpPromptPicture>,
         ticket: Option<Ticket>,
-        reply: mpsc::Sender<Result<(), String>>,
+        /// `Ok(true)` if queued; `Ok(false)` if dispatched immediately on an idle session.
+        reply: mpsc::Sender<Result<bool, String>>,
     },
     SteerPrompt {
         prompt: String,
         pictures: Vec<AcpPromptPicture>,
         ticket: Option<Ticket>,
-        reply: mpsc::Sender<Result<(), String>>,
+        /// `Ok(true)` if queued at the front; `Ok(false)` if dispatched immediately.
+        reply: mpsc::Sender<Result<bool, String>>,
     },
     ResumeQueue {
         reply: mpsc::Sender<Result<bool, String>>,
@@ -1374,6 +1377,9 @@ struct AcpSessionSnapshot {
     ended_at_ms: Option<i64>,
     queued_prompts: VecDeque<String>,
     queue_held: bool,
+    /// Set by [`AcpAgentsRuntime::end_conversation`] once waiting prompts have been moved into
+    /// `messages` for shutdown/handoff so turn-end queue draining never loses or duplicates them.
+    conversation_ended: bool,
     /// The prompts of the queue that joined the conversation unanswered: their ids and texts.
     kept_prompts: Vec<(String, String)>,
 }
@@ -1501,6 +1507,8 @@ struct AcpSessionHandle {
     snapshot: Arc<Mutex<AcpSessionSnapshot>>,
     tx: Mutex<mpsc::Sender<SessionMsg>>,
     child: Arc<Mutex<Option<Child>>>,
+    #[cfg(test)]
+    stdin_writer: Arc<Mutex<Option<ChildStdin>>>,
     /// Its agent runs on a paired computer: the stream to it ends with the session's thread.
     is_remote: bool,
 }
@@ -1583,6 +1591,13 @@ impl<R: Runtime> SessionThreadCtx<R> {
         if !pictures.is_empty() {
             self.queued_pictures.insert(prompt.to_owned(), pictures);
         }
+    }
+
+    fn peek_queued_pictures(&self, prompt: &str) -> Vec<AcpPromptPicture> {
+        self.queued_pictures
+            .get(prompt)
+            .cloned()
+            .unwrap_or_default()
     }
 
     fn take_queued_pictures(&mut self, prompt: &str) -> Vec<AcpPromptPicture> {
@@ -2166,29 +2181,9 @@ fn handle_client_events<R: Runtime>(
                 };
                 emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
                 // If messages were queued while this turn ran and queue is not held, start the next.
-                let next_queued = {
-                    let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
-                    if !guard.queue_held {
-                        guard.queued_prompts.pop_front()
-                    } else {
-                        None
-                    }
-                };
-                if let Some(next_prompt) = next_queued {
-                    let next_turn = next_id("turn");
-                    let pictures = ctx.take_queued_pictures(&next_prompt);
-                    let ticket = ctx.take_queued_ticket(&next_prompt);
-                    let _ = dispatch_prompt_turn(
-                        ctx,
-                        client,
-                        tracker,
-                        next_turn,
-                        next_prompt,
-                        pictures,
-                        None,
-                        ticket,
-                    );
-                }
+                // Peek first and pop atomically with `messages.push` inside `begin_turn_from_queue`
+                // so exiting the app at turn-end never loses the prompt in neither place.
+                let _ = dispatch_next_queued_prompt(ctx, client, tracker, false);
             }
             ClientEvent::Failed { failure, .. } => {
                 let stderr_hint = ctx.snapshot.lock().ok().and_then(|g| g.last_stderr.clone());
@@ -2568,6 +2563,137 @@ fn dispatch_prompt_turn<R: Runtime>(
     }
 }
 
+/// Enqueues `prompt` onto the session's queue while a turn is already active.
+fn enqueue_session_prompt<R: Runtime>(
+    ctx: &mut SessionThreadCtx<R>,
+    prompt: String,
+    pictures: Vec<AcpPromptPicture>,
+    ticket: Option<Ticket>,
+) -> Result<(), String> {
+    {
+        let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.queued_prompts.len() >= 20 {
+            return Err("Too many queued messages".to_owned());
+        }
+        guard.queued_prompts.push_back(prompt.clone());
+    }
+    ctx.keep_queued_pictures(&prompt, pictures);
+    ctx.keep_queued_ticket(&prompt, ticket);
+    bump_chat_live_revision();
+    Ok(())
+}
+
+/// Atomically pops `prompt` from the front of `queued_prompts` and appends it to `messages` under
+/// the same snapshot lock so app exit (`end_conversation`) never observes a gap where `prompt` is
+/// in neither place. Returns `false` if `end_conversation` already drained the queue into
+/// `messages` (preventing duplicates).
+fn begin_turn_from_queue<R: Runtime>(
+    ctx: &mut SessionThreadCtx<R>,
+    tracker: &mut TurnTracker,
+    turn_id: String,
+    prompt: String,
+    pictures: Vec<AcpPromptPicture>,
+    ticket: Option<Ticket>,
+) -> bool {
+    let message_id = next_id("acp_msg");
+    {
+        let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.conversation_ended
+            || guard.queued_prompts.front().map(String::as_str) != Some(prompt.as_str())
+        {
+            return false;
+        }
+        guard.queued_prompts.pop_front();
+        guard.status = "working".to_owned();
+        guard.error = None;
+        guard.ended_at_ms = None;
+        guard.push_message(AcpMessageDto {
+            id: message_id.clone(),
+            role: "user".to_owned(),
+            text: prompt.clone(),
+            thoughts: None,
+            status: Some("done".to_owned()),
+            turn_id: Some(turn_id.clone()),
+            timestamp_ms: current_utc_ms(),
+        });
+    }
+    ctx.unsent_prompt = tracker.link.is_some().then(|| UnsentPrompt {
+        turn_id: turn_id.clone(),
+        message_id,
+        prompt,
+        pictures,
+        mode: None,
+        ticket,
+        is_second_try: false,
+        line: 0,
+    });
+    tracker.turn_id = Some(turn_id.clone());
+    tracker.assistant_msg_id = Some(next_id("acp_msg"));
+    tracker.prev_text.clear();
+    let event = make_status_event(&ctx.session_id, "working", None, Some(turn_id));
+    emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
+    true
+}
+
+/// Peeks the next queued prompt, dispatches it to the agent, and only removes it from
+/// `queued_prompts` in the same lock acquisition that appends it to `messages`.
+fn dispatch_next_queued_prompt<R: Runtime>(
+    ctx: &mut SessionThreadCtx<R>,
+    client: &mut Client,
+    tracker: &mut TurnTracker,
+    unhold: bool,
+) -> Result<bool, String> {
+    let next_prompt = {
+        let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        if unhold {
+            guard.queue_held = false;
+        }
+        if guard.queue_held || guard.conversation_ended || client.running(&ctx.session_id) {
+            return Ok(false);
+        }
+        guard.queued_prompts.front().cloned()
+    };
+    let Some(next_prompt) = next_prompt else {
+        return Ok(false);
+    };
+    let next_turn = next_id("turn");
+    let pictures = ctx.peek_queued_pictures(&next_prompt);
+    if let Some(link) = tracker
+        .link
+        .as_ref()
+        .filter(|_| !client.running(&ctx.session_id))
+    {
+        link.expect_prompt();
+    }
+    {
+        let guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.conversation_ended
+            || guard.queued_prompts.front().map(String::as_str) != Some(next_prompt.as_str())
+        {
+            if let Some(link) = tracker.link.as_ref() {
+                link.forget_prompt();
+            }
+            return Ok(false);
+        }
+    }
+    if !start_prompt_turn(ctx, client, &next_turn, &next_prompt, &pictures, None) {
+        if let Some(link) = tracker.link.as_ref() {
+            link.forget_prompt();
+        }
+        return Err("A turn is already in progress in this ACP session".to_owned());
+    }
+    let pictures = ctx.take_queued_pictures(&next_prompt);
+    let ticket = ctx.take_queued_ticket(&next_prompt);
+    Ok(begin_turn_from_queue(
+        ctx,
+        tracker,
+        next_turn,
+        next_prompt,
+        pictures,
+        ticket,
+    ))
+}
+
 /// The turn of `prompt` runs from now on, or is about to: the conversation has the message.
 fn begin_turn<R: Runtime>(
     ctx: &mut SessionThreadCtx<R>,
@@ -2874,7 +3000,7 @@ fn ask_for_turn<R: Runtime>(
                     },
                 ) => {
                     ctx.line_up(prompt, pictures, ticket, false);
-                    let _ = reply.send(Ok(()));
+                    let _ = reply.send(Ok(true));
                 }
                 Ok(SessionMsg::SteerPrompt {
                     prompt,
@@ -2883,7 +3009,7 @@ fn ask_for_turn<R: Runtime>(
                     reply,
                 }) => {
                     ctx.line_up(prompt, pictures, ticket, true);
-                    let _ = reply.send(Ok(()));
+                    let _ = reply.send(Ok(true));
                     link.cancel_turn(&acp_session_id);
                     return Some(LostTurn::Overtaken);
                 }
@@ -3055,26 +3181,20 @@ fn go_on_with_queue<R: Runtime>(
     tracker: &mut TurnTracker,
 ) -> bool {
     let next = {
-        let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.queue_held {
+        let guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.queue_held || guard.conversation_ended {
             return false;
         }
-        guard.queued_prompts.pop_front()
+        guard.queued_prompts.front().cloned()
     };
     let Some(prompt) = next else {
         return false;
     };
     let pictures = ctx.take_queued_pictures(&prompt);
     let ticket = ctx.take_queued_ticket(&prompt);
-    begin_turn(
-        ctx,
-        tracker,
-        next_id("turn"),
-        prompt,
-        pictures,
-        None,
-        ticket,
-    );
+    if !begin_turn_from_queue(ctx, tracker, next_id("turn"), prompt, pictures, ticket) {
+        return false;
+    }
     // (One that cannot go is given back as its session ends.)
     reconnect_with_prompt(ctx, client, tracker)
 }
@@ -3213,19 +3333,26 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                 ticket,
                 reply,
             }) => {
-                let res = dispatch_prompt_turn(
-                    &mut ctx,
-                    &mut client,
-                    &mut tracker,
-                    turn_id,
-                    prompt,
-                    pictures,
-                    mode,
-                    ticket,
-                );
-                if res.is_ok() {
-                    handle_client_events(&mut ctx, &mut client, &mut tracker);
-                }
+                // If another turn (such as the next queued prompt right after turn-end) is already
+                // running by the time this message arrives, join the queue instead of rejecting.
+                let res = if client.running(&ctx.session_id) {
+                    enqueue_session_prompt(&mut ctx, prompt, pictures, ticket).map(|()| true)
+                } else {
+                    let r = dispatch_prompt_turn(
+                        &mut ctx,
+                        &mut client,
+                        &mut tracker,
+                        turn_id,
+                        prompt,
+                        pictures,
+                        mode,
+                        ticket,
+                    );
+                    if r.is_ok() {
+                        handle_client_events(&mut ctx, &mut client, &mut tracker);
+                    }
+                    r.map(|()| false)
+                };
                 let _ = reply.send(res);
             }
             Ok(SessionMsg::QueuePrompt {
@@ -3249,20 +3376,11 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                     if res.is_ok() {
                         handle_client_events(&mut ctx, &mut client, &mut tracker);
                     }
-                    let _ = reply.send(res);
+                    let _ = reply.send(res.map(|()| false));
                 } else {
-                    {
-                        let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
-                        if guard.queued_prompts.len() >= 20 {
-                            let _ = reply.send(Err("Too many queued messages".to_owned()));
-                            continue;
-                        }
-                        guard.queued_prompts.push_back(prompt.clone());
-                    }
-                    ctx.keep_queued_pictures(&prompt, pictures);
-                    ctx.keep_queued_ticket(&prompt, ticket);
-                    bump_chat_live_revision();
-                    let _ = reply.send(Ok(()));
+                    let res =
+                        enqueue_session_prompt(&mut ctx, prompt, pictures, ticket).map(|()| true);
+                    let _ = reply.send(res);
                 }
             }
             Ok(SessionMsg::SteerPrompt {
@@ -3299,7 +3417,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                     if r.is_ok() {
                         handle_client_events(&mut ctx, &mut client, &mut tracker);
                     }
-                    r
+                    r.map(|()| false)
                 } else {
                     {
                         let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
@@ -3309,44 +3427,17 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                     ctx.keep_queued_pictures(&prompt, pictures);
                     ctx.keep_queued_ticket(&prompt, ticket);
                     bump_chat_live_revision();
-                    Ok(())
+                    Ok(true)
                 };
                 let _ = reply.send(res);
             }
             Ok(SessionMsg::ResumeQueue { reply }) => {
-                let next = {
-                    let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.queue_held = false;
-                    if !client.running(&ctx.session_id) {
-                        guard.queued_prompts.pop_front()
-                    } else {
-                        None
-                    }
-                };
+                let res = dispatch_next_queued_prompt(&mut ctx, &mut client, &mut tracker, true);
                 bump_chat_live_revision();
-                if let Some(prompt) = next {
-                    let turn_id = next_id("turn");
-                    let pictures = ctx.take_queued_pictures(&prompt);
-                    let ticket = ctx.take_queued_ticket(&prompt);
-                    let res = dispatch_prompt_turn(
-                        &mut ctx,
-                        &mut client,
-                        &mut tracker,
-                        turn_id,
-                        prompt,
-                        pictures,
-                        None,
-                        ticket,
-                    );
-                    if res.is_ok() {
-                        handle_client_events(&mut ctx, &mut client, &mut tracker);
-                        let _ = reply.send(Ok(true));
-                    } else {
-                        let _ = reply.send(res.map(|()| false));
-                    }
-                } else {
-                    let _ = reply.send(Ok(false));
+                if matches!(res, Ok(true)) {
+                    handle_client_events(&mut ctx, &mut client, &mut tracker);
                 }
+                let _ = reply.send(res);
             }
             Ok(SessionMsg::SetOption {
                 option_id,
@@ -3390,31 +3481,45 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                         .position(|p| p.request_id == request_id)
                     {
                         let approval = guard.pending_approvals.remove(pos);
-                        if guard.pending_approvals.is_empty() && guard.status == "waiting_approval"
-                        {
-                            guard.status = "working".to_owned();
-                        }
-                        Some(approval)
+                        let next_status = if guard.pending_approvals.is_empty() {
+                            if guard.status == "waiting_approval" {
+                                guard.status = "working".to_owned();
+                            }
+                            guard.status.clone()
+                        } else {
+                            "waiting_approval".to_owned()
+                        };
+                        Some((approval, next_status))
                     } else {
                         None
                     }
                 };
-                if let Some(approval) = found {
+                if let Some((approval, next_status)) = found {
                     let chosen =
                         choose_permission_option(&approval, approved, option_id.as_deref());
-                    client.answer(&ctx.session_id, &chosen);
-                    handle_client_events(&mut ctx, &mut client, &mut tracker);
-                    let event = make_status_event(
-                        &ctx.session_id,
-                        "working",
-                        Some(if approved {
+                    let resolved_event = AcpEventDto {
+                        session_id: ctx.session_id.clone(),
+                        kind: "toolApprovalResolved".to_owned(),
+                        turn_id: tracker.turn_id.clone(),
+                        text: None,
+                        delta: None,
+                        thoughts: None,
+                        status: Some(next_status),
+                        message: Some(if approved {
                             format!("Approved: {}", approval.title)
                         } else {
                             format!("Rejected: {}", approval.title)
                         }),
-                        tracker.turn_id.clone(),
-                    );
-                    emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
+                        stop_reason: None,
+                        error: None,
+                        approval: Some(approval),
+                        session_info: None,
+                        activity: None,
+                        timestamp_ms: current_utc_ms(),
+                    };
+                    emit_and_buffer_event(&ctx.app, &ctx.snapshot, resolved_event);
+                    client.answer(&ctx.session_id, &chosen);
+                    handle_client_events(&mut ctx, &mut client, &mut tracker);
                     let _ = reply.send(Ok(()));
                 } else {
                     let _ = reply.send(Err(format!(
@@ -3996,6 +4101,18 @@ impl AcpAgentsRuntime {
         }
     }
 
+    /// Exposes the session's stdin writer mutex in tests so race tests can pause `start_prompt_turn`.
+    #[cfg(test)]
+    pub(crate) fn session_stdin_writer(
+        &self,
+        session_id: &str,
+    ) -> Option<Arc<Mutex<Option<ChildStdin>>>> {
+        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions
+            .get(session_id.trim())
+            .map(|h| Arc::clone(&h.stdin_writer))
+    }
+
     /// The session ends in the moment in which the next message comes to it.
     #[cfg(test)]
     pub(crate) fn end_with_the_next_message(&self, session_id: &str) {
@@ -4028,6 +4145,20 @@ impl AcpAgentsRuntime {
         pictures: Vec<AcpPromptPicture>,
         ticket: Option<Ticket>,
     ) -> Result<(), String> {
+        self.session_send_with_ticket_status(session_id, prompt, mode, pictures, ticket)
+            .map(|_| ())
+    }
+
+    /// Like [`Self::session_send_with_ticket`], returning `Ok(true)` if the prompt joined the
+    /// session queue (e.g. a turn was already running) and `Ok(false)` if it started immediately.
+    pub(crate) fn session_send_with_ticket_status(
+        &self,
+        session_id: &str,
+        prompt: String,
+        mode: &str,
+        pictures: Vec<AcpPromptPicture>,
+        ticket: Option<Ticket>,
+    ) -> Result<bool, String> {
         let handle = {
             let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             sessions
@@ -4337,6 +4468,7 @@ impl AcpAgentsRuntime {
         };
         if let Some(snapshot) = snapshot {
             let mut guard = snapshot.lock().unwrap_or_else(|e| e.into_inner());
+            guard.conversation_ended = true;
             guard.end_unfinished_answer();
             guard.keep_waiting_prompts();
         }
@@ -4389,6 +4521,7 @@ impl AcpAgentsRuntime {
             ended_at_ms: None,
             queued_prompts: VecDeque::from(queued_prompts),
             queue_held: false,
+            conversation_ended: false,
             kept_prompts: Vec::new(),
         }));
         self.sessions
@@ -4400,6 +4533,8 @@ impl AcpAgentsRuntime {
                     snapshot: snap,
                     tx: Mutex::new(tx),
                     child: Arc::new(Mutex::new(None)),
+                    #[cfg(test)]
+                    stdin_writer: Arc::new(Mutex::new(None)),
                     is_remote: false,
                 }),
             );
@@ -4803,6 +4938,7 @@ impl AcpAgentsRuntime {
             ended_at_ms: None,
             queued_prompts: VecDeque::new(),
             queue_held: false,
+            conversation_ended: false,
             kept_prompts: Vec::new(),
         }));
 
@@ -4813,6 +4949,8 @@ impl AcpAgentsRuntime {
             snapshot: Arc::clone(&snapshot),
             tx: Mutex::new(tx),
             child: Arc::clone(&child_arc),
+            #[cfg(test)]
+            stdin_writer: Arc::clone(&stdin_writer),
             is_remote,
         });
         {
@@ -9881,6 +10019,7 @@ mod tests {
             ended_at_ms: None,
             queued_prompts: VecDeque::new(),
             queue_held: false,
+            conversation_ended: false,
             kept_prompts: Vec::new(),
         }));
         runtime.sessions.lock().unwrap().insert(
@@ -9889,6 +10028,7 @@ mod tests {
                 snapshot: err_snap,
                 tx: Mutex::new(tx),
                 child: Arc::new(Mutex::new(None)),
+                stdin_writer: Arc::new(Mutex::new(None)),
                 is_remote: false,
             }),
         );
@@ -11786,6 +11926,390 @@ for raw in sys.stdin:
                 "Pierwsza w kolejce — ąćęłńóśźż",
                 "Druga w kolejce",
             ]
+        );
+    }
+
+    #[test]
+    fn p3_fault1_external_permission_answer_emits_tool_approval_resolved_event() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let finish_file = tmp.path().join("finish_turn");
+        let script_path = tmp.path().join("perm_agent.py");
+        let script = r#"import json, os, sys, threading, time
+finish_file = sys.argv[1]
+lock = threading.Lock()
+def send(msg):
+    with lock:
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", **msg}, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+answered = threading.Event()
+def run_turn(req_id):
+    send({
+        "id": 9001,
+        "method": "session/request_permission",
+        "params": {
+            "sessionId": "perm-s1",
+            "toolCall": {
+                "toolCallId": "tc-1",
+                "title": "Uruchom test: zażółć gęślą jaźń",
+                "kind": "command",
+            },
+            "options": [
+                {"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
+                {"optionId": "reject_once", "name": "Reject", "kind": "reject_once"},
+            ],
+        },
+    })
+    answered.wait(timeout=5.0)
+    while not os.path.exists(finish_file):
+        time.sleep(0.01)
+    send({"id": req_id, "result": {"stopReason": "end_turn"}})
+for line in sys.stdin:
+    req = json.loads(line)
+    req_id, method = req.get("id"), req.get("method", "")
+    if req_id == 9001 and "result" in req:
+        answered.set()
+        continue
+    if method == "initialize":
+        send({"id": req_id, "result": {"protocolVersion": 1, "agentInfo": {"name": "Perm", "version": "1.0"}, "agentCapabilities": {}}})
+    elif method == "session/new":
+        send({"id": req_id, "result": {"sessionId": "perm-s1"}})
+    elif method == "session/prompt":
+        threading.Thread(target=run_turn, args=(req_id,), daemon=True).start()
+"#;
+        std::fs::write(&script_path, script).unwrap();
+
+        let runtime = AcpAgentsRuntime::with_paths(Some(tmp.path().join("state.json")), None, None);
+        runtime
+            .manage_custom_agents(
+                "add",
+                Some("perm-agent".to_owned()),
+                Some("Perm Agent".to_owned()),
+                Some("python3".to_owned()),
+                Some(vec![
+                    script_path.to_string_lossy().into_owned(),
+                    finish_file.to_string_lossy().into_owned(),
+                ]),
+            )
+            .expect("register perm agent");
+
+        let app = tauri::test::mock_app();
+        app.manage(Mutex::new(AppBackend::default()));
+        let started = runtime
+            .start_session_for_thread(
+                app.handle(),
+                LocalAcpSessionStartSpec {
+                    agent_id: "perm-agent".to_owned(),
+                    working_dir: tmp.path().to_string_lossy().into_owned(),
+                    project: String::new(),
+                    branch: String::new(),
+                    notes_access: false,
+                    resume_acp_session_id: None,
+                    first_prompt_context: None,
+                    initial_config: BTreeMap::new(),
+                    initial_bool_config: BTreeMap::new(),
+                    target_device_id: None,
+                    custom_command: None,
+                    custom_args: None,
+                },
+            )
+            .expect("start session");
+
+        runtime
+            .session_send_with_mode(&started.session_id, "Sprawdź ąćęłńóśźż".to_owned(), "")
+            .expect("send prompt");
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let perm_id = loop {
+            if let Some(p) = runtime
+                .session_poll_by_id(&started.session_id)
+                .and_then(|poll| poll.pending_approvals.into_iter().next())
+            {
+                break p.request_id;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for permission"
+            );
+            thread::sleep(Duration::from_millis(15));
+        };
+
+        // External answer (phone / CLI path via session_answer_by_option) while turn is still running.
+        assert!(
+            runtime
+                .session_answer_by_option(&started.session_id, "allow")
+                .expect("answer permission")
+        );
+
+        let poll = runtime
+            .session_poll_by_id(&started.session_id)
+            .expect("poll after answer");
+        assert!(poll.pending_approvals.is_empty());
+        assert_eq!(poll.status, "working");
+        assert!(
+            poll.events.iter().any(|ev| {
+                ev.kind == "toolApprovalResolved"
+                    && ev.status.as_deref() == Some("working")
+                    && ev
+                        .approval
+                        .as_ref()
+                        .is_some_and(|a| a.request_id == perm_id)
+            }),
+            "expected toolApprovalResolved event for {perm_id}, got: {:?}",
+            poll.events
+                .iter()
+                .map(|e| (
+                    &e.kind,
+                    &e.status,
+                    e.approval.as_ref().map(|a| &a.request_id)
+                ))
+                .collect::<Vec<_>>()
+        );
+
+        std::fs::write(&finish_file, "").unwrap();
+        let _ = runtime.stop_session_sync(&started.session_id);
+    }
+
+    #[test]
+    fn p3_fault3_prompt_sent_while_turn_running_joins_queue_instead_of_refusing() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let finish_file = tmp.path().join("finish_hold");
+        let script_path = tmp.path().join("hold_agent.py");
+        let script = r#"import json, os, sys, threading, time
+finish_file = sys.argv[1]
+lock = threading.Lock()
+def send(msg):
+    with lock:
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", **msg}, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+def say(text):
+    send({"method": "session/update", "params": {"sessionId": "hold-s1", "update": {
+        "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
+def hold(req_id):
+    while not os.path.exists(finish_file):
+        time.sleep(0.01)
+    say("DONE-1")
+    send({"id": req_id, "result": {"stopReason": "end_turn"}})
+for line in sys.stdin:
+    req = json.loads(line)
+    req_id, method, params = req.get("id"), req.get("method", ""), req.get("params") or {}
+    if method == "initialize":
+        send({"id": req_id, "result": {"protocolVersion": 1, "agentInfo": {"name": "Hold", "version": "1.0"}, "agentCapabilities": {}}})
+    elif method == "session/new":
+        send({"id": req_id, "result": {"sessionId": "hold-s1"}})
+    elif method == "session/prompt":
+        text = params["prompt"][-1]["text"]
+        if text.startswith("HOLD"):
+            threading.Thread(target=hold, args=(req_id,), daemon=True).start()
+        else:
+            say("ACK:" + text)
+            send({"id": req_id, "result": {"stopReason": "end_turn"}})
+"#;
+        std::fs::write(&script_path, script).unwrap();
+
+        let runtime = AcpAgentsRuntime::with_paths(Some(tmp.path().join("state.json")), None, None);
+        runtime
+            .manage_custom_agents(
+                "add",
+                Some("hold-agent".to_owned()),
+                Some("Hold Agent".to_owned()),
+                Some("python3".to_owned()),
+                Some(vec![
+                    script_path.to_string_lossy().into_owned(),
+                    finish_file.to_string_lossy().into_owned(),
+                ]),
+            )
+            .expect("register hold agent");
+
+        let app = tauri::test::mock_app();
+        app.manage(Mutex::new(AppBackend::default()));
+        let started = runtime
+            .start_session_for_thread(
+                app.handle(),
+                LocalAcpSessionStartSpec {
+                    agent_id: "hold-agent".to_owned(),
+                    working_dir: tmp.path().to_string_lossy().into_owned(),
+                    project: String::new(),
+                    branch: String::new(),
+                    notes_access: false,
+                    resume_acp_session_id: None,
+                    first_prompt_context: None,
+                    initial_config: BTreeMap::new(),
+                    initial_bool_config: BTreeMap::new(),
+                    target_device_id: None,
+                    custom_command: None,
+                    custom_args: None,
+                },
+            )
+            .expect("start session");
+
+        runtime
+            .session_send_with_mode(&started.session_id, "HOLD pierwsza".to_owned(), "")
+            .expect("start first turn");
+
+        let followup = "Kolejna — zażółć gęślą jaźń";
+        // Sending with default mode ("") while a turn is already running must join the queue
+        // rather than failing with "A turn is already in progress in this ACP session".
+        runtime
+            .session_send_with_mode(&started.session_id, followup.to_owned(), "")
+            .expect("follow-up must join the queue instead of refusing");
+
+        let poll = runtime.session_poll_by_id(&started.session_id).unwrap();
+        assert_eq!(poll.queued_prompts, vec![followup]);
+
+        // Once turn 1 finishes, the queued follow-up runs and completes automatically.
+        std::fs::write(&finish_file, "").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if runtime
+                .session_poll_by_id(&started.session_id)
+                .is_some_and(|p| {
+                    p.messages.iter().any(|m| {
+                        m.role == "assistant" && m.text.contains(&format!("ACK:{followup}"))
+                    })
+                })
+            {
+                let _ = runtime.stop_session_sync(&started.session_id);
+                return;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let _ = runtime.stop_session_sync(&started.session_id);
+        panic!("queued follow-up never completed after first turn ended");
+    }
+
+    #[test]
+    fn p3_fault4_exit_during_turn_end_does_not_lose_next_queued_prompt() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let finish_file = tmp.path().join("finish_turn1");
+        let script_path = tmp.path().join("exit_race_agent.py");
+        let script = r#"import json, os, sys, threading, time
+finish_file = sys.argv[1]
+lock = threading.Lock()
+def send(msg):
+    with lock:
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", **msg}, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+def say(text):
+    send({"method": "session/update", "params": {"sessionId": "race-s1", "update": {
+        "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
+def hold(req_id):
+    while not os.path.exists(finish_file):
+        time.sleep(0.01)
+    say("Koniec pierwszej")
+    send({"id": req_id, "result": {"stopReason": "end_turn"}})
+for line in sys.stdin:
+    req = json.loads(line)
+    req_id, method, params = req.get("id"), req.get("method", ""), req.get("params") or {}
+    if method == "initialize":
+        send({"id": req_id, "result": {"protocolVersion": 1, "agentInfo": {"name": "Race", "version": "1.0"}, "agentCapabilities": {}}})
+    elif method == "session/new":
+        send({"id": req_id, "result": {"sessionId": "race-s1"}})
+    elif method == "session/prompt":
+        text = params["prompt"][-1]["text"]
+        if text.startswith("HOLD"):
+            threading.Thread(target=hold, args=(req_id,), daemon=True).start()
+        else:
+            say("ACK:" + text)
+            send({"id": req_id, "result": {"stopReason": "end_turn"}})
+"#;
+        std::fs::write(&script_path, script).unwrap();
+
+        let runtime = AcpAgentsRuntime::with_paths(Some(tmp.path().join("state.json")), None, None);
+        runtime
+            .manage_custom_agents(
+                "add",
+                Some("race-agent".to_owned()),
+                Some("Race Agent".to_owned()),
+                Some("python3".to_owned()),
+                Some(vec![
+                    script_path.to_string_lossy().into_owned(),
+                    finish_file.to_string_lossy().into_owned(),
+                ]),
+            )
+            .expect("register race agent");
+
+        let app = tauri::test::mock_app();
+        app.manage(Mutex::new(AppBackend::default()));
+        let started = runtime
+            .start_session_for_thread(
+                app.handle(),
+                LocalAcpSessionStartSpec {
+                    agent_id: "race-agent".to_owned(),
+                    working_dir: tmp.path().to_string_lossy().into_owned(),
+                    project: String::new(),
+                    branch: String::new(),
+                    notes_access: false,
+                    resume_acp_session_id: None,
+                    first_prompt_context: None,
+                    initial_config: BTreeMap::new(),
+                    initial_bool_config: BTreeMap::new(),
+                    target_device_id: None,
+                    custom_command: None,
+                    custom_args: None,
+                },
+            )
+            .expect("start session");
+
+        runtime
+            .session_send_with_mode(&started.session_id, "HOLD pierwsza".to_owned(), "")
+            .expect("start turn 1");
+        let queued_text = "Wiadomość z kolejki — zażółć gęślą jaźń";
+        runtime
+            .session_queue_sync(&started.session_id, queued_text.to_owned(), false)
+            .expect("queue second prompt");
+
+        // Hold `stdin_writer` so the session worker blocks inside `start_prompt_turn` right after
+        // `ClientEvent::Finished` takes `next_queued`, reproducing the exact app-exit window.
+        let stdin_arc = runtime
+            .session_stdin_writer(&started.session_id)
+            .expect("stdin_writer");
+        let stdin_guard = stdin_arc.lock().unwrap();
+
+        std::fs::write(&finish_file, "").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if runtime
+                .session_poll_by_id(&started.session_id)
+                .is_some_and(|p| p.events.iter().any(|e| e.kind == "done"))
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        // Let the worker thread advance from emitting `done` into `next_queued` -> `start_prompt_turn`.
+        thread::sleep(Duration::from_millis(80));
+
+        // Simulate app exit right in that moment.
+        runtime.end_conversation(&started.session_id);
+        let poll_at_exit = runtime
+            .session_poll_by_id(&started.session_id)
+            .expect("poll at exit");
+        let count_at_exit = poll_at_exit
+            .messages
+            .iter()
+            .filter(|m| m.role == "user" && m.text == queued_text)
+            .count();
+        drop(stdin_guard);
+        thread::sleep(Duration::from_millis(60));
+        let poll_after_unblock = runtime
+            .session_poll_by_id(&started.session_id)
+            .expect("poll after unblock");
+        let count_after = poll_after_unblock
+            .messages
+            .iter()
+            .filter(|m| m.role == "user" && m.text == queued_text)
+            .count();
+        let _ = runtime.stop_session_sync(&started.session_id);
+
+        assert_eq!(
+            count_at_exit, 1,
+            "queued prompt must be preserved in messages when app exits at turn-end (not lost in neither place); messages={:?}, queued={:?}",
+            poll_at_exit.messages, poll_at_exit.queued_prompts
+        );
+        assert_eq!(
+            count_after, 1,
+            "queued prompt must not be duplicated after unblock; messages={:?}",
+            poll_after_unblock.messages
         );
     }
 }

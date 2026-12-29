@@ -2232,6 +2232,38 @@
   color: var(--brulion-accent-text);
 }
 
+/* Pending/starting indicator while a slow agent starts up for an outgoing prompt */
+.t3-composer-starting {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto var(--brulion-space-2);
+  padding: 6px var(--brulion-space-3);
+  border: 1px solid var(--brulion-border-subtle);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg);
+  font-size: var(--brulion-text-label);
+}
+.t3-composer-starting__status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.t3-composer-starting__prompt {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--brulion-fg-muted);
+}
+
 /* Queued follow-up messages strip */
 .t3-queue-bar {
   display: flex;
