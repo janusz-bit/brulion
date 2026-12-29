@@ -80,8 +80,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
     - Pages: the word count comes about 0.1 s after the text; in a window of 1200×800 with the side
       panel open it takes another line of the toolbar and pushes the text 41 px down. Keeping room for
       it is a choice of look: ask the owner.
-    - Gym (#1039): the steppers of "Today" have no guard against a second press while the first is
-      on its way.
     - Agents (#1058): an approval answered from the phone or the command line stays in the thread's
       view until the turn ends: no event tells of it.
     - Agents (#1057): in a thread of another computer the text field loses the keyboard when the
@@ -93,16 +91,12 @@ next round runs on the new `origin/main` until one finds 0 bugs.
       the queue.
     - Agents (#1057): when the app ends in the moment in which a turn ends, the message just taken
       from the queue can be in neither place (`next_queued` in `src-tauri/src/acp_agents.rs`).
-    - The app's lock: a reminder's notification shows its title and text while the app is locked.
     - Windows (#1057): when the process that draws a window dies while the app asks about a quit, the
       other windows keep the answer "Discard" and do not ask again (`subscribeQuitRequested` in
       `nativeBridge.ts`).
     - Windows (#1057): "Discard" given to a quit that waits for another window's answer also closes a
       window by its own button without a question (`mayLeaveWindow` and `keptTextIsLetGo` in
       `web/src/store/appStore.ts`).
-    - Tasks (#1059): on a phone held sideways, or with the keyboard open and the focus in the card,
-      the list scrolls a little further than it has to: the room kept for the pill
-      (`scroll-padding-bottom` of `.shell-sheet` in `android-mobile.css`) is more than is needed there.
     - Habits (#1049): `cleanup.trash` called by hand with a day's note does not take over the ticks
       that stand in this note only, as deleting the note does (`cleanup_trash` in `shell.rs` calls
       `sync_events`, not `sync_notes_gone`).
@@ -126,9 +120,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
       `web/src/views/AgentsView.tsx`; a start that fails puts the text back).
     - Forms (#1063): what is typed in a form of the calendar or the habits, in the title of a quick capture
       or in another dialog that asks before it closes (`useDiscardConfirm`) is not asked about at a quit.
-    - Messages (seen in the pictures of #1067): on a phone a long message with a button is squeezed into a
-      column of about 130 px beside it, up to ten lines in a capsule that looks like a blot (`.b-toast` in
-      `web/src/styles/app.css`): below 600 px the button belongs under the text, and the corners of a card.
   - **Acceptance criteria:** the point taken no longer happens, and its line here goes.
   - **Test plan:** for each point a test that fails before, in the suite of its own area.
 
@@ -144,12 +135,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Problem:** left by #1055, read in the code. (1) "Start plan" takes the last set for all: `MC × 10, 8, 6` becomes `MC 3×6`, `3×5; 30 s` becomes `4×5`, `3×400 m` one distance; 45 min is written `2700 s`. The plugin copies every set (`next_entry`). (2) The plan's card has no field for a time or a distance and shows `3 × 8` for `3×60 s`. (3) An empty workout with a number in its name (`- Dzień 1 #trening`, "Siłownia 60 min") is read as an exercise and gets a second workout beside it. (4) A set can go into a cancelled workout nested in one that goes on. (5) After an unlinked run with `plan::` the next set goes under the run. (6) A workout in a code block counts in the view.
   - **Acceptance criteria:** a started plan has the sets the plan has, in the plan's units, on the card and in the note; a set goes into the workout a reader of the note would name; nothing in a code block counts.
   - **Test plan:** Rust: a plan of each kind started and read back, `kg` and `lb`; a day with each of the lines in (3)–(6) and a set logged; Vitest: the card of a plank and of a run.
-
-- [ ] **P3: habits — `brulion-cli habit` and the extension do less than the view**
-  - **Scope:** `scan_notebook`, `checks_on` and `set_check` in `plugins/nawyki/src/notebook.rs`, `docs/SYNTAX.md` "Habits" ("does not do yet"), the built-in `.wasm` built anew. After #1049; not needed once "habits — one implementation" is done.
-  - **Problem:** left by #1049, read in the code. The plugin (1) writes a second line into a day made from a template that lists the habit, where the view ticks the template's own; (2) changes only the first check of a day for "skipped", so a second, done one still wins; (3) writes into a code block or a comment that is never closed; (4) writes a name with a task's sign (`Leki ⏫`) in a form it does not read back; (5) does not read days that stand only in `.brulion/habits.json`; (6) takes two habits that differ by tags only for one and reports the other as a duplicate.
-  - **Acceptance criteria:** for one notebook the view and `brulion-cli habit set` / `list` write the same bytes and give the same days; the sentence in `docs/SYNTAX.md` goes.
-  - **Test plan:** one table of notebooks written and read by both, a row for each point, with CRLF and Polish names.
 
 - [ ] **P3: encrypted notes — small things left after #1040**
   - **Scope:** `web/src/shell/{BlockOutliner,BlockItem}.tsx`, `navigate`, `openInSplitPane` and `pushToSidebarStack` in `web/src/store/appStore.ts`, `rust/crates/brulion-app-shell/src/shell.rs`.
@@ -242,7 +227,7 @@ move from Qt, and the built-in modules exist twice.
 
 - [ ] **P3: habits — one implementation: the app's screen runs the plugin, as the command line does**
   - **Scope:** the habits part of `rust/crates/brulion-app-shell/src/study.rs` and the six `habits.*` methods, `plugins/nawyki`, `web/src/views/{HabitsView,HabitFormModal}.tsx`. After #1027, #1049 and #1057.
-  - **Problem:** habits are written twice: `plugins/nawyki` (4,027 lines) answers `brulion-cli habit …`, `study.rs` the app's screen. They disagree on one notebook: which schedules are read (#1027), and which checks are read and written (the P3 item on `brulion-cli habit` above). Each fix is made in one of them, and a page with `overrides: nawyki`, or a version an agent loads, changes nothing on the app's screen (read in the code).
+  - **Problem:** habits are written twice: `plugins/nawyki` (4,027 lines) answers `brulion-cli habit …`, `study.rs` the app's screen. While #1201 aligned template ticking, `skipped` lowering, unclosed code/comment/bad-name guards, and tag-distinct habits between the two, `.brulion/habits.json` file-only days and sync-conflict copies still stay view-only due to the sandboxed plugin Host ABI, each fix still lands in one side only, and a page with `overrides: nawyki`, or a version an agent loads, changes nothing on the app's screen (read in the code).
   - **Acceptance criteria:** `habits.*` is answered by the plugin's commands (`brulion-cli`'s `commands/habits.rs` shows how), those it lacks (change, delete) are added to it, and the second parser and statistics are deleted from `study.rs`; the screen looks as before; an overriding page changes it; with the module off nothing of it runs or shows; the history in an existing `habits.json` still counts and is not lost; the browser and Android answer the same. Measured with `scripts/bench-notebook.py --notes 10000`: opening the view is no slower than before, or the pull request gives both numbers and asks. The screen drawn by the plugin's own views is another look, so the owner's choice, with pictures first.
   - **Test plan:** before the change, a table of notebooks (each row of `docs/SYNTAX.md` "Habits", in Polish and English) answered by both and compared, each difference decided by `docs/SYNTAX.md`; afterwards the same table for the RPC and the command line; `tests/desktop`: a tick in the view, `brulion-cli habit list` on the same folder, an overriding page.
 
