@@ -63,4 +63,38 @@ class BrulionDocumentScannerBridgeTest {
             assertEquals("Wrong code for $candidate", expectedCode, (res as DocumentImportResult.Rejected).code)
         }
     }
+
+    @Test
+    fun unknownSizeAllowedOnlyWhenExplicitlyOptedIn() {
+        val candidate = DocumentPickerCandidate(
+            uriString = "content://com.android.providers.downloads.documents/document/99",
+            displayName = "Załącznik żółć.pdf",
+            mimeType = "application/pdf",
+            sizeBytes = BrulionDocumentScannerBridge.UNKNOWN_SIZE_BYTES,
+        )
+
+        val defaultRes = BrulionDocumentScannerBridge.validateCandidate(candidate)
+        assertTrue("Expected default rejection for unknown size, got $defaultRes", defaultRes is DocumentImportResult.Rejected)
+        assertEquals("invalid_size", (defaultRes as DocumentImportResult.Rejected).code)
+
+        val optedInRes = BrulionDocumentScannerBridge.validateCandidate(candidate, allowUnknownSize = true)
+        assertTrue("Expected acceptance when allowUnknownSize=true, got $optedInRes", optedInRes is DocumentImportResult.Accepted)
+        val accepted = optedInRes as DocumentImportResult.Accepted
+        assertEquals(BrulionDocumentScannerBridge.UNKNOWN_SIZE_BYTES, accepted.sizeBytes)
+        assertEquals("attachments/scans/Załącznik żółć.pdf", accepted.vaultRelativePath)
+
+        val zeroRes = BrulionDocumentScannerBridge.validateCandidate(
+            candidate.copy(sizeBytes = 0L),
+            allowUnknownSize = true,
+        )
+        assertTrue("Zero size must still be rejected even with allowUnknownSize=true", zeroRes is DocumentImportResult.Rejected)
+        assertEquals("invalid_size", (zeroRes as DocumentImportResult.Rejected).code)
+
+        val oversizedRes = BrulionDocumentScannerBridge.validateCandidate(
+            candidate.copy(sizeBytes = BrulionDocumentScannerBridge.MAX_IMPORT_BYTES + 1L),
+            allowUnknownSize = true,
+        )
+        assertTrue("Oversized metadata must still be rejected with allowUnknownSize=true", oversizedRes is DocumentImportResult.Rejected)
+        assertEquals("file_too_large", (oversizedRes as DocumentImportResult.Rejected).code)
+    }
 }

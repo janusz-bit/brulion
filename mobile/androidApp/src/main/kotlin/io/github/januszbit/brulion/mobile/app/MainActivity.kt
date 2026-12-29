@@ -1,5 +1,7 @@
 package io.github.januszbit.brulion.mobile.app
 
+import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -21,10 +23,13 @@ import io.github.januszbit.brulion.mobile.BrulionHybridJni
 import io.github.januszbit.brulion.mobile.BrulionMobileApp
 import io.github.januszbit.brulion.mobile.BrulionMobileController
 import io.github.januszbit.brulion.mobile.JniBrulionEngine
+import io.github.januszbit.brulion.mobile.MobileDestination
 import io.github.januszbit.brulion.mobile.Nocny2Palette
 import io.github.januszbit.brulion.mobile.Papier2Palette
 import java.io.File
 import java.time.Instant
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * Native Android Activity hosting the Compose Multiplatform Mobile UI over
@@ -35,6 +40,11 @@ import java.time.Instant
  */
 class MainActivity : ComponentActivity() {
     private var activeController: BrulionMobileController? = null
+    private val importExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "brulion-doc-import").apply { isDaemon = true }
+    }
+
+    private fun vaultDirectory(): File = File(filesDir, "vault").apply { mkdirs() }
 
     private val openDocumentLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -47,47 +57,120 @@ class MainActivity : ComponentActivity() {
         openDocumentLauncher.launch(BrulionDocumentScannerBridge.ALLOWED_MIME_TYPES.toTypedArray())
     }
 
+    private fun postScanStatus(statusMessage: String, imported: Boolean) {
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            val ctrl = activeController ?: return@runOnUiThread
+            if (imported) {
+                ctrl.refreshAll()
+                ctrl.refreshDestinationData(MobileDestination.Attachments)
+            }
+            ctrl.reportScanStatus(statusMessage)
+        }
+    }
+
     private fun handlePickedDocument(uri: Uri?) {
-        val ctrl = activeController ?: return
-        if (uri == null) return
-
-        var displayName = uri.lastPathSegment?.substringAfterLast('/').orEmpty()
-        var sizeBytes = -1L
-        contentResolver.query(
-            uri,
-            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-            null,
-            null,
-            null,
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
-                    displayName = cursor.getString(nameIdx)
+        if (uri == null || activeController == null) return
+        val resolver = contentResolver
+        val targetVaultDir = vaultDirectory()
+        try {
+            importExecutor.execute {
+                var displayName = uri.lastPathSegment
+                    ?.substringAfterLast('/')
+                    ?.substringAfterLast(':')
+                    .orEmpty()
+                var sizeBytes = BrulionDocumentScannerBridge.UNKNOWN_SIZE_BYTES
+                var hasKnownSize = false
+                try {
+                    resolver.query(
+                        uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                                displayName = cursor.getString(nameIdx)
+                            }
+                            val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                            if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                                sizeBytes = cursor.getLong(sizeIdx)
+                                hasKnownSize = true
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Keep URI-derived fallback metadata; stream copy enforces actual bounds.
                 }
-                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
-                    sizeBytes = cursor.getLong(sizeIdx)
+
+                val mimeType = try {
+                    resolver.getType(uri).orEmpty()
+                } catch (_: Exception) {
+                    ""
+                }
+
+                val validation = BrulionDocumentScannerBridge.validateUriCandidate(
+                    uri = uri,
+                    displayName = displayName,
+                    mimeType = mimeType,
+                    sizeBytes = if (hasKnownSize) sizeBytes else BrulionDocumentScannerBridge.UNKNOWN_SIZE_BYTES,
+                    allowUnknownSize = !hasKnownSize,
+                )
+                val accepted = when (validation) {
+                    is DocumentImportResult.Accepted -> validation
+                    is DocumentImportResult.Rejected -> {
+                        postScanStatus("Rejected (${validation.code}): ${validation.message}", imported = false)
+                        return@execute
+                    }
+                }
+
+                val stream = try {
+                    resolver.openInputStream(uri)
+                } catch (_: SecurityException) {
+                    postScanStatus("Rejected (permission_denied): Could not read selected document.", imported = false)
+                    return@execute
+                } catch (ex: Exception) {
+                    postScanStatus(
+                        "Rejected (unreadable_stream): ${ex.message ?: "Could not open document stream."}",
+                        imported = false,
+                    )
+                    return@execute
+                }
+                if (stream == null) {
+                    postScanStatus("Rejected (unreadable_stream): Could not open document stream.", imported = false)
+                    return@execute
+                }
+
+                when (
+                    val outcome = VaultDocumentImporter.importStream(
+                        vaultDir = targetVaultDir,
+                        relativePath = accepted.vaultRelativePath,
+                        inputStream = stream,
+                        maxBytes = BrulionDocumentScannerBridge.MAX_IMPORT_BYTES,
+                        collisionPolicy = ImportCollisionPolicy.RENAME_WITH_SUFFIX,
+                    )
+                ) {
+                    is VaultImportOutcome.Imported -> {
+                        postScanStatus(
+                            "Imported ${outcome.vaultRelativePath} (${accepted.normalizedMimeType}, ${outcome.bytesWritten} B)",
+                            imported = true,
+                        )
+                    }
+                    is VaultImportOutcome.Rejected -> {
+                        postScanStatus("Rejected (${outcome.code}): ${outcome.message}", imported = false)
+                    }
                 }
             }
+        } catch (_: RejectedExecutionException) {
+            // Activity is shutting down.
         }
-        val mimeType = contentResolver.getType(uri).orEmpty()
+    }
 
-        when (
-            val result = BrulionDocumentScannerBridge.validateUriCandidate(
-                uri = uri,
-                displayName = displayName,
-                mimeType = mimeType,
-                sizeBytes = sizeBytes,
-            )
-        ) {
-            is DocumentImportResult.Accepted -> {
-                ctrl.reportScanStatus("Validated ${result.vaultRelativePath} (${result.normalizedMimeType}, ${result.sizeBytes} B)")
-            }
-            is DocumentImportResult.Rejected -> {
-                ctrl.reportScanStatus("Rejected (${result.code}): ${result.message}")
-            }
-        }
+    override fun onDestroy() {
+        importExecutor.shutdown()
+        super.onDestroy()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -98,7 +181,10 @@ class MainActivity : ComponentActivity() {
         BrulionAlarmReceiver.ensureNotificationChannel(applicationContext)
         val configDir = File(filesDir, "brulion-config").apply { mkdirs() }
         val dataDir = File(filesDir, "brulion-data").apply { mkdirs() }
-        val vaultDir = File(filesDir, "vault").apply { mkdirs() }
+        val vaultDir = vaultDirectory()
+        val seedStore = SharedPreferencesSampleSeedFlagStore(
+            applicationContext.getSharedPreferences(SampleNotebookSeeder.PREFS_NAME, Context.MODE_PRIVATE),
+        )
 
         setContent {
             val engine = remember {
@@ -108,9 +194,14 @@ class MainActivity : ComponentActivity() {
                     vaultDir = vaultDir.absolutePath,
                     platform = BrulionHybridJni.PLATFORM_ANDROID,
                 ).also { eng ->
-                    if (eng.listPages().isEmpty()) {
-                        eng.seedSampleNotebook()
-                    }
+                    SampleNotebookSeeder.seedOnceIfFreshInstall(
+                        store = seedStore,
+                        hasExistingNotes = {
+                            eng.listPages().isNotEmpty() ||
+                                SampleNotebookSeeder.vaultDirectoryHasNotes(vaultDir)
+                        },
+                        seedSampleNotebook = { eng.seedSampleNotebook() },
+                    )
                 }
             }
             val controller = remember(engine) { BrulionMobileController(engine) }
@@ -193,5 +284,16 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+}
+
+private class SharedPreferencesSampleSeedFlagStore(
+    private val prefs: SharedPreferences,
+) : SampleSeedFlagStore {
+    override fun isSampleNotebookSeeded(): Boolean =
+        prefs.getBoolean(SampleNotebookSeeder.KEY_SAMPLE_NOTEBOOK_SEEDED, false)
+
+    override fun markSampleNotebookSeeded() {
+        prefs.edit().putBoolean(SampleNotebookSeeder.KEY_SAMPLE_NOTEBOOK_SEEDED, true).apply()
     }
 }

@@ -39,6 +39,7 @@ sealed interface DocumentImportResult {
  */
 object BrulionDocumentScannerBridge {
     const val MAX_IMPORT_BYTES: Long = 25L * 1024L * 1024L
+    const val UNKNOWN_SIZE_BYTES: Long = -1L
 
     val ALLOWED_MIME_TYPES: Set<String> = setOf(
         "image/jpeg",
@@ -72,6 +73,7 @@ object BrulionDocumentScannerBridge {
         sizeBytes: Long,
         targetFolder: String = "attachments/scans",
         maxBytes: Long = MAX_IMPORT_BYTES,
+        allowUnknownSize: Boolean = false,
     ): DocumentImportResult = validateCandidate(
         candidate = DocumentPickerCandidate(
             uriString = uri.toString(),
@@ -81,12 +83,14 @@ object BrulionDocumentScannerBridge {
             targetFolder = targetFolder,
         ),
         maxBytes = maxBytes,
+        allowUnknownSize = allowUnknownSize,
     )
 
     /** Pure JVM-testable validation contract for system picker imports. */
     fun validateCandidate(
         candidate: DocumentPickerCandidate,
         maxBytes: Long = MAX_IMPORT_BYTES,
+        allowUnknownSize: Boolean = false,
     ): DocumentImportResult {
         val rawUri = candidate.uriString.trim()
         if (rawUri.isEmpty()) {
@@ -116,7 +120,8 @@ object BrulionDocumentScannerBridge {
             return DocumentImportResult.Rejected("unsupported_mime", "Unsupported MIME type '$mime'.")
         }
 
-        if (candidate.sizeBytes <= 0L) {
+        val isAllowedUnknownSize = allowUnknownSize && candidate.sizeBytes == UNKNOWN_SIZE_BYTES
+        if (!isAllowedUnknownSize && candidate.sizeBytes <= 0L) {
             return DocumentImportResult.Rejected("invalid_size", "Document size must be greater than 0 bytes.")
         }
         if (candidate.sizeBytes > maxBytes) {
