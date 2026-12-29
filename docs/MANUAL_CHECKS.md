@@ -352,3 +352,10 @@ third-party accounts. Delete an entry once verified by hand.
   via `BRULION_XCFRAMEWORK_PATH` in Xcode, and verify live macOS/iOS VoiceOver speech announcements
   (EN/PL/DE with zero PIN/passphrase echo), Polish dead-key/IME composition during saves, and
   interactive Xcode XCUITest flows.
+* **Android Kotlin / Jetpack Compose native shell — physical TalkBack/IME QA & F-Droid cutover sign-off** (PR #1227)
+  — run `.github/workflows/native-android-e2e.yml` (`e2e-native-android` / `workflow_dispatch`) on
+  the `arm64-v8a` emulator and verify on a physical `arm64-v8a` Android device: live TalkBack speech
+  announcements (EN/PL/DE, zero PIN/passphrase echo), Gboard Polish diacritics (`ąćęłńóśźż`)
+  composition, hardware Back gesture, recents-screen hiding (`FLAG_SECURE`), `AlarmManager`/Glance
+  widget delivery, and owner sign-off before switching `packaging/fdroid/io.github.januszbit.brulion.yml`
+  from Tauri v2 (noting Blood `v0.0.24` builds `arm64-v8a` only).
