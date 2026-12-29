@@ -8642,6 +8642,12 @@ fn answer_model_in_vm<R: Runtime>(
 
 /// Evaluates an ad-hoc Luau snippet synchronously on the VM worker thread (used by `ipc_server`).
 impl ExtensionsVmRuntime {
+    #[cfg(any(
+        all(unix, not(any(target_os = "android", target_os = "ios"))),
+        windows,
+        test,
+        feature = "e2e"
+    ))]
     pub(crate) fn eval_console_with_actions_blocking(
         &self,
         notebook: Option<&VmNotebook>,
