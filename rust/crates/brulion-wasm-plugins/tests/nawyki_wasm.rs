@@ -451,7 +451,10 @@ fn manifest_metadata_and_localization() {
         .filter(|c| !c.palette)
         .map(|c| c.name.as_str())
         .collect();
-    assert_eq!(hidden_pl, vec!["list", "schedule", "set"]);
+    assert_eq!(
+        hidden_pl,
+        vec!["delete", "list", "schedule", "set", "update"]
+    );
 
     let views_pl = h_pl.engine.views();
     assert_eq!(views_pl.len(), 2);
@@ -2915,4 +2918,766 @@ fn large_notebook_caching_and_fuel() {
     assert_ne!(view3, view1);
     let listed_after = h.list(&last.to_string(), 30);
     assert_eq!(habit_in(&listed_after, "Czytanie").get("done").to_i64(), 11);
+}
+
+// ---- Wave A: Non-interactive `add`, `update`, `delete`, and docs/SYNTAX.md parity -------------
+
+#[test]
+fn add_command_non_interactive_structured_params_and_dedup() {
+    // 1. Free-text Polish habit with goal, unit, icon, tag, start, explicit page & section.
+    let initial = "# Moja rutyna\n\n## Poranek\n- Kawa\n\n## Wieczór\n- Sen\n";
+    let h = open(&[("Zdrowie/Rutyna.md", initial)]);
+
+    let res = h.command(
+        "add",
+        params([
+            ("name", vtext("Żółw ąćęłńóśźż")),
+            ("schedule", vtext("pn, śr, pt")),
+            ("goal", Variant::Double(2.5)),
+            ("unit", vtext("L")),
+            ("icon", vtext("💧")),
+            ("tag", vtext("zdrowie")),
+            ("start", vtext("2026-10-05")),
+            ("page", vtext("Zdrowie/Rutyna")),
+            ("section", vtext("Poranek")),
+        ]),
+    );
+    assert!(res.get("ok").to_bool(), "add failed: {res:?}");
+    assert!(res.get("created").to_bool(), "{res:?}");
+    assert_eq!(text(&res, "page"), "Zdrowie/Rutyna");
+    assert_eq!(text(&res, "path"), "Zdrowie/Rutyna.md");
+    let habit = res.get("habit");
+    assert!(
+        !text(&habit, "id").is_empty(),
+        "habit id missing: {habit:?}"
+    );
+    assert_eq!(text(&habit, "name"), "Żółw ąćęłńóśźż");
+    assert_eq!(text(&habit, "schedule"), "pn, śr, pt");
+    assert_eq!(text(&habit, "unit"), "L");
+    assert_eq!(text(&habit, "icon"), "💧");
+    assert!(approx(habit.get("goal").to_f64(), 2.5));
+
+    let disk = h.on_disk("Zdrowie/Rutyna.md");
+    let morning_idx = disk.find("## Poranek").expect("Poranek heading kept");
+    let habit_idx = disk
+        .find("- Żółw ąćęłńóśźż #zdrowie")
+        .expect("habit inserted");
+    let evening_idx = disk.find("## Wieczór").expect("Wieczór heading kept");
+    assert!(
+        morning_idx < habit_idx && habit_idx < evening_idx,
+        "habit should land inside ## Poranek section:\n{disk}"
+    );
+    assert!(disk.contains("  habit:: pn, śr, pt\n"), "{disk}");
+    assert!(disk.contains("  start:: 2026-10-05\n"), "{disk}");
+    assert!(disk.contains("  goal:: 2.5\n"), "{disk}");
+    assert!(disk.contains("  unit:: L\n"), "{disk}");
+    assert!(disk.contains("  icon:: 💧\n"), "{disk}");
+    assert!(disk.contains("- Kawa\n"), "{disk}");
+    assert!(disk.contains("- Sen\n"), "{disk}");
+
+    // 2. Deduplication: case-insensitive duplicate & canonical/shown-name duplicate must fail
+    // without appending a second definition.
+    let dup_exact = h.command(
+        "add",
+        params([
+            ("name", vtext("ŻÓŁW ĄĆĘŁŃÓŚŹŻ")),
+            ("tag", vtext("zdrowie")),
+            ("schedule", vtext("codziennie")),
+        ]),
+    );
+    assert!(!dup_exact.get("ok").to_bool(), "{dup_exact:?}");
+    assert!(!dup_exact.get("created").to_bool(), "{dup_exact:?}");
+    assert_eq!(text(&dup_exact, "error"), "duplicate_habit");
+    assert_eq!(h.on_disk("Zdrowie/Rutyna.md"), disk);
+
+    // Shown-name duplicate: sole habit `Żółw ąćęłńóśźż #zdrowie` is shown as `Żółw ąćęłńóśźż`, so
+    // adding untagged `Żółw ąćęłńóśźż` must NOT append a duplicate definition.
+    let dup_shown = h.command(
+        "add",
+        params([
+            ("name", vtext("Żółw ąćęłńóśźż")),
+            ("schedule", vtext("codziennie")),
+        ]),
+    );
+    assert!(!dup_shown.get("ok").to_bool(), "{dup_shown:?}");
+    assert_eq!(text(&dup_shown, "error"), "duplicate_habit");
+    assert_eq!(h.on_disk("Zdrowie/Rutyna.md"), disk);
+
+    // 3. Tag-distinct habit with a different tag IS allowed!
+    let distinct = h.command(
+        "add",
+        params([
+            ("name", vtext("Żółw ąćęłńóśźż")),
+            ("tag", vtext("wieczór")),
+            ("scheduleKind", vtext("timesPerWeek")),
+            ("targetPerWeek", Variant::Int(3)),
+            ("page", vtext("Zdrowie/Rutyna")),
+        ]),
+    );
+    assert!(distinct.get("ok").to_bool(), "{distinct:?}");
+    assert!(distinct.get("created").to_bool(), "{distinct:?}");
+    assert_eq!(
+        text(&distinct.get("habit"), "schedule"),
+        "3 razy w tygodniu"
+    );
+
+    // 4. Structured HabitsCreateParams in English (`language: "en"`) on a fresh notebook.
+    let h_en = open(&[]);
+    let res_en = h_en.command(
+        "add",
+        params([
+            ("name", vtext("Deep Reading")),
+            ("scheduleKind", vtext("weekdays")),
+            (
+                "weekdays",
+                Variant::List(vec![Variant::Int(1), Variant::Int(3), Variant::Int(5)]),
+            ),
+            ("kind", vtext("numeric")),
+            ("targetValue", Variant::Double(30.0)),
+            ("unit", vtext("pages")),
+            ("language", vtext("en")),
+        ]),
+    );
+    assert!(res_en.get("ok").to_bool(), "{res_en:?}");
+    assert_eq!(text(&res_en, "path"), "Habits.md");
+    let en_disk = h_en.on_disk("Habits.md");
+    assert!(en_disk.contains("- Deep Reading\n"), "{en_disk}");
+    assert!(en_disk.contains("  habit:: Mon, Wed, Fri\n"), "{en_disk}");
+    assert!(en_disk.contains("  goal:: 30\n"), "{en_disk}");
+    assert!(en_disk.contains("  unit:: pages\n"), "{en_disk}");
+
+    // 5. Validation errors: empty name, malformed schedule, non-positive goal, encrypted page, read-only.
+    let bad_empty = h.command("add", params([("name", vtext("   "))]));
+    assert!(!bad_empty.get("ok").to_bool());
+    assert_eq!(text(&bad_empty, "error"), "bad_argument");
+
+    let bad_sched = h.command(
+        "add",
+        params([
+            ("name", vtext("Spacer")),
+            ("schedule", vtext("co drugi wtorek")),
+        ]),
+    );
+    assert!(!bad_sched.get("ok").to_bool());
+    assert_eq!(text(&bad_sched, "error"), "invalid_schedule");
+
+    let bad_goal = h.command(
+        "add",
+        params([("name", vtext("Spacer")), ("goal", Variant::Double(-5.0))]),
+    );
+    assert!(!bad_goal.get("ok").to_bool());
+    assert_eq!(text(&bad_goal, "error"), "bad_argument");
+
+    let enc = h.command(
+        "add",
+        params([
+            ("name", vtext("Tajny nawyk")),
+            ("page", vtext("Sekret.mdenc")),
+        ]),
+    );
+    assert!(!enc.get("ok").to_bool());
+    assert_eq!(text(&enc, "error"), "encrypted");
+    assert_eq!(h.on_disk("Sekret.mdenc"), "<missing>");
+
+    let h_ro = open_with(
+        &[("Nawyki.md", "- Medytacja\n  habit:: codziennie\n")],
+        &Opts {
+            write_permission: false,
+            ..Opts::default()
+        },
+    );
+    let ro_res = h_ro.command(
+        "add",
+        params([("name", vtext("Joga")), ("schedule", vtext("codziennie"))]),
+    );
+    assert!(!ro_res.get("ok").to_bool());
+    assert_eq!(text(&ro_res, "error"), "read_only");
+    assert_eq!(
+        h_ro.on_disk("Nawyki.md"),
+        "- Medytacja\n  habit:: codziennie\n"
+    );
+}
+
+#[test]
+fn update_command_rename_schedule_goal_pause_archive_and_errors() {
+    let page = "\
+---
+tags: [rutyna]
+owner: Jan
+---
+<!-- komentarz początkowy -->
+- Medytacja ^med-1
+  nawyk:: codziennie
+  start:: 2026-10-01
+- Leki #rano
+  habit:: codziennie
+- Leki #wieczór
+  habit:: codziennie
+%% komentarz końcowy %%
+";
+    let journal = "- [x] Medytacja #nawyk ✅ 2026-11-02\n- [x] Leki #rano #nawyk ✅ 2026-11-02\n";
+    let h = open(&[("Nawyki.md", page), ("journals/2026-11-02.md", journal)]);
+
+    // 1. Rename Medytacja with Polish diacritics, change schedule (preserving `nawyk::`), set goal/unit/icon.
+    let listed = h.list7("2026-11-03");
+    let med_id = text(&habit_in(&listed, "Medytacja"), "id");
+    assert!(!med_id.is_empty(), "list must expose habit id: {listed:?}");
+
+    let u1 = h.command(
+        "update",
+        params([
+            ("habitId", vtext(&med_id)),
+            ("name", vtext("Medytacja źródłowa ąćęłńóśźż")),
+            ("schedule", vtext("3 razy w tygodniu")),
+            ("goal", Variant::Double(15.0)),
+            ("unit", vtext("min")),
+            ("icon", vtext("🧘")),
+        ]),
+    );
+    assert!(u1.get("ok").to_bool(), "update failed: {u1:?}");
+    assert!(u1.get("updated").to_bool());
+    assert!(u1.get("changed").to_bool());
+    assert_eq!(
+        text(&u1.get("habit"), "name"),
+        "Medytacja źródłowa ąćęłńóśźż"
+    );
+    assert_eq!(text(&u1.get("habit"), "schedule"), "3 razy w tygodniu");
+
+    let disk1 = h.on_disk("Nawyki.md");
+    // Surrounding frontmatter, comments, block id, `nawyk::` key, and other habits preserved intact!
+    assert!(
+        disk1.starts_with("---\ntags: [rutyna]\nowner: Jan\n---\n<!-- komentarz początkowy -->\n"),
+        "{disk1}"
+    );
+    assert!(
+        disk1.contains("- Medytacja źródłowa ąćęłńóśźż ^med-1\n  nawyk:: 3 razy w tygodniu\n  start:: 2026-10-01\n"),
+        "{disk1}"
+    );
+    assert!(disk1.contains("  goal:: 15\n"), "{disk1}");
+    assert!(disk1.contains("  unit:: min\n"), "{disk1}");
+    assert!(disk1.contains("  icon:: 🧘\n"), "{disk1}");
+    assert!(
+        disk1.contains("- Leki #rano\n  habit:: codziennie\n"),
+        "{disk1}"
+    );
+    assert!(
+        disk1.contains("- Leki #wieczór\n  habit:: codziennie\n"),
+        "{disk1}"
+    );
+    assert!(disk1.ends_with("%% komentarz końcowy %%\n"), "{disk1}");
+    // Existing journal check history untouched!
+    assert_eq!(h.on_disk("journals/2026-11-02.md"), journal);
+
+    // 2. Tag-distinct disambiguation: ambiguous without tag/id -> error; with `tag` -> updates only that one.
+    let ambig = h.command(
+        "update",
+        params([("name", vtext("Leki")), ("schedule", vtext("pn, śr, pt"))]),
+    );
+    assert!(!ambig.get("ok").to_bool(), "{ambig:?}");
+    assert_eq!(text(&ambig, "error"), "ambiguous_habit");
+
+    let u_tag = h.command(
+        "update",
+        params([
+            ("name", vtext("Leki")),
+            ("tag", vtext("wieczór")),
+            ("scheduleKind", vtext("weekdays")),
+            (
+                "weekdays",
+                Variant::List(vec![Variant::Int(1), Variant::Int(3), Variant::Int(5)]),
+            ),
+        ]),
+    );
+    assert!(u_tag.get("ok").to_bool(), "{u_tag:?}");
+    let disk2 = h.on_disk("Nawyki.md");
+    assert!(
+        disk2.contains("- Leki #rano\n  habit:: codziennie\n"),
+        "{disk2}"
+    );
+    assert!(
+        disk2.contains("- Leki #wieczór\n  habit:: pn, śr, pt\n"),
+        "{disk2}"
+    );
+
+    // 3. Collision check: changing Leki #rano's tag to wieczór collides with active Leki #wieczór!
+    let collide = h.command(
+        "update",
+        params([("name", vtext("Leki #rano")), ("newTag", vtext("wieczór"))]),
+    );
+    assert!(!collide.get("ok").to_bool(), "{collide:?}");
+    assert_eq!(text(&collide, "error"), "duplicate_habit");
+    assert_eq!(h.on_disk("Nawyki.md"), disk2);
+
+    // 4. Custom & N×/month schedules + clearing goal via `kind: "boolean"`.
+    let u_month = h.command(
+        "update",
+        params([
+            ("name", vtext("Medytacja źródłowa ąćęłńóśźż")),
+            ("scheduleKind", vtext("timesPerPeriod")),
+            ("schedulePeriod", vtext("month")),
+            ("scheduleTimes", Variant::Int(4)),
+            ("kind", vtext("boolean")),
+        ]),
+    );
+    assert!(u_month.get("ok").to_bool(), "{u_month:?}");
+    let disk3 = h.on_disk("Nawyki.md");
+    assert!(disk3.contains("  nawyk:: 4 razy w miesiącu\n"), "{disk3}");
+    assert!(!disk3.contains("goal::"), "{disk3}");
+    assert!(!disk3.contains("unit::"), "{disk3}");
+
+    // 5. Pause & resume.
+    let u_pause = h.command(
+        "update",
+        params([
+            ("name", vtext("Leki #rano")),
+            ("paused", Variant::Bool(true)),
+        ]),
+    );
+    assert!(u_pause.get("ok").to_bool(), "{u_pause:?}");
+    assert!(u_pause.get("habit").get("paused").to_bool());
+    let list_paused = h.list7("2026-11-03");
+    let leki_rano = habit_in(&list_paused, "Leki #rano");
+    assert!(leki_rano.get("paused").to_bool());
+    assert!(!leki_rano.get("today").get("due").to_bool());
+
+    let u_resume = h.command(
+        "update",
+        params([
+            ("name", vtext("Leki #rano")),
+            ("paused", Variant::Bool(false)),
+        ]),
+    );
+    assert!(u_resume.get("ok").to_bool(), "{u_resume:?}");
+    assert!(!u_resume.get("habit").get("paused").to_bool());
+    assert!(!h.on_disk("Nawyki.md").contains("paused::"));
+
+    // 6. Archive & unarchive.
+    let u_arch = h.command(
+        "update",
+        params([
+            ("name", vtext("Leki #wieczór")),
+            ("archived", Variant::Bool(true)),
+        ]),
+    );
+    assert!(u_arch.get("ok").to_bool(), "{u_arch:?}");
+    assert!(u_arch.get("habit").get("archived").to_bool());
+    let list_after_arch = h.list7("2026-11-03");
+    assert_eq!(list_after_arch.get("habits").to_list().len(), 2);
+    let list_with_arch = h.command(
+        "list",
+        params([
+            ("date", vtext("2026-11-03")),
+            ("days", Variant::Int(7)),
+            ("includeArchived", Variant::Bool(true)),
+        ]),
+    );
+    assert_eq!(list_with_arch.get("habits").to_list().len(), 3);
+
+    let u_unarch = h.command(
+        "update",
+        params([
+            ("name", vtext("Leki #wieczór")),
+            ("archived", Variant::Bool(false)),
+        ]),
+    );
+    assert!(u_unarch.get("ok").to_bool(), "{u_unarch:?}");
+    assert!(!u_unarch.get("habit").get("archived").to_bool());
+    assert_eq!(h.list7("2026-11-03").get("habits").to_list().len(), 3);
+
+    // 7. Page habit in YAML frontmatter: schedule updates cleanly, rename is explicitly refused.
+    let h_page = open(&[(
+        "Rozciąganie.md",
+        "---\ntags: [ciało]\nhabit: codziennie\nstart: 2026-10-01\n---\nNotatka o rozciąganiu.\n",
+    )]);
+    let up_page = h_page.command(
+        "update",
+        params([
+            ("name", vtext("Rozciąganie")),
+            ("schedule", vtext("co 2 dni")),
+        ]),
+    );
+    assert!(up_page.get("ok").to_bool(), "{up_page:?}");
+    assert_eq!(
+        h_page.on_disk("Rozciąganie.md"),
+        "---\ntags: [ciało]\nhabit: co 2 dni\nstart: 2026-10-01\n---\nNotatka o rozciąganiu.\n"
+    );
+    let rename_page = h_page.command(
+        "update",
+        params([
+            ("name", vtext("Rozciąganie")),
+            ("newName", vtext("Inna nazwa")),
+        ]),
+    );
+    assert!(!rename_page.get("ok").to_bool());
+    assert_eq!(text(&rename_page, "error"), "page_habit_rename_unsupported");
+
+    // 8. Missing habit & read-only errors.
+    let missing = h.command(
+        "update",
+        params([
+            ("name", vtext("Nieistniejący")),
+            ("schedule", vtext("codziennie")),
+        ]),
+    );
+    assert!(!missing.get("ok").to_bool());
+    assert_eq!(text(&missing, "error"), "habit_not_found");
+
+    let h_ro = open_with(
+        &[("Nawyki.md", "- Medytacja\n  habit:: codziennie\n")],
+        &Opts {
+            write_permission: false,
+            ..Opts::default()
+        },
+    );
+    let ro_up = h_ro.command(
+        "update",
+        params([
+            ("name", vtext("Medytacja")),
+            ("schedule", vtext("pn, śr, pt")),
+        ]),
+    );
+    assert!(!ro_up.get("ok").to_bool());
+    assert_eq!(text(&ro_up, "error"), "read_only");
+}
+
+#[test]
+fn delete_command_removes_or_archives_without_corrupting_surrounding_markdown() {
+    let page = "\
+---
+tags: [plan]
+---
+<!-- nie ruszać -->
+- Rutyna poranna
+  - Medytacja
+    habit:: codziennie
+    start:: 2026-10-01
+    goal:: 10
+    unit:: min
+  - Rozciąganie
+    habit:: pn, śr, pt
+- Czytanie
+  habit:: 3 razy w tygodniu
+  - Książka: Lalka
+- Leki #rano
+  habit:: codziennie
+- Leki #wieczór
+  habit:: codziennie
+";
+    let h = open(&[("Nawyki.md", page)]);
+
+    // 1. Delete nested habit `Medytacja` -> parent `- Rutyna poranna` and sibling `- Rozciąganie` stay intact.
+    let d1 = h.command("delete", params([("name", vtext("Medytacja"))]));
+    assert!(d1.get("ok").to_bool(), "{d1:?}");
+    assert!(d1.get("deleted").to_bool());
+    assert!(!d1.get("archived").to_bool());
+    assert_eq!(text(&d1, "path"), "Nawyki.md");
+    let disk1 = h.on_disk("Nawyki.md");
+    assert!(!disk1.contains("Medytacja"), "{disk1}");
+    assert!(!disk1.contains("goal:: 10"), "{disk1}");
+    assert!(
+        disk1.contains("---\ntags: [plan]\n---\n<!-- nie ruszać -->\n- Rutyna poranna\n  - Rozciąganie\n    habit:: pn, śr, pt\n"),
+        "{disk1}"
+    );
+
+    // 2. Delete habit `Czytanie` that owns a nested child list `- Książka: Lalka` ->
+    // strips `habit::` cleanly so nested list is NOT lost, while `Czytanie` is no longer a habit!
+    let d2 = h.command("delete", params([("name", vtext("Czytanie"))]));
+    assert!(d2.get("ok").to_bool(), "{d2:?}");
+    assert!(d2.get("deleted").to_bool());
+    let disk2 = h.on_disk("Nawyki.md");
+    assert!(
+        disk2.contains("- Czytanie\n  - Książka: Lalka\n"),
+        "{disk2}"
+    );
+    assert!(!disk2.contains("3 razy w tygodniu"), "{disk2}");
+    assert!(habit_in(&h.list7("2026-11-03"), "Czytanie").is_null());
+
+    // 3. Archive mode (`archive: true`) on tag-distinct `Leki #rano` via `name` + `tag`.
+    let ambig = h.command("delete", params([("name", vtext("Leki"))]));
+    assert!(!ambig.get("ok").to_bool());
+    assert_eq!(text(&ambig, "error"), "ambiguous_habit");
+
+    let d_arch = h.command(
+        "delete",
+        params([
+            ("name", vtext("Leki")),
+            ("tag", vtext("rano")),
+            ("archive", Variant::Bool(true)),
+        ]),
+    );
+    assert!(d_arch.get("ok").to_bool(), "{d_arch:?}");
+    assert!(d_arch.get("deleted").to_bool());
+    assert!(d_arch.get("archived").to_bool());
+    let disk3 = h.on_disk("Nawyki.md");
+    assert!(
+        disk3.contains("- Leki #rano\n  habit:: codziennie\n  archived:: true\n"),
+        "{disk3}"
+    );
+    assert_eq!(h.list7("2026-11-03").get("habits").to_list().len(), 2);
+
+    // 4. Deleting a page habit removes ONLY its `habit:` frontmatter line, keeping prose & other props.
+    let h_page = open(&[(
+        "Pływanie.md",
+        "---\ntags: [sport]\nhabit: 2 razy w tygodniu\n---\nBasen olimpijski.\n",
+    )]);
+    let d_page = h_page.command("delete", params([("name", vtext("Pływanie"))]));
+    assert!(d_page.get("ok").to_bool(), "{d_page:?}");
+    assert!(d_page.get("deleted").to_bool());
+    assert_eq!(
+        h_page.on_disk("Pływanie.md"),
+        "---\ntags: [sport]\n---\nBasen olimpijski.\n"
+    );
+    assert!(
+        h_page
+            .list7("2026-11-03")
+            .get("habits")
+            .to_list()
+            .is_empty()
+    );
+
+    // 5. Not found & read-only errors.
+    let missing = h.command("delete", params([("name", vtext("Brak"))]));
+    assert!(!missing.get("ok").to_bool());
+    assert!(!missing.get("deleted").to_bool());
+    assert_eq!(text(&missing, "error"), "habit_not_found");
+
+    let h_ro = open_with(
+        &[("Nawyki.md", "- Medytacja\n  habit:: codziennie\n")],
+        &Opts {
+            write_permission: false,
+            ..Opts::default()
+        },
+    );
+    let ro_del = h_ro.command("delete", params([("name", vtext("Medytacja"))]));
+    assert!(!ro_del.get("ok").to_bool());
+    assert_eq!(text(&ro_del, "error"), "read_only");
+    assert_eq!(
+        h_ro.on_disk("Nawyki.md"),
+        "- Medytacja\n  habit:: codziennie\n"
+    );
+}
+
+/// Comprehensive `docs/SYNTAX.md` "Habits" Polish & English parity table: every definition form,
+/// schedule class, check form, tag-distinct rule, and full CRUD + 5M fuel check on 1,000 checks.
+#[test]
+fn syntax_md_habits_polish_and_english_parity_table() {
+    struct Case {
+        label: &'static str,
+        lang: &'static str,
+        files: Vec<(&'static str, &'static str)>,
+        habit_name: &'static str,
+        valid: bool,
+        expected_streak: i64,
+        expected_done: i64,
+        expected_today_mark: &'static str,
+    }
+
+    let cases = vec![
+        Case {
+            label: "PL block habit:: codziennie + [x]/[-]/[ ] checks",
+            lang: "pl",
+            files: vec![
+                (
+                    "Nawyki.md",
+                    "- Medytacja\n  habit:: codziennie\n  start:: 2026-11-01\n",
+                ),
+                ("journals/2026-11-01.md", "- [x] Medytacja #nawyk\n"),
+                ("journals/2026-11-02.md", "- [-] Medytacja #nawyk\n"),
+                (
+                    "journals/2026-11-03.md",
+                    "- [x] Medytacja #nawyk ✅ 2026-11-03\n",
+                ),
+            ],
+            habit_name: "Medytacja",
+            valid: true,
+            expected_streak: 2,
+            expected_done: 2,
+            expected_today_mark: "done",
+        },
+        Case {
+            label: "PL block nawyk:: pn, śr, pt + Polish diacritics",
+            lang: "pl",
+            files: vec![
+                (
+                    "Nawyki.md",
+                    "- Żółw ąćęłńóśźż\n  nawyk:: pn, śr, pt\n  od:: [[2026-10-30]]\n",
+                ),
+                ("journals/2026-10-30.md", "- [x] Żółw ąćęłńóśźż #nawyk\n"),
+                ("journals/2026-11-02.md", "- [x] Żółw ąćęłńóśźż #nawyk\n"),
+            ],
+            habit_name: "Żółw ąćęłńóśźż",
+            valid: true,
+            expected_streak: 2,
+            expected_done: 2,
+            expected_today_mark: "",
+        },
+        Case {
+            label: "EN block habit:: every day + Logseq DONE/CANCELLED",
+            lang: "en",
+            files: vec![
+                (
+                    "Habits.md",
+                    "- Reading\n  habit:: every day\n  start:: 2026-11-01\n",
+                ),
+                ("journals/2026-11-01.md", "- DONE Reading #habit\n"),
+                ("journals/2026-11-02.md", "- CANCELLED Reading #habit\n"),
+                ("journals/2026-11-03.md", "- DONE Reading #habit\n"),
+            ],
+            habit_name: "Reading",
+            valid: true,
+            expected_streak: 2,
+            expected_done: 2,
+            expected_today_mark: "done",
+        },
+        Case {
+            label: "EN YAML frontmatter page habit + wikilink check",
+            lang: "en",
+            files: vec![
+                (
+                    "Stretching.md",
+                    "---\nhabit: every 2 days\nstart: 2026-11-01\n---\nBody.\n",
+                ),
+                ("journals/2026-11-01.md", "- [x] [[Stretching]] #habit\n"),
+                ("journals/2026-11-03.md", "- [x] [[Stretching]] #habit\n"),
+            ],
+            habit_name: "Stretching",
+            valid: true,
+            expected_streak: 2,
+            expected_done: 2,
+            expected_today_mark: "done",
+        },
+        Case {
+            label: "PL leading page property nawyk:: 3 razy w tygodniu",
+            lang: "pl",
+            files: vec![
+                (
+                    "Bieganie.md",
+                    "nawyk:: 3 razy w tygodniu\nod:: 2026-10-26\n\nOpis.\n",
+                ),
+                ("journals/2026-10-26.md", "- [x] [[Bieganie]] #nawyk\n"),
+                ("journals/2026-10-28.md", "- [x] [[Bieganie]] #nawyk\n"),
+                ("journals/2026-10-30.md", "- [x] [[Bieganie]] #nawyk\n"),
+            ],
+            habit_name: "Bieganie",
+            valid: true,
+            expected_streak: 1,
+            expected_done: 3,
+            expected_today_mark: "",
+        },
+        Case {
+            label: "EN tag-distinct habits Pills #morning vs Pills #evening",
+            lang: "en",
+            files: vec![
+                (
+                    "Habits.md",
+                    "- Pills #morning\n  habit:: daily\n- Pills #evening\n  habit:: daily\n",
+                ),
+                ("journals/2026-11-02.md", "- [x] Pills #morning #habit\n"),
+                (
+                    "journals/2026-11-03.md",
+                    "- [x] Pills #morning #habit\n- [ ] Pills #evening #habit\n",
+                ),
+            ],
+            habit_name: "Pills #morning",
+            valid: true,
+            expected_streak: 2,
+            expected_done: 2,
+            expected_today_mark: "done",
+        },
+        Case {
+            label: "PL malformed schedule co drugi wtorek -> invalid",
+            lang: "pl",
+            files: vec![("Nawyki.md", "- Zły\n  habit:: co drugi wtorek\n")],
+            habit_name: "Zły",
+            valid: false,
+            expected_streak: 0,
+            expected_done: 0,
+            expected_today_mark: "",
+        },
+        Case {
+            label: "EN malformed schedule every month on the 2nd Tuesday -> invalid",
+            lang: "en",
+            files: vec![(
+                "Habits.md",
+                "- Bad\n  habit:: every month on the 2nd Tuesday\n",
+            )],
+            habit_name: "Bad",
+            valid: false,
+            expected_streak: 0,
+            expected_done: 0,
+            expected_today_mark: "",
+        },
+    ];
+
+    for c in cases {
+        let opts = Opts {
+            language: c.lang,
+            ui_language: c.lang,
+            ..Opts::default()
+        };
+        let h = open_with(&c.files, &opts);
+        let listed = h.list7("2026-11-03");
+        let item = habit_in(&listed, c.habit_name);
+        assert!(!item.is_null(), "{}: missing {}", c.label, c.habit_name);
+        assert_eq!(item.get("valid").to_bool(), c.valid, "{}", c.label);
+        if c.valid {
+            assert_eq!(
+                item.get("streak").get("current").to_i64(),
+                c.expected_streak,
+                "{}",
+                c.label
+            );
+            assert_eq!(item.get("done").to_i64(), c.expected_done, "{}", c.label);
+            assert_eq!(
+                item.get("today").get("mark").to_qstring(),
+                c.expected_today_mark,
+                "{}",
+                c.label
+            );
+        } else {
+            assert_eq!(
+                text(&item, "problem"),
+                "schedule_not_understood",
+                "{}",
+                c.label
+            );
+        }
+    }
+
+    // Fuel budget check: add / update / delete must all run well within 5M fuel even on a
+    // 1,000-check history (never scanning all historical marks just to mutate a definition).
+    let today = date(2026, 12, 31);
+    let files = daily_habits(1, 1_000, today);
+    let h = open_on(&files, today);
+    h.engine.set_limits(WasmLimits {
+        fuel: 5_000_000,
+        ..WasmLimits::default()
+    });
+    let added = h.command(
+        "add",
+        params([
+            ("name", vtext("Nowy nawyk")),
+            ("schedule", vtext("codziennie")),
+        ]),
+    );
+    assert!(added.get("ok").to_bool(), "add exceeded 5M fuel? {added:?}");
+
+    let updated = h.command(
+        "update",
+        params([
+            ("name", vtext("Nowy nawyk")),
+            ("newName", vtext("Zmieniony nawyk")),
+            ("schedule", vtext("pn, śr, pt")),
+        ]),
+    );
+    assert!(
+        updated.get("ok").to_bool(),
+        "update exceeded 5M fuel? {updated:?}"
+    );
+
+    let deleted = h.command("delete", params([("name", vtext("Zmieniony nawyk"))]));
+    assert!(
+        deleted.get("ok").to_bool(),
+        "delete exceeded 5M fuel? {deleted:?}"
+    );
 }

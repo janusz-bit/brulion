@@ -24,6 +24,13 @@ const WRITTEN_EN: WrittenStrings = WrittenStrings {
     every_day: "every day",
 };
 
+const WRITTEN_DE: WrittenStrings = WrittenStrings {
+    tag: "habit",
+    page: "Habits",
+    list_page: "Habit list",
+    every_day: "täglich",
+};
+
 #[derive(Debug, Clone, Copy)]
 pub struct UnitForms {
     pub days: &'static [&'static str],
@@ -92,6 +99,11 @@ pub struct UiStrings {
     pub all_done: &'static str,
     pub state_words: &'static str,
     pub no_such_habit: &'static str,
+    pub ambiguous_habit: &'static str,
+    pub encrypted_note: &'static str,
+    pub read_only_note: &'static str,
+    pub page_habit_rename_unsupported: &'static str,
+    pub unsupported_frontmatter: &'static str,
     pub bad_name: &'static str,
     pub bad_date: &'static str,
     pub macro_streak: &'static str,
@@ -162,6 +174,11 @@ const UI_PL: UiStrings = UiStrings {
     all_done: "Wszystkie nawyki na dziś zrobione",
     state_words: "Stan to zrobione, pominięte albo brak (też: done, skipped, open; erledigt, übersprungen, offen)",
     no_such_habit: "Nie ma nawyku „%s”",
+    ambiguous_habit: "Kilka nawyków pasuje do „%s” — podaj identyfikator lub tag",
+    encrypted_note: "Zaszyfrowanej notatki nie można zmienić: %s",
+    read_only_note: "Brak uprawnień do zapisu notatki",
+    page_habit_rename_unsupported: "Nie można zmienić nazwy nawyku zdefiniowanego jako strona",
+    unsupported_frontmatter: "Nie można bezpiecznie zmienić właściwości w nagłówku YAML tej strony",
     bad_name: "Tej nazwy nie da się zapisać jako odhaczenia",
     bad_date: "Niepoprawna data: %s",
     macro_streak: "Seria nawyku, najdłuższa i wykonanie",
@@ -232,6 +249,11 @@ const UI_EN: UiStrings = UiStrings {
     all_done: "Every habit is done for today",
     state_words: "The state is done, skipped or open (also: zrobione, pominięte, brak; erledigt, übersprungen, offen)",
     no_such_habit: "No habit named %s",
+    ambiguous_habit: "Multiple habits match “%s” — specify id or tag",
+    encrypted_note: "Cannot modify an encrypted note: %s",
+    read_only_note: "Write permission is required to modify notes",
+    page_habit_rename_unsupported: "Cannot rename a habit defined as a page",
+    unsupported_frontmatter: "Cannot safely edit this page's YAML frontmatter habit property",
     bad_name: "The habit's name cannot be written as a check",
     bad_date: "Not a date: %s",
     macro_streak: "A habit's streak, its longest and how often it was done",
@@ -302,6 +324,11 @@ const UI_DE: UiStrings = UiStrings {
     all_done: "Alle Gewohnheiten sind für heute erledigt",
     state_words: "Der Stand ist erledigt, übersprungen oder offen (auch: done, skipped, open; zrobione, pominięte, brak)",
     no_such_habit: "Keine Gewohnheit namens %s",
+    ambiguous_habit: "Mehrere Gewohnheiten passen zu „%s“ — bitte ID oder Tag angeben",
+    encrypted_note: "Verschlüsselte Notiz kann nicht geändert werden: %s",
+    read_only_note: "Schreibberechtigung zum Ändern von Notizen erforderlich",
+    page_habit_rename_unsupported: "Eine als Seite definierte Gewohnheit kann nicht umbenannt werden",
+    unsupported_frontmatter: "Die YAML-Frontmatter-Eigenschaft dieser Seite kann nicht sicher geändert werden",
     bad_name: "Der Name der Gewohnheit lässt sich nicht als Häkchen schreiben",
     bad_date: "Kein Datum: %s",
     macro_streak: "Die Serie einer Gewohnheit, ihre längste und wie oft sie erledigt wurde",
@@ -310,6 +337,15 @@ const UI_DE: UiStrings = UiStrings {
     macro_unknown: "keine Gewohnheit „%s“",
     panel_today: "Gewohnheiten des Tages",
 };
+
+/// Written into notes for a given language code (`"pl"`, `"de"`, or `"en"`).
+pub fn written_for(lang: &str) -> WrittenStrings {
+    match lang {
+        "pl" => WRITTEN_PL,
+        "de" => WRITTEN_DE,
+        _ => WRITTEN_EN,
+    }
+}
 
 /// Written into notes: the notebook's language (`brulion.lang`).
 pub fn written() -> WrittenStrings {

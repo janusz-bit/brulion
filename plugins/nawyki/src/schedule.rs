@@ -405,6 +405,22 @@ fn format_times(s: &Schedule, lang: &str) -> String {
     }
 }
 
+/// Short weekday name in `lang` (`"pl"` | `"de"` | `"en"`), matching `brulion-dates::names`.
+fn short_weekday_in(day: i64, lang: &str) -> &'static str {
+    const PL: [&str; 7] = ["pn", "wt", "śr", "czw", "pt", "sob", "nd"];
+    const DE: [&str; 7] = ["Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa.", "So."];
+    const EN: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    let table = match lang {
+        "pl" => &PL,
+        "de" => &DE,
+        _ => &EN,
+    };
+    table
+        .get((day - 1).clamp(0, 6) as usize)
+        .copied()
+        .unwrap_or("")
+}
+
 /// The schedule as words in `lang` (`"pl"` | `"de"` | `"en"`); `parse_schedule` reads them back.
 pub fn format_schedule_in(s: &Schedule, lang: &str) -> ApiResult<String> {
     match s.kind {
@@ -424,7 +440,7 @@ pub fn format_schedule_in(s: &Schedule, lang: &str) -> ApiResult<String> {
             if s.interval == 1 {
                 let mut names = Vec::with_capacity(s.weekdays.len());
                 for &d in &s.weekdays {
-                    names.push(brulion::weekday_name(d, Some("short"))?);
+                    names.push(short_weekday_in(d, lang));
                 }
                 return Ok(names.join(", "));
             }

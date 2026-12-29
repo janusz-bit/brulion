@@ -129,6 +129,8 @@ impl DayState {
 
 #[derive(Debug, Clone)]
 pub struct Habit {
+    /// Canonical FNV-1a 64 ID (`hab-<16 hex>`), matching `study.rs::habit_id`.
+    pub id: String,
     /// Displayed name (plain when unique by `key`, else full name with tags e.g. `Leki #rano`).
     pub name: String,
     /// Full name written into check lines (with tags intact, or page title for page habits).
@@ -140,6 +142,11 @@ pub struct Habit {
     pub schedule_text: String,
     pub schedule: Option<Schedule>,
     pub start: Option<i64>,
+    pub goal: Option<f64>,
+    pub unit: Option<String>,
+    pub icon: Option<String>,
+    pub paused: bool,
+    pub archived: bool,
     pub path: String,
     /// 0-based (0 for a page).
     pub line: i64,
@@ -150,7 +157,7 @@ pub struct Habit {
 
 impl Habit {
     pub fn valid(&self) -> bool {
-        self.schedule.is_some() && !self.key.is_empty() && !self.duplicate
+        self.schedule.is_some() && !self.key.is_empty() && !self.duplicate && !self.archived
     }
 }
 
@@ -453,6 +460,7 @@ mod tests {
 
     fn habit(name: &str, schedule: Option<Schedule>, start: Option<i64>) -> Habit {
         Habit {
+            id: format!("hab-{name}"),
             name: name.to_string(),
             write_name: name.to_string(),
             key: name.to_lowercase(),
@@ -460,6 +468,11 @@ mod tests {
             schedule_text: String::new(),
             schedule,
             start,
+            goal: None,
+            unit: None,
+            icon: None,
+            paused: false,
+            archived: false,
             path: "Nawyki.md".to_string(),
             line: 0,
             reference: name.to_string(),
