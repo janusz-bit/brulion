@@ -37,6 +37,13 @@ project, add a line here in the same commit.
 
 ## Chosen
 
+* **2026-12-29 — Desktop navigation rail stays always visible in Agents / Code mode.** Overriding
+  the UX benchmark round 3 "one navigation column" rule (`DESIGN.md`, `docs/REDESIGN.md`), on
+  desktop the left navigation rail (`Journal`, `Calendar`, `Tasks`, `Pages`, `Agents`,
+  `Settings`, etc.) remains permanently visible alongside the Agents thread sidebar whenever
+  Agents / Code mode is open (hidden only in explicit Focus mode `F8`). Applies to both the
+  shipped Tauri v2/`web/` desktop shell and the native desktop shells (`GTK4`, `SwiftUI`,
+  `WinUI 3`). Tracked in `TODO.md` ("Desktop navigation & Agents layout").
 * **2026-12-27 — Four platform-native UIs over an all-Blood unified backend engine (`blood/` +
   `libbrulion_blood` C11 ABI); `v0.58.0` ships only after 100% functional parity and green E2E.**
   The owner settled on four dedicated native platform toolkits replacing the WebView UI while
