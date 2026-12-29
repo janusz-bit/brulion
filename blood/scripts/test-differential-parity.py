@@ -428,7 +428,167 @@ def test_bases_cas_parity(rust_lib: ctypes.CDLL, blood_lib: ctypes.CDLL, tmp: pa
         assert_eq("bases.save deleted code", rg.error_code, bg.error_code)
         assert rg.error_code == "not_found"
         assert not (rv / "Zażółć.base").exists() and not (bv / "Zażółć.base").exists()
-        print("PASS [2/4]: bases.save onlyNew & FNV-1a64 CAS parity exact (Rust & Blood)")
+
+        # 6. bases.saveCells CAS compares expectedValue against unquoted YAML display value
+        #    (double-quoted, single-quoted, escaped quotes, apostrophe, plain, empty, bool,
+        #    number, and Polish diacritics).
+        fm_page = "Zadanie.md"
+        fm_note = (
+            "---\n"
+            'dq: "todo"\n'
+            "sq: 'żółć'\n"
+            'esc: "a \\"b\\""\n'
+            "apos: 'it''s ok'\n"
+            "plain: ąćęłńóśźż\n"
+            'empty_dq: ""\n'
+            "empty_sq: ''\n"
+            "empty_null: null\n"
+            "empty_tilde: ~\n"
+            "flag: true\n"
+            "flag_upper: FALSE\n"
+            "score: 42\n"
+            "weight: 3.50\n"
+            'code: "007"\n'
+            'flag_quoted: "true"\n'
+            "---\n"
+            "# Zadanie\n"
+        )
+        props_order = [
+            "dq",
+            "sq",
+            "esc",
+            "apos",
+            "plain",
+            "empty_dq",
+            "empty_sq",
+            "empty_null",
+            "empty_tilde",
+            "flag",
+            "flag_upper",
+            "score",
+            "weight",
+            "code",
+            "flag_quoted",
+        ]
+        props_yaml = "views:\n  - type: table\n    name: Props\n    order:\n" + "".join(
+            f"      - {k}\n" for k in props_order
+        )
+        rv2, bv2, rs2, bs2 = open_pair(
+            rust_lib,
+            blood_lib,
+            tmp,
+            "bases_savecells",
+            {fm_page: fm_note, "props.base": props_yaml},
+        )
+        try:
+            def eval_row_values(is_rust: bool) -> list[str]:
+                ev = (rs2 if is_rust else bs2).call("bases.evaluate", {"path": "props.base"})
+                assert ev.ok, f"bases.evaluate failed (rust={is_rust}): {ev}"
+                rows = ev.payload["result"]["rows"] if is_rust else ev.payload["rows"]
+                row = next(r for r in rows if r["path"] == fm_page)
+                return [c["text"] if is_rust else c["display"] for c in row["cells"]]
+
+            expected_initial = [
+                "todo",
+                "żółć",
+                'a "b"',
+                "it's ok",
+                "ąćęłńóśźż",
+                "",
+                "",
+                "",
+                "",
+                "true",
+                "false",
+                "42",
+                "3.5",
+                "007",
+                "true",
+            ]
+            assert_eq("bases.evaluate initial Rust vs expected", expected_initial, eval_row_values(True))
+            assert_eq("bases.evaluate initial Blood vs expected", expected_initial, eval_row_values(False))
+
+            def save_cell_pair(key: str, value: str, expected: str) -> tuple[bool, str, bool, str]:
+                r_res = rs2.call(
+                    "bases.saveCells",
+                    {
+                        "cells": [
+                            {
+                                "rowPageId": fm_page,
+                                "property": key,
+                                "value": value,
+                                "expectedValue": expected,
+                            }
+                        ]
+                    },
+                )
+                assert r_res.ok, f"Rust bases.saveCells envelope failed for {key}: {r_res}"
+                r_cell = r_res.payload["results"][0]
+                b_res = bs2.call(
+                    "bases.saveCells",
+                    {"pageId": fm_page, "key": key, "value": value, "expectedValue": expected},
+                )
+                return bool(r_cell["ok"]), str(r_cell.get("code") or ""), b_res.ok, b_res.error_code
+
+            # Raw quoted and genuinely stale expectedValue must both fail with conflict, leaving disk untouched.
+            for key, value, bad_expected in [
+                ("dq", "done", '"todo"'),
+                ("dq", "done", "in_progress"),
+                ("sq", "x", "'żółć'"),
+                ("plain", "x", "inne"),
+                ("score", "99", "1"),
+                ("flag", "false", "false"),
+            ]:
+                r_ok, r_code, b_ok, b_code = save_cell_pair(key, value, bad_expected)
+                assert_eq(f"bases.saveCells reject ok ({key}={bad_expected})", r_ok, b_ok)
+                assert_eq(f"bases.saveCells reject code ({key}={bad_expected})", r_code, b_code)
+                assert not r_ok and r_code == "conflict"
+                assert (rv2 / fm_page).read_text("utf-8") == fm_note
+                assert (bv2 / fm_page).read_text("utf-8") == fm_note
+
+            # Unquoted display values from bases.evaluate must succeed in both Rust and Blood.
+            updates = [
+                ("dq", "done", "todo"),
+                ("sq", "ąćęłńóśźż", "żółć"),
+                ("esc", "nowy", 'a "b"'),
+                ("apos", "fine", "it's ok"),
+                ("plain", "zażółć", "ąćęłńóśźż"),
+                ("empty_dq", "v1", ""),
+                ("empty_sq", "v2", ""),
+                ("empty_null", "v3", ""),
+                ("empty_tilde", "v4", ""),
+                ("flag", "false", "true"),
+                ("flag_upper", "true", "false"),
+                ("score", "43", "42"),
+                ("weight", "4", "3.5"),
+                ("code", "008", "007"),
+                ("flag_quoted", "false", "true"),
+            ]
+            for key, value, expected in updates:
+                r_ok, r_code, b_ok, b_code = save_cell_pair(key, value, expected)
+                assert_eq(f"bases.saveCells accept ok ({key})", r_ok, b_ok)
+                assert_eq(f"bases.saveCells accept code ({key})", r_code, b_code)
+                assert r_ok, f"bases.saveCells failed for {key}: rust=({r_ok},{r_code}) blood=({b_ok},{b_code})"
+
+            expected_after = [u[1] for u in updates]
+            assert_eq("bases.evaluate after saveCells Rust", expected_after, eval_row_values(True))
+            assert_eq("bases.evaluate after saveCells Blood", expected_after, eval_row_values(False))
+
+            # Subsequent stale update must conflict while matching Polish update succeeds.
+            r_ok, r_code, b_ok, b_code = save_cell_pair("dq", "reopen", "todo")
+            assert_eq("bases.saveCells post-update stale ok", r_ok, b_ok)
+            assert_eq("bases.saveCells post-update stale code", r_code, b_code)
+            assert not r_ok and r_code == "conflict"
+
+            r_ok, r_code, b_ok, b_code = save_cell_pair("sq", "gotowe", "ąćęłńóśźż")
+            assert_eq("bases.saveCells post-update Polish ok", r_ok, b_ok)
+            assert_eq("bases.saveCells post-update Polish code", r_code, b_code)
+            assert r_ok
+        finally:
+            rs2.close()
+            bs2.close()
+
+        print("PASS [2/4]: bases.save onlyNew/FNV-1a64 CAS & bases.saveCells YAML unquoting parity exact (Rust & Blood)")
     finally:
         rs.close()
         bs.close()
