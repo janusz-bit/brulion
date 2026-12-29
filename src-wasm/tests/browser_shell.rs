@@ -1654,3 +1654,256 @@ mod time_zone {
         }
     }
 }
+
+#[test]
+fn import_snapshot_isolates_state_across_snapshots_at_same_vault_path() {
+    use brulion_vault::VaultFs;
+
+    let dt = jiff::civil::date(2026, 12, 22).at(12, 0, 0, 0);
+    let clock = Arc::new(BrowserClock::fixed(
+        dt,
+        1_797_940_800_000,
+        jiff::tz::TimeZone::UTC,
+    ));
+    let mut shell = BrowserShell::new_demo_with_clock("pl", clock);
+
+    // Session A mutates settings, extra vaults, device store, editor undo stack, extensions,
+    // spell preferences, and unlocks an encrypted `.mdenc` note at `/brulion-web`.
+    rpc::<Value>(
+        &mut shell,
+        "settings.set",
+        json!({ "patch": { "language": "de", "dark": false } }),
+    );
+    rpc::<Value>(
+        &mut shell,
+        "spell.setConfig",
+        json!({ "enabled": true, "languages": ["de"] }),
+    );
+    rpc::<Value>(
+        &mut shell,
+        "extensions.toggle",
+        json!({ "id": "silownia", "enabled": false }),
+    );
+    rpc::<Value>(
+        &mut shell,
+        "page.create",
+        json!({ "title": "Wspólna strona", "mode": "outline" }),
+    );
+    rpc::<EditorStateResult>(
+        &mut shell,
+        "editor.command",
+        json!({
+            "pageId": "Wspólna strona.md",
+            "command": { "type": "appendBlock", "text": "Stary blok z sesji A" }
+        }),
+    );
+    rpc::<Value>(
+        &mut shell,
+        "page.toggleFavorite",
+        json!({ "pageId": "Wspólna strona.md" }),
+    );
+    rpc::<Value>(
+        &mut shell,
+        "tasks.saveQuery",
+        json!({ "name": "Stary filtr A", "queryText": "#sesjaA" }),
+    );
+    let secret_page: PageDetail = rpc(
+        &mut shell,
+        "page.create",
+        json!({ "title": "Sejf A", "mode": "outline" }),
+    );
+    rpc::<Value>(
+        &mut shell,
+        "page.write",
+        json!({ "pageId": secret_page.id, "content": "# Tajemnica z sesji A\n" }),
+    );
+    let enc: EncryptionNoteTransformResult = rpc(
+        &mut shell,
+        "encryption.encryptNote",
+        json!({ "pageId": "Sejf A.md", "password": "haslo-sesji-a", "hint": "podpowiedz" }),
+    );
+    let unlocked: EncryptionUnlockNoteResult = rpc(
+        &mut shell,
+        "encryption.unlockNote",
+        json!({ "pageId": enc.path, "password": "haslo-sesji-a" }),
+    );
+    assert!(unlocked.ok);
+    let encrypted_mdenc_bytes = shell
+        .fs()
+        .file(&format!("/brulion-web/{}", enc.path))
+        .expect("encrypted .mdenc file exists in MemFs");
+    let encrypted_mdenc_text = String::from_utf8(encrypted_mdenc_bytes).unwrap();
+
+    // Also create an extra vault in MemFs during Session A.
+    rpc::<Value>(
+        &mut shell,
+        "vault.create",
+        json!({ "path": "/brulion-extra-a", "name": "Extra A" }),
+    );
+    rpc::<Value>(&mut shell, "vault.open", json!({ "path": "/brulion-web" }));
+    assert!(shell.fs().metadata("/brulion-extra-a").is_some());
+    let rev_a = shell.persistence_revision();
+    assert!(rev_a > 0);
+
+    // Import clean Snapshot B at the SAME vault path (`/brulion-web`) with:
+    // - no `settings` field (must reset to shell's initial language/defaults, NOT leak DE / light)
+    // - no `extraVaults` (must remove `/brulion-extra-a` from MemFs)
+    // - no device store (favorites & saved queries from A must NOT leak or overwrite B)
+    // - the same note path `Wspólna strona.md` with fresh text (undo stack from A must NOT survive)
+    // - the same encrypted `.mdenc` path (must start LOCKED, never inheriting A's unlocked key)
+    let snapshot_b = json!({
+        "version": SNAPSHOT_VERSION,
+        "vaultPath": "/brulion-web",
+        "files": {
+            "Wspólna strona.md": { "encoding": "utf8", "data": "- Nowy blok z sesji B (ąćęłńóśźż)\n" },
+            enc.path.clone(): { "encoding": "utf8", "data": encrypted_mdenc_text }
+        }
+    })
+    .to_string();
+
+    shell.import_snapshot_json(&snapshot_b).unwrap();
+
+    // 1. Stale extra vault from Session A is gone from MemFs.
+    assert!(
+        shell.fs().metadata("/brulion-extra-a").is_none(),
+        "stale extra vault /brulion-extra-a leaked into snapshot B"
+    );
+
+    // 2. Settings from Session A (`de`, `dark: false`) did NOT leak into Snapshot B.
+    let boot_b: BootstrapResult = rpc(&mut shell, "app.bootstrap", json!({}));
+    assert_eq!(boot_b.language, UiLanguage::Pl, "Session A language leaked");
+    assert!(boot_b.dark, "Session A light theme leaked");
+
+    // 3. Spell and extension overrides from Session A did NOT leak.
+    let spell_cfg: brulion_app_shell::SpellConfigResult =
+        rpc(&mut shell, "spell.getConfig", json!({}));
+    assert!(!spell_cfg.enabled, "Session A spell.enabled leaked");
+    let exts: ExtensionsListResult = rpc(&mut shell, "extensions.list", json!({}));
+    assert!(
+        exts.extensions
+            .iter()
+            .find(|e| e.id == "silownia")
+            .unwrap()
+            .enabled,
+        "Session A disabled extension leaked"
+    );
+
+    // 4. Device store (favorites, saved task queries) from Session A did NOT leak into B.
+    let tree_b: TreeListResult = rpc(&mut shell, "tree.list", json!({}));
+    assert!(
+        tree_b.favorites.is_empty(),
+        "Session A favorites leaked into snapshot B: {:?}",
+        tree_b.favorites
+    );
+    let saved_queries: Value = rpc(&mut shell, "tasks.savedQueries", json!({}));
+    assert_eq!(
+        saved_queries["queries"].as_array().unwrap().len(),
+        0,
+        "Session A saved task queries leaked into snapshot B: {saved_queries}"
+    );
+
+    // 5. Editor undo history from Session A did NOT survive for `Wspólna strona.md`.
+    let after_undo: EditorStateResult = rpc(
+        &mut shell,
+        "editor.command",
+        json!({
+            "pageId": "Wspólna strona.md",
+            "command": { "type": "undo" }
+        }),
+    );
+    assert!(
+        after_undo
+            .blocks
+            .iter()
+            .any(|b| b.text.contains("Nowy blok z sesji B")),
+        "Session A undo history leaked into snapshot B: {:?}",
+        after_undo.blocks
+    );
+
+    // 6. Unlocked `.mdenc` note key from Session A did NOT survive into Snapshot B.
+    let enc_status: EncryptionStatusResult = rpc(
+        &mut shell,
+        "encryption.status",
+        json!({ "pageId": enc.path }),
+    );
+    assert!(enc_status.is_encrypted_note);
+    assert!(
+        !enc_status.is_unlocked,
+        "Session A unlocked note key leaked into snapshot B: {enc_status:?}"
+    );
+    let locked_page: PageDetail = rpc(&mut shell, "page.read", json!({ "pageId": enc.path }));
+    assert_eq!(locked_page.encrypted, Some(true));
+    assert_eq!(locked_page.unlocked, Some(false));
+    assert!(
+        !locked_page.content.contains("Tajemnica z sesji A"),
+        "Session A decrypted plaintext leaked into snapshot B"
+    );
+
+    // 7. Revision counter does not accumulate stale Session A writes.
+    assert!(
+        shell.persistence_revision() < rev_a,
+        "expected fresh snapshot B revision (< {rev_a}), got {}",
+        shell.persistence_revision()
+    );
+}
+
+#[test]
+fn browser_shell_set_fixed_clock_switches_journal_today_and_timezone_at_runtime() {
+    let mut shell = BrowserShell::new_demo("pl");
+
+    // 2026-12-22T23:30:00Z -> in UTC it's 2026-12-22, in Europe/Warsaw (UTC+1) it's 2026-12-23!
+    let dec22_late_utc_ms: i64 = 1_797_982_200_000;
+    shell
+        .set_fixed_clock_utc_ms(Some(dec22_late_utc_ms), Some("UTC"))
+        .unwrap();
+    assert_eq!(shell.time_zone(), &jiff::tz::TimeZone::UTC);
+
+    let snapshot = json!({
+        "version": SNAPSHOT_VERSION,
+        "vaultPath": "/brulion-web",
+        "files": {
+            "journals/2026-12-22.md": { "encoding": "utf8", "data": "- Dzień UTC (ąćęłńóśźż)\n" },
+            "journals/2026-12-23.md": { "encoding": "utf8", "data": "- Dzień Warszawa (ąćęłńóśźż)\n" }
+        }
+    })
+    .to_string();
+    shell.import_snapshot_json(&snapshot).unwrap();
+
+    let utc_journal: JournalListResult = rpc(&mut shell, "journal.list", json!({ "limit": 5 }));
+    let utc_today = utc_journal
+        .days
+        .iter()
+        .find(|d| d.is_today)
+        .expect("today in UTC");
+    assert_eq!(utc_today.date, "2026-12-22");
+
+    // Switch timezone to Europe/Warsaw at the exact same UTC instant: today advances to 2026-12-23.
+    shell
+        .set_fixed_clock_utc_ms(Some(dec22_late_utc_ms), Some("Europe/Warsaw"))
+        .unwrap();
+    assert_eq!(shell.time_zone().iana_name(), Some("Europe/Warsaw"));
+    let warsaw_journal: JournalListResult = rpc(&mut shell, "journal.list", json!({ "limit": 5 }));
+    let warsaw_today = warsaw_journal
+        .days
+        .iter()
+        .find(|d| d.is_today)
+        .expect("today in Warsaw");
+    assert_eq!(warsaw_today.date, "2026-12-23");
+
+    // Reject invalid inputs cleanly without clobbering the active Warsaw clock.
+    assert!(
+        shell
+            .set_fixed_clock_utc_ms_f64(Some(f64::NAN), Some("UTC"))
+            .is_err()
+    );
+    assert!(
+        shell
+            .set_fixed_clock_utc_ms(Some(dec22_late_utc_ms), Some("Europa/Żółw"))
+            .is_err()
+    );
+    assert_eq!(shell.time_zone().iana_name(), Some("Europe/Warsaw"));
+
+    // Restore live clock cleanly.
+    shell.set_fixed_clock_utc_ms(None, None).unwrap();
+    assert!(!shell.clock().is_fixed());
+}

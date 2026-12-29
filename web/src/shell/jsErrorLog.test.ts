@@ -7,6 +7,7 @@ import {
   installJsErrorLog,
   JS_ERROR_LOG_SIZE,
   JS_ERROR_MESSAGE_MAX,
+  resetJsErrorLog,
 } from './jsErrorLog';
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -339,5 +340,61 @@ describe('jsErrorLog', () => {
     expect(installIdx).toBeGreaterThan(-1);
     expect(nativeFeelIdx).toBeGreaterThan(-1);
     expect(installIdx).toBeLessThan(nativeFeelIdx);
+  });
+
+  it('resetJsErrorLog clears entries, counts, ignored counter, and refreshes since without removing listeners', () => {
+    vi.useFakeTimers();
+    try {
+      stop?.();
+      vi.setSystemTime(new Date('2026-12-22T10:00:00.000Z'));
+      stop = installJsErrorLog();
+
+      window.dispatchEvent(new ErrorEvent('error', { message: 'błąd przed resetem (ąćęłńóśźż)' }));
+      window.dispatchEvent(
+        new ErrorEvent('error', { message: 'ResizeObserver loop limit exceeded' }),
+      );
+      expect(getJsErrorSnapshot()).toMatchObject({
+        since: '2026-12-22T10:00:00.000Z',
+        count: 1,
+        ignored: 1,
+      });
+      expect(getJsErrorSnapshot().entries).toHaveLength(1);
+
+      vi.setSystemTime(new Date('2026-12-22T12:00:00.000Z'));
+      resetJsErrorLog();
+      expect(getJsErrorSnapshot()).toEqual({
+        since: '2026-12-22T12:00:00.000Z',
+        count: 0,
+        entries: [],
+        ignored: 0,
+      });
+
+      // Listeners remain active after reset and window handle also exposes reset().
+      window.dispatchEvent(new ErrorEvent('error', { message: 'nowy błąd po resecie' }));
+      expect(getJsErrorSnapshot().count).toBe(1);
+      expect(getJsErrorSnapshot().entries[0]?.message).toBe('nowy błąd po resecie');
+
+      vi.setSystemTime(new Date('2026-12-22T12:05:00.000Z'));
+      window.__BRULION_JS_ERRORS__?.reset();
+      expect(getJsErrorSnapshot()).toEqual({
+        since: '2026-12-22T12:05:00.000Z',
+        count: 0,
+        entries: [],
+        ignored: 0,
+      });
+
+      // Resetting while not installed keeps `since` as null.
+      stop?.();
+      stop = null;
+      resetJsErrorLog();
+      expect(getJsErrorSnapshot()).toEqual({
+        since: null,
+        count: 0,
+        entries: [],
+        ignored: 0,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -35,6 +35,7 @@ export interface JsErrorSnapshot {
 
 export interface JsErrorHandle {
   readonly snapshot: () => JsErrorSnapshot;
+  readonly reset: () => void;
 }
 
 declare global {
@@ -310,6 +311,20 @@ export function getJsErrorSnapshot(): JsErrorSnapshot {
 }
 
 /**
+ * Clears collected error entries and counters for a fresh test flow without removing installed
+ * `window` listeners. Refreshes `since` when listeners are active; keeps `since` as `null` when
+ * not installed.
+ */
+export function resetJsErrorLog(): void {
+  count = 0;
+  ignored = 0;
+  entries = [];
+  if (installedStop) {
+    since = new Date().toISOString();
+  }
+}
+
+/**
  * Starts an empty log and listens on `window`; answers how to stop.
  * A second call while installed adds nothing and answers the same stop.
  */
@@ -325,7 +340,10 @@ export function installJsErrorLog(): () => void {
   if (typeof window !== 'undefined') {
     window.addEventListener('error', handleWindowError);
     window.addEventListener('unhandledrejection', handleUnhandledRejection);
-    window.__BRULION_JS_ERRORS__ = Object.freeze({ snapshot: getJsErrorSnapshot });
+    window.__BRULION_JS_ERRORS__ = Object.freeze({
+      snapshot: getJsErrorSnapshot,
+      reset: resetJsErrorLog,
+    });
   }
 
   let stopped = false;

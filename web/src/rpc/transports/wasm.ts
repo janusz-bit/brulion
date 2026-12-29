@@ -39,6 +39,12 @@ export interface WasmBridge {
   scanRenderPage?(jpeg: Uint8Array, optionsJson: string): Uint8Array;
   /** The scanner: the pages (JPEGs) as one PDF. */
   scanPagesPdf?(pages: Uint8Array[]): Uint8Array;
+  /**
+   * Opt-in harness hook: pin the WASM shell clock to a deterministic UTC timestamp (ms) and
+   * optional IANA time zone or fixed UTC offset (`+HH:MM` / `-HH:MM`), or pass `null` to restore
+   * the live browser wall clock and time zone. Throws on invalid inputs.
+   */
+  setFixedClock?(utcMs: number | null, tzIana?: string | null): void;
 }
 
 /**
@@ -93,6 +99,39 @@ export function getGlobalWasmInitHook(): WasmInitHook | undefined {
 
 export function isWasmRuntime(): boolean {
   return typeof getGlobalWasmBridge() !== 'undefined';
+}
+
+/**
+ * Validates and forwards an opt-in fixed clock override to the active `WasmBridge`.
+ * Throws an explicit error when the bridge is missing, unsupported, or given invalid arguments —
+ * never silently succeeds.
+ */
+export function setWasmFixedClock(
+  utcMs: number | null,
+  tzIana: string | null = null,
+  bridge?: WasmBridge,
+): void {
+  if (utcMs === null) {
+    if (tzIana !== null && tzIana !== undefined) {
+      throw new Error('Cannot set a fixed time zone without a fixed UTC timestamp');
+    }
+  } else {
+    if (typeof utcMs !== 'number' || !Number.isFinite(utcMs) || !Number.isSafeInteger(utcMs)) {
+      throw new RangeError(`Invalid fixed clock UTC timestamp: ${String(utcMs)}`);
+    }
+    if (tzIana !== null && tzIana !== undefined && (typeof tzIana !== 'string' || !tzIana.trim())) {
+      throw new TypeError(`Invalid fixed clock time zone: ${String(tzIana)}`);
+    }
+  }
+
+  const activeBridge = bridge ?? getGlobalWasmBridge();
+  if (!activeBridge) {
+    throw new Error('brulion-wasm bridge is not initialized');
+  }
+  if (typeof activeBridge.setFixedClock !== 'function') {
+    throw new Error('brulion-wasm bridge does not support setFixedClock');
+  }
+  activeBridge.setFixedClock(utcMs, tzIana ?? null);
 }
 
 export function createWasmTransport(

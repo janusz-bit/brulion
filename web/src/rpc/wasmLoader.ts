@@ -36,6 +36,7 @@ export interface WasmAppShellInstance {
   write_vault_file?(relPath: string, bytes: Uint8Array): void;
   delete_vault_file?(relPath: string): boolean;
   reload_vault?(): void;
+  set_fixed_clock_utc_ms?(utcMs?: number, tzIana?: string): void;
   build_id?(): string;
   dispose(): void;
   free?(): void;
@@ -189,6 +190,33 @@ export async function bootstrapWasmModule(
         : undefined,
     reloadVault:
       typeof shell.reload_vault === 'function' ? () => shell.reload_vault!() : undefined,
+    setFixedClock:
+      typeof shell.set_fixed_clock_utc_ms === 'function'
+        ? (utcMs, tzIana = null) => {
+            if (utcMs === null) {
+              if (tzIana !== null && tzIana !== undefined) {
+                throw new Error('Cannot set a fixed time zone without a fixed UTC timestamp');
+              }
+              shell.set_fixed_clock_utc_ms!(undefined, undefined);
+              return;
+            }
+            if (
+              typeof utcMs !== 'number' ||
+              !Number.isFinite(utcMs) ||
+              !Number.isSafeInteger(utcMs)
+            ) {
+              throw new RangeError(`Invalid fixed clock UTC timestamp: ${String(utcMs)}`);
+            }
+            if (
+              tzIana !== null &&
+              tzIana !== undefined &&
+              (typeof tzIana !== 'string' || !tzIana.trim())
+            ) {
+              throw new TypeError(`Invalid fixed clock time zone: ${String(tzIana)}`);
+            }
+            shell.set_fixed_clock_utc_ms!(utcMs, tzIana ?? undefined);
+          }
+        : undefined,
     dispose: () => {
       shell.dispose();
       shell.free?.();
