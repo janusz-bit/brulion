@@ -144,6 +144,9 @@ pub struct SyncExecutionRequest {
     /// With `confirm_deletions`: the approved deletions; any other plan deletes nothing.
     pub expected_deletions: Option<Vec<SyncChange>>,
     pub start_over: bool,
+    /// The notebook's device state folder (`AppBackend::device_state_dir`), so the vault keeps
+    /// replaced or merged files in its version history with reason `"sync"`.
+    pub device_state_dir: Option<String>,
     pub on_progress: Option<ProgressEmitFn>,
 }
 
@@ -1560,7 +1563,8 @@ pub fn run_sync_blocking_with_options(
 
     let fs: Arc<dyn VaultFs> = Arc::new(StdFs::new());
     let clock: Arc<dyn VaultClock> = Arc::new(SystemClock);
-    let mut vault = Vault::new(&vault_root_norm, "", Arc::clone(&fs), clock);
+    let device_state = req.device_state_dir.as_deref().unwrap_or("");
+    let mut vault = Vault::new(&vault_root_norm, device_state, Arc::clone(&fs), clock);
     vault
         .open()
         .map_err(|e| format!("Cannot open vault for sync: {e}"))?;
@@ -1992,7 +1996,7 @@ async fn execute_sync_pass<R: Runtime>(
     SYNC_CANCEL_REQUESTED.store(false, Ordering::Release);
     let _guard = SyncRunGuard;
 
-    let (vault_root, cfg, state_dir) = {
+    let (vault_root, cfg, state_dir, device_state_dir) = {
         let state = app.state::<Mutex<AppBackend>>();
         let backend = state.lock().unwrap_or_else(|e| e.into_inner());
         let vault = backend
@@ -2006,7 +2010,8 @@ async fn execute_sync_pass<R: Runtime>(
                 .or_else(|_| app.path().app_config_dir())
                 .ok()
         });
-        (vault, cfg, state_dir)
+        let device_state_dir = backend.device_state_dir().map(str::to_owned);
+        (vault, cfg, state_dir, device_state_dir)
     };
 
     let app_for_progress = app.clone();
@@ -2016,11 +2021,13 @@ async fn execute_sync_pass<R: Runtime>(
 
     let vault_for_sync = vault_root.clone();
     let mut result = tauri::async_runtime::spawn_blocking(move || {
+        let device_state_dir = req.device_state_dir.or(device_state_dir);
         run_sync_blocking_with_options(
             &vault_for_sync,
             &cfg,
             state_dir.as_deref(),
             SyncExecutionRequest {
+                device_state_dir,
                 on_progress: Some(on_progress),
                 ..req
             },
@@ -3419,6 +3426,219 @@ mod tests {
                 "",
                 "malformed existing URL {bad:?} must not send password on saved test"
             );
+        }
+    }
+
+    #[test]
+    fn execute_sync_pass_records_sync_version_history_without_watcher() {
+        use brulion_app_shell::{HistoryListResult, HistoryReadResult, PlatformKind};
+        use brulion_vault::History;
+        use serde_json::json;
+
+        for platform in [PlatformKind::Linux, PlatformKind::Android] {
+            let tmp = tempfile::tempdir().unwrap();
+            let vault_dir = tmp.path().join("Notatnik zażółć");
+            let remote_dir = tmp.path().join("Zdalny folder");
+            let state_path = tmp.path().join("config").join("shell-state.json");
+            let docs_dir = tmp.path().join("docs");
+            let shared_app_data = tmp.path().join("shared-app-data");
+            let android_app_data = tmp.path().join("android-private-data");
+            fs::create_dir_all(&vault_dir).unwrap();
+            fs::create_dir_all(&remote_dir).unwrap();
+            fs::create_dir_all(state_path.parent().unwrap()).unwrap();
+
+            let replaced_page = "Zażółć gęślą.md";
+            let replaced_original = "# Stara treść\nPierwszy wiersz: żółw\nDrugi wiersz: źdźbło\n";
+            let replaced_remote = "# Jedna linia\n";
+
+            let merged_page = "Wspólna ąę.md";
+            let merged_base =
+                "Wiersz 1: początkowy\nWiersz 2: środek ąćęłńóśźż\nWiersz 3: koniec\n";
+            let merged_local =
+                "Wiersz 1: zmiana lokalna żółć\nWiersz 2: środek ąćęłńóśźż\nWiersz 3: koniec\n";
+            let merged_remote =
+                "Wiersz 1: początkowy\nWiersz 2: środek ąćęłńóśźż\nWiersz 3: zmiana zdalna gęś\n";
+            let merged_expected = "Wiersz 1: zmiana lokalna żółć\nWiersz 2: środek ąćęłńóśźż\nWiersz 3: zmiana zdalna gęś\n";
+
+            let untouched_page = "Niezmieniona śńź.md";
+            let untouched_text = "# Bez zmian\nTreść zostaje taka sama.\n";
+
+            fs::write(vault_dir.join(replaced_page), replaced_original).unwrap();
+            fs::write(vault_dir.join(merged_page), merged_base).unwrap();
+            fs::write(vault_dir.join(untouched_page), untouched_text).unwrap();
+
+            let shared_str = shared_app_data.to_string_lossy().into_owned();
+            let device_state = crate::backend::device_state_config_for_platform(
+                platform,
+                &shared_str,
+                Some(&android_app_data),
+            );
+            assert!(device_state.is_some());
+
+            let mut backend = AppBackend::with_persisted_and_legacy(
+                Some(state_path.clone()),
+                crate::paths::load_vault_state(&state_path),
+                Some(vault_dir.clone()),
+                Some(docs_dir),
+                None,
+                device_state,
+            );
+            backend.set_sync_config_persisted(PersistedSyncConfig {
+                provider: SyncProviderKind::Folder,
+                local_folder: remote_dir.to_string_lossy().into_owned(),
+                ..PersistedSyncConfig::default()
+            });
+
+            let expected_base = match platform {
+                PlatformKind::Android => &android_app_data,
+                _ => &shared_app_data,
+            };
+            let device_state_dir = backend
+                .device_state_dir()
+                .expect("open vault must have device_state_dir")
+                .to_owned();
+            assert!(
+                Path::new(&device_state_dir).starts_with(expected_base),
+                "platform {platform:?}: device_state_dir {device_state_dir} must live under {}",
+                expected_base.display()
+            );
+
+            let app = tauri::test::mock_app();
+            app.manage(Mutex::new(backend));
+            let handle = app.handle().clone();
+
+            let run_pass = || {
+                tauri::async_runtime::block_on(execute_sync_pass(
+                    handle.clone(),
+                    SyncExecutionRequest::manual(),
+                ))
+                .expect("execute_sync_pass")
+            };
+            let list_history = |page_id: &str| -> HistoryListResult {
+                let state = app.state::<Mutex<AppBackend>>();
+                let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                serde_json::from_value(
+                    backend
+                        .dispatch("history.list", json!({ "pageId": page_id }))
+                        .expect("history.list"),
+                )
+                .expect("HistoryListResult")
+            };
+            let read_history = |page_id: &str, snapshot_id: &str| -> HistoryReadResult {
+                let state = app.state::<Mutex<AppBackend>>();
+                let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                serde_json::from_value(
+                    backend
+                        .dispatch(
+                            "history.read",
+                            json!({ "pageId": page_id, "snapshotId": snapshot_id }),
+                        )
+                        .expect("history.read"),
+                )
+                .expect("HistoryReadResult")
+            };
+
+            // Pass 1: initial upload of all 3 pages.
+            let run1 = run_pass();
+            assert!(
+                run1.ok,
+                "platform {platform:?} run1 failed: {}",
+                run1.message
+            );
+            assert!(list_history(replaced_page).entries.is_empty());
+            assert!(list_history(merged_page).entries.is_empty());
+            assert!(list_history(untouched_page).entries.is_empty());
+
+            // Pass 2: unchanged sync adds no versions.
+            let run2 = run_pass();
+            assert!(
+                run2.ok,
+                "platform {platform:?} run2 failed: {}",
+                run2.message
+            );
+            assert_eq!(run2.downloaded, 0);
+            assert_eq!(run2.merged, 0);
+            assert!(list_history(replaced_page).entries.is_empty());
+            assert!(list_history(merged_page).entries.is_empty());
+            assert!(list_history(untouched_page).entries.is_empty());
+
+            // Pass 3: remote replaces one page with a single line; both sides edit another page
+            // on non-overlapping lines so sync performs a 3-way merge.
+            fs::write(remote_dir.join(replaced_page), replaced_remote).unwrap();
+            fs::write(vault_dir.join(merged_page), merged_local).unwrap();
+            fs::write(remote_dir.join(merged_page), merged_remote).unwrap();
+
+            let run3 = run_pass();
+            assert!(
+                run3.ok,
+                "platform {platform:?} run3 failed: {}",
+                run3.message
+            );
+            assert_eq!(run3.conflicts, 0);
+            assert!(run3.downloaded >= 1, "expected download of {replaced_page}");
+            assert!(run3.merged >= 1, "expected merge of {merged_page}");
+            assert_eq!(
+                fs::read_to_string(vault_dir.join(replaced_page)).unwrap(),
+                replaced_remote
+            );
+            assert_eq!(
+                fs::read_to_string(vault_dir.join(merged_page)).unwrap(),
+                merged_expected
+            );
+
+            // Both overwritten texts must be recorded with reason "sync" immediately (no watcher).
+            let replaced_hist = list_history(replaced_page);
+            assert_eq!(
+                replaced_hist.entries.len(),
+                1,
+                "platform {platform:?}: expected 1 version for {replaced_page}, got {:?}",
+                replaced_hist.entries
+            );
+            assert_eq!(replaced_hist.entries[0].reason, "sync");
+            let replaced_snapshot = read_history(replaced_page, &replaced_hist.entries[0].id);
+            assert_eq!(replaced_snapshot.content, replaced_original);
+
+            let merged_hist = list_history(merged_page);
+            assert_eq!(
+                merged_hist.entries.len(),
+                1,
+                "platform {platform:?}: expected 1 version for {merged_page}, got {:?}",
+                merged_hist.entries
+            );
+            assert_eq!(merged_hist.entries[0].reason, "sync");
+            let merged_snapshot = read_history(merged_page, &merged_hist.entries[0].id);
+            assert_eq!(merged_snapshot.content, merged_local);
+
+            assert!(list_history(untouched_page).entries.is_empty());
+
+            // Also verify directly on disk in the device state folder.
+            let disk_history = History::new(
+                Arc::new(StdFs::new()),
+                Arc::new(SystemClock),
+                &format!("{device_state_dir}/history"),
+            );
+            assert_eq!(disk_history.list(replaced_page).len(), 1);
+            assert_eq!(disk_history.list(merged_page).len(), 1);
+            assert!(disk_history.list(untouched_page).is_empty());
+
+            // Pass 4: unchanged sync after download/merge adds no new versions.
+            let run4 = run_pass();
+            assert!(
+                run4.ok,
+                "platform {platform:?} run4 failed: {}",
+                run4.message
+            );
+            assert_eq!(run4.downloaded, 0);
+            assert_eq!(run4.merged, 0);
+            assert_eq!(list_history(replaced_page).entries.len(), 1);
+            assert_eq!(list_history(merged_page).entries.len(), 1);
+            assert!(list_history(untouched_page).entries.is_empty());
+
+            // History stays outside the notebook and is never synced.
+            assert!(!vault_dir.join(".brulion/state").exists());
+            assert!(!vault_dir.join("history").exists());
+            assert!(!remote_dir.join(".brulion/state").exists());
+            assert!(!remote_dir.join("history").exists());
         }
     }
 }
