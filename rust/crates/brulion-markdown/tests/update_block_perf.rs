@@ -226,3 +226,94 @@ fn uid_index_and_inline_cache_stay_exact_across_mutations_and_undo() {
     assert_eq!(tags_reapplied, &["żółw".to_string(), "nowy".to_string()]);
     assert_eq!(links_reapplied, &["Zażółć gęślą jaźń".to_string()]);
 }
+
+#[test]
+fn fence_and_comment_minimal_regressions_match_long_way_and_reparse() {
+    // 1. New child inserted under an item with an unclosed backtick fence must trigger closing
+    //    the fence (previously `insert_after` left `has_text = false` on the new item).
+    let mut doc = BlockDocument::new("- Żółw 0\n- Żółw 1\n  ```\n  kod 1\n");
+    doc.insert_after(Some(1), "dziecko", 1, true);
+    assert!(
+        doc.text().contains("  kod 1\n  ```\n"),
+        "expected closing backtick fence before new child, got:\n{}",
+        doc.text()
+    );
+    let reparsed = BlockDocument::new(&doc.text());
+    assert_eq!(reparsed.count(), doc.count());
+    for i in 0..doc.count() {
+        assert_eq!(reparsed.at(i).line, doc.at(i).line, "line mismatch at {i}");
+        assert_eq!(
+            reparsed.at(i).parent,
+            doc.at(i).parent,
+            "parent mismatch at {i}"
+        );
+    }
+
+    // 2. New child under an item with an unclosed tilde fence after frontmatter.
+    let tilde = "---\ntytuł: Łódź\n---\n- Żółw 0\n- Żółw 1\n- Żółw 2\n  ~~~~ py\n  if ż 2:\n- Żółw 3\n- Żółw 4\n- Żółw 5";
+    let mut doc = BlockDocument::new(tilde);
+    doc.insert_after(Some(3), "nowy", 1, true);
+    let reparsed = BlockDocument::new(&doc.text());
+    assert_eq!(reparsed.count(), doc.count());
+    for i in 0..doc.count() {
+        assert_eq!(reparsed.at(i).line, doc.at(i).line, "tilde line at {i}");
+        assert_eq!(
+            reparsed.at(i).parent,
+            doc.at(i).parent,
+            "tilde parent at {i}"
+        );
+    }
+
+    // 3. Multi-line insert_after (both closed top-level code block and unclosed fence inside a
+    //    list item) & split keep `own_line_breaks` accurate so subsequent block line numbers match
+    //    a fresh parse and delta revert/reapply round-trip.
+    let mut doc = BlockDocument::new("- pierwszy\n- drugi\n- trzeci\n");
+    let v0 = doc.version();
+    doc.insert_after(Some(0), "```js\nlet a = 1;\n```", 0, false);
+    doc.insert_after(Some(0), "```js\nlet b = 2;", 0, true);
+    let reparsed = BlockDocument::new(&doc.text());
+    assert_eq!(reparsed.count(), doc.count());
+    for i in 0..doc.count() {
+        assert_eq!(
+            reparsed.at(i).line,
+            doc.at(i).line,
+            "multi-line insert line mismatch at {i}"
+        );
+    }
+    doc.split(0, 4, false);
+    let delta = doc.diff_from(&v0);
+    let mut replay = doc.clone();
+    assert!(replay.revert(&delta).is_some());
+    assert!(replay.reapply(&delta).is_some());
+    assert_eq!(replay.text(), doc.text());
+    for i in 0..doc.count() {
+        assert_eq!(replay.at(i).line, doc.at(i).line, "replay line at {i}");
+    }
+
+    // 4. First `set_body` on a freshly loaded document with fences and comments must match the
+    //    long way (`set_typing_shortcut(false)`).
+    for sample in [
+        "- | a | b |\n|---|---|\n- \n# ```calc\n- ",
+        "- Kot\n%% ąę %% ```\n%% ąę\n- ```\n- ```\n- %% ąę %%\n",
+    ] {
+        for row in 0..BlockDocument::new(sample).count() {
+            for suffix in ["ą", "\n```", "\n%% ąę %%"] {
+                let mut fast = BlockDocument::new(sample);
+                let mut slow = fast.clone();
+                slow.set_typing_shortcut(false);
+                let next_body = format!("{}{suffix}", fast.at(row).body);
+                let a = fast.set_body(row, &next_body);
+                let b = slow.set_body(row, &next_body);
+                assert_eq!(
+                    a, b,
+                    "EditResult mismatch for {sample:?} row={row} suffix={suffix:?}"
+                );
+                assert_eq!(
+                    fast.text(),
+                    slow.text(),
+                    "text mismatch for {sample:?} row={row} suffix={suffix:?}"
+                );
+            }
+        }
+    }
+}

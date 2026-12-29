@@ -1601,6 +1601,10 @@ pub struct BlockDocument {
     ordered_count: usize,
     /// Cached truth of `compute_ends_fixed()`: avoids O(N) scans in `ends_fixed()` when true.
     ends_are_fixed: bool,
+    /// True once `close_fences()` has run for the current document state (or `fence_count == 0`).
+    /// Prevents `set_own_or_fast` from skipping an initial `close_fences()` pass on a freshly
+    /// loaded or delta-applied document that already contains fences.
+    fences_normalised: bool,
     /// U+FEFF at the very start, kept separately.
     bom: bool,
     /// Blank lines before the first block.
@@ -1627,6 +1631,7 @@ impl Default for BlockDocument {
             open_math_count: 0,
             ordered_count: 0,
             ends_are_fixed: true,
+            fences_normalised: true,
             bom: false,
             leading: String::new(),
             eol: Eol::Lf,
@@ -1781,6 +1786,7 @@ impl BlockDocument {
         }
         self.recompute();
         self.ends_are_fixed = self.compute_ends_fixed();
+        self.fences_normalised = self.fence_count == 0;
     }
 
     /// The document text with one allocation of the final size (the editor asks for it at every
@@ -2009,13 +2015,15 @@ impl BlockDocument {
             }
             x.entry.line = b.line;
             self.items.insert(pos, Arc::new(x));
-            self.derive(pos);
+            let positional = self.positional_options(pos);
+            Self::derive_item(Arc::make_mut(&mut self.items[pos]), positional);
             made += 1;
         }
         if made > 0 {
             self.rebuild_summary_and_index();
             self.recompute();
             self.ends_are_fixed = self.compute_ends_fixed();
+            self.fences_normalised = self.fence_count == 0;
         }
         made
     }
@@ -2183,6 +2191,7 @@ impl BlockDocument {
         self.rebuild_summary_and_index();
         self.recompute();
         self.ends_are_fixed = self.compute_ends_fixed();
+        self.fences_normalised = self.fence_count == 0;
         let mut r = self.row_changes(&before, None, None);
         // Only the edges changed (a BOM, the blank lines before the first block): the text did,
         // which a caller learns from changed rows. A document with no blocks has no row to report
@@ -2493,7 +2502,36 @@ impl BlockDocument {
         Arc::make_mut(&mut self.items[i]).set_own_arc(Arc::from(own));
         self.derive(i);
         self.touch(i);
+        self.debug_assert_item_invariants(i);
     }
+
+    #[cfg(debug_assertions)]
+    fn debug_assert_item_invariants(&self, i: usize) {
+        let it = &self.items[i];
+        debug_assert_eq!(
+            it.own_line_breaks,
+            count_line_breaks(&it.own),
+            "item {i} own_line_breaks drifted from own"
+        );
+        debug_assert_eq!(
+            it.closing_line_breaks,
+            count_line_breaks(&it.closing),
+            "item {i} closing_line_breaks drifted from closing"
+        );
+        debug_assert_eq!(
+            it.trailing_line_breaks,
+            count_line_breaks(&it.entry.trailing),
+            "item {i} trailing_line_breaks drifted from trailing"
+        );
+        debug_assert_eq!(
+            it.has_text,
+            it.own.split(['\n', '\r']).any(|line| !is_blank(line)),
+            "item {i} has_text drifted from own"
+        );
+    }
+
+    #[cfg(not(debug_assertions))]
+    fn debug_assert_item_invariants(&self, _i: usize) {}
 
     /// `edited` — block `i`'s own text after an [`edit`] function ran on it alone — with the line
     /// breaks that function added written as the block's are. A one-line block has no terminator
@@ -3009,6 +3047,7 @@ impl BlockDocument {
     /// blocks typed after its first line are its next lines.
     fn close_fences(&mut self) {
         if self.fence_count == 0 {
+            self.fences_normalised = true;
             return;
         }
         let mut open: Vec<usize> = Vec::new();
@@ -3024,6 +3063,7 @@ impl BlockDocument {
             }
             self.read_on(i, &mut open, &mut comments);
         }
+        self.fences_normalised = true;
     }
 
     /// A line that closes the code of a block, and that the blocks after it do not need (any more),
@@ -3982,7 +4022,9 @@ impl BlockDocument {
         self.add_flags(item.flags());
         self.items.insert(pos, Arc::new(item));
         self.ends_are_fixed = false;
+        self.fences_normalised = false;
         self.rebuild_uid_index();
+        self.debug_assert_item_invariants(pos);
     }
 
     fn remove_items(&mut self, first: usize, end: usize) {
@@ -3994,6 +4036,7 @@ impl BlockDocument {
             Arc::make_mut(&mut self.items[first - 1]).eol = Eol::None;
         }
         self.ends_are_fixed = false;
+        self.fences_normalised = false;
         self.rebuild_summary_and_index();
     }
 
@@ -4025,6 +4068,7 @@ impl BlockDocument {
         shown[a0..b1].rotate_left(b0 - a0);
         self.items[a0..b1].rotate_left(b0 - a0);
         self.ends_are_fixed = false;
+        self.fences_normalised = false;
         self.rebuild_uid_index();
         // Keep each position's indentation so siblings stay siblings.
         let nb = b1 - b0;
@@ -4068,7 +4112,8 @@ impl BlockDocument {
             && (typing_already_checked
                 || (self.ends_are_fixed
                     && self.open_math_count == 0
-                    && (self.fence_count == 0 || !self.decides_on_open_code(i))
+                    && (self.fence_count == 0
+                        || (self.fences_normalised && !self.decides_on_open_code(i)))
                     && (self.ordered_count == 0 || self.numbering_settled(i))));
         if !fast_allowed {
             let before = self.snapshot();
@@ -4176,8 +4221,8 @@ impl BlockDocument {
     fn typing_settled(&self, i: usize) -> bool {
         self.ends_fixed()
             && self.open_math_count == 0
-            && !self.decides_on_open_code(i)
-            && self.numbering_settled(i)
+            && (self.fence_count == 0 || (self.fences_normalised && !self.decides_on_open_code(i)))
+            && (self.ordered_count == 0 || self.numbering_settled(i))
     }
 
     /// The next `set_body` of block `i` takes the short way (the module docs, "Typing") when its
@@ -4243,7 +4288,7 @@ impl BlockDocument {
                 // Enter at the start: an empty block above, the caret stays in this one.
                 x.entry.prefix.clone_from(&e.prefix);
                 x.cont_indent.clone_from(&self.items[i].cont_indent);
-                x.own = Arc::from(self.serialize_body(&x, &cont));
+                x.set_own_arc(Arc::from(self.serialize_body(&x, &cont)));
                 self.insert_item(i, x, false);
                 self.derive(i);
                 self.recompute();
@@ -4267,7 +4312,7 @@ impl BlockDocument {
             } else {
                 format!("{cont}{}", trim_start_blanks(tail))
             };
-            x.own = Arc::from(self.serialize_body(&x, &new_body));
+            x.set_own_arc(Arc::from(self.serialize_body(&x, &new_body)));
             let new_uid = x.entry.uid;
             let pos = if as_child { i + 1 } else { self.subtree_end(i) };
             self.insert_item(pos, x, true);
@@ -4295,7 +4340,7 @@ impl BlockDocument {
         let own = self.serialize_body(&self.items[i], head);
         self.set_own(i, &own);
         let mut x = Self::make_item("", self.eol, "");
-        x.own = Arc::from(self.serialize_body(&x, tail));
+        x.set_own_arc(Arc::from(self.serialize_body(&x, tail)));
         self.insert_item(i + 1, x, true);
         self.derive(i + 1);
         self.recompute();
@@ -4335,7 +4380,7 @@ impl BlockDocument {
                 }
                 pos = self.subtree_end(root);
             }
-            x.own = Arc::from(self.serialize_body(&x, &text));
+            x.set_own_arc(Arc::from(self.serialize_body(&x, &text)));
         } else {
             x.entry.kind = BlockKind::ListItem;
             match i {
@@ -4374,7 +4419,7 @@ impl BlockDocument {
                 }
             }
             x.cont_indent = default_cont_indent(&x.entry.prefix);
-            x.own = Arc::from(self.serialize_body(&x, &text));
+            x.set_own_arc(Arc::from(self.serialize_body(&x, &text)));
         }
         // Never before or between the frontmatter / page-property blocks (they only work at the
         // top).
@@ -4886,6 +4931,7 @@ impl BlockDocument {
             self.open_math_count,
             self.ordered_count,
             self.ends_are_fixed,
+            self.fences_normalised,
         );
         for &uid in &tops {
             let Some(i) = self.index_of_uid(uid) else {
@@ -4908,6 +4954,7 @@ impl BlockDocument {
                     self.open_math_count,
                     self.ordered_count,
                     self.ends_are_fixed,
+                    self.fences_normalised,
                 ) = saved_counts;
                 self.renumbered.clear();
                 return EditResult::default();
@@ -5134,11 +5181,11 @@ impl Locator {
             _ => Eol::None,
         };
         let mut it = Item {
-            own: Arc::from(&text[self.starts[from]..self.ends[last]]),
             eol,
             ..Item::default()
         };
-        it.entry.trailing = Arc::from(&text[next..end]);
+        it.set_own_arc(Arc::from(&text[self.starts[from]..self.ends[last]]));
+        it.set_trailing_arc(Arc::from(&text[next..end]));
         it.entry.line = from;
         it
     }
@@ -5177,5 +5224,145 @@ impl Locator {
             },
         );
         Some(it.entry)
+    }
+}
+
+#[cfg(test)]
+mod invariant_tests {
+    use super::*;
+
+    fn assert_doc_invariants(doc: &BlockDocument, ctx: &str) {
+        let mut fence = 0usize;
+        let mut comment = 0usize;
+        let mut math = 0usize;
+        let mut ordered = 0usize;
+        for (i, it) in doc.items.iter().enumerate() {
+            assert_eq!(
+                it.own_line_breaks,
+                count_line_breaks(&it.own),
+                "{ctx}: item {i} own_line_breaks"
+            );
+            assert_eq!(
+                it.closing_line_breaks,
+                count_line_breaks(&it.closing),
+                "{ctx}: item {i} closing_line_breaks"
+            );
+            assert_eq!(
+                it.trailing_line_breaks,
+                count_line_breaks(&it.entry.trailing),
+                "{ctx}: item {i} trailing_line_breaks"
+            );
+            assert_eq!(
+                it.has_text,
+                it.own.split(['\n', '\r']).any(|l| !is_blank(l)),
+                "{ctx}: item {i} has_text"
+            );
+            let expected_ordered = if it.entry.kind == BlockKind::ListItem {
+                marker_of_prefix(&it.entry.prefix)
+                    .filter(|lm| lm.ordered)
+                    .map(|lm| (lm.number, lm.bullet))
+            } else {
+                None
+            };
+            assert_eq!(
+                it.ordered_marker, expected_ordered,
+                "{ctx}: item {i} ordered_marker"
+            );
+            assert_eq!(
+                doc.uid_index.get(&it.entry.uid).copied(),
+                Some(i),
+                "{ctx}: item {i} uid_index"
+            );
+            let f = it.flags();
+            fence += usize::from(f.may_fence);
+            comment += usize::from(f.may_comment);
+            math += usize::from(f.display_math_open);
+            ordered += usize::from(f.ordered);
+        }
+        assert_eq!(doc.uid_index.len(), doc.items.len(), "{ctx}: uid_index len");
+        assert_eq!(doc.fence_count, fence, "{ctx}: fence_count");
+        assert_eq!(doc.comment_count, comment, "{ctx}: comment_count");
+        assert_eq!(doc.open_math_count, math, "{ctx}: open_math_count");
+        assert_eq!(doc.ordered_count, ordered, "{ctx}: ordered_count");
+        if doc.ends_are_fixed {
+            assert!(
+                doc.compute_ends_fixed(),
+                "{ctx}: ends_are_fixed true when compute_ends_fixed is false"
+            );
+        }
+        if doc.fences_normalised && doc.fence_count > 0 {
+            let mut probe = doc.clone();
+            let before_text = probe.text();
+            probe.close_fences();
+            assert_eq!(
+                probe.text(),
+                before_text,
+                "{ctx}: fences_normalised true when close_fences would change document"
+            );
+        }
+    }
+
+    #[test]
+    fn incremental_metadata_never_drifts_across_mutations() {
+        let initial = "\
+---\ntytuł: Łódź\n---\n\
+- Żółw 0\n\
+- Żółw 1\n  ```\n  kod 1\n\
+1. Pierwszy\n\
+2. Drugi %%\n\
+- $$\n\
+Akapit końcowy";
+        let mut doc = BlockDocument::new(initial);
+        assert_doc_invariants(&doc, "new");
+
+        let v0 = doc.version();
+        doc.insert_after(Some(2), "nowe dziecko ąćęłńóśźż", 1, true);
+        assert_doc_invariants(&doc, "insert_after child under open fence");
+
+        doc.split(1, 3, false);
+        assert_doc_invariants(&doc, "split list item middle");
+
+        doc.split(1, 0, false);
+        assert_doc_invariants(&doc, "split list item start");
+
+        let last = doc.count() - 1;
+        doc.split(last, 6, false);
+        assert_doc_invariants(&doc, "split paragraph middle");
+
+        doc.set_body(1, "```js\nlet a = 1;");
+        assert_doc_invariants(&doc, "set_body unclosed fence");
+
+        let src = doc.block_source(1).to_owned();
+        doc.set_body_over(1, &src, "Zwykły tekst ąćęłńóśźż");
+        assert_doc_invariants(&doc, "set_body_over plain");
+
+        doc.indent_range(0, doc.count() - 1);
+        assert_doc_invariants(&doc, "indent_range rollback");
+
+        doc.convert_to_list(doc.count() - 1);
+        assert_doc_invariants(&doc, "convert_to_list");
+
+        doc.convert_to_paragraph(doc.count() - 1);
+        assert_doc_invariants(&doc, "convert_to_paragraph");
+
+        doc.merge_with_previous(doc.count() - 1);
+        assert_doc_invariants(&doc, "merge_with_previous");
+
+        doc.move_up(2);
+        assert_doc_invariants(&doc, "move_up");
+
+        doc.remove(2, false);
+        assert_doc_invariants(&doc, "remove");
+
+        let delta = doc.diff_from(&v0);
+        assert!(doc.revert(&delta).is_some());
+        assert_doc_invariants(&doc, "revert");
+
+        assert!(doc.reapply(&delta).is_some());
+        assert_doc_invariants(&doc, "reapply");
+
+        let text = doc.text();
+        doc.reread(&text);
+        assert_doc_invariants(&doc, "reread");
     }
 }

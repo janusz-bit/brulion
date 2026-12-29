@@ -81,9 +81,8 @@ fn run_editor_cmd(shell: &mut AppShell, command: serde_json::Value) -> EditorSta
     serde_json::from_value(val).unwrap()
 }
 
-#[test]
-fn update_block_in_5000_block_note_is_fast_end_to_end() {
-    let source = build_large_note(5_000);
+fn measure_e2e_updates(block_count: usize) -> (f64, Vec<f64>) {
+    let source = build_large_note(block_count);
     let (mut shell, _fs) = make_large_shell(&source);
 
     let t_open = Instant::now();
@@ -94,9 +93,10 @@ fn update_block_in_5000_block_note_is_fast_end_to_end() {
     )
     .unwrap();
     let open_ms = t_open.elapsed().as_secs_f64() * 1000.0;
-    assert_eq!(open.blocks.len(), 5_000);
+    assert_eq!(open.blocks.len(), block_count);
 
-    let target = &open.blocks[2_500];
+    let mid = block_count / 2;
+    let target = &open.blocks[mid];
     let target_id = target.id.clone();
     let base_text = target.text.clone();
 
@@ -111,12 +111,12 @@ fn update_block_in_5000_block_note_is_fast_end_to_end() {
         }),
     );
     let update1_ms = t1.elapsed().as_secs_f64() * 1000.0;
-    assert_eq!(res1.blocks.len(), 5_000);
-    assert_eq!(res1.blocks[2_500].id, target_id);
+    assert_eq!(res1.blocks.len(), block_count);
+    assert_eq!(res1.blocks[mid].id, target_id);
     assert_eq!(res1.changes.len(), 1);
     assert_eq!(res1.changes[0].block_id, target_id);
 
-    let base2 = res1.blocks[2_500].text.clone();
+    let base2 = res1.blocks[mid].text.clone();
     let t2 = Instant::now();
     let res2 = run_editor_cmd(
         &mut shell,
@@ -130,7 +130,8 @@ fn update_block_in_5000_block_note_is_fast_end_to_end() {
     let update2_ms = t2.elapsed().as_secs_f64() * 1000.0;
     assert_eq!(res2.changes.len(), 1);
 
-    let other = &open.blocks[4_995];
+    let tail = block_count - 5;
+    let other = &open.blocks[tail];
     let t3 = Instant::now();
     let res3 = run_editor_cmd(
         &mut shell,
@@ -145,16 +146,51 @@ fn update_block_in_5000_block_note_is_fast_end_to_end() {
     assert_eq!(res3.changes.len(), 1);
     assert_eq!(res3.changes[0].block_id, other.id);
 
+    (open_ms, vec![update1_ms, update2_ms, update3_ms])
+}
+
+fn median(mut values: Vec<f64>) -> f64 {
+    values.sort_by(f64::total_cmp);
+    values[values.len() / 2]
+}
+
+#[test]
+fn update_block_in_5000_block_note_is_fast_end_to_end() {
+    // Measure both 500 blocks and 5,000 blocks (10x size) so we verify O(N) linear scaling
+    // independent of CI runner CPU speed: before the fix `to_editor_blocks` had O(N^2) loops
+    // causing 5,000-block updates to scale ~80-100x slower than 500-block updates and exceed
+    // `editor.open` latency by >2x.
+    let (open_500_ms, updates_500) = measure_e2e_updates(500);
+    let (open_5000_ms, updates_5000) = measure_e2e_updates(5_000);
+
+    let med_500 = median(updates_500.clone());
+    let med_5000 = median(updates_5000.clone());
+    let scaling_ratio = med_5000 / med_500.max(0.5);
+
     eprintln!(
-        "E2E 5000 blocks: open={open_ms:.2}ms, update1={update1_ms:.2}ms, update2={update2_ms:.2}ms, update3={update3_ms:.2}ms"
+        "E2E 500 blocks: open={open_500_ms:.2}ms, updates={updates_500:.2?} (median={med_500:.2}ms)"
+    );
+    eprintln!(
+        "E2E 5000 blocks: open={open_5000_ms:.2}ms, updates={updates_5000:.2?} (median={med_5000:.2}ms), 10x scaling={scaling_ratio:.2}x"
     );
 
-    // Before the fix each updateBlock took ~1,350 ms in debug builds due to O(N^2) loops in
-    // `to_editor_blocks` and full-document normalisations in `BlockDocument::set_body`.
-    // Keep a generous CI-safe ceiling (<300 ms per E2E RPC including vault write & re-index).
+    // 1. 10x larger note must scale roughly linearly (<=25x), never quadratically (~80-100x).
     assert!(
-        update1_ms < 300.0 && update2_ms < 300.0 && update3_ms < 300.0,
-        "E2E updateBlock on 5,000 blocks too slow: update1={update1_ms:.2}ms, update2={update2_ms:.2}ms, update3={update3_ms:.2}ms"
+        scaling_ratio < 25.0,
+        "E2E updateBlock scaled super-linearly from 500 to 5,000 blocks: 500_med={med_500:.2}ms, 5000_med={med_5000:.2}ms (ratio={scaling_ratio:.2}x, budget <25x)"
+    );
+    // 2. A single-block update on 5,000 blocks must stay faster than opening the note (since
+    //    `BlockDocument::set_body` is O(1) and `to_editor_blocks` reuses cached inline metadata).
+    assert!(
+        med_5000 < open_5000_ms,
+        "E2E updateBlock median ({med_5000:.2}ms) was slower than full editor.open ({open_5000_ms:.2}ms)"
+    );
+    // 3. Generous absolute ceiling that still catches multi-second O(N^2) regressions without
+    //    flaking on noisy 2-core debug CI runners (where VaultIndex re-parse + JSON round-trip
+    //    dominate at ~300-450ms in unoptimized debug builds).
+    assert!(
+        med_5000 < 1_500.0,
+        "E2E updateBlock median on 5,000 blocks too slow: {med_5000:.2}ms (budget: <1500ms in debug)"
     );
 }
 
