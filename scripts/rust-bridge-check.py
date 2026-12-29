@@ -181,6 +181,9 @@ def _extract_job_steps(text: str) -> dict[str, list[dict[str, object]]]:
     in_steps = False
     steps_indent = 0
     step_item_indent: int | None = None
+    in_parallel = False
+    parallel_indent = 0
+    parallel_item_indent: int | None = None
     current_step: dict[str, object] | None = None
 
     def flush_step() -> None:
@@ -213,6 +216,8 @@ def _extract_job_steps(text: str) -> dict[str, list[dict[str, object]]]:
                 in_defaults_run = False
                 in_steps = False
                 step_item_indent = None
+                in_parallel = False
+                parallel_item_indent = None
             idx += 1
             continue
 
@@ -229,6 +234,8 @@ def _extract_job_steps(text: str) -> dict[str, list[dict[str, object]]]:
             flush_step()
             in_steps = False
             step_item_indent = None
+            in_parallel = False
+            parallel_item_indent = None
 
         if not in_steps:
             if re.match(r"^defaults\s*:", stripped):
@@ -243,20 +250,42 @@ def _extract_job_steps(text: str) -> dict[str, list[dict[str, object]]]:
                 in_steps = True
                 steps_indent = indent
                 step_item_indent = None
+                in_parallel = False
+                parallel_item_indent = None
             idx += 1
             continue
 
         # Inside `steps:`.
+        if in_parallel and indent <= parallel_indent:
+            flush_step()
+            in_parallel = False
+            parallel_item_indent = None
+
         key_text = stripped
         key_indent = indent
         if stripped.startswith("- ") or stripped == "-":
-            if step_item_indent is None or indent <= step_item_indent:
+            if in_parallel and (parallel_item_indent is None or indent <= parallel_item_indent):
+                flush_step()
+                parallel_item_indent = indent
+                current_step = {"working_dir": None, "run": "", "uses": ""}
+                after_dash = stripped[1:].lstrip(" ")
+                key_indent = indent + (len(stripped) - len(after_dash))
+                key_text = after_dash
+            elif not in_parallel and (step_item_indent is None or indent <= step_item_indent):
                 flush_step()
                 step_item_indent = indent
                 current_step = {"working_dir": None, "run": "", "uses": ""}
                 after_dash = stripped[1:].lstrip(" ")
                 key_indent = indent + (len(stripped) - len(after_dash))
                 key_text = after_dash
+
+        if not in_parallel and re.match(r"^parallel\s*:", key_text):
+            current_step = None
+            in_parallel = True
+            parallel_indent = key_indent
+            parallel_item_indent = None
+            idx += 1
+            continue
 
         if current_step is None:
             idx += 1
