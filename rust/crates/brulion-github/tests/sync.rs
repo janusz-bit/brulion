@@ -1526,3 +1526,418 @@ fn forgejo_pull_pages_a_large_tree() {
     assert_eq!(pages, 3, "{:?}", host.log());
     assert!(nb.changes().is_empty());
 }
+
+#[test]
+fn pull_preserves_existing_note_edited_during_download() {
+    let github = FakeGitHub::new();
+    let base = "# Zażółć gęślą jaźń\n\n- pierwsza\n- druga\n- trzecia\n";
+    let remote = "# Zażółć gęślą jaźń\n\n- pierwsza\n- druga\n- trzecia\n- z GitHuba ąćęłńóśźż\n";
+    let local_edit = "# Zażółć gęślą jaźń\n\n- pierwsza (lokalnie ąćęłńóśźż)\n- druga\n- trzecia\n";
+    make_repo(
+        &github,
+        &[("Notatki/Zażółć gęślą.md", base.as_bytes().to_vec())],
+    );
+    let nb = Notebook::new(&github, "Notatki");
+    assert!(!nb.pull().failed());
+
+    github.push(
+        REPO,
+        "main",
+        &[put("Notatki/Zażółć gęślą.md", remote.as_bytes())],
+    );
+
+    let edited = Rc::new(Cell::new(false));
+    let fired = edited.clone();
+    let fs = nb.fs.clone();
+    let local_bytes = local_edit.as_bytes().to_vec();
+    github.set_hook(Some(Rc::new(move |request: &HttpRequest, _: &Logged| {
+        if request.method == "GET" && request.url.contains("/git/blobs/") && !fired.get() {
+            fired.set(true);
+            assert!(fs.write_file(
+                &format!("{}/Zażółć gęślą.md", common::ROOT),
+                &local_bytes,
+                None,
+            ));
+        }
+        None::<HttpResponse>
+    })));
+
+    let first = nb.pull();
+    github.set_hook(None);
+    assert!(edited.get(), "hook did not fire on /git/blobs/");
+    assert_eq!(first.downloaded, 0, "must not overwrite local edit");
+    assert!(
+        first
+            .errors
+            .iter()
+            .any(|e| e.path == "Zażółć gęślą.md" && e.code == "changed-meanwhile"),
+        "expected changed-meanwhile, got {:?}",
+        first.errors
+    );
+    assert_eq!(
+        nb.fs
+            .file(&format!("{}/Zażółć gęślą.md", common::ROOT))
+            .expect("local file"),
+        local_edit.as_bytes()
+    );
+
+    // Next pull (without watcher or rescan) merges both edits cleanly.
+    let second = nb.pull();
+    assert!(!second.failed(), "{:?}", second.errors);
+    assert_eq!(second.merged, 1);
+    assert_eq!(
+        nb.fs
+            .file(&format!("{}/Zażółć gęślą.md", common::ROOT))
+            .expect("merged file"),
+        "# Zażółć gęślą jaźń\n\n- pierwsza (lokalnie ąćęłńóśźż)\n- druga\n- trzecia\n- z GitHuba ąćęłńóśźż\n"
+            .as_bytes()
+    );
+}
+
+#[test]
+fn pull_preserves_new_local_note_created_during_download() {
+    let github = FakeGitHub::new();
+    make_repo(&github, &sample_repo());
+    let nb = Notebook::new(&github, "Notatki");
+    assert!(!nb.pull().failed());
+
+    let remote_new = "# 2026-12-29\n\n- z GitHuba ąćęłńóśźż\n";
+    let local_new = "# 2026-12-29\n\n- lokalny wpis ąćęłńóśźż\n";
+    github.push(
+        REPO,
+        "main",
+        &[put("Notatki/Dziennik/2026-12-29.md", remote_new.as_bytes())],
+    );
+
+    let created = Rc::new(Cell::new(false));
+    let fired = created.clone();
+    let fs = nb.fs.clone();
+    let local_bytes = local_new.as_bytes().to_vec();
+    github.set_hook(Some(Rc::new(move |request: &HttpRequest, _: &Logged| {
+        if request.method == "GET" && request.url.contains("/git/blobs/") && !fired.get() {
+            fired.set(true);
+            assert!(fs.write_file(
+                &format!("{}/Dziennik/2026-12-29.md", common::ROOT),
+                &local_bytes,
+                None,
+            ));
+        }
+        None::<HttpResponse>
+    })));
+
+    let first = nb.pull();
+    github.set_hook(None);
+    assert!(created.get(), "hook did not fire on /git/blobs/");
+    assert_eq!(first.downloaded, 0, "must not overwrite new local note");
+    assert!(
+        first
+            .errors
+            .iter()
+            .any(|e| e.path == "Dziennik/2026-12-29.md" && e.code == "changed-meanwhile"),
+        "expected changed-meanwhile, got {:?}",
+        first.errors
+    );
+    assert_eq!(
+        nb.fs
+            .file(&format!("{}/Dziennik/2026-12-29.md", common::ROOT))
+            .expect("local file"),
+        local_new.as_bytes()
+    );
+
+    // Next pull (without watcher or rescan) keeps local note and saves GitHub's version beside it.
+    let second = nb.pull();
+    assert!(!second.failed(), "{:?}", second.errors);
+    assert_eq!(second.conflicts, list(&["Dziennik/2026-12-29.md"]));
+    assert_eq!(second.conflict_copies.len(), 1);
+    assert_eq!(
+        nb.fs
+            .file(&format!("{}/Dziennik/2026-12-29.md", common::ROOT))
+            .expect("local file"),
+        local_new.as_bytes()
+    );
+    let copy_path = &second.conflict_copies[0];
+    assert_eq!(
+        parse_brulion_conflict(copy_path)
+            .expect("parsed conflict copy")
+            .original,
+        "Dziennik/2026-12-29.md"
+    );
+    assert_eq!(nb.read(copy_path), remote_new.as_bytes());
+}
+
+#[test]
+fn pull_preserves_existing_note_edited_with_same_stamp_during_download() {
+    let github = FakeGitHub::new();
+    let base = "aaa-ąćęłńóśźż\n";
+    let remote = "bbb-ąćęłńóśźż\n";
+    let local_edit = "ccc-ąćęłńóśźż\n";
+    assert_eq!(base.len(), local_edit.len());
+    make_repo(&github, &[("Notatki/Znak.md", base.as_bytes().to_vec())]);
+    let nb = Notebook::new(&github, "Notatki");
+    assert!(!nb.pull().failed());
+
+    github.push(REPO, "main", &[put("Notatki/Znak.md", remote.as_bytes())]);
+
+    let edited = Rc::new(Cell::new(false));
+    let fired = edited.clone();
+    let fs = nb.fs.clone();
+    let local_bytes = local_edit.as_bytes().to_vec();
+    github.set_hook(Some(Rc::new(move |request: &HttpRequest, _: &Logged| {
+        if request.method == "GET" && request.url.contains("/git/blobs/") && !fired.get() {
+            fired.set(true);
+            assert!(fs.rewrite_keeping_stamp(&format!("{}/Znak.md", common::ROOT), &local_bytes,));
+        }
+        None::<HttpResponse>
+    })));
+
+    let first = nb.pull();
+    github.set_hook(None);
+    assert!(edited.get(), "hook did not fire on /git/blobs/");
+    assert_eq!(first.downloaded, 0, "must not overwrite same-stamp edit");
+    assert!(
+        first
+            .errors
+            .iter()
+            .any(|e| e.path == "Znak.md" && e.code == "changed-meanwhile"),
+        "expected changed-meanwhile, got {:?}",
+        first.errors
+    );
+    assert_eq!(
+        nb.fs
+            .file(&format!("{}/Znak.md", common::ROOT))
+            .expect("local file"),
+        local_edit.as_bytes()
+    );
+
+    let second = nb.pull();
+    assert!(!second.failed(), "{:?}", second.errors);
+    assert_eq!(second.conflicts, list(&["Znak.md"]));
+    assert_eq!(
+        nb.fs
+            .file(&format!("{}/Znak.md", common::ROOT))
+            .expect("local file"),
+        local_edit.as_bytes()
+    );
+}
+
+#[test]
+fn pull_preserves_note_edited_during_remote_delete() {
+    let github = FakeGitHub::new();
+    let base = "# Zażółć\n\n- oryginał\n";
+    let local_edit = "# Zażółć\n\n- lokalna poprawka ąćęłńóśźż\n";
+    make_repo(
+        &github,
+        &[
+            ("Notatki/Druga.md", b"v1\n".to_vec()),
+            ("Notatki/Zażółć gęślą.md", base.as_bytes().to_vec()),
+        ],
+    );
+    let nb = Notebook::new(&github, "Notatki");
+    nb.sync.set_concurrency(1);
+    assert!(!nb.pull().failed());
+
+    // Druga.md sorts before Zażółć gęślą.md, so its blob download finishes before the delete runs.
+    github.push(
+        REPO,
+        "main",
+        &[
+            put("Notatki/Druga.md", b"v2\n"),
+            del("Notatki/Zażółć gęślą.md"),
+        ],
+    );
+
+    let edited = Rc::new(Cell::new(false));
+    let fired = edited.clone();
+    let fs = nb.fs.clone();
+    let local_bytes = local_edit.as_bytes().to_vec();
+    github.set_hook(Some(Rc::new(move |request: &HttpRequest, _: &Logged| {
+        if request.method == "GET" && request.url.contains("/git/blobs/") && !fired.get() {
+            fired.set(true);
+            assert!(fs.write_file(
+                &format!("{}/Zażółć gęślą.md", common::ROOT),
+                &local_bytes,
+                None,
+            ));
+        }
+        None::<HttpResponse>
+    })));
+
+    let report = nb.pull();
+    github.set_hook(None);
+    assert!(edited.get(), "hook did not fire on /git/blobs/");
+    assert_eq!(
+        report.deleted_local, 0,
+        "must not delete locally edited note"
+    );
+    assert_eq!(report.kept, 1);
+    assert_eq!(
+        nb.fs
+            .file(&format!("{}/Zażółć gęślą.md", common::ROOT))
+            .expect("edited note must stay on disk"),
+        local_edit.as_bytes()
+    );
+    assert!(nb.vault.borrow().trash().is_empty());
+}
+
+#[test]
+fn pull_refuses_rename_when_source_edited_during_download() {
+    let github = FakeGitHub::new();
+    let original = "treść oryginału ąćęłńóśźż\n";
+    let local_edit = "treść zmieniona ąćęłńóśźż\n";
+    make_repo(
+        &github,
+        &[
+            ("Notatki/A.md", b"v1\n".to_vec()),
+            ("Notatki/Stara.md", original.as_bytes().to_vec()),
+        ],
+    );
+    let nb = Notebook::new(&github, "Notatki");
+    nb.sync.set_concurrency(1);
+    assert!(!nb.pull().failed());
+
+    // A.md sorts before Nowa.md, so A.md downloads before the rename job runs.
+    github.push(
+        REPO,
+        "main",
+        &[
+            put("Notatki/A.md", b"v2\n"),
+            del("Notatki/Stara.md"),
+            put("Notatki/Nowa.md", original.as_bytes()),
+        ],
+    );
+
+    let edited = Rc::new(Cell::new(false));
+    let fired = edited.clone();
+    let fs = nb.fs.clone();
+    let local_bytes = local_edit.as_bytes().to_vec();
+    github.set_hook(Some(Rc::new(move |request: &HttpRequest, _: &Logged| {
+        if request.method == "GET" && request.url.contains("/git/blobs/") && !fired.get() {
+            fired.set(true);
+            assert!(fs.write_file(&format!("{}/Stara.md", common::ROOT), &local_bytes, None));
+        }
+        None::<HttpResponse>
+    })));
+
+    let report = nb.pull();
+    github.set_hook(None);
+    assert!(edited.get(), "hook did not fire on /git/blobs/");
+    assert_eq!(report.renamed, 0, "must not rename locally edited source");
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.path == "Nowa.md" && e.code == "changed-meanwhile"),
+        "expected changed-meanwhile, got {:?}",
+        report.errors
+    );
+    assert_eq!(
+        nb.fs
+            .file(&format!("{}/Stara.md", common::ROOT))
+            .expect("source must stay in place"),
+        local_edit.as_bytes()
+    );
+    assert!(nb.fs.file(&format!("{}/Nowa.md", common::ROOT)).is_none());
+}
+
+#[test]
+fn pull_does_not_overwrite_symlink_created_during_download() {
+    let github = FakeGitHub::new();
+    make_repo(&github, &sample_repo());
+    let nb = Notebook::new(&github, "Notatki");
+    assert!(!nb.pull().failed());
+
+    assert!(nb.fs.write_file("/outside/secret.txt", b"tajne\n", None));
+    github.push(REPO, "main", &[put("Notatki/Link.md", b"nadpisz mnie\n")]);
+
+    let linked = Rc::new(Cell::new(false));
+    let fired = linked.clone();
+    let fs = nb.fs.clone();
+    github.set_hook(Some(Rc::new(move |request: &HttpRequest, _: &Logged| {
+        if request.method == "GET" && request.url.contains("/git/blobs/") && !fired.get() {
+            fired.set(true);
+            assert!(fs.symlink("/outside/secret.txt", &format!("{}/Link.md", common::ROOT)));
+        }
+        None::<HttpResponse>
+    })));
+
+    let report = nb.pull();
+    github.set_hook(None);
+    assert!(linked.get(), "hook did not fire on /git/blobs/");
+    assert_eq!(report.downloaded, 0, "must not overwrite symlink");
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.path == "Link.md" && e.code == "read-failed"),
+        "expected read-failed, got {:?}",
+        report.errors
+    );
+    assert_eq!(
+        nb.fs.file("/outside/secret.txt").expect("outside file"),
+        b"tajne\n"
+    );
+}
+
+#[test]
+fn pull_refuses_rename_when_target_created_during_download() {
+    let github = FakeGitHub::new();
+    let original = "treść oryginału ąćęłńóśźż\n";
+    let local_target = "nowa lokalna ąćęłńóśźż\n";
+    make_repo(
+        &github,
+        &[
+            ("Notatki/A.md", b"v1\n".to_vec()),
+            ("Notatki/Stara.md", original.as_bytes().to_vec()),
+        ],
+    );
+    let nb = Notebook::new(&github, "Notatki");
+    nb.sync.set_concurrency(1);
+    assert!(!nb.pull().failed());
+
+    github.push(
+        REPO,
+        "main",
+        &[
+            put("Notatki/A.md", b"v2\n"),
+            del("Notatki/Stara.md"),
+            put("Notatki/Nowa.md", original.as_bytes()),
+        ],
+    );
+
+    let created = Rc::new(Cell::new(false));
+    let fired = created.clone();
+    let fs = nb.fs.clone();
+    let target_bytes = local_target.as_bytes().to_vec();
+    github.set_hook(Some(Rc::new(move |request: &HttpRequest, _: &Logged| {
+        if request.method == "GET" && request.url.contains("/git/blobs/") && !fired.get() {
+            fired.set(true);
+            assert!(fs.write_file(&format!("{}/Nowa.md", common::ROOT), &target_bytes, None));
+        }
+        None::<HttpResponse>
+    })));
+
+    let report = nb.pull();
+    github.set_hook(None);
+    assert!(created.get(), "hook did not fire on /git/blobs/");
+    assert_eq!(report.renamed, 0, "must not overwrite newly created target");
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.path == "Nowa.md" && e.code == "changed-meanwhile"),
+        "expected changed-meanwhile, got {:?}",
+        report.errors
+    );
+    assert_eq!(
+        nb.fs
+            .file(&format!("{}/Stara.md", common::ROOT))
+            .expect("source must stay"),
+        original.as_bytes()
+    );
+    assert_eq!(
+        nb.fs
+            .file(&format!("{}/Nowa.md", common::ROOT))
+            .expect("target must keep local content"),
+        local_target.as_bytes()
+    );
+}

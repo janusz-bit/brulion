@@ -52,9 +52,10 @@ use brulion_util::strings::utf16_cmp;
 use brulion_util::unicode::{nfc, to_lower};
 pub use brulion_vault::config::is_notebook_data_file;
 use brulion_vault::config::{VAULT_CONFIG_PATH, VAULT_DICTIONARY_PATH};
+use brulion_vault::fs::Kind;
 use brulion_vault::localstore::LocalStore;
 use brulion_vault::types::{ChangeSource, FileStat, VaultChange, VaultPath};
-use brulion_vault::util::decode_utf8;
+use brulion_vault::util::{ContentRead, decode_utf8, read_content};
 use brulion_vault::{Vault, WriteOutcome};
 
 use crate::client::{
@@ -509,7 +510,20 @@ pub(crate) type RunRc = Rc<RefCell<Run>>;
 struct CachedSha {
     size: i64,
     mtime: i64,
+    fine_mtime: Option<i64>,
     sha: String,
+}
+
+enum DiskCheck {
+    /// No entry exists on disk at `path`.
+    Missing,
+    /// A regular reachable file within `max_file_size`.
+    File(Vec<u8>),
+    /// A directory exists at `path` (not a file).
+    Dir,
+    /// Unreadable, symlink, behind an unfollowed link, special file, or larger than
+    /// `max_file_size`.
+    Unreadable(String),
 }
 
 /// The host's clocks and event loop for a [`RepoSync`].
@@ -857,30 +871,119 @@ impl Core {
 
     // ---- Local files ------------------------------------------------------------------------
 
-    /// The blob id of a notebook file here: `Some("")` for a missing one, `None` when it cannot
-    /// be read or is too large.
+    /// Reads fresh metadata and (when a regular file within `max_file_size`) bytes directly from
+    /// the underlying filesystem, bypassing the vault's cached file tree and `shas` cache.
+    fn fresh_disk_check(&self, path: &str) -> DiskCheck {
+        let Some(vault) = self.vault() else {
+            return DiskCheck::Unreadable("Vault is gone".to_owned());
+        };
+        let (fs, abs, reaches) = {
+            let v = vault.borrow();
+            (v.fs(), v.absolute_path(path), v.reaches(path))
+        };
+        if !reaches {
+            return DiskCheck::Unreadable("links are not followed".to_owned());
+        }
+        let max = self.max_file_size.get();
+        if max < 0 {
+            return DiskCheck::Unreadable("file is too large".to_owned());
+        }
+        match fs.metadata(&abs) {
+            None => DiskCheck::Missing,
+            Some(meta) if meta.is_symlink => {
+                DiskCheck::Unreadable("links are not followed".to_owned())
+            }
+            Some(meta) if !meta.exists() => DiskCheck::Missing,
+            Some(meta) if meta.is_dir() => DiskCheck::Dir,
+            Some(meta) if !meta.is_file() => DiskCheck::Unreadable("not a regular file".to_owned()),
+            Some(meta) => {
+                if meta.target.as_ref().is_some_and(|t| t.size > max) {
+                    return DiskCheck::Unreadable(format!("it is larger than {max} bytes"));
+                }
+                match read_content(fs.as_ref(), &abs, max as u64) {
+                    ContentRead::Ok(bytes) => DiskCheck::File(bytes),
+                    ContentRead::Link => {
+                        DiskCheck::Unreadable("links to files are not followed".to_owned())
+                    }
+                    ContentRead::TooBig => {
+                        DiskCheck::Unreadable(format!("it is larger than {max} bytes"))
+                    }
+                    ContentRead::Failed(error) => {
+                        if fs.metadata(&abs).is_none() {
+                            DiskCheck::Missing
+                        } else {
+                            DiskCheck::Unreadable(error)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The blob id of a notebook file here, checked against fresh on-disk metadata: `Some("")`
+    /// for a missing one, `None` when it cannot be read, is a folder/link/unfollowed path, or is
+    /// too large.
     pub(crate) fn local_sha(&self, path: &str) -> Option<String> {
         let vault = self.vault()?;
-        let stat = vault.borrow_mut().stat(path);
-        let Some(stat) = stat.filter(|s| !s.is_dir) else {
-            return Some(String::new()); // missing
+        let (fs, abs, reaches) = {
+            let v = vault.borrow();
+            (v.fs(), v.absolute_path(path), v.reaches(path))
         };
-        if stat.size > self.max_file_size.get() {
+        if !reaches {
+            self.shas.borrow_mut().remove(path);
             return None;
         }
-        if let Some(cached) = self.shas.borrow().get(path)
-            && cached.size == stat.size
-            && cached.mtime == stat.mtime
+        let max = self.max_file_size.get();
+        if max < 0 {
+            self.shas.borrow_mut().remove(path);
+            return None;
+        }
+        let Some(meta) = fs.metadata(&abs) else {
+            self.shas.borrow_mut().remove(path);
+            return Some(String::new()); // missing
+        };
+        if meta.is_symlink {
+            self.shas.borrow_mut().remove(path);
+            return None;
+        }
+        if !meta.exists() {
+            self.shas.borrow_mut().remove(path);
+            return Some(String::new());
+        }
+        let Some(target) = meta.target.filter(|t| t.kind == Kind::File) else {
+            self.shas.borrow_mut().remove(path);
+            return None;
+        };
+        if target.size > max {
+            self.shas.borrow_mut().remove(path);
+            return None;
+        }
+        if target.fine_mtime.is_some()
+            && let Some(cached) = self.shas.borrow().get(path)
+            && cached.size == target.size
+            && cached.mtime == target.mtime_ms
+            && cached.fine_mtime == target.fine_mtime
         {
             return Some(cached.sha.clone());
         }
-        let bytes = vault.borrow_mut().read_binary(path)?;
+        let bytes = match read_content(fs.as_ref(), &abs, max as u64) {
+            ContentRead::Ok(bytes) => bytes,
+            ContentRead::Failed(_) if fs.metadata(&abs).is_none() => {
+                self.shas.borrow_mut().remove(path);
+                return Some(String::new());
+            }
+            _ => {
+                self.shas.borrow_mut().remove(path);
+                return None;
+            }
+        };
         let sha = blob_sha(&bytes);
         self.shas.borrow_mut().insert(
             path.to_owned(),
             CachedSha {
-                size: stat.size,
-                mtime: stat.mtime,
+                size: target.size,
+                mtime: target.mtime_ms,
+                fine_mtime: target.fine_mtime,
                 sha: sha.clone(),
             },
         );
@@ -1427,10 +1530,26 @@ fn plan_pull(core: &Rc<Core>, run: &RunRc, entries: Vec<TreeEntry>) {
         }
     }
     let mut unknown = HashSet::new();
-    let local = core.local_shas(Some(&mut unknown));
+    let mut local = core.local_shas(Some(&mut unknown));
     {
         let mut guard = run.borrow_mut();
         let r = &mut *guard;
+        // Remote files not yet listed by the vault cache might have appeared on disk without a
+        // watcher event (e.g. during an earlier pull that reported changed-meanwhile).
+        for path in sorted_paths(&r.remote, &HashMap::new()) {
+            if local.contains_key(&path) || unknown.contains(&path) {
+                continue;
+            }
+            match core.local_sha(&path) {
+                Some(sha) if !sha.is_empty() => {
+                    local.insert(path, sha);
+                }
+                Some(_) => {}
+                None => {
+                    unknown.insert(path);
+                }
+            }
+        }
         r.local = local;
         r.unknown = unknown;
         for path in sorted_paths(&r.remote, &r.state.files) {
@@ -1636,9 +1755,12 @@ fn run_job(core: &Rc<Core>, run: &RunRc, index: usize) {
         };
         if job.kind == JobKind::Rename {
             // The old file still the version GitHub moved, the new name still free here?
-            let current = core.local_sha(&job.from);
-            let free = !vault.borrow_mut().exists(&job.path);
-            let moved = current.is_some_and(|c| c == job.local)
+            let unchanged = matches!(
+                core.fresh_disk_check(&job.from),
+                DiskCheck::File(bytes) if blob_sha(&bytes) == job.local
+            );
+            let free = matches!(core.fresh_disk_check(&job.path), DiskCheck::Missing);
+            let moved = unchanged
                 && free
                 && vault
                     .borrow_mut()
@@ -1655,6 +1777,8 @@ fn run_job(core: &Rc<Core>, run: &RunRc, index: usize) {
                 r.emptied_folders
                     .insert(paths::dirname(&job.from).to_owned());
             } else {
+                core.forget_sha(&job.from);
+                core.forget_sha(&job.path);
                 // Changed or taken meanwhile: compared again by the next pull (nothing lost).
                 r.pull.errors.push(problem(
                     &job.path,
@@ -1665,8 +1789,12 @@ fn run_job(core: &Rc<Core>, run: &RunRc, index: usize) {
         } else {
             // Still the version GitHub removed? (Edited a moment ago: kept, a commit adds it
             // again.)
-            let current = core.local_sha(&job.path);
-            if current.is_none_or(|c| c != job.local) {
+            let unchanged = matches!(
+                core.fresh_disk_check(&job.path),
+                DiskCheck::File(bytes) if blob_sha(&bytes) == job.local
+            );
+            if !unchanged {
+                core.forget_sha(&job.path);
                 let mut r = run.borrow_mut();
                 r.state.files.remove(&job.path);
                 r.pull.kept += 1;
@@ -1796,11 +1924,28 @@ fn apply_download(core: &Rc<Core>, run: &RunRc, job: &Job, remote: &[u8], base: 
             .push(problem(&job.path, code, message));
     };
     // The file must still be what the plan saw: an edit made meanwhile is merged next time.
-    let Some(current) = core.local_sha(&job.path) else {
-        add_error("read-failed", error_string());
-        return;
+    let (local_bytes, current) = match core.fresh_disk_check(&job.path) {
+        DiskCheck::Missing => (None, String::new()),
+        DiskCheck::File(bytes) => {
+            let sha = blob_sha(&bytes);
+            (Some(bytes), sha)
+        }
+        DiskCheck::Dir => {
+            core.forget_sha(&job.path);
+            add_error(
+                "changed-meanwhile",
+                "A folder appeared here while it was downloaded".to_owned(),
+            );
+            return;
+        }
+        DiskCheck::Unreadable(reason) => {
+            core.forget_sha(&job.path);
+            add_error("read-failed", reason);
+            return;
+        }
     };
     if current == job.remote {
+        core.forget_sha(&job.path);
         run.borrow_mut()
             .state
             .files
@@ -1808,6 +1953,7 @@ fn apply_download(core: &Rc<Core>, run: &RunRc, job: &Job, remote: &[u8], base: 
         return;
     }
     if current != job.local {
+        core.forget_sha(&job.path);
         add_error(
             "changed-meanwhile",
             "Changed here while it was downloaded".to_owned(),
@@ -1816,11 +1962,21 @@ fn apply_download(core: &Rc<Core>, run: &RunRc, job: &Job, remote: &[u8], base: 
     }
     let overwrite = job.kind == JobKind::Download || job.local.is_empty();
     if overwrite {
-        let written = vault
-            .borrow_mut()
-            .write_binary(&job.path, remote, ChangeSource::Sync);
+        let outcome = vault.borrow_mut().write_binary_if_unchanged(
+            &job.path,
+            remote,
+            local_bytes.as_deref(),
+            ChangeSource::Sync,
+        );
         core.forget_sha(&job.path);
-        if !written {
+        if outcome == WriteOutcome::Changed {
+            add_error(
+                "changed-meanwhile",
+                "Changed here while it was downloaded".to_owned(),
+            );
+            return;
+        }
+        if outcome == WriteOutcome::Failed {
             add_error("write-failed", error_string());
             return;
         }
@@ -1831,9 +1987,12 @@ fn apply_download(core: &Rc<Core>, run: &RunRc, job: &Job, remote: &[u8], base: 
         return;
     }
     // Changed on both sides.
-    let local_bytes = vault.borrow_mut().read_binary(&job.path);
     let Some(local_bytes) = local_bytes else {
-        add_error("read-failed", error_string());
+        core.forget_sha(&job.path);
+        add_error(
+            "changed-meanwhile",
+            "Removed here while it was downloaded".to_owned(),
+        );
         return;
     };
     // The merged text with this device's text it was made from; `None`: not merged.
@@ -1866,7 +2025,7 @@ fn apply_download(core: &Rc<Core>, run: &RunRc, job: &Job, remote: &[u8], base: 
         let outcome = if merged == local_text {
             WriteOutcome::Written
         } else {
-            vault.borrow_mut().write_text_if_unchanged(
+            vault.borrow_mut().replace_text_if_unchanged(
                 &job.path,
                 &merged,
                 &local_text,
