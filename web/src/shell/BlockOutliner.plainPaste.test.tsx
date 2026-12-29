@@ -790,5 +790,43 @@ describe('plain-text paste with block structure', () => {
       expect(paste(row, plain('Zażółć gęślą jaźń'))).toBe(true);
       expect(commands(calls)).toEqual([]);
     });
+
+    it('does not duplicate a Home-saved append row when a pasted list fails after leaving the page', async () => {
+      const { calls, gate, release, rerender } = await mount(PAGE_SOURCE, {
+        failPasteMarkdown: 'Dysk pełny',
+      });
+      const before = texts();
+      const row = await openAppendRow();
+
+      // 1. User types into the add-a-block row and Home saves it as a block in the note.
+      fireEvent.change(row, { target: { value: 'Zażółć gęślą' } });
+      await act(async () => {
+        await Promise.all(saveOpenFields());
+      });
+      expect(texts()).toEqual([...before, 'Zażółć gęślą']);
+
+      // 2. User pastes a multi-line list while the paste command is held in flight and will fail.
+      gate.held = true;
+      row.setSelectionRange(row.value.length, row.value.length);
+      fireEvent.select(row);
+      expect(paste(row, plain('- żółw\n- gęś'))).toBe(false);
+
+      // 3. Before the paste fails, user leaves the page for another page.
+      rerender(<PageLikeOutliner pageId="page-tauri" />);
+
+      // 4. Now the paste fails; flushPendingAppend saves the row text into the existing block once.
+      await act(async () => {
+        release();
+        for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+
+      const pageAfter = await useAppStore.getState().client!.call('page.read', { pageId: PAGE });
+      const blocksAfter = pageAfter.blocks.map((b) => b.text);
+      const matching = blocksAfter.filter((text) => text.includes('Zażółć gęślą'));
+      expect(matching).toEqual(['Zażółć gęślą- żółw\n- gęś']);
+      expect(blocksAfter).toEqual([...before, 'Zażółć gęślą- żółw\n- gęś']);
+      // The fallback save updated the Home-saved block rather than appending a second copy.
+      expect(commands(calls).filter((c) => c.type === 'updateBlock')).toHaveLength(1);
+    });
   });
 });

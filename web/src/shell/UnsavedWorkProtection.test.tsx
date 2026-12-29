@@ -2764,8 +2764,8 @@ describe('Drawing drafts — one map in the session', () => {
       };
     }
 
-    /** `free`: a lock may have taken it or not, the user cannot tell. */
-    type StrokeState = 'kept' | 'saved' | 'dropped' | 'free';
+    /** `hidden`: out of reach while keys expired (`timeOver`); `free`: a lock may have taken it or not, the user cannot tell. */
+    type StrokeState = 'kept' | 'hidden' | 'saved' | 'dropped' | 'free';
     interface Stroke {
       vault: string;
       /** The note its board was opened for, and whether the drawing goes into it. */
@@ -2816,7 +2816,9 @@ describe('Drawing drafts — one map in the session', () => {
     ] as const;
 
     vi.useFakeTimers({ toFake: ['Date'] });
-    for (let seed = 1; seed <= 20; seed++) {
+    const seedCount = Number(process.env.RANDOM_WALK_SEEDS ?? 20);
+    const seeds = [...new Set([...Array.from({ length: seedCount }, (_, i) => i + 1), 62])];
+    for (const seed of seeds) {
       cleanup();
       vi.restoreAllMocks();
       useAppStore.getState().dispose();
@@ -2843,7 +2845,7 @@ describe('Drawing drafts — one map in the session', () => {
       const isDirty = () => Boolean(screen.queryByTestId('drawing-unsaved-badge'));
       const drop = (match: (s: Stroke) => boolean) => {
         for (const s of strokes.values()) {
-          if (s.state === 'kept' && match(s)) s.state = 'dropped';
+          if ((s.state === 'kept' || s.state === 'hidden') && match(s)) s.state = 'dropped';
         }
       };
       /** What a lock takes: every secret, or the notebook's `vault`. */
@@ -2851,7 +2853,21 @@ describe('Drawing drafts — one map in the session', () => {
         const inside = (s: Stroke) => vault === undefined || s.vault === vault;
         drop((s) => s.secret === true && inside(s));
         for (const s of strokes.values()) {
-          if (s.state === 'kept' && s.secret === null && inside(s)) s.state = 'free';
+          if ((s.state === 'kept' || s.state === 'hidden') && s.secret === null && inside(s)) {
+            s.state = 'free';
+          }
+        }
+      };
+      /** Expired keys hide secret drafts until their note is unlocked again (`lockSecretDrafts('hide')`). */
+      const hideSecrets = () => {
+        for (const s of strokes.values()) {
+          if (s.state === 'kept' && s.secret === true) s.state = 'hidden';
+          else if (s.state === 'kept' && s.secret === null) s.state = 'free';
+        }
+      };
+      const showSecrets = (vault: string, pageId: string) => {
+        for (const s of strokes.values()) {
+          if (s.state === 'hidden' && s.vault === vault && s.note === pageId) s.state = 'kept';
         }
       };
       const dropOnScreen = () => {
@@ -2930,6 +2946,8 @@ describe('Drawing drafts — one map in the session', () => {
             expect(findable, `${where}: stroke ${id} (${s.vault}, for ${s.note}, secret=${s.secret}) was lost`).toBe(
               true,
             );
+          } else if (s.state === 'hidden') {
+            expect(findable, `${where}: hidden stroke ${id} (${s.vault}) is still visible`).toBe(false);
           } else if (s.state === 'dropped') {
             expect(findable, `${where}: dropped stroke ${id} (${s.vault}) is still there`).toBe(false);
           }
@@ -2947,6 +2965,7 @@ describe('Drawing drafts — one map in the session', () => {
           case 'openSecret': {
             const pageId = op === 'openNoteA' ? 'NoteA.md' : op === 'openNoteB' ? 'NoteB.md' : SECRET;
             await openBoardFor(pageId);
+            if (pageId === SECRET) showSecrets(here(), SECRET);
             boardNote = pageId;
             lookAtBoard();
             break;
@@ -3079,7 +3098,7 @@ describe('Drawing drafts — one map in the session', () => {
             const hadKeys = env.sim.keyring > 0;
             env.sim.nextActivity = 'expire';
             await run(() => useAppStore.getState().reportLockActivity('tick'));
-            if (hadKeys) dropSecrets();
+            if (hadKeys) hideSecrets();
             break;
           }
           case 'switchNotebook':

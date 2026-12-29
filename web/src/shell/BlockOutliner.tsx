@@ -326,6 +326,8 @@ interface AppendRowPaste {
   pageId: string;
   /** The row's text, the paste in it. */
   row: AppendRowText;
+  /** The block the row was saved as while it stayed open (`appendRowBlockRef`). */
+  standsFor: SavedRow;
   /** Whether the note has it now. */
   placed: Promise<boolean>;
   /** What those who asked for a save meanwhile wait for. */
@@ -2008,7 +2010,7 @@ export function BlockOutliner({
       const written = isInNote ? null : isInTurn ? write() : inTurn(write);
       const block = written?.catch(() => holder);
       // (Unless the row has gone on without it.)
-      if (standsFor === appendRowBlockRef.current) {
+      if (standsFor.row === appendRowBlockRef.current.row) {
         if (!keepOpen) standForNone();
         else if (block) standForBlock(block, saved);
       }
@@ -2087,8 +2089,12 @@ export function BlockOutliner({
       setAppendDraft('');
       setAppendCaret(0);
     };
-    const saveRow = (pending: AppendRowText, keepOpen: boolean): Promise<void> | undefined => {
-      const saving = writer.write(pageId, pending, keepOpen);
+    const saveRow = (
+      pending: AppendRowText,
+      keepOpen: boolean,
+      standsFor?: SavedRow,
+    ): Promise<void> | undefined => {
+      const saving = writer.write(pageId, pending, keepOpen, standsFor);
       if (saving && !keepOpen) textOnItsWay(saving.written, () => pending.text);
       return saving?.written.then(
         () => undefined,
@@ -2123,7 +2129,7 @@ export function BlockOutliner({
           // (It may be another page's row by now.)
           const isKept = keepOpen && rowIsHere();
           if (!isKept && rowIsHere()) emptyRow();
-          return saveRow(paste.row, isKept);
+          return saveRow(paste.row, isKept, paste.standsFor);
         });
         saving = paste.saving;
       } else {
@@ -5324,9 +5330,11 @@ export function BlockOutliner({
     // row is read-only until the answer: what it holds is what the answer takes away.
     let isPlaced = false;
     let answered = () => {};
+    const standsFor = appendRowBlockRef.current;
     appendPastingRef.current = {
       pageId,
       row: { text: rowText, indent, isTask: appendIsTask, afterBlockId },
+      standsFor,
       placed: new Promise((resolve) => {
         answered = () => resolve(isPlaced);
       }),
@@ -5335,7 +5343,7 @@ export function BlockOutliner({
     setAppendPasting(true);
     try {
       // The block the row was saved as while it stayed open gives way to the one with the paste.
-      const { saved, saving } = appendRowBlockRef.current;
+      const { saved, saving } = standsFor;
       const insteadOf = replacedBlock(saving ? await saving : saved);
       const created = await runEditorCommand(
         pageId,
@@ -5370,6 +5378,7 @@ export function BlockOutliner({
         appendTextareaRef.current?.blur();
       }
       // (At once in the refs too: a flush may come before the row is drawn.)
+      standForNone();
       appendPendingRef.current = null;
       appendDraftRef.current = '';
       setAppendDraft('');

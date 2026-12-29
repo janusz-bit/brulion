@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
-import { BrulionClient, createMockTransport, type RpcTransport } from '@/rpc';
+import { BrulionClient, createMockTransport, type RpcMethodName, type RpcTransport } from '@/rpc';
+import { saveOpenFields } from '@/shell/draftFlush';
 import { useAppStore } from '@/store/appStore';
 
 function setDesktopViewport() {
@@ -580,5 +581,188 @@ describe('PageView note mode: Document (restored from the pre-Rust app)', () => 
           (params as { command?: { type?: string } }).command?.type === 'setMode',
       ),
     ).toBe(false);
+  });
+});
+
+describe('PageView undo/redo error handling and Source Ctrl+S during in-flight title rename', () => {
+  afterEach(() => {
+    cleanup();
+    useAppStore.getState().dispose();
+    vi.restoreAllMocks();
+  });
+
+  it('shows a danger toast when desktop or mobile undo/redo fails instead of rejecting silently', async () => {
+    const base = createMockTransport({ language: 'en' });
+    let undoCount = 0;
+    let redoCount = 0;
+    const transport: RpcTransport = {
+      ...base,
+      call: async (method, params) => {
+        if (method === 'editor.command') {
+          const cmd = (params as { command?: { type?: string } }).command;
+          if (cmd?.type === 'undo') {
+            undoCount += 1;
+            throw new Error(`Cofnięcie nie powiodło się #${undoCount}: dysk pełny`);
+          }
+          if (cmd?.type === 'redo') {
+            redoCount += 1;
+            throw new Error(`Ponowienie nie powiodło się #${redoCount}: dysk pełny`);
+          }
+        }
+        return base.call(method, params);
+      },
+    };
+    const { pageView } = await openPageInApp('page-nocny2', transport);
+
+    fireEvent.click(within(pageView).getByRole('button', { name: 'Undo' }));
+    await waitFor(() => {
+      expect(useAppStore.getState().toasts).toContainEqual(
+        expect.objectContaining({
+          tone: 'danger',
+          message: 'Cofnięcie nie powiodło się #1: dysk pełny',
+        }),
+      );
+    });
+
+    fireEvent.click(within(pageView).getByRole('button', { name: 'Redo' }));
+    await waitFor(() => {
+      expect(useAppStore.getState().toasts).toContainEqual(
+        expect.objectContaining({
+          tone: 'danger',
+          message: 'Ponowienie nie powiodło się #1: dysk pełny',
+        }),
+      );
+    });
+
+    // Also check mobile actions menu undo/redo buttons.
+    act(() => {
+      useAppStore.setState({ toasts: [] });
+      Object.defineProperty(window, 'innerWidth', {
+        writable: true,
+        configurable: true,
+        value: 412,
+      });
+      window.dispatchEvent(new Event('resize'));
+    });
+
+    const openMobileMenu = async () => {
+      const btn = await screen.findByTestId('page-mobile-actions-btn');
+      fireEvent.click(btn);
+    };
+    await openMobileMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Undo' }));
+    await waitFor(() => {
+      expect(useAppStore.getState().toasts).toContainEqual(
+        expect.objectContaining({
+          tone: 'danger',
+          message: 'Cofnięcie nie powiodło się #2: dysk pełny',
+        }),
+      );
+    });
+
+    await openMobileMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Redo' }));
+    await waitFor(() => {
+      expect(useAppStore.getState().toasts).toContainEqual(
+        expect.objectContaining({
+          tone: 'danger',
+          message: 'Ponowienie nie powiodło się #2: dysk pełny',
+        }),
+      );
+    });
+  });
+
+  it('waits for an in-flight Home title rename before Ctrl+S saves Source content so it never gets not_found', async () => {
+    const base = createMockTransport({ language: 'en' });
+    let currentId = 'page-nocny2';
+    let currentTitle = 'Nocny 2';
+    let releaseRename: (() => void) | null = null;
+    const renameGate = new Promise<void>((resolve) => {
+      releaseRename = resolve;
+    });
+    const writeCalls: Array<{ pageId: string; content: string; title?: string }> = [];
+
+    const transport: RpcTransport = {
+      ...base,
+      call: (async (method: RpcMethodName, params: Record<string, unknown>) => {
+        const mapped =
+          params && params.pageId === currentId ? { ...params, pageId: 'page-nocny2' } : params;
+        if (method === 'page.rename') {
+          if (params.pageId !== currentId) {
+            throw Object.assign(new Error('Page not found'), { code: 'not_found' });
+          }
+          const nextTitle = params.title as string;
+          // Backend renames file on disk immediately, then response is delayed in flight.
+          currentId = `Notatki/${nextTitle}.md`;
+          currentTitle = nextTitle;
+          const answer = await base.call('page.rename', {
+            pageId: 'page-nocny2',
+            title: nextTitle,
+          });
+          await renameGate;
+          return { ...answer, id: currentId, title: currentTitle };
+        }
+        if (method === 'page.write') {
+          writeCalls.push({ ...(params as { pageId: string; content: string; title?: string }) });
+          if (params.pageId !== currentId) {
+            throw Object.assign(new Error('Page not found'), { code: 'not_found' });
+          }
+          const answer = await base.call('page.write', mapped as never);
+          return { ...answer, id: currentId, title: currentTitle };
+        }
+        const answer = await base.call(method, mapped as never);
+        if (method === 'page.read' && params?.pageId === currentId) {
+          return { ...(answer as object), id: currentId, title: currentTitle };
+        }
+        return answer;
+      }) as RpcTransport['call'],
+    };
+
+    const { client, pageView } = await openPageInApp('page-nocny2', transport);
+    fireEvent.click(within(pageView).getByRole('tab', { name: 'Source' }));
+    const editor = (await within(pageView).findByLabelText(
+      'Page Markdown source',
+    )) as HTMLTextAreaElement;
+    const titleInput = within(pageView).getByLabelText('Page title') as HTMLInputElement;
+
+    // 1. User renames title and triggers Home (saveOpenFields): rename RPC is in flight.
+    fireEvent.change(titleInput, { target: { value: 'Zażółć gęślą' } });
+    act(() => {
+      void saveOpenFields();
+    });
+    await waitFor(() => {
+      expect(currentId).toBe('Notatki/Zażółć gęślą.md');
+    });
+
+    // 2. While the rename is still in flight, user edits Source and presses Ctrl+S.
+    const nextSource = '# Zażółć gęślą\n\n- Zapisane przez Ctrl+S w trakcie zmiany tytułu\n';
+    fireEvent.change(editor, { target: { value: nextSource } });
+    fireEvent.keyDown(editor, { key: 's', ctrlKey: true });
+
+    // Must NOT have sent page.write with the stale pre-rename pageId while rename is in flight.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(writeCalls).toEqual([]);
+
+    // 3. Release the in-flight rename.
+    await act(async () => {
+      releaseRename?.();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+
+    await within(pageView).findByText('Saved');
+    expect(useAppStore.getState().toasts).toEqual([]);
+    expect(editor.value).toBe(nextSource);
+    expect(writeCalls).toEqual([
+      expect.objectContaining({
+        pageId: 'Notatki/Zażółć gęślą.md',
+        content: nextSource,
+        title: undefined,
+      }),
+    ]);
+    const persisted = await client.call('page.read', { pageId: 'Notatki/Zażółć gęślą.md' });
+    expect(persisted.content).toBe(nextSource);
+    expect(persisted.title).toBe('Zażółć gęślą');
   });
 });

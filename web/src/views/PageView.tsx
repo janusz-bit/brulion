@@ -1670,8 +1670,8 @@ export function PageView({
     return () => saves.close();
   }, [noteNr, sourcePlace, flushSourceSave]);
 
-  // The rename on its way: the page `from` has the id `to` answers after it.
-  const renamingRef = useRef<{ from: string; to: Promise<string> } | null>(null);
+  // The rename on its way: the page `from` has the id and title `to` answers after it.
+  const renamingRef = useRef<{ from: string; to: Promise<TitleBase> } | null>(null);
   type TitleBase = { pageId: string; title: string };
   /** Renames the page a title was typed for, also after another page is shown. Answers its id. */
   const writeTitle = async (title: string, base: TitleBase): Promise<string> => {
@@ -1679,8 +1679,8 @@ export function PageView({
     setTitleSent(sent);
     const { vaultPath: ownVaultPath } = useAppStore.getState();
     const before = renamingRef.current?.from === base.pageId ? renamingRef.current : null;
-    const renamed = (async () => {
-      const pageId = before ? await before.to : base.pageId;
+    const renamed = (async (): Promise<TitleBase> => {
+      const pageId = before ? (await before.to).pageId : base.pageId;
       const session = sourceSessionRef.current;
       if (session.pageId === pageId && editorView === 'source') {
         // A text that is refused stays with the page it is in: no rename, and why.
@@ -1695,12 +1695,16 @@ export function PageView({
       }
       await renamePage(pageId, title);
       const last = useAppStore.getState().lastPageRename;
-      return last?.from === pageId ? last.to : pageId;
+      const nextPageId = last?.from === pageId ? last.to : pageId;
+      if (sourceSessionRef.current.pageId === pageId) {
+        sourceSessionRef.current.pageId = nextPageId;
+      }
+      return { pageId: nextPageId, title };
     })();
-    const mine = { from: base.pageId, to: renamed.catch(() => before?.to ?? base.pageId) };
+    const mine = { from: base.pageId, to: renamed.catch(() => before?.to ?? base) };
     renamingRef.current = mine;
     try {
-      return await renamed;
+      return (await renamed).pageId;
     } finally {
       if (renamingRef.current === mine) renamingRef.current = null;
       setTitleSent((cur) => (cur === sent ? null : cur));
@@ -2493,19 +2497,45 @@ export function PageView({
     void handleModeChange(editorView === mode ? 'outline' : mode);
   };
 
+  const handleHistoryCommand = async (type: 'undo' | 'redo') => {
+    try {
+      await runEditorCommand(page.id, { type });
+    } catch (err) {
+      const reason = normalizeRpcError(err).message;
+      void diagLogEvent('app', 'warning', `page ${type} failed: ${reason}`);
+      pushToast({
+        id: `page-${type}-failed-${Date.now()}`,
+        message: reason,
+        tone: 'danger',
+      });
+    }
+  };
+
   /** Answers whether the text is saved. */
   const handleSaveSource = async (): Promise<boolean> => {
     cancelSourceDebounce();
-    const targetPageId = page.id;
-    const content =
-      sourceSessionRef.current.pageId === targetPageId
-        ? sourceSessionRef.current.draft
-        : sourceDraft;
+    const session = sourceSessionRef.current.pageId === page.id ? sourceSessionRef.current : null;
+    let targetPageId = page.id;
+    let currentTitle = page.title;
+    while (
+      renamingRef.current &&
+      (renamingRef.current.from === targetPageId || renamingRef.current.from === page.id)
+    ) {
+      const pending = renamingRef.current;
+      const settled = await pending.to;
+      targetPageId = settled.pageId;
+      currentTitle = settled.title;
+      if (renamingRef.current === pending) break;
+    }
+    if (session && sourceSessionRef.current !== session) return false;
+    if (session) session.pageId = targetPageId;
+    const content = session ? session.draft : sourceDraft;
     // A title typed and not left yet goes with the text.
     const takenTitle = takeTitle();
     const trimmedTitle = takenTitle?.text.trim();
-    const titleArg = trimmedTitle && trimmedTitle !== page.title ? trimmedTitle : undefined;
-    if (titleArg) setTitleSent({ pageId: targetPageId, title: titleArg });
+    const titleArg = trimmedTitle && trimmedTitle !== currentTitle ? trimmedTitle : undefined;
+    const sent = titleArg ? { pageId: targetPageId, title: titleArg } : null;
+    if (sent) setTitleSent(sent);
     try {
       await persistSourceContent(targetPageId, content, {
         title: titleArg,
@@ -2513,7 +2543,7 @@ export function PageView({
       });
       return true;
     } catch (err) {
-      if (takenTitle) typeTitle(takenTitle.text, takenTitle.base);
+      if (takenTitle) typeTitle(takenTitle.text, { pageId: targetPageId, title: currentTitle });
       sourceSessionRef.current.saves?.tellAgain();
       if (titleArg) {
         // (The next try sends the text alone, and may do.)
@@ -2525,7 +2555,7 @@ export function PageView({
       }
       return false;
     } finally {
-      if (titleArg) setTitleSent(null);
+      if (sent) setTitleSent((cur) => (cur === sent ? null : cur));
     }
   };
 
@@ -3562,7 +3592,7 @@ export function PageView({
                               role="menuitem"
                               className="page-mobile-menu__item"
                               onClick={() => {
-                                void runEditorCommand(page.id, { type: 'undo' });
+                                void handleHistoryCommand('undo');
                                 setMobileActionsOpen(false);
                               }}
                             >
@@ -3574,7 +3604,7 @@ export function PageView({
                               role="menuitem"
                               className="page-mobile-menu__item"
                               onClick={() => {
-                                void runEditorCommand(page.id, { type: 'redo' });
+                                void handleHistoryCommand('redo');
                                 setMobileActionsOpen(false);
                               }}
                             >
@@ -4138,14 +4168,14 @@ export function PageView({
                         variant="icon"
                         aria-label={t('editorUndo')}
                         title={`${t('editorUndo')} (Ctrl+Z)`}
-                        onClick={() => void runEditorCommand(page.id, { type: 'undo' })}
+                        onClick={() => void handleHistoryCommand('undo')}
                         icon={<Undo2 size={15} />}
                       />
                       <Button
                         variant="icon"
                         aria-label={t('editorRedo')}
                         title={`${t('editorRedo')} (Ctrl+Shift+Z)`}
-                        onClick={() => void runEditorCommand(page.id, { type: 'redo' })}
+                        onClick={() => void handleHistoryCommand('redo')}
                         icon={<Redo2 size={15} />}
                       />
                     </div>

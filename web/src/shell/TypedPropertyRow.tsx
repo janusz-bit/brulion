@@ -21,6 +21,7 @@ import { Button, Menu } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, type PageProperty, type TagEntry, type TreePageRef } from '@/rpc';
 import { noteIsSecret, useAppStore } from '@/store/appStore';
+import { draftSave } from './draftFlush';
 import { useSayNotSaved, useTypedField, type Typed } from './typedField';
 
 export type TypedPropKind =
@@ -1031,7 +1032,7 @@ export function FrontmatterEditor({
     };
   }, []);
 
-  const handleApply = async () => {
+  const handleApply = () => {
     const problem = problemOf(yamlDraft);
     if (problem) {
       setStatus({ error: true, text: problem });
@@ -1047,26 +1048,30 @@ export function FrontmatterEditor({
       };
     const saving = save(text, base);
     const mine = lastSaveRef.current;
-    try {
-      await saving;
-    } catch (err) {
-      if (lastSaveRef.current !== mine) return; // A newer text, with this one in it, is on its way.
-      if (!isOpenRef.current) {
-        sayNotSaved(err, { field: t('propertiesViewTabFrontmatter'), text, pageId, secret });
+    const applying = (async () => {
+      try {
+        await saving;
+      } catch (err) {
+        if (lastSaveRef.current !== mine) return; // A newer text, with this one in it, is on its way.
+        if (!isOpenRef.current) {
+          sayNotSaved(err, { field: t('propertiesViewTabFrontmatter'), text, pageId, secret });
+          return;
+        }
+        const newer = take();
+        if (!newer) type(text, mine?.base ?? base);
+        else type(newer.text, newer.base === mine?.next ? mine.base : newer.base);
+        setStatus({
+          error: true,
+          text: t('pageSourceSaveFailed', { error: normalizeRpcError(err).message }),
+        });
         return;
       }
-      const newer = take();
-      if (!newer) type(text, mine?.base ?? base);
-      else type(newer.text, newer.base === mine?.next ? mine.base : newer.base);
-      setStatus({
-        error: true,
-        text: t('pageSourceSaveFailed', { error: normalizeRpcError(err).message }),
-      });
-      return;
-    }
-    if (!typedNowRef.current) {
-      setStatus({ error: false, text: t('propertiesFrontmatterValid') });
-    }
+      if (!typedNowRef.current) {
+        setStatus({ error: false, text: t('propertiesFrontmatterValid') });
+      }
+    })();
+    draftSave(applying);
+    return applying;
   };
 
   return (
