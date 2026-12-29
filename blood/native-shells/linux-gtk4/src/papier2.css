@@ -64,6 +64,19 @@ window.brulion-window.papier2 .brulion-settings-nav row:selected {
   color: @brulion_p2_accent;
 }
 
+window.brulion-window.papier2 .brulion-palette-list row {
+  color: @brulion_p2_fg;
+}
+
+window.brulion-window.papier2 .brulion-palette-list row:selected {
+  background-color: alpha(@brulion_p2_accent, 0.14);
+  color: @brulion_p2_fg;
+}
+
+window.brulion-window.papier2 .brulion-palette-list row:focus-visible {
+  outline-color: @brulion_p2_focus;
+}
+
 window.brulion-window.papier2 .brulion-content {
   background-color: @brulion_p2_bg;
 }

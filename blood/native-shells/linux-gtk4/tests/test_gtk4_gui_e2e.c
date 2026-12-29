@@ -1277,6 +1277,354 @@ hb_done:
     return rc;
 }
 
+static GtkWidget *find_first_widget_of_type(GtkWidget *root, GType type) {
+    if (root == NULL) {
+        return NULL;
+    }
+    if (g_type_is_a(G_OBJECT_TYPE(root), type)) {
+        return root;
+    }
+    for (GtkWidget *c = gtk_widget_get_first_child(root); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+        GtkWidget *found = find_first_widget_of_type(c, type);
+        if (found != NULL) {
+            return found;
+        }
+    }
+    return NULL;
+}
+
+static GtkEventControllerKey *find_capture_key_controller(GtkWidget *widget) {
+    if (widget == NULL) {
+        return NULL;
+    }
+    GListModel *ctrls = gtk_widget_observe_controllers(widget);
+    if (ctrls == NULL) {
+        return NULL;
+    }
+    GtkEventControllerKey *found = NULL;
+    guint n = g_list_model_get_n_items(ctrls);
+    for (guint i = 0u; i < n; ++i) {
+        GObject *obj = g_list_model_get_item(ctrls, i);
+        if (GTK_IS_EVENT_CONTROLLER_KEY(obj)
+            && gtk_event_controller_get_propagation_phase(GTK_EVENT_CONTROLLER(obj)) == GTK_PHASE_CAPTURE) {
+            found = GTK_EVENT_CONTROLLER_KEY(obj);
+            g_object_unref(obj);
+            break;
+        }
+        g_object_unref(obj);
+    }
+    g_object_unref(ctrls);
+    return found;
+}
+
+static int count_visible_palette_rows(GtkListBox *list) {
+    if (list == NULL) {
+        return 0;
+    }
+    int count = 0;
+    for (GtkWidget *c = gtk_widget_get_first_child(GTK_WIDGET(list)); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+        if (GTK_IS_LIST_BOX_ROW(c)
+            && gtk_list_box_row_get_activatable(GTK_LIST_BOX_ROW(c))
+            && gtk_widget_get_child_visible(c)) {
+            count++;
+        }
+    }
+    return count;
+}
+
+static GtkListBoxRow *find_palette_row(GtkListBox *list, const char *dest_id, const char *aux_id) {
+    if (list == NULL) {
+        return NULL;
+    }
+    for (GtkWidget *c = gtk_widget_get_first_child(GTK_WIDGET(list)); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+        if (!GTK_IS_LIST_BOX_ROW(c)) {
+            continue;
+        }
+        const char *d = (const char *)g_object_get_data(G_OBJECT(c), "brulion-palette-dest");
+        const char *a = (const char *)g_object_get_data(G_OBJECT(c), "brulion-palette-aux");
+        if (dest_id != NULL && d != NULL && strcmp(d, dest_id) == 0) {
+            return GTK_LIST_BOX_ROW(c);
+        }
+        if (aux_id != NULL && a != NULL && strcmp(a, aux_id) == 0) {
+            return GTK_LIST_BOX_ROW(c);
+        }
+    }
+    return NULL;
+}
+
+static bool send_palette_key(GtkWindow *dlg, guint keyval) {
+    GtkEventControllerKey *ctrl = find_capture_key_controller(GTK_WIDGET(dlg));
+    if (ctrl == NULL) {
+        return false;
+    }
+    gboolean handled = FALSE;
+    g_signal_emit_by_name(ctrl, "key-pressed", keyval, 0u, (GdkModifierType)0, &handled);
+    pump_events();
+    return handled != FALSE;
+}
+
+static int run_command_palette_e2e(AdwApplication *adw_app, BrulionAppState *app) {
+    int rc = 0;
+
+#define CP_CHECK(cond, msg)                                                                  \
+    do {                                                                                     \
+        if (!(cond)) {                                                                       \
+            fprintf(stderr, "PALETTE E2E FAIL [%s:%d]: %s\n", __FILE__, __LINE__, (msg));    \
+            rc = 1;                                                                          \
+            goto cp_done;                                                                    \
+        }                                                                                    \
+    } while (0)
+
+    /* Ensure clean starting state */
+    CP_CHECK(brulion_shell_apply_locale(app, "en"), "apply_locale en failed");
+    CP_CHECK(brulion_shell_navigate(app, "journal"), "navigate to journal failed");
+    brulion_shell_set_focus_mode(app, false);
+    pump_events();
+
+    /* 1. Open Ctrl+K palette: must contain a focused search filter entry and capture key controller */
+    brulion_shell_open_command_palette(app);
+    pump_events();
+    CP_CHECK(app->active_palette_dialog != NULL, "command palette did not open");
+
+    GtkWidget *search_w = find_first_widget_of_type(GTK_WIDGET(app->active_palette_dialog), GTK_TYPE_SEARCH_ENTRY);
+    if (search_w == NULL) {
+        search_w = find_first_widget_of_type(GTK_WIDGET(app->active_palette_dialog), GTK_TYPE_ENTRY);
+    }
+    CP_CHECK(search_w != NULL, "command palette missing search filter entry");
+
+    GtkWidget *list_w = find_first_widget_of_type(GTK_WIDGET(app->active_palette_dialog), GTK_TYPE_LIST_BOX);
+    CP_CHECK(list_w != NULL, "command palette missing GtkListBox");
+    GtkListBox *list = GTK_LIST_BOX(list_w);
+
+    GtkWidget *vbox = gtk_window_get_child(app->active_palette_dialog);
+    CP_CHECK(vbox != NULL && gtk_widget_get_first_child(vbox) == search_w,
+             "command palette search entry must be at the top of the palette");
+
+    GtkWidget *focused = gtk_window_get_focus(app->active_palette_dialog);
+    CP_CHECK(focused != NULL && (focused == search_w || gtk_widget_is_ancestor(focused, search_w)),
+             "command palette search entry must receive initial focus");
+
+    GtkEventControllerKey *key_ctrl = find_capture_key_controller(GTK_WIDGET(app->active_palette_dialog));
+    CP_CHECK(key_ctrl != NULL, "command palette missing GTK_PHASE_CAPTURE GtkEventControllerKey");
+
+    int total_rows = count_visible_palette_rows(list);
+    CP_CHECK(total_rows == (int)(BRULION_DESTINATION_COUNT + BRULION_AUX_VIEW_COUNT),
+             "command palette must list all 21 destinations + 6 aux views initially");
+
+    /* 2. Escape with non-empty query closes palette cleanly and restores main window focus so F11 works */
+    gtk_editable_set_text(GTK_EDITABLE(search_w), "tasks");
+    pump_events();
+    CP_CHECK(send_palette_key(app->active_palette_dialog, GDK_KEY_Escape),
+             "Escape key must be handled by palette capture controller");
+    CP_CHECK(app->active_palette_dialog == NULL, "Escape must destroy active_palette_dialog and clear to NULL");
+    CP_CHECK(strcmp(app->ctrl.active_destination, "journal") == 0,
+             "Escape must not change active_destination");
+
+    g_action_group_activate_action(G_ACTION_GROUP(adw_app), "focus-mode", NULL);
+    pump_events();
+    CP_CHECK(app->ctrl.focus_mode, "F11 (app.focus-mode) must work after closing palette with Escape");
+    g_action_group_activate_action(G_ACTION_GROUP(adw_app), "focus-mode", NULL);
+    pump_events();
+    CP_CHECK(!app->ctrl.focus_mode, "second F11 (app.focus-mode) must disable Focus Mode");
+
+    /* 3. EN filtering, case-insensitivity, Up/Down between visible rows, KP_Enter activation */
+    brulion_shell_open_command_palette(app);
+    pump_events();
+    CP_CHECK(app->active_palette_dialog != NULL, "reopening command palette failed");
+    search_w = find_first_widget_of_type(GTK_WIDGET(app->active_palette_dialog), GTK_TYPE_SEARCH_ENTRY);
+    if (search_w == NULL) {
+        search_w = find_first_widget_of_type(GTK_WIDGET(app->active_palette_dialog), GTK_TYPE_ENTRY);
+    }
+    list = GTK_LIST_BOX(find_first_widget_of_type(GTK_WIDGET(app->active_palette_dialog), GTK_TYPE_LIST_BOX));
+    CP_CHECK(search_w != NULL && list != NULL, "reopened palette controls missing");
+
+    gtk_editable_set_text(GTK_EDITABLE(search_w), "ta");
+    pump_events();
+    int filtered_ta = count_visible_palette_rows(list);
+    CP_CHECK(filtered_ta > 1 && filtered_ta < total_rows,
+             "filtering by 'ta' must narrow visible rows to multiple matches");
+    GtkListBoxRow *journal_row = find_palette_row(list, "journal", NULL);
+    CP_CHECK(journal_row != NULL && !gtk_widget_get_child_visible(GTK_WIDGET(journal_row)),
+             "non-matching 'journal' row must be filtered out for query 'ta'");
+
+    GtkListBoxRow *first_sel = gtk_list_box_get_selected_row(list);
+    CP_CHECK(first_sel != NULL && gtk_widget_get_child_visible(GTK_WIDGET(first_sel)),
+             "filtering must auto-select the first visible matching row");
+
+    CP_CHECK(send_palette_key(app->active_palette_dialog, GDK_KEY_Down),
+             "Down key must be handled inside palette");
+    GtkListBoxRow *second_sel = gtk_list_box_get_selected_row(list);
+    CP_CHECK(second_sel != NULL && second_sel != first_sel
+                 && gtk_widget_get_child_visible(GTK_WIDGET(second_sel)),
+             "Down key must move selection to the next visible matching row");
+
+    CP_CHECK(send_palette_key(app->active_palette_dialog, GDK_KEY_Up),
+             "Up key must be handled inside palette");
+    CP_CHECK(gtk_list_box_get_selected_row(list) == first_sel,
+             "Up key must move selection back to the first visible matching row");
+
+    gtk_editable_set_text(GTK_EDITABLE(search_w), "TASKS");
+    pump_events();
+    GtkListBoxRow *tasks_row = find_palette_row(list, "tasks", NULL);
+    CP_CHECK(tasks_row != NULL && gtk_widget_get_child_visible(GTK_WIDGET(tasks_row)),
+             "uppercase 'TASKS' must match tasks row");
+    CP_CHECK(count_visible_palette_rows(list) == 1,
+             "uppercase 'TASKS' must filter out non-matching rows");
+    CP_CHECK(gtk_list_box_get_selected_row(list) == tasks_row,
+             "filtered 'TASKS' row must be selected");
+
+    CP_CHECK(send_palette_key(app->active_palette_dialog, GDK_KEY_KP_Enter),
+             "KP_Enter must be handled inside palette");
+    CP_CHECK(app->active_palette_dialog == NULL, "KP_Enter must close palette cleanly");
+    CP_CHECK(strcmp(app->ctrl.active_destination, "tasks") == 0,
+             "KP_Enter must activate matched 'tasks' destination");
+
+    /* 4. Polish locale: case-insensitive + diacritics-aware filtering + Return activation + empty match */
+    CP_CHECK(brulion_shell_apply_locale(app, "pl"), "apply_locale pl failed");
+    CP_CHECK(brulion_shell_navigate(app, "page"), "navigate to page failed");
+    brulion_shell_open_command_palette(app);
+    pump_events();
+    search_w = find_first_widget_of_type(GTK_WIDGET(app->active_palette_dialog), GTK_TYPE_SEARCH_ENTRY);
+    if (search_w == NULL) {
+        search_w = find_first_widget_of_type(GTK_WIDGET(app->active_palette_dialog), GTK_TYPE_ENTRY);
+    }
+    list = GTK_LIST_BOX(find_first_widget_of_type(GTK_WIDGET(app->active_palette_dialog), GTK_TYPE_LIST_BOX));
+    CP_CHECK(search_w != NULL && list != NULL, "PL palette controls missing");
+
+    gtk_editable_set_text(GTK_EDITABLE(search_w), "zadania");
+    pump_events();
+    tasks_row = find_palette_row(list, "tasks", NULL);
+    journal_row = find_palette_row(list, "journal", NULL);
+    CP_CHECK(tasks_row != NULL && gtk_widget_get_child_visible(GTK_WIDGET(tasks_row)),
+             "PL 'zadania' must match Zadania row");
+    CP_CHECK(journal_row != NULL && !gtk_widget_get_child_visible(GTK_WIDGET(journal_row)),
+             "PL 'zadania' must filter out Dziennik row");
+    CP_CHECK(gtk_list_box_get_selected_row(list) == tasks_row,
+             "PL 'zadania' must select Zadania row");
+
+    gtk_editable_set_text(GTK_EDITABLE(search_w), "załącz");
+    pump_events();
+    GtkListBoxRow *att_row = find_palette_row(list, "attachments", NULL);
+    CP_CHECK(att_row != NULL && gtk_widget_get_child_visible(GTK_WIDGET(att_row))
+                 && count_visible_palette_rows(list) == 1,
+             "PL 'załącz' must match only Załączniki row");
+
+    gtk_editable_set_text(GTK_EDITABLE(search_w), "zalaczniki");
+    pump_events();
+    CP_CHECK(gtk_widget_get_child_visible(GTK_WIDGET(att_row)) && count_visible_palette_rows(list) == 1,
+             "PL ASCII 'zalaczniki' must match diacritics label Załączniki");
+
+    gtk_editable_set_text(GTK_EDITABLE(search_w), "zdarzen");
+    pump_events();
+    GtkListBoxRow *logs_row = find_palette_row(list, NULL, "LogsView");
+    CP_CHECK(logs_row != NULL && gtk_widget_get_child_visible(GTK_WIDGET(logs_row))
+                 && count_visible_palette_rows(list) == 1,
+             "PL ASCII 'zdarzen' must match Dziennik zdarzeń aux view");
+
+    gtk_editable_set_text(GTK_EDITABLE(search_w), "Żółć");
+    pump_events();
+    CP_CHECK(count_visible_palette_rows(list) == 0,
+             "unmatched Polish query 'Żółć' must filter out all rows");
+    CP_CHECK(gtk_list_box_get_selected_row(list) == NULL,
+             "unmatched query must clear selected row");
+    CP_CHECK(send_palette_key(app->active_palette_dialog, GDK_KEY_Return),
+             "Return on empty palette filter must be swallowed safely");
+    CP_CHECK(app->active_palette_dialog != NULL && strcmp(app->ctrl.active_destination, "page") == 0,
+             "Return with 0 visible matches must not activate a hidden row or navigate");
+
+    gtk_editable_set_text(GTK_EDITABLE(search_w), "SILOWNIA");
+    pump_events();
+    GtkListBoxRow *gym_row = find_palette_row(list, "gym", NULL);
+    CP_CHECK(gym_row != NULL && gtk_widget_get_child_visible(GTK_WIDGET(gym_row))
+                 && count_visible_palette_rows(list) == 1,
+             "PL ASCII uppercase 'SILOWNIA' must match Siłownia row");
+    CP_CHECK(gtk_list_box_get_selected_row(list) == gym_row,
+             "PL 'SILOWNIA' must select Siłownia row");
+
+    CP_CHECK(send_palette_key(app->active_palette_dialog, GDK_KEY_Return),
+             "Return key must activate matched PL row");
+    CP_CHECK(app->active_palette_dialog == NULL, "Return must close palette cleanly");
+    CP_CHECK(strcmp(app->ctrl.active_destination, "gym") == 0,
+             "Return must activate matched Polish 'Siłownia' (gym) destination");
+
+    /* 5. German locale umlaut folding */
+    CP_CHECK(brulion_shell_apply_locale(app, "de"), "apply_locale de failed");
+    brulion_shell_open_command_palette(app);
+    pump_events();
+    search_w = find_first_widget_of_type(GTK_WIDGET(app->active_palette_dialog), GTK_TYPE_SEARCH_ENTRY);
+    if (search_w == NULL) {
+        search_w = find_first_widget_of_type(GTK_WIDGET(app->active_palette_dialog), GTK_TYPE_ENTRY);
+    }
+    list = GTK_LIST_BOX(find_first_widget_of_type(GTK_WIDGET(app->active_palette_dialog), GTK_TYPE_LIST_BOX));
+    gtk_editable_set_text(GTK_EDITABLE(search_w), "schlagworter");
+    pump_events();
+    GtkListBoxRow *tags_row = find_palette_row(list, "tags", NULL);
+    CP_CHECK(tags_row != NULL && gtk_widget_get_child_visible(GTK_WIDGET(tags_row))
+                 && count_visible_palette_rows(list) == 1,
+             "DE ASCII 'schlagworter' must match Schlagwörter row");
+    gtk_editable_set_text(GTK_EDITABLE(search_w), "einfuhrung");
+    pump_events();
+    GtkListBoxRow *intro_row = find_palette_row(list, NULL, "IntroView");
+    CP_CHECK(intro_row != NULL && gtk_widget_get_child_visible(GTK_WIDGET(intro_row))
+                 && count_visible_palette_rows(list) == 1,
+             "DE ASCII 'einfuhrung' must match Einführung aux view");
+    CP_CHECK(send_palette_key(app->active_palette_dialog, GDK_KEY_Escape),
+             "Escape must close DE palette");
+    CP_CHECK(app->active_palette_dialog == NULL, "DE Escape must clear active_palette_dialog");
+
+    /* 6. Clicking a row activates it and closes palette cleanly; aux view activation works */
+    CP_CHECK(brulion_shell_apply_locale(app, "en"), "restore locale en failed");
+    brulion_shell_open_command_palette(app);
+    pump_events();
+    search_w = find_first_widget_of_type(GTK_WIDGET(app->active_palette_dialog), GTK_TYPE_SEARCH_ENTRY);
+    if (search_w == NULL) {
+        search_w = find_first_widget_of_type(GTK_WIDGET(app->active_palette_dialog), GTK_TYPE_ENTRY);
+    }
+    list = GTK_LIST_BOX(find_first_widget_of_type(GTK_WIDGET(app->active_palette_dialog), GTK_TYPE_LIST_BOX));
+    gtk_editable_set_text(GTK_EDITABLE(search_w), "graph");
+    pump_events();
+    GtkListBoxRow *graph_row = find_palette_row(list, "graph", NULL);
+    CP_CHECK(graph_row != NULL && gtk_widget_get_child_visible(GTK_WIDGET(graph_row)),
+             "EN 'graph' row must be visible");
+    g_signal_emit_by_name(list, "row-activated", graph_row);
+    pump_events();
+    CP_CHECK(app->active_palette_dialog == NULL, "clicking row must close palette cleanly");
+    CP_CHECK(strcmp(app->ctrl.active_destination, "graph") == 0,
+             "clicking graph row must navigate to graph");
+
+    brulion_shell_open_command_palette(app);
+    pump_events();
+    search_w = find_first_widget_of_type(GTK_WIDGET(app->active_palette_dialog), GTK_TYPE_SEARCH_ENTRY);
+    if (search_w == NULL) {
+        search_w = find_first_widget_of_type(GTK_WIDGET(app->active_palette_dialog), GTK_TYPE_ENTRY);
+    }
+    list = GTK_LIST_BOX(find_first_widget_of_type(GTK_WIDGET(app->active_palette_dialog), GTK_TYPE_LIST_BOX));
+    gtk_editable_set_text(GTK_EDITABLE(search_w), "Backups");
+    pump_events();
+    CP_CHECK(send_palette_key(app->active_palette_dialog, GDK_KEY_Return),
+             "Return on Backups aux row must be handled");
+    CP_CHECK(app->active_palette_dialog == NULL, "Return on aux row must close palette cleanly");
+    CP_CHECK(app->active_aux_dialog != NULL && strcmp(app->ctrl.active_aux_view, "BackupsView") == 0,
+             "Return on Backups row must open BackupsView aux dialog");
+    brulion_shell_close_aux_view(app);
+    pump_events();
+
+    printf("PASS: test_gtk4_gui_e2e command palette (focused search, Escape+F11, EN/PL/DE diacritics filter, Up/Down, Return/KP_Enter, click, aux view)\n");
+
+#undef CP_CHECK
+
+cp_done:
+    if (app->active_palette_dialog != NULL) {
+        gtk_window_destroy(app->active_palette_dialog);
+        app->active_palette_dialog = NULL;
+    }
+    brulion_shell_close_aux_view(app);
+    brulion_shell_set_focus_mode(app, false);
+    (void)brulion_shell_apply_locale(app, "en");
+    pump_events();
+    return rc;
+}
+
 static void on_e2e_activate(GtkApplication *gtk_app, gpointer user_data) {
     BrulionAppState *app = (BrulionAppState *)user_data;
 
@@ -1492,12 +1840,7 @@ static void on_e2e_activate(GtkApplication *gtk_app, gpointer user_data) {
     E2E_CHECK(brulion_shell_apply_locale(app, "en"), "apply_locale en failed");
 
     /* 7. Command palette (Ctrl+K) */
-    brulion_shell_open_command_palette(app);
-    pump_events();
-    E2E_CHECK(app->active_palette_dialog != NULL, "command palette did not open");
-    gtk_window_destroy(app->active_palette_dialog);
-    app->active_palette_dialog = NULL;
-    pump_events();
+    E2E_CHECK(run_command_palette_e2e(ADW_APPLICATION(gtk_app), app) == 0, "command palette E2E failed");
 
     /* 8. Vim mode + live vim.feed bar writeback (Polish UTF-8, dirty tracking, cursor, escapes, large buffer) */
     const char *vim_initial = "Pierwsza linia żółć\nDruga linia ąćęłńóśźż\nTrzecia linia";

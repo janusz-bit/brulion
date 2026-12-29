@@ -97,6 +97,27 @@ button:focus-visible {
   color: @brulion_accent;
 }
 
+.brulion-palette-list {
+  background: transparent;
+}
+
+.brulion-palette-list row {
+  min-height: 34px;
+  border-radius: 7px;
+  padding: 6px 10px;
+  color: @brulion_fg;
+}
+
+.brulion-palette-list row:selected {
+  background-color: alpha(@brulion_accent, 0.18);
+  color: @brulion_fg;
+}
+
+.brulion-palette-list row:focus-visible {
+  outline: 2px solid @brulion_focus;
+  outline-offset: -2px;
+}
+
 /* Ground: Content Surface & Markdown Editor (Literata reading surface) */
 .brulion-content {
   background-color: @brulion_bg;

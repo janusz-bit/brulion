@@ -1744,23 +1744,295 @@ void brulion_shell_save_active_note(BrulionAppState *app) {
     brulion_rpc_result_free(&res);
 }
 
+typedef struct BrulionPaletteState {
+    BrulionAppState *app;
+    GtkSearchEntry *search_entry;
+    GtkListBox *list;
+    GtkScrolledWindow *scroll;
+    char *query_folded;
+} BrulionPaletteState;
+
+static void palette_state_free(gpointer data) {
+    BrulionPaletteState *ps = (BrulionPaletteState *)data;
+    if (ps == NULL) {
+        return;
+    }
+    g_free(ps->query_folded);
+    g_free(ps);
+}
+
+static char *fold_palette_text(const char *src) {
+    if (src == NULL || src[0] == '\0') {
+        return g_strdup("");
+    }
+    char *valid = NULL;
+    const char *utf8 = src;
+    if (!g_utf8_validate(src, -1, NULL)) {
+        valid = g_utf8_make_valid(src, -1);
+        utf8 = valid;
+    }
+    char *casefolded = g_utf8_casefold(utf8, -1);
+    g_free(valid);
+    if (casefolded == NULL) {
+        return g_strdup("");
+    }
+    char *decomposed = g_utf8_normalize(casefolded, -1, G_NORMALIZE_NFD);
+    g_free(casefolded);
+    if (decomposed == NULL) {
+        return g_strdup("");
+    }
+
+    GString *out = g_string_sized_new(strlen(decomposed));
+    for (const char *p = decomposed; *p != '\0'; p = g_utf8_next_char(p)) {
+        gunichar cp = g_utf8_get_char(p);
+        if (g_unichar_ismark(cp)) {
+            continue;
+        }
+        if (cp == 0x0142u) { /* Polish small letter l with stroke 'ł' (Ł already casefolded) */
+            g_string_append_c(out, 'l');
+        } else if (cp == 0x0111u) { /* Latin small letter d with stroke 'đ' */
+            g_string_append_c(out, 'd');
+        } else {
+            g_string_append_unichar(out, cp);
+        }
+    }
+    g_free(decomposed);
+    return g_string_free(out, FALSE);
+}
+
+static bool palette_row_matches(const BrulionPaletteState *ps, GtkListBoxRow *row) {
+    if (ps == NULL || row == NULL) {
+        return false;
+    }
+    if (ps->query_folded == NULL || ps->query_folded[0] == '\0') {
+        return true;
+    }
+    const char *haystack = (const char *)g_object_get_data(G_OBJECT(row), "brulion-palette-search");
+    return haystack != NULL && strstr(haystack, ps->query_folded) != NULL;
+}
+
+static gboolean palette_filter_func(GtkListBoxRow *row, gpointer user_data) {
+    return palette_row_matches((const BrulionPaletteState *)user_data, row) ? TRUE : FALSE;
+}
+
+static void scroll_palette_row_into_view(BrulionPaletteState *ps, GtkListBoxRow *row) {
+    if (ps == NULL || ps->scroll == NULL || ps->list == NULL || row == NULL) {
+        return;
+    }
+    GtkAdjustment *adj = gtk_scrolled_window_get_vadjustment(ps->scroll);
+    if (adj == NULL) {
+        return;
+    }
+    graphene_rect_t bounds;
+    if (!gtk_widget_compute_bounds(GTK_WIDGET(row), GTK_WIDGET(ps->list), &bounds)) {
+        return;
+    }
+    double row_top = (double)bounds.origin.y;
+    double row_bottom = row_top + (double)bounds.size.height;
+    double view_top = gtk_adjustment_get_value(adj);
+    double page_size = gtk_adjustment_get_page_size(adj);
+    if (page_size <= 0.0) {
+        return;
+    }
+    if (row_top < view_top) {
+        gtk_adjustment_set_value(adj, row_top);
+    } else if (row_bottom > view_top + page_size) {
+        gtk_adjustment_set_value(adj, row_bottom - page_size);
+    }
+}
+
+static GtkListBoxRow *find_first_visible_palette_row(BrulionPaletteState *ps) {
+    if (ps == NULL || ps->list == NULL) {
+        return NULL;
+    }
+    for (GtkWidget *c = gtk_widget_get_first_child(GTK_WIDGET(ps->list));
+         c != NULL;
+         c = gtk_widget_get_next_sibling(c)) {
+        if (!GTK_IS_LIST_BOX_ROW(c)) {
+            continue;
+        }
+        GtkListBoxRow *row = GTK_LIST_BOX_ROW(c);
+        if (gtk_list_box_row_get_activatable(row) && palette_row_matches(ps, row)) {
+            return row;
+        }
+    }
+    return NULL;
+}
+
+static void select_first_visible_palette_row(BrulionPaletteState *ps) {
+    if (ps == NULL || ps->list == NULL) {
+        return;
+    }
+    GtkListBoxRow *first = find_first_visible_palette_row(ps);
+    if (first != NULL) {
+        gtk_list_box_select_row(ps->list, first);
+        scroll_palette_row_into_view(ps, first);
+    } else {
+        gtk_list_box_unselect_all(ps->list);
+    }
+}
+
+static void move_palette_selection(BrulionPaletteState *ps, int delta) {
+    if (ps == NULL || ps->list == NULL || delta == 0) {
+        return;
+    }
+    GtkListBoxRow *selected = gtk_list_box_get_selected_row(ps->list);
+    GtkListBoxRow *target = NULL;
+    GtkListBoxRow *prev_visible = NULL;
+    bool seen_selected = false;
+
+    for (GtkWidget *c = gtk_widget_get_first_child(GTK_WIDGET(ps->list));
+         c != NULL;
+         c = gtk_widget_get_next_sibling(c)) {
+        if (!GTK_IS_LIST_BOX_ROW(c)) {
+            continue;
+        }
+        GtkListBoxRow *row = GTK_LIST_BOX_ROW(c);
+        if (!gtk_list_box_row_get_activatable(row) || !palette_row_matches(ps, row)) {
+            continue;
+        }
+        if (selected == NULL || !palette_row_matches(ps, selected)) {
+            target = row;
+            break;
+        }
+        if (row == selected) {
+            if (delta < 0) {
+                target = prev_visible != NULL ? prev_visible : row;
+                break;
+            }
+            seen_selected = true;
+            prev_visible = row;
+            continue;
+        }
+        if (seen_selected && delta > 0) {
+            target = row;
+            break;
+        }
+        prev_visible = row;
+    }
+
+    if (target == NULL && prev_visible != NULL) {
+        target = prev_visible;
+    }
+    if (target != NULL) {
+        gtk_list_box_select_row(ps->list, target);
+        if (gtk_widget_get_focus_child(GTK_WIDGET(ps->list)) != NULL) {
+            gtk_widget_grab_focus(GTK_WIDGET(target));
+        }
+        scroll_palette_row_into_view(ps, target);
+    }
+}
+
+static void close_command_palette(BrulionAppState *app, bool restore_focus) {
+    if (app == NULL) {
+        return;
+    }
+    GtkWindow *dlg = app->active_palette_dialog;
+    app->active_palette_dialog = NULL;
+    if (dlg != NULL) {
+        gtk_window_destroy(dlg);
+    }
+    if (restore_focus && app->window != NULL) {
+        gtk_window_present(GTK_WINDOW(app->window));
+    }
+}
+
 static void on_palette_row_activated(GtkListBox *box, GtkListBoxRow *row, gpointer user_data) {
     (void)box;
     BrulionAppState *app = (BrulionAppState *)user_data;
-    if (row == NULL) {
+    if (app == NULL || row == NULL) {
         return;
     }
     const char *dest_id = (const char *)g_object_get_data(G_OBJECT(row), "brulion-palette-dest");
     const char *aux_id = (const char *)g_object_get_data(G_OBJECT(row), "brulion-palette-aux");
-    if (app->active_palette_dialog != NULL) {
-        gtk_window_destroy(app->active_palette_dialog);
-        app->active_palette_dialog = NULL;
+    if (dest_id == NULL && aux_id == NULL) {
+        return;
     }
+    close_command_palette(app, dest_id != NULL);
     if (dest_id != NULL) {
         (void)brulion_shell_navigate(app, dest_id);
-    } else if (aux_id != NULL) {
+    } else {
         brulion_shell_open_aux_view(app, aux_id);
     }
+}
+
+static void activate_selected_or_first_palette_row(BrulionPaletteState *ps) {
+    if (ps == NULL || ps->app == NULL || ps->list == NULL) {
+        return;
+    }
+    GtkListBoxRow *row = gtk_list_box_get_selected_row(ps->list);
+    if (row == NULL || !gtk_list_box_row_get_activatable(row) || !palette_row_matches(ps, row)) {
+        row = find_first_visible_palette_row(ps);
+    }
+    if (row != NULL) {
+        on_palette_row_activated(ps->list, row, ps->app);
+    }
+}
+
+static void on_palette_search_changed(GtkEditable *editable, gpointer user_data) {
+    BrulionPaletteState *ps = (BrulionPaletteState *)user_data;
+    if (ps == NULL || editable == NULL || ps->list == NULL) {
+        return;
+    }
+    char *trimmed = g_strdup(gtk_editable_get_text(editable));
+    if (trimmed != NULL) {
+        g_strstrip(trimmed);
+    }
+    g_free(ps->query_folded);
+    ps->query_folded = fold_palette_text(trimmed);
+    g_free(trimmed);
+    gtk_list_box_invalidate_filter(ps->list);
+    select_first_visible_palette_row(ps);
+}
+
+static void on_palette_search_activate(GtkSearchEntry *entry, gpointer user_data) {
+    (void)entry;
+    activate_selected_or_first_palette_row((BrulionPaletteState *)user_data);
+}
+
+static void on_palette_stop_search(GtkSearchEntry *entry, gpointer user_data) {
+    (void)entry;
+    BrulionPaletteState *ps = (BrulionPaletteState *)user_data;
+    if (ps != NULL) {
+        close_command_palette(ps->app, true);
+    }
+}
+
+static gboolean on_palette_key_pressed(
+    GtkEventControllerKey *controller,
+    guint keyval,
+    guint keycode,
+    GdkModifierType state,
+    gpointer user_data
+) {
+    (void)controller;
+    (void)keycode;
+    BrulionPaletteState *ps = (BrulionPaletteState *)user_data;
+    if (ps == NULL || ps->app == NULL) {
+        return FALSE;
+    }
+    if (keyval == GDK_KEY_Escape) {
+        close_command_palette(ps->app, true);
+        return TRUE;
+    }
+    const GdkModifierType nav_blocked =
+        (GdkModifierType)(GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK);
+    if ((state & nav_blocked) != 0) {
+        return FALSE;
+    }
+    if (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter || keyval == GDK_KEY_ISO_Enter) {
+        activate_selected_or_first_palette_row(ps);
+        return TRUE;
+    }
+    if (keyval == GDK_KEY_Down || keyval == GDK_KEY_KP_Down) {
+        move_palette_selection(ps, 1);
+        return TRUE;
+    }
+    if (keyval == GDK_KEY_Up || keyval == GDK_KEY_KP_Up) {
+        move_palette_selection(ps, -1);
+        return TRUE;
+    }
+    return FALSE;
 }
 
 static void on_palette_destroy(GtkWidget *w, gpointer user_data) {
@@ -1776,6 +2048,13 @@ void brulion_shell_open_command_palette(BrulionAppState *app) {
     }
     if (app->active_palette_dialog != NULL) {
         gtk_window_present(app->active_palette_dialog);
+        BrulionPaletteState *existing = (BrulionPaletteState *)g_object_get_data(
+            G_OBJECT(app->active_palette_dialog),
+            "brulion-palette-state"
+        );
+        if (existing != NULL && existing->search_entry != NULL) {
+            gtk_widget_grab_focus(GTK_WIDGET(existing->search_entry));
+        }
         return;
     }
 
@@ -1795,41 +2074,148 @@ void brulion_shell_open_command_palette(BrulionAppState *app) {
     gtk_widget_set_margin_start(vbox, 12);
     gtk_widget_set_margin_end(vbox, 12);
 
-    GtkWidget *list = gtk_list_box_new();
+    GtkSearchEntry *search_entry = GTK_SEARCH_ENTRY(gtk_search_entry_new());
+    gtk_search_entry_set_placeholder_text(
+        search_entry,
+        brulion_gtk_ui_text(
+            app->ctrl.locale,
+            "Filter commands…",
+            "Filtruj polecenia…",
+            "Befehle filtern…"
+        )
+    );
+    gtk_widget_add_css_class(GTK_WIDGET(search_entry), "brulion-palette-search");
+    brulion_shell_set_a11y(
+        GTK_WIDGET(search_entry),
+        brulion_gtk_ui_text(
+            app->ctrl.locale,
+            "Command palette search",
+            "Szukaj w palecie poleceń",
+            "Befehlspalette durchsuchen"
+        ),
+        brulion_gtk_ui_text(
+            app->ctrl.locale,
+            "Type to filter destinations and dialogs, Up/Down to choose, Enter to open, Escape to close",
+            "Wpisz, aby filtrować widoki i okna, strzałki góra/dół wybierają, Enter otwiera, Escape zamyka",
+            "Tippen zum Filtern, Pfeiltasten zum Wählen, Eingabetaste zum Öffnen, Escape zum Schließen"
+        )
+    );
+    gtk_box_append(GTK_BOX(vbox), GTK_WIDGET(search_entry));
+
+    GtkListBox *list = GTK_LIST_BOX(gtk_list_box_new());
+    gtk_list_box_set_selection_mode(list, GTK_SELECTION_SINGLE);
+    gtk_list_box_set_activate_on_single_click(list, TRUE);
+    gtk_widget_add_css_class(GTK_WIDGET(list), "brulion-palette-list");
+    brulion_shell_set_a11y(
+        GTK_WIDGET(list),
+        brulion_gtk_ui_text(
+            app->ctrl.locale,
+            "Command palette results",
+            "Wyniki palety poleceń",
+            "Ergebnisse der Befehlspalette"
+        ),
+        brulion_gtk_ui_text(
+            app->ctrl.locale,
+            "Matching destinations and auxiliary dialogs",
+            "Pasujące widoki i okna pomocnicze",
+            "Passende Ansichten und Hilfsdialoge"
+        )
+    );
     g_signal_connect(list, "row-activated", G_CALLBACK(on_palette_row_activated), app);
+
+    GtkWidget *empty_lbl = gtk_label_new(
+        brulion_gtk_ui_text(
+            app->ctrl.locale,
+            "No matching commands",
+            "Brak pasujących poleceń",
+            "Keine passenden Befehle"
+        )
+    );
+    gtk_widget_add_css_class(empty_lbl, "brulion-muted");
+    gtk_widget_set_margin_top(empty_lbl, 16);
+    gtk_widget_set_margin_bottom(empty_lbl, 16);
+    gtk_list_box_set_placeholder(list, empty_lbl);
 
     size_t dcount = 0u;
     const BrulionDestinationSpec *dspecs = brulion_gtk_destinations(&dcount);
     for (size_t i = 0u; i < dcount; ++i) {
         char line[128];
-        (void)snprintf(line, sizeof(line), "Go to: %s (%s)", brulion_gtk_destination_label(&dspecs[i], app->ctrl.locale), dspecs[i].id);
+        (void)snprintf(
+            line,
+            sizeof(line),
+            "Go to: %s (%s)",
+            brulion_gtk_destination_label(&dspecs[i], app->ctrl.locale),
+            dspecs[i].id
+        );
         GtkWidget *lbl = gtk_label_new(line);
         gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
         GtkListBoxRow *row = GTK_LIST_BOX_ROW(gtk_list_box_row_new());
         gtk_list_box_row_set_child(row, lbl);
         g_object_set_data(G_OBJECT(row), "brulion-palette-dest", (gpointer)dspecs[i].id);
-        gtk_list_box_append(GTK_LIST_BOX(list), GTK_WIDGET(row));
+        g_object_set_data_full(
+            G_OBJECT(row),
+            "brulion-palette-search",
+            fold_palette_text(line),
+            g_free
+        );
+        gtk_list_box_append(list, GTK_WIDGET(row));
     }
     size_t acount = 0u;
     const BrulionAuxViewSpec *aspecs = brulion_gtk_aux_views(&acount);
     for (size_t i = 0u; i < acount; ++i) {
         char line[128];
-        (void)snprintf(line, sizeof(line), "Open: %s (%s)", brulion_gtk_aux_view_label(&aspecs[i], app->ctrl.locale), aspecs[i].id);
+        (void)snprintf(
+            line,
+            sizeof(line),
+            "Open: %s (%s)",
+            brulion_gtk_aux_view_label(&aspecs[i], app->ctrl.locale),
+            aspecs[i].id
+        );
         GtkWidget *lbl = gtk_label_new(line);
         gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
         GtkListBoxRow *row = GTK_LIST_BOX_ROW(gtk_list_box_row_new());
         gtk_list_box_row_set_child(row, lbl);
         g_object_set_data(G_OBJECT(row), "brulion-palette-aux", (gpointer)aspecs[i].id);
-        gtk_list_box_append(GTK_LIST_BOX(list), GTK_WIDGET(row));
+        g_object_set_data_full(
+            G_OBJECT(row),
+            "brulion-palette-search",
+            fold_palette_text(line),
+            g_free
+        );
+        gtk_list_box_append(list, GTK_WIDGET(row));
     }
 
     GtkWidget *sc = gtk_scrolled_window_new();
     gtk_widget_set_vexpand(sc, TRUE);
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sc), list);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sc), GTK_WIDGET(list));
     gtk_box_append(GTK_BOX(vbox), sc);
     gtk_window_set_child(dlg, vbox);
+
+    BrulionPaletteState *ps = (BrulionPaletteState *)g_malloc0(sizeof(BrulionPaletteState));
+    ps->app = app;
+    ps->search_entry = search_entry;
+    ps->list = list;
+    ps->scroll = GTK_SCROLLED_WINDOW(sc);
+    ps->query_folded = g_strdup("");
+    g_object_set_data_full(G_OBJECT(dlg), "brulion-palette-state", ps, palette_state_free);
+
+    gtk_list_box_set_filter_func(list, palette_filter_func, ps, NULL);
+    select_first_visible_palette_row(ps);
+
+    /* Connect to GtkEditable::changed rather than GtkSearchEntry::search-changed
+     * so local filtering is synchronous (no 150 ms debounce race before Return). */
+    g_signal_connect(search_entry, "changed", G_CALLBACK(on_palette_search_changed), ps);
+    g_signal_connect(search_entry, "activate", G_CALLBACK(on_palette_search_activate), ps);
+    g_signal_connect(search_entry, "stop-search", G_CALLBACK(on_palette_stop_search), ps);
+
+    GtkEventController *key_ctrl = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(key_ctrl, GTK_PHASE_CAPTURE);
+    g_signal_connect(key_ctrl, "key-pressed", G_CALLBACK(on_palette_key_pressed), ps);
+    gtk_widget_add_controller(GTK_WIDGET(dlg), key_ctrl);
+
     app->active_palette_dialog = dlg;
     gtk_window_present(dlg);
+    gtk_widget_grab_focus(GTK_WIDGET(search_entry));
 }
 
 void brulion_shell_open_aux_view(BrulionAppState *app, const char *aux_id) {
