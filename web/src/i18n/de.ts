@@ -4630,6 +4630,12 @@ export const de: TranslationDict = {
   editorSetCodeLines: 'Zeilennummern im Code',
   editorSetWebPictures: 'Bilder aus dem Web anzeigen',
   editorSetWebPicturesDesc: 'Beim Laden eines Bildes erfährt dessen Server deine IP-Adresse.',
+  editorSetAutoLoadXEmbeds: 'Eingebettete X-Beiträge automatisch laden',
+  editorSetAutoLoadXEmbedsDesc:
+    'Verbindet sich mit platform.twitter.com, sobald ein Beitrag sichtbar wird, und übermittelt deine IP-Adresse.',
+  editorSetAutoLoadYouTubeEmbeds: 'Eingebettete YouTube-Videos automatisch laden',
+  editorSetAutoLoadYouTubeEmbedsDesc:
+    'Verbindet sich mit youtube-nocookie.com, sobald ein Video sichtbar wird, und übermittelt deine IP-Adresse. Videos starten nie automatisch.',
   editorSetSpellTitle: 'Rechtschreibprüfung',
   editorSetSpellCheck: 'Rechtschreibung prüfen',
   editorSetSpellLangs: 'Sprachen',

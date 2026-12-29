@@ -4623,6 +4623,12 @@ export const en: TranslationDict = {
   editorSetCodeLines: 'Line numbers in code',
   editorSetWebPictures: 'Show pictures from the web',
   editorSetWebPicturesDesc: 'Loading a picture tells its server your IP address.',
+  editorSetAutoLoadXEmbeds: 'Auto-load embedded X posts',
+  editorSetAutoLoadXEmbedsDesc:
+    'Contacts platform.twitter.com when a post scrolls into view and reveals your IP address.',
+  editorSetAutoLoadYouTubeEmbeds: 'Auto-load embedded YouTube videos',
+  editorSetAutoLoadYouTubeEmbedsDesc:
+    'Contacts youtube-nocookie.com when a video scrolls into view and reveals your IP address. Videos never start playing automatically.',
   editorSetSpellTitle: 'Spellcheck',
   editorSetSpellCheck: 'Check spelling',
   editorSetSpellLangs: 'Languages',

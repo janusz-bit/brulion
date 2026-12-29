@@ -3707,6 +3707,10 @@ pub fn canonical_setting_key(raw: &str) -> Option<&'static str> {
         "lightPictureBacking" | "light_picture_backing" => Some("lightPictureBacking"),
         "codeLineNumbers" | "code_line_numbers" => Some("codeLineNumbers"),
         "webPicturesShown" | "web_pictures_shown" => Some("webPicturesShown"),
+        "autoLoadXEmbeds" | "auto_load_x_embeds" => Some("autoLoadXEmbeds"),
+        "autoLoadYouTubeEmbeds" | "auto_load_youtube_embeds" | "autoLoadYoutubeEmbeds" => {
+            Some("autoLoadYouTubeEmbeds")
+        }
         "propertiesExpanded" | "properties_expanded" => Some("propertiesExpanded"),
         "vimMode" | "vim_mode" | "vim" => Some("vimMode"),
         "ocrEnabled" | "ocr_enabled" => Some("ocrEnabled"),
@@ -3982,6 +3986,20 @@ pub fn format_settings_response(snapshot: &serde_json::Value) -> serde_json::Val
             group: "editor",
             kind: "bool",
             label: "Show remote web pictures",
+            options: &[],
+        },
+        EntryMeta {
+            key: "autoLoadXEmbeds",
+            group: "editor",
+            kind: "bool",
+            label: "Auto-load embedded X posts",
+            options: &[],
+        },
+        EntryMeta {
+            key: "autoLoadYouTubeEmbeds",
+            group: "editor",
+            kind: "bool",
+            label: "Auto-load embedded YouTube videos",
             options: &[],
         },
         EntryMeta {
@@ -11236,6 +11254,8 @@ done
             "backgroundLockMinutes",
             "encryptionKeyTimeoutMinutes",
             "webPicturesShown",
+            "autoLoadXEmbeds",
+            "autoLoadYouTubeEmbeds",
             "followsOutsideLinks",
         ] {
             assert!(

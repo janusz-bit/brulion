@@ -263,6 +263,8 @@ export interface AppSettingsPatch {
   androidSafTreeUri?: string;
   androidShareImmediate?: boolean;
   androidShareTargetMode?: string;
+  autoLoadXEmbeds?: boolean;
+  autoLoadYouTubeEmbeds?: boolean;
   backgroundCheckMinutes?: number;
   backgroundLockMinutes?: number;
   biometricUnlock?: boolean;
@@ -329,6 +331,8 @@ export interface AppSettingsSnapshot {
   androidSafTreeUri: string;
   androidShareImmediate: boolean;
   androidShareTargetMode: string;
+  autoLoadXEmbeds: boolean;
+  autoLoadYouTubeEmbeds: boolean;
   backgroundCheckMinutes: number;
   backgroundLockMinutes: number;
   biometricUnlock: boolean;

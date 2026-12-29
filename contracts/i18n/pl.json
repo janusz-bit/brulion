@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "pl",
-  "keyCount": 6272,
+  "keyCount": 6276,
   "messages": {
     "a11yCopyCode": "Kopiuj kod",
     "a11yDiagramZoomIn": "Powiększ diagram",
@@ -2013,6 +2013,10 @@
     "editBlockAria": "Edytuj blok",
     "editorInsertImageBtn": "Wstaw obraz",
     "editorRedo": "Ponów",
+    "editorSetAutoLoadXEmbeds": "Automatycznie wczytuj osadzone wpisy z X",
+    "editorSetAutoLoadXEmbedsDesc": "Łączy się z platform.twitter.com, gdy wpis pojawi się na ekranie, i ujawnia Twój adres IP.",
+    "editorSetAutoLoadYouTubeEmbeds": "Automatycznie wczytuj osadzone filmy z YouTube",
+    "editorSetAutoLoadYouTubeEmbedsDesc": "Łączy się z youtube-nocookie.com, gdy film pojawi się na ekranie, i ujawnia Twój adres IP. Filmy nigdy nie uruchamiają się automatycznie.",
     "editorSetCodeLines": "Numery linii w kodzie",
     "editorSetDictCountFew": "Słów: {count}",
     "editorSetDictCountMany": "Słów: {count}",

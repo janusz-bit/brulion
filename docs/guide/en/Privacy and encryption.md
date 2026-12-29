@@ -56,4 +56,7 @@ You choose when Brulion locks: when it starts, after you leave it (at once, afte
 
 After five wrong PINs Brulion makes you wait — 30 seconds, then longer, up to 15 minutes. A forgotten PIN can only be removed by clearing Brulion's settings on that device; your notes are not affected. If the app lock's file on the device is damaged, Brulion opens without a PIN and tells you to set it again. In the browser only a PIN is available.
 
+## Embedded X posts and YouTube videos
+Embedded X posts and YouTube videos render as offline cards with zero network requests by default. Under **Settings → Editor → Media & code** you can turn on **Auto-load embedded X posts** or **Auto-load embedded YouTube videos** on this device (both off by default and never synced). Enabling them contacts `platform.twitter.com` (`dnt=true`) or `youtube-nocookie.com` (never auto-playing) when a card scrolls into view and reveals your IP address to that server. You can switch any card back to **Offline card** at any time; turning a setting off unmounts auto-loaded embeds immediately. Nothing auto-loads while App Lock is active, inside locked encrypted notes, or in static HTML/PDF exports.
+
 See also: [[Sync|Sync]], [[Backups|Backups]], [[File format|File format]].

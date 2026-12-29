@@ -2389,6 +2389,8 @@ mod tests {
             "remoteControl",
             "followsOutsideLinks",
             "webPicturesShown",
+            "autoLoadXEmbeds",
+            "autoLoadYouTubeEmbeds",
             "restrictedMode",
             "theme",
         ] {

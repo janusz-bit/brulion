@@ -239,6 +239,8 @@ export function SettingsEditorSection({
   const codeLineNumbers = settings?.codeLineNumbers ?? true;
   // Off until settings load: an unknown answer never lets web pictures through.
   const webPicturesShown = settings?.webPicturesShown === true;
+  const autoLoadXEmbeds = settings?.autoLoadXEmbeds === true;
+  const autoLoadYouTubeEmbeds = settings?.autoLoadYouTubeEmbeds === true;
 
   const showSpell = (field: keyof SpellSettings, config: SpellSettings) => {
     if (!isMounted()) return;
@@ -608,6 +610,24 @@ export function SettingsEditorSection({
             checked={webPicturesShown}
             testId="settings-editor-webPicturesShown"
             onChange={(next) => void savePatch({ webPicturesShown: next })}
+          />
+          <div className="sheet-divider" />
+          <SettingsSwitchRow
+            title={t('editorSetAutoLoadXEmbeds')}
+            description={t('editorSetAutoLoadXEmbedsDesc')}
+            checked={autoLoadXEmbeds}
+            testId="settings-editor-autoLoadXEmbeds"
+            highlighted={isRowHighlighted?.('editor', 'editor-media')}
+            onChange={(next) => void savePatch({ autoLoadXEmbeds: next })}
+          />
+          <div className="sheet-divider" />
+          <SettingsSwitchRow
+            title={t('editorSetAutoLoadYouTubeEmbeds')}
+            description={t('editorSetAutoLoadYouTubeEmbedsDesc')}
+            checked={autoLoadYouTubeEmbeds}
+            testId="settings-editor-autoLoadYouTubeEmbeds"
+            highlighted={isRowHighlighted?.('editor', 'editor-media')}
+            onChange={(next) => void savePatch({ autoLoadYouTubeEmbeds: next })}
           />
           <div className="sheet-divider" />
           <div

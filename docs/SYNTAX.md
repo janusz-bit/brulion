@@ -2883,7 +2883,12 @@ from the note (author, `@handle`, decoded text paragraphs, safe `http://`/`https
 and "Open on X"), making zero network requests and never executing raw HTML or `<script>` tags.
 Each card offers a **Load X widget** toggle that loads X's official embed (`dnt=true`) inside an
 isolated sandboxed `<iframe>` (`platform.twitter.com/embed/Tweet.html`) for attached photos,
-videos, cards, or polls, and switches back to the offline card on click.
+videos, cards, or polls, and switches back to the offline card on click. You can also opt in to
+**Auto-load embedded X posts** under **Settings → Editor → Media & code** (`autoLoadXEmbeds`,
+device-local, off by default, never synced in `.brulion/config.json`): when enabled, cards lazily
+mount their sandboxed `<iframe>` via `IntersectionObserver` + `loading="lazy"`, per-card collapse
+back to **Offline card** still works, disabling the setting unmounts auto-loaded iframes
+immediately, and nothing auto-loads under App Lock or inside locked encrypted notes.
 
 The HTML exports render embedded X posts as static, HTML-escaped `<figure class="x-embed">` cards
 with zero `<script>` tags (inline X embeds inside a paragraph become plain external links).
@@ -2912,9 +2917,15 @@ playlists. YouTube URLs are excluded from web-picture downloading and page trans
 **Offline-first rendering and privacy:** by default, Brulion renders a native offline card (title
 or caption, video ID, optional start-time and Shorts badges, **Play video**, and **Open on
 YouTube**) making zero network requests and mounting zero `<iframe>` elements. Clicking **Play
-video** loads YouTube's privacy-enhanced player (`https://www.youtube-nocookie.com/embed/<id>?rel=0`)
-inside a sandboxed `<iframe>` with `referrerPolicy="strict-origin-when-cross-origin"` (required by
-YouTube's embed player to avoid Error 153), and switches back to the offline card on click.
+video** loads YouTube's privacy-enhanced player (`https://www.youtube-nocookie.com/embed/<id>?rel=0`,
+never `autoplay=1`) inside a sandboxed `<iframe>` with `referrerPolicy="strict-origin-when-cross-origin"`
+(required by YouTube's embed player to avoid Error 153), and switches back to the offline card on
+click. You can also opt in to **Auto-load embedded YouTube videos** under **Settings → Editor →
+Media & code** (`autoLoadYouTubeEmbeds`, device-local, off by default, never synced in
+`.brulion/config.json`): when enabled, cards lazily mount their sandboxed `<iframe>` via
+`IntersectionObserver` + `loading="lazy"` without auto-playing, per-card collapse back to **Offline
+card** still works, disabling the setting unmounts auto-loaded iframes immediately, and nothing
+auto-loads under App Lock or inside locked encrypted notes.
 
 The HTML exports render embedded YouTube videos as static, HTML-escaped `<figure class="youtube-embed">`
 cards with zero `<script>` or `<iframe>` tags (inline YouTube embeds inside a paragraph become plain

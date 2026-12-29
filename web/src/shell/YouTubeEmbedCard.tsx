@@ -1,5 +1,5 @@
 import { ExternalLink, Pencil, Play } from 'lucide-react';
-import { useState, type MouseEvent } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
 import { useI18n } from '@/i18n/useI18n';
 import {
   isSafeExternalUrl,
@@ -7,6 +7,8 @@ import {
   openExternalUrl,
   type RichYouTubeEmbedBlock,
 } from '@/rpc';
+import { useAppStore } from '@/store/appStore';
+import { useLazyEmbedAutoLoad } from './useLazyEmbedAutoLoad';
 import {
   buildCanonicalYouTubeWatchUrl,
   buildYouTubeEmbedIframeUrl,
@@ -21,6 +23,8 @@ export interface YouTubeEmbedCardProps {
   compact?: boolean;
   /** Optional test ID override (defaults to `youtube-embed-card`). */
   testId?: string;
+  /** Defense-in-depth flag forbidding live iframe mounting (e.g. locked encrypted note). */
+  autoLoadBlocked?: boolean;
 }
 
 function YouTubeLogoGlyph() {
@@ -50,20 +54,45 @@ function handleExternalClick(event: MouseEvent<HTMLAnchorElement>, href: string)
  * Offline-first Nocny 2 / Papier 2 card for embedded YouTube videos (sibling of `XPostEmbedCard`).
  *
  * By default renders strictly local metadata with zero network requests and zero `<iframe>`.
- * Clicking the play stage or "Load player" mounts an isolated privacy-enhanced
- * `https://www.youtube-nocookie.com/embed/...` `<iframe>` with `strict-origin-when-cross-origin`
- * referrer policy (required by YouTube to avoid Error 153), and switches back to the offline card
- * at any time.
+ * Clicking the play stage or "Load player" (or enabling device-local lazy auto-loading in
+ * Settings → Editor) mounts an isolated privacy-enhanced
+ * `https://www.youtube-nocookie.com/embed/...` `<iframe>` with `rel=0` (never `autoplay=1`) and
+ * `strict-origin-when-cross-origin` referrer policy (required by YouTube to avoid Error 153), and
+ * switches back to the offline card at any time.
  */
 export function YouTubeEmbedCard({
   embed,
   onEditSource,
   compact = false,
   testId,
+  autoLoadBlocked = false,
 }: YouTubeEmbedCardProps) {
   const { t } = useI18n();
-  const [livePlayer, setLivePlayer] = useState(false);
+  const autoLoadEnabled = useAppStore((s) => s.settings?.autoLoadYouTubeEmbeds === true);
+  const appLocked = useAppStore((s) => s.lockStatus.locked);
+  const activePageLocked = useAppStore(
+    (s) =>
+      s.activeDestination === 'page' &&
+      Boolean(s.activePage?.encrypted && s.activePage.unlocked === false),
+  );
+  const blocked = autoLoadBlocked || appLocked || activePageLocked;
+  const {
+    containerRef,
+    isLive: livePlayer,
+    toggleLive,
+    setLive,
+  } = useLazyEmbedAutoLoad<HTMLElement>({
+    enabled: autoLoadEnabled,
+    blocked,
+    embedKey: `${embed.videoId}:${embed.startSeconds ?? ''}:${embed.playlistId ?? ''}`,
+  });
   const [playerLoaded, setPlayerLoaded] = useState(false);
+
+  useEffect(() => {
+    if (!livePlayer) {
+      setPlayerLoaded(false);
+    }
+  }, [livePlayer]);
 
   const safeWatchUrl = isSafeExternalUrl(embed.url)
     ? embed.url
@@ -99,6 +128,7 @@ export function YouTubeEmbedCard({
   return (
     // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- the handler only keeps the click from reaching the editor line or card under it; it is not an action
     <article
+      ref={containerRef}
       className={cardClasses}
       data-testid={testId ?? 'youtube-embed-card'}
       data-embed-index={embed.index}
@@ -175,7 +205,7 @@ export function YouTubeEmbedCard({
             onClick={(e) => {
               e.stopPropagation();
               setPlayerLoaded(false);
-              setLivePlayer(true);
+              setLive(true);
             }}
           >
             <span className="youtube-embed-card__play-circle" aria-hidden="true">
@@ -203,7 +233,7 @@ export function YouTubeEmbedCard({
             onClick={(e) => {
               e.stopPropagation();
               setPlayerLoaded(false);
-              setLivePlayer((v) => !v);
+              toggleLive();
             }}
           >
             {livePlayer ? t('xEmbedOfflineCard') : t('youtubeEmbedLoadPlayer')}

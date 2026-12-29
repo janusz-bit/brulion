@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createMockTransport, type EditorBlock, type PageRichBlocksResult } from '@/rpc';
+import { createMockTransport, mockAppSettings, type EditorBlock, type PageRichBlocksResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { groupReadingBlocks } from '@/views/PageView';
 import { journalDayRichSignature } from '@/views/journalRichBlocks';
@@ -446,5 +446,202 @@ describe('InlineRichBlock, InlineMarkdown, Reading mode, Journal, and Mock trans
     expect(rich.xEmbeds).toHaveLength(2);
     expect(rich.xEmbeds![0]!.statusId).toBe('2134274180698808668');
     expect(rich.xEmbeds![1]!.sourceKind).toBe('markdownImage');
+  });
+});
+
+function installMockIntersectionObserver() {
+  const observers: Array<{
+    callback: IntersectionObserverCallback;
+    elements: Set<Element>;
+    disconnect: ReturnType<typeof vi.fn>;
+  }> = [];
+
+  class MockIntersectionObserver {
+    callback: IntersectionObserverCallback;
+    elements = new Set<Element>();
+    disconnect = vi.fn(() => {
+      this.elements.clear();
+    });
+    observe = vi.fn((el: Element) => {
+      this.elements.add(el);
+    });
+    unobserve = vi.fn((el: Element) => {
+      this.elements.delete(el);
+    });
+    takeRecords = vi.fn(() => []);
+    root = null;
+    rootMargin = '';
+    thresholds: number[] = [];
+
+    constructor(callback: IntersectionObserverCallback) {
+      this.callback = callback;
+      observers.push(this);
+    }
+  }
+
+  vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
+
+  return {
+    observers,
+    triggerAll(isIntersecting: boolean) {
+      for (const obs of observers) {
+        const entries = Array.from(obs.elements).map(
+          (target) => ({ target, isIntersecting }) as IntersectionObserverEntry,
+        );
+        if (entries.length > 0) {
+          act(() => {
+            obs.callback(entries, obs as unknown as IntersectionObserver);
+          });
+        }
+      }
+    },
+  };
+}
+
+describe('XPostEmbedCard — opt-in lazy auto-load', () => {
+  const initialState = useAppStore.getState();
+
+  beforeEach(() => {
+    useAppStore.setState({
+      language: 'pl',
+      dark: true,
+      settings: mockAppSettings({ language: 'pl', autoLoadXEmbeds: false }),
+      lockStatus: { ...initialState.lockStatus, locked: false },
+      activeDestination: 'journal',
+      activePage: null,
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    cleanup();
+    useAppStore.setState(initialState, true);
+  });
+
+  it('keeps zero iframe when autoLoadXEmbeds is off even if intersecting', () => {
+    const io = installMockIntersectionObserver();
+    const embed = parseXEmbedFallback(OFFICIAL_SNIPPET)!;
+
+    render(<XPostEmbedCard embed={embed} />);
+    io.triggerAll(true);
+
+    expect(screen.getByTestId('x-embed-card')).toHaveAttribute('data-live', 'false');
+    expect(screen.queryByTestId('x-embed-iframe')).toBeNull();
+  });
+
+  it('lazily mounts sandboxed dnt=true iframe when enabled and intersecting, allows per-card offline override, and unmounts when turned off', () => {
+    const io = installMockIntersectionObserver();
+    useAppStore.setState({
+      settings: mockAppSettings({ language: 'pl', autoLoadXEmbeds: true }),
+    });
+    const polishSnippet = `<blockquote class="twitter-tweet" data-lang="pl"><p>Zażółć gęślą jaźń — ąćęłńóśźż</p>&mdash; Łukasz Żółć (@lukasz_zolc) <a href="https://x.com/lukasz_zolc/status/9876543210">19 grudnia 2026</a></blockquote>`;
+    const embed = parseXEmbedFallback(polishSnippet)!;
+
+    render(<XPostEmbedCard embed={embed} />);
+    // Not intersecting yet -> still offline card, no iframe mounted.
+    expect(screen.getByTestId('x-embed-card')).toHaveAttribute('data-live', 'false');
+    expect(screen.getByTestId('x-embed-card')).toHaveTextContent('Zażółć gęślą jaźń — ąćęłńóśźż');
+    expect(screen.queryByTestId('x-embed-iframe')).toBeNull();
+
+    // Enters viewport -> mounts sandboxed iframe with dnt=true and loading="lazy".
+    io.triggerAll(true);
+    expect(screen.getByTestId('x-embed-card')).toHaveAttribute('data-live', 'true');
+    const iframe = screen.getByTestId('x-embed-iframe') as HTMLIFrameElement;
+    expect(iframe.src).toContain('https://platform.twitter.com/embed/Tweet.html');
+    expect(iframe.src).toContain('dnt=true');
+    expect(iframe.getAttribute('loading')).toBe('lazy');
+    expect(iframe.getAttribute('sandbox')).toBe(
+      'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox',
+    );
+    expect(iframe.getAttribute('referrerpolicy')).toBe('no-referrer');
+
+    // Per-card collapse back to Offline card overrides auto-load cleanly.
+    const toggleBtn = screen.getByTestId('x-embed-toggle-widget');
+    fireEvent.click(toggleBtn);
+    expect(screen.getByTestId('x-embed-card')).toHaveAttribute('data-live', 'false');
+    expect(screen.queryByTestId('x-embed-iframe')).toBeNull();
+    expect(screen.getByTestId('x-embed-card')).toHaveTextContent('Zażółć gęślą jaźń — ąćęłńóśźż');
+
+    // Re-mounting fresh card with setting on auto-loads, then turning setting off unmounts immediately.
+    cleanup();
+    render(<XPostEmbedCard embed={embed} />);
+    io.triggerAll(true);
+    expect(screen.getByTestId('x-embed-iframe')).toBeInTheDocument();
+
+    act(() => {
+      useAppStore.setState({
+        settings: mockAppSettings({ language: 'pl', autoLoadXEmbeds: false }),
+      });
+    });
+    expect(screen.getByTestId('x-embed-card')).toHaveAttribute('data-live', 'false');
+    expect(screen.queryByTestId('x-embed-iframe')).toBeNull();
+  });
+
+  it('never auto-loads while App Lock is active or inside a locked encrypted note', () => {
+    const io = installMockIntersectionObserver();
+    useAppStore.setState({
+      settings: mockAppSettings({ language: 'en', autoLoadXEmbeds: true }),
+      lockStatus: { ...initialState.lockStatus, locked: true },
+    });
+    const embed = parseXEmbedFallback(OFFICIAL_SNIPPET)!;
+
+    render(<XPostEmbedCard embed={embed} />);
+    io.triggerAll(true);
+    expect(screen.getByTestId('x-embed-card')).toHaveAttribute('data-live', 'false');
+    expect(screen.queryByTestId('x-embed-iframe')).toBeNull();
+
+    // Unlock App Lock while activePage is a locked encrypted .mdenc note.
+    act(() => {
+      useAppStore.setState({
+        lockStatus: { ...initialState.lockStatus, locked: false },
+        activeDestination: 'page',
+        activePage: {
+          id: 'Secret.mdenc',
+          title: 'Secret',
+          path: 'Secret.mdenc',
+          encrypted: true,
+          unlocked: false,
+          blocks: [],
+          tags: [],
+          aliases: [],
+          frontmatter: {},
+          mode: 'outline',
+          hash: 'h',
+        } as never,
+      });
+    });
+    io.triggerAll(true);
+    expect(screen.getByTestId('x-embed-card')).toHaveAttribute('data-live', 'false');
+    expect(screen.queryByTestId('x-embed-iframe')).toBeNull();
+
+    // Unlocks when the encrypted note is unlocked -> auto-loads on intersection.
+    act(() => {
+      useAppStore.setState({
+        activePage: {
+          id: 'Secret.mdenc',
+          title: 'Secret',
+          path: 'Secret.mdenc',
+          encrypted: true,
+          unlocked: true,
+          blocks: [],
+          tags: [],
+          aliases: [],
+          frontmatter: {},
+          mode: 'outline',
+          hash: 'h',
+        } as never,
+      });
+    });
+    io.triggerAll(true);
+    expect(screen.getByTestId('x-embed-iframe')).toBeInTheDocument();
+
+    // Engaging App Lock immediately unmounts the iframe.
+    act(() => {
+      useAppStore.setState({
+        lockStatus: { ...initialState.lockStatus, locked: true },
+      });
+    });
+    expect(screen.getByTestId('x-embed-card')).toHaveAttribute('data-live', 'false');
+    expect(screen.queryByTestId('x-embed-iframe')).toBeNull();
   });
 });

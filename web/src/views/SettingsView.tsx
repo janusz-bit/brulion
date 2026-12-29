@@ -2697,8 +2697,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         id: 'editor-media',
         section: 'editor',
         title: t('editorSetMediaTitle'),
-        description: `${t('editorSetPictureFrames')} · ${t('editorSetWebPicturesDesc')}`,
-        keywords: 'editor images compress jpg webp quality max width media zdjecia kompresja bilder',
+        description: `${t('editorSetPictureFrames')} · ${t('editorSetWebPicturesDesc')} · ${t('editorSetAutoLoadXEmbeds')} · ${t('editorSetAutoLoadYouTubeEmbeds')}`,
+        keywords:
+          'editor images compress jpg webp quality max width media zdjecia kompresja bilder embed x twitter youtube video auto-load autoload platform.twitter.com youtube-nocookie.com osadzone wpisy filmy automatycznie eingebettete beitrage videos automatisch',
       },
       {
         id: 'editor-gym-photo-cache',

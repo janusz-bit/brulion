@@ -56,4 +56,7 @@ Du wählst, wann Brulion sich sperrt: beim Start, nachdem du es verlassen hast (
 
 Nach fünf falschen PINs lässt Brulion dich warten — 30 Sekunden, dann länger, bis zu 15 Minuten. Eine vergessene PIN lässt sich nur entfernen, indem du die Einstellungen von Brulion auf diesem Gerät löschst; deine Notizen sind davon nicht betroffen. Ist die Datei der App-Sperre auf dem Gerät beschädigt, öffnet sich Brulion ohne PIN und bittet dich, sie neu festzulegen. Im Browser gibt es nur die PIN.
 
+## Eingebettete X-Beiträge und YouTube-Videos
+Eingebettete X-Beiträge und YouTube-Videos erscheinen standardmäßig als Offline-Karten ohne Netzwerkanfragen. Unter **Einstellungen → Editor → Medien & Code** kannst du auf diesem Gerät **Eingebettete X-Beiträge automatisch laden** oder **Eingebettete YouTube-Videos automatisch laden** aktivieren (beide standardmäßig aus und nie synchronisiert). Beim Scrollen in den sichtbaren Bereich wird `platform.twitter.com` (`dnt=true`) bzw. `youtube-nocookie.com` (ohne automatische Wiedergabe) kontaktiert und deine IP-Adresse an diesen Server übermittelt. Jede Karte lässt sich jederzeit zurück auf **Offline-Karte** stellen; das Deaktivieren der Einstellung entfernt automatisch geladene Rahmen sofort. Bei aktiver App-Sperre, in gesperrten verschlüsselten Notizen und in statischen HTML-/PDF-Exporten wird nichts automatisch geladen.
+
 Siehe auch: [[Synchronisierung|Synchronisierung]], [[Sicherungen|Sicherungen]], [[Dateiformat|Dateiformat]].

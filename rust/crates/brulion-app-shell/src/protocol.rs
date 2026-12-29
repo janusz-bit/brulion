@@ -3190,6 +3190,12 @@ pub struct AppSettingsSnapshot {
     // that (docs/SYNTAX.md §2). A persisted profile without the field stays off as well.
     #[serde(default)]
     pub web_pictures_shown: bool,
+    // Off until the user opts in: embedded X posts and YouTube videos stay offline cards until
+    // explicitly clicked or auto-loaded lazily when visible (docs/PRIVACY.md, docs/SYNTAX.md).
+    #[serde(default)]
+    pub auto_load_x_embeds: bool,
+    #[serde(default, rename = "autoLoadYouTubeEmbeds")]
+    pub auto_load_youtube_embeds: bool,
     #[serde(default)]
     pub properties_expanded: bool,
     #[serde(default)]
@@ -3298,6 +3304,8 @@ impl Default for AppSettingsSnapshot {
             light_picture_backing: false,
             code_line_numbers: true,
             web_pictures_shown: false,
+            auto_load_x_embeds: false,
+            auto_load_youtube_embeds: false,
             properties_expanded: false,
             vim_mode: false,
             ocr_enabled: false,
@@ -3406,6 +3414,10 @@ pub struct AppSettingsPatch {
     pub code_line_numbers: Option<bool>,
     #[serde(default)]
     pub web_pictures_shown: Option<bool>,
+    #[serde(default)]
+    pub auto_load_x_embeds: Option<bool>,
+    #[serde(default, rename = "autoLoadYouTubeEmbeds")]
+    pub auto_load_youtube_embeds: Option<bool>,
     #[serde(default)]
     pub properties_expanded: Option<bool>,
     #[serde(default)]

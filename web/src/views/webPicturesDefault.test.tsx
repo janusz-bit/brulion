@@ -64,3 +64,80 @@ describe('Settings › Editor: the "Show pictures from the web" switch', () => {
     ).toHaveAttribute('aria-checked', 'true');
   });
 });
+
+describe('embed auto-load settings are off by default', () => {
+  const initialState = useAppStore.getState();
+
+  beforeEach(() => {
+    const client = {
+      call: vi.fn(() => Promise.resolve({ enabled: false, languages: [], dictionaryWords: [] })),
+      on: vi.fn(() => () => {}),
+      dispose: vi.fn(),
+    } as unknown as BrulionClient;
+    useAppStore.setState({ language: 'en', client });
+  });
+
+  afterEach(() => {
+    cleanup();
+    useAppStore.setState(initialState, true);
+  });
+
+  it('mock backend defaults autoLoadXEmbeds and autoLoadYouTubeEmbeds to false and persists toggles', async () => {
+    const defaults = mockAppSettings();
+    expect(defaults.autoLoadXEmbeds).toBe(false);
+    expect(defaults.autoLoadYouTubeEmbeds).toBe(false);
+
+    const client = new BrulionClient(createMockTransport());
+    const initial = await client.call('settings.get', {});
+    expect(initial.autoLoadXEmbeds).toBe(false);
+    expect(initial.autoLoadYouTubeEmbeds).toBe(false);
+
+    const updated = await client.call('settings.set', {
+      patch: { autoLoadXEmbeds: true, autoLoadYouTubeEmbeds: true },
+    });
+    expect(updated.autoLoadXEmbeds).toBe(true);
+    expect(updated.autoLoadYouTubeEmbeds).toBe(true);
+
+    const cleared = await client.call('settings.set', {
+      patch: { autoLoadXEmbeds: false },
+    });
+    expect(cleared.autoLoadXEmbeds).toBe(false);
+    expect(cleared.autoLoadYouTubeEmbeds).toBe(true);
+  });
+
+  it('Settings › Editor renders both embed auto-load switches off by default and on when enabled', async () => {
+    useAppStore.setState({ settings: mockAppSettings({ language: 'en' }) });
+    await act(async () => {
+      render(<SettingsEditorSection />);
+    });
+    expect(screen.getByTestId('settings-editor-autoLoadXEmbeds')).toHaveAttribute(
+      'aria-checked',
+      'false',
+    );
+    expect(screen.getByTestId('settings-editor-autoLoadYouTubeEmbeds')).toHaveAttribute(
+      'aria-checked',
+      'false',
+    );
+
+    cleanup();
+    useAppStore.setState({
+      settings: mockAppSettings({
+        language: 'pl',
+        autoLoadXEmbeds: true,
+        autoLoadYouTubeEmbeds: true,
+      }),
+      language: 'pl',
+    });
+    await act(async () => {
+      render(<SettingsEditorSection />);
+    });
+    expect(screen.getByTestId('settings-editor-autoLoadXEmbeds')).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(screen.getByTestId('settings-editor-autoLoadYouTubeEmbeds')).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+  });
+});

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "de",
-  "keyCount": 6272,
+  "keyCount": 6276,
   "messages": {
     "a11yCopyCode": "Code kopieren",
     "a11yDiagramZoomIn": "Diagramm vergrößern",
@@ -2013,6 +2013,10 @@
     "editBlockAria": "Block bearbeiten",
     "editorInsertImageBtn": "Bild einfügen",
     "editorRedo": "Wiederholen",
+    "editorSetAutoLoadXEmbeds": "Eingebettete X-Beiträge automatisch laden",
+    "editorSetAutoLoadXEmbedsDesc": "Verbindet sich mit platform.twitter.com, sobald ein Beitrag sichtbar wird, und übermittelt deine IP-Adresse.",
+    "editorSetAutoLoadYouTubeEmbeds": "Eingebettete YouTube-Videos automatisch laden",
+    "editorSetAutoLoadYouTubeEmbedsDesc": "Verbindet sich mit youtube-nocookie.com, sobald ein Video sichtbar wird, und übermittelt deine IP-Adresse. Videos starten nie automatisch.",
     "editorSetCodeLines": "Zeilennummern im Code",
     "editorSetDictCountFew": "{count} Wörter",
     "editorSetDictCountMany": "{count} Wörter",

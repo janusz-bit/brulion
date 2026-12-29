@@ -8,6 +8,7 @@ import {
   type RichXEmbedBlock,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { useLazyEmbedAutoLoad } from './useLazyEmbedAutoLoad';
 import {
   buildXWidgetIframeUrl,
   extractAuthorMonogram,
@@ -22,6 +23,8 @@ export interface XPostEmbedCardProps {
   compact?: boolean;
   /** Optional test ID override (defaults to `x-embed-card`). */
   testId?: string;
+  /** Defense-in-depth flag forbidding live iframe mounting (e.g. locked encrypted note). */
+  autoLoadBlocked?: boolean;
 }
 
 const TRUSTED_WIDGET_ORIGINS = new Set([
@@ -61,22 +64,39 @@ function handleExternalClick(event: MouseEvent<HTMLAnchorElement>, href: string)
  *
  * By default renders strictly local parsed content with zero network requests and zero `<script>`
  * execution. The user can click "Load X widget" to opt-in load the official X widget inside a
- * sandboxed `<iframe>` (with `dnt=true` and origin-checked auto-resize), and toggle back at any
- * time.
+ * sandboxed `<iframe>` (with `dnt=true` and origin-checked auto-resize), enable device-local lazy
+ * auto-loading in Settings → Editor, and toggle any card back offline at any time.
  */
 export function XPostEmbedCard({
   embed,
   onEditSource,
   compact = false,
   testId,
+  autoLoadBlocked = false,
 }: XPostEmbedCardProps) {
   const { t, language } = useI18n();
   const dark = useAppStore((s) => s.dark);
+  const autoLoadEnabled = useAppStore((s) => s.settings?.autoLoadXEmbeds === true);
+  const appLocked = useAppStore((s) => s.lockStatus.locked);
+  const activePageLocked = useAppStore(
+    (s) =>
+      s.activeDestination === 'page' &&
+      Boolean(s.activePage?.encrypted && s.activePage.unlocked === false),
+  );
   const rawReactId = useId();
   const embedId = sanitizeXWidgetEmbedId(`brulion-x-${rawReactId}-${embed.statusId}`, embed.statusId);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
-  const [liveWidget, setLiveWidget] = useState(false);
+  const blocked = autoLoadBlocked || appLocked || activePageLocked;
+  const {
+    containerRef,
+    isLive: liveWidget,
+    toggleLive,
+  } = useLazyEmbedAutoLoad<HTMLElement>({
+    enabled: autoLoadEnabled,
+    blocked,
+    embedKey: embed.statusId,
+  });
   const [widgetLoaded, setWidgetLoaded] = useState(false);
   const [iframeHeight, setIframeHeight] = useState(DEFAULT_IFRAME_HEIGHT);
 
@@ -172,6 +192,7 @@ export function XPostEmbedCard({
   return (
     // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- the handler only keeps the click from reaching the editor line or card under it; it is not an action
     <article
+      ref={containerRef}
       className={cardClasses}
       data-testid={testId ?? 'x-embed-card'}
       data-embed-index={embed.index}
@@ -294,7 +315,7 @@ export function XPostEmbedCard({
             aria-pressed={liveWidget}
             onClick={(e) => {
               e.stopPropagation();
-              setLiveWidget((v) => !v);
+              toggleLive();
             }}
           >
             {liveWidget ? t('xEmbedOfflineCard') : t('xEmbedLoadWidget')}
