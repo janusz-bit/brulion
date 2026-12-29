@@ -5,6 +5,7 @@
 
 #include "brulion_views.h"
 
+#include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -481,14 +482,19 @@ static void on_task_add_clicked(GtkButton *btn, gpointer user_data) {
     if (esc == NULL) {
         return;
     }
-    size_t cap = strlen(esc) + 96u;
-    char *payload = (char *)malloc(cap);
-    if (payload != NULL) {
-        (void)snprintf(payload, cap, "{\"pageId\":\"Welcome.md\",\"text\":\"%s\"}", esc);
-        BrulionRpcResult res;
-        (void)brulion_gtk_controller_rpc(&app->ctrl, "tasks.add", payload, &res);
-        brulion_rpc_result_free(&res);
-        free(payload);
+    const char *target_page = app->ctrl.active_page_id[0] != '\0' ? app->ctrl.active_page_id : "Welcome.md";
+    char *page_esc = brulion_gtk_json_escape(target_page);
+    if (page_esc != NULL) {
+        size_t pcap = strlen(esc) + strlen(page_esc) + 64u;
+        char *payload = (char *)malloc(pcap);
+        if (payload != NULL) {
+            (void)snprintf(payload, pcap, "{\"pageId\":\"%s\",\"text\":\"%s\"}", page_esc, esc);
+            BrulionRpcResult res;
+            (void)brulion_gtk_controller_rpc(&app->ctrl, "tasks.add", payload, &res);
+            brulion_rpc_result_free(&res);
+            free(payload);
+        }
+        free(page_esc);
     }
     free(esc);
     gtk_editable_set_text(GTK_EDITABLE(app->task_add_entry), "");
@@ -600,7 +606,10 @@ void brulion_views_build_notes(BrulionAppState *app) {
         gtk_box_append(GTK_BOX(row), GTK_WIDGET(app->journal_capture_entry));
         gtk_box_append(GTK_BOX(row), cap_btn);
         gtk_box_append(GTK_BOX(box), row);
-        gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading journal.dayPage…", &app->journal_output));
+        gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading journal…", &app->journal_output));
+        app->journal_entries_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+        gtk_widget_add_css_class(app->journal_entries_box, "brulion-view-card");
+        gtk_box_append(GTK_BOX(box), app->journal_entries_box);
         gtk_stack_add_named(app->view_stack, scroll, "journal");
     }
 
@@ -612,7 +621,9 @@ void brulion_views_build_notes(BrulionAppState *app) {
         brulion_shell_set_a11y(GTK_WIDGET(app->calendar_widget), "Calendar picker", "Select date to query calendar.range");
         g_signal_connect(app->calendar_widget, "day-selected", G_CALLBACK(on_calendar_day_selected), app);
         gtk_box_append(GTK_BOX(box), GTK_WIDGET(app->calendar_widget));
-        gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading calendar.range…", &app->calendar_output));
+        gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading calendar items…", &app->calendar_output));
+        gtk_box_append(GTK_BOX(box), brulion_view_make_list_card(&app->calendar_list, "Calendar items", "Lists journal pages, tasks, and reminders in range"));
+        g_signal_connect(app->calendar_list, "row-activated", G_CALLBACK(brulion_view_on_page_row_activated), app);
         gtk_stack_add_named(app->view_stack, scroll, "calendar");
     }
 
@@ -631,7 +642,8 @@ void brulion_views_build_notes(BrulionAppState *app) {
         gtk_box_append(GTK_BOX(row), GTK_WIDGET(app->task_add_entry));
         gtk_box_append(GTK_BOX(row), add_btn);
         gtk_box_append(GTK_BOX(box), row);
-        gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading tasks.list…", &app->tasks_output));
+        gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading tasks…", &app->tasks_output));
+        gtk_box_append(GTK_BOX(box), brulion_view_make_list_card(&app->tasks_list, "Task list", "Interactive tasks backed by tasks.list and tasks.toggle"));
         gtk_stack_add_named(app->view_stack, scroll, "tasks");
     }
 
@@ -643,7 +655,9 @@ void brulion_views_build_notes(BrulionAppState *app) {
         g_object_set_data(G_OBJECT(ref), "brulion-refresh-dest", (gpointer)"flashcards");
         g_signal_connect(ref, "clicked", G_CALLBACK(on_refresh_dest_clicked), app);
         gtk_box_append(GTK_BOX(box), ref);
-        gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading flashcards.due…", &app->flashcards_output));
+        gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading due flashcards…", &app->flashcards_output));
+        gtk_box_append(GTK_BOX(box), brulion_view_make_list_card(&app->flashcards_list, "Due flashcards", "Lists flashcards due for review"));
+        g_signal_connect(app->flashcards_list, "row-activated", G_CALLBACK(brulion_view_on_page_row_activated), app);
         gtk_stack_add_named(app->view_stack, scroll, "flashcards");
     }
 
@@ -662,7 +676,8 @@ void brulion_views_build_notes(BrulionAppState *app) {
         gtk_box_append(GTK_BOX(row), GTK_WIDGET(app->habit_add_entry));
         gtk_box_append(GTK_BOX(row), add_btn);
         gtk_box_append(GTK_BOX(box), row);
-        gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading habits.summary…", &app->habits_output));
+        gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading habits…", &app->habits_output));
+        gtk_box_append(GTK_BOX(box), brulion_view_make_list_card(&app->habits_list, "Habits summary", "Lists habit streaks and totals"));
         gtk_stack_add_named(app->view_stack, scroll, "habits");
     }
 
@@ -674,48 +689,466 @@ void brulion_views_build_notes(BrulionAppState *app) {
         g_object_set_data(G_OBJECT(ref), "brulion-refresh-dest", (gpointer)"gym");
         g_signal_connect(ref, "clicked", G_CALLBACK(on_refresh_dest_clicked), app);
         gtk_box_append(GTK_BOX(box), ref);
-        gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading gym.summary…", &app->gym_output));
+        gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading workout summary…", &app->gym_output));
+        gtk_box_append(GTK_BOX(box), brulion_view_make_list_card(&app->gym_list, "Workout summary", "Lists personal records, muscle volume, and weight trend"));
         gtk_stack_add_named(app->view_stack, scroll, "gym");
     }
 }
 
-static void refresh_label_from_rpc(
-    BrulionAppState *app,
-    const char *method,
-    const char *params_json,
-    GtkLabel *target
-) {
-    if (target == NULL || !app->ctrl.session_open) {
+typedef struct BrulionTaskRef {
+    char *page_id;
+    uint64_t line_idx;
+} BrulionTaskRef;
+
+static void task_ref_free(gpointer data) {
+    BrulionTaskRef *ref = (BrulionTaskRef *)data;
+    if (ref != NULL) {
+        g_free(ref->page_id);
+        g_free(ref);
+    }
+}
+
+static void on_task_check_toggled(GtkCheckButton *cb, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || app->suppress_task_toggle || !app->ctrl.session_open) {
+        return;
+    }
+    const BrulionTaskRef *ref = (const BrulionTaskRef *)g_object_get_data(G_OBJECT(cb), "brulion-task-ref");
+    if (ref == NULL || ref->page_id == NULL) {
         return;
     }
     BrulionRpcResult res;
-    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, method, params_json, &res);
-    if ((st == BRULION_BLOOD_STATUS_OK || st == BRULION_BLOOD_STATUS_RPC_ERROR) && res.json != NULL) {
-        gtk_label_set_text(target, res.json);
-    } else {
-        gtk_label_set_text(target, "RPC call unavailable");
+    uint32_t st = brulion_gtk_controller_task_toggle(&app->ctrl, ref->page_id, ref->line_idx, &res);
+    if (st != BRULION_BLOOD_STATUS_OK || res.is_rpc_error) {
+        char *err = brulion_view_extract_rpc_error(res.json);
+        if (app->tasks_output != NULL) {
+            gtk_label_set_text(app->tasks_output, err);
+        }
+        g_free(err);
+        app->suppress_task_toggle = true;
+        gtk_check_button_set_active(cb, !gtk_check_button_get_active(cb));
+        app->suppress_task_toggle = false;
+        brulion_rpc_result_free(&res);
+        return;
     }
-    brulion_shell_update_host_banner(app);
     brulion_rpc_result_free(&res);
+    brulion_shell_drain_events(app);
+    brulion_views_refresh_notes_dest(app, "tasks");
+}
+
+static void on_open_page_btn_clicked(GtkButton *btn, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    const char *page_id = (const char *)g_object_get_data(G_OBJECT(btn), "brulion-page-id");
+    if (page_id != NULL && page_id[0] != '\0') {
+        (void)brulion_shell_open_page(app, page_id);
+    }
+}
+
+static bool task_status_is_done(const BrulionJsonValue *task) {
+    const BrulionJsonValue *st = brulion_json_get(task, "status");
+    const char *s = brulion_json_as_string(st, NULL);
+    if (s != NULL) {
+        return g_ascii_strcasecmp(s, "Done") == 0
+            || g_ascii_strcasecmp(s, "Completed") == 0;
+    }
+    if (st != NULL && st->kind == BRULION_JSON_OBJECT && st->u.obj.len > 0u) {
+        if (strcmp(st->u.obj.pairs[0].key, "Done") == 0) {
+            return true;
+        }
+    }
+    return brulion_json_as_bool(brulion_json_get(task, "completed"), false);
+}
+
+static void refresh_journal_view(BrulionAppState *app) {
+    if (!app->ctrl.session_open || app->journal_output == NULL) {
+        return;
+    }
+    brulion_view_clear_box(app->journal_entries_box);
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "journal.dayPage", "{\"date\":\"2026-12-27\"}", &res);
+    if (st != BRULION_BLOOD_STATUS_OK || res.is_rpc_error || res.json == NULL) {
+        char *err = brulion_view_extract_rpc_error(res.json);
+        gtk_label_set_text(app->journal_output, err);
+        g_free(err);
+        brulion_rpc_result_free(&res);
+        brulion_shell_update_host_banner(app);
+        return;
+    }
+    BrulionJsonValue *root = brulion_json_parse(res.json);
+    const char *path = brulion_json_as_string(brulion_json_get(root, "path"), "");
+    const char *title = brulion_json_as_string(brulion_json_get(root, "title"), path);
+    const char *content = brulion_json_as_string(brulion_json_get(root, "content"), "");
+
+    char *hdr = (path[0] != '\0')
+        ? g_strdup_printf("%s · %s", title, path)
+        : g_strdup(title[0] != '\0' ? title : "Journal");
+    gtk_label_set_text(app->journal_output, hdr);
+    g_free(hdr);
+
+    if (app->journal_entries_box != NULL) {
+        GtkWidget *body_lbl = gtk_label_new(
+            (content[0] != '\0') ? content : "Journal page is empty — capture a note above."
+        );
+        gtk_label_set_xalign(GTK_LABEL(body_lbl), 0.0f);
+        gtk_label_set_wrap(GTK_LABEL(body_lbl), TRUE);
+        gtk_label_set_selectable(GTK_LABEL(body_lbl), TRUE);
+        if (content[0] == '\0') {
+            gtk_widget_add_css_class(body_lbl, "brulion-muted");
+        }
+        gtk_box_append(GTK_BOX(app->journal_entries_box), body_lbl);
+
+        if (path[0] != '\0') {
+            GtkWidget *open_btn = gtk_button_new_with_label("Open journal page in editor");
+            gtk_widget_set_halign(open_btn, GTK_ALIGN_START);
+            g_object_set_data_full(G_OBJECT(open_btn), "brulion-page-id", g_strdup(path), g_free);
+            g_signal_connect(open_btn, "clicked", G_CALLBACK(on_open_page_btn_clicked), app);
+            gtk_box_append(GTK_BOX(app->journal_entries_box), open_btn);
+        }
+    }
+
+    brulion_json_free(root);
+    brulion_rpc_result_free(&res);
+    brulion_shell_update_host_banner(app);
+}
+
+static void refresh_calendar_view(BrulionAppState *app) {
+    if (!app->ctrl.session_open || app->calendar_output == NULL) {
+        return;
+    }
+    brulion_view_clear_list(app->calendar_list);
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(
+        &app->ctrl,
+        "calendar.range",
+        "{\"start\":\"2026-12-01\",\"end\":\"2027-01-31\"}",
+        &res
+    );
+    if (st != BRULION_BLOOD_STATUS_OK || res.is_rpc_error || res.json == NULL) {
+        char *err = brulion_view_extract_rpc_error(res.json);
+        gtk_label_set_text(app->calendar_output, err);
+        g_free(err);
+        brulion_rpc_result_free(&res);
+        brulion_shell_update_host_banner(app);
+        return;
+    }
+    BrulionJsonValue *root = brulion_json_parse(res.json);
+    size_t count = 0u;
+    if (root != NULL && root->kind == BRULION_JSON_ARRAY) {
+        count = root->u.arr.len;
+        for (size_t i = 0u; i < count; ++i) {
+            const BrulionJsonValue *item = root->u.arr.items[i];
+            const char *date = brulion_json_as_string(brulion_json_get(item, "date"), "");
+            const char *kind = brulion_json_as_string(brulion_json_get(item, "kind"), "item");
+            const char *title = brulion_json_as_string(brulion_json_get(item, "title"), date);
+            const char *path = brulion_json_as_string(brulion_json_get(item, "path"), NULL);
+            char *sub = (path != NULL && path[0] != '\0')
+                ? g_strdup_printf("%s · %s", date, path)
+                : g_strdup(date);
+            GtkWidget *row_w = brulion_view_make_item_row(title, sub, kind);
+            g_free(sub);
+            GtkListBoxRow *row = GTK_LIST_BOX_ROW(gtk_list_box_row_new());
+            gtk_list_box_row_set_child(row, row_w);
+            if (path != NULL && path[0] != '\0') {
+                g_object_set_data_full(G_OBJECT(row), "brulion-page-id", g_strdup(path), g_free);
+            } else {
+                gtk_list_box_row_set_activatable(row, FALSE);
+            }
+            gtk_list_box_append(app->calendar_list, GTK_WIDGET(row));
+        }
+    }
+    if (count == 0u) {
+        gtk_label_set_text(app->calendar_output, "No calendar items in this range.");
+        brulion_view_append_empty_row(app->calendar_list, "No journal entries, tasks, or reminders scheduled.");
+    } else {
+        char *msg = g_strdup_printf("%zu calendar item(s) — click a row to open.", count);
+        gtk_label_set_text(app->calendar_output, msg);
+        g_free(msg);
+    }
+    brulion_json_free(root);
+    brulion_rpc_result_free(&res);
+    brulion_shell_update_host_banner(app);
+}
+
+static void refresh_tasks_view(BrulionAppState *app) {
+    if (!app->ctrl.session_open || app->tasks_output == NULL) {
+        return;
+    }
+    brulion_view_clear_list(app->tasks_list);
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "tasks.list", "{\"includeDone\":true}", &res);
+    if (st != BRULION_BLOOD_STATUS_OK || res.is_rpc_error || res.json == NULL) {
+        char *err = brulion_view_extract_rpc_error(res.json);
+        gtk_label_set_text(app->tasks_output, err);
+        g_free(err);
+        brulion_rpc_result_free(&res);
+        brulion_shell_update_host_banner(app);
+        return;
+    }
+
+    BrulionJsonValue *root = brulion_json_parse(res.json);
+    size_t count = 0u;
+    size_t done_count = 0u;
+    app->suppress_task_toggle = true;
+    if (root != NULL && root->kind == BRULION_JSON_ARRAY) {
+        for (size_t i = 0u; i < root->u.arr.len; ++i) {
+            const BrulionJsonValue *t = root->u.arr.items[i];
+            const char *path = brulion_json_as_string(brulion_json_get(t, "path"), NULL);
+            const char *text = brulion_json_as_string(brulion_json_get(t, "text"), "");
+            uint64_t line_idx = brulion_json_as_u64(brulion_json_get(t, "line_idx"), 0u);
+            bool done = task_status_is_done(t);
+            if (path == NULL || path[0] == '\0') {
+                continue;
+            }
+            count++;
+            if (done) {
+                done_count++;
+            }
+
+            GtkWidget *row_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+            gtk_widget_set_margin_top(row_box, 4);
+            gtk_widget_set_margin_bottom(row_box, 4);
+            gtk_widget_set_margin_start(row_box, 6);
+            gtk_widget_set_margin_end(row_box, 6);
+
+            GtkCheckButton *cb = GTK_CHECK_BUTTON(gtk_check_button_new_with_label(text[0] != '\0' ? text : "(empty task)"));
+            gtk_widget_set_hexpand(GTK_WIDGET(cb), TRUE);
+            gtk_check_button_set_active(cb, done ? TRUE : FALSE);
+            BrulionTaskRef *ref = (BrulionTaskRef *)malloc(sizeof(BrulionTaskRef));
+            if (ref != NULL) {
+                ref->page_id = g_strdup(path);
+                ref->line_idx = line_idx;
+                g_object_set_data_full(G_OBJECT(cb), "brulion-task-ref", ref, task_ref_free);
+            }
+            g_signal_connect(cb, "toggled", G_CALLBACK(on_task_check_toggled), app);
+            gtk_box_append(GTK_BOX(row_box), GTK_WIDGET(cb));
+
+            GtkWidget *open_btn = gtk_button_new_with_label(path);
+            gtk_widget_add_css_class(open_btn, "flat");
+            gtk_widget_add_css_class(open_btn, "brulion-muted");
+            g_object_set_data_full(G_OBJECT(open_btn), "brulion-page-id", g_strdup(path), g_free);
+            g_signal_connect(open_btn, "clicked", G_CALLBACK(on_open_page_btn_clicked), app);
+            gtk_box_append(GTK_BOX(row_box), open_btn);
+
+            GtkListBoxRow *row = GTK_LIST_BOX_ROW(gtk_list_box_row_new());
+            gtk_list_box_row_set_activatable(row, FALSE);
+            gtk_list_box_row_set_child(row, row_box);
+            gtk_list_box_append(app->tasks_list, GTK_WIDGET(row));
+        }
+    }
+    app->suppress_task_toggle = false;
+
+    if (count == 0u) {
+        gtk_label_set_text(app->tasks_output, "No tasks yet — add one above or write '- [ ] ...' in a note.");
+        brulion_view_append_empty_row(app->tasks_list, "No tasks found in vault.");
+    } else {
+        char *msg = g_strdup_printf("%zu task(s) · %zu completed.", count, done_count);
+        gtk_label_set_text(app->tasks_output, msg);
+        g_free(msg);
+    }
+
+    brulion_json_free(root);
+    brulion_rpc_result_free(&res);
+    brulion_shell_update_host_banner(app);
+}
+
+static void refresh_flashcards_view(BrulionAppState *app) {
+    if (!app->ctrl.session_open || app->flashcards_output == NULL) {
+        return;
+    }
+    brulion_view_clear_list(app->flashcards_list);
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "flashcards.due", "{}", &res);
+    if (st != BRULION_BLOOD_STATUS_OK || res.is_rpc_error || res.json == NULL) {
+        char *err = brulion_view_extract_rpc_error(res.json);
+        gtk_label_set_text(app->flashcards_output, err);
+        g_free(err);
+        brulion_rpc_result_free(&res);
+        brulion_shell_update_host_banner(app);
+        return;
+    }
+    BrulionJsonValue *root = brulion_json_parse(res.json);
+    size_t count = 0u;
+    if (root != NULL && root->kind == BRULION_JSON_ARRAY) {
+        count = root->u.arr.len;
+        for (size_t i = 0u; i < count; ++i) {
+            const BrulionJsonValue *card = root->u.arr.items[i];
+            const char *q = brulion_json_as_string(brulion_json_get(card, "question"), "(flashcard)");
+            const char *deck = brulion_json_as_string(brulion_json_get(card, "deck"), "");
+            const char *path = brulion_json_as_string(brulion_json_get(card, "path"), NULL);
+            char *sub = (deck[0] != '\0' && path != NULL)
+                ? g_strdup_printf("deck: %s · %s", deck, path)
+                : g_strdup(path != NULL ? path : deck);
+            GtkWidget *row_w = brulion_view_make_item_row(q, sub, "due");
+            g_free(sub);
+            GtkListBoxRow *row = GTK_LIST_BOX_ROW(gtk_list_box_row_new());
+            gtk_list_box_row_set_child(row, row_w);
+            if (path != NULL && path[0] != '\0') {
+                g_object_set_data_full(G_OBJECT(row), "brulion-page-id", g_strdup(path), g_free);
+            } else {
+                gtk_list_box_row_set_activatable(row, FALSE);
+            }
+            gtk_list_box_append(app->flashcards_list, GTK_WIDGET(row));
+        }
+    }
+    if (count == 0u) {
+        gtk_label_set_text(app->flashcards_output, "No flashcards due right now.");
+        brulion_view_append_empty_row(app->flashcards_list, "You're all caught up!");
+    } else {
+        char *msg = g_strdup_printf("%zu flashcard(s) due for review.", count);
+        gtk_label_set_text(app->flashcards_output, msg);
+        g_free(msg);
+    }
+    brulion_json_free(root);
+    brulion_rpc_result_free(&res);
+    brulion_shell_update_host_banner(app);
+}
+
+static void refresh_habits_view(BrulionAppState *app) {
+    if (!app->ctrl.session_open || app->habits_output == NULL) {
+        return;
+    }
+    brulion_view_clear_list(app->habits_list);
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "habits.summary", "{}", &res);
+    if (st != BRULION_BLOOD_STATUS_OK || res.is_rpc_error || res.json == NULL) {
+        char *err = brulion_view_extract_rpc_error(res.json);
+        gtk_label_set_text(app->habits_output, err);
+        g_free(err);
+        brulion_rpc_result_free(&res);
+        brulion_shell_update_host_banner(app);
+        return;
+    }
+    BrulionJsonValue *root = brulion_json_parse(res.json);
+    size_t count = 0u;
+    if (root != NULL && root->kind == BRULION_JSON_ARRAY) {
+        count = root->u.arr.len;
+        for (size_t i = 0u; i < count; ++i) {
+            const BrulionJsonValue *h = root->u.arr.items[i];
+            const char *name = brulion_json_as_string(brulion_json_get(h, "name"), "(habit)");
+            const char *sched = brulion_json_as_string(brulion_json_get(h, "schedule"), "daily");
+            uint64_t total = brulion_json_as_u64(brulion_json_get(h, "total_checks"), 0u);
+            uint64_t cur = brulion_json_as_u64(brulion_json_get(h, "current_streak"), 0u);
+            uint64_t best = brulion_json_as_u64(brulion_json_get(h, "longest_streak"), 0u);
+            char *sub = g_strdup_printf("%s · %" PRIu64 " total check(s) · best streak: %" PRIu64, sched, total, best);
+            char *badge = g_strdup_printf("streak %" PRIu64, cur);
+            GtkWidget *row_w = brulion_view_make_item_row(name, sub, badge);
+            g_free(sub);
+            g_free(badge);
+            GtkListBoxRow *row = GTK_LIST_BOX_ROW(gtk_list_box_row_new());
+            gtk_list_box_row_set_activatable(row, FALSE);
+            gtk_list_box_row_set_child(row, row_w);
+            gtk_list_box_append(app->habits_list, GTK_WIDGET(row));
+        }
+    }
+    if (count == 0u) {
+        gtk_label_set_text(app->habits_output, "No habits configured yet — add one above.");
+        brulion_view_append_empty_row(app->habits_list, "Track daily or weekly habits here.");
+    } else {
+        char *msg = g_strdup_printf("%zu habit(s) tracked.", count);
+        gtk_label_set_text(app->habits_output, msg);
+        g_free(msg);
+    }
+    brulion_json_free(root);
+    brulion_rpc_result_free(&res);
+    brulion_shell_update_host_banner(app);
+}
+
+static void refresh_gym_view(BrulionAppState *app) {
+    if (!app->ctrl.session_open || app->gym_output == NULL) {
+        return;
+    }
+    brulion_view_clear_list(app->gym_list);
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "gym.summary", "{}", &res);
+    if (st != BRULION_BLOOD_STATUS_OK || res.is_rpc_error || res.json == NULL) {
+        char *err = brulion_view_extract_rpc_error(res.json);
+        gtk_label_set_text(app->gym_output, err);
+        g_free(err);
+        brulion_rpc_result_free(&res);
+        brulion_shell_update_host_banner(app);
+        return;
+    }
+    BrulionJsonValue *root = brulion_json_parse(res.json);
+    uint64_t sessions = brulion_json_as_u64(brulion_json_get(root, "session_count"), 0u);
+    double tonnage = brulion_json_as_number(brulion_json_get(root, "total_tonnage_kg"), 0.0);
+    const BrulionJsonValue *prs = brulion_json_get(root, "personal_records");
+    const BrulionJsonValue *mvol = brulion_json_get(root, "muscle_volume");
+    const BrulionJsonValue *wtrend = brulion_json_get(root, "weight_trend");
+
+    size_t rows_added = 0u;
+    if (prs != NULL && prs->kind == BRULION_JSON_ARRAY) {
+        for (size_t i = 0u; i < prs->u.arr.len; ++i) {
+            const BrulionJsonValue *pr = prs->u.arr.items[i];
+            const char *name = brulion_json_as_string(brulion_json_get(pr, "exercise_name"), "Exercise");
+            double max_w = brulion_json_as_number(brulion_json_get(pr, "max_weight_kg"), 0.0);
+            double e1rm = brulion_json_as_number(brulion_json_get(pr, "max_e1rm_kg"), 0.0);
+            char *sub = g_strdup_printf("Max %.1f kg · est. 1RM %.1f kg", max_w, e1rm);
+            GtkWidget *row_w = brulion_view_make_item_row(name, sub, "PR");
+            g_free(sub);
+            GtkListBoxRow *row = GTK_LIST_BOX_ROW(gtk_list_box_row_new());
+            gtk_list_box_row_set_activatable(row, FALSE);
+            gtk_list_box_row_set_child(row, row_w);
+            gtk_list_box_append(app->gym_list, GTK_WIDGET(row));
+            rows_added++;
+        }
+    }
+    if (mvol != NULL && mvol->kind == BRULION_JSON_ARRAY) {
+        for (size_t i = 0u; i < mvol->u.arr.len; ++i) {
+            const BrulionJsonValue *mv = mvol->u.arr.items[i];
+            const char *wk = brulion_json_as_string(brulion_json_get(mv, "week_label"), "");
+            const char *muscle = brulion_json_as_string(brulion_json_get(mv, "muscle"), "muscle");
+            double sets = brulion_json_as_number(brulion_json_get(mv, "effective_sets"), 0.0);
+            double ton = brulion_json_as_number(brulion_json_get(mv, "tonnage_kg"), 0.0);
+            char *sub = g_strdup_printf("%s · %.1f effective sets · %.1f kg", wk, sets, ton);
+            GtkWidget *row_w = brulion_view_make_item_row(muscle, sub, "volume");
+            g_free(sub);
+            GtkListBoxRow *row = GTK_LIST_BOX_ROW(gtk_list_box_row_new());
+            gtk_list_box_row_set_activatable(row, FALSE);
+            gtk_list_box_row_set_child(row, row_w);
+            gtk_list_box_append(app->gym_list, GTK_WIDGET(row));
+            rows_added++;
+        }
+    }
+    const BrulionJsonValue *latest_kg = brulion_json_get(wtrend, "latest_kg");
+    if (latest_kg != NULL && latest_kg->kind == BRULION_JSON_NUMBER) {
+        char *title = g_strdup_printf("Latest bodyweight: %.1f kg", latest_kg->u.num_val);
+        GtkWidget *row_w = brulion_view_make_item_row(title, "Bodyweight trend", "weight");
+        g_free(title);
+        GtkListBoxRow *row = GTK_LIST_BOX_ROW(gtk_list_box_row_new());
+        gtk_list_box_row_set_activatable(row, FALSE);
+        gtk_list_box_row_set_child(row, row_w);
+        gtk_list_box_append(app->gym_list, GTK_WIDGET(row));
+        rows_added++;
+    }
+
+    if (sessions == 0u && rows_added == 0u) {
+        gtk_label_set_text(app->gym_output, "No workouts logged yet.");
+        brulion_view_append_empty_row(app->gym_list, "Log sets in your daily journal with #siłownia or gym.logSet.");
+    } else {
+        char *msg = g_strdup_printf("%" PRIu64 " session(s) · %.1f kg total tonnage.", sessions, tonnage);
+        gtk_label_set_text(app->gym_output, msg);
+        g_free(msg);
+        if (rows_added == 0u) {
+            brulion_view_append_empty_row(app->gym_list, "No personal records or volume summaries yet.");
+        }
+    }
+    brulion_json_free(root);
+    brulion_rpc_result_free(&res);
+    brulion_shell_update_host_banner(app);
 }
 
 void brulion_views_refresh_notes_dest(BrulionAppState *app, const char *dest_id) {
     if (strcmp(dest_id, "journal") == 0) {
-        refresh_label_from_rpc(app, "journal.dayPage", "{\"date\":\"2026-12-27\"}", app->journal_output);
+        refresh_journal_view(app);
     } else if (strcmp(dest_id, "calendar") == 0) {
-        refresh_label_from_rpc(
-            app,
-            "calendar.range",
-            "{\"start\":\"2026-12-01\",\"end\":\"2027-01-31\"}",
-            app->calendar_output
-        );
+        refresh_calendar_view(app);
     } else if (strcmp(dest_id, "tasks") == 0) {
-        refresh_label_from_rpc(app, "tasks.list", "{\"includeDone\":true}", app->tasks_output);
+        refresh_tasks_view(app);
     } else if (strcmp(dest_id, "flashcards") == 0) {
-        refresh_label_from_rpc(app, "flashcards.due", "{}", app->flashcards_output);
+        refresh_flashcards_view(app);
     } else if (strcmp(dest_id, "habits") == 0) {
-        refresh_label_from_rpc(app, "habits.summary", "{}", app->habits_output);
+        refresh_habits_view(app);
     } else if (strcmp(dest_id, "gym") == 0) {
-        refresh_label_from_rpc(app, "gym.summary", "{}", app->gym_output);
+        refresh_gym_view(app);
     }
 }

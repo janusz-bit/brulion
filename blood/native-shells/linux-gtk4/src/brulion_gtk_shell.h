@@ -27,6 +27,35 @@ typedef struct BrulionDrawStroke {
     double width;
 } BrulionDrawStroke;
 
+typedef struct BrulionGraphNode {
+    char *id;
+    char *title;
+    uint64_t degree;
+} BrulionGraphNode;
+
+typedef struct BrulionGraphEdge {
+    char *source;
+    char *target;
+} BrulionGraphEdge;
+
+typedef struct BrulionCanvasNodeItem {
+    char *id;
+    char *kind;
+    double x;
+    double y;
+    double width;
+    double height;
+    char *label;
+    char *color;
+} BrulionCanvasNodeItem;
+
+typedef struct BrulionCanvasEdgeItem {
+    char *id;
+    char *from_node;
+    char *to_node;
+    char *label;
+} BrulionCanvasEdgeItem;
+
 typedef struct BrulionAppState {
     BrulionGtkController ctrl;
     AdwApplication *adw_app;
@@ -79,33 +108,64 @@ typedef struct BrulionAppState {
     /* Destination view live readout widgets */
     GtkLabel *dest_title_labels[BRULION_DESTINATION_COUNT];
     GtkLabel *journal_output;
+    GtkWidget *journal_entries_box;
     GtkEntry *journal_capture_entry;
     GtkCalendar *calendar_widget;
     GtkLabel *calendar_output;
+    GtkListBox *calendar_list;
     GtkLabel *tasks_output;
+    GtkListBox *tasks_list;
     GtkEntry *task_add_entry;
+    bool suppress_task_toggle;
     GtkLabel *flashcards_output;
+    GtkListBox *flashcards_list;
     GtkLabel *habits_output;
+    GtkListBox *habits_list;
     GtkEntry *habit_add_entry;
     GtkLabel *gym_output;
+    GtkListBox *gym_list;
     GtkDrawingArea *canvas_area;
     GtkLabel *canvas_output;
+    GtkListBox *canvas_list;
+    char canvas_active_path[512];
+    size_t canvas_board_count;
+    BrulionCanvasNodeItem *canvas_nodes;
+    size_t canvas_node_count;
+    BrulionCanvasEdgeItem *canvas_edges;
+    size_t canvas_edge_count;
     GtkLabel *bases_output;
+    GtkListBox *bases_list;
+    GtkLabel *bases_detail;
     GtkLabel *all_pages_output;
+    GtkListBox *all_pages_list;
     GtkLabel *tags_output;
+    GtkListBox *tags_list;
     GtkDrawingArea *graph_area;
     GtkLabel *graph_output;
+    GtkListBox *graph_list;
+    BrulionGraphNode *graph_nodes;
+    size_t graph_node_count;
+    BrulionGraphEdge *graph_edges;
+    size_t graph_edge_count;
     GtkSearchEntry *main_search_entry;
     GtkLabel *search_output;
+    GtkListBox *search_results_list;
     GtkLabel *attachments_output;
+    GtkListBox *attachments_list;
     GtkLabel *pdf_output;
+    GtkListBox *pdf_list;
     GtkLabel *web_viewer_output;
+    GtkListBox *web_viewer_list;
     GtkEntry *agent_thread_entry;
     GtkEntry *agent_prompt_entry;
     GtkLabel *agents_output;
+    GtkListBox *agents_list;
     GtkLabel *projects_output;
+    GtkListBox *projects_list;
     GtkLabel *extensions_output;
+    GtkListBox *extensions_list;
     GtkLabel *extension_output;
+    GtkListBox *extension_list;
 
     /* Settings (all 20 sections) */
     GtkListBox *settings_nav;
@@ -187,6 +247,7 @@ void brulion_shell_update_status_bar(BrulionAppState *app, const char *note);
 void brulion_shell_update_host_banner(BrulionAppState *app);
 void brulion_shell_drain_events(BrulionAppState *app);
 void brulion_shell_refresh_tree(BrulionAppState *app);
+bool brulion_shell_open_page(BrulionAppState *app, const char *page_id);
 
 bool brulion_shell_navigate(BrulionAppState *app, const char *dest_id);
 bool brulion_shell_select_settings(BrulionAppState *app, const char *section_id);
