@@ -14,7 +14,9 @@ on:
       # brulion-spell's shipped-dictionary test reads src-tauri/resources/dictionaries/.
       - src-tauri/resources/dictionaries/**
       - scripts/rust-setup.sh
+      - scripts/prune-cargo-cache.sh
       - scripts/rust-bridge-check.py
+      - tests/scripts/tst_prune_cargo_cache.sh
       - tests/scripts/tst_rust_bridge_check.py
       - web/src/rpc/protocol.generated.ts
       - contracts/rpc-contract.v1.json
@@ -72,11 +74,12 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
             rust/target
-          key: rust-linux-nodbg-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
-          restore-keys: rust-linux-nodbg-
+          key: rust-linux-nodbg-v2-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+          restore-keys: rust-linux-nodbg-v2-
 
       # A stale lock fails here; the steps after it let Cargo update it, so they still report.
       - name: Cargo.lock up to date
@@ -124,6 +127,16 @@ jobs:
           cargo deny --config deny.toml --workspace check advisories licenses bans sources
           python3 ../scripts/rust-bridge-check.py ..
           python3 ../tests/scripts/tst_rust_bridge_check.py ..
+          bash ../tests/scripts/tst_prune_cargo_cache.sh
+
+      # Drop workspace crates, ~800 linked test binaries, and unpacked registry sources so the
+      # shared cache stays ~500 MB (instead of ~5 GB) and stops evicting other workflows' caches.
+      - name: Prune Cargo cache before saving
+        if: >-
+          ${{ !cancelled() && steps.lock.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
+        working-directory: .
+        run: bash scripts/prune-cargo-cache.sh rust/target
 
       # main saves the cache every branch restores; a branch saves only when nothing matched.
       - name: Save Cargo's cache
@@ -133,7 +146,8 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
             rust/target
-          key: rust-linux-nodbg-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+          key: rust-linux-nodbg-v2-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}

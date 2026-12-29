@@ -77,7 +77,7 @@ jobs:
             librsvg2-dev libssl-dev build-essential pkg-config
 
       - name: Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -92,11 +92,12 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
             src-tauri/target
-          key: tauri-linux-nodbg-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
-          restore-keys: tauri-linux-nodbg-
+          key: tauri-linux-nodbg-v2-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
+          restore-keys: tauri-linux-nodbg-v2-
 
       - name: Cargo.lock up to date
         id: lock
@@ -141,6 +142,13 @@ jobs:
           test -x target/debug/brulion
           ls -lh target/debug/brulion
 
+      - name: Prune Cargo cache before saving
+        if: >-
+          ${{ !cancelled() && steps.lock.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
+        working-directory: .
+        run: bash scripts/prune-cargo-cache.sh src-tauri/target
+
       - name: Save Cargo cache
         if: >-
           ${{ !cancelled() && steps.lock.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
@@ -148,10 +156,11 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
             src-tauri/target
-          key: tauri-linux-nodbg-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
+          key: tauri-linux-nodbg-v2-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
 
   tauri-android-check:
     name: Tauri Android (clippy + cdylib aarch64-linux-android)
@@ -178,11 +187,12 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
             src-tauri/target
-          key: tauri-android-nodbg-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
-          restore-keys: tauri-android-nodbg-
+          key: tauri-android-nodbg-v2-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
+          restore-keys: tauri-android-nodbg-v2-
 
       - name: Use preinstalled NDK
         run: |
@@ -212,6 +222,13 @@ jobs:
           test -f target/aarch64-linux-android/debug/libbrulion_lib.so
           ls -lh target/aarch64-linux-android/debug/libbrulion_lib.so
 
+      - name: Prune Cargo cache before saving
+        if: >-
+          ${{ !cancelled() && steps.lock.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
+        working-directory: .
+        run: bash scripts/prune-cargo-cache.sh src-tauri/target
+
       - name: Save Cargo cache
         if: >-
           ${{ !cancelled() && steps.lock.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
@@ -219,7 +236,8 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
             src-tauri/target
-          key: tauri-android-nodbg-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
+          key: tauri-android-nodbg-v2-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}

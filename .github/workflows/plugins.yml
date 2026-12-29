@@ -94,11 +94,12 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
             plugins/target
-          key: plugins-nodbg-${{ hashFiles('plugins/Cargo.lock', 'plugins/rust-toolchain.toml') }}
-          restore-keys: plugins-nodbg-
+          key: plugins-nodbg-v2-${{ hashFiles('plugins/Cargo.lock', 'plugins/rust-toolchain.toml') }}
+          restore-keys: plugins-nodbg-v2-
 
       - name: Cargo.lock up to date
         id: lock
@@ -144,6 +145,13 @@ jobs:
         timeout-minutes: 20
         run: bash tests/scripts/tst_build_wasm_plugins.sh
 
+      - name: Prune Cargo cache before saving
+        if: >-
+          ${{ !cancelled() && steps.lock.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
+        working-directory: .
+        run: bash scripts/prune-cargo-cache.sh plugins/target
+
       - name: Save Cargo cache
         if: >-
           ${{ !cancelled() && steps.lock.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
@@ -151,10 +159,11 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
             plugins/target
-          key: plugins-nodbg-${{ hashFiles('plugins/Cargo.lock', 'plugins/rust-toolchain.toml') }}
+          key: plugins-nodbg-v2-${{ hashFiles('plugins/Cargo.lock', 'plugins/rust-toolchain.toml') }}
 
   freshness:
     name: Built-in WASM blob freshness (brulion-wasm-plugins)
@@ -170,32 +179,18 @@ jobs:
         working-directory: .
         run: scripts/rust-setup.sh
 
-      - name: Restore Cargo cache
-        id: restore
+      # Read-only restore from the shared rust.yml cache (avoids duplicating a 400 MB rust/target cache).
+      - name: Restore Cargo cache (read-only)
         uses: actions/cache/restore@v6
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
             rust/target
-          key: plugins-freshness-nodbg-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
-          restore-keys: |
-            rust-linux-nodbg-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
-            plugins-freshness-nodbg-
-            rust-linux-nodbg-
+          key: rust-linux-nodbg-v2-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+          restore-keys: rust-linux-nodbg-v2-
 
       - name: Verify builtin/SOURCE_SHA256 freshness test
         timeout-minutes: 20
         run: cargo test --locked -p brulion-wasm-plugins --test builtin_freshness
-
-      - name: Save Cargo cache
-        if: >-
-          ${{ !cancelled() && steps.restore.outputs.cache-hit != 'true' &&
-          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            rust/target
-          key: plugins-freshness-nodbg-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}

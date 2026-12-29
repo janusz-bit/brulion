@@ -144,6 +144,18 @@ jobs:
       - name: Rust
         run: scripts/rust-setup.sh
 
+      # Read-only restore from rust.yml's pruned dependency cache (zero extra repo cache space).
+      - name: Restore Cargo cache (read-only)
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/target
+          key: rust-linux-nodbg-v2-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+          restore-keys: rust-linux-nodbg-v2-
+
       - name: Build brulion-cli (the native messaging host)
         working-directory: rust
         run: cargo build --locked -p brulion-cli

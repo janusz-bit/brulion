@@ -143,11 +143,12 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
             src-wasm/target
-          key: wasm-pages-release-${{ hashFiles('src-wasm/Cargo.lock', 'src-wasm/rust-toolchain.toml') }}
-          restore-keys: wasm-pages-release-
+          key: wasm-pages-release-v2-${{ hashFiles('src-wasm/Cargo.lock', 'src-wasm/rust-toolchain.toml') }}
+          restore-keys: wasm-pages-release-v2-
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v7
@@ -277,6 +278,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Prune Cargo cache before saving
+        if: >-
+          ${{ !cancelled() && steps.pack.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
+        run: bash scripts/prune-cargo-cache.sh src-wasm/target
+
       - name: Save Cargo cache
         if: >-
           ${{ !cancelled() && steps.pack.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
@@ -284,10 +291,11 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
             src-wasm/target
-          key: wasm-pages-release-${{ hashFiles('src-wasm/Cargo.lock', 'src-wasm/rust-toolchain.toml') }}
+          key: wasm-pages-release-v2-${{ hashFiles('src-wasm/Cargo.lock', 'src-wasm/rust-toolchain.toml') }}
 
   deploy:
     name: Deploy to GitHub Pages
