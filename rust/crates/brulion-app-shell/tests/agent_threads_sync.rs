@@ -476,3 +476,294 @@ fn deleting_legacy_ai_markdown_thread_does_not_resurrect_on_reload() {
         "legacy AI/*.md thread resurrected after reload!"
     );
 }
+
+#[test]
+fn persist_agent_thread_without_refuses_plaintext_writes_over_encrypted_files() {
+    let fs = MemFs::new();
+    fs.mkdir_p(VAULT);
+    let mut shell = open_shell(&fs);
+
+    // 1. Thread whose own `.json` file was replaced on disk by Meld Encrypt ciphertext.
+    rpc(
+        &mut shell,
+        "agents.recordTurn",
+        json!({
+            "threadId": "wątek-tajny",
+            "userMessage": "Początek: zażółć gęślą jaźń",
+        }),
+    );
+    let files_before = chat_files(&fs);
+    assert_eq!(files_before.len(), 1);
+    let thread_file = files_before[0].clone();
+    let meld_ciphertext = brulion_encryption::meld::write_note_file(
+        "Zaszyfrowana treść wątku — ąćęłńóśźż",
+        &brulion_crypto::SecureBytes::from_utf8("hasło-żółwia"),
+        "podpowiedź",
+        None,
+        1000,
+    );
+    assert!(fs.write_file(
+        &format!("{CHATS}/{thread_file}"),
+        meld_ciphertext.as_bytes(),
+        None,
+    ));
+
+    rpc(
+        &mut shell,
+        "agents.recordTurn",
+        json!({
+            "threadId": "wątek-tajny",
+            "userMessage": "TAJNY-TEKST-NIE-ZAPISUJ-JAWNIE-ąćęłńóśźż",
+        }),
+    );
+
+    // Ciphertext stays byte-for-byte intact and no plaintext sibling (e.g. `...-2.json`) is created.
+    let after_bytes = fs
+        .read(&format!("{CHATS}/{thread_file}"), 8 * 1024 * 1024)
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_bytes, meld_ciphertext.as_bytes());
+    assert_eq!(
+        chat_files(&fs),
+        vec![thread_file.clone()],
+        "must not write a plaintext sibling beside an encrypted thread file"
+    );
+
+    // 2. Thread with an encrypted `.mdenc` sibling (`thread-enc.json.mdenc` or `thread-enc.mdenc`)
+    //    must never receive a plaintext `.json` file beside it.
+    let brln_bytes = b"BRLN\x01encrypted-stream-payload-must-stay-untouched";
+    assert!(fs.write_file(&format!("{CHATS}/thread-enc.mdenc"), brln_bytes, None));
+    rpc(
+        &mut shell,
+        "agents.recordTurn",
+        json!({
+            "threadId": "thread-enc",
+            "userMessage": "TAJNY-TEKST-SIBLING-żółć",
+        }),
+    );
+    assert_eq!(
+        fs.read(&format!("{CHATS}/thread-enc.mdenc"), 1024)
+            .unwrap()
+            .unwrap(),
+        brln_bytes
+    );
+    for name in fs.read_dir(CHATS).unwrap_or_default() {
+        let raw = fs
+            .read(&format!("{CHATS}/{name}"), 8 * 1024 * 1024)
+            .unwrap()
+            .unwrap_or_default();
+        let text = String::from_utf8_lossy(&raw);
+        assert!(
+            !text.contains("TAJNY-TEKST"),
+            "plaintext leaked into {CHATS}/{name}: {text}"
+        );
+    }
+}
+
+#[test]
+fn persist_owed_agent_turns_merges_sync_keeps_conflicts_and_refuses_encrypted() {
+    use brulion_app_shell::{AgentsRecordTurnParams, shell::PersistOwedTurnsOutcome};
+
+    let fs = MemFs::new();
+    let clock = make_clock();
+    fs.mkdir_p(VAULT);
+
+    // 1. Existing thread with Polish diacritics + a sync conflict copy beside it.
+    write_thread(
+        &fs,
+        "wątek-żółwia.json",
+        &thread_json(
+            "wątek-żółwia",
+            "Przemianowany — ąćęłńóśźż",
+            1_700_000_200_000,
+            &[
+                ("m1", "user", "Pierwsza wiadomość"),
+                ("m2", "assistant", "Odpowiedź z telefonu"),
+            ],
+        ),
+    );
+    let conflict_bytes = br#"{"id":"conflict-copy","title":"Zostaw mnie"}"#;
+    assert!(fs.write_file(
+        &format!("{CHATS}/wątek-żółwia.conflict-phone-20261225.json"),
+        conflict_bytes,
+        None,
+    ));
+
+    // 2. Thread present ONLY in a conflict copy: must write to its original name and leave copy alone.
+    let only_conflict_val = thread_json(
+        "thread-only-conflict",
+        "Z kopii konfliktowej — żółć",
+        1_700_000_100_000,
+        &[("c1", "user", "Start z kopii")],
+    );
+    let only_conflict_bytes = serde_json::to_vec_pretty(&only_conflict_val).unwrap();
+    assert!(fs.write_file(
+        &format!("{CHATS}/thread-only-conflict.sync-conflict-20261225-120000-ABCDEFG.json"),
+        &only_conflict_bytes,
+        None,
+    ));
+
+    // 3. Encrypted thread file (Meld Encrypt v3.0) and a thread with a `.json.mdenc` sibling.
+    let meld_ciphertext = brulion_encryption::meld::write_note_file(
+        "Sekretny wątek",
+        &brulion_crypto::SecureBytes::from_utf8("hasło"),
+        "hint",
+        None,
+        1000,
+    );
+    assert!(fs.write_file(
+        &format!("{CHATS}/thread-meld.json"),
+        meld_ciphertext.as_bytes(),
+        None,
+    ));
+    write_thread(
+        &fs,
+        "thread-sib.json",
+        &thread_json("thread-sib", "Z bratem mdenc", 1_700_000_100_000, &[]),
+    );
+    let sib_bytes = b"BRLN\x01encrypted-sibling-bytes";
+    assert!(fs.write_file(&format!("{CHATS}/THREAD-SIB.JSON.MDENC"), sib_bytes, None,));
+
+    let turns = vec![
+        AgentsRecordTurnParams {
+            thread_id: Some("wątek-żółwia".to_owned()),
+            assistant_message: Some("Połowa odpowiedzi — źdźbło…".to_owned()),
+            acp_session_id: Some("acp_123".to_owned()),
+            ..AgentsRecordTurnParams::default()
+        },
+        AgentsRecordTurnParams {
+            thread_id: Some("wątek-żółwia".to_owned()),
+            user_message: Some("W kolejce — ąćęłńóśźż".to_owned()),
+            ..AgentsRecordTurnParams::default()
+        },
+        AgentsRecordTurnParams {
+            thread_id: Some("thread-only-conflict".to_owned()),
+            user_message: Some("Dopisek do kopii — łódź".to_owned()),
+            ..AgentsRecordTurnParams::default()
+        },
+        AgentsRecordTurnParams {
+            thread_id: Some("thread-deleted".to_owned()),
+            user_message: Some("Nie wskrzeszaj".to_owned()),
+            ..AgentsRecordTurnParams::default()
+        },
+        AgentsRecordTurnParams {
+            thread_id: Some("thread-meld".to_owned()),
+            user_message: Some("TAJNY-MELD-NIE-ZAPISUJ".to_owned()),
+            ..AgentsRecordTurnParams::default()
+        },
+        AgentsRecordTurnParams {
+            thread_id: Some("thread-sib".to_owned()),
+            user_message: Some("TAJNY-SIB-NIE-ZAPISUJ".to_owned()),
+            ..AgentsRecordTurnParams::default()
+        },
+    ];
+
+    let outcome = AppShell::persist_owed_agent_turns(&fs, clock.as_ref(), VAULT, &turns);
+    assert_eq!(
+        outcome,
+        PersistOwedTurnsOutcome {
+            persisted: 3,
+            gone: 1,
+            refused: 2,
+        }
+    );
+
+    // Merged thread kept synced title + synced message + appended owed partial & queued messages.
+    let merged = read_thread(&fs, "wątek-żółwia.json");
+    assert_eq!(merged.title, "Przemianowany — ąćęłńóśźż");
+    assert_eq!(merged.acp_session_id.as_deref(), Some("acp_123"));
+    assert_eq!(
+        texts(&merged),
+        vec![
+            "Pierwsza wiadomość",
+            "Odpowiedź z telefonu",
+            "Połowa odpowiedzi — źdźbło…",
+            "W kolejce — ąćęłńóśźż",
+        ]
+    );
+    // Conflict copies are byte-for-byte untouched.
+    assert_eq!(
+        fs.read(
+            &format!("{CHATS}/wątek-żółwia.conflict-phone-20261225.json"),
+            1024
+        )
+        .unwrap()
+        .unwrap(),
+        conflict_bytes
+    );
+    assert_eq!(
+        fs.read(
+            &format!("{CHATS}/thread-only-conflict.sync-conflict-20261225-120000-ABCDEFG.json"),
+            8192
+        )
+        .unwrap()
+        .unwrap(),
+        only_conflict_bytes
+    );
+    // Conflict-only thread was written to its canonical original name.
+    let from_conflict = read_thread(&fs, "thread-only-conflict.json");
+    assert_eq!(
+        texts(&from_conflict),
+        vec!["Start z kopii", "Dopisek do kopii — łódź"]
+    );
+    // Deleted thread was NOT resurrected.
+    assert!(
+        fs.metadata(&format!("{CHATS}/thread-deleted.json"))
+            .is_none()
+    );
+    // Encrypted files are untouched and no plaintext leaked anywhere.
+    assert_eq!(
+        fs.read(&format!("{CHATS}/thread-meld.json"), 8192)
+            .unwrap()
+            .unwrap(),
+        meld_ciphertext.as_bytes()
+    );
+    assert_eq!(
+        fs.read(&format!("{CHATS}/THREAD-SIB.JSON.MDENC"), 1024)
+            .unwrap()
+            .unwrap(),
+        sib_bytes
+    );
+    for name in fs.read_dir(CHATS).unwrap_or_default() {
+        let raw = fs
+            .read(&format!("{CHATS}/{name}"), 8 * 1024 * 1024)
+            .unwrap()
+            .unwrap_or_default();
+        let text = String::from_utf8_lossy(&raw);
+        assert!(
+            !text.contains("TAJNY-MELD") && !text.contains("TAJNY-SIB"),
+            "plaintext leaked into {CHATS}/{name}"
+        );
+    }
+
+    // 4. Legacy `ai-note-<hash>` whose `AI/*.md` was encrypted to `AI/*.mdenc` is also refused.
+    fs.mkdir_p(&format!("{VAULT}/AI"));
+    let legacy_enc_path = format!("{VAULT}/AI/2026-12-25 Tajny.mdenc");
+    assert!(fs.write_file(&legacy_enc_path, meld_ciphertext.as_bytes(), None));
+    let legacy_id = format!(
+        "ai-note-{}",
+        brulion_text::content_hash("AI/2026-12-25 Tajny.md")
+    );
+    let legacy_outcome = AppShell::persist_owed_agent_turns(
+        &fs,
+        clock.as_ref(),
+        VAULT,
+        &[AgentsRecordTurnParams {
+            thread_id: Some(legacy_id.clone()),
+            user_message: Some("TAJNY-LEGACY-NIE-ZAPISUJ".to_owned()),
+            ..AgentsRecordTurnParams::default()
+        }],
+    );
+    assert_eq!(
+        legacy_outcome,
+        PersistOwedTurnsOutcome {
+            persisted: 0,
+            gone: 0,
+            refused: 1,
+        }
+    );
+    assert!(
+        fs.metadata(&format!("{CHATS}/{legacy_id}.json")).is_none(),
+        "must not create plaintext json for encrypted legacy AI note"
+    );
+}

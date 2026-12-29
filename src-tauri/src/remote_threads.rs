@@ -430,6 +430,15 @@ fn snapshot_thread_links<R: Runtime>(app: &AppHandle<R>) -> Vec<(String, String)
         .collect()
 }
 
+#[cfg(test)]
+pub(crate) fn register_test_acp_link<R: Runtime>(
+    app: &AppHandle<R>,
+    session_id: &str,
+    thread_id: &str,
+) {
+    register_acp_thread_link_with_notes(app, session_id, thread_id, HashSet::new(), None);
+}
+
 fn register_acp_thread_link_with_notes<R: Runtime>(
     app: &AppHandle<R>,
     session_id: &str,
@@ -1337,12 +1346,101 @@ fn follow_owed<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
-/// The app quits: what can be written of what is owed is written now.
+/// The app quits: every linked session's unmirrored messages, partial replies, waiting prompts,
+/// and previously owed turns are persisted into their own notebooks — even when another notebook
+/// is currently open or App Lock is engaged — merging with external sync changes, leaving conflict
+/// copies untouched, and never writing plaintext over encrypted files.
 pub(crate) fn write_owed_on_exit<R: Runtime>(app: &AppHandle<R>) {
     let links = acp_thread_links(app);
     let _mirror_guard = links.mirror_lock.lock().unwrap_or_else(|e| e.into_inner());
-    if !write_owed(app, &links) {
-        log::warn!("What agents said last could not be saved: its notebook is not open");
+    let session_ids: Vec<String> = {
+        let guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
+        let mut seen = HashSet::new();
+        guard
+            .iter()
+            .filter(|l| seen.insert(l.session_id.clone()))
+            .map(|l| l.session_id.clone())
+            .collect()
+    };
+    for session_id in session_ids {
+        owe_the_rest(app, &links, &session_id);
+    }
+    if write_owed(app, &links) {
+        return;
+    }
+    let remaining: Vec<OwedTurn> = {
+        let mut owed = links.owed.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *owed)
+    };
+    let mut vault_order: Vec<String> = Vec::new();
+    let mut by_vault: HashMap<String, Vec<OwedTurn>> = HashMap::new();
+    let mut unpersisted: Vec<OwedTurn> = Vec::new();
+    for turn in remaining {
+        match turn
+            .vault
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        {
+            Some(vault_root) => {
+                if !by_vault.contains_key(vault_root) {
+                    vault_order.push(vault_root.to_owned());
+                }
+                by_vault
+                    .entry(vault_root.to_owned())
+                    .or_default()
+                    .push(turn);
+            }
+            None => unpersisted.push(turn),
+        }
+    }
+    let fs = brulion_vault::StdFs::new();
+    let clock = crate::backend::SystemHostClock::new();
+    let mut refused_count = 0usize;
+    for vault_root in vault_order {
+        let Some(turns) = by_vault.remove(&vault_root) else {
+            continue;
+        };
+        let mut parsed: Vec<brulion_app_shell::AgentsRecordTurnParams> =
+            Vec::with_capacity(turns.len());
+        for turn in turns {
+            match serde_json::from_value::<brulion_app_shell::AgentsRecordTurnParams>(
+                turn.params.clone(),
+            ) {
+                Ok(params) => parsed.push(params),
+                Err(_) => {
+                    refused_count += 1;
+                    unpersisted.push(turn);
+                }
+            }
+        }
+        if !parsed.is_empty() {
+            let outcome = brulion_app_shell::AppShell::persist_owed_agent_turns(
+                &fs,
+                &clock,
+                &vault_root,
+                &parsed,
+            );
+            refused_count += outcome.refused;
+            if outcome.refused > 0 {
+                log::warn!(
+                    "Skipped {} owed agent turn(s) on exit (encrypted thread or unavailable notebook)",
+                    outcome.refused
+                );
+            }
+        }
+    }
+    if !unpersisted.is_empty() {
+        log::warn!(
+            "Could not persist {} owed agent turn(s) on exit (missing notebook target or invalid payload)",
+            unpersisted.len()
+        );
+        let mut owed = links.owed.lock().unwrap_or_else(|e| e.into_inner());
+        owed.extend(unpersisted);
+    } else if refused_count > 0 {
+        log::warn!(
+            "What agents said last could not all be saved on exit ({refused_count} turn(s) refused)"
+        );
     }
 }
 
@@ -16566,5 +16664,404 @@ for line in sys.stdin:
         assert!(!after_purge.hosts.contains_key("dev_desk"));
         assert!(!after_purge.hosts.contains_key("dev_desk~dev_phone"));
         assert!(after_purge.hosts.contains_key("dev_keep"));
+    }
+
+    fn reload_threads_from_disk(vault_dir: &Path, device_data: &Path) -> Vec<AgentThread> {
+        let cfg = crate::backend::device_state_config_for_platform(
+            brulion_app_shell::PlatformKind::Linux,
+            &device_data.to_string_lossy(),
+            None,
+        );
+        let mut fresh = AppBackend::with_shell_config(
+            Arc::new(brulion_vault::StdFs::new()),
+            Arc::new(crate::backend::SystemHostClock::new()),
+            brulion_app_shell::ShellConfig {
+                platform: brulion_app_shell::PlatformKind::Linux,
+                language: brulion_app_shell::UiLanguage::Pl,
+                vault_path: Some(vault_dir.to_string_lossy().into_owned()),
+                device_state: cfg,
+                ..brulion_app_shell::ShellConfig::default()
+            },
+            None,
+        );
+        let listed = fresh
+            .dispatch("agents.list", json!({}))
+            .expect("agents.list");
+        serde_json::from_value::<AgentsListResult>(listed)
+            .expect("parse agents.list")
+            .threads
+    }
+
+    fn reload_threads_after_unlock(
+        vault_dir: &Path,
+        device_data: &Path,
+        passphrase: &str,
+    ) -> Vec<AgentThread> {
+        let cfg = crate::backend::device_state_config_for_platform(
+            brulion_app_shell::PlatformKind::Linux,
+            &device_data.to_string_lossy(),
+            None,
+        );
+        let mut fresh = AppBackend::with_shell_config(
+            Arc::new(brulion_vault::StdFs::new()),
+            Arc::new(crate::backend::SystemHostClock::new()),
+            brulion_app_shell::ShellConfig {
+                platform: brulion_app_shell::PlatformKind::Linux,
+                language: brulion_app_shell::UiLanguage::Pl,
+                vault_path: Some(vault_dir.to_string_lossy().into_owned()),
+                device_state: cfg,
+                ..brulion_app_shell::ShellConfig::default()
+            },
+            None,
+        );
+        assert!(fresh.is_locked(), "reloaded locked vault must start locked");
+        fresh
+            .dispatch("lock.unlock", json!({ "passphrase": passphrase }))
+            .expect("unlock");
+        let listed = fresh
+            .dispatch("agents.list", json!({}))
+            .expect("agents.list");
+        serde_json::from_value::<AgentsListResult>(listed)
+            .expect("parse agents.list")
+            .threads
+    }
+
+    #[test]
+    fn quit_persists_waiting_partial_and_owed_turns_while_another_notebook_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault_a = dir.path().join("notatnik-a");
+        let vault_b = dir.path().join("notatnik-b");
+        let device_data = dir.path().join("device-data");
+        std::fs::create_dir_all(&vault_a).unwrap();
+        std::fs::create_dir_all(&vault_b).unwrap();
+        std::fs::create_dir_all(&device_data).unwrap();
+
+        let cfg = crate::backend::device_state_config_for_platform(
+            brulion_app_shell::PlatformKind::Linux,
+            &device_data.to_string_lossy(),
+            None,
+        );
+        let backend = AppBackend::with_shell_config(
+            Arc::new(brulion_vault::StdFs::new()),
+            Arc::new(crate::backend::SystemHostClock::new()),
+            brulion_app_shell::ShellConfig {
+                platform: brulion_app_shell::PlatformKind::Linux,
+                language: brulion_app_shell::UiLanguage::Pl,
+                vault_path: Some(vault_a.to_string_lossy().into_owned()),
+                device_state: cfg,
+                ..brulion_app_shell::ShellConfig::default()
+            },
+            None,
+        );
+        let acp = AcpAgentsRuntime::with_paths(None, None, None);
+        let app = tauri::test::mock_app();
+        app.manage(Mutex::new(backend));
+        app.manage(acp);
+        let handle = app.handle().clone();
+
+        // Create a thread in Notebook A with Polish UTF-8 text.
+        let created = dispatch_backend_json(
+            &handle,
+            "agents.recordTurn",
+            json!({
+                "threadId": "wątek-żółwia",
+                "title": "Wątek żółwia",
+                "userMessage": "Pierwsze pytanie — zażółć gęślą jaźń",
+                "assistantMessage": "Pierwsza odpowiedź",
+            }),
+        )
+        .expect("record initial turn");
+        let thread_id = created["thread"]["id"].as_str().unwrap().to_owned();
+
+        // Leave a sync conflict copy beside the thread file; it must stay untouched.
+        let chats_a = vault_a.join(".brulion/chats");
+        let orig_file = std::fs::read_dir(&chats_a)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .find(|n| n.ends_with(".json"))
+            .expect("thread file");
+        let conflict_name = orig_file.replace(".json", ".conflict-phone-20261225.json");
+        let conflict_bytes =
+            b"{\"id\":\"conflict-copy-untouched\",\"marker\":\"\xc5\xbc\xc3\xb3\xc5\x82w\"}";
+        std::fs::write(chats_a.join(&conflict_name), conflict_bytes).unwrap();
+
+        // Also create a second thread that will be deleted while Notebook B is open.
+        let deleted_res = dispatch_backend_json(
+            &handle,
+            "agents.recordTurn",
+            json!({
+                "threadId": "thread-do-usuniecia",
+                "userMessage": "Do usunięcia",
+            }),
+        )
+        .expect("record deletable thread");
+        let deleted_id = deleted_res["thread"]["id"].as_str().unwrap().to_owned();
+
+        // Link live sessions to Notebook A while Notebook A is open.
+        let session_id = "acp_quit_other_vault";
+        let deleted_sid = "acp_quit_deleted";
+        register_acp_thread_link_with_notes(&handle, session_id, &thread_id, HashSet::new(), None);
+        register_acp_thread_link_with_notes(
+            &handle,
+            deleted_sid,
+            &deleted_id,
+            HashSet::new(),
+            None,
+        );
+
+        handle.state::<AcpAgentsRuntime>().insert_test_session(
+            session_id,
+            "working",
+            "acp_proto_żółć",
+            vec![AcpMessageDto {
+                id: "m_partial".to_owned(),
+                role: "assistant".to_owned(),
+                text: "Połowa odpowiedzi — ąćęłńóśźż…".to_owned(),
+                thoughts: Some("Myślę o żółwiu".to_owned()),
+                status: Some("streaming".to_owned()),
+                turn_id: Some("t1".to_owned()),
+                timestamp_ms: 1_700_000_001_000,
+            }],
+            vec!["Wiadomość w kolejce — źdźbło".to_owned()],
+            None,
+        );
+        handle.state::<AcpAgentsRuntime>().insert_test_session(
+            deleted_sid,
+            "working",
+            "",
+            vec![],
+            vec!["Nie wskrzeszaj usuniętego wątku".to_owned()],
+            None,
+        );
+
+        // Queue an already-owed notification turn for Notebook A's thread.
+        {
+            let links = acp_thread_links(&handle);
+            links.owed.lock().unwrap().push(OwedTurn {
+                vault: Some(vault_a.to_string_lossy().into_owned()),
+                thread_id: thread_id.clone(),
+                session_id: session_id.to_owned(),
+                message_id: None,
+                params: json!({
+                    "threadId": thread_id,
+                    "assistantMessage": "Powiadomienie oczekujące — łódź",
+                }),
+            });
+        }
+
+        // Switch to Notebook B.
+        dispatch_backend_json(
+            &handle,
+            "vault.open",
+            json!({ "path": vault_b.to_string_lossy() }),
+        )
+        .expect("open notebook B");
+
+        // While Notebook B is open, sync brings a newer edit to Notebook A's thread file
+        // and deletes `thread-do-usuniecia.json`.
+        {
+            let mut synced: AgentThread =
+                serde_json::from_slice(&std::fs::read(chats_a.join(&orig_file)).unwrap()).unwrap();
+            synced.title = "Przemianowany przez sync — ęą".to_owned();
+            synced.updated_at_ms += 10_000;
+            synced.messages.push(brulion_app_shell::AgentMessage {
+                id: "sync-msg-1".to_owned(),
+                role: AgentMessageRole::Assistant,
+                text: "Wiadomość z telefonu — zażółć".to_owned(),
+                timestamp: "12:05".to_owned(),
+                thinking: None,
+                work_log: None,
+                plan: None,
+                approval: None,
+                changed_files: None,
+                proposed_changes: None,
+                question: None,
+                drawings: None,
+            });
+            std::fs::write(
+                chats_a.join(&orig_file),
+                serde_json::to_vec_pretty(&synced).unwrap(),
+            )
+            .unwrap();
+            let _ = std::fs::remove_file(chats_a.join("thread-do-usuniecia.json"));
+        }
+
+        // Simulate app quit.
+        handle
+            .state::<AcpAgentsRuntime>()
+            .keep_conversations_on_exit(&handle);
+
+        // Notebook B must stay completely empty (no cross-vault leak).
+        assert!(reload_threads_from_disk(&vault_b, &device_data).is_empty());
+
+        // Restart & read Notebook A from disk.
+        let reloaded_a = reload_threads_from_disk(&vault_a, &device_data);
+        assert_eq!(
+            reloaded_a.len(),
+            1,
+            "deleted thread must not be resurrected; found {reloaded_a:?}"
+        );
+        let t = &reloaded_a[0];
+        assert_eq!(t.id, thread_id);
+        assert_eq!(t.title, "Przemianowany przez sync — ęą");
+        assert_eq!(t.acp_session_id.as_deref(), Some("acp_proto_żółć"));
+        let texts: Vec<&str> = t.messages.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            vec![
+                "Pierwsze pytanie — zażółć gęślą jaźń",
+                "Pierwsza odpowiedź",
+                "Wiadomość z telefonu — zażółć",
+                "Powiadomienie oczekujące — łódź",
+                "Połowa odpowiedzi — ąćęłńóśźż…",
+                "Wiadomość w kolejce — źdźbło",
+            ]
+        );
+        // Conflict copy must be byte-for-byte untouched.
+        assert_eq!(
+            std::fs::read(chats_a.join(&conflict_name)).unwrap(),
+            conflict_bytes
+        );
+    }
+
+    #[test]
+    fn quit_persists_behind_app_lock_and_refuses_encrypted_thread_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault_a = dir.path().join("notatnik-locked");
+        let device_data = dir.path().join("device-data");
+        std::fs::create_dir_all(&vault_a).unwrap();
+        std::fs::create_dir_all(&device_data).unwrap();
+
+        let cfg = crate::backend::device_state_config_for_platform(
+            brulion_app_shell::PlatformKind::Linux,
+            &device_data.to_string_lossy(),
+            None,
+        );
+        let backend = AppBackend::with_shell_config(
+            Arc::new(brulion_vault::StdFs::new()),
+            Arc::new(crate::backend::SystemHostClock::new()),
+            brulion_app_shell::ShellConfig {
+                platform: brulion_app_shell::PlatformKind::Linux,
+                language: brulion_app_shell::UiLanguage::Pl,
+                vault_path: Some(vault_a.to_string_lossy().into_owned()),
+                device_state: cfg,
+                ..brulion_app_shell::ShellConfig::default()
+            },
+            None,
+        );
+        let acp = AcpAgentsRuntime::with_paths(None, None, None);
+        let app = tauri::test::mock_app();
+        app.manage(Mutex::new(backend));
+        app.manage(acp);
+        let handle = app.handle().clone();
+
+        // Configure App Lock with Polish passphrase.
+        dispatch_backend_json(
+            &handle,
+            "lock.configure",
+            json!({ "newPassphrase": "źdźbło" }),
+        )
+        .expect("configure lock");
+
+        // Thread 1: regular plain `.brulion/chats/*.json` thread.
+        let t_plain = dispatch_backend_json(
+            &handle,
+            "agents.recordTurn",
+            json!({
+                "threadId": "thread-plain",
+                "userMessage": "Start za blokadą",
+            }),
+        )
+        .expect("create plain thread")["thread"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // Thread 2: encrypted on disk (Meld Encrypt payload replacing `.json`).
+        let t_enc = dispatch_backend_json(
+            &handle,
+            "agents.recordTurn",
+            json!({
+                "threadId": "thread-encrypted",
+                "userMessage": "Tajny początek",
+            }),
+        )
+        .expect("create enc thread")["thread"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let chats_dir = vault_a.join(".brulion/chats");
+        let enc_path = chats_dir.join("thread-encrypted.json");
+        let meld_ciphertext = "{\n  \"version\": \"3.0\",\n  \"hint\": \"hint\",\n  \"encodedData\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\n  \"kdf\": {\n    \"name\": \"PBKDF2\",\n    \"hash\": \"SHA-512\",\n    \"iterations\": 1000,\n    \"salt\": \"AAAAAAAAAAAAAAAAAAAAAA==\"\n  },\n  \"cipher\": {\n    \"name\": \"AES-GCM\",\n    \"keyLength\": 256,\n    \"iv\": \"AAAAAAAAAAAAAAAA\"\n  }\n}";
+        std::fs::write(&enc_path, meld_ciphertext.as_bytes()).unwrap();
+
+        register_acp_thread_link_with_notes(&handle, "sid_plain", &t_plain, HashSet::new(), None);
+        register_acp_thread_link_with_notes(&handle, "sid_enc", &t_enc, HashSet::new(), None);
+
+        handle.state::<AcpAgentsRuntime>().insert_test_session(
+            "sid_plain",
+            "working",
+            "",
+            vec![AcpMessageDto {
+                id: "m_lock_partial".to_owned(),
+                role: "assistant".to_owned(),
+                text: "Część odpowiedzi za blokadą — ąćęłńóśźż".to_owned(),
+                thoughts: None,
+                status: Some("streaming".to_owned()),
+                turn_id: Some("t1".to_owned()),
+                timestamp_ms: 1_700_000_002_000,
+            }],
+            vec!["W kolejce za blokadą — żółć".to_owned()],
+            None,
+        );
+        handle.state::<AcpAgentsRuntime>().insert_test_session(
+            "sid_enc",
+            "working",
+            "",
+            vec![],
+            vec!["SEKRET-NIE-ZAPISYWAC-JAWNIE-ąćęłńóśźż".to_owned()],
+            None,
+        );
+
+        // Engage App Lock before quitting.
+        dispatch_backend_json(&handle, "lock.lock", json!({})).expect("lock app");
+
+        // Quit while locked.
+        handle
+            .state::<AcpAgentsRuntime>()
+            .keep_conversations_on_exit(&handle);
+
+        // Encrypted thread file must be byte-for-byte intact and no plaintext leak anywhere!
+        assert_eq!(
+            std::fs::read(&enc_path).unwrap(),
+            meld_ciphertext.as_bytes()
+        );
+        for entry in std::fs::read_dir(&chats_dir).unwrap() {
+            let entry = entry.unwrap();
+            let raw = std::fs::read(entry.path()).unwrap();
+            let text = String::from_utf8_lossy(&raw);
+            assert!(
+                !text.contains("SEKRET-NIE-ZAPISYWAC-JAWNIE"),
+                "plaintext leaked into {:?}: {text}",
+                entry.path()
+            );
+        }
+
+        // Restart fresh backend, unlock, and read the plain thread back.
+        let reloaded = reload_threads_after_unlock(&vault_a, &device_data, "źdźbło");
+        let plain = reloaded
+            .iter()
+            .find(|t| t.id == t_plain)
+            .expect("plain thread present after unlock");
+        let texts: Vec<&str> = plain.messages.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            vec![
+                "Start za blokadą",
+                "Część odpowiedzi za blokadą — ąćęłńóśźż",
+                "W kolejce za blokadą — żółć",
+            ]
+        );
     }
 }
