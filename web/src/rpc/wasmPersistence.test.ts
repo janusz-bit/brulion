@@ -4,16 +4,20 @@ import {
   attachWasmSnapshotPersistence,
   bootstrapWasmModule,
   BrulionClient,
+  cancelActiveWasmPersistenceSaves,
   createIndexedDbStorage,
   createLocalStorage,
   createMemoryStorage,
   createWasmTransport,
   detectRuntimeTransport,
   initWebRuntime,
+  isWasmPersistenceHarnessBypassed,
   listQuarantinedSnapshots,
   persistSnapshotNow,
   readQuarantinedSnapshot,
   removeQuarantinedSnapshot,
+  setWasmFixedClock,
+  setWasmPersistenceHarnessBypass,
   SnapshotSavingPausedError,
   SnapshotStaleError,
   type QuarantinedSnapshot,
@@ -2228,5 +2232,124 @@ describe('WASM runtime detection & initWebRuntime bootstrap', () => {
     expect(tauri.kind).toBe('tauri');
     expect(tauri.persistence).toBeNull();
     tauri.dispose();
+  });
+});
+
+describe('UI flow harness primitives (setFixedClock & persistence bypass/cancel)', () => {
+  afterEach(() => {
+    setWasmPersistenceHarnessBypass(false);
+    vi.useRealTimers();
+  });
+
+  it('setWasmFixedClock forwards valid timestamps/timezones and rejects unsupported or invalid inputs explicitly', async () => {
+    const calls: Array<[number | undefined, string | undefined]> = [];
+
+    class ClockShell implements WasmAppShellInstance {
+      rpc(): string {
+        return '{}';
+      }
+      subscribe(): number {
+        return 1;
+      }
+      unsubscribe(): void {}
+      export_snapshot(): string {
+        return '{}';
+      }
+      import_snapshot(): void {}
+      set_fixed_clock_utc_ms(utcMs?: number, tzIana?: string): void {
+        calls.push([utcMs, tzIana]);
+      }
+      dispose(): void {}
+    }
+
+    const bridge = await bootstrapWasmModule({
+      default: async () => undefined,
+      WasmAppShell: ClockShell,
+    });
+
+    setWasmFixedClock(1_797_940_800_000, 'Europe/Warsaw', bridge);
+    setWasmFixedClock(1_797_940_800_000, null, bridge);
+    setWasmFixedClock(null, null, bridge);
+    expect(calls).toEqual([
+      [1_797_940_800_000, 'Europe/Warsaw'],
+      [1_797_940_800_000, undefined],
+      [undefined, undefined],
+    ]);
+
+    // Invalid timestamps / timezone combinations throw explicit errors without calling WASM.
+    expect(() => setWasmFixedClock(Number.NaN, 'UTC', bridge)).toThrow(/Invalid fixed clock/);
+    expect(() => setWasmFixedClock(Number.POSITIVE_INFINITY, 'UTC', bridge)).toThrow(
+      /Invalid fixed clock/,
+    );
+    expect(() => setWasmFixedClock(1234.5, 'UTC', bridge)).toThrow(/Invalid fixed clock/);
+    expect(() => setWasmFixedClock(null, 'Europe/Warsaw', bridge)).toThrow(
+      /without a fixed UTC timestamp/,
+    );
+
+    // A bridge without setFixedClock support throws explicitly rather than silently succeeding.
+    const legacyBridge: WasmBridge = { rpc: () => '{}', subscribe: () => () => {} };
+    expect(() => setWasmFixedClock(1_797_940_800_000, 'UTC', legacyBridge)).toThrow(
+      /does not support setFixedClock/,
+    );
+  });
+
+  it('wasmPersistence cancels pending debounce timers and bypasses IndexedDB writes in flow harness mode', async () => {
+    vi.useFakeTimers();
+    const saveSpy = vi.fn().mockResolvedValue(undefined);
+    const writeSpy = vi.fn().mockResolvedValue(1);
+    const loadSpy = vi.fn().mockResolvedValue(null);
+    const readSpy = vi.fn().mockResolvedValue({ json: null, revision: 0 });
+    const storage: SnapshotStorage = {
+      load: loadSpy,
+      read: readSpy,
+      save: saveSpy,
+      write: writeSpy,
+      clear: vi.fn().mockResolvedValue(undefined),
+    };
+
+    const fake = createFakeWasmBridge();
+    const persistence = await attachWasmSnapshotPersistence(fake.bridge, storage, {
+      debounceMs: 250,
+    });
+
+    try {
+      // Queue a debounced save, then cancel it before the timer fires.
+      fake.emit({ type: 'vault.changed', vaultPath: '/brulion-web', reason: 'pages' });
+      await cancelActiveWasmPersistenceSaves();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(writeSpy).not.toHaveBeenCalled();
+      expect(saveSpy).not.toHaveBeenCalled();
+
+      // Enable opt-in harness bypass: mutations, flush(), pagehide, and persistSnapshotNow() touch nothing.
+      setWasmPersistenceHarnessBypass(true);
+      expect(isWasmPersistenceHarnessBypassed()).toBe(true);
+      fake.emit({ type: 'vault.changed', vaultPath: '/brulion-web', reason: 'pages' });
+      await persistence.flush();
+      await persistSnapshotNow('{"version":1,"vaultPath":"/brulion-web","files":{}}');
+      window.dispatchEvent(new Event('pagehide'));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(writeSpy).not.toHaveBeenCalled();
+      expect(saveSpy).not.toHaveBeenCalled();
+    } finally {
+      persistence.dispose();
+    }
+
+    // Booting with `harnessBypass: true` skips even initial storage read.
+    readSpy.mockClear();
+    loadSpy.mockClear();
+    const bypassed = await attachWasmSnapshotPersistence(fake.bridge, storage, {
+      debounceMs: 100,
+      harnessBypass: true,
+    });
+    try {
+      expect(bypassed.restoreStatus).toBe('empty');
+      expect(readSpy).not.toHaveBeenCalled();
+      expect(loadSpy).not.toHaveBeenCalled();
+      fake.emit({ type: 'vault.changed', vaultPath: '/brulion-web', reason: 'pages' });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(writeSpy).not.toHaveBeenCalled();
+    } finally {
+      bypassed.dispose();
+    }
   });
 });

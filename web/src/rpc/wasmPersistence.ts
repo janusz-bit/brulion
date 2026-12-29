@@ -191,6 +191,11 @@ export interface WasmSnapshotPersistenceOptions {
   maxAutoRetries?: number;
   /** Cross-tab coordination; without it this tab always is the writer. */
   tabs?: SnapshotTabCoordinator | null;
+  /**
+   * Opt-in test-harness flag: bypasses IndexedDB/storage reads and writes completely and never
+   * schedules debounce/retry timers or lifecycle flushes. Inactive in normal production sessions.
+   */
+  harnessBypass?: boolean;
 }
 
 export interface WasmSnapshotPersistence {
@@ -218,6 +223,18 @@ export interface WasmSnapshotPersistence {
   startFresh(): Promise<void>;
   /** Makes this tab the one that saves and loads the stored notebook into it. */
   takeOver(): Promise<void>;
+  /**
+   * Opt-in harness control: cancels any pending debounce/retry timers, drops queued dirty state,
+   * and waits for any already in-flight save to settle.
+   */
+  cancelPendingSaves?(): Promise<void>;
+  /**
+   * Opt-in harness control: enables or disables IndexedDB persistence bypass so in-place flow
+   * resets never race with debounced saves or touch browser storage.
+   */
+  setHarnessBypass?(bypass: boolean): void;
+  /** Returns whether flow-harness persistence bypass is currently active. */
+  isHarnessBypassed?(): boolean;
   flush(): Promise<void>;
   clear(): Promise<void>;
   dispose(): void;
@@ -948,8 +965,36 @@ export function createDefaultSnapshotStorage(): SnapshotStorage {
 /** The persistence attached to the running shell, if any (`persistSnapshotNow`). */
 let activePersistence: {
   persistNow(snapshotJson: string): Promise<void>;
+  cancelPendingSaves(): Promise<void>;
+  setHarnessBypass(bypass: boolean): void;
+  isHarnessBypassed(): boolean;
   storage: SnapshotStorage;
 } | null = null;
+
+/** Opt-in flow-harness bypass flag (always `false` in normal production sessions). */
+let globalHarnessBypass = false;
+
+/** Returns whether flow-harness IndexedDB persistence bypass is currently enabled. */
+export function isWasmPersistenceHarnessBypassed(): boolean {
+  return globalHarnessBypass || Boolean(activePersistence?.isHarnessBypassed());
+}
+
+/**
+ * Opt-in flow-harness control: toggles IndexedDB persistence bypass globally and on any currently
+ * attached `WasmSnapshotPersistence` instance. Inactive in normal production sessions.
+ */
+export function setWasmPersistenceHarnessBypass(bypass: boolean): void {
+  globalHarnessBypass = Boolean(bypass);
+  activePersistence?.setHarnessBypass(globalHarnessBypass);
+}
+
+/**
+ * Opt-in flow-harness control: cancels all pending debounce/retry timers on the active
+ * `WasmSnapshotPersistence` instance and awaits any already in-flight save.
+ */
+export async function cancelActiveWasmPersistenceSaves(): Promise<void> {
+  await activePersistence?.cancelPendingSaves();
+}
 
 /** The storage the running shell saves to; the default one when no persistence is attached. */
 function currentSnapshotStorage(storage?: SnapshotStorage): SnapshotStorage {
@@ -1008,6 +1053,9 @@ export async function persistSnapshotNow(
   }
   if (activePersistence) {
     await activePersistence.persistNow(snapshotJson);
+    return;
+  }
+  if (globalHarnessBypass) {
     return;
   }
   await createDefaultSnapshotStorage().save(snapshotJson);
@@ -1119,6 +1167,7 @@ export async function attachWasmSnapshotPersistence(
   let restoring = false;
 
   let disposed = false;
+  let harnessBypassed = options?.harnessBypass ?? globalHarnessBypass;
   let dirty = false;
   let saveError: string | null = null;
   let autoRetryCount = 0;
@@ -1167,7 +1216,8 @@ export async function attachWasmSnapshotPersistence(
     }
   };
 
-  const canSave = (): boolean => !disposed && recovery === null && tabBlock === null;
+  const canSave = (): boolean =>
+    !disposed && !harnessBypassed && recovery === null && tabBlock === null;
 
   const cancelDebounceTimer = () => {
     if (debounceTimer !== null) {
@@ -1342,7 +1392,7 @@ export async function attachWasmSnapshotPersistence(
   };
 
   const scheduleSave = () => {
-    if (disposed || typeof bridge.exportSnapshot !== 'function') {
+    if (disposed || harnessBypassed || typeof bridge.exportSnapshot !== 'function') {
       return;
     }
     dirty = true;
@@ -1359,6 +1409,35 @@ export async function attachWasmSnapshotPersistence(
       }
     }, debounceMs);
   };
+
+  const cancelPendingSaves = async (): Promise<void> => {
+    dirty = false;
+    autoRetryCount = 0;
+    cancelDebounceTimer();
+    cancelRetryTimer();
+    if (inFlightSave) {
+      await inFlightSave;
+      dirty = false;
+      autoRetryCount = 0;
+      cancelDebounceTimer();
+      cancelRetryTimer();
+    }
+  };
+
+  const setHarnessBypass = (bypass: boolean): void => {
+    const next = Boolean(bypass);
+    harnessBypassed = next;
+    if (next) {
+      dirty = false;
+      autoRetryCount = 0;
+      cancelDebounceTimer();
+      cancelRetryTimer();
+    } else {
+      lastSavedRevision = readRevision();
+    }
+  };
+
+  const isHarnessBypassed = (): boolean => harnessBypassed;
 
   const flush = async (): Promise<void> => {
     if (!canSave()) {
@@ -1422,6 +1501,9 @@ export async function attachWasmSnapshotPersistence(
   };
 
   const persistNow = async (snapshotJson: string): Promise<void> => {
+    if (harnessBypassed) {
+      return;
+    }
     if (!canSave()) {
       throw new SnapshotSavingPausedError();
     }
@@ -1534,7 +1616,7 @@ export async function attachWasmSnapshotPersistence(
     });
 
   let isWriter = true;
-  if (tabs) {
+  if (tabs && !harnessBypassed) {
     try {
       isWriter = await tabs.start({
         onLost: () => {
@@ -1575,7 +1657,9 @@ export async function attachWasmSnapshotPersistence(
   if (!isWriter) {
     tabBlock = 'other_tab';
   }
-  await enqueue(restoreFromStorage);
+  if (!harnessBypassed) {
+    await enqueue(restoreFromStorage);
+  }
   lastSavedRevision = readRevision();
   publish();
 
@@ -1653,7 +1737,13 @@ export async function attachWasmSnapshotPersistence(
     }
   }
 
-  const handle = { persistNow, storage };
+  const handle = {
+    persistNow,
+    cancelPendingSaves,
+    setHarnessBypass,
+    isHarnessBypassed,
+    storage,
+  };
   activePersistence = handle;
 
   const dispose = (): void => {
@@ -1703,6 +1793,9 @@ export async function attachWasmSnapshotPersistence(
     retrySave,
     startFresh,
     takeOver,
+    cancelPendingSaves,
+    setHarnessBypass,
+    isHarnessBypassed,
     flush,
     clear,
     dispose,

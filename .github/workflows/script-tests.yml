@@ -95,6 +95,7 @@ on:
       - tests/**/*.test.mjs
       - tests/**/*.e2e.mjs
       - tests/web/*.config.mjs
+      - tests/web/lib/flow-fixtures.mjs
       - tests/scripts/tst_*
       - scripts/web-test.sh
       - scripts/desktop-test.sh
@@ -179,6 +180,7 @@ on:
       - tests/**/*.test.mjs
       - tests/**/*.e2e.mjs
       - tests/web/*.config.mjs
+      - tests/web/lib/flow-fixtures.mjs
       - tests/scripts/tst_*
       - scripts/web-test.sh
       - scripts/desktop-test.sh
@@ -276,5 +278,5 @@ jobs:
 
           - name: app-control scenes, labels and picture comparison (node --test)
             run: |
-              node --check scripts/app-control-scenes.mjs scripts/desktop-test-partition.mjs scripts/windows-startup-soak.mjs tests/desktop/lib/scenes.mjs tests/desktop/lib/png.mjs
-              node --test tests/scripts/tst_app_control_scenes.mjs tests/scripts/tst_desktop_test_workers.mjs tests/scripts/tst_windows_startup_soak.mjs
+              node --check scripts/app-control-scenes.mjs scripts/desktop-test-partition.mjs scripts/windows-startup-soak.mjs tests/desktop/lib/scenes.mjs tests/desktop/lib/png.mjs tests/web/lib/flow-fixtures.mjs
+              node --test tests/scripts/tst_app_control_scenes.mjs tests/scripts/tst_desktop_test_workers.mjs tests/scripts/tst_windows_startup_soak.mjs tests/scripts/tst_flow_fixtures.mjs

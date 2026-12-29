@@ -167,6 +167,19 @@ mod wasm_api {
             self.inner.persistence_revision() as f64
         }
 
+        /// Opt-in harness hook: pin the shell's clock to a fixed UTC timestamp (ms) and optional
+        /// IANA time zone or fixed UTC offset (`+HH:MM` / `-HH:MM`), or pass `null`/`undefined`
+        /// to restore the live browser wall clock and time zone.
+        pub fn set_fixed_clock_utc_ms(
+            &mut self,
+            utc_ms: Option<f64>,
+            tz_iana: Option<String>,
+        ) -> Result<(), JsValue> {
+            self.inner
+                .set_fixed_clock_utc_ms_f64(utc_ms, tz_iana.as_deref())
+                .map_err(|err| JsValue::from_str(&err))
+        }
+
         /// Return the compile-time build identifier baked into this WASM shell binary.
         pub fn build_id(&self) -> String {
             crate::BUILD_ID.to_string()
@@ -433,6 +446,36 @@ mod wasm_api {
                 .map_err(|e| JsValue::from_str(&e))
         });
 
+        let clock_shell = Rc::clone(&shared);
+        let set_fixed_clock_closure: Closure<dyn Fn(JsValue, JsValue) -> Result<(), JsValue>> =
+            Closure::own_assert_unwind_safe(move |utc_ms_val: JsValue, tz_val: JsValue| {
+                let utc_ms = if utc_ms_val.is_null() || utc_ms_val.is_undefined() {
+                    None
+                } else if let Some(n) = utc_ms_val.as_f64() {
+                    Some(n)
+                } else {
+                    return Err(JsValue::from_str(
+                        "Invalid fixed clock UTC timestamp: expected a finite integer number or null",
+                    ));
+                };
+                let tz_iana = if tz_val.is_null() || tz_val.is_undefined() {
+                    None
+                } else if let Some(s) = tz_val.as_string() {
+                    Some(s)
+                } else {
+                    return Err(JsValue::from_str(
+                        "Invalid fixed clock time zone: expected a string or null",
+                    ));
+                };
+                let mut guard = clock_shell
+                    .try_borrow_mut()
+                    .map_err(|_| JsValue::from_str("brulion-wasm bridge is busy"))?;
+                let shell = guard
+                    .as_mut()
+                    .ok_or_else(|| JsValue::from_str("brulion-wasm bridge has been disposed"))?;
+                shell.set_fixed_clock_utc_ms(utc_ms, tz_iana)
+            });
+
         let dispose_shell = Rc::clone(&shared);
         let dispose_closure: Closure<dyn Fn()> = Closure::own_assert_unwind_safe(move || {
             if let Ok(mut guard) = dispose_shell.try_borrow_mut()
@@ -516,6 +559,11 @@ mod wasm_api {
             &bridge,
             &JsValue::from_str("scanPagesPdf"),
             &scan_pdf_closure.into_js_value(),
+        )?;
+        js_sys::Reflect::set(
+            &bridge,
+            &JsValue::from_str("setFixedClock"),
+            &set_fixed_clock_closure.into_js_value(),
         )?;
         js_sys::Reflect::set(
             &bridge,

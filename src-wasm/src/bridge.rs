@@ -80,6 +80,7 @@ pub struct BrowserShell {
     fs: MemFs,
     clock: Arc<BrowserClock>,
     shell: AppShell,
+    initial_language: brulion_app_shell::UiLanguage,
     vault_path: String,
     /// Last mounted non-documentation user vault path so closing a vault or closing Docs never
     /// exports an empty snapshot that wipes IndexedDB storage.
@@ -154,9 +155,34 @@ impl BrowserShell {
             fs,
             clock,
             shell,
+            initial_language: language,
             vault_path,
             last_user_vault_path,
         }
+    }
+
+    /// Opt-in harness hook: pin the shell's clock to a fixed UTC timestamp (ms) and optional IANA
+    /// time zone or fixed UTC offset (`+HH:MM` / `-HH:MM`), or pass `None` to restore the live
+    /// browser wall clock and time zone. Rejects invalid inputs without modifying clock state.
+    pub fn set_fixed_clock_utc_ms(
+        &mut self,
+        utc_ms: Option<i64>,
+        tz_spec: Option<&str>,
+    ) -> Result<(), String> {
+        self.clock.set_fixed_utc_ms(utc_ms, tz_spec)?;
+        self.sync_host();
+        Ok(())
+    }
+
+    /// JS-ergonomic `f64` wrapper around [`Self::set_fixed_clock_utc_ms`] for `wasm-bindgen`.
+    pub fn set_fixed_clock_utc_ms_f64(
+        &mut self,
+        utc_ms: Option<f64>,
+        tz_spec: Option<&str>,
+    ) -> Result<(), String> {
+        self.clock.set_fixed_utc_ms_f64(utc_ms, tz_spec)?;
+        self.sync_host();
+        Ok(())
     }
 
     /// Monotonic revision covering all filesystem writes AND in-memory settings/extension/spell
@@ -495,9 +521,11 @@ impl BrowserShell {
         self.shell.recent_vaults().to_vec()
     }
 
-    /// Restore a JSON [`VaultSnapshot`] produced by [`Self::export_snapshot_json`] into `MemFs`,
-    /// replacing the target vault directory (and any persisted extra notebooks and backups) and
-    /// rebuilding the live `VaultIndex`.
+    /// Restore a JSON [`VaultSnapshot`] produced by [`Self::export_snapshot_json`] into a fresh
+    /// in-memory filesystem and [`AppShell`], guaranteeing complete backend state isolation across
+    /// snapshots (no stale files, extra vaults, settings, unlocked `.mdenc` note keys, App Lock
+    /// state, editor sessions/undo stacks, device store entries, spell/extension caches, or
+    /// revision counts from a prior snapshot survive into the restored one).
     ///
     /// Validation and base64 decoding happen upfront so malformed input (invalid JSON, another
     /// [`SNAPSHOT_VERSION`], an unsafe path, a path that is both a file and a folder, invalid
@@ -528,80 +556,87 @@ impl BrowserShell {
             decoded_extra.push((extra_root, decode_snapshot_files(extra_entries)?));
         }
 
-        self.sync_host();
-        if !self.fs.remove_dir_all(&target_root) {
-            return Err(format!(
-                "Failed to clear existing vault directory: {target_root}"
-            ));
-        }
-        if !self.fs.mkdir_p(&target_root) {
-            return Err(format!("Failed to recreate vault directory: {target_root}"));
+        // Build a brand-new MemFs and AppShell before swapping `self`, so:
+        // 1. Any failure leaves `self` untouched.
+        // 2. Switching from snapshot A to snapshot B at the same vault path never leaks extra
+        //    vaults, settings, device store entries, editor sessions, unlocked `.mdenc` keys,
+        //    App Lock state, extension/spell caches, or revision counters.
+        let new_fs = MemFs::with_clock_ns(clock_now_ns(&self.clock));
+        if !new_fs.mkdir_p(&target_root) {
+            return Err(format!("Failed to create vault directory: {target_root}"));
         }
         for (rel, bytes) in decoded_files {
             let full = join_abs(&target_root, &rel);
-            if !self.fs.write_file(&full, &bytes, None) {
+            if !new_fs.write_file(&full, &bytes, None) {
                 return Err(format!("Failed to write restored file: {full}"));
             }
         }
 
         for (extra_root, extra_files) in decoded_extra {
-            if !self.fs.remove_dir_all(&extra_root) {
+            if !new_fs.mkdir_p(&extra_root) {
                 return Err(format!(
-                    "Failed to clear existing extra vault directory: {extra_root}"
-                ));
-            }
-            if !self.fs.mkdir_p(&extra_root) {
-                return Err(format!(
-                    "Failed to recreate extra vault directory: {extra_root}"
+                    "Failed to create extra vault directory: {extra_root}"
                 ));
             }
             for (rel, bytes) in extra_files {
                 let full = join_abs(&extra_root, &rel);
-                if !self.fs.write_file(&full, &bytes, None) {
+                if !new_fs.write_file(&full, &bytes, None) {
                     return Err(format!("Failed to write restored file: {full}"));
                 }
             }
         }
 
-        if !self.fs.remove_dir_all(DEFAULT_BACKUPS_FOLDER) {
-            return Err(format!(
-                "Failed to clear existing backups directory: {DEFAULT_BACKUPS_FOLDER}"
-            ));
-        }
         if !decoded_backups.is_empty() {
-            if !self.fs.mkdir_p(DEFAULT_BACKUPS_FOLDER) {
+            if !new_fs.mkdir_p(DEFAULT_BACKUPS_FOLDER) {
                 return Err(format!(
-                    "Failed to recreate backups directory: {DEFAULT_BACKUPS_FOLDER}"
+                    "Failed to create backups directory: {DEFAULT_BACKUPS_FOLDER}"
                 ));
             }
             for (rel, bytes) in decoded_backups {
                 let full = join_abs(DEFAULT_BACKUPS_FOLDER, &rel);
-                if !self.fs.write_file(&full, &bytes, None) {
+                if !new_fs.write_file(&full, &bytes, None) {
                     return Err(format!("Failed to write restored backup file: {full}"));
                 }
             }
         }
 
-        // Always replace `recent_vaults` (including when empty) so stale vaults from a previous
-        // session do not linger after importing a clean snapshot.
-        self.shell.set_recent_vaults(snapshot.recent_vaults);
+        let target_language = snapshot
+            .settings
+            .as_ref()
+            .map_or(self.initial_language, |s| s.language);
+        let host_clock: Arc<dyn Clock> = self.clock.clone();
+        let config = ShellConfig {
+            platform: PlatformKind::Web,
+            language: target_language,
+            vault_path: None,
+            backups_folder: Some(DEFAULT_BACKUPS_FOLDER.to_string()),
+            time_zone: self.clock.time_zone(),
+            projects: Vec::new(),
+            lock_enabled: false,
+            ..ShellConfig::default()
+        };
+        let mut new_shell = AppShell::new(Arc::new(new_fs.clone()), host_clock, config);
+        new_shell.set_recent_vaults(snapshot.recent_vaults);
 
-        if let Some(settings) = snapshot.settings {
-            self.shell
-                .restore_settings_snapshot(settings)
-                .map_err(|e| format!("Failed to restore the saved settings: {e}"))?;
+        if let Some(settings) = snapshot.settings
+            && let Err(e) = new_shell.restore_settings_snapshot(settings)
+        {
+            let _ = self.shell.handle_rpc_json("app.bootstrap", "{}");
+            return Err(format!("Failed to restore the saved settings: {e}"));
         }
-        self.shell
-            .restore_spell_preferences(snapshot.spell_enabled, snapshot.spell_languages);
-        self.shell
-            .restore_extension_enabled(snapshot.extension_enabled);
+        new_shell.restore_spell_preferences(snapshot.spell_enabled, snapshot.spell_languages);
+        new_shell.restore_extension_enabled(snapshot.extension_enabled);
 
+        if let Err(err) = new_shell.open_vault(&target_root) {
+            let _ = self.shell.handle_rpc_json("app.bootstrap", "{}");
+            return Err(err.to_string());
+        }
+        new_shell.lock_restored_notebook();
+
+        self.fs = new_fs;
+        self.shell = new_shell;
         self.vault_path = target_root.clone();
-        self.last_user_vault_path = target_root.clone();
-        self.shell
-            .open_vault(&target_root)
-            .map_err(|err| err.to_string())?;
-        self.shell.lock_restored_notebook();
+        self.last_user_vault_path = target_root;
         Ok(())
     }
 }

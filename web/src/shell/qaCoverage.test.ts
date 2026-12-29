@@ -141,4 +141,28 @@ describe('qaCoverage', () => {
     expect(health.thresholds.touchTargetPx).toBe(44);
     expect(Array.isArray(health.findings)).toBe(true);
   });
+
+  it('resetQaCoverage clears menus and refreshes startedAt under a pinned clock', async () => {
+    const { vi } = await import('vitest');
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-22T12:00:00.000Z'));
+      resetQaCoverage();
+      const firstStartedAt = getQaCoverageSnapshot().startedAt;
+      expect(firstStartedAt).toBe('2026-12-22T12:00:00.000Z');
+
+      recordQaDestination('journal');
+      window.__BRULION_QA_COVERAGE__?.recordMenu('page-more-menu');
+      expect(getQaCoverageSnapshot().menus).toEqual(['page-more-menu']);
+
+      vi.setSystemTime(new Date('2026-12-22T13:30:00.000Z'));
+      resetQaCoverage();
+      const after = getQaCoverageSnapshot();
+      expect(after.destinations).toEqual([]);
+      expect(after.menus).toEqual([]);
+      expect(after.startedAt).toBe('2026-12-22T13:30:00.000Z');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -125,10 +125,81 @@ impl ZoneSource {
     }
 }
 
+/// The largest exact integer representable in JavaScript IEEE-754 `number` (`Number.MAX_SAFE_INTEGER`).
+const MAX_SAFE_JS_INT: f64 = 9_007_199_254_740_991.0;
+
+/// Parse a strict fixed-clock time-zone specification: either `"Z"` / `"UTC"`, an explicit fixed
+/// UTC offset (`+HH:MM`, `-HH:MM`, `UTC+HH:MM`, `UTC-HH:MM`), or a known IANA zone name from the
+/// bundled database (`Europe/Warsaw`, `America/New_York`, …). Rejects empty, padded, over-long,
+/// non-ASCII, out-of-range, or unknown inputs with an explicit error — never silently falls back.
+pub fn parse_fixed_time_zone(spec: &str) -> Result<TimeZone, String> {
+    if spec.is_empty()
+        || spec.trim() != spec
+        || spec.len() > MAX_ZONE_NAME_LEN
+        || !spec.is_ascii()
+        || spec.bytes().any(|b| b.is_ascii_control())
+    {
+        return Err(format!("Invalid time zone specification: '{spec}'"));
+    }
+    if spec == "Z" || spec == "UTC" {
+        return Ok(TimeZone::UTC);
+    }
+    let offset_candidate = spec.strip_prefix("UTC").unwrap_or(spec);
+    if offset_candidate.starts_with('+') || offset_candidate.starts_with('-') {
+        return parse_fixed_utc_offset(offset_candidate, spec);
+    }
+    TimeZone::get(spec).map_err(|_| format!("Unknown IANA time zone: '{spec}'"))
+}
+
+fn parse_fixed_utc_offset(candidate: &str, original: &str) -> Result<TimeZone, String> {
+    let bytes = candidate.as_bytes();
+    if bytes.len() != 6 || bytes[3] != b':' {
+        return Err(format!(
+            "Invalid fixed UTC offset '{original}': expected +HH:MM or -HH:MM"
+        ));
+    }
+    let sign = match bytes[0] {
+        b'+' => 1,
+        b'-' => -1,
+        _ => {
+            return Err(format!(
+                "Invalid fixed UTC offset '{original}': expected +HH:MM or -HH:MM"
+            ));
+        }
+    };
+    if !bytes[1].is_ascii_digit()
+        || !bytes[2].is_ascii_digit()
+        || !bytes[4].is_ascii_digit()
+        || !bytes[5].is_ascii_digit()
+    {
+        return Err(format!(
+            "Invalid fixed UTC offset '{original}': expected +HH:MM or -HH:MM"
+        ));
+    }
+    let hours = i32::from((bytes[1] - b'0') * 10 + (bytes[2] - b'0'));
+    let minutes = i32::from((bytes[4] - b'0') * 10 + (bytes[5] - b'0'));
+    if hours > 23 || minutes > 59 {
+        return Err(format!(
+            "Fixed UTC offset '{original}' is out of range (hours 00..=23, minutes 00..=59)"
+        ));
+    }
+    let total_secs = sign * (hours * 3600 + minutes * 60);
+    Offset::from_seconds(total_secs)
+        .map(TimeZone::fixed)
+        .map_err(|err| format!("Fixed UTC offset '{original}' is out of range: {err}"))
+}
+
 #[derive(Debug, Clone)]
 struct FixedTime {
     local: DateTime,
     utc_ms: i64,
+}
+
+#[derive(Debug, Clone)]
+struct FixedClockOverride {
+    local: DateTime,
+    utc_ms: i64,
+    time_zone: TimeZone,
 }
 
 /// Host [`Clock`] implementation shared by `brulion-wasm` on both `wasm32` and native hosts.
@@ -136,6 +207,7 @@ struct FixedTime {
 pub struct BrowserClock {
     fixed: Option<FixedTime>,
     zone: ZoneSource,
+    runtime_override: Mutex<Option<FixedClockOverride>>,
     passed: Mutex<PassedTime>,
     monotonic_ms: AtomicU64,
 }
@@ -214,6 +286,7 @@ impl BrowserClock {
         Self {
             fixed: None,
             zone: live_zone_source(),
+            runtime_override: Mutex::new(None),
             passed: Mutex::new(PassedTime::starting(live_time())),
             monotonic_ms: AtomicU64::new(0),
         }
@@ -231,12 +304,87 @@ impl BrowserClock {
         Self {
             fixed: Some(FixedTime { local, utc_ms }),
             zone: ZoneSource::Static(time_zone),
+            runtime_override: Mutex::new(None),
             passed: Mutex::new(PassedTime::starting(LiveTime {
                 utc_ms,
                 run_ms: 0.0,
             })),
             monotonic_ms: AtomicU64::new(0),
         }
+    }
+
+    /// Opt-in runtime override for test harnesses: pin this clock to a deterministic UTC timestamp
+    /// (`utc_ms`) and optional IANA time zone or fixed UTC offset (`+HH:MM` / `-HH:MM`, defaulting
+    /// to UTC when `tz_spec` is `None`), or pass `(None, None)` to clear the override and return
+    /// to live browser wall-clock time and zone probing.
+    ///
+    /// Rejects out-of-range timestamps, malformed/unknown time zones, or setting a time zone
+    /// without a timestamp, leaving the previous clock state untouched on error.
+    pub fn set_fixed_utc_ms(
+        &self,
+        utc_ms: Option<i64>,
+        tz_spec: Option<&str>,
+    ) -> Result<(), String> {
+        let next = match utc_ms {
+            None => {
+                if let Some(spec) = tz_spec {
+                    return Err(format!(
+                        "Cannot set fixed time zone '{spec}' without a fixed UTC timestamp"
+                    ));
+                }
+                None
+            }
+            Some(ms) => {
+                let ts = Timestamp::from_millisecond(ms)
+                    .map_err(|err| format!("Fixed UTC timestamp {ms} is out of range: {err}"))?;
+                let time_zone = match tz_spec {
+                    Some(spec) => parse_fixed_time_zone(spec)?,
+                    None => TimeZone::UTC,
+                };
+                let local = time_zone.to_datetime(ts);
+                Some(FixedClockOverride {
+                    local,
+                    utc_ms: ms,
+                    time_zone,
+                })
+            }
+        };
+        *self
+            .runtime_override
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = next;
+        Ok(())
+    }
+
+    /// JavaScript-ergonomic wrapper around [`Self::set_fixed_utc_ms`] that accepts an IEEE-754
+    /// `f64` millisecond timestamp and explicitly rejects `NaN`, infinities, fractional values,
+    /// and values outside `±Number.MAX_SAFE_INTEGER`.
+    pub fn set_fixed_utc_ms_f64(
+        &self,
+        utc_ms: Option<f64>,
+        tz_spec: Option<&str>,
+    ) -> Result<(), String> {
+        match utc_ms {
+            None => self.set_fixed_utc_ms(None, tz_spec),
+            Some(raw) => {
+                if !raw.is_finite() || raw.fract() != 0.0 || raw.abs() > MAX_SAFE_JS_INT {
+                    return Err(format!(
+                        "Invalid fixed UTC timestamp: {raw} (expected a finite integer millisecond value)"
+                    ));
+                }
+                self.set_fixed_utc_ms(Some(raw as i64), tz_spec)
+            }
+        }
+    }
+
+    /// Returns `true` when this clock is pinned (either constructed fixed or overridden at runtime).
+    pub fn is_fixed(&self) -> bool {
+        self.fixed.is_some()
+            || self
+                .runtime_override
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .is_some()
     }
 
     /// Replace where this clock's time zone comes from by `probe`, asked on every
@@ -265,12 +413,28 @@ impl BrowserClock {
     /// every call, so a browser whose zone changed (an OS time-zone switch, or a fixed-offset
     /// fallback across a daylight-saving change) gives the new one.
     pub fn time_zone(&self) -> TimeZone {
+        if let Some(override_clock) = self
+            .runtime_override
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+        {
+            return override_clock.time_zone.clone();
+        }
         self.zone.current()
     }
 }
 
 impl Clock for BrowserClock {
     fn now_local(&self) -> DateTime {
+        if let Some(override_clock) = self
+            .runtime_override
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+        {
+            return override_clock.local;
+        }
         if let Some(fixed) = &self.fixed {
             return fixed.local;
         }
@@ -278,6 +442,14 @@ impl Clock for BrowserClock {
     }
 
     fn now_utc_ms(&self) -> i64 {
+        if let Some(override_clock) = self
+            .runtime_override
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+        {
+            return override_clock.utc_ms;
+        }
         if let Some(fixed) = &self.fixed {
             return fixed.utc_ms;
         }
@@ -285,7 +457,7 @@ impl Clock for BrowserClock {
     }
 
     fn monotonic_ms(&self) -> u64 {
-        if self.fixed.is_some() {
+        if self.is_fixed() {
             return self.monotonic_ms.load(Ordering::Relaxed);
         }
         let elapsed = self
@@ -760,6 +932,7 @@ mod tests {
         let stepped_back = BrowserClock {
             fixed: None,
             zone: ZoneSource::Static(TimeZone::UTC),
+            runtime_override: Mutex::new(None),
             passed: wall_only(now + 3_600_000),
             monotonic_ms: AtomicU64::new(0),
         };
@@ -776,6 +949,7 @@ mod tests {
         let started_earlier = BrowserClock {
             fixed: None,
             zone: ZoneSource::Static(TimeZone::UTC),
+            runtime_override: Mutex::new(None),
             passed: wall_only(now - 60_000),
             monotonic_ms: AtomicU64::new(0),
         };
@@ -795,6 +969,7 @@ mod tests {
             let clock = BrowserClock {
                 fixed: None,
                 zone: ZoneSource::Static(TimeZone::UTC),
+                runtime_override: Mutex::new(None),
                 passed: wall_only(start),
                 monotonic_ms: AtomicU64::new(0),
             };
@@ -806,5 +981,118 @@ mod tests {
                 assert_eq!(a, i64::MAX as u64, "saturated, not wrapped to 0");
             }
         }
+    }
+
+    #[test]
+    fn runtime_fixed_clock_switches_cleanly_between_live_iana_and_fixed_offsets() {
+        let clock = BrowserClock::new();
+        assert!(!clock.is_fixed());
+
+        // Pin to 2026-07-01T12:00:00Z in Europe/Warsaw (CEST = UTC+2 -> 14:00 local).
+        let summer_ms = 1_782_907_200_000_i64;
+        clock
+            .set_fixed_utc_ms(Some(summer_ms), Some("Europe/Warsaw"))
+            .unwrap();
+        assert!(clock.is_fixed());
+        assert_eq!(clock.now_utc_ms(), summer_ms);
+        assert_eq!(clock.now_local(), civil(2026, 7, 1, 14, 0, 0, 0));
+        assert_eq!(clock.time_zone().iana_name(), Some("Europe/Warsaw"));
+
+        // Switch in place to a fixed UTC offset (+05:30).
+        clock
+            .set_fixed_utc_ms(Some(summer_ms), Some("+05:30"))
+            .unwrap();
+        assert_eq!(clock.now_local(), civil(2026, 7, 1, 17, 30, 0, 0));
+        assert_eq!(fixed_minutes(&clock.time_zone()), Some(330));
+
+        // Support UTC-prefixed offsets and Z, and default to UTC when tz_spec is None.
+        clock
+            .set_fixed_utc_ms(Some(summer_ms), Some("UTC-04:00"))
+            .unwrap();
+        assert_eq!(clock.now_local(), civil(2026, 7, 1, 8, 0, 0, 0));
+        assert_eq!(fixed_minutes(&clock.time_zone()), Some(-240));
+
+        clock
+            .set_fixed_utc_ms_f64(Some(summer_ms as f64), None)
+            .unwrap();
+        assert_eq!(clock.now_local(), civil(2026, 7, 1, 12, 0, 0, 0));
+        assert_eq!(clock.time_zone(), TimeZone::UTC);
+
+        // Clearing restores live wall-clock time.
+        clock.set_fixed_utc_ms(None, None).unwrap();
+        assert!(!clock.is_fixed());
+        assert_eq!(clock.time_zone(), TimeZone::UTC);
+        assert!(clock.now_utc_ms() > 0);
+    }
+
+    #[test]
+    fn runtime_fixed_clock_rejects_invalid_inputs_without_mutating_state() {
+        let clock = BrowserClock::new();
+        let pinned_ms = 1_797_940_800_000_i64; // 2026-12-22T12:00:00Z
+        clock
+            .set_fixed_utc_ms(Some(pinned_ms), Some("Europe/Warsaw"))
+            .unwrap();
+
+        // Invalid f64 values (NaN, infinities, fractional, out of JS safe int range).
+        for bad in [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            1_797_940_800_000.5,
+            1e20,
+            -1e20,
+        ] {
+            assert!(
+                clock.set_fixed_utc_ms_f64(Some(bad), Some("UTC")).is_err(),
+                "expected error for {bad}"
+            );
+        }
+
+        // Out-of-range i64 timestamps outside jiff::Timestamp bounds.
+        for bad_i64 in [
+            i64::MIN,
+            i64::MAX,
+            Timestamp::MIN.as_millisecond() - 1,
+            Timestamp::MAX.as_millisecond() + 1,
+        ] {
+            assert!(
+                clock.set_fixed_utc_ms(Some(bad_i64), Some("UTC")).is_err(),
+                "expected error for {bad_i64}"
+            );
+        }
+
+        // Cannot set a timezone without a timestamp.
+        assert!(clock.set_fixed_utc_ms(None, Some("Europe/Warsaw")).is_err());
+
+        // Malformed, padded, non-ASCII, over-long, unknown, or out-of-range timezones.
+        let long_zone = "A/".repeat(64);
+        for bad_tz in [
+            "",
+            "   ",
+            " Europe/Warsaw",
+            "Europe/Warsaw ",
+            "Europe/Warsaw\n",
+            "Europa/Żółw",
+            "Invalid/Zone",
+            "+24:00",
+            "-24:00",
+            "+12:60",
+            "+1:00",
+            "+0100",
+            "UTC+abc",
+            "Europe/Warsaw\0",
+            long_zone.as_str(),
+        ] {
+            assert!(
+                clock
+                    .set_fixed_utc_ms(Some(pinned_ms), Some(bad_tz))
+                    .is_err(),
+                "expected error for timezone {bad_tz:?}"
+            );
+        }
+
+        // Prior valid pinned state remained completely intact after all rejected calls.
+        assert_eq!(clock.now_utc_ms(), pinned_ms);
+        assert_eq!(clock.time_zone().iana_name(), Some("Europe/Warsaw"));
     }
 }
