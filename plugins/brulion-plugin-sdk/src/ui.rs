@@ -3,20 +3,30 @@
 
 use serde_json::{Map, Value, json};
 
+use crate::object;
+
+fn container(kind: &str, children: Vec<Value>) -> Value {
+    object([("type", kind.into()), ("children", Value::Array(children))])
+}
+
 pub fn column(children: Vec<Value>) -> Value {
-    json!({ "type": "column", "children": children })
+    container("column", children)
 }
 
 pub fn row(children: Vec<Value>) -> Value {
-    json!({ "type": "row", "children": children })
+    container("row", children)
 }
 
 pub fn card(children: Vec<Value>) -> Value {
-    json!({ "type": "card", "children": children })
+    container("card", children)
 }
 
 pub fn grid(columns: usize, children: Vec<Value>) -> Value {
-    json!({ "type": "grid", "columns": columns, "children": children })
+    object([
+        ("type", "grid".into()),
+        ("columns", columns.into()),
+        ("children", Value::Array(children)),
+    ])
 }
 
 pub fn heading(text: impl AsRef<str>) -> Value {
@@ -139,7 +149,7 @@ pub fn markdown(text: impl AsRef<str>, options: Option<Value>) -> Value {
 }
 
 pub fn stats(items: Vec<Value>) -> Value {
-    json!({ "type": "stats", "items": items })
+    object([("type", "stats".into()), ("items", Value::Array(items))])
 }
 
 pub fn divider() -> Value {
@@ -174,7 +184,7 @@ pub fn check(
         m.insert("label".into(), json!(l));
     }
     if let Some(items) = menu {
-        m.insert("menu".into(), json!(items));
+        m.insert("menu".into(), Value::Array(items));
     }
     Value::Object(m)
 }
@@ -182,7 +192,7 @@ pub fn check(
 pub fn menu(items: Vec<Value>, label: Option<&str>) -> Value {
     let mut m = Map::new();
     m.insert("type".into(), json!("menu"));
-    m.insert("items".into(), json!(items));
+    m.insert("items".into(), Value::Array(items));
     if let Some(l) = label {
         m.insert("label".into(), json!(l));
     }
@@ -201,23 +211,28 @@ pub fn month(month_iso: impl AsRef<str>, days: Value, label: Option<&str>) -> Va
 }
 
 pub fn table(columns: Vec<String>, rows: Vec<Vec<Value>>) -> Value {
-    json!({ "type": "table", "columns": columns, "rows": rows })
+    let rows = rows.into_iter().map(Value::Array).collect();
+    object([
+        ("type", "table".into()),
+        ("columns", columns.into()),
+        ("rows", Value::Array(rows)),
+    ])
 }
 
 pub fn chart(kind: &str, title: &str, labels: Vec<String>, series: Vec<Value>) -> Value {
-    json!({
-        "type": "chart",
-        "kind": kind,
-        "title": title,
-        "labels": labels,
-        "series": series,
-    })
+    object([
+        ("type", "chart".into()),
+        ("kind", kind.into()),
+        ("title", title.into()),
+        ("labels", labels.into()),
+        ("series", Value::Array(series)),
+    ])
 }
 
 pub fn tabs(items: Vec<Value>, selected: Option<&str>, label: Option<&str>) -> Value {
     let mut m = Map::new();
     m.insert("type".into(), json!("tabs"));
-    m.insert("items".into(), json!(items));
+    m.insert("items".into(), Value::Array(items));
     if let Some(s) = selected {
         m.insert("selected".into(), json!(s));
     }
@@ -290,7 +305,7 @@ pub fn heatmap(spec: Value) -> Value {
 }
 
 pub fn pictures(items: Vec<Value>) -> Value {
-    json!({ "type": "pictures", "items": items })
+    object([("type", "pictures".into()), ("items", Value::Array(items))])
 }
 
 fn merge_type(kind: &str, spec: Value) -> Value {
@@ -312,6 +327,47 @@ mod tests {
         assert_eq!(g["type"], "grid");
         assert_eq!(g["columns"], 2);
         assert_eq!(g["children"].as_array().map(Vec::len), Some(2));
+    }
+
+    /// A tree is built from its leaves up: a builder that copied what it is given would copy the
+    /// whole tree again at every level.
+    #[test]
+    fn builders_move_what_they_are_given() {
+        type Build = fn(Value) -> Value;
+        let builders: [(Build, &str); 18] = [
+            (|v| column(vec![v]), "/children/0"),
+            (|v| row(vec![v]), "/children/0"),
+            (|v| card(vec![v]), "/children/0"),
+            (|v| grid(2, vec![v]), "/children/0"),
+            (|v| header("Nawyki", None, Some(v)), "/button"),
+            (|v| button("Dodaj", "add", v, None), "/args"),
+            (|v| open("Otwórz", "month", v, None), "/params"),
+            (|v| stats(vec![v]), "/items/0"),
+            (|v| check("open", "set", v, None, None), "/args"),
+            (
+                |v| check("open", "set", json!({}), None, Some(vec![v])),
+                "/menu/0",
+            ),
+            (|v| menu(vec![v], None), "/items/0"),
+            (|v| month("2026-12", v, None), "/days"),
+            (
+                |v| table(vec!["Ćwiczenie".into()], vec![vec![v]]),
+                "/rows/0/0",
+            ),
+            (|v| chart("bar", "Postęp", vec![], vec![v]), "/series/0"),
+            (|v| tabs(vec![v], None, None), "/items/0"),
+            (|v| pager("Grudzień", Some(v), None, None), "/previous"),
+            (|v| pictures(vec![v]), "/items/0"),
+            (progress, ""),
+        ];
+        for (build, place) in builders {
+            let given = json!({ "label": "Zażółć gęślą jaźń" });
+            let text = given["label"].as_str().map(str::as_ptr);
+            let node = build(given);
+            let moved = node.pointer(place).expect(place);
+            assert_eq!(moved["label"], "Zażółć gęślą jaźń", "{node}");
+            assert_eq!(moved["label"].as_str().map(str::as_ptr), text, "{node}");
+        }
     }
 
     #[test]
