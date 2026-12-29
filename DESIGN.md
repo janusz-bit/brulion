@@ -551,12 +551,15 @@ a heading than below it.
   away with Ctrl+D): the transcript, the composer card and the strip under it are
   `min(measure, the room left of the panel)` wide, centred in that room, and the panel's actions wrap
   inside the panel (the UX benchmark's round 1: the panel lay over the send button and the branch).
-  **One navigation column** (UX benchmark round 3, `agent-switch`: "two navigation columns — the
-  icon rail and the thread list — crowd the screen"): while Agenci's thread list shows on the
-  desktop the rail folds into the list's header — its name becomes the views button ("Agents ▾"), whose menu holds every place of the rail with its icon, name and shortcut
-  (the views, the extensions' entries, Sync, the theme, Settings, another notebook) — and the list
-  takes the rail's 56 px. Hiding the list (Ctrl+B, the panel button) brings the rail back, so a
-  column of places is always there; leaving Agenci for a view of the notebook brings it back too.
+  **Desktop navigation rail stays visible** (2026-12-29 decision in `docs/DECISIONS.md`, overriding
+  UX benchmark round 3's "one navigation column" rule): on desktop (`≥ 900 px`, outside Focus mode
+  `F8`), the left navigation rail (`Journal`, `Calendar`, `Tasks`, `Pages`, `Agents`, `Settings`,
+  etc.) remains permanently visible, unfolded, and interactive alongside the Agents thread list in
+  both `agents` and `projects` modes. Folding the Agents thread list (`Ctrl+B` or the panel fold
+  button) collapses only the thread list without hiding or shifting the rail. The thread list
+  header keeps its `Agents ▾` switcher menu as an optional secondary menu of views. Only explicit
+  Focus mode (`F8`) hides the rail on desktop; phone chrome (`< 600 px`, pill + drawer) is
+  unchanged.
   The **terminal** spans the whole width under the thread and the Changes panel (a terminal under
   the thread alone squeezed the chat column to a strip, round 3); its height is the one the user
   dragged (kept), and its bar's maximize toggle gives it the thread's and the panel's room. A

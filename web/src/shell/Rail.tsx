@@ -90,12 +90,11 @@ export function Rail({ tablet = false }: RailProps) {
   });
 
   // Wave 13B: Agents and Code/Projects are one unified AI destination.
+  // 2026-12-29 decision (docs/DECISIONS.md): on desktop the left Rail stays permanently visible
+  // alongside the Agents sidebar (never folded away).
   const agentsActive = activeDestination === 'agents' || activeDestination === 'projects';
-  // On desktop the outer rail folds away while the unified Agents screen is open, so the user
-  // only ever sees one navigation column (the Agents sidebar with its `Agents ▾` switcher).
-  const folded = !tablet && agentsActive;
   const effectiveHovered = hovered && railExpands;
-  const activeTip = tablet || folded || effectiveHovered ? null : (hoverTip ?? focusedTip);
+  const activeTip = tablet || effectiveHovered ? null : (hoverTip ?? focusedTip);
 
   // Track global pointer/keyboard modality transitions so clicking anywhere dismisses any
   // floating rail keyboard tooltip and pointer clicks never trigger a focus tooltip.
@@ -145,10 +144,10 @@ export function Rail({ tablet = false }: RailProps) {
 
   const handleItemPointerEnter = useCallback(
     (id: string, label: string, anchor: HTMLElement) => {
-      if (tablet || folded || railExpands) return;
+      if (tablet || railExpands) return;
       setHoverTip({ id, label, anchor });
     },
-    [tablet, folded, railExpands],
+    [tablet, railExpands],
   );
 
   const handleItemPointerLeave = useCallback((id: string) => {
@@ -248,16 +247,16 @@ export function Rail({ tablet = false }: RailProps) {
 
   return (
     <div
-      className={`shell-rail-slot ${tablet ? 'shell-rail-slot--tablet' : ''} ${folded ? 'shell-rail-slot--agents-folded' : ''}`.trim()}
+      className={`shell-rail-slot ${tablet ? 'shell-rail-slot--tablet' : ''}`.trim()}
       data-testid="desktop-rail-slot"
-      data-folded={folded ? 'true' : 'false'}
+      data-folded="false"
     >
       <nav
         ref={railRef}
         aria-label={t('appName')}
         data-testid="desktop-rail"
-        data-expanded={!tablet && !folded && effectiveHovered ? 'true' : 'false'}
-        className={`shell-rail ${tablet ? 'shell-rail--tablet' : ''} ${!tablet && !folded && effectiveHovered ? 'shell-rail--hovered' : ''}`.trim()}
+        data-expanded={!tablet && effectiveHovered ? 'true' : 'false'}
+        className={`shell-rail ${tablet ? 'shell-rail--tablet' : ''} ${!tablet && effectiveHovered ? 'shell-rail--hovered' : ''}`.trim()}
         onPointerDownCapture={() => {
           pointerFocusRef.current = true;
           setFocusedTip(null);
@@ -270,7 +269,7 @@ export function Rail({ tablet = false }: RailProps) {
           pointerFocusRef.current = false;
         }}
         onPointerEnter={() => {
-          if (!tablet && !folded && railExpands) setHovered(true);
+          if (!tablet && railExpands) setHovered(true);
         }}
         onPointerLeave={() => {
           setHovered(false);
