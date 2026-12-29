@@ -9,7 +9,9 @@ import { defineConfig } from '@playwright/test';
 export default defineConfig({
   testDir: '.',
   testMatch: 'wasm-app.e2e.mjs',
-  workers: 1,
+  // Each project binds an ephemeral 127.0.0.1:0 HTTP server and isolated Chromium context,
+  // so Desktop and Mobile run concurrently on 4-vCPU CI runners.
+  workers: process.env.CI ? 2 : 1,
   fullyParallel: false,
   timeout: 60_000,
   expect: { timeout: 15_000 },
