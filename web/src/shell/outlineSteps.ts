@@ -291,6 +291,10 @@ interface StepRun extends StepContext {
 const isArrowAway = ({ key }: HeldKey) =>
   !key?.altKey && (key?.key === 'ArrowUp' || key?.key === 'ArrowDown');
 
+/** A plain Enter, which splits the block and moves the caret into the new one. */
+const isSplitKey = ({ key }: HeldKey) =>
+  Boolean(key && key.key === 'Enter' && !key.ctrlKey && !key.metaKey && !key.altKey && !key.shiftKey);
+
 /** The keys that waited leave the caret in the text it was in. */
 const staysInText = (held: HeldKey) =>
   !held.key || held.key.key === 'Tab' || (held.op !== undefined && !isArrowAway(held));
@@ -621,10 +625,14 @@ export class OutlineSteps implements BlockStepKeys {
     const field = run?.host.focusedField();
     // (In a block edited again the caret is asked for with the first key, `lookAgain`.)
     if (!run?.frozen || !field || run.isComposing || (run.kind === 'back' && isUntouched(run))) return;
-    const isLeaving = run.kind === 'up' || run.kind === 'down' || run.keys.some(isArrowAway);
+    const isLeaving =
+      run.kind === 'split' ||
+      run.kind === 'up' ||
+      run.kind === 'down' ||
+      run.keys.some((held) => isArrowAway(held) || isSplitKey(held));
     // (The row for a new block, where the keys only wait, is no block to come back to.)
     if (isLeaving && run.kind !== 'wait') {
-      // (Back into the block the arrow leaves: that is where the person sees the caret.)
+      // (Back into the block the step leaves: that is where the person sees the caret.)
       const { value: text, selectionStart: start, selectionEnd: end } = field;
       this.leaveAny();
       run.host.goesOnFrom(blockId, text);
