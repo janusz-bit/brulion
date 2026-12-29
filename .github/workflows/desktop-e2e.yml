@@ -3,14 +3,15 @@
 # own and driven through its remote control — the first run, notes typed into the window and
 # found in their files, files changed by other programs, the control protocol itself, and on
 # Linux and macOS `brulion-cli app …` against it.
-#   - Linux (ubuntu-24.04): WebKitGTK on Xvfb with a session bus of its own; the app's socket
-#   - macOS (macos-26-intel): WKWebView; the app's socket. An Intel machine, because GitHub has too
-#     few Apple silicon ones: a job for macos-15 waits a quarter of an hour and is then dropped
-#     ("not acquired by Runner"), which left pull requests without a macOS result for hours.
+#   - Linux (ubuntu-24.04): WebKitGTK on Xvfb with a session bus of its own; runs on every PR,
+#     push to main, and workflow_dispatch
+#   - macOS (macos-26-intel): WKWebView; runs on main, workflow_dispatch, PRs with the `e2e-all-os`
+#     label, and PRs touching macOS-specific code or Tauri manifests/configs
 #   - macOS arm64 (macos-15): the same on Apple silicon, what is released, on `main` and by hand
-#   - Windows (windows-2022): WebView2; the app serves general remote control on its Windows named
-#     pipe (`WindowsPipeControl`, exercised by `brulion-cli app …` in `cli.test.mjs` and unit tests)
-#     while the Node harness (`tests/desktop/lib/app.mjs`) reaches the `e2e` loopback port
+#   - Windows (windows-2022): WebView2; runs on main, workflow_dispatch, PRs with the `e2e-all-os`
+#     label, and PRs touching Windows-specific code (named pipe, WebView2) or Tauri manifests/configs
+#   - Linux aarch64 (ubuntu-24.04-arm): Nix-wrapped build + scenes verification; runs on main,
+#     workflow_dispatch, PRs with `e2e-all-os`, and PRs touching ci-build/app-control/Nix wrap files
 # The Linux build is also published, so a pull request's UI can be looked at without compiling
 # (docs/TAURI.md "Driving the app as an agent", scripts/ci-build.sh, `scripts/app-control.sh up --pr N`):
 #   - brulion-desktop-linux-x86_64 / -aarch64: bin/brulion, bin/brulion-cli-rs, bin/dictionaries,
@@ -54,6 +55,7 @@ on:
       - rust/rust-toolchain.toml
       - .github/workflows/desktop-e2e.yml
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - src-tauri/**
       - rust/crates/**
@@ -86,11 +88,13 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: desktop-e2e-${{ github.event.pull_request.number || github.ref }}
+  # An unrelated label event must not cancel an in-progress PR E2E run.
+  group: desktop-e2e-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'e2e-all-os' && '-noop' || '' }}
   cancel-in-progress: true
 
 permissions:
   contents: read
+  pull-requests: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -100,17 +104,61 @@ env:
 jobs:
   plan:
     name: Choose the systems
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.action != 'labeled' ||
+      github.event.label.name == 'e2e-all-os'
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
+      run_aarch64: ${{ steps.select.outputs.run_aarch64 }}
     steps:
       - name: Select the systems
         id: select
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HAS_ALL_OS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'e2e-all-os') }}
         run: |
           set -euo pipefail
+          run_macos=true
+          run_macos_arm64=true
+          run_windows=true
+          run_aarch64=true
+
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            run_macos_arm64=false
+            if [[ "$HAS_ALL_OS_LABEL" == "true" ]]; then
+              echo "PR #$PR_NUMBER carries e2e-all-os label -> enabling Linux, macOS, Windows, and Linux aarch64"
+            else
+              run_macos=false
+              run_windows=false
+              run_aarch64=false
+              if files=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate --jq '.[].filename'); then
+                if grep -qiE '(macos|darwin|wkwebview|apple|wry_main_queue|src-tauri/tauri\.conf\.json|src-tauri/Cargo\.toml)' <<<"$files"; then
+                  run_macos=true
+                fi
+                if grep -qiE '(windows|win32|webview2|windows_pipe|e2e_control|src-tauri/tauri\.conf\.json|src-tauri/Cargo\.toml)' <<<"$files"; then
+                  run_windows=true
+                fi
+                if grep -qE '^(nix/packages/(ci-app|desktop-runtime-inputs)|scripts/(ci-build\.sh|app-control\.sh|app-control-scenes))' <<<"$files"; then
+                  run_aarch64=true
+                fi
+              else
+                echo "::warning::Failed to list PR files; falling back to all PR desktop OSes"
+                run_macos=true
+                run_windows=true
+                run_aarch64=true
+              fi
+            fi
+          fi
+
           # `cache` names the Cargo cache: the two macOS machines cannot use each other's.
-          matrix=$(jq -cn --arg event "$GITHUB_EVENT_NAME" '
+          matrix=$(jq -cn \
+            --argjson run_macos "$run_macos" \
+            --argjson run_macos_arm64 "$run_macos_arm64" \
+            --argjson run_windows "$run_windows" '
             [
               {
                 "name": "Linux",
@@ -118,30 +166,31 @@ jobs:
                 "cache": "Linux",
                 "features": "tauri/custom-protocol"
               },
-              {
+              (if $run_macos then {
                 "name": "macOS",
                 "runner": "macos-26-intel",
                 "cache": "macintel",
                 "features": "tauri/custom-protocol"
-              },
-              {
+              } else empty end),
+              (if $run_macos_arm64 then {
                 "name": "macOS arm64",
                 "runner": "macos-15",
                 "cache": "macOS",
                 "features": "tauri/custom-protocol"
-              },
-              {
+              } else empty end),
+              (if $run_windows then {
                 "name": "Windows",
                 "runner": "windows-2022",
                 "cache": "Windows",
                 "features": "tauri/custom-protocol,e2e"
-              }
+              } else empty end)
             ]
-            | if $event == "pull_request" then map(select(.name != "macOS arm64")) else . end
             | {include: .}
           ')
-          echo "$matrix"
+          echo "matrix=$matrix"
+          echo "run_aarch64=$run_aarch64"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "run_aarch64=$run_aarch64" >> "$GITHUB_OUTPUT"
 
   e2e:
     name: Desktop E2E (${{ matrix.name }})
@@ -366,6 +415,8 @@ jobs:
   # The test suite is not run here: the x86_64 job does that.
   linux-aarch64:
     name: Desktop build (Linux aarch64)
+    needs: plan
+    if: needs.plan.outputs.run_aarch64 == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 75
     steps:
