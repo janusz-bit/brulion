@@ -32,6 +32,7 @@ pub mod commands;
 pub mod diagnostics;
 #[cfg(feature = "e2e")]
 pub mod e2e_control;
+pub mod extension_timers;
 mod extensions_ai;
 pub mod extensions_vm;
 pub mod gym_photo_cache;
@@ -347,6 +348,8 @@ pub fn run() {
                 extensions_vm::ext_vm_eval_macro,
                 extensions_vm::ext_vm_answer_question,
                 extensions_vm::ext_vm_unload_live,
+                extensions_vm::ext_vm_list_timers,
+                extensions_vm::ext_vm_stop_timer,
                 extensions_vm::ext_vm_exercises_search,
                 reactions::ext_vm_report_window,
                 services::mcp_supervisor_status,
@@ -828,6 +831,7 @@ fn manage_runtime_state<R: tauri::Runtime>(
     // The reactions of extensions hear of the notebook from here on: the notebook that is open
     // already, and what the backend does with it.
     if let Some(vm) = app.try_state::<extensions_vm::ExtensionsVmRuntime>() {
+        vm.attach_app(app);
         reactions::connect(app, vm.feed());
         backend.set_reactions(Arc::clone(vm.feed()));
     }

@@ -4,16 +4,17 @@
 use tauri::{plugin::PluginApi, AppHandle, Runtime};
 
 use crate::models::{
-    AckWidgetInboxResult, Activation, AgentServiceArgs, AgentServiceResult, AndroidReminder,
-    AndroidReminderSettings, AutomationUriResult, BackgroundCheckArgs, BackgroundCheckRunResult,
+    AckWidgetInboxResult, Activation, AgentServiceArgs, AgentServiceResult,
+    AndroidExtensionNotification, AndroidReminder, AndroidReminderSettings, AndroidTimerAlarm,
+    AutomationUriResult, BackgroundCheckArgs, BackgroundCheckRunResult,
     BackgroundCheckStatusResult, BiometricAuthArgs, BiometricAuthResult, CaptureCameraPhotoArgs,
     CaptureCameraPhotoResult, CopyImageClipboardArgs, CopyImageClipboardResult, EncodeWavToM4aArgs,
     EncodeWavToM4aResult, Granted, NativeSpellCheckArgs, NativeSpellCheckResult, OpenWithFileArgs,
     OpenWithFileResult, PickRingtoneArgs, PickRingtoneResult, PrintPdfArgs, PrintPdfResult,
     PublishWidgetSnapshotResult, RefreshShortcutsArgs, RefreshShortcutsResult, SafListTreeArgs,
     SafListTreeResult, SafSyncFolderArgs, SafSyncFolderResult, SafTreeResult, ScheduleResult,
-    SecureWindowArgs, ShareFileArgs, ShareFileResult, SharePayloadResult, WidgetInboxPayload,
-    WidgetStatusResult,
+    SecureWindowArgs, ShareFileArgs, ShareFileResult, SharePayloadResult,
+    ShowExtensionNotificationResult, WidgetInboxPayload, WidgetStatusResult,
 };
 
 pub(crate) fn setup<R: Runtime, C: serde::de::DeserializeOwned>(
@@ -91,6 +92,27 @@ pub(crate) async fn schedule_reminders<R: Runtime>(
         scheduled: 0,
         exact: true,
     })
+}
+
+pub(crate) async fn schedule_timer<R: Runtime>(
+    _app: &AppHandle<R>,
+    _alarm: AndroidTimerAlarm,
+) -> Result<ScheduleResult, String> {
+    Ok(ScheduleResult {
+        scheduled: 0,
+        exact: false,
+    })
+}
+
+pub(crate) async fn cancel_timer<R: Runtime>(_app: &AppHandle<R>, _id: i32) -> Result<(), String> {
+    Ok(())
+}
+
+pub(crate) async fn show_extension_notification<R: Runtime>(
+    _app: &AppHandle<R>,
+    _notification: AndroidExtensionNotification,
+) -> Result<ShowExtensionNotificationResult, String> {
+    Ok(ShowExtensionNotificationResult { shown: false })
 }
 
 pub(crate) async fn take_activation<R: Runtime>(_app: &AppHandle<R>) -> Result<Activation, String> {

@@ -11,9 +11,10 @@ use tauri::{
 
 use crate::models::{
     normalize_channel_id, normalize_reminders, normalize_sound_kind, AckWidgetInboxArgs,
-    AckWidgetInboxResult, Activation, AgentServiceArgs, AgentServiceResult, AndroidReminder,
-    AndroidReminderSettings, AutomationUriResult, BackHandlerArgs, BackgroundCheckArgs,
-    BackgroundCheckRunResult, BackgroundCheckStatusResult, BiometricAuthArgs, BiometricAuthResult,
+    AckWidgetInboxResult, Activation, AgentServiceArgs, AgentServiceResult,
+    AndroidExtensionNotification, AndroidReminder, AndroidReminderSettings, AndroidTimerAlarm,
+    AutomationUriResult, BackHandlerArgs, BackgroundCheckArgs, BackgroundCheckRunResult,
+    BackgroundCheckStatusResult, BiometricAuthArgs, BiometricAuthResult, CancelTimerArgs,
     CaptureCameraPhotoArgs, CaptureCameraPhotoResult, CopyImageClipboardArgs,
     CopyImageClipboardResult, EncodeWavToM4aArgs, EncodeWavToM4aResult, Granted,
     NativeSpellCheckArgs, NativeSpellCheckResult, NotificationChannelArgs, OpenWithFileArgs,
@@ -21,8 +22,9 @@ use crate::models::{
     PublishWidgetSnapshotArgs, PublishWidgetSnapshotResult, RefreshShortcutsArgs,
     RefreshShortcutsResult, SafListTreeArgs, SafListTreeResult, SafSyncFolderArgs,
     SafSyncFolderResult, SafTreeResult, ScheduleArgs, ScheduleResult, SecureWindowArgs,
-    SensitiveClipboardArgs, ShareFileArgs, ShareFileResult, SharePayloadResult, SystemBarsArgs,
-    TakeWidgetInboxArgs, WidgetInboxPayload, WidgetStatusArgs, WidgetStatusResult,
+    SensitiveClipboardArgs, ShareFileArgs, ShareFileResult, SharePayloadResult,
+    ShowExtensionNotificationResult, SystemBarsArgs, TakeWidgetInboxArgs, WidgetInboxPayload,
+    WidgetStatusArgs, WidgetStatusResult,
 };
 
 const PLUGIN_IDENTIFIER: &str = "io.github.januszbit.brulion.android";
@@ -123,6 +125,24 @@ pub(crate) async fn schedule_reminders<R: Runtime>(
 ) -> Result<ScheduleResult, String> {
     let items = normalize_reminders(items, now_ms());
     call(app, "scheduleReminders", ScheduleArgs { items, settings }).await
+}
+
+pub(crate) async fn schedule_timer<R: Runtime>(
+    app: &AppHandle<R>,
+    alarm: AndroidTimerAlarm,
+) -> Result<ScheduleResult, String> {
+    call(app, "scheduleTimer", alarm).await
+}
+
+pub(crate) async fn cancel_timer<R: Runtime>(app: &AppHandle<R>, id: i32) -> Result<(), String> {
+    call(app, "cancelTimer", CancelTimerArgs { id }).await
+}
+
+pub(crate) async fn show_extension_notification<R: Runtime>(
+    app: &AppHandle<R>,
+    notification: AndroidExtensionNotification,
+) -> Result<ShowExtensionNotificationResult, String> {
+    call(app, "showExtensionNotification", notification).await
 }
 
 pub(crate) async fn take_activation<R: Runtime>(app: &AppHandle<R>) -> Result<Activation, String> {

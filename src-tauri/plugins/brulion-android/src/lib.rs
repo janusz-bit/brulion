@@ -39,9 +39,10 @@ use desktop as platform;
 pub use command_names::COMMANDS;
 pub use models::{
     normalize_channel_id, normalize_reminders, normalize_sound_kind, AckWidgetInboxArgs,
-    AckWidgetInboxResult, Activation, AgentServiceArgs, AgentServiceResult, AndroidReminder,
-    AndroidReminderSettings, AutomationUriResult, BackHandlerArgs, BackgroundCheckArgs,
-    BackgroundCheckRunResult, BackgroundCheckStatusResult, BiometricAuthArgs, BiometricAuthResult,
+    AckWidgetInboxResult, Activation, AgentServiceArgs, AgentServiceResult,
+    AndroidExtensionNotification, AndroidReminder, AndroidReminderSettings, AndroidTimerAlarm,
+    AutomationUriResult, BackHandlerArgs, BackgroundCheckArgs, BackgroundCheckRunResult,
+    BackgroundCheckStatusResult, BiometricAuthArgs, BiometricAuthResult, CancelTimerArgs,
     CaptureCameraPhotoArgs, CaptureCameraPhotoResult, CopyImageClipboardArgs,
     CopyImageClipboardResult, EncodeWavToM4aArgs, EncodeWavToM4aResult, Granted,
     NativeSpellCheckArgs, NativeSpellCheckResult, NotificationChannelArgs, OpenWithFileArgs,
@@ -49,9 +50,10 @@ pub use models::{
     PublishWidgetSnapshotArgs, PublishWidgetSnapshotResult, RefreshShortcutsArgs,
     RefreshShortcutsResult, SafListTreeArgs, SafListTreeResult, SafSyncFolderArgs,
     SafSyncFolderResult, SafTreeResult, ScheduleArgs, ScheduleResult, SecureWindowArgs,
-    SensitiveClipboardArgs, ShareFileArgs, ShareFileResult, SharePayloadResult, SystemBarsArgs,
-    TakeWidgetInboxArgs, WidgetDoneItem, WidgetInboxPayload, WidgetStatusArgs, WidgetStatusResult,
-    DEFAULT_RING_MINUTES, MAX_REMINDERS, MAX_RING_MINUTES, MAX_SNOOZE_MINUTES,
+    SensitiveClipboardArgs, ShareFileArgs, ShareFileResult, SharePayloadResult,
+    ShowExtensionNotificationResult, SystemBarsArgs, TakeWidgetInboxArgs, WidgetDoneItem,
+    WidgetInboxPayload, WidgetStatusArgs, WidgetStatusResult, DEFAULT_RING_MINUTES, MAX_REMINDERS,
+    MAX_RING_MINUTES, MAX_SNOOZE_MINUTES,
 };
 
 /// Plugin name (`plugin:brulion-android|...`, capability `brulion-android:default`).
@@ -182,6 +184,31 @@ pub async fn schedule_reminders<R: Runtime>(
     settings: Option<AndroidReminderSettings>,
 ) -> Result<ScheduleResult, String> {
     platform::schedule_reminders(app, items, settings).await
+}
+
+/// Arms an isolated extension timer alarm on Android (`TimerAlarms.kt`), returning
+/// `{ scheduled: 0, exact: false }` on desktop.
+pub async fn schedule_timer<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    alarm: AndroidTimerAlarm,
+) -> Result<ScheduleResult, String> {
+    platform::schedule_timer(app, alarm).await
+}
+
+/// Cancels an Android extension timer alarm and dismisses its notification.
+pub async fn cancel_timer<R: Runtime>(app: &tauri::AppHandle<R>, id: i32) -> Result<(), String> {
+    platform::cancel_timer(app, id).await
+}
+
+/// Posts an immediate `brulion.notify` notification on Android (`TimerAlarms.kt`).
+/// Returns `false` honestly when disallowed, locked, or on desktop.
+pub async fn show_extension_notification<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    notification: AndroidExtensionNotification,
+) -> Result<bool, String> {
+    platform::show_extension_notification(app, notification)
+        .await
+        .map(|res| res.shown)
 }
 
 /// Places a vault image file on the Android clipboard via `BrulionFileProvider` (`MediaShare.kt`),

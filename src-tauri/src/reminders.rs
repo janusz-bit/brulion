@@ -900,6 +900,28 @@ impl ReminderEngine {
         (dto, events)
     }
 
+    /// Shows an immediate extension message or timer-end notification through the OS notification
+    /// bus. Returns `false` honestly when no real OS bus is available (headless / tray-only) or
+    /// the bus rejected/fell back to tray, so `brulion.notify` never reports a false positive.
+    pub fn show_message(
+        &mut self,
+        notification: &ScheduledNotification,
+    ) -> (bool, Vec<NotifierEvent>) {
+        let backend = self.notifier.backend();
+        if backend == "none" || backend == "tray" || !self.notifier.can_show() {
+            return (false, Vec::new());
+        }
+        self.notifier.show_message(notification);
+        let events = self.notifier.take_events();
+        let ok = !events.iter().any(|ev| {
+            matches!(
+                ev,
+                NotifierEvent::ErrorOccurred(_) | NotifierEvent::TrayMessageRequested { .. }
+            )
+        });
+        (ok, events)
+    }
+
     /// Dismisses a single missed reminder by `id`, or clears all missed reminders when `None`.
     pub fn dismiss_missed(&mut self, id: Option<&str>, index: Option<&VaultIndex>) {
         {
@@ -1680,6 +1702,10 @@ pub(crate) enum RuntimeMsg {
         id: Option<String>,
         reply: mpsc::Sender<RemindersStatusDto>,
     },
+    ShowMessage {
+        notification: ScheduledNotification,
+        reply: mpsc::Sender<bool>,
+    },
     #[cfg(target_os = "linux")]
     DBus(linux_dbus::DBusInbound),
     #[cfg(target_os = "windows")]
@@ -1846,6 +1872,22 @@ impl ReminderRuntime {
                                     }
                                     let _ = reply.send(engine.status());
                                 }
+                                RuntimeMsg::ShowMessage {
+                                    notification,
+                                    reply,
+                                } => {
+                                    engine.set_locked(crate::ipc_server::backend_is_locked(
+                                        &app_for_thread,
+                                    ));
+                                    let (ok, events) = engine.show_message(&notification);
+                                    dispatch_notifier_events(
+                                        &app_for_thread,
+                                        engine.settings.language,
+                                        events,
+                                        &tx_clone,
+                                    );
+                                    let _ = reply.send(ok);
+                                }
                                 #[cfg(target_os = "linux")]
                                 RuntimeMsg::DBus(dbus_msg) => {
                                     engine.set_locked(crate::ipc_server::backend_is_locked(
@@ -1924,6 +1966,49 @@ impl ReminderRuntime {
         #[cfg(not(target_os = "android"))]
         if let Some(tx) = self.tx.as_ref() {
             let _ = tx.send(RuntimeMsg::SyncNow { force_refresh });
+        }
+    }
+
+    /// Dispatches an immediate desktop OS notification for an extension (`brulion.notify` or a
+    /// finished extension timer). Returns `true` only when a real OS notification bus accepted it;
+    /// returns `false` on headless hosts, tray-only fallback, or Android (Android calls
+    /// `brulion-android` directly).
+    pub fn show_extension_notification(
+        &self,
+        id: String,
+        title: String,
+        body: String,
+        path: Option<String>,
+    ) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            let _ = (id, title, body, path);
+            false
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let Some(tx) = self.tx.as_ref() else {
+                return false;
+            };
+            let mut n = ScheduledNotification::new(id, system_now_zoned(&TimeZone::system()));
+            n.title = title;
+            n.body = body;
+            n.path = path.unwrap_or_default();
+            n.alarm = false;
+            n.task_line = None;
+            let (reply_tx, reply_rx) = mpsc::channel();
+            if tx
+                .send(RuntimeMsg::ShowMessage {
+                    notification: n,
+                    reply: reply_tx,
+                })
+                .is_err()
+            {
+                return false;
+            }
+            reply_rx
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap_or(false)
         }
     }
 }
@@ -4216,5 +4301,64 @@ mod tests {
                 body: "Alarm — odblokuj Brulion, aby zobaczyć".to_owned(),
             }]
         );
+    }
+
+    #[test]
+    fn show_message_returns_true_on_live_bus_and_false_without_bus_and_redacts_when_locked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fake_bus = FakeBus::new();
+        let clock: Arc<dyn Fn() -> ZonedDateTime + Send + Sync> =
+            Arc::new(|| zoned(2026, 12, 29, 16, 0));
+        let mut engine = ReminderEngine::new(
+            Some(Box::new(fake_bus.clone())),
+            Arc::new(StdFs::new()),
+            Some(tmp.path().join("state")),
+            Some(tmp.path().join("state")),
+            Arc::new(|| TimeZone::UTC),
+            Arc::clone(&clock),
+        );
+
+        let mut msg =
+            ScheduledNotification::new("brulion-message:ext:1", zoned(2026, 12, 29, 16, 0));
+        msg.title = "Powiadamiacz — Temat żółć".to_owned();
+        msg.body = "Treść ąćęłńóśźż".to_owned();
+        msg.path = "Żółć/Łódź.md".to_owned();
+
+        let (ok, events) = engine.show_message(&msg);
+        assert!(ok, "live bus must return true");
+        assert!(events.is_empty());
+        assert_eq!(fake_bus.borrow().sent.len(), 1);
+        assert_eq!(
+            fake_bus.borrow().sent[0].summary,
+            "Powiadamiacz — Temat żółć"
+        );
+        assert_eq!(fake_bus.borrow().sent[0].body, "Treść ąćęłńóśźż");
+
+        // While locked, message content is redacted on the OS bus.
+        engine.set_locked(true);
+        let (locked_ok, _) = engine.show_message(&msg);
+        assert!(locked_ok);
+        assert_eq!(fake_bus.borrow().sent[1].summary, "Brulion");
+        assert!(!fake_bus.borrow().sent[1].body.contains("ąćęłńóśźż"));
+
+        // When bus fails (returns id 0 / tray fallback), show_message reports false honestly.
+        fake_bus.borrow_mut().fail = true;
+        engine.set_locked(false);
+        let (fail_ok, _) = engine.show_message(&msg);
+        assert!(!fail_ok, "failed bus must report false");
+
+        // Headless / tray-only notifier must report false (never a green stub).
+        let mut tray_engine = ReminderEngine::new(
+            None,
+            Arc::new(StdFs::new()),
+            Some(tmp.path().join("tray-state")),
+            Some(tmp.path().join("tray-state")),
+            Arc::new(|| TimeZone::UTC),
+            clock,
+        );
+        tray_engine.set_tray_available(true);
+        let (headless_ok, headless_events) = tray_engine.show_message(&msg);
+        assert!(!headless_ok);
+        assert!(headless_events.is_empty());
     }
 }

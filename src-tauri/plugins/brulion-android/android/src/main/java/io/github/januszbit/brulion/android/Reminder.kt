@@ -29,11 +29,18 @@ internal object Extras {
 
   /** Minutes the "Snooze" button of a notification was labelled with — on its snooze intent. */
   const val SNOOZE_MINUTES = "io.github.januszbit.brulion.android.extra.SNOOZE_MINUTES"
+
+  /** A [TimerAlarm] as JSON (extension timer fire intents). */
+  const val TIMER_ALARM = "io.github.januszbit.brulion.android.extra.TIMER_ALARM"
+
+  /** Notification tag (extension timer or extension notification) for tagged cancellation. */
+  const val NOTIFICATION_TAG = "io.github.januszbit.brulion.android.extra.NOTIFICATION_TAG"
 }
 
 /** Intent actions of the plugin's own broadcasts. */
 internal object Actions {
   const val FIRE = "io.github.januszbit.brulion.android.action.FIRE"
+  const val FIRE_TIMER = "io.github.januszbit.brulion.android.action.FIRE_TIMER"
   const val SNOOZE = "io.github.januszbit.brulion.android.action.SNOOZE"
   const val DISMISS = "io.github.januszbit.brulion.android.action.DISMISS"
 
