@@ -208,7 +208,8 @@ pbkdf2 = { opt-level = 3 }
 miniz_oxide = { opt-level = 3 }
 crc32fast = { opt-level = 3 }
 # CPU-heavy third-party interpreters, image/QR codecs, Hunspell and regex engines optimised in
-# debug/test builds (compiled once and cached; removes minutes of unoptimised test execution).
+# debug/test builds (compiled once and cached; removes >1 min of unoptimised test execution with
+# zero incremental compile penalty on workspace edits).
 wasmi = { opt-level = 3 }
 wasmi_core = { opt-level = 3 }
 wasmi_ir = { opt-level = 3 }
@@ -220,16 +221,5 @@ spellbook = { opt-level = 3 }
 qrcodegen = { opt-level = 3 }
 regex-automata = { opt-level = 2 }
 fancy-regex = { opt-level = 2 }
-# Pure pixel-processing, parsing, and vault/drawing/spell/editor crates heavily exercised by
-# oracle and property tests in `cargo nextest` (matches brulion-calc/io/clipper precedent above).
+# Rarely-edited pixel-processing crate exercised heavily by brulion-app-scan/tests/page.rs.
 brulion-docscan = { opt-level = 2 }
-brulion-index = { opt-level = 2 }
-brulion-markdown = { opt-level = 2 }
-brulion-drawing = { opt-level = 2 }
-brulion-spell = { opt-level = 2 }
-brulion-app-editor = { opt-level = 2 }
-brulion-dataview = { opt-level = 2 }
-brulion-attachments = { opt-level = 2 }
-brulion-qxml = { opt-level = 2 }
-brulion-reminders = { opt-level = 1 }
-brulion-vault = { opt-level = 1 }

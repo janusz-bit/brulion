@@ -11,7 +11,8 @@ slow-timeout = { period = "60s", terminate-after = 10 }
 filter = 'package(brulion-index) & binary(qt_oracle_vault)'
 threads-required = "num-cpus"
 
-# Tight wall-clock (< 2 s) linearity assertions must not be starved by 3 CPU-bound sibling tests.
+# Tight wall-clock (< 2 s) linearity assertions and the 5 ms Luau memory-vs-timeout sandbox test
+# must not be starved or preempted by 3 CPU-bound sibling tests on a 4-vCPU runner.
 [[profile.default.overrides]]
-filter = 'package(brulion-reminders) & (test(many_reminders_in_one_huge_block) | test(plain_text_is_linear))'
+filter = '(package(brulion-reminders) & (test(many_reminders_in_one_huge_block) | test(plain_text_is_linear))) | (package(brulion-extensions) & binary(hostile))'
 threads-required = "num-cpus"

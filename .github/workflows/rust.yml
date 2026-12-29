@@ -54,14 +54,6 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@v23
 
       - parallel:
-          - name: Free runner disk space
-            working-directory: .
-            run: |
-              # ubuntu-24.04 starts with ~70 GB free; dropping android + dotnet serially frees ~20 GB
-              # in ~15 s (avoiding CodeQL's tiny-file tree and parallel rm metadata thrashing).
-              sudo rm -rf /usr/local/lib/android /usr/share/dotnet
-              df -h /
-
           - name: cargo-deny, cargo-nextest, and mold from the flake's nixpkgs
             working-directory: .
             run: |
