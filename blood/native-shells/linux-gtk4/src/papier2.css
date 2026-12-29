@@ -218,3 +218,85 @@ window.brulion-window.papier2 .brulion-pdf-surface {
   border-color: @brulion_p2_border;
 }
 
+/* Wave 2 interactive block outliner */
+window.brulion-window.papier2 .brulion-outliner-bar {
+  background-color: @brulion_p2_bg_pane;
+  border-color: @brulion_p2_border;
+}
+
+window.brulion-window.papier2 .brulion-outliner-scroll {
+  background-color: @brulion_p2_bg;
+}
+
+window.brulion-window.papier2 .brulion-outliner-row {
+  background-color: @brulion_p2_bg_elevated;
+  border-color: @brulion_p2_border;
+  color: @brulion_p2_fg;
+}
+
+window.brulion-window.papier2 .brulion-outliner-row.is-heading {
+  background-color: transparent;
+  border-color: transparent;
+  border-bottom-color: @brulion_p2_border;
+}
+
+window.brulion-window.papier2 .brulion-outliner-row.is-frontmatter,
+window.brulion-window.papier2 .brulion-outliner-row.is-code,
+window.brulion-window.papier2 .brulion-outliner-row.is-math,
+window.brulion-window.papier2 .brulion-outliner-row.is-table {
+  background-color: @brulion_p2_bg_pane;
+  border-color: @brulion_p2_border;
+}
+
+window.brulion-window.papier2 .brulion-outliner-row.is-callout {
+  background-color: alpha(@brulion_p2_info, 0.08);
+  border-color: alpha(@brulion_p2_info, 0.35);
+  border-left-color: @brulion_p2_info;
+}
+
+window.brulion-window.papier2 .brulion-outliner-row.is-blank {
+  background: transparent;
+  border: none;
+}
+
+window.brulion-window.papier2 .brulion-outliner-glyph {
+  color: @brulion_p2_fg_muted;
+}
+
+window.brulion-window.papier2 .brulion-outliner-btn {
+  color: @brulion_p2_fg_muted;
+}
+
+window.brulion-window.papier2 .brulion-outliner-btn:hover {
+  background-color: alpha(@brulion_p2_fg, 0.07);
+  color: @brulion_p2_fg;
+}
+
+window.brulion-window.papier2 .brulion-outliner-chip {
+  background-color: @brulion_p2_bg_pane;
+  border-color: @brulion_p2_border;
+  color: @brulion_p2_fg;
+}
+
+window.brulion-window.papier2 .brulion-outliner-chip.is-wikilink {
+  color: @brulion_p2_accent;
+  border-color: alpha(@brulion_p2_accent, 0.40);
+  background-color: alpha(@brulion_p2_accent, 0.10);
+}
+
+window.brulion-window.papier2 .brulion-outliner-chip.is-tag {
+  color: @brulion_p2_agent;
+  border-color: alpha(@brulion_p2_agent, 0.40);
+  background-color: alpha(@brulion_p2_agent, 0.10);
+}
+
+window.brulion-window.papier2 .brulion-outliner-chip.is-link {
+  color: @brulion_p2_info;
+  border-color: alpha(@brulion_p2_info, 0.40);
+  background-color: alpha(@brulion_p2_info, 0.08);
+}
+
+window.brulion-window.papier2 .brulion-outliner-chip.is-block-ref {
+  color: @brulion_p2_fg_muted;
+  border-color: @brulion_p2_border;
+}

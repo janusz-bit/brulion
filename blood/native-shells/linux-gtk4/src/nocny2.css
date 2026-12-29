@@ -346,3 +346,114 @@ banner.brulion-host-banner.error-danger > revealer > widget {
   padding: 8px;
 }
 
+/* Wave 2 interactive block outliner & inline Markdown */
+.brulion-outliner-bar {
+  background-color: @brulion_bg_pane;
+  border-bottom: 1px solid @brulion_border;
+  padding: 6px 10px;
+}
+
+.brulion-outliner-scroll {
+  background-color: @brulion_bg;
+}
+
+.brulion-outliner-row {
+  background-color: @brulion_bg_pane;
+  border: 1px solid @brulion_border;
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
+.brulion-outliner-row.is-heading {
+  background-color: transparent;
+  border-color: transparent;
+  border-bottom: 1px solid @brulion_border;
+  border-radius: 0;
+  padding-left: 4px;
+  padding-right: 4px;
+}
+
+.brulion-outliner-row.is-frontmatter,
+.brulion-outliner-row.is-code,
+.brulion-outliner-row.is-math,
+.brulion-outliner-row.is-table {
+  background-color: @brulion_bg_sunken;
+  border-color: @brulion_border_strong;
+}
+
+.brulion-outliner-row.is-callout {
+  background-color: alpha(@brulion_info, 0.08);
+  border-color: alpha(@brulion_info, 0.35);
+  border-left: 3px solid @brulion_info;
+}
+
+.brulion-outliner-row.is-task-done {
+  opacity: 0.72;
+}
+
+.brulion-outliner-row.is-blank {
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+
+.brulion-outliner-glyph {
+  font-family: "Brulion JetBrains Mono", "JetBrains Mono", monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: @brulion_fg_faint;
+  min-width: 22px;
+  padding-top: 2px;
+}
+
+.brulion-outliner-btn {
+  min-width: 26px;
+  min-height: 24px;
+  padding: 2px 5px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: @brulion_fg_muted;
+}
+
+.brulion-outliner-btn:hover {
+  background-color: alpha(@brulion_fg, 0.08);
+  color: @brulion_fg;
+}
+
+.brulion-outliner-chip {
+  min-height: 22px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  border: 1px solid @brulion_border;
+  background-color: @brulion_bg_elevated;
+  color: @brulion_fg;
+}
+
+.brulion-outliner-chip.is-wikilink {
+  color: @brulion_accent;
+  border-color: alpha(@brulion_accent, 0.40);
+  background-color: alpha(@brulion_accent, 0.12);
+}
+
+.brulion-outliner-chip.is-tag {
+  color: @brulion_agent;
+  border-color: alpha(@brulion_agent, 0.40);
+  background-color: alpha(@brulion_agent, 0.12);
+}
+
+.brulion-outliner-chip.is-link {
+  color: @brulion_info;
+  border-color: alpha(@brulion_info, 0.40);
+  background-color: alpha(@brulion_info, 0.10);
+}
+
+.brulion-outliner-chip.is-block-ref {
+  color: @brulion_fg_muted;
+  border-color: @brulion_border_strong;
+}
+
+.brulion-outliner-actions {
+  padding-top: 2px;
+}
