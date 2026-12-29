@@ -33,6 +33,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -83,6 +84,8 @@ import {
   type TerminalInputPayload,
 } from '@/views/m10a/code/terminalShared';
 import { enterSends } from '@/shell/composerEnter';
+import { focusIfAllowed } from '@/shell/focusGuard';
+import { fieldFocusWanted } from '@/shell/useViewport';
 import {
   getPromptDraft,
   isPromptOnItsWay,
@@ -437,10 +440,17 @@ function normalizeChangeKind(change: string): { code: string; kind: string } {
   return { code: 'M', kind: 'modified' };
 }
 
+export interface RemoteComposerFocusHandoff {
+  token: number;
+  selectionStart: number;
+  selectionEnd: number;
+}
+
 export interface RemoteThreadCanvasProps {
   host: RemoteHostStateDto;
   path: string;
   initialSummary?: RemoteThreadSummaryDto | null;
+  initialFocus?: RemoteComposerFocusHandoff | null;
   compact?: boolean;
   onBack: () => void;
   onOpenMobileThreads?: () => void;
@@ -1058,6 +1068,7 @@ export function RemoteThreadCanvas({
   host,
   path,
   initialSummary = null,
+  initialFocus = null,
   compact = false,
   onBack,
   onOpenMobileThreads,
@@ -1105,6 +1116,7 @@ export function RemoteThreadCanvas({
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const pinnedBottomRef = useRef(true);
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const consumedFocusTokenRef = useRef<number | null>(null);
   const pictureInputRef = useRef<HTMLInputElement | null>(null);
   const attachQueueRef = useRef<Promise<void>>(Promise.resolve());
 
@@ -1268,6 +1280,20 @@ export function RemoteThreadCanvas({
       cancelled = true;
     };
   }, [host.deviceId, path, loadSnapshot]);
+
+  // Preserve keyboard focus and caret when transitioning from RemoteNewThreadComposer.
+  useLayoutEffect(() => {
+    if (!initialFocus || consumedFocusTokenRef.current === initialFocus.token) return;
+    const el = composerInputRef.current;
+    if (!el || isOffline) return;
+    consumedFocusTokenRef.current = initialFocus.token;
+    if (focusIfAllowed(el)) {
+      const len = el.value.length;
+      const start = Math.max(0, Math.min(len, initialFocus.selectionStart));
+      const end = Math.max(start, Math.min(len, initialFocus.selectionEnd));
+      el.setSelectionRange(start, end);
+    }
+  }, [initialFocus, isOffline]);
 
   // Auto-grow composer textarea up to 180px
   useEffect(() => {
@@ -2732,6 +2758,11 @@ export interface RemoteNewThreadComposerProps {
   onCancel: () => void;
   onOpenMobileThreads?: () => void;
   onStarted: (deviceId: string, path: string, project?: string, branch?: string) => void;
+  onFocusHandoff?: (
+    deviceId: string,
+    path: string,
+    focus: { selectionStart: number; selectionEnd: number },
+  ) => void;
   onNotify: (message: string, tone: 'success' | 'danger' | 'neutral') => void;
 }
 
@@ -2741,6 +2772,7 @@ export function RemoteNewThreadComposer({
   onCancel,
   onOpenMobileThreads,
   onStarted,
+  onFocusHandoff,
   onNotify,
 }: RemoteNewThreadComposerProps) {
   const { t } = useI18n();
@@ -2770,6 +2802,8 @@ export function RemoteNewThreadComposer({
     setText: setPrompt,
   } = usePromptDraft(startPlace, host.name);
   const [error, setError] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const promptInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     setProject(initialProject);
@@ -2819,7 +2853,32 @@ export function RemoteNewThreadComposer({
       if (!res.ok || !res.path) {
         throw new Error(res.message || 'Failed to start remote thread');
       }
-      // The new thread has the text now; what was typed since follows it there.
+      // The new thread has the text now; what was typed since follows it there, along with focus.
+      const inputEl = promptInputRef.current;
+      const activeEl = document.activeElement;
+      const hadInputFocus = Boolean(inputEl && activeEl === inputEl);
+      const hadFormFocus = Boolean(
+        formRef.current && activeEl && formRef.current.contains(activeEl),
+      );
+      const wantsFocus = hadInputFocus || (hadFormFocus && fieldFocusWanted());
+      const currentText = inputEl ? inputEl.value : getPromptDraft(startPlace).text;
+      const remainingText = textAfterSend(currentText, sent);
+      const stripped = Math.max(0, currentText.length - remainingText.length);
+      const focusHandoff = wantsFocus
+        ? (() => {
+            const rawStart =
+              hadInputFocus && inputEl && typeof inputEl.selectionStart === 'number'
+                ? inputEl.selectionStart - stripped
+                : remainingText.length;
+            const rawEnd =
+              hadInputFocus && inputEl && typeof inputEl.selectionEnd === 'number'
+                ? inputEl.selectionEnd - stripped
+                : rawStart;
+            const selectionStart = Math.max(0, Math.min(remainingText.length, rawStart));
+            const selectionEnd = Math.max(selectionStart, Math.min(remainingText.length, rawEnd));
+            return { selectionStart, selectionEnd };
+          })()
+        : undefined;
       messageTaken(startPlace);
       setPrompt((current) => textAfterSend(current, sent));
       movePromptDraft(
@@ -2828,6 +2887,9 @@ export function RemoteNewThreadComposer({
         // (As the thread is called until it is read: by its file.)
         res.path.split('/').pop()?.replace(/\.md$/i, '') || res.path,
       );
+      if (focusHandoff) {
+        onFocusHandoff?.(host.deviceId, res.path, focusHandoff);
+      }
       onStarted(host.deviceId, res.path, project || undefined, res.branch);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -2847,6 +2909,7 @@ export function RemoteNewThreadComposer({
 
   return (
     <form
+      ref={formRef}
       className="rtc-new-canvas"
       data-testid="remote-new-thread-composer"
       data-offline={isOffline ? 'true' : undefined}
@@ -2934,6 +2997,7 @@ export function RemoteNewThreadComposer({
           <div className="rtc-composer-shell">
             <div className="rtc-composer-card" data-offline={isOffline ? 'true' : undefined}>
               <textarea
+                ref={promptInputRef}
                 className="rtc-composer__input"
                 disabled={isOffline}
                 placeholder={

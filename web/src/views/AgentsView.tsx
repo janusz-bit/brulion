@@ -88,6 +88,7 @@ import { hasBlockingOverlay, useOverlay } from '@/shell/overlayStack';
 import { useSaveMadeFrom } from '@/shell/PropertiesModal';
 import {
   forgetPromptDraft,
+  getOutgoingLine,
   getPromptDraft,
   isPromptInUse,
   movePromptDraft,
@@ -142,7 +143,11 @@ import {
 } from './CodeView';
 import { AcpDevicesPanel } from './AcpDevicesPanel';
 import { AcpSharePanel } from './AcpSharePanel';
-import { RemoteNewThreadComposer, RemoteThreadCanvas } from './RemoteThreadCanvas';
+import {
+  RemoteNewThreadComposer,
+  RemoteThreadCanvas,
+  type RemoteComposerFocusHandoff,
+} from './RemoteThreadCanvas';
 import { OwnMessagePictures } from './RemoteThreadPictures';
 import { splitChatPictures } from './remotePictures';
 import {
@@ -525,6 +530,32 @@ function isScratchThread(thread: AgentThread): boolean {
   );
 }
 
+/**
+ * Applies a live ACP session event to `session`, including external approval resolutions
+ * (`toolApprovalResolved`) emitted when a paired phone or the CLI answers a pending approval.
+ */
+function applyAcpEvent(session: ThreadAcpSession, ev: AcpEventDto): ThreadAcpSession | null {
+  if (ev.kind === 'toolApprovalResolved') {
+    const next = ev.sessionInfo ? { ...session, sessionInfo: ev.sessionInfo } : session;
+    const resolvedId = ev.approval?.requestId;
+    const remaining = resolvedId
+      ? next.pendingApprovals.filter((item) => item.requestId !== resolvedId)
+      : [];
+    const nextStatus =
+      remaining.length > 0
+        ? 'waiting_approval'
+        : next.status === 'waiting_approval'
+          ? ev.status || 'working'
+          : next.status;
+    return {
+      ...next,
+      pendingApprovals: remaining,
+      status: nextStatus,
+    };
+  }
+  return withAcpEvent(session, ev);
+}
+
 function isNotesThread(thread: AgentThread): boolean {
   return thread.mode === 'notes';
 }
@@ -790,6 +821,10 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     deviceId: string;
     project?: string;
   } | null>(null);
+  const [remoteThreadFocusHandoff, setRemoteThreadFocusHandoff] = useState<
+    (RemoteComposerFocusHandoff & { deviceId: string; path: string }) | null
+  >(null);
+  const remoteFocusTokenRef = useRef(0);
   /** The start field shown now, for a start that answers when it may be another or none. */
   const newRemoteDraftRef = useRef(newRemoteDraft);
   newRemoteDraftRef.current = newRemoteDraft;
@@ -1360,6 +1395,12 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     ? { of: 'thread', vaultPath, threadId: activeThread.id }
     : startPlace;
   const { text: draft, setText } = usePromptDraft(composerPlace, activeThread?.title);
+  const pendingStartingPrompt = useSyncExternalStore(watchFieldDrafts, () => {
+    const line = getOutgoingLine(composerPlace);
+    if (!line || line.isFirstTaken) return null;
+    const text = line.messages[0]?.text.trim();
+    return text || null;
+  });
   // (A thread that is only shown, for want of a chosen one, is the open one once it is written to:
   // no other opens over it.)
   const shownThreadId = activeThread?.id ?? null;
@@ -1442,7 +1483,15 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       } finally {
         acpReadingsRef.current.delete(heard);
       }
-      const session = threadAcpSessionOf(threadId, res, heard, opts?.model);
+      const baseSession = threadAcpSessionOf(threadId, res, [], opts?.model);
+      const session = baseSession
+        ? heard
+            .filter((ev) => ev.sessionId === baseSession.sessionId)
+            .reduce<ThreadAcpSession | null>(
+              (acc, ev) => (acc ? applyAcpEvent(acc, ev) : null),
+              baseSession,
+            )
+        : null;
       if (openAcpThreadRef.current === threadId && ticket.take()) {
         setThreadAcpSession((prev) => session ?? (prev?.threadId === threadId ? null : prev));
       }
@@ -1461,13 +1510,16 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     const shownSessionId = shown?.threadId === threadId ? shown.sessionId : undefined;
     if (ev.sessionId !== (streamSessionId ?? shownSessionId)) return;
     setThreadAcpSession((prev) =>
-      withAcpEvent(
+      applyAcpEvent(
         prev && shownSessionId === ev.sessionId
           ? prev
           : blankThreadAcpSession(threadId, ev.sessionId, activeThreadModelForAcp || undefined),
         ev,
       ),
     );
+    if (ev.kind === 'toolApprovalResolved' && ev.approval?.requestId) {
+      setAcpResolvingPermId((cur) => (cur === ev.approval?.requestId ? null : cur));
+    }
     if (ev.kind === 'done' && !compact && !userToggledDiffRef.current) {
       autoOpenDiffAfterTurnRef.current = true;
     }
@@ -1543,6 +1595,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         activeAiStream?.threadId === activeThread.id ||
         isLinkedAcpBusy),
   );
+  const isStartingPrompt = Boolean(pendingStartingPrompt && !isActiveThreadBusy);
 
   const handleCancelActiveThreadTurn = async () => {
     if (!activeThread) return;
@@ -1987,7 +2040,11 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           tone: 'success',
         });
       }
-      if (delivery !== 'send' && activeThreadIdForAcp) {
+      if (
+        activeThreadIdForAcp &&
+        (delivery !== 'send' ||
+          (linkedThreadAcpSessionId && !useAppStore.getState().activeAiStream))
+      ) {
         void refreshLinkedThreadAcpSession(activeThreadIdForAcp, {
           project: activeThreadProjectForAcp,
           mode: activeThreadModeForAcp,
@@ -3365,6 +3422,24 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
     return (
       <div key="composer" className="t3-composer-shell">
+        {isStartingPrompt && pendingStartingPrompt ? (
+          <div
+            className="t3-composer-starting"
+            role="status"
+            aria-live="polite"
+            data-testid="agents-composer-starting"
+          >
+            <span className="t3-composer-starting__status">
+              <Spinner size={12} />
+              <span>
+                {targetDevice
+                  ? t('agentsRemoteStarting', { device: targetDevice.name })
+                  : t('acpSessionStatusStarting')}
+              </span>
+            </span>
+            <span className="t3-composer-starting__prompt">{pendingStartingPrompt}</span>
+          </div>
+        ) : null}
         {linkedThreadAcpSession &&
         (linkedThreadAcpSession.queuedPrompts.length > 0 || linkedThreadAcpSession.queueHeld) ? (
           <AgentsQueueBar
@@ -3537,7 +3612,11 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     title={t('agentsSend')}
                     data-testid="chat-send"
                   >
-                    <ArrowUp size={16} strokeWidth={2.2} aria-hidden="true" />
+                    {isStartingPrompt && !draft.trim() ? (
+                      <Spinner size={14} />
+                    ) : (
+                      <ArrowUp size={16} strokeWidth={2.2} aria-hidden="true" />
+                    )}
                   </button>
                 )}
               </div>
@@ -4784,6 +4863,18 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             initialProject={newRemoteDraft.project}
             onOpenMobileThreads={compact ? () => openMobileThreads() : undefined}
             onCancel={() => setNewRemoteDraft(null)}
+            onFocusHandoff={(deviceId, path, focus) => {
+              const shown = newRemoteDraftRef.current;
+              if (shown?.deviceId !== deviceId || shown.project !== newRemoteDraft.project) return;
+              remoteFocusTokenRef.current += 1;
+              setRemoteThreadFocusHandoff({
+                deviceId,
+                path,
+                token: remoteFocusTokenRef.current,
+                selectionStart: focus.selectionStart,
+                selectionEnd: focus.selectionEnd,
+              });
+            }}
             onStarted={(deviceId, path) => {
               void refreshRemoteOverview();
               // (Another thread opened meanwhile stays: it may be written to.)
@@ -4806,6 +4897,13 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             host={activeRemoteHost}
             path={activeRemoteThread.path}
             initialSummary={openedRemoteSummary}
+            initialFocus={
+              remoteThreadFocusHandoff &&
+              remoteThreadFocusHandoff.deviceId === activeRemoteHost.deviceId &&
+              remoteThreadFocusHandoff.path === activeRemoteThread.path
+                ? remoteThreadFocusHandoff
+                : null
+            }
             compact={compact}
             onOpenMobileThreads={compact ? () => openMobileThreads() : undefined}
             onBack={() => setActiveRemoteThread(null)}
