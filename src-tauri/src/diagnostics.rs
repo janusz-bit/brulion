@@ -143,6 +143,7 @@ impl LogFiles for OsLogFiles {
 // Global diagnostic logger state (shared between `log::Log` & Tauri commands)
 // ---------------------------------------------------------------------------
 
+#[derive(Debug)]
 struct DiagState {
     logger: Logger<OsLogFiles>,
     verbosity: Verbosity,
@@ -360,6 +361,10 @@ impl DiagState {
             cfg.detailed_log = enabled;
             let _ = save_desktop_config(sp, &cfg);
         }
+    }
+
+    fn end_session(&mut self, now: i64) {
+        self.logger.end_session(now);
     }
 }
 
@@ -602,9 +607,55 @@ pub struct DiagLogEventRequest {
     pub message: String,
 }
 
-/// Managed Tauri state handle (lightweight marker pointing to `GLOBAL_DIAG`).
+/// Managed Tauri state handle pointing to `GLOBAL_DIAG` (or an isolated `DiagState` in tests).
 #[derive(Debug, Default)]
-pub struct DiagnosticsRuntime;
+pub struct DiagnosticsRuntime {
+    #[cfg(test)]
+    isolated: Option<Mutex<DiagState>>,
+}
+
+impl DiagnosticsRuntime {
+    /// Marks the active event log session closed and flushes pending entries to disk.
+    /// Safe when logging was never initialized, and idempotent across repeated calls.
+    pub fn end_session(&self) {
+        #[cfg(test)]
+        if let Some(ref state) = self.isolated {
+            let mut guard = state.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.end_session(now_ms());
+            return;
+        }
+        end_session();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test_log_dir(log_dir: PathBuf, now: i64) -> Self {
+        let mut state = DiagState::in_memory(logger_options(false), now);
+        state.attach(logger_options(false), Some(log_dir), None, false);
+        Self {
+            isolated: Some(Mutex::new(state)),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_for_test(&self, category: &str, level: Level, message: &str, now: i64) {
+        if let Some(ref state) = self.isolated {
+            let mut guard = state.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.record(category, level, message, now);
+            guard.logger.flush();
+        }
+    }
+}
+
+/// Marks the global event log session closed and flushes pending entries to disk.
+/// Safe when logging was never initialized, and idempotent across repeated calls.
+pub fn end_session() {
+    if GLOBAL_DIAG.get().is_none() || inside_diag() {
+        return;
+    }
+    let mut state = lock_state();
+    let now = now_ms();
+    state.end_session(now);
+}
 
 fn entry_to_dto(entry: &Entry, zone: &TimeZone, earlier: bool) -> DiagLogEntryDto {
     DiagLogEntryDto {
@@ -923,6 +974,21 @@ mod tests {
         assert!(!load_desktop_config(&state_path).detailed_log);
         let snapshot_dir = lock_state().log_dir.clone().expect("the dialog's folder");
         assert_eq!(snapshot_dir, log_dir);
+
+        // Ending the global session through `DiagnosticsRuntime` writes the closing marker once.
+        let rt = DiagnosticsRuntime::default();
+        rt.end_session();
+        rt.end_session();
+        let closed = fs::read_to_string(log_dir.join("brulion.log")).expect("brulion.log exists");
+        assert_eq!(closed.matches("=== session end ===").count(), 1, "{closed}");
+        let restarted = Logger::new(test_options(), Some(OsLogFiles::new(log_dir)), now_ms() + 1);
+        assert!(restarted.has_earlier_entries());
+        assert!(
+            restarted
+                .entries(0)
+                .iter()
+                .all(|e| !e.message.contains("ended without closing"))
+        );
     }
 
     /// The messages of the process-wide log containing `tag`, oldest first.

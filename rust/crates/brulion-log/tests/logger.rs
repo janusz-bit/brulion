@@ -518,6 +518,44 @@ fn unclosed_session() {
 }
 
 #[test]
+fn end_session_is_not_dropped_by_rate_limit() {
+    let folder = Folder::default();
+    let now = start();
+    let o = LoggerOptions {
+        burst: 5,
+        per_second: 1,
+        session_info: "Brulion 9.9 (rate-limit test)".into(),
+        ..options()
+    };
+    {
+        let mut logger = Logger::with_registry(o.clone(), Some(folder.clone()), now, registry());
+        for i in 0..12 {
+            logger.append(
+                Level::Info,
+                "brulion.app",
+                &format!("burst line {i} zażółć gęślą jaźń"),
+                now,
+            );
+        }
+        logger.end_session(now);
+        logger.end_session(now);
+    }
+    let text = folder.text(LogFileName::Current);
+    assert_eq!(
+        text.matches("=== session end ===").count(),
+        1,
+        "end_session must write closing marker even when brulion.app Info bucket is empty:\n{text}"
+    );
+    let second = Logger::with_registry(o, Some(folder), now + 1, registry());
+    assert!(second.has_earlier_entries());
+    let all = messages(&second.entries(0)).join("\n");
+    assert!(
+        !all.contains("ended without closing") && !all.contains("Previous session"),
+        "unexpected unclean-exit warning after clean end_session:\n{all}"
+    );
+}
+
+#[test]
 fn unwritable_folder() {
     let folder = Folder::default();
     folder.inner.lock().unwrap().blocked = true;
