@@ -386,6 +386,12 @@ static int run_disk_and_feature_parity(const char *rust_ffi_env) {
             && res.json != NULL,
         "backups.create failed"
     );
+    char backup_id[128];
+    backup_id[0] = '\0';
+    (void)brulion_gtk_json_extract_string(res.json, "id", backup_id, sizeof(backup_id));
+    if (backup_id[0] == '\0') {
+        (void)brulion_gtk_json_extract_string(res.json, "backup_id", backup_id, sizeof(backup_id));
+    }
     brulion_rpc_result_free(&res);
     PCHECK(
         brulion_gtk_controller_rpc(&ctrl, "backups.list", "{}", &res) == BRULION_BLOOD_STATUS_OK
@@ -393,6 +399,320 @@ static int run_disk_and_feature_parity(const char *rust_ffi_env) {
         "backups.list failed"
     );
     brulion_rpc_result_free(&res);
+
+    /* 2b. Desktop parity: note rename, move, wikilink rewrite, trash & restore across disk reopen */
+    {
+        const char *src_note = "Projekty/Źródłowa.md";
+        const char *src_body = "# Źródłowa\nTreść źródłowa: ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ\n";
+        PCHECK(
+            brulion_gtk_controller_page_create(&ctrl, src_note, src_body, &res) == BRULION_BLOOD_STATUS_OK,
+            "page.create Projekty/Źródłowa.md failed"
+        );
+        brulion_rpc_result_free(&res);
+
+        PCHECK(
+            brulion_gtk_controller_page_create(
+                &ctrl,
+                "Indeks_Linków.md",
+                "# Indeks\nOdniesienie: [[Projekty/Źródłowa]]\n",
+                &res
+            ) == BRULION_BLOOD_STATUS_OK,
+            "page.create Indeks_Linków.md failed"
+        );
+        brulion_rpc_result_free(&res);
+
+        /* Rename */
+        PCHECK(
+            brulion_gtk_controller_rpc(
+                &ctrl,
+                "page.rename",
+                "{\"pageId\":\"Projekty/Źródłowa.md\",\"newPath\":\"Projekty/Przemianowana_Żółć.md\"}",
+                &res
+            ) == BRULION_BLOOD_STATUS_OK,
+            "page.rename failed"
+        );
+        brulion_rpc_result_free(&res);
+
+        PCHECK(
+            brulion_gtk_controller_page_read(&ctrl, "Indeks_Linków.md", &res) == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "Przemianowana_Żółć") != NULL,
+            "page.rename did not rewrite wikilink in Indeks_Linków.md"
+        );
+        brulion_rpc_result_free(&res);
+
+        /* Move into Archiwum folder */
+        PCHECK(
+            brulion_gtk_controller_rpc(
+                &ctrl,
+                "page.move",
+                "{\"pageId\":\"Projekty/Przemianowana_Żółć.md\",\"targetFolder\":\"Archiwum\"}",
+                &res
+            ) == BRULION_BLOOD_STATUS_OK,
+            "page.move to Archiwum failed"
+        );
+        brulion_rpc_result_free(&res);
+
+        PCHECK(
+            brulion_gtk_controller_page_read(&ctrl, "Archiwum/Przemianowana_Żółć.md", &res)
+                == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "ąćęłńóśźż") != NULL,
+            "moved note Archiwum/Przemianowana_Żółć.md missing Polish UTF-8 content"
+        );
+        brulion_rpc_result_free(&res);
+
+        /* Linked note must be protected against orphan cleanup.trash */
+        PCHECK(
+            brulion_gtk_controller_rpc(
+                &ctrl,
+                "cleanup.trash",
+                "{\"path\":\"Archiwum/Przemianowana_Żółć.md\"}",
+                &res
+            ) == BRULION_BLOOD_STATUS_RPC_ERROR,
+            "cleanup.trash must refuse a note that still has incoming wikilinks"
+        );
+        brulion_rpc_result_free(&res);
+
+        /* Trash and restore an unlinked Polish orphan note */
+        PCHECK(
+            brulion_gtk_controller_page_create(
+                &ctrl,
+                "Archiwum/Do_Kosza_Żółć.md",
+                "# Do kosza\nPrzywracana treść: zażółć gęślą jaźń\n",
+                &res
+            ) == BRULION_BLOOD_STATUS_OK,
+            "page.create Archiwum/Do_Kosza_Żółć.md failed"
+        );
+        brulion_rpc_result_free(&res);
+
+        PCHECK(
+            brulion_gtk_controller_rpc(
+                &ctrl,
+                "cleanup.trash",
+                "{\"path\":\"Archiwum/Do_Kosza_Żółć.md\"}",
+                &res
+            ) == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL,
+            "cleanup.trash on unlinked orphan note failed"
+        );
+        char trash_entry_id[128];
+        trash_entry_id[0] = '\0';
+        (void)brulion_gtk_json_extract_string(res.json, "entry_id", trash_entry_id, sizeof(trash_entry_id));
+        if (trash_entry_id[0] == '\0') {
+            (void)brulion_gtk_json_extract_string(res.json, "entryId", trash_entry_id, sizeof(trash_entry_id));
+        }
+        brulion_rpc_result_free(&res);
+        PCHECK(trash_entry_id[0] != '\0', "cleanup.trash did not return entry_id");
+
+        PCHECK(
+            brulion_gtk_controller_rpc(&ctrl, "trash.list", "{}", &res) == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, trash_entry_id) != NULL,
+            "trash.list missing trashed note entry"
+        );
+        brulion_rpc_result_free(&res);
+
+        char restore_params[256];
+        (void)snprintf(restore_params, sizeof(restore_params), "{\"entryId\":\"%s\"}", trash_entry_id);
+        PCHECK(
+            brulion_gtk_controller_rpc(&ctrl, "trash.restore", restore_params, &res)
+                == BRULION_BLOOD_STATUS_OK,
+            "trash.restore failed"
+        );
+        brulion_rpc_result_free(&res);
+
+        /* Reopen from disk to prove rename + move + restore persisted */
+        PCHECK(brulion_gtk_controller_close(&ctrl) == BRULION_BLOOD_STATUS_OK, "close before rename/restore reopen failed");
+        PCHECK(brulion_gtk_controller_open_disk(&ctrl, cfg_dir, data_dir) == BRULION_BLOOD_STATUS_OK, "open_disk #3 failed");
+        PCHECK(brulion_gtk_controller_vault_open(&ctrl, vault_dir, &res) == BRULION_BLOOD_STATUS_OK, "vault.open #3 failed");
+        brulion_rpc_result_free(&res);
+
+        PCHECK(
+            brulion_gtk_controller_page_read(&ctrl, "Archiwum/Przemianowana_Żółć.md", &res)
+                == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "Treść źródłowa: ąćęłńóśźż") != NULL,
+            "renamed+moved note did not survive disk close & reopen"
+        );
+        brulion_rpc_result_free(&res);
+        PCHECK(
+            brulion_gtk_controller_page_read(&ctrl, "Archiwum/Do_Kosza_Żółć.md", &res)
+                == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "Przywracana treść: zażółć gęślą jaźń") != NULL,
+            "restored orphan note did not survive disk close & reopen"
+        );
+        brulion_rpc_result_free(&res);
+        PCHECK(
+            brulion_gtk_controller_page_read(&ctrl, "Indeks_Linków.md", &res) == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "Przemianowana_Żółć") != NULL,
+            "rewritten wikilink did not survive disk close & reopen"
+        );
+        brulion_rpc_result_free(&res);
+    }
+
+    /* 2c. Desktop parity: tasks filtering, calendar dated events, templates, backup restore & local sync */
+    {
+        PCHECK(
+            brulion_gtk_controller_page_create(
+                &ctrl,
+                "Plan_Zadań.md",
+                "# Plan\n- [ ] Otwarte zadanie żółć 📅 2026-12-29\n- [x] Zakończone zadanie łódź\n",
+                &res
+            ) == BRULION_BLOOD_STATUS_OK,
+            "page.create Plan_Zadań.md failed"
+        );
+        brulion_rpc_result_free(&res);
+
+        /* tasks.list includeDone:false must exclude completed task, includeDone:true includes both */
+        PCHECK(
+            brulion_gtk_controller_rpc(&ctrl, "tasks.list", "{\"includeDone\":false}", &res)
+                == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "Otwarte zadanie żółć") != NULL
+                && strstr(res.json, "Zakończone zadanie łódź") == NULL,
+            "tasks.list includeDone:false filtering mismatch"
+        );
+        brulion_rpc_result_free(&res);
+        PCHECK(
+            brulion_gtk_controller_rpc(&ctrl, "tasks.list", "{\"includeDone\":true}", &res)
+                == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "Otwarte zadanie żółć") != NULL
+                && strstr(res.json, "Zakończone zadanie łódź") != NULL,
+            "tasks.list includeDone:true must include both open and completed tasks"
+        );
+        brulion_rpc_result_free(&res);
+
+        /* Calendar range must include the dated Polish task */
+        PCHECK(
+            brulion_gtk_controller_rpc(
+                &ctrl,
+                "calendar.range",
+                "{\"start\":\"2026-12-01\",\"end\":\"2026-12-31\"}",
+                &res
+            ) == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "2026-12-29") != NULL,
+            "calendar.range missing 2026-12-29 dated Polish event"
+        );
+        brulion_rpc_result_free(&res);
+
+        /* Templates: saveFromPage -> list -> createPage -> insert */
+        PCHECK(
+            brulion_gtk_controller_page_create(
+                &ctrl,
+                "Wzór_Notatki.md",
+                "# {{title}}\nSzablon polski: ąćęłńóśźż\n",
+                &res
+            ) == BRULION_BLOOD_STATUS_OK,
+            "page.create Wzór_Notatki.md failed"
+        );
+        brulion_rpc_result_free(&res);
+        PCHECK(
+            brulion_gtk_controller_rpc(
+                &ctrl,
+                "templates.saveFromPage",
+                "{\"sourcePath\":\"Wzór_Notatki.md\",\"templateName\":\"Spotkanie_Żółć\"}",
+                &res
+            ) == BRULION_BLOOD_STATUS_OK,
+            "templates.saveFromPage failed"
+        );
+        brulion_rpc_result_free(&res);
+        PCHECK(
+            brulion_gtk_controller_rpc(&ctrl, "templates.list", "{}", &res) == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "Spotkanie_Żółć") != NULL,
+            "templates.list missing saved Polish template"
+        );
+        brulion_rpc_result_free(&res);
+        PCHECK(
+            brulion_gtk_controller_rpc(
+                &ctrl,
+                "templates.createPage",
+                "{\"templatePath\":\"Templates/Spotkanie_Żółć.md\",\"targetPath\":\"Notatka_Z_Szablonu.md\",\"title\":\"Narada Łódź\"}",
+                &res
+            ) == BRULION_BLOOD_STATUS_OK,
+            "templates.createPage failed"
+        );
+        brulion_rpc_result_free(&res);
+        PCHECK(
+            brulion_gtk_controller_page_read(&ctrl, "Notatka_Z_Szablonu.md", &res)
+                == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "Narada Łódź") != NULL
+                && strstr(res.json, "ąćęłńóśźż") != NULL,
+            "templates.createPage did not expand Polish title/body"
+        );
+        brulion_rpc_result_free(&res);
+        PCHECK(
+            brulion_gtk_controller_rpc(
+                &ctrl,
+                "templates.insert",
+                "{\"templatePath\":\"Templates/Spotkanie_Żółć.md\",\"title\":\"Wstawka\"}",
+                &res
+            ) == BRULION_BLOOD_STATUS_OK
+                && res.json != NULL
+                && strstr(res.json, "Wstawka") != NULL,
+            "templates.insert failed"
+        );
+        brulion_rpc_result_free(&res);
+
+        /* Backup restore round-trip */
+        if (backup_id[0] != '\0') {
+            PCHECK(
+                brulion_gtk_controller_page_write(&ctrl, "Dziennik.md", "# OVERWRITTEN_BEFORE_RESTORE\n", &res)
+                    == BRULION_BLOOD_STATUS_OK,
+                "page.write before backups.restore failed"
+            );
+            brulion_rpc_result_free(&res);
+            char brestore[256];
+            (void)snprintf(brestore, sizeof(brestore), "{\"backupId\":\"%s\"}", backup_id);
+            PCHECK(
+                brulion_gtk_controller_rpc(&ctrl, "backups.restore", brestore, &res)
+                    == BRULION_BLOOD_STATUS_OK,
+                "backups.restore failed"
+            );
+            brulion_rpc_result_free(&res);
+            PCHECK(
+                brulion_gtk_controller_page_read(&ctrl, "Dziennik.md", &res) == BRULION_BLOOD_STATUS_OK
+                    && res.json != NULL
+                    && strstr(res.json, "OVERWRITTEN_BEFORE_RESTORE") == NULL
+                    && strstr(res.json, "# Dziennik") != NULL,
+                "backups.restore did not restore original Dziennik.md content"
+            );
+            brulion_rpc_result_free(&res);
+        }
+
+        /* Local folder sync round-trip */
+        char sync_dir[512];
+        (void)snprintf(sync_dir, sizeof(sync_dir), "%s/sync-remote", base_dir);
+        PCHECK(mkdir_p_single(sync_dir), "mkdir sync_dir failed");
+        char *esc_sync = brulion_gtk_json_escape(sync_dir);
+        PCHECK(esc_sync != NULL, "json_escape sync_dir failed");
+        char sync_params[700];
+        (void)snprintf(
+            sync_params,
+            sizeof(sync_params),
+            "{\"backend\":\"local\",\"target\":\"%s\",\"enabled\":true}",
+            esc_sync
+        );
+        free(esc_sync);
+        PCHECK(
+            brulion_gtk_controller_rpc(&ctrl, "sync.status", sync_params, &res)
+                == BRULION_BLOOD_STATUS_OK && res.json != NULL,
+            "sync.status local folder failed"
+        );
+        brulion_rpc_result_free(&res);
+        PCHECK(
+            brulion_gtk_controller_rpc(&ctrl, "sync.trigger", sync_params, &res)
+                == BRULION_BLOOD_STATUS_OK && res.json != NULL,
+            "sync.trigger local folder failed"
+        );
+        brulion_rpc_result_free(&res);
+    }
 
     /* 3. Vim mode with Polish UTF-8 */
     PCHECK(
@@ -929,9 +1249,16 @@ static void on_parity_activate(GtkApplication *gtk_app, gpointer user_data) {
     PCHECK(check_a11y_label(app->rail_buttons[0], "Dziennik"), "journal rail button PL AT-SPI label mismatch");
     PCHECK(brulion_shell_apply_locale(app, "en"), "switch locale back to en failed");
 
-    /* Polish UTF-8 GtkTextBuffer insertion & dirty-flag propagation */
+    /* Polish UTF-8 GtkTextBuffer insertion & dirty-flag propagation + dirty-buffer page-switch protection */
     PCHECK(brulion_shell_navigate(app, "page"), "navigate to page editor failed");
     PCHECK(app->editor_buffer != NULL, "editor_buffer must be initialized");
+    brulion_shell_new_note(app, "DirtyAlpha.md", "# DirtyAlpha\nPoczątek\n");
+    pump_events();
+    brulion_shell_new_note(app, "CleanBeta.md", "# CleanBeta\nInna notatka\n");
+    pump_events();
+    PCHECK(brulion_shell_open_page(app, "DirtyAlpha.md"), "open DirtyAlpha.md failed");
+    pump_events();
+
     const char *pl_insert = "Zażółć gęślą jaźń — ĄĆĘŁŃÓŚŹŻ\n";
     GtkTextIter ins_iter;
     gtk_text_buffer_get_start_iter(app->editor_buffer, &ins_iter);
@@ -946,6 +1273,79 @@ static void on_parity_activate(GtkApplication *gtk_app, gpointer user_data) {
     g_free(buf_text);
     PCHECK(pl_ok, "Polish UTF-8 GtkTextBuffer insertion round-trip failed");
     PCHECK(app->editor_dirty, "GtkTextBuffer insertion must mark editor_dirty");
+
+    /* Dirty-buffer protection during tasks.add: unsaved editor edits must stay intact */
+    gtk_editable_set_text(GTK_EDITABLE(app->task_add_entry), "Nowe zadanie bez utraty bufora");
+    g_signal_emit_by_name(app->task_add_entry, "activate");
+    pump_events();
+    gtk_text_buffer_get_bounds(app->editor_buffer, &rd_start, &rd_end);
+    char *after_task_add = gtk_text_buffer_get_text(app->editor_buffer, &rd_start, &rd_end, FALSE);
+    PCHECK(
+        after_task_add != NULL
+            && strncmp(after_task_add, pl_insert, strlen(pl_insert)) == 0
+            && app->editor_dirty,
+        "tasks.add MUST NOT discard unsaved editor edits"
+    );
+    g_free(after_task_add);
+
+    /* Dirty-buffer protection when switching pages: switching to CleanBeta.md must flush DirtyAlpha.md */
+    PCHECK(brulion_shell_open_page(app, "CleanBeta.md"), "switching from dirty page to CleanBeta.md failed");
+    pump_events();
+    PCHECK(strcmp(app->ctrl.active_page_id, "CleanBeta.md") == 0, "active page must now be CleanBeta.md");
+    {
+        BrulionRpcResult check_dirty;
+        PCHECK(
+            brulion_gtk_controller_page_read(&app->ctrl, "DirtyAlpha.md", &check_dirty)
+                == BRULION_BLOOD_STATUS_OK
+                && check_dirty.json != NULL
+                && strstr(check_dirty.json, "Zażółć gęślą jaźń") != NULL,
+            "switching pages MUST NOT discard unsaved edits in DirtyAlpha.md"
+        );
+        brulion_rpc_result_free(&check_dirty);
+        /* Restore CleanBeta.md as active page after raw page_read */
+        PCHECK(brulion_shell_open_page(app, "CleanBeta.md"), "re-open CleanBeta.md failed");
+    }
+
+    /* Keyboard shortcuts via GAction + Escape dismissal across ALL 6 aux dialogs */
+    g_action_group_activate_action(G_ACTION_GROUP(gtk_app), "command-palette", NULL);
+    pump_events();
+    PCHECK(app->active_palette_dialog != NULL, "app.command-palette action did not open palette");
+    gtk_window_destroy(app->active_palette_dialog);
+    app->active_palette_dialog = NULL;
+    pump_events();
+
+    g_action_group_activate_action(G_ACTION_GROUP(gtk_app), "search", NULL);
+    pump_events();
+    PCHECK(strcmp(app->ctrl.active_destination, "search") == 0, "app.search action did not navigate to search");
+
+    {
+        size_t acount = 0u;
+        const BrulionAuxViewSpec *aspecs = brulion_gtk_aux_views(&acount);
+        for (size_t i = 0u; i < acount; ++i) {
+            brulion_shell_open_aux_view(app, aspecs[i].id);
+            pump_events();
+            PCHECK(app->active_aux_dialog != NULL, "aux dialog failed to open for Esc test");
+            GtkEventControllerKey *kctrl = NULL;
+            GListModel *ctrls = gtk_widget_observe_controllers(GTK_WIDGET(app->active_aux_dialog));
+            guint n_ctrls = g_list_model_get_n_items(ctrls);
+            for (guint ci = 0u; ci < n_ctrls; ++ci) {
+                GObject *obj = g_list_model_get_item(ctrls, ci);
+                if (GTK_IS_EVENT_CONTROLLER_KEY(obj)) {
+                    kctrl = GTK_EVENT_CONTROLLER_KEY(obj);
+                    g_object_unref(obj);
+                    break;
+                }
+                g_object_unref(obj);
+            }
+            g_object_unref(ctrls);
+            PCHECK(kctrl != NULL, "every aux dialog MUST install a GtkEventControllerKey for Esc dismissal");
+            gboolean handled = FALSE;
+            g_signal_emit_by_name(kctrl, "key-pressed", (guint)GDK_KEY_Escape, 0u, (GdkModifierType)0, &handled);
+            pump_events();
+            PCHECK(handled && app->active_aux_dialog == NULL,
+                   "pressing Escape MUST dismiss every auxiliary dialog cleanly");
+        }
+    }
 
     /* Desktop resize (1280×800) + DrawingBoard strokes + Cairo PNG snapshot */
     brulion_shell_open_aux_view(app, "DrawingBoard");
@@ -962,10 +1362,15 @@ static void on_parity_activate(GtkApplication *gtk_app, gpointer user_data) {
         "desktop 1280x800 Cairo PNG snapshot failed magic/size check"
     );
 
-    /* Theme switch to Papier 2 + Phone-width resize (412×915) + Cairo PNG snapshot */
+    /* Theme switch to Papier 2 + Phone-width resize (412×915) + live EN/PL/DE a11y + Cairo PNG snapshot */
     brulion_shell_apply_theme(app, false);
     gtk_window_set_default_size(GTK_WINDOW(app->window), 412, 915);
     pump_events();
+    PCHECK(brulion_shell_apply_locale(app, "de"), "phone-width switch locale to de failed");
+    PCHECK(check_a11y_label(app->rail_buttons[0], "Tagebuch"), "phone-width DE journal label mismatch");
+    PCHECK(brulion_shell_apply_locale(app, "pl"), "phone-width switch locale to pl failed");
+    PCHECK(check_a11y_label(app->rail_buttons[0], "Dziennik"), "phone-width PL journal label mismatch");
+    PCHECK(brulion_shell_apply_locale(app, "en"), "phone-width switch locale back to en failed");
     PCHECK(brulion_shell_navigate(app, "journal"), "phone-width navigate journal failed");
     pump_events();
     PCHECK(brulion_shell_navigate(app, "tasks"), "phone-width navigate tasks failed");
