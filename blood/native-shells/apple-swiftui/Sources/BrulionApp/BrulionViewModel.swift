@@ -28,6 +28,7 @@ public final class BrulionViewModel: ObservableObject {
     @Published public var activePageId: String = "Welcome.md"
     @Published public var editorContent: String = ""
     @Published public var isDirty: Bool = false
+    @Published public private(set) var isImeComposing: Bool = false
     @Published public var journalDate: String = "2026-12-27"
     @Published public var newTaskText: String = ""
     @Published public var searchQuery: String = ""
@@ -86,9 +87,12 @@ public final class BrulionViewModel: ObservableObject {
     @Published public var persistenceRev: UInt64 = 0
     @Published public var lastHostBoundaryOutcome: BrulionBoundaryOutcome?
     @Published public var statusMessage: String = "Initializing..."
+    @Published public private(set) var lastVoiceOverAnnouncement: String = ""
+    @Published public private(set) var destinationBeforeAuxiliary: DestinationKind?
     @Published public var localizedNavTitles: [DestinationKind: String] = [:]
     @Published public var polishPluralSample: String = ""
 
+    public let voiceOverAnnouncer = BrulionVoiceOverAnnouncer()
     private var bridge: BrulionFFIBridge?
     private var hybridRouter: BrulionHybridRouter?
 
@@ -225,15 +229,41 @@ public final class BrulionViewModel: ObservableObject {
 
     // MARK: - Navigation & Views
 
+    public func a11y(_ key: BrulionA11yString) -> String {
+        key.localized(for: locale)
+    }
+
+    @discardableResult
+    public func announceVoiceOver(
+        _ message: String,
+        highPriority: Bool = false,
+        secretCandidates: [String] = []
+    ) -> String {
+        let emitted = voiceOverAnnouncer.announce(
+            message,
+            highPriority: highPriority,
+            secretCandidates: secretCandidates
+        )
+        if !emitted.isEmpty {
+            lastVoiceOverAnnouncement = emitted
+        }
+        return emitted
+    }
+
     public func label(for destination: DestinationKind) -> String {
         localizedNavTitles[destination] ?? destination.defaultTitle
     }
 
     public func navigate(to destination: DestinationKind, pagePath: String? = nil) {
-        selectedDestination = destination
-        if let pagePath, !pagePath.isEmpty {
+        if let pagePath, !pagePath.isEmpty, pagePath != activePageId {
+            guard flushDirtyEditsIfNeeded() else {
+                return
+            }
             activePageId = pagePath
+            isImeComposing = false
         }
+
+        selectedDestination = destination
         if let bridge {
             var json = "{\"action\":\"navigate\",\"destination\":\"\(destination.rawValue)\""
             if let pagePath, !pagePath.isEmpty {
@@ -248,6 +278,9 @@ public final class BrulionViewModel: ObservableObject {
     }
 
     public func openAuxiliary(_ view: AuxiliaryViewKind) {
+        if activeAuxiliaryView == nil {
+            destinationBeforeAuxiliary = selectedDestination
+        }
         activeAuxiliaryView = view
         switch view {
         case .backupsView:
@@ -266,7 +299,36 @@ public final class BrulionViewModel: ObservableObject {
     }
 
     public func closeAuxiliary() {
+        let wasOpen = activeAuxiliaryView != nil
         activeAuxiliaryView = nil
+        if let previous = destinationBeforeAuxiliary {
+            selectedDestination = previous
+            destinationBeforeAuxiliary = nil
+        }
+        if wasOpen {
+            announceVoiceOver(a11y(.announceOverlayClosed))
+        }
+    }
+
+    /// Dismisses the topmost modal overlay (Quit confirmation -> Command Palette -> Auxiliary dialog)
+    /// when Escape (`.onExitCommand` / `.cancelAction`) is pressed, restoring previous navigation state.
+    @discardableResult
+    public func dismissActiveOverlay() -> Bool {
+        if showQuitConfirmation {
+            showQuitConfirmation = false
+            announceVoiceOver(a11y(.announceOverlayClosed))
+            return true
+        }
+        if showCommandPalette {
+            closeCommandPalette()
+            announceVoiceOver(a11y(.announceOverlayClosed))
+            return true
+        }
+        if activeAuxiliaryView != nil {
+            closeAuxiliary()
+            return true
+        }
+        return false
     }
 
     public func selectSettingsSection(_ section: SettingsSectionId) {
@@ -308,10 +370,7 @@ public final class BrulionViewModel: ObservableObject {
         guard let bridge else { return }
         switch destination {
         case .page:
-            let esc = BrulionFFIBridge.jsonEscape(activePageId)
-            if let text = try? bridge.rpc(method: "page.read", paramsJson: "{\"pageId\":\"\(esc)\"}") {
-                editorContent = text
-            }
+            _ = reloadActivePageIfClean()
         case .journal:
             openTodayJournal(date: journalDate)
         case .calendar:
@@ -390,7 +449,18 @@ public final class BrulionViewModel: ObservableObject {
         }
     }
 
-    // MARK: - Core Note & Domain RPCs
+    // MARK: - Core Note & Domain RPCs (with Polish IME & Dirty-Buffer Protection)
+
+    /// Marks active IME dead-key / marked-text composition so background refreshes never
+    /// overwrite in-progress Polish diacritic input.
+    public func beginImeComposition() {
+        isImeComposing = true
+    }
+
+    /// Ends active IME composition after committed text reaches the editor buffer.
+    public func endImeComposition() {
+        isImeComposing = false
+    }
 
     public func markEditorDirty() {
         guard !isDirty else { return }
@@ -398,9 +468,53 @@ public final class BrulionViewModel: ObservableObject {
         holdWindow(windowId: "main", reason: "unsaved", dirtyPath: activePageId)
     }
 
+    /// Reloads `activePageId` from the backend ONLY when the editor has no unsaved edits
+    /// and no active IME dead-key / marked-text composition. Never overwrites dirty text.
+    @discardableResult
+    public func reloadActivePageIfClean() -> Bool {
+        guard !isDirty, !isImeComposing, let bridge else {
+            return false
+        }
+        let esc = BrulionFFIBridge.jsonEscape(activePageId)
+        guard let reply = try? bridge.rpc(method: "page.read", paramsJson: "{\"pageId\":\"\(esc)\"}") else {
+            return false
+        }
+        if let detail = Self.extractPageDetail(from: reply) {
+            editorContent = detail.content
+        } else {
+            editorContent = reply
+        }
+        return true
+    }
+
+    /// Persists active unsaved edits to `activePageId` before switching pages or creating a note.
+    /// Returns `false` if saving fails so the caller never silently discards dirty edits.
+    @discardableResult
+    public func flushDirtyEditsIfNeeded() -> Bool {
+        guard isDirty else { return true }
+        guard let bridge else { return false }
+        do {
+            _ = try bridge.rpc(
+                method: "page.write",
+                paramsJson: encodePageWrite(pageId: activePageId, content: editorContent)
+            )
+            isDirty = false
+            releaseWindow(windowId: "main")
+            return true
+        } catch {
+            statusMessage = "Save error: \(error.localizedDescription)"
+            announceVoiceOver(statusMessage, highPriority: true)
+            return false
+        }
+    }
+
     public func createNewNote(title: String? = nil, content: String? = nil) {
         guard let bridge else {
             statusMessage = "Cannot create note: no active session"
+            announceVoiceOver(statusMessage, highPriority: true)
+            return
+        }
+        guard flushDirtyEditsIfNeeded() else {
             return
         }
         let rawTitle = (title ?? newNoteTitle).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -412,17 +526,20 @@ public final class BrulionViewModel: ObservableObject {
             editorContent = body
             newNoteTitle = ""
             isDirty = false
+            isImeComposing = false
             selectedDestination = .page
             refreshMetadata()
             statusMessage = "Created \(noteName)"
         } catch {
             statusMessage = "Create error: \(error.localizedDescription)"
+            announceVoiceOver(statusMessage, highPriority: true)
         }
     }
 
     public func saveActiveNote() {
         guard let bridge else {
             statusMessage = "Cannot save: no active session"
+            announceVoiceOver(statusMessage, highPriority: true)
             return
         }
         do {
@@ -434,14 +551,19 @@ public final class BrulionViewModel: ObservableObject {
             releaseWindow(windowId: "main")
             refreshMetadata()
             statusMessage = "Saved \(activePageId)"
+            announceVoiceOver("\(a11y(.announceNoteSaved)) \(activePageId)")
         } catch {
             statusMessage = "Save error: \(error.localizedDescription)"
+            announceVoiceOver(statusMessage, highPriority: true)
         }
     }
 
     public func openTodayJournal(date: String? = nil) {
         guard let bridge else { return }
         let target = date ?? journalDate
+        guard flushDirtyEditsIfNeeded() else {
+            return
+        }
         journalDate = target
         selectedDestination = .journal
         do {
@@ -449,11 +571,21 @@ public final class BrulionViewModel: ObservableObject {
                 method: "journal.dayPage",
                 paramsJson: "{\"date\":\"\(BrulionFFIBridge.jsonEscape(target))\"}"
             )
-            editorContent = reply
+            if let detail = Self.extractPageDetail(from: reply) {
+                if let resolvedPath = detail.path, !resolvedPath.isEmpty {
+                    activePageId = resolvedPath
+                }
+                editorContent = detail.content
+            } else {
+                editorContent = reply
+            }
+            isDirty = false
+            isImeComposing = false
             refreshMetadata()
             statusMessage = "Journal \(target)"
         } catch {
             statusMessage = "Journal error: \(error.localizedDescription)"
+            announceVoiceOver(statusMessage, highPriority: true)
         }
     }
 
@@ -468,22 +600,48 @@ public final class BrulionViewModel: ObservableObject {
             statusMessage = "Search updated"
         } catch {
             statusMessage = "Search error: \(error.localizedDescription)"
+            announceVoiceOver(statusMessage, highPriority: true)
         }
     }
 
-    public func addTask() {
+    public func addTask(pageId: String? = nil) {
         guard let bridge else { return }
         let text = newTaskText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+
+        // If `tasks.add` targets the currently edited page (or the active journal page),
+        // flush unsaved edits first so the task appends to the latest text without data loss.
+        // If another note is dirty in the editor, keep its unsaved buffer untouched.
+        let targetsActivePage: Bool
+        if let pageId, !pageId.isEmpty {
+            targetsActivePage = (pageId == activePageId)
+        } else {
+            targetsActivePage = activePageId.lowercased().hasPrefix("journals/")
+        }
+        if targetsActivePage && isDirty {
+            guard flushDirtyEditsIfNeeded() else { return }
+        }
+
         let esc = BrulionFFIBridge.jsonEscape(text)
+        let params: String
+        if let pageId, !pageId.isEmpty {
+            params = "{\"text\":\"\(esc)\",\"pageId\":\"\(BrulionFFIBridge.jsonEscape(pageId))\"}"
+        } else {
+            params = "{\"text\":\"\(esc)\"}"
+        }
+
         do {
-            _ = try bridge.rpc(method: "tasks.add", paramsJson: "{\"text\":\"\(esc)\"}")
+            _ = try bridge.rpc(method: "tasks.add", paramsJson: params)
             newTaskText = ""
+            if targetsActivePage {
+                _ = reloadActivePageIfClean()
+            }
             loadDestinationData(.tasks)
             refreshMetadata()
             statusMessage = "Task added"
         } catch {
             statusMessage = "Task add error: \(error.localizedDescription)"
+            announceVoiceOver(statusMessage, highPriority: true)
         }
     }
 
@@ -1019,16 +1177,88 @@ public final class BrulionViewModel: ObservableObject {
 
     public func lockApp() {
         guard let bridge else { return }
+        if isRustCryptoAttached {
+            _ = callRpcOutcome(method: "lock.lock", paramsJson: "{}")
+        }
         _ = try? bridge.uiActionRaw(actionJson: "{\"action\":\"lock_app\"}")
         refreshUiState()
-        statusMessage = "App locked — reminders redacted"
+        statusMessage = a11y(.announceAppLocked)
+        announceVoiceOver(a11y(.announceAppLocked), highPriority: true)
     }
 
     public func unlockApp() {
         guard let bridge else { return }
         _ = try? bridge.uiActionRaw(actionJson: "{\"action\":\"unlock_app\"}")
         refreshUiState()
-        statusMessage = "App unlocked"
+        statusMessage = a11y(.announceAppUnlocked)
+        announceVoiceOver(a11y(.announceAppUnlocked), highPriority: true)
+    }
+
+    /// Configures App Lock PIN through audited Rust FFI (`lock.configure`), failing closed
+    /// with `delegate_rust_ffi` when Rust FFI is unattached and NEVER announcing the PIN.
+    @discardableResult
+    public func configureAppLock(pin: String) -> BrulionBoundaryOutcome {
+        let escPin = BrulionFFIBridge.jsonEscape(pin)
+        let outcome = callRpcOutcome(
+            method: "lock.configure",
+            paramsJson: "{\"enabled\":true,\"method\":\"pin\",\"pin\":\"\(escPin)\",\"idleMinutes\":0}"
+        )
+        if outcome.isSuccess {
+            statusMessage = a11y(.bannerCryptoVerified)
+            announceVoiceOver(a11y(.bannerCryptoVerified), highPriority: true, secretCandidates: [pin])
+        } else {
+            statusMessage = a11y(.bannerBoundaryDelegateRust)
+            announceVoiceOver(a11y(.bannerBoundaryDelegateRust), highPriority: true, secretCandidates: [pin])
+        }
+        return outcome
+    }
+
+    /// Unlocks App Lock with a PIN through audited Rust FFI (`lock.unlock`), NEVER announcing
+    /// or logging the PIN text to VoiceOver or status bars.
+    @discardableResult
+    public func unlockAppWithPin(_ pin: String) -> BrulionBoundaryOutcome {
+        let escPin = BrulionFFIBridge.jsonEscape(pin)
+        let outcome = callRpcOutcome(
+            method: "lock.unlock",
+            paramsJson: "{\"pin\":\"\(escPin)\"}"
+        )
+        if case .succeeded(let json) = outcome, json.contains("\"unlocked\":true") {
+            if let bridge {
+                _ = try? bridge.uiActionRaw(actionJson: "{\"action\":\"unlock_app\"}")
+                refreshUiState()
+            } else {
+                appLocked = false
+            }
+            statusMessage = a11y(.announceAppUnlocked)
+            announceVoiceOver(a11y(.announceAppUnlocked), highPriority: true, secretCandidates: [pin])
+        } else {
+            let msg = outcome.summaryLabel == "delegate_rust_ffi"
+                ? a11y(.bannerBoundaryDelegateRust)
+                : a11y(.bannerCryptoLocked)
+            statusMessage = msg
+            announceVoiceOver(msg, highPriority: true, secretCandidates: [pin])
+        }
+        return outcome
+    }
+
+    /// Encrypts the active note via audited Rust FFI (`encryption.encryptNote`), failing closed
+    /// without Rust FFI and NEVER leaking the passphrase to VoiceOver announcements.
+    @discardableResult
+    public func encryptActiveNote(password: String) -> BrulionBoundaryOutcome {
+        let escId = BrulionFFIBridge.jsonEscape(activePageId)
+        let escPw = BrulionFFIBridge.jsonEscape(password)
+        let outcome = callRpcOutcome(
+            method: "encryption.encryptNote",
+            paramsJson: "{\"pageId\":\"\(escId)\",\"password\":\"\(escPw)\"}"
+        )
+        if outcome.isSuccess {
+            statusMessage = a11y(.bannerCryptoVerified)
+            announceVoiceOver(a11y(.bannerCryptoVerified), highPriority: true, secretCandidates: [password])
+        } else {
+            statusMessage = a11y(.bannerBoundaryDelegateRust)
+            announceVoiceOver(a11y(.bannerBoundaryDelegateRust), highPriority: true, secretCandidates: [password])
+        }
+        return outcome
     }
 
     public func setFocusMode(_ enabled: Bool) {
@@ -1058,11 +1288,15 @@ public final class BrulionViewModel: ObservableObject {
 
     public func setTheme(isDark: Bool) {
         isDarkMode = isDark
-        guard let bridge else { return }
-        let mode = isDark ? "dark" : "light"
-        let surface = isDark ? "nocny2" : "papier2"
-        _ = try? bridge.uiActionRaw(actionJson: "{\"action\":\"set_theme\",\"mode\":\"\(mode)\",\"surface\":\"\(surface)\"}")
-        refreshUiState()
+        if let bridge {
+            let mode = isDark ? "dark" : "light"
+            let surface = isDark ? "nocny2" : "papier2"
+            _ = try? bridge.uiActionRaw(actionJson: "{\"action\":\"set_theme\",\"mode\":\"\(mode)\",\"surface\":\"\(surface)\"}")
+            refreshUiState()
+        }
+        let msg = isDark ? a11y(.announceThemeDark) : a11y(.announceThemeLight)
+        statusMessage = msg
+        announceVoiceOver(msg)
     }
 
     public func setLocale(_ newLocale: BrulionLocale) {
@@ -1073,6 +1307,7 @@ public final class BrulionViewModel: ObservableObject {
         }
         refreshTranslations()
         statusMessage = "Language: \(newLocale.nativeLabel)"
+        announceVoiceOver(a11y(.announceLocaleChanged))
     }
 
     public func translate(key: String, count: UInt64? = nil) -> String {
@@ -1149,6 +1384,17 @@ public final class BrulionViewModel: ObservableObject {
     }
 
     // MARK: - Helpers
+
+    private static func extractPageDetail(from json: String) -> (path: String?, content: String)? {
+        guard let data = json.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let content = obj["content"] as? String
+        else {
+            return nil
+        }
+        let path = (obj["path"] as? String) ?? (obj["id"] as? String)
+        return (path: path, content: content)
+    }
 
     private func outcomeSummaryJson(_ outcome: BrulionBoundaryOutcome) -> String {
         switch outcome {

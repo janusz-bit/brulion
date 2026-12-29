@@ -53,26 +53,29 @@ struct BrulionRootView: View {
                     )
                 ) {
                     ForEach(DestinationGroup.allCases) { group in
-                        Section(group.title) {
+                        Section(group.localizedTitle(for: viewModel.locale)) {
                             ForEach(DestinationKind.destinations(in: group)) { dest in
                                 Label(viewModel.label(for: dest), systemImage: dest.systemImage)
                                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
                                     .tag(dest)
                                     .accessibilityLabel(viewModel.label(for: dest))
+                                    .accessibilityHint(viewModel.a11y(.hintOpenDestination))
+                                    .accessibilityAddTraits(viewModel.selectedDestination == dest ? [.isSelected] : [])
                                     .accessibilityIdentifier(dest.accessibilityIdentifier)
                             }
                         }
                     }
-                    Section("Tools") {
+                    Section(viewModel.a11y(.navToolsSection)) {
                         ForEach(AuxiliaryViewKind.allCases) { aux in
                             Button {
                                 viewModel.openAuxiliary(aux)
                             } label: {
-                                Label(aux.title, systemImage: aux.systemImage)
+                                Label(aux.localizedTitle(for: viewModel.locale), systemImage: aux.systemImage)
                                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(aux.title)
+                            .accessibilityLabel(aux.localizedTitle(for: viewModel.locale))
+                            .accessibilityHint(viewModel.a11y(.hintOpenAuxiliary))
                             .accessibilityIdentifier(aux.accessibilityIdentifier)
                         }
                     }
@@ -89,7 +92,8 @@ struct BrulionRootView: View {
                                 viewModel.navigate(to: .search)
                                 viewModel.runSearch()
                             }
-                            .accessibilityLabel("Sidebar quick search")
+                            .accessibilityLabel(viewModel.a11y(.sidebarQuickSearch))
+                            .accessibilityHint(viewModel.a11y(.hintSubmitSearch))
                             .accessibilityIdentifier("sidebar.searchField")
                         ScrollView {
                             Text(viewModel.treeJson)
@@ -98,6 +102,7 @@ struct BrulionRootView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .textSelection(.enabled)
                         }
+                        .accessibilityLabel(viewModel.a11y(.sidebarVaultTree))
                         .accessibilityIdentifier("sidebar.treeJson")
                     }
                     .padding(12)
@@ -129,23 +134,25 @@ struct BrulionRootView: View {
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
-                            Section("All Destinations") {
+                            Section(viewModel.a11y(.navAllDestinationsSection)) {
                                 ForEach(DestinationKind.allCases) { dest in
                                     Button {
                                         viewModel.navigate(to: dest)
                                     } label: {
                                         Label(viewModel.label(for: dest), systemImage: dest.systemImage)
                                     }
+                                    .accessibilityLabel(viewModel.label(for: dest))
                                     .accessibilityIdentifier("mobile.menu.\(dest.rawValue)")
                                 }
                             }
-                            Section("Auxiliary") {
+                            Section(viewModel.a11y(.navAuxiliarySection)) {
                                 ForEach(AuxiliaryViewKind.allCases) { aux in
                                     Button {
                                         viewModel.openAuxiliary(aux)
                                     } label: {
-                                        Label(aux.title, systemImage: aux.systemImage)
+                                        Label(aux.localizedTitle(for: viewModel.locale), systemImage: aux.systemImage)
                                     }
+                                    .accessibilityLabel(aux.localizedTitle(for: viewModel.locale))
                                     .accessibilityIdentifier("mobile.aux.\(aux.rawValue)")
                                 }
                             }
@@ -153,7 +160,7 @@ struct BrulionRootView: View {
                             Image(systemName: "line.3.horizontal")
                                 .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
                         }
-                        .accessibilityLabel("Open navigation menu")
+                        .accessibilityLabel(viewModel.a11y(.navOpenMenu))
                         .accessibilityIdentifier("mobile.menuButton")
                     }
                 }
@@ -185,6 +192,7 @@ struct BrulionRootView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(viewModel.label(for: dest))
+                .accessibilityAddTraits(active ? [.isSelected] : [])
                 .accessibilityIdentifier("mobile.pill.\(dest.rawValue)")
             }
         }
@@ -195,6 +203,7 @@ struct BrulionRootView: View {
         .overlay(Capsule().stroke(viewModel.palette.border, lineWidth: 1))
         .padding(.horizontal, BrulionLayoutMetrics.bottomPillHorizontalMargin)
         .padding(.bottom, 6)
+        .accessibilityLabel(viewModel.a11y(.navBottomBar))
         .accessibilityIdentifier("mobile.bottomPill")
     }
     #endif
@@ -204,10 +213,15 @@ struct BrulionRootView: View {
             RustTcbLockBanner(
                 verified: viewModel.cryptoTcbVerified,
                 appLocked: viewModel.appLocked,
+                locale: viewModel.locale,
                 palette: viewModel.palette
             )
             if let outcome = viewModel.lastHostBoundaryOutcome {
-                HostBoundaryBanner(outcome: outcome, palette: viewModel.palette) {
+                HostBoundaryBanner(
+                    outcome: outcome,
+                    locale: viewModel.locale,
+                    palette: viewModel.palette
+                ) {
                     viewModel.lastHostBoundaryOutcome = nil
                 }
             }
@@ -222,7 +236,8 @@ struct BrulionRootView: View {
                     Label("Commands", systemImage: "command")
                 }
                 .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
-                .accessibilityLabel("Open command palette")
+                .accessibilityLabel(viewModel.a11y(.toolbarCommandPalette))
+                .accessibilityHint(viewModel.a11y(.hintOpenAuxiliary))
                 .accessibilityIdentifier("toolbar.commandPalette")
 
                 Button {
@@ -231,7 +246,9 @@ struct BrulionRootView: View {
                     Label("Save", systemImage: "square.and.arrow.down")
                 }
                 .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
-                .accessibilityLabel("Save active note")
+                .accessibilityLabel(viewModel.a11y(.toolbarSaveNote))
+                .accessibilityHint(viewModel.a11y(.hintSaveNote))
+                .accessibilityValue(viewModel.isDirty ? viewModel.a11y(.pageUnsavedValue) : viewModel.a11y(.pageSavedValue))
                 .accessibilityIdentifier("toolbar.save")
 
                 Button {
@@ -243,7 +260,9 @@ struct BrulionRootView: View {
                     )
                 }
                 .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
-                .accessibilityLabel("Toggle Nocny 2 and Papier 2 theme")
+                .accessibilityLabel(viewModel.a11y(.toolbarToggleTheme))
+                .accessibilityHint(viewModel.a11y(.hintToggleTheme))
+                .accessibilityValue(viewModel.palette.surfaceName)
                 .accessibilityIdentifier("toolbar.themeToggle")
 
                 Button {
@@ -252,7 +271,8 @@ struct BrulionRootView: View {
                     Label("Inspector", systemImage: "sidebar.right")
                 }
                 .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
-                .accessibilityLabel("Toggle inspector panel")
+                .accessibilityLabel(viewModel.a11y(.toolbarToggleInspector))
+                .accessibilityValue(viewModel.showInspector ? viewModel.a11y(.stateOn) : viewModel.a11y(.stateOff))
                 .accessibilityIdentifier("toolbar.inspectorToggle")
             }
         }
@@ -340,17 +360,22 @@ struct BrulionRootView: View {
         .padding(.horizontal, 12)
         .frame(height: BrulionLayoutMetrics.statusbarHeight)
         .background(viewModel.palette.bgRail)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(viewModel.a11y(.statusBarSummary))
+        .accessibilityValue("\(viewModel.label(for: viewModel.selectedDestination)), \(viewModel.palette.surfaceName), \(viewModel.statusMessage)")
         .accessibilityIdentifier("shell.statusBar")
     }
 
     private var inspectorPane: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Inspector")
+            Text(viewModel.a11y(.inspectorTitle))
                 .font(.headline)
                 .foregroundStyle(viewModel.palette.fg)
-            Text("UI State")
+                .accessibilityAddTraits(.isHeader)
+            Text(viewModel.a11y(.inspectorUiState))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(viewModel.palette.fgMuted)
+                .accessibilityAddTraits(.isHeader)
             ScrollView {
                 Text(viewModel.uiStateJson)
                     .font(.caption2.monospaced())
@@ -358,10 +383,13 @@ struct BrulionRootView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
+            .accessibilityLabel(viewModel.a11y(.inspectorUiState))
+            .accessibilityIdentifier("shell.inspector.uiState")
             Divider()
-            Text("Host Events")
+            Text(viewModel.a11y(.inspectorHostEvents))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(viewModel.palette.fgMuted)
+                .accessibilityAddTraits(.isHeader)
             ScrollView {
                 Text(viewModel.latestEventsJson)
                     .font(.caption2.monospaced())
@@ -369,23 +397,28 @@ struct BrulionRootView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
+            .accessibilityLabel(viewModel.a11y(.inspectorHostEvents))
+            .accessibilityIdentifier("shell.inspector.hostEvents")
         }
         .padding(12)
         .frame(width: BrulionLayoutMetrics.inspectorWidth)
         .background(viewModel.palette.bgPane)
+        .accessibilityLabel(viewModel.a11y(.inspectorTitle))
         .accessibilityIdentifier("shell.inspector")
     }
 
     private var commandPaletteSheet: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Quick Switcher & Commands")
+            Text(viewModel.a11y(.paletteTitle))
                 .font(.headline)
+                .accessibilityAddTraits(.isHeader)
             TextField("Type a destination or tool...", text: $viewModel.commandPaletteQuery)
                 .textFieldStyle(.roundedBorder)
-                .accessibilityLabel("Command palette filter")
+                .accessibilityLabel(viewModel.a11y(.paletteSearchField))
+                .accessibilityHint(viewModel.a11y(.hintDismissEscape))
                 .accessibilityIdentifier("palette.searchField")
             List {
-                Section("Destinations") {
+                Section(viewModel.a11y(.navAllDestinationsSection)) {
                     ForEach(filteredDestinations) { dest in
                         Button {
                             viewModel.closeCommandPalette()
@@ -393,17 +426,19 @@ struct BrulionRootView: View {
                         } label: {
                             Label(viewModel.label(for: dest), systemImage: dest.systemImage)
                         }
+                        .accessibilityLabel(viewModel.label(for: dest))
                         .accessibilityIdentifier("palette.dest.\(dest.rawValue)")
                     }
                 }
-                Section("Auxiliary Views") {
+                Section(viewModel.a11y(.navAuxiliarySection)) {
                     ForEach(filteredAuxiliaries) { aux in
                         Button {
                             viewModel.closeCommandPalette()
                             viewModel.openAuxiliary(aux)
                         } label: {
-                            Label(aux.title, systemImage: aux.systemImage)
+                            Label(aux.localizedTitle(for: viewModel.locale), systemImage: aux.systemImage)
                         }
+                        .accessibilityLabel(aux.localizedTitle(for: viewModel.locale))
                         .accessibilityIdentifier("palette.aux.\(aux.rawValue)")
                     }
                 }
@@ -412,18 +447,25 @@ struct BrulionRootView: View {
             HStack {
                 Spacer()
                 Button("Close") { viewModel.closeCommandPalette() }
+                    .keyboardShortcut(.cancelAction)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.paletteCloseButton))
+                    .accessibilityHint(viewModel.a11y(.hintDismissEscape))
+                    .accessibilityIdentifier("palette.closeButton")
             }
         }
         .padding(16)
         .frame(minWidth: 380, minHeight: 380)
+        .brulionEscapeDismiss { _ = viewModel.dismissActiveOverlay() }
+        .accessibilityLabel(viewModel.a11y(.paletteTitle))
         .accessibilityIdentifier("palette.sheet")
     }
 
     private var quitConfirmationSheet: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Unsaved Changes")
+            Text(viewModel.a11y(.quitTitle))
                 .font(.title3.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
             Text("The following drafts or window holds block closing:")
                 .font(.body)
                 .foregroundStyle(viewModel.palette.fgMuted)
@@ -438,8 +480,11 @@ struct BrulionRootView: View {
                     onQuitResolved(false)
                     #endif
                 }
+                .keyboardShortcut(.cancelAction)
                 .buttonStyle(.bordered)
                 .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityLabel(viewModel.a11y(.quitStayButton))
+                .accessibilityHint(viewModel.a11y(.hintDismissEscape))
                 .accessibilityIdentifier("quit.stayButton")
 
                 Button("Save & Quit") {
@@ -456,6 +501,7 @@ struct BrulionRootView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(viewModel.palette.accent)
                 .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityLabel(viewModel.a11y(.quitSaveAndQuitButton))
                 .accessibilityIdentifier("quit.saveAndQuitButton")
 
                 Button("Discard", role: .destructive) {
@@ -466,11 +512,19 @@ struct BrulionRootView: View {
                 }
                 .buttonStyle(.bordered)
                 .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityLabel(viewModel.a11y(.quitDiscardButton))
                 .accessibilityIdentifier("quit.discardButton")
             }
         }
         .padding(20)
         .frame(minWidth: 360)
+        .brulionEscapeDismiss {
+            viewModel.showQuitConfirmation = false
+            #if os(macOS)
+            onQuitResolved(false)
+            #endif
+        }
+        .accessibilityLabel(viewModel.a11y(.quitTitle))
         .accessibilityIdentifier("quit.confirmationSheet")
     }
 

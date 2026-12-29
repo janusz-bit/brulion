@@ -5,6 +5,7 @@ import SwiftUI
 struct RustTcbLockBanner: View {
     let verified: Bool
     let appLocked: Bool
+    let locale: BrulionLocale
     let palette: BrulionPalette
 
     var body: some View {
@@ -21,17 +22,19 @@ struct RustTcbLockBanner: View {
         .background((verified ? (appLocked ? palette.warning : palette.success) : palette.danger).opacity(0.14))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(bannerText)
+        .accessibilityValue(appLocked ? BrulionA11yString.stateOn.localized(for: locale) : BrulionA11yString.stateOff.localized(for: locale))
+        .accessibilityAddTraits(.isStaticText)
         .accessibilityIdentifier("banner.rustCryptoTcb")
     }
 
     private var bannerText: String {
         if !verified {
-            return "Crypto TCB verification pending — encrypted note operations stay locked fail-closed."
+            return BrulionA11yString.bannerCryptoPending.localized(for: locale)
         }
         if appLocked {
-            return "App locked — reminder bodies and note titles are redacted."
+            return BrulionA11yString.bannerCryptoLocked.localized(for: locale)
         }
-        return "E2EE & App Lock routed fail-closed to audited Rust FFI (contracts/brulion_ffi.h)."
+        return BrulionA11yString.bannerCryptoVerified.localized(for: locale)
     }
 }
 
@@ -39,6 +42,7 @@ struct RustTcbLockBanner: View {
 /// `delegate_rust_ffi`, `host_tls_required`, or `host_runtime_required`.
 struct HostBoundaryBanner: View {
     let outcome: BrulionBoundaryOutcome
+    let locale: BrulionLocale
     let palette: BrulionPalette
     let onDismiss: () -> Void
 
@@ -63,12 +67,14 @@ struct HostBoundaryBanner: View {
                     .buttonStyle(.borderless)
                     .font(.caption)
                     .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel("Dismiss host boundary notice")
+                    .accessibilityLabel(BrulionA11yString.bannerBoundaryDismiss.localized(for: locale))
+                    .accessibilityHint(BrulionA11yString.hintDismissEscape.localized(for: locale))
                     .accessibilityIdentifier("banner.hostBoundary.dismiss")
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
             .background(tintColor.opacity(0.12))
+            .accessibilityLabel(titleText)
             .accessibilityIdentifier("banner.hostBoundary")
         }
     }
@@ -94,13 +100,13 @@ struct HostBoundaryBanner: View {
     private var titleText: String {
         switch outcome {
         case .delegateRustFfi:
-            return "Requires audited Rust Crypto TCB (delegate_rust_ffi)"
+            return BrulionA11yString.bannerBoundaryDelegateRust.localized(for: locale)
         case .hostTlsRequired:
-            return "Remote TLS adapter required (host_tls_required)"
+            return BrulionA11yString.bannerBoundaryTlsRequired.localized(for: locale)
         case .hostRuntimeRequired:
-            return "External host runtime required (host_runtime_required)"
+            return BrulionA11yString.bannerBoundaryRuntimeRequired.localized(for: locale)
         case .failed(let status, _):
-            return "Host operation failed (status=\(status.rawValue))"
+            return "\(BrulionA11yString.bannerBoundaryFailed.localized(for: locale)) (status=\(status.rawValue))"
         case .succeeded:
             return ""
         }
@@ -129,11 +135,14 @@ struct PageWorkspaceView: View {
                 Text(viewModel.activePageId)
                     .font(.headline)
                     .foregroundStyle(viewModel.palette.fg)
+                    .accessibilityLabel("\(viewModel.a11y(.pageTitleLabel)): \(viewModel.activePageId)")
+                    .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("page.activeTitle")
                 if viewModel.isDirty {
-                    Text("Unsaved")
+                    Text(viewModel.a11y(.pageUnsavedValue))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(viewModel.palette.warning)
+                        .accessibilityLabel(viewModel.a11y(.pageUnsavedBadge))
                         .accessibilityIdentifier("page.dirtyBadge")
                 }
                 Spacer()
@@ -141,7 +150,9 @@ struct PageWorkspaceView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(viewModel.palette.accent)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel("Save active note")
+                    .accessibilityLabel(viewModel.a11y(.pageSaveButton))
+                    .accessibilityHint(viewModel.a11y(.hintSaveNote))
+                    .accessibilityValue(viewModel.isDirty ? viewModel.a11y(.pageUnsavedValue) : viewModel.a11y(.pageSavedValue))
                     .accessibilityIdentifier("page.saveButton")
             }
             .padding(.horizontal, 16)
@@ -159,12 +170,13 @@ struct PageWorkspaceView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 6))
                     TextField("Vim keys (e.g. jdd)", text: $viewModel.vimKeyInput)
                         .textFieldStyle(.roundedBorder)
+                        .autocorrectionDisabled(true)
                         .onSubmit { viewModel.feedVimKeys() }
-                        .accessibilityLabel("Vim key sequence input")
+                        .accessibilityLabel(viewModel.a11y(.pageVimInput))
                         .accessibilityIdentifier("page.vimInput")
                     Button("Feed") { viewModel.feedVimKeys() }
                         .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
-                        .accessibilityLabel("Apply Vim keys")
+                        .accessibilityLabel(viewModel.a11y(.pageVimFeedButton))
                         .accessibilityIdentifier("page.vimFeedButton")
                 }
                 .padding(.horizontal, 16)
@@ -183,10 +195,13 @@ struct PageWorkspaceView: View {
             )
             .font(.system(size: 16, design: .serif))
             .foregroundStyle(viewModel.palette.fg)
+            .autocorrectionDisabled(false)
             .scrollContentBackground(.hidden)
             .background(viewModel.palette.bg)
             .padding(16)
-            .accessibilityLabel("Markdown note editor")
+            .accessibilityLabel(viewModel.a11y(.pageEditor))
+            .accessibilityHint(viewModel.a11y(.hintEditorIme))
+            .accessibilityValue(viewModel.isDirty ? viewModel.a11y(.pageUnsavedValue) : viewModel.a11y(.pageSavedValue))
             .accessibilityIdentifier("page.editor")
         }
         .background(viewModel.palette.bg)
@@ -202,32 +217,45 @@ struct JournalView: View {
             HStack(spacing: 10) {
                 TextField("YYYY-MM-DD", text: $viewModel.journalDate)
                     .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled(true)
                     .frame(maxWidth: 160)
-                    .accessibilityLabel("Journal date")
+                    .accessibilityLabel(viewModel.a11y(.journalDateField))
                     .accessibilityIdentifier("journal.dateField")
                 Button("Open Day") { viewModel.openTodayJournal() }
                     .buttonStyle(.borderedProminent)
                     .tint(viewModel.palette.accent)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel("Open journal day page")
+                    .accessibilityLabel(viewModel.a11y(.journalOpenDayButton))
                     .accessibilityIdentifier("journal.openButton")
                 Spacer()
                 Button("Save") { viewModel.saveActiveNote() }
                     .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel("Save journal entry")
+                    .accessibilityLabel(viewModel.a11y(.journalSaveButton))
+                    .accessibilityHint(viewModel.a11y(.hintSaveNote))
                     .accessibilityIdentifier("journal.saveButton")
             }
             .padding(12)
             .background(viewModel.palette.bgPane)
 
-            TextEditor(text: $viewModel.editorContent)
-                .font(.system(size: 16, design: .serif))
-                .foregroundStyle(viewModel.palette.fg)
-                .scrollContentBackground(.hidden)
-                .background(viewModel.palette.bg)
-                .padding(16)
-                .accessibilityLabel("Journal Markdown editor")
-                .accessibilityIdentifier("journal.editor")
+            TextEditor(
+                text: Binding(
+                    get: { viewModel.editorContent },
+                    set: { updated in
+                        viewModel.editorContent = updated
+                        viewModel.markEditorDirty()
+                    }
+                )
+            )
+            .font(.system(size: 16, design: .serif))
+            .foregroundStyle(viewModel.palette.fg)
+            .autocorrectionDisabled(false)
+            .scrollContentBackground(.hidden)
+            .background(viewModel.palette.bg)
+            .padding(16)
+            .accessibilityLabel(viewModel.a11y(.journalEditor))
+            .accessibilityHint(viewModel.a11y(.hintEditorIme))
+            .accessibilityValue(viewModel.isDirty ? viewModel.a11y(.pageUnsavedValue) : viewModel.a11y(.pageSavedValue))
+            .accessibilityIdentifier("journal.editor")
         }
         .background(viewModel.palette.bg)
     }
@@ -243,17 +271,18 @@ struct AllPagesView: View {
                 TextField("New note title (e.g. Łódź)", text: $viewModel.newNoteTitle)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { viewModel.createNewNote() }
-                    .accessibilityLabel("New note title")
+                    .accessibilityLabel(viewModel.a11y(.allPagesNewTitleField))
+                    .accessibilityHint(viewModel.a11y(.hintEditorIme))
                     .accessibilityIdentifier("allPages.newTitleField")
                 Button("Create") { viewModel.createNewNote() }
                     .buttonStyle(.borderedProminent)
                     .tint(viewModel.palette.accent)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel("Create new note")
+                    .accessibilityLabel(viewModel.a11y(.allPagesCreateButton))
                     .accessibilityIdentifier("allPages.createButton")
                 Button("Refresh") { viewModel.loadDestinationData(.allPages) }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel("Refresh all pages list")
+                    .accessibilityLabel(viewModel.a11y(.allPagesRefreshButton))
                     .accessibilityIdentifier("allPages.refreshButton")
             }
             ScrollView {
@@ -263,7 +292,7 @@ struct AllPagesView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
-            .accessibilityLabel("All pages metadata JSON")
+            .accessibilityLabel(viewModel.a11y(.allPagesList))
             .accessibilityIdentifier("allPages.json")
         }
         .padding(16)
@@ -281,13 +310,14 @@ struct SearchView: View {
                 TextField("Search notes (incl. Polish diacritics)...", text: $viewModel.searchQuery)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { viewModel.runSearch() }
-                    .accessibilityLabel("Search query")
+                    .accessibilityLabel(viewModel.a11y(.searchQueryField))
+                    .accessibilityHint(viewModel.a11y(.hintSubmitSearch))
                     .accessibilityIdentifier("search.queryField")
                 Button("Search") { viewModel.runSearch() }
                     .buttonStyle(.borderedProminent)
                     .tint(viewModel.palette.accent)
                     .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel("Run full-text search")
+                    .accessibilityLabel(viewModel.a11y(.searchSubmitButton))
                     .accessibilityIdentifier("search.submitButton")
             }
             ScrollView {
@@ -297,7 +327,7 @@ struct SearchView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
-            .accessibilityLabel("Search results")
+            .accessibilityLabel(viewModel.a11y(.searchResults))
             .accessibilityIdentifier("search.results")
         }
         .padding(16)
@@ -312,13 +342,14 @@ struct TagsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Tags")
+                Text(viewModel.a11y(.tagsHeader))
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(viewModel.palette.fg)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Refresh") { viewModel.loadDestinationData(.tags) }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel("Refresh tags")
+                    .accessibilityLabel(viewModel.a11y(.tagsRefreshButton))
                     .accessibilityIdentifier("tags.refreshButton")
             }
             ScrollView {
@@ -328,6 +359,7 @@ struct TagsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
+            .accessibilityLabel(viewModel.a11y(.tagsList))
             .accessibilityIdentifier("tags.json")
         }
         .padding(16)

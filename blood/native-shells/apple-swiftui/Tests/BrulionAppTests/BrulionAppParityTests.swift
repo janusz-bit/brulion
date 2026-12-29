@@ -1232,6 +1232,616 @@ final class BrulionAppParityTests: XCTestCase {
         }
     }
 
+    func testHybridRouterStaticLinkedSymbolResolutionAndFailClosed() throws {
+        XCTAssertTrue(BrulionHybridRouter.staticLinkedSentinelPath.contains("RTLD_DEFAULT"))
+
+        let blood = try BrulionFFIBridge.openMemory()
+        defer { blood.close() }
+        let unattached = BrulionHybridRouter(bloodBridge: blood)
+        XCTAssertFalse(unattached.isRustFfiLoaded)
+        XCTAssertFalse(unattached.isRustStaticLinked)
+        XCTAssertNil(unattached.rustLinkMode)
+
+        // When libbrulion_platform_ffi.a is NOT statically linked into this test binary,
+        // loadStaticLinkedRust() MUST fail honestly with .missingSymbol("brulion_ffi_abi_version").
+        XCTAssertThrowsError(
+            try BrulionHybridRouter.loadStaticLinkedRust(bloodBridge: blood)
+        ) { error in
+            guard case BrulionHybridRouterError.missingSymbol(let sym) = error else {
+                XCTFail("Expected missingSymbol error when Rust staticlib is absent, got: \(error)")
+                return
+            }
+            XCTAssertEqual(sym, "brulion_ffi_abi_version")
+        }
+
+        // attachStaticLinkedRust() also fails honestly without altering fail-closed crypto routing.
+        XCTAssertThrowsError(try unattached.attachStaticLinkedRust()) { error in
+            guard case BrulionHybridRouterError.missingSymbol = error else {
+                XCTFail("Expected missingSymbol on attachStaticLinkedRust, got: \(error)")
+                return
+            }
+        }
+        XCTAssertFalse(unattached.isRustFfiLoaded)
+        XCTAssertFalse(unattached.isRustStaticLinked)
+        let lockedResp = try unattached.rpcRaw(method: "lock.status", paramsJson: "{}")
+        XCTAssertTrue(BrulionFFIBridge.isFailClosedCryptoResponse(lockedResp))
+    }
+
+    func testDesktopParityNoteLifecycleRenameMoveWikilinksTrashRestoreDiskReopen() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("brulion-apple-parity-disk-\(UUID().uuidString)")
+        let configDir = tempRoot.appendingPathComponent("cfg")
+        let dataDir = tempRoot.appendingPathComponent("data")
+        let vaultDir = tempRoot.appendingPathComponent("vault")
+        try fm.createDirectory(at: configDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: vaultDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let s1 = try BrulionFFIBridge.openDisk(configDir: configDir.path, dataDir: dataDir.path)
+        let vCreated = try s1.rpc(
+            method: "vault.create",
+            paramsJson: "{\"path\":\"\(BrulionFFIBridge.jsonEscape(vaultDir.path))\"}"
+        )
+        XCTAssertTrue(vCreated.contains("\"open\":true"), "vault.create failed: \(vCreated)")
+
+        // Create Polish UTF-8 note (`Żółć i gęś.md`), source note, and incoming wikilink note.
+        let goosePath = "Żółć i gęś.md"
+        let gooseBody = "# Żółć i gęś\nTreść: zażółć gęślą jaźń — ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ.\n"
+        _ = try s1.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"\(BrulionFFIBridge.jsonEscape(goosePath))\",\"content\":\"\(BrulionFFIBridge.jsonEscape(gooseBody))\"}"
+        )
+        _ = try s1.rpc(
+            method: "page.write",
+            paramsJson: "{\"pageId\":\"\(BrulionFFIBridge.jsonEscape(goosePath))\",\"content\":\"\(BrulionFFIBridge.jsonEscape(gooseBody + "Edycja: Łódź.\n"))\"}"
+        )
+        _ = try s1.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"Projekty/Źródłowa.md\",\"content\":\"# Źródłowa\\nTreść źródłowa: ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ\\n\"}"
+        )
+        _ = try s1.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"Indeks_Linków.md\",\"content\":\"# Indeks\\nOdniesienie: [[Projekty/Źródłowa]]\\n\"}"
+        )
+
+        // Rename and verify incoming wikilink rewrite.
+        _ = try s1.rpc(
+            method: "page.rename",
+            paramsJson: "{\"pageId\":\"Projekty/Źródłowa.md\",\"newPath\":\"Projekty/Przemianowana_Żółć.md\"}"
+        )
+        let idxAfterRename = try s1.rpc(
+            method: "page.read",
+            paramsJson: "{\"pageId\":\"Indeks_Linków.md\"}"
+        )
+        XCTAssertTrue(
+            idxAfterRename.contains("Przemianowana_Żółć"),
+            "page.rename did not rewrite incoming wikilink: \(idxAfterRename)"
+        )
+
+        // Move into Archiwum folder and verify Polish UTF-8 content preserved.
+        _ = try s1.rpc(
+            method: "page.move",
+            paramsJson: "{\"pageId\":\"Projekty/Przemianowana_Żółć.md\",\"targetFolder\":\"Archiwum\"}"
+        )
+        let movedRead = try s1.rpc(
+            method: "page.read",
+            paramsJson: "{\"pageId\":\"Archiwum/Przemianowana_Żółć.md\"}"
+        )
+        XCTAssertTrue(movedRead.contains("ąćęłńóśźż"), "moved note missing Polish UTF-8: \(movedRead)")
+
+        // Linked note must be protected against orphan cleanup.trash.
+        let trashLinked = try s1.rpcRaw(
+            method: "cleanup.trash",
+            paramsJson: "{\"path\":\"Archiwum/Przemianowana_Żółć.md\"}"
+        )
+        XCTAssertEqual(
+            trashLinked.status,
+            .rpcError,
+            "cleanup.trash must refuse note with incoming wikilinks: \(trashLinked.json)"
+        )
+
+        // Trash & restore an unlinked Polish orphan note.
+        _ = try s1.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"Archiwum/Do_Kosza_Żółć.md\",\"content\":\"# Do kosza\\nPrzywracana treść: zażółć gęślą jaźń\\n\"}"
+        )
+        let trashResp = try s1.rpc(
+            method: "cleanup.trash",
+            paramsJson: "{\"path\":\"Archiwum/Do_Kosza_Żółć.md\"}"
+        )
+        let trashObj = try parseJsonObject(trashResp)
+        let entryId = try XCTUnwrap(
+            (trashObj["entry_id"] as? String) ?? (trashObj["entryId"] as? String),
+            "cleanup.trash missing entry_id/entryId: \(trashResp)"
+        )
+        let trashList = try s1.rpc(method: "trash.list", paramsJson: "{}")
+        XCTAssertTrue(trashList.contains(entryId), "trash.list missing entry \(entryId): \(trashList)")
+
+        _ = try s1.rpc(
+            method: "trash.restore",
+            paramsJson: "{\"entryId\":\"\(BrulionFFIBridge.jsonEscape(entryId))\"}"
+        )
+        s1.close()
+
+        // Reopen from disk and verify every file persisted byte-intact.
+        let s2 = try BrulionFFIBridge.openDisk(configDir: configDir.path, dataDir: dataDir.path)
+        defer { s2.close() }
+        let vReopened = try s2.rpc(
+            method: "vault.open",
+            paramsJson: "{\"path\":\"\(BrulionFFIBridge.jsonEscape(vaultDir.path))\"}"
+        )
+        XCTAssertTrue(vReopened.contains("\"open\":true"))
+
+        let gooseRead = try s2.rpc(
+            method: "page.read",
+            paramsJson: "{\"pageId\":\"\(BrulionFFIBridge.jsonEscape(goosePath))\"}"
+        )
+        XCTAssertTrue(gooseRead.contains("zażółć gęślą jaźń"))
+        XCTAssertTrue(gooseRead.contains("ĄĆĘŁŃÓŚŹŻ"))
+        XCTAssertTrue(gooseRead.contains("Edycja: Łódź."))
+
+        let movedAfterReopen = try s2.rpc(
+            method: "page.read",
+            paramsJson: "{\"pageId\":\"Archiwum/Przemianowana_Żółć.md\"}"
+        )
+        XCTAssertTrue(movedAfterReopen.contains("Treść źródłowa: ąćęłńóśźż"))
+
+        let restoredAfterReopen = try s2.rpc(
+            method: "page.read",
+            paramsJson: "{\"pageId\":\"Archiwum/Do_Kosza_Żółć.md\"}"
+        )
+        XCTAssertTrue(restoredAfterReopen.contains("Przywracana treść: zażółć gęślą jaźń"))
+
+        let idxAfterReopen = try s2.rpc(
+            method: "page.read",
+            paramsJson: "{\"pageId\":\"Indeks_Linków.md\"}"
+        )
+        XCTAssertTrue(idxAfterReopen.contains("Przemianowana_Żółć"))
+    }
+
+    @MainActor
+    func testDirtyBufferAndPolishImeCompositionProtection() throws {
+        let bridge = try BrulionFFIBridge.openMemory()
+        defer { bridge.close() }
+        _ = try bridge.rpc(method: "vault.create", paramsJson: "{\"path\":\"/brulion-apple-ime\"}")
+        let initialBody = "# Powitanie\nStan początkowy.\n"
+        _ = try bridge.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"Welcome.md\",\"content\":\"\(BrulionFFIBridge.jsonEscape(initialBody))\"}"
+        )
+        _ = try bridge.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"Druga.md\",\"content\":\"# Druga strona\\nTreść drugiej strony.\\n\"}"
+        )
+
+        let vm = BrulionViewModel(bridge: bridge, autoBootstrap: false)
+        vm.activePageId = "Welcome.md"
+        XCTAssertTrue(vm.reloadActivePageIfClean())
+        XCTAssertEqual(vm.editorContent, initialBody)
+        XCTAssertFalse(vm.isDirty)
+
+        // 1. Active Polish IME composition on a CLEAN buffer must block background reload clobbering.
+        vm.beginImeComposition()
+        XCTAssertTrue(vm.isImeComposing)
+        _ = try bridge.rpc(
+            method: "page.write",
+            paramsJson: "{\"pageId\":\"Welcome.md\",\"content\":\"# EXTERNAL_OVERWRITE\\n\"}"
+        )
+        XCTAssertFalse(
+            vm.reloadActivePageIfClean(),
+            "reloadActivePageIfClean must not overwrite editor while IME dead-key/marked-text composition is active"
+        )
+        XCTAssertEqual(vm.editorContent, initialBody)
+
+        // Once IME composition ends on a clean buffer, reload succeeds.
+        vm.endImeComposition()
+        XCTAssertFalse(vm.isImeComposing)
+        XCTAssertTrue(vm.reloadActivePageIfClean())
+        XCTAssertEqual(vm.editorContent, "# EXTERNAL_OVERWRITE\n")
+
+        // 2. Dirty buffer with Polish NFC + NFD text must never be overwritten by reload or background tasks.add.
+        let nfdDraft = "# Zażółć gęślą jaźń\na\u{0328} z\u{0307} o\u{0301} — ĄĆĘŁŃÓŚŹŻ nieutracony szkic\n"
+        vm.editorContent = nfdDraft
+        vm.markEditorDirty()
+        XCTAssertTrue(vm.isDirty)
+        XCTAssertEqual(
+            vm.requestWindowClose(windowId: "main", forceDiscard: false),
+            .needsConfirmation(dirtyPaths: ["Welcome.md"])
+        )
+
+        _ = try bridge.rpc(
+            method: "page.write",
+            paramsJson: "{\"pageId\":\"Welcome.md\",\"content\":\"# CLOBBER_ATTEMPT\\n\"}"
+        )
+        XCTAssertFalse(vm.reloadActivePageIfClean(), "reloadActivePageIfClean must never overwrite dirty buffer")
+        XCTAssertEqual(vm.editorContent, nfdDraft)
+
+        // Adding a task targeting today's journal while editing a dirty regular note leaves the dirty note intact.
+        vm.newTaskText = "Zadanie poboczne żółć"
+        vm.addTask()
+        XCTAssertTrue(vm.isDirty, "addTask to journal must preserve dirty state on Welcome.md")
+        XCTAssertEqual(vm.editorContent, nfdDraft, "addTask must never clobber dirty editorContent")
+
+        // Adding a task explicitly targeting the currently dirty activePageId flushes edits first so BOTH survive!
+        vm.newTaskText = "Zadanie na bieżącej stronie"
+        vm.addTask(pageId: "Welcome.md")
+        XCTAssertFalse(vm.isDirty)
+        XCTAssertTrue(vm.editorContent.contains("nieutracony szkic"))
+        XCTAssertTrue(vm.editorContent.contains("Zadanie na bieżącej stronie"))
+
+        // 3. Switching pages while dirty must flush unsaved edits to disk instead of silently discarding them.
+        let switchDraft = "# Welcome po edycji\nZapisane automatycznie przy zmianie strony: ąćęłńóśźż.\n"
+        vm.editorContent = switchDraft
+        vm.markEditorDirty()
+        vm.navigate(to: .page, pagePath: "Druga.md")
+        XCTAssertEqual(vm.activePageId, "Druga.md")
+        XCTAssertTrue(vm.editorContent.contains("Treść drugiej strony."))
+        let welcomePersisted = try bridge.rpc(method: "page.read", paramsJson: "{\"pageId\":\"Welcome.md\"}")
+        XCTAssertTrue(
+            welcomePersisted.contains("Zapisane automatycznie przy zmianie strony: ąćęłńóśźż."),
+            "Switching pages silently lost dirty edits on Welcome.md: \(welcomePersisted)"
+        )
+
+        // 4. Creating a new note while dirty must flush the previous page's edits first.
+        let beforeNewNoteDraft = "# Druga po edycji\nZapisane przed nową notatką: Łódź.\n"
+        vm.editorContent = beforeNewNoteDraft
+        vm.markEditorDirty()
+        vm.createNewNote(title: "Trzecia_Żółć", content: "# Trzecia\nNowa treść.\n")
+        XCTAssertEqual(vm.activePageId, "Trzecia_Żółć.md")
+        XCTAssertFalse(vm.isDirty)
+        let drugaPersisted = try bridge.rpc(method: "page.read", paramsJson: "{\"pageId\":\"Druga.md\"}")
+        XCTAssertTrue(
+            drugaPersisted.contains("Zapisane przed nową notatką: Łódź."),
+            "createNewNote silently lost dirty edits on Druga.md: \(drugaPersisted)"
+        )
+    }
+
+    @MainActor
+    func testEncryptedNoteAndAppLockUxFailClosedAndLiveHybrid() throws {
+        let blood = try BrulionFFIBridge.openMemory()
+        defer { blood.close() }
+        let router = BrulionHybridRouter(bloodBridge: blood)
+        let vm = BrulionViewModel(bridge: blood, hybridRouter: router, autoBootstrap: false)
+        _ = try blood.rpc(method: "vault.create", paramsJson: "{\"path\":\"/brulion-apple-sec\"}")
+        vm.createNewNote(title: "Sekret_Żółć", content: "# Sekret\nTajna treść: zażółć gęślą jaźń.\n")
+
+        // Without Rust FFI attached, crypto/lock operations MUST fail closed with delegate_rust_ffi
+        // and NEVER leak PIN or passphrase into statusMessage or VoiceOver announcements.
+        let secretPin = "739152"
+        let secretPassword = "TajneHasłoNotatki!2026"
+
+        if case .delegateRustFfi = vm.encryptActiveNote(password: secretPassword) {
+            // Expected fail-closed outcome
+        } else {
+            XCTFail("encryptActiveNote must fail closed with delegate_rust_ffi without Rust FFI")
+        }
+        XCTAssertFalse(vm.statusMessage.contains(secretPassword))
+        XCTAssertFalse(vm.lastVoiceOverAnnouncement.contains(secretPassword))
+
+        if case .delegateRustFfi = vm.configureAppLock(pin: secretPin) {
+            // Expected fail-closed outcome
+        } else {
+            XCTFail("configureAppLock must fail closed with delegate_rust_ffi without Rust FFI")
+        }
+        XCTAssertFalse(vm.statusMessage.contains(secretPin))
+        XCTAssertFalse(vm.lastVoiceOverAnnouncement.contains(secretPin))
+
+        vm.lockApp()
+        XCTAssertTrue(vm.appLocked)
+        if case .delegateRustFfi = vm.unlockAppWithPin(secretPin) {
+            // Expected fail-closed outcome
+        } else {
+            XCTFail("unlockAppWithPin must fail closed with delegate_rust_ffi without Rust FFI")
+        }
+        XCTAssertTrue(vm.appLocked, "Failed fail-closed unlock must keep appLocked == true")
+        XCTAssertFalse(vm.statusMessage.contains(secretPin))
+        XCTAssertFalse(vm.lastVoiceOverAnnouncement.contains(secretPin))
+
+        // Live hybrid Rust FFI round-trip when BRULION_RUST_FFI_LIB is supplied.
+        let env = ProcessInfo.processInfo.environment
+        if let libPath = env[BrulionHybridRouter.rustLibEnvVar],
+           !libPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            let liveRouter = try BrulionHybridRouter.loadRust(libraryPath: libPath, bloodBridge: blood)
+            defer { liveRouter.detachRust() }
+            let created = try liveRouter.callRustRaw(
+                method: "vault.create",
+                paramsJson: "{\"name\":\"AppleSec\",\"path\":\"/swift-apple-sec\"}"
+            )
+            XCTAssertEqual(created.status, .ok)
+            let pCreated = try liveRouter.callRustRaw(
+                method: "page.create",
+                paramsJson: "{\"title\":\"Sekret_Żółć\"}"
+            )
+            XCTAssertEqual(pCreated.status, .ok)
+            let pageId = try extractJsonStringField(pCreated.json, key: "id")
+            _ = try liveRouter.callRustRaw(
+                method: "page.write",
+                paramsJson: "{\"pageId\":\"\(BrulionFFIBridge.jsonEscape(pageId))\",\"content\":\"# Sekret\\nZażółć gęślą jaźń!\"}"
+            )
+
+            vm.attachHybridRouter(liveRouter)
+            vm.activePageId = pageId
+            XCTAssertTrue(vm.isRustCryptoAttached)
+
+            let encOut = vm.encryptActiveNote(password: secretPassword)
+            XCTAssertTrue(encOut.isSuccess, "Live encryptActiveNote failed: \(encOut)")
+            if case .succeeded(let encJson) = encOut {
+                XCTAssertTrue(encJson.contains(".mdenc"), "Expected .mdenc pageId: \(encJson)")
+            }
+            XCTAssertFalse(vm.lastVoiceOverAnnouncement.contains(secretPassword))
+
+            let cfgOut = vm.configureAppLock(pin: secretPin)
+            XCTAssertTrue(cfgOut.isSuccess, "Live configureAppLock failed: \(cfgOut)")
+            vm.lockApp()
+            XCTAssertTrue(vm.appLocked)
+
+            let badUnlock = vm.unlockAppWithPin("000000")
+            XCTAssertTrue(vm.appLocked, "Wrong PIN must keep App Lock active: \(badUnlock)")
+            XCTAssertFalse(vm.lastVoiceOverAnnouncement.contains("000000"))
+
+            let goodUnlock = vm.unlockAppWithPin(secretPin)
+            XCTAssertTrue(goodUnlock.isSuccess, "Correct PIN unlock failed: \(goodUnlock)")
+            XCTAssertFalse(vm.appLocked)
+            XCTAssertFalse(vm.lastVoiceOverAnnouncement.contains(secretPin))
+        }
+    }
+
+    @MainActor
+    func testLiveThemeAndTrilingualVoiceOverAccessibilityParity() throws {
+        let vm = BrulionViewModel(bridge: nil, autoBootstrap: false)
+        vm.bootstrap(vaultPath: "/brulion-apple-theme-a11y")
+
+        // Live theme switching: Nocny 2 <-> Papier 2
+        XCTAssertTrue(vm.isDarkMode)
+        XCTAssertEqual(vm.palette.surfaceName, "nocny2")
+        XCTAssertEqual(vm.palette.bgHex, 0x000000)
+
+        vm.setTheme(isDark: false)
+        XCTAssertFalse(vm.isDarkMode)
+        XCTAssertEqual(vm.palette.surfaceName, "papier2")
+        XCTAssertEqual(vm.palette.bgHex, 0xfbfcfd)
+        XCTAssertTrue(vm.uiStateJson.contains("papier2"))
+        XCTAssertFalse(vm.lastVoiceOverAnnouncement.isEmpty)
+
+        vm.setTheme(isDark: true)
+        XCTAssertTrue(vm.isDarkMode)
+        XCTAssertEqual(vm.palette.surfaceName, "nocny2")
+        XCTAssertTrue(vm.uiStateJson.contains("nocny2"))
+
+        // Live EN -> PL -> DE switching across ALL VoiceOver strings, destinations, groups, settings, auxiliaries.
+        for loc in [BrulionLocale.en, BrulionLocale.pl, BrulionLocale.de] {
+            vm.setLocale(loc)
+            XCTAssertEqual(vm.locale, loc)
+
+            for key in BrulionA11yString.allCases {
+                let text = vm.a11y(key)
+                XCTAssertFalse(text.isEmpty, "Empty a11y string for \(key.rawValue) in \(loc.rawValue)")
+                XCTAssertNotEqual(text, key.rawValue, "Raw key leak for \(key.rawValue) in \(loc.rawValue)")
+                XCTAssertFalse(text.contains("{"), "Unresolved placeholder in \(key.rawValue) (\(loc.rawValue)): \(text)")
+            }
+            for dest in DestinationKind.allCases {
+                let label = vm.label(for: dest)
+                XCTAssertFalse(label.isEmpty)
+                XCTAssertNotEqual(label, dest.i18nKey)
+            }
+            for group in DestinationGroup.allCases {
+                XCTAssertFalse(group.localizedTitle(for: loc).isEmpty)
+            }
+            for section in SettingsSectionId.allCases {
+                XCTAssertFalse(section.localizedTitle(for: loc).isEmpty)
+            }
+            for aux in AuxiliaryViewKind.allCases {
+                XCTAssertFalse(aux.localizedTitle(for: loc).isEmpty)
+            }
+        }
+
+        // Verify exact Polish VoiceOver strings & diacritics intact.
+        vm.setLocale(.pl)
+        XCTAssertEqual(vm.a11y(.pageEditor), "Edytor notatek Markdown")
+        XCTAssertEqual(vm.a11y(.toolbarCommandPalette), "Otwórz paletę poleceń")
+        XCTAssertEqual(vm.a11y(.settingsLockAppButton), "Zablokuj aplikację")
+        XCTAssertEqual(SettingsSectionId.appearance.localizedTitle(for: .pl), "Wygląd")
+        XCTAssertEqual(SettingsSectionId.security.localizedTitle(for: .pl), "Bezpieczeństwo")
+        XCTAssertEqual(AuxiliaryViewKind.backupsView.localizedTitle(for: .pl), "Kopie zapasowe")
+        XCTAssertTrue(vm.a11y(.auxStartNewPolishNoteButton).contains("ąćęłńóśźż"))
+        XCTAssertTrue(vm.a11y(.hintEditorIme).contains("ĄĆĘŁŃÓŚŹŻ"))
+
+        // Verify German VoiceOver strings update live.
+        vm.setLocale(.de)
+        XCTAssertEqual(vm.a11y(.pageEditor), "Markdown-Notizeditor")
+        XCTAssertEqual(SettingsSectionId.security.localizedTitle(for: .de), "Sicherheit")
+        XCTAssertEqual(AuxiliaryViewKind.backupsView.localizedTitle(for: .de), "Sicherungen")
+    }
+
+    func testDesktopParityTasksCalendarTemplatesSearchBackupLocalSync() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("brulion-apple-features-\(UUID().uuidString)")
+        let configDir = tempRoot.appendingPathComponent("cfg")
+        let dataDir = tempRoot.appendingPathComponent("data")
+        let vaultDir = tempRoot.appendingPathComponent("vault")
+        let syncDir = tempRoot.appendingPathComponent("sync-remote")
+        try fm.createDirectory(at: configDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: vaultDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: syncDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let s = try BrulionFFIBridge.openDisk(configDir: configDir.path, dataDir: dataDir.path)
+        defer { s.close() }
+        _ = try s.rpc(
+            method: "vault.create",
+            paramsJson: "{\"path\":\"\(BrulionFFIBridge.jsonEscape(vaultDir.path))\"}"
+        )
+
+        // 1. Tasks (includeDone filtering & completion toggle)
+        _ = try s.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"Plan_Zadań.md\",\"content\":\"# Plan\\n- [ ] Otwarte zadanie żółć 📅 2026-12-29\\n- [x] Zakończone zadanie łódź\\n\"}"
+        )
+        let openOnly = try s.rpc(method: "tasks.list", paramsJson: "{\"includeDone\":false}")
+        XCTAssertTrue(openOnly.contains("Otwarte zadanie żółć"))
+        XCTAssertFalse(openOnly.contains("Zakończone zadanie łódź"))
+
+        let withDone = try s.rpc(method: "tasks.list", paramsJson: "{\"includeDone\":true}")
+        XCTAssertTrue(withDone.contains("Otwarte zadanie żółć"))
+        XCTAssertTrue(withDone.contains("Zakończone zadanie łódź"))
+
+        let toggled = try s.rpc(method: "tasks.toggle", paramsJson: "{\"pageId\":\"Plan_Zadań.md\",\"lineIdx\":1}")
+        XCTAssertTrue(toggled.contains("\"completed\":true"), "tasks.toggle failed: \(toggled)")
+
+        // 2. Calendar dated events
+        let calRange = try s.rpc(
+            method: "calendar.range",
+            paramsJson: "{\"start\":\"2026-12-01\",\"end\":\"2026-12-31\"}"
+        )
+        XCTAssertTrue(calRange.contains("2026-12-29"), "calendar.range missing dated Polish task: \(calRange)")
+
+        // 3. Templates: saveFromPage -> list -> createPage -> insert
+        _ = try s.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"Wzór_Notatki.md\",\"content\":\"# {{title}}\\nSzablon polski: ąćęłńóśźż\\n\"}"
+        )
+        _ = try s.rpc(
+            method: "templates.saveFromPage",
+            paramsJson: "{\"sourcePath\":\"Wzór_Notatki.md\",\"templateName\":\"Spotkanie_Żółć\"}"
+        )
+        let tplList = try s.rpc(method: "templates.list", paramsJson: "{}")
+        XCTAssertTrue(tplList.contains("Spotkanie_Żółć"), "templates.list missing template: \(tplList)")
+
+        _ = try s.rpc(
+            method: "templates.createPage",
+            paramsJson: "{\"templatePath\":\"Templates/Spotkanie_Żółć.md\",\"targetPath\":\"Notatka_Z_Szablonu.md\",\"title\":\"Narada Łódź\"}"
+        )
+        let fromTpl = try s.rpc(method: "page.read", paramsJson: "{\"pageId\":\"Notatka_Z_Szablonu.md\"}")
+        XCTAssertTrue(fromTpl.contains("Narada Łódź"))
+        XCTAssertTrue(fromTpl.contains("ąćęłńóśźż"))
+
+        let tplInsert = try s.rpc(
+            method: "templates.insert",
+            paramsJson: "{\"templatePath\":\"Templates/Spotkanie_Żółć.md\",\"title\":\"Wstawka\"}"
+        )
+        XCTAssertTrue(tplInsert.contains("Wstawka"))
+
+        // 4. Polish diacritics search
+        let searchHits = try s.rpc(method: "search.query", paramsJson: "{\"query\":\"Narada Łódź\"}")
+        XCTAssertTrue(searchHits.contains("Notatka_Z_Szablonu.md"), "Polish diacritics search missed note: \(searchHits)")
+
+        // 5. Backup create + overwrite + backups.restore round-trip
+        _ = try s.rpc(
+            method: "page.create",
+            paramsJson: "{\"path\":\"Kopia_Żółć.md\",\"content\":\"# Oryginał\\nStan przed kopią: ąćęłńóśźż\\n\"}"
+        )
+        let bkCreate = try s.rpc(method: "backups.create", paramsJson: "{}")
+        let bkObj = try parseJsonObject(bkCreate)
+        let backupId = try XCTUnwrap(
+            (bkObj["id"] as? String) ?? (bkObj["backup_id"] as? String),
+            "backups.create missing id/backup_id: \(bkCreate)"
+        )
+        _ = try s.rpc(
+            method: "page.write",
+            paramsJson: "{\"pageId\":\"Kopia_Żółć.md\",\"content\":\"# OVERWRITTEN_BEFORE_RESTORE\\n\"}"
+        )
+        _ = try s.rpc(
+            method: "backups.restore",
+            paramsJson: "{\"backupId\":\"\(BrulionFFIBridge.jsonEscape(backupId))\"}"
+        )
+        let restored = try s.rpc(method: "page.read", paramsJson: "{\"pageId\":\"Kopia_Żółć.md\"}")
+        XCTAssertFalse(restored.contains("OVERWRITTEN_BEFORE_RESTORE"))
+        XCTAssertTrue(restored.contains("Stan przed kopią: ąćęłńóśźż"))
+
+        // 6. Local folder sync round-trip
+        let syncParams = "{\"backend\":\"local\",\"target\":\"\(BrulionFFIBridge.jsonEscape(syncDir.path))\",\"enabled\":true}"
+        let syncStatus = try s.rpc(method: "sync.status", paramsJson: syncParams)
+        XCTAssertFalse(syncStatus.isEmpty)
+        let syncTrigger = try s.rpc(method: "sync.trigger", paramsJson: syncParams)
+        XCTAssertFalse(syncTrigger.isEmpty)
+    }
+
+    @MainActor
+    func testAuxiliaryOverlayEscapeDismissalAndNavigationRestoration() {
+        let vm = BrulionViewModel(bridge: nil, autoBootstrap: false)
+        vm.bootstrap(vaultPath: "/brulion-apple-escape")
+
+        // Navigate to a non-default destination, open each auxiliary dialog, dismiss via Escape helper.
+        vm.navigate(to: .graph)
+        XCTAssertEqual(vm.selectedDestination, .graph)
+        XCTAssertFalse(vm.dismissActiveOverlay(), "Nothing open -> dismissActiveOverlay returns false")
+
+        for aux in AuxiliaryViewKind.allCases {
+            vm.openAuxiliary(aux)
+            XCTAssertEqual(vm.activeAuxiliaryView, aux)
+            XCTAssertEqual(vm.destinationBeforeAuxiliary, .graph)
+            XCTAssertTrue(vm.dismissActiveOverlay(), "Escape dismissal must close \(aux.rawValue)")
+            XCTAssertNil(vm.activeAuxiliaryView)
+            XCTAssertNil(vm.destinationBeforeAuxiliary)
+            XCTAssertEqual(vm.selectedDestination, .graph, "Closing \(aux.rawValue) must restore navigation state")
+        }
+
+        // Command palette Escape dismissal
+        vm.openCommandPalette()
+        XCTAssertTrue(vm.showCommandPalette)
+        XCTAssertTrue(vm.dismissActiveOverlay())
+        XCTAssertFalse(vm.showCommandPalette)
+        XCTAssertEqual(vm.selectedDestination, .graph)
+
+        // Quit confirmation sheet Escape dismissal has highest priority
+        vm.showQuitConfirmation = true
+        XCTAssertTrue(vm.dismissActiveOverlay())
+        XCTAssertFalse(vm.showQuitConfirmation)
+    }
+
+    @MainActor
+    func testVoiceOverAnnouncementHelperRedactsSecretsAndPinPassphrases() {
+        // Direct sanitizer checks: explicit candidate secrets, JSON credentials, plaintext PIN/password patterns.
+        let s1 = BrulionVoiceOverAnnouncer.sanitizeAnnouncement(
+            "Unlock failed for PIN 987654",
+            secretCandidates: ["987654"]
+        )
+        XCTAssertFalse(s1.contains("987654"), "PIN must never be emitted to VoiceOver: \(s1)")
+        XCTAssertTrue(s1.contains("[redacted]"))
+
+        let s2 = BrulionVoiceOverAnnouncer.sanitizeAnnouncement(
+            "{\"error\":\"bad\",\"password\":\"TajneHasło!2026\",\"pin\":\"4321\",\"passphrase\":\"zażółć\"}"
+        )
+        XCTAssertFalse(s2.contains("TajneHasło!2026"))
+        XCTAssertFalse(s2.contains("4321"))
+        XCTAssertFalse(s2.contains("zażółć"))
+
+        let s3 = BrulionVoiceOverAnnouncer.sanitizeAnnouncement(
+            "Failed with hasło: Sekret123 and Passwort=Geheim99"
+        )
+        XCTAssertFalse(s3.contains("Sekret123"))
+        XCTAssertFalse(s3.contains("Geheim99"))
+
+        // Announcer records sanitized non-empty announcements and drops whitespace-only input.
+        let announcer = BrulionVoiceOverAnnouncer()
+        XCTAssertEqual(announcer.announce("   \n  "), "")
+        XCTAssertTrue(announcer.announcementHistory.isEmpty)
+
+        let emitted = announcer.announce(
+            "Saved Żółć.md (token=supersecret)",
+            highPriority: true,
+            secretCandidates: ["supersecret"]
+        )
+        XCTAssertTrue(emitted.contains("Żółć.md"))
+        XCTAssertFalse(emitted.contains("supersecret"))
+        XCTAssertEqual(announcer.lastAnnouncement, emitted)
+        XCTAssertEqual(announcer.announcementHistory.count, 1)
+
+        // Live ViewModel save + App Lock lock/unlock transitions emit VoiceOver announcements without secrets.
+        let vm = BrulionViewModel(bridge: nil, autoBootstrap: false)
+        vm.bootstrap(vaultPath: "/brulion-apple-vo")
+        vm.saveActiveNote()
+        XCTAssertTrue(vm.lastVoiceOverAnnouncement.contains("Welcome.md"))
+
+        vm.lockApp()
+        XCTAssertEqual(vm.lastVoiceOverAnnouncement, vm.a11y(.announceAppLocked))
+        vm.unlockApp()
+        XCTAssertEqual(vm.lastVoiceOverAnnouncement, vm.a11y(.announceAppUnlocked))
+    }
+
     // MARK: - JSON test helpers
 
     private func extractJsonStringField(_ json: String, key: String) throws -> String {

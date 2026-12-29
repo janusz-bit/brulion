@@ -7,13 +7,14 @@ struct CalendarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Calendar")
+                Text(viewModel.a11y(.calendarHeader))
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(viewModel.palette.fg)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Refresh") { viewModel.loadDestinationData(.calendar) }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel("Refresh calendar range")
+                    .accessibilityLabel(viewModel.a11y(.calendarRefreshButton))
                     .accessibilityIdentifier("calendar.refreshButton")
             }
             ScrollView {
@@ -23,6 +24,7 @@ struct CalendarView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
+            .accessibilityLabel(viewModel.a11y(.calendarData))
             .accessibilityIdentifier("calendar.json")
         }
         .padding(16)
@@ -40,17 +42,18 @@ struct TasksView: View {
                 TextField("New task...", text: $viewModel.newTaskText)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { viewModel.addTask() }
-                    .accessibilityLabel("New task text")
+                    .accessibilityLabel(viewModel.a11y(.tasksNewField))
+                    .accessibilityHint(viewModel.a11y(.hintEditorIme))
                     .accessibilityIdentifier("tasks.newField")
                 Button("Add") { viewModel.addTask() }
                     .buttonStyle(.borderedProminent)
                     .tint(viewModel.palette.accent)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel("Add task")
+                    .accessibilityLabel(viewModel.a11y(.tasksAddButton))
                     .accessibilityIdentifier("tasks.addButton")
                 Button("Toggle Sample") { viewModel.toggleTask() }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel("Toggle sample task completion")
+                    .accessibilityLabel(viewModel.a11y(.tasksToggleButton))
                     .accessibilityIdentifier("tasks.toggleButton")
             }
             ScrollView {
@@ -60,6 +63,7 @@ struct TasksView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
+            .accessibilityLabel(viewModel.a11y(.tasksList))
             .accessibilityIdentifier("tasks.json")
         }
         .padding(16)
@@ -74,13 +78,14 @@ struct FlashcardsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Flashcards (FSRS)")
+                Text(viewModel.a11y(.flashcardsHeader))
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(viewModel.palette.fg)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Load Due") { viewModel.loadDestinationData(.flashcards) }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel("Load due flashcards")
+                    .accessibilityLabel(viewModel.a11y(.flashcardsLoadDueButton))
                     .accessibilityIdentifier("flashcards.refreshButton")
             }
             ScrollView {
@@ -90,6 +95,7 @@ struct FlashcardsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
+            .accessibilityLabel(viewModel.a11y(.flashcardsList))
             .accessibilityIdentifier("flashcards.json")
         }
         .padding(16)
@@ -104,13 +110,14 @@ struct HabitsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Habits")
+                Text(viewModel.a11y(.habitsHeader))
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(viewModel.palette.fg)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Refresh") { viewModel.loadDestinationData(.habits) }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel("Refresh habits summary")
+                    .accessibilityLabel(viewModel.a11y(.habitsRefreshButton))
                     .accessibilityIdentifier("habits.refreshButton")
             }
             ScrollView {
@@ -120,6 +127,7 @@ struct HabitsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
+            .accessibilityLabel(viewModel.a11y(.habitsData))
             .accessibilityIdentifier("habits.json")
         }
         .padding(16)
@@ -134,13 +142,14 @@ struct GymView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Gym")
+                Text(viewModel.a11y(.gymHeader))
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(viewModel.palette.fg)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Refresh") { viewModel.loadDestinationData(.gym) }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel("Refresh gym summary")
+                    .accessibilityLabel(viewModel.a11y(.gymRefreshButton))
                     .accessibilityIdentifier("gym.refreshButton")
             }
             ScrollView {
@@ -150,6 +159,7 @@ struct GymView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
+            .accessibilityLabel(viewModel.a11y(.gymData))
             .accessibilityIdentifier("gym.json")
         }
         .padding(16)
@@ -164,19 +174,21 @@ struct CanvasView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Canvas")
+                Text(viewModel.a11y(.canvasHeader))
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(viewModel.palette.fg)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Open DrawingBoard") { viewModel.openAuxiliary(.drawingBoard) }
                     .buttonStyle(.borderedProminent)
                     .tint(viewModel.palette.accent)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel("Open freehand drawing board")
+                    .accessibilityLabel(viewModel.a11y(.canvasOpenDrawingBoardButton))
+                    .accessibilityHint(viewModel.a11y(.hintOpenAuxiliary))
                     .accessibilityIdentifier("canvas.openDrawingBoard")
                 Button("Refresh") { viewModel.loadDestinationData(.canvas) }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel("Refresh canvas boards")
+                    .accessibilityLabel(viewModel.a11y(.canvasRefreshButton))
                     .accessibilityIdentifier("canvas.refreshButton")
             }
             ScrollView {
@@ -186,6 +198,7 @@ struct CanvasView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
+            .accessibilityLabel(viewModel.a11y(.canvasList))
             .accessibilityIdentifier("canvas.json")
         }
         .padding(16)
@@ -200,13 +213,14 @@ struct BasesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Bases")
+                Text(viewModel.a11y(.basesHeader))
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(viewModel.palette.fg)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Refresh") { viewModel.loadDestinationData(.bases) }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel("Refresh bases")
+                    .accessibilityLabel(viewModel.a11y(.basesRefreshButton))
                     .accessibilityIdentifier("bases.refreshButton")
             }
             ScrollView {
@@ -216,6 +230,7 @@ struct BasesView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
+            .accessibilityLabel(viewModel.a11y(.basesList))
             .accessibilityIdentifier("bases.json")
         }
         .padding(16)
@@ -230,13 +245,14 @@ struct GraphView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Graph")
+                Text(viewModel.a11y(.graphHeader))
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(viewModel.palette.fg)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Refresh") { viewModel.loadDestinationData(.graph) }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                    .accessibilityLabel("Refresh graph data")
+                    .accessibilityLabel(viewModel.a11y(.graphRefreshButton))
                     .accessibilityIdentifier("graph.refreshButton")
             }
             Canvas { context, size in
@@ -270,7 +286,7 @@ struct GraphView: View {
             .frame(height: 180)
             .background(viewModel.palette.bgPane)
             .clipShape(RoundedRectangle(cornerRadius: 10))
-            .accessibilityLabel("Knowledge graph topology preview")
+            .accessibilityLabel(viewModel.a11y(.graphTopologyCanvas))
             .accessibilityIdentifier("graph.canvas")
 
             ScrollView {
@@ -280,6 +296,7 @@ struct GraphView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
+            .accessibilityLabel(viewModel.a11y(.graphData))
             .accessibilityIdentifier("graph.json")
         }
         .padding(16)

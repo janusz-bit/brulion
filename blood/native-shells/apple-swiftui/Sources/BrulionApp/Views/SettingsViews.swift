@@ -15,8 +15,10 @@ struct SettingsView: View {
                     }
                 }
             )) { section in
+                let localizedName = section.localizedTitle(for: viewModel.locale)
+                let isSelected = viewModel.selectedSettingsSection == section
                 HStack(spacing: 8) {
-                    Label(section.title, systemImage: section.systemImage)
+                    Label(localizedName, systemImage: section.systemImage)
                     if section.isAndroidOnly {
                         Spacer()
                         Text("Android")
@@ -26,7 +28,12 @@ struct SettingsView: View {
                 }
                 .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
                 .tag(section)
-                .accessibilityLabel(section.isAndroidOnly ? "\(section.title), Android only" : section.title)
+                .accessibilityLabel(
+                    section.isAndroidOnly
+                        ? "\(localizedName), \(viewModel.a11y(.settingsAndroidOnlySuffix))"
+                        : localizedName
+                )
+                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                 .accessibilityIdentifier(section.accessibilityIdentifier)
             }
             .frame(minWidth: 190, maxWidth: 230)
@@ -48,55 +55,76 @@ struct SettingsView: View {
     @ViewBuilder
     private func sectionDetail(_ section: SettingsSectionId) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(section.title)
+            Text(section.localizedTitle(for: viewModel.locale))
                 .font(.title2.weight(.bold))
                 .foregroundStyle(viewModel.palette.fg)
+                .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("settings.detail.\(section.rawValue)")
 
             switch section {
             case .appearance:
                 Toggle(
-                    "Nocny 2 Dark Theme",
+                    viewModel.a11y(.settingsDarkModeToggle),
                     isOn: Binding(
                         get: { viewModel.isDarkMode },
                         set: { viewModel.setTheme(isDark: $0) }
                     )
                 )
+                .accessibilityLabel(viewModel.a11y(.settingsDarkModeToggle))
+                .accessibilityHint(viewModel.a11y(.hintToggleTheme))
+                .accessibilityValue(viewModel.palette.surfaceName)
                 .accessibilityIdentifier("settings.appearance.darkModeToggle")
                 LabeledContent("Active Surface", value: viewModel.palette.surfaceName)
                 LabeledContent("Accent", value: String(format: "#%06x", viewModel.palette.accentHex))
 
             case .editor:
-                Toggle("Vim Mode (vim.feed)", isOn: $viewModel.vimEnabled)
+                Toggle(viewModel.a11y(.settingsVimToggle), isOn: $viewModel.vimEnabled)
+                    .accessibilityLabel(viewModel.a11y(.settingsVimToggle))
+                    .accessibilityHint(viewModel.a11y(.hintToggleSwitch))
+                    .accessibilityValue(viewModel.vimEnabled ? viewModel.a11y(.stateOn) : viewModel.a11y(.stateOff))
                     .accessibilityIdentifier("settings.editor.vimToggle")
                 Button("Reset Vim State") { viewModel.resetVim() }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.settingsResetVimButton))
+                    .accessibilityIdentifier("settings.editor.resetVimButton")
                 Text(viewModel.vimOutputJson)
                     .font(.caption.monospaced())
                     .foregroundStyle(viewModel.palette.fgMuted)
 
             case .layout:
                 Toggle(
-                    "Show Sidebar",
+                    viewModel.a11y(.settingsSidebarToggle),
                     isOn: Binding(
                         get: { viewModel.showSidebar },
                         set: { _ in viewModel.toggleSidebar() }
                     )
                 )
+                .accessibilityLabel(viewModel.a11y(.settingsSidebarToggle))
+                .accessibilityHint(viewModel.a11y(.hintToggleSwitch))
+                .accessibilityValue(viewModel.showSidebar ? viewModel.a11y(.stateOn) : viewModel.a11y(.stateOff))
+                .accessibilityIdentifier("settings.layout.sidebarToggle")
                 Toggle(
-                    "Show Inspector",
+                    viewModel.a11y(.settingsInspectorToggle),
                     isOn: Binding(
                         get: { viewModel.showInspector },
                         set: { _ in viewModel.toggleInspector() }
                     )
                 )
+                .accessibilityLabel(viewModel.a11y(.settingsInspectorToggle))
+                .accessibilityHint(viewModel.a11y(.hintToggleSwitch))
+                .accessibilityValue(viewModel.showInspector ? viewModel.a11y(.stateOn) : viewModel.a11y(.stateOff))
+                .accessibilityIdentifier("settings.layout.inspectorToggle")
                 Toggle(
-                    "Focus Mode",
+                    viewModel.a11y(.settingsFocusModeToggle),
                     isOn: Binding(
                         get: { viewModel.focusMode },
                         set: { viewModel.setFocusMode($0) }
                     )
                 )
+                .accessibilityLabel(viewModel.a11y(.settingsFocusModeToggle))
+                .accessibilityHint(viewModel.a11y(.hintToggleSwitch))
+                .accessibilityValue(viewModel.focusMode ? viewModel.a11y(.stateOn) : viewModel.a11y(.stateOff))
+                .accessibilityIdentifier("settings.layout.focusModeToggle")
 
             case .shortcuts:
                 VStack(alignment: .leading, spacing: 8) {
@@ -111,7 +139,7 @@ struct SettingsView: View {
 
             case .language:
                 Picker(
-                    "Interface Language",
+                    viewModel.a11y(.settingsLanguagePicker),
                     selection: Binding(
                         get: { viewModel.locale },
                         set: { viewModel.setLocale($0) }
@@ -121,6 +149,8 @@ struct SettingsView: View {
                         Text(loc.nativeLabel).tag(loc)
                     }
                 }
+                .accessibilityLabel(viewModel.a11y(.settingsLanguagePicker))
+                .accessibilityValue(viewModel.locale.nativeLabel)
                 .accessibilityIdentifier("settings.language.picker")
                 LabeledContent("CLDR Plural Preview", value: viewModel.polishPluralSample)
                 Text("Supports full Polish UTF-8 diacritics: ąćęłńóśźż.")
@@ -132,12 +162,16 @@ struct SettingsView: View {
                 LabeledContent("Persistence Rev", value: "\(viewModel.persistenceRev)")
                 Button("Open StartView") { viewModel.openAuxiliary(.startView) }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.settingsOpenStartViewButton))
+                    .accessibilityHint(viewModel.a11y(.hintOpenAuxiliary))
+                    .accessibilityIdentifier("settings.vault.openStartView")
 
             case .sync:
                 Button("Save Syncthing Config") {
                     _ = viewModel.saveSyncConfig(enabled: true, provider: "syncthing")
                 }
                 .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityLabel(viewModel.a11y(.settingsSaveSyncthingButton))
                 .accessibilityIdentifier("settings.sync.saveSyncthing")
                 Text("Local sync config uses native Blood commands; remote sync endpoints require TLS (`host_tls_required`).")
                     .font(.caption)
@@ -148,6 +182,7 @@ struct SettingsView: View {
                     _ = viewModel.sendAiMessage(prompt: "Hello")
                 }
                 .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityLabel(viewModel.a11y(.settingsTestAiRuntimeButton))
                 .accessibilityIdentifier("settings.ai.testRuntime")
                 Text("Remote/local LLM inference requires an attached host runtime (`host_runtime_required`).")
                     .font(.caption)
@@ -156,8 +191,14 @@ struct SettingsView: View {
             case .media:
                 Button("Open DrawingBoard") { viewModel.openAuxiliary(.drawingBoard) }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.settingsOpenDrawingBoardButton))
+                    .accessibilityHint(viewModel.a11y(.hintOpenAuxiliary))
+                    .accessibilityIdentifier("settings.media.openDrawingBoard")
                 Button("Open ScanView") { viewModel.openAuxiliary(.scanView) }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.settingsOpenScanViewButton))
+                    .accessibilityHint(viewModel.a11y(.hintOpenAuxiliary))
+                    .accessibilityIdentifier("settings.media.openScanView")
 
             case .security:
                 LabeledContent("Crypto TCB", value: viewModel.cryptoTcbVerified ? "Rust FFI Verified" : "Unverified / Locked")
@@ -165,17 +206,23 @@ struct SettingsView: View {
                 HStack(spacing: 10) {
                     Button("Verify Rust TCB") { viewModel.verifyCryptoTcb() }
                         .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                        .accessibilityLabel(viewModel.a11y(.settingsVerifyTcbButton))
                         .accessibilityIdentifier("settings.security.verifyTcb")
-                    Button(viewModel.appLocked ? "Unlock App" : "Lock App") {
+                    Button(viewModel.appLocked ? viewModel.a11y(.settingsUnlockAppButton) : viewModel.a11y(.settingsLockAppButton)) {
                         if viewModel.appLocked { viewModel.unlockApp() } else { viewModel.lockApp() }
                     }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.appLocked ? viewModel.a11y(.settingsUnlockAppButton) : viewModel.a11y(.settingsLockAppButton))
+                    .accessibilityHint(viewModel.a11y(.hintAppLockToggle))
+                    .accessibilityValue(viewModel.appLocked ? viewModel.a11y(.stateOn) : viewModel.a11y(.stateOff))
                     .accessibilityIdentifier("settings.security.toggleLock")
                 }
 
             case .reminders:
                 Button("Refresh Reminders Status") { viewModel.fetchRemindersStatus() }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.settingsRefreshRemindersButton))
+                    .accessibilityIdentifier("settings.reminders.refreshButton")
                 Text(viewModel.remindersStatusJson)
                     .font(.caption.monospaced())
                     .foregroundStyle(viewModel.palette.fgMuted)
@@ -186,8 +233,13 @@ struct SettingsView: View {
             case .backups:
                 Button("Open BackupsView") { viewModel.openAuxiliary(.backupsView) }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.settingsOpenBackupsButton))
+                    .accessibilityHint(viewModel.a11y(.hintOpenAuxiliary))
+                    .accessibilityIdentifier("settings.backups.openBackupsView")
                 Button("Create Backup Now") { viewModel.createBackup() }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.settingsCreateBackupButton))
+                    .accessibilityIdentifier("settings.backups.createBackupButton")
 
             case .system:
                 LabeledContent("C-ABI Version", value: "\(BrulionFFIBridge.abiVersion())")
@@ -195,6 +247,9 @@ struct SettingsView: View {
                 LabeledContent("Window Holds", value: "\(viewModel.windowHoldCount)")
                 Button("Open LogsView") { viewModel.openAuxiliary(.logsView) }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.settingsOpenLogsButton))
+                    .accessibilityHint(viewModel.a11y(.hintOpenAuxiliary))
+                    .accessibilityIdentifier("settings.system.openLogsView")
 
             case .about:
                 Text("Brulion Apple SwiftUI Shell")
@@ -208,6 +263,7 @@ struct SettingsView: View {
                     _ = viewModel.triggerGitHubSync()
                 }
                 .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityLabel(viewModel.a11y(.settingsTestGitHubSyncButton))
                 .accessibilityIdentifier("settings.integrations.githubSync")
                 Text("GitHub sync fails closed with `host_tls_required` until an audited TLS adapter is linked.")
                     .font(.caption)
@@ -218,6 +274,7 @@ struct SettingsView: View {
                     _ = viewModel.triggerWebhookTest()
                 }
                 .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityLabel(viewModel.a11y(.settingsTestWebhookButton))
                 .accessibilityIdentifier("settings.automation.webhookTest")
                 Text("Outbound webhooks require an audited TLS transport adapter (`host_tls_required`).")
                     .font(.caption)
@@ -226,6 +283,8 @@ struct SettingsView: View {
             case .io:
                 Button("Load Export/Import Formats") { viewModel.refreshIoFormats() }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.settingsLoadIoFormatsButton))
+                    .accessibilityIdentifier("settings.io.loadFormatsButton")
                 Text(viewModel.ioFormatsJson)
                     .font(.caption.monospaced())
                     .foregroundStyle(viewModel.palette.fgMuted)
@@ -238,6 +297,8 @@ struct SettingsView: View {
             case .extensions:
                 Button("Open Extensions View") { viewModel.navigate(to: .extensions) }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.settingsOpenExtensionsButton))
+                    .accessibilityIdentifier("settings.extensions.openViewButton")
                 Text("Luau/WASM extensions run inside a sandboxed host VM runtime.")
                     .font(.caption)
                     .foregroundStyle(viewModel.palette.fgMuted)
@@ -246,13 +307,15 @@ struct SettingsView: View {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "info.circle.fill")
                         .foregroundStyle(viewModel.palette.warning)
-                    Text(section.platformSupportNote ?? "Android-only section.")
+                    Text(section.platformSupportNote ?? viewModel.a11y(.settingsAndroidOnlyNotice))
                         .font(.body)
                         .foregroundStyle(viewModel.palette.fg)
                 }
                 .padding(12)
                 .background(viewModel.palette.warning.opacity(0.14))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(viewModel.a11y(.settingsAndroidOnlyNotice))
                 .accessibilityIdentifier("settings.android.unsupportedNotice")
             }
         }

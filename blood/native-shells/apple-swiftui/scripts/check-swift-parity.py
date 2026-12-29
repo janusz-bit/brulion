@@ -143,6 +143,10 @@ MACOS_ONLY_APIS = [
     re.compile(r"\bNSApplicationDelegateAdaptor\b"),
     re.compile(r"\bNSPasteboard\b"),
     re.compile(r"\bNSWindow\b"),
+    re.compile(r"\bNSAccessibility\b"),
+    re.compile(r"\bNSAccessibilityPriorityLevel\b"),
+    re.compile(r"\bNSApp\b"),
+    re.compile(r"\.onExitCommand\b"),
 ]
 
 IOS_ONLY_APIS = [
@@ -150,8 +154,20 @@ IOS_ONLY_APIS = [
     re.compile(r"\bUIApplication\b"),
     re.compile(r"\bUIPasteboard\b"),
     re.compile(r"\bUIWindow\b"),
+    re.compile(r"\bUIAccessibility\b"),
     re.compile(r"\bhorizontalSizeClass\b"),
     re.compile(r"\bnavigationBarTitleDisplayMode\b"),
+]
+
+IOS_XCFRAMEWORK_SCRIPT = ROOT / "scripts" / "build-ios-xcframework.sh"
+ACCESSIBILITY_SOURCE = SOURCES_DIR / "BrulionAccessibility.swift"
+VIEW_FILES = [
+    SOURCES_DIR / "BrulionApp.swift",
+    SOURCES_DIR / "Views" / "CoreWorkspaceViews.swift",
+    SOURCES_DIR / "Views" / "PlanningAndKnowledgeViews.swift",
+    SOURCES_DIR / "Views" / "CodeAndToolsViews.swift",
+    SOURCES_DIR / "Views" / "SettingsViews.swift",
+    SOURCES_DIR / "Views" / "AuxiliaryViews.swift",
 ]
 
 
@@ -170,7 +186,7 @@ def check_c_header() -> list[str]:
             "-Wpedantic",
             "-fsyntax-only",
             "-x",
-            "c",
+            "c-header",
             str(header),
         ]
         res = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -415,6 +431,10 @@ def check_hybrid_router(test_text: str) -> list[str]:
         "../Frameworks/libbrulion_platform_ffi.dylib",
         "Bundle.main.executableURL",
         "CommandLine.arguments",
+        "RTLD_DEFAULT",
+        "loadStaticLinkedRust(",
+        "isRustStaticLinked",
+        "#if os(iOS)",
     ):
         if token not in router_text:
             errors.append(f"BrulionHybridRouter.swift missing required token: {token}")
@@ -431,9 +451,164 @@ def check_hybrid_router(test_text: str) -> list[str]:
         "testHostEffectFailClosedAndBundleAutoDiscovery",
         "testHybridRouterLiveHostEffects",
         "testVoiceOverAccessibilityIdentifiersAndPolishUtf8",
+        "testHybridRouterStaticLinkedSymbolResolutionAndFailClosed",
+        "testDesktopParityNoteLifecycleRenameMoveWikilinksTrashRestoreDiskReopen",
+        "testDirtyBufferAndPolishImeCompositionProtection",
+        "testEncryptedNoteAndAppLockUxFailClosedAndLiveHybrid",
+        "testLiveThemeAndTrilingualVoiceOverAccessibilityParity",
+        "testDesktopParityTasksCalendarTemplatesSearchBackupLocalSync",
+        "testAuxiliaryOverlayEscapeDismissalAndNavigationRestoration",
+        "testVoiceOverAnnouncementHelperRedactsSecretsAndPinPassphrases",
     ):
         if test_token not in test_text:
             errors.append(f"BrulionAppParityTests.swift missing test method: {test_token}")
+
+    return errors
+
+
+def check_ios_xcframework_script() -> list[str]:
+    """Verifies scripts/build-ios-xcframework.sh exists, is executable, passes bash -n, and preserves XCFramework invariants."""
+    errors: list[str] = []
+    if not IOS_XCFRAMEWORK_SCRIPT.is_file():
+        return [f"Missing iOS XCFramework build script: {IOS_XCFRAMEWORK_SCRIPT}"]
+    if not (IOS_XCFRAMEWORK_SCRIPT.stat().st_mode & 0o111):
+        errors.append("scripts/build-ios-xcframework.sh is not executable")
+
+    res = subprocess.run(
+        ["bash", "-n", str(IOS_XCFRAMEWORK_SCRIPT)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        errors.append(f"bash -n scripts/build-ios-xcframework.sh failed:\n{res.stderr.strip()}")
+
+    script_text = IOS_XCFRAMEWORK_SCRIPT.read_text(encoding="utf-8")
+    required_tokens = [
+        "xcodebuild -create-xcframework",
+        "libtool -static",
+        "BrulionFFI.xcframework",
+        "ios-arm64",
+        "ios-arm64-simulator",
+        "macos-arm64",
+        "--with-macos",
+        "libbrulion_blood.a",
+        "libbrulion_platform_ffi.a",
+        "Sources/CBrulionFFI",
+        "module.modulemap",
+        "SHA256SUMS.txt",
+        "plutil -lint",
+        "uname -s",
+    ]
+    for token in required_tokens:
+        if token not in script_text:
+            errors.append(f"scripts/build-ios-xcframework.sh missing required token: {token}")
+    for stub_pat in (r"TODO\s*:\s*stub", r"fake\s+xcframework"):
+        if re.search(stub_pat, script_text, re.IGNORECASE):
+            errors.append(f"scripts/build-ios-xcframework.sh contains forbidden stub pattern: {stub_pat}")
+    return errors
+
+
+def check_accessibility_and_ime() -> list[str]:
+    """Verifies VoiceOver localization/announcements, per-view accessibility coverage, Escape dismissal, and IME dirty-buffer guards."""
+    errors: list[str] = []
+
+    if not ACCESSIBILITY_SOURCE.is_file():
+        errors.append(f"Missing VoiceOver accessibility & localization source: {ACCESSIBILITY_SOURCE}")
+    else:
+        a11y_text = ACCESSIBILITY_SOURCE.read_text(encoding="utf-8")
+        for token in (
+            "enum BrulionA11yString",
+            "class BrulionVoiceOverAnnouncer",
+            "sanitizeAnnouncement(",
+            "NSAccessibility.post(",
+            ".announcementRequested",
+            "UIAccessibility.post(notification: .announcement",
+            "brulionEscapeDismiss(",
+            ".onExitCommand(",
+        ):
+            if token not in a11y_text:
+                errors.append(f"BrulionAccessibility.swift missing required token: {token}")
+        # Ensure Polish diacritics appear in localized VoiceOver catalog
+        for ch in ("ą", "ć", "ę", "ł", "ń", "ó", "ś", "ź", "ż"):
+            if ch not in a11y_text.lower():
+                errors.append(f"BrulionAccessibility.swift missing Polish diacritic '{ch}' in PL strings")
+
+    # Check every view file has explicit .accessibilityIdentifier, .accessibilityLabel, and localized VoiceOver helpers
+    for view_path in VIEW_FILES:
+        if not view_path.is_file():
+            errors.append(f"Missing SwiftUI view file: {view_path}")
+            continue
+        text = view_path.read_text(encoding="utf-8")
+        id_count = text.count(".accessibilityIdentifier(")
+        lbl_count = text.count(".accessibilityLabel(")
+        if id_count == 0:
+            errors.append(f"{view_path.name}: missing .accessibilityIdentifier(...) annotations")
+        if lbl_count == 0:
+            errors.append(f"{view_path.name}: missing .accessibilityLabel(...) annotations")
+        if lbl_count < max(1, id_count // 2):
+            errors.append(
+                f"{view_path.name}: insufficient .accessibilityLabel count ({lbl_count}) "
+                f"relative to .accessibilityIdentifier count ({id_count})"
+            )
+        # Ensure localized VoiceOver copy is used rather than English-only static strings
+        if "viewModel.a11y(" not in text and "BrulionA11yString" not in text:
+            errors.append(f"{view_path.name}: must use localized VoiceOver labels via viewModel.a11y(...)")
+
+    # Verify Escape dismissal wiring on sheets and auxiliary views
+    app_text = (SOURCES_DIR / "BrulionApp.swift").read_text(encoding="utf-8")
+    aux_text = (SOURCES_DIR / "Views" / "AuxiliaryViews.swift").read_text(encoding="utf-8")
+    for name, txt in (("BrulionApp.swift", app_text), ("AuxiliaryViews.swift", aux_text)):
+        if not re.search(r"\.brulionEscapeDismiss\s*(\(|\{)", txt):
+            errors.append(f"{name}: missing brulionEscapeDismiss(...) for Escape sheet dismissal")
+        if ".keyboardShortcut(.cancelAction)" not in txt:
+            errors.append(f"{name}: missing .keyboardShortcut(.cancelAction) on cancel/close button")
+
+    # Verify SettingsViews.swift covers toggles, pickers, and buttons with identifiers & values
+    settings_text = (SOURCES_DIR / "Views" / "SettingsViews.swift").read_text(encoding="utf-8")
+    for req_id in (
+        "settings.appearance.darkModeToggle",
+        "settings.editor.vimToggle",
+        "settings.editor.resetVimButton",
+        "settings.layout.sidebarToggle",
+        "settings.layout.inspectorToggle",
+        "settings.layout.focusModeToggle",
+        "settings.language.picker",
+        "settings.vault.openStartView",
+        "settings.media.openDrawingBoard",
+        "settings.media.openScanView",
+        "settings.security.verifyTcb",
+        "settings.security.toggleLock",
+        "settings.reminders.refreshButton",
+        "settings.backups.openBackupsView",
+        "settings.backups.createBackupButton",
+        "settings.system.openLogsView",
+        "settings.io.loadFormatsButton",
+        "settings.extensions.openViewButton",
+        "settings.android.unsupportedNotice",
+    ):
+        if f'"{req_id}"' not in settings_text:
+            errors.append(f"SettingsViews.swift missing accessibilityIdentifier: {req_id}")
+    if ".accessibilityValue(" not in settings_text:
+        errors.append("SettingsViews.swift missing .accessibilityValue(...) on toggles/pickers")
+    if ".accessibilityAddTraits(" not in settings_text:
+        errors.append("SettingsViews.swift missing .accessibilityAddTraits(...) on headers/selected rows")
+
+    # Verify IME composition & dirty-buffer protection in BrulionViewModel.swift
+    vm_text = (SOURCES_DIR / "BrulionViewModel.swift").read_text(encoding="utf-8")
+    for vm_token in (
+        "isImeComposing",
+        "beginImeComposition(",
+        "endImeComposition(",
+        "reloadActivePageIfClean(",
+        "flushDirtyEditsIfNeeded(",
+        "dismissActiveOverlay(",
+        "lastVoiceOverAnnouncement",
+        "announceVoiceOver(",
+        "a11y(",
+    ):
+        if vm_token not in vm_text:
+            errors.append(f"BrulionViewModel.swift missing IME/VoiceOver symbol: {vm_token}")
 
     return errors
 
@@ -479,7 +654,7 @@ def check_macos_pack_script() -> list[str]:
 def main() -> int:
     errors: list[str] = []
 
-    print("==> [1/8] Checking C11 ABI headers with clang -std=c11 -Wall -Wextra -Werror -Wpedantic...")
+    print("==> [1/10] Checking C11 ABI headers with clang -std=c11 -Wall -Wextra -Werror -Wpedantic...")
     errors.extend(check_c_header())
 
     swift_sources = sorted(SOURCES_DIR.rglob("*.swift"))
@@ -492,14 +667,14 @@ def main() -> int:
     bridge_text = BRIDGE.read_text(encoding="utf-8")
     package_text = PACKAGE.read_text(encoding="utf-8")
 
-    print("==> [2/8] Verifying all 13 brulion_blood_* C11 ABI symbols...")
+    print("==> [2/10] Verifying all 13 brulion_blood_* C11 ABI symbols...")
     for sym in CABI_SYMBOLS:
         if sym not in header_text:
             errors.append(f"Header missing C11 ABI symbol: {sym}")
         if sym not in bridge_text:
             errors.append(f"BrulionFFIBridge.swift missing reference to C11 ABI symbol: {sym}")
 
-    print("==> [3/8] Verifying 21 destinations, 20 settings sections, and 6 auxiliary views...")
+    print("==> [3/10] Verifying 21 destinations, 20 settings sections, and 6 auxiliary views...")
     dest_file = SOURCES_DIR / "BrulionDestinations.swift"
     dest_text = dest_file.read_text(encoding="utf-8") if dest_file.is_file() else ""
     for dest in DESTINATIONS:
@@ -531,11 +706,11 @@ def main() -> int:
     if "BrulionAppTests" not in package_text:
         errors.append("Package.swift missing BrulionAppTests target")
 
-    print("==> [4/8] Checking Swift delimiter balance across all .swift files...")
+    print("==> [4/10] Checking Swift delimiter balance across all .swift files...")
     for path in all_swift:
         errors.extend(check_delimiters_exact(path, path.read_text(encoding="utf-8")))
 
-    print("==> [5/8] Checking for fake stubs and dangling UnsafePointer(& expressions...")
+    print("==> [5/10] Checking for fake stubs and dangling UnsafePointer(& expressions...")
     for path in swift_sources:
         text = path.read_text(encoding="utf-8")
         for pat in STUB_PATTERNS:
@@ -543,15 +718,21 @@ def main() -> int:
             if m:
                 errors.append(f"{path.name}: forbidden pattern '{m.group(0)}'")
 
-    print("==> [6/8] Checking #if os(macOS) / #if os(iOS) guards for platform-specific APIs...")
+    print("==> [6/10] Checking #if os(macOS) / #if os(iOS) guards for platform-specific APIs...")
     for path in swift_sources:
         errors.extend(check_platform_guards(path, path.read_text(encoding="utf-8")))
 
-    print("==> [7/8] Verifying BrulionHybridRouter.swift crypto TCB, HostEffect & dlopen/dlclose ABI guards...")
+    print("==> [7/10] Verifying BrulionHybridRouter.swift crypto TCB, HostEffect, iOS static linking & dlopen/dlclose ABI guards...")
     errors.extend(check_hybrid_router(test_text))
 
-    print("==> [8/8] Verifying scripts/native-macos-pack.sh syntax & packaging invariants...")
+    print("==> [8/10] Verifying scripts/native-macos-pack.sh syntax & packaging invariants...")
     errors.extend(check_macos_pack_script())
+
+    print("==> [9/10] Verifying scripts/build-ios-xcframework.sh syntax & XCFramework invariants...")
+    errors.extend(check_ios_xcframework_script())
+
+    print("==> [10/10] Verifying VoiceOver accessibility, EN/PL/DE localization, Escape dismissal & IME guards...")
+    errors.extend(check_accessibility_and_ime())
 
     if errors:
         print(f"\nFAIL: {len(errors)} parity check failure(s):", file=sys.stderr)
@@ -565,7 +746,7 @@ def main() -> int:
         f"{len(RUST_CRYPTO_METHODS)} Rust crypto RPCs, "
         f"{len(DESTINATIONS)} destinations, {len(SETTINGS_SECTIONS)} settings sections, "
         f"{len(AUXILIARY_VIEWS)} auxiliary views, {len(all_swift)} Swift files checked, "
-        f"native-macos-pack.sh bash -n OK)"
+        f"VoiceOver EN/PL/DE + IME guards + build-ios-xcframework.sh + native-macos-pack.sh OK)"
     )
     return 0
 
