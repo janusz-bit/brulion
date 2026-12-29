@@ -485,6 +485,11 @@ static void on_start_open_vault(GtkButton *btn, gpointer user_data) {
     g_free(trimmed);
 }
 
+static void on_start_vault_activate(GtkEntry *entry, gpointer user_data) {
+    (void)entry;
+    on_start_open_vault(NULL, user_data);
+}
+
 static void scan_ctx_free(gpointer data) {
     ScanCtx *ctx = (ScanCtx *)data;
     if (ctx == NULL) {
@@ -652,7 +657,7 @@ static void scan_qr_draw_render(
     cairo_fill(cr);
 }
 
-static gboolean on_scan_dialog_key_pressed(
+static gboolean on_aux_dialog_key_pressed(
     GtkEventControllerKey *controller,
     guint keyval,
     guint keycode,
@@ -663,7 +668,12 @@ static gboolean on_scan_dialog_key_pressed(
     (void)keycode;
     (void)state;
     if (keyval == GDK_KEY_Escape) {
-        gtk_window_destroy(GTK_WINDOW(user_data));
+        GtkWindow *win = GTK_WINDOW(user_data);
+        GtkWindow *parent = gtk_window_get_transient_for(win);
+        gtk_window_destroy(win);
+        if (parent != NULL) {
+            gtk_window_present(parent);
+        }
         return TRUE;
     }
     return FALSE;
@@ -773,6 +783,11 @@ static void on_scan_encode_qr(GtkButton *btn, gpointer user_data) {
     free(esc);
 }
 
+static void on_scan_qr_activate(GtkEntry *entry, gpointer user_data) {
+    (void)entry;
+    on_scan_encode_qr(NULL, user_data);
+}
+
 static void on_backups_create(GtkButton *btn, gpointer user_data) {
     (void)btn;
     BackupsCtx *ctx = (BackupsCtx *)user_data;
@@ -833,7 +848,12 @@ static void on_aux_dialog_destroy(GtkWidget *w, gpointer user_data) {
 
 static void on_close_dialog_clicked(GtkButton *btn, gpointer user_data) {
     (void)btn;
-    gtk_window_destroy(GTK_WINDOW(user_data));
+    GtkWindow *win = GTK_WINDOW(user_data);
+    GtkWindow *parent = gtk_window_get_transient_for(win);
+    gtk_window_destroy(win);
+    if (parent != NULL) {
+        gtk_window_present(parent);
+    }
 }
 
 GtkWindow *brulion_views_create_aux_dialog(BrulionAppState *app, const char *aux_id) {
@@ -880,6 +900,16 @@ GtkWindow *brulion_views_create_aux_dialog(BrulionAppState *app, const char *aux
         StartCtx *ctx = g_new0(StartCtx, 1);
         ctx->app = app;
         ctx->vault_entry = GTK_ENTRY(gtk_entry_new());
+        brulion_shell_configure_editable_ime(
+            GTK_WIDGET(ctx->vault_entry),
+            GTK_INPUT_PURPOSE_FREE_FORM,
+            (GtkInputHints)(GTK_INPUT_HINT_NO_SPELLCHECK | GTK_INPUT_HINT_NO_EMOJI)
+        );
+        brulion_shell_set_a11y(
+            GTK_WIDGET(ctx->vault_entry),
+            "Vault directory path",
+            "Enter filesystem path of the notebook folder to open or create"
+        );
         char *initial_path = NULL;
         if (app->ctrl.is_disk_session && app->ctrl.active_vault_path[0] != '\0') {
             initial_path = g_strdup(app->ctrl.active_vault_path);
@@ -892,12 +922,15 @@ GtkWindow *brulion_views_create_aux_dialog(BrulionAppState *app, const char *aux
         }
         gtk_editable_set_text(GTK_EDITABLE(ctx->vault_entry), initial_path != NULL ? initial_path : "");
         g_free(initial_path);
+        g_signal_connect(ctx->vault_entry, "activate", G_CALLBACK(on_start_vault_activate), ctx);
         gtk_box_append(GTK_BOX(root), GTK_WIDGET(ctx->vault_entry));
         GtkWidget *open_btn = gtk_button_new_with_label("Create / Open Vault");
         gtk_widget_add_css_class(open_btn, "brulion-accent-button");
+        brulion_shell_set_a11y(open_btn, "Create or open vault", "Opens an existing vault or creates a new one at the given path");
         g_signal_connect(open_btn, "clicked", G_CALLBACK(on_start_open_vault), ctx);
         gtk_box_append(GTK_BOX(root), open_btn);
         gtk_box_append(GTK_BOX(root), brulion_view_make_output_card("Select a vault path to open or create in Blood.", &ctx->status_lbl));
+        brulion_shell_set_a11y_described_by(GTK_WIDGET(ctx->vault_entry), GTK_WIDGET(ctx->status_lbl));
         g_object_set_data_full(G_OBJECT(win), "brulion-aux-ctx", ctx, g_free);
     } else if (strcmp(aux_id, "IntroView") == 0) {
         GtkWidget *body = gtk_label_new(
@@ -918,14 +951,17 @@ GtkWindow *brulion_views_create_aux_dialog(BrulionAppState *app, const char *aux
         static const char *const kInkLabels[3] = {"Coral", "Blue", "Ink"};
         for (size_t i = 0u; i < 3u; ++i) {
             GtkWidget *cb = gtk_button_new_with_label(kInkLabels[i]);
+            brulion_shell_set_a11y(cb, kInkLabels[i], "Select drawing ink color");
             g_object_set_data(G_OBJECT(cb), "brulion-ink", (gpointer)kInkIds[i]);
             g_signal_connect(cb, "clicked", G_CALLBACK(on_draw_color_clicked), app);
             gtk_box_append(GTK_BOX(tools), cb);
         }
         GtkWidget *clr = gtk_button_new_with_label("Clear");
+        brulion_shell_set_a11y(clr, "Clear drawing", "Clears all strokes from the drawing board");
         g_signal_connect(clr, "clicked", G_CALLBACK(on_draw_clear_clicked), app);
         GtkWidget *save = gtk_button_new_with_label("Save drawing");
         gtk_widget_add_css_class(save, "brulion-accent-button");
+        brulion_shell_set_a11y(save, "Save drawing", "Persists the drawing strokes into the vault");
         g_signal_connect(save, "clicked", G_CALLBACK(on_draw_save_clicked), app);
         gtk_box_append(GTK_BOX(tools), clr);
         gtk_box_append(GTK_BOX(tools), save);
@@ -961,10 +997,22 @@ GtkWindow *brulion_views_create_aux_dialog(BrulionAppState *app, const char *aux
         ctx->qr_entry = GTK_ENTRY(gtk_entry_new());
         gtk_editable_set_width_chars(GTK_EDITABLE(ctx->qr_entry), 40);
         gtk_widget_set_hexpand(GTK_WIDGET(ctx->qr_entry), TRUE);
+        brulion_shell_configure_editable_ime(
+            GTK_WIDGET(ctx->qr_entry),
+            GTK_INPUT_PURPOSE_URL,
+            (GtkInputHints)(GTK_INPUT_HINT_NO_SPELLCHECK | GTK_INPUT_HINT_NO_EMOJI)
+        );
+        brulion_shell_set_a11y(
+            GTK_WIDGET(ctx->qr_entry),
+            "QR code payload",
+            "Enter text or brulion:// URI to encode into a QR code"
+        );
         gtk_editable_set_text(GTK_EDITABLE(ctx->qr_entry), "brulion://note/Żółć.md");
+        g_signal_connect(ctx->qr_entry, "activate", G_CALLBACK(on_scan_qr_activate), ctx);
         gtk_box_append(GTK_BOX(root), GTK_WIDGET(ctx->qr_entry));
         GtkWidget *enc_btn = gtk_button_new_with_label("Encode QR (qr.encode)");
         gtk_widget_add_css_class(enc_btn, "brulion-accent-button");
+        brulion_shell_set_a11y(enc_btn, "Encode QR code", "Generates a QR matrix for the entered payload");
         g_signal_connect(enc_btn, "clicked", G_CALLBACK(on_scan_encode_qr), ctx);
         gtk_box_append(GTK_BOX(root), enc_btn);
 
@@ -1004,13 +1052,9 @@ GtkWindow *brulion_views_create_aux_dialog(BrulionAppState *app, const char *aux
             GTK_SCROLLED_WINDOW(sc),
             brulion_view_make_output_card("Ready to encode QR payload.", &ctx->output_lbl)
         );
+        brulion_shell_set_a11y_described_by(GTK_WIDGET(ctx->qr_entry), GTK_WIDGET(ctx->output_lbl));
         gtk_box_append(GTK_BOX(content_row), sc);
         gtk_box_append(GTK_BOX(root), content_row);
-
-        GtkEventController *key_ctrl = gtk_event_controller_key_new();
-        gtk_event_controller_set_propagation_phase(key_ctrl, GTK_PHASE_CAPTURE);
-        g_signal_connect(key_ctrl, "key-pressed", G_CALLBACK(on_scan_dialog_key_pressed), win);
-        gtk_widget_add_controller(GTK_WIDGET(win), key_ctrl);
 
         g_object_set_data_full(G_OBJECT(win), "brulion-aux-ctx", ctx, scan_ctx_free);
     } else if (strcmp(aux_id, "BackupsView") == 0) {
@@ -1019,7 +1063,9 @@ GtkWindow *brulion_views_create_aux_dialog(BrulionAppState *app, const char *aux
         GtkWidget *brow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
         GtkWidget *create_btn = gtk_button_new_with_label("Create backup");
         gtk_widget_add_css_class(create_btn, "brulion-accent-button");
+        brulion_shell_set_a11y(create_btn, "Create backup", "Creates a new snapshot backup of the active vault");
         GtkWidget *list_btn = gtk_button_new_with_label("Refresh list");
+        brulion_shell_set_a11y(list_btn, "Refresh backup list", "Reloads available vault backups");
         g_signal_connect(create_btn, "clicked", G_CALLBACK(on_backups_create), ctx);
         g_signal_connect(list_btn, "clicked", G_CALLBACK(on_backups_list), ctx);
         gtk_box_append(GTK_BOX(brow), create_btn);
@@ -1032,6 +1078,7 @@ GtkWindow *brulion_views_create_aux_dialog(BrulionAppState *app, const char *aux
         LogsCtx *ctx = g_new0(LogsCtx, 1);
         ctx->app = app;
         GtkWidget *ref_btn = gtk_button_new_with_label("Refresh diagnostics & events");
+        brulion_shell_set_a11y(ref_btn, "Refresh diagnostics and events", "Updates session diagnostics, persistence revision, and event logs");
         g_signal_connect(ref_btn, "clicked", G_CALLBACK(on_logs_refresh), ctx);
         gtk_box_append(GTK_BOX(root), ref_btn);
         GtkWidget *sc = gtk_scrolled_window_new();
@@ -1047,8 +1094,18 @@ GtkWindow *brulion_views_create_aux_dialog(BrulionAppState *app, const char *aux
 
     GtkWidget *close_btn = gtk_button_new_with_label("Close");
     gtk_widget_set_halign(close_btn, GTK_ALIGN_END);
+    brulion_shell_set_a11y(
+        close_btn,
+        brulion_gtk_ui_text(app->ctrl.locale, "Close dialog", "Zamknij okno", "Dialog schließen"),
+        brulion_gtk_ui_text(app->ctrl.locale, "Close this dialog and return to workspace", "Zamknij to okno i wróć do obszaru roboczego", "Diesen Dialog schließen und zum Arbeitsbereich zurückkehren")
+    );
     g_signal_connect(close_btn, "clicked", G_CALLBACK(on_close_dialog_clicked), win);
     gtk_box_append(GTK_BOX(root), close_btn);
+
+    GtkEventController *key_ctrl = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(key_ctrl, GTK_PHASE_CAPTURE);
+    g_signal_connect(key_ctrl, "key-pressed", G_CALLBACK(on_aux_dialog_key_pressed), win);
+    gtk_widget_add_controller(GTK_WIDGET(win), key_ctrl);
 
     gtk_window_set_child(win, root);
     return win;

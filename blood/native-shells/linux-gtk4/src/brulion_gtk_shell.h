@@ -64,6 +64,8 @@ typedef struct BrulionAppState {
     GtkStack *root_stack;
     GtkWidget *window_root;
     GtkWidget *lock_cover;
+    GtkLabel *lock_title_label;
+    GtkLabel *lock_subtitle_label;
     GtkPasswordEntry *lock_pin_entry;
     GtkButton *lock_unlock_btn;
     GtkLabel *lock_error_label;
@@ -77,6 +79,7 @@ typedef struct BrulionAppState {
     AdwNavigationPage *sidebar_page;
     AdwNavigationPage *content_page;
     AdwOverlaySplitView *inspector_split;
+    GtkWidget *inspector_box;
     GtkWidget *header_bar;
     GtkWidget *title_widget;
     GtkWidget *save_btn;
@@ -102,18 +105,21 @@ typedef struct BrulionAppState {
     GtkLabel *status_label;
     GtkLabel *inspector_label;
     bool inspector_is_default;
+    char last_a11y_announcement[256];
 
     /* Core editor widgets */
     GtkTextView *editor_view;
     GtkTextBuffer *editor_buffer;
     bool suppress_editor_dirty;
     bool editor_dirty;
+    bool editor_ime_preedit_active;
 
     /* Destination view live readout widgets */
     GtkLabel *dest_title_labels[BRULION_DESTINATION_COUNT];
     GtkLabel *journal_output;
     GtkWidget *journal_entries_box;
     GtkEntry *journal_capture_entry;
+    GtkButton *journal_capture_btn;
     GtkCalendar *calendar_widget;
     GtkLabel *calendar_output;
     GtkListBox *calendar_list;
@@ -124,14 +130,18 @@ typedef struct BrulionAppState {
     GtkLabel *tasks_output;
     GtkListBox *tasks_list;
     GtkEntry *task_add_entry;
+    GtkButton *task_add_btn;
     bool suppress_task_toggle;
     GtkLabel *flashcards_output;
     GtkListBox *flashcards_list;
+    GtkButton *flashcards_refresh_btn;
     GtkLabel *habits_output;
     GtkListBox *habits_list;
     GtkEntry *habit_add_entry;
+    GtkButton *habit_add_btn;
     GtkLabel *gym_output;
     GtkListBox *gym_list;
+    GtkButton *gym_refresh_btn;
     GtkDrawingArea *canvas_area;
     GtkLabel *canvas_output;
     GtkListBox *canvas_list;
@@ -166,8 +176,10 @@ typedef struct BrulionAppState {
     GtkListBox *web_viewer_list;
     GtkEntry *agent_thread_entry;
     GtkEntry *agent_prompt_entry;
+    GtkButton *agent_send_btn;
     GtkLabel *agents_output;
     GtkListBox *agents_list;
+    GtkButton *projects_probe_btn;
     GtkLabel *projects_output;
     GtkListBox *projects_list;
     GtkLabel *extensions_output;
@@ -185,9 +197,13 @@ typedef struct BrulionAppState {
     GtkLabel *settings_status_labels[BRULION_SETTINGS_SECTION_COUNT];
     bool settings_status_is_default[BRULION_SETTINGS_SECTION_COUNT];
     GtkLabel *settings_android_info_label;
+    GtkLabel *settings_theme_label;
+    GtkLabel *settings_vim_label;
+    GtkLabel *settings_focus_label;
     GtkSwitch *theme_switch;
     GtkSwitch *vim_switch;
     GtkSwitch *focus_switch;
+    GtkButton *lang_buttons[3];
     GtkLabel *i18n_preview_label;
 
     /* Settings -> Security: App Lock (PIN) & per-note E2EE (.mdenc) */
@@ -255,6 +271,21 @@ bool brulion_shell_open_or_create_disk_vault(
 );
 
 void brulion_shell_set_a11y(GtkWidget *widget, const char *label, const char *desc);
+void brulion_shell_set_a11y_labelled_by(GtkWidget *widget, GtkWidget *label_widget);
+void brulion_shell_set_a11y_described_by(GtkWidget *widget, GtkWidget *desc_widget);
+void brulion_shell_set_a11y_controls(GtkWidget *widget, GtkWidget *controlled_widget);
+void brulion_shell_set_a11y_has_popup(GtkWidget *widget, bool has_popup);
+void brulion_shell_set_a11y_pressed(GtkWidget *widget, bool pressed);
+void brulion_shell_set_a11y_expanded(GtkWidget *widget, bool expanded);
+void brulion_shell_set_a11y_selected(GtkWidget *widget, bool selected);
+void brulion_shell_set_a11y_busy(GtkWidget *widget, bool busy);
+void brulion_shell_announce(BrulionAppState *app, const char *message, bool assertive);
+void brulion_shell_configure_editable_ime(
+    GtkWidget *widget,
+    GtkInputPurpose purpose,
+    GtkInputHints hints
+);
+bool brulion_shell_is_editor_composing(const BrulionAppState *app);
 void brulion_shell_append_log(BrulionAppState *app, const char *line);
 void brulion_shell_update_status_bar(BrulionAppState *app, const char *note);
 void brulion_shell_update_host_banner(BrulionAppState *app);

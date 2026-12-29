@@ -37,6 +37,11 @@ static void on_agent_send_clicked(GtkButton *btn, gpointer user_data) {
     brulion_shell_append_log(app, "agent_stream_start dispatched via Blood ui_action");
 }
 
+static void on_agent_prompt_activate(GtkEntry *entry, gpointer user_data) {
+    (void)entry;
+    on_agent_send_clicked(NULL, user_data);
+}
+
 static void on_probe_host_clicked(GtkButton *btn, gpointer user_data) {
     BrulionAppState *app = (BrulionAppState *)user_data;
     const char *cmd = (const char *)g_object_get_data(G_OBJECT(btn), "brulion-host-cmd");
@@ -277,15 +282,28 @@ void brulion_views_build_code_ext(BrulionAppState *app) {
         app->agent_thread_entry = GTK_ENTRY(gtk_entry_new());
         gtk_editable_set_text(GTK_EDITABLE(app->agent_thread_entry), "thread-main");
         gtk_entry_set_placeholder_text(GTK_ENTRY(app->agent_thread_entry), "Thread ID");
+        brulion_shell_configure_editable_ime(
+            GTK_WIDGET(app->agent_thread_entry),
+            GTK_INPUT_PURPOSE_FREE_FORM,
+            (GtkInputHints)(GTK_INPUT_HINT_NO_SPELLCHECK | GTK_INPUT_HINT_NO_EMOJI)
+        );
         brulion_shell_set_a11y(GTK_WIDGET(app->agent_thread_entry), "Agent thread ID", "Identifies the Blood agent_stream FIFO thread");
 
         app->agent_prompt_entry = GTK_ENTRY(gtk_entry_new());
         gtk_entry_set_placeholder_text(GTK_ENTRY(app->agent_prompt_entry), "Queue prompt (supports UTF-8 ąćęłńóśźż)…");
         gtk_widget_set_hexpand(GTK_WIDGET(app->agent_prompt_entry), TRUE);
+        brulion_shell_configure_editable_ime(
+            GTK_WIDGET(app->agent_prompt_entry),
+            GTK_INPUT_PURPOSE_FREE_FORM,
+            (GtkInputHints)(GTK_INPUT_HINT_SPELLCHECK | GTK_INPUT_HINT_WORD_COMPLETION)
+        );
         brulion_shell_set_a11y(GTK_WIDGET(app->agent_prompt_entry), "Agent prompt input", "Queues a prompt into Blood agent_stream_start FIFO");
+        g_signal_connect(app->agent_prompt_entry, "activate", G_CALLBACK(on_agent_prompt_activate), app);
 
         GtkWidget *send_btn = gtk_button_new_with_label("Queue prompt");
+        app->agent_send_btn = GTK_BUTTON(send_btn);
         gtk_widget_add_css_class(send_btn, "brulion-accent-button");
+        brulion_shell_set_a11y(send_btn, "Queue agent prompt", "Appends the prompt to the agent stream FIFO queue");
         g_signal_connect(send_btn, "clicked", G_CALLBACK(on_agent_send_clicked), app);
 
         gtk_box_append(GTK_BOX(row), GTK_WIDGET(app->agent_thread_entry));
@@ -293,6 +311,7 @@ void brulion_views_build_code_ext(BrulionAppState *app) {
         gtk_box_append(GTK_BOX(row), send_btn);
         gtk_box_append(GTK_BOX(box), row);
         gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading agent threads…", &app->agents_output));
+        brulion_shell_set_a11y_described_by(GTK_WIDGET(app->agent_prompt_entry), GTK_WIDGET(app->agents_output));
         gtk_box_append(GTK_BOX(box), brulion_view_make_list_card(&app->agents_list, "Agent threads", "Lists AI agent threads"));
         gtk_stack_add_named(app->view_stack, scroll, "agents");
     }
@@ -303,6 +322,9 @@ void brulion_views_build_code_ext(BrulionAppState *app) {
         GtkWidget *scroll = brulion_view_make_scrolled_shell(app, "projects", &box);
         GtkWidget *card = brulion_view_make_output_card("Loading projects…", &app->projects_output);
         GtkWidget *probe_btn = gtk_button_new_with_label("Probe AI host runtime (fail-closed)");
+        app->projects_probe_btn = GTK_BUTTON(probe_btn);
+        brulion_shell_set_a11y(probe_btn, "Probe AI host runtime", "Tests whether an external AI runtime adapter is attached");
+        brulion_shell_set_a11y_described_by(probe_btn, GTK_WIDGET(app->projects_output));
         g_object_set_data(G_OBJECT(probe_btn), "brulion-host-cmd", (gpointer)"ai_test_connection");
         g_object_set_data(G_OBJECT(probe_btn), "brulion-host-target", app->projects_output);
         g_signal_connect(probe_btn, "clicked", G_CALLBACK(on_probe_host_clicked), app);
@@ -347,5 +369,34 @@ void brulion_views_refresh_code_ext_dest(BrulionAppState *app, const char *dest_
         refresh_extensions_view(app);
     } else if (strcmp(dest_id, "extension") == 0) {
         refresh_extension_contributions_view(app);
+    }
+}
+
+void brulion_views_retranslate_code_ext(BrulionAppState *app) {
+    if (app == NULL) {
+        return;
+    }
+    const char *loc = app->ctrl.locale;
+    if (app->agent_thread_entry != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->agent_thread_entry),
+            brulion_gtk_ui_text(loc, "Agent thread ID", "Identyfikator wątku agenta", "Agent-Thread-ID"),
+            brulion_gtk_ui_text(loc, "Identifies the agent conversation thread", "Identyfikuje wątek rozmowy z agentem", "Identifiziert den Agent-Gesprächsthread")
+        );
+    }
+    if (app->agent_prompt_entry != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->agent_prompt_entry),
+            brulion_gtk_ui_text(loc, "Agent prompt input", "Pole wiadomości dla agenta", "Eingabefeld für Agent-Prompt"),
+            brulion_gtk_ui_text(loc, "Queues a prompt into the agent stream", "Dodaje wiadomość do kolejki agenta", "Reiht einen Prompt in den Agent-Stream ein")
+        );
+    }
+    if (app->agent_send_btn != NULL) {
+        const char *lbl = brulion_gtk_ui_text(loc, "Queue agent prompt", "Wyślij polecenie do kolejki", "Prompt einreihen");
+        brulion_shell_set_a11y(GTK_WIDGET(app->agent_send_btn), lbl, lbl);
+    }
+    if (app->projects_probe_btn != NULL) {
+        const char *lbl = brulion_gtk_ui_text(loc, "Probe AI host runtime", "Sprawdź środowisko hosta AI", "KI-Host-Laufzeit prüfen");
+        brulion_shell_set_a11y(GTK_WIDGET(app->projects_probe_btn), lbl, lbl);
     }
 }

@@ -10,14 +10,17 @@
 /* views_notes.c: page, journal, calendar, tasks, flashcards, habits, gym */
 void brulion_views_build_notes(BrulionAppState *app);
 void brulion_views_refresh_notes_dest(BrulionAppState *app, const char *dest_id);
+void brulion_views_retranslate_notes(BrulionAppState *app);
 
 /* views_knowledge.c: canvas, bases, allPages, tags, graph, search, attachments, pdf, webViewer */
 void brulion_views_build_knowledge(BrulionAppState *app);
 void brulion_views_refresh_knowledge_dest(BrulionAppState *app, const char *dest_id);
+void brulion_views_retranslate_knowledge(BrulionAppState *app);
 
 /* views_code_ext.c: agents, projects, extensions, extension */
 void brulion_views_build_code_ext(BrulionAppState *app);
 void brulion_views_refresh_code_ext_dest(BrulionAppState *app, const char *dest_id);
+void brulion_views_retranslate_code_ext(BrulionAppState *app);
 
 /* views_settings.c: all 20 SettingsSectionId sections */
 void brulion_views_build_settings(BrulionAppState *app);

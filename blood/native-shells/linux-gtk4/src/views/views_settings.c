@@ -380,6 +380,7 @@ static void on_sec_set_pin_clicked(GtkButton *btn, gpointer user_data) {
         if (app->sec_pin_status_label != NULL) {
             gtk_label_set_text(app->sec_pin_status_label, "App Lock PIN saved.");
         }
+        brulion_shell_announce(app, "App Lock PIN saved.", false);
         brulion_shell_append_log(app, "App Lock PIN configured.");
     } else {
         char msg[256];
@@ -387,6 +388,7 @@ static void on_sec_set_pin_clicked(GtkButton *btn, gpointer user_data) {
         if (app->sec_pin_status_label != NULL) {
             gtk_label_set_text(app->sec_pin_status_label, msg);
         }
+        brulion_shell_announce(app, msg, true);
         brulion_shell_update_host_banner(app);
     }
     brulion_rpc_result_free(&res);
@@ -619,6 +621,7 @@ static void on_sec_encrypt_note_clicked(GtkButton *btn, gpointer user_data) {
         if (app->sec_note_status_label != NULL) {
             gtk_label_set_text(app->sec_note_status_label, msg);
         }
+        brulion_shell_announce(app, "Note encrypted.", false);
         brulion_shell_append_log(app, "Note encrypted to .mdenc.");
     } else {
         char msg[256];
@@ -626,6 +629,7 @@ static void on_sec_encrypt_note_clicked(GtkButton *btn, gpointer user_data) {
         if (app->sec_note_status_label != NULL) {
             gtk_label_set_text(app->sec_note_status_label, msg);
         }
+        brulion_shell_announce(app, msg, true);
         brulion_shell_update_host_banner(app);
     }
     brulion_rpc_result_free(&res);
@@ -995,11 +999,13 @@ void brulion_views_build_settings(BrulionAppState *app) {
         if (strcmp(s->id, "appearance") == 0) {
             GtkWidget *r = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
             GtkWidget *lbl = gtk_label_new("Dark surface (Nocny 2 #000000 / Papier 2 #fbfcfd)");
+            app->settings_theme_label = GTK_LABEL(lbl);
             gtk_widget_set_hexpand(lbl, TRUE);
             gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
             app->theme_switch = GTK_SWITCH(gtk_switch_new());
             gtk_switch_set_active(app->theme_switch, app->ctrl.dark_theme ? TRUE : FALSE);
             brulion_shell_set_a11y(GTK_WIDGET(app->theme_switch), "Dark theme toggle", "Switches between Nocny 2 dark and Papier 2 light");
+            brulion_shell_set_a11y_labelled_by(GTK_WIDGET(app->theme_switch), lbl);
             g_signal_connect(app->theme_switch, "state-set", G_CALLBACK(on_theme_switch_state_set), app);
             gtk_box_append(GTK_BOX(r), lbl);
             gtk_box_append(GTK_BOX(r), GTK_WIDGET(app->theme_switch));
@@ -1007,11 +1013,13 @@ void brulion_views_build_settings(BrulionAppState *app) {
         } else if (strcmp(s->id, "editor") == 0) {
             GtkWidget *r = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
             GtkWidget *lbl = gtk_label_new("Vim mode (backed by Blood vim.feed RPC)");
+            app->settings_vim_label = GTK_LABEL(lbl);
             gtk_widget_set_hexpand(lbl, TRUE);
             gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
             app->vim_switch = GTK_SWITCH(gtk_switch_new());
             gtk_switch_set_active(app->vim_switch, app->ctrl.vim_mode ? TRUE : FALSE);
             brulion_shell_set_a11y(GTK_WIDGET(app->vim_switch), "Vim mode toggle", "Enables Vim key bar backed by vim.feed");
+            brulion_shell_set_a11y_labelled_by(GTK_WIDGET(app->vim_switch), lbl);
             g_signal_connect(app->vim_switch, "state-set", G_CALLBACK(on_vim_switch_state_set), app);
             gtk_box_append(GTK_BOX(r), lbl);
             gtk_box_append(GTK_BOX(r), GTK_WIDGET(app->vim_switch));
@@ -1019,11 +1027,13 @@ void brulion_views_build_settings(BrulionAppState *app) {
         } else if (strcmp(s->id, "layout") == 0) {
             GtkWidget *r = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
             GtkWidget *lbl = gtk_label_new("Focus Mode (F11)");
+            app->settings_focus_label = GTK_LABEL(lbl);
             gtk_widget_set_hexpand(lbl, TRUE);
             gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
             app->focus_switch = GTK_SWITCH(gtk_switch_new());
             gtk_switch_set_active(app->focus_switch, app->ctrl.focus_mode ? TRUE : FALSE);
             brulion_shell_set_a11y(GTK_WIDGET(app->focus_switch), "Focus Mode toggle", "Hides navigation chrome for distraction-free writing");
+            brulion_shell_set_a11y_labelled_by(GTK_WIDGET(app->focus_switch), lbl);
             g_signal_connect(app->focus_switch, "state-set", G_CALLBACK(on_focus_switch_state_set), app);
             gtk_box_append(GTK_BOX(r), lbl);
             gtk_box_append(GTK_BOX(r), GTK_WIDGET(app->focus_switch));
@@ -1034,6 +1044,9 @@ void brulion_views_build_settings(BrulionAppState *app) {
             static const char *const kNames[3] = {"English (EN)", "Polski (PL)", "Deutsch (DE)"};
             for (size_t k = 0u; k < 3u; ++k) {
                 GtkWidget *b = gtk_button_new_with_label(kNames[k]);
+                app->lang_buttons[k] = GTK_BUTTON(b);
+                brulion_shell_set_a11y(b, kNames[k], "Switch interface language");
+                brulion_shell_set_a11y_pressed(b, strcmp(app->ctrl.locale, kLocs[k]) == 0);
                 g_object_set_data(G_OBJECT(b), "brulion-locale", (gpointer)kLocs[k]);
                 g_signal_connect(b, "clicked", G_CALLBACK(on_locale_btn_clicked), app);
                 gtk_box_append(GTK_BOX(row), b);
@@ -1043,6 +1056,11 @@ void brulion_views_build_settings(BrulionAppState *app) {
             update_i18n_preview(app);
         } else if (strcmp(s->id, "security") == 0) {
             GtkWidget *btn = gtk_button_new_with_label("Re-verify Rust TCB fail-closed delegation");
+            brulion_shell_set_a11y(
+                btn,
+                "Re-verify Rust TCB fail-closed delegation",
+                "Verifies that raw Blood rejects crypto and lock RPCs with delegate_rust_ffi"
+            );
             g_signal_connect(btn, "clicked", G_CALLBACK(on_verify_tcb_clicked), app);
             gtk_box_append(GTK_BOX(page), btn);
 
@@ -1069,11 +1087,17 @@ void brulion_views_build_settings(BrulionAppState *app) {
 
             app->sec_current_pin_entry = GTK_PASSWORD_ENTRY(gtk_password_entry_new());
             gtk_password_entry_set_show_peek_icon(app->sec_current_pin_entry, TRUE);
+            brulion_shell_configure_editable_ime(
+                GTK_WIDGET(app->sec_current_pin_entry),
+                GTK_INPUT_PURPOSE_PASSWORD,
+                (GtkInputHints)(GTK_INPUT_HINT_PRIVATE | GTK_INPUT_HINT_NO_EMOJI)
+            );
             brulion_shell_set_a11y(
                 GTK_WIDGET(app->sec_current_pin_entry),
                 "Current App Lock PIN",
                 "Required only when changing or removing an existing PIN"
             );
+            brulion_shell_set_a11y_labelled_by(GTK_WIDGET(app->sec_current_pin_entry), cur_pin_lbl);
             gtk_box_append(GTK_BOX(pin_card), GTK_WIDGET(app->sec_current_pin_entry));
 
             GtkWidget *new_pin_lbl = gtk_label_new("New PIN (4+ characters)");
@@ -1083,11 +1107,17 @@ void brulion_views_build_settings(BrulionAppState *app) {
 
             app->sec_new_pin_entry = GTK_PASSWORD_ENTRY(gtk_password_entry_new());
             gtk_password_entry_set_show_peek_icon(app->sec_new_pin_entry, TRUE);
+            brulion_shell_configure_editable_ime(
+                GTK_WIDGET(app->sec_new_pin_entry),
+                GTK_INPUT_PURPOSE_PASSWORD,
+                (GtkInputHints)(GTK_INPUT_HINT_PRIVATE | GTK_INPUT_HINT_NO_EMOJI)
+            );
             brulion_shell_set_a11y(
                 GTK_WIDGET(app->sec_new_pin_entry),
                 "New App Lock PIN",
                 "Enter a new App Lock PIN or passphrase"
             );
+            brulion_shell_set_a11y_labelled_by(GTK_WIDGET(app->sec_new_pin_entry), new_pin_lbl);
             gtk_box_append(GTK_BOX(pin_card), GTK_WIDGET(app->sec_new_pin_entry));
 
             GtkWidget *pin_btns = make_sec_flow_row();
@@ -1124,6 +1154,14 @@ void brulion_views_build_settings(BrulionAppState *app) {
                 GTK_BOX(pin_card),
                 brulion_view_make_output_card("App Lock status pending.", &app->sec_pin_status_label)
             );
+            brulion_shell_set_a11y_described_by(
+                GTK_WIDGET(app->sec_current_pin_entry),
+                GTK_WIDGET(app->sec_pin_status_label)
+            );
+            brulion_shell_set_a11y_described_by(
+                GTK_WIDGET(app->sec_new_pin_entry),
+                GTK_WIDGET(app->sec_pin_status_label)
+            );
             gtk_box_append(GTK_BOX(page), pin_card);
 
             /* Per-note E2EE (.mdenc) card */
@@ -1149,11 +1187,17 @@ void brulion_views_build_settings(BrulionAppState *app) {
 
             app->sec_note_password_entry = GTK_PASSWORD_ENTRY(gtk_password_entry_new());
             gtk_password_entry_set_show_peek_icon(app->sec_note_password_entry, TRUE);
+            brulion_shell_configure_editable_ime(
+                GTK_WIDGET(app->sec_note_password_entry),
+                GTK_INPUT_PURPOSE_PASSWORD,
+                (GtkInputHints)(GTK_INPUT_HINT_PRIVATE | GTK_INPUT_HINT_NO_EMOJI)
+            );
             brulion_shell_set_a11y(
                 GTK_WIDGET(app->sec_note_password_entry),
                 "Encrypted note password",
                 "Password for encrypting or unlocking the active .mdenc note"
             );
+            brulion_shell_set_a11y_labelled_by(GTK_WIDGET(app->sec_note_password_entry), pw_lbl);
             gtk_box_append(GTK_BOX(e2ee_card), GTK_WIDGET(app->sec_note_password_entry));
 
             GtkWidget *hint_lbl = gtk_label_new("Optional password hint");
@@ -1163,11 +1207,17 @@ void brulion_views_build_settings(BrulionAppState *app) {
 
             app->sec_note_hint_entry = GTK_ENTRY(gtk_entry_new());
             gtk_entry_set_placeholder_text(app->sec_note_hint_entry, "Optional password hint");
+            brulion_shell_configure_editable_ime(
+                GTK_WIDGET(app->sec_note_hint_entry),
+                GTK_INPUT_PURPOSE_FREE_FORM,
+                GTK_INPUT_HINT_SPELLCHECK
+            );
             brulion_shell_set_a11y(
                 GTK_WIDGET(app->sec_note_hint_entry),
                 "Encrypted note password hint",
                 "Optional plaintext hint stored with the .mdenc file"
             );
+            brulion_shell_set_a11y_labelled_by(GTK_WIDGET(app->sec_note_hint_entry), hint_lbl);
             gtk_box_append(GTK_BOX(e2ee_card), GTK_WIDGET(app->sec_note_hint_entry));
 
             GtkWidget *e2ee_btns = make_sec_flow_row();
@@ -1204,9 +1254,18 @@ void brulion_views_build_settings(BrulionAppState *app) {
                 GTK_BOX(e2ee_card),
                 brulion_view_make_output_card("Per-note E2EE status pending.", &app->sec_note_status_label)
             );
+            brulion_shell_set_a11y_described_by(
+                GTK_WIDGET(app->sec_note_password_entry),
+                GTK_WIDGET(app->sec_note_status_label)
+            );
+            brulion_shell_set_a11y_described_by(
+                GTK_WIDGET(app->sec_note_hint_entry),
+                GTK_WIDGET(app->sec_note_status_label)
+            );
             gtk_box_append(GTK_BOX(page), e2ee_card);
         } else if (strcmp(s->id, "reminders") == 0) {
             GtkWidget *btn = gtk_button_new_with_label("Check next due reminder (ui_action)");
+            brulion_shell_set_a11y(btn, "Check next due reminder", "Queries reconciled due reminders via Blood ui_action");
             g_signal_connect(btn, "clicked", G_CALLBACK(on_reminders_probe_clicked), app);
             gtk_box_append(GTK_BOX(page), btn);
         } else if (s->android_only) {
@@ -1220,13 +1279,15 @@ void brulion_views_build_settings(BrulionAppState *app) {
             gtk_box_append(GTK_BOX(page), info);
         }
 
+        GtkWidget *probe_btn = NULL;
         if (s->probe_host_command != NULL) {
             char btext[128];
             (void)snprintf(btext, sizeof(btext), "Probe host command: %s", s->probe_host_command);
-            GtkWidget *pbtn = gtk_button_new_with_label(btext);
-            g_object_set_data(G_OBJECT(pbtn), "brulion-sec-idx", GSIZE_TO_POINTER(i));
-            g_signal_connect(pbtn, "clicked", G_CALLBACK(on_settings_host_probe_clicked), app);
-            gtk_box_append(GTK_BOX(page), pbtn);
+            probe_btn = gtk_button_new_with_label(btext);
+            brulion_shell_set_a11y(probe_btn, btext, "Probes host runtime availability for this section");
+            g_object_set_data(G_OBJECT(probe_btn), "brulion-sec-idx", GSIZE_TO_POINTER(i));
+            g_signal_connect(probe_btn, "clicked", G_CALLBACK(on_settings_host_probe_clicked), app);
+            gtk_box_append(GTK_BOX(page), probe_btn);
         }
 
         app->settings_status_is_default[i] = true;
@@ -1237,6 +1298,9 @@ void brulion_views_build_settings(BrulionAppState *app) {
                 &app->settings_status_labels[i]
             )
         );
+        if (probe_btn != NULL && app->settings_status_labels[i] != NULL) {
+            brulion_shell_set_a11y_described_by(probe_btn, GTK_WIDGET(app->settings_status_labels[i]));
+        }
 
         gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), page);
         gtk_stack_add_named(app->settings_stack, scroll, s->id);
@@ -1324,6 +1388,33 @@ void brulion_views_retranslate_settings(BrulionAppState *app) {
     }
     if (app->settings_android_info_label != NULL) {
         gtk_label_set_text(app->settings_android_info_label, settings_android_info_text(loc));
+    }
+    if (app->theme_switch != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->theme_switch),
+            brulion_gtk_ui_text(loc, "Dark theme toggle", "Przełącznik ciemnego motywu", "Dunkles Design umschalten"),
+            brulion_gtk_ui_text(loc, "Switches between Nocny 2 dark and Papier 2 light", "Przełącza między ciemnym Nocny 2 i jasnym Papier 2", "Wechselt zwischen dunklem Nocny 2 und hellem Papier 2")
+        );
+    }
+    if (app->vim_switch != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->vim_switch),
+            brulion_gtk_ui_text(loc, "Vim mode toggle", "Przełącznik trybu Vim", "Vim-Modus umschalten"),
+            brulion_gtk_ui_text(loc, "Enables Vim key bar backed by vim.feed", "Włącza pasek poleceń Vim", "Aktiviert die Vim-Befehlsleiste")
+        );
+    }
+    if (app->focus_switch != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->focus_switch),
+            brulion_gtk_ui_text(loc, "Focus Mode toggle", "Przełącznik trybu skupienia", "Fokusmodus umschalten"),
+            brulion_gtk_ui_text(loc, "Hides navigation chrome for distraction-free writing", "Ukrywa panele nawigacji do pisania bez rozproszeń", "Blendet Navigationsleisten für ablenkungsfreies Schreiben aus")
+        );
+    }
+    static const char *const kLocIds[3] = {"en", "pl", "de"};
+    for (size_t k = 0u; k < 3u; ++k) {
+        if (app->lang_buttons[k] != NULL) {
+            brulion_shell_set_a11y_pressed(GTK_WIDGET(app->lang_buttons[k]), strcmp(loc, kLocIds[k]) == 0);
+        }
     }
     update_i18n_preview(app);
 }

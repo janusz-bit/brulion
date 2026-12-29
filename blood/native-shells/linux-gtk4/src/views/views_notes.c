@@ -90,6 +90,15 @@ GtkWidget *brulion_view_make_banner(const char *text, const char *extra_css) {
     return box;
 }
 
+static void on_editor_preedit_changed(GtkTextView *tv, const char *preedit, gpointer user_data) {
+    (void)tv;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL) {
+        return;
+    }
+    app->editor_ime_preedit_active = (preedit != NULL && preedit[0] != '\0');
+}
+
 static void on_editor_buffer_changed(GtkTextBuffer *buf, gpointer user_data) {
     (void)buf;
     BrulionAppState *app = (BrulionAppState *)user_data;
@@ -517,6 +526,11 @@ static void on_journal_capture_clicked(GtkButton *btn, gpointer user_data) {
     brulion_shell_refresh_tree(app);
 }
 
+static void on_journal_capture_activate(GtkEntry *entry, gpointer user_data) {
+    (void)entry;
+    on_journal_capture_clicked(NULL, user_data);
+}
+
 static void on_task_add_clicked(GtkButton *btn, gpointer user_data) {
     (void)btn;
     BrulionAppState *app = (BrulionAppState *)user_data;
@@ -608,6 +622,11 @@ static void on_habit_add_clicked(GtkButton *btn, gpointer user_data) {
     brulion_shell_drain_events(app);
 }
 
+static void on_habit_add_activate(GtkEntry *entry, gpointer user_data) {
+    (void)entry;
+    on_habit_add_clicked(NULL, user_data);
+}
+
 static void update_calendar_selection_from_widget(BrulionAppState *app, GtkCalendar *cal) {
     if (app == NULL || cal == NULL) {
         return;
@@ -644,11 +663,17 @@ static void build_page_editor_view(BrulionAppState *app) {
     app->editor_view = GTK_TEXT_VIEW(gtk_text_view_new());
     gtk_widget_add_css_class(GTK_WIDGET(app->editor_view), "brulion-editor");
     gtk_text_view_set_wrap_mode(app->editor_view, GTK_WRAP_WORD_CHAR);
+    brulion_shell_configure_editable_ime(
+        GTK_WIDGET(app->editor_view),
+        GTK_INPUT_PURPOSE_FREE_FORM,
+        (GtkInputHints)(GTK_INPUT_HINT_SPELLCHECK | GTK_INPUT_HINT_WORD_COMPLETION)
+    );
     brulion_shell_set_a11y(
         GTK_WIDGET(app->editor_view),
         "Markdown note editor",
         "Primary UTF-8 Markdown editor backed by Blood page.read and page.write RPCs"
     );
+    g_signal_connect(app->editor_view, "preedit-changed", G_CALLBACK(on_editor_preedit_changed), app);
     app->editor_buffer = gtk_text_view_get_buffer(app->editor_view);
     g_signal_connect(app->editor_buffer, "changed", G_CALLBACK(on_editor_buffer_changed), app);
 
@@ -667,6 +692,11 @@ static void build_page_editor_view(BrulionAppState *app) {
     app->vim_entry = GTK_ENTRY(gtk_entry_new());
     gtk_entry_set_placeholder_text(app->vim_entry, "Vim keys (e.g. j, dd, i, :w) -> vim.feed");
     gtk_widget_set_hexpand(GTK_WIDGET(app->vim_entry), TRUE);
+    brulion_shell_configure_editable_ime(
+        GTK_WIDGET(app->vim_entry),
+        GTK_INPUT_PURPOSE_FREE_FORM,
+        (GtkInputHints)(GTK_INPUT_HINT_NO_SPELLCHECK | GTK_INPUT_HINT_NO_EMOJI)
+    );
     brulion_shell_set_a11y(GTK_WIDGET(app->vim_entry), "Vim key sequence input", "Feeds keys directly to Blood vim.feed RPC");
     g_signal_connect(app->vim_entry, "activate", G_CALLBACK(on_vim_entry_activate), app);
     gtk_box_append(GTK_BOX(app->vim_bar), GTK_WIDGET(app->vim_entry));
@@ -674,6 +704,7 @@ static void build_page_editor_view(BrulionAppState *app) {
     app->vim_output_lbl = GTK_LABEL(gtk_label_new("vim.feed ready"));
     gtk_label_set_ellipsize(app->vim_output_lbl, PANGO_ELLIPSIZE_END);
     gtk_label_set_max_width_chars(app->vim_output_lbl, 42);
+    brulion_shell_set_a11y_described_by(GTK_WIDGET(app->vim_entry), GTK_WIDGET(app->vim_output_lbl));
     gtk_box_append(GTK_BOX(app->vim_bar), GTK_WIDGET(app->vim_output_lbl));
     gtk_widget_set_visible(app->vim_bar, FALSE);
     gtk_box_append(GTK_BOX(page_vbox), app->vim_bar);
@@ -693,14 +724,23 @@ void brulion_views_build_notes(BrulionAppState *app) {
         app->journal_capture_entry = GTK_ENTRY(gtk_entry_new());
         gtk_entry_set_placeholder_text(app->journal_capture_entry, "Quick capture to today's journal…");
         gtk_widget_set_hexpand(GTK_WIDGET(app->journal_capture_entry), TRUE);
+        brulion_shell_configure_editable_ime(
+            GTK_WIDGET(app->journal_capture_entry),
+            GTK_INPUT_PURPOSE_FREE_FORM,
+            (GtkInputHints)(GTK_INPUT_HINT_SPELLCHECK | GTK_INPUT_HINT_WORD_COMPLETION)
+        );
         brulion_shell_set_a11y(GTK_WIDGET(app->journal_capture_entry), "Journal quick capture", "Appends an entry via journal.capture RPC");
+        g_signal_connect(app->journal_capture_entry, "activate", G_CALLBACK(on_journal_capture_activate), app);
         GtkWidget *cap_btn = gtk_button_new_with_label("Capture");
+        app->journal_capture_btn = GTK_BUTTON(cap_btn);
         gtk_widget_add_css_class(cap_btn, "brulion-accent-button");
+        brulion_shell_set_a11y(cap_btn, "Capture to journal", "Appends the quick capture text to today's journal");
         g_signal_connect(cap_btn, "clicked", G_CALLBACK(on_journal_capture_clicked), app);
         gtk_box_append(GTK_BOX(row), GTK_WIDGET(app->journal_capture_entry));
         gtk_box_append(GTK_BOX(row), cap_btn);
         gtk_box_append(GTK_BOX(box), row);
         gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading journal…", &app->journal_output));
+        brulion_shell_set_a11y_described_by(GTK_WIDGET(app->journal_capture_entry), GTK_WIDGET(app->journal_output));
         app->journal_entries_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
         gtk_widget_add_css_class(app->journal_entries_box, "brulion-view-card");
         gtk_box_append(GTK_BOX(box), app->journal_entries_box);
@@ -721,6 +761,8 @@ void brulion_views_build_notes(BrulionAppState *app) {
         gtk_box_append(GTK_BOX(box), GTK_WIDGET(app->calendar_widget));
         gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading calendar items…", &app->calendar_output));
         gtk_box_append(GTK_BOX(box), brulion_view_make_list_card(&app->calendar_list, "Calendar items", "Lists journal pages, tasks, and reminders in range"));
+        brulion_shell_set_a11y_described_by(GTK_WIDGET(app->calendar_widget), GTK_WIDGET(app->calendar_output));
+        brulion_shell_set_a11y_controls(GTK_WIDGET(app->calendar_widget), GTK_WIDGET(app->calendar_list));
         g_signal_connect(app->calendar_list, "row-activated", G_CALLBACK(brulion_view_on_page_row_activated), app);
         gtk_stack_add_named(app->view_stack, scroll, "calendar");
     }
@@ -733,15 +775,23 @@ void brulion_views_build_notes(BrulionAppState *app) {
         app->task_add_entry = GTK_ENTRY(gtk_entry_new());
         gtk_entry_set_placeholder_text(app->task_add_entry, "New task…");
         gtk_widget_set_hexpand(GTK_WIDGET(app->task_add_entry), TRUE);
+        brulion_shell_configure_editable_ime(
+            GTK_WIDGET(app->task_add_entry),
+            GTK_INPUT_PURPOSE_FREE_FORM,
+            (GtkInputHints)(GTK_INPUT_HINT_SPELLCHECK | GTK_INPUT_HINT_WORD_COMPLETION)
+        );
         brulion_shell_set_a11y(GTK_WIDGET(app->task_add_entry), "New task text", "Adds a task via tasks.add RPC");
         g_signal_connect(app->task_add_entry, "activate", G_CALLBACK(on_task_add_activate), app);
         GtkWidget *add_btn = gtk_button_new_with_label("Add task");
+        app->task_add_btn = GTK_BUTTON(add_btn);
         gtk_widget_add_css_class(add_btn, "brulion-accent-button");
+        brulion_shell_set_a11y(add_btn, "Add task", "Creates a new task in the active note or today's journal");
         g_signal_connect(add_btn, "clicked", G_CALLBACK(on_task_add_clicked), app);
         gtk_box_append(GTK_BOX(row), GTK_WIDGET(app->task_add_entry));
         gtk_box_append(GTK_BOX(row), add_btn);
         gtk_box_append(GTK_BOX(box), row);
         gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading tasks…", &app->tasks_output));
+        brulion_shell_set_a11y_described_by(GTK_WIDGET(app->task_add_entry), GTK_WIDGET(app->tasks_output));
         gtk_box_append(GTK_BOX(box), brulion_view_make_list_card(&app->tasks_list, "Task list", "Interactive tasks backed by tasks.list and tasks.toggle"));
         gtk_stack_add_named(app->view_stack, scroll, "tasks");
     }
@@ -751,11 +801,14 @@ void brulion_views_build_notes(BrulionAppState *app) {
         GtkWidget *box = NULL;
         GtkWidget *scroll = brulion_view_make_scrolled_shell(app, "flashcards", &box);
         GtkWidget *ref = gtk_button_new_with_label("Refresh due cards");
+        app->flashcards_refresh_btn = GTK_BUTTON(ref);
+        brulion_shell_set_a11y(ref, "Refresh due flashcards", "Reloads due flashcards from the vault");
         g_object_set_data(G_OBJECT(ref), "brulion-refresh-dest", (gpointer)"flashcards");
         g_signal_connect(ref, "clicked", G_CALLBACK(on_refresh_dest_clicked), app);
         gtk_box_append(GTK_BOX(box), ref);
         gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading due flashcards…", &app->flashcards_output));
         gtk_box_append(GTK_BOX(box), brulion_view_make_list_card(&app->flashcards_list, "Due flashcards", "Lists flashcards due for review"));
+        brulion_shell_set_a11y_controls(ref, GTK_WIDGET(app->flashcards_list));
         g_signal_connect(app->flashcards_list, "row-activated", G_CALLBACK(brulion_view_on_page_row_activated), app);
         gtk_stack_add_named(app->view_stack, scroll, "flashcards");
     }
@@ -768,14 +821,23 @@ void brulion_views_build_notes(BrulionAppState *app) {
         app->habit_add_entry = GTK_ENTRY(gtk_entry_new());
         gtk_entry_set_placeholder_text(app->habit_add_entry, "New habit name…");
         gtk_widget_set_hexpand(GTK_WIDGET(app->habit_add_entry), TRUE);
+        brulion_shell_configure_editable_ime(
+            GTK_WIDGET(app->habit_add_entry),
+            GTK_INPUT_PURPOSE_FREE_FORM,
+            (GtkInputHints)(GTK_INPUT_HINT_SPELLCHECK | GTK_INPUT_HINT_WORD_COMPLETION)
+        );
         brulion_shell_set_a11y(GTK_WIDGET(app->habit_add_entry), "New habit name", "Creates a habit via habits.create RPC");
+        g_signal_connect(app->habit_add_entry, "activate", G_CALLBACK(on_habit_add_activate), app);
         GtkWidget *add_btn = gtk_button_new_with_label("Add habit");
+        app->habit_add_btn = GTK_BUTTON(add_btn);
         gtk_widget_add_css_class(add_btn, "brulion-accent-button");
+        brulion_shell_set_a11y(add_btn, "Add habit", "Creates a new daily habit in the vault");
         g_signal_connect(add_btn, "clicked", G_CALLBACK(on_habit_add_clicked), app);
         gtk_box_append(GTK_BOX(row), GTK_WIDGET(app->habit_add_entry));
         gtk_box_append(GTK_BOX(row), add_btn);
         gtk_box_append(GTK_BOX(box), row);
         gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading habits…", &app->habits_output));
+        brulion_shell_set_a11y_described_by(GTK_WIDGET(app->habit_add_entry), GTK_WIDGET(app->habits_output));
         gtk_box_append(GTK_BOX(box), brulion_view_make_list_card(&app->habits_list, "Habits summary", "Lists habit streaks and totals"));
         gtk_stack_add_named(app->view_stack, scroll, "habits");
     }
@@ -785,11 +847,14 @@ void brulion_views_build_notes(BrulionAppState *app) {
         GtkWidget *box = NULL;
         GtkWidget *scroll = brulion_view_make_scrolled_shell(app, "gym", &box);
         GtkWidget *ref = gtk_button_new_with_label("Refresh workout summary");
+        app->gym_refresh_btn = GTK_BUTTON(ref);
+        brulion_shell_set_a11y(ref, "Refresh workout summary", "Reloads gym personal records and volume summary");
         g_object_set_data(G_OBJECT(ref), "brulion-refresh-dest", (gpointer)"gym");
         g_signal_connect(ref, "clicked", G_CALLBACK(on_refresh_dest_clicked), app);
         gtk_box_append(GTK_BOX(box), ref);
         gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading workout summary…", &app->gym_output));
         gtk_box_append(GTK_BOX(box), brulion_view_make_list_card(&app->gym_list, "Workout summary", "Lists personal records, muscle volume, and weight trend"));
+        brulion_shell_set_a11y_controls(ref, GTK_WIDGET(app->gym_list));
         gtk_stack_add_named(app->view_stack, scroll, "gym");
     }
 }
@@ -908,6 +973,7 @@ static void refresh_journal_view_for_date(BrulionAppState *app, const char *date
         if (path[0] != '\0') {
             GtkWidget *open_btn = gtk_button_new_with_label("Open journal page in editor");
             gtk_widget_set_halign(open_btn, GTK_ALIGN_START);
+            brulion_shell_set_a11y(open_btn, "Open journal page in editor", path);
             g_object_set_data_full(G_OBJECT(open_btn), "brulion-page-id", g_strdup(path), g_free);
             g_signal_connect(open_btn, "clicked", G_CALLBACK(on_open_page_btn_clicked), app);
             gtk_box_append(GTK_BOX(app->journal_entries_box), open_btn);
@@ -1064,9 +1130,11 @@ static void refresh_tasks_view(BrulionAppState *app) {
             gtk_widget_set_margin_start(row_box, 6);
             gtk_widget_set_margin_end(row_box, 6);
 
-            GtkCheckButton *cb = GTK_CHECK_BUTTON(gtk_check_button_new_with_label(text[0] != '\0' ? text : "(empty task)"));
+            const char *task_lbl = text[0] != '\0' ? text : "(empty task)";
+            GtkCheckButton *cb = GTK_CHECK_BUTTON(gtk_check_button_new_with_label(task_lbl));
             gtk_widget_set_hexpand(GTK_WIDGET(cb), TRUE);
             gtk_check_button_set_active(cb, done ? TRUE : FALSE);
+            brulion_shell_set_a11y(GTK_WIDGET(cb), task_lbl, path);
             BrulionTaskRef *ref = (BrulionTaskRef *)malloc(sizeof(BrulionTaskRef));
             if (ref != NULL) {
                 ref->page_id = g_strdup(path);
@@ -1079,6 +1147,7 @@ static void refresh_tasks_view(BrulionAppState *app) {
             GtkWidget *open_btn = gtk_button_new_with_label(path);
             gtk_widget_add_css_class(open_btn, "flat");
             gtk_widget_add_css_class(open_btn, "brulion-muted");
+            brulion_shell_set_a11y(open_btn, path, "Open source note in editor");
             g_object_set_data_full(G_OBJECT(open_btn), "brulion-page-id", g_strdup(path), g_free);
             g_signal_connect(open_btn, "clicked", G_CALLBACK(on_open_page_btn_clicked), app);
             gtk_box_append(GTK_BOX(row_box), open_btn);
@@ -1304,5 +1373,79 @@ void brulion_views_refresh_notes_dest(BrulionAppState *app, const char *dest_id)
         refresh_habits_view(app);
     } else if (strcmp(dest_id, "gym") == 0) {
         refresh_gym_view(app);
+    }
+}
+
+void brulion_views_retranslate_notes(BrulionAppState *app) {
+    if (app == NULL) {
+        return;
+    }
+    const char *loc = app->ctrl.locale;
+    if (app->editor_view != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->editor_view),
+            brulion_gtk_ui_text(loc, "Markdown note editor", "Edytor notatek Markdown", "Markdown-Notizeditor"),
+            brulion_gtk_ui_text(
+                loc,
+                "Primary UTF-8 Markdown editor backed by Blood page.read and page.write RPCs",
+                "Główny edytor notatek Markdown UTF-8",
+                "Primärer UTF-8-Markdown-Editor"
+            )
+        );
+    }
+    if (app->vim_entry != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->vim_entry),
+            brulion_gtk_ui_text(loc, "Vim key sequence input", "Pole sekwencji klawiszy Vim", "Vim-Tastenfolge eingeben"),
+            brulion_gtk_ui_text(loc, "Feeds keys directly to Blood vim.feed RPC", "Przekazuje klawisze do silnika Vim", "Sendet Tasten direkt an die Vim-Engine")
+        );
+    }
+    if (app->journal_capture_entry != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->journal_capture_entry),
+            brulion_gtk_ui_text(loc, "Journal quick capture", "Szybki wpis do dziennika", "Schnelleingabe ins Tagebuch"),
+            brulion_gtk_ui_text(loc, "Appends an entry to today's journal", "Dodaje wpis do dzisiejszego dziennika", "Fügt dem heutigen Tagebuch einen Eintrag hinzu")
+        );
+    }
+    if (app->journal_capture_btn != NULL) {
+        const char *lbl = brulion_gtk_ui_text(loc, "Capture to journal", "Dodaj do dziennika", "Ins Tagebuch übernehmen");
+        brulion_shell_set_a11y(GTK_WIDGET(app->journal_capture_btn), lbl, lbl);
+    }
+    if (app->calendar_widget != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->calendar_widget),
+            brulion_gtk_ui_text(loc, "Calendar picker", "Wybór daty w kalendarzu", "Kalenderauswahl"),
+            brulion_gtk_ui_text(loc, "Select date to query calendar items", "Wybierz datę, aby wyświetlić elementy kalendarza", "Datum wählen, um Kalendereinträge anzuzeigen")
+        );
+    }
+    if (app->task_add_entry != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->task_add_entry),
+            brulion_gtk_ui_text(loc, "New task text", "Treść nowego zadania", "Neuer Aufgabentext"),
+            brulion_gtk_ui_text(loc, "Adds a task to the active note or today's journal", "Dodaje zadanie do aktywnej notatki lub dzisiejszego dziennika", "Fügt der aktiven Notiz oder dem Tagebuch eine Aufgabe hinzu")
+        );
+    }
+    if (app->task_add_btn != NULL) {
+        const char *lbl = brulion_gtk_ui_text(loc, "Add task", "Dodaj zadanie", "Aufgabe hinzufügen");
+        brulion_shell_set_a11y(GTK_WIDGET(app->task_add_btn), lbl, lbl);
+    }
+    if (app->habit_add_entry != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->habit_add_entry),
+            brulion_gtk_ui_text(loc, "New habit name", "Nazwa nowego nawyku", "Neuer Gewohnheitsname"),
+            brulion_gtk_ui_text(loc, "Creates a daily habit", "Tworzy codzienny nawyk", "Erstellt eine tägliche Gewohnheit")
+        );
+    }
+    if (app->habit_add_btn != NULL) {
+        const char *lbl = brulion_gtk_ui_text(loc, "Add habit", "Dodaj nawyk", "Gewohnheit hinzufügen");
+        brulion_shell_set_a11y(GTK_WIDGET(app->habit_add_btn), lbl, lbl);
+    }
+    if (app->flashcards_refresh_btn != NULL) {
+        const char *lbl = brulion_gtk_ui_text(loc, "Refresh due flashcards", "Odśwież fiszki do powtórki", "Fällige Lernkarten aktualisieren");
+        brulion_shell_set_a11y(GTK_WIDGET(app->flashcards_refresh_btn), lbl, lbl);
+    }
+    if (app->gym_refresh_btn != NULL) {
+        const char *lbl = brulion_gtk_ui_text(loc, "Refresh workout summary", "Odśwież podsumowanie treningu", "Trainingsübersicht aktualisieren");
+        brulion_shell_set_a11y(GTK_WIDGET(app->gym_refresh_btn), lbl, lbl);
     }
 }

@@ -1052,11 +1052,18 @@ void brulion_views_build_knowledge(BrulionAppState *app) {
         GtkWidget *scroll = brulion_view_make_scrolled_shell(app, "search", &box);
         app->main_search_entry = GTK_SEARCH_ENTRY(gtk_search_entry_new());
         gtk_editable_set_text(GTK_EDITABLE(app->main_search_entry), "");
+        brulion_shell_configure_editable_ime(
+            GTK_WIDGET(app->main_search_entry),
+            GTK_INPUT_PURPOSE_FREE_FORM,
+            GTK_INPUT_HINT_NONE
+        );
         brulion_shell_set_a11y(GTK_WIDGET(app->main_search_entry), "Full-text vault search", "Runs live search.query RPC against Blood index");
         g_signal_connect(app->main_search_entry, "search-changed", G_CALLBACK(on_main_search_changed), app);
         gtk_box_append(GTK_BOX(box), GTK_WIDGET(app->main_search_entry));
         gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Type a query to search your vault.", &app->search_output));
         gtk_box_append(GTK_BOX(box), brulion_view_make_list_card(&app->search_results_list, "Search results", "Click a match to open the note"));
+        brulion_shell_set_a11y_described_by(GTK_WIDGET(app->main_search_entry), GTK_WIDGET(app->search_output));
+        brulion_shell_set_a11y_controls(GTK_WIDGET(app->main_search_entry), GTK_WIDGET(app->search_results_list));
         g_signal_connect(app->search_results_list, "row-activated", G_CALLBACK(brulion_view_on_page_row_activated), app);
         gtk_stack_add_named(app->view_stack, scroll, "search");
     }
@@ -1127,5 +1134,33 @@ void brulion_views_refresh_knowledge_dest(BrulionAppState *app, const char *dest
         refresh_attachments_view(app, true);
     } else if (strcmp(dest_id, "webViewer") == 0) {
         refresh_bookmarks_view(app);
+    }
+}
+
+void brulion_views_retranslate_knowledge(BrulionAppState *app) {
+    if (app == NULL) {
+        return;
+    }
+    const char *loc = app->ctrl.locale;
+    if (app->main_search_entry != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->main_search_entry),
+            brulion_gtk_ui_text(loc, "Full-text vault search", "Wyszukiwanie pełnotekstowe w skarbcu", "Volltextsuche im Tresor"),
+            brulion_gtk_ui_text(loc, "Search all notes in the vault", "Przeszukuje wszystkie notatki w skarbcu", "Durchsucht alle Notizen im Tresor")
+        );
+    }
+    if (app->canvas_area != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->canvas_area),
+            brulion_gtk_ui_text(loc, "Canvas board", "Tablica", "Leinwand"),
+            brulion_gtk_ui_text(loc, "Spatial canvas board preview", "Podgląd tablicy przestrzennej", "Vorschau der räumlichen Leinwand")
+        );
+    }
+    if (app->graph_area != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->graph_area),
+            brulion_gtk_ui_text(loc, "Link graph canvas", "Graf powiązań", "Verknüpfungsgraph"),
+            brulion_gtk_ui_text(loc, "Knowledge graph of note links", "Graf powiązań między notatkami", "Wissensgraph der Notizverknüpfungen")
+        );
     }
 }
