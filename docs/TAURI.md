@@ -1470,6 +1470,51 @@ four cooperating mechanisms:
    list while keeping `has_dictionary(lang)` `true` so the next check transparently reloads them
    without touching open editor unsaved state.
 
+## Presentation and high-refresh-rate rendering on Linux / Wayland
+
+On Linux, `src-tauri/src/webview_presentation.rs` configures WebKitGTK's rendering features for
+every Brulion application window (`main` during `.setup(...)` before the first frame paints, plus
+secondary `page-*`, `quick-capture`, and `tray-calendar` windows in
+`src-tauri/src/platform_desktop.rs`, skipping isolated external `code-preview-*` windows):
+
+* **Runtime ABI-safe WebKitGTK ≥ 2.42 feature detection.** `src-tauri/Cargo.toml` intentionally
+  stays on `webkit2gtk` `2.0` with `features = ["v2_20"]` (`webkit2gtk` 2.0.2 exposes features up
+  to `v2_40`, and Linux x86_64 release builds target `ubuntu-22.04` for glibc 2.35 compatibility).
+  Rather than linking 2.42+ symbols directly, `webview_presentation.rs` resolves the WebKitGTK 2.42
+  `WebKitFeature` C symbols (`webkit_settings_get_all_features`, `webkit_feature_list_get_length`,
+  `webkit_feature_list_get`, `webkit_feature_list_unref`, `webkit_feature_get_identifier`,
+  `webkit_settings_set_feature_enabled`, `webkit_settings_get_feature_enabled` — intentionally
+  avoiding 2.54-only `webkit_feature_list_find`) once per process via `libloading`
+  (`Library::this()` first, falling back to `libwebkit2gtk-4.1.so.0` with `RTLD_NODELETE`). On
+  WebKitGTK < 2.42 or when symbols are absent, configuration is a graceful no-op that never panics
+  or blocks startup.
+* **Applied feature toggles (WebKitGTK ≥ 2.42):**
+  * `PreferPageRenderingUpdatesNear60FPS` (`STABLE`, default `true`) → **`false`**: removes
+    WebKitGTK's ~60 FPS cap on CSS transitions, animations, scrolling, and `requestAnimationFrame`
+    on high-refresh-rate (120–360 Hz) Wayland displays while continuing to respect
+    `prefers-reduced-motion` and keeping idle wakeups/CPU near zero when no animation ticks.
+  * `AcceleratedCompositingForFixedPosition` (`EMBEDDER`, default `false`) → **`true`** (skipped
+    when `WEBKIT_DISABLE_COMPOSITING_MODE` is truthy): promotes `position: fixed` UI chrome to
+    composited layers so scrolling notes avoids repainting fixed overlays on the main thread.
+* **Intentionally unchanged flags:**
+  * `ForceCompositingMode`: already `true` by default on WebKitGTK 2.54+ (where
+    `WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS` is the default and `ON_DEMAND` is deprecated);
+    not forced on 2.42–2.52 to avoid breaking software/Xvfb environments.
+  * `LayerBasedSVGEngine`: explicitly marked `WEBKIT_FEATURE_STATUS_UNSTABLE` in WebKitGTK 2.54.2
+    and left disabled by default so SVG icons, diagrams, drawings, and graphs stay stable.
+* **Environment overrides (A/B testing and fallback):**
+  * `BRULION_WEBKIT_CAP_60FPS=1` (`true`/`on`/`yes`): keeps `PreferPageRenderingUpdatesNear60FPS`
+    enabled.
+  * `BRULION_WEBKIT_DISABLE_PRESENTATION_TUNING=1`: skips all Brulion WebKitGTK presentation
+    toggles and leaves stock WebKitGTK defaults untouched.
+* **Upstream GTK3 / WebKitGTK 4.1 Wayland limits:** Auditing `src-tauri/vendor/wry/src/webkitgtk/`,
+  `tao`, and `src-tauri/src/tray.rs` confirmed neither `wry` nor Brulion issues per-frame
+  `xdg_toplevel` geometry updates; the full-surface `wl_surface.damage(0, 0, 2147483647, 2147483647)`
+  and per-commit `xdg_toplevel.set_min_size`/`set_max_size`/`set_window_geometry` traffic on
+  Wayland originate inside GTK3's `gdkwayland` backend and WebKitGTK 4.1's `WebKitWebViewBase`
+  widget draw path. Eliminating those GTK3/WebKitGTK 4.1 limits completely is superseded long-term
+  by the native Linux GTK4/Libadwaita shell (`docs/DECISIONS.md`, `docs/NATIVE-UI.md`).
+
 ## Embedded audio and video on Linux
 
 A note's `![[film.mp4]]` or `![[nagranie.webm]]` is an `<audio>` or `<video>` whose address is

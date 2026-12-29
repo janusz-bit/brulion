@@ -68,6 +68,7 @@ mod typed_text_macos;
 pub mod watch;
 pub mod webview_capture;
 pub mod webview_memory;
+pub mod webview_presentation;
 pub mod webview_privacy;
 pub mod webview_recovery;
 
@@ -507,10 +508,12 @@ pub fn run() {
             let startup_guard = app.state::<startup::StartupGate>().begin_setup();
             let mut timeline = startup::StartupTimeline::new();
             timeline.set_offset(startup::since_process_start());
-            // Before the page can take any input: no form autofill or saved passwords on disk.
+            // Before the page can take any input: no form autofill or saved passwords on disk,
+            // and apply Linux WebKitGTK presentation settings before the first frame renders.
             if let Some(main) = app.get_webview_window(tray::MAIN_WINDOW) {
                 webview_privacy::harden(&main);
                 webview_privacy::forget_stored_form_data(&main);
+                webview_presentation::configure_webview(&main);
             }
             #[cfg(target_os = "android")]
             if let Ok(data_dir) = app.path().app_data_dir() {

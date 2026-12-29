@@ -1248,6 +1248,8 @@ fn build_quick_capture_window<R: Runtime>(
     .build()
     .map_err(|e| format!("cannot open Quick Capture window: {e}"))?;
     crate::webview_privacy::harden(&win);
+    crate::webview_presentation::configure_webview(&win);
+    crate::webview_memory::configure_webview(&win);
     Ok(win)
 }
 
@@ -1282,6 +1284,8 @@ pub fn open_tray_calendar_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), S
         .build()
         .map_err(|e| format!("cannot open Tray Calendar window: {e}"))?;
     crate::webview_privacy::harden(&win);
+    crate::webview_presentation::configure_webview(&win);
+    crate::webview_memory::configure_webview(&win);
     let _ = win.set_focus();
     Ok(())
 }
@@ -1515,6 +1519,8 @@ pub fn desktop_open_page_window<R: Runtime>(
             format!("cannot open note window: {e}")
         })?;
         crate::webview_privacy::harden(&win);
+        crate::webview_presentation::configure_webview(&win);
+        crate::webview_memory::configure_webview(&win);
         let _ = win.set_focus();
         Ok(label)
     }
