@@ -287,16 +287,32 @@ class JniBrulionEngine(
         return BrulionHybridJni.bloodI18nTranslate(locale, key, count)
     }
 
+    private fun isEncryptedPath(path: String): Boolean =
+        path.trim().endsWith(".mdenc", ignoreCase = true)
+
+    private fun parseRustPagesList(json: String): JSONArray? = try {
+        val trimmed = json.trim()
+        when {
+            trimmed.startsWith("{") -> JSONObject(trimmed).optJSONArray("pages")
+            trimmed.startsWith("[") -> JSONArray(trimmed)
+            else -> null
+        }
+    } catch (_: JSONException) {
+        null
+    }
+
     override fun listPages(): List<PageMeta> {
-        val rep = callBlood("pages.listMeta", "{}")
-        if (!rep.ok || rep.json.isBlank()) return emptyList()
-        val arr = JSONArray(rep.json)
-        val out = ArrayList<PageMeta>(arr.length())
-        for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
-            out.add(
-                PageMeta(
-                    path = o.optString("path", ""),
+        val merged = LinkedHashMap<String, PageMeta>()
+        val bloodRep = callBlood("pages.listMeta", "{}")
+        if (bloodRep.ok && bloodRep.json.isNotBlank()) {
+            val arr = JSONArray(bloodRep.json)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val path = o.optString("path", "").trimStart('/')
+                if (path.isEmpty()) continue
+                val enc = o.optBoolean("encrypted", false) || isEncryptedPath(path)
+                merged[path] = PageMeta(
+                    path = path,
                     title = o.optString("title", ""),
                     folder = o.optString("folder", ""),
                     favorite = o.optBoolean("favorite", false),
@@ -304,10 +320,47 @@ class JniBrulionEngine(
                     wordCount = o.optInt("word_count", 0),
                     taskCount = o.optInt("task_count", 0),
                     linkCount = o.optInt("link_count", 0),
-                ),
-            )
+                    encrypted = enc,
+                )
+            }
         }
-        return out
+
+        val rustReady = if (isDiskSession) {
+            val refreshed = refreshVaultFromDisk(::callRust)
+            refreshed == null || refreshed.ok
+        } else {
+            true
+        }
+        val rustRep = if (rustReady) callRust("pages.listMeta", "{}") else null
+        val rustPagesArr = if (rustRep != null && rustRep.ok && rustRep.json.isNotBlank()) {
+            parseRustPagesList(rustRep.json)
+        } else {
+            null
+        }
+        if (rustPagesArr != null) {
+            for (i in 0 until rustPagesArr.length()) {
+                val o = rustPagesArr.getJSONObject(i)
+                val id = o.optString("id", "").trimStart('/')
+                val isEnc = o.optBoolean("encrypted", false) || isEncryptedPath(id)
+                if (!isEnc || id.isEmpty()) continue
+                merged[id] = PageMeta(
+                    path = id,
+                    title = o.optString("title", ""),
+                    folder = o.optString("folderName", ""),
+                    favorite = o.optBoolean("favorite", false),
+                    tags = o.optJSONArray("tags").toStringList(),
+                    wordCount = o.optInt("wordCount", 0),
+                    taskCount = o.optInt("openTasks", 0),
+                    linkCount = o.optInt("backlinkCount", 0) + o.optInt("outgoingLinkCount", 0),
+                    encrypted = true,
+                )
+            }
+        } else {
+            // Fail closed (e.g. App Lock active or Rust refresh failed): never leak encrypted note
+            // titles from Blood either, while preserving Blood's plaintext pages.
+            merged.entries.removeAll { it.value.encrypted || isEncryptedPath(it.key) }
+        }
+        return merged.values.toList()
     }
 
     override fun listJournalDays(): List<JournalDayCard> {
@@ -349,6 +402,15 @@ class JniBrulionEngine(
     }
 
     override fun readPage(path: String): PageDetail? {
+        if (isEncryptedPath(path)) {
+            if (isDiskSession) {
+                val refreshed = refreshVaultFromDisk(::callRust)
+                if (refreshed != null && !refreshed.ok) return null
+            }
+            val rep = callRust("page.read", JSONObject().put("pageId", path).toString())
+            if (!rep.ok || rep.json.isBlank()) return null
+            return parseRustPageDetail(JSONObject(rep.json))
+        }
         val rep = callBlood("page.read", JSONObject().put("pageId", path).toString())
         if (!rep.ok || rep.json.isBlank()) return null
         return parsePageDetail(JSONObject(rep.json))
@@ -356,6 +418,15 @@ class JniBrulionEngine(
 
     override fun writePage(path: String, content: String): PageDetail? {
         val payload = JSONObject().put("pageId", path).put("content", content).toString()
+        if (isEncryptedPath(path)) {
+            if (isDiskSession) {
+                val refreshed = refreshVaultFromDisk(::callRust)
+                if (refreshed != null && !refreshed.ok) return null
+            }
+            val rep = callRust("page.write", payload)
+            if (!rep.ok || rep.json.isBlank()) return null
+            return parseRustPageDetail(JSONObject(rep.json))
+        }
         val rep = callBlood("page.write", payload)
         if (!rep.ok || rep.json.isBlank()) return null
         if (!isDiskSession) {
@@ -383,6 +454,27 @@ class JniBrulionEngine(
     }
 
     override fun pageOutline(path: String): List<OutlineHeading> {
+        if (isEncryptedPath(path)) {
+            if (isDiskSession) {
+                val refreshed = refreshVaultFromDisk(::callRust)
+                if (refreshed != null && !refreshed.ok) return emptyList()
+            }
+            val rep = callRust("page.outline", JSONObject().put("pageId", path).toString())
+            if (!rep.ok || rep.json.isBlank()) return emptyList()
+            val arr = JSONObject(rep.json).optJSONArray("items") ?: return emptyList()
+            val out = ArrayList<OutlineHeading>(arr.length())
+            for (i in 0 until arr.length()) {
+                val h = arr.getJSONObject(i)
+                out.add(
+                    OutlineHeading(
+                        level = h.optInt("level", 1),
+                        text = h.optString("text", ""),
+                        line = i,
+                    ),
+                )
+            }
+            return out
+        }
         val rep = callBlood("page.outline", JSONObject().put("pageId", path).toString())
         if (!rep.ok || rep.json.isBlank()) return emptyList()
         val arr = JSONObject(rep.json).optJSONArray("headings") ?: return emptyList()
@@ -401,6 +493,16 @@ class JniBrulionEngine(
     }
 
     override fun pageBacklinks(path: String): Pair<List<String>, List<String>> {
+        if (isEncryptedPath(path)) {
+            if (isDiskSession) {
+                val refreshed = refreshVaultFromDisk(::callRust)
+                if (refreshed != null && !refreshed.ok) return emptyList<String>() to emptyList()
+            }
+            val rep = callRust("page.backlinks", JSONObject().put("pageId", path).toString())
+            if (!rep.ok || rep.json.isBlank()) return emptyList<String>() to emptyList()
+            val obj = JSONObject(rep.json)
+            return obj.optJSONArray("linked").toBacklinkPageIds() to obj.optJSONArray("outgoing").toBacklinkPageIds()
+        }
         val rep = callBlood("page.backlinks", JSONObject().put("pageId", path).toString())
         if (!rep.ok || rep.json.isBlank()) return emptyList<String>() to emptyList()
         val obj = JSONObject(rep.json)
@@ -518,7 +620,45 @@ class JniBrulionEngine(
         tags = o.optJSONArray("tags").toStringList(),
         linkCount = o.optInt("link_count", 0),
         taskCount = o.optInt("task_count", 0),
+        encrypted = o.optBoolean("encrypted", false) || isEncryptedPath(o.optString("path", "")),
+        unlocked = o.optBoolean("unlocked", false),
+        encryptionHint = o.optString("encryption_hint", ""),
     )
+
+    private fun parseRustPageDetail(o: JSONObject): PageDetail {
+        val path = o.optString("id", o.optString("path", "")).trimStart('/')
+        val blocks = o.optJSONArray("blocks")
+        var taskCount = 0
+        if (blocks != null) {
+            for (i in 0 until blocks.length()) {
+                val b = blocks.optJSONObject(i) ?: continue
+                if (b.optBoolean("isTask", false)) taskCount++
+            }
+        }
+        return PageDetail(
+            path = path,
+            title = o.optString("title", ""),
+            content = o.optString("content", ""),
+            favorite = o.optBoolean("favorite", false),
+            tags = o.optJSONArray("tags").toStringList(),
+            linkCount = o.optInt("link_count", 0),
+            taskCount = taskCount,
+            encrypted = o.optBoolean("encrypted", false) || isEncryptedPath(path),
+            unlocked = o.optBoolean("unlocked", false),
+            encryptionHint = o.optString("encryptionHint", ""),
+        )
+    }
+
+    private fun JSONArray?.toBacklinkPageIds(): List<String> {
+        if (this == null) return emptyList()
+        val list = ArrayList<String>(length())
+        for (i in 0 until length()) {
+            val item = optJSONObject(i)
+            val id = item?.optString("pageId", "").orEmpty().trimStart('/')
+            if (id.isNotEmpty()) list.add(id)
+        }
+        return list
+    }
 
     private fun JSONArray?.toStringList(): List<String> {
         if (this == null) return emptyList()
