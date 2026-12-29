@@ -12,6 +12,7 @@
 
 #define BRULION_DRAW_MAX_POINTS 4096u
 #define BRULION_DRAW_MAX_STROKES 256u
+#define BRULION_GTK4_ICON_RESOURCE_PATH "/io/github/januszbit/brulion/icons"
 
 typedef struct BrulionDrawPoint {
     double x;
@@ -233,6 +234,7 @@ typedef struct BrulionAppState {
 } BrulionAppState;
 
 void brulion_shell_init_state(BrulionAppState *app);
+void brulion_shell_register_icons(GdkDisplay *display);
 void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app);
 void brulion_shell_register_actions(AdwApplication *adw_app, BrulionAppState *app);
 void brulion_shell_shutdown(BrulionAppState *app);

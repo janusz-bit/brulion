@@ -42,6 +42,15 @@ gtk4_dep = dependency('gtk4', version: '>= 4.12', required: get_option('build_gu
 adw_dep = dependency('libadwaita-1', version: '>= 1.4', required: get_option('build_gui'))
 
 if gtk4_dep.found() and adw_dep.found()
+  gnome = import('gnome')
+  icon_resources = gnome.compile_resources(
+    'brulion-icons-resources',
+    'resources/brulion-icons.gresource.xml',
+    source_dir: ['resources/icons'],
+    c_name: 'brulion_icons',
+    extra_args: ['--manual-register'],
+  )
+
   shell_sources = [
     'src/brulion_gtk_shell.c',
     'src/views/views_notes.c',
@@ -49,6 +58,7 @@ if gtk4_dep.found() and adw_dep.found()
     'src/views/views_code_ext.c',
     'src/views/views_settings.c',
     'src/views/views_aux.c',
+    icon_resources,
   ]
 
   shell_lib = static_library(

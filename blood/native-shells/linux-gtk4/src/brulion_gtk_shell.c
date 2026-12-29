@@ -3,6 +3,7 @@
  */
 
 #include "brulion_gtk_shell.h"
+#include "brulion-icons-resources.h"
 #include "views/brulion_views.h"
 
 #include <inttypes.h>
@@ -65,6 +66,41 @@ void brulion_shell_init_state(BrulionAppState *app) {
     app->draw_color_b = 0.40;
     app->draw_width = 3.0;
     app->seed_vault_on_activate = true;
+}
+
+static bool string_array_contains(const char *const *items, const char *needle) {
+    if (items == NULL || needle == NULL) {
+        return false;
+    }
+    for (size_t i = 0u; items[i] != NULL; ++i) {
+        if (strcmp(items[i], needle) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void brulion_shell_register_icons(GdkDisplay *display) {
+    static bool s_icons_registered = false;
+    if (!s_icons_registered) {
+        brulion_icons_register_resource();
+        s_icons_registered = true;
+    }
+    if (display == NULL) {
+        display = gdk_display_get_default();
+    }
+    if (display == NULL) {
+        return;
+    }
+    GtkIconTheme *theme = gtk_icon_theme_get_for_display(display);
+    if (theme == NULL) {
+        return;
+    }
+    char **paths = gtk_icon_theme_get_resource_path(theme);
+    if (!string_array_contains((const char *const *)paths, BRULION_GTK4_ICON_RESOURCE_PATH)) {
+        gtk_icon_theme_add_resource_path(theme, BRULION_GTK4_ICON_RESOURCE_PATH);
+    }
+    g_strfreev(paths);
 }
 
 static void load_css_file_into_display(const char *filename) {
@@ -3215,6 +3251,7 @@ static void on_main_window_destroy(GtkWidget *w, gpointer user_data) {
 
 void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
     app->adw_app = adw_app;
+    brulion_shell_register_icons(gdk_display_get_default());
     if (!app->css_loaded) {
         load_css_file_into_display("nocny2.css");
         load_css_file_into_display("papier2.css");

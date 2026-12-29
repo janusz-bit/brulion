@@ -2824,6 +2824,616 @@ lq_done:
     return rc;
 }
 
+static GtkImage *find_first_image(GtkWidget *root) {
+    if (root == NULL) {
+        return NULL;
+    }
+    if (GTK_IS_IMAGE(root)) {
+        return GTK_IMAGE(root);
+    }
+    for (GtkWidget *c = gtk_widget_get_first_child(root); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+        GtkImage *found = find_first_image(c);
+        if (found != NULL) {
+            return found;
+        }
+    }
+    return NULL;
+}
+
+static bool icon_list_contains(GPtrArray *list, const char *name) {
+    if (list == NULL || name == NULL) {
+        return false;
+    }
+    for (guint i = 0u; i < list->len; ++i) {
+        const char *item = (const char *)g_ptr_array_index(list, i);
+        if (item != NULL && strcmp(item, name) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void icon_list_add_unique(GPtrArray *list, const char *name) {
+    if (list == NULL || name == NULL || name[0] == '\0') {
+        return;
+    }
+    if (!icon_list_contains(list, name)) {
+        g_ptr_array_add(list, g_strdup(name));
+    }
+}
+
+static bool resource_paths_contain(const char *const *paths, const char *needle) {
+    if (paths == NULL || needle == NULL) {
+        return false;
+    }
+    for (size_t i = 0u; paths[i] != NULL; ++i) {
+        if (strcmp(paths[i], needle) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static int verify_icon_snapshot_color(
+    GtkIconPaintable *paintable,
+    const char *theme_label,
+    const char *icon_name,
+    const char *color_label,
+    const GdkRGBA *fg
+) {
+    if (!GTK_IS_SYMBOLIC_PAINTABLE(paintable)) {
+        return 0;
+    }
+    /* GTK 4.14's gtk_icon_paintable_snapshot_symbolic() indexes colors[0..3]
+     * unconditionally (FOREGROUND, ERROR, WARNING, SUCCESS), so always supply
+     * all 4 symbolic palette entries. */
+    const GdkRGBA palette[4] = {*fg, *fg, *fg, *fg};
+    GtkSnapshot *snap = gtk_snapshot_new();
+    gtk_symbolic_paintable_snapshot_symbolic(
+        GTK_SYMBOLIC_PAINTABLE(paintable),
+        GDK_SNAPSHOT(snap),
+        16.0,
+        16.0,
+        palette,
+        4u
+    );
+    GskRenderNode *node = gtk_snapshot_free_to_node(snap);
+    if (node == NULL) {
+        fprintf(
+            stderr,
+            "ICON E2E FAIL [%s] '%s' (%s): snapshot produced NULL GskRenderNode\n",
+            theme_label,
+            icon_name,
+            color_label
+        );
+        return 1;
+    }
+    graphene_rect_t bounds;
+    gsk_render_node_get_bounds(node, &bounds);
+    gsk_render_node_unref(node);
+    if (bounds.size.width <= 0.0f || bounds.size.height <= 0.0f) {
+        fprintf(
+            stderr,
+            "ICON E2E FAIL [%s] '%s' (%s): snapshot bounds empty (%.1fx%.1f)\n",
+            theme_label,
+            icon_name,
+            color_label,
+            bounds.size.width,
+            bounds.size.height
+        );
+        return 1;
+    }
+    return 0;
+}
+
+static int verify_icon_in_theme_at_size(
+    GtkIconTheme *theme,
+    const char *theme_label,
+    const char *icon_name,
+    int size,
+    int scale,
+    bool require_bundled_resource,
+    const char *expected_bundled_prefix
+) {
+    static const GdkRGBA kNocnyFg = {0.929f, 0.929f, 0.941f, 1.0f};
+    static const GdkRGBA kPapierFg = {0.122f, 0.141f, 0.188f, 1.0f};
+    int failures = 0;
+
+    if (!gtk_icon_theme_has_icon(theme, icon_name)) {
+        fprintf(
+            stderr,
+            "ICON E2E FAIL [%s %d@%dx]: gtk_icon_theme_has_icon('%s') == FALSE\n",
+            theme_label,
+            size,
+            scale,
+            icon_name
+        );
+        failures++;
+        if (require_bundled_resource) {
+            return failures;
+        }
+    }
+
+    GtkIconPaintable *p = gtk_icon_theme_lookup_icon(
+        theme,
+        icon_name,
+        NULL,
+        size,
+        scale,
+        GTK_TEXT_DIR_LTR,
+        GTK_ICON_LOOKUP_FORCE_SYMBOLIC
+    );
+    if (p == NULL) {
+        fprintf(
+            stderr,
+            "ICON E2E FAIL [%s %d@%dx]: gtk_icon_theme_lookup_icon('%s') returned NULL\n",
+            theme_label,
+            size,
+            scale,
+            icon_name
+        );
+        return failures + 1;
+    }
+
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+    const char *resolved = gtk_icon_paintable_get_icon_name(p);
+    gboolean is_sym = gtk_icon_paintable_is_symbolic(p);
+    G_GNUC_END_IGNORE_DEPRECATIONS
+
+    if (resolved == NULL || strcmp(resolved, "image-missing") == 0) {
+        fprintf(
+            stderr,
+            "ICON E2E FAIL [%s %d@%dx]: '%s' resolved to '%s'\n",
+            theme_label,
+            size,
+            scale,
+            icon_name,
+            resolved != NULL ? resolved : "(null)"
+        );
+        failures++;
+    }
+    if (!is_sym) {
+        fprintf(
+            stderr,
+            "ICON E2E FAIL [%s %d@%dx]: '%s' is not marked symbolic\n",
+            theme_label,
+            size,
+            scale,
+            icon_name
+        );
+        failures++;
+    }
+
+    GFile *f = gtk_icon_paintable_get_file(p);
+    if (f != NULL) {
+        char *uri = g_file_get_uri(f);
+        if (uri == NULL || strstr(uri, "image-missing") != NULL) {
+            fprintf(
+                stderr,
+                "ICON E2E FAIL [%s %d@%dx]: '%s' file URI invalid or missing: '%s'\n",
+                theme_label,
+                size,
+                scale,
+                icon_name,
+                uri != NULL ? uri : "(null)"
+            );
+            failures++;
+        } else if (require_bundled_resource
+                   && expected_bundled_prefix != NULL
+                   && !g_str_has_prefix(uri, expected_bundled_prefix)) {
+            fprintf(
+                stderr,
+                "ICON E2E FAIL [%s %d@%dx]: '%s' resolved outside expected bundled GResource prefix '%s': '%s'\n",
+                theme_label,
+                size,
+                scale,
+                icon_name,
+                expected_bundled_prefix,
+                uri
+            );
+            failures++;
+        }
+        g_free(uri);
+        g_object_unref(f);
+    } else if (require_bundled_resource) {
+        fprintf(
+            stderr,
+            "ICON E2E FAIL [%s %d@%dx]: '%s' returned NULL GFile (expected bundled GResource)\n",
+            theme_label,
+            size,
+            scale,
+            icon_name
+        );
+        failures++;
+    }
+
+    int iw = gdk_paintable_get_intrinsic_width(GDK_PAINTABLE(p));
+    int ih = gdk_paintable_get_intrinsic_height(GDK_PAINTABLE(p));
+    if (iw <= 0 || ih <= 0) {
+        fprintf(
+            stderr,
+            "ICON E2E FAIL [%s %d@%dx]: '%s' has non-positive intrinsic size %dx%d\n",
+            theme_label,
+            size,
+            scale,
+            icon_name,
+            iw,
+            ih
+        );
+        failures++;
+    }
+
+    failures += verify_icon_snapshot_color(p, theme_label, icon_name, "nocny2", &kNocnyFg);
+    failures += verify_icon_snapshot_color(p, theme_label, icon_name, "papier2", &kPapierFg);
+
+    g_object_unref(p);
+    return failures;
+}
+
+static int verify_icon_in_theme(
+    GtkIconTheme *theme,
+    const char *theme_label,
+    const char *icon_name,
+    bool require_bundled_resource
+) {
+    return verify_icon_in_theme_at_size(
+        theme,
+        theme_label,
+        icon_name,
+        16,
+        1,
+        require_bundled_resource,
+        require_bundled_resource
+            ? "resource:///io/github/januszbit/brulion/icons/16x16/actions/"
+            : NULL
+    );
+}
+
+static int verify_bundled_gresource_assets(GPtrArray *icons) {
+    static const char *const kRelPatterns[3] = {
+        "/io/github/januszbit/brulion/icons/16x16/actions/%s.symbolic.png",
+        "/io/github/januszbit/brulion/icons/16x16@2/actions/%s.symbolic.png",
+        "/io/github/januszbit/brulion/icons/scalable/actions/%s.svg",
+    };
+    int failures = 0;
+
+    for (guint i = 0u; i < icons->len; ++i) {
+        const char *name = (const char *)g_ptr_array_index(icons, i);
+        for (size_t j = 0u; j < 3u; ++j) {
+            char *res_path = g_strdup_printf(kRelPatterns[j], name);
+            gsize rsize = 0u;
+            guint32 rflags = 0u;
+            if (!g_resources_get_info(res_path, G_RESOURCE_LOOKUP_FLAGS_NONE, &rsize, &rflags, NULL)
+                || rsize == 0u) {
+                fprintf(
+                    stderr,
+                    "ICON E2E FAIL [gresource]: missing or empty bundled resource '%s'\n",
+                    res_path
+                );
+                failures++;
+            }
+            g_free(res_path);
+        }
+    }
+
+    gsize lock48_size = 0u;
+    guint32 lock48_flags = 0u;
+    static const char *const kLock48 =
+        "/io/github/januszbit/brulion/icons/48x48/actions/channel-secure-symbolic.symbolic.png";
+    if (!g_resources_get_info(kLock48, G_RESOURCE_LOOKUP_FLAGS_NONE, &lock48_size, &lock48_flags, NULL)
+        || lock48_size == 0u) {
+        fprintf(stderr, "ICON E2E FAIL [gresource]: missing or empty bundled resource '%s'\n", kLock48);
+        failures++;
+    }
+    return failures;
+}
+
+static int verify_live_widget_icon_renders(
+    GtkWidget *parent,
+    GtkWidget *child,
+    const char *label,
+    const char *expected_icon_name
+) {
+    if (parent == NULL || child == NULL) {
+        fprintf(stderr, "ICON E2E FAIL [widget %s]: NULL parent or child\n", label);
+        return 1;
+    }
+    GtkImage *img = find_first_image(child);
+    if (img == NULL) {
+        fprintf(stderr, "ICON E2E FAIL [widget %s]: no GtkImage descendant found\n", label);
+        return 1;
+    }
+    const char *actual = gtk_image_get_icon_name(img);
+    if (actual == NULL || strcmp(actual, expected_icon_name) != 0) {
+        fprintf(
+            stderr,
+            "ICON E2E FAIL [widget %s]: GtkImage icon_name='%s' expected '%s'\n",
+            label,
+            actual != NULL ? actual : "(null)",
+            expected_icon_name
+        );
+        return 1;
+    }
+    GtkSnapshot *snap = gtk_snapshot_new();
+    gtk_widget_snapshot_child(parent, child, snap);
+    GskRenderNode *node = gtk_snapshot_free_to_node(snap);
+    if (node == NULL) {
+        fprintf(
+            stderr,
+            "ICON E2E FAIL [widget %s]: gtk_widget_snapshot_child('%s') produced NULL render node\n",
+            label,
+            expected_icon_name
+        );
+        return 1;
+    }
+    graphene_rect_t bounds;
+    gsk_render_node_get_bounds(node, &bounds);
+    gsk_render_node_unref(node);
+    if (bounds.size.width <= 0.0f || bounds.size.height <= 0.0f) {
+        fprintf(
+            stderr,
+            "ICON E2E FAIL [widget %s]: snapshot bounds empty (%.1fx%.1f) for '%s'\n",
+            label,
+            bounds.size.width,
+            bounds.size.height,
+            expected_icon_name
+        );
+        return 1;
+    }
+    return 0;
+}
+
+static int verify_icons_for_theme_config(
+    const char *theme_label,
+    GtkIconTheme *theme,
+    GPtrArray *icons,
+    bool require_bundled_resource
+) {
+    int failures = 0;
+    for (guint i = 0u; i < icons->len; ++i) {
+        const char *name = (const char *)g_ptr_array_index(icons, i);
+        failures += verify_icon_in_theme(theme, theme_label, name, require_bundled_resource);
+    }
+    return failures;
+}
+
+static int run_symbolic_icons_e2e(BrulionAppState *app) {
+    static const char *const kBundledResourcePath = "/io/github/januszbit/brulion/icons";
+    int failures = 0;
+    GPtrArray *icons = g_ptr_array_new_with_free_func(g_free);
+
+    /* 1. All 21 destination specs and live rail buttons */
+    size_t dcount = 0u;
+    const BrulionDestinationSpec *dspecs = brulion_gtk_destinations(&dcount);
+    for (size_t i = 0u; i < dcount; ++i) {
+        icon_list_add_unique(icons, dspecs[i].icon_name);
+        if (app->rail_buttons[i] == NULL || !GTK_IS_BUTTON(app->rail_buttons[i])) {
+            fprintf(stderr, "ICON E2E FAIL: rail_buttons[%zu] (%s) missing\n", i, dspecs[i].id);
+            failures++;
+        } else {
+            const char *live = gtk_button_get_icon_name(GTK_BUTTON(app->rail_buttons[i]));
+            if (live == NULL || strcmp(live, dspecs[i].icon_name) != 0) {
+                fprintf(
+                    stderr,
+                    "ICON E2E FAIL: rail_buttons[%zu] (%s) icon='%s' expected '%s'\n",
+                    i,
+                    dspecs[i].id,
+                    live != NULL ? live : "(null)",
+                    dspecs[i].icon_name
+                );
+                failures++;
+            }
+            icon_list_add_unique(icons, live);
+        }
+    }
+
+    /* 2. All 6 auxiliary view specs and live rail aux buttons */
+    size_t acount = 0u;
+    const BrulionAuxViewSpec *aspecs = brulion_gtk_aux_views(&acount);
+    for (size_t i = 0u; i < acount; ++i) {
+        icon_list_add_unique(icons, aspecs[i].icon_name);
+        if (app->aux_buttons[i] == NULL || !GTK_IS_BUTTON(app->aux_buttons[i])) {
+            fprintf(stderr, "ICON E2E FAIL: aux_buttons[%zu] (%s) missing\n", i, aspecs[i].id);
+            failures++;
+        } else {
+            const char *live = gtk_button_get_icon_name(GTK_BUTTON(app->aux_buttons[i]));
+            if (live == NULL || strcmp(live, aspecs[i].icon_name) != 0) {
+                fprintf(
+                    stderr,
+                    "ICON E2E FAIL: aux_buttons[%zu] (%s) icon='%s' expected '%s'\n",
+                    i,
+                    aspecs[i].id,
+                    live != NULL ? live : "(null)",
+                    aspecs[i].icon_name
+                );
+                failures++;
+            }
+            icon_list_add_unique(icons, live);
+        }
+    }
+
+    /* 3. All 20 settings section specs and live settings row GtkImage widgets */
+    size_t scount = 0u;
+    const BrulionSettingsSectionSpec *sspecs = brulion_gtk_settings_sections(&scount);
+    for (size_t i = 0u; i < scount; ++i) {
+        icon_list_add_unique(icons, sspecs[i].icon_name);
+        GtkImage *row_img = app->settings_rows[i] != NULL
+            ? find_first_image(GTK_WIDGET(app->settings_rows[i]))
+            : NULL;
+        if (row_img == NULL) {
+            fprintf(stderr, "ICON E2E FAIL: settings_rows[%zu] (%s) missing GtkImage\n", i, sspecs[i].id);
+            failures++;
+        } else {
+            const char *live = gtk_image_get_icon_name(row_img);
+            if (live == NULL || strcmp(live, sspecs[i].icon_name) != 0) {
+                fprintf(
+                    stderr,
+                    "ICON E2E FAIL: settings_rows[%zu] (%s) icon='%s' expected '%s'\n",
+                    i,
+                    sspecs[i].id,
+                    live != NULL ? live : "(null)",
+                    sspecs[i].icon_name
+                );
+                failures++;
+            }
+            icon_list_add_unique(icons, live);
+        }
+    }
+
+    /* 4. All live header/toolbar buttons and lock-cover icon */
+    const char *palette_ico = app->palette_btn != NULL ? gtk_button_get_icon_name(GTK_BUTTON(app->palette_btn)) : NULL;
+    const char *theme_ico = app->theme_btn != NULL ? gtk_button_get_icon_name(GTK_BUTTON(app->theme_btn)) : NULL;
+    const char *focus_ico = app->focus_btn != NULL ? gtk_button_get_icon_name(GTK_BUTTON(app->focus_btn)) : NULL;
+    const char *insp_ico = app->inspector_btn != NULL ? gtk_button_get_icon_name(GTK_BUTTON(app->inspector_btn)) : NULL;
+    const char *menu_ico = app->mobile_menu_btn != NULL ? gtk_menu_button_get_icon_name(GTK_MENU_BUTTON(app->mobile_menu_btn)) : NULL;
+    GtkImage *lock_img = app->lock_cover != NULL ? find_first_image(app->lock_cover) : NULL;
+    const char *lock_ico = lock_img != NULL ? gtk_image_get_icon_name(lock_img) : NULL;
+
+    const char *chrome_icons[6] = {palette_ico, theme_ico, focus_ico, insp_ico, menu_ico, lock_ico};
+    const char *chrome_labels[6] = {"palette_btn", "theme_btn", "focus_btn", "inspector_btn", "mobile_menu_btn", "lock_cover"};
+    for (size_t i = 0u; i < 6u; ++i) {
+        if (chrome_icons[i] == NULL || chrome_icons[i][0] == '\0') {
+            fprintf(stderr, "ICON E2E FAIL: %s has no icon name\n", chrome_labels[i]);
+            failures++;
+        } else {
+            icon_list_add_unique(icons, chrome_icons[i]);
+        }
+    }
+
+    if (icons->len < 47u) {
+        fprintf(stderr, "ICON E2E FAIL: expected at least 47 unique icons, collected %u\n", icons->len);
+        failures++;
+    }
+
+    GdkDisplay *display = gdk_display_get_default();
+    GtkIconTheme *display_theme = display != NULL ? gtk_icon_theme_get_for_display(display) : NULL;
+    if (display_theme == NULL) {
+        fprintf(stderr, "ICON E2E FAIL: gtk_icon_theme_get_for_display returned NULL\n");
+        g_ptr_array_unref(icons);
+        return 1;
+    }
+
+    char **res_paths = gtk_icon_theme_get_resource_path(display_theme);
+    char **search_paths = gtk_icon_theme_get_search_path(display_theme);
+    if (!resource_paths_contain((const char *const *)res_paths, kBundledResourcePath)) {
+        fprintf(
+            stderr,
+            "ICON E2E FAIL: display GtkIconTheme missing bundled resource path '%s'\n",
+            kBundledResourcePath
+        );
+        failures++;
+    }
+
+    /* Verify all 47 icons have 16x16, 16x16@2 .symbolic.png + scalable .svg in GResource */
+    failures += verify_bundled_gresource_assets(icons);
+
+    /* Check live display theme plus dedicated Adwaita, breeze, hicolor, and isolated bundled-only themes */
+    failures += verify_icons_for_theme_config("display-default", display_theme, icons, false);
+
+    static const char *const kThemeNames[3] = {"Adwaita", "breeze", "hicolor"};
+    for (size_t i = 0u; i < 3u; ++i) {
+        GtkIconTheme *t = gtk_icon_theme_new();
+        gtk_icon_theme_set_search_path(t, (const char *const *)search_paths);
+        gtk_icon_theme_set_resource_path(t, (const char *const *)res_paths);
+        gtk_icon_theme_set_theme_name(t, kThemeNames[i]);
+        failures += verify_icons_for_theme_config(kThemeNames[i], t, icons, false);
+        g_object_unref(t);
+    }
+
+    GtkIconTheme *isolated = gtk_icon_theme_new();
+    const char *const empty_search[1] = {NULL};
+    const char *const bundled_res[2] = {kBundledResourcePath, NULL};
+    gtk_icon_theme_set_search_path(isolated, empty_search);
+    gtk_icon_theme_set_theme_name(isolated, "hicolor");
+    gtk_icon_theme_set_resource_path(isolated, bundled_res);
+    failures += verify_icons_for_theme_config("bundled-gresource-only", isolated, icons, true);
+    for (guint i = 0u; i < icons->len; ++i) {
+        const char *name = (const char *)g_ptr_array_index(icons, i);
+        failures += verify_icon_in_theme_at_size(
+            isolated,
+            "bundled-gresource-only",
+            name,
+            16,
+            2,
+            true,
+            "resource:///io/github/januszbit/brulion/icons/16x16@2/actions/"
+        );
+        failures += verify_icon_in_theme_at_size(
+            isolated,
+            "bundled-gresource-only",
+            name,
+            24,
+            1,
+            true,
+            "resource:///io/github/januszbit/brulion/icons/"
+        );
+    }
+    failures += verify_icon_in_theme_at_size(
+        isolated,
+        "bundled-gresource-only",
+        "channel-secure-symbolic",
+        48,
+        1,
+        true,
+        "resource:///io/github/januszbit/brulion/icons/48x48/actions/"
+    );
+    g_object_unref(isolated);
+
+    /* Verify real GTK4 widgets resolve and render bundled symbolic icons cleanly */
+    if (dcount > 0u && app->rail_box != NULL && app->rail_buttons[0] != NULL) {
+        failures += verify_live_widget_icon_renders(
+            app->rail_box,
+            app->rail_buttons[0],
+            "rail_buttons[0]",
+            dspecs[0].icon_name
+        );
+    }
+    if (app->theme_btn != NULL && gtk_widget_get_parent(app->theme_btn) != NULL) {
+        failures += verify_live_widget_icon_renders(
+            gtk_widget_get_parent(app->theme_btn),
+            app->theme_btn,
+            "theme_btn",
+            "weather-clear-night-symbolic"
+        );
+    }
+    {
+        GtkWidget *probe_win = gtk_window_new();
+        gtk_window_set_default_size(GTK_WINDOW(probe_win), 80, 80);
+        GtkWidget *probe_btn = gtk_button_new_from_icon_name("x-office-calendar-symbolic");
+        gtk_window_set_child(GTK_WINDOW(probe_win), probe_btn);
+        gtk_window_present(GTK_WINDOW(probe_win));
+        pump_events();
+        failures += verify_live_widget_icon_renders(
+            probe_win,
+            probe_btn,
+            "probe_calendar_btn",
+            "x-office-calendar-symbolic"
+        );
+        gtk_window_destroy(GTK_WINDOW(probe_win));
+        pump_events();
+    }
+
+    g_strfreev(search_paths);
+    g_strfreev(res_paths);
+
+    if (failures == 0) {
+        printf(
+            "PASS: test_gtk4_gui_e2e symbolic icons (%u unique icons across display-default, Adwaita, breeze, hicolor, and bundled-gresource-only [16@1x, 16@2x, 24@1x, 48@1x]; live widgets + Nocny 2 & Papier 2 snapshots)\n",
+            icons->len
+        );
+    } else {
+        fprintf(
+            stderr,
+            "ICON E2E FAIL: %d total failure(s) across %u unique icons\n",
+            failures,
+            icons->len
+        );
+    }
+
+    g_ptr_array_unref(icons);
+    return failures == 0 ? 0 : 1;
+}
+
 static void on_e2e_activate(GtkApplication *gtk_app, gpointer user_data) {
     BrulionAppState *app = (BrulionAppState *)user_data;
 
@@ -2856,6 +3466,9 @@ static void on_e2e_activate(GtkApplication *gtk_app, gpointer user_data) {
 
     E2E_CHECK(app->ctrl.session_open, "live Blood session failed to open");
     E2E_CHECK(app->ctrl.crypto_tcb_verified, "crypto TCB must verify fail-closed at startup");
+
+    /* 0. Verify all 47 symbolic icons resolve cleanly across Adwaita, breeze, hicolor & bundled GResource */
+    E2E_CHECK(run_symbolic_icons_e2e(app) == 0, "symbolic icons verification failed");
 
     /* 1. Visit ALL 21 canonical DestinationKind views */
     size_t dcount = 0u;
