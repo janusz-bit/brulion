@@ -73,6 +73,8 @@ typedef struct BrulionAppState {
     GtkWidget *aux_buttons[BRULION_AUX_VIEW_COUNT];
 
     AdwNavigationSplitView *nav_split;
+    AdwNavigationPage *sidebar_page;
+    AdwNavigationPage *content_page;
     AdwOverlaySplitView *inspector_split;
     GtkWidget *header_bar;
     GtkWidget *title_widget;
@@ -98,6 +100,7 @@ typedef struct BrulionAppState {
     GtkWidget *statusbar;
     GtkLabel *status_label;
     GtkLabel *inspector_label;
+    bool inspector_is_default;
 
     /* Core editor widgets */
     GtkTextView *editor_view;
@@ -173,10 +176,14 @@ typedef struct BrulionAppState {
 
     /* Settings (all 20 sections) */
     GtkListBox *settings_nav;
+    GtkListBoxRow *settings_rows[BRULION_SETTINGS_SECTION_COUNT];
+    GtkLabel *settings_row_labels[BRULION_SETTINGS_SECTION_COUNT];
     GtkStack *settings_stack;
     GtkLabel *settings_title_labels[BRULION_SETTINGS_SECTION_COUNT];
     GtkLabel *settings_desc_labels[BRULION_SETTINGS_SECTION_COUNT];
     GtkLabel *settings_status_labels[BRULION_SETTINGS_SECTION_COUNT];
+    bool settings_status_is_default[BRULION_SETTINGS_SECTION_COUNT];
+    GtkLabel *settings_android_info_label;
     GtkSwitch *theme_switch;
     GtkSwitch *vim_switch;
     GtkSwitch *focus_switch;

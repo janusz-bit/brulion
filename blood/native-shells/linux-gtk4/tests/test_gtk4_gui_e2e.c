@@ -2261,6 +2261,569 @@ insp_done:
     return rc;
 }
 
+static GtkLabel *find_first_label_recursive(GtkWidget *root) {
+    if (root == NULL) {
+        return NULL;
+    }
+    if (GTK_IS_LABEL(root)) {
+        return GTK_LABEL(root);
+    }
+    for (GtkWidget *c = gtk_widget_get_first_child(root); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+        GtkLabel *found = find_first_label_recursive(c);
+        if (found != NULL) {
+            return found;
+        }
+    }
+    return NULL;
+}
+
+static void collect_labels_text_recursive(GtkWidget *root, GPtrArray *out) {
+    if (root == NULL || out == NULL) {
+        return;
+    }
+    if (GTK_IS_LABEL(root) && !GTK_IS_BUTTON(gtk_widget_get_parent(root))) {
+        const char *txt = gtk_label_get_text(GTK_LABEL(root));
+        if (txt != NULL && txt[0] != '\0') {
+            g_ptr_array_add(out, (gpointer)txt);
+        }
+    }
+    for (GtkWidget *c = gtk_widget_get_first_child(root); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+        collect_labels_text_recursive(c, out);
+    }
+}
+
+static void on_test_window_destroy_mark(GtkWidget *w, gpointer user_data) {
+    (void)w;
+    bool *destroyed = (bool *)user_data;
+    if (destroyed != NULL) {
+        *destroyed = true;
+    }
+}
+
+static bool has_no_raw_json_leak(const char *txt) {
+    if (txt == NULL) {
+        return false;
+    }
+    return strstr(txt, "result_json") == NULL
+        && strchr(txt, '{') == NULL
+        && strchr(txt, '}') == NULL
+        && strstr(txt, "NeedsConfirmation") == NULL
+        && strstr(txt, "hold:") == NULL;
+}
+
+static bool check_locale_surface(
+    BrulionAppState *app,
+    const char *loc,
+    const char *expected_save,
+    const char *expected_workspace,
+    const char *expected_pages,
+    const char *expected_ready,
+    const char *expected_android_status,
+    const char *expected_inspector_default
+) {
+    bool ok = true;
+    size_t scount = 0u;
+    const BrulionSettingsSectionSpec *sspecs = brulion_gtk_settings_sections(&scount);
+    if (scount != BRULION_SETTINGS_SECTION_COUNT) {
+        fprintf(stderr, "LOCALE E2E [%s]: expected %u settings sections, got %zu\n",
+                loc, BRULION_SETTINGS_SECTION_COUNT, scount);
+        return false;
+    }
+
+    for (size_t i = 0u; i < scount; ++i) {
+        const char *exp_lbl = brulion_gtk_settings_label(&sspecs[i], loc);
+        const char *exp_desc = brulion_gtk_settings_desc(&sspecs[i], loc);
+
+        GtkListBoxRow *row = gtk_list_box_get_row_at_index(app->settings_nav, (int)i);
+        GtkLabel *row_lbl = row != NULL ? find_first_label_recursive(GTK_WIDGET(row)) : NULL;
+        const char *got_row = row_lbl != NULL ? gtk_label_get_text(row_lbl) : NULL;
+        if (got_row == NULL || strcmp(got_row, exp_lbl) != 0) {
+            fprintf(stderr, "LOCALE E2E [%s]: settings sidebar row %zu (%s) = '%s', expected '%s'\n",
+                    loc, i, sspecs[i].id, got_row != NULL ? got_row : "(null)", exp_lbl);
+            ok = false;
+        }
+
+        const char *got_title = app->settings_title_labels[i] != NULL
+            ? gtk_label_get_text(app->settings_title_labels[i]) : NULL;
+        if (got_title == NULL || strcmp(got_title, exp_lbl) != 0) {
+            fprintf(stderr, "LOCALE E2E [%s]: settings title %zu (%s) = '%s', expected '%s'\n",
+                    loc, i, sspecs[i].id, got_title != NULL ? got_title : "(null)", exp_lbl);
+            ok = false;
+        }
+
+        const char *got_desc = app->settings_desc_labels[i] != NULL
+            ? gtk_label_get_text(app->settings_desc_labels[i]) : NULL;
+        if (got_desc == NULL || strcmp(got_desc, exp_desc) != 0) {
+            fprintf(stderr, "LOCALE E2E [%s]: settings desc %zu (%s) = '%s', expected '%s'\n",
+                    loc, i, sspecs[i].id, got_desc != NULL ? got_desc : "(null)", exp_desc);
+            ok = false;
+        }
+
+        const char *exp_status = sspecs[i].android_only ? expected_android_status : expected_ready;
+        const char *got_status = app->settings_status_labels[i] != NULL
+            ? gtk_label_get_text(app->settings_status_labels[i]) : NULL;
+        if (got_status == NULL || strcmp(got_status, exp_status) != 0) {
+            fprintf(stderr, "LOCALE E2E [%s]: settings status %zu (%s) = '%s', expected '%s'\n",
+                    loc, i, sspecs[i].id, got_status != NULL ? got_status : "(null)", exp_status);
+            ok = false;
+        }
+    }
+
+    const char *got_save = app->save_btn != NULL
+        ? gtk_button_get_label(GTK_BUTTON(app->save_btn)) : NULL;
+    if (got_save == NULL || strcmp(got_save, expected_save) != 0) {
+        fprintf(stderr, "LOCALE E2E [%s]: save_btn label = '%s', expected '%s'\n",
+                loc, got_save != NULL ? got_save : "(null)", expected_save);
+        ok = false;
+    }
+
+    AdwNavigationPage *content_page = adw_navigation_split_view_get_content(app->nav_split);
+    const char *got_ws = content_page != NULL ? adw_navigation_page_get_title(content_page) : NULL;
+    if (got_ws == NULL || strcmp(got_ws, expected_workspace) != 0) {
+        fprintf(stderr, "LOCALE E2E [%s]: Workspace title = '%s', expected '%s'\n",
+                loc, got_ws != NULL ? got_ws : "(null)", expected_workspace);
+        ok = false;
+    }
+
+    AdwNavigationPage *sidebar_page = adw_navigation_split_view_get_sidebar(app->nav_split);
+    const char *got_pages = sidebar_page != NULL ? adw_navigation_page_get_title(sidebar_page) : NULL;
+    if (got_pages == NULL || strcmp(got_pages, expected_pages) != 0) {
+        fprintf(stderr, "LOCALE E2E [%s]: Pages title = '%s', expected '%s'\n",
+                loc, got_pages != NULL ? got_pages : "(null)", expected_pages);
+        ok = false;
+    }
+
+    const char *got_insp = app->inspector_label != NULL ? gtk_label_get_text(app->inspector_label) : NULL;
+    if (got_insp != NULL
+        && (strcmp(got_insp, "Events & backlinks") == 0
+            || strcmp(got_insp, "Zdarzenia i linki zwrotne") == 0
+            || strcmp(got_insp, "Ereignisse & Backlinks") == 0
+            || strcmp(got_insp, "Events & Backlinks") == 0)
+        && strcmp(got_insp, expected_inspector_default) != 0) {
+        fprintf(stderr, "LOCALE E2E [%s]: inspector default label = '%s', expected '%s'\n",
+                loc, got_insp, expected_inspector_default);
+        ok = false;
+    }
+
+    if (strcmp(loc, "en") != 0) {
+        const char *tip_palette = gtk_widget_get_tooltip_text(app->palette_btn);
+        const char *tip_focus = gtk_widget_get_tooltip_text(app->focus_btn);
+        const char *tip_theme = gtk_widget_get_tooltip_text(app->theme_btn);
+        const char *tip_insp = gtk_widget_get_tooltip_text(app->inspector_btn);
+        const char *tip_vim = gtk_widget_get_tooltip_text(app->vim_toggle_btn);
+        const char *tip_mobile = gtk_widget_get_tooltip_text(app->mobile_menu_btn);
+        if (tip_palette == NULL || strstr(tip_palette, "Command palette") != NULL) {
+            fprintf(stderr, "LOCALE E2E [%s]: palette_btn tooltip untranslated: '%s'\n",
+                    loc, tip_palette != NULL ? tip_palette : "(null)");
+            ok = false;
+        }
+        if (tip_focus == NULL || strstr(tip_focus, "Focus") != NULL) {
+            fprintf(stderr, "LOCALE E2E [%s]: focus_btn tooltip untranslated: '%s'\n",
+                    loc, tip_focus != NULL ? tip_focus : "(null)");
+            ok = false;
+        }
+        if (tip_theme == NULL || strstr(tip_theme, "Toggle") != NULL) {
+            fprintf(stderr, "LOCALE E2E [%s]: theme_btn tooltip untranslated: '%s'\n",
+                    loc, tip_theme != NULL ? tip_theme : "(null)");
+            ok = false;
+        }
+        if (tip_insp == NULL || strstr(tip_insp, "Toggle") != NULL) {
+            fprintf(stderr, "LOCALE E2E [%s]: inspector_btn tooltip untranslated: '%s'\n",
+                    loc, tip_insp != NULL ? tip_insp : "(null)");
+            ok = false;
+        }
+        if (tip_vim == NULL || strstr(tip_vim, "Toggle") != NULL) {
+            fprintf(stderr, "LOCALE E2E [%s]: vim_toggle_btn tooltip untranslated: '%s'\n",
+                    loc, tip_vim != NULL ? tip_vim : "(null)");
+            ok = false;
+        }
+        if (tip_mobile == NULL || strstr(tip_mobile, "More actions") != NULL) {
+            fprintf(stderr, "LOCALE E2E [%s]: mobile_menu_btn tooltip untranslated: '%s'\n",
+                    loc, tip_mobile != NULL ? tip_mobile : "(null)");
+            ok = false;
+        }
+    }
+
+    return ok;
+}
+
+static bool check_quit_dialog_localized(
+    BrulionAppState *app,
+    const char *loc,
+    const char *expected_title,
+    const char *expected_dirty_name,
+    const char *expected_save_btn,
+    const char *expected_discard_btn,
+    const char *expected_keep_btn,
+    GtkButton **out_save,
+    GtkButton **out_discard,
+    GtkButton **out_keep
+) {
+    bool ok = true;
+    GtkWindow *dlg = app->active_quit_dialog;
+    if (dlg == NULL) {
+        fprintf(stderr, "QUIT E2E [%s]: active_quit_dialog is NULL\n", loc);
+        return false;
+    }
+
+    const char *title = gtk_window_get_title(dlg);
+    if (title == NULL || strcmp(title, expected_title) != 0) {
+        fprintf(stderr, "QUIT E2E [%s]: dialog title = '%s', expected '%s'\n",
+                loc, title != NULL ? title : "(null)", expected_title);
+        ok = false;
+    }
+
+    GPtrArray *labels = g_ptr_array_new();
+    collect_labels_text_recursive(GTK_WIDGET(dlg), labels);
+    bool found_body = false;
+    for (guint i = 0u; i < labels->len; ++i) {
+        const char *txt = (const char *)g_ptr_array_index(labels, i);
+        if (!has_no_raw_json_leak(txt)) {
+            fprintf(stderr, "QUIT E2E [%s]: dialog leaked raw JSON/internal string: '%s'\n", loc, txt);
+            ok = false;
+        }
+        if (expected_dirty_name == NULL || strstr(txt, expected_dirty_name) != NULL) {
+            found_body = true;
+        }
+    }
+    if (!found_body) {
+        fprintf(stderr, "QUIT E2E [%s]: dialog body did not name dirty file '%s'\n",
+                loc, expected_dirty_name != NULL ? expected_dirty_name : "(generic)");
+        ok = false;
+    }
+    g_ptr_array_unref(labels);
+
+    GtkButton *save_b = find_button_by_label(GTK_WIDGET(dlg), expected_save_btn);
+    GtkButton *discard_b = find_button_by_label(GTK_WIDGET(dlg), expected_discard_btn);
+    GtkButton *keep_b = find_button_by_label(GTK_WIDGET(dlg), expected_keep_btn);
+    if (save_b == NULL) {
+        fprintf(stderr, "QUIT E2E [%s]: missing localized Save & close button '%s'\n", loc, expected_save_btn);
+        ok = false;
+    }
+    if (discard_b == NULL) {
+        fprintf(stderr, "QUIT E2E [%s]: missing localized Discard & close button '%s'\n", loc, expected_discard_btn);
+        ok = false;
+    }
+    if (keep_b == NULL) {
+        fprintf(stderr, "QUIT E2E [%s]: missing localized Keep editing button '%s'\n", loc, expected_keep_btn);
+        ok = false;
+    }
+    if (out_save != NULL) { *out_save = save_b; }
+    if (out_discard != NULL) { *out_discard = discard_b; }
+    if (out_keep != NULL) { *out_keep = keep_b; }
+    return ok;
+}
+
+static int run_locale_retranslate_and_quit_guard_e2e(AdwApplication *adw_app) {
+    int rc = 0;
+    char *tmp_root = g_dir_make_tmp("brulion-gtk4-locale-quit-XXXXXX", NULL);
+    if (tmp_root == NULL) {
+        fprintf(stderr, "LOCALE E2E FAIL: g_dir_make_tmp failed\n");
+        return 1;
+    }
+    char *xdg_cfg = g_build_filename(tmp_root, "config", NULL);
+    char *xdg_data = g_build_filename(tmp_root, "data", NULL);
+    char *orig_cfg = g_strdup(g_getenv("XDG_CONFIG_HOME"));
+    char *orig_data = g_strdup(g_getenv("XDG_DATA_HOME"));
+    char *orig_vault = g_strdup(g_getenv("BRULION_VAULT_PATH"));
+    char *orig_mem = g_strdup(g_getenv("BRULION_GTK4_MEMORY_SESSION"));
+
+    g_setenv("XDG_CONFIG_HOME", xdg_cfg, TRUE);
+    g_setenv("XDG_DATA_HOME", xdg_data, TRUE);
+    g_unsetenv("BRULION_VAULT_PATH");
+    g_unsetenv("BRULION_GTK4_MEMORY_SESSION");
+
+    BrulionAppState app;
+    brulion_shell_init_state(&app);
+    bool win_destroyed = false;
+    brulion_shell_build_window(adw_app, &app);
+    g_signal_connect(app.window, "destroy", G_CALLBACK(on_test_window_destroy_mark), &win_destroyed);
+    gtk_window_set_default_size(GTK_WINDOW(app.window), 1280, 800);
+    gtk_window_present(GTK_WINDOW(app.window));
+    pump_events();
+
+    /* Separate window for Discard & close + Allowed.md / hold: checks */
+    BrulionAppState app2;
+    brulion_shell_init_state(&app2);
+    app2.use_memory_session = true;
+    bool win2_destroyed = false;
+
+#define LQ_CHECK(cond, msg)                                                           \
+    do {                                                                              \
+        if (!(cond)) {                                                                \
+            fprintf(stderr, "LOCALE/QUIT E2E FAIL: %s\n", (msg));                     \
+            rc = 1;                                                                   \
+            goto lq_done;                                                             \
+        }                                                                             \
+    } while (0)
+
+    LQ_CHECK(app.ctrl.session_open, "live disk session failed to open");
+
+    /* 1. Navigate to Settings and verify PL, DE, and EN retranslation of every sidebar row,
+     *    title, description, Ready/Android status card, header control, and inspector default. */
+    LQ_CHECK(brulion_shell_navigate(&app, "settings"), "navigate to settings failed");
+    pump_events();
+
+    LQ_CHECK(brulion_shell_apply_locale(&app, "pl"), "apply_locale pl failed");
+    pump_events();
+    if (!check_locale_surface(
+            &app,
+            "pl",
+            "Zapisz",
+            "Obszar roboczy",
+            "Strony",
+            "Gotowe",
+            "Platforma: Linux (opcje Androida są niedostępne)",
+            "Zdarzenia i linki zwrotne"
+        )) {
+        fprintf(stderr, "LOCALE/QUIT E2E FAIL: Polish locale retranslation incomplete\n");
+        rc = 1;
+    }
+
+    LQ_CHECK(brulion_shell_apply_locale(&app, "de"), "apply_locale de failed");
+    pump_events();
+    if (!check_locale_surface(
+            &app,
+            "de",
+            "Speichern",
+            "Arbeitsbereich",
+            "Seiten",
+            "Bereit",
+            "Plattform: Linux (Android-Optionen nicht verfügbar)",
+            "Ereignisse & Backlinks"
+        )) {
+        fprintf(stderr, "LOCALE/QUIT E2E FAIL: German locale retranslation incomplete\n");
+        rc = 1;
+    }
+
+    LQ_CHECK(brulion_shell_apply_locale(&app, "en"), "apply_locale en failed");
+    pump_events();
+    if (!check_locale_surface(
+            &app,
+            "en",
+            "Save",
+            "Workspace",
+            "Pages",
+            "Ready",
+            "Platform: Linux (Android controls disabled honestly)",
+            "Events & backlinks"
+        )) {
+        fprintf(stderr, "LOCALE/QUIT E2E FAIL: English locale restore incomplete\n");
+        rc = 1;
+    }
+
+    /* 2. Edit a Polish note (Projekty/Żółć.md), test Quit-guard in PL and DE,
+     *    verify Keep editing keeps window open & dirty, and Save & close persists text to vault. */
+    const char *polish_path = "Projekty/Żółć.md";
+    const char *polish_initial = "# Żółć\n\nStara treść\n";
+    const char *polish_edited = "# Żółć\n\nEdytowana treść ąćęłńóśźż\n";
+
+    brulion_shell_new_note(&app, polish_path, polish_initial);
+    pump_events();
+    LQ_CHECK(strcmp(app.ctrl.active_page_id, polish_path) == 0, "active page must be Projekty/Żółć.md");
+    LQ_CHECK(!app.editor_dirty, "new note must start clean");
+
+    gtk_text_buffer_set_text(app.editor_buffer, polish_edited, -1);
+    pump_events();
+    LQ_CHECK(app.editor_dirty, "editing note must mark editor_dirty = true");
+
+    LQ_CHECK(brulion_shell_apply_locale(&app, "pl"), "switch to pl before quit-guard failed");
+    pump_events();
+    LQ_CHECK(!brulion_shell_request_close_check(&app), "quit-guard must block close when dirty");
+    pump_events();
+
+    GtkButton *save_b = NULL;
+    GtkButton *discard_b = NULL;
+    GtkButton *keep_b = NULL;
+    LQ_CHECK(
+        check_quit_dialog_localized(
+            &app,
+            "pl",
+            "Niezapisane zmiany",
+            polish_path,
+            "Zapisz i zamknij",
+            "Odrzuć i zamknij",
+            "Wróć do edycji",
+            &save_b,
+            &discard_b,
+            &keep_b
+        ),
+        "Polish Quit-guard dialog check failed"
+    );
+
+    /* Keep editing must dismiss dialog and keep window open & dirty */
+    g_signal_emit_by_name(keep_b, "clicked");
+    pump_events();
+    LQ_CHECK(app.active_quit_dialog == NULL, "Keep editing must close Quit-guard dialog");
+    LQ_CHECK(!win_destroyed, "Keep editing must keep main window open");
+    LQ_CHECK(app.editor_dirty, "Keep editing must preserve editor_dirty");
+
+    /* Re-open Quit-guard, verify live switch to DE retranslates dialog */
+    LQ_CHECK(!brulion_shell_request_close_check(&app), "quit-guard must still block close after Keep editing");
+    pump_events();
+    LQ_CHECK(brulion_shell_apply_locale(&app, "de"), "switch to de while quit-guard open failed");
+    pump_events();
+    LQ_CHECK(
+        check_quit_dialog_localized(
+            &app,
+            "de",
+            "Ungespeicherte Änderungen",
+            polish_path,
+            "Speichern & schließen",
+            "Verwerfen & schließen",
+            "Weiterbearbeiten",
+            &save_b,
+            &discard_b,
+            &keep_b
+        ),
+        "German Quit-guard dialog check failed"
+    );
+
+    /* If save cannot proceed (e.g. app locked while dirty), Save & close must stay open
+     * honestly and display a localized error without discarding changes. */
+    app.app_locked = true;
+    g_signal_emit_by_name(save_b, "clicked");
+    pump_events();
+    app.app_locked = false;
+    LQ_CHECK(app.active_quit_dialog != NULL && !win_destroyed && app.editor_dirty,
+             "Save & close must stay open and keep editor_dirty when save fails");
+    {
+        GPtrArray *err_labels = g_ptr_array_new();
+        collect_labels_text_recursive(GTK_WIDGET(app.active_quit_dialog), err_labels);
+        bool saw_de_err = false;
+        for (guint i = 0u; i < err_labels->len; ++i) {
+            const char *txt = (const char *)g_ptr_array_index(err_labels, i);
+            LQ_CHECK(has_no_raw_json_leak(txt), "Quit-guard save-failure message leaked raw JSON");
+            if (strstr(txt, "konnten nicht gespeichert werden") != NULL) {
+                saw_de_err = true;
+            }
+        }
+        g_ptr_array_unref(err_labels);
+        LQ_CHECK(saw_de_err, "Quit-guard save-failure message was not localized in German");
+    }
+
+    /* Save & close must genuinely persist edited Polish text and close cleanly */
+    g_signal_emit_by_name(save_b, "clicked");
+    pump_events();
+    LQ_CHECK(!app.editor_dirty, "Save & close must clear editor_dirty");
+    LQ_CHECK(app.active_quit_dialog == NULL, "Save & close must dismiss Quit-guard dialog");
+    LQ_CHECK(win_destroyed, "Save & close must close the main window");
+
+    BrulionRpcResult read_res;
+    uint32_t rst = brulion_gtk_controller_page_read(&app.ctrl, polish_path, &read_res);
+    bool persisted = (rst == BRULION_BLOOD_STATUS_OK
+                      && read_res.json != NULL
+                      && strstr(read_res.json, "Edytowana treść ąćęłńóśźż") != NULL);
+    brulion_rpc_result_free(&read_res);
+    LQ_CHECK(persisted, "Save & close did not persist edited Polish text to the vault");
+
+    BrulionRpcResult close_after;
+    LQ_CHECK(
+        brulion_gtk_controller_window_request_close(&app.ctrl, "main", false, &close_after)
+            == BRULION_BLOOD_STATUS_OK
+            && close_after.json != NULL
+            && strstr(close_after.json, "\\\"Allowed\\\"") != NULL,
+        "window_request_close must report Allowed after Save & close"
+    );
+    brulion_rpc_result_free(&close_after);
+
+    /* 3. Secondary window: dirty note named Allowed.md must still block close,
+     *    hold: sentinel without dirty_path must not leak, and Discard & close must close cleanly. */
+    brulion_shell_build_window(adw_app, &app2);
+    g_signal_connect(app2.window, "destroy", G_CALLBACK(on_test_window_destroy_mark), &win2_destroyed);
+    gtk_window_present(GTK_WINDOW(app2.window));
+    pump_events();
+
+    BrulionRpcResult hres;
+    LQ_CHECK(
+        brulion_gtk_controller_window_hold(&app2.ctrl, "main", "unsaved_note", "", &hres)
+            == BRULION_BLOOD_STATUS_OK,
+        "hold sentinel window_hold failed"
+    );
+    brulion_rpc_result_free(&hres);
+    LQ_CHECK(brulion_shell_apply_locale(&app2, "pl"), "app2 apply_locale pl failed");
+    LQ_CHECK(!brulion_shell_request_close_check(&app2), "hold sentinel must block close");
+    pump_events();
+    LQ_CHECK(
+        check_quit_dialog_localized(
+            &app2,
+            "pl",
+            "Niezapisane zmiany",
+            NULL,
+            "Zapisz i zamknij",
+            "Odrzuć i zamknij",
+            "Wróć do edycji",
+            &save_b,
+            &discard_b,
+            &keep_b
+        ),
+        "generic hold sentinel Quit-guard dialog leaked internal string"
+    );
+    g_signal_emit_by_name(keep_b, "clicked");
+    pump_events();
+    LQ_CHECK(
+        brulion_gtk_controller_window_release(&app2.ctrl, "main", &hres) == BRULION_BLOOD_STATUS_OK,
+        "window_release failed"
+    );
+    brulion_rpc_result_free(&hres);
+
+    /* Note literally named Allowed.md must NOT trigger false-positive Allowed bypass */
+    brulion_shell_new_note(&app2, "Allowed.md", "# Allowed\nInitial\n");
+    pump_events();
+    gtk_text_buffer_set_text(app2.editor_buffer, "# Allowed\nEdited\n", -1);
+    pump_events();
+    LQ_CHECK(app2.editor_dirty, "Allowed.md must be dirty");
+    LQ_CHECK(!brulion_shell_request_close_check(&app2),
+             "dirty note named Allowed.md must NOT bypass Quit-guard");
+    pump_events();
+    LQ_CHECK(
+        check_quit_dialog_localized(
+            &app2,
+            "pl",
+            "Niezapisane zmiany",
+            "Allowed.md",
+            "Zapisz i zamknij",
+            "Odrzuć i zamknij",
+            "Wróć do edycji",
+            &save_b,
+            &discard_b,
+            &keep_b
+        ),
+        "Allowed.md Quit-guard dialog check failed"
+    );
+    g_signal_emit_by_name(discard_b, "clicked");
+    pump_events();
+    LQ_CHECK(!app2.editor_dirty, "Discard & close must clear editor_dirty");
+    LQ_CHECK(win2_destroyed, "Discard & close must close the window");
+
+    printf("PASS: test_gtk4_gui_e2e locale retranslation (EN/PL/DE, 20 settings rows + header + Ready) & Quit-guard (Save & close, Discard & close, Keep editing, Allowed.md, no raw JSON)\n");
+
+#undef LQ_CHECK
+
+lq_done:
+    if (win_destroyed) {
+        app.window = NULL;
+    }
+    if (win2_destroyed) {
+        app2.window = NULL;
+    }
+    shutdown_session_window(&app);
+    shutdown_session_window(&app2);
+    if (orig_cfg != NULL) { g_setenv("XDG_CONFIG_HOME", orig_cfg, TRUE); } else { g_unsetenv("XDG_CONFIG_HOME"); }
+    if (orig_data != NULL) { g_setenv("XDG_DATA_HOME", orig_data, TRUE); } else { g_unsetenv("XDG_DATA_HOME"); }
+    if (orig_vault != NULL) { g_setenv("BRULION_VAULT_PATH", orig_vault, TRUE); } else { g_unsetenv("BRULION_VAULT_PATH"); }
+    if (orig_mem != NULL) { g_setenv("BRULION_GTK4_MEMORY_SESSION", orig_mem, TRUE); } else { g_unsetenv("BRULION_GTK4_MEMORY_SESSION"); }
+    g_free(orig_cfg);
+    g_free(orig_data);
+    g_free(orig_vault);
+    g_free(orig_mem);
+    g_free(xdg_cfg);
+    g_free(xdg_data);
+    remove_dir_recursive(tmp_root);
+    g_free(tmp_root);
+    return rc;
+}
+
 static void on_e2e_activate(GtkApplication *gtk_app, gpointer user_data) {
     BrulionAppState *app = (BrulionAppState *)user_data;
 
@@ -2268,7 +2831,8 @@ static void on_e2e_activate(GtkApplication *gtk_app, gpointer user_data) {
         || run_interactive_views_e2e(ADW_APPLICATION(gtk_app)) != 0
         || run_system_date_journal_and_calendar_e2e(ADW_APPLICATION(gtk_app)) != 0
         || run_host_banner_tcb_e2e(ADW_APPLICATION(gtk_app)) != 0
-        || run_inspector_below_headerbar_e2e(ADW_APPLICATION(gtk_app)) != 0) {
+        || run_inspector_below_headerbar_e2e(ADW_APPLICATION(gtk_app)) != 0
+        || run_locale_retranslate_and_quit_guard_e2e(ADW_APPLICATION(gtk_app)) != 0) {
         g_test_rc = 1;
         g_application_quit(G_APPLICATION(gtk_app));
         return;

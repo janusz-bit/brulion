@@ -153,6 +153,7 @@ void brulion_shell_drain_events(BrulionAppState *app) {
         && ev.json != NULL
         && ev.len > 2u) {
         if (app->inspector_label != NULL) {
+            app->inspector_is_default = false;
             gtk_label_set_text(app->inspector_label, ev.json);
         }
         brulion_shell_append_log(app, ev.json);
@@ -1663,22 +1664,302 @@ void brulion_shell_set_vim_mode(BrulionAppState *app, bool vim_mode) {
     brulion_shell_update_status_bar(app, vim_mode ? "Vim ON" : "Vim OFF");
 }
 
+static void quit_dialog_retranslate(BrulionAppState *app);
+
+static void apply_shell_chrome_locale(BrulionAppState *app, const char *locale) {
+    if (app == NULL) {
+        return;
+    }
+    if (app->window != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->window),
+            "Brulion Desktop",
+            brulion_gtk_ui_text(
+                locale,
+                "Native GTK4 and Libadwaita shell over Blood C11 ABI",
+                "Natywna powłoka GTK4 i Libadwaita dla Bruliona",
+                "Native GTK4- und Libadwaita-Oberfläche für Brulion"
+            )
+        );
+    }
+    if (app->rail_box != NULL) {
+        brulion_shell_set_a11y(
+            app->rail_box,
+            brulion_gtk_ui_text(locale, "Navigation rail", "Pasek nawigacji", "Navigationsleiste"),
+            brulion_gtk_ui_text(
+                locale,
+                "Switch between all 21 Brulion destinations and 6 auxiliary dialogs",
+                "Przełączaj między 21 widokami Bruliona i 6 oknami pomocniczymi",
+                "Zwischen allen 21 Ansichten und 6 Hilfsdialogen wechseln"
+            )
+        );
+    }
+    if (app->sidebar_search != NULL) {
+        gtk_search_entry_set_placeholder_text(
+            app->sidebar_search,
+            brulion_gtk_ui_text(locale, "Filter notes…", "Filtruj notatki…", "Notizen filtern…")
+        );
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->sidebar_search),
+            brulion_gtk_ui_text(
+                locale,
+                "Quick vault search",
+                "Szybkie wyszukiwanie w notatniku",
+                "Schnellsuche im Notizbuch"
+            ),
+            brulion_gtk_ui_text(
+                locale,
+                "Searches vault notes and shows hits in inspector",
+                "Wyszukuje notatki i pokazuje wyniki w inspektorze",
+                "Durchsucht Notizen und zeigt Treffer im Inspektor"
+            )
+        );
+    }
+    if (app->page_list != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->page_list),
+            brulion_gtk_ui_text(
+                locale,
+                "Vault page tree",
+                "Drzewo stron notatnika",
+                "Seitenbaum des Notizbuchs"
+            ),
+            brulion_gtk_ui_text(
+                locale,
+                "Lists pages from the active notebook",
+                "Wyświetla strony aktywnego notatnika",
+                "Zeigt Seiten des aktiven Notizbuchs"
+            )
+        );
+    }
+    if (app->sidebar_page != NULL) {
+        adw_navigation_page_set_title(
+            app->sidebar_page,
+            brulion_gtk_ui_text(locale, "Pages", "Strony", "Seiten")
+        );
+    }
+    if (app->content_page != NULL) {
+        adw_navigation_page_set_title(
+            app->content_page,
+            brulion_gtk_ui_text(locale, "Workspace", "Obszar roboczy", "Arbeitsbereich")
+        );
+    }
+    if (app->palette_btn != NULL) {
+        gtk_widget_set_tooltip_text(
+            app->palette_btn,
+            brulion_gtk_ui_text(
+                locale,
+                "Command palette (Ctrl+K)",
+                "Paleta poleceń (Ctrl+K)",
+                "Befehlspalette (Strg+K)"
+            )
+        );
+        brulion_shell_set_a11y(
+            app->palette_btn,
+            brulion_gtk_ui_text(locale, "Command palette", "Paleta poleceń", "Befehlspalette"),
+            brulion_gtk_ui_text(
+                locale,
+                "Open quick switcher (Ctrl+K)",
+                "Otwórz szybki wybór (Ctrl+K)",
+                "Schnellwechsel öffnen (Strg+K)"
+            )
+        );
+    }
+    if (app->vim_toggle_btn != NULL) {
+        gtk_widget_set_tooltip_text(
+            app->vim_toggle_btn,
+            brulion_gtk_ui_text(
+                locale,
+                "Toggle Vim mode",
+                "Przełącz tryb Vim",
+                "Vim-Modus umschalten"
+            )
+        );
+        brulion_shell_set_a11y(
+            app->vim_toggle_btn,
+            brulion_gtk_ui_text(
+                locale,
+                "Toggle Vim mode",
+                "Przełącz tryb Vim",
+                "Vim-Modus umschalten"
+            ),
+            brulion_gtk_ui_text(
+                locale,
+                "Show or hide Vim command bar",
+                "Pokaż lub ukryj pasek poleceń Vim",
+                "Vim-Befehlsleiste ein- oder ausblenden"
+            )
+        );
+    }
+    if (app->theme_btn != NULL) {
+        gtk_widget_set_tooltip_text(
+            app->theme_btn,
+            brulion_gtk_ui_text(
+                locale,
+                "Toggle Nocny 2 / Papier 2 (Ctrl+Shift+T)",
+                "Przełącz motyw Nocny 2 / Papier 2 (Ctrl+Shift+T)",
+                "Design Nocny 2 / Papier 2 wechseln (Strg+Umschalt+T)"
+            )
+        );
+        brulion_shell_set_a11y(
+            app->theme_btn,
+            brulion_gtk_ui_text(locale, "Toggle theme", "Przełącz motyw", "Design wechseln"),
+            brulion_gtk_ui_text(
+                locale,
+                "Switch between Nocny 2 dark and Papier 2 light",
+                "Przełącz między ciemnym Nocny 2 i jasnym Papier 2",
+                "Zwischen dunklem Nocny 2 und hellem Papier 2 wechseln"
+            )
+        );
+    }
+    if (app->focus_btn != NULL) {
+        gtk_widget_set_tooltip_text(
+            app->focus_btn,
+            brulion_gtk_ui_text(
+                locale,
+                "Focus mode (F11)",
+                "Tryb skupienia (F11)",
+                "Fokusmodus (F11)"
+            )
+        );
+        brulion_shell_set_a11y(
+            app->focus_btn,
+            brulion_gtk_ui_text(locale, "Focus mode", "Tryb skupienia", "Fokusmodus"),
+            brulion_gtk_ui_text(
+                locale,
+                "Toggle distraction-free writing mode (F11)",
+                "Przełącz tryb pisania bez rozproszeń (F11)",
+                "Ablenkungsfreien Schreibmodus umschalten (F11)"
+            )
+        );
+    }
+    if (app->save_btn != NULL) {
+        gtk_button_set_label(
+            GTK_BUTTON(app->save_btn),
+            brulion_gtk_ui_text(locale, "Save", "Zapisz", "Speichern")
+        );
+        gtk_widget_set_tooltip_text(
+            app->save_btn,
+            brulion_gtk_ui_text(
+                locale,
+                "Save note (Ctrl+S)",
+                "Zapisz notatkę (Ctrl+S)",
+                "Notiz speichern (Strg+S)"
+            )
+        );
+        brulion_shell_set_a11y(
+            app->save_btn,
+            brulion_gtk_ui_text(locale, "Save note", "Zapisz notatkę", "Notiz speichern"),
+            brulion_gtk_ui_text(
+                locale,
+                "Persist active note (Ctrl+S)",
+                "Zapisz aktywną notatkę (Ctrl+S)",
+                "Aktive Notiz speichern (Strg+S)"
+            )
+        );
+    }
+    if (app->inspector_btn != NULL) {
+        gtk_widget_set_tooltip_text(
+            app->inspector_btn,
+            brulion_gtk_ui_text(
+                locale,
+                "Toggle inspector",
+                "Przełącz inspektor",
+                "Inspektor umschalten"
+            )
+        );
+        brulion_shell_set_a11y(
+            app->inspector_btn,
+            brulion_gtk_ui_text(
+                locale,
+                "Toggle inspector",
+                "Przełącz inspektor",
+                "Inspektor umschalten"
+            ),
+            brulion_gtk_ui_text(
+                locale,
+                "Show or hide events and search inspector pane",
+                "Pokaż lub ukryj panel zdarzeń i wyszukiwania",
+                "Ereignis- und Suchinspektor ein- oder ausblenden"
+            )
+        );
+    }
+    if (app->mobile_menu_btn != NULL) {
+        GMenu *compact_menu = g_menu_new();
+        g_menu_append(
+            compact_menu,
+            brulion_gtk_ui_text(locale, "Toggle theme", "Przełącz motyw", "Design wechseln"),
+            "app.toggle-theme"
+        );
+        g_menu_append(
+            compact_menu,
+            brulion_gtk_ui_text(locale, "Focus mode", "Tryb skupienia", "Fokusmodus"),
+            "app.focus-mode"
+        );
+        g_menu_append(
+            compact_menu,
+            brulion_gtk_ui_text(
+                locale,
+                "Toggle Vim mode",
+                "Przełącz tryb Vim",
+                "Vim-Modus umschalten"
+            ),
+            "app.toggle-vim"
+        );
+        gtk_menu_button_set_menu_model(
+            GTK_MENU_BUTTON(app->mobile_menu_btn),
+            G_MENU_MODEL(compact_menu)
+        );
+        g_object_unref(compact_menu);
+        const char *more_lbl = brulion_gtk_ui_text(
+            locale,
+            "More actions",
+            "Więcej akcji",
+            "Weitere Aktionen"
+        );
+        gtk_widget_set_tooltip_text(app->mobile_menu_btn, more_lbl);
+        brulion_shell_set_a11y(
+            app->mobile_menu_btn,
+            more_lbl,
+            brulion_gtk_ui_text(
+                locale,
+                "Toggle theme, focus mode, or Vim mode",
+                "Przełącz motyw, tryb skupienia lub tryb Vim",
+                "Design, Fokusmodus oder Vim-Modus umschalten"
+            )
+        );
+    }
+    if (app->inspector_is_default && app->inspector_label != NULL) {
+        gtk_label_set_text(
+            app->inspector_label,
+            brulion_gtk_ui_text(
+                locale,
+                "Events & backlinks",
+                "Zdarzenia i linki zwrotne",
+                "Ereignisse & Backlinks"
+            )
+        );
+    }
+    quit_dialog_retranslate(app);
+}
+
 bool brulion_shell_apply_locale(BrulionAppState *app, const char *locale) {
     if (app == NULL || !brulion_gtk_controller_set_locale(&app->ctrl, locale)) {
         return false;
     }
 
+    const char *loc = app->ctrl.locale;
     size_t dcount = 0u;
     const BrulionDestinationSpec *dspecs = brulion_gtk_destinations(&dcount);
     for (size_t i = 0u; i < dcount; ++i) {
         if (app->rail_buttons[i] != NULL) {
-            const char *lbl = brulion_gtk_destination_label(&dspecs[i], locale);
-            const char *a11y = brulion_gtk_destination_a11y(&dspecs[i], locale);
+            const char *lbl = brulion_gtk_destination_label(&dspecs[i], loc);
+            const char *a11y = brulion_gtk_destination_a11y(&dspecs[i], loc);
             gtk_widget_set_tooltip_text(app->rail_buttons[i], lbl);
             brulion_shell_set_a11y(app->rail_buttons[i], lbl, a11y);
         }
         if (app->dest_title_labels[i] != NULL) {
-            gtk_label_set_text(app->dest_title_labels[i], brulion_gtk_destination_label(&dspecs[i], locale));
+            gtk_label_set_text(app->dest_title_labels[i], brulion_gtk_destination_label(&dspecs[i], loc));
         }
     }
 
@@ -1686,15 +1967,16 @@ bool brulion_shell_apply_locale(BrulionAppState *app, const char *locale) {
     const BrulionAuxViewSpec *aspecs = brulion_gtk_aux_views(&acount);
     for (size_t i = 0u; i < acount; ++i) {
         if (app->aux_buttons[i] != NULL) {
-            const char *lbl = brulion_gtk_aux_view_label(&aspecs[i], locale);
-            const char *a11y = brulion_gtk_aux_view_a11y(&aspecs[i], locale);
+            const char *lbl = brulion_gtk_aux_view_label(&aspecs[i], loc);
+            const char *a11y = brulion_gtk_aux_view_a11y(&aspecs[i], loc);
             gtk_widget_set_tooltip_text(app->aux_buttons[i], lbl);
             brulion_shell_set_a11y(app->aux_buttons[i], lbl, a11y);
         }
     }
 
+    apply_shell_chrome_locale(app, loc);
     brulion_views_retranslate_settings(app);
-    brulion_shell_update_status_bar(app, locale);
+    brulion_shell_update_status_bar(app, loc);
     return true;
 }
 
@@ -1735,14 +2017,17 @@ void brulion_shell_save_active_note(BrulionAppState *app) {
     BrulionRpcResult res;
     uint32_t st = brulion_gtk_controller_page_write(&app->ctrl, app->ctrl.active_page_id, text, &res);
     g_free(text);
-    if (st == BRULION_BLOOD_STATUS_OK) {
+    if (st == BRULION_BLOOD_STATUS_OK && !res.is_rpc_error) {
         app->editor_dirty = false;
         BrulionRpcResult rel;
         (void)brulion_gtk_controller_window_release(&app->ctrl, "main", &rel);
         brulion_rpc_result_free(&rel);
     }
     brulion_shell_drain_events(app);
-    brulion_shell_update_status_bar(app, st == BRULION_BLOOD_STATUS_OK ? "Saved" : "Save error");
+    brulion_shell_update_status_bar(
+        app,
+        (st == BRULION_BLOOD_STATUS_OK && !res.is_rpc_error) ? "Saved" : "Save error"
+    );
     brulion_rpc_result_free(&res);
 }
 
@@ -2250,6 +2535,258 @@ void brulion_shell_close_aux_view(BrulionAppState *app) {
     (void)brulion_gtk_controller_set_aux_view(&app->ctrl, NULL);
 }
 
+typedef struct BrulionQuitDialogState {
+    BrulionAppState *app;
+    GtkWindow *dialog;
+    GtkLabel *msg_label;
+    GtkButton *keep_btn;
+    GtkButton *discard_btn;
+    GtkButton *save_btn;
+    GPtrArray *dirty_paths; /* owned char* elements */
+    bool save_failed;
+} BrulionQuitDialogState;
+
+static void quit_dialog_state_free(gpointer data) {
+    BrulionQuitDialogState *qs = (BrulionQuitDialogState *)data;
+    if (qs == NULL) {
+        return;
+    }
+    if (qs->dirty_paths != NULL) {
+        g_ptr_array_unref(qs->dirty_paths);
+    }
+    g_free(qs);
+}
+
+static bool quit_is_displayable_dirty_path(const char *path) {
+    if (path == NULL || path[0] == '\0') {
+        return false;
+    }
+    if (strncmp(path, "hold:", 5u) == 0) {
+        return false;
+    }
+    if (strchr(path, '{') != NULL || strchr(path, '}') != NULL
+        || strstr(path, "result_json") != NULL) {
+        return false;
+    }
+    return true;
+}
+
+static void quit_append_unique_path(GPtrArray *arr, const char *path) {
+    if (arr == NULL || !quit_is_displayable_dirty_path(path)) {
+        return;
+    }
+    for (guint i = 0u; i < arr->len; ++i) {
+        const char *existing = (const char *)g_ptr_array_index(arr, i);
+        if (existing != NULL && strcmp(existing, path) == 0) {
+            return;
+        }
+    }
+    g_ptr_array_add(arr, g_strdup(path));
+}
+
+/* Parses Blood `window_request_close` response JSON (including nested `result_json`)
+ * using the leak-free DOM parser. Returns true ONLY when the unwrapped outcome is
+ * strictly `"Allowed"`; never uses substring matching against dirty filenames. */
+static bool parse_close_check_result(
+    uint32_t rpc_status,
+    const char *json,
+    const BrulionAppState *app,
+    GPtrArray **out_dirty_paths
+) {
+    GPtrArray *paths = g_ptr_array_new_with_free_func(g_free);
+    bool allowed = false;
+
+    if (rpc_status == BRULION_BLOOD_STATUS_OK && json != NULL && json[0] != '\0') {
+        BrulionJsonValue *outer = brulion_json_parse(json);
+        BrulionJsonValue *inner = NULL;
+        if (outer != NULL) {
+            const BrulionJsonValue *ok_val = brulion_json_get(outer, "ok");
+            bool outer_ok = (ok_val == NULL) || brulion_json_as_bool(ok_val, false);
+            const BrulionJsonValue *inner_val = outer;
+
+            const BrulionJsonValue *res_json = brulion_json_get(outer, "result_json");
+            if (res_json != NULL && res_json->kind == BRULION_JSON_STRING
+                && res_json->u.str_val != NULL) {
+                inner = brulion_json_parse(res_json->u.str_val);
+                inner_val = inner;
+            }
+
+            if (outer_ok && inner_val != NULL) {
+                if (inner_val->kind == BRULION_JSON_STRING
+                    && inner_val->u.str_val != NULL
+                    && strcmp(inner_val->u.str_val, "Allowed") == 0) {
+                    allowed = true;
+                } else if (inner_val->kind == BRULION_JSON_OBJECT) {
+                    const BrulionJsonValue *dirty_arr = NULL;
+                    const BrulionJsonValue *needs = brulion_json_get(inner_val, "NeedsConfirmation");
+                    if (needs != NULL && needs->kind == BRULION_JSON_OBJECT) {
+                        dirty_arr = brulion_json_get(needs, "dirty_paths");
+                    }
+                    if (dirty_arr == NULL) {
+                        dirty_arr = brulion_json_get(inner_val, "dirty_paths");
+                    }
+                    if (dirty_arr != NULL && dirty_arr->kind == BRULION_JSON_ARRAY) {
+                        for (size_t i = 0u; i < dirty_arr->u.arr.len; ++i) {
+                            const char *item = brulion_json_as_string(dirty_arr->u.arr.items[i], NULL);
+                            quit_append_unique_path(paths, item);
+                        }
+                    }
+                }
+            }
+            brulion_json_free(inner);
+            brulion_json_free(outer);
+        }
+    }
+
+    if (!allowed && paths->len == 0u && app != NULL
+        && app->editor_dirty && app->ctrl.active_page_id[0] != '\0') {
+        quit_append_unique_path(paths, app->ctrl.active_page_id);
+    }
+
+    if (out_dirty_paths != NULL) {
+        *out_dirty_paths = paths;
+    } else {
+        g_ptr_array_unref(paths);
+    }
+    return allowed;
+}
+
+static char *quit_format_body(const BrulionQuitDialogState *qs, const char *locale) {
+    if (qs == NULL) {
+        return g_strdup(
+            brulion_gtk_ui_text(
+                locale,
+                "You have unsaved changes. Save before closing?",
+                "Masz niezapisane zmiany. Zapisać przed zamknięciem?",
+                "Es gibt ungespeicherte Änderungen. Vor dem Schließen speichern?"
+            )
+        );
+    }
+    if (qs->save_failed) {
+        return g_strdup(
+            brulion_gtk_ui_text(
+                locale,
+                "Could not save your changes. The window stays open so nothing is lost.",
+                "Nie udało się zapisać zmian. Okno pozostaje otwarte, aby nic nie zginęło.",
+                "Die Änderungen konnten nicht gespeichert werden. Das Fenster bleibt geöffnet, damit nichts verloren geht."
+            )
+        );
+    }
+    if (qs->dirty_paths != NULL && qs->dirty_paths->len == 1u) {
+        const char *path = (const char *)g_ptr_array_index(qs->dirty_paths, 0u);
+        return g_strdup_printf(
+            brulion_gtk_ui_text(
+                locale,
+                "Unsaved changes in “%s”. Save before closing?",
+                "Niezapisane zmiany w „%s”. Zapisać przed zamknięciem?",
+                "Ungespeicherte Änderungen in „%s“. Vor dem Schließen speichern?"
+            ),
+            path
+        );
+    }
+    if (qs->dirty_paths != NULL && qs->dirty_paths->len > 1u) {
+        GString *list = g_string_new(NULL);
+        for (guint i = 0u; i < qs->dirty_paths->len; ++i) {
+            const char *path = (const char *)g_ptr_array_index(qs->dirty_paths, i);
+            g_string_append_printf(list, "\n• %s", path);
+        }
+        char *body = g_strdup_printf(
+            brulion_gtk_ui_text(
+                locale,
+                "Unsaved changes in these notes. Save before closing?%s",
+                "Niezapisane zmiany w tych notatkach. Zapisać przed zamknięciem?%s",
+                "Ungespeicherte Änderungen in diesen Notizen. Vor dem Schließen speichern?%s"
+            ),
+            list->str
+        );
+        g_string_free(list, TRUE);
+        return body;
+    }
+    return g_strdup(
+        brulion_gtk_ui_text(
+            locale,
+            "You have unsaved changes. Save before closing?",
+            "Masz niezapisane zmiany. Zapisać przed zamknięciem?",
+            "Es gibt ungespeicherte Änderungen. Vor dem Schließen speichern?"
+        )
+    );
+}
+
+static void quit_dialog_retranslate(BrulionAppState *app) {
+    if (app == NULL || app->active_quit_dialog == NULL) {
+        return;
+    }
+    BrulionQuitDialogState *qs = (BrulionQuitDialogState *)g_object_get_data(
+        G_OBJECT(app->active_quit_dialog),
+        "brulion-quit-state"
+    );
+    if (qs == NULL) {
+        return;
+    }
+    const char *loc = app->ctrl.locale;
+    gtk_window_set_title(
+        qs->dialog,
+        brulion_gtk_ui_text(loc, "Unsaved changes", "Niezapisane zmiany", "Ungespeicherte Änderungen")
+    );
+
+    char *body = quit_format_body(qs, loc);
+    gtk_label_set_text(qs->msg_label, body);
+    g_free(body);
+
+    const char *keep_lbl = brulion_gtk_ui_text(
+        loc,
+        "Keep editing",
+        "Wróć do edycji",
+        "Weiterbearbeiten"
+    );
+    const char *discard_lbl = brulion_gtk_ui_text(
+        loc,
+        "Discard & close",
+        "Odrzuć i zamknij",
+        "Verwerfen & schließen"
+    );
+    const char *save_lbl = brulion_gtk_ui_text(
+        loc,
+        "Save & close",
+        "Zapisz i zamknij",
+        "Speichern & schließen"
+    );
+
+    gtk_button_set_label(qs->keep_btn, keep_lbl);
+    brulion_shell_set_a11y(
+        GTK_WIDGET(qs->keep_btn),
+        keep_lbl,
+        brulion_gtk_ui_text(
+            loc,
+            "Cancel closing and return to the editor",
+            "Anuluj zamykanie i wróć do edytora",
+            "Schließen abbrechen und zum Editor zurückkehren"
+        )
+    );
+    gtk_button_set_label(qs->discard_btn, discard_lbl);
+    brulion_shell_set_a11y(
+        GTK_WIDGET(qs->discard_btn),
+        discard_lbl,
+        brulion_gtk_ui_text(
+            loc,
+            "Discard unsaved changes and close the window",
+            "Odrzuć niezapisane zmiany i zamknij okno",
+            "Ungespeicherte Änderungen verwerfen und das Fenster schließen"
+        )
+    );
+    gtk_button_set_label(qs->save_btn, save_lbl);
+    brulion_shell_set_a11y(
+        GTK_WIDGET(qs->save_btn),
+        save_lbl,
+        brulion_gtk_ui_text(
+            loc,
+            "Save changes and close the window",
+            "Zapisz zmiany i zamknij okno",
+            "Änderungen speichern und das Fenster schließen"
+        )
+    );
+}
+
 static void on_quit_keep_clicked(GtkButton *btn, gpointer user_data) {
     (void)btn;
     BrulionAppState *app = (BrulionAppState *)user_data;
@@ -2276,6 +2813,80 @@ static void on_quit_discard_clicked(GtkButton *btn, gpointer user_data) {
     }
 }
 
+static void on_quit_save_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || app->active_quit_dialog == NULL) {
+        return;
+    }
+    BrulionQuitDialogState *qs = (BrulionQuitDialogState *)g_object_get_data(
+        G_OBJECT(app->active_quit_dialog),
+        "brulion-quit-state"
+    );
+
+    if (app->editor_dirty) {
+        brulion_shell_save_active_note(app);
+        if (app->editor_dirty) {
+            if (qs != NULL) {
+                qs->save_failed = true;
+                quit_dialog_retranslate(app);
+            }
+            brulion_shell_append_log(app, "Quit-guard Save & close aborted: save failed");
+            return;
+        }
+    }
+
+    BrulionRpcResult check;
+    uint32_t st = brulion_gtk_controller_window_request_close(&app->ctrl, "main", false, &check);
+    GPtrArray *remaining = NULL;
+    bool allowed = parse_close_check_result(st, check.json, app, &remaining);
+    brulion_rpc_result_free(&check);
+
+    if (!allowed) {
+        if (qs != NULL) {
+            if (qs->dirty_paths != NULL) {
+                g_ptr_array_unref(qs->dirty_paths);
+            }
+            qs->dirty_paths = remaining;
+            remaining = NULL;
+            qs->save_failed = true;
+            quit_dialog_retranslate(app);
+        }
+        if (remaining != NULL) {
+            g_ptr_array_unref(remaining);
+        }
+        brulion_shell_append_log(app, "Quit-guard Save & close stayed open: hold still active");
+        return;
+    }
+
+    if (remaining != NULL) {
+        g_ptr_array_unref(remaining);
+    }
+    app->allow_next_close = true;
+    gtk_window_destroy(app->active_quit_dialog);
+    app->active_quit_dialog = NULL;
+    if (app->window != NULL) {
+        gtk_window_close(GTK_WINDOW(app->window));
+    }
+}
+
+static gboolean on_quit_dialog_key_pressed(
+    GtkEventControllerKey *controller,
+    guint keyval,
+    guint keycode,
+    GdkModifierType state,
+    gpointer user_data
+) {
+    (void)controller;
+    (void)keycode;
+    (void)state;
+    if (keyval == GDK_KEY_Escape) {
+        on_quit_keep_clicked(NULL, user_data);
+        return TRUE;
+    }
+    return FALSE;
+}
+
 static void on_quit_dialog_destroy(GtkWidget *w, gpointer user_data) {
     BrulionAppState *app = (BrulionAppState *)user_data;
     if (GTK_WIDGET(app->active_quit_dialog) == w) {
@@ -2294,50 +2905,105 @@ bool brulion_shell_request_close_check(BrulionAppState *app) {
 
     BrulionRpcResult res;
     uint32_t st = brulion_gtk_controller_window_request_close(&app->ctrl, "main", false, &res);
-    bool allowed = (st == BRULION_BLOOD_STATUS_OK && res.json != NULL && strstr(res.json, "Allowed") != NULL);
+    GPtrArray *dirty_paths = NULL;
+    bool allowed = parse_close_check_result(st, res.json, app, &dirty_paths);
+    brulion_rpc_result_free(&res);
     if (allowed) {
-        brulion_rpc_result_free(&res);
+        if (dirty_paths != NULL) {
+            g_ptr_array_unref(dirty_paths);
+        }
         return true;
     }
 
     app->quit_guard_prompted = true;
     brulion_shell_append_log(app, "Quit-guard blocked close: NeedsConfirmation");
 
-    if (app->active_quit_dialog == NULL && app->window != NULL) {
+    if (app->active_quit_dialog != NULL) {
+        BrulionQuitDialogState *existing = (BrulionQuitDialogState *)g_object_get_data(
+            G_OBJECT(app->active_quit_dialog),
+            "brulion-quit-state"
+        );
+        if (existing != NULL) {
+            if (existing->dirty_paths != NULL) {
+                g_ptr_array_unref(existing->dirty_paths);
+            }
+            existing->dirty_paths = dirty_paths;
+            dirty_paths = NULL;
+            existing->save_failed = false;
+            quit_dialog_retranslate(app);
+        }
+        if (dirty_paths != NULL) {
+            g_ptr_array_unref(dirty_paths);
+        }
+        gtk_window_present(app->active_quit_dialog);
+        return false;
+    }
+
+    if (app->window != NULL) {
         GtkWindow *dlg = GTK_WINDOW(gtk_window_new());
-        gtk_window_set_title(dlg, "Unsaved changes");
         gtk_window_set_modal(dlg, TRUE);
         gtk_window_set_transient_for(dlg, GTK_WINDOW(app->window));
-        gtk_window_set_default_size(dlg, 400, 160);
+        gtk_window_set_default_size(dlg, 460, 170);
+        gtk_widget_add_css_class(GTK_WIDGET(dlg), "brulion-window");
+        if (!app->ctrl.dark_theme) {
+            gtk_widget_add_css_class(GTK_WIDGET(dlg), "papier2");
+        }
         g_signal_connect(dlg, "destroy", G_CALLBACK(on_quit_dialog_destroy), app);
 
-        GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
-        gtk_widget_set_margin_top(box, 16);
+        GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
+        gtk_widget_set_margin_top(box, 18);
         gtk_widget_set_margin_bottom(box, 16);
         gtk_widget_set_margin_start(box, 18);
         gtk_widget_set_margin_end(box, 18);
 
-        GtkWidget *msg = gtk_label_new(res.json != NULL ? res.json : "Window has unsaved changes.");
+        GtkWidget *msg = gtk_label_new("");
         gtk_label_set_wrap(GTK_LABEL(msg), TRUE);
+        gtk_label_set_wrap_mode(GTK_LABEL(msg), PANGO_WRAP_WORD_CHAR);
         gtk_label_set_xalign(GTK_LABEL(msg), 0.0f);
         gtk_box_append(GTK_BOX(box), msg);
 
         GtkWidget *btns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
         gtk_widget_set_halign(btns, GTK_ALIGN_END);
-        GtkWidget *keep = gtk_button_new_with_label("Keep editing");
-        GtkWidget *discard = gtk_button_new_with_label("Discard & close");
+        GtkWidget *keep = gtk_button_new();
+        GtkWidget *discard = gtk_button_new();
+        GtkWidget *save = gtk_button_new();
         gtk_widget_add_css_class(discard, "destructive-action");
+        gtk_widget_add_css_class(save, "brulion-accent-button");
         g_signal_connect(keep, "clicked", G_CALLBACK(on_quit_keep_clicked), app);
         g_signal_connect(discard, "clicked", G_CALLBACK(on_quit_discard_clicked), app);
+        g_signal_connect(save, "clicked", G_CALLBACK(on_quit_save_clicked), app);
         gtk_box_append(GTK_BOX(btns), keep);
         gtk_box_append(GTK_BOX(btns), discard);
+        gtk_box_append(GTK_BOX(btns), save);
         gtk_box_append(GTK_BOX(box), btns);
         gtk_window_set_child(dlg, box);
+
+        BrulionQuitDialogState *qs = (BrulionQuitDialogState *)g_malloc0(sizeof(BrulionQuitDialogState));
+        qs->app = app;
+        qs->dialog = dlg;
+        qs->msg_label = GTK_LABEL(msg);
+        qs->keep_btn = GTK_BUTTON(keep);
+        qs->discard_btn = GTK_BUTTON(discard);
+        qs->save_btn = GTK_BUTTON(save);
+        qs->dirty_paths = dirty_paths;
+        dirty_paths = NULL;
+        qs->save_failed = false;
+        g_object_set_data_full(G_OBJECT(dlg), "brulion-quit-state", qs, quit_dialog_state_free);
+
+        GtkEventController *key_ctrl = gtk_event_controller_key_new();
+        gtk_event_controller_set_propagation_phase(key_ctrl, GTK_PHASE_CAPTURE);
+        g_signal_connect(key_ctrl, "key-pressed", G_CALLBACK(on_quit_dialog_key_pressed), app);
+        gtk_widget_add_controller(GTK_WIDGET(dlg), key_ctrl);
+
         app->active_quit_dialog = dlg;
+        quit_dialog_retranslate(app);
         gtk_window_present(dlg);
+        gtk_widget_grab_focus(keep);
     }
 
-    brulion_rpc_result_free(&res);
+    if (dirty_paths != NULL) {
+        g_ptr_array_unref(dirty_paths);
+    }
     return false;
 }
 
@@ -2407,6 +3073,7 @@ static void on_sidebar_search_changed(GtkSearchEntry *entry, gpointer user_data)
             g_string_append_printf(summary, "No matches for \"%s\".", q);
         }
         if (app->inspector_label != NULL) {
+            app->inspector_is_default = false;
             gtk_label_set_text(app->inspector_label, summary->str);
         }
         g_string_free(summary, TRUE);
@@ -2519,6 +3186,33 @@ static void on_compact_breakpoint_unapply(AdwBreakpoint *bp, gpointer user_data)
     }
 }
 
+static void on_main_window_destroy(GtkWidget *w, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app != NULL && GTK_WIDGET(app->window) == w) {
+        app->window = NULL;
+        app->lock_pin_entry = NULL;
+        app->lock_unlock_btn = NULL;
+        app->lock_error_label = NULL;
+        app->lock_cover = NULL;
+        app->root_stack = NULL;
+        app->sec_current_pin_entry = NULL;
+        app->sec_new_pin_entry = NULL;
+        app->sec_set_pin_btn = NULL;
+        app->sec_remove_pin_btn = NULL;
+        app->sec_lock_now_btn = NULL;
+        app->sec_pin_status_label = NULL;
+        app->sec_note_password_entry = NULL;
+        app->sec_note_hint_entry = NULL;
+        app->sec_encrypt_note_btn = NULL;
+        app->sec_lock_note_btn = NULL;
+        app->sec_unlock_note_btn = NULL;
+        app->sec_note_status_label = NULL;
+        app->active_quit_dialog = NULL;
+        app->active_palette_dialog = NULL;
+        app->active_aux_dialog = NULL;
+    }
+}
+
 void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
     app->adw_app = adw_app;
     if (!app->css_loaded) {
@@ -2534,6 +3228,7 @@ void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
     gtk_widget_add_css_class(GTK_WIDGET(app->window), "brulion-window");
     brulion_shell_set_a11y(GTK_WIDGET(app->window), "Brulion Desktop", "Native GTK4 and Libadwaita shell over Blood C11 ABI");
     g_signal_connect(app->window, "close-request", G_CALLBACK(on_window_close_request), app);
+    g_signal_connect(app->window, "destroy", G_CALLBACK(on_main_window_destroy), app);
 
     app->window_root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     GtkWidget *workspace_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
@@ -2604,8 +3299,8 @@ void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(tree_scroll), GTK_WIDGET(app->page_list));
     gtk_box_append(GTK_BOX(tree_box), tree_scroll);
 
-    AdwNavigationPage *sidebar_page = adw_navigation_page_new(tree_box, "Pages");
-    adw_navigation_split_view_set_sidebar(app->nav_split, sidebar_page);
+    app->sidebar_page = adw_navigation_page_new(tree_box, "Pages");
+    adw_navigation_split_view_set_sidebar(app->nav_split, app->sidebar_page);
 
     /* 3. Content toolbar + Header bar + Below-header Inspector OverlaySplitView */
     GtkWidget *content_toolbar = adw_toolbar_view_new();
@@ -2697,7 +3392,8 @@ void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
 
     GtkWidget *inspector_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_widget_add_css_class(inspector_box, "brulion-inspector");
-    app->inspector_label = GTK_LABEL(gtk_label_new("Events & Backlinks"));
+    app->inspector_is_default = true;
+    app->inspector_label = GTK_LABEL(gtk_label_new("Events & backlinks"));
     gtk_label_set_wrap(app->inspector_label, TRUE);
     gtk_label_set_wrap_mode(app->inspector_label, PANGO_WRAP_WORD_CHAR);
     gtk_label_set_xalign(app->inspector_label, 0.0f);
@@ -2711,9 +3407,11 @@ void brulion_shell_build_window(AdwApplication *adw_app, BrulionAppState *app) {
     adw_overlay_split_view_set_sidebar(app->inspector_split, inspector_box);
     adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(content_toolbar), GTK_WIDGET(app->inspector_split));
 
-    AdwNavigationPage *content_page = adw_navigation_page_new(content_toolbar, "Workspace");
-    adw_navigation_split_view_set_content(app->nav_split, content_page);
+    app->content_page = adw_navigation_page_new(content_toolbar, "Workspace");
+    adw_navigation_split_view_set_content(app->nav_split, app->content_page);
     gtk_box_append(GTK_BOX(workspace_hbox), GTK_WIDGET(app->nav_split));
+
+    apply_shell_chrome_locale(app, app->ctrl.locale);
 
     /* 4. Status bar (26px) */
     app->statusbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
