@@ -300,3 +300,43 @@ window.brulion-window.papier2 .brulion-outliner-chip.is-block-ref {
   color: @brulion_p2_fg_muted;
   border-color: @brulion_p2_border;
 }
+
+/* Wave 3: Code mode git-diff viewer, PTY surface & Extension ViewTree */
+window.brulion-window.papier2 .brulion-diff-surface {
+  background-color: @brulion_p2_bg_elevated;
+  border-color: @brulion_p2_border;
+}
+
+window.brulion-window.papier2 .brulion-diff-added {
+  background-color: alpha(@brulion_p2_success, 0.14);
+  color: @brulion_p2_success;
+}
+
+window.brulion-window.papier2 .brulion-diff-removed {
+  background-color: alpha(@brulion_p2_danger, 0.12);
+  color: @brulion_p2_danger;
+}
+
+window.brulion-window.papier2 .brulion-diff-hunk {
+  background-color: alpha(@brulion_p2_info, 0.12);
+  color: @brulion_p2_info;
+}
+
+window.brulion-window.papier2 .brulion-diff-file-hdr {
+  color: @brulion_p2_fg;
+}
+
+window.brulion-window.papier2 .brulion-diff-meta,
+window.brulion-window.papier2 .brulion-diff-context {
+  color: @brulion_p2_fg_muted;
+}
+
+window.brulion-window.papier2 .brulion-pty-surface,
+window.brulion-window.papier2 .brulion-pty-surface text {
+  background-color: @brulion_p2_bg_pane;
+  color: @brulion_p2_fg;
+}
+
+window.brulion-window.papier2 .brulion-ext-card {
+  background-color: @brulion_p2_bg_pane;
+}

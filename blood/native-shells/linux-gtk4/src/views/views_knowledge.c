@@ -512,6 +512,53 @@ static void draw_centered_empty_text(cairo_t *cr, int width, int height, bool da
     cairo_show_text(cr, text);
 }
 
+static void update_canvas_viewport_label(BrulionAppState *app) {
+    if (app == NULL || app->canvas_viewport_label == NULL) {
+        return;
+    }
+    int pct = (int)floor(app->canvas_vp.zoom * 100.0 + 0.5);
+    char *txt = g_strdup_printf("%d%% · (%.0f, %.0f)", pct, app->canvas_vp.pan_x, app->canvas_vp.pan_y);
+    gtk_label_set_text(app->canvas_viewport_label, txt);
+    g_free(txt);
+}
+
+static void update_graph_viewport_label(BrulionAppState *app) {
+    if (app == NULL || app->graph_viewport_label == NULL) {
+        return;
+    }
+    int pct = (int)floor(app->graph_vp.zoom * 100.0 + 0.5);
+    char *txt = g_strdup_printf("%d%% · (%.0f, %.0f)", pct, app->graph_vp.pan_x, app->graph_vp.pan_y);
+    gtk_label_set_text(app->graph_viewport_label, txt);
+    g_free(txt);
+}
+
+static void draw_pango_utf8_text(
+    cairo_t *cr,
+    const char *text,
+    double x,
+    double y,
+    double max_width,
+    const char *font_desc_str
+) {
+    if (cr == NULL || text == NULL || text[0] == '\0') {
+        return;
+    }
+    PangoLayout *layout = pango_cairo_create_layout(cr);
+    PangoFontDescription *desc = pango_font_description_from_string(
+        font_desc_str != NULL ? font_desc_str : "Inter 10"
+    );
+    pango_layout_set_font_description(layout, desc);
+    pango_font_description_free(desc);
+    if (max_width > 12.0) {
+        pango_layout_set_width(layout, (int)(max_width * PANGO_SCALE));
+        pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+    }
+    pango_layout_set_text(layout, text, -1);
+    cairo_move_to(cr, x, y);
+    pango_cairo_show_layout(cr, layout);
+    g_object_unref(layout);
+}
+
 static void draw_canvas_preview(
     GtkDrawingArea *area,
     cairo_t *cr,
@@ -532,11 +579,21 @@ static void draw_canvas_preview(
     }
     cairo_paint(cr);
 
-    /* Subtle dot grid */
+    double zoom = (isfinite(app->canvas_vp.zoom) && app->canvas_vp.zoom > 0.0)
+        ? app->canvas_vp.zoom
+        : 1.0;
+    double step = 28.0 * zoom;
+    if (step < 12.0) step = 12.0;
+    if (step > 96.0) step = 96.0;
+    double ox = fmod(app->canvas_vp.pan_x, step);
+    double oy = fmod(app->canvas_vp.pan_y, step);
+    if (ox < 0.0) ox += step;
+    if (oy < 0.0) oy += step;
+
     cairo_set_source_rgba(cr, 0.55, 0.55, 0.62, 0.25);
-    for (int y = 24; y < height; y += 28) {
-        for (int x = 24; x < width; x += 28) {
-            cairo_arc(cr, (double)x, (double)y, 1.2, 0.0, 2.0 * G_PI);
+    for (double gy = oy; gy < (double)height; gy += step) {
+        for (double gx = ox; gx < (double)width; gx += step) {
+            cairo_arc(cr, gx, gy, 1.2, 0.0, 2.0 * G_PI);
             cairo_fill(cr);
         }
     }
@@ -549,40 +606,7 @@ static void draw_canvas_preview(
         return;
     }
 
-    /* Compute bounding box to auto-fit live canvas coordinates into the viewport */
-    double min_x = isfinite(app->canvas_nodes[0].x) ? app->canvas_nodes[0].x : 0.0;
-    double min_y = isfinite(app->canvas_nodes[0].y) ? app->canvas_nodes[0].y : 0.0;
-    double w0 = (isfinite(app->canvas_nodes[0].width) && app->canvas_nodes[0].width > 1.0) ? app->canvas_nodes[0].width : 120.0;
-    double h0 = (isfinite(app->canvas_nodes[0].height) && app->canvas_nodes[0].height > 1.0) ? app->canvas_nodes[0].height : 60.0;
-    double max_x = min_x + w0;
-    double max_y = min_y + h0;
-    for (size_t i = 1u; i < app->canvas_node_count; ++i) {
-        const BrulionCanvasNodeItem *n = &app->canvas_nodes[i];
-        double nx = isfinite(n->x) ? n->x : 0.0;
-        double ny = isfinite(n->y) ? n->y : 0.0;
-        double nw = (isfinite(n->width) && n->width > 1.0) ? n->width : 120.0;
-        double nh = (isfinite(n->height) && n->height > 1.0) ? n->height : 60.0;
-        if (nx < min_x) min_x = nx;
-        if (ny < min_y) min_y = ny;
-        if (nx + nw > max_x) max_x = nx + nw;
-        if (ny + nh > max_y) max_y = ny + nh;
-    }
-
-    double pad = 24.0;
-    double bw = max_x - min_x;
-    double bh = max_y - min_y;
-    if (bw < 1.0) bw = 1.0;
-    if (bh < 1.0) bh = 1.0;
-    double sx = ((double)width - 2.0 * pad) / bw;
-    double sy = ((double)height - 2.0 * pad) / bh;
-    double scale = sx < sy ? sx : sy;
-    if (scale > 1.2) scale = 1.2;
-    if (scale < 0.05) scale = 0.05;
-    double off_x = ((double)width - bw * scale) * 0.5 - min_x * scale;
-    double off_y = ((double)height - bh * scale) * 0.5 - min_y * scale;
-
-    /* Draw live edges */
-    cairo_set_source_rgba(cr, 0.55, 0.58, 0.68, 0.72);
+    /* Draw live edges in interactive viewport coordinates */
     cairo_set_line_width(cr, 1.75);
     for (size_t i = 0u; i < app->canvas_edge_count; ++i) {
         const BrulionCanvasEdgeItem *e = &app->canvas_edges[i];
@@ -599,40 +623,87 @@ static void draw_canvas_preview(
         if (from == NULL || to == NULL) {
             continue;
         }
-        double fx = (from->x + (from->width > 1.0 ? from->width : 120.0) * 0.5) * scale + off_x;
-        double fy = (from->y + (from->height > 1.0 ? from->height : 60.0) * 0.5) * scale + off_y;
-        double tx = (to->x + (to->width > 1.0 ? to->width : 120.0) * 0.5) * scale + off_x;
-        double ty = (to->y + (to->height > 1.0 ? to->height : 60.0) * 0.5) * scale + off_y;
+        double fx = 0.0, fy = 0.0, tx = 0.0, ty = 0.0;
+        brulion_viewport_world_to_screen(
+            &app->canvas_vp,
+            from->x + (from->width > 1.0 ? from->width : 140.0) * 0.5,
+            from->y + (from->height > 1.0 ? from->height : 70.0) * 0.5,
+            &fx,
+            &fy
+        );
+        brulion_viewport_world_to_screen(
+            &app->canvas_vp,
+            to->x + (to->width > 1.0 ? to->width : 140.0) * 0.5,
+            to->y + (to->height > 1.0 ? to->height : 70.0) * 0.5,
+            &tx,
+            &ty
+        );
+        cairo_set_source_rgba(cr, 0.55, 0.58, 0.68, 0.78);
         cairo_move_to(cr, fx, fy);
         cairo_line_to(cr, tx, ty);
         cairo_stroke(cr);
+
+        /* Arrowhead near destination */
+        double ang = atan2(ty - fy, tx - fx);
+        double head = 8.0;
+        cairo_move_to(cr, tx, ty);
+        cairo_line_to(cr, tx - head * cos(ang - 0.45), ty - head * sin(ang - 0.45));
+        cairo_move_to(cr, tx, ty);
+        cairo_line_to(cr, tx - head * cos(ang + 0.45), ty - head * sin(ang + 0.45));
+        cairo_stroke(cr);
+
+        if (e->label != NULL && e->label[0] != '\0') {
+            if (app->ctrl.dark_theme) {
+                cairo_set_source_rgb(cr, 0.76, 0.78, 0.84);
+            } else {
+                cairo_set_source_rgb(cr, 0.28, 0.31, 0.38);
+            }
+            draw_pango_utf8_text(cr, e->label, (fx + tx) * 0.5 + 4.0, (fy + ty) * 0.5 - 8.0, 120.0, "Inter 9");
+        }
     }
 
     /* Draw live nodes */
-    cairo_select_font_face(cr, "Inter", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-    cairo_set_font_size(cr, 12.0);
     for (size_t i = 0u; i < app->canvas_node_count; ++i) {
         const BrulionCanvasNodeItem *n = &app->canvas_nodes[i];
-        double rx = n->x * scale + off_x;
-        double ry = n->y * scale + off_y;
-        double rw = (n->width > 1.0 ? n->width : 120.0) * scale;
-        double rh = (n->height > 1.0 ? n->height : 60.0) * scale;
-        if (rw < 28.0) rw = 28.0;
-        if (rh < 22.0) rh = 22.0;
+        double rx = 0.0, ry = 0.0;
+        brulion_viewport_world_to_screen(&app->canvas_vp, n->x, n->y, &rx, &ry);
+        double rw = (n->width > 1.0 ? n->width : 140.0) * zoom;
+        double rh = (n->height > 1.0 ? n->height : 70.0) * zoom;
+        if (rw < 32.0) rw = 32.0;
+        if (rh < 24.0) rh = 24.0;
+
+        bool selected = (app->canvas_selected_node_id[0] != '\0'
+                         && n->id != NULL
+                         && strcmp(app->canvas_selected_node_id, n->id) == 0);
 
         if (app->ctrl.dark_theme) {
-            cairo_set_source_rgba(cr, 0.08, 0.08, 0.10, 0.92);
+            cairo_set_source_rgba(cr, 0.09, 0.09, 0.11, 0.95);
         } else {
-            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.95);
+            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.97);
         }
         cairo_rectangle(cr, rx, ry, rw, rh);
         cairo_fill_preserve(cr);
 
         double ar = 0.0, ag = 0.0, ab = 0.0;
         parse_canvas_color(n->color, app->ctrl.dark_theme, &ar, &ag, &ab);
-        cairo_set_source_rgba(cr, ar, ag, ab, 0.88);
-        cairo_set_line_width(cr, 2.0);
+        cairo_set_source_rgba(cr, ar, ag, ab, selected ? 1.0 : 0.85);
+        cairo_set_line_width(cr, selected ? 3.0 : 1.75);
         cairo_stroke(cr);
+
+        if (selected) {
+            static const double dashes[2] = { 5.0, 3.0 };
+            cairo_save(cr);
+            cairo_set_dash(cr, dashes, 2, 0.0);
+            if (app->ctrl.dark_theme) {
+                cairo_set_source_rgba(cr, 0.62, 0.76, 0.90, 0.95);
+            } else {
+                cairo_set_source_rgba(cr, 0.18, 0.44, 0.82, 0.95);
+            }
+            cairo_set_line_width(cr, 1.5);
+            cairo_rectangle(cr, rx - 3.0, ry - 3.0, rw + 6.0, rh + 6.0);
+            cairo_stroke(cr);
+            cairo_restore(cr);
+        }
 
         if (app->ctrl.dark_theme) {
             cairo_set_source_rgb(cr, 0.93, 0.93, 0.94);
@@ -640,10 +711,18 @@ static void draw_canvas_preview(
             cairo_set_source_rgb(cr, 0.12, 0.14, 0.19);
         }
         const char *lbl = (n->label != NULL && n->label[0] != '\0') ? n->label : n->id;
-        char short_lbl[48];
-        (void)snprintf(short_lbl, sizeof(short_lbl), "%.44s", lbl != NULL ? lbl : "");
-        cairo_move_to(cr, rx + 8.0, ry + 20.0);
-        cairo_show_text(cr, short_lbl);
+        draw_pango_utf8_text(cr, lbl != NULL ? lbl : "", rx + 8.0, ry + 8.0, rw - 16.0, "Inter Bold 10");
+
+        if (n->kind != NULL && n->kind[0] != '\0' && rh >= 38.0) {
+            if (app->ctrl.dark_theme) {
+                cairo_set_source_rgb(cr, 0.66, 0.66, 0.69);
+            } else {
+                cairo_set_source_rgb(cr, 0.36, 0.38, 0.44);
+            }
+            char sub[96];
+            (void)snprintf(sub, sizeof(sub), "%s · %s", n->kind, n->id != NULL ? n->id : "");
+            draw_pango_utf8_text(cr, sub, rx + 8.0, ry + rh - 20.0, rw - 16.0, "JetBrains Mono 8");
+        }
     }
 }
 
@@ -689,19 +768,8 @@ static void draw_graph_preview(
 
     double cx = (double)width * 0.5;
     double cy = (double)height * 0.5;
-    double rx = (double)(width > 240 ? width / 3 : 70);
-    double ry = (double)(height > 180 ? height / 3 : 50);
-
-    if (n_nodes == 1u) {
-        xs[0] = cx;
-        ys[0] = cy;
-    } else {
-        for (size_t i = 0u; i < n_nodes; ++i) {
-            double ang = ((double)i * 2.0 * G_PI) / (double)n_nodes - G_PI / 2.0;
-            xs[i] = cx + cos(ang) * rx;
-            ys[i] = cy + sin(ang) * ry;
-        }
-    }
+    double rad = (double)((width < height ? width : height) > 200 ? (width < height ? width : height) / 3 : 80);
+    brulion_graph_compute_layout(n_nodes, cx, cy, rad, xs, ys);
 
     /* Draw live wikilink edges */
     cairo_set_source_rgba(cr, 0.55, 0.58, 0.68, 0.60);
@@ -716,20 +784,37 @@ static void draw_graph_preview(
             if (tgt != NULL && strcmp(app->graph_nodes[i].id, tgt) == 0) ti = i;
         }
         if (si < n_nodes && ti < n_nodes) {
-            cairo_move_to(cr, xs[si], ys[si]);
-            cairo_line_to(cr, xs[ti], ys[ti]);
+            double sx0 = 0.0, sy0 = 0.0, sx1 = 0.0, sy1 = 0.0;
+            brulion_viewport_world_to_screen(&app->graph_vp, xs[si], ys[si], &sx0, &sy0);
+            brulion_viewport_world_to_screen(&app->graph_vp, xs[ti], ys[ti], &sx1, &sy1);
+            cairo_move_to(cr, sx0, sy0);
+            cairo_line_to(cr, sx1, sy1);
             cairo_stroke(cr);
         }
     }
 
-    /* Draw live nodes scaled by degree */
-    cairo_select_font_face(cr, "Inter", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
-    cairo_set_font_size(cr, 11.0);
+    /* Draw live nodes scaled by degree + selection ring */
+    double z = (isfinite(app->graph_vp.zoom) && app->graph_vp.zoom > 0.0) ? app->graph_vp.zoom : 1.0;
     for (size_t i = 0u; i < n_nodes; ++i) {
         const BrulionGraphNode *node = &app->graph_nodes[i];
-        double radius = 6.0 + (double)(node->degree < 6u ? node->degree : 6u) * 1.5;
+        double sx = 0.0, sy = 0.0;
+        brulion_viewport_world_to_screen(&app->graph_vp, xs[i], ys[i], &sx, &sy);
+        double radius = (6.0 + (double)(node->degree < 6u ? node->degree : 6u) * 1.5) * sqrt(z);
         bool is_active = (app->ctrl.active_page_id[0] != '\0' && strcmp(app->ctrl.active_page_id, node->id) == 0);
-        if (is_active) {
+        bool is_selected = (app->graph_selected_node_id[0] != '\0' && strcmp(app->graph_selected_node_id, node->id) == 0);
+
+        if (is_selected) {
+            if (app->ctrl.dark_theme) {
+                cairo_set_source_rgba(cr, 0.62, 0.76, 0.90, 0.95);
+            } else {
+                cairo_set_source_rgba(cr, 0.18, 0.44, 0.82, 0.95);
+            }
+            cairo_set_line_width(cr, 2.5);
+            cairo_arc(cr, sx, sy, radius + 4.5, 0.0, 2.0 * G_PI);
+            cairo_stroke(cr);
+        }
+
+        if (is_active || is_selected) {
             if (app->ctrl.dark_theme) {
                 cairo_set_source_rgb(cr, 1.0, 0.48, 0.40);
             } else {
@@ -742,7 +827,7 @@ static void draw_graph_preview(
                 cairo_set_source_rgb(cr, 0.37, 0.25, 0.79);
             }
         }
-        cairo_arc(cr, xs[i], ys[i], radius, 0.0, 2.0 * G_PI);
+        cairo_arc(cr, sx, sy, radius, 0.0, 2.0 * G_PI);
         cairo_fill(cr);
 
         if (app->ctrl.dark_theme) {
@@ -751,8 +836,7 @@ static void draw_graph_preview(
             cairo_set_source_rgb(cr, 0.12, 0.14, 0.19);
         }
         const char *lbl = (node->title != NULL && node->title[0] != '\0') ? node->title : node->id;
-        cairo_move_to(cr, xs[i] + radius + 5.0, ys[i] + 4.0);
-        cairo_show_text(cr, lbl);
+        draw_pango_utf8_text(cr, lbl, sx + radius + 5.0, sy - 7.0, 160.0, "Inter 9");
     }
 
     free(xs);
@@ -764,6 +848,8 @@ static void clear_canvas_doc_cache(BrulionAppState *app) {
         g_free(app->canvas_nodes[i].id);
         g_free(app->canvas_nodes[i].kind);
         g_free(app->canvas_nodes[i].label);
+        g_free(app->canvas_nodes[i].file);
+        g_free(app->canvas_nodes[i].url);
         g_free(app->canvas_nodes[i].color);
     }
     free(app->canvas_nodes);
@@ -779,17 +865,25 @@ static void clear_canvas_doc_cache(BrulionAppState *app) {
     free(app->canvas_edges);
     app->canvas_edges = NULL;
     app->canvas_edge_count = 0u;
+    app->canvas_selected_node_id[0] = '\0';
+    app->canvas_expected_hash[0] = '\0';
+    app->canvas_dirty = false;
+    app->canvas_dragging_node = false;
 }
 
 static void load_canvas_board(BrulionAppState *app, const char *path) {
-    clear_canvas_doc_cache(app);
     if (path == NULL || path[0] == '\0' || !app->ctrl.session_open) {
+        clear_canvas_doc_cache(app);
         app->canvas_active_path[0] = '\0';
         return;
     }
-    (void)snprintf(app->canvas_active_path, sizeof(app->canvas_active_path), "%s", path);
+    char path_copy[sizeof(app->canvas_active_path)];
+    (void)snprintf(path_copy, sizeof(path_copy), "%s", path);
 
-    char *esc = brulion_gtk_json_escape(path);
+    clear_canvas_doc_cache(app);
+    (void)snprintf(app->canvas_active_path, sizeof(app->canvas_active_path), "%s", path_copy);
+
+    char *esc = brulion_gtk_json_escape(path_copy);
     if (esc == NULL) {
         return;
     }
@@ -830,17 +924,24 @@ static void load_canvas_board(BrulionAppState *app, const char *path) {
                     dst->y = brulion_json_as_number(brulion_json_get(nv, "y"), 0.0);
                     dst->width = brulion_json_as_number(brulion_json_get(nv, "width"), 140.0);
                     dst->height = brulion_json_as_number(brulion_json_get(nv, "height"), 70.0);
+                    const char *file_val = brulion_json_as_string(brulion_json_get(nv, "file"), "");
+                    const char *url_val = brulion_json_as_string(brulion_json_get(nv, "url"), "");
                     const char *lbl = brulion_json_as_string(brulion_json_get(nv, "label"), "");
                     if (lbl[0] == '\0') {
                         lbl = brulion_json_as_string(brulion_json_get(nv, "text"), "");
                     }
                     if (lbl[0] == '\0') {
-                        lbl = brulion_json_as_string(brulion_json_get(nv, "file"), "");
+                        lbl = file_val;
+                    }
+                    if (lbl[0] == '\0') {
+                        lbl = url_val;
                     }
                     if (lbl[0] == '\0') {
                         lbl = dst->id;
                     }
                     dst->label = g_strdup(lbl);
+                    dst->file = g_strdup(file_val);
+                    dst->url = g_strdup(url_val);
                     dst->color = g_strdup(brulion_json_as_string(brulion_json_get(nv, "color"), ""));
                 }
             }
@@ -872,6 +973,20 @@ static void load_canvas_board(BrulionAppState *app, const char *path) {
         brulion_json_free(root);
     }
     brulion_rpc_result_free(&res);
+
+    /* Capture on-disk FNV-1a hash for optimistic conflict detection */
+    uint8_t *disk_bytes = NULL;
+    size_t disk_len = 0u;
+    if (brulion_view_read_vault_file_safe(app->ctrl.active_vault_path, path_copy, &disk_bytes, &disk_len)) {
+        brulion_view_fnv1a64_hex(disk_bytes, disk_len, app->canvas_expected_hash);
+        g_free(disk_bytes);
+    }
+    brulion_viewport_reset(&app->canvas_vp);
+    update_canvas_viewport_label(app);
+    set_knowledge_status_label(app->canvas_error_label, NULL, false);
+    if (app->canvas_save_btn != NULL) {
+        gtk_widget_set_sensitive(GTK_WIDGET(app->canvas_save_btn), FALSE);
+    }
 }
 
 static void update_canvas_summary_label(BrulionAppState *app) {
@@ -883,14 +998,486 @@ static void update_canvas_summary_label(BrulionAppState *app) {
         return;
     }
     char *summary = g_strdup_printf(
-        "%zu board(s) · %s (%zu node(s), %zu edge(s))",
+        "%zu board(s) · %s (%zu node(s), %zu edge(s))%s",
         app->canvas_board_count,
         app->canvas_active_path[0] != '\0' ? app->canvas_active_path : "none selected",
         app->canvas_node_count,
-        app->canvas_edge_count
+        app->canvas_edge_count,
+        app->canvas_dirty ? " · unsaved" : ""
     );
     gtk_label_set_text(app->canvas_output, summary);
     g_free(summary);
+    if (app->canvas_save_btn != NULL) {
+        gtk_widget_set_sensitive(GTK_WIDGET(app->canvas_save_btn), app->canvas_dirty ? TRUE : FALSE);
+    }
+}
+
+static void canvas_mark_dirty(BrulionAppState *app) {
+    if (app == NULL) {
+        return;
+    }
+    app->canvas_dirty = true;
+    update_canvas_summary_label(app);
+    if (app->canvas_area != NULL) {
+        gtk_widget_queue_draw(GTK_WIDGET(app->canvas_area));
+    }
+}
+
+static BrulionCanvasNodeItem *canvas_find_node_mut(BrulionAppState *app, const char *id) {
+    if (app == NULL || id == NULL || id[0] == '\0') {
+        return NULL;
+    }
+    for (size_t i = 0u; i < app->canvas_node_count; ++i) {
+        if (app->canvas_nodes[i].id != NULL && strcmp(app->canvas_nodes[i].id, id) == 0) {
+            return &app->canvas_nodes[i];
+        }
+    }
+    return NULL;
+}
+
+void brulion_canvas_pan_by(BrulionAppState *app, double dx, double dy) {
+    if (app == NULL || app->app_locked) {
+        return;
+    }
+    brulion_viewport_pan_by(&app->canvas_vp, dx, dy);
+    update_canvas_viewport_label(app);
+    if (app->canvas_area != NULL) {
+        gtk_widget_queue_draw(GTK_WIDGET(app->canvas_area));
+    }
+}
+
+void brulion_canvas_zoom_by(BrulionAppState *app, double delta) {
+    if (app == NULL || app->app_locked) {
+        return;
+    }
+    brulion_viewport_zoom_by(&app->canvas_vp, delta);
+    update_canvas_viewport_label(app);
+    if (app->canvas_area != NULL) {
+        gtk_widget_queue_draw(GTK_WIDGET(app->canvas_area));
+    }
+}
+
+void brulion_canvas_reset_view(BrulionAppState *app) {
+    if (app == NULL || app->app_locked) {
+        return;
+    }
+    brulion_viewport_reset(&app->canvas_vp);
+    update_canvas_viewport_label(app);
+    if (app->canvas_area != NULL) {
+        gtk_widget_queue_draw(GTK_WIDGET(app->canvas_area));
+    }
+}
+
+const BrulionCanvasNodeItem *brulion_canvas_hit_test_select(
+    BrulionAppState *app,
+    double screen_x,
+    double screen_y
+) {
+    if (app == NULL || app->app_locked || !isfinite(screen_x) || !isfinite(screen_y)) {
+        return NULL;
+    }
+    double wx = 0.0, wy = 0.0;
+    brulion_viewport_screen_to_world(&app->canvas_vp, screen_x, screen_y, &wx, &wy);
+    for (size_t i = app->canvas_node_count; i > 0u; --i) {
+        const BrulionCanvasNodeItem *n = &app->canvas_nodes[i - 1u];
+        double nw = n->width > 1.0 ? n->width : 140.0;
+        double nh = n->height > 1.0 ? n->height : 70.0;
+        if (wx >= n->x && wx <= n->x + nw && wy >= n->y && wy <= n->y + nh) {
+            (void)snprintf(
+                app->canvas_selected_node_id,
+                sizeof(app->canvas_selected_node_id),
+                "%s",
+                n->id != NULL ? n->id : ""
+            );
+            if (app->canvas_area != NULL) {
+                gtk_widget_queue_draw(GTK_WIDGET(app->canvas_area));
+            }
+            return n;
+        }
+    }
+    app->canvas_selected_node_id[0] = '\0';
+    if (app->canvas_area != NULL) {
+        gtk_widget_queue_draw(GTK_WIDGET(app->canvas_area));
+    }
+    return NULL;
+}
+
+bool brulion_canvas_activate_selected(BrulionAppState *app) {
+    if (app == NULL || app->app_locked || app->canvas_selected_node_id[0] == '\0') {
+        return false;
+    }
+    const BrulionCanvasNodeItem *n = canvas_find_node_mut(app, app->canvas_selected_node_id);
+    if (n == NULL) {
+        return false;
+    }
+    const char *kind = brulion_canvas_normalize_kind(n->kind);
+    if (strcmp(kind, "file") == 0) {
+        const char *target = (n->file != NULL && n->file[0] != '\0') ? n->file : n->label;
+        if (!brulion_canvas_is_safe_file_path(target)) {
+            char msg[256];
+            brulion_wave3_format_canvas_error(app->ctrl.locale, "unsafe_url", target, msg, sizeof(msg));
+            set_knowledge_status_label(app->canvas_error_label, msg, true);
+            return false;
+        }
+        return brulion_shell_open_page(app, target);
+    }
+    if (strcmp(kind, "link") == 0) {
+        const char *url = (n->url != NULL && n->url[0] != '\0') ? n->url : n->label;
+        if (!brulion_canvas_is_safe_url(url)) {
+            char msg[256];
+            brulion_wave3_format_canvas_error(app->ctrl.locale, "unsafe_url", url, msg, sizeof(msg));
+            set_knowledge_status_label(app->canvas_error_label, msg, true);
+            return false;
+        }
+        set_knowledge_status_label(app->canvas_error_label, url, false);
+        return true;
+    }
+    return true;
+}
+
+bool brulion_canvas_add_node(
+    BrulionAppState *app,
+    const char *kind_raw,
+    const char *label,
+    const char *file_or_url,
+    double x,
+    double y,
+    double width,
+    double height
+) {
+    if (app == NULL || app->app_locked || !isfinite(x) || !isfinite(y)) {
+        return false;
+    }
+    const char *kind = brulion_canvas_normalize_kind(kind_raw);
+    const char *eff_target = (file_or_url != NULL && file_or_url[0] != '\0') ? file_or_url : label;
+    if (strcmp(kind, "link") == 0 && !brulion_canvas_is_safe_url(eff_target)) {
+        char msg[256];
+        brulion_wave3_format_canvas_error(app->ctrl.locale, "unsafe_url", eff_target, msg, sizeof(msg));
+        set_knowledge_status_label(app->canvas_error_label, msg, true);
+        return false;
+    }
+    if (strcmp(kind, "file") == 0 && !brulion_canvas_is_safe_file_path(eff_target)) {
+        char msg[256];
+        brulion_wave3_format_canvas_error(app->ctrl.locale, "unsafe_url", eff_target, msg, sizeof(msg));
+        set_knowledge_status_label(app->canvas_error_label, msg, true);
+        return false;
+    }
+
+    BrulionCanvasNodeItem *grown = (BrulionCanvasNodeItem *)realloc(
+        app->canvas_nodes,
+        (app->canvas_node_count + 1u) * sizeof(BrulionCanvasNodeItem)
+    );
+    if (grown == NULL) {
+        return false;
+    }
+    app->canvas_nodes = grown;
+
+    char gen_id[64];
+    size_t seq = app->canvas_node_count + 1u;
+    do {
+        (void)snprintf(gen_id, sizeof(gen_id), "node-%zu", seq++);
+    } while (canvas_find_node_mut(app, gen_id) != NULL);
+
+    BrulionCanvasNodeItem *dst = &app->canvas_nodes[app->canvas_node_count++];
+    memset(dst, 0, sizeof(*dst));
+    dst->id = g_strdup(gen_id);
+    dst->kind = g_strdup(kind);
+    dst->x = x;
+    dst->y = y;
+    dst->width = (isfinite(width) && width >= 40.0) ? width : 180.0;
+    dst->height = (isfinite(height) && height >= 32.0) ? height : 80.0;
+    dst->label = g_strdup((label != NULL && label[0] != '\0') ? label : (eff_target != NULL ? eff_target : gen_id));
+    dst->file = g_strdup(strcmp(kind, "file") == 0 && eff_target != NULL ? eff_target : "");
+    dst->url = g_strdup(strcmp(kind, "link") == 0 && eff_target != NULL ? eff_target : "");
+    dst->color = g_strdup("");
+
+    (void)snprintf(app->canvas_selected_node_id, sizeof(app->canvas_selected_node_id), "%s", dst->id);
+    set_knowledge_status_label(app->canvas_error_label, NULL, false);
+    canvas_mark_dirty(app);
+    return true;
+}
+
+bool brulion_canvas_move_selected(BrulionAppState *app, double dx, double dy) {
+    if (app == NULL || app->app_locked || !isfinite(dx) || !isfinite(dy)) {
+        return false;
+    }
+    BrulionCanvasNodeItem *n = canvas_find_node_mut(app, app->canvas_selected_node_id);
+    if (n == NULL) {
+        return false;
+    }
+    n->x += dx;
+    n->y += dy;
+    canvas_mark_dirty(app);
+    return true;
+}
+
+bool brulion_canvas_update_selected_label(BrulionAppState *app, const char *new_label) {
+    if (app == NULL || app->app_locked || new_label == NULL) {
+        return false;
+    }
+    BrulionCanvasNodeItem *n = canvas_find_node_mut(app, app->canvas_selected_node_id);
+    if (n == NULL) {
+        return false;
+    }
+    g_free(n->label);
+    n->label = g_strdup(new_label);
+    canvas_mark_dirty(app);
+    return true;
+}
+
+bool brulion_canvas_delete_selected(BrulionAppState *app) {
+    if (app == NULL || app->app_locked || app->canvas_selected_node_id[0] == '\0') {
+        return false;
+    }
+    size_t idx = SIZE_MAX;
+    for (size_t i = 0u; i < app->canvas_node_count; ++i) {
+        if (app->canvas_nodes[i].id != NULL && strcmp(app->canvas_nodes[i].id, app->canvas_selected_node_id) == 0) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx == SIZE_MAX) {
+        return false;
+    }
+    char victim[128];
+    (void)snprintf(victim, sizeof(victim), "%s", app->canvas_nodes[idx].id);
+
+    g_free(app->canvas_nodes[idx].id);
+    g_free(app->canvas_nodes[idx].kind);
+    g_free(app->canvas_nodes[idx].label);
+    g_free(app->canvas_nodes[idx].file);
+    g_free(app->canvas_nodes[idx].url);
+    g_free(app->canvas_nodes[idx].color);
+    for (size_t i = idx + 1u; i < app->canvas_node_count; ++i) {
+        app->canvas_nodes[i - 1u] = app->canvas_nodes[i];
+    }
+    app->canvas_node_count--;
+
+    /* Cascade connected edges */
+    size_t keep = 0u;
+    for (size_t i = 0u; i < app->canvas_edge_count; ++i) {
+        bool hit = (app->canvas_edges[i].from_node != NULL && strcmp(app->canvas_edges[i].from_node, victim) == 0)
+            || (app->canvas_edges[i].to_node != NULL && strcmp(app->canvas_edges[i].to_node, victim) == 0);
+        if (hit) {
+            g_free(app->canvas_edges[i].id);
+            g_free(app->canvas_edges[i].from_node);
+            g_free(app->canvas_edges[i].to_node);
+            g_free(app->canvas_edges[i].label);
+        } else {
+            app->canvas_edges[keep++] = app->canvas_edges[i];
+        }
+    }
+    app->canvas_edge_count = keep;
+    app->canvas_selected_node_id[0] = '\0';
+    canvas_mark_dirty(app);
+    return true;
+}
+
+bool brulion_canvas_add_edge(
+    BrulionAppState *app,
+    const char *from_id,
+    const char *to_id,
+    const char *label
+) {
+    if (app == NULL || app->app_locked || from_id == NULL || to_id == NULL
+        || from_id[0] == '\0' || to_id[0] == '\0') {
+        return false;
+    }
+    if (canvas_find_node_mut(app, from_id) == NULL || canvas_find_node_mut(app, to_id) == NULL) {
+        return false;
+    }
+    BrulionCanvasEdgeItem *grown = (BrulionCanvasEdgeItem *)realloc(
+        app->canvas_edges,
+        (app->canvas_edge_count + 1u) * sizeof(BrulionCanvasEdgeItem)
+    );
+    if (grown == NULL) {
+        return false;
+    }
+    app->canvas_edges = grown;
+
+    char gen_id[64];
+    size_t seq = app->canvas_edge_count + 1u;
+    for (;;) {
+        (void)snprintf(gen_id, sizeof(gen_id), "edge-%zu", seq++);
+        bool dup = false;
+        for (size_t i = 0u; i < app->canvas_edge_count; ++i) {
+            if (app->canvas_edges[i].id != NULL && strcmp(app->canvas_edges[i].id, gen_id) == 0) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup) {
+            break;
+        }
+    }
+    BrulionCanvasEdgeItem *e = &app->canvas_edges[app->canvas_edge_count++];
+    e->id = g_strdup(gen_id);
+    e->from_node = g_strdup(from_id);
+    e->to_node = g_strdup(to_id);
+    e->label = g_strdup(label != NULL ? label : "");
+    canvas_mark_dirty(app);
+    return true;
+}
+
+bool brulion_canvas_delete_edge(BrulionAppState *app, const char *edge_id) {
+    if (app == NULL || app->app_locked || edge_id == NULL || edge_id[0] == '\0') {
+        return false;
+    }
+    for (size_t i = 0u; i < app->canvas_edge_count; ++i) {
+        if (app->canvas_edges[i].id != NULL && strcmp(app->canvas_edges[i].id, edge_id) == 0) {
+            g_free(app->canvas_edges[i].id);
+            g_free(app->canvas_edges[i].from_node);
+            g_free(app->canvas_edges[i].to_node);
+            g_free(app->canvas_edges[i].label);
+            for (size_t j = i + 1u; j < app->canvas_edge_count; ++j) {
+                app->canvas_edges[j - 1u] = app->canvas_edges[j];
+            }
+            app->canvas_edge_count--;
+            canvas_mark_dirty(app);
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool append_canvas_f64(GString *out, double v) {
+    if (!isfinite(v)) return false;
+    char buf[G_ASCII_DTOSTR_BUF_SIZE + 8];
+    char *s = g_ascii_formatd(buf, sizeof(buf), "%.2f", v);
+    if (s == NULL) return false;
+    g_string_append(out, s);
+    return true;
+}
+
+static void append_canvas_qstr(GString *out, const char *s) {
+    g_string_append_c(out, '"');
+    char *esc = brulion_gtk_json_escape(s != NULL ? s : "");
+    if (esc != NULL) {
+        g_string_append(out, esc);
+        free(esc);
+    }
+    g_string_append_c(out, '"');
+}
+
+bool brulion_canvas_save_active(BrulionAppState *app, bool force_overwrite) {
+    if (app == NULL || app->app_locked || !app->ctrl.session_open || app->canvas_active_path[0] == '\0') {
+        return false;
+    }
+
+    /* Optimistic on-disk conflict check unless caller explicitly forces overwrite */
+    if (!force_overwrite && app->canvas_expected_hash[0] != '\0' && app->ctrl.active_vault_path[0] != '\0') {
+        uint8_t *disk_bytes = NULL;
+        size_t disk_len = 0u;
+        if (brulion_view_read_vault_file_safe(app->ctrl.active_vault_path, app->canvas_active_path, &disk_bytes, &disk_len)) {
+            char cur_hash[17];
+            brulion_view_fnv1a64_hex(disk_bytes, disk_len, cur_hash);
+            g_free(disk_bytes);
+            if (strcmp(cur_hash, app->canvas_expected_hash) != 0) {
+                char msg[256];
+                brulion_wave3_format_canvas_error(app->ctrl.locale, "canvas_conflict", "", msg, sizeof(msg));
+                set_knowledge_status_label(app->canvas_error_label, msg, true);
+                return false;
+            }
+        }
+    }
+
+    /* Serialize JSON Canvas 1.0 document */
+    GString *doc = g_string_sized_new(256u + app->canvas_node_count * 128u + app->canvas_edge_count * 96u);
+    g_string_append(doc, "{\"nodes\":[");
+    for (size_t i = 0u; i < app->canvas_node_count; ++i) {
+        const BrulionCanvasNodeItem *n = &app->canvas_nodes[i];
+        const char *kind = brulion_canvas_normalize_kind(n->kind);
+        if (i > 0u) g_string_append_c(doc, ',');
+        g_string_append(doc, "{\"id\":");
+        append_canvas_qstr(doc, n->id != NULL ? n->id : "");
+        g_string_append(doc, ",\"type\":");
+        append_canvas_qstr(doc, kind);
+        g_string_append(doc, ",\"x\":");
+        if (!append_canvas_f64(doc, n->x)) { g_string_free(doc, TRUE); return false; }
+        g_string_append(doc, ",\"y\":");
+        if (!append_canvas_f64(doc, n->y)) { g_string_free(doc, TRUE); return false; }
+        g_string_append(doc, ",\"width\":");
+        if (!append_canvas_f64(doc, n->width > 1.0 ? n->width : 140.0)) { g_string_free(doc, TRUE); return false; }
+        g_string_append(doc, ",\"height\":");
+        if (!append_canvas_f64(doc, n->height > 1.0 ? n->height : 70.0)) { g_string_free(doc, TRUE); return false; }
+        if (strcmp(kind, "file") == 0) {
+            const char *fp = (n->file != NULL && n->file[0] != '\0') ? n->file : n->label;
+            g_string_append(doc, ",\"file\":");
+            append_canvas_qstr(doc, fp != NULL ? fp : "");
+        } else if (strcmp(kind, "link") == 0) {
+            const char *up = (n->url != NULL && n->url[0] != '\0') ? n->url : n->label;
+            g_string_append(doc, ",\"url\":");
+            append_canvas_qstr(doc, up != NULL ? up : "");
+        } else if (strcmp(kind, "group") == 0) {
+            g_string_append(doc, ",\"label\":");
+            append_canvas_qstr(doc, n->label != NULL ? n->label : "");
+        } else {
+            g_string_append(doc, ",\"text\":");
+            append_canvas_qstr(doc, n->label != NULL ? n->label : "");
+        }
+        if (n->color != NULL && n->color[0] != '\0') {
+            g_string_append(doc, ",\"color\":");
+            append_canvas_qstr(doc, n->color);
+        }
+        g_string_append_c(doc, '}');
+    }
+    g_string_append(doc, "],\"edges\":[");
+    for (size_t i = 0u; i < app->canvas_edge_count; ++i) {
+        const BrulionCanvasEdgeItem *e = &app->canvas_edges[i];
+        if (i > 0u) g_string_append_c(doc, ',');
+        g_string_append(doc, "{\"id\":");
+        append_canvas_qstr(doc, e->id != NULL ? e->id : "");
+        g_string_append(doc, ",\"fromNode\":");
+        append_canvas_qstr(doc, e->from_node != NULL ? e->from_node : "");
+        g_string_append(doc, ",\"toNode\":");
+        append_canvas_qstr(doc, e->to_node != NULL ? e->to_node : "");
+        if (e->label != NULL && e->label[0] != '\0') {
+            g_string_append(doc, ",\"label\":");
+            append_canvas_qstr(doc, e->label);
+        }
+        g_string_append_c(doc, '}');
+    }
+    g_string_append(doc, "]}");
+
+    GString *payload = g_string_sized_new(doc->len + 128u);
+    g_string_append(payload, "{\"path\":");
+    append_canvas_qstr(payload, app->canvas_active_path);
+    g_string_append(payload, ",\"json\":");
+    append_canvas_qstr(payload, doc->str);
+    g_string_append_c(payload, '}');
+    g_string_free(doc, TRUE);
+
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "canvas.save", payload->str, &res);
+    g_string_free(payload, TRUE);
+
+    if (st != BRULION_BLOOD_STATUS_OK || res.is_rpc_error) {
+        char *err = brulion_view_extract_rpc_error(res.json);
+        char msg[256];
+        brulion_wave3_format_canvas_error(app->ctrl.locale, "canvas_save_failed", err, msg, sizeof(msg));
+        set_knowledge_status_label(app->canvas_error_label, msg, true);
+        g_free(err);
+        brulion_rpc_result_free(&res);
+        return false;
+    }
+    brulion_rpc_result_free(&res);
+
+    app->canvas_dirty = false;
+    uint8_t *disk_bytes = NULL;
+    size_t disk_len = 0u;
+    if (brulion_view_read_vault_file_safe(app->ctrl.active_vault_path, app->canvas_active_path, &disk_bytes, &disk_len)) {
+        brulion_view_fnv1a64_hex(disk_bytes, disk_len, app->canvas_expected_hash);
+        g_free(disk_bytes);
+    }
+    set_knowledge_status_label(app->canvas_error_label, NULL, false);
+    update_canvas_summary_label(app);
+    brulion_shell_drain_events(app);
+    brulion_shell_announce(
+        app,
+        brulion_gtk_ui_text(app->ctrl.locale, "Canvas saved", "Tablica Canvas zapisana", "Canvas gespeichert"),
+        false
+    );
+    return true;
 }
 
 static void on_canvas_row_activated(GtkListBox *box, GtkListBoxRow *row, gpointer user_data) {
@@ -901,12 +1488,258 @@ static void on_canvas_row_activated(GtkListBox *box, GtkListBoxRow *row, gpointe
     }
     const char *path = (const char *)g_object_get_data(G_OBJECT(row), "brulion-canvas-path");
     if (path != NULL && path[0] != '\0') {
+        if (app->canvas_dirty && strcmp(app->canvas_active_path, path) != 0) {
+            char msg[256];
+            brulion_wave3_format_canvas_error(app->ctrl.locale, "canvas_dirty_guard", "", msg, sizeof(msg));
+            set_knowledge_status_label(app->canvas_error_label, msg, true);
+            return;
+        }
         load_canvas_board(app, path);
         update_canvas_summary_label(app);
         if (app->canvas_area != NULL) {
             gtk_widget_queue_draw(GTK_WIDGET(app->canvas_area));
         }
     }
+}
+
+static void on_canvas_zoom_in(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    brulion_canvas_zoom_by((BrulionAppState *)user_data, BRULION_VIEWPORT_ZOOM_STEP);
+}
+
+static void on_canvas_zoom_out(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    brulion_canvas_zoom_by((BrulionAppState *)user_data, -BRULION_VIEWPORT_ZOOM_STEP);
+}
+
+static void on_canvas_reset_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    brulion_canvas_reset_view((BrulionAppState *)user_data);
+}
+
+static void on_canvas_open_note_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    (void)brulion_canvas_activate_selected((BrulionAppState *)user_data);
+}
+
+static void on_canvas_save_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    (void)brulion_canvas_save_active((BrulionAppState *)user_data, false);
+}
+
+static void on_canvas_add_node_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL) return;
+    static const char *const kKinds[4] = { "text", "file", "link", "group" };
+    guint kidx = app->canvas_node_kind_combo != NULL ? gtk_drop_down_get_selected(app->canvas_node_kind_combo) : 0u;
+    const char *kind = kidx < 4u ? kKinds[kidx] : "text";
+    const char *txt = app->canvas_node_label_entry != NULL
+        ? gtk_editable_get_text(GTK_EDITABLE(app->canvas_node_label_entry))
+        : "";
+    double x = 24.0 + (double)(app->canvas_node_count % 4u) * 190.0;
+    double y = 24.0 + (double)(app->canvas_node_count / 4u) * 100.0;
+    if (brulion_canvas_add_node(app, kind, txt, txt, x, y, 180.0, 80.0) && app->canvas_node_label_entry != NULL) {
+        gtk_editable_set_text(GTK_EDITABLE(app->canvas_node_label_entry), "");
+    }
+}
+
+static void on_canvas_delete_node_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    (void)brulion_canvas_delete_selected((BrulionAppState *)user_data);
+}
+
+static void on_canvas_add_edge_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL) return;
+    const char *from_id = app->canvas_edge_from_entry != NULL ? gtk_editable_get_text(GTK_EDITABLE(app->canvas_edge_from_entry)) : "";
+    const char *to_id = app->canvas_edge_to_entry != NULL ? gtk_editable_get_text(GTK_EDITABLE(app->canvas_edge_to_entry)) : "";
+    const char *lbl = app->canvas_edge_label_entry != NULL ? gtk_editable_get_text(GTK_EDITABLE(app->canvas_edge_label_entry)) : "";
+    if (brulion_canvas_add_edge(app, from_id, to_id, lbl) && app->canvas_edge_label_entry != NULL) {
+        gtk_editable_set_text(GTK_EDITABLE(app->canvas_edge_label_entry), "");
+    }
+}
+
+static void on_canvas_delete_edge_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app != NULL && app->canvas_edge_count > 0u) {
+        (void)brulion_canvas_delete_edge(app, app->canvas_edges[app->canvas_edge_count - 1u].id);
+    }
+}
+
+static void on_canvas_click_pressed(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
+    (void)gesture;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    const BrulionCanvasNodeItem *hit = brulion_canvas_hit_test_select(app, x, y);
+    if (hit != NULL && n_press >= 2) {
+        (void)brulion_canvas_activate_selected(app);
+    }
+}
+
+static void on_canvas_drag_begin(GtkGestureDrag *gesture, double start_x, double start_y, gpointer user_data) {
+    (void)gesture;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    app->canvas_drag_last_x = 0.0;
+    app->canvas_drag_last_y = 0.0;
+    const BrulionCanvasNodeItem *hit = brulion_canvas_hit_test_select(app, start_x, start_y);
+    app->canvas_dragging_node = (hit != NULL);
+}
+
+static void on_canvas_drag_update(GtkGestureDrag *gesture, double off_x, double off_y, gpointer user_data) {
+    (void)gesture;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    double dx = off_x - app->canvas_drag_last_x;
+    double dy = off_y - app->canvas_drag_last_y;
+    app->canvas_drag_last_x = off_x;
+    app->canvas_drag_last_y = off_y;
+    if (app->canvas_dragging_node) {
+        double z = (isfinite(app->canvas_vp.zoom) && app->canvas_vp.zoom > 0.0) ? app->canvas_vp.zoom : 1.0;
+        (void)brulion_canvas_move_selected(app, dx / z, dy / z);
+    } else {
+        brulion_canvas_pan_by(app, dx, dy);
+    }
+}
+
+static gboolean on_canvas_scroll(GtkEventControllerScroll *ctrl, double dx, double dy, gpointer user_data) {
+    (void)ctrl;
+    (void)dx;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    brulion_canvas_zoom_by(app, dy < 0.0 ? BRULION_VIEWPORT_ZOOM_STEP : -BRULION_VIEWPORT_ZOOM_STEP);
+    return TRUE;
+}
+
+/* Interactive Graph controls */
+void brulion_graph_pan_by(BrulionAppState *app, double dx, double dy) {
+    if (app == NULL || app->app_locked) return;
+    brulion_viewport_pan_by(&app->graph_vp, dx, dy);
+    update_graph_viewport_label(app);
+    if (app->graph_area != NULL) {
+        gtk_widget_queue_draw(GTK_WIDGET(app->graph_area));
+    }
+}
+
+void brulion_graph_zoom_by(BrulionAppState *app, double delta) {
+    if (app == NULL || app->app_locked) return;
+    brulion_viewport_zoom_by(&app->graph_vp, delta);
+    update_graph_viewport_label(app);
+    if (app->graph_area != NULL) {
+        gtk_widget_queue_draw(GTK_WIDGET(app->graph_area));
+    }
+}
+
+void brulion_graph_reset_view(BrulionAppState *app) {
+    if (app == NULL || app->app_locked) return;
+    brulion_viewport_reset(&app->graph_vp);
+    update_graph_viewport_label(app);
+    if (app->graph_area != NULL) {
+        gtk_widget_queue_draw(GTK_WIDGET(app->graph_area));
+    }
+}
+
+const BrulionGraphNode *brulion_graph_hit_test_select(BrulionAppState *app, double screen_x, double screen_y) {
+    if (app == NULL || app->app_locked || app->graph_node_count == 0u) {
+        return NULL;
+    }
+    int w = app->graph_area != NULL ? gtk_widget_get_width(GTK_WIDGET(app->graph_area)) : 520;
+    int h = app->graph_area != NULL ? gtk_widget_get_height(GTK_WIDGET(app->graph_area)) : 260;
+    if (w <= 0) w = 520;
+    if (h <= 0) h = 260;
+    double *xs = (double *)malloc(app->graph_node_count * sizeof(double));
+    double *ys = (double *)malloc(app->graph_node_count * sizeof(double));
+    if (xs == NULL || ys == NULL) {
+        free(xs);
+        free(ys);
+        return NULL;
+    }
+    double rad = (double)((w < h ? w : h) > 200 ? (w < h ? w : h) / 3 : 80);
+    brulion_graph_compute_layout(app->graph_node_count, (double)w * 0.5, (double)h * 0.5, rad, xs, ys);
+    size_t hit = brulion_graph_hit_test(xs, ys, app->graph_node_count, &app->graph_vp, screen_x, screen_y, 32.0);
+    free(xs);
+    free(ys);
+    if (hit < app->graph_node_count) {
+        (void)snprintf(
+            app->graph_selected_node_id,
+            sizeof(app->graph_selected_node_id),
+            "%s",
+            app->graph_nodes[hit].id != NULL ? app->graph_nodes[hit].id : ""
+        );
+        if (app->graph_area != NULL) {
+            gtk_widget_queue_draw(GTK_WIDGET(app->graph_area));
+        }
+        return &app->graph_nodes[hit];
+    }
+    app->graph_selected_node_id[0] = '\0';
+    if (app->graph_area != NULL) {
+        gtk_widget_queue_draw(GTK_WIDGET(app->graph_area));
+    }
+    return NULL;
+}
+
+bool brulion_graph_activate_selected(BrulionAppState *app) {
+    if (app == NULL || app->app_locked || app->graph_selected_node_id[0] == '\0') {
+        return false;
+    }
+    if (!brulion_canvas_is_safe_file_path(app->graph_selected_node_id)) {
+        return false;
+    }
+    return brulion_shell_open_page(app, app->graph_selected_node_id);
+}
+
+static void on_graph_zoom_in(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    brulion_graph_zoom_by((BrulionAppState *)user_data, BRULION_VIEWPORT_ZOOM_STEP);
+}
+
+static void on_graph_zoom_out(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    brulion_graph_zoom_by((BrulionAppState *)user_data, -BRULION_VIEWPORT_ZOOM_STEP);
+}
+
+static void on_graph_reset_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    brulion_graph_reset_view((BrulionAppState *)user_data);
+}
+
+static void on_graph_open_note_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    (void)brulion_graph_activate_selected((BrulionAppState *)user_data);
+}
+
+static void on_graph_click_pressed(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
+    (void)gesture;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    const BrulionGraphNode *hit = brulion_graph_hit_test_select(app, x, y);
+    if (hit != NULL && n_press >= 2) {
+        (void)brulion_graph_activate_selected(app);
+    }
+}
+
+static void on_graph_drag_begin(GtkGestureDrag *gesture, double sx, double sy, gpointer user_data) {
+    (void)gesture;
+    (void)sx;
+    (void)sy;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    app->graph_drag_last_x = 0.0;
+    app->graph_drag_last_y = 0.0;
+}
+
+static void on_graph_drag_update(GtkGestureDrag *gesture, double off_x, double off_y, gpointer user_data) {
+    (void)gesture;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    double dx = off_x - app->graph_drag_last_x;
+    double dy = off_y - app->graph_drag_last_y;
+    app->graph_drag_last_x = off_x;
+    app->graph_drag_last_y = off_y;
+    brulion_graph_pan_by(app, dx, dy);
+}
+
+static gboolean on_graph_scroll(GtkEventControllerScroll *ctrl, double dx, double dy, gpointer user_data) {
+    (void)ctrl;
+    (void)dx;
+    brulion_graph_zoom_by((BrulionAppState *)user_data, dy < 0.0 ? BRULION_VIEWPORT_ZOOM_STEP : -BRULION_VIEWPORT_ZOOM_STEP);
+    return TRUE;
 }
 
 typedef struct BrulionBaseCellRef {
@@ -981,6 +1814,21 @@ void brulion_views_clear_knowledge_wave1_caches(BrulionAppState *app) {
     app->pdf_current_page = 1u;
     update_pdf_page_label(app);
     set_knowledge_status_label(app->pdf_status_label, NULL, false);
+
+    app->canvas_selected_node_id[0] = '\0';
+    app->canvas_expected_hash[0] = '\0';
+    app->canvas_dirty = false;
+    app->canvas_dragging_node = false;
+    brulion_viewport_reset(&app->canvas_vp);
+    update_canvas_viewport_label(app);
+    set_knowledge_status_label(app->canvas_error_label, NULL, false);
+    if (app->canvas_save_btn != NULL) {
+        gtk_widget_set_sensitive(GTK_WIDGET(app->canvas_save_btn), FALSE);
+    }
+
+    app->graph_selected_node_id[0] = '\0';
+    brulion_viewport_reset(&app->graph_vp);
+    update_graph_viewport_label(app);
 }
 
 static void recompute_bases_dirty(BrulionAppState *app) {
@@ -1233,7 +2081,11 @@ void brulion_bases_rebuild_grid(BrulionAppState *app) {
         }
         if (visible_count > 1u) {
             BrulionBaseSortCtx sctx = { app->bases_rows, app->bases_sort_col, app->bases_sort_desc };
+#if GLIB_CHECK_VERSION(2, 82, 0)
+            g_sort_array(visible, visible_count, sizeof(size_t), compare_base_row_indices, &sctx);
+#else
             g_qsort_with_data(visible, (gint)visible_count, sizeof(size_t), compare_base_row_indices, &sctx);
+#endif
         }
     }
     g_free(filter_cf);
@@ -1960,13 +2812,17 @@ static void refresh_canvas_view(BrulionAppState *app) {
         }
     }
     if (app->canvas_board_count == 0u) {
-        clear_canvas_doc_cache(app);
-        app->canvas_active_path[0] = '\0';
+        if (!app->canvas_dirty) {
+            clear_canvas_doc_cache(app);
+            app->canvas_active_path[0] = '\0';
+        }
         brulion_view_append_empty_row(app->canvas_list, "No .canvas files in vault.");
-    } else if (active_still_exists) {
-        load_canvas_board(app, app->canvas_active_path);
-    } else if (first_path != NULL) {
-        load_canvas_board(app, first_path);
+    } else if (!app->canvas_dirty) {
+        if (active_still_exists) {
+            load_canvas_board(app, app->canvas_active_path);
+        } else if (first_path != NULL) {
+            load_canvas_board(app, first_path);
+        }
     }
     update_canvas_summary_label(app);
     brulion_json_free(root);
@@ -2378,16 +3234,149 @@ static void refresh_bookmarks_view(BrulionAppState *app) {
 }
 
 void brulion_views_build_knowledge(BrulionAppState *app) {
-    /* 8. canvas */
+    /* 8. canvas (interactive pan/zoom/select/activate/CRUD + canvas.save conflict guard) */
     {
         GtkWidget *box = NULL;
         GtkWidget *scroll = brulion_view_make_scrolled_shell(app, "canvas", &box);
+
+        GtkWidget *vp_flow = gtk_flow_box_new();
+        gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(vp_flow), GTK_SELECTION_NONE);
+        gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(vp_flow), 6);
+        gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(vp_flow), 6);
+        gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(vp_flow), 2);
+        gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(vp_flow), 6);
+
+        GtkWidget *zout = gtk_button_new_with_label("−");
+        app->canvas_zoom_out_btn = GTK_BUTTON(zout);
+        brulion_shell_set_a11y(zout, "Zoom out canvas", "Decrease Canvas zoom factor");
+        g_signal_connect(zout, "clicked", G_CALLBACK(on_canvas_zoom_out), app);
+        gtk_flow_box_insert(GTK_FLOW_BOX(vp_flow), zout, -1);
+
+        GtkWidget *vlbl = gtk_label_new("100% · (0, 0)");
+        app->canvas_viewport_label = GTK_LABEL(vlbl);
+        gtk_widget_add_css_class(vlbl, "brulion-mono");
+        gtk_widget_set_valign(vlbl, GTK_ALIGN_CENTER);
+        gtk_flow_box_insert(GTK_FLOW_BOX(vp_flow), vlbl, -1);
+
+        GtkWidget *zin = gtk_button_new_with_label("+");
+        app->canvas_zoom_in_btn = GTK_BUTTON(zin);
+        brulion_shell_set_a11y(zin, "Zoom in canvas", "Increase Canvas zoom factor");
+        g_signal_connect(zin, "clicked", G_CALLBACK(on_canvas_zoom_in), app);
+        gtk_flow_box_insert(GTK_FLOW_BOX(vp_flow), zin, -1);
+
+        GtkWidget *rst = gtk_button_new_with_label("Reset view");
+        app->canvas_reset_btn = GTK_BUTTON(rst);
+        brulion_shell_set_a11y(rst, "Reset canvas view", "Reset Canvas pan and zoom to 100%");
+        g_signal_connect(rst, "clicked", G_CALLBACK(on_canvas_reset_clicked), app);
+        gtk_flow_box_insert(GTK_FLOW_BOX(vp_flow), rst, -1);
+
+        GtkWidget *open_btn = gtk_button_new_with_label("Open note");
+        app->canvas_open_note_btn = GTK_BUTTON(open_btn);
+        brulion_shell_set_a11y(open_btn, "Open selected canvas node", "Opens the note linked by the selected Canvas node");
+        g_signal_connect(open_btn, "clicked", G_CALLBACK(on_canvas_open_note_clicked), app);
+        gtk_flow_box_insert(GTK_FLOW_BOX(vp_flow), open_btn, -1);
+
+        GtkWidget *save_btn = gtk_button_new_with_label("Save canvas");
+        app->canvas_save_btn = GTK_BUTTON(save_btn);
+        gtk_widget_add_css_class(save_btn, "brulion-accent-button");
+        gtk_widget_set_sensitive(save_btn, FALSE);
+        brulion_shell_set_a11y(save_btn, "Save canvas board", "Persist Canvas nodes and edges via canvas.save");
+        g_signal_connect(save_btn, "clicked", G_CALLBACK(on_canvas_save_clicked), app);
+        gtk_flow_box_insert(GTK_FLOW_BOX(vp_flow), save_btn, -1);
+        gtk_box_append(GTK_BOX(box), vp_flow);
+
+        GtkWidget *err_lbl = gtk_label_new("");
+        gtk_label_set_wrap(GTK_LABEL(err_lbl), TRUE);
+        gtk_label_set_xalign(GTK_LABEL(err_lbl), 0.0f);
+        gtk_widget_add_css_class(err_lbl, "brulion-error-label");
+        gtk_widget_set_visible(err_lbl, FALSE);
+        app->canvas_error_label = GTK_LABEL(err_lbl);
+        gtk_box_append(GTK_BOX(box), err_lbl);
+
+        /* Node CRUD bar */
+        GtkWidget *node_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        static const char *const kNodeKinds[] = { "text", "file", "link", "group", NULL };
+        app->canvas_node_kind_combo = GTK_DROP_DOWN(gtk_drop_down_new_from_strings(kNodeKinds));
+        brulion_shell_set_a11y(GTK_WIDGET(app->canvas_node_kind_combo), "Canvas node type", "Select node type to add (text, file, link, group)");
+        gtk_box_append(GTK_BOX(node_row), GTK_WIDGET(app->canvas_node_kind_combo));
+
+        app->canvas_node_label_entry = GTK_ENTRY(gtk_entry_new());
+        gtk_entry_set_placeholder_text(app->canvas_node_label_entry, "Node text / note path / URL (UTF-8)…");
+        gtk_widget_set_hexpand(GTK_WIDGET(app->canvas_node_label_entry), TRUE);
+        brulion_shell_configure_editable_ime(GTK_WIDGET(app->canvas_node_label_entry), GTK_INPUT_PURPOSE_FREE_FORM, GTK_INPUT_HINT_SPELLCHECK);
+        brulion_shell_set_a11y(GTK_WIDGET(app->canvas_node_label_entry), "Canvas node text", "Text, note path, or URL for a new Canvas node");
+        gtk_box_append(GTK_BOX(node_row), GTK_WIDGET(app->canvas_node_label_entry));
+
+        GtkWidget *add_n = gtk_button_new_with_label("Add node");
+        app->canvas_add_node_btn = GTK_BUTTON(add_n);
+        brulion_shell_set_a11y(add_n, "Add canvas node", "Adds a new node to the active Canvas board");
+        g_signal_connect(add_n, "clicked", G_CALLBACK(on_canvas_add_node_clicked), app);
+        gtk_box_append(GTK_BOX(node_row), add_n);
+
+        GtkWidget *del_n = gtk_button_new_with_label("Delete node");
+        app->canvas_delete_node_btn = GTK_BUTTON(del_n);
+        gtk_widget_add_css_class(del_n, "destructive-action");
+        brulion_shell_set_a11y(del_n, "Delete selected canvas node", "Removes the selected node and connected edges");
+        g_signal_connect(del_n, "clicked", G_CALLBACK(on_canvas_delete_node_clicked), app);
+        gtk_box_append(GTK_BOX(node_row), del_n);
+        gtk_box_append(GTK_BOX(box), node_row);
+
+        /* Edge CRUD bar */
+        GtkWidget *edge_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        app->canvas_edge_from_entry = GTK_ENTRY(gtk_entry_new());
+        gtk_entry_set_placeholder_text(app->canvas_edge_from_entry, "From ID");
+        gtk_editable_set_width_chars(GTK_EDITABLE(app->canvas_edge_from_entry), 8);
+        brulion_shell_configure_editable_ime(GTK_WIDGET(app->canvas_edge_from_entry), GTK_INPUT_PURPOSE_FREE_FORM, GTK_INPUT_HINT_NO_SPELLCHECK);
+        brulion_shell_set_a11y(GTK_WIDGET(app->canvas_edge_from_entry), "Edge source node ID", "Source node ID for new Canvas edge");
+        gtk_box_append(GTK_BOX(edge_row), GTK_WIDGET(app->canvas_edge_from_entry));
+
+        app->canvas_edge_to_entry = GTK_ENTRY(gtk_entry_new());
+        gtk_entry_set_placeholder_text(app->canvas_edge_to_entry, "To ID");
+        gtk_editable_set_width_chars(GTK_EDITABLE(app->canvas_edge_to_entry), 8);
+        brulion_shell_configure_editable_ime(GTK_WIDGET(app->canvas_edge_to_entry), GTK_INPUT_PURPOSE_FREE_FORM, GTK_INPUT_HINT_NO_SPELLCHECK);
+        brulion_shell_set_a11y(GTK_WIDGET(app->canvas_edge_to_entry), "Edge target node ID", "Target node ID for new Canvas edge");
+        gtk_box_append(GTK_BOX(edge_row), GTK_WIDGET(app->canvas_edge_to_entry));
+
+        app->canvas_edge_label_entry = GTK_ENTRY(gtk_entry_new());
+        gtk_entry_set_placeholder_text(app->canvas_edge_label_entry, "Edge label");
+        gtk_widget_set_hexpand(GTK_WIDGET(app->canvas_edge_label_entry), TRUE);
+        brulion_shell_configure_editable_ime(GTK_WIDGET(app->canvas_edge_label_entry), GTK_INPUT_PURPOSE_FREE_FORM, GTK_INPUT_HINT_SPELLCHECK);
+        brulion_shell_set_a11y(GTK_WIDGET(app->canvas_edge_label_entry), "Edge label", "Optional label for new Canvas edge");
+        gtk_box_append(GTK_BOX(edge_row), GTK_WIDGET(app->canvas_edge_label_entry));
+
+        GtkWidget *add_e = gtk_button_new_with_label("Add edge");
+        app->canvas_add_edge_btn = GTK_BUTTON(add_e);
+        brulion_shell_set_a11y(add_e, "Add canvas edge", "Connects two Canvas nodes with a directed edge");
+        g_signal_connect(add_e, "clicked", G_CALLBACK(on_canvas_add_edge_clicked), app);
+        gtk_box_append(GTK_BOX(edge_row), add_e);
+
+        GtkWidget *del_e = gtk_button_new_with_label("Remove edge");
+        app->canvas_delete_edge_btn = GTK_BUTTON(del_e);
+        brulion_shell_set_a11y(del_e, "Remove last canvas edge", "Removes the most recently added Canvas edge");
+        g_signal_connect(del_e, "clicked", G_CALLBACK(on_canvas_delete_edge_clicked), app);
+        gtk_box_append(GTK_BOX(edge_row), del_e);
+        gtk_box_append(GTK_BOX(box), edge_row);
+
         app->canvas_area = GTK_DRAWING_AREA(gtk_drawing_area_new());
         gtk_widget_add_css_class(GTK_WIDGET(app->canvas_area), "brulion-canvas-surface");
         gtk_drawing_area_set_content_width(app->canvas_area, 520);
-        gtk_drawing_area_set_content_height(app->canvas_area, 220);
+        gtk_drawing_area_set_content_height(app->canvas_area, 260);
         gtk_drawing_area_set_draw_func(app->canvas_area, draw_canvas_preview, app, NULL);
-        brulion_shell_set_a11y(GTK_WIDGET(app->canvas_area), "Canvas board", "Cairo spatial canvas backed by canvas.list and canvas.read RPCs");
+        brulion_shell_set_a11y(GTK_WIDGET(app->canvas_area), "Canvas board", "Interactive Cairo spatial canvas supporting pan, zoom, node selection, drag, and canvas.save");
+
+        GtkGesture *c_click = gtk_gesture_click_new();
+        g_signal_connect(c_click, "pressed", G_CALLBACK(on_canvas_click_pressed), app);
+        gtk_widget_add_controller(GTK_WIDGET(app->canvas_area), GTK_EVENT_CONTROLLER(c_click));
+
+        GtkGesture *c_drag = gtk_gesture_drag_new();
+        g_signal_connect(c_drag, "drag-begin", G_CALLBACK(on_canvas_drag_begin), app);
+        g_signal_connect(c_drag, "drag-update", G_CALLBACK(on_canvas_drag_update), app);
+        gtk_widget_add_controller(GTK_WIDGET(app->canvas_area), GTK_EVENT_CONTROLLER(c_drag));
+
+        GtkEventController *c_scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
+        g_signal_connect(c_scroll, "scroll", G_CALLBACK(on_canvas_scroll), app);
+        gtk_widget_add_controller(GTK_WIDGET(app->canvas_area), c_scroll);
+
         gtk_box_append(GTK_BOX(box), GTK_WIDGET(app->canvas_area));
         gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading canvas boards…", &app->canvas_output));
         gtk_box_append(GTK_BOX(box), brulion_view_make_list_card(&app->canvas_list, "Canvas boards", "Lists .canvas files in vault"));
@@ -2533,16 +3522,69 @@ void brulion_views_build_knowledge(BrulionAppState *app) {
         gtk_stack_add_named(app->view_stack, scroll, "tags");
     }
 
-    /* 12. graph */
+    /* 12. graph (interactive pan/zoom/reset/hit-test/activation) */
     {
         GtkWidget *box = NULL;
         GtkWidget *scroll = brulion_view_make_scrolled_shell(app, "graph", &box);
+
+        GtkWidget *g_flow = gtk_flow_box_new();
+        gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(g_flow), GTK_SELECTION_NONE);
+        gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(g_flow), 6);
+        gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(g_flow), 6);
+        gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(g_flow), 2);
+        gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(g_flow), 5);
+
+        GtkWidget *gzout = gtk_button_new_with_label("−");
+        app->graph_zoom_out_btn = GTK_BUTTON(gzout);
+        brulion_shell_set_a11y(gzout, "Zoom out graph", "Decrease Graph zoom factor");
+        g_signal_connect(gzout, "clicked", G_CALLBACK(on_graph_zoom_out), app);
+        gtk_flow_box_insert(GTK_FLOW_BOX(g_flow), gzout, -1);
+
+        GtkWidget *gvlbl = gtk_label_new("100% · (0, 0)");
+        app->graph_viewport_label = GTK_LABEL(gvlbl);
+        gtk_widget_add_css_class(gvlbl, "brulion-mono");
+        gtk_widget_set_valign(gvlbl, GTK_ALIGN_CENTER);
+        gtk_flow_box_insert(GTK_FLOW_BOX(g_flow), gvlbl, -1);
+
+        GtkWidget *gzin = gtk_button_new_with_label("+");
+        app->graph_zoom_in_btn = GTK_BUTTON(gzin);
+        brulion_shell_set_a11y(gzin, "Zoom in graph", "Increase Graph zoom factor");
+        g_signal_connect(gzin, "clicked", G_CALLBACK(on_graph_zoom_in), app);
+        gtk_flow_box_insert(GTK_FLOW_BOX(g_flow), gzin, -1);
+
+        GtkWidget *grst = gtk_button_new_with_label("Reset view");
+        app->graph_reset_btn = GTK_BUTTON(grst);
+        brulion_shell_set_a11y(grst, "Reset graph view", "Reset Graph pan and zoom to 100%");
+        g_signal_connect(grst, "clicked", G_CALLBACK(on_graph_reset_clicked), app);
+        gtk_flow_box_insert(GTK_FLOW_BOX(g_flow), grst, -1);
+
+        GtkWidget *gopen = gtk_button_new_with_label("Open note");
+        app->graph_open_note_btn = GTK_BUTTON(gopen);
+        brulion_shell_set_a11y(gopen, "Open selected graph note", "Opens the selected node's note");
+        g_signal_connect(gopen, "clicked", G_CALLBACK(on_graph_open_note_clicked), app);
+        gtk_flow_box_insert(GTK_FLOW_BOX(g_flow), gopen, -1);
+        gtk_box_append(GTK_BOX(box), g_flow);
+
         app->graph_area = GTK_DRAWING_AREA(gtk_drawing_area_new());
         gtk_widget_add_css_class(GTK_WIDGET(app->graph_area), "brulion-canvas-surface");
         gtk_drawing_area_set_content_width(app->graph_area, 520);
         gtk_drawing_area_set_content_height(app->graph_area, 260);
         gtk_drawing_area_set_draw_func(app->graph_area, draw_graph_preview, app, NULL);
-        brulion_shell_set_a11y(GTK_WIDGET(app->graph_area), "Link graph canvas", "Cairo knowledge graph view backed by graph.data RPC");
+        brulion_shell_set_a11y(GTK_WIDGET(app->graph_area), "Link graph canvas", "Interactive Cairo knowledge graph supporting pan, zoom, selection, and opening notes");
+
+        GtkGesture *g_click = gtk_gesture_click_new();
+        g_signal_connect(g_click, "pressed", G_CALLBACK(on_graph_click_pressed), app);
+        gtk_widget_add_controller(GTK_WIDGET(app->graph_area), GTK_EVENT_CONTROLLER(g_click));
+
+        GtkGesture *g_drag = gtk_gesture_drag_new();
+        g_signal_connect(g_drag, "drag-begin", G_CALLBACK(on_graph_drag_begin), app);
+        g_signal_connect(g_drag, "drag-update", G_CALLBACK(on_graph_drag_update), app);
+        gtk_widget_add_controller(GTK_WIDGET(app->graph_area), GTK_EVENT_CONTROLLER(g_drag));
+
+        GtkEventController *g_scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
+        g_signal_connect(g_scroll, "scroll", G_CALLBACK(on_graph_scroll), app);
+        gtk_widget_add_controller(GTK_WIDGET(app->graph_area), g_scroll);
+
         gtk_box_append(GTK_BOX(box), GTK_WIDGET(app->graph_area));
         gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading graph…", &app->graph_output));
         gtk_box_append(GTK_BOX(box), brulion_view_make_list_card(&app->graph_list, "Graph nodes", "Click a node to open its note"));
@@ -2723,12 +3765,57 @@ void brulion_views_retranslate_knowledge(BrulionAppState *app) {
             brulion_gtk_ui_text(loc, "Spatial canvas board preview", "Podgląd tablicy przestrzennej", "Vorschau der räumlichen Leinwand")
         );
     }
+    if (app->canvas_reset_btn != NULL) {
+        const char *lbl = brulion_gtk_ui_text(loc, "Reset view", "Resetuj widok", "Ansicht zurücksetzen");
+        gtk_button_set_label(app->canvas_reset_btn, lbl);
+        brulion_shell_set_a11y(GTK_WIDGET(app->canvas_reset_btn), lbl, lbl);
+    }
+    if (app->canvas_open_note_btn != NULL) {
+        const char *lbl = brulion_gtk_ui_text(loc, "Open note", "Otwórz notatkę", "Notiz öffnen");
+        gtk_button_set_label(app->canvas_open_note_btn, lbl);
+        brulion_shell_set_a11y(GTK_WIDGET(app->canvas_open_note_btn), lbl, lbl);
+    }
+    if (app->canvas_save_btn != NULL) {
+        const char *lbl = brulion_gtk_ui_text(loc, "Save canvas", "Zapisz tablicę", "Canvas speichern");
+        gtk_button_set_label(app->canvas_save_btn, lbl);
+        brulion_shell_set_a11y(GTK_WIDGET(app->canvas_save_btn), lbl, lbl);
+    }
+    if (app->canvas_add_node_btn != NULL) {
+        const char *lbl = brulion_gtk_ui_text(loc, "Add node", "Dodaj węzeł", "Knoten hinzufügen");
+        gtk_button_set_label(app->canvas_add_node_btn, lbl);
+        brulion_shell_set_a11y(GTK_WIDGET(app->canvas_add_node_btn), lbl, lbl);
+    }
+    if (app->canvas_delete_node_btn != NULL) {
+        const char *lbl = brulion_gtk_ui_text(loc, "Delete node", "Usuń węzeł", "Knoten löschen");
+        gtk_button_set_label(app->canvas_delete_node_btn, lbl);
+        brulion_shell_set_a11y(GTK_WIDGET(app->canvas_delete_node_btn), lbl, lbl);
+    }
+    if (app->canvas_add_edge_btn != NULL) {
+        const char *lbl = brulion_gtk_ui_text(loc, "Add edge", "Dodaj krawędź", "Kante hinzufügen");
+        gtk_button_set_label(app->canvas_add_edge_btn, lbl);
+        brulion_shell_set_a11y(GTK_WIDGET(app->canvas_add_edge_btn), lbl, lbl);
+    }
+    if (app->canvas_delete_edge_btn != NULL) {
+        const char *lbl = brulion_gtk_ui_text(loc, "Remove edge", "Usuń krawędź", "Kante entfernen");
+        gtk_button_set_label(app->canvas_delete_edge_btn, lbl);
+        brulion_shell_set_a11y(GTK_WIDGET(app->canvas_delete_edge_btn), lbl, lbl);
+    }
     if (app->graph_area != NULL) {
         brulion_shell_set_a11y(
             GTK_WIDGET(app->graph_area),
             brulion_gtk_ui_text(loc, "Link graph canvas", "Graf powiązań", "Verknüpfungsgraph"),
             brulion_gtk_ui_text(loc, "Knowledge graph of note links", "Graf powiązań między notatkami", "Wissensgraph der Notizverknüpfungen")
         );
+    }
+    if (app->graph_reset_btn != NULL) {
+        const char *lbl = brulion_gtk_ui_text(loc, "Reset view", "Resetuj widok", "Ansicht zurücksetzen");
+        gtk_button_set_label(app->graph_reset_btn, lbl);
+        brulion_shell_set_a11y(GTK_WIDGET(app->graph_reset_btn), lbl, lbl);
+    }
+    if (app->graph_open_note_btn != NULL) {
+        const char *lbl = brulion_gtk_ui_text(loc, "Open note", "Otwórz notatkę", "Notiz öffnen");
+        gtk_button_set_label(app->graph_open_note_btn, lbl);
+        brulion_shell_set_a11y(GTK_WIDGET(app->graph_open_note_btn), lbl, lbl);
     }
     if (app->bases_filter_entry != NULL) {
         brulion_shell_set_a11y(

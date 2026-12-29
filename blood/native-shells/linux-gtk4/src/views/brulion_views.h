@@ -77,6 +77,66 @@ void brulion_views_clear_outliner_state(BrulionAppState *app);
 void brulion_views_refresh_outliner(BrulionAppState *app);
 void brulion_views_set_editor_outliner_mode(BrulionAppState *app, bool outliner_mode);
 
+/* Wave 3 helpers: Interactive Canvas/Graph, Extension ViewTree, Code Diff/PTY, Excalidraw DrawingBoard */
+void brulion_canvas_pan_by(BrulionAppState *app, double dx, double dy);
+void brulion_canvas_zoom_by(BrulionAppState *app, double delta);
+void brulion_canvas_reset_view(BrulionAppState *app);
+const BrulionCanvasNodeItem *brulion_canvas_hit_test_select(BrulionAppState *app, double screen_x, double screen_y);
+bool brulion_canvas_activate_selected(BrulionAppState *app);
+bool brulion_canvas_add_node(
+    BrulionAppState *app,
+    const char *kind,
+    const char *label,
+    const char *file_or_url,
+    double x,
+    double y,
+    double width,
+    double height
+);
+bool brulion_canvas_move_selected(BrulionAppState *app, double dx, double dy);
+bool brulion_canvas_update_selected_label(BrulionAppState *app, const char *new_label);
+bool brulion_canvas_delete_selected(BrulionAppState *app);
+bool brulion_canvas_add_edge(BrulionAppState *app, const char *from_id, const char *to_id, const char *label);
+bool brulion_canvas_delete_edge(BrulionAppState *app, const char *edge_id);
+bool brulion_canvas_save_active(BrulionAppState *app, bool force_overwrite);
+
+void brulion_graph_pan_by(BrulionAppState *app, double dx, double dy);
+void brulion_graph_zoom_by(BrulionAppState *app, double delta);
+void brulion_graph_reset_view(BrulionAppState *app);
+const BrulionGraphNode *brulion_graph_hit_test_select(BrulionAppState *app, double screen_x, double screen_y);
+bool brulion_graph_activate_selected(BrulionAppState *app);
+
+bool brulion_ext_render_view(BrulionAppState *app, const char *ext_id, const char *view_id);
+bool brulion_ext_apply_viewtree_json(
+    BrulionAppState *app,
+    const char *ext_id,
+    const char *view_id,
+    const char *json
+);
+bool brulion_ext_run_command(
+    BrulionAppState *app,
+    const char *ext_id,
+    const char *command_id,
+    const char *args
+);
+
+bool brulion_code_load_diff_from_host(BrulionAppState *app, const char *repo_path, bool staged);
+bool brulion_code_load_diff_text(BrulionAppState *app, const char *unified_diff_or_json);
+bool brulion_code_select_diff_file(BrulionAppState *app, size_t file_idx);
+bool brulion_code_pty_open(BrulionAppState *app, int cols, int rows, const char *cwd);
+bool brulion_code_pty_write(BrulionAppState *app, const char *data);
+bool brulion_code_pty_read(BrulionAppState *app, uint32_t timeout_ms);
+bool brulion_code_pty_resize(BrulionAppState *app, int cols, int rows);
+bool brulion_code_pty_close(BrulionAppState *app);
+void brulion_views_clear_code_ext_caches(BrulionAppState *app);
+
+void brulion_views_draw_set_tool(BrulionAppState *app, BrulionDrawTool tool);
+bool brulion_views_draw_save_file(BrulionAppState *app, const char *rel_path);
+bool brulion_views_draw_load_file(BrulionAppState *app, const char *rel_path);
+bool brulion_views_draw_export_excalidraw_file(BrulionAppState *app, const char *rel_path);
+bool brulion_views_draw_import_excalidraw_file(BrulionAppState *app, const char *rel_path);
+void brulion_views_clear_draw_caches(BrulionAppState *app);
+
 /* Minimal leak-free C11 JSON DOM parser for structured Blood RPC responses */
 typedef enum BrulionJsonKind {
     BRULION_JSON_NULL = 0,

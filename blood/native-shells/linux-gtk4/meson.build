@@ -59,6 +59,7 @@ if gtk4_dep.found() and adw_dep.found()
 
   shell_sources = [
     'src/brulion_gtk_shell.c',
+    'src/views/brulion_wave3_models.c',
     'src/views/views_notes.c',
     'src/views/views_knowledge.c',
     'src/views/views_code_ext.c',
@@ -184,6 +185,26 @@ if gtk4_dep.found() and adw_dep.found()
   test(
     'gtk4_wave2_outliner_e2e',
     wave2_e2e_exe,
+    env: {
+      'G_DEBUG': 'fatal-criticals',
+      'GTK_A11Y': 'test',
+      'BRULION_GTK4_CSS_DIR': meson.current_source_dir() / 'src',
+    },
+    timeout: 90,
+  )
+
+  wave3_e2e_exe = executable(
+    'test_gtk4_wave3_e2e',
+    sources: ['tests/test_gtk4_wave3_e2e.c'],
+    include_directories: include_directories('src', 'src/views'),
+    link_with: [shell_lib, controller_lib, outliner_lib],
+    dependencies: [gtk4_dep, adw_dep, brulion_blood_dep, math_dep, dl_dep],
+    override_options: ['warning_level=2'],
+  )
+
+  test(
+    'gtk4_wave3_e2e',
+    wave3_e2e_exe,
     env: {
       'G_DEBUG': 'fatal-criticals',
       'GTK_A11Y': 'test',
