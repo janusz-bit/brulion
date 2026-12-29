@@ -53,8 +53,7 @@ jobs:
 
       - uses: DeterminateSystems/nix-installer-action@v23
 
-      - name: Free disk space and install CI tools in parallel
-        parallel:
+      - parallel:
           - name: Free runner disk space
             working-directory: .
             run: |
@@ -95,13 +94,13 @@ jobs:
         id: lock
         run: cargo metadata --format-version 1 --locked > /dev/null
 
-      - name: rustfmt and clippy
-        if: ${{ !cancelled() }}
-        parallel:
+      - parallel:
           - name: rustfmt
+            if: ${{ !cancelled() }}
             run: cargo fmt --all --check
 
           - name: clippy
+            if: ${{ !cancelled() }}
             # --keep-going: every crate that compiles is linted, so one run reports every crate's
             # findings instead of stopping at the first crate that fails.
             run: cargo clippy --workspace --all-targets --keep-going -- -D warnings

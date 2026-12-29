@@ -567,6 +567,40 @@ with tempfile.TemporaryDirectory() as tmpdir:
         str(probs),
     )
 
+    # 23b. Parallel step groups: cargo-deny install inside `parallel:` is recognised per sub-step.
+    repo = make_good_repo(tmp / "parallel-install")
+    write_file(
+        repo / ".github/workflows/rust.yml",
+        """name: Rust
+on:
+  push:
+    paths:
+      - rust/**
+jobs:
+  rust:
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - parallel:
+          - name: Free space
+            working-directory: .
+            run: echo free
+          - name: Install cargo-deny and mold
+            working-directory: .
+            run: |
+              nix build --no-link --print-out-paths --inputs-from . \\
+                nixpkgs#cargo-deny nixpkgs#mold-unwrapped
+          - name: Rust
+            working-directory: .
+            run: scripts/rust-setup.sh
+      - name: Check
+        run: cargo deny --config deny.toml --workspace check advisories licenses bans sources
+""",
+    )
+    probs = checker.check_repo(repo, qt_shim_allowlist=EMPTY_QT_SHIM_ALLOWLIST)
+    expect("cargo-deny installed inside a parallel: step passes", probs == [], str(probs))
+
 # 24. Real repository check via CLI subprocess (exercises full QT_SHIM_ALLOWLIST).
 proc = subprocess.run([sys.executable, str(SCRIPT), str(ROOT)], capture_output=True, text=True)
 expect("real repository passes scripts/rust-bridge-check.py", proc.returncode == 0, proc.stdout.strip() or proc.stderr.strip())
