@@ -330,3 +330,8 @@ third-party accounts. Delete an entry once verified by hand.
 * **Scrollbars under overlays on Wayland** — a real Linux desktop with GPU compositing: scroll a long
   page and open a block menu, a link menu and an image over the scrollbar; no scrollbar is drawn
   over them. Checked so far only on Xvfb with software rendering (PR #1030).
+* **Linux / NixOS Wayland high-refresh monitor (120–360 Hz)** (PR #1196) — launch Brulion on a
+  physical 120–360 Hz KDE Plasma Wayland display (`DP-1` `2560×1440@360 Hz`) and compare smooth
+  scrolling, CSS transitions, and `requestAnimationFrame` cadence with default settings vs
+  `BRULION_WEBKIT_CAP_60FPS=1` (confirming idle CPU/wakeups stay near zero and
+  `prefers-reduced-motion` is respected).
