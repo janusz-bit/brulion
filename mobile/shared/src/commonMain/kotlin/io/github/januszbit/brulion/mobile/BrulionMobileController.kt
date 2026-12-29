@@ -177,7 +177,7 @@ class BrulionMobileController(
 
     fun setLocale(locale: MobileLocale) {
         if (state.locale == locale) return
-        engine.uiAction("{\"action\":\"set_locale\",\"locale\":\"${locale.code}\"}")
+        engine.uiAction(BrulionJson.objectOf("action" to "set_locale", "locale" to locale.code))
         val pluralSample = BrulionMobileI18n.translateWithBridge(
             engine = engine,
             locale = locale,
@@ -208,7 +208,7 @@ class BrulionMobileController(
         if (state.destination != dest) {
             backStack.addLast(state.destination)
         }
-        engine.uiAction("{\"action\":\"navigate\",\"destination\":\"${dest.id}\"}")
+        engine.uiAction(BrulionJson.objectOf("action" to "navigate", "destination" to dest.id))
         val tab = if (dest == MobileDestination.Journal) MobileInspectorTab.Day else MobileInspectorTab.Outline
         state = state.copy(
             destination = dest,
@@ -287,7 +287,7 @@ class BrulionMobileController(
         val surface = if (nextDark) "nocny2" else "papier2"
         engine.callRpc(
             "theme.setAppearance",
-            "{\"darkMode\":$nextDark,\"theme\":\"$surface\",\"accent\":\"coral\"}",
+            BrulionJson.objectOf("darkMode" to nextDark, "theme" to surface, "accent" to "coral"),
         )
         state = state.copy(
             darkTheme = nextDark,
@@ -641,6 +641,23 @@ class BrulionMobileController(
         state = state.copy(pdfViewerPath = path.trim())
     }
 
+    /** Triggers host-side PDF page rasterization with RFC 8259 JSON-escaped parameters. */
+    fun renderPdfPage(
+        path: String = state.pdfViewerPath,
+        page: Int = 1,
+    ): RpcResponse = runHostCommand(
+        "pdf_render_page",
+        BrulionJson.objectOf("path" to path, "page" to page),
+    )
+
+    /** Triggers host-side remote URL TLS check with RFC 8259 JSON-escaped parameters. */
+    fun checkWebViewerUrl(
+        url: String = state.webViewerUrl,
+    ): RpcResponse = runHostCommand(
+        "webpicture_download",
+        BrulionJson.objectOf("url" to url),
+    )
+
     /** Dispatches a host command honestly, surfacing `host_tls_required` / `host_runtime_required` banners. */
     fun runHostCommand(command: String, paramsJson: String = "{}"): RpcResponse {
         val rep = engine.hostCall(command, paramsJson)
@@ -691,7 +708,7 @@ class BrulionMobileController(
             MobileDestination.Projects -> "projects" to engine.hostCall("code_threads_list", "{}")
             MobileDestination.Extensions -> "extensions" to engine.callRpc("extensions.list", "{}")
             MobileDestination.Extension -> "extension" to engine.callRpc("extensions.list", "{}")
-            MobileDestination.Pdf -> "pdf" to engine.hostCall("pdf_inspect", "{\"path\":\"${escapeJson(state.pdfViewerPath)}\"}")
+            MobileDestination.Pdf -> "pdf" to engine.hostCall("pdf_inspect", BrulionJson.objectOf("path" to state.pdfViewerPath))
             MobileDestination.WebViewer -> "webViewer" to engine.hostCall("blood_engine_status", "{}")
             else -> return
         }
@@ -767,20 +784,20 @@ class BrulionMobileController(
         removePin: Boolean = false,
         hint: String? = null,
     ): RpcResponse {
-        val parts = mutableListOf<String>()
+        val fields = mutableListOf<Pair<String, Any?>>()
         if (!newPassphrase.isNullOrEmpty()) {
-            parts.add("\"newPassphrase\":\"${escapeJson(newPassphrase)}\"")
+            fields.add("newPassphrase" to newPassphrase)
         }
         if (!currentPassphrase.isNullOrEmpty()) {
-            parts.add("\"currentPassphrase\":\"${escapeJson(currentPassphrase)}\"")
+            fields.add("currentPassphrase" to currentPassphrase)
         }
         if (removePin) {
-            parts.add("\"removePin\":true")
+            fields.add("removePin" to true)
         }
         if (hint != null) {
-            parts.add("\"hint\":\"${escapeJson(hint)}\"")
+            fields.add("hint" to hint)
         }
-        val payload = "{${parts.joinToString(",")}}"
+        val payload = BrulionJson.objectFrom(fields)
         val rep = engine.callRpc("lock.configure", payload)
         if (!rep.ok) {
             val err = extractJsonStringField(rep.json, "message")
@@ -833,7 +850,7 @@ class BrulionMobileController(
         passphrase: String = state.lockPinInput,
         nowEpochSec: Long = clock.nowEpochSec(),
     ): RpcResponse {
-        val payload = "{\"passphrase\":\"${escapeJson(passphrase)}\"}"
+        val payload = BrulionJson.objectOf("passphrase" to passphrase)
         val rep = engine.callRpc("lock.unlock", payload)
         val unlocked = rep.ok && extractJsonBooleanField(rep.json, "unlocked") == true
         if (unlocked) {
@@ -890,7 +907,7 @@ class BrulionMobileController(
             )
             return null
         }
-        val rep = engine.callRpc("encryption.status", "{\"pageId\":\"${escapeJson(pageId)}\"}")
+        val rep = engine.callRpc("encryption.status", BrulionJson.objectOf("pageId" to pageId))
         if (rep.ok && rep.json.isNotBlank()) {
             val isEnc = extractJsonBooleanField(rep.json, "isEncryptedNote")
                 ?: pageId.trim().lowercase().endsWith(".mdenc")
@@ -917,14 +934,14 @@ class BrulionMobileController(
             ?: return RpcResponse(ok = false, json = "", error = BrulionMobileI18n.t(state.locale, "e2ee.no_active_note")).also {
                 state = state.copy(encryptionError = it.error)
             }
-        val parts = mutableListOf(
-            "\"pageId\":\"${escapeJson(current.path)}\"",
-            "\"password\":\"${escapeJson(password)}\"",
+        val fields = mutableListOf<Pair<String, Any?>>(
+            "pageId" to current.path,
+            "password" to password,
         )
         if (hint.isNotBlank()) {
-            parts.add("\"hint\":\"${escapeJson(hint)}\"")
+            fields.add("hint" to hint)
         }
-        val rep = engine.callRpc("encryption.encryptNote", "{${parts.joinToString(",")}}")
+        val rep = engine.callRpc("encryption.encryptNote", BrulionJson.objectFrom(fields))
         val okField = extractJsonBooleanField(rep.json, "ok") ?: false
         val encPageId = extractJsonStringField(rep.json, "pageId").orEmpty()
         if (!rep.ok || !okField || !encPageId.endsWith(".mdenc")) {
@@ -958,7 +975,7 @@ class BrulionMobileController(
 
     /** Evicts decrypted note key/content from Rust keyring (`encryption.lockNote`). */
     fun lockActiveNote(pageId: String? = state.activePage?.path): RpcResponse {
-        val payload = if (pageId.isNullOrBlank()) "{}" else "{\"pageId\":\"${escapeJson(pageId)}\"}"
+        val payload = if (pageId.isNullOrBlank()) "{}" else BrulionJson.objectOf("pageId" to pageId)
         val rep = engine.callRpc("encryption.lockNote", payload)
         val okField = extractJsonBooleanField(rep.json, "ok") ?: false
         val keyringCount = extractJsonLongField(rep.json, "keyringCount")?.toInt() ?: 0
@@ -1006,7 +1023,7 @@ class BrulionMobileController(
                 state = state.copy(encryptionError = it.error)
             }
         }
-        val payload = "{\"pageId\":\"${escapeJson(pageId)}\",\"password\":\"${escapeJson(password)}\"}"
+        val payload = BrulionJson.objectOf("pageId" to pageId, "password" to password)
         val rep = engine.callRpc("encryption.unlockNote", payload)
         val okField = extractJsonBooleanField(rep.json, "ok") ?: false
         val keyringCount = extractJsonLongField(rep.json, "keyringCount")?.toInt() ?: state.encryptionKeyringCount
@@ -1082,15 +1099,25 @@ class BrulionMobileController(
 
     /** Reconciles reminders in Blood and returns next due item (redacted when `appLocked == true`). */
     fun reconcileSampleReminders(nowEpochSec: Long = clock.nowEpochSec()): ReconciledReminderView? {
-        val itemsJson = "[{\"id\":\"rem-1\",\"source\":\"vault\",\"title\":\"Spotkanie w Łodzi\",\"body\":\"Przejrzeć szyfrowaną notatkę\",\"due_epoch_sec\":${nowEpochSec - 60L},\"snoozed_until_sec\":0,\"dismissed\":false,\"redacted\":false}]"
-        engine.uiAction("{\"action\":\"reminders_reconcile\",\"items_json\":\"${escapeJson(itemsJson)}\"}")
+        val itemJson = BrulionJson.objectOf(
+            "id" to "rem-1",
+            "source" to "vault",
+            "title" to "Spotkanie w Łodzi",
+            "body" to "Przejrzeć szyfrowaną notatkę",
+            "due_epoch_sec" to (nowEpochSec - 60L),
+            "snoozed_until_sec" to 0,
+            "dismissed" to false,
+            "redacted" to false,
+        )
+        val itemsJson = "[$itemJson]"
+        engine.uiAction(BrulionJson.objectOf("action" to "reminders_reconcile", "items_json" to itemsJson))
         val nextRem = queryNextDueReminder(nowEpochSec)
         state = state.copy(nextDueReminder = nextRem)
         return nextRem
     }
 
     private fun queryNextDueReminder(nowEpochSec: Long): ReconciledReminderView? {
-        val rep = engine.uiAction("{\"action\":\"reminders_next_due\",\"now_epoch_sec\":$nowEpochSec}")
+        val rep = engine.uiAction(BrulionJson.objectOf("action" to "reminders_next_due", "now_epoch_sec" to nowEpochSec))
         if (!rep.ok || rep.json.isBlank()) return null
         val resultJson = extractJsonStringField(rep.json, "result_json") ?: return null
         if (resultJson == "null" || resultJson.isBlank()) return null
@@ -1191,7 +1218,7 @@ class BrulionMobileController(
         val background = if (darkTheme) "#141417" else "#fcfcff"
         val out = StringBuilder(256 + strokes.size * 128)
         out.append("{\"path\":\"")
-        out.append(escapeJson(path))
+        out.append(BrulionJson.escape(path))
         out.append("\",\"doc\":{\"version\":1,\"background\":\"")
         out.append(background)
         out.append("\",\"elements\":[")
@@ -1323,7 +1350,7 @@ class BrulionMobileController(
     }
 
     fun runScanRuntimeCheck() {
-        val rep = runHostCommand("docscan_detect_corners", "{\"source\":\"gallery\"}")
+        val rep = runHostCommand("docscan_detect_corners", BrulionJson.objectOf("source" to "gallery"))
         state = state.copy(
             scanStatusMessage = if (rep.ok) rep.json else BrulionMobileI18n.t(state.locale, "host.runtime_required"),
         )
@@ -1357,7 +1384,7 @@ class BrulionMobileController(
     fun logDiagnosticEvent(level: String, source: String, message: String) {
         engine.hostCall(
             "diag_log_event",
-            "{\"level\":\"${escapeJson(level)}\",\"source\":\"${escapeJson(source)}\",\"message\":\"${escapeJson(message)}\"}",
+            BrulionJson.objectOf("level" to level, "source" to source, "message" to message),
         )
         refreshLogs()
     }
@@ -1375,7 +1402,11 @@ class BrulionMobileController(
         val prompt = (promptOverride ?: state.agentPromptInput).trim()
         if (prompt.isEmpty()) return RpcResponse(ok = false, json = "", error = "Prompt must not be empty")
         val rep = engine.uiAction(
-            "{\"action\":\"agent_stream_start\",\"thread_id\":\"${escapeJson(state.agentThreadId)}\",\"prompt\":\"${escapeJson(prompt)}\"}",
+            BrulionJson.objectOf(
+                "action" to "agent_stream_start",
+                "thread_id" to state.agentThreadId,
+                "prompt" to prompt,
+            ),
         )
         state = state.copy(
             agentPromptInput = if (promptOverride == null) "" else state.agentPromptInput,
@@ -1386,7 +1417,11 @@ class BrulionMobileController(
 
     fun finishAgentTurn(error: String = ""): RpcResponse {
         val rep = engine.uiAction(
-            "{\"action\":\"agent_stream_finish\",\"thread_id\":\"${escapeJson(state.agentThreadId)}\",\"error\":\"${escapeJson(error)}\"}",
+            BrulionJson.objectOf(
+                "action" to "agent_stream_finish",
+                "thread_id" to state.agentThreadId,
+                "error" to error,
+            ),
         )
         state = state.copy(agentThreadSnapshotJson = rep.json)
         return rep
@@ -1394,13 +1429,18 @@ class BrulionMobileController(
 
     fun syncWindowHold(windowId: String, reason: String, dirtyPath: String) {
         engine.uiAction(
-            "{\"action\":\"window_hold\",\"window_id\":\"${escapeJson(windowId)}\",\"reason\":\"${escapeJson(reason)}\",\"dirty_path\":\"${escapeJson(dirtyPath)}\"}",
+            BrulionJson.objectOf(
+                "action" to "window_hold",
+                "window_id" to windowId,
+                "reason" to reason,
+                "dirty_path" to dirtyPath,
+            ),
         )
         refreshWindowHoldCount()
     }
 
     fun releaseWindowHold(windowId: String) {
-        engine.uiAction("{\"action\":\"window_release\",\"window_id\":\"${escapeJson(windowId)}\"}")
+        engine.uiAction(BrulionJson.objectOf("action" to "window_release", "window_id" to windowId))
         refreshWindowHoldCount()
     }
 
@@ -1408,19 +1448,6 @@ class BrulionMobileController(
         val snap = engine.uiState()
         val count = extractJsonLongField(snap, "window_hold_count")?.toInt() ?: 0
         state = state.copy(windowHoldCount = count)
-    }
-
-    private fun escapeJson(raw: String): String = buildString(raw.length + 8) {
-        for (ch in raw) {
-            when (ch) {
-                '\\' -> append("\\\\")
-                '"' -> append("\\\"")
-                '\n' -> append("\\n")
-                '\r' -> append("\\r")
-                '\t' -> append("\\t")
-                else -> append(ch)
-            }
-        }
     }
 
     private fun extractJsonStringField(json: String, field: String): String? {
@@ -1436,13 +1463,50 @@ class BrulionMobileController(
             val c = json[i]
             if (c == '\\' && i + 1 < json.length) {
                 when (val next = json[i + 1]) {
-                    '"', '\\', '/' -> sb.append(next)
-                    'n' -> sb.append('\n')
-                    'r' -> sb.append('\r')
-                    't' -> sb.append('\t')
-                    else -> sb.append(next)
+                    '"', '\\', '/' -> {
+                        sb.append(next)
+                        i += 2
+                    }
+                    'b' -> {
+                        sb.append('\b')
+                        i += 2
+                    }
+                    'f' -> {
+                        sb.append('\u000C')
+                        i += 2
+                    }
+                    'n' -> {
+                        sb.append('\n')
+                        i += 2
+                    }
+                    'r' -> {
+                        sb.append('\r')
+                        i += 2
+                    }
+                    't' -> {
+                        sb.append('\t')
+                        i += 2
+                    }
+                    'u' -> {
+                        if (i + 5 < json.length) {
+                            val code = json.substring(i + 2, i + 6).toIntOrNull(16)
+                            if (code != null) {
+                                sb.append(code.toChar())
+                                i += 6
+                            } else {
+                                sb.append(next)
+                                i += 2
+                            }
+                        } else {
+                            sb.append(next)
+                            i += 2
+                        }
+                    }
+                    else -> {
+                        sb.append(next)
+                        i += 2
+                    }
                 }
-                i += 2
             } else if (c == '"') {
                 return sb.toString()
             } else {

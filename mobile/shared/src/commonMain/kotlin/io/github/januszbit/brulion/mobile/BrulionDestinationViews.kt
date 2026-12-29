@@ -146,12 +146,7 @@ internal fun CanonicalDomainDestinationView(
                         title = "Page rasterizer",
                         description = "High-DPI PDF page rasterization uses host_runtime_required on Android PDFium/PdfRenderer.",
                         actionLabel = "Test pdf_render_page",
-                        onAction = {
-                            controller.runHostCommand(
-                                "pdf_render_page",
-                                "{\"path\":\"${state.pdfViewerPath}\",\"page\":1}",
-                            )
-                        },
+                        onAction = { controller.renderPdfPage() },
                     )
                 }
             }
@@ -162,7 +157,7 @@ internal fun CanonicalDomainDestinationView(
                         value = state.webViewerUrl,
                         onValueChange = controller::updateWebViewerUrl,
                         buttonLabel = "Check TLS",
-                        onSubmit = { controller.runHostCommand("webpicture_download", "{\"url\":\"${state.webViewerUrl}\"}") },
+                        onSubmit = { controller.checkWebViewerUrl() },
                     )
                 }
             }
