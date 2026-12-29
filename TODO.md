@@ -72,12 +72,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** the encrypted page is the page of that name: links open it, creating it answers that it exists, nothing plain is written beside it.
   - **Test plan:** Rust over `MemFs`: each caller with an encrypted page of the name, in another case of the letters, in NFD and with the older ending `.encrypted`; `tests/desktop`: a link to an encrypted page clicked, the folder read from the disk.
 
-- [ ] **P1: scanner — pages not saved yet are lost when Android ends the app** *(proposed by PR #1079, 2026-12-25)*
-  - **Scope:** `work` state in `web/src/views/m10a/scan/ScanView.tsx:118` (and Android camera/process persistence if needed).
-  - **Problem:** confirmed in `web/src/views/m10a/scan/ScanView.tsx:118` (`const [work, showWork] = useState<ScanWork>(NO_WORK);`): all unsaved scan pages live solely in component state. When Android terminates Brulion in the background while the camera app is in front, every page of the in-progress scan is lost.
-  - **Acceptance criteria:** after an Android process restart during scanning, the scanner restores the unsaved pages (or explicitly informs the user if they are gone).
-  - **Test plan:** `tests/android`: capture/import two pages, `am kill` in the background, relaunch and verify the unsaved pages are restored (or reported cleanly).
-
 - [ ] **P1: Windows — now and then the app ends by itself within seconds of its start** *(seen in CI on three branches, 2026-12-25)*
   - **Scope:** what runs in `src-tauri/src/` around the first `app.bootstrap` on Windows (`lib.rs`, `notebook_windows.rs`, `tray.rs`, `webview_privacy.rs`, the window's first frame), `.github/workflows/desktop-e2e.yml`; the cause is not known.
   - **Problem:** the desktop tests on Windows lost the app right after a start in jobs 159732493120 (#1067), 160030726272 (#1068), 160036483931 (#1064) and 160180070147 (#1086, which changes texts only), in four different test files; the branches share nothing there. Three times the exit code is known: twice 3221225477 (0xC0000005, an access violation), 1.4 and 1.7 s after the start, and once 3221226356 (0xC0000374, a corrupted heap), 1 s after it, each time just after "first app.bootstrap answered". None of the 202 complete Windows jobs from 2026-12-21 to 2026-12-24 00:52 UTC has it, three of the about sixty since then do; in between `src-tauri` changed on `main` only with #1057 (`7299c67ff`: `notebook_windows.rs`, `tray.rs`, `commands.rs`, `lib.rs`), which v0.54.0 has. That is a pointer, not a proof; the runner image is the same (windows-2022, 20261213.394). Each job starts the app over a hundred times, so it is rare, and nobody has reproduced it at will.
@@ -613,18 +607,6 @@ Requested and chosen by the owner on 2026-12-27 (`docs/DECISIONS.md`, `docs/NATI
 #### Native Blood UI Live QA (`v0.58.0`, `3d943e61a`, 2026-12-28 — Linux GTK4 & Android Compose)
 
 Reproduced live against the published `v0.58.0` release artifacts (`brulion-native-0.58.0-linux-x86_64.{tar.gz,deb}`, `brulion-native-0.58.0-android-arm64-v8a.apk`) and live `openDisk` JVM/JNI runs (`libbrulion_mobile_jni.so` + shipped `libbrulion_blood.so` + `libbrulion_platform_ffi.so`). Line numbers are those of `3d943e61a`.
-
-- [ ] **P2: Linux GTK4 — `Scan & QR` (`ScanView`) expands wider than 1280 px on `Encode QR`, pushing `Close` off-screen**
-  - **Scope:** `blood/native-shells/linux-gtk4/src/views/views_aux.c:222-249,406-426`, `blood/native-shells/linux-gtk4/src/views/views_notes.c:59-72`.
-  - **Problem:** Clicking `Encode QR (qr.encode)` writes the long JSON + SVG response into an unscrolled `GtkLabel` with word-only wrapping, blowing the dialog width past 1280 px and pushing the `Close` button off-screen.
-  - **Acceptance criteria:** `ScanView` renders the QR matrix visually on a `GtkDrawingArea` (or wraps output inside a bounded `GtkScrolledWindow` with `PANGO_WRAP_WORD_CHAR`) while keeping the dialog width within its `660×480` bounds.
-  - **Test plan:** `test_gtk4_gui_e2e` opens `ScanView`, triggers `Encode QR` with `brulion://note/Żółć.md`, and asserts dialog allocated width <= 700 px and `Close` remains visible.
-
-- [ ] **P2: Linux GTK4 — opening the right `Inspector` pane covers the header bar and window close/action buttons**
-  - **Scope:** `blood/native-shells/linux-gtk4/src/brulion_gtk_shell.c:966-967`.
-  - **Problem:** `AdwOverlaySplitView` wraps `content_toolbar` (which includes `AdwHeaderBar`), so opening the Inspector overlays half of `Save` and completely hides `Focus`, `Theme`, `VIM`, and window minimize/maximize/close buttons.
-  - **Acceptance criteria:** `AdwOverlaySplitView` sits inside `AdwToolbarView` below `header_bar` so header controls and window buttons always remain uncovered and clickable.
-  - **Test plan:** `test_gtk4_gui_e2e` toggles Inspector open and asserts `header_bar` bounds do not intersect the inspector sidebar allocation.
 
 - [ ] **P2: Linux GTK4 — switching locale to Polish/German leaves Settings sidebar labels, header controls, and Quit-guard dialog untranslated (and Quit-guard displays raw JSON without `Save & close`)**
   - **Scope:** `blood/native-shells/linux-gtk4/src/views/views_settings.c:178-190,350-369`, `blood/native-shells/linux-gtk4/src/brulion_gtk_shell.c:366-399,615-645`.
