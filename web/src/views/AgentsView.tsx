@@ -37,8 +37,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from 'react';
-import { Badge, BrulionIcon, Button, Chip, Kbd, Menu, Spinner, type MenuItemEntry } from '@/components';
-import { useFocusReturn } from '@/components/overlay/useFocusReturn';
+import { Badge, BrulionIcon, Button, Chip, Kbd, Menu, Modal, Spinner, type MenuItemEntry } from '@/components';
 import { useItemContextMenu } from '@/shell/itemContextMenu';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -84,7 +83,7 @@ import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { InlineMarkdown, type ParsedFileLink } from '@/shell/InlineMarkdown';
 import { resolveProjectFileLink } from '@/shell/markdownLinks';
 import { enterSends } from '@/shell/composerEnter';
-import { hasBlockingOverlay, useOverlay } from '@/shell/overlayStack';
+import { hasBlockingOverlay } from '@/shell/overlayStack';
 import { useSaveMadeFrom } from '@/shell/PropertiesModal';
 import {
   forgetPromptDraft,
@@ -690,46 +689,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     setMobileThreadsOpen(true);
   }, []);
 
-  useAndroidBackHandler(mobileThreadsSheetOpen, BACK_PRIORITY.MODAL, () => {
-    setMobileThreadsOpen(false);
-  });
-  // Esc closes the sheet (only the topmost overlay hears it), background shortcuts stand still and
-  // Tab stays inside, as in a `Modal`.
-  useOverlay(mobileThreadsSheetOpen, {
-    blocking: true,
-    onEscape: () => {
-      setMobileThreadsOpen(false);
-    },
-    onTab: (event) => {
-      const sheet = mobileThreadsSheetRef.current;
-      if (!sheet) return;
-      const focusables = Array.from(
-        sheet.querySelectorAll<HTMLElement>(
-          'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
-      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (!first || !last) {
-        event.preventDefault();
-        sheet.focus();
-        return;
-      }
-      const current = document.activeElement;
-      if (event.shiftKey) {
-        if (current === first || !(current && sheet.contains(current))) {
-          event.preventDefault();
-          last.focus();
-        }
-      } else if (current === last || !(current && sheet.contains(current))) {
-        event.preventDefault();
-        first.focus();
-      }
-    },
-  });
-  // Closing the sheet gives the focus back to the control that opened it (recorded before the
-  // focus moves inside below).
-  useFocusReturn(mobileThreadsSheetOpen, mobileThreadsSheetRef, mobileThreadsTriggerRef.current);
   useEffect(() => {
     if (!mobileThreadsSheetOpen) return;
     const sheet = mobileThreadsSheetRef.current;
@@ -6045,23 +6004,18 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         ) : null}
       </div>
 
-      {compact && mobileThreadsOpen ? (
-        <div
-          className="agents-mobile-threads-scrim"
-          role="presentation"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setMobileThreadsOpen(false);
-          }}
-        >
-          <div
-            ref={mobileThreadsSheetRef}
-            className="agents-mobile-threads-sheet"
-            role="dialog"
-            aria-modal="true"
-            aria-label={t('agentsMobileThreadsTitle')}
-            tabIndex={-1}
-            data-testid="agents-mobile-threads-sheet"
-          >
+      <Modal
+        open={mobileThreadsSheetOpen}
+        onClose={() => setMobileThreadsOpen(false)}
+        bare
+        backdropClassName="agents-mobile-threads-scrim"
+        className="agents-mobile-threads-sheet"
+        ariaLabel={t('agentsMobileThreadsTitle')}
+        testId="agents-mobile-threads-sheet"
+        dialogRef={mobileThreadsSheetRef}
+        returnFocusTo={mobileThreadsTriggerRef.current}
+        initialFocus="none"
+      >
             <div className="mobile-sheet-handle" aria-hidden="true" />
             <div className="agents-mobile-threads-sheet__head">
               <span className="agents-mobile-threads-sheet__title">
@@ -6341,9 +6295,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 </div>
               ) : null}
             </div>
-          </div>
-        </div>
-      ) : null}
+      </Modal>
 
       <AcpAgentsManagerModal
         open={acpManagerOpen}

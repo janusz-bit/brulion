@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Database } from 'lucide-react';
-import { BRULION_ICONS, BrulionIcon, Button, type BrulionIconName } from '@/components';
+import { BRULION_ICONS, BrulionIcon, Button, Modal, type BrulionIconName } from '@/components';
 import type { TranslationKey } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import type { DestinationKind, TreeFolder } from '@/rpc';
@@ -29,15 +29,6 @@ const MOBILE_EXPANSION_DEFAULTS: FolderExpansionDefaults = {
   defaultExpandTopLevelUserFolders: false,
   defaultExpandTemplates: false,
 };
-
-const DRAWER_FOCUSABLE = [
-  'a[href]',
-  'button:not([disabled])',
-  'input:not([disabled]):not([type="hidden"])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])',
-].join(', ');
 
 const SETTINGS_SECTION_LABEL_KEY: Record<SettingsSectionId, TranslationKey> = {
   appearance: 'settingsSectionAppearance',
@@ -118,7 +109,7 @@ export function MobileChrome({ title }: { title: string }) {
   const [pagesExpanded, setPagesExpanded] = useState(true);
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
   const overflowRef = useRef<HTMLDivElement>(null);
-  const drawerRef = useRef<HTMLElement>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
   const inspectorDrawerRef = useRef<HTMLDivElement>(null);
 
   useAndroidBackHandler(overflowOpen, BACK_PRIORITY.POPOVER, () => {
@@ -218,34 +209,6 @@ export function MobileChrome({ title }: { title: string }) {
     }
   }, [overflowOpen]);
 
-  const trapContainerTab = useCallback(
-    (containerRef: { current: HTMLElement | null }) => (event: KeyboardEvent) => {
-      const container = containerRef.current;
-      if (!container) return;
-      const focusables = Array.from(container.querySelectorAll<HTMLElement>(DRAWER_FOCUSABLE)).filter(
-        (el) => el.offsetParent !== null || el === document.activeElement,
-      );
-      if (focusables.length === 0) {
-        event.preventDefault();
-        container.focus();
-        return;
-      }
-      const first = focusables[0]!;
-      const last = focusables[focusables.length - 1]!;
-      const current = document.activeElement as HTMLElement | null;
-      if (event.shiftKey) {
-        if (!current || current === first || !container.contains(current)) {
-          event.preventDefault();
-          last.focus();
-        }
-      } else if (!current || current === last || !container.contains(current)) {
-        event.preventDefault();
-        first.focus();
-      }
-    },
-    [],
-  );
-
   // The drawers live in the store and this chrome only in the phone shell: a window that grows out
   // of it closes them, or they would open by themselves once it is narrow again.
   useEffect(
@@ -256,16 +219,6 @@ export function MobileChrome({ title }: { title: string }) {
     [setMobileDrawerOpen, setMobileInspectorOpen],
   );
 
-  useOverlay(mobileDrawerOpen, {
-    blocking: true,
-    onEscape: () => setMobileDrawerOpen(false),
-    onTab: trapContainerTab(drawerRef),
-  });
-  useOverlay(mobileInspectorOpen, {
-    blocking: true,
-    onEscape: () => setMobileInspectorOpen(false),
-    onTab: trapContainerTab(inspectorDrawerRef),
-  });
   useOverlay(overflowOpen, {
     blocking: false,
     onEscape: () => setOverflowOpen(false),
@@ -792,23 +745,17 @@ export function MobileChrome({ title }: { title: string }) {
         </nav>
       </div>
 
-      {mobileDrawerOpen ? (
-        <div
-          className="mobile-drawer-scrim"
-          role="presentation"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setMobileDrawerOpen(false);
-          }}
-        >
-          <aside
-            ref={drawerRef}
-            className="mobile-drawer"
-            role="dialog"
-            aria-modal="true"
-            tabIndex={-1}
-            aria-label={t('openMenu')}
-            data-testid="mobile-drawer"
-          >
+      <Modal
+        open={mobileDrawerOpen}
+        onClose={() => setMobileDrawerOpen(false)}
+        bare
+        backdropClassName="mobile-drawer-scrim"
+        className="mobile-drawer"
+        ariaLabel={t('openMenu')}
+        testId="mobile-drawer"
+        dialogRef={drawerRef}
+        initialFocus="none"
+      >
             <div className="mobile-drawer__head">
               <button
                 type="button"
@@ -1144,27 +1091,19 @@ export function MobileChrome({ title }: { title: string }) {
                 <span>{t('navSettings')}</span>
               </button>
             </div>
-          </aside>
-        </div>
-      ) : null}
+      </Modal>
 
-      {mobileInspectorOpen ? (
-        <div
-          className="mobile-drawer-scrim mobile-drawer-scrim--right"
-          role="presentation"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setMobileInspectorOpen(false);
-          }}
-        >
-          <div
-            ref={inspectorDrawerRef}
-            className="mobile-inspector-drawer"
-            role="dialog"
-            aria-modal="true"
-            tabIndex={-1}
-            aria-label={t('openInspector')}
-            data-testid="mobile-inspector"
-          >
+      <Modal
+        open={mobileInspectorOpen}
+        onClose={() => setMobileInspectorOpen(false)}
+        bare
+        backdropClassName="mobile-drawer-scrim mobile-drawer-scrim--right"
+        className="mobile-inspector-drawer"
+        ariaLabel={t('openInspector')}
+        testId="mobile-inspector"
+        dialogRef={inspectorDrawerRef}
+        initialFocus="none"
+      >
             <div className="mobile-inspector-drawer__head">
               <span className="mobile-inspector-drawer__title">{t('inspectorTitle')}</span>
               <Button
@@ -1180,9 +1119,7 @@ export function MobileChrome({ title }: { title: string }) {
                 <Inspector />
               </ViewErrorBoundary>
             </div>
-          </div>
-        </div>
-      ) : null}
+      </Modal>
     </>
   );
 }

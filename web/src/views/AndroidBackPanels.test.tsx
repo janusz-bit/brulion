@@ -284,7 +284,7 @@ describe('Android system Back closes in-view panels/popovers in LIFO order befor
 
     // Open mobile Threads drawer, trigger inline rename with Polish diacritics, and cancel via Back
     fireEvent.click(within(agentsView).getByTestId('agents-mobile-threads-btn'));
-    const sheet = await within(agentsView).findByTestId('agents-mobile-threads-sheet');
+    const sheet = await screen.findByTestId('agents-mobile-threads-sheet');
     const firstRenameBtn = within(sheet).getAllByTestId('thread-rename')[0]!;
     fireEvent.click(firstRenameBtn);
     const renameInput = within(sheet).getByTestId('thread-rename-input');
@@ -292,25 +292,25 @@ describe('Android system Back closes in-view panels/popovers in LIFO order befor
 
     // Back cancels inline thread rename (POPOVER) while keeping Threads drawer open
     expect(dispatchAndroidBack()).toBe(true);
-    expect(within(agentsView).queryByTestId('thread-rename-input')).not.toBeInTheDocument();
-    expect(within(agentsView).getByTestId('agents-mobile-threads-sheet')).toBeInTheDocument();
+    expect(screen.queryByTestId('thread-rename-input')).not.toBeInTheDocument();
+    expect(screen.getByTestId('agents-mobile-threads-sheet')).toBeInTheDocument();
 
     // Inline delete confirmation inside Threads drawer also cancels on Back before closing drawer
     const firstDeleteBtn = within(sheet).getAllByTestId('thread-delete')[0]!;
     fireEvent.click(firstDeleteBtn);
     expect(within(sheet).getByTestId('thread-delete-confirm')).toBeInTheDocument();
     expect(dispatchAndroidBack()).toBe(true);
-    expect(within(agentsView).queryByTestId('thread-delete-confirm')).not.toBeInTheDocument();
-    expect(within(agentsView).getByTestId('agents-mobile-threads-sheet')).toBeInTheDocument();
+    expect(screen.queryByTestId('thread-delete-confirm')).not.toBeInTheDocument();
+    expect(screen.getByTestId('agents-mobile-threads-sheet')).toBeInTheDocument();
 
     // Next Back closes mobile Threads drawer (MODAL) without leaving AgentsView
     expect(dispatchAndroidBack()).toBe(true);
-    expect(within(agentsView).queryByTestId('agents-mobile-threads-sheet')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('agents-mobile-threads-sheet')).not.toBeInTheDocument();
     expect(screen.getByTestId('agents-view')).toBeInTheDocument();
 
     // Reopen Threads drawer and jump to Secret Drop / Share & Devices panel ('security' tab)
     fireEvent.click(within(agentsView).getByTestId('agents-mobile-threads-btn'));
-    const sheet2 = await within(agentsView).findByTestId('agents-mobile-threads-sheet');
+    const sheet2 = await screen.findByTestId('agents-mobile-threads-sheet');
     fireEvent.click(within(sheet2).getByTestId('agents-mobile-tab-security'));
     expect(within(agentsView).getByTestId('acp-secret-devices-panel')).toBeInTheDocument();
 

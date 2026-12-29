@@ -57,7 +57,9 @@ import { Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { DatesParseResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import type { AutocompleteOption, AutocompleteTrigger, SlashSubPicker } from './EditorAutocomplete';
+import { useOverlay } from './overlayStack';
 import { recordQaMenu } from './qaCoverage';
 import { pointerMoved } from './pointerMoved';
 import { useViewport } from './useViewport';
@@ -267,6 +269,19 @@ export function SlashMenu({
   const closeActiveSubPicker = onCloseSubPicker ?? onCloseDatePicker;
   const insertEmbed = onInsertEmbedMarkdown ?? onInsertDateToken;
 
+  useAndroidBackHandler(activeSubPicker !== null, BACK_PRIORITY.POPOVER, () => {
+    closeActiveSubPicker();
+    return true;
+  });
+
+  useOverlay(activeSubPicker !== null, {
+    blocking: false,
+    onEscape: () => {
+      closeActiveSubPicker();
+      return true;
+    },
+  });
+
   // Date picker state
   const [phrase, setPhrase] = useState('');
   const [parsed, setParsed] = useState<DatesParseResult | null>(null);
@@ -407,7 +422,7 @@ export function SlashMenu({
       <div
         ref={popupRef}
         className="editor-autocomplete slash-date-picker"
-        role="dialog"
+        role="region"
         aria-label={t('slashDatePickerTitle')}
         data-testid="slash-date-picker"
         data-placement={placement}
@@ -560,7 +575,7 @@ export function SlashMenu({
       <div
         ref={popupRef}
         className="editor-autocomplete slash-date-picker slash-embed-picker"
-        role="dialog"
+        role="region"
         aria-label={t('slashXEmbedPickerTitle')}
         data-testid="slash-x-picker"
         data-placement={placement}
@@ -693,7 +708,7 @@ export function SlashMenu({
       <div
         ref={popupRef}
         className="editor-autocomplete slash-date-picker slash-embed-picker"
-        role="dialog"
+        role="region"
         aria-label={t('slashYouTubePickerTitle')}
         data-testid="slash-youtube-picker"
         data-placement={placement}

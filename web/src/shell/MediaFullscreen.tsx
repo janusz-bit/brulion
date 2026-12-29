@@ -12,10 +12,9 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Kbd } from '@/components';
+import { Button, Kbd, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { speechTranscribeFile } from '@/rpc';
-import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { useAppStore } from '@/store/appStore';
 import { canPlayEmbeddedMedia } from './MediaEmbedTiles';
 import { formatMediaTime } from './MediaNowPlaying';
@@ -72,10 +71,6 @@ export function MediaFullscreen() {
     const curMs = currentTime * 1000;
     const nextStart = segments[idx + 1]?.startMs ?? Number.POSITIVE_INFINITY;
     return curMs >= seg.startMs && curMs < Math.max(seg.endMs, nextStart);
-  });
-
-  useAndroidBackHandler(open, BACK_PRIORITY.MODAL, () => {
-    setFullscreenOpen(false);
   });
 
   const resetIdle = useCallback(() => {
@@ -230,14 +225,6 @@ export function MediaFullscreen() {
           e.preventDefault();
           seekTo(duration);
           break;
-        case 'Escape':
-          e.preventDefault();
-          if (typeof document !== 'undefined' && document.fullscreenElement) {
-            void document.exitFullscreen?.().catch(() => {});
-          } else {
-            setFullscreenOpen(false);
-          }
-          break;
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -280,16 +267,34 @@ export function MediaFullscreen() {
   };
 
   return (
-    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the handler only keeps the click from reaching the editor line or card under it; it is not an action
-    <div
-      ref={containerRef}
+    <Modal
+      open={open}
+      onClose={() => setFullscreenOpen(false)}
+      onEscape={() => {
+        if (useAppStore.getState().lockStatus.locked || useUnsavedSources.getState().asked) {
+          return true;
+        }
+        if (typeof document !== 'undefined' && document.fullscreenElement) {
+          void document.exitFullscreen?.().catch(() => {});
+          return true;
+        }
+        return false;
+      }}
+      onBack={() => {
+        setFullscreenOpen(false);
+        return true;
+      }}
+      dismissOnBackdrop={false}
+      bare
       className="media-fs"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('mediaFsAria')}
-      data-testid="media-fs"
-      data-idle={idle ? 'true' : 'false'}
-      data-transcript={transcriptOpen ? 'open' : 'closed'}
+      ariaLabel={t('mediaFsAria')}
+      testId="media-fs"
+      dialogRef={containerRef}
+      dialogData={{
+        'data-idle': idle ? 'true' : 'false',
+        'data-transcript': transcriptOpen ? 'open' : 'closed',
+      }}
+      initialFocus="none"
       onMouseMove={resetIdle}
     >
       <div className="sp-sr" role="status" aria-live="polite">
@@ -552,6 +557,6 @@ export function MediaFullscreen() {
           </ol>
         )}
       </aside>
-    </div>
+    </Modal>
   );
 }

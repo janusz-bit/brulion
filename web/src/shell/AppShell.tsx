@@ -1,6 +1,6 @@
 import { ArrowLeft, BookOpen, Minimize2, PanelRight } from 'lucide-react';
 import { Suspense, useEffect, useState, type ReactNode } from 'react';
-import { Button, Spinner, ToastStack } from '@/components';
+import { Button, Modal, Spinner, ToastStack } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   ipcReportUiState,
@@ -19,7 +19,7 @@ import {
   isDestinationEnabled,
   luauExtensionsKey,
 } from '@/shell/destinations';
-import { hasBlockingOverlay, useOverlay } from '@/shell/overlayStack';
+import { hasBlockingOverlay } from '@/shell/overlayStack';
 import { useAppStore } from '@/store/appStore';
 import { applyStoredTypographyPreferences } from './ObsidianSettingsPanels';
 import { BasesView } from '@/views/BasesView';
@@ -955,11 +955,6 @@ export function AppShell() {
   const agentsSidebarFolded = isDesktop && !focusMode && isAgentsDestination && !sidebarOpen;
   const showTabletInspectorSheet = showTabletInspectorToggle && tabletInspectorOpen;
 
-  useOverlay(showTabletInspectorSheet, {
-    blocking: true,
-    onEscape: () => setTabletInspectorOpen(false),
-  });
-
   useEffect(() => {
     if (!ready || error || introOpen || startScreenOpen) return;
     if (!isMobileChrome && !focusMode && !hideTabletRail) recordQaSurface('desktop-rail');
@@ -1388,21 +1383,15 @@ export function AppShell() {
             <PanelRight size={17} aria-hidden="true" />
           </button>
         ) : null}
-        {showTabletInspectorSheet ? (
-          <div
-            className="mobile-drawer-scrim mobile-drawer-scrim--right"
-            role="presentation"
-            onMouseDown={(e) => {
-              if (e.target === e.currentTarget) setTabletInspectorOpen(false);
-            }}
-          >
-            <div
-              className="mobile-inspector-drawer"
-              role="dialog"
-              aria-modal="true"
-              aria-label={t('inspectorTitle')}
-              data-testid="tablet-inspector-sheet"
-            >
+        <Modal
+          open={showTabletInspectorSheet}
+          onClose={() => setTabletInspectorOpen(false)}
+          bare
+          backdropClassName="mobile-drawer-scrim mobile-drawer-scrim--right"
+          className="mobile-inspector-drawer"
+          ariaLabel={t('inspectorTitle')}
+          testId="tablet-inspector-sheet"
+        >
               <div className="mobile-inspector-drawer__head">
                 <span className="mobile-inspector-drawer__title">{t('inspectorTitle')}</span>
                 <Button
@@ -1423,9 +1412,7 @@ export function AppShell() {
                   <Inspector />
                 </ViewErrorBoundary>
               </div>
-            </div>
-          </div>
-        ) : null}
+        </Modal>
         {renderLazyModal(
           'chat-pane',
           chatSidePaneOpen,

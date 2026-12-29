@@ -10,14 +10,13 @@ import {
   Unlock,
 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { Button, Chip } from '@/components';
-import { trapTab } from '@/components/Modal';
+import { Button, Chip, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { authenticateAndroidBiometric, isAndroidDeviceSecure } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { BACK_PRIORITY } from './androidBack';
 import { flushActiveEdits, settleWithin } from './draftFlush';
 import { useNoNativeFullscreen } from './nativeFullscreen';
-import { useOverlay } from './overlayStack';
 import { useUnsavedSources } from './sourceSaves';
 
 type BiometricState =
@@ -119,13 +118,7 @@ export function LockScreenOverlay() {
     }
   }, [lockStatus.locked, lockStatus.retryAfterMs]);
 
-  // A blocking overlay like any other: what asks `hasBlockingOverlay()` holds back. Esc does
-  // nothing here and nothing behind.
-  useOverlay(lockStatus.locked, {
-    blocking: true,
-    onEscape: () => true,
-    onTab: (event) => trapTab(event, overlayRef.current),
-  });
+  // No native fullscreen while locked; Modal registers the blocking overlay & tab trap.
   useNoNativeFullscreen(lockStatus.locked);
 
   // Biometric button when available (prevents IME popping under system prompt), else PIN input,
@@ -313,15 +306,20 @@ export function LockScreenOverlay() {
   };
 
   return (
-    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog handles its own keys
-    <div
-      ref={overlayRef}
-      tabIndex={-1}
+    <Modal
+      open={lockStatus.locked}
+      onClose={() => {}}
+      onEscape={() => true}
+      onBack={() => true}
+      backPriority={BACK_PRIORITY.MODAL + 100}
+      dismissOnBackdrop={false}
+      bare
       className="lock-overlay"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('lockTitle')}
-      data-testid="lock-screen-overlay"
+      ariaLabel={t('lockTitle')}
+      testId="lock-screen-overlay"
+      dialogRef={overlayRef}
+      initialFocus="none"
+      restoreFocus={false}
       onKeyDown={(event) => {
         // A view behind the lock that listens on the window for its shortcut hears none. Escape
         // and Tab are the overlay stack's, which keeps them for the lock.
@@ -490,6 +488,6 @@ export function LockScreenOverlay() {
           </p>
         ) : null}
       </div>
-    </div>
+    </Modal>
   );
 }

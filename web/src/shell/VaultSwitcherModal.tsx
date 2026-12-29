@@ -97,7 +97,22 @@ export function VaultSwitcherModal() {
   const [submitting, setSubmitting] = useState(false);
   const [confirmDeletePath, setConfirmDeletePath] = useState<string | null>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const cancelDeleteBtnRef = useRef<HTMLButtonElement>(null);
+  const prevConfirmDeleteRef = useRef<string | null>(null);
   const prevOpenRef = useRef(open);
+
+  useEffect(() => {
+    const prev = prevConfirmDeleteRef.current;
+    prevConfirmDeleteRef.current = confirmDeletePath;
+    if (confirmDeletePath) {
+      cancelDeleteBtnRef.current?.focus();
+    } else if (prev && open) {
+      const btn = document.querySelector<HTMLElement>(
+        `[data-testid="vault-delete-btn-${CSS.escape(prev)}"]`,
+      );
+      btn?.focus();
+    }
+  }, [confirmDeletePath, open]);
 
   useEffect(() => {
     const wasOpen = prevOpenRef.current;
@@ -388,56 +403,68 @@ export function VaultSwitcherModal() {
                       </div>
                       {confirming ? (
                         <div
-                          className="vault-delete-confirm"
-                          data-testid="vault-delete-confirm"
-                          role="alertdialog"
-                          aria-label={t('vaultSwitcherDeleteConfirmTitle', { name: vault.name })}
+                          role="presentation"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setConfirmDeletePath(null);
+                            }
+                          }}
                         >
-                          <div className="vault-delete-confirm__title">
-                            {t('vaultSwitcherDeleteConfirmTitle', { name: vault.name })}
-                          </div>
-                          <p className="vault-delete-confirm__desc">
-                            {isWeb
-                              ? t('vaultSwitcherDeleteWebConfirmDesc')
-                              : t('vaultSwitcherDeleteConfirmDesc')}
-                          </p>
-                          <div className="vault-delete-confirm__actions">
-                            {!isWeb ? (
+                          <div
+                            className="vault-delete-confirm"
+                            data-testid="vault-delete-confirm"
+                            role="group"
+                            aria-label={t('vaultSwitcherDeleteConfirmTitle', { name: vault.name })}
+                          >
+                            <div className="vault-delete-confirm__title">
+                              {t('vaultSwitcherDeleteConfirmTitle', { name: vault.name })}
+                            </div>
+                            <p className="vault-delete-confirm__desc">
+                              {isWeb
+                                ? t('vaultSwitcherDeleteWebConfirmDesc')
+                                : t('vaultSwitcherDeleteConfirmDesc')}
+                            </p>
+                            <div className="vault-delete-confirm__actions">
+                              {!isWeb ? (
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  size="sm"
+                                  data-testid="vault-remove-from-list-btn"
+                                  disabled={submitting}
+                                  onClick={() => void handleDeleteVault(vault.path, vault.name, false)}
+                                >
+                                  {t('vaultSwitcherRemoveFromListBtn')}
+                                </Button>
+                              ) : null}
                               <Button
                                 type="button"
-                                variant="secondary"
+                                variant="danger"
                                 size="sm"
-                                data-testid="vault-remove-from-list-btn"
+                                data-testid="vault-delete-files-btn"
+                                loading={submitting}
                                 disabled={submitting}
-                                onClick={() => void handleDeleteVault(vault.path, vault.name, false)}
+                                icon={<Trash2 size={14} />}
+                                onClick={() => void handleDeleteVault(vault.path, vault.name, true)}
                               >
-                                {t('vaultSwitcherRemoveFromListBtn')}
+                                {isWeb
+                                  ? t('vaultSwitcherDeleteWebBtn')
+                                  : t('vaultSwitcherDeleteFilesBtn')}
                               </Button>
-                            ) : null}
-                            <Button
-                              type="button"
-                              variant="danger"
-                              size="sm"
-                              data-testid="vault-delete-files-btn"
-                              loading={submitting}
-                              disabled={submitting}
-                              icon={<Trash2 size={14} />}
-                              onClick={() => void handleDeleteVault(vault.path, vault.name, true)}
-                            >
-                              {isWeb
-                                ? t('vaultSwitcherDeleteWebBtn')
-                                : t('vaultSwitcherDeleteFilesBtn')}
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              data-testid="vault-delete-cancel-btn"
-                              disabled={submitting}
-                              onClick={() => setConfirmDeletePath(null)}
-                            >
-                              {t('cancel')}
-                            </Button>
+                              <Button
+                                ref={cancelDeleteBtnRef}
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                data-testid="vault-delete-cancel-btn"
+                                disabled={submitting}
+                                onClick={() => setConfirmDeletePath(null)}
+                              >
+                                {t('cancel')}
+                              </Button>
+                            </div>
                           </div>
                         </div>
                       ) : null}
