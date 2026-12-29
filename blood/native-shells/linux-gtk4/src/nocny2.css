@@ -280,3 +280,69 @@ banner.brulion-host-banner.error-danger > revealer > widget {
   min-width: 140px;
   padding: 6px;
 }
+
+/* Wave 1 interactive workflows: Flashcards, Habits, Gym, Bases grid, PDF preview */
+.brulion-error-label {
+  color: @brulion_danger;
+  background-color: alpha(@brulion_danger, 0.12);
+  border: 1px solid alpha(@brulion_danger, 0.35);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.brulion-flashcard-question {
+  font-size: 16px;
+  font-weight: 600;
+  color: @brulion_fg;
+}
+
+.brulion-flashcard-answer {
+  font-size: 15px;
+  color: @brulion_fg;
+  background-color: @brulion_bg_sunken;
+  border: 1px solid @brulion_border;
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.brulion-habit-day-btn {
+  min-width: 30px;
+  min-height: 26px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-family: "Brulion JetBrains Mono", "JetBrains Mono", monospace;
+}
+
+.brulion-habit-day-btn:checked {
+  background-color: alpha(@brulion_success, 0.22);
+  color: @brulion_success;
+  border-color: alpha(@brulion_success, 0.45);
+}
+
+.brulion-base-grid {
+  background-color: @brulion_bg_pane;
+  border: 1px solid @brulion_border;
+  border-radius: 8px;
+  padding: 6px;
+}
+
+.brulion-base-header-btn {
+  font-size: 12px;
+  font-weight: 600;
+  color: @brulion_fg_muted;
+  padding: 4px 8px;
+}
+
+.brulion-base-row-deleted {
+  opacity: 0.48;
+}
+
+.brulion-pdf-surface {
+  background-color: @brulion_bg_sunken;
+  border: 1px solid @brulion_border_strong;
+  border-radius: 8px;
+  padding: 8px;
+}
+

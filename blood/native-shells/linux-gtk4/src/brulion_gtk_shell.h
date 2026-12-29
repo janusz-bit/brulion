@@ -57,6 +57,38 @@ typedef struct BrulionCanvasEdgeItem {
     char *label;
 } BrulionCanvasEdgeItem;
 
+typedef struct BrulionFlashcardItem {
+    char *id;
+    char *question;
+    char *answer;
+    char *deck;
+    char *path;
+} BrulionFlashcardItem;
+
+typedef struct BrulionBaseColumnItem {
+    char *id;
+    char *label;
+    char *prop_key;
+    bool is_formula;
+    bool editable;
+} BrulionBaseColumnItem;
+
+typedef struct BrulionBaseCellItem {
+    char *orig_value;
+    char *value;
+    bool dirty;
+} BrulionBaseCellItem;
+
+typedef struct BrulionBaseRowItem {
+    char *path;
+    char *title;
+    char *folder;
+    BrulionBaseCellItem *cells;
+    size_t cell_count;
+    bool is_new;
+    bool pending_delete;
+} BrulionBaseRowItem;
+
 typedef struct BrulionAppState {
     BrulionGtkController ctrl;
     AdwApplication *adw_app;
@@ -135,13 +167,40 @@ typedef struct BrulionAppState {
     GtkLabel *flashcards_output;
     GtkListBox *flashcards_list;
     GtkButton *flashcards_refresh_btn;
+    GtkWidget *flashcards_review_card;
+    GtkLabel *flashcards_deck_label;
+    GtkLabel *flashcards_question_label;
+    GtkLabel *flashcards_answer_label;
+    GtkButton *flashcards_open_note_btn;
+    GtkButton *flashcards_flip_btn;
+    GtkWidget *flashcards_rating_box;
+    GtkButton *flashcards_rate_btns[4];
+    GtkLabel *flashcards_error_label;
+    BrulionFlashcardItem *flashcard_items;
+    size_t flashcard_count;
+    size_t flashcard_active_idx;
+    bool flashcard_revealed;
     GtkLabel *habits_output;
     GtkListBox *habits_list;
     GtkEntry *habit_add_entry;
     GtkButton *habit_add_btn;
+    GtkEntry *habit_date_entry;
+    GtkLabel *habits_error_label;
+    bool suppress_habit_toggle;
+    unsigned int habits_refresh_idle_id;
     GtkLabel *gym_output;
     GtkListBox *gym_list;
     GtkButton *gym_refresh_btn;
+    GtkEntry *gym_exercise_entry;
+    GtkEntry *gym_weight_entry;
+    GtkEntry *gym_reps_entry;
+    GtkEntry *gym_sets_entry;
+    GtkDropDown *gym_unit_combo;
+    GtkButton *gym_log_set_btn;
+    GtkEntry *gym_plan_entry;
+    GtkEntry *gym_plan_exercises_entry;
+    GtkButton *gym_start_plan_btn;
+    GtkLabel *gym_error_label;
     GtkDrawingArea *canvas_area;
     GtkLabel *canvas_output;
     GtkListBox *canvas_list;
@@ -154,6 +213,31 @@ typedef struct BrulionAppState {
     GtkLabel *bases_output;
     GtkListBox *bases_list;
     GtkLabel *bases_detail;
+    char bases_active_path[512];
+    char bases_expected_hash[32];
+    BrulionBaseColumnItem *bases_columns;
+    size_t bases_col_count;
+    BrulionBaseRowItem *bases_rows;
+    size_t bases_row_count;
+    int bases_sort_col;
+    bool bases_sort_desc;
+    bool bases_dirty;
+    bool bases_yaml_dirty;
+    bool suppress_bases_edit;
+    bool bases_last_save_failed;
+    unsigned int bases_rebuild_idle_id;
+    GtkSearchEntry *bases_filter_entry;
+    GtkDropDown *bases_sort_combo;
+    GtkButton *bases_sort_dir_btn;
+    GtkEntry *bases_new_row_entry;
+    GtkButton *bases_add_row_btn;
+    GtkButton *bases_save_btn;
+    GtkGrid *bases_table_grid;
+    GtkLabel *bases_error_label;
+    GtkExpander *bases_yaml_expander;
+    GtkTextView *bases_yaml_view;
+    GtkTextBuffer *bases_yaml_buffer;
+    GtkButton *bases_yaml_save_btn;
     GtkLabel *all_pages_output;
     GtkListBox *all_pages_list;
     GtkLabel *tags_output;
@@ -172,6 +256,17 @@ typedef struct BrulionAppState {
     GtkListBox *attachments_list;
     GtkLabel *pdf_output;
     GtkListBox *pdf_list;
+    char pdf_active_path[512];
+    uint32_t pdf_current_page;
+    uint32_t pdf_current_dpi;
+    GtkButton *pdf_prev_btn;
+    GtkLabel *pdf_page_label;
+    GtkButton *pdf_next_btn;
+    GtkDropDown *pdf_zoom_combo;
+    GtkButton *pdf_render_btn;
+    GtkLabel *pdf_status_label;
+    GtkPicture *pdf_picture;
+    GtkWidget *pdf_preview_scroll;
     GtkLabel *web_viewer_output;
     GtkListBox *web_viewer_list;
     GtkEntry *agent_thread_entry;

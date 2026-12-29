@@ -6,6 +6,7 @@
 #include "brulion_views.h"
 
 #include <inttypes.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -596,9 +597,499 @@ static void on_task_add_activate(GtkEntry *entry, gpointer user_data) {
     on_task_add_clicked(NULL, user_data);
 }
 
+static void set_inline_error_label(GtkLabel *lbl, const char *msg) {
+    if (lbl == NULL) {
+        return;
+    }
+    if (msg != NULL && msg[0] != '\0') {
+        gtk_label_set_text(lbl, msg);
+        gtk_widget_set_visible(GTK_WIDGET(lbl), TRUE);
+    } else {
+        gtk_label_set_text(lbl, "");
+        gtk_widget_set_visible(GTK_WIDGET(lbl), FALSE);
+    }
+}
+
+static bool parse_decimal_positive(const char *raw, double *out_val) {
+    if (raw == NULL || out_val == NULL) {
+        return false;
+    }
+    while (*raw == ' ' || *raw == '\t' || *raw == '\n' || *raw == '\r') {
+        raw++;
+    }
+    if (*raw == '\0' || *raw == '-' || *raw == '+') {
+        return false;
+    }
+    char norm[64];
+    size_t j = 0u;
+    bool seen_sep = false;
+    bool seen_digit = false;
+    const char *p = raw;
+    while (*p != '\0') {
+        if (*p >= '0' && *p <= '9') {
+            if (j + 1u >= sizeof(norm)) {
+                return false;
+            }
+            norm[j++] = *p++;
+            seen_digit = true;
+        } else if ((*p == ',' || *p == '.') && !seen_sep) {
+            if (j + 1u >= sizeof(norm)) {
+                return false;
+            }
+            norm[j++] = '.';
+            seen_sep = true;
+            p++;
+        } else if (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') {
+            while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') {
+                p++;
+            }
+            break;
+        } else {
+            return false;
+        }
+    }
+    if (!seen_digit || *p != '\0') {
+        return false;
+    }
+    norm[j] = '\0';
+    char *endptr = NULL;
+    double val = g_ascii_strtod(norm, &endptr);
+    if (endptr == norm || (endptr != NULL && *endptr != '\0') || !isfinite(val)) {
+        return false;
+    }
+    if (!(val > 0.0) || val > 1000000.0) {
+        return false;
+    }
+    *out_val = val;
+    return true;
+}
+
+static bool parse_u64_positive(const char *raw, uint64_t *out_val) {
+    if (raw == NULL || out_val == NULL) {
+        return false;
+    }
+    while (*raw == ' ' || *raw == '\t' || *raw == '\n' || *raw == '\r') {
+        raw++;
+    }
+    if (*raw < '0' || *raw > '9') {
+        return false;
+    }
+    uint64_t val = 0u;
+    while (*raw >= '0' && *raw <= '9') {
+        uint64_t digit = (uint64_t)(*raw - '0');
+        if (val > (UINT64_MAX - digit) / 10u) {
+            return false;
+        }
+        val = val * 10u + digit;
+        raw++;
+    }
+    while (*raw == ' ' || *raw == '\t' || *raw == '\n' || *raw == '\r') {
+        raw++;
+    }
+    if (*raw != '\0' || val == 0u || val > 100000u) {
+        return false;
+    }
+    *out_val = val;
+    return true;
+}
+
+static bool iso_date_minus_days(const char *base_iso, int days_back, char out_iso[16]) {
+    int y = 0, m = 0, d = 0;
+    if (!brulion_gtk_parse_iso_date(base_iso, &y, &m, &d)) {
+        return false;
+    }
+    if (!g_date_valid_dmy((GDateDay)d, (GDateMonth)m, (GDateYear)y)) {
+        return false;
+    }
+    GDate date;
+    g_date_clear(&date, 1);
+    g_date_set_dmy(&date, (GDateDay)d, (GDateMonth)m, (GDateYear)y);
+    if (days_back > 0) {
+        g_date_subtract_days(&date, (guint)days_back);
+    } else if (days_back < 0) {
+        g_date_add_days(&date, (guint)(-days_back));
+    }
+    if (!g_date_valid(&date)) {
+        return false;
+    }
+    (void)snprintf(
+        out_iso,
+        16u,
+        "%04d-%02d-%02d",
+        (int)g_date_get_year(&date),
+        (int)g_date_get_month(&date),
+        (int)g_date_get_day(&date)
+    );
+    return true;
+}
+
+static bool journal_content_has_checked_habit(const char *content, const char *habit_name) {
+    if (content == NULL || habit_name == NULL || habit_name[0] == '\0') {
+        return false;
+    }
+    char *needle_cf = g_utf8_casefold(habit_name, -1);
+    if (needle_cf == NULL) {
+        return false;
+    }
+    bool found = false;
+    char **lines = g_strsplit(content, "\n", -1);
+    if (lines != NULL) {
+        for (size_t i = 0u; lines[i] != NULL; ++i) {
+            const char *line = lines[i];
+            if (strstr(line, "- [x]") == NULL && strstr(line, "- [X]") == NULL) {
+                continue;
+            }
+            char *line_cf = g_utf8_casefold(line, -1);
+            if (line_cf != NULL && strstr(line_cf, needle_cf) != NULL) {
+                found = true;
+                g_free(line_cf);
+                break;
+            }
+            g_free(line_cf);
+        }
+        g_strfreev(lines);
+    }
+    g_free(needle_cf);
+    return found;
+}
+
+static void update_flashcard_review_card(BrulionAppState *app) {
+    if (app == NULL || app->flashcards_review_card == NULL) {
+        return;
+    }
+    const char *loc = app->ctrl.locale;
+    if (app->flashcard_count == 0u || app->flashcard_active_idx >= app->flashcard_count) {
+        gtk_widget_set_visible(app->flashcards_review_card, FALSE);
+        if (app->flashcards_answer_label != NULL) {
+            gtk_label_set_text(app->flashcards_answer_label, "");
+            gtk_widget_set_visible(GTK_WIDGET(app->flashcards_answer_label), FALSE);
+        }
+        if (app->flashcards_rating_box != NULL) {
+            gtk_widget_set_visible(app->flashcards_rating_box, FALSE);
+        }
+        return;
+    }
+
+    const BrulionFlashcardItem *card = &app->flashcard_items[app->flashcard_active_idx];
+    gtk_widget_set_visible(app->flashcards_review_card, TRUE);
+
+    if (app->flashcards_deck_label != NULL) {
+        char *meta = (card->deck != NULL && card->deck[0] != '\0' && card->path != NULL && card->path[0] != '\0')
+            ? g_strdup_printf("%s · %s (%zu/%zu)", card->deck, card->path, app->flashcard_active_idx + 1u, app->flashcard_count)
+            : g_strdup_printf("%s (%zu/%zu)", (card->path != NULL && card->path[0] != '\0') ? card->path : card->deck, app->flashcard_active_idx + 1u, app->flashcard_count);
+        gtk_label_set_text(app->flashcards_deck_label, meta);
+        g_free(meta);
+    }
+    if (app->flashcards_open_note_btn != NULL) {
+        bool has_path = (card->path != NULL && card->path[0] != '\0');
+        gtk_widget_set_visible(GTK_WIDGET(app->flashcards_open_note_btn), has_path);
+        if (has_path) {
+            g_object_set_data_full(G_OBJECT(app->flashcards_open_note_btn), "brulion-page-id", g_strdup(card->path), g_free);
+            brulion_shell_set_a11y(
+                GTK_WIDGET(app->flashcards_open_note_btn),
+                brulion_gtk_ui_text(loc, "Open source note", "Otwórz notatkę źródłową", "Quellnotiz öffnen"),
+                card->path
+            );
+        }
+    }
+    if (app->flashcards_question_label != NULL) {
+        gtk_label_set_text(app->flashcards_question_label, card->question != NULL ? card->question : "");
+    }
+    if (app->flashcards_answer_label != NULL) {
+        const char *ans = (card->answer != NULL && card->answer[0] != '\0')
+            ? card->answer
+            : brulion_gtk_ui_text(loc, "(empty answer)", "(pusta odpowiedź)", "(leere Antwort)");
+        gtk_label_set_text(app->flashcards_answer_label, ans);
+        gtk_widget_set_visible(GTK_WIDGET(app->flashcards_answer_label), app->flashcard_revealed ? TRUE : FALSE);
+    }
+    if (app->flashcards_flip_btn != NULL) {
+        const char *lbl = app->flashcard_revealed
+            ? brulion_gtk_ui_text(loc, "Hide answer", "Ukryj odpowiedź", "Antwort verbergen")
+            : brulion_gtk_ui_text(loc, "Show answer", "Pokaż odpowiedź", "Antwort zeigen");
+        gtk_button_set_label(app->flashcards_flip_btn, lbl);
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->flashcards_flip_btn),
+            lbl,
+            brulion_gtk_ui_text(
+                loc,
+                "Flip the active flashcard to reveal or hide its answer",
+                "Odwróć aktywną fiszkę, aby pokazać lub ukryć odpowiedź",
+                "Aktive Lernkarte umdrehen, um die Antwort zu zeigen oder zu verbergen"
+            )
+        );
+        brulion_shell_set_a11y_pressed(GTK_WIDGET(app->flashcards_flip_btn), app->flashcard_revealed);
+    }
+    if (app->flashcards_rating_box != NULL) {
+        gtk_widget_set_visible(app->flashcards_rating_box, app->flashcard_revealed ? TRUE : FALSE);
+    }
+}
+
+void brulion_views_clear_flashcards_cache(BrulionAppState *app) {
+    if (app == NULL) {
+        return;
+    }
+    for (size_t i = 0u; i < app->flashcard_count; ++i) {
+        g_free(app->flashcard_items[i].id);
+        g_free(app->flashcard_items[i].question);
+        g_free(app->flashcard_items[i].answer);
+        g_free(app->flashcard_items[i].deck);
+        g_free(app->flashcard_items[i].path);
+    }
+    free(app->flashcard_items);
+    app->flashcard_items = NULL;
+    app->flashcard_count = 0u;
+    app->flashcard_active_idx = 0u;
+    app->flashcard_revealed = false;
+    set_inline_error_label(app->flashcards_error_label, NULL);
+    update_flashcard_review_card(app);
+}
+
+static void on_flashcard_flip_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || app->flashcard_count == 0u) {
+        return;
+    }
+    app->flashcard_revealed = !app->flashcard_revealed;
+    update_flashcard_review_card(app);
+}
+
+static void on_flashcard_rate_clicked(GtkButton *btn, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || !app->ctrl.session_open || app->flashcard_count == 0u
+        || app->flashcard_active_idx >= app->flashcard_count) {
+        return;
+    }
+    const char *grade = (const char *)g_object_get_data(G_OBJECT(btn), "brulion-fsrs-grade");
+    if (grade == NULL || grade[0] == '\0') {
+        return;
+    }
+    const BrulionFlashcardItem *card = &app->flashcard_items[app->flashcard_active_idx];
+    if (card->id == NULL || card->id[0] == '\0') {
+        set_inline_error_label(
+            app->flashcards_error_label,
+            brulion_gtk_ui_text(
+                app->ctrl.locale,
+                "Active flashcard has no ID; cannot submit review.",
+                "Aktywna fiszka nie ma identyfikatora; nie można zapisać oceny.",
+                "Die aktive Lernkarte hat keine ID; Bewertung kann nicht gespeichert werden."
+            )
+        );
+        return;
+    }
+
+    char *esc_id = brulion_gtk_json_escape(card->id);
+    char *esc_grade = brulion_gtk_json_escape(grade);
+    if (esc_id == NULL || esc_grade == NULL) {
+        free(esc_id);
+        free(esc_grade);
+        return;
+    }
+    size_t pcap = strlen(esc_id) + strlen(esc_grade) + 64u;
+    char *payload = (char *)malloc(pcap);
+    if (payload == NULL) {
+        free(esc_id);
+        free(esc_grade);
+        return;
+    }
+    (void)snprintf(payload, pcap, "{\"cardId\":\"%s\",\"grade\":\"%s\"}", esc_id, esc_grade);
+    free(esc_id);
+    free(esc_grade);
+
+    char source_path[512];
+    (void)snprintf(source_path, sizeof(source_path), "%s", card->path != NULL ? card->path : "");
+
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "flashcards.review", payload, &res);
+    free(payload);
+
+    if (st != BRULION_BLOOD_STATUS_OK || res.is_rpc_error) {
+        char *err = brulion_view_extract_rpc_error(res.json);
+        set_inline_error_label(app->flashcards_error_label, err);
+        g_free(err);
+        brulion_rpc_result_free(&res);
+        brulion_shell_update_host_banner(app);
+        return;
+    }
+    brulion_rpc_result_free(&res);
+
+    set_inline_error_label(app->flashcards_error_label, NULL);
+    app->flashcard_revealed = false;
+    brulion_shell_drain_events(app);
+    if (source_path[0] != '\0' && strcmp(source_path, app->ctrl.active_page_id) == 0) {
+        brulion_shell_reload_active_page_if_clean(app);
+    }
+    brulion_views_refresh_notes_dest(app, "flashcards");
+    brulion_shell_announce(
+        app,
+        brulion_gtk_ui_text(
+            app->ctrl.locale,
+            "Flashcard rating saved",
+            "Ocena fiszki została zapisana",
+            "Lernkartenbewertung gespeichert"
+        ),
+        false
+    );
+}
+
+static void on_flashcard_row_activated(GtkListBox *box, GtkListBoxRow *row, gpointer user_data) {
+    (void)box;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || row == NULL || app->flashcard_count == 0u) {
+        return;
+    }
+    gpointer idx_ptr = g_object_get_data(G_OBJECT(row), "brulion-flashcard-idx");
+    if (idx_ptr != NULL) {
+        size_t idx = (size_t)GPOINTER_TO_SIZE(idx_ptr) - 1u;
+        if (idx < app->flashcard_count) {
+            app->flashcard_active_idx = idx;
+            app->flashcard_revealed = false;
+            set_inline_error_label(app->flashcards_error_label, NULL);
+            update_flashcard_review_card(app);
+            return;
+        }
+    }
+    brulion_view_on_page_row_activated(box, row, user_data);
+}
+
+typedef struct BrulionHabitToggleRef {
+    char *name;
+    char date_iso[16];
+} BrulionHabitToggleRef;
+
+static void habit_toggle_ref_free(gpointer data) {
+    BrulionHabitToggleRef *ref = (BrulionHabitToggleRef *)data;
+    if (ref != NULL) {
+        g_free(ref->name);
+        g_free(ref);
+    }
+}
+
+static gboolean habits_refresh_idle_cb(gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL) {
+        return G_SOURCE_REMOVE;
+    }
+    app->habits_refresh_idle_id = 0u;
+    if (app->ctrl.session_open && app->habits_list != NULL && !app->app_locked) {
+        brulion_views_refresh_notes_dest(app, "habits");
+        brulion_shell_refresh_tree(app);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static void submit_habit_toggle(BrulionAppState *app, const char *name, const char *date_iso, GtkWidget *revert_widget, bool revert_active) {
+    if (app == NULL || !app->ctrl.session_open || name == NULL || name[0] == '\0') {
+        return;
+    }
+    const char *loc = app->ctrl.locale;
+    char effective_date[16];
+    if (date_iso != NULL && brulion_gtk_is_valid_iso_date(date_iso)) {
+        (void)snprintf(effective_date, sizeof(effective_date), "%s", date_iso);
+    } else if (!brulion_gtk_controller_today_iso(&app->ctrl, effective_date, sizeof(effective_date))) {
+        set_inline_error_label(
+            app->habits_error_label,
+            brulion_gtk_ui_text(loc, "Invalid date (expected YYYY-MM-DD).", "Nieprawidłowa data (wymagany format RRRR-MM-DD).", "Ungültiges Datum (JJJJ-MM-TT erwartet).")
+        );
+        return;
+    }
+
+    char *esc = brulion_gtk_json_escape(name);
+    if (esc == NULL) {
+        return;
+    }
+    size_t cap = strlen(esc) + 64u;
+    char *payload = (char *)malloc(cap);
+    if (payload == NULL) {
+        free(esc);
+        return;
+    }
+    (void)snprintf(payload, cap, "{\"name\":\"%s\",\"date\":\"%s\"}", esc, effective_date);
+    free(esc);
+
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "habits.toggle", payload, &res);
+    free(payload);
+
+    if (st != BRULION_BLOOD_STATUS_OK || res.is_rpc_error) {
+        char *err = brulion_view_extract_rpc_error(res.json);
+        set_inline_error_label(app->habits_error_label, err);
+        g_free(err);
+        if (revert_widget != NULL) {
+            app->suppress_habit_toggle = true;
+            if (GTK_IS_CHECK_BUTTON(revert_widget)) {
+                gtk_check_button_set_active(GTK_CHECK_BUTTON(revert_widget), revert_active ? TRUE : FALSE);
+            } else if (GTK_IS_TOGGLE_BUTTON(revert_widget)) {
+                gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(revert_widget), revert_active ? TRUE : FALSE);
+            }
+            app->suppress_habit_toggle = false;
+        }
+        brulion_rpc_result_free(&res);
+        brulion_shell_update_host_banner(app);
+        return;
+    }
+    char saved_path[512];
+    saved_path[0] = '\0';
+    if (res.json != NULL) {
+        (void)brulion_gtk_json_extract_string(res.json, "path", saved_path, sizeof(saved_path));
+    }
+    brulion_rpc_result_free(&res);
+
+    set_inline_error_label(app->habits_error_label, NULL);
+    brulion_shell_drain_events(app);
+    if (saved_path[0] != '\0' && strcmp(saved_path, app->ctrl.active_page_id) == 0) {
+        brulion_shell_reload_active_page_if_clean(app);
+    }
+    if (app->habits_refresh_idle_id == 0u) {
+        app->habits_refresh_idle_id = g_idle_add(habits_refresh_idle_cb, app);
+    }
+    brulion_shell_announce(
+        app,
+        brulion_gtk_ui_text(loc, "Habit updated", "Nawyk zaktualizowany", "Gewohnheit aktualisiert"),
+        false
+    );
+}
+
+static void on_habit_check_toggled(GtkCheckButton *cb, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || app->suppress_habit_toggle || !app->ctrl.session_open) {
+        return;
+    }
+    const BrulionHabitToggleRef *ref = (const BrulionHabitToggleRef *)g_object_get_data(G_OBJECT(cb), "brulion-habit-ref");
+    if (ref == NULL || ref->name == NULL) {
+        return;
+    }
+    bool prev = !gtk_check_button_get_active(cb);
+    submit_habit_toggle(app, ref->name, ref->date_iso, GTK_WIDGET(cb), prev);
+}
+
+static void on_habit_day_toggled(GtkToggleButton *tb, gpointer user_data) {
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || app->suppress_habit_toggle || !app->ctrl.session_open) {
+        return;
+    }
+    const BrulionHabitToggleRef *ref = (const BrulionHabitToggleRef *)g_object_get_data(G_OBJECT(tb), "brulion-habit-ref");
+    if (ref == NULL || ref->name == NULL) {
+        return;
+    }
+    bool prev = !gtk_toggle_button_get_active(tb);
+    submit_habit_toggle(app, ref->name, ref->date_iso, GTK_WIDGET(tb), prev);
+}
+
+static void on_habit_date_activate(GtkEntry *entry, gpointer user_data) {
+    (void)entry;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app != NULL) {
+        brulion_views_refresh_notes_dest(app, "habits");
+    }
+}
+
 static void on_habit_add_clicked(GtkButton *btn, gpointer user_data) {
     (void)btn;
     BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || !app->ctrl.session_open || app->habit_add_entry == NULL) {
+        return;
+    }
     const char *name = gtk_editable_get_text(GTK_EDITABLE(app->habit_add_entry));
     if (name == NULL || name[0] == '\0') {
         return;
@@ -609,14 +1100,28 @@ static void on_habit_add_clicked(GtkButton *btn, gpointer user_data) {
     }
     size_t cap = strlen(esc) + 64u;
     char *payload = (char *)malloc(cap);
-    if (payload != NULL) {
-        (void)snprintf(payload, cap, "{\"name\":\"%s\",\"schedule\":\"daily\"}", esc);
-        BrulionRpcResult res;
-        (void)brulion_gtk_controller_rpc(&app->ctrl, "habits.create", payload, &res);
-        brulion_rpc_result_free(&res);
-        free(payload);
+    if (payload == NULL) {
+        free(esc);
+        return;
     }
+    (void)snprintf(payload, cap, "{\"name\":\"%s\",\"schedule\":\"daily\"}", esc);
     free(esc);
+
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "habits.create", payload, &res);
+    free(payload);
+
+    if (st != BRULION_BLOOD_STATUS_OK || res.is_rpc_error) {
+        char *err = brulion_view_extract_rpc_error(res.json);
+        set_inline_error_label(app->habits_error_label, err);
+        g_free(err);
+        brulion_rpc_result_free(&res);
+        brulion_shell_update_host_banner(app);
+        return;
+    }
+    brulion_rpc_result_free(&res);
+
+    set_inline_error_label(app->habits_error_label, NULL);
     gtk_editable_set_text(GTK_EDITABLE(app->habit_add_entry), "");
     brulion_views_refresh_notes_dest(app, "habits");
     brulion_shell_drain_events(app);
@@ -625,6 +1130,262 @@ static void on_habit_add_clicked(GtkButton *btn, gpointer user_data) {
 static void on_habit_add_activate(GtkEntry *entry, gpointer user_data) {
     (void)entry;
     on_habit_add_clicked(NULL, user_data);
+}
+
+static void on_gym_log_set_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || !app->ctrl.session_open) {
+        return;
+    }
+    const char *loc = app->ctrl.locale;
+    const char *exercise_raw = app->gym_exercise_entry != NULL
+        ? gtk_editable_get_text(GTK_EDITABLE(app->gym_exercise_entry))
+        : "";
+    char *exercise = g_strdup(exercise_raw != NULL ? exercise_raw : "");
+    g_strstrip(exercise);
+    if (exercise[0] == '\0') {
+        g_free(exercise);
+        set_inline_error_label(
+            app->gym_error_label,
+            brulion_gtk_ui_text(
+                loc,
+                "Enter an exercise name before logging a set.",
+                "Wpisz nazwę ćwiczenia przed zapisaniem serii.",
+                "Gib vor dem Speichern eines Satzes einen Übungsnamen ein."
+            )
+        );
+        return;
+    }
+
+    const char *weight_raw = app->gym_weight_entry != NULL
+        ? gtk_editable_get_text(GTK_EDITABLE(app->gym_weight_entry))
+        : "";
+    double weight_input = 0.0;
+    if (!parse_decimal_positive(weight_raw, &weight_input)) {
+        g_free(exercise);
+        set_inline_error_label(
+            app->gym_error_label,
+            brulion_gtk_ui_text(
+                loc,
+                "Enter a valid positive weight (comma or dot decimal, e.g. 82,5).",
+                "Wpisz poprawny dodatni ciężar (przecinek lub kropka, np. 82,5).",
+                "Gib ein gültiges positives Gewicht ein (Komma oder Punkt, z. B. 82,5)."
+            )
+        );
+        return;
+    }
+
+    const char *reps_raw = app->gym_reps_entry != NULL
+        ? gtk_editable_get_text(GTK_EDITABLE(app->gym_reps_entry))
+        : "8";
+    uint64_t reps = 0u;
+    if (!parse_u64_positive(reps_raw, &reps)) {
+        g_free(exercise);
+        set_inline_error_label(
+            app->gym_error_label,
+            brulion_gtk_ui_text(
+                loc,
+                "Reps must be a positive whole number.",
+                "Liczba powtórzeń musi być dodatnią liczbą całkowitą.",
+                "Wiederholungen müssen eine positive ganze Zahl sein."
+            )
+        );
+        return;
+    }
+
+    const char *sets_raw = app->gym_sets_entry != NULL
+        ? gtk_editable_get_text(GTK_EDITABLE(app->gym_sets_entry))
+        : "1";
+    uint64_t sets = 0u;
+    if (!parse_u64_positive(sets_raw, &sets)) {
+        g_free(exercise);
+        set_inline_error_label(
+            app->gym_error_label,
+            brulion_gtk_ui_text(
+                loc,
+                "Sets must be a positive whole number.",
+                "Liczba serii musi być dodatnią liczbą całkowitą.",
+                "Sätze müssen eine positive ganze Zahl sein."
+            )
+        );
+        return;
+    }
+
+    guint unit_idx = app->gym_unit_combo != NULL
+        ? gtk_drop_down_get_selected(app->gym_unit_combo)
+        : 0u;
+    double weight_kg = (unit_idx == 1u) ? (weight_input * 0.45359237) : weight_input;
+
+    char weight_buf[48];
+    g_ascii_formatd(weight_buf, (int)sizeof(weight_buf), "%.2f", weight_kg);
+
+    char today_iso[16];
+    char *esc_ex = brulion_gtk_json_escape(exercise);
+    g_free(exercise);
+    if (esc_ex == NULL) {
+        return;
+    }
+
+    size_t cap = strlen(esc_ex) + 160u;
+    char *payload = (char *)malloc(cap);
+    if (payload == NULL) {
+        free(esc_ex);
+        return;
+    }
+    if (brulion_gtk_controller_today_iso(&app->ctrl, today_iso, sizeof(today_iso))) {
+        (void)snprintf(
+            payload,
+            cap,
+            "{\"exercise\":\"%s\",\"weightKg\":%s,\"reps\":%" PRIu64 ",\"sets\":%" PRIu64 ",\"date\":\"%s\"}",
+            esc_ex,
+            weight_buf,
+            reps,
+            sets,
+            today_iso
+        );
+    } else {
+        (void)snprintf(
+            payload,
+            cap,
+            "{\"exercise\":\"%s\",\"weightKg\":%s,\"reps\":%" PRIu64 ",\"sets\":%" PRIu64 "}",
+            esc_ex,
+            weight_buf,
+            reps,
+            sets
+        );
+    }
+    free(esc_ex);
+
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "gym.logSet", payload, &res);
+    free(payload);
+
+    if (st != BRULION_BLOOD_STATUS_OK || res.is_rpc_error) {
+        char *err = brulion_view_extract_rpc_error(res.json);
+        set_inline_error_label(app->gym_error_label, err);
+        g_free(err);
+        brulion_rpc_result_free(&res);
+        brulion_shell_update_host_banner(app);
+        return;
+    }
+    char saved_path[512];
+    saved_path[0] = '\0';
+    if (res.json != NULL) {
+        (void)brulion_gtk_json_extract_string(res.json, "path", saved_path, sizeof(saved_path));
+    }
+    brulion_rpc_result_free(&res);
+
+    set_inline_error_label(app->gym_error_label, NULL);
+    brulion_shell_drain_events(app);
+    if (saved_path[0] != '\0' && strcmp(saved_path, app->ctrl.active_page_id) == 0) {
+        brulion_shell_reload_active_page_if_clean(app);
+    }
+    brulion_views_refresh_notes_dest(app, "gym");
+    brulion_shell_refresh_tree(app);
+    brulion_shell_announce(
+        app,
+        brulion_gtk_ui_text(loc, "Workout set logged", "Seria treningowa zapisana", "Trainingssatz gespeichert"),
+        false
+    );
+}
+
+static void on_gym_start_plan_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    BrulionAppState *app = (BrulionAppState *)user_data;
+    if (app == NULL || !app->ctrl.session_open) {
+        return;
+    }
+    const char *loc = app->ctrl.locale;
+    const char *plan_raw = app->gym_plan_entry != NULL
+        ? gtk_editable_get_text(GTK_EDITABLE(app->gym_plan_entry))
+        : "";
+    char *plan = g_strdup(plan_raw != NULL ? plan_raw : "");
+    g_strstrip(plan);
+    if (plan[0] == '\0') {
+        g_free(plan);
+        plan = g_strdup("FBW A");
+    }
+
+    char *esc_plan = brulion_gtk_json_escape(plan);
+    g_free(plan);
+    if (esc_plan == NULL) {
+        return;
+    }
+
+    GString *payload = g_string_new(NULL);
+    g_string_append_printf(payload, "{\"plan\":\"%s\"", esc_plan);
+    free(esc_plan);
+
+    const char *ex_list_raw = app->gym_plan_exercises_entry != NULL
+        ? gtk_editable_get_text(GTK_EDITABLE(app->gym_plan_exercises_entry))
+        : "";
+    if (ex_list_raw != NULL && ex_list_raw[0] != '\0') {
+        char **parts = g_strsplit(ex_list_raw, ",", -1);
+        if (parts != NULL) {
+            bool any = false;
+            for (size_t i = 0u; parts[i] != NULL; ++i) {
+                g_strstrip(parts[i]);
+                if (parts[i][0] == '\0') {
+                    continue;
+                }
+                char *esc_ex = brulion_gtk_json_escape(parts[i]);
+                if (esc_ex == NULL) {
+                    continue;
+                }
+                if (!any) {
+                    g_string_append(payload, ",\"exercises\":[");
+                    any = true;
+                } else {
+                    g_string_append_c(payload, ',');
+                }
+                g_string_append_printf(payload, "\"%s\"", esc_ex);
+                free(esc_ex);
+            }
+            if (any) {
+                g_string_append_c(payload, ']');
+            }
+            g_strfreev(parts);
+        }
+    }
+
+    char today_iso[16];
+    if (brulion_gtk_controller_today_iso(&app->ctrl, today_iso, sizeof(today_iso))) {
+        g_string_append_printf(payload, ",\"date\":\"%s\"", today_iso);
+    }
+    g_string_append_c(payload, '}');
+
+    BrulionRpcResult res;
+    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "gym.startPlan", payload->str, &res);
+    g_string_free(payload, TRUE);
+
+    if (st != BRULION_BLOOD_STATUS_OK || res.is_rpc_error) {
+        char *err = brulion_view_extract_rpc_error(res.json);
+        set_inline_error_label(app->gym_error_label, err);
+        g_free(err);
+        brulion_rpc_result_free(&res);
+        brulion_shell_update_host_banner(app);
+        return;
+    }
+    char saved_path[512];
+    saved_path[0] = '\0';
+    if (res.json != NULL) {
+        (void)brulion_gtk_json_extract_string(res.json, "path", saved_path, sizeof(saved_path));
+    }
+    brulion_rpc_result_free(&res);
+
+    set_inline_error_label(app->gym_error_label, NULL);
+    brulion_shell_drain_events(app);
+    if (saved_path[0] != '\0' && strcmp(saved_path, app->ctrl.active_page_id) == 0) {
+        brulion_shell_reload_active_page_if_clean(app);
+    }
+    brulion_views_refresh_notes_dest(app, "gym");
+    brulion_shell_refresh_tree(app);
+    brulion_shell_announce(
+        app,
+        brulion_gtk_ui_text(loc, "Workout plan started", "Plan treningowy rozpoczęty", "Trainingsplan gestartet"),
+        false
+    );
 }
 
 static void update_calendar_selection_from_widget(BrulionAppState *app, GtkCalendar *cal) {
@@ -712,6 +1473,8 @@ static void build_page_editor_view(BrulionAppState *app) {
     gtk_stack_add_named(app->view_stack, page_vbox, "page");
 }
 
+static void on_open_page_btn_clicked(GtkButton *btn, gpointer user_data);
+
 void brulion_views_build_notes(BrulionAppState *app) {
     /* 1. page */
     build_page_editor_view(app);
@@ -796,7 +1559,7 @@ void brulion_views_build_notes(BrulionAppState *app) {
         gtk_stack_add_named(app->view_stack, scroll, "tasks");
     }
 
-    /* 5. flashcards */
+    /* 5. flashcards (interactive flip + FSRS rating) */
     {
         GtkWidget *box = NULL;
         GtkWidget *scroll = brulion_view_make_scrolled_shell(app, "flashcards", &box);
@@ -806,14 +1569,113 @@ void brulion_views_build_notes(BrulionAppState *app) {
         g_object_set_data(G_OBJECT(ref), "brulion-refresh-dest", (gpointer)"flashcards");
         g_signal_connect(ref, "clicked", G_CALLBACK(on_refresh_dest_clicked), app);
         gtk_box_append(GTK_BOX(box), ref);
+
         gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading due flashcards…", &app->flashcards_output));
-        gtk_box_append(GTK_BOX(box), brulion_view_make_list_card(&app->flashcards_list, "Due flashcards", "Lists flashcards due for review"));
+
+        GtkWidget *err_lbl = gtk_label_new("");
+        gtk_label_set_wrap(GTK_LABEL(err_lbl), TRUE);
+        gtk_label_set_wrap_mode(GTK_LABEL(err_lbl), PANGO_WRAP_WORD_CHAR);
+        gtk_label_set_max_width_chars(GTK_LABEL(err_lbl), 60);
+        gtk_label_set_xalign(GTK_LABEL(err_lbl), 0.0f);
+        gtk_widget_add_css_class(err_lbl, "brulion-error-label");
+        gtk_widget_set_visible(err_lbl, FALSE);
+        app->flashcards_error_label = GTK_LABEL(err_lbl);
+        gtk_box_append(GTK_BOX(box), err_lbl);
+
+        /* Active review card */
+        GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+        gtk_widget_add_css_class(card, "brulion-view-card");
+        app->flashcards_review_card = card;
+
+        GtkWidget *meta_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        GtkWidget *deck_lbl = gtk_label_new("");
+        gtk_label_set_xalign(GTK_LABEL(deck_lbl), 0.0f);
+        gtk_label_set_wrap(GTK_LABEL(deck_lbl), TRUE);
+        gtk_label_set_wrap_mode(GTK_LABEL(deck_lbl), PANGO_WRAP_WORD_CHAR);
+        gtk_widget_set_hexpand(deck_lbl, TRUE);
+        gtk_widget_add_css_class(deck_lbl, "brulion-muted");
+        app->flashcards_deck_label = GTK_LABEL(deck_lbl);
+        gtk_box_append(GTK_BOX(meta_row), deck_lbl);
+
+        GtkWidget *open_btn = gtk_button_new_with_label("Open note");
+        gtk_widget_add_css_class(open_btn, "flat");
+        brulion_shell_set_a11y(open_btn, "Open source note", "Open the flashcard's source note in the editor");
+        g_signal_connect(open_btn, "clicked", G_CALLBACK(on_open_page_btn_clicked), app);
+        app->flashcards_open_note_btn = GTK_BUTTON(open_btn);
+        gtk_box_append(GTK_BOX(meta_row), open_btn);
+        gtk_box_append(GTK_BOX(card), meta_row);
+
+        GtkWidget *q_lbl = gtk_label_new("");
+        gtk_label_set_xalign(GTK_LABEL(q_lbl), 0.0f);
+        gtk_label_set_wrap(GTK_LABEL(q_lbl), TRUE);
+        gtk_label_set_wrap_mode(GTK_LABEL(q_lbl), PANGO_WRAP_WORD_CHAR);
+        gtk_label_set_max_width_chars(GTK_LABEL(q_lbl), 60);
+        gtk_label_set_selectable(GTK_LABEL(q_lbl), TRUE);
+        gtk_widget_add_css_class(q_lbl, "brulion-flashcard-question");
+        app->flashcards_question_label = GTK_LABEL(q_lbl);
+        gtk_box_append(GTK_BOX(card), q_lbl);
+
+        GtkWidget *a_lbl = gtk_label_new("");
+        gtk_label_set_xalign(GTK_LABEL(a_lbl), 0.0f);
+        gtk_label_set_wrap(GTK_LABEL(a_lbl), TRUE);
+        gtk_label_set_wrap_mode(GTK_LABEL(a_lbl), PANGO_WRAP_WORD_CHAR);
+        gtk_label_set_max_width_chars(GTK_LABEL(a_lbl), 60);
+        gtk_label_set_selectable(GTK_LABEL(a_lbl), TRUE);
+        gtk_widget_add_css_class(a_lbl, "brulion-flashcard-answer");
+        gtk_widget_set_visible(a_lbl, FALSE);
+        app->flashcards_answer_label = GTK_LABEL(a_lbl);
+        gtk_box_append(GTK_BOX(card), a_lbl);
+
+        GtkWidget *flip_btn = gtk_button_new_with_label("Show answer");
+        gtk_widget_set_halign(flip_btn, GTK_ALIGN_START);
+        gtk_widget_add_css_class(flip_btn, "brulion-accent-button");
+        brulion_shell_set_a11y(flip_btn, "Show answer", "Flip the active flashcard to reveal or hide its answer");
+        brulion_shell_set_a11y_pressed(flip_btn, false);
+        g_signal_connect(flip_btn, "clicked", G_CALLBACK(on_flashcard_flip_clicked), app);
+        app->flashcards_flip_btn = GTK_BUTTON(flip_btn);
+        gtk_box_append(GTK_BOX(card), flip_btn);
+
+        GtkWidget *rate_flow = gtk_flow_box_new();
+        gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(rate_flow), GTK_SELECTION_NONE);
+        gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(rate_flow), 8);
+        gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(rate_flow), 6);
+        gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(rate_flow), 2);
+        gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(rate_flow), 4);
+        gtk_widget_set_visible(rate_flow, FALSE);
+        app->flashcards_rating_box = rate_flow;
+
+        static const char *const kRateGrades[4] = { "again", "hard", "good", "easy" };
+        static const char *const kRateLabels[4] = { "Again", "Hard", "Good", "Easy" };
+        static const char *const kRateDescs[4] = {
+            "Rate flashcard as Again (FSRS grade 1)",
+            "Rate flashcard as Hard (FSRS grade 2)",
+            "Rate flashcard as Good (FSRS grade 3)",
+            "Rate flashcard as Easy (FSRS grade 4)"
+        };
+        for (size_t i = 0u; i < 4u; ++i) {
+            GtkWidget *rb = gtk_button_new_with_label(kRateLabels[i]);
+            brulion_shell_set_a11y(rb, kRateLabels[i], kRateDescs[i]);
+            g_object_set_data(G_OBJECT(rb), "brulion-fsrs-grade", (gpointer)kRateGrades[i]);
+            if (i == 0u) {
+                gtk_widget_add_css_class(rb, "destructive-action");
+            } else if (i == 2u) {
+                gtk_widget_add_css_class(rb, "brulion-accent-button");
+            }
+            g_signal_connect(rb, "clicked", G_CALLBACK(on_flashcard_rate_clicked), app);
+            app->flashcards_rate_btns[i] = GTK_BUTTON(rb);
+            gtk_flow_box_insert(GTK_FLOW_BOX(rate_flow), rb, -1);
+        }
+        gtk_box_append(GTK_BOX(card), rate_flow);
+        gtk_widget_set_visible(card, FALSE);
+        gtk_box_append(GTK_BOX(box), card);
+
+        gtk_box_append(GTK_BOX(box), brulion_view_make_list_card(&app->flashcards_list, "Due flashcards", "Select a due flashcard to review"));
         brulion_shell_set_a11y_controls(ref, GTK_WIDGET(app->flashcards_list));
-        g_signal_connect(app->flashcards_list, "row-activated", G_CALLBACK(brulion_view_on_page_row_activated), app);
+        g_signal_connect(app->flashcards_list, "row-activated", G_CALLBACK(on_flashcard_row_activated), app);
         gtk_stack_add_named(app->view_stack, scroll, "flashcards");
     }
 
-    /* 6. habits */
+    /* 6. habits (interactive today + 7-day history toggles) */
     {
         GtkWidget *box = NULL;
         GtkWidget *scroll = brulion_view_make_scrolled_shell(app, "habits", &box);
@@ -836,13 +1698,43 @@ void brulion_views_build_notes(BrulionAppState *app) {
         gtk_box_append(GTK_BOX(row), GTK_WIDGET(app->habit_add_entry));
         gtk_box_append(GTK_BOX(row), add_btn);
         gtk_box_append(GTK_BOX(box), row);
+
+        GtkWidget *date_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        app->habit_date_entry = GTK_ENTRY(gtk_entry_new());
+        gtk_entry_set_placeholder_text(app->habit_date_entry, "YYYY-MM-DD (defaults to today)");
+        gtk_widget_set_hexpand(GTK_WIDGET(app->habit_date_entry), TRUE);
+        brulion_shell_configure_editable_ime(
+            GTK_WIDGET(app->habit_date_entry),
+            GTK_INPUT_PURPOSE_FREE_FORM,
+            (GtkInputHints)(GTK_INPUT_HINT_NO_SPELLCHECK | GTK_INPUT_HINT_NO_EMOJI)
+        );
+        brulion_shell_set_a11y(GTK_WIDGET(app->habit_date_entry), "Habit log date", "ISO YYYY-MM-DD date used for habit check-off and 7-day history");
+        g_signal_connect(app->habit_date_entry, "activate", G_CALLBACK(on_habit_date_activate), app);
+        GtkWidget *date_ref_btn = gtk_button_new_with_label("Show date");
+        brulion_shell_set_a11y(date_ref_btn, "Show habit date", "Reloads habit completion state for the entered date");
+        g_object_set_data(G_OBJECT(date_ref_btn), "brulion-refresh-dest", (gpointer)"habits");
+        g_signal_connect(date_ref_btn, "clicked", G_CALLBACK(on_refresh_dest_clicked), app);
+        gtk_box_append(GTK_BOX(date_row), GTK_WIDGET(app->habit_date_entry));
+        gtk_box_append(GTK_BOX(date_row), date_ref_btn);
+        gtk_box_append(GTK_BOX(box), date_row);
+
+        GtkWidget *err_lbl = gtk_label_new("");
+        gtk_label_set_wrap(GTK_LABEL(err_lbl), TRUE);
+        gtk_label_set_wrap_mode(GTK_LABEL(err_lbl), PANGO_WRAP_WORD_CHAR);
+        gtk_label_set_max_width_chars(GTK_LABEL(err_lbl), 60);
+        gtk_label_set_xalign(GTK_LABEL(err_lbl), 0.0f);
+        gtk_widget_add_css_class(err_lbl, "brulion-error-label");
+        gtk_widget_set_visible(err_lbl, FALSE);
+        app->habits_error_label = GTK_LABEL(err_lbl);
+        gtk_box_append(GTK_BOX(box), err_lbl);
+
         gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading habits…", &app->habits_output));
         brulion_shell_set_a11y_described_by(GTK_WIDGET(app->habit_add_entry), GTK_WIDGET(app->habits_output));
-        gtk_box_append(GTK_BOX(box), brulion_view_make_list_card(&app->habits_list, "Habits summary", "Lists habit streaks and totals"));
+        gtk_box_append(GTK_BOX(box), brulion_view_make_list_card(&app->habits_list, "Habits summary", "Interactive habit toggles and 7-day history"));
         gtk_stack_add_named(app->view_stack, scroll, "habits");
     }
 
-    /* 7. gym */
+    /* 7. gym (interactive set logging + plan start) */
     {
         GtkWidget *box = NULL;
         GtkWidget *scroll = brulion_view_make_scrolled_shell(app, "gym", &box);
@@ -852,6 +1744,119 @@ void brulion_views_build_notes(BrulionAppState *app) {
         g_object_set_data(G_OBJECT(ref), "brulion-refresh-dest", (gpointer)"gym");
         g_signal_connect(ref, "clicked", G_CALLBACK(on_refresh_dest_clicked), app);
         gtk_box_append(GTK_BOX(box), ref);
+
+        GtkWidget *err_lbl = gtk_label_new("");
+        gtk_label_set_wrap(GTK_LABEL(err_lbl), TRUE);
+        gtk_label_set_wrap_mode(GTK_LABEL(err_lbl), PANGO_WRAP_WORD_CHAR);
+        gtk_label_set_max_width_chars(GTK_LABEL(err_lbl), 60);
+        gtk_label_set_xalign(GTK_LABEL(err_lbl), 0.0f);
+        gtk_widget_add_css_class(err_lbl, "brulion-error-label");
+        gtk_widget_set_visible(err_lbl, FALSE);
+        app->gym_error_label = GTK_LABEL(err_lbl);
+        gtk_box_append(GTK_BOX(box), err_lbl);
+
+        /* Log set card (stacked compact rows for phone-width safety) */
+        GtkWidget *log_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+        gtk_widget_add_css_class(log_card, "brulion-view-card");
+
+        app->gym_exercise_entry = GTK_ENTRY(gtk_entry_new());
+        gtk_entry_set_placeholder_text(app->gym_exercise_entry, "Exercise (e.g. Przysiad ze sztangą)…");
+        gtk_widget_set_hexpand(GTK_WIDGET(app->gym_exercise_entry), TRUE);
+        brulion_shell_configure_editable_ime(
+            GTK_WIDGET(app->gym_exercise_entry),
+            GTK_INPUT_PURPOSE_FREE_FORM,
+            (GtkInputHints)(GTK_INPUT_HINT_SPELLCHECK | GTK_INPUT_HINT_WORD_COMPLETION)
+        );
+        brulion_shell_set_a11y(GTK_WIDGET(app->gym_exercise_entry), "Exercise name", "Name of the exercise to log via gym.logSet");
+        gtk_box_append(GTK_BOX(log_card), GTK_WIDGET(app->gym_exercise_entry));
+
+        GtkWidget *weight_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        app->gym_weight_entry = GTK_ENTRY(gtk_entry_new());
+        gtk_entry_set_placeholder_text(app->gym_weight_entry, "Weight (e.g. 82,5)");
+        gtk_widget_set_hexpand(GTK_WIDGET(app->gym_weight_entry), TRUE);
+        brulion_shell_configure_editable_ime(
+            GTK_WIDGET(app->gym_weight_entry),
+            GTK_INPUT_PURPOSE_NUMBER,
+            (GtkInputHints)(GTK_INPUT_HINT_NO_SPELLCHECK | GTK_INPUT_HINT_NO_EMOJI)
+        );
+        brulion_shell_set_a11y(GTK_WIDGET(app->gym_weight_entry), "Weight", "Weight lifted (accepts decimal comma or dot)");
+        gtk_box_append(GTK_BOX(weight_row), GTK_WIDGET(app->gym_weight_entry));
+
+        static const char *const kGymUnits[] = { "kg", "lb", NULL };
+        app->gym_unit_combo = GTK_DROP_DOWN(gtk_drop_down_new_from_strings(kGymUnits));
+        brulion_shell_set_a11y(GTK_WIDGET(app->gym_unit_combo), "Weight unit", "Select kilograms or pounds");
+        gtk_box_append(GTK_BOX(weight_row), GTK_WIDGET(app->gym_unit_combo));
+        gtk_box_append(GTK_BOX(log_card), weight_row);
+
+        GtkWidget *reps_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        app->gym_reps_entry = GTK_ENTRY(gtk_entry_new());
+        gtk_entry_set_placeholder_text(app->gym_reps_entry, "Reps");
+        gtk_editable_set_text(GTK_EDITABLE(app->gym_reps_entry), "8");
+        gtk_widget_set_hexpand(GTK_WIDGET(app->gym_reps_entry), TRUE);
+        brulion_shell_configure_editable_ime(
+            GTK_WIDGET(app->gym_reps_entry),
+            GTK_INPUT_PURPOSE_NUMBER,
+            (GtkInputHints)(GTK_INPUT_HINT_NO_SPELLCHECK | GTK_INPUT_HINT_NO_EMOJI)
+        );
+        brulion_shell_set_a11y(GTK_WIDGET(app->gym_reps_entry), "Repetitions", "Number of repetitions per set");
+        gtk_box_append(GTK_BOX(reps_row), GTK_WIDGET(app->gym_reps_entry));
+
+        app->gym_sets_entry = GTK_ENTRY(gtk_entry_new());
+        gtk_entry_set_placeholder_text(app->gym_sets_entry, "Sets");
+        gtk_editable_set_text(GTK_EDITABLE(app->gym_sets_entry), "3");
+        gtk_widget_set_hexpand(GTK_WIDGET(app->gym_sets_entry), TRUE);
+        brulion_shell_configure_editable_ime(
+            GTK_WIDGET(app->gym_sets_entry),
+            GTK_INPUT_PURPOSE_NUMBER,
+            (GtkInputHints)(GTK_INPUT_HINT_NO_SPELLCHECK | GTK_INPUT_HINT_NO_EMOJI)
+        );
+        brulion_shell_set_a11y(GTK_WIDGET(app->gym_sets_entry), "Sets", "Number of sets performed");
+        gtk_box_append(GTK_BOX(reps_row), GTK_WIDGET(app->gym_sets_entry));
+
+        GtkWidget *log_btn = gtk_button_new_with_label("Log set");
+        app->gym_log_set_btn = GTK_BUTTON(log_btn);
+        gtk_widget_add_css_class(log_btn, "brulion-accent-button");
+        brulion_shell_set_a11y(log_btn, "Log set", "Logs the workout set to today's journal via gym.logSet");
+        g_signal_connect(log_btn, "clicked", G_CALLBACK(on_gym_log_set_clicked), app);
+        gtk_box_append(GTK_BOX(reps_row), log_btn);
+        gtk_box_append(GTK_BOX(log_card), reps_row);
+        gtk_box_append(GTK_BOX(box), log_card);
+
+        /* Start plan card */
+        GtkWidget *plan_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+        gtk_widget_add_css_class(plan_card, "brulion-view-card");
+
+        GtkWidget *plan_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        app->gym_plan_entry = GTK_ENTRY(gtk_entry_new());
+        gtk_entry_set_placeholder_text(app->gym_plan_entry, "Plan name (e.g. FBW A)…");
+        gtk_widget_set_hexpand(GTK_WIDGET(app->gym_plan_entry), TRUE);
+        brulion_shell_configure_editable_ime(
+            GTK_WIDGET(app->gym_plan_entry),
+            GTK_INPUT_PURPOSE_FREE_FORM,
+            (GtkInputHints)(GTK_INPUT_HINT_SPELLCHECK | GTK_INPUT_HINT_WORD_COMPLETION)
+        );
+        brulion_shell_set_a11y(GTK_WIDGET(app->gym_plan_entry), "Workout plan name", "Name of the workout plan to start via gym.startPlan");
+        gtk_box_append(GTK_BOX(plan_row), GTK_WIDGET(app->gym_plan_entry));
+
+        GtkWidget *start_btn = gtk_button_new_with_label("Start plan");
+        app->gym_start_plan_btn = GTK_BUTTON(start_btn);
+        brulion_shell_set_a11y(start_btn, "Start plan", "Adds the workout plan template to today's journal via gym.startPlan");
+        g_signal_connect(start_btn, "clicked", G_CALLBACK(on_gym_start_plan_clicked), app);
+        gtk_box_append(GTK_BOX(plan_row), start_btn);
+        gtk_box_append(GTK_BOX(plan_card), plan_row);
+
+        app->gym_plan_exercises_entry = GTK_ENTRY(gtk_entry_new());
+        gtk_entry_set_placeholder_text(app->gym_plan_exercises_entry, "Exercises (optional, comma-separated)…");
+        gtk_widget_set_hexpand(GTK_WIDGET(app->gym_plan_exercises_entry), TRUE);
+        brulion_shell_configure_editable_ime(
+            GTK_WIDGET(app->gym_plan_exercises_entry),
+            GTK_INPUT_PURPOSE_FREE_FORM,
+            (GtkInputHints)(GTK_INPUT_HINT_SPELLCHECK | GTK_INPUT_HINT_WORD_COMPLETION)
+        );
+        brulion_shell_set_a11y(GTK_WIDGET(app->gym_plan_exercises_entry), "Plan exercises", "Optional comma-separated list of exercises for the workout plan");
+        gtk_box_append(GTK_BOX(plan_card), GTK_WIDGET(app->gym_plan_exercises_entry));
+        gtk_box_append(GTK_BOX(box), plan_card);
+
         gtk_box_append(GTK_BOX(box), brulion_view_make_output_card("Loading workout summary…", &app->gym_output));
         gtk_box_append(GTK_BOX(box), brulion_view_make_list_card(&app->gym_list, "Workout summary", "Lists personal records, muscle volume, and weight trend"));
         brulion_shell_set_a11y_controls(ref, GTK_WIDGET(app->gym_list));
@@ -1179,40 +2184,61 @@ static void refresh_flashcards_view(BrulionAppState *app) {
         return;
     }
     brulion_view_clear_list(app->flashcards_list);
+    brulion_views_clear_flashcards_cache(app);
+
     BrulionRpcResult res;
     uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "flashcards.due", "{}", &res);
     if (st != BRULION_BLOOD_STATUS_OK || res.is_rpc_error || res.json == NULL) {
         char *err = brulion_view_extract_rpc_error(res.json);
         gtk_label_set_text(app->flashcards_output, err);
+        set_inline_error_label(app->flashcards_error_label, err);
         g_free(err);
         brulion_rpc_result_free(&res);
         brulion_shell_update_host_banner(app);
         return;
     }
+
     BrulionJsonValue *root = brulion_json_parse(res.json);
     size_t count = 0u;
-    if (root != NULL && root->kind == BRULION_JSON_ARRAY) {
-        count = root->u.arr.len;
-        for (size_t i = 0u; i < count; ++i) {
-            const BrulionJsonValue *card = root->u.arr.items[i];
-            const char *q = brulion_json_as_string(brulion_json_get(card, "question"), "(flashcard)");
-            const char *deck = brulion_json_as_string(brulion_json_get(card, "deck"), "");
-            const char *path = brulion_json_as_string(brulion_json_get(card, "path"), NULL);
-            char *sub = (deck[0] != '\0' && path != NULL)
-                ? g_strdup_printf("deck: %s · %s", deck, path)
-                : g_strdup(path != NULL ? path : deck);
-            GtkWidget *row_w = brulion_view_make_item_row(q, sub, "due");
-            g_free(sub);
-            GtkListBoxRow *row = GTK_LIST_BOX_ROW(gtk_list_box_row_new());
-            gtk_list_box_row_set_child(row, row_w);
-            if (path != NULL && path[0] != '\0') {
-                g_object_set_data_full(G_OBJECT(row), "brulion-page-id", g_strdup(path), g_free);
-            } else {
-                gtk_list_box_row_set_activatable(row, FALSE);
+    if (root != NULL && root->kind == BRULION_JSON_ARRAY && root->u.arr.len > 0u) {
+        app->flashcard_items = (BrulionFlashcardItem *)calloc(root->u.arr.len, sizeof(BrulionFlashcardItem));
+        if (app->flashcard_items != NULL) {
+            for (size_t i = 0u; i < root->u.arr.len; ++i) {
+                const BrulionJsonValue *card = root->u.arr.items[i];
+                const char *id = brulion_json_as_string(brulion_json_get(card, "id"), "");
+                const char *q = brulion_json_as_string(brulion_json_get(card, "question"), "(flashcard)");
+                const char *a = brulion_json_as_string(brulion_json_get(card, "answer"), "");
+                const char *deck = brulion_json_as_string(brulion_json_get(card, "deck"), "");
+                const char *path = brulion_json_as_string(brulion_json_get(card, "path"), "");
+
+                size_t idx = app->flashcard_count++;
+                app->flashcard_items[idx].id = g_strdup(id);
+                app->flashcard_items[idx].question = g_strdup(q);
+                app->flashcard_items[idx].answer = g_strdup(a);
+                app->flashcard_items[idx].deck = g_strdup(deck);
+                app->flashcard_items[idx].path = g_strdup(path);
+
+                char *sub = (deck[0] != '\0' && path[0] != '\0')
+                    ? g_strdup_printf("deck: %s · %s", deck, path)
+                    : g_strdup(path[0] != '\0' ? path : deck);
+                GtkWidget *row_w = brulion_view_make_item_row(q, sub, idx == 0u ? "active" : "due");
+                g_free(sub);
+                GtkListBoxRow *row = GTK_LIST_BOX_ROW(gtk_list_box_row_new());
+                gtk_list_box_row_set_child(row, row_w);
+                g_object_set_data(G_OBJECT(row), "brulion-flashcard-idx", GSIZE_TO_POINTER(idx + 1u));
+                if (path[0] != '\0') {
+                    g_object_set_data_full(G_OBJECT(row), "brulion-page-id", g_strdup(path), g_free);
+                }
+                gtk_list_box_append(app->flashcards_list, GTK_WIDGET(row));
             }
-            gtk_list_box_append(app->flashcards_list, GTK_WIDGET(row));
+            count = app->flashcard_count;
         }
     }
+
+    app->flashcard_active_idx = 0u;
+    app->flashcard_revealed = false;
+    update_flashcard_review_card(app);
+
     if (count == 0u) {
         gtk_label_set_text(app->flashcards_output, "No flashcards due right now.");
         brulion_view_append_empty_row(app->flashcards_list, "You're all caught up!");
@@ -1226,23 +2252,83 @@ static void refresh_flashcards_view(BrulionAppState *app) {
     brulion_shell_update_host_banner(app);
 }
 
+static char *load_journal_body_for_date(BrulionAppState *app, const char *date_iso) {
+    if (app == NULL || !app->ctrl.session_open || date_iso == NULL || !brulion_gtk_is_valid_iso_date(date_iso)) {
+        return g_strdup("");
+    }
+    char params[64];
+    (void)snprintf(params, sizeof(params), "{\"date\":\"%s\"}", date_iso);
+    BrulionRpcResult jres;
+    uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "journal.dayPage", params, &jres);
+    char *body = NULL;
+    if (st == BRULION_BLOOD_STATUS_OK && !jres.is_rpc_error && jres.json != NULL) {
+        BrulionJsonValue *jroot = brulion_json_parse(jres.json);
+        const char *content = brulion_json_as_string(brulion_json_get(jroot, "content"), "");
+        body = g_strdup(content);
+        brulion_json_free(jroot);
+    }
+    brulion_rpc_result_free(&jres);
+    return body != NULL ? body : g_strdup("");
+}
+
 static void refresh_habits_view(BrulionAppState *app) {
     if (!app->ctrl.session_open || app->habits_output == NULL) {
         return;
     }
+    const char *loc = app->ctrl.locale;
     brulion_view_clear_list(app->habits_list);
+
+    char target_iso[16];
+    const char *entered = app->habit_date_entry != NULL
+        ? gtk_editable_get_text(GTK_EDITABLE(app->habit_date_entry))
+        : "";
+    if (entered != NULL && entered[0] != '\0') {
+        if (!brulion_gtk_is_valid_iso_date(entered)) {
+            set_inline_error_label(
+                app->habits_error_label,
+                brulion_gtk_ui_text(
+                    loc,
+                    "Invalid date format; expected YYYY-MM-DD.",
+                    "Nieprawidłowy format daty; wymagany format RRRR-MM-DD.",
+                    "Ungültiges Datumsformat; JJJJ-MM-TT erwartet."
+                )
+            );
+            return;
+        }
+        (void)snprintf(target_iso, sizeof(target_iso), "%s", entered);
+    } else if (!brulion_gtk_controller_today_iso(&app->ctrl, target_iso, sizeof(target_iso))) {
+        gtk_label_set_text(app->habits_output, "Could not determine current date.");
+        return;
+    }
+
     BrulionRpcResult res;
     uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "habits.summary", "{}", &res);
     if (st != BRULION_BLOOD_STATUS_OK || res.is_rpc_error || res.json == NULL) {
         char *err = brulion_view_extract_rpc_error(res.json);
         gtk_label_set_text(app->habits_output, err);
+        set_inline_error_label(app->habits_error_label, err);
         g_free(err);
         brulion_rpc_result_free(&res);
         brulion_shell_update_host_banner(app);
         return;
     }
+
+    /* Preload 7-day journal contents ending at target_iso (index 0 = target_iso - 6, index 6 = target_iso) */
+    char day_isos[7][16];
+    char *day_bodies[7];
+    for (int d = 0; d < 7; ++d) {
+        int back = 6 - d;
+        if (iso_date_minus_days(target_iso, back, day_isos[d])) {
+            day_bodies[d] = load_journal_body_for_date(app, day_isos[d]);
+        } else {
+            day_isos[d][0] = '\0';
+            day_bodies[d] = g_strdup("");
+        }
+    }
+
     BrulionJsonValue *root = brulion_json_parse(res.json);
     size_t count = 0u;
+    app->suppress_habit_toggle = true;
     if (root != NULL && root->kind == BRULION_JSON_ARRAY) {
         count = root->u.arr.len;
         for (size_t i = 0u; i < count; ++i) {
@@ -1252,22 +2338,115 @@ static void refresh_habits_view(BrulionAppState *app) {
             uint64_t total = brulion_json_as_u64(brulion_json_get(h, "total_checks"), 0u);
             uint64_t cur = brulion_json_as_u64(brulion_json_get(h, "current_streak"), 0u);
             uint64_t best = brulion_json_as_u64(brulion_json_get(h, "longest_streak"), 0u);
-            char *sub = g_strdup_printf("%s · %" PRIu64 " total check(s) · best streak: %" PRIu64, sched, total, best);
+
+            bool done_today = journal_content_has_checked_habit(day_bodies[6], name);
+
+            GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+            gtk_widget_set_margin_top(outer, 6);
+            gtk_widget_set_margin_bottom(outer, 6);
+            gtk_widget_set_margin_start(outer, 6);
+            gtk_widget_set_margin_end(outer, 6);
+
+            GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+            GtkCheckButton *cb = GTK_CHECK_BUTTON(gtk_check_button_new_with_label(name));
+            gtk_widget_set_hexpand(GTK_WIDGET(cb), TRUE);
+            gtk_check_button_set_active(cb, done_today ? TRUE : FALSE);
+            char *cb_a11y = g_strdup_printf("%s (%s)", name, target_iso);
+            brulion_shell_set_a11y(
+                GTK_WIDGET(cb),
+                cb_a11y,
+                brulion_gtk_ui_text(
+                    loc,
+                    "Toggle habit completion for the selected date",
+                    "Przełącz wykonanie nawyku dla wybranej daty",
+                    "Gewohnheitsstatus für das gewählte Datum umschalten"
+                )
+            );
+            g_free(cb_a11y);
+            BrulionHabitToggleRef *tref = (BrulionHabitToggleRef *)malloc(sizeof(BrulionHabitToggleRef));
+            if (tref != NULL) {
+                tref->name = g_strdup(name);
+                (void)snprintf(tref->date_iso, sizeof(tref->date_iso), "%s", target_iso);
+                g_object_set_data_full(G_OBJECT(cb), "brulion-habit-ref", tref, habit_toggle_ref_free);
+            }
+            g_signal_connect(cb, "toggled", G_CALLBACK(on_habit_check_toggled), app);
+            gtk_box_append(GTK_BOX(top), GTK_WIDGET(cb));
+
             char *badge = g_strdup_printf("streak %" PRIu64, cur);
-            GtkWidget *row_w = brulion_view_make_item_row(name, sub, badge);
-            g_free(sub);
+            GtkWidget *badge_lbl = gtk_label_new(badge);
+            gtk_widget_add_css_class(badge_lbl, "brulion-agent-badge");
+            gtk_widget_set_valign(badge_lbl, GTK_ALIGN_CENTER);
             g_free(badge);
+            gtk_box_append(GTK_BOX(top), badge_lbl);
+            gtk_box_append(GTK_BOX(outer), top);
+
+            char *sub = g_strdup_printf("%s · %" PRIu64 " total check(s) · best streak: %" PRIu64, sched, total, best);
+            GtkWidget *sub_lbl = gtk_label_new(sub);
+            gtk_label_set_xalign(GTK_LABEL(sub_lbl), 0.0f);
+            gtk_label_set_wrap(GTK_LABEL(sub_lbl), TRUE);
+            gtk_widget_add_css_class(sub_lbl, "brulion-muted");
+            g_free(sub);
+            gtk_box_append(GTK_BOX(outer), sub_lbl);
+
+            /* 7-day clickable history toggles wrapped cleanly for phone width */
+            GtkWidget *hist_flow = gtk_flow_box_new();
+            gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(hist_flow), GTK_SELECTION_NONE);
+            gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(hist_flow), 4);
+            gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(hist_flow), 4);
+            gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(hist_flow), 4);
+            gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(hist_flow), 7);
+
+            for (int d = 0; d < 7; ++d) {
+                if (day_isos[d][0] == '\0') {
+                    continue;
+                }
+                bool checked = journal_content_has_checked_habit(day_bodies[d], name);
+                const char *short_day = (strlen(day_isos[d]) == 10u) ? (day_isos[d] + 8) : day_isos[d];
+                GtkWidget *tb = gtk_toggle_button_new_with_label(short_day);
+                gtk_widget_add_css_class(tb, "brulion-habit-day-btn");
+                gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tb), checked ? TRUE : FALSE);
+                char *day_a11y = g_strdup_printf("%s — %s", name, day_isos[d]);
+                brulion_shell_set_a11y(
+                    tb,
+                    day_a11y,
+                    brulion_gtk_ui_text(
+                        loc,
+                        "Toggle habit history entry for this day",
+                        "Przełącz wpis historii nawyku dla tego dnia",
+                        "Gewohnheitsverlauf für diesen Tag umschalten"
+                    )
+                );
+                g_free(day_a11y);
+                brulion_shell_set_a11y_pressed(tb, checked);
+
+                BrulionHabitToggleRef *href = (BrulionHabitToggleRef *)malloc(sizeof(BrulionHabitToggleRef));
+                if (href != NULL) {
+                    href->name = g_strdup(name);
+                    (void)snprintf(href->date_iso, sizeof(href->date_iso), "%s", day_isos[d]);
+                    g_object_set_data_full(G_OBJECT(tb), "brulion-habit-ref", href, habit_toggle_ref_free);
+                }
+                g_signal_connect(tb, "toggled", G_CALLBACK(on_habit_day_toggled), app);
+                gtk_flow_box_insert(GTK_FLOW_BOX(hist_flow), tb, -1);
+            }
+            gtk_box_append(GTK_BOX(outer), hist_flow);
+
             GtkListBoxRow *row = GTK_LIST_BOX_ROW(gtk_list_box_row_new());
             gtk_list_box_row_set_activatable(row, FALSE);
-            gtk_list_box_row_set_child(row, row_w);
+            gtk_list_box_row_set_child(row, outer);
             gtk_list_box_append(app->habits_list, GTK_WIDGET(row));
         }
     }
+    app->suppress_habit_toggle = false;
+
+    for (int d = 0; d < 7; ++d) {
+        g_free(day_bodies[d]);
+    }
+
     if (count == 0u) {
         gtk_label_set_text(app->habits_output, "No habits configured yet — add one above.");
         brulion_view_append_empty_row(app->habits_list, "Track daily or weekly habits here.");
     } else {
-        char *msg = g_strdup_printf("%zu habit(s) tracked.", count);
+        char *msg = g_strdup_printf("%zu habit(s) tracked · showing %s.", count, target_iso);
         gtk_label_set_text(app->habits_output, msg);
         g_free(msg);
     }
@@ -1444,8 +2623,85 @@ void brulion_views_retranslate_notes(BrulionAppState *app) {
         const char *lbl = brulion_gtk_ui_text(loc, "Refresh due flashcards", "Odśwież fiszki do powtórki", "Fällige Lernkarten aktualisieren");
         brulion_shell_set_a11y(GTK_WIDGET(app->flashcards_refresh_btn), lbl, lbl);
     }
+    update_flashcard_review_card(app);
+    static const char *const kRateEn[4] = { "Again", "Hard", "Good", "Easy" };
+    static const char *const kRatePl[4] = { "Powtórz", "Trudne", "Dobrze", "Łatwe" };
+    static const char *const kRateDe[4] = { "Nochmal", "Schwer", "Gut", "Einfach" };
+    for (size_t i = 0u; i < 4u; ++i) {
+        if (app->flashcards_rate_btns[i] != NULL) {
+            const char *lbl = brulion_gtk_ui_text(loc, kRateEn[i], kRatePl[i], kRateDe[i]);
+            gtk_button_set_label(app->flashcards_rate_btns[i], lbl);
+            brulion_shell_set_a11y(GTK_WIDGET(app->flashcards_rate_btns[i]), lbl, lbl);
+        }
+    }
+    if (app->habit_date_entry != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->habit_date_entry),
+            brulion_gtk_ui_text(loc, "Habit log date", "Data wpisu nawyku", "Gewohnheitsdatum"),
+            brulion_gtk_ui_text(loc, "ISO YYYY-MM-DD date", "Data w formacie RRRR-MM-DD", "ISO-Datum JJJJ-MM-TT")
+        );
+    }
     if (app->gym_refresh_btn != NULL) {
         const char *lbl = brulion_gtk_ui_text(loc, "Refresh workout summary", "Odśwież podsumowanie treningu", "Trainingsübersicht aktualisieren");
         brulion_shell_set_a11y(GTK_WIDGET(app->gym_refresh_btn), lbl, lbl);
+    }
+    if (app->gym_exercise_entry != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->gym_exercise_entry),
+            brulion_gtk_ui_text(loc, "Exercise name", "Nazwa ćwiczenia", "Übungsname"),
+            brulion_gtk_ui_text(loc, "Name of the exercise to log", "Nazwa ćwiczenia do zapisania", "Name der zu speichernden Übung")
+        );
+    }
+    if (app->gym_weight_entry != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->gym_weight_entry),
+            brulion_gtk_ui_text(loc, "Weight", "Ciężar", "Gewicht"),
+            brulion_gtk_ui_text(loc, "Weight lifted (comma or dot decimal)", "Podniesiony ciężar (przecinek lub kropka)", "Gehobenes Gewicht (Komma oder Punkt)")
+        );
+    }
+    if (app->gym_reps_entry != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->gym_reps_entry),
+            brulion_gtk_ui_text(loc, "Repetitions", "Powtórzenia", "Wiederholungen"),
+            brulion_gtk_ui_text(loc, "Number of repetitions per set", "Liczba powtórzeń w serii", "Anzahl der Wiederholungen pro Satz")
+        );
+    }
+    if (app->gym_sets_entry != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->gym_sets_entry),
+            brulion_gtk_ui_text(loc, "Sets", "Serie", "Sätze"),
+            brulion_gtk_ui_text(loc, "Number of sets performed", "Liczba wykonanych serii", "Anzahl der ausgeführten Sätze")
+        );
+    }
+    if (app->gym_unit_combo != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->gym_unit_combo),
+            brulion_gtk_ui_text(loc, "Weight unit", "Jednostka ciężaru", "Gewichtseinheit"),
+            brulion_gtk_ui_text(loc, "Select kilograms or pounds", "Wybierz kilogramy lub funty", "Kilogramm oder Pfund wählen")
+        );
+    }
+    if (app->gym_log_set_btn != NULL) {
+        const char *lbl = brulion_gtk_ui_text(loc, "Log set", "Zapisz serię", "Satz speichern");
+        gtk_button_set_label(app->gym_log_set_btn, lbl);
+        brulion_shell_set_a11y(GTK_WIDGET(app->gym_log_set_btn), lbl, lbl);
+    }
+    if (app->gym_plan_entry != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->gym_plan_entry),
+            brulion_gtk_ui_text(loc, "Workout plan name", "Nazwa planu treningowego", "Trainingsplanname"),
+            brulion_gtk_ui_text(loc, "Name of the workout plan to start", "Nazwa planu do rozpoczęcia", "Name des zu startenden Plans")
+        );
+    }
+    if (app->gym_plan_exercises_entry != NULL) {
+        brulion_shell_set_a11y(
+            GTK_WIDGET(app->gym_plan_exercises_entry),
+            brulion_gtk_ui_text(loc, "Plan exercises", "Ćwiczenia w planie", "Planübungen"),
+            brulion_gtk_ui_text(loc, "Optional comma-separated exercises", "Opcjonalna lista ćwiczeń oddzielona przecinkami", "Optionale kommagetrennte Übungen")
+        );
+    }
+    if (app->gym_start_plan_btn != NULL) {
+        const char *lbl = brulion_gtk_ui_text(loc, "Start plan", "Rozpocznij plan", "Plan starten");
+        gtk_button_set_label(app->gym_start_plan_btn, lbl);
+        brulion_shell_set_a11y(GTK_WIDGET(app->gym_start_plan_btn), lbl, lbl);
     }
 }
