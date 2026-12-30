@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { HabitEntry, HabitKind, HabitScheduleKind } from '@/rpc';
+import { DiscardConfirm, useDiscardConfirm } from '@/shell/useDiscardConfirm';
 
 type UiScheduleKind = 'note' | 'daily' | 'weekly' | 'days';
 type UiTrackingKind = 'check' | 'numeric';
@@ -41,6 +42,21 @@ function getShortWeekdays(locale: string): string[] {
     const d = new Date(Date.UTC(2024, 0, 1 + i));
     return fmt.format(d);
   });
+}
+
+function normalizedWeekdays(days: readonly number[]): string {
+  return [...days].sort((a, b) => a - b).join(',');
+}
+
+interface HabitFormBaseline {
+  habit: HabitEntry | null;
+  name: string;
+  schedule: UiScheduleKind;
+  targetPerWeek: number;
+  weekdaysKey: string;
+  tracking: UiTrackingKind;
+  goalStr: string;
+  unit: string;
 }
 
 export interface HabitFormPayload {
@@ -86,34 +102,92 @@ export function HabitFormModal({
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [baseline, setBaseline] = useState<HabitFormBaseline | null>(null);
 
   const hasNoteSchedule = isNoteOnlySchedule(habit);
 
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const deleteCancelRef = useRef<HTMLButtonElement | null>(null);
 
+  const title = habit ? t('habitFormTitleEdit') : t('habitFormTitleNew');
+
+  const isDirty = useMemo(() => {
+    if (!open || !baseline || baseline.habit !== habit) return false;
+    const nameChanged = habit ? name !== baseline.name : name.trim().length > 0;
+    const scheduleChanged =
+      schedule !== baseline.schedule ||
+      (schedule === 'weekly' && targetPerWeek !== baseline.targetPerWeek) ||
+      (schedule === 'days' && normalizedWeekdays(weekdays) !== baseline.weekdaysKey);
+    const trackingChanged =
+      tracking !== baseline.tracking ||
+      (tracking === 'numeric' && (goalStr !== baseline.goalStr || unit !== baseline.unit));
+    return nameChanged || scheduleChanged || trackingChanged;
+  }, [open, baseline, habit, name, schedule, targetPerWeek, weekdays, tracking, goalStr, unit]);
+
+  const busy = saving || deleting;
+  const discard = useDiscardConfirm({
+    dirty: isDirty,
+    open,
+    busy,
+    formLabel: title,
+    fallbackFocusRef: nameInputRef,
+    onDiscard: onClose,
+  });
+  const resetDiscard = discard.reset;
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setBaseline(null);
+      resetDiscard();
+      return;
+    }
     if (habit) {
-      setName(habit.name);
-      setSchedule(toUiSchedule(habit));
+      const nextName = habit.name;
+      const nextSchedule = toUiSchedule(habit);
+      const nextTargetPerWeek = Math.max(1, Math.min(7, habit.targetPerWeek || 3));
+      const nextWeekdays =
+        habit.weekdays && habit.weekdays.length > 0 ? [...habit.weekdays].sort((a, b) => a - b) : [1, 3, 5];
+      const nextTracking: UiTrackingKind = habit.kind === 'numeric' ? 'numeric' : 'check';
+      const nextGoalStr = habit.targetValue != null ? String(habit.targetValue) : '2';
+      const nextUnit = habit.unit ?? '';
+      setName(nextName);
+      setSchedule(nextSchedule);
       setScheduleDirty(false);
-      setTargetPerWeek(Math.max(1, Math.min(7, habit.targetPerWeek || 3)));
-      setWeekdays(
-        habit.weekdays && habit.weekdays.length > 0 ? [...habit.weekdays] : [1, 3, 5],
-      );
-      setTracking(habit.kind === 'numeric' ? 'numeric' : 'check');
-      setGoalStr(habit.targetValue != null ? String(habit.targetValue) : '2');
-      setUnit(habit.unit ?? '');
+      setTargetPerWeek(nextTargetPerWeek);
+      setWeekdays(nextWeekdays);
+      setTracking(nextTracking);
+      setGoalStr(nextGoalStr);
+      setUnit(nextUnit);
+      setBaseline({
+        habit,
+        name: nextName,
+        schedule: nextSchedule,
+        targetPerWeek: nextTargetPerWeek,
+        weekdaysKey: normalizedWeekdays(nextWeekdays),
+        tracking: nextTracking,
+        goalStr: nextGoalStr,
+        unit: nextUnit,
+      });
     } else {
+      const nextWeekdays = [1, 3, 5];
       setName('');
       setSchedule('daily');
       setScheduleDirty(true);
       setTargetPerWeek(3);
-      setWeekdays([1, 3, 5]);
+      setWeekdays(nextWeekdays);
       setTracking('check');
       setGoalStr('2');
       setUnit('');
+      setBaseline({
+        habit: null,
+        name: '',
+        schedule: 'daily',
+        targetPerWeek: 3,
+        weekdaysKey: normalizedWeekdays(nextWeekdays),
+        tracking: 'check',
+        goalStr: '2',
+        unit: '',
+      });
     }
     setNameTouched(false);
     setGoalTouched(false);
@@ -121,10 +195,11 @@ export function HabitFormModal({
     setSaving(false);
     setConfirmDelete(false);
     setDeleting(false);
+    resetDiscard();
     queueMicrotask(() => {
       nameInputRef.current?.focus();
     });
-  }, [open, habit]);
+  }, [open, habit, resetDiscard]);
 
   useEffect(() => {
     if (confirmDelete) {
@@ -202,6 +277,7 @@ export function HabitFormModal({
         unit: tracking === 'numeric' ? unit.trim() || undefined : undefined,
       });
       if (ok) {
+        discard.reset();
         onClose();
       }
     } finally {
@@ -215,6 +291,7 @@ export function HabitFormModal({
     try {
       const ok = await onDelete(habit.id);
       if (ok) {
+        discard.reset();
         onClose();
       }
     } finally {
@@ -222,18 +299,17 @@ export function HabitFormModal({
     }
   };
 
-  const title = habit ? t('habitFormTitleEdit') : t('habitFormTitleNew');
-
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={discard.requestClose}
       onEscape={() => {
         if (confirmDelete) {
+          if (deleting) return true;
           setConfirmDelete(false);
           return true;
         }
-        return false;
+        return discard.handleEscape();
       }}
       ariaLabel={title}
       className="b-modal--habit-form"
@@ -251,8 +327,9 @@ export function HabitFormModal({
             variant="ghost"
             size="sm"
             aria-label={t('close')}
+            disabled={busy}
             icon={<X size={16} />}
-            onClick={onClose}
+            onClick={discard.requestClose}
           />
         </div>
 
@@ -443,7 +520,15 @@ export function HabitFormModal({
         </div>
 
         <div className="suite-modal__footer">
-          {confirmDelete && habit && onDelete ? (
+          {discard.confirming ? (
+            <DiscardConfirm
+              discard={discard}
+              busy={busy}
+              testId="habit-form-discard-confirm"
+              confirmTestId="habit-form-discard-btn"
+              keepTestId="habit-form-discard-keep"
+            />
+          ) : confirmDelete && habit && onDelete ? (
             <div className="habit-form__delete-confirm">
               <span className="suite-field-label">{t('habitFormDeleteConfirm')}</span>
               <div className="suite-inline-row">
@@ -493,7 +578,8 @@ export function HabitFormModal({
                   variant="ghost"
                   size="sm"
                   data-testid="habit-form-cancel"
-                  onClick={onClose}
+                  disabled={busy}
+                  onClick={discard.requestClose}
                 >
                   {t('commonCancel')}
                 </Button>

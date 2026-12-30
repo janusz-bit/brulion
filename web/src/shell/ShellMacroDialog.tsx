@@ -193,6 +193,7 @@ export function ShellMacroDialog({
     dirty: isDirty,
     open: Boolean(dialog && dialog.mode === 'manage'),
     busy: saving,
+    formLabel: t('userMacroDialogTitle'),
     fallbackFocusRef: templateRef,
     onDiscard: closeMacroDialog,
   });

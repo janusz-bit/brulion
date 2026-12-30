@@ -131,6 +131,15 @@ export interface CanvasDraft {
   base: CanvasDocument;
 }
 
+/** An open dialog/form holding unsaved changes (`useDiscardConfirm`). */
+export interface FormDraft {
+  vaultPath: string;
+  /** Safe dialog label shown in the quit question (never private field values). */
+  name?: string;
+  /** Fresh object per dirty revision so editing again after `letGoOfDrafts()` asks anew. */
+  token: object;
+}
+
 const PDF_ANCHOR_TOLERANCE = 0.03;
 
 const watchers = new Set<() => void>();
@@ -292,6 +301,8 @@ const pdfAttachmentDrafts = new Drafts<PdfAttachmentAnnotationDraft>();
 const drawingDrafts = new Drafts<DrawingDraft>();
 /** The boards whose last changes are in no file yet, by `canvasDraftKey`. */
 const canvasDrafts = new Drafts<CanvasDraft>();
+/** Open dirty forms/dialogs registered by `useDiscardConfirm`. */
+const formDrafts = new Drafts<FormDraft>();
 let drawingDraftSeq = 0;
 
 function scopedKey(vaultPath: string | null | undefined, targetId: string): string {
@@ -1146,6 +1157,16 @@ export function deleteCanvasDraft(key: string): void {
   canvasDrafts.delete(key);
 }
 
+// ---- Open dirty forms (`useDiscardConfirm`) -----------------------------------------------------
+
+export function putFormDraft(draftId: string, draft: Omit<FormDraft, 'token'>): void {
+  formDrafts.set(draftId, { ...draft, token: {} });
+}
+
+export function deleteFormDraft(draftId: string | null | undefined): void {
+  if (draftId) formDrafts.delete(draftId);
+}
+
 // ---- Locks and notebooks ------------------------------------------------------------------------
 
 /** A note in its notebook. */
@@ -1264,6 +1285,9 @@ export function forgetNotebookSessionDrafts(vaultPath: string): void {
   for (const draft of drawingDrafts.values()) {
     if (draft.vaultPath === vaultPath) drawingDrafts.delete(draft.draftId);
   }
+  for (const [key, draft] of formDrafts) {
+    if (draft.vaultPath === vaultPath) formDrafts.delete(key);
+  }
   for (const line of outgoingLines.values()) {
     if (splitScopedKey(promptKey(line.place)).vaultPath === vaultPath) line.isDropped = true;
   }
@@ -1286,6 +1310,7 @@ export function clearAllSessionDrafts(): void {
   pdfAttachmentDrafts.clear();
   drawingDrafts.clear();
   canvasDrafts.clear();
+  formDrafts.clear();
   promptDrafts.clear();
   promptsOnTheirWay.clear();
   outgoingLines.clear();
@@ -1310,7 +1335,8 @@ export interface UnsavedDraft {
     | 'prompt'
     | 'newPrompt'
     | 'terminalCommand'
-    | 'task';
+    | 'task'
+    | 'form';
   /** Empty for what is typed for another computer: that belongs to no notebook here. */
   vaultPath: string;
   /** Of a prompt: the thread's title, or the device's name, as it was when typed. */
@@ -1375,9 +1401,18 @@ export function unsavedDrafts(): UnsavedDraft[] {
   for (const [key, draft] of tableDrafts) {
     add('table', key, draft, { secret: draft.secret, hidden: Boolean(draft.hidden) });
   }
-  for (const { key, draft, ...about } of unsavedCaptureDrafts()) add('capture', key, draft, about);
+  for (const { key, draft, work, ...about } of unsavedCaptureDrafts()) {
+    add('capture', key, draft, work ? { ...about, work } : about);
+  }
   for (const [key, draft] of canvasDrafts) {
     add('canvas', key, draft, { file: draft.canvas.id, pageId: null });
+  }
+  for (const [draftId, draft] of formDrafts) {
+    add('form', draftId, draft.token, {
+      vaultPath: draft.vaultPath,
+      pageId: null,
+      ...(draft.name ? { name: draft.name } : {}),
+    });
   }
   // A PDF's card, its cited passage and its form are one note to the user.
   const pdfs = new Map<string, object[]>();

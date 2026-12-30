@@ -43,6 +43,7 @@ export function ShellAiReportDialog() {
     dirty: isDirty,
     open: Boolean(target),
     busy: submitting,
+    formLabel: t('aiReportTitle'),
     fallbackFocusRef: commentRef,
     onDiscard: closeDialog,
   });

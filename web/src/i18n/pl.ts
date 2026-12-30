@@ -6440,6 +6440,8 @@ export const pl = {
     'Twoja wiadomość do nowego wątku w projekcie „{project}” na urządzeniu {device} nie jest wysłana.',
   unsavedTerminalCommand: 'Twoje polecenie dla terminala na urządzeniu {device} nie jest wysłane.',
   unsavedNewTask: 'Twoje nowe zadanie nie jest dodane.',
+  unsavedForm: 'Twoje zmiany w otwartym formularzu nie są zapisane.',
+  unsavedFormNamed: 'Twoje zmiany w „{name}” nie są zapisane.',
   settingsToggleOn: "Wł.",
   settingsToggleOff: "Wył.",
   settingsIoPublishFailed: "Publikacja nie powiodła się",

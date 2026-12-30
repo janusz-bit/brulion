@@ -149,6 +149,8 @@ export function AcpDelegateModal({
     dirty: prompt.trim() !== '',
     open,
     busy: submitting,
+    askOnQuit: !onPrompt,
+    formLabel: t('agentsDelegateTitle'),
     scopeRef: dialogRef,
     fallbackFocusRef: textareaRef,
     onDiscard: onClose,
