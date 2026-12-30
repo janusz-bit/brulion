@@ -360,13 +360,15 @@ priv fn dispatch_code_media_os(
         | "quit_request"
         | "show_main_window" => .Some(fail_adapter(mut hs, command, p, "App window/lifecycle action requires native platform shell adapter"))
 
-        // --- watch (2), image_actions (4), commands::backup_reveal_file (1), shell (2), secret_clipboard (1) ---
+        // --- watch (2), image_actions (4), vault_os_actions (2), commands::backup_reveal_file (1), shell (2), secret_clipboard (1) ---
         "watch_start"
         | "watch_stop"
         | "vault_copy_image"
         | "vault_share_image"
         | "vault_save_image_copy"
         | "vault_reveal_image"
+        | "vault_reveal_path"
+        | "vault_open_external_file"
         | "backup_reveal_file"
         | "default_vault_dir"
         | "allow_vault_assets"
@@ -390,7 +392,7 @@ priv fn dispatch_code_media_os(
         }
 
         // --- blood_engine (1) ---
-        "blood_engine_status" => .Some(h_ok(command, "{\"available\":true,\"engine\":\"pure-blood\",\"rpcCount\":230,\"hostCommandCount\":274,\"cryptoTcb\":\"delegate_rust_ffi\"}"))
+        "blood_engine_status" => .Some(h_ok(command, "{\"available\":true,\"engine\":\"pure-blood\",\"rpcCount\":230,\"hostCommandCount\":276,\"cryptoTcb\":\"delegate_rust_ffi\"}"))
 
         // --- retired WebView commands (2) ---
         "notebook_window_saved"

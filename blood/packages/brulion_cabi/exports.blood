@@ -89,7 +89,7 @@ pub fn c_brulion_blood_session_persistence_rev(
     session_persistence_rev(handle, mut out_rev)
 }
 
-/// Dispatches one unified host-service command (274 commands) against `handle` with two-phase sizing.
+/// Dispatches one unified host-service command (276 commands) against `handle` with two-phase sizing.
 @export("brulion_blood_session_host_call")
 pub fn c_brulion_blood_session_host_call(
     handle: u64
