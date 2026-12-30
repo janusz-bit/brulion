@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "de",
-  "keyCount": 6276,
+  "keyCount": 6278,
   "messages": {
     "a11yCopyCode": "Code kopieren",
     "a11yDiagramZoomIn": "Diagramm vergrößern",
@@ -5941,6 +5941,8 @@
     "unsavedDrawingFor": "Deine Zeichnung für „{page}“ ist nicht gespeichert.",
     "unsavedDrawingLocked": "Deine Zeichnung für eine gesperrte Notiz ist nicht gespeichert.",
     "unsavedDrawingNew": "Deine neue Zeichnung ist nicht gespeichert.",
+    "unsavedForm": "Deine Änderungen in einem geöffneten Formular sind nicht gespeichert.",
+    "unsavedFormNamed": "Deine Änderungen in „{name}“ sind nicht gespeichert.",
     "unsavedInNotebook": "Das Notizbuch dazu ist „{name}“.",
     "unsavedNewTask": "Deine neue Aufgabe ist nicht hinzugefügt.",
     "unsavedPdfNote": "Deine Notiz zu „{name}“ ist nicht gespeichert.",

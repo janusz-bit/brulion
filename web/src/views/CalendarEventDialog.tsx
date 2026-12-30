@@ -279,6 +279,7 @@ export function CalendarEventDialog({
     dirty: isDirty,
     open: Boolean(event && viewMode === 'edit'),
     busy: saving,
+    formLabel: t('calendarEventEditTitle'),
     fallbackFocusRef: titleInputRef,
     onDiscard: () => {
       if (event) hydrateFromEvent(event);

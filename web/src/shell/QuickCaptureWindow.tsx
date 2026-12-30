@@ -22,11 +22,13 @@ import { refuseLockedPage } from './androidShareSave';
 import {
   addCaptureText,
   captureText,
+  captureTitle,
   endCaptureDraft,
   hiddenCaptureDraftPages,
   openCaptureDraft,
   secretCaptureDraftPage,
   setCaptureText,
+  setCaptureTitle,
   setEarlyCaptureText,
   settleCaptureDraft,
   showCaptureDrafts,
@@ -273,12 +275,20 @@ export function QuickCaptureBody({
   const pushToast = useAppStore((s) => s.pushToast);
   const isLocked = useAppStore((s) => s.lockStatus.locked);
 
-  const [title, setTitle] = useState('');
   const vaultPath = useAppStore((s) => s.vaultPath);
   const ownPresence = useCaptureIsInUse();
   const { isInUse, use, leave } = presence ?? ownPresence;
   const [target, setTarget] = useState<CaptureTarget>(readStoredTarget);
   const { vaultPath: draftVault, text, setText: setDraft, dayNow } = useCaptureDraft(target, isInUse);
+  const readTitle = useCallback(() => captureTitle(draftVault), [draftVault]);
+  const title = useSyncExternalStore(watchCaptureDrafts, readTitle);
+  const setTitle = useCallback(
+    (next: string) => {
+      use();
+      setCaptureTitle(draftVault, next);
+    },
+    [draftVault, use],
+  );
   const setText = useCallback(
     (next: string) => {
       use();
@@ -547,7 +557,7 @@ export function QuickCaptureBody({
       }
 
       endCaptureDraft(draftVault, text, save);
-      setTitle('');
+      setCaptureTitle(draftVault, '');
       setVoiceNote(null);
       setDraftRestored(false);
 
@@ -723,6 +733,7 @@ export function QuickCaptureBody({
               size="sm"
               onClick={() => {
                 endCaptureDraft(draftVault, text);
+                setCaptureTitle(draftVault, '');
                 setDraftRestored(false);
               }}
             >

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "pl",
-  "keyCount": 6276,
+  "keyCount": 6278,
   "messages": {
     "a11yCopyCode": "Kopiuj kod",
     "a11yDiagramZoomIn": "Powiększ diagram",
@@ -5941,6 +5941,8 @@
     "unsavedDrawingFor": "Twój rysunek do notatki „{page}” nie jest zapisany.",
     "unsavedDrawingLocked": "Twój rysunek do zablokowanej notatki nie jest zapisany.",
     "unsavedDrawingNew": "Twój nowy rysunek nie jest zapisany.",
+    "unsavedForm": "Twoje zmiany w otwartym formularzu nie są zapisane.",
+    "unsavedFormNamed": "Twoje zmiany w „{name}” nie są zapisane.",
     "unsavedInNotebook": "Należy do notatnika „{name}”.",
     "unsavedNewTask": "Twoje nowe zadanie nie jest dodane.",
     "unsavedPdfNote": "Twoja notatka do pliku „{name}” nie jest zapisana.",

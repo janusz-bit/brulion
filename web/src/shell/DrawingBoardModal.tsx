@@ -814,6 +814,7 @@ export function DrawingBoardModal() {
     dirty,
     open,
     busy: saving,
+    askOnQuit: false,
     fallbackFocusRef: stageRef,
     onDiscard: discardAndClose,
   });

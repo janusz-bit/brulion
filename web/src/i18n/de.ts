@@ -6421,6 +6421,8 @@ export const de: TranslationDict = {
     'Deine Nachricht für einen neuen Thread im Projekt „{project}“ auf {device} ist nicht gesendet.',
   unsavedTerminalCommand: 'Dein Befehl für das Terminal auf {device} ist nicht gesendet.',
   unsavedNewTask: 'Deine neue Aufgabe ist nicht hinzugefügt.',
+  unsavedForm: 'Deine Änderungen in einem geöffneten Formular sind nicht gespeichert.',
+  unsavedFormNamed: 'Deine Änderungen in „{name}“ sind nicht gespeichert.',
   settingsToggleOn: "Ein",
   settingsToggleOff: "Aus",
   settingsIoPublishFailed: "Veröffentlichung fehlgeschlagen",

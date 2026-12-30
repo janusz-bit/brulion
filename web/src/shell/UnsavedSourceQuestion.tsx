@@ -62,6 +62,8 @@ function UnsavedDraftLine({ draft }: { draft: UnsavedDraft }) {
         return t('unsavedTerminalCommand', { device: name });
       case 'task':
         return t('unsavedNewTask');
+      case 'form':
+        return name ? t('unsavedFormNamed', { name }) : t('unsavedForm');
     }
   };
   const notebook =

@@ -1,12 +1,14 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   type RefObject,
 } from 'react';
 import { useI18n } from '@/i18n/useI18n';
 import { InlineConfirm } from '@/views/SettingsM7Primitives';
+import { deleteFormDraft, putFormDraft } from './sessionDrafts';
 
 const WORK_FOCUS_SELECTOR =
   'input, textarea, select, [contenteditable="true"], .ink-stage, [data-discard-focus-work="true"]';
@@ -28,6 +30,10 @@ export interface UseDiscardConfirmOptions {
   open?: boolean;
   /** While a save/submit request runs, close triggers wait and "Discard" stays disabled. */
   busy?: boolean;
+  /** Whether an open dirty dialog participates in quit confirmation (`unsavedDrafts`). Defaults to `true`. */
+  askOnQuit?: boolean;
+  /** Safe dialog label for the quit question (never private field values). */
+  formLabel?: string;
   /** Optional explicit dialog root; otherwise resolved from `fallbackFocusRef`'s `.b-modal, .as-sheet`. */
   scopeRef?: RefObject<HTMLElement | null>;
   /** Work surface (canvas stage or primary field) to focus after "Keep editing" when no field was last used. */
@@ -70,10 +76,13 @@ export function useDiscardConfirm({
   dirty,
   open = true,
   busy = false,
+  askOnQuit = true,
+  formLabel,
   scopeRef,
   fallbackFocusRef,
   onDiscard,
 }: UseDiscardConfirmOptions): DiscardConfirmController {
+  const formDraftId = useId();
   const [rawConfirming, setRawConfirming] = useState(false);
   if (rawConfirming && (!dirty || !open)) {
     setRawConfirming(false);
@@ -123,6 +132,36 @@ export function useDiscardConfirm({
       container.removeEventListener('focusin', onFocusIn, true);
     };
   }, [open, dirty, resolveDialogContainer]);
+
+  const shouldTrackQuit = open && dirty && askOnQuit;
+
+  useEffect(() => {
+    if (!shouldTrackQuit) {
+      deleteFormDraft(formDraftId);
+      return;
+    }
+    const register = () => {
+      putFormDraft(formDraftId, {
+        vaultPath: '',
+        ...(formLabel ? { name: formLabel } : {}),
+      });
+    };
+    register();
+    const container = resolveDialogContainer();
+    if (!container) {
+      return () => {
+        deleteFormDraft(formDraftId);
+      };
+    }
+    // Re-register on edits so a change made after a remembered discard asks again.
+    container.addEventListener('input', register, true);
+    container.addEventListener('change', register, true);
+    return () => {
+      container.removeEventListener('input', register, true);
+      container.removeEventListener('change', register, true);
+      deleteFormDraft(formDraftId);
+    };
+  }, [shouldTrackQuit, formDraftId, formLabel, resolveDialogContainer]);
 
   useEffect(() => {
     const wasConfirming = wasConfirmingRef.current;
@@ -185,9 +224,10 @@ export function useDiscardConfirm({
     if (action) {
       action();
     } else {
+      deleteFormDraft(formDraftId);
       onDiscardRef.current();
     }
-  }, []);
+  }, [formDraftId]);
 
   const requestClose = useCallback(() => {
     if (busyRef.current) return;

@@ -65,6 +65,11 @@ const UNKNOWN_DAY: CaptureDay = {
 
 /** By notebook. */
 const drafts = new Map<string, MemoryDraft>();
+/** In-memory page title draft per notebook (`target === 'page'`). Never written to disk. */
+interface TitleDraft {
+  title: string;
+}
+const titles = new Map<string, TitleDraft>();
 /** Those a lock hid, until their page is unlocked. */
 const hiddenDrafts = new Set<HiddenDraft>();
 /** By notebook: the stored draft, where the browser's storage took none, and what it has instead. */
@@ -146,6 +151,21 @@ export function captureText(vaultPath: string): string {
   return drafts.get(vaultPath)?.text ?? storedDraft(vaultPath);
 }
 
+/** The page title typed in the capture for this notebook (kept in memory only). */
+export function captureTitle(vaultPath: string): string {
+  return titles.get(vaultPath)?.title ?? '';
+}
+
+/** Updates the in-memory page title draft for this notebook. */
+export function setCaptureTitle(vaultPath: string, title: string): void {
+  if (!title) {
+    if (!titles.delete(vaultPath)) return;
+  } else {
+    titles.set(vaultPath, { title });
+  }
+  changed();
+}
+
 /** The encrypted page whose text the draft that is shown is, by the rules of its locks. */
 export function secretCaptureDraftPage(vaultPath: string): string | null {
   const draft = drafts.get(vaultPath);
@@ -179,7 +199,7 @@ function takeOldDraft(vaultPath: string): void {
 export function openCaptureDraft(vaultPath: string): boolean {
   if (!drafts.get(vaultPath)?.text.trim()) drafts.delete(vaultPath);
   if (vaultPath !== NO_NOTEBOOK) takeOldDraft(vaultPath);
-  const hadDraft = captureText(vaultPath).trim() !== '';
+  const hadDraft = captureText(vaultPath).trim() !== '' || captureTitle(vaultPath).trim() !== '';
   const early = drafts.get(NO_NOTEBOOK);
   if (vaultPath !== NO_NOTEBOOK) storedEarly = null;
   if (early && vaultPath !== NO_NOTEBOOK) {
@@ -350,6 +370,8 @@ export interface UnsavedCaptureDraft {
   key: string;
   vaultPath: string;
   draft: object;
+  /** Additional draft tokens (e.g. an unsaved page title merged with an in-memory body draft). */
+  work?: object[];
   pageId: string | null;
   secret: boolean;
   hidden: boolean;
@@ -357,6 +379,7 @@ export interface UnsavedCaptureDraft {
 
 export function unsavedCaptureDrafts(): UnsavedCaptureDraft[] {
   const found: UnsavedCaptureDraft[] = [];
+  const mergedTitleVaults = new Set<string>();
   const add = (
     place: string,
     vaultPath: string,
@@ -365,6 +388,20 @@ export function unsavedCaptureDrafts(): UnsavedCaptureDraft[] {
   ) => {
     if (!draft.text.trim()) return;
     const { pageId = null, secret = false } = draft;
+    const titleEntry = !hidden ? titles.get(vaultPath) : undefined;
+    if (titleEntry?.title.trim() && !mergedTitleVaults.has(vaultPath)) {
+      mergedTitleVaults.add(vaultPath);
+      found.push({
+        key: `${vaultPath}\u0000${place}`,
+        vaultPath,
+        draft,
+        work: [draft, titleEntry],
+        pageId,
+        secret,
+        hidden,
+      });
+      return;
+    }
     found.push({ key: `${vaultPath}\u0000${place}`, vaultPath, draft, pageId, secret, hidden });
   };
   for (const [vaultPath, draft] of drafts) add('in memory', vaultPath, draft);
@@ -372,6 +409,17 @@ export function unsavedCaptureDrafts(): UnsavedCaptureDraft[] {
   for (const [vaultPath, draft] of notStored) {
     // (The one in memory that was made from it holds it.)
     if (drafts.get(vaultPath)?.taken !== draft.text) add('not stored', vaultPath, draft);
+  }
+  for (const [vaultPath, entry] of titles) {
+    if (!entry.title.trim() || mergedTitleVaults.has(vaultPath)) continue;
+    found.push({
+      key: `${vaultPath}\u0000title`,
+      vaultPath,
+      draft: entry,
+      pageId: null,
+      secret: false,
+      hidden: false,
+    });
   }
   return found;
 }
@@ -476,6 +524,7 @@ export function releaseCaptureDrafts(note: NonNullable<Note>): void {
 /** The notebook was deleted: its drafts go with it, the stored one too. */
 export function forgetCaptureDrafts(vaultPath: string): void {
   drafts.delete(vaultPath);
+  titles.delete(vaultPath);
   for (const hidden of hiddenDrafts) {
     if (hidden.vaultPath === vaultPath) hiddenDrafts.delete(hidden);
   }
@@ -503,6 +552,11 @@ export function moveCaptureDrafts(from: string, to: string): void {
       kept: lines(there?.kept ?? '', draft.kept),
     });
   }
+  const title = titles.get(from);
+  if (title) {
+    titles.delete(from);
+    if (!titles.get(to)?.title.trim()) titles.set(to, title);
+  }
   for (const hidden of hiddenDrafts) {
     if (hidden.vaultPath !== from) continue;
     hiddenDrafts.delete(hidden);
@@ -513,7 +567,7 @@ export function moveCaptureDrafts(from: string, to: string): void {
 
 /** The window ends: what is in memory goes, what is stored stays. */
 export function forgetAllCaptureDrafts(): void {
-  for (const kept of [drafts, hiddenDrafts, notStored]) kept.clear();
+  for (const kept of [drafts, titles, hiddenDrafts, notStored]) kept.clear();
   storedEarly = null;
   changed();
 }

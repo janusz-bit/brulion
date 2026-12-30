@@ -346,3 +346,66 @@ it('a draft that was not stored is named once, also when it is typed on in memor
   const named = capture.unsavedCaptureDrafts().map(({ draft }) => draft);
   expect(named).toEqual([expect.objectContaining({ text: 'Lista lektur i zakupów' })]);
 });
+
+describe('the page title of a quick capture', () => {
+  it('stays in memory, reports unsaved capture drafts with Polish diacritics, and ignores whitespace', async () => {
+    const capture = await newWindow();
+    const heard = vi.fn();
+    const stop = capture.watchCaptureDrafts(heard);
+
+    capture.setCaptureTitle(VAULT, '   ');
+    expect(capture.unsavedCaptureDrafts()).toEqual([]);
+
+    capture.setCaptureTitle(VAULT, 'Zażółć gęślą jaźń');
+    expect(stored()).toBeNull();
+    expect(capture.captureTitle(VAULT)).toBe('Zażółć gęślą jaźń');
+    expect(capture.unsavedCaptureDrafts()).toEqual([
+      expect.objectContaining({
+        vaultPath: VAULT,
+        pageId: null,
+        secret: false,
+        hidden: false,
+        draft: { title: 'Zażółć gęślą jaźń' },
+      }),
+    ]);
+    expect(heard).toHaveBeenCalled();
+
+    capture.setCaptureTitle(VAULT, '');
+    expect(capture.unsavedCaptureDrafts()).toEqual([]);
+    stop();
+  });
+
+  it('is isolated per vault, merges with an in-memory body draft, moves, and clears on forget/reset', async () => {
+    const other = '/dom/Drugi żółty';
+    const capture = await newWindow();
+    capture.setCaptureTitle(VAULT, 'Tytuł dla A');
+    expect(capture.captureTitle(other)).toBe('');
+
+    // When an un-hidden body draft is in memory for the same vault, only one capture draft is emitted
+    // and both objects are in `work` so editing either one re-arms after letGoOfDrafts.
+    capture.setCaptureText(VAULT, 'Treść dla A', OPEN);
+    const merged = capture.unsavedCaptureDrafts();
+    expect(merged).toHaveLength(1);
+    expect(merged[0]!.work).toEqual([
+      expect.objectContaining({ text: 'Treść dla A' }),
+      { title: 'Tytuł dla A' },
+    ]);
+
+    // A hidden secret body draft stays separate from the plain page title draft.
+    capture.hideCaptureDrafts();
+    expect(capture.unsavedCaptureDrafts()).toHaveLength(2);
+    expect(capture.unsavedCaptureDrafts().map(({ hidden }) => hidden)).toEqual([true, false]);
+
+    // Moving and forgetting vaults move/clear the title draft too.
+    capture.moveCaptureDrafts(VAULT, other);
+    expect(capture.captureTitle(VAULT)).toBe('');
+    expect(capture.captureTitle(other)).toBe('Tytuł dla A');
+    capture.forgetCaptureDrafts(other);
+    expect(capture.captureTitle(other)).toBe('');
+
+    capture.setCaptureTitle(VAULT, 'Do wyczyszczenia ąćęłńóśźż');
+    capture.forgetAllCaptureDrafts();
+    expect(capture.captureTitle(VAULT)).toBe('');
+    expect(capture.unsavedCaptureDrafts()).toEqual([]);
+  });
+});

@@ -169,6 +169,7 @@ export function CalendarAddDialog({ initial, onClose, onCreated }: CalendarAddDi
     dirty: isDirty,
     open: Boolean(initial),
     busy: submitting,
+    formLabel: t('calendarAddDialogTitle'),
     fallbackFocusRef: titleInputRef,
     onDiscard: onClose,
   });

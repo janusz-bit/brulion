@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "en",
-  "keyCount": 6276,
+  "keyCount": 6278,
   "messages": {
     "a11yCopyCode": "Copy code",
     "a11yDiagramZoomIn": "Zoom in diagram",
@@ -5941,6 +5941,8 @@
     "unsavedDrawingFor": "Your drawing for “{page}” is not saved.",
     "unsavedDrawingLocked": "Your drawing for a locked note is not saved.",
     "unsavedDrawingNew": "Your new drawing is not saved.",
+    "unsavedForm": "Your changes in an open form are not saved.",
+    "unsavedFormNamed": "Your changes in “{name}” are not saved.",
     "unsavedInNotebook": "It is in the notebook “{name}”.",
     "unsavedNewTask": "Your new task is not added.",
     "unsavedPdfNote": "Your note on “{name}” is not saved.",

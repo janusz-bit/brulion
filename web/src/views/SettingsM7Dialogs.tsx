@@ -581,6 +581,7 @@ export function ExtensionSourceModal({
     dirty,
     open,
     busy: saving,
+    formLabel: t('extSetSourceTitle', { name }),
     fallbackFocusRef: textareaRef,
     onDiscard: onClose,
   });

@@ -6409,6 +6409,8 @@ export const en: TranslationDict = {
   unsavedPromptNewInOn: 'Your message for a new thread in “{project}” on {device} is not sent.',
   unsavedTerminalCommand: 'Your command for the terminal on {device} is not sent.',
   unsavedNewTask: 'Your new task is not added.',
+  unsavedForm: 'Your changes in an open form are not saved.',
+  unsavedFormNamed: 'Your changes in “{name}” are not saved.',
   settingsToggleOn: "On",
   settingsToggleOff: "Off",
   settingsIoPublishFailed: "Publish failed",
