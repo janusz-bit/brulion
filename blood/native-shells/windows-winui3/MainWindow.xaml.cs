@@ -554,6 +554,8 @@ public sealed partial class MainWindow : Window
         ApplyControlAccessibility(CodeDiffStatusInfoBar, "projects.diffErrorBanner");
         PtyOpenButton.Content = ViewModel.GetControlLabel("projects.ptyOpenButton");
         ApplyControlAccessibility(PtyOpenButton, "projects.ptyOpenButton");
+        PtyReadButton.Content = ViewModel.GetControlLabel("projects.ptyReadButton");
+        ApplyControlAccessibility(PtyReadButton, "projects.ptyReadButton");
         PtyResizeButton.Content = ViewModel.GetControlLabel("projects.ptyResizeButton");
         ApplyControlAccessibility(PtyResizeButton, "projects.ptyResizeButton");
         PtyCloseButton.Content = ViewModel.GetControlLabel("projects.ptyCloseButton");
@@ -1690,6 +1692,14 @@ public sealed partial class MainWindow : Window
         SyncStatusBanners();
     }
 
+    private void PtyReadButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsAppLocked) return;
+        _ = ViewModel.ReadCodePty();
+        SyncDomainPanelDetails();
+        SyncStatusBanners();
+    }
+
     private void PtyResizeButton_Click(object sender, RoutedEventArgs e)
     {
         if (ViewModel.IsAppLocked) return;
@@ -1711,7 +1721,8 @@ public sealed partial class MainWindow : Window
         if (ViewModel.IsAppLocked) return;
         string data = PtyInputBox.Text;
         if (string.IsNullOrEmpty(data)) return;
-        BrulionRpcResponse resp = ViewModel.SendPtyInput(data);
+        string line = data.EndsWith('\n') ? data : data + "\n";
+        BrulionRpcResponse resp = ViewModel.SendPtyInput(line);
         if (resp.IsOk)
         {
             PtyInputBox.Text = string.Empty;

@@ -838,6 +838,7 @@ object BrulionMobileI18n {
         "code.diff_clear" to "Clear",
         "pty.heading" to "Host terminal (PTY)",
         "pty.open" to "Open PTY",
+        "pty.read" to "Read PTY",
         "pty.close" to "Close PTY",
         "pty.resize" to "Resize 100×30",
         "pty.send" to "Send",
@@ -853,6 +854,8 @@ object BrulionMobileI18n {
         "pty.opened" to "PTY session open",
         "pty.closed" to "PTY session closed",
         "pty.resized" to "PTY resized",
+        "pty.exited" to "PTY session exited",
+        "pty.exit_code" to "code",
         "common.app_locked" to "Brulion is locked.",
     )
 
@@ -1282,6 +1285,7 @@ object BrulionMobileI18n {
         "code.diff_clear" to "Wyczyść",
         "pty.heading" to "Terminal hosta (PTY)",
         "pty.open" to "Otwórz PTY",
+        "pty.read" to "Odczytaj PTY",
         "pty.close" to "Zamknij PTY",
         "pty.resize" to "Rozmiar 100×30",
         "pty.send" to "Wyślij",
@@ -1297,6 +1301,8 @@ object BrulionMobileI18n {
         "pty.opened" to "Sesja PTY otwarta",
         "pty.closed" to "Sesja PTY zamknięta",
         "pty.resized" to "Zmieniono rozmiar PTY",
+        "pty.exited" to "Sesja PTY zakończona",
+        "pty.exit_code" to "kod",
         "common.app_locked" to "Brulion jest zablokowany.",
     )
 
@@ -1726,6 +1732,7 @@ object BrulionMobileI18n {
         "code.diff_clear" to "Leeren",
         "pty.heading" to "Host-Terminal (PTY)",
         "pty.open" to "PTY öffnen",
+        "pty.read" to "PTY lesen",
         "pty.close" to "PTY schließen",
         "pty.resize" to "Größe 100×30",
         "pty.send" to "Senden",
@@ -1741,6 +1748,8 @@ object BrulionMobileI18n {
         "pty.opened" to "PTY-Sitzung geöffnet",
         "pty.closed" to "PTY-Sitzung geschlossen",
         "pty.resized" to "PTY-Größe geändert",
+        "pty.exited" to "PTY-Sitzung beendet",
+        "pty.exit_code" to "Code",
         "common.app_locked" to "Brulion ist gesperrt.",
     )
 }

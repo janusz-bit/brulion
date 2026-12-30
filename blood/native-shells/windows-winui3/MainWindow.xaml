@@ -1093,6 +1093,7 @@
                                     <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="6" Margin="0,0,0,6">
                                         <TextBlock x:Name="PtyHeaderText" Text="Terminal (PTY)" Foreground="#ededf0" FontWeight="SemiBold" VerticalAlignment="Center" />
                                         <Button x:Name="PtyOpenButton" Content="Open PTY" Click="PtyOpenButton_Click" AutomationProperties.AutomationId="projects.ptyOpenButton" AutomationProperties.Name="Open host-wired PTY terminal session" />
+                                        <Button x:Name="PtyReadButton" Content="Read PTY" Click="PtyReadButton_Click" AutomationProperties.AutomationId="projects.ptyReadButton" AutomationProperties.Name="Read output from active PTY terminal session" />
                                         <Button x:Name="PtyResizeButton" Content="Resize 120×36" Click="PtyResizeButton_Click" AutomationProperties.AutomationId="projects.ptyResizeButton" AutomationProperties.Name="Resize active PTY terminal session" />
                                         <Button x:Name="PtyCloseButton" Content="Close PTY" Click="PtyCloseButton_Click" AutomationProperties.AutomationId="projects.ptyCloseButton" AutomationProperties.Name="Close active PTY terminal session" />
                                     </StackPanel>

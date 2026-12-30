@@ -869,6 +869,11 @@ internal fun CodePtyPanelCard(
                 modifier = Modifier.testTag("pty-open-button"),
             ) { controller.openPtySession() }
             CompactActionButton(
+                label = BrulionMobileI18n.t(loc, "pty.read"),
+                primary = false,
+                modifier = Modifier.testTag("pty-read-button"),
+            ) { controller.readCodePty() }
+            CompactActionButton(
                 label = BrulionMobileI18n.t(loc, "pty.resize"),
                 primary = false,
                 modifier = Modifier.testTag("pty-resize-button"),
@@ -896,7 +901,12 @@ internal fun CodePtyPanelCard(
                 label = BrulionMobileI18n.t(loc, "pty.send"),
                 primary = false,
                 modifier = Modifier.testTag("pty-send-button"),
-            ) { controller.sendPtyInput() }
+            ) {
+                val cmd = state.ptyCommandInput
+                if (cmd.isNotEmpty()) {
+                    controller.sendPtyInput(if (cmd.endsWith("\n")) cmd else "$cmd\n")
+                }
+            }
         }
 
         Column(

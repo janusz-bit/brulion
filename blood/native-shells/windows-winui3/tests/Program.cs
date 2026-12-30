@@ -408,7 +408,7 @@ static string LocateMainWindowXaml()
         "extension.renderViewButton", "extension.viewActionInput", "extension.viewActionButton",
         "extension.viewErrorBanner", "extension.viewSurface",
         "projects.diffFilePicker", "projects.diffList", "projects.diffErrorBanner",
-        "projects.ptyOpenButton", "projects.ptyResizeButton", "projects.ptyCloseButton",
+        "projects.ptyOpenButton", "projects.ptyReadButton", "projects.ptyResizeButton", "projects.ptyCloseButton",
         "projects.ptyInput", "projects.ptySendButton", "projects.ptyOutputList", "projects.ptyStatusBanner",
     ];
     string[] wave2DialogControlIds =
@@ -1688,6 +1688,77 @@ if (!string.IsNullOrWhiteSpace(rustFfiEnv))
     Require(
         luauAfterUnlock.IsOk && luauAfterUnlock.Json.Contains("\"value\":42", StringComparison.Ordinal),
         $"Luau must resume after unlock: {luauAfterUnlock}");
+
+    // (e) Live Rust FFI PTY lifecycle via ViewModel (NO mock stub — real exec_pty_runtime)
+    string livePtyCwd = Path.GetTempPath();
+    BrulionRpcResponse livePtyOpen = hybridVmLive.OpenPtySession(80, 24, livePtyCwd);
+    Require(
+        livePtyOpen.IsOk && hybridVmLive.PtyIsOpen && !string.IsNullOrWhiteSpace(hybridVmLive.PtySessionId),
+        $"Live Rust FFI OpenPtySession failed: {livePtyOpen} err={hybridVmLive.PtyErrorMessage}");
+    const string winuiPtyMarker = "WINUI3_PTY_ąćęłńóśźż";
+    BrulionRpcResponse livePtyWrite = hybridVmLive.SendPtyInput($"printf '{winuiPtyMarker}\\n'\n");
+    Require(livePtyWrite.IsOk, $"Live Rust FFI SendPtyInput failed: {livePtyWrite}");
+    bool sawWinuiMarker = hybridVmLive.PtyOutputLines.Any(l => l.Text.Contains(winuiPtyMarker, StringComparison.Ordinal));
+    DateTime markerDeadline = DateTime.UtcNow.AddSeconds(8);
+    while (!sawWinuiMarker && DateTime.UtcNow < markerDeadline)
+    {
+        BrulionRpcResponse readResp = hybridVmLive.ReadCodePty(250);
+        Require(readResp.IsOk, $"Live Rust FFI ReadCodePty failed: {readResp}");
+        sawWinuiMarker = hybridVmLive.PtyOutputLines.Any(l => l.Text.Contains(winuiPtyMarker, StringComparison.Ordinal));
+        if (!sawWinuiMarker)
+        {
+            System.Threading.Thread.Sleep(25);
+        }
+    }
+    Require(
+        sawWinuiMarker,
+        $"Live Rust FFI ReadCodePty did not surface Polish UTF-8 marker '{winuiPtyMarker}'. Lines: {string.Join(" | ", hybridVmLive.PtyOutputLines.Select(l => l.Text))}");
+    BrulionRpcResponse livePtyResize = hybridVmLive.ResizePtySession(100, 30);
+    Require(
+        livePtyResize.IsOk && hybridVmLive.PtyCols == 100 && hybridVmLive.PtyRows == 30,
+        $"Live Rust FFI ResizePtySession failed: {livePtyResize}");
+    BrulionRpcResponse livePtyClose = hybridVmLive.ClosePtySession();
+    Require(
+        livePtyClose.IsOk && !hybridVmLive.PtyIsOpen && string.IsNullOrEmpty(hybridVmLive.PtySessionId),
+        $"Live Rust FFI ClosePtySession failed: {livePtyClose}");
+
+    // Live Rust FFI natural exit (`running: false`) must transition cleanly to Closed
+    BrulionRpcResponse exitOpen = hybridVmLive.OpenPtySession(80, 24, livePtyCwd);
+    Require(exitOpen.IsOk && hybridVmLive.PtyIsOpen, $"Live Rust FFI OpenPtySession (exit check) failed: {exitOpen}");
+    Require(hybridVmLive.SendPtyInput("exit 0\n").IsOk, "Live Rust FFI SendPtyInput('exit 0') failed");
+    BrulionRpcResponse? lastExitRead = null;
+    DateTime exitDeadline = DateTime.UtcNow.AddSeconds(8);
+    while (hybridVmLive.PtyIsOpen && DateTime.UtcNow < exitDeadline)
+    {
+        lastExitRead = hybridVmLive.ReadCodePty(250);
+        if (hybridVmLive.PtyIsOpen)
+        {
+            System.Threading.Thread.Sleep(25);
+        }
+    }
+    Require(
+        !hybridVmLive.PtyIsOpen && hybridVmLive.PtyState == BrulionPtySessionState.Closed && string.IsNullOrEmpty(hybridVmLive.PtySessionId),
+        $"Live PTY natural exit must close session honestly: state={hybridVmLive.PtyState} sid={hybridVmLive.PtySessionId} lastRead={lastExitRead?.Json}");
+
+    // Live App Lock scrubbing + refusal of ALL PTY operations while locked
+    Require(hybridVmLive.OpenPtySession(80, 24, livePtyCwd).IsOk && hybridVmLive.PtyIsOpen, "Live PTY open before App Lock failed");
+    Require(hybridVmLive.SendPtyInput("printf 'SECRET_LOCK_CHECK\\n'\n").IsOk, "Live PTY write before App Lock failed");
+    _ = hybridVmLive.ReadCodePty(200);
+    hybridVmLive.PtyInputText = "tajny-token";
+    BrulionRpcResponse liveLockForPty = hybridVmLive.LockApp();
+    Require(liveLockForPty.IsOk && hybridVmLive.IsAppLocked, $"Live LockApp failed: {liveLockForPty}");
+    Require(
+        hybridVmLive.PtyOutputLines.Count == 0 && !hybridVmLive.PtyIsOpen
+            && string.IsNullOrEmpty(hybridVmLive.PtySessionId) && string.IsNullOrEmpty(hybridVmLive.PtyInputText),
+        "Live LockApp must scrub PTY output buffer, session ID, and input text");
+    Require(!hybridVmLive.OpenPtySession().IsOk && hybridVmLive.OpenPtySession().ExtractErrorCode() == "app_locked", "OpenPtySession must refuse while locked");
+    Require(!hybridVmLive.SendPtyInput("ls\n").IsOk && hybridVmLive.SendPtyInput("ls\n").ExtractErrorCode() == "app_locked", "SendPtyInput must refuse while locked");
+    Require(!hybridVmLive.ReadCodePty().IsOk && hybridVmLive.ReadCodePty().ExtractErrorCode() == "app_locked", "ReadCodePty must refuse while locked");
+    Require(!hybridVmLive.ResizePtySession(90, 25).IsOk && hybridVmLive.ResizePtySession(90, 25).ExtractErrorCode() == "app_locked", "ResizePtySession must refuse while locked");
+    Require(!hybridVmLive.ClosePtySession().IsOk && hybridVmLive.ClosePtySession().ExtractErrorCode() == "app_locked", "ClosePtySession must refuse while locked");
+    BrulionRpcResponse liveUnlockAfterPty = hybridVmLive.UnlockApp("7391");
+    Require(liveUnlockAfterPty.IsOk && !hybridVmLive.IsAppLocked, $"Live UnlockApp after PTY lock check failed: {liveUnlockAfterPty}");
+
     hostEffectRoundTripVerified = true;
 
     // Double-dispose safety & post-dispose guard on router
@@ -2343,27 +2414,62 @@ using (var w2Vm = BrulionViewModel.CreateInMemory())
         $"Unattached PTY open (DE) missing localized error: {w2Vm.PtyErrorMessage}");
     _ = w2Vm.SetLocale("en");
 
-    // Mocked host-effect PTY open/send/resize/close round-trip
-    string? lastPtyOp = null;
+    // Strict contract host-effect PTY spawn/write/read/resize/kill round-trip (rejects obsolete pty_open/pty_close!)
+    var seenPtyPayloads = new List<string>();
+    bool simulateExitedOnNextRead = false;
     w2Vm.HostEffectOverride = (kind, payload) =>
     {
         Require(kind == "host_pty_required", $"Unexpected PTY host effect kind: {kind}");
-        lastPtyOp = payload;
-        if (payload.Contains("\"op\":\"pty_open\"", StringComparison.Ordinal))
-            return new BrulionRpcResponse(BrulionStatus.Ok, "{\"sessionId\":\"pty-42\"}");
+        seenPtyPayloads.Add(payload);
+        if (payload.Contains("\"op\":\"pty_spawn\"", StringComparison.Ordinal))
+            return new BrulionRpcResponse(BrulionStatus.Ok, "{\"ok\":true,\"sessionId\":\"pty-42\",\"running\":true}");
         if (payload.Contains("\"op\":\"pty_write\"", StringComparison.Ordinal))
-            return new BrulionRpcResponse(BrulionStatus.Ok, "{\"output\":\"witaj-łódź\"}");
+            return new BrulionRpcResponse(BrulionStatus.Ok, "{\"ok\":true,\"sessionId\":\"pty-42\",\"bytesWritten\":8}");
+        if (payload.Contains("\"op\":\"pty_read\"", StringComparison.Ordinal))
+        {
+            if (simulateExitedOnNextRead)
+            {
+                return new BrulionRpcResponse(
+                    BrulionStatus.Ok,
+                    "{\"ok\":true,\"sessionId\":\"pty-42\",\"lines\":[\"witaj-łódź ąćęłńóśźż\",\"koniec\"],\"text\":\"witaj-łódź ąćęłńóśźż\\nkoniec\",\"exited\":true,\"running\":false,\"exitCode\":0}");
+            }
+            return new BrulionRpcResponse(
+                BrulionStatus.Ok,
+                "{\"ok\":true,\"sessionId\":\"pty-42\",\"lines\":[\"witaj-łódź ąćęłńóśźż\",\"\"],\"text\":\"witaj-łódź ąćęłńóśźż\\n\",\"running\":true}");
+        }
         if (payload.Contains("\"op\":\"pty_resize\"", StringComparison.Ordinal))
-            return new BrulionRpcResponse(BrulionStatus.Ok, "{\"resized\":true}");
-        return new BrulionRpcResponse(BrulionStatus.Ok, "{\"closed\":true}");
+            return new BrulionRpcResponse(BrulionStatus.Ok, "{\"ok\":true,\"sessionId\":\"pty-42\",\"cols\":120,\"rows\":36,\"ptyResized\":true}");
+        if (payload.Contains("\"op\":\"pty_kill\"", StringComparison.Ordinal))
+            return new BrulionRpcResponse(BrulionStatus.Ok, "{\"ok\":true,\"sessionId\":\"pty-42\",\"killed\":true}");
+        return new BrulionRpcResponse(
+            BrulionStatus.RpcError,
+            "{\"code\":\"unsupported_pty_op\",\"message\":\"Unsupported PTY op\"}");
     };
     Require(w2Vm.OpenPtySession(100, 30, "/w2-vault").IsOk && w2Vm.PtyIsOpen && w2Vm.PtySessionId == "pty-42",
-        "PTY open via host effect failed");
-    Require(w2Vm.SendPtyInput("echo hi\n").IsOk && w2Vm.PtyOutputLines.Any(l => l.Text == "witaj-łódź"),
-        "PTY send/output failed");
+        "PTY spawn via host effect failed");
+    Require(seenPtyPayloads.Any(p => p.Contains("\"op\":\"pty_spawn\"", StringComparison.Ordinal)), "OpenPtySession must send op=pty_spawn");
+    Require(seenPtyPayloads.Any(p => p.Contains("\"op\":\"pty_read\"", StringComparison.Ordinal)), "OpenPtySession must auto-read initial PTY output");
+    Require(w2Vm.SendPtyInput("echo hi\n").IsOk && w2Vm.PtyOutputLines.Any(l => l.Text == "witaj-łódź ąćęłńóśźż"),
+        "PTY write + auto-read output failed");
+    Require(w2Vm.ReadCodePty(100).IsOk && w2Vm.PtyOutputLines.Count == 1,
+        "Repeated ReadCodePty must replace screen snapshot without duplicating lines");
     Require(w2Vm.ResizePtySession(120, 36).IsOk && w2Vm.PtyCols == 120 && w2Vm.PtyRows == 36,
         "PTY resize failed");
-    Require(lastPtyOp!.Contains("\"cols\":120", StringComparison.Ordinal), "PTY resize payload missing cols");
+    Require(seenPtyPayloads.Last().Contains("\"cols\":120", StringComparison.Ordinal), "PTY resize payload missing cols");
+    Require(w2Vm.ClosePtySession().IsOk && !w2Vm.PtyIsOpen, "PTY close via pty_kill failed");
+    Require(seenPtyPayloads.Last().Contains("\"op\":\"pty_kill\"", StringComparison.Ordinal), "ClosePtySession must send op=pty_kill");
+
+    // Verify exited:true transitions state honestly and populates localized status
+    Require(w2Vm.OpenPtySession(80, 24).IsOk && w2Vm.PtyIsOpen, "PTY re-open before exit check failed");
+    simulateExitedOnNextRead = true;
+    Require(w2Vm.ReadCodePty(50).IsOk && !w2Vm.PtyIsOpen && w2Vm.PtyState == BrulionPtySessionState.Closed
+        && w2Vm.PtyStatusMessage.Contains("exited", StringComparison.OrdinalIgnoreCase),
+        $"ReadCodePty must handle exited=true honestly: state={w2Vm.PtyState} status={w2Vm.PtyStatusMessage}");
+    simulateExitedOnNextRead = false;
+
+    // Re-open so App Lock scrubbing check verifies clearing active session + output + input
+    Require(w2Vm.OpenPtySession(80, 24).IsOk && w2Vm.PtyIsOpen && w2Vm.PtyOutputLines.Count > 0,
+        "PTY open before App Lock scrub check failed");
 
     // 5. Standalone LockApp must fail closed; App Lock scrub MUST clear all Wave 2 sensitive state
     w2Vm.PtyInputText = "secret-token";
