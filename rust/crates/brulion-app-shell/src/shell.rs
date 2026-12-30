@@ -443,6 +443,11 @@ pub struct AppShell {
     projects: Vec<CodeProjectSummary>,
     security: SecurityState,
     vim_session: VimSession,
+    /// Mirrors `VimSession`'s internal encrypted-text flag so lock handlers can also clear an
+    /// active Ex/search command line (which `brulion_vim::Engine::forget_text` leaves behind).
+    vim_holds_encrypted_text: bool,
+    /// Whether `vim_session` currently has an active Ex/search command line (`:`, `/`, `?`).
+    vim_command_line_active: bool,
     spell: crate::spell_writing::SpellState,
     active_theme_path: Option<String>,
     ext_question_serial: u64,
@@ -732,6 +737,8 @@ impl AppShell {
             projects: config.projects,
             security,
             vim_session: VimSession::new(),
+            vim_holds_encrypted_text: false,
+            vim_command_line_active: false,
             spell,
             active_theme_path: None,
             ext_question_serial: 0,
@@ -1253,6 +1260,8 @@ impl AppShell {
             self.agent_thread_files.clear();
             self.recent_command_ids.clear();
             self.vim_session = VimSession::new();
+            self.vim_holds_encrypted_text = false;
+            self.vim_command_line_active = false;
             self.ext_runtime.clear_vault_caches();
             self.runtime_notifications.clear();
             self.read_notification_ids.clear();
@@ -2356,6 +2365,7 @@ impl AppShell {
         params: JsonValue,
     ) -> Result<crate::SpellSuggestPlan, RpcError> {
         const METHOD: &str = "spell.suggest";
+        self.expire_secrets();
         self.check_rpc_allowed(METHOD)?;
         let p: SpellSuggestParams = parse_params::<rpc_method::SpellSuggest>(METHOD, params)?;
         if self.open.is_none() {
@@ -2373,6 +2383,7 @@ impl AppShell {
         suggestions: Vec<String>,
     ) -> Result<JsonValue, RpcError> {
         const METHOD: &str = "spell.suggest";
+        self.expire_secrets();
         self.check_rpc_allowed(METHOD)?;
         if self.open.is_none() {
             return Err(RpcError::vault_not_open());
@@ -3625,14 +3636,23 @@ impl AppShell {
             "vim.feed" => {
                 let p: VimFeedParams = parse_params::<rpc_method::VimFeed>(method, params)?;
                 let answer = self.vim_session.feed(&p);
+                self.vim_holds_encrypted_text |=
+                    p.page_id.as_deref().is_none_or(is_encrypted_note_path);
+                self.vim_command_line_active = !answer.command_buffer.is_empty()
+                    && answer.status_text == answer.command_buffer;
                 if self.is_key_of_locked_note(&p, notes_just_locked) {
-                    self.vim_session.forget_text();
+                    self.forget_vim_text();
+                    if !answer.command_buffer.is_empty() && answer.mode == "normal" {
+                        self.vim_session.reset(&VimResetParams { mode: None });
+                        self.vim_command_line_active = false;
+                    }
                 }
                 reply::<rpc_method::VimFeed>(method, answer)
             }
             "vim.reset" => {
                 let p: VimResetParams =
                     parse_optional_params::<rpc_method::VimReset>(method, params)?;
+                self.vim_command_line_active = false;
                 reply::<rpc_method::VimReset>(method, self.vim_session.reset(&p))
             }
             "comments.list" => {
@@ -5009,6 +5029,8 @@ impl AppShell {
             self.replace_undo = None;
             self.recent_command_ids.clear();
             self.vim_session = VimSession::new();
+            self.vim_holds_encrypted_text = false;
+            self.vim_command_line_active = false;
             self.ext_runtime.clear_vault_caches();
             self.active_theme_path = None;
             self.active_theme_layer = None;
@@ -9681,7 +9703,7 @@ impl AppShell {
             if is_encrypted_note_path(&norm) {
                 self.sessions.remove(&norm);
             }
-            self.vim_session.forget_text();
+            self.forget_vim_text();
             self.spell.on_secrets_locked();
             self.emit(ShellEvent::EncryptionLocked {
                 page_id: Some(norm),
@@ -10375,11 +10397,22 @@ impl AppShell {
                 // What a key without a page brought since the lock. (With a note open again, the
                 // text goes with the next lock.)
                 if !self.security.holds_secrets() {
-                    self.vim_session.forget_text();
+                    self.forget_vim_text();
                 }
                 false
             }
         }
+    }
+
+    /// Clears Vim text state after a lock, including any active Ex/search command line that
+    /// `brulion_vim::Engine::forget_text` leaves behind.
+    fn forget_vim_text(&mut self) {
+        self.vim_session.forget_text();
+        if self.vim_holds_encrypted_text && self.vim_command_line_active {
+            self.vim_session.reset(&VimResetParams { mode: None });
+            self.vim_command_line_active = false;
+        }
+        self.vim_holds_encrypted_text = false;
     }
 
     /// Whether a key brought Vim the text of an encrypted note that is locked: a window sends the
@@ -10434,9 +10467,9 @@ impl AppShell {
     fn encrypted_notes_locked(&mut self, held: bool, by_hand: bool) {
         self.drop_encrypted_sessions();
         self.spell.on_secrets_locked();
+        self.forget_vim_text();
         if held {
             self.security.windows_told_of_lock(by_hand);
-            self.vim_session.forget_text();
             self.emit(ShellEvent::EncryptionLocked {
                 page_id: None,
                 time_over: false,
@@ -10454,7 +10487,7 @@ impl AppShell {
     }
 
     fn encrypted_notes_time_over(&mut self) {
-        self.vim_session.forget_text();
+        self.forget_vim_text();
         self.spell.on_secrets_locked();
         self.emit(ShellEvent::EncryptionLocked {
             page_id: None,

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use brulion_app_shell::{
     AppShell, EditorStateResult, EncryptionStatusResult, LockStatus, PageDetail, PlatformKind,
-    ShellConfig, ShellEvent, UiLanguage, VimFeedResult,
+    ShellConfig, ShellEvent, SpellSuggestPlan, SpellSuggestResult, UiLanguage, VimFeedResult,
 };
 use brulion_crypto::SecureBytes;
 use brulion_encryption::fragments::encrypt_fragment;
@@ -941,4 +941,163 @@ fn a_change_of_an_encrypted_note_that_cannot_be_written_leaves_its_blocks_and_un
     assert_eq!(moved.source, format!("- {SECRET}\n\t- żółw\n"));
     let undone: EditorStateResult = app.rpc("editor.command", command(json!({ "type": "undo" })));
     assert_eq!(undone.source, saved.source);
+}
+
+#[test]
+fn a_lock_clears_a_half_typed_vim_command_line_from_an_encrypted_note() {
+    for prefix in [":", "/"] {
+        for mode in ["time_over", "lock_note", "lock_all", "app_lock"] {
+            let mut app = App::with_open_note();
+            let typed = app.vim_in(Some(NOTE), SECRET, &[prefix, "t", "a", "j", "n", "e"]);
+            assert_eq!(typed.command_buffer, format!("{prefix}tajne"));
+            assert_eq!(typed.status_text, format!("{prefix}tajne"));
+
+            match mode {
+                "time_over" => {
+                    app.clock.advance(5 * MINUTE);
+                    app.tick(None);
+                    assert_eq!(app.locked_events(), 1);
+                }
+                "lock_note" => {
+                    let _: Value = app.rpc("encryption.lockNote", json!({ "pageId": NOTE }));
+                }
+                "lock_all" => {
+                    let _: Value = app.rpc("encryption.lockNote", json!({}));
+                }
+                "app_lock" => {
+                    let _: Value =
+                        app.rpc("lock.configure", json!({ "newPassphrase": "hasło-1234" }));
+                    let _: Value = app.rpc("lock.lock", json!({}));
+                    let _: Value = app.rpc("lock.unlock", json!({ "passphrase": "hasło-1234" }));
+                }
+                _ => unreachable!(),
+            }
+
+            let after = app.vim_in(Some("Zwykła.md"), "- nic tajnego", &["a"]);
+            assert_eq!(
+                (after.mode.as_str(), after.command_buffer.as_str()),
+                ("insert", ""),
+                "prefix={prefix} mode={mode}: command line lingered as {:?}",
+                after.command_buffer
+            );
+            assert_eq!(after.status_text, "-- INSERT --");
+        }
+    }
+
+    // A keystroke that itself discovers the time is over also leaves no half-typed command line.
+    let mut app = App::with_open_note();
+    let typed = app.vim_in(Some(NOTE), SECRET, &[":", "w"]);
+    assert_eq!(typed.command_buffer, ":w");
+    app.clock.advance(5 * MINUTE);
+    let after_q = app.vim_in(Some(NOTE), SECRET, &["q"]);
+    assert!(
+        !after_q.command_buffer.contains(":w"),
+        "expected :w to be cleared before handling 'q', got {:?}",
+        after_q.command_buffer
+    );
+    let after = app.vim_in(Some("Zwykła.md"), "- nic tajnego", &["a"]);
+    assert_eq!(after.mode, "insert");
+    assert_eq!(after.command_buffer, "");
+}
+
+#[test]
+fn spell_suggest_clears_cached_corrections_on_lock_including_direct_host_calls() {
+    struct TempDir(std::path::PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir = TempDir(
+        std::env::temp_dir().join(format!("brulion-spell-lock-test-{}", std::process::id())),
+    );
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+    std::fs::write(
+        dir.0.join("pl_PL.aff"),
+        "SET UTF-8\nTRY aąbcćdeęfghijklłmnńoópqrsśtuvwxyzźż\n",
+    )
+    .unwrap();
+    std::fs::write(dir.0.join("pl_PL.dic"), "2\nkomputer\ntajne\n").unwrap();
+
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file("/vault/Sejf.md", format!("- {SECRET}\n").as_bytes(), None);
+    let start = jiff::civil::date(2026, 12, 23).at(10, 0, 0, 0);
+    let clock = Arc::new(FixedClock::new(start, 1_798_020_000_000));
+    let shell = AppShell::new(
+        Arc::new(fs.clone()),
+        Arc::<FixedClock>::clone(&clock),
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_string()),
+            spell_dictionary_dirs: vec![dir.0.to_string_lossy().into_owned()],
+            ..ShellConfig::default()
+        },
+    );
+    let mut app = App { shell, clock, fs };
+    let _: Value = app.rpc(
+        "encryption.encryptNote",
+        json!({ "pageId": "Sejf.md", "password": PASSWORD }),
+    );
+    app.shell.drain_events();
+
+    let plan_and_expect_compute = |shell: &mut AppShell, word: &str| match shell
+        .plan_spell_suggest(json!({ "word": word, "languages": ["pl"] }))
+        .unwrap()
+    {
+        SpellSuggestPlan::Compute(job) => job,
+        SpellSuggestPlan::Ready(res) => {
+            panic!("expected cache miss for {word:?}, got Ready({res:?})")
+        }
+    };
+
+    // 1. Populate cache for a word; verify cache hit before lock.
+    let job = plan_and_expect_compute(&mut app.shell, "komputrze");
+    let found = job.run();
+    let res: SpellSuggestResult =
+        serde_json::from_value(app.shell.finish_spell_suggest(job, found).unwrap()).unwrap();
+    assert!(!res.suggestions.is_empty());
+    assert!(matches!(
+        app.shell
+            .plan_spell_suggest(json!({ "word": "komputrze", "languages": ["pl"] }))
+            .unwrap(),
+        SpellSuggestPlan::Ready(_)
+    ));
+
+    // 2. Advance past expiry WITHOUT calling dispatch_rpc: direct plan_spell_suggest expires secrets
+    //    and clears the suggestion cache (returns Compute, not Ready).
+    app.clock.advance(5 * MINUTE);
+    let job_after_expiry = plan_and_expect_compute(&mut app.shell, "komputrze");
+    assert_eq!(app.locked_events(), 1);
+    let found_after_expiry = job_after_expiry.run();
+    let _ = app
+        .shell
+        .finish_spell_suggest(job_after_expiry, found_after_expiry)
+        .unwrap();
+
+    // 3. Re-unlock, start a suggest job, let the note expire while the job runs, and finish directly:
+    //    the stale in-flight job must NOT repopulate the cache.
+    app.unlock();
+    let in_flight = plan_and_expect_compute(&mut app.shell, "tajnne");
+    let in_flight_found = in_flight.run();
+    app.clock.advance(5 * MINUTE);
+    let _ = app
+        .shell
+        .finish_spell_suggest(in_flight, in_flight_found)
+        .unwrap();
+    assert_eq!(app.locked_events(), 1);
+    let _ = plan_and_expect_compute(&mut app.shell, "tajnne");
+
+    // 4. Locking a note by hand also clears cached suggestions.
+    app.unlock();
+    let before_hand = plan_and_expect_compute(&mut app.shell, "komputrze");
+    let found_hand = before_hand.run();
+    let _ = app
+        .shell
+        .finish_spell_suggest(before_hand, found_hand)
+        .unwrap();
+    let _: Value = app.rpc("encryption.lockNote", json!({ "pageId": NOTE }));
+    let _ = plan_and_expect_compute(&mut app.shell, "komputrze");
 }

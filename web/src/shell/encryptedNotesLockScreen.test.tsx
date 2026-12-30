@@ -813,6 +813,139 @@ describe('a save of typed text that finds the time over', () => {
     await pass(0);
     expect(sent()).toEqual([save, save]);
   });
+
+  it.each([
+    { dirty: true, lockFirst: false, label: 'dirty block, updateBlock locked' },
+    { dirty: false, lockFirst: false, label: 'clean block, splitBlock locked' },
+    { dirty: true, lockFirst: true, label: 'dirty block, lock event before answer' },
+    { dirty: false, lockFirst: true, label: 'clean block, lock event before answer' },
+  ])(
+    'letters typed between Enter and locked: true are reported ($label)',
+    async ({ dirty, lockFirst }) => {
+      await show(
+        <>
+          <Watcher />
+          <PageView />
+        </>,
+      );
+      await openNote();
+      shell.hold('page.read');
+      fireEvent.click(document.querySelectorAll('[data-block-id] .block-content')[1]!);
+      await pass(0);
+      const input = document.querySelector<HTMLTextAreaElement>('textarea[data-block-input]')!;
+      if (dirty) {
+        fireEvent.change(input, { target: { value: 'głowa ogon' } });
+      }
+      input.setSelectionRange(5, 5);
+      shell.calls.length = 0;
+
+      const answers: Array<() => void> = [];
+      shell.answers.set('editor.command', () => {
+        if (lockFirst && answers.length === 0) {
+          shell.emit({ type: 'encryption.locked', timeOver: true });
+        }
+        return new Promise((resolve) => {
+          answers.push(() =>
+            resolve({ pageId: NOTE, mode: 'outline', blocks: [], source: '', locked: true }),
+          );
+        });
+      });
+
+      fireEvent.keyDown(input, { key: 'Enter' });
+      for (const ch of 'żółw') {
+        fireEvent.keyDown(input, { key: ch });
+      }
+      await pass(5);
+      await run(() => answers.splice(0).forEach((answer) => answer()));
+      await pass(50);
+
+      // The letters typed between Enter and the locked answer must produce a not-saved toast
+      // without leaking the secret text itself into the toast message.
+      expect(state().toasts.length).toBeGreaterThanOrEqual(1);
+      expect(state().toasts.some((toast) => toast.id.startsWith('draft-not-saved-'))).toBe(true);
+      for (const toast of state().toasts) {
+        expect(toast.message).not.toContain('żółw');
+      }
+    },
+  );
+
+  it('letters entered via change event between Enter and locked: true are not dropped silently', async () => {
+    await show(
+      <>
+        <Watcher />
+        <PageView />
+      </>,
+    );
+    await openNote();
+    shell.hold('page.read');
+    fireEvent.click(document.querySelectorAll('[data-block-id] .block-content')[1]!);
+    await pass(0);
+    const input = document.querySelector<HTMLTextAreaElement>('textarea[data-block-input]')!;
+    fireEvent.change(input, { target: { value: 'głowa ogon' } });
+    input.setSelectionRange(5, 5);
+    shell.calls.length = 0;
+
+    let answer = () => {};
+    shell.answers.set('editor.command', () => {
+      return new Promise((resolve) => {
+        answer = () =>
+          resolve({ pageId: NOTE, mode: 'outline', blocks: [], source: '', locked: true });
+      });
+    });
+
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.change(input, {
+      target: { value: 'głoważółw ogon', selectionStart: 9, selectionEnd: 9 },
+    });
+    await pass(5);
+    await run(() => answer());
+    await pass(50);
+
+    expect(state().toasts.some((toast) => toast.id.startsWith('draft-not-saved-'))).toBe(true);
+    for (const toast of state().toasts) {
+      expect(toast.message).not.toContain('żółw');
+    }
+  });
+
+  it('letters composed via IME between Enter and locked: true are not dropped silently', async () => {
+    await show(
+      <>
+        <Watcher />
+        <PageView />
+      </>,
+    );
+    await openNote();
+    shell.hold('page.read');
+    fireEvent.click(document.querySelectorAll('[data-block-id] .block-content')[1]!);
+    await pass(0);
+    const input = document.querySelector<HTMLTextAreaElement>('textarea[data-block-input]')!;
+    fireEvent.change(input, { target: { value: 'głowa ogon' } });
+    input.setSelectionRange(5, 5);
+    shell.calls.length = 0;
+
+    let answer = () => {};
+    shell.answers.set('editor.command', () => {
+      return new Promise((resolve) => {
+        answer = () =>
+          resolve({ pageId: NOTE, mode: 'outline', blocks: [], source: '', locked: true });
+      });
+    });
+
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.compositionStart(input);
+    fireEvent.input(input, {
+      isComposing: true,
+      target: { value: 'głoważółw ogon', selectionStart: 9, selectionEnd: 9 },
+    });
+    await pass(5);
+    await run(() => answer());
+    await pass(50);
+
+    expect(state().toasts.some((toast) => toast.id.startsWith('draft-not-saved-'))).toBe(true);
+    for (const toast of state().toasts) {
+      expect(toast.message).not.toContain('żółw');
+    }
+  });
 });
 
 it('a selection made bold by the first click after the time was over is saved once, bold', async () => {

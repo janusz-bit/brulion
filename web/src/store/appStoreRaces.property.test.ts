@@ -554,4 +554,267 @@ describe('appStore async race invariants (fast-check)', () => {
       { numRuns: Math.min(NUM_RUNS, 20), seed: SEED },
     );
   });
+
+  it('openInSplitPane drops responses from an earlier notebook after vault switch (seed 1112692044)', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(
+          fc
+            .string({ unit: fc.constantFrom(...'zażółćźródło-'), minLength: 1, maxLength: 10 })
+            .map((s) => `${s}.md`),
+          {
+            minLength: 1,
+            maxLength: 4,
+          },
+        ),
+        async (pageIds) => {
+          const env = createControlledEnv({
+            holdMethods: ['page.read'],
+            initialVaultPath: '/notes/a',
+          });
+          for (const id of pageIds) {
+            env.setPageResponse(id, makePlainPage(id, id, `VAULT-A:${id}`));
+          }
+
+          await useAppStore.getState().bootstrap(env.client);
+          useAppStore.setState({
+            vaultPath: '/notes/a',
+            splitPageId: null,
+            splitPage: null,
+            refreshCoreData: vi.fn().mockResolvedValue(undefined),
+          });
+          await flushMicrotasks();
+
+          const pending = pageIds.map((id) => useAppStore.getState().openInSplitPane(id));
+          await flushMicrotasks(6);
+
+          env.setVaultPath('/notes/b');
+          useAppStore.setState({
+            vaultPath: '/notes/b',
+            splitPageId: null,
+            splitPage: null,
+          });
+
+          while (env.held.length > 0) {
+            await env.releaseCall(env.held[0]!);
+          }
+          await Promise.all(pending);
+          await flushMicrotasks();
+
+          const state = useAppStore.getState();
+          expect(state.vaultPath).toBe('/notes/b');
+          expect(state.splitPageId).toBeNull();
+          expect(state.splitPage).toBeNull();
+
+          useAppStore.getState().dispose();
+          useAppStore.setState(initial, true);
+        },
+      ),
+      { numRuns: Math.min(NUM_RUNS, 20), seed: 1112692044 },
+    );
+
+    // Explicit regression case from #1316 (`seed: 1112692044`): ["zażółć.md"]
+    const env = createControlledEnv({
+      holdMethods: ['page.read'],
+      initialVaultPath: '/notes/a',
+    });
+    env.setPageResponse('zażółć.md', makePlainPage('zażółć.md', 'Zażółć', 'VAULT-A'));
+    await useAppStore.getState().bootstrap(env.client);
+    useAppStore.setState({
+      vaultPath: '/notes/a',
+      splitPageId: null,
+      splitPage: null,
+      refreshCoreData: vi.fn().mockResolvedValue(undefined),
+    });
+    await flushMicrotasks();
+    const pendingOpen = useAppStore.getState().openInSplitPane('zażółć.md');
+    await flushMicrotasks(6);
+    env.setVaultPath('/notes/b');
+    useAppStore.setState({ vaultPath: '/notes/b', splitPageId: null, splitPage: null });
+    await env.releaseCall(env.held[0]!);
+    await pendingOpen;
+    expect(useAppStore.getState().splitPageId).toBeNull();
+    expect(useAppStore.getState().splitPage).toBeNull();
+  });
+
+  it('openInSplitPane keeps the latest requested page under out-of-order completions (seed 1112692044)', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.constantFrom('zażółć.md', 'źródło.md', 'łąka-światło.md', 'przysłowie-ćma.md'), {
+          minLength: 2,
+          maxLength: 5,
+        }),
+        fc.array(fc.integer({ min: 0, max: 50 }), { minLength: 1, maxLength: 16 }),
+        async (pageIds, releaseChoices) => {
+          const env = createControlledEnv({
+            holdMethods: ['page.read'],
+            initialVaultPath: '/notes/a',
+          });
+          for (const id of pageIds) {
+            env.setPageResponse(id, makePlainPage(id, id, `BODY:${id}`));
+          }
+
+          await useAppStore.getState().bootstrap(env.client);
+          useAppStore.setState({
+            vaultPath: '/notes/a',
+            splitPageId: null,
+            splitPage: null,
+            refreshCoreData: vi.fn().mockResolvedValue(undefined),
+          });
+          await flushMicrotasks();
+
+          const pending = pageIds.map((id) => useAppStore.getState().openInSplitPane(id));
+          await flushMicrotasks(6);
+
+          let step = 0;
+          while (env.held.length > 0) {
+            const ordered = permuteByIndices(env.held, releaseChoices.slice(step));
+            step += 1;
+            await env.releaseCall(ordered[0]!);
+          }
+          await Promise.all(pending);
+          await flushMicrotasks();
+
+          const expected = pageIds[pageIds.length - 1]!;
+          expect(useAppStore.getState().splitPageId).toBe(expected);
+          expect(useAppStore.getState().splitPage?.id).toBe(expected);
+
+          useAppStore.getState().dispose();
+          useAppStore.setState(initial, true);
+        },
+      ),
+      { numRuns: Math.min(NUM_RUNS, 24), seed: 1112692044 },
+    );
+
+    // Explicit regression case from #1316 (`seed: 1112692044`): ["zażółć.md", "źródło.md"]
+    const env = createControlledEnv({
+      holdMethods: ['page.read'],
+      initialVaultPath: '/notes/a',
+    });
+    env.setPageResponse('zażółć.md', makePlainPage('zażółć.md', 'Zażółć', 'OLD'));
+    env.setPageResponse('źródło.md', makePlainPage('źródło.md', 'Źródło', 'NEW'));
+    await useAppStore.getState().bootstrap(env.client);
+    useAppStore.setState({
+      vaultPath: '/notes/a',
+      splitPageId: null,
+      splitPage: null,
+      refreshCoreData: vi.fn().mockResolvedValue(undefined),
+    });
+    await flushMicrotasks();
+    const first = useAppStore.getState().openInSplitPane('zażółć.md');
+    const second = useAppStore.getState().openInSplitPane('źródło.md');
+    await flushMicrotasks(6);
+    const firstCall = env.held.find((c) => c.pageId === 'zażółć.md')!;
+    const secondCall = env.held.find((c) => c.pageId === 'źródło.md')!;
+    await env.releaseCall(secondCall);
+    expect(useAppStore.getState().splitPageId).toBe('źródło.md');
+    await env.releaseCall(firstCall);
+    await Promise.all([first, second]);
+    expect(useAppStore.getState().splitPageId).toBe('źródło.md');
+    expect(useAppStore.getState().splitPage?.id).toBe('źródło.md');
+  });
+
+  it('openInSplitPane cannot reopen after closeSplitPane invalidates the pending request', async () => {
+    const env = createControlledEnv({
+      holdMethods: ['page.read'],
+      initialVaultPath: '/notes/a',
+    });
+    env.setPageResponse('zażółć.md', makePlainPage('zażółć.md', 'Zażółć', 'BODY'));
+    await useAppStore.getState().bootstrap(env.client);
+    useAppStore.setState({
+      vaultPath: '/notes/a',
+      splitPageId: 'other.md',
+      splitPage: makePlainPage('other.md', 'Other', 'OTHER'),
+      refreshCoreData: vi.fn().mockResolvedValue(undefined),
+    });
+    await flushMicrotasks();
+
+    const pending = useAppStore.getState().openInSplitPane('zażółć.md');
+    await flushMicrotasks(6);
+    await useAppStore.getState().closeSplitPane();
+    expect(useAppStore.getState().splitPageId).toBeNull();
+    await env.releaseCall(env.held[0]!);
+    await pending;
+    expect(useAppStore.getState().splitPageId).toBeNull();
+    expect(useAppStore.getState().splitPage).toBeNull();
+  });
+
+  it('navigate, openInSplitPane, and pushToSidebarStack blank decrypted page.read when keyring is locked without an event', async () => {
+    const env = createControlledEnv({
+      holdMethods: ['page.read', 'encryption.status'],
+    });
+    const note = ENCRYPTED_PAGES[0]!;
+    env.setPageResponse(note.id, makeUnlockedEncryptedPage(note.id, note.title, note.secret));
+    // Simulate lock occurring between page.read and encryption.status with no prior encryption.locked event.
+    env.setEncryptionStatus(note.id, makeEncryptionStatus(note.id, false));
+
+    await useAppStore.getState().bootstrap(env.client);
+    useAppStore.setState({ refreshCoreData: vi.fn().mockResolvedValue(undefined) });
+    await flushMicrotasks();
+
+    const navPending = useAppStore.getState().openPage(note.id);
+    const splitPending = useAppStore.getState().openInSplitPane(note.id);
+    const stackPending = useAppStore.getState().pushToSidebarStack(note.id);
+    await flushMicrotasks(8);
+
+    // Release encryption.status (isUnlocked: false, keyringCount: 0) first, then stale unlocked page.read calls.
+    const encCalls = env.held.filter((c) => c.method === 'encryption.status');
+    for (const c of encCalls) {
+      await env.releaseCall(c);
+    }
+    while (env.held.length > 0) {
+      await env.releaseCall(env.held[0]!);
+    }
+    await Promise.all([navPending, splitPending, stackPending]);
+    await flushMicrotasks();
+
+    const state = useAppStore.getState();
+    expect(state.activePage?.unlocked).toBe(false);
+    expect(state.activePage?.content ?? '').not.toContain(note.secret);
+    expect(state.activePageOutline).toEqual([]);
+    expect(state.activePageRichBlocks).toBeNull();
+    expect(state.activePageEncryption?.isUnlocked).toBe(false);
+    expect(state.splitPage?.unlocked).toBe(false);
+    expect(state.splitPage?.content ?? '').not.toContain(note.secret);
+    for (const card of state.stackedPages) {
+      expect(card.content).not.toContain(note.secret);
+    }
+  });
+
+  it('clears a half-typed Vim command line when encrypted notes or the app lock', async () => {
+    const env = createControlledEnv({ holdMethods: [] });
+    const note = ENCRYPTED_PAGES[0]!;
+    env.setPageResponse(note.id, makeUnlockedEncryptedPage(note.id, note.title, note.secret));
+    env.setEncryptionStatus(note.id, makeEncryptionStatus(note.id, true));
+
+    await useAppStore.getState().bootstrap(env.client);
+    useAppStore.setState({ refreshCoreData: vi.fn().mockResolvedValue(undefined) });
+    await useAppStore.getState().openPage(note.id);
+    await flushMicrotasks();
+
+    useAppStore.setState({
+      vimModeEnabled: true,
+      vimMode: 'normal',
+      vimCommandBuffer: `:${note.secret}`,
+      vimStatusText: `:${note.secret}`,
+    });
+    env.emit({ type: 'encryption.locked', pageId: note.id, timeOver: true, byHand: false });
+    await flushMicrotasks();
+
+    expect(useAppStore.getState().vimCommandBuffer).toBe('');
+    expect(useAppStore.getState().vimStatusText).toBe('NORMAL');
+
+    // App lock also clears any half-typed Vim command line even without an encrypted page open.
+    useAppStore.setState({
+      vimMode: 'normal',
+      vimCommandBuffer: '/sekret',
+      vimStatusText: '/sekret',
+    });
+    env.setLocked(true);
+    env.emit({ type: 'lock.changed', locked: true });
+    await flushMicrotasks();
+
+    expect(useAppStore.getState().vimCommandBuffer).toBe('');
+    expect(useAppStore.getState().vimStatusText).toBe('NORMAL');
+  });
 });
