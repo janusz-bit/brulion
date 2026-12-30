@@ -608,116 +608,342 @@ struct GymView: View {
     }
 }
 
-/// Interactive spatial canvas view (`canvas`) with live board rendering and `DrawingBoard` shortcut.
+/// Interactive spatial canvas view (`canvas`) with pan/zoom/reset, hit-test selection,
+/// linked note activation, node & edge CRUD backed by `canvas.save`, and App Lock redaction.
 struct CanvasView: View {
     @ObservedObject var viewModel: BrulionViewModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(spacing: 8) {
                 Text(viewModel.a11y(.canvasHeader))
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(viewModel.palette.fg)
                     .accessibilityAddTraits(.isHeader)
+                if viewModel.isCanvasDirty {
+                    Text(viewModel.a11y(.canvasUnsavedBadge))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(viewModel.palette.warning)
+                        .accessibilityLabel(viewModel.a11y(.canvasUnsavedBadge))
+                        .accessibilityIdentifier("canvas.dirtyBadge")
+                }
                 Spacer()
                 Button("Open DrawingBoard") { viewModel.openAuxiliary(.drawingBoard) }
-                    .buttonStyle(.borderedProminent)
-                    .tint(viewModel.palette.accent)
+                    .buttonStyle(.bordered)
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
                     .accessibilityLabel(viewModel.a11y(.canvasOpenDrawingBoardButton))
                     .accessibilityHint(viewModel.a11y(.hintOpenAuxiliary))
                     .accessibilityIdentifier("canvas.openDrawingBoard")
+                if viewModel.isCanvasDirty {
+                    Button(viewModel.a11y(.canvasDiscardButton)) {
+                        viewModel.discardCanvasEdits()
+                    }
+                    .buttonStyle(.bordered)
+                    .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.canvasDiscardButton))
+                    .accessibilityIdentifier("canvas.discardButton")
+                }
+                Button(viewModel.a11y(.canvasSaveButton)) {
+                    _ = viewModel.saveActiveCanvas()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(viewModel.palette.accent)
+                .disabled(viewModel.appLocked || viewModel.activeCanvasDocument == nil || !viewModel.isCanvasDirty)
+                .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                .accessibilityLabel(viewModel.a11y(.canvasSaveButton))
+                .accessibilityValue(viewModel.isCanvasDirty ? viewModel.a11y(.pageUnsavedValue) : viewModel.a11y(.pageSavedValue))
+                .accessibilityIdentifier("canvas.saveButton")
                 Button("Refresh") { viewModel.loadDestinationData(.canvas) }
                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
                     .accessibilityLabel(viewModel.a11y(.canvasRefreshButton))
                     .accessibilityIdentifier("canvas.refreshButton")
             }
 
-            if let err = viewModel.canvasError {
-                BrulionDomainStatusCard(icon: "exclamationmark.triangle", message: err, isError: true, palette: viewModel.palette)
-            } else if viewModel.canvasFiles.isEmpty {
-                BrulionDomainStatusCard(icon: "scribble.variable", message: viewModel.a11y(.emptyStateNoItems), isError: false, palette: viewModel.palette)
+            if viewModel.appLocked {
+                BrulionDomainStatusCard(
+                    icon: "lock.fill",
+                    message: viewModel.a11y(.canvasLockedRedacted),
+                    isError: false,
+                    palette: viewModel.palette
+                )
+                .accessibilityLabel(viewModel.a11y(.canvasLockedRedacted))
+                .accessibilityIdentifier("canvas.lockedCard")
             } else {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        ForEach(viewModel.canvasFiles) { file in
-                            let selected = viewModel.selectedCanvasPath == file.path
-                            Button(file.name) {
-                                viewModel.selectCanvas(path: file.path)
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(selected ? viewModel.palette.accent : viewModel.palette.fgMuted)
-                            .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
-                            .accessibilityLabel(file.name)
-                            .accessibilityAddTraits(selected ? [.isSelected] : [])
-                            .accessibilityIdentifier("canvas.board.\(file.path)")
-                        }
-                    }
+                if let saveErr = viewModel.canvasSaveError {
+                    BrulionDomainStatusCard(
+                        icon: "exclamationmark.triangle.fill",
+                        message: saveErr,
+                        isError: true,
+                        palette: viewModel.palette
+                    )
+                    .accessibilityLabel(saveErr)
+                    .accessibilityIdentifier("canvas.errorBanner")
                 }
-                .accessibilityLabel(viewModel.a11y(.canvasList))
-                .accessibilityIdentifier("canvas.list")
 
-                if let doc = viewModel.activeCanvasDocument {
-                    CanvasBoardPreview(doc: doc, palette: viewModel.palette)
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 6) {
-                            ForEach(doc.nodes) { node in
-                                HStack(spacing: 8) {
-                                    Text(node.kind)
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(viewModel.palette.info)
-                                    Text(node.displayTitle)
-                                        .font(.subheadline)
-                                        .foregroundStyle(viewModel.palette.fg)
-                                        .lineLimit(2)
-                                    Spacer()
-                                    if !node.file.isEmpty {
-                                        Button(viewModel.a11y(.openNoteAction)) {
-                                            viewModel.openNote(path: node.file)
-                                        }
-                                        .buttonStyle(.borderless)
-                                        .accessibilityLabel("\(viewModel.a11y(.openNoteAction)): \(node.file)")
+                if let err = viewModel.canvasError {
+                    BrulionDomainStatusCard(icon: "exclamationmark.triangle", message: err, isError: true, palette: viewModel.palette)
+                } else if viewModel.canvasFiles.isEmpty && viewModel.activeCanvasDocument == nil {
+                    BrulionDomainStatusCard(icon: "scribble.variable", message: viewModel.a11y(.emptyStateNoItems), isError: false, palette: viewModel.palette)
+                } else {
+                    if !viewModel.canvasFiles.isEmpty {
+                        ScrollView(.horizontal) {
+                            HStack(spacing: 8) {
+                                ForEach(viewModel.canvasFiles) { file in
+                                    let selected = viewModel.selectedCanvasPath == file.path
+                                    Button(file.name) {
+                                        viewModel.selectCanvas(path: file.path)
                                     }
+                                    .buttonStyle(.bordered)
+                                    .tint(selected ? viewModel.palette.accent : viewModel.palette.fgMuted)
+                                    .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                                    .accessibilityLabel(file.name)
+                                    .accessibilityAddTraits(selected ? [.isSelected] : [])
+                                    .accessibilityIdentifier("canvas.board.\(file.path)")
                                 }
-                                .padding(8)
-                                .background(viewModel.palette.bgPane)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
                             }
                         }
+                        .accessibilityLabel(viewModel.a11y(.canvasList))
+                        .accessibilityIdentifier("canvas.list")
                     }
-                } else if let docErr = viewModel.activeCanvasError {
-                    BrulionDomainStatusCard(icon: "exclamationmark.triangle", message: docErr, isError: true, palette: viewModel.palette)
+
+                    if let doc = viewModel.activeCanvasDocument {
+                        canvasViewportToolbar
+                        CanvasInteractiveSurface(doc: doc, viewModel: viewModel)
+                        canvasNodeCrudToolbar
+                        canvasEdgeCrudToolbar
+                        canvasElementsList(doc: doc)
+                    } else if let docErr = viewModel.activeCanvasError {
+                        BrulionDomainStatusCard(icon: "exclamationmark.triangle", message: docErr, isError: true, palette: viewModel.palette)
+                    }
                 }
             }
         }
         .padding(16)
         .background(viewModel.palette.bg)
     }
+
+    private var canvasViewportToolbar: some View {
+        HStack(spacing: 8) {
+            Button {
+                viewModel.canvasZoomBy(-BrulionViewportState.zoomStep)
+            } label: {
+                Image(systemName: "minus.magnifyingglass")
+                    .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
+            }
+            .buttonStyle(.bordered)
+            .accessibilityLabel(viewModel.a11y(.canvasZoomOutButton))
+            .accessibilityIdentifier("canvas.zoomOut")
+
+            Text("\(viewModel.canvasViewport.zoomLabel) · \(viewModel.canvasViewport.panLabel)")
+                .font(.caption.monospaced())
+                .foregroundStyle(viewModel.palette.fgMuted)
+
+            Button {
+                viewModel.canvasZoomBy(BrulionViewportState.zoomStep)
+            } label: {
+                Image(systemName: "plus.magnifyingglass")
+                    .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
+            }
+            .buttonStyle(.bordered)
+            .accessibilityLabel(viewModel.a11y(.canvasZoomInButton))
+            .accessibilityIdentifier("canvas.zoomIn")
+
+            Button("Reset") {
+                viewModel.canvasResetViewport()
+            }
+            .buttonStyle(.bordered)
+            .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+            .accessibilityLabel(viewModel.a11y(.canvasResetViewportButton))
+            .accessibilityIdentifier("canvas.resetViewport")
+
+            Spacer()
+
+            if let selected = viewModel.selectedCanvasNode {
+                Text(selected.displayTitle)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(viewModel.palette.accent)
+                    .lineLimit(1)
+                if BrulionCanvasHelpers.normalizeNodeKind(selected.kind) == "file" || !selected.file.isEmpty {
+                    Button(viewModel.a11y(.openNoteAction)) {
+                        _ = viewModel.activateCanvasNode(id: selected.id)
+                    }
+                    .buttonStyle(.bordered)
+                    .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel("\(viewModel.a11y(.openNoteAction)): \(selected.displayTitle)")
+                    .accessibilityIdentifier("canvas.activateSelectedNode")
+                }
+                Button(role: .destructive) {
+                    _ = viewModel.deleteCanvasNode(id: selected.id)
+                } label: {
+                    Image(systemName: "trash")
+                        .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityLabel(viewModel.a11y(.canvasDeleteNodeButton))
+                .accessibilityIdentifier("canvas.deleteSelectedNode")
+            }
+        }
+    }
+
+    private var canvasNodeCrudToolbar: some View {
+        HStack(spacing: 8) {
+            Picker(viewModel.a11y(.canvasNodeKindPicker), selection: $viewModel.canvasNewNodeKind) {
+                Text("Text").tag("text")
+                Text("File").tag("file")
+                Text("Link").tag("link")
+                Text("Group").tag("group")
+            }
+            .frame(maxWidth: 110)
+            .accessibilityLabel(viewModel.a11y(.canvasNodeKindPicker))
+            .accessibilityIdentifier("canvas.nodeKindPicker")
+
+            TextField(viewModel.a11y(.canvasNodeLabelField), text: $viewModel.canvasNewNodeLabel)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityLabel(viewModel.a11y(.canvasNodeLabelField))
+                .accessibilityHint(viewModel.a11y(.hintEditorIme))
+                .accessibilityIdentifier("canvas.newNodeField")
+
+            Button(viewModel.a11y(.canvasAddNodeButton)) {
+                let offset = Double((viewModel.activeCanvasDocument?.nodes.count ?? 0) * 32)
+                if viewModel.addCanvasNode(
+                    kind: viewModel.canvasNewNodeKind,
+                    labelOrFile: viewModel.canvasNewNodeLabel.isEmpty ? "New node" : viewModel.canvasNewNodeLabel,
+                    x: 24.0 + offset,
+                    y: 24.0 + offset
+                ) {
+                    viewModel.canvasNewNodeLabel = ""
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(viewModel.palette.accent)
+            .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+            .accessibilityLabel(viewModel.a11y(.canvasAddNodeButton))
+            .accessibilityIdentifier("canvas.addNodeButton")
+        }
+    }
+
+    private var canvasEdgeCrudToolbar: some View {
+        HStack(spacing: 8) {
+            TextField(viewModel.a11y(.canvasEdgeFromField), text: $viewModel.canvasEdgeFromId)
+                .textFieldStyle(.roundedBorder)
+                .autocorrectionDisabled(true)
+                .frame(maxWidth: 110)
+                .accessibilityLabel(viewModel.a11y(.canvasEdgeFromField))
+                .accessibilityIdentifier("canvas.edgeFromField")
+
+            TextField(viewModel.a11y(.canvasEdgeToField), text: $viewModel.canvasEdgeToId)
+                .textFieldStyle(.roundedBorder)
+                .autocorrectionDisabled(true)
+                .frame(maxWidth: 110)
+                .accessibilityLabel(viewModel.a11y(.canvasEdgeToField))
+                .accessibilityIdentifier("canvas.edgeToField")
+
+            TextField(viewModel.a11y(.canvasEdgeLabelField), text: $viewModel.canvasEdgeLabel)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityLabel(viewModel.a11y(.canvasEdgeLabelField))
+                .accessibilityIdentifier("canvas.edgeLabelField")
+
+            Button(viewModel.a11y(.canvasAddEdgeButton)) {
+                if viewModel.addCanvasEdge(
+                    fromNode: viewModel.canvasEdgeFromId,
+                    toNode: viewModel.canvasEdgeToId,
+                    label: viewModel.canvasEdgeLabel
+                ) {
+                    viewModel.canvasEdgeLabel = ""
+                }
+            }
+            .buttonStyle(.bordered)
+            .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+            .accessibilityLabel(viewModel.a11y(.canvasAddEdgeButton))
+            .accessibilityIdentifier("canvas.addEdgeButton")
+        }
+    }
+
+    private func canvasElementsList(doc: CanvasDocumentData) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 6) {
+                ForEach(doc.nodes) { node in
+                    let isSelected = viewModel.selectedCanvasNodeId == node.id
+                    HStack(spacing: 8) {
+                        Button {
+                            viewModel.selectCanvasNode(node.id)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text(node.id)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(viewModel.palette.fgFaint)
+                                Text(node.kind)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(viewModel.palette.info)
+                                Text(node.displayTitle)
+                                    .font(.subheadline)
+                                    .foregroundStyle(viewModel.palette.fg)
+                                    .lineLimit(2)
+                                Spacer()
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(node.kind) \(node.displayTitle)")
+                        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                        .accessibilityIdentifier("canvas.node.\(node.id)")
+
+                        if !node.file.isEmpty || BrulionCanvasHelpers.normalizeNodeKind(node.kind) == "file" {
+                            Button(viewModel.a11y(.openNoteAction)) {
+                                _ = viewModel.activateCanvasNode(id: node.id)
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityLabel("\(viewModel.a11y(.openNoteAction)): \(node.displayTitle)")
+                            .accessibilityIdentifier("canvas.openNode.\(node.id)")
+                        }
+                    }
+                    .padding(8)
+                    .background(isSelected ? viewModel.palette.bgElevated : viewModel.palette.bgPane)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+
+                ForEach(doc.edges) { edge in
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.right")
+                            .font(.caption)
+                            .foregroundStyle(viewModel.palette.accent)
+                        Text("\(edge.fromNode) → \(edge.toNode)\(edge.label.isEmpty ? "" : " (\(edge.label))")")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(viewModel.palette.fgMuted)
+                        Spacer()
+                        Button(role: .destructive) {
+                            _ = viewModel.deleteCanvasEdge(id: edge.id)
+                        } label: {
+                            Image(systemName: "xmark.circle")
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("\(viewModel.a11y(.canvasDeleteEdgeButton)): \(edge.fromNode) \(edge.toNode)")
+                        .accessibilityIdentifier("canvas.deleteEdge.\(edge.id)")
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(viewModel.palette.bgSunken)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+            }
+        }
+    }
 }
 
-private struct CanvasBoardPreview: View {
+private struct CanvasInteractiveSurface: View {
     let doc: CanvasDocumentData
-    let palette: BrulionPalette
+    @ObservedObject var viewModel: BrulionViewModel
+    @State private var lastDragTranslation: CGSize = .zero
 
     var body: some View {
-        Canvas { context, size in
-            guard !doc.nodes.isEmpty else { return }
-            let minX = doc.nodes.map(\.x).min() ?? 0
-            let minY = doc.nodes.map(\.y).min() ?? 0
-            let maxX = doc.nodes.map { $0.x + $0.width }.max() ?? 100
-            let maxY = doc.nodes.map { $0.y + $0.height }.max() ?? 100
-            let spanX = max(1, maxX - minX)
-            let spanY = max(1, maxY - minY)
-            let pad: CGFloat = 16
-            let scale = min((size.width - pad * 2) / CGFloat(spanX), (size.height - pad * 2) / CGFloat(spanY))
-
+        let viewport = viewModel.canvasViewport
+        let palette = viewModel.palette
+        Canvas { context, _ in
             var centers: [String: CGPoint] = [:]
             for node in doc.nodes {
-                let rx = pad + CGFloat(node.x - minX) * scale
-                let ry = pad + CGFloat(node.y - minY) * scale
-                let rw = max(18, CGFloat(node.width) * scale)
-                let rh = max(14, CGFloat(node.height) * scale)
-                centers[node.id] = CGPoint(x: rx + rw / 2, y: ry + rh / 2)
+                let topLeft = viewport.worldToScreen(x: node.x, y: node.y)
+                let rw = max(24.0, node.width * viewport.zoom)
+                let rh = max(18.0, node.height * viewport.zoom)
+                centers[node.id] = CGPoint(x: topLeft.x + CGFloat(rw / 2.0), y: topLeft.y + CGFloat(rh / 2.0))
             }
 
             for edge in doc.edges {
@@ -726,23 +952,58 @@ private struct CanvasBoardPreview: View {
                     line.move(to: p1)
                     line.addLine(to: p2)
                     context.stroke(line, with: .color(palette.border), lineWidth: 1.5)
+                    if !edge.label.isEmpty {
+                        let mid = CGPoint(x: (p1.x + p2.x) / 2.0, y: (p1.y + p2.y) / 2.0)
+                        context.draw(
+                            Text(edge.label).font(.caption2).foregroundColor(palette.fgMuted),
+                            at: mid
+                        )
+                    }
                 }
             }
 
             for node in doc.nodes {
-                let rx = pad + CGFloat(node.x - minX) * scale
-                let ry = pad + CGFloat(node.y - minY) * scale
-                let rw = max(18, CGFloat(node.width) * scale)
-                let rh = max(14, CGFloat(node.height) * scale)
-                let rect = CGRect(x: rx, y: ry, width: rw, height: rh)
-                let rounded = Path(roundedRect: rect, cornerRadius: 6)
-                context.fill(rounded, with: .color(palette.bgElevated))
-                context.stroke(rounded, with: .color(palette.accent), lineWidth: 1)
+                let topLeft = viewport.worldToScreen(x: node.x, y: node.y)
+                let rw = max(24.0, node.width * viewport.zoom)
+                let rh = max(18.0, node.height * viewport.zoom)
+                let rect = CGRect(x: topLeft.x, y: topLeft.y, width: CGFloat(rw), height: CGFloat(rh))
+                let rounded = Path(roundedRect: rect, cornerRadius: 8)
+                let isSelected = viewModel.selectedCanvasNodeId == node.id
+                context.fill(rounded, with: .color(isSelected ? palette.bgElevated : palette.bgSunken))
+                context.stroke(
+                    rounded,
+                    with: .color(isSelected ? palette.accent : palette.border),
+                    lineWidth: isSelected ? 2.0 : 1.0
+                )
+                context.draw(
+                    Text(node.displayTitle)
+                        .font(.caption)
+                        .foregroundColor(palette.fg),
+                    in: rect.insetBy(dx: 6, dy: 4)
+                )
             }
         }
-        .frame(height: 180)
+        .frame(height: 220)
         .background(palette.bgPane)
         .clipShape(RoundedRectangle(cornerRadius: 10))
+        .gesture(
+            SpatialTapGesture()
+                .onEnded { value in
+                    _ = viewModel.hitTestAndSelectCanvasNode(screenPoint: value.location)
+                }
+        )
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 4)
+                .onChanged { value in
+                    let dx = Double(value.translation.width - lastDragTranslation.width)
+                    let dy = Double(value.translation.height - lastDragTranslation.height)
+                    lastDragTranslation = value.translation
+                    viewModel.canvasPanBy(dx: dx, dy: dy)
+                }
+                .onEnded { _ in
+                    lastDragTranslation = .zero
+                }
+        )
         .accessibilityLabel("\(doc.path) (\(doc.nodes.count) nodes, \(doc.edges.count) edges)")
         .accessibilityIdentifier("canvas.boardPreview")
     }
@@ -1025,13 +1286,14 @@ private struct BaseTableResultView: View {
     }
 }
 
-/// Interactive knowledge graph view (`graph`) rendering decoded nodes & edges with note selection.
+/// Interactive knowledge graph view (`graph`) with pan/zoom/reset, hit-test selection,
+/// note activation, and App Lock redaction.
 struct GraphView: View {
     @ObservedObject var viewModel: BrulionViewModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(spacing: 8) {
                 Text(viewModel.a11y(.graphHeader))
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(viewModel.palette.fg)
@@ -1046,19 +1308,71 @@ struct GraphView: View {
                     .accessibilityIdentifier("graph.refreshButton")
             }
 
-            if let err = viewModel.graphError {
-                BrulionDomainStatusCard(icon: "exclamationmark.triangle", message: err, isError: true, palette: viewModel.palette)
-            } else {
-                GraphTopologyCanvas(
-                    graph: viewModel.graphData,
-                    selectedNodeId: viewModel.selectedGraphNodeId ?? viewModel.activePageId,
+            if viewModel.appLocked {
+                BrulionDomainStatusCard(
+                    icon: "lock.fill",
+                    message: viewModel.a11y(.graphLockedRedacted),
+                    isError: false,
                     palette: viewModel.palette
                 )
-                .frame(height: 190)
-                .background(viewModel.palette.bgPane)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .accessibilityLabel(viewModel.a11y(.graphTopologyCanvas))
-                .accessibilityIdentifier("graph.canvas")
+                .accessibilityLabel(viewModel.a11y(.graphLockedRedacted))
+                .accessibilityIdentifier("graph.lockedCard")
+            } else if let err = viewModel.graphError {
+                BrulionDomainStatusCard(icon: "exclamationmark.triangle", message: err, isError: true, palette: viewModel.palette)
+            } else {
+                HStack(spacing: 8) {
+                    Button {
+                        viewModel.graphZoomBy(-BrulionViewportState.zoomStep)
+                    } label: {
+                        Image(systemName: "minus.magnifyingglass")
+                            .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel(viewModel.a11y(.graphZoomOutButton))
+                    .accessibilityIdentifier("graph.zoomOut")
+
+                    Text("\(viewModel.graphViewport.zoomLabel) · \(viewModel.graphViewport.panLabel)")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(viewModel.palette.fgMuted)
+
+                    Button {
+                        viewModel.graphZoomBy(BrulionViewportState.zoomStep)
+                    } label: {
+                        Image(systemName: "plus.magnifyingglass")
+                            .frame(minWidth: BrulionLayoutMetrics.minTouchTarget, minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel(viewModel.a11y(.graphZoomInButton))
+                    .accessibilityIdentifier("graph.zoomIn")
+
+                    Button("Reset") {
+                        viewModel.graphResetViewport()
+                    }
+                    .buttonStyle(.bordered)
+                    .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                    .accessibilityLabel(viewModel.a11y(.graphResetViewportButton))
+                    .accessibilityIdentifier("graph.resetViewport")
+
+                    Spacer()
+
+                    if let selId = viewModel.selectedGraphNodeId {
+                        Button(viewModel.a11y(.openNoteAction)) {
+                            _ = viewModel.activateGraphNode(id: selId)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(viewModel.palette.accent)
+                        .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
+                        .accessibilityLabel("\(viewModel.a11y(.graphSelectedNodeOpen)): \(selId)")
+                        .accessibilityIdentifier("graph.openSelected")
+                    }
+                }
+
+                GraphTopologyCanvas(viewModel: viewModel)
+                    .frame(height: 220)
+                    .background(viewModel.palette.bgPane)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .accessibilityLabel(viewModel.a11y(.graphTopologyCanvas))
+                    .accessibilityIdentifier("graph.canvas")
 
                 ScrollView {
                     if viewModel.graphData.nodes.isEmpty {
@@ -1074,7 +1388,7 @@ struct GraphView: View {
                                 let isSelected = viewModel.selectedGraphNodeId == node.id
                                 HStack(spacing: 10) {
                                     Button {
-                                        viewModel.selectedGraphNodeId = node.id
+                                        viewModel.selectGraphNode(node.id)
                                     } label: {
                                         HStack(spacing: 8) {
                                             Circle()
@@ -1100,8 +1414,7 @@ struct GraphView: View {
                                     .accessibilityIdentifier("graph.node.\(node.id)")
 
                                     Button(viewModel.a11y(.openNoteAction)) {
-                                        viewModel.selectedGraphNodeId = node.id
-                                        viewModel.openNote(path: node.id)
+                                        _ = viewModel.activateGraphNode(id: node.id)
                                     }
                                     .buttonStyle(.bordered)
                                     .frame(minHeight: BrulionLayoutMetrics.minTouchTarget)
@@ -1126,32 +1439,24 @@ struct GraphView: View {
 }
 
 private struct GraphTopologyCanvas: View {
-    let graph: GraphDataModel
-    let selectedNodeId: String
-    let palette: BrulionPalette
+    @ObservedObject var viewModel: BrulionViewModel
+    @State private var lastDragTranslation: CGSize = .zero
 
     var body: some View {
-        Canvas { context, size in
-            let nodes = graph.nodes
-            guard !nodes.isEmpty else { return }
-            let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let radius = min(size.width, size.height) * 0.36
+        let layoutNodes = viewModel.graphLayoutNodes
+        let viewport = viewModel.graphViewport
+        let palette = viewModel.palette
+        let selectedId = viewModel.selectedGraphNodeId ?? viewModel.activePageId
 
-            var positions: [String: CGPoint] = [:]
-            for (idx, node) in nodes.enumerated() {
-                if nodes.count == 1 {
-                    positions[node.id] = center
-                } else {
-                    let angle = (Double(idx) / Double(nodes.count)) * 2.0 * Double.pi - Double.pi / 2.0
-                    positions[node.id] = CGPoint(
-                        x: center.x + CGFloat(cos(angle)) * radius,
-                        y: center.y + CGFloat(sin(angle)) * radius
-                    )
-                }
+        Canvas { context, _ in
+            guard !layoutNodes.isEmpty else { return }
+            var screenPositions: [String: CGPoint] = [:]
+            for node in layoutNodes {
+                screenPositions[node.id] = viewport.worldToScreen(x: node.x, y: node.y)
             }
 
-            for edge in graph.edges {
-                if let p1 = positions[edge.source], let p2 = positions[edge.target] {
+            for edge in viewModel.graphData.edges {
+                if let p1 = screenPositions[edge.source], let p2 = screenPositions[edge.target] {
                     var line = Path()
                     line.move(to: p1)
                     line.addLine(to: p2)
@@ -1159,13 +1464,35 @@ private struct GraphTopologyCanvas: View {
                 }
             }
 
-            for node in nodes {
-                guard let pt = positions[node.id] else { continue }
-                let r = CGFloat(min(14, 6 + node.degree))
+            for node in layoutNodes {
+                guard let pt = screenPositions[node.id] else { continue }
+                let r = CGFloat(min(18.0, max(6.0, Double(6 + node.degree) * viewport.zoom)))
                 let rect = CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)
-                let fill = node.id == selectedNodeId ? palette.accent : palette.info
-                context.fill(Path(ellipseIn: rect), with: .color(fill))
+                let isSelected = node.id == selectedId
+                context.fill(Path(ellipseIn: rect), with: .color(isSelected ? palette.accent : palette.info))
+                context.draw(
+                    Text(node.displayTitle).font(.caption2).foregroundColor(palette.fg),
+                    at: CGPoint(x: pt.x, y: pt.y + r + 10)
+                )
             }
         }
+        .gesture(
+            SpatialTapGesture()
+                .onEnded { value in
+                    _ = viewModel.hitTestAndSelectGraphNode(screenPoint: value.location)
+                }
+        )
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 4)
+                .onChanged { value in
+                    let dx = Double(value.translation.width - lastDragTranslation.width)
+                    let dy = Double(value.translation.height - lastDragTranslation.height)
+                    lastDragTranslation = value.translation
+                    viewModel.graphPanBy(dx: dx, dy: dy)
+                }
+                .onEnded { _ in
+                    lastDragTranslation = .zero
+                }
+        )
     }
 }

@@ -169,6 +169,43 @@ public final class BrulionViewModel: ObservableObject {
     @Published public private(set) var isBaseDirty: Bool = false
     @Published public private(set) var baseSaveError: String?
 
+    // MARK: - Wave 2 Interactive Canvas & Graph State
+    @Published public var canvasViewport: BrulionViewportState = BrulionViewportState()
+    @Published public var selectedCanvasNodeId: String?
+    @Published public private(set) var isCanvasDirty: Bool = false
+    @Published public private(set) var canvasStatusMessage: String = ""
+    @Published public private(set) var canvasSaveError: String?
+    @Published public var canvasNewNodeKind: String = "text"
+    @Published public var canvasNewNodeLabel: String = ""
+    @Published public var canvasEdgeFromId: String = ""
+    @Published public var canvasEdgeToId: String = ""
+    @Published public var canvasEdgeLabel: String = ""
+    @Published public var graphViewport: BrulionViewportState = BrulionViewportState()
+    @Published public private(set) var graphLayoutNodes: [BrulionGraphLayoutNode] = []
+
+    // MARK: - Wave 2 Declarative Extension ViewTree State
+    @Published public private(set) var extensionViewTreeRoot: BrulionViewTreeNode?
+    @Published public private(set) var extensionViewFlatNodes: [BrulionViewTreeNode] = []
+    @Published public private(set) var extensionViewTitle: String = ""
+    @Published public var extensionViewInputs: [String: String] = [:]
+    @Published public var extensionViewToggles: [String: Bool] = [:]
+    @Published public private(set) var extensionViewStatusMessage: String = ""
+    @Published public private(set) var extensionViewErrorMessage: String?
+
+    // MARK: - Wave 2 Code Mode Git-Diff & Host-Wired PTY State
+    @Published public private(set) var codeDiffFiles: [BrulionDiffFile] = []
+    @Published public var selectedCodeDiffFilePath: String?
+    @Published public private(set) var codeDiffStatusMessage: String = ""
+    @Published public private(set) var codeDiffErrorMessage: String?
+    @Published public private(set) var ptySessionId: String = ""
+    @Published public private(set) var ptyState: BrulionPtySessionState = .closed
+    @Published public private(set) var ptyCols: Int = 80
+    @Published public private(set) var ptyRows: Int = 24
+    @Published public var ptyInputText: String = ""
+    @Published public private(set) var ptyOutputLines: [BrulionPtyLine] = []
+    @Published public private(set) var ptyStatusMessage: String = ""
+    @Published public private(set) var ptyErrorMessage: String?
+
     // MARK: - Agent Streaming & Reminders Orchestration
     @Published public var agentThreadId: String = "thread-apple-1"
     @Published public var agentPromptInput: String = ""
@@ -180,6 +217,11 @@ public final class BrulionViewModel: ObservableObject {
     @Published public var activeStrokeColorHex: UInt32 = 0xff7a66
     @Published public var activeStrokeWidth: CGFloat = 3.0
     @Published public var drawingSaveStatus: String = ""
+    @Published public var drawingDocument: BrulionDrawingDocument = BrulionDrawingDocument()
+    @Published public var drawingFilePath: String = "Drawings/Sketch.drawing.json"
+    @Published public var drawingTextInput: String = ""
+    @Published public var drawingExcalidrawBuffer: String = ""
+    @Published public private(set) var drawingErrorMessage: String?
 
     // MARK: - Security, Quit Negotiation & Honest Boundary Status
     @Published public var cryptoTcbVerified: Bool = false
@@ -200,6 +242,35 @@ public final class BrulionViewModel: ObservableObject {
     private var bridge: BrulionFFIBridge?
     private var hybridRouter: BrulionHybridRouter?
     private let hostEffectHandler: ((String, String) -> BrulionRpcResponse)?
+    public var saveCanvasOverride: ((String, String) -> BrulionRpcResponse)?
+    public var extensionCommandOverride: ((String, String, String) -> BrulionRpcResponse)?
+    private var canvasLoadedHash: String?
+    private var canvasNextNodeSeq: Int = 1
+    private var canvasNextEdgeSeq: Int = 1
+    private var ptyNextSeq: UInt64 = 1
+    private static let maxPtyOutputLines: Int = 500
+
+    public var selectedCanvasNode: CanvasNodeItem? {
+        guard let selectedCanvasNodeId, let doc = activeCanvasDocument else { return nil }
+        return doc.nodes.first { $0.id == selectedCanvasNodeId }
+    }
+
+    public var selectedCodeDiffFile: BrulionDiffFile? {
+        if let path = selectedCodeDiffFilePath,
+           let match = codeDiffFiles.first(where: { $0.displayPath == path })
+        {
+            return match
+        }
+        return codeDiffFiles.first
+    }
+
+    public var ptyIsOpen: Bool {
+        ptyState == .open && !ptySessionId.isEmpty
+    }
+
+    public var ptyHasError: Bool {
+        ptyErrorMessage != nil
+    }
 
     public var palette: BrulionPalette {
         isDarkMode ? .nocny2 : .papier2
@@ -876,8 +947,22 @@ public final class BrulionViewModel: ObservableObject {
         }
     }
 
-    public func selectCanvas(path: String) {
+    public func selectCanvas(path: String, forceDiscard: Bool = false) {
+        guard !appLocked else {
+            canvasSaveError = a11y(.canvasLockedRedacted)
+            return
+        }
+        if isCanvasDirty && !forceDiscard {
+            if selectedCanvasPath != path {
+                let msg = a11y(.canvasErrorDirtySwitch)
+                canvasSaveError = msg
+                statusMessage = msg
+                announceVoiceOver(msg, highPriority: true)
+            }
+            return
+        }
         selectedCanvasPath = path
+        canvasSaveError = nil
         guard let bridge else { return }
         let escPath = BrulionFFIBridge.jsonEscape(path)
         do {
@@ -886,7 +971,495 @@ public final class BrulionViewModel: ObservableObject {
         } catch {
             activeCanvasDocument = nil
             activeCanvasError = error.localizedDescription
+            canvasLoadedHash = nil
+            isCanvasDirty = false
         }
+    }
+
+    // MARK: - Wave 2 Interactive Canvas & Graph
+
+    public func canvasPanBy(dx: Double, dy: Double) {
+        guard !appLocked else { return }
+        canvasViewport.panBy(dx: dx, dy: dy)
+    }
+
+    public func canvasZoomBy(_ delta: Double) {
+        guard !appLocked else { return }
+        canvasViewport.zoomBy(delta)
+    }
+
+    public func canvasSetZoom(_ zoom: Double) {
+        guard !appLocked else { return }
+        canvasViewport.setZoom(zoom)
+    }
+
+    public func canvasResetViewport() {
+        guard !appLocked else { return }
+        canvasViewport.reset()
+    }
+
+    public func selectCanvasNode(_ nodeId: String?) {
+        guard !appLocked else { return }
+        guard let nodeId, !nodeId.isEmpty, let doc = activeCanvasDocument,
+              doc.nodes.contains(where: { $0.id == nodeId })
+        else {
+            selectedCanvasNodeId = nil
+            return
+        }
+        selectedCanvasNodeId = nodeId
+    }
+
+    @discardableResult
+    public func hitTestAndSelectCanvasNode(screenPoint: CGPoint) -> CanvasNodeItem? {
+        guard !appLocked else { return nil }
+        let hit = BrulionCanvasHelpers.hitTestNode(
+            doc: activeCanvasDocument,
+            viewport: canvasViewport,
+            screenPoint: screenPoint
+        )
+        selectedCanvasNodeId = hit?.id
+        return hit
+    }
+
+    @discardableResult
+    public func addCanvasNode(
+        kind: String,
+        labelOrFile: String,
+        x: Double,
+        y: Double,
+        width: Double = 200.0,
+        height: Double = 96.0
+    ) -> Bool {
+        guard !appLocked else {
+            canvasSaveError = a11y(.canvasLockedRedacted)
+            return false
+        }
+        guard let doc = activeCanvasDocument else {
+            canvasSaveError = a11y(.canvasErrorSaveFailed)
+            return false
+        }
+        guard x.isFinite, y.isFinite, width.isFinite, height.isFinite, width > 0.0, height > 0.0 else {
+            canvasSaveError = "Canvas node geometry must be finite and positive."
+            return false
+        }
+
+        let normKind = BrulionCanvasHelpers.normalizeNodeKind(kind)
+        let trimmed = labelOrFile.trimmingCharacters(in: .whitespacesAndNewlines)
+        var textField = ""
+        var fileField = ""
+        var urlField = ""
+        var labelField = ""
+
+        switch normKind {
+        case "file":
+            guard let safePath = BrulionVaultPathValidator.normalizeRelativePath(trimmed) else {
+                let msg = BrulionWave2Errors.formatUnsafeLinkError(target: trimmed, locale: locale)
+                canvasSaveError = msg
+                statusMessage = msg
+                return false
+            }
+            fileField = safePath
+        case "link":
+            guard BrulionCanvasHelpers.isSafeCanvasUrl(trimmed) else {
+                let msg = BrulionWave2Errors.formatUnsafeLinkError(target: trimmed, locale: locale)
+                canvasSaveError = msg
+                statusMessage = msg
+                return false
+            }
+            urlField = trimmed
+        case "group":
+            labelField = trimmed
+        default:
+            textField = trimmed
+        }
+
+        var newId = ""
+        repeat {
+            newId = "n\(canvasNextNodeSeq)"
+            canvasNextNodeSeq += 1
+        } while doc.nodes.contains(where: { $0.id == newId })
+
+        let newNode = CanvasNodeItem(
+            id: newId,
+            kind: normKind,
+            x: x,
+            y: y,
+            width: width,
+            height: height,
+            color: "",
+            text: textField,
+            file: fileField,
+            url: urlField,
+            label: labelField
+        )
+        var updatedNodes = doc.nodes
+        updatedNodes.append(newNode)
+        activeCanvasDocument = CanvasDocumentData(path: doc.path, nodes: updatedNodes, edges: doc.edges)
+        selectedCanvasNodeId = newId
+        isCanvasDirty = true
+        canvasSaveError = nil
+        canvasStatusMessage = "Added node \(newId)"
+        return true
+    }
+
+    @discardableResult
+    public func updateCanvasNode(id: String, textOrLabel: String) -> Bool {
+        guard !appLocked, let doc = activeCanvasDocument,
+              let idx = doc.nodes.firstIndex(where: { $0.id == id })
+        else {
+            return false
+        }
+        let existing = doc.nodes[idx]
+        let normKind = BrulionCanvasHelpers.normalizeNodeKind(existing.kind)
+        let trimmed = textOrLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var textField = existing.text
+        var fileField = existing.file
+        var urlField = existing.url
+        var labelField = existing.label
+
+        switch normKind {
+        case "file":
+            guard let safePath = BrulionVaultPathValidator.normalizeRelativePath(trimmed) else {
+                canvasSaveError = BrulionWave2Errors.formatUnsafeLinkError(target: trimmed, locale: locale)
+                return false
+            }
+            fileField = safePath
+        case "link":
+            guard BrulionCanvasHelpers.isSafeCanvasUrl(trimmed) else {
+                canvasSaveError = BrulionWave2Errors.formatUnsafeLinkError(target: trimmed, locale: locale)
+                return false
+            }
+            urlField = trimmed
+        case "group":
+            labelField = trimmed
+        default:
+            textField = trimmed
+        }
+
+        var updatedNodes = doc.nodes
+        updatedNodes[idx] = CanvasNodeItem(
+            id: existing.id,
+            kind: existing.kind,
+            x: existing.x,
+            y: existing.y,
+            width: existing.width,
+            height: existing.height,
+            color: existing.color,
+            text: textField,
+            file: fileField,
+            url: urlField,
+            label: labelField
+        )
+        activeCanvasDocument = CanvasDocumentData(path: doc.path, nodes: updatedNodes, edges: doc.edges)
+        isCanvasDirty = true
+        canvasSaveError = nil
+        return true
+    }
+
+    @discardableResult
+    public func moveCanvasNode(id: String, x: Double, y: Double) -> Bool {
+        guard !appLocked, let doc = activeCanvasDocument,
+              x.isFinite, y.isFinite,
+              let idx = doc.nodes.firstIndex(where: { $0.id == id })
+        else {
+            return false
+        }
+        let cur = doc.nodes[idx]
+        var updatedNodes = doc.nodes
+        updatedNodes[idx] = CanvasNodeItem(
+            id: cur.id,
+            kind: cur.kind,
+            x: x,
+            y: y,
+            width: cur.width,
+            height: cur.height,
+            color: cur.color,
+            text: cur.text,
+            file: cur.file,
+            url: cur.url,
+            label: cur.label
+        )
+        activeCanvasDocument = CanvasDocumentData(path: doc.path, nodes: updatedNodes, edges: doc.edges)
+        isCanvasDirty = true
+        canvasSaveError = nil
+        return true
+    }
+
+    @discardableResult
+    public func nudgeSelectedCanvasNode(dx: Double, dy: Double) -> Bool {
+        guard let node = selectedCanvasNode else { return false }
+        return moveCanvasNode(id: node.id, x: node.x + dx, y: node.y + dy)
+    }
+
+    @discardableResult
+    public func deleteCanvasNode(id: String) -> Bool {
+        guard !appLocked, let doc = activeCanvasDocument, !id.isEmpty else { return false }
+        let updatedNodes = doc.nodes.filter { $0.id != id }
+        guard updatedNodes.count != doc.nodes.count else { return false }
+        // Remove incident edges to preserve JSON Canvas 1.0 referential integrity.
+        let updatedEdges = doc.edges.filter { $0.fromNode != id && $0.toNode != id }
+        activeCanvasDocument = CanvasDocumentData(path: doc.path, nodes: updatedNodes, edges: updatedEdges)
+        if selectedCanvasNodeId == id {
+            selectedCanvasNodeId = nil
+        }
+        isCanvasDirty = true
+        canvasSaveError = nil
+        return true
+    }
+
+    @discardableResult
+    public func addCanvasEdge(fromNode: String, toNode: String, label: String = "") -> Bool {
+        guard !appLocked, let doc = activeCanvasDocument else { return false }
+        let src = fromNode.trimmingCharacters(in: .whitespacesAndNewlines)
+        let dst = toNode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !src.isEmpty, !dst.isEmpty, src != dst else {
+            canvasSaveError = "Edge requires two distinct existing nodes."
+            return false
+        }
+        guard doc.nodes.contains(where: { $0.id == src }),
+              doc.nodes.contains(where: { $0.id == dst })
+        else {
+            canvasSaveError = "Edge endpoints must reference existing canvas nodes."
+            return false
+        }
+        let cleanLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        if doc.edges.contains(where: { $0.fromNode == src && $0.toNode == dst && $0.label == cleanLabel }) {
+            return false
+        }
+        var newId = ""
+        repeat {
+            newId = "e\(canvasNextEdgeSeq)"
+            canvasNextEdgeSeq += 1
+        } while doc.edges.contains(where: { $0.id == newId })
+
+        var updatedEdges = doc.edges
+        updatedEdges.append(CanvasEdgeItem(id: newId, fromNode: src, toNode: dst, label: cleanLabel))
+        activeCanvasDocument = CanvasDocumentData(path: doc.path, nodes: doc.nodes, edges: updatedEdges)
+        isCanvasDirty = true
+        canvasSaveError = nil
+        canvasStatusMessage = "Added edge \(src) -> \(dst)"
+        return true
+    }
+
+    @discardableResult
+    public func deleteCanvasEdge(id: String) -> Bool {
+        guard !appLocked, let doc = activeCanvasDocument, !id.isEmpty else { return false }
+        let updatedEdges = doc.edges.filter { $0.id != id }
+        guard updatedEdges.count != doc.edges.count else { return false }
+        activeCanvasDocument = CanvasDocumentData(path: doc.path, nodes: doc.nodes, edges: updatedEdges)
+        isCanvasDirty = true
+        canvasSaveError = nil
+        return true
+    }
+
+    @discardableResult
+    public func activateCanvasNode(id: String) -> BrulionBoundaryOutcome {
+        if appLocked {
+            let msg = a11y(.canvasLockedRedacted)
+            canvasSaveError = msg
+            return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"app_locked\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+        guard let node = activeCanvasDocument?.nodes.first(where: { $0.id == id }) else {
+            return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"not_found\",\"message\":\"Canvas node not found.\"}")
+        }
+        selectedCanvasNodeId = node.id
+        let normKind = BrulionCanvasHelpers.normalizeNodeKind(node.kind)
+        if normKind == "file" || !node.file.isEmpty {
+            let rawPath = !node.file.isEmpty ? node.file : node.displayTitle
+            guard let safePath = BrulionVaultPathValidator.normalizeRelativePath(rawPath) else {
+                let msg = BrulionWave2Errors.formatUnsafeLinkError(target: rawPath, locale: locale)
+                canvasSaveError = msg
+                statusMessage = msg
+                return .failed(status: .invalidArgument, rawJson: "{\"ok\":false,\"code\":\"invalid_path\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+            }
+            canvasSaveError = nil
+            openNote(path: safePath)
+            return .succeeded(json: "{\"kind\":\"file\",\"path\":\"\(BrulionFFIBridge.jsonEscape(safePath))\"}")
+        }
+        if normKind == "link" {
+            let rawUrl = !node.url.isEmpty ? node.url : node.displayTitle
+            guard BrulionCanvasHelpers.isSafeCanvasUrl(rawUrl) else {
+                let msg = BrulionWave2Errors.formatUnsafeLinkError(target: rawUrl, locale: locale)
+                canvasSaveError = msg
+                statusMessage = msg
+                return .failed(status: .invalidArgument, rawJson: "{\"ok\":false,\"code\":\"unsafe_url\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+            }
+            canvasSaveError = nil
+            canvasStatusMessage = "Link ready: \(rawUrl)"
+            return .succeeded(json: "{\"kind\":\"link\",\"url\":\"\(BrulionFFIBridge.jsonEscape(rawUrl))\"}")
+        }
+        canvasStatusMessage = node.displayTitle
+        return .succeeded(json: "{\"kind\":\"\(BrulionFFIBridge.jsonEscape(normKind))\",\"id\":\"\(BrulionFFIBridge.jsonEscape(node.id))\"}")
+    }
+
+    /// Saves the active Canvas document via `canvas.save` with external-modification conflict
+    /// detection and dirty-buffer preservation on any error.
+    @discardableResult
+    public func saveActiveCanvas(forceOverwrite: Bool = false) -> BrulionBoundaryOutcome {
+        if appLocked {
+            let msg = a11y(.canvasLockedRedacted)
+            canvasSaveError = msg
+            return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"app_locked\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+        guard let doc = activeCanvasDocument, !doc.path.isEmpty else {
+            let msg = a11y(.canvasErrorSaveFailed)
+            canvasSaveError = msg
+            return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"no_canvas\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+
+        let serializedJson: String
+        do {
+            serializedJson = try BrulionCanvasHelpers.serializeCanvasJson(doc)
+        } catch let err as BrulionCanvasSerializationError {
+            let msg = BrulionWave2Errors.formatCanvasSaveError(rawMessage: err.message, locale: locale)
+            canvasSaveError = msg
+            statusMessage = msg
+            announceVoiceOver(msg, highPriority: true)
+            return .failed(status: .invalidArgument, rawJson: "{\"ok\":false,\"code\":\"invalid_canvas\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        } catch {
+            let msg = BrulionWave2Errors.formatCanvasSaveError(rawMessage: error.localizedDescription, locale: locale)
+            canvasSaveError = msg
+            statusMessage = msg
+            return .failed(status: .invalidArgument, rawJson: "{\"ok\":false,\"code\":\"invalid_canvas\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+
+        // Conflict guard: verify disk/backend canvas was not modified externally since load.
+        if !forceOverwrite,
+           saveCanvasOverride == nil,
+           let expectedHash = canvasLoadedHash,
+           let bridge
+        {
+            let escPath = BrulionFFIBridge.jsonEscape(doc.path)
+            if let currentRaw = try? bridge.rpc(method: "canvas.read", paramsJson: "{\"path\":\"\(escPath)\"}"),
+               case .loaded(let currentDoc) = CanvasDocumentData.decode(path: doc.path, from: currentRaw),
+               let currentCanon = try? BrulionCanvasHelpers.serializeCanvasJson(currentDoc)
+            {
+                let currentHash = BrulionBaseYamlHelper.fnv1a64Hex(currentCanon)
+                if currentHash != expectedHash {
+                    let msg = a11y(.canvasErrorConflict)
+                    isCanvasDirty = true
+                    canvasSaveError = msg
+                    statusMessage = msg
+                    announceVoiceOver(msg, highPriority: true)
+                    return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"conflict\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+                }
+            }
+        }
+
+        let resp: BrulionRpcResponse
+        if let override = saveCanvasOverride {
+            resp = override(doc.path, serializedJson)
+        } else {
+            guard let bridge else {
+                let msg = BrulionWave2Errors.formatCanvasSaveError(rawMessage: "No active session", locale: locale)
+                isCanvasDirty = true
+                canvasSaveError = msg
+                return .failed(status: .internalError, rawJson: "{\"ok\":false,\"code\":\"no_session\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+            }
+            let escPath = BrulionFFIBridge.jsonEscape(doc.path)
+            let escJson = BrulionFFIBridge.jsonEscape(serializedJson)
+            do {
+                resp = try bridge.rpcRaw(
+                    method: "canvas.save",
+                    paramsJson: "{\"path\":\"\(escPath)\",\"json\":\"\(escJson)\"}"
+                )
+            } catch {
+                let msg = BrulionWave2Errors.formatCanvasSaveError(rawMessage: error.localizedDescription, locale: locale)
+                isCanvasDirty = true
+                canvasSaveError = msg
+                statusMessage = msg
+                return .failed(status: .internalError, rawJson: "{\"ok\":false,\"code\":\"rpc_failed\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+            }
+        }
+
+        let outcome = BrulionBoundaryOutcome.classify(resp)
+        guard outcome.isSuccess else {
+            let rawErr = BrulionJsonCodec.humanMessage(from: resp.json, fallback: outcome.summaryLabel)
+            let msg = BrulionWave2Errors.formatCanvasSaveError(rawMessage: rawErr, locale: locale)
+            isCanvasDirty = true
+            canvasSaveError = msg
+            statusMessage = msg
+            announceVoiceOver(msg, highPriority: true)
+            return outcome
+        }
+
+        isCanvasDirty = false
+        canvasSaveError = nil
+        canvasLoadedHash = BrulionBaseYamlHelper.fnv1a64Hex(serializedJson)
+        canvasStatusMessage = "Saved \(doc.path)"
+        statusMessage = canvasStatusMessage
+        announceVoiceOver(canvasStatusMessage)
+        refreshMetadata()
+        return outcome
+    }
+
+    public func discardCanvasEdits() {
+        isCanvasDirty = false
+        canvasSaveError = nil
+        if let path = selectedCanvasPath {
+            selectCanvas(path: path, forceDiscard: true)
+        }
+    }
+
+    public func graphPanBy(dx: Double, dy: Double) {
+        guard !appLocked else { return }
+        graphViewport.panBy(dx: dx, dy: dy)
+    }
+
+    public func graphZoomBy(_ delta: Double) {
+        guard !appLocked else { return }
+        graphViewport.zoomBy(delta)
+    }
+
+    public func graphSetZoom(_ zoom: Double) {
+        guard !appLocked else { return }
+        graphViewport.setZoom(zoom)
+    }
+
+    public func graphResetViewport() {
+        guard !appLocked else { return }
+        graphViewport.reset()
+    }
+
+    public func selectGraphNode(_ nodeId: String?) {
+        guard !appLocked else { return }
+        guard let nodeId, !nodeId.isEmpty,
+              graphData.nodes.contains(where: { $0.id == nodeId })
+        else {
+            selectedGraphNodeId = nil
+            return
+        }
+        selectedGraphNodeId = nodeId
+    }
+
+    @discardableResult
+    public func hitTestAndSelectGraphNode(screenPoint: CGPoint) -> BrulionGraphLayoutNode? {
+        guard !appLocked else { return nil }
+        let hit = BrulionCanvasHelpers.hitTestGraphNode(
+            nodes: graphLayoutNodes,
+            viewport: graphViewport,
+            screenPoint: screenPoint
+        )
+        selectedGraphNodeId = hit?.id
+        return hit
+    }
+
+    @discardableResult
+    public func activateGraphNode(id: String) -> BrulionBoundaryOutcome {
+        if appLocked {
+            let msg = a11y(.graphLockedRedacted)
+            statusMessage = msg
+            return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"app_locked\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+        guard let safePath = BrulionVaultPathValidator.normalizeRelativePath(id) else {
+            let msg = BrulionWave2Errors.formatUnsafeLinkError(target: id, locale: locale)
+            statusMessage = msg
+            return .failed(status: .invalidArgument, rawJson: "{\"ok\":false,\"code\":\"invalid_path\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+        selectedGraphNodeId = safePath
+        openNote(path: safePath)
+        return .succeeded(json: "{\"path\":\"\(BrulionFFIBridge.jsonEscape(safePath))\"}")
     }
 
     public func selectBase(path: String) {
@@ -1586,6 +2159,17 @@ public final class BrulionViewModel: ObservableObject {
     }
 
     public func renderExtensionView(extId: String? = nil, viewId: String? = nil) {
+        if appLocked {
+            extensionViewTreeRoot = nil
+            extensionViewFlatNodes = []
+            extensionViewTitle = ""
+            extensionRenderData = nil
+            let msg = a11y(.extErrorAppLocked)
+            extensionViewErrorMessage = msg
+            extensionRenderError = msg
+            statusMessage = msg
+            return
+        }
         let targetExt = (extId ?? selectedExtensionId).trimmingCharacters(in: .whitespacesAndNewlines)
         let targetView = (viewId ?? selectedExtensionViewId).trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedExt = targetExt.isEmpty ? "example" : targetExt
@@ -1598,7 +2182,173 @@ public final class BrulionViewModel: ObservableObject {
             method: "extensions.sandboxRenderView",
             paramsJson: "{\"extId\":\"\(escExt)\",\"viewId\":\"\(escView)\"}"
         )
-        applyExtensionViewJson(outcomeSummaryJson(outcome))
+        let raw = outcomeSummaryJson(outcome)
+        applyExtensionViewJson(raw)
+        if case .succeeded(let okJson) = outcome {
+            _ = loadExtensionViewTreeJson(okJson, extId: resolvedExt, viewId: resolvedView)
+        } else {
+            extensionViewTreeRoot = nil
+            extensionViewFlatNodes = []
+            extensionViewTitle = ""
+            let code = extractErrorCode(from: raw, fallback: outcome.summaryLabel)
+            let rawMsg = BrulionJsonCodec.humanMessage(from: raw, fallback: "")
+            let localized = BrulionWave2Errors.formatExtensionError(code: code, rawMessage: rawMsg, locale: locale)
+            extensionViewErrorMessage = localized
+            extensionViewStatusMessage = ""
+            statusMessage = localized
+        }
+    }
+
+    @discardableResult
+    public func loadExtensionViewTreeJson(
+        _ json: String,
+        extId: String = "",
+        viewId: String = ""
+    ) -> BrulionViewTreeDecodeResult {
+        if appLocked {
+            let msg = a11y(.extErrorAppLocked)
+            extensionViewTreeRoot = nil
+            extensionViewFlatNodes = []
+            extensionViewTitle = ""
+            extensionViewErrorMessage = msg
+            extensionViewStatusMessage = ""
+            return BrulionViewTreeDecodeResult(
+                isOk: false,
+                extId: extId,
+                viewId: viewId,
+                title: "",
+                root: nil,
+                flatNodes: [],
+                errorCode: "app_locked",
+                errorMessage: msg
+            )
+        }
+        let decoded = BrulionViewTreeDecoder.decode(json, defaultExtId: extId, defaultViewId: viewId)
+        guard decoded.isOk else {
+            extensionViewTreeRoot = nil
+            extensionViewFlatNodes = []
+            extensionViewTitle = ""
+            let msg = BrulionWave2Errors.formatExtensionError(
+                code: decoded.errorCode,
+                rawMessage: decoded.errorMessage,
+                locale: locale
+            )
+            extensionViewErrorMessage = msg
+            extensionViewStatusMessage = ""
+            statusMessage = msg
+            return decoded
+        }
+
+        if !decoded.extId.isEmpty {
+            selectedExtensionId = decoded.extId
+        }
+        if !decoded.viewId.isEmpty {
+            selectedExtensionViewId = decoded.viewId
+        }
+        extensionViewTreeRoot = decoded.root
+        extensionViewFlatNodes = decoded.flatNodes
+        extensionViewTitle = decoded.title
+        extensionViewInputs = [:]
+        extensionViewToggles = [:]
+        for node in decoded.flatNodes {
+            if node.isInput {
+                extensionViewInputs[node.id] = node.value
+            }
+            if node.isToggle {
+                extensionViewToggles[node.id] = node.isChecked
+            }
+        }
+        extensionViewErrorMessage = nil
+        extensionViewStatusMessage = "\(decoded.title) (\(decoded.flatNodes.count))"
+        statusMessage = extensionViewStatusMessage
+        return decoded
+    }
+
+    @discardableResult
+    public func invokeExtensionViewAction(
+        extId: String? = nil,
+        actionId: String,
+        args: String = ""
+    ) -> BrulionBoundaryOutcome {
+        if appLocked {
+            let msg = a11y(.extErrorAppLocked)
+            extensionViewErrorMessage = msg
+            return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"app_locked\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+        let resolvedExt = (extId ?? selectedExtensionId).trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedAction = actionId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !resolvedExt.isEmpty, !resolvedAction.isEmpty else {
+            let msg = "Extension ID and command ID are required."
+            extensionViewErrorMessage = msg
+            return .failed(status: .invalidArgument, rawJson: "{\"ok\":false,\"code\":\"invalid_params\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+
+        let outcome: BrulionBoundaryOutcome
+        if let override = extensionCommandOverride {
+            outcome = BrulionBoundaryOutcome.classify(override(resolvedExt, resolvedAction, args))
+        } else {
+            let escExt = BrulionFFIBridge.jsonEscape(resolvedExt)
+            let escCmd = BrulionFFIBridge.jsonEscape(resolvedAction)
+            let escArgs = BrulionFFIBridge.jsonEscape(args)
+            outcome = callRpcOutcome(
+                method: "extensions.runCommand",
+                paramsJson: "{\"extId\":\"\(escExt)\",\"commandId\":\"\(escCmd)\",\"args\":\"\(escArgs)\"}"
+            )
+        }
+
+        guard outcome.isSuccess else {
+            let raw = outcomeSummaryJson(outcome)
+            let code = extractErrorCode(from: raw, fallback: outcome.summaryLabel)
+            let rawMsg = BrulionJsonCodec.humanMessage(from: raw, fallback: "")
+            let msg = BrulionWave2Errors.formatExtensionError(code: code, rawMessage: rawMsg, locale: locale)
+            extensionViewErrorMessage = msg
+            statusMessage = msg
+            return outcome
+        }
+
+        extensionViewErrorMessage = nil
+        extensionViewStatusMessage = "Executed \(resolvedAction)"
+        statusMessage = extensionViewStatusMessage
+        return outcome
+    }
+
+    public func setExtensionViewInput(controlId: String, value: String) {
+        guard !appLocked, !controlId.isEmpty else { return }
+        extensionViewInputs[controlId] = value
+    }
+
+    public func toggleExtensionViewControl(controlId: String, value: Bool) {
+        guard !appLocked, !controlId.isEmpty else { return }
+        extensionViewToggles[controlId] = value
+    }
+
+    @discardableResult
+    public func activateExtensionViewLink(target: String) -> BrulionBoundaryOutcome {
+        if appLocked {
+            let msg = a11y(.extErrorAppLocked)
+            extensionViewErrorMessage = msg
+            return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"app_locked\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+        guard BrulionViewTreeDecoder.isSafeExtensionLink(target) else {
+            let msg = BrulionWave2Errors.formatUnsafeLinkError(target: target, locale: locale)
+            extensionViewErrorMessage = msg
+            statusMessage = msg
+            return .failed(status: .invalidArgument, rawJson: "{\"ok\":false,\"code\":\"view_tree_unsafe_link\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+        let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.contains(":") {
+            extensionViewErrorMessage = nil
+            extensionViewStatusMessage = trimmed
+            return .succeeded(json: "{\"url\":\"\(BrulionFFIBridge.jsonEscape(trimmed))\"}")
+        }
+        guard let safePath = BrulionVaultPathValidator.normalizeRelativePath(trimmed) else {
+            let msg = BrulionWave2Errors.formatUnsafeLinkError(target: target, locale: locale)
+            extensionViewErrorMessage = msg
+            return .failed(status: .invalidArgument, rawJson: "{\"ok\":false,\"code\":\"view_tree_unsafe_link\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+        extensionViewErrorMessage = nil
+        openNote(path: safePath)
+        return .succeeded(json: "{\"path\":\"\(BrulionFFIBridge.jsonEscape(safePath))\"}")
     }
 
     public func setPdfDocumentPath(_ path: String) {
@@ -1888,21 +2638,264 @@ public final class BrulionViewModel: ObservableObject {
         statusMessage = "Vim reset"
     }
 
-    // MARK: - DrawingBoard
+    // MARK: - DrawingBoard (Legacy Strokes + Wave 2 Excalidraw-Compatible Vector Document)
 
     public func addDrawingStroke(_ stroke: DrawingStroke) {
+        guard !appLocked else { return }
         drawingStrokes.append(stroke)
     }
 
     public func undoDrawingStroke() {
+        guard !appLocked else { return }
         if !drawingStrokes.isEmpty {
             drawingStrokes.removeLast()
+        } else {
+            _ = drawingDocument.undo()
         }
     }
 
     public func clearDrawingStrokes() {
+        guard !appLocked else { return }
         drawingStrokes.removeAll()
+        drawingDocument.clearWithUndo()
         drawingSaveStatus = "Cleared"
+        drawingErrorMessage = nil
+    }
+
+    public func setDrawingTool(_ tool: BrulionDrawingTool) {
+        guard !appLocked else { return }
+        drawingDocument.activeTool = tool
+    }
+
+    public func setDrawingStrokeColor(_ hex: String) {
+        guard !appLocked else { return }
+        drawingDocument.strokeColor = hex
+        if let parsed = BrulionDrawingPalette.parseHexUInt32(hex) {
+            activeStrokeColorHex = parsed
+        }
+    }
+
+    public func setDrawingFillColor(_ hex: String) {
+        guard !appLocked else { return }
+        drawingDocument.fillColor = hex
+    }
+
+    public func setDrawingStrokeWidth(_ width: Double) {
+        guard !appLocked, width.isFinite else { return }
+        let clamped = min(max(width, 0.5), 24.0)
+        drawingDocument.strokeWidth = clamped
+        activeStrokeWidth = CGFloat(clamped)
+    }
+
+    @discardableResult
+    public func drawingAddFreehandStroke(points: [CGPoint]) -> BrulionDrawingElement? {
+        guard !appLocked else { return nil }
+        drawingErrorMessage = nil
+        return drawingDocument.addFreehandStroke(points: points)
+    }
+
+    @discardableResult
+    public func drawingAddRect(x: Double, y: Double, width: Double, height: Double) -> BrulionDrawingElement? {
+        guard !appLocked else { return nil }
+        drawingErrorMessage = nil
+        return drawingDocument.addRect(x: x, y: y, width: width, height: height)
+    }
+
+    @discardableResult
+    public func drawingAddEllipse(x: Double, y: Double, width: Double, height: Double) -> BrulionDrawingElement? {
+        guard !appLocked else { return nil }
+        drawingErrorMessage = nil
+        return drawingDocument.addEllipse(x: x, y: y, width: width, height: height)
+    }
+
+    @discardableResult
+    public func drawingAddArrow(x1: Double, y1: Double, x2: Double, y2: Double) -> BrulionDrawingElement? {
+        guard !appLocked else { return nil }
+        drawingErrorMessage = nil
+        return drawingDocument.addArrow(x1: x1, y1: y1, x2: x2, y2: y2)
+    }
+
+    @discardableResult
+    public func drawingAddText(x: Double, y: Double, text: String) -> BrulionDrawingElement? {
+        guard !appLocked else { return nil }
+        drawingErrorMessage = nil
+        return drawingDocument.addText(x: x, y: y, text: text)
+    }
+
+    @discardableResult
+    public func drawingSelectElement(at point: CGPoint) -> BrulionDrawingElement? {
+        guard !appLocked else { return nil }
+        return drawingDocument.selectElement(at: point)
+    }
+
+    @discardableResult
+    public func drawingSelectElement(id: String?) -> Bool {
+        guard !appLocked else { return false }
+        return drawingDocument.selectElement(id: id)
+    }
+
+    @discardableResult
+    public func drawingMoveSelected(dx: Double, dy: Double) -> Bool {
+        guard !appLocked else { return false }
+        return drawingDocument.moveSelected(dx: dx, dy: dy)
+    }
+
+    @discardableResult
+    public func drawingDeleteSelected() -> Bool {
+        guard !appLocked else { return false }
+        return drawingDocument.deleteSelected()
+    }
+
+    @discardableResult
+    public func drawingUndo() -> Bool {
+        guard !appLocked else { return false }
+        return drawingDocument.undo()
+    }
+
+    @discardableResult
+    public func drawingRedo() -> Bool {
+        guard !appLocked else { return false }
+        return drawingDocument.redo()
+    }
+
+    @discardableResult
+    public func exportDrawingExcalidrawV2() -> String {
+        guard !appLocked else {
+            drawingErrorMessage = a11y(.auxDrawingLockedRedacted)
+            return ""
+        }
+        drawingDocument.backgroundHex = isDarkMode ? "#141417" : "#fcfcff"
+        let exported = drawingDocument.serializeExcalidrawJson()
+        drawingExcalidrawBuffer = exported
+        drawingErrorMessage = nil
+        drawingSaveStatus = "Exported Excalidraw v2 (\(drawingDocument.elements.count) elements)"
+        return exported
+    }
+
+    @discardableResult
+    public func importDrawingJson(_ json: String) -> Bool {
+        guard !appLocked else {
+            drawingErrorMessage = a11y(.auxDrawingLockedRedacted)
+            return false
+        }
+        let result = drawingDocument.loadFromJson(json)
+        guard result.ok else {
+            let msg = result.errorMessage ?? "Invalid drawing JSON"
+            drawingErrorMessage = msg
+            drawingSaveStatus = "Import error: \(msg)"
+            return false
+        }
+        drawingErrorMessage = nil
+        drawingSaveStatus = "Imported \(drawingDocument.elements.count) element(s)"
+        return true
+    }
+
+    /// Persists the Wave 2 vector `drawingDocument` to `.drawing.json` via `drawing.save`.
+    @discardableResult
+    public func saveDrawingDocument(path: String? = nil) -> BrulionBoundaryOutcome {
+        if appLocked {
+            let msg = a11y(.auxDrawingLockedRedacted)
+            drawingErrorMessage = msg
+            drawingSaveStatus = "Save error: \(msg)"
+            return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"app_locked\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+        guard let bridge else {
+            let msg = "Cannot save: no active session"
+            drawingErrorMessage = msg
+            drawingSaveStatus = msg
+            return .failed(status: .internalError, rawJson: "{\"ok\":false,\"code\":\"no_session\",\"message\":\"\(msg)\"}")
+        }
+        let rawPath = (path ?? drawingFilePath).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawPath.isEmpty,
+              let safePath = BrulionVaultPathValidator.normalizeRelativePath(rawPath)
+        else {
+            let msg = "Save error: invalid drawing path"
+            drawingErrorMessage = msg
+            drawingSaveStatus = msg
+            return .failed(status: .invalidArgument, rawJson: "{\"ok\":false,\"code\":\"invalid_path\",\"message\":\"\(msg)\"}")
+        }
+        drawingFilePath = safePath
+        drawingDocument.backgroundHex = isDarkMode ? "#141417" : "#fcfcff"
+        let docJson = drawingDocument.serializeBrulionDrawingJson()
+        let escPath = BrulionFFIBridge.jsonEscape(safePath)
+        let escDocJson = BrulionFFIBridge.jsonEscape(docJson)
+        let paramsJson = "{\"path\":\"\(escPath)\",\"json\":\"\(escDocJson)\"}"
+
+        do {
+            let resp = try bridge.rpcRaw(method: "drawing.save", paramsJson: paramsJson)
+            let outcome = BrulionBoundaryOutcome.classify(resp)
+            guard outcome.isSuccess,
+                  let data = resp.json.data(using: .utf8),
+                  let reply = try? JSONDecoder().decode(DrawingSaveReply.self, from: data),
+                  reply.ok != false,
+                  reply.error == nil,
+                  reply.error_code == nil,
+                  reply.element_count == drawingDocument.elements.count
+            else {
+                let errText = BrulionJsonCodec.humanMessage(from: resp.json, fallback: resp.json)
+                drawingErrorMessage = errText
+                drawingSaveStatus = "Save error: \(errText)"
+                return .failed(status: .rpcError, rawJson: resp.json)
+            }
+            drawingDocument.markClean()
+            drawingErrorMessage = nil
+            drawingSaveStatus = "Saved \(reply.element_count) element(s) to \(reply.path)"
+            refreshMetadata()
+            return outcome
+        } catch {
+            drawingErrorMessage = error.localizedDescription
+            drawingSaveStatus = "Save error: \(error.localizedDescription)"
+            return .failed(status: .internalError, rawJson: error.localizedDescription)
+        }
+    }
+
+    /// Loads a `.drawing.json` file from the vault via `drawing.read` into `drawingDocument`.
+    @discardableResult
+    public func loadDrawingDocument(path: String? = nil) -> BrulionBoundaryOutcome {
+        if appLocked {
+            let msg = a11y(.auxDrawingLockedRedacted)
+            drawingErrorMessage = msg
+            return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"app_locked\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+        guard let bridge else {
+            let msg = "Cannot load: no active session"
+            drawingErrorMessage = msg
+            return .failed(status: .internalError, rawJson: "{\"ok\":false,\"code\":\"no_session\",\"message\":\"\(msg)\"}")
+        }
+        let rawPath = (path ?? drawingFilePath).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawPath.isEmpty,
+              let safePath = BrulionVaultPathValidator.normalizeRelativePath(rawPath)
+        else {
+            let msg = "Load error: invalid drawing path"
+            drawingErrorMessage = msg
+            return .failed(status: .invalidArgument, rawJson: "{\"ok\":false,\"code\":\"invalid_path\",\"message\":\"\(msg)\"}")
+        }
+        drawingFilePath = safePath
+        let escPath = BrulionFFIBridge.jsonEscape(safePath)
+        do {
+            let resp = try bridge.rpcRaw(method: "drawing.read", paramsJson: "{\"path\":\"\(escPath)\"}")
+            let outcome = BrulionBoundaryOutcome.classify(resp)
+            guard outcome.isSuccess else {
+                let errText = BrulionJsonCodec.humanMessage(from: resp.json, fallback: "Unable to read drawing")
+                drawingErrorMessage = errText
+                drawingSaveStatus = "Load error: \(errText)"
+                return outcome
+            }
+            let loaded = drawingDocument.loadFromJson(resp.json)
+            guard loaded.ok else {
+                let errText = loaded.errorMessage ?? "Invalid drawing JSON"
+                drawingErrorMessage = errText
+                drawingSaveStatus = "Load error: \(errText)"
+                return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"invalid_drawing\",\"message\":\"\(BrulionFFIBridge.jsonEscape(errText))\"}")
+            }
+            drawingErrorMessage = nil
+            drawingSaveStatus = "Loaded \(drawingDocument.elements.count) element(s) from \(safePath)"
+            return outcome
+        } catch {
+            drawingErrorMessage = error.localizedDescription
+            drawingSaveStatus = "Load error: \(error.localizedDescription)"
+            return .failed(status: .internalError, rawJson: error.localizedDescription)
+        }
     }
 
     private static let posixLocale = Locale(identifier: "en_US_POSIX")
@@ -1938,6 +2931,10 @@ public final class BrulionViewModel: ObservableObject {
     }
 
     public func saveDrawing(path: String = "Drawings/Sketch.drawing.json") {
+        if drawingStrokes.isEmpty && !drawingDocument.elements.isEmpty {
+            _ = saveDrawingDocument(path: path)
+            return
+        }
         guard let bridge else {
             drawingSaveStatus = "Cannot save: no active session"
             return
@@ -2226,6 +3223,298 @@ public final class BrulionViewModel: ObservableObject {
         applyRemindersStatusJson(outcomeSummaryJson(outcome))
     }
 
+    // MARK: - Wave 2 Code Mode Unified Git-Diff & Host-Wired PTY Panel
+
+    public func loadCodeDiff(_ unifiedDiff: String) {
+        guard !appLocked else {
+            codeDiffErrorMessage = a11y(.codeDiffLockedRedacted)
+            return
+        }
+        let parsed = BrulionGitDiffParser.parse(unifiedDiff)
+        codeDiffFiles = parsed
+        if parsed.isEmpty {
+            selectedCodeDiffFilePath = nil
+            codeDiffErrorMessage = nil
+            codeDiffStatusMessage = a11y(.codeDiffEmpty)
+            return
+        }
+        codeDiffErrorMessage = nil
+        selectedCodeDiffFilePath = parsed[0].displayPath
+        let totalAdd = parsed.reduce(0) { $0 + $1.additions }
+        let totalDel = parsed.reduce(0) { $0 + $1.deletions }
+        switch locale {
+        case .en:
+            codeDiffStatusMessage = "\(parsed.count) file(s) (+\(totalAdd) −\(totalDel))"
+        case .pl:
+            codeDiffStatusMessage = "\(parsed.count) plików (+\(totalAdd) −\(totalDel))"
+        case .de:
+            codeDiffStatusMessage = "\(parsed.count) Dateien (+\(totalAdd) −\(totalDel))"
+        }
+    }
+
+    public func selectCodeDiffFile(path: String?) {
+        guard !appLocked else { return }
+        if let path, !path.isEmpty, codeDiffFiles.contains(where: { $0.displayPath == path }) {
+            selectedCodeDiffFilePath = path
+        } else {
+            selectedCodeDiffFilePath = codeDiffFiles.first?.displayPath
+        }
+    }
+
+    /// Loads live unified git diff for the selected project via audited Rust FFI
+    /// (`host_process_runtime_required`, `op = "git_diff"`). Fails closed honestly when unavailable.
+    @discardableResult
+    public func fetchProjectGitDiff(repoPath: String? = nil) -> BrulionBoundaryOutcome {
+        if appLocked {
+            let msg = a11y(.codeDiffLockedRedacted)
+            codeDiffErrorMessage = msg
+            return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"app_locked\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+        let selectedProjectPath = projects.first(where: { $0.id == selectedProjectId })?.path ?? ""
+        let targetRepo = (repoPath ?? selectedProjectPath).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !targetRepo.isEmpty else {
+            let msg = a11y(.codeDiffEmpty)
+            codeDiffErrorMessage = msg
+            return .failed(status: .invalidArgument, rawJson: "{\"ok\":false,\"code\":\"missing_repo_path\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+        let escRepo = BrulionFFIBridge.jsonEscape(targetRepo)
+        let payload = "{\"op\":\"git_diff\",\"repoPath\":\"\(escRepo)\"}"
+        let outcome = callHostEffect(effectKind: "host_process_runtime_required", payloadJson: payload)
+        guard case .succeeded(let okJson) = outcome else {
+            let raw = outcomeSummaryJson(outcome)
+            let code = extractErrorCode(from: raw, fallback: outcome.summaryLabel)
+            let rawMsg = BrulionJsonCodec.humanMessage(from: raw, fallback: "")
+            let msg = BrulionWave2Errors.formatPtyError(code: code, rawMessage: rawMsg, locale: locale)
+            codeDiffErrorMessage = msg
+            codeDiffStatusMessage = ""
+            statusMessage = msg
+            return outcome
+        }
+        loadCodeDiff(okJson)
+        return outcome
+    }
+
+    /// Opens an interactive PTY session via `brulion_session_host_effect`
+    /// (`host_pty_required`, `op = "pty_spawn"`), failing closed honestly when unavailable.
+    @discardableResult
+    public func openPtySession(cols: Int = 80, rows: Int = 24, cwd: String = "") -> BrulionBoundaryOutcome {
+        if appLocked {
+            let msg = a11y(.ptyErrorAppLocked)
+            ptyErrorMessage = msg
+            ptyState = .closed
+            return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"app_locked\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+        let clampedCols = min(max(cols, 10), 500)
+        let clampedRows = min(max(rows, 4), 200)
+        ptyCols = clampedCols
+        ptyRows = clampedRows
+
+        let trimmedCwd = cwd.trimmingCharacters(in: .whitespacesAndNewlines)
+        var payload = "{\"op\":\"pty_spawn\",\"cols\":\(clampedCols),\"rows\":\(clampedRows)"
+        if !trimmedCwd.isEmpty {
+            payload += ",\"cwd\":\"\(BrulionFFIBridge.jsonEscape(trimmedCwd))\""
+        }
+        payload += "}"
+
+        let outcome = callHostEffect(effectKind: "host_pty_required", payloadJson: payload)
+        guard case .succeeded(let okJson) = outcome else {
+            applyPtyFailure(outcome)
+            return outcome
+        }
+        guard let obj = BrulionJsonCodec.parseObject(okJson),
+              let sid = BrulionJsonCodec.optionalString(obj, keys: ["sessionId", "session_id", "id"])
+        else {
+            let invalid = BrulionBoundaryOutcome.failed(
+                status: .rpcError,
+                rawJson: "{\"ok\":false,\"code\":\"invalid_pty_response\",\"message\":\"Host PTY runtime did not return a sessionId.\"}"
+            )
+            applyPtyFailure(invalid)
+            return invalid
+        }
+
+        ptySessionId = sid
+        ptyState = .open
+        ptyErrorMessage = nil
+        switch locale {
+        case .en: ptyStatusMessage = "PTY session open (\(clampedCols)×\(clampedRows))."
+        case .pl: ptyStatusMessage = "Sesja PTY otwarta (\(clampedCols)×\(clampedRows))."
+        case .de: ptyStatusMessage = "PTY-Sitzung geöffnet (\(clampedCols)×\(clampedRows))."
+        }
+        statusMessage = ptyStatusMessage
+        return outcome
+    }
+
+    @discardableResult
+    public func sendPtyInput(_ data: String) -> BrulionBoundaryOutcome {
+        if appLocked {
+            let msg = a11y(.ptyErrorAppLocked)
+            ptyErrorMessage = msg
+            return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"app_locked\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+        guard ptyIsOpen else {
+            let msg = a11y(.ptyErrorNotOpen)
+            ptyErrorMessage = msg
+            statusMessage = msg
+            return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"pty_not_open\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+
+        let escSid = BrulionFFIBridge.jsonEscape(ptySessionId)
+        let escData = BrulionFFIBridge.jsonEscape(data)
+        let payload = "{\"op\":\"pty_write\",\"sessionId\":\"\(escSid)\",\"data\":\"\(escData)\"}"
+        let outcome = callHostEffect(effectKind: "host_pty_required", payloadJson: payload)
+        guard case .succeeded(let okJson) = outcome else {
+            applyPtyFailure(outcome)
+            return outcome
+        }
+
+        ptyErrorMessage = nil
+        if let obj = BrulionJsonCodec.parseObject(okJson) {
+            let output = BrulionJsonCodec.stringValue(obj, keys: ["output", "data", "raw", "text"])
+            if !output.isEmpty {
+                appendPtyOutput(stream: "stdout", text: output)
+            }
+        }
+        return outcome
+    }
+
+    @discardableResult
+    public func readPtyOutput(timeoutMs: Int = 50) -> BrulionBoundaryOutcome {
+        if appLocked {
+            let msg = a11y(.ptyErrorAppLocked)
+            ptyErrorMessage = msg
+            return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"app_locked\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+        guard ptyIsOpen else {
+            let msg = a11y(.ptyErrorNotOpen)
+            ptyErrorMessage = msg
+            return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"pty_not_open\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+        let clampedTimeout = min(max(timeoutMs, 0), 2000)
+        let escSid = BrulionFFIBridge.jsonEscape(ptySessionId)
+        let payload = "{\"op\":\"pty_read\",\"sessionId\":\"\(escSid)\",\"timeoutMs\":\(clampedTimeout)}"
+        let outcome = callHostEffect(effectKind: "host_pty_required", payloadJson: payload)
+        guard case .succeeded(let okJson) = outcome else {
+            applyPtyFailure(outcome)
+            return outcome
+        }
+        ptyErrorMessage = nil
+        if let obj = BrulionJsonCodec.parseObject(okJson) {
+            let rawOut = BrulionJsonCodec.stringValue(obj, keys: ["raw", "output", "text"])
+            if !rawOut.isEmpty {
+                appendPtyOutput(stream: "stdout", text: rawOut)
+            } else {
+                let lines = BrulionJsonCodec.stringArray(obj, keys: ["lines"]).filter { !$0.isEmpty }
+                if !lines.isEmpty {
+                    appendPtyOutput(stream: "stdout", text: lines.joined(separator: "\n"))
+                }
+            }
+            if BrulionJsonCodec.boolValue(obj, keys: ["running"]) == false {
+                ptyState = .closed
+                ptySessionId = ""
+            }
+        }
+        return outcome
+    }
+
+    @discardableResult
+    public func resizePtySession(cols: Int, rows: Int) -> BrulionBoundaryOutcome {
+        if appLocked {
+            let msg = a11y(.ptyErrorAppLocked)
+            ptyErrorMessage = msg
+            return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"app_locked\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+        let clampedCols = min(max(cols, 10), 500)
+        let clampedRows = min(max(rows, 4), 200)
+        ptyCols = clampedCols
+        ptyRows = clampedRows
+
+        guard ptyIsOpen else {
+            let msg = a11y(.ptyErrorNotOpen)
+            ptyErrorMessage = msg
+            return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"pty_not_open\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+
+        let escSid = BrulionFFIBridge.jsonEscape(ptySessionId)
+        let payload = "{\"op\":\"pty_resize\",\"sessionId\":\"\(escSid)\",\"cols\":\(clampedCols),\"rows\":\(clampedRows)}"
+        let outcome = callHostEffect(effectKind: "host_pty_required", payloadJson: payload)
+        guard outcome.isSuccess else {
+            applyPtyFailure(outcome)
+            return outcome
+        }
+        ptyErrorMessage = nil
+        ptyStatusMessage = "PTY resized (\(clampedCols)×\(clampedRows))"
+        return outcome
+    }
+
+    @discardableResult
+    public func closePtySession() -> BrulionBoundaryOutcome {
+        if appLocked {
+            let msg = a11y(.ptyErrorAppLocked)
+            ptyErrorMessage = msg
+            return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"app_locked\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
+        }
+        guard !ptySessionId.isEmpty else {
+            ptyState = .closed
+            return .succeeded(json: "{\"closed\":true}")
+        }
+        let sid = ptySessionId
+        let escSid = BrulionFFIBridge.jsonEscape(sid)
+        let outcome = callHostEffect(
+            effectKind: "host_pty_required",
+            payloadJson: "{\"op\":\"pty_kill\",\"sessionId\":\"\(escSid)\"}"
+        )
+        ptySessionId = ""
+        ptyState = .closed
+        guard outcome.isSuccess else {
+            applyPtyFailure(outcome)
+            return outcome
+        }
+        ptyErrorMessage = nil
+        switch locale {
+        case .en: ptyStatusMessage = "PTY session closed."
+        case .pl: ptyStatusMessage = "Sesja PTY zamknięta."
+        case .de: ptyStatusMessage = "PTY-Sitzung geschlossen."
+        }
+        statusMessage = ptyStatusMessage
+        return outcome
+    }
+
+    private func applyPtyFailure(_ outcome: BrulionBoundaryOutcome) {
+        let raw = outcomeSummaryJson(outcome)
+        let code = extractErrorCode(from: raw, fallback: outcome.summaryLabel)
+        let rawMsg = BrulionJsonCodec.humanMessage(from: raw, fallback: "")
+        let isUnavailable: Bool
+        switch outcome {
+        case .delegateRustFfi, .hostRuntimeRequired:
+            isUnavailable = true
+        default:
+            isUnavailable = (code == "host_pty_required" || code == "delegate_rust_ffi" || code == "host_runtime_required")
+        }
+        let msg = BrulionWave2Errors.formatPtyError(
+            code: isUnavailable ? "host_pty_required" : code,
+            rawMessage: rawMsg,
+            locale: locale
+        )
+        ptyState = isUnavailable ? .unavailable : .error
+        ptyErrorMessage = msg
+        ptyStatusMessage = ""
+        statusMessage = msg
+        announceVoiceOver(msg, highPriority: true)
+    }
+
+    private func appendPtyOutput(stream: String, text: String) {
+        let normalized = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        for line in normalized.components(separatedBy: "\n") {
+            if ptyOutputLines.count >= Self.maxPtyOutputLines {
+                ptyOutputLines.removeFirst()
+            }
+            ptyOutputLines.append(BrulionPtyLine(seq: ptyNextSeq, stream: stream, text: line))
+            ptyNextSeq += 1
+        }
+    }
+
     // MARK: - UI Orchestration (`ui_action` / `ui_state`)
 
     @discardableResult
@@ -2364,6 +3653,7 @@ public final class BrulionViewModel: ObservableObject {
     }
 
     private func scrubSensitiveWave1State() {
+        // Wave 1 scrub
         collapsedBlockIds.removeAll()
         editingBlockIndex = nil
         blockEditDraft = ""
@@ -2371,6 +3661,45 @@ public final class BrulionViewModel: ObservableObject {
         outlinerStatusError = nil
         pdfRenderedPage = nil
         pdfRenderError = nil
+        // Wave 2 scrub (Canvas, Graph, Extension ViewTree, DrawingBoard, Code Diff, PTY)
+        activeCanvasDocument = nil
+        activeCanvasError = nil
+        selectedCanvasNodeId = nil
+        isCanvasDirty = false
+        canvasLoadedHash = nil
+        canvasStatusMessage = ""
+        canvasSaveError = nil
+        canvasViewport.reset()
+        graphData = .empty
+        graphLayoutNodes = []
+        selectedGraphNodeId = nil
+        graphViewport.reset()
+        extensionViewTreeRoot = nil
+        extensionViewFlatNodes = []
+        extensionViewTitle = ""
+        extensionViewInputs = [:]
+        extensionViewToggles = [:]
+        extensionViewStatusMessage = ""
+        extensionViewErrorMessage = nil
+        extensionRenderData = nil
+        extensionRenderError = nil
+        drawingStrokes = []
+        drawingDocument.reset(backgroundHex: isDarkMode ? "#141417" : "#fcfcff")
+        drawingTextInput = ""
+        drawingExcalidrawBuffer = ""
+        drawingSaveStatus = ""
+        drawingErrorMessage = nil
+        codeDiffFiles = []
+        selectedCodeDiffFilePath = nil
+        codeDiffStatusMessage = ""
+        codeDiffErrorMessage = nil
+        ptySessionId = ""
+        ptyState = .closed
+        ptyInputText = ""
+        ptyOutputLines = []
+        ptyStatusMessage = ""
+        ptyErrorMessage = nil
+        ptyNextSeq = 1
     }
 
     public func unlockApp() {
@@ -2702,12 +4031,30 @@ public final class BrulionViewModel: ObservableObject {
         case .empty:
             activeCanvasDocument = nil
             activeCanvasError = nil
+            canvasLoadedHash = nil
+            selectedCanvasNodeId = nil
+            isCanvasDirty = false
+            canvasSaveError = nil
+            canvasViewport.reset()
         case .loaded(let doc):
             activeCanvasDocument = doc
             activeCanvasError = nil
+            selectedCanvasNodeId = nil
+            isCanvasDirty = false
+            canvasSaveError = nil
+            canvasViewport.reset()
+            if let canon = try? BrulionCanvasHelpers.serializeCanvasJson(doc) {
+                canvasLoadedHash = BrulionBaseYamlHelper.fnv1a64Hex(canon)
+            } else {
+                canvasLoadedHash = BrulionBaseYamlHelper.fnv1a64Hex(rawJson)
+            }
+            canvasStatusMessage = "\(doc.nodes.count) nodes · \(doc.edges.count) edges"
         case .malformed(let msg):
             activeCanvasDocument = nil
             activeCanvasError = msg
+            canvasLoadedHash = nil
+            selectedCanvasNodeId = nil
+            isCanvasDirty = false
         }
     }
 
@@ -2750,12 +4097,16 @@ public final class BrulionViewModel: ObservableObject {
         switch GraphDataModel.decode(from: raw) {
         case .empty:
             graphData = .empty
+            graphLayoutNodes = []
             graphError = nil
         case .loaded(let model):
             graphData = model
+            graphLayoutNodes = BrulionCanvasHelpers.computeGraphLayout(graph: model)
+            graphViewport.reset()
             graphError = nil
         case .malformed(let msg):
             graphData = .empty
+            graphLayoutNodes = []
             graphError = msg
         }
     }

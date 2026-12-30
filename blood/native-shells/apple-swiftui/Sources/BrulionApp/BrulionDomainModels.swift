@@ -905,6 +905,32 @@ public struct CanvasNodeItem: Identifiable, Sendable, Equatable {
     public let url: String
     public let label: String
 
+    public init(
+        id: String,
+        kind: String,
+        x: Double,
+        y: Double,
+        width: Double,
+        height: Double,
+        color: String = "",
+        text: String = "",
+        file: String = "",
+        url: String = "",
+        label: String = ""
+    ) {
+        self.id = id
+        self.kind = kind
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.color = color
+        self.text = text
+        self.file = file
+        self.url = url
+        self.label = label
+    }
+
     public var displayTitle: String {
         if !label.isEmpty { return label }
         if !text.isEmpty { return text }
@@ -919,12 +945,34 @@ public struct CanvasEdgeItem: Identifiable, Sendable, Equatable {
     public let fromNode: String
     public let toNode: String
     public let label: String
+
+    public init(
+        id: String,
+        fromNode: String,
+        toNode: String,
+        label: String = ""
+    ) {
+        self.id = id
+        self.fromNode = fromNode
+        self.toNode = toNode
+        self.label = label
+    }
 }
 
 public struct CanvasDocumentData: Sendable, Equatable {
     public let path: String
     public let nodes: [CanvasNodeItem]
     public let edges: [CanvasEdgeItem]
+
+    public init(
+        path: String,
+        nodes: [CanvasNodeItem],
+        edges: [CanvasEdgeItem]
+    ) {
+        self.path = path
+        self.nodes = nodes
+        self.edges = edges
+    }
 
     public static func decode(path: String, from rawJson: String) -> BrulionDecodedPayload<CanvasDocumentData> {
         let trimmed = rawJson.trimmingCharacters(in: .whitespacesAndNewlines)
