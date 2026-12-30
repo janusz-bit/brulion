@@ -326,8 +326,8 @@ test "all 4 target bundles contain 230/230 canonical RPC wire names, 218/12 rout
     assert sw.files[4u64].path == "module.modulemap"
     assert sw.files[0u64].content.contains("public enum BrulionRpcMethod: String, CaseIterable, Sendable")
     assert sw.files[0u64].content.contains("public var route: BrulionRpcRoute")
-    assert sw.files[1u64].content.contains("public static let canonicalCount: Int = 274")
-    assert sw.files[1u64].content.contains("public static let totalMethodCount: Int = 504")
+    assert sw.files[1u64].content.contains("public static let canonicalCount: Int = 276")
+    assert sw.files[1u64].content.contains("public static let totalMethodCount: Int = 506")
     assert sw.files[1u64].content.contains("public enum BrulionUiAction")
     assert sw.files[2u64].content.contains("#000000") && sw.files[2u64].content.contains("#ff7a66")
     assert sw.files[2u64].content.contains("#fbfcfd") && sw.files[2u64].content.contains("#b8461c")
@@ -347,8 +347,8 @@ test "all 4 target bundles contain 230/230 canonical RPC wire names, 218/12 rout
     assert kt.files[2u64].path == "BrulionDesignTokens.kt"
     assert kt.files[3u64].path == "BrulionNative.kt"
     assert kt.files[0u64].content.contains("enum class BrulionRpcMethod")
-    assert kt.files[1u64].content.contains("const val CANONICAL_COUNT: Int = 274")
-    assert kt.files[1u64].content.contains("const val TOTAL_METHOD_COUNT: Int = 504")
+    assert kt.files[1u64].content.contains("const val CANONICAL_COUNT: Int = 276")
+    assert kt.files[1u64].content.contains("const val TOTAL_METHOD_COUNT: Int = 506")
     assert kt.files[1u64].content.contains("enum class BrulionUiAction")
     assert kt.files[2u64].content.contains("0xFF000000UL") && kt.files[2u64].content.contains("0xFFFF7A66UL")
     assert kt.files[2u64].content.contains("0x4DFF7A66UL") // CSS #ff7a664d -> Compose ARGB 0x4DFF7A66UL
@@ -366,8 +366,8 @@ test "all 4 target bundles contain 230/230 canonical RPC wire names, 218/12 rout
     assert gtk.files[0u64].content.contains("#define BRULION_RPC_COUNT 230u")
     assert gtk.files[0u64].content.contains("typedef enum BrulionRpcRoute")
     assert gtk.files[0u64].content.contains("bool brulion_rpc_requires_rust_crypto(const char *method)")
-    assert gtk.files[1u64].content.contains("#define BRULION_HOST_COMMAND_COUNT 274u")
-    assert gtk.files[1u64].content.contains("#define BRULION_TOTAL_METHOD_COUNT 504u")
+    assert gtk.files[1u64].content.contains("#define BRULION_HOST_COMMAND_COUNT 276u")
+    assert gtk.files[1u64].content.contains("#define BRULION_TOTAL_METHOD_COUNT 506u")
     assert gtk.files[1u64].content.contains("#define BRULION_UI_ACTION_COUNT 45u")
     assert gtk.files[2u64].content.contains("@define-color brulion_bg #000000;")
     assert gtk.files[2u64].content.contains("@define-color brulion_accent #ff7a66;")
@@ -382,8 +382,8 @@ test "all 4 target bundles contain 230/230 canonical RPC wire names, 218/12 rout
     assert cs.files[3u64].path == "BrulionNative.cs"
     assert cs.files[0u64].content.contains("public static class BrulionRpcMethods")
     assert cs.files[0u64].content.contains("public static bool RequiresRustCrypto")
-    assert cs.files[1u64].content.contains("public const int CanonicalCount = 274;")
-    assert cs.files[1u64].content.contains("public const int TotalMethodCount = 504;")
+    assert cs.files[1u64].content.contains("public const int CanonicalCount = 276;")
+    assert cs.files[1u64].content.contains("public const int TotalMethodCount = 506;")
     assert cs.files[1u64].content.contains("public static class BrulionUiActions")
     assert cs.files[2u64].content.contains("public const int TouchTargetMinPx = 44;")
     assert cs.files[2u64].content.contains("public const int TouchTargetComfortablePx = 48;")

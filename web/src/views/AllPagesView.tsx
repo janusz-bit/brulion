@@ -2,8 +2,11 @@ import {
   ArrowDown,
   ArrowUp,
   CheckSquare,
+  Copy,
+  ExternalLink,
   FilePlus2,
   FileText,
+  FolderOpen,
   FolderPlus,
   Lock,
   Plus,
@@ -13,10 +16,15 @@ import {
   Unlink,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Button, EmptyState, Modal, Popover } from '@/components';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { Badge, Button, EmptyState, Menu, Modal, Popover, type MenuEntry } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { PageMetaEntry, TreeFolder } from '@/rpc';
+import { isDesktopTauri, type PageMetaEntry, type TreeFolder } from '@/rpc';
+import {
+  copyRelativePathWithToast,
+  openVaultFileWithToast,
+  revealVaultPathWithToast,
+} from '@/shell/uiPaletteActions';
 import { useVirtualList } from '@/shell/useVirtualList';
 import { useAppStore } from '@/store/appStore';
 
@@ -49,6 +57,7 @@ export function formatAllPagesTimestamp(updatedMs: number, fallbackUpdatedAt: st
 export function AllPagesView() {
   const { t, tp } = useI18n();
   const language = useAppStore((s) => s.language);
+  const platform = useAppStore((s) => s.platform);
   const tree = useAppStore((s) => s.tree);
   const pagesMeta = useAppStore((s) => s.pagesMeta);
   const openPage = useAppStore((s) => s.openPage);
@@ -70,6 +79,54 @@ export function AllPagesView() {
   const [bulkTagDraft, setBulkTagDraft] = useState('');
   const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
   const [focusedPageId, setFocusedPageId] = useState<string | null>(null);
+  const [rowMenu, setRowMenu] = useState<{
+    id: string;
+    title: string;
+    x: number;
+    y: number;
+    returnFocusTo: HTMLElement | null;
+  } | null>(null);
+
+  const openRowMenu = (
+    event: ReactMouseEvent<HTMLElement>,
+    page: { id: string; title: string },
+  ) => {
+    event.preventDefault();
+    setRowMenu({
+      id: page.id,
+      title: page.title,
+      x: event.clientX,
+      y: event.clientY,
+      returnFocusTo: event.currentTarget,
+    });
+  };
+
+  const rowMenuEntries: MenuEntry[] = !rowMenu
+    ? []
+    : [
+        {
+          id: 'copy-path',
+          label: t('acpSecretCopyPathBtn'),
+          icon: <Copy size={15} />,
+          run: () => void copyRelativePathWithToast(rowMenu.id),
+        },
+        ...(isDesktopTauri(platform)
+          ? [
+              {
+                id: 'reveal-in-folder',
+                label: t('mediaImageReveal'),
+                icon: <FolderOpen size={15} />,
+                run: () => void revealVaultPathWithToast(rowMenu.id),
+              },
+              {
+                id: 'open-external',
+                label: t('osOpenInDefaultApp'),
+                icon: <ExternalLink size={15} />,
+                run: () => void openVaultFileWithToast(rowMenu.id),
+              },
+            ]
+          : []),
+      ];
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -459,11 +516,13 @@ export function AllPagesView() {
                   key={page.id}
                   role="option"
                   aria-selected={selected}
+                  tabIndex={-1}
                   className="sheet-row sheet-row--interactive ap-row"
                   data-virtual-index={virtualPages.virtualized ? idx : undefined}
                   data-testid={`allpages-row-${page.id}`}
                   onFocus={() => setFocusedPageId(page.id)}
                   onBlur={() => setFocusedPageId((prev) => (prev === page.id ? null : prev))}
+                  onContextMenu={(event) => openRowMenu(event, page)}
                 >
                   <label className="ap-row__check-wrap">
                     <input
@@ -632,6 +691,21 @@ export function AllPagesView() {
           </div>
         </div>
       </Modal>
+
+      <Menu
+        open={rowMenu !== null}
+        onClose={() => setRowMenu(null)}
+        anchor={rowMenu ? { x: rowMenu.x, y: rowMenu.y } : null}
+        returnFocusTo={rowMenu?.returnFocusTo ?? null}
+        closeOnWindowChange
+        phone="popover"
+        aria-label={rowMenu ? t('treeCtxPageMenuAria', { title: rowMenu.title }) : ''}
+        entries={rowMenuEntries}
+        itemTestIdPrefix="allpages-ctx-"
+        className="tree-ctx-menu"
+        testId="allpages-context-menu"
+        qaName="allpages-context-menu"
+      />
     </div>
   );
 }

@@ -152,13 +152,26 @@ function onDeepLink(action: DeepLinkActionDto): void {
   }
 }
 
-function handleTrayAction(payload: { action: string }): void {
+function handleTrayAction(payload: { action: string; pageId?: string }): void {
   const store = useAppStore.getState();
   if (!store.ready) return;
   if (payload.action === 'sync') {
     void store.triggerSync();
   } else if (payload.action === 'capture') {
     store.openQuickCapture();
+  } else if (
+    payload.action === 'open-page' &&
+    !store.lockStatus.locked &&
+    typeof payload.pageId === 'string' &&
+    payload.pageId.trim()
+  ) {
+    void store.openPage(payload.pageId.trim()).catch((err: unknown) => {
+      useAppStore.getState().pushToast({
+        id: `tray-open-page-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    });
   }
 }
 

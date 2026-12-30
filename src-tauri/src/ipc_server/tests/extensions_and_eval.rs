@@ -531,6 +531,8 @@ fn commands_list_and_command_run_expose_all_ui_only_palette_actions_and_aliases(
         "sync-now",
         "vault-copy-image",
         "vault-reveal-image",
+        "vault-reveal-path",
+        "vault-open-external-file",
     ] {
         assert!(
             ids.contains(expected),
@@ -750,6 +752,126 @@ fn command_vault_image_actions_enforce_vault_jail_and_polish_paths() {
     assert_eq!(jxl.details["status"], "needs_fallback_png");
     assert_eq!(jxl.details["needsFallbackPng"], true);
     assert_eq!(jxl.details["path"], jxl_rel);
+}
+
+#[test]
+fn vault_os_commands_enforce_vault_jail_and_app_lock() {
+    let mut stage = Stage::new(Box::new(|_| None));
+    let root = tempfile::tempdir().unwrap();
+    let vault_dir = root.path().join("vault");
+    let outside_dir = root.path().join("outside");
+    let folder = vault_dir.join("Projekty");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(vault_dir.join(".brulion")).unwrap();
+    std::fs::create_dir_all(vault_dir.join(".git")).unwrap();
+    std::fs::create_dir_all(vault_dir.join(".trash")).unwrap();
+    std::fs::create_dir_all(&outside_dir).unwrap();
+    let outside_secret = outside_dir.join("secret.md");
+    std::fs::write(&outside_secret, b"tajne").unwrap();
+    std::fs::write(vault_dir.join(".brulion/config.json"), b"{}").unwrap();
+    std::fs::write(vault_dir.join(".git/config"), b"").unwrap();
+    std::fs::write(vault_dir.join(".trash/old.md"), b"old").unwrap();
+    std::fs::write(folder.join("Żółw.md"), b"# \xC5\xBB\xC3\xB3\xC5\x82w\n").unwrap();
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside_secret, folder.join("escape.md")).unwrap();
+        std::os::unix::fs::symlink(
+            vault_dir.join(".brulion/config.json"),
+            folder.join("hidden_escape.md"),
+        )
+        .unwrap();
+    }
+
+    let vault_str = vault_dir.to_string_lossy().into_owned();
+    {
+        let state = stage.handle.state::<Mutex<AppBackend>>();
+        let mut backend = state.lock().unwrap();
+        backend
+            .dispatch("vault.open", serde_json::json!({ "path": vault_str }))
+            .expect("open temp vault");
+    }
+
+    // Missing `arg` is rejected cleanly.
+    for cmd in ["vault-reveal-path", "vault-open-external-file"] {
+        let missing = stage.call("command", serde_json::json!({ "id": cmd }));
+        assert!(!missing.ok);
+        assert_eq!(missing.code, control_error::BAD_PARAMS);
+        assert_eq!(missing.details["param"], "arg");
+    }
+
+    // Vault-jail attacks MUST be refused with `bad_params`.
+    for bad_path in [
+        "../outside/secret.md",
+        "..\\outside\\secret.md",
+        "%2e%2e/outside/secret.md",
+        "/etc/passwd",
+        ".brulion/config.json",
+        ".git/config",
+        ".trash/old.md",
+        "Projekty/escape.md",
+        "Projekty/hidden_escape.md",
+    ] {
+        for cmd in ["vault-reveal-path", "vault-open-external-file"] {
+            let res = stage.call("command", serde_json::json!({ "id": cmd, "arg": bad_path }));
+            assert!(!res.ok, "{cmd} should reject `{bad_path}`");
+            assert_eq!(
+                res.code,
+                control_error::BAD_PARAMS,
+                "{cmd} `{bad_path}`: {res:?}"
+            );
+        }
+    }
+
+    // Inline prefix form also enforces the vault jail.
+    let prefix_bad = stage.call(
+        "command",
+        serde_json::json!({ "id": "vault-reveal-path:.brulion/config.json" }),
+    );
+    assert!(!prefix_bad.ok);
+    assert_eq!(prefix_bad.code, control_error::BAD_PARAMS);
+
+    // Non-existent Polish note maps ENOENT -> `not_found`.
+    let enoent = stage.call(
+        "command",
+        serde_json::json!({ "id": "vault-reveal-path", "arg": "Projekty/Nie-ma-żółwia.md" }),
+    );
+    assert!(!enoent.ok);
+    assert_eq!(enoent.code, control_error::NOT_FOUND, "{enoent:?}");
+
+    // Directories are refused by `vault-open-external-file`.
+    let dir_err = stage.call(
+        "command",
+        serde_json::json!({ "id": "vault-open-external-file", "arg": "Projekty" }),
+    );
+    assert!(!dir_err.ok);
+    assert_eq!(dir_err.code, control_error::BAD_PARAMS, "{dir_err:?}");
+
+    // App Lock refuses both commands.
+    {
+        let state = stage.handle.state::<Mutex<AppBackend>>();
+        let mut backend = state.lock().unwrap();
+        backend
+            .dispatch(
+                "lock.configure",
+                serde_json::json!({ "newPassphrase": "test-pin-1234" }),
+            )
+            .expect("configure lock");
+        backend
+            .dispatch("lock.lock", serde_json::json!({}))
+            .expect("lock app");
+    }
+    for cmd in ["vault-reveal-path", "vault-open-external-file"] {
+        let locked = stage.call(
+            "command",
+            serde_json::json!({ "id": cmd, "arg": "Projekty/Żółw.md" }),
+        );
+        assert!(!locked.ok, "{cmd} must refuse while locked");
+        assert!(
+            matches!(locked.code.as_str(), "locked" | "refused"),
+            "{cmd} unexpected code while locked: {locked:?}"
+        );
+    }
 }
 
 #[test]

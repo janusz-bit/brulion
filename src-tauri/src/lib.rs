@@ -66,6 +66,7 @@ pub mod sync;
 pub mod tray;
 #[cfg(target_os = "macos")]
 mod typed_text_macos;
+pub mod vault_os_actions;
 pub mod watch;
 pub mod webview_capture;
 pub mod webview_memory;
@@ -203,6 +204,7 @@ pub fn run() {
         .manage(ipc_runtime.clone())
         .manage(watch::Watchers::default())
         .manage(tray::CloseToTray::default())
+        .manage(tray::TrayState::default())
         .manage(notebook_windows::NotebookWindows::default())
         .manage(tray::StartupWindowState::default())
         .manage(diagnostics::DiagnosticsRuntime::default())
@@ -473,6 +475,8 @@ pub fn run() {
                 image_actions::vault_share_image,
                 image_actions::vault_save_image_copy,
                 image_actions::vault_reveal_image,
+                vault_os_actions::vault_reveal_path,
+                vault_os_actions::vault_open_external_file,
                 code_pty::code_pty_spawn,
                 code_pty::code_pty_input,
                 code_pty::code_pty_resize,
@@ -539,27 +543,62 @@ pub fn run() {
             tray::prepare_main_window_at_start(app.handle(), startup_state.vault.settings.as_ref());
             #[cfg(target_os = "macos")]
             tray::install_macos_terminate_handler(app.handle());
-            // Keep native window backgrounds synced whenever `ThemeChanged` is emitted from any
-            // path (RPC, remote control `brulion-cli app set`, extensions, or automation).
+            // Keep native window backgrounds synced whenever `ThemeChanged` is emitted, and keep
+            // the desktop tray menu synced whenever lock state, active vault, or UI language changes.
             let theme_sync_handle = app.handle().clone();
             app.listen_any(rpc::SHELL_EVENT, move |event| {
-                if let Ok(rpc::ShellEvent::ThemeChanged {
-                    dark,
-                    new_look,
-                    theme_mode,
-                    light_surface,
-                    dark_surface,
-                    ..
-                }) = serde_json::from_str::<rpc::ShellEvent>(event.payload())
-                {
-                    tray::apply_theme_background_to_app_windows(
-                        &theme_sync_handle,
+                let Ok(shell_event) = serde_json::from_str::<rpc::ShellEvent>(event.payload())
+                else {
+                    return;
+                };
+                match shell_event {
+                    rpc::ShellEvent::ThemeChanged {
                         dark,
                         new_look,
                         theme_mode,
-                        &light_surface,
-                        &dark_surface,
-                    );
+                        light_surface,
+                        dark_surface,
+                        ..
+                    } => {
+                        tray::apply_theme_background_to_app_windows(
+                            &theme_sync_handle,
+                            dark,
+                            new_look,
+                            theme_mode,
+                            &light_surface,
+                            &dark_surface,
+                        );
+                    }
+                    rpc::ShellEvent::LockChanged { locked } => {
+                        #[cfg(any(desktop, test))]
+                        if locked
+                            && let Some(tray_state) =
+                                theme_sync_handle.try_state::<tray::TrayState>()
+                        {
+                            tray_state.clear_recent_page_ids();
+                        }
+                        #[cfg(not(any(desktop, test)))]
+                        let _ = locked;
+                        tray::schedule_refresh_tray(&theme_sync_handle, None);
+                    }
+                    rpc::ShellEvent::VaultChanged { .. } => {
+                        tray::schedule_refresh_tray(&theme_sync_handle, None);
+                    }
+                    rpc::ShellEvent::SettingsChanged { settings } => {
+                        #[cfg(any(desktop, test))]
+                        let changed = theme_sync_handle
+                            .try_state::<tray::TrayState>()
+                            .is_none_or(|s| s.language() != settings.language);
+                        #[cfg(not(any(desktop, test)))]
+                        let changed = false;
+                        if changed {
+                            tray::schedule_refresh_tray(
+                                &theme_sync_handle,
+                                Some(settings.language),
+                            );
+                        }
+                    }
+                    _ => {}
                 }
             });
             let desktop_cfg = startup_state.desktop.clone();

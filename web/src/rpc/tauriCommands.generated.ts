@@ -3780,7 +3780,9 @@ export interface TauriCommandMap {
   syncthing_status: { args: { config?: SaveSyncthingConfigArgs | null }; result: SyncthingStatusDto };
   syncthing_write_stignore: { args: { overwrite: boolean }; result: SyncthingStignoreResultDto };
   vault_copy_image: { args: { fallbackPngBase64?: string | null; relPath: string }; result: VaultImageCopyResult };
+  vault_open_external_file: { args: { relPath: string }; result: boolean };
   vault_reveal_image: { args: { relPath: string }; result: boolean };
+  vault_reveal_path: { args: { relPath: string }; result: boolean };
   vault_save_image_copy: { args: { dialogTitle?: string | null; relPath: string }; result: VaultImageSaveResult };
   vault_share_image: { args: { chooserTitle?: string | null; relPath: string; title?: string | null }; result: VaultImageShareResult };
   watch_start: { args: { root: string }; result: void };

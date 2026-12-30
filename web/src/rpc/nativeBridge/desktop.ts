@@ -618,11 +618,35 @@ export function subscribeDeepLink(cb: (action: DeepLinkActionDto) => void): () =
   };
 }
 
-export function subscribeTrayAction(cb: (payload: { action: string }) => void): () => void {
+/**
+ * Reveals a vault-relative note, folder, or root (`""`) in the desktop OS file manager.
+ * Rejects explicitly outside desktop Tauri instead of faking success.
+ */
+export async function vaultRevealPath(relPath: string): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    throw new Error('Revealing paths in the file manager is only supported on desktop.');
+  }
+  return invokeTyped('vault_reveal_path', { relPath });
+}
+
+/**
+ * Opens a regular vault-relative file in the desktop OS default application.
+ * Rejects explicitly outside desktop Tauri instead of faking success.
+ */
+export async function vaultOpenExternalFile(relPath: string): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    throw new Error('Opening files in an external application is only supported on desktop.');
+  }
+  return invokeTyped('vault_open_external_file', { relPath });
+}
+
+export function subscribeTrayAction(
+  cb: (payload: { action: string; pageId?: string }) => void,
+): () => void {
   if (!isTauriRuntime()) return () => {};
   let unlisten: UnlistenFn | null = null;
   let cancelled = false;
-  void listen<{ action: string }>('brulion://tray-action', (ev) => {
+  void listen<{ action: string; pageId?: string }>('brulion://tray-action', (ev) => {
     if (!cancelled && ev.payload) cb(ev.payload);
   })
     .then((fn) => {

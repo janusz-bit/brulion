@@ -426,6 +426,19 @@ const DESKTOP_IMAGE_COMMANDS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+const DESKTOP_VAULT_OS_COMMANDS: &[(&str, &str, &str)] = &[
+    (
+        "vault-reveal-path",
+        "Reveal notebook path in folder",
+        "Show a vault-relative note or folder in the OS file manager (arg: vault-relative path; empty string for notebook root)",
+    ),
+    (
+        "vault-open-external-file",
+        "Open notebook file in default app",
+        "Open a vault-relative regular file in the OS default application (arg: vault-relative path)",
+    ),
+];
+
 /// Parses `vault-copy-image` / `vault-reveal-image` in either structured form
 /// (`{ id: "vault-copy-image", arg: "assets/pic.png" }`) or inline prefix form
 /// (`{ id: "vault-copy-image:assets/pic.png" }`).
@@ -457,6 +470,26 @@ pub fn parse_ipc_image_command<'a>(
     None
 }
 
+/// Parses `vault-reveal-path` / `vault-open-external-file` in either structured form
+/// (`{ id: "vault-reveal-path", arg: "Notes/a.md" }`) or inline prefix form
+/// (`{ id: "vault-reveal-path:Notes/a.md" }`).
+pub fn parse_ipc_vault_os_command<'a>(
+    raw_id: &'a str,
+    raw_arg: Option<&'a str>,
+) -> Option<(&'static str, Option<&'a str>)> {
+    let trimmed = raw_id.trim();
+    for cmd in ["vault-reveal-path", "vault-open-external-file"] {
+        if trimmed == cmd {
+            return Some((cmd, raw_arg));
+        }
+        if let Some(rest) = trimmed.strip_prefix(cmd).and_then(|s| s.strip_prefix(':')) {
+            let path = rest.trim();
+            return Some((cmd, Some(path).filter(|p| !p.is_empty()).or(raw_arg)));
+        }
+    }
+    None
+}
+
 /// Maps `crate::image_actions` error prefixes (`ENOENT:`, `EINVAL:`, `EFBIG:`) onto control
 /// protocol error codes without swallowing vault-jail rejections.
 pub(super) fn map_image_action_error(err: String) -> MethodFailure {
@@ -473,6 +506,21 @@ pub(super) fn map_image_action_error(err: String) -> MethodFailure {
         MethodFailure::new(control_error::NOT_READY, trimmed)
     } else {
         MethodFailure::new(control_error::FAILED, trimmed)
+    }
+}
+
+/// Maps `crate::vault_os_actions` errors onto control protocol error codes, surfacing App Lock
+/// refusals (`EACCES:`) as `refused` and directory/traversal rejections (`EISDIR:`, `EINVAL:`)
+/// as `bad_params`.
+pub(super) fn map_vault_os_action_error(err: String) -> MethodFailure {
+    let trimmed = err.trim();
+    if trimmed.starts_with("EACCES:") {
+        MethodFailure::new(control_error::REFUSED, trimmed)
+    } else if trimmed.starts_with("EISDIR:") {
+        MethodFailure::new(control_error::BAD_PARAMS, trimmed)
+            .with_details(serde_json::json!({ "param": "arg" }))
+    } else {
+        map_image_action_error(err)
     }
 }
 
@@ -582,7 +630,10 @@ pub fn format_commands_response(raw: &serde_json::Value) -> serde_json::Value {
         }
     }
 
-    for (id, title, subtitle) in DESKTOP_IMAGE_COMMANDS {
+    for (id, title, subtitle) in DESKTOP_IMAGE_COMMANDS
+        .iter()
+        .chain(DESKTOP_VAULT_OS_COMMANDS.iter())
+    {
         if seen.insert((*id).to_owned()) {
             entries.push(serde_json::json!({
                 "id": id,

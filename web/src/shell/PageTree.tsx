@@ -2,10 +2,13 @@ import {
   Bookmark,
   ChevronsDownUp,
   ChevronsUpDown,
+  Copy,
   Dices,
+  ExternalLink,
   FilePlus2,
   Fingerprint,
   FolderInput,
+  FolderOpen,
   FolderPlus,
   Link2,
   PencilLine,
@@ -31,7 +34,14 @@ import {
   type MenuItemEntry,
 } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import { diagLogEvent, normalizeRpcError, type BookmarkItemDto, type TreeFolder, type TreePageRef } from '@/rpc';
+import {
+  diagLogEvent,
+  isDesktopTauri,
+  normalizeRpcError,
+  type BookmarkItemDto,
+  type TreeFolder,
+  type TreePageRef,
+} from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { useLatestWins } from '@/utils/latestWins';
 import { requestPageTitleFocus } from '@/views/PageView';
@@ -53,6 +63,11 @@ import {
   useContributionRunner,
   useSlotItems,
 } from './ShellContributionItems';
+import {
+  copyRelativePathWithToast,
+  openVaultFileWithToast,
+  revealVaultPathWithToast,
+} from './uiPaletteActions';
 
 const DESKTOP_EXPANSION_DEFAULTS: FolderExpansionDefaults = {
   defaultExpandSystemPages: true,
@@ -72,6 +87,7 @@ type BookmarksState =
 export function PageTree() {
   const { t } = useI18n();
   const language = useAppStore((s) => s.language);
+  const platform = useAppStore((s) => s.platform);
   const client = useAppStore((s) => s.client);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const vaultName = useAppStore((s) => s.vaultName);
@@ -177,6 +193,7 @@ export function PageTree() {
     }
   };
 
+  const desktopOs = isDesktopTauri(platform);
   const ownMenuEntries: MenuItemEntry[] = !menuTarget
     ? []
     : menuTarget.kind === 'page'
@@ -206,6 +223,28 @@ export function PageTree() {
             icon: <Link2 size={15} />,
             run: () => void handleCopyPageLink(menuTarget.page),
           },
+          {
+            id: 'copy-path',
+            label: t('acpSecretCopyPathBtn'),
+            icon: <Copy size={15} />,
+            run: () => void copyRelativePathWithToast(menuTarget.page.id),
+          },
+          ...(desktopOs
+            ? [
+                {
+                  id: 'reveal-in-folder',
+                  label: t('mediaImageReveal'),
+                  icon: <FolderOpen size={15} />,
+                  run: () => void revealVaultPathWithToast(menuTarget.page.id),
+                },
+                {
+                  id: 'open-external',
+                  label: t('osOpenInDefaultApp'),
+                  icon: <ExternalLink size={15} />,
+                  run: () => void openVaultFileWithToast(menuTarget.page.id),
+                },
+              ]
+            : []),
           {
             id: 'delete',
             label: deleteArmed ? t('treeCtxDeleteConfirm') : t('delete'),
@@ -241,6 +280,28 @@ export function PageTree() {
               setFolderModal({ mode: 'create-folder', parentFolderId: targetFolderId });
             },
           },
+          ...(treeFolderPath(menuTarget.folder)
+            ? [
+                {
+                  id: 'copy-path',
+                  label: t('acpSecretCopyPathBtn'),
+                  icon: <Copy size={15} />,
+                  run: () => void copyRelativePathWithToast(treeFolderPath(menuTarget.folder)),
+                },
+              ]
+            : []),
+          ...(desktopOs
+            ? [
+                {
+                  id: 'reveal-in-folder',
+                  label: treeFolderPath(menuTarget.folder)
+                    ? t('mediaImageReveal')
+                    : t('osOpenNotebookFolder'),
+                  icon: <FolderOpen size={15} />,
+                  run: () => void revealVaultPathWithToast(treeFolderPath(menuTarget.folder)),
+                },
+              ]
+            : []),
         ];
 
   // The extensions' items: a command gets the row (`ctx.path`, and `ctx.folder` or `ctx.page`).

@@ -265,11 +265,11 @@ describe('IPC remote-control parity (settings.changed language, navigate extensi
     });
   });
 
-  it('catalogs all 51 CommandPalette lifecycle actions plus 5 store UI-only commands without duplicates', () => {
+  it('catalogs all 55 CommandPalette lifecycle actions plus 5 store UI-only commands without duplicates', () => {
     const ids = ipcUiCommands.commands.map((c) => c.id);
     const uniqueIds = new Set(ids);
     expect(uniqueIds.size).toBe(ids.length);
-    expect(ids.length).toBe(56);
+    expect(ids.length).toBe(60);
 
     const allAliases = ipcUiCommands.commands.flatMap((c) => c.aliases);
     expect(new Set(allAliases).size).toBe(allAliases.length);
@@ -278,6 +278,10 @@ describe('IPC remote-control parity (settings.changed language, navigate extensi
     }
 
     for (const expected of [
+      'vault-open-folder',
+      'page-reveal-in-folder',
+      'page-open-external',
+      'page-copy-path',
       'new-from-template',
       'open-weekly',
       'open-monthly',
