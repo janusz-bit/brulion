@@ -8,7 +8,7 @@ use std::rc::Rc;
 use brulion_plugin_sdk::brulion::{self, ApiResult};
 use brulion_plugin_sdk::{Map, Value, json};
 
-use crate::dates::{date_of, day_of};
+use crate::dates::{civil, date_of, day_of, days_in_month, from_civil};
 use crate::edit::{
     EditError, HabitEditPatch, PropPatch, delete_block_habit_in_text, delete_page_habit_in_text,
     format_goal_number, habit_id, insert_habit_in_section, is_encrypted_path,
@@ -17,10 +17,11 @@ use crate::edit::{
 use crate::i18n::{
     UiStrings, fmt_str, simplify, ui as ui_strings, ui_language, written, written_for,
 };
-use crate::model::{Habit, MAX_GRID_DAYS, Mark, days_of, stats_of};
+use crate::model::{Habit, MAX_GRID_DAYS, Mark, Marks, days_of, effective_start, stats_of};
 use crate::notebook::{HabitLookup, Habits, LowerCache, NotebookCache, marks_on, set_check};
 use crate::schedule::{
-    MAX_INTERVAL, Period, Schedule, ScheduleKind, format_schedule_in, parse_schedule, schedule_json,
+    MAX_INTERVAL, Period, Schedule, ScheduleKind, format_schedule_in, is_scheduled, parse_schedule,
+    schedule_json,
 };
 use crate::syntax::{extract_inline_tags, is_check_tag};
 use crate::views::check_message;
@@ -548,6 +549,7 @@ fn habit_meta_json(lang: &str, h: &Habit) -> ApiResult<Value> {
 }
 
 /// One habit as `brulion-cli habit list` gives it.
+#[allow(clippy::too_many_arguments)]
 fn habit_json(
     lang: &str,
     nb: &NotebookCache,
@@ -556,10 +558,14 @@ fn habit_json(
     today: i64,
     days: i64,
     week_start: i64,
+    include_marks: bool,
 ) -> ApiResult<Value> {
     let mut o = Map::new();
     o.insert("id".into(), json!(h.id));
     o.insert("name".into(), json!(h.name));
+    if include_marks {
+        o.insert("writeName".into(), json!(h.write_name));
+    }
     o.insert("key".into(), json!(h.key));
     o.insert("schedule".into(), json!(h.schedule_text));
     o.insert("valid".into(), json!(h.valid()));
@@ -593,12 +599,27 @@ fn habit_json(
         o.insert("problem".into(), json!("duplicate"));
         return Ok(Value::Object(o));
     }
+    let m = nb.marks_of(idx);
+    if include_marks {
+        let mut completed_dates = Vec::new();
+        let mut skipped_dates = Vec::new();
+        let mut open_dates = Vec::new();
+        for (&day, &mark) in &m.days {
+            match mark {
+                Mark::Done => completed_dates.push(json!(date_of(day))),
+                Mark::Skipped => skipped_dates.push(json!(date_of(day))),
+                Mark::Open => open_dates.push(json!(date_of(day))),
+            }
+        }
+        o.insert("completedDates".into(), Value::Array(completed_dates));
+        o.insert("skippedDates".into(), Value::Array(skipped_dates));
+        o.insert("openDates".into(), Value::Array(open_dates));
+    }
     let Some(s) = h.schedule.as_ref() else {
         o.insert("problem".into(), json!("schedule_not_understood"));
         return Ok(Value::Object(o));
     };
 
-    let m = nb.marks_of(idx);
     let st = stats_of(h, m, today, week_start);
     o.insert("scheduleText".into(), json!(format_schedule_in(s, lang)?));
     o.insert("start".into(), json!(date_of(st.start)));
@@ -677,6 +698,11 @@ pub fn cmd_list(nb: &NotebookCache, ctx: &Value) -> ApiResult<Value> {
         .or_else(|| args.get("include_archived"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let include_marks = args
+        .get("includeMarks")
+        .or_else(|| args.get("include_marks"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let lang = ui_language();
     let days = parse_days_arg(args.get("days"));
     let week_start = brulion::week_start()?;
@@ -685,7 +711,16 @@ pub fn cmd_list(nb: &NotebookCache, ctx: &Value) -> ApiResult<Value> {
         if h.archived && !include_archived {
             continue;
         }
-        list.push(habit_json(lang, nb, idx, h, today, days, week_start)?);
+        list.push(habit_json(
+            lang,
+            nb,
+            idx,
+            h,
+            today,
+            days,
+            week_start,
+            include_marks,
+        )?);
     }
     let undefined_raw: Vec<String> = nb.undefined.iter().cloned().collect();
     let undefined = brulion::sorted(&undefined_raw)?;
@@ -790,6 +825,248 @@ pub fn cmd_schedule(ctx: &Value) -> ApiResult<Value> {
         Some(s) => schedule_json(&s),
         None => Ok(json!({ "error": "not_understood" })),
     }
+}
+
+fn schedule_from_spec(spec: &Value) -> Option<Schedule> {
+    let kind = spec.get("kind").and_then(Value::as_str)?;
+    let interval = spec
+        .get("interval")
+        .and_then(Value::as_i64)
+        .unwrap_or(1)
+        .clamp(1, MAX_INTERVAL);
+    match kind {
+        "daily" => Some(Schedule {
+            kind: ScheduleKind::Days,
+            interval: 1,
+            ..Schedule::default()
+        }),
+        "days" | "everyNDays" => Some(Schedule {
+            kind: ScheduleKind::Days,
+            interval,
+            ..Schedule::default()
+        }),
+        "weekdays" => {
+            let mut weekdays: Vec<i64> = spec
+                .get("weekdays")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_i64)
+                        .filter(|d| (1..=7).contains(d))
+                        .collect()
+                })
+                .unwrap_or_default();
+            weekdays.sort_unstable();
+            weekdays.dedup();
+            if weekdays.is_empty() {
+                weekdays = vec![1, 3, 5];
+            }
+            Some(Schedule {
+                kind: ScheduleKind::Weekdays,
+                interval,
+                weekdays,
+                ..Schedule::default()
+            })
+        }
+        "monthDay" => {
+            let month_day = spec
+                .get("monthDay")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .clamp(0, 31);
+            Some(Schedule {
+                kind: ScheduleKind::MonthDay,
+                interval,
+                month_day,
+                ..Schedule::default()
+            })
+        }
+        "timesPerWeek" => {
+            let times = spec
+                .get("times")
+                .or_else(|| spec.get("targetPerWeek"))
+                .and_then(Value::as_i64)
+                .unwrap_or(3)
+                .clamp(1, 7);
+            Some(Schedule {
+                kind: ScheduleKind::Times,
+                interval: 1,
+                times,
+                period: Period::Week,
+                ..Schedule::default()
+            })
+        }
+        "times" | "timesPerPeriod" => {
+            let period = match spec.get("period").and_then(Value::as_str) {
+                Some("week") => Period::Week,
+                Some("year") => Period::Year,
+                _ => Period::Month,
+            };
+            let times = spec
+                .get("times")
+                .and_then(Value::as_i64)
+                .unwrap_or(1)
+                .clamp(1, period.max_days() * interval);
+            Some(Schedule {
+                kind: ScheduleKind::Times,
+                interval,
+                times,
+                period,
+                ..Schedule::default()
+            })
+        }
+        _ => None,
+    }
+}
+
+fn record_dates_list(marks: &mut Marks, value: Option<&Value>, mark: Mark) {
+    let Some(items) = value.and_then(Value::as_array) else {
+        return;
+    };
+    for item in items {
+        if let Some(s) = item.as_str()
+            && let Some(day) = day_of(s)
+        {
+            marks.record(day, mark);
+        }
+    }
+}
+
+/// Pure stateless habit projection over caller-supplied records (used by `brulion-app-shell`
+/// after reconciling `.brulion/habits.json`, conflict copies, and encrypted days).
+pub fn cmd_stats(ctx: &Value) -> ApiResult<Value> {
+    let args = args_of(ctx);
+    let date_str = match args.get("date") {
+        Some(Value::String(s)) if !s.is_empty() => s.clone(),
+        _ => brulion::today()?,
+    };
+    let Some(today) = day_of(&date_str) else {
+        return Ok(json!({
+            "error": "bad_argument",
+            "message": fmt_str(ui_strings().bad_date, &date_str),
+        }));
+    };
+    let week_start = args
+        .get("weekStart")
+        .and_then(Value::as_i64)
+        .filter(|d| (1..=7).contains(d))
+        .unwrap_or_else(|| brulion::week_start().unwrap_or(1));
+    let lang = match args.get("lang").and_then(Value::as_str) {
+        Some("pl") => "pl",
+        Some("de") => "de",
+        Some("en") => "en",
+        _ => ui_language(),
+    };
+    let (ty, tm, _) = civil(today);
+    let end_of_month = from_civil(ty, tm, days_in_month(ty, tm));
+
+    let items = args
+        .get("habits")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let id = item.get("id").and_then(Value::as_str).unwrap_or("");
+        let raw_schedule = item.get("schedule").and_then(Value::as_str);
+        let schedule = if let Some(spec) = item.get("scheduleSpec").filter(|v| !v.is_null()) {
+            schedule_from_spec(spec)
+        } else if let Some(text) = raw_schedule {
+            parse_schedule(text)?
+        } else {
+            None
+        };
+        let Some(sched) = schedule else {
+            let mut o = Map::new();
+            o.insert("id".into(), json!(id));
+            o.insert("valid".into(), json!(false));
+            if let Some(raw) = raw_schedule {
+                o.insert("scheduleRaw".into(), json!(raw));
+            }
+            out.push(Value::Object(o));
+            continue;
+        };
+
+        let start = item.get("start").and_then(Value::as_str).and_then(day_of);
+        let mut marks = Marks::default();
+        record_dates_list(&mut marks, item.get("completedDates"), Mark::Done);
+        record_dates_list(&mut marks, item.get("skippedDates"), Mark::Skipped);
+        record_dates_list(&mut marks, item.get("openDates"), Mark::Open);
+        record_dates_list(&mut marks, item.get("clearedDates"), Mark::Open);
+
+        let habit = Habit {
+            id: id.to_string(),
+            name: String::new(),
+            write_name: String::new(),
+            key: String::new(),
+            tags: BTreeSet::new(),
+            schedule_text: raw_schedule.unwrap_or("").to_string(),
+            schedule: Some(sched.clone()),
+            start,
+            goal: None,
+            unit: None,
+            icon: None,
+            paused: false,
+            archived: false,
+            path: String::new(),
+            line: 0,
+            reference: String::new(),
+            is_page: false,
+            duplicate: false,
+        };
+        let st = stats_of(&habit, &marks, today, week_start);
+        let anchor = effective_start(&habit, &marks, today);
+        let last14: Vec<Value> = (today - 13..=today)
+            .map(|d| json!(marks.days.get(&d) == Some(&Mark::Done)))
+            .collect();
+        let completed_today = marks.days.get(&today) == Some(&Mark::Done);
+        let completion_rate = (st.expected > 0)
+            .then(|| ((st.met as f64 / st.expected as f64) * 100.0).round() as i64);
+        let scheduled_dates = if sched.kind == ScheduleKind::Times {
+            Value::Null
+        } else if anchor > end_of_month {
+            Value::Array(Vec::new())
+        } else {
+            let from = anchor.max(today - MAX_GRID_DAYS);
+            let mut dates = Vec::new();
+            for d in from..=end_of_month {
+                if is_scheduled(&sched, anchor, d, week_start) {
+                    dates.push(json!(date_of(d)));
+                }
+            }
+            Value::Array(dates)
+        };
+        let schedule_label = format_schedule_in(&sched, lang)?;
+        let sched_obj = json!({
+            "kind": sched.kind.as_str(),
+            "interval": sched.interval,
+            "weekdays": sched.weekdays,
+            "monthDay": sched.month_day,
+            "times": sched.times,
+            "period": sched.period.as_str(),
+            "words": schedule_label,
+        });
+
+        out.push(json!({
+            "id": id,
+            "valid": true,
+            "schedule": sched_obj,
+            "scheduleLabel": schedule_label,
+            "streak": st.current,
+            "bestStreak": st.longest,
+            "streakUnit": st.unit.as_str(),
+            "completionRate": completion_rate,
+            "completedToday": completed_today,
+            "last14Days": last14,
+            "scheduledDates": scheduled_dates,
+            "start": date_of(st.start),
+        }));
+    }
+
+    Ok(json!({
+        "date": date_of(today),
+        "habits": out,
+    }))
 }
 
 pub fn cmd_tick(lower: &mut LowerCache, nb: &Habits) -> ApiResult<Value> {
@@ -2143,4 +2420,92 @@ pub fn cmd_delete(
         "page": page,
         "path": target.path,
     }))
+}
+
+#[cfg(test)]
+mod stats_tests {
+    use super::*;
+
+    #[test]
+    fn schedule_from_spec_covers_all_kinds_and_rejects_unknown() {
+        assert_eq!(
+            schedule_from_spec(&json!({ "kind": "daily" })),
+            Some(Schedule {
+                kind: ScheduleKind::Days,
+                interval: 1,
+                ..Schedule::default()
+            })
+        );
+        assert_eq!(
+            schedule_from_spec(&json!({ "kind": "everyNDays", "interval": 3 })),
+            Some(Schedule {
+                kind: ScheduleKind::Days,
+                interval: 3,
+                ..Schedule::default()
+            })
+        );
+        assert_eq!(
+            schedule_from_spec(&json!({ "kind": "weekdays", "weekdays": [5, 1, 5, 9] })),
+            Some(Schedule {
+                kind: ScheduleKind::Weekdays,
+                interval: 1,
+                weekdays: vec![1, 5],
+                ..Schedule::default()
+            })
+        );
+        assert_eq!(
+            schedule_from_spec(&json!({ "kind": "monthDay", "monthDay": 0, "interval": 2 })),
+            Some(Schedule {
+                kind: ScheduleKind::MonthDay,
+                interval: 2,
+                month_day: 0,
+                ..Schedule::default()
+            })
+        );
+        assert_eq!(
+            schedule_from_spec(&json!({ "kind": "timesPerWeek", "targetPerWeek": 4 })),
+            Some(Schedule {
+                kind: ScheduleKind::Times,
+                interval: 1,
+                times: 4,
+                period: Period::Week,
+                ..Schedule::default()
+            })
+        );
+        assert_eq!(
+            schedule_from_spec(
+                &json!({ "kind": "timesPerPeriod", "times": 5, "period": "month", "interval": 2 })
+            ),
+            Some(Schedule {
+                kind: ScheduleKind::Times,
+                interval: 2,
+                times: 5,
+                period: Period::Month,
+                ..Schedule::default()
+            })
+        );
+        assert_eq!(schedule_from_spec(&json!({ "kind": "unknown" })), None);
+    }
+
+    #[test]
+    fn record_dates_list_preserves_strongest_mark_and_open_start() {
+        let mut marks = Marks::default();
+        record_dates_list(
+            &mut marks,
+            Some(&json!(["2026-12-01", "2026-12-02"])),
+            Mark::Open,
+        );
+        record_dates_list(&mut marks, Some(&json!(["2026-12-02"])), Mark::Skipped);
+        record_dates_list(&mut marks, Some(&json!(["2026-12-02"])), Mark::Done);
+        record_dates_list(&mut marks, Some(&json!(["2026-12-02"])), Mark::Open);
+        assert_eq!(marks.first_day(), day_of("2026-12-01"));
+        assert_eq!(
+            marks.days.get(&day_of("2026-12-01").unwrap()),
+            Some(&Mark::Open)
+        );
+        assert_eq!(
+            marks.days.get(&day_of("2026-12-02").unwrap()),
+            Some(&Mark::Done)
+        );
+    }
 }

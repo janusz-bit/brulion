@@ -77,6 +77,7 @@ impl Plugin for NawykiPlugin {
                 { "name": "list", "palette": false },
                 { "name": "set", "palette": false },
                 { "name": "schedule", "palette": false },
+                { "name": "stats", "palette": false },
                 { "name": "update", "palette": false },
                 { "name": "delete", "palette": false },
                 { "name": "tick", "label": t.tick_label },
@@ -135,6 +136,7 @@ impl Plugin for NawykiPlugin {
                 commands::cmd_set(&mut self.lower, &habits, &req.params)
             }
             ("command", "schedule", _) => commands::cmd_schedule(&req.params),
+            ("command", "stats", _) => commands::cmd_stats(&req.params),
             ("command", "tick", _) => {
                 let habits = current_habits(&mut self.habits, &mut self.lower)?;
                 commands::cmd_tick(&mut self.lower, &habits)

@@ -318,19 +318,29 @@ fn from_rule(rule: &Value) -> Option<Schedule> {
     }
 }
 
+fn strip_when_done_suffix(folded: &str) -> &str {
+    for suffix in [" when done", " po wykonaniu", " nach erledigung"] {
+        if let Some(rest) = folded.strip_suffix(suffix) {
+            return rest.trim_end();
+        }
+    }
+    folded
+}
+
 /// A habit's schedule, the value of its `habit::` property; `None` when not understood.
 pub fn parse_schedule(text: &str) -> ApiResult<Option<Schedule>> {
     let raw_folded = brulion::fold(text)?;
     // A sentence's full stop is no part of a count or a weekday list ("co miesiąc 15." keeps its
     // own: the recurrence parser reads the text as written).
-    let folded = simplify(raw_folded.trim_end_matches('.'));
-    if folded.is_empty() || matches!(folded.as_str(), "tak" | "yes" | "true") {
+    let trimmed_folded = simplify(raw_folded.trim_end_matches('.'));
+    let folded = strip_when_done_suffix(&trimmed_folded);
+    if folded.is_empty() || matches!(folded, "tak" | "yes" | "true") {
         return Ok(Some(Schedule::default()));
     }
-    if let Some(times) = parse_times(&folded) {
+    if let Some(times) = parse_times(folded) {
         return Ok(Some(times));
     }
-    if let Some(weekdays) = brulion::parse_weekdays(&folded)?
+    if let Some(weekdays) = brulion::parse_weekdays(folded)?
         && !weekdays.is_empty()
     {
         return Ok(Some(Schedule {
@@ -340,6 +350,13 @@ pub fn parse_schedule(text: &str) -> ApiResult<Option<Schedule>> {
         }));
     }
     if let Some(rule) = brulion::parse_recurrence(text)? {
+        return Ok(from_rule(&rule));
+    }
+    let trimmed = text.trim();
+    let without_dot = trimmed.trim_end_matches('.');
+    if without_dot != trimmed
+        && let Some(rule) = brulion::parse_recurrence(without_dot)?
+    {
         return Ok(from_rule(&rule));
     }
     Ok(None)
@@ -1006,5 +1023,22 @@ mod tests {
         assert_eq!(Period::Month.max_days(), 31);
         assert_eq!(Period::Year.max_days(), 366);
         assert_eq!(ScheduleKind::MonthDay.as_str(), "monthDay");
+    }
+
+    #[test]
+    fn strips_when_done_suffixes() {
+        assert_eq!(
+            strip_when_done_suffix("3 times a week when done"),
+            "3 times a week"
+        );
+        assert_eq!(
+            strip_when_done_suffix("co miesiac 15. po wykonaniu"),
+            "co miesiac 15."
+        );
+        assert_eq!(
+            strip_when_done_suffix("5-mal in 2 wochen nach erledigung"),
+            "5-mal in 2 wochen"
+        );
+        assert_eq!(strip_when_done_suffix("every day"), "every day");
     }
 }
