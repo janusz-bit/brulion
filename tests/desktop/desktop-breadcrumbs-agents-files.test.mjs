@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
-import { useApp } from './lib/app.mjs';
+import { until, useApp } from './lib/app.mjs';
 
 const session = useApp({ after, afterEach }, { setup: true });
 
@@ -22,10 +22,18 @@ test('Folder breadcrumbs navigate siblings with sidebar collapsed and Agents sid
   fs.mkdirSync(booksDir, { recursive: true });
   fs.writeFileSync(path.join(booksDir, 'Lektury.md'), '# Lektury\n\nPierwsza notatka.\n', 'utf8');
   fs.writeFileSync(path.join(booksDir, 'Recenzje.md'), '# Recenzje\n\nDruga notatka.\n', 'utf8');
-  await app.idle();
 
-  // Open note and collapse the PageTree sidebar via the Rail Files button.
-  await app.control.call('navigate', { route: 'page', pageId: 'Praca/Książki/Lektury' });
+  // Wait for the watcher to index the nested folder notes, then open Lektury via `open`.
+  await until(async () => {
+    try {
+      await app.control.call('open', { ref: 'Praca/Książki/Lektury' });
+      await app.waitFor({ text: 'Pierwsza notatka.', exact: false }, 3_000);
+      return true;
+    } catch {
+      return false;
+    }
+  }, 'Lektury note is indexed and open');
+
   await app.waitFor({ objectName: 'page-breadcrumbs' });
   await app.click({ objectName: 'rail-files-btn' });
   await app.waitFor({ objectName: 'page-tree', gone: true });
@@ -36,14 +44,19 @@ test('Folder breadcrumbs navigate siblings with sidebar collapsed and Agents sid
   assert.ok(segFolder?.text?.includes('Praca'), `expected Praca segment, got ${JSON.stringify(segFolder)}`);
   assert.ok(segSubfolder?.text?.includes('Książki'), `expected Książki segment, got ${JSON.stringify(segSubfolder)}`);
 
-  // Jump to sibling note via the breadcrumb Popover.
+  // Jump to sibling note via the breadcrumb Popover (real backend TreePageRef.id includes `.md`).
   await app.click({ objectName: 'page-breadcrumb-seg-2' });
   await app.waitFor({ objectName: 'page-breadcrumb-popover' });
-  await app.click({ objectName: 'page-breadcrumb-note-Praca/Książki/Recenzje' });
+  await app.waitFor({ objectName: 'page-breadcrumb-note-Praca/Książki/Recenzje.md' });
+  await app.click({ objectName: 'page-breadcrumb-note-Praca/Książki/Recenzje.md' });
   await app.waitFor({ text: 'Druga notatka.', exact: false });
 
-  // Switch to Agents and verify the left sidebar Threads | Files toggle switches to the Files panel.
+  // Switch to Agents, unfold the sidebar we collapsed above, and verify Threads | Files toggle.
   await app.control.call('navigate', { route: 'agents' });
+  await app.waitFor({ route: 'agents' }, 20_000);
+  if (await app.exists({ objectName: 'agents-unfold-sidebar-btn' })) {
+    await app.click({ objectName: 'agents-unfold-sidebar-btn' });
+  }
   await app.waitFor({ objectName: 'agents-sidebar-tabs' });
   await app.click({ objectName: 'agents-sidebar-tab-files' });
   await app.waitFor({ objectName: 'agents-files-panel' });
