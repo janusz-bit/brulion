@@ -238,3 +238,7 @@ wasmi = { opt-level = 3 }
 wasmi_core = { opt-level = 3 }
 wasmi_ir = { opt-level = 3 }
 wasmi_collections = { opt-level = 3 }
+# Workaround for wasmi-labs/wasmi#2061 / llvm/llvm-project#242844: FastISel miscompilation on
+# x86_64-pc-windows-msvc faults with 0xC0000005 when wasmi is optimised and its embedder
+# brulion-wasm-plugins is built at opt-level = 0.
+brulion-wasm-plugins = { opt-level = 2 }
