@@ -241,6 +241,7 @@ export function SettingsEditorSection({
   const webPicturesShown = settings?.webPicturesShown === true;
   const autoLoadXEmbeds = settings?.autoLoadXEmbeds === true;
   const autoLoadYouTubeEmbeds = settings?.autoLoadYouTubeEmbeds === true;
+  const autoLoadMediaEmbeds = settings?.autoLoadMediaEmbeds === true;
 
   const showSpell = (field: keyof SpellSettings, config: SpellSettings) => {
     if (!isMounted()) return;
@@ -628,6 +629,15 @@ export function SettingsEditorSection({
             testId="settings-editor-autoLoadYouTubeEmbeds"
             highlighted={isRowHighlighted?.('editor', 'editor-media')}
             onChange={(next) => void savePatch({ autoLoadYouTubeEmbeds: next })}
+          />
+          <div className="sheet-divider" />
+          <SettingsSwitchRow
+            title={t('editorSetAutoLoadMediaEmbeds')}
+            description={t('editorSetAutoLoadMediaEmbedsDesc')}
+            checked={autoLoadMediaEmbeds}
+            testId="settings-editor-autoLoadMediaEmbeds"
+            highlighted={isRowHighlighted?.('editor', 'editor-media')}
+            onChange={(next) => void savePatch({ autoLoadMediaEmbeds: next })}
           />
           <div className="sheet-divider" />
           <div

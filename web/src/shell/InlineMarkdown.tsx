@@ -69,6 +69,8 @@ import { XPostEmbedCard } from './XPostEmbedCard';
 import { parseXEmbedFallback } from './xEmbedFallback';
 import { YouTubeEmbedCard } from './YouTubeEmbedCard';
 import { parseYouTubeEmbedFallback } from './youtubeEmbedFallback';
+import { MediaEmbedCard } from './MediaEmbedCard';
+import { parseMediaEmbedFallback } from './mediaEmbedFallback';
 
 export type { ClozeKinds } from './clozeText';
 export type { ParsedFileLink } from './markdownLinks';
@@ -1125,6 +1127,19 @@ function renderEmbedElement(
     );
   }
 
+  const mediaEmbed = parseMediaEmbedFallback(rawToken, embedIdx);
+  if (mediaEmbed) {
+    return (
+      <span
+        key={key}
+        className={`ofm-embed ofm-embed--media ofm-embed--${mediaEmbed.provider}`}
+        data-testid="ofm-embed-media"
+      >
+        <MediaEmbedCard embed={mediaEmbed} compact />
+      </span>
+    );
+  }
+
   if (IMAGE_EXT_RE.test(filePart)) {
     const webUrl = parseWebPictureUrl(filePart);
     if (webUrl) {
@@ -1498,6 +1513,10 @@ function parseInlineNodes(
         !cloze && !ctx.insideLink
           ? parseYouTubeEmbedFallback(token, ctx.embedCounter.count)
           : null;
+      const mediaMacro =
+        !cloze && !ctx.insideLink && !ytMacro
+          ? parseMediaEmbedFallback(token, ctx.embedCounter.count)
+          : null;
       if (cloze) {
         nodes.push(renderCloze(cloze, cloze.anki ? 'anki' : 'curly', key, ctx, depth));
       } else if (ctx.insideLink) {
@@ -1509,12 +1528,25 @@ function parseInlineNodes(
             <YouTubeEmbedCard embed={ytMacro} compact />
           </span>,
         );
+      } else if (mediaMacro) {
+        ctx.embedCounter.count += 1;
+        nodes.push(
+          <span
+            key={key}
+            className={`ofm-embed ofm-embed--media ofm-embed--${mediaMacro.provider}`}
+            data-testid="ofm-macro-media"
+          >
+            <MediaEmbedCard embed={mediaMacro} compact />
+          </span>,
+        );
       } else {
         nodes.push(<InlineMacroChip key={key} token={token} />);
       }
     } else if (token.startsWith('![')) {
       const xEmbed = parseXEmbedFallback(token, ctx.embedCounter.count);
       const ytEmbed = !xEmbed ? parseYouTubeEmbedFallback(token, ctx.embedCounter.count) : null;
+      const mediaEmbed =
+        !xEmbed && !ytEmbed ? parseMediaEmbedFallback(token, ctx.embedCounter.count) : null;
       if (xEmbed) {
         ctx.embedCounter.count += 1;
         nodes.push(
@@ -1527,6 +1559,17 @@ function parseInlineNodes(
         nodes.push(
           <span key={key} className="ofm-embed ofm-embed--youtube" data-testid="ofm-md-youtube">
             <YouTubeEmbedCard embed={ytEmbed} compact />
+          </span>,
+        );
+      } else if (mediaEmbed) {
+        ctx.embedCounter.count += 1;
+        nodes.push(
+          <span
+            key={key}
+            className={`ofm-embed ofm-embed--media ofm-embed--${mediaEmbed.provider}`}
+            data-testid="ofm-md-media"
+          >
+            <MediaEmbedCard embed={mediaEmbed} compact />
           </span>,
         );
       } else {

@@ -711,6 +711,13 @@
             "null"
           ]
         },
+        "autoLoadMediaEmbeds": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "autoLoadXEmbeds": {
           "default": null,
           "type": [
@@ -10729,6 +10736,10 @@
           "default": "journal",
           "type": "string"
         },
+        "autoLoadMediaEmbeds": {
+          "default": false,
+          "type": "boolean"
+        },
         "autoLoadXEmbeds": {
           "default": false,
           "type": "boolean"
@@ -10990,6 +11001,7 @@
         "webPicturesShown",
         "autoLoadXEmbeds",
         "autoLoadYouTubeEmbeds",
+        "autoLoadMediaEmbeds",
         "propertiesExpanded",
         "vimMode",
         "ocrEnabled",
@@ -19375,6 +19387,12 @@
           },
           "type": "array"
         },
+        "mediaEmbeds": {
+          "items": {
+            "$ref": "#/$defs/RichMediaEmbedBlock"
+          },
+          "type": "array"
+        },
         "pageId": {
           "type": "string"
         },
@@ -20579,6 +20597,84 @@
         "expression"
       ],
       "type": "object"
+    },
+    "RichMediaEmbedBlock": {
+      "properties": {
+        "caption": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "embedUrl": {
+          "type": "string"
+        },
+        "index": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "itemId": {
+          "type": "string"
+        },
+        "provider": {
+          "$ref": "#/$defs/RichMediaEmbedProvider"
+        },
+        "resourceKind": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "sourceKind": {
+          "$ref": "#/$defs/RichMediaEmbedSourceKind"
+        },
+        "startLine": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "startSeconds": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "index",
+        "startLine",
+        "source",
+        "sourceKind",
+        "provider",
+        "itemId",
+        "resourceKind",
+        "url",
+        "embedUrl"
+      ],
+      "type": "object"
+    },
+    "RichMediaEmbedProvider": {
+      "enum": [
+        "vimeo",
+        "spotify",
+        "soundcloud",
+        "loom"
+      ],
+      "type": "string"
+    },
+    "RichMediaEmbedSourceKind": {
+      "enum": [
+        "html",
+        "markdownImage",
+        "macro"
+      ],
+      "type": "string"
     },
     "RichTableBlock": {
       "properties": {

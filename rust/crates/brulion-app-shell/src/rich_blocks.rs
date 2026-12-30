@@ -38,10 +38,11 @@ use brulion_index::query::{
 };
 use brulion_index::run_query as run_index_query;
 use brulion_markdown::{
-    BlockKind, LinkKind, ParsedNote, TaskStatus, XEmbedRun, XEmbedSourceKind,
-    YouTubeEmbedSourceKind, block_id_at_end, find_heading, find_inline_expressions,
-    heading_matches, is_x_post_url, is_youtube_url, match_property_line, parse_footnotes,
-    parse_note, parse_x_embed, parse_youtube_embed, standalone_block_id,
+    BlockKind, LinkKind, MediaEmbedProvider, MediaEmbedSourceKind, ParsedNote, TaskStatus,
+    XEmbedRun, XEmbedSourceKind, YouTubeEmbedSourceKind, block_id_at_end, find_heading,
+    find_inline_expressions, heading_matches, is_media_embed_url, is_x_post_url, is_youtube_url,
+    match_property_line, parse_footnotes, parse_media_embed, parse_note, parse_x_embed,
+    parse_youtube_embed, standalone_block_id,
 };
 use brulion_notebook::dialect_config;
 use brulion_text::split_lines;
@@ -56,7 +57,8 @@ use crate::obsidian_features::evaluate_base_yaml;
 use crate::protocol::{
     AccentName, PageFootnoteDto, PageRichBlocksResult, RichBaseBlock, RichCalcBlock, RichCalcLine,
     RichCellValue, RichChartBlock, RichDataviewBlock, RichDataviewItem, RichDataviewKind,
-    RichDiagramBlock, RichExtensionViewBlock, RichInlineCalc, RichTableBlock, RichTableCell,
+    RichDiagramBlock, RichExtensionViewBlock, RichInlineCalc, RichMediaEmbedBlock,
+    RichMediaEmbedProvider, RichMediaEmbedSourceKind, RichTableBlock, RichTableCell,
     RichTransclusion, RichTransclusionKind, RichXEmbedBlock, RichXEmbedRun, RichXEmbedSourceKind,
     RichYouTubeEmbedBlock, RichYouTubeEmbedSourceKind, UiLanguage,
 };
@@ -141,7 +143,8 @@ pub(crate) fn compute_page_rich_blocks(
     let bases = evaluate_base_blocks(vault, &fenced_blocks, content, &env);
     let extension_views = evaluate_extension_view_blocks(&fenced_blocks);
     let footnotes = extract_page_footnotes(content);
-    let (x_embeds, youtube_embeds) = evaluate_external_embeds(vault, page_id, content, &ctx.tz);
+    let (x_embeds, youtube_embeds, media_embeds) =
+        evaluate_external_embeds(vault, page_id, content, &ctx.tz);
 
     PageRichBlocksResult {
         page_id: page_id.to_owned(),
@@ -157,6 +160,7 @@ pub(crate) fn compute_page_rich_blocks(
         footnotes,
         x_embeds,
         youtube_embeds,
+        media_embeds,
     }
 }
 
@@ -1850,7 +1854,10 @@ fn resolve_transclusions(
                 }
             }
             LinkKind::Embed => {
-                if is_x_post_url(&link.target) || is_youtube_url(&link.target) {
+                if is_x_post_url(&link.target)
+                    || is_youtube_url(&link.target)
+                    || is_media_embed_url(&link.target)
+                {
                     continue;
                 }
                 let target_ext = paths::extension(&link.target);
@@ -1958,11 +1965,16 @@ fn evaluate_external_embeds(
     page_id: &str,
     content: &str,
     tz: &TimeZone,
-) -> (Vec<RichXEmbedBlock>, Vec<RichYouTubeEmbedBlock>) {
+) -> (
+    Vec<RichXEmbedBlock>,
+    Vec<RichYouTubeEmbedBlock>,
+    Vec<RichMediaEmbedBlock>,
+) {
     let dialect = dialect_config(vault.config());
     let parsed = parse_note(page_id, content, &dialect, tz);
     let mut x_out = Vec::new();
     let mut yt_out = Vec::new();
+    let mut media_out = Vec::new();
     for block in &parsed.blocks {
         if !matches!(
             block.kind,
@@ -2027,7 +2039,34 @@ fn evaluate_external_embeds(
                 playlist_id: embed.playlist_id,
                 is_shorts: embed.is_shorts.then_some(true),
             });
+            continue;
+        }
+        if let Some(embed) = parse_media_embed(&block.text) {
+            let source_kind = match embed.source_kind {
+                MediaEmbedSourceKind::Html => RichMediaEmbedSourceKind::Html,
+                MediaEmbedSourceKind::MarkdownImage => RichMediaEmbedSourceKind::MarkdownImage,
+                MediaEmbedSourceKind::Macro => RichMediaEmbedSourceKind::Macro,
+            };
+            let provider = match embed.provider {
+                MediaEmbedProvider::Vimeo => RichMediaEmbedProvider::Vimeo,
+                MediaEmbedProvider::Spotify => RichMediaEmbedProvider::Spotify,
+                MediaEmbedProvider::SoundCloud => RichMediaEmbedProvider::SoundCloud,
+                MediaEmbedProvider::Loom => RichMediaEmbedProvider::Loom,
+            };
+            media_out.push(RichMediaEmbedBlock {
+                index: media_out.len(),
+                start_line: block.line,
+                source: block.text.trim().to_owned(),
+                source_kind,
+                provider,
+                item_id: embed.item_id,
+                resource_kind: embed.resource_kind,
+                url: embed.url,
+                embed_url: embed.embed_url,
+                caption: embed.caption,
+                start_seconds: embed.start_seconds,
+            });
         }
     }
-    (x_out, yt_out)
+    (x_out, yt_out, media_out)
 }

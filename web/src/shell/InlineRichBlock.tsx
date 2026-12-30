@@ -33,6 +33,7 @@ import {
   type RichTransclusion,
   type RichXEmbedBlock,
   type RichYouTubeEmbedBlock,
+  type RichMediaEmbedBlock,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import {
@@ -44,6 +45,8 @@ import { InlineExtensionViewBlock } from './InlineExtensionViewBlock';
 import { InlineMarkdown } from './InlineMarkdown';
 import { InteractiveTableBlock } from './InteractiveTableBlock';
 import { MathRenderer } from './MathRenderer';
+import { MediaEmbedCard } from './MediaEmbedCard';
+import { parseMediaEmbedFallback } from './mediaEmbedFallback';
 import { CodeBlockView, parseCalloutHeader } from './OfmBlocks';
 import {
   CalcBlockCard,
@@ -70,7 +73,8 @@ export type InlineRichKind =
   | 'extensionView'
   | 'transclusion'
   | 'xEmbed'
-  | 'youtubeEmbed';
+  | 'youtubeEmbed'
+  | 'mediaEmbed';
 
 export interface DetectedInlineRichBlock {
   kind: InlineRichKind;
@@ -94,6 +98,7 @@ export interface DetectedInlineRichBlock {
   transclusion?: { item: RichTransclusion; index: number };
   xEmbedBlock?: RichXEmbedBlock;
   youtubeEmbedBlock?: RichYouTubeEmbedBlock;
+  mediaEmbedBlock?: RichMediaEmbedBlock;
 }
 
 const IMAGE_AUDIO_VIDEO_PDF_RE =
@@ -422,6 +427,42 @@ export function detectInlineRichBlock(
     };
   }
 
+  // 4d. Embedded Vimeo, Spotify, SoundCloud, or Loom media (`![](url)`, `![[url|Caption]]`,
+  //     `{{video url}}` for Vimeo/Loom, or official `<iframe src="..."></iframe>`).
+  const matchedBackendMedia = matchRichBySourceStrict(
+    richBlocks?.mediaEmbeds,
+    trimmed,
+    occurrenceIndex,
+  );
+  if (matchedBackendMedia) {
+    return {
+      kind: 'mediaEmbed',
+      body: trimmed,
+      mediaEmbedBlock: matchedBackendMedia,
+      richBlocksLoaded,
+      richKey: `mediaEmbed:${matchedBackendMedia.index}`,
+    };
+  }
+  const mediaFallback = parseMediaEmbedFallback(trimmed, occurrenceIndex);
+  if (mediaFallback) {
+    const candidateAtIndex = richBlocks?.mediaEmbeds?.[occurrenceIndex];
+    const matchedByIdentity =
+      candidateAtIndex &&
+      candidateAtIndex.provider === mediaFallback.provider &&
+      candidateAtIndex.itemId === mediaFallback.itemId &&
+      candidateAtIndex.sourceKind === mediaFallback.sourceKind
+        ? candidateAtIndex
+        : undefined;
+    const mediaEmbedBlock = matchedByIdentity ?? mediaFallback;
+    return {
+      kind: 'mediaEmbed',
+      body: trimmed,
+      mediaEmbedBlock,
+      richBlocksLoaded,
+      richKey: matchedByIdentity ? `mediaEmbed:${matchedByIdentity.index}` : undefined,
+    };
+  }
+
   // 5. Standalone note/block transclusion (`![[Note]]`, `!((block-id))`, or `{{embed [[Note]]}}`)
   const transMatch =
     /^!\[\[([^\]\n]+)\]\]$/.exec(trimmed) ??
@@ -621,6 +662,8 @@ export function InlineRichBlock({
         return t('richInlineKindXEmbed');
       case 'youtubeEmbed':
         return t('richInlineKindYouTubeEmbed');
+      case 'mediaEmbed':
+        return t('richInlineKindMediaEmbed');
     }
   };
 
@@ -653,6 +696,7 @@ export function InlineRichBlock({
         );
       case 'xEmbed':
       case 'youtubeEmbed':
+      case 'mediaEmbed':
         return <Link2 size={13} aria-hidden="true" />;
     }
   };
@@ -883,6 +927,30 @@ export function InlineRichBlock({
         onKeyDown={handleCardKeyDown}
       >
         <YouTubeEmbedCard embed={detected.youtubeEmbedBlock} onEditSource={onEditSource} />
+      </div>
+    );
+  }
+
+  if (detected.kind === 'mediaEmbed' && detected.mediaEmbedBlock) {
+    return (
+      // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- composite widget handles its own keyboard interactions
+      <div
+        className={cardClasses}
+        role="group"
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- composite widget: one tab stop with its own key handling (WAI-ARIA APG)
+        tabIndex={0}
+        aria-label={t('richInlineAria', { kind: kindLabel() })}
+        data-kind="mediaEmbed"
+        data-testid={`inline-rich-block-${block.id}`}
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement).closest('button, input, textarea, a, iframe')) return;
+          e.stopPropagation();
+          onEditSource();
+        }}
+        onKeyDown={handleCardKeyDown}
+      >
+        <MediaEmbedCard embed={detected.mediaEmbedBlock} onEditSource={onEditSource} />
       </div>
     );
   }

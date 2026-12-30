@@ -341,6 +341,82 @@ fn page_read_rich_blocks_extracts_youtube_embeds_via_cli_and_mcp() {
     assert_eq!(mcp_yt.len(), 4);
 }
 
+#[test]
+fn page_read_rich_blocks_extracts_media_embeds_via_cli_and_mcp() {
+    let sb = Sandbox::new("rich-blocks-media");
+    sb.write(
+        "Media.md",
+        concat!(
+            "# Media do sprawdzenia\n\n",
+            "![Wykład z Vimeo](https://vimeo.com/76979871#t=1m30s)\n\n",
+            "![[https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC|Ulubiony utwór — ąćęłńóśźż]]\n\n",
+            "{{video https://www.loom.com/share/0123456789abcdef0123456789abcdef?t=45}}\n\n",
+            "<iframe src=\"https://w.soundcloud.com/player/?url=https%3A%2F%2Fsoundcloud.com%2Fjanusz-bit%2Fodcinek-1\" title=\"Podcast Brulion\"></iframe>\n",
+        ),
+    );
+
+    let (code, out) = sb.run(&["page", "read", "Media", "--rich-blocks"]);
+    assert_eq!(code, 0, "{out:?}");
+    let rb = out
+        .value("result")
+        .to_object()
+        .value("richBlocks")
+        .to_object();
+
+    // Media wiki embeds must NOT produce broken page transclusions.
+    assert!(rb.value("transclusions").to_array().is_empty());
+
+    let media = rb.value("mediaEmbeds").to_array();
+    assert_eq!(media.len(), 4, "expected 4 media embeds: {media:?}");
+
+    assert_eq!(media[0].get("provider").to_qstring(), "vimeo");
+    assert_eq!(media[0].get("sourceKind").to_qstring(), "markdownImage");
+    assert_eq!(media[0].get("itemId").to_qstring(), "76979871");
+    assert_eq!(media[0].get("startSeconds").to_int(), 90);
+    assert_eq!(media[0].get("caption").to_qstring(), "Wykład z Vimeo");
+    assert!(media[0].get("embedUrl").to_qstring().contains("dnt=1"));
+    assert!(!media[0].get("embedUrl").to_qstring().contains("autoplay=1"));
+
+    assert_eq!(media[1].get("provider").to_qstring(), "spotify");
+    assert_eq!(media[1].get("sourceKind").to_qstring(), "markdownImage");
+    assert_eq!(media[1].get("resourceKind").to_qstring(), "track");
+    assert_eq!(
+        media[1].get("caption").to_qstring(),
+        "Ulubiony utwór — ąćęłńóśźż"
+    );
+
+    assert_eq!(media[2].get("provider").to_qstring(), "loom");
+    assert_eq!(media[2].get("sourceKind").to_qstring(), "macro");
+    assert_eq!(media[2].get("startSeconds").to_int(), 45);
+
+    assert_eq!(media[3].get("provider").to_qstring(), "soundcloud");
+    assert_eq!(media[3].get("sourceKind").to_qstring(), "html");
+    assert_eq!(media[3].get("itemId").to_qstring(), "janusz-bit/odcinek-1");
+    assert_eq!(media[3].get("caption").to_qstring(), "Podcast Brulion");
+    assert!(
+        media[3]
+            .get("embedUrl")
+            .to_qstring()
+            .contains("auto_play=false")
+    );
+
+    // MCP `brulion_page_read` with `richBlocks: true` matches CLI JSON.
+    let mut ctx = sb.mcp_ctx();
+    let mut disp = McpDispatcher::new(&mut ctx);
+    let policy = McpPolicy::default();
+    let mut args = Object::new();
+    args.insert("ref", "Media");
+    args.insert("richBlocks", true);
+    let (is_err, env) = mcp_call(&mut disp, &policy, "brulion_page_read", args);
+    assert!(!is_err, "{env:?}");
+    let mcp_media = env
+        .value("result")
+        .get("richBlocks")
+        .get("mediaEmbeds")
+        .to_array();
+    assert_eq!(mcp_media.len(), 4);
+}
+
 // ---- 2. search --semantic (real brulion-semantic hybrid search) ---------------------------------
 
 #[test]

@@ -3,6 +3,7 @@ import {
   parseXEmbedFallback,
 } from '@/shell/xEmbedFallback';
 import { isYouTubeUrl, parseYouTubeEmbedFallback } from '@/shell/youtubeEmbedFallback';
+import { isMediaEmbedUrl, parseMediaEmbedFallback } from '@/shell/mediaEmbedFallback';
 import type {
   PageDetail,
   PageRichBlocksResult,
@@ -12,6 +13,7 @@ import type {
   RichDataviewBlock,
   RichDiagramBlock,
   RichInlineCalc,
+  RichMediaEmbedBlock,
   RichTableBlock,
   RichTableCell,
   RichTransclusion,
@@ -416,7 +418,8 @@ export function computeMockRichBlocks(
       if (
         /\.(?:png|jpe?g|gif|webp|svg|pdf|mp3|wav|mp4)$/i.test(targetRaw) ||
         isXPostStatusUrl(targetRaw) ||
-        isYouTubeUrl(targetRaw)
+        isYouTubeUrl(targetRaw) ||
+        isMediaEmbedUrl(targetRaw)
       ) {
         continue;
       }
@@ -472,6 +475,7 @@ export function computeMockRichBlocks(
 
   const xEmbeds: RichXEmbedBlock[] = [];
   const youtubeEmbeds: RichYouTubeEmbedBlock[] = [];
+  const mediaEmbeds: RichMediaEmbedBlock[] = [];
   for (const blk of page.blocks) {
     const parsedX = parseXEmbedFallback(blk.text, xEmbeds.length);
     if (parsedX) {
@@ -481,6 +485,11 @@ export function computeMockRichBlocks(
     const parsedYt = parseYouTubeEmbedFallback(blk.text, youtubeEmbeds.length);
     if (parsedYt) {
       youtubeEmbeds.push(parsedYt);
+      continue;
+    }
+    const parsedMedia = parseMediaEmbedFallback(blk.text, mediaEmbeds.length);
+    if (parsedMedia) {
+      mediaEmbeds.push(parsedMedia);
     }
   }
 
@@ -495,6 +504,7 @@ export function computeMockRichBlocks(
     transclusions,
     ...(xEmbeds.length > 0 ? { xEmbeds } : {}),
     ...(youtubeEmbeds.length > 0 ? { youtubeEmbeds } : {}),
+    ...(mediaEmbeds.length > 0 ? { mediaEmbeds } : {}),
   };
 }
 

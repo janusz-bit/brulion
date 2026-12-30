@@ -353,6 +353,7 @@ export function mockAppSettings(overrides: Partial<AppSettingsSnapshot> = {}): A
     webPicturesShown: false,
     autoLoadXEmbeds: false,
     autoLoadYouTubeEmbeds: false,
+    autoLoadMediaEmbeds: false,
     propertiesExpanded: false,
     vimMode: false,
     ocrEnabled: false,

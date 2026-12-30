@@ -132,6 +132,7 @@ import {
 } from '@/shell/InlineRichBlock';
 import { XPostEmbedCard } from '@/shell/XPostEmbedCard';
 import { YouTubeEmbedCard } from '@/shell/YouTubeEmbedCard';
+import { MediaEmbedCard } from '@/shell/MediaEmbedCard';
 import { isXEmbedBlockquoteOpen, isXWidgetsScriptLine } from '@/shell/xEmbedFallback';
 import { renderTaskStateGlyph, type TaskStateValue } from '@/shell/TaskStatusMenu';
 import { MathRenderer } from '@/shell/MathRenderer';
@@ -3283,6 +3284,10 @@ export function PageView({
       case 'youtubeEmbed':
         return detected.youtubeEmbedBlock
           ? wrap(<YouTubeEmbedCard embed={detected.youtubeEmbedBlock} />)
+          : null;
+      case 'mediaEmbed':
+        return detected.mediaEmbedBlock
+          ? wrap(<MediaEmbedCard embed={detected.mediaEmbedBlock} />)
           : null;
       case 'base':
         // Rendered (editable) by the evaluated section below the text.

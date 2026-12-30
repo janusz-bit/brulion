@@ -25,6 +25,7 @@ fn default_snapshot_keeps_embed_autoload_off() {
     let snap = AppSettingsSnapshot::default();
     assert!(!snap.auto_load_x_embeds);
     assert!(!snap.auto_load_youtube_embeds);
+    assert!(!snap.auto_load_media_embeds);
 }
 
 #[test]
@@ -33,9 +34,11 @@ fn fresh_shell_reports_embed_autoload_off() {
     let snap = settings_get(&mut shell);
     assert!(!snap.auto_load_x_embeds);
     assert!(!snap.auto_load_youtube_embeds);
+    assert!(!snap.auto_load_media_embeds);
     let raw = shell.handle_rpc("settings.get", json!({})).unwrap();
     assert_eq!(raw["autoLoadXEmbeds"], json!(false));
     assert_eq!(raw["autoLoadYouTubeEmbeds"], json!(false));
+    assert_eq!(raw["autoLoadMediaEmbeds"], json!(false));
 }
 
 #[test]
@@ -44,9 +47,11 @@ fn persisted_snapshot_without_embed_autoload_fields_defaults_off() {
     let obj = raw.as_object_mut().unwrap();
     obj.remove("autoLoadXEmbeds");
     obj.remove("autoLoadYouTubeEmbeds");
+    obj.remove("autoLoadMediaEmbeds");
     let restored: AppSettingsSnapshot = serde_json::from_value(raw).unwrap();
     assert!(!restored.auto_load_x_embeds);
     assert!(!restored.auto_load_youtube_embeds);
+    assert!(!restored.auto_load_media_embeds);
 }
 
 #[test]
@@ -59,7 +64,8 @@ fn embed_autoload_round_trips_persist_and_clear() {
                 json!({
                     "patch": {
                         "autoLoadXEmbeds": true,
-                        "autoLoadYouTubeEmbeds": true
+                        "autoLoadYouTubeEmbeds": true,
+                        "autoLoadMediaEmbeds": true
                     }
                 }),
             )
@@ -68,23 +74,27 @@ fn embed_autoload_round_trips_persist_and_clear() {
     .unwrap();
     assert!(updated.auto_load_x_embeds);
     assert!(updated.auto_load_youtube_embeds);
+    assert!(updated.auto_load_media_embeds);
 
     let persisted = serde_json::to_string(&shell.settings_snapshot()).unwrap();
     assert!(persisted.contains("\"autoLoadXEmbeds\":true"));
     assert!(persisted.contains("\"autoLoadYouTubeEmbeds\":true"));
+    assert!(persisted.contains("\"autoLoadMediaEmbeds\":true"));
 
     let mut reopened = make_shell();
     assert!(!settings_get(&mut reopened).auto_load_x_embeds);
     assert!(!settings_get(&mut reopened).auto_load_youtube_embeds);
+    assert!(!settings_get(&mut reopened).auto_load_media_embeds);
     reopened
         .restore_settings_snapshot(serde_json::from_str(&persisted).unwrap())
         .unwrap();
     let restored = settings_get(&mut reopened);
     assert!(restored.auto_load_x_embeds);
     assert!(restored.auto_load_youtube_embeds);
+    assert!(restored.auto_load_media_embeds);
 
     // Turning each off independently clears only that key.
-    let only_yt: AppSettingsSnapshot = serde_json::from_value(
+    let without_x: AppSettingsSnapshot = serde_json::from_value(
         reopened
             .handle_rpc(
                 "settings.set",
@@ -93,10 +103,11 @@ fn embed_autoload_round_trips_persist_and_clear() {
             .unwrap(),
     )
     .unwrap();
-    assert!(!only_yt.auto_load_x_embeds);
-    assert!(only_yt.auto_load_youtube_embeds);
+    assert!(!without_x.auto_load_x_embeds);
+    assert!(without_x.auto_load_youtube_embeds);
+    assert!(without_x.auto_load_media_embeds);
 
-    let both_off: AppSettingsSnapshot = serde_json::from_value(
+    let only_media: AppSettingsSnapshot = serde_json::from_value(
         reopened
             .handle_rpc(
                 "settings.set",
@@ -105,6 +116,20 @@ fn embed_autoload_round_trips_persist_and_clear() {
             .unwrap(),
     )
     .unwrap();
-    assert!(!both_off.auto_load_x_embeds);
-    assert!(!both_off.auto_load_youtube_embeds);
+    assert!(!only_media.auto_load_x_embeds);
+    assert!(!only_media.auto_load_youtube_embeds);
+    assert!(only_media.auto_load_media_embeds);
+
+    let all_off: AppSettingsSnapshot = serde_json::from_value(
+        reopened
+            .handle_rpc(
+                "settings.set",
+                json!({ "patch": { "autoLoadMediaEmbeds": false } }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!all_off.auto_load_x_embeds);
+    assert!(!all_off.auto_load_youtube_embeds);
+    assert!(!all_off.auto_load_media_embeds);
 }

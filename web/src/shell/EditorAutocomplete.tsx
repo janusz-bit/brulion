@@ -60,7 +60,7 @@ export interface AutocompleteTrigger {
   dateGlyph?: string;
 }
 
-export type SlashSubPicker = 'date' | 'x-embed' | 'youtube-embed' | null;
+export type SlashSubPicker = 'date' | 'x-embed' | 'youtube-embed' | 'media-embed' | null;
 
 export type SlashActionKind =
   | 'todo'
@@ -75,6 +75,7 @@ export type SlashActionKind =
   | 'separator'
   | 'x-embed'
   | 'youtube-embed'
+  | 'media-embed'
   | 'image'
   | 'drawing'
   | 'embed-note'
@@ -491,7 +492,7 @@ export function buildAutocompleteOptions({
         groupLabel: t('autocompleteGroupOther'),
         kind: 'macro',
         insertText: '{{video }}',
-        keywords: ['video', 'youtube', 'media'],
+        keywords: ['video', 'youtube', 'vimeo', 'loom', 'media'],
       },
     ];
     return query
@@ -920,6 +921,33 @@ export function buildAutocompleteOptions({
         'youtu.be',
         'shorts',
         'embed video',
+      ],
+    },
+    {
+      id: 'slash-media-embed',
+      label: t('slashMediaTitle'),
+      description: t('slashMediaDesc'),
+      badge: 'MEDIA',
+      kind: 'slash',
+      action: 'media-embed',
+      group: 'media',
+      groupLabel: grpMedia,
+      keywords: [
+        'media',
+        'vimeo',
+        'spotify',
+        'soundcloud',
+        'loom',
+        'audio',
+        'podcast',
+        'muzyka',
+        'music',
+        'track',
+        'utwor',
+        'utwór',
+        'player',
+        'odtwarzacz',
+        'embed media',
       ],
     },
     {

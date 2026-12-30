@@ -28,6 +28,7 @@ import { InlineMarkdown } from './InlineMarkdown';
 import { InteractiveTableBlock } from './InteractiveTableBlock';
 import { XPostEmbedCard } from './XPostEmbedCard';
 import { YouTubeEmbedCard } from './YouTubeEmbedCard';
+import { MediaEmbedCard } from './MediaEmbedCard';
 import {
   BaseBlockRenderer,
   type BaseCellChange,
@@ -71,7 +72,8 @@ export function hasRichBlocks(
     richBlocks.transclusions.some((_, i) => !ex?.has(`transclusion:${i}`)) ||
     (richBlocks.bases ?? []).some((b) => !ex?.has(`base:${b.index}`)) ||
     (richBlocks.xEmbeds ?? []).some((b) => !ex?.has(`xEmbed:${b.index}`)) ||
-    (richBlocks.youtubeEmbeds ?? []).some((b) => !ex?.has(`youtubeEmbed:${b.index}`))
+    (richBlocks.youtubeEmbeds ?? []).some((b) => !ex?.has(`youtubeEmbed:${b.index}`)) ||
+    (richBlocks.mediaEmbeds ?? []).some((b) => !ex?.has(`mediaEmbed:${b.index}`))
   );
 }
 
@@ -935,6 +937,16 @@ export function RichPageBlocks({
             data-testid={`rich-youtube-embed-block-${embed.index}`}
           >
             <YouTubeEmbedCard embed={embed} compact={compact} />
+          </div>
+        ))}
+      {(richBlocks.mediaEmbeds ?? [])
+        .filter((embed) => !excludeKeys?.has(`mediaEmbed:${embed.index}`))
+        .map((embed) => (
+          <div
+            key={`mediaembed-${embed.index}`}
+            data-testid={`rich-media-embed-block-${embed.index}`}
+          >
+            <MediaEmbedCard embed={embed} compact={compact} />
           </div>
         ))}
     </div>

@@ -293,6 +293,51 @@ describe('SlashMenu categorized sections and inline X / YouTube pickers', () => 
     expect(onCloseSubPicker).toHaveBeenCalledTimes(1);
   });
 
+  it('validates and inserts Vimeo, Spotify, SoundCloud, and Loom embeds in slash-media-picker', () => {
+    const onInsertEmbedMarkdown = vi.fn();
+    const onCloseSubPicker = vi.fn();
+    renderMenu({
+      subPicker: 'media-embed',
+      onInsertEmbedMarkdown,
+      onCloseSubPicker,
+    });
+
+    expect(screen.getByTestId('slash-media-picker')).toBeInTheDocument();
+
+    const input = screen.getByTestId('slash-media-input');
+    // YouTube belongs in /youtube, not /media.
+    fireEvent.change(input, { target: { value: 'https://youtu.be/dQw4w9WgXcQ' } });
+    expect(screen.getByTestId('slash-media-invalid')).toBeInTheDocument();
+
+    // Vimeo URL with timestamp and Polish caption.
+    fireEvent.change(input, { target: { value: 'https://vimeo.com/76979871#t=1m30s' } });
+    fireEvent.change(screen.getByTestId('slash-media-caption'), {
+      target: { value: 'Wykład — ąćęłńóśźż' },
+    });
+    const preview = screen.getByTestId('slash-media-preview');
+    expect(preview).toHaveTextContent('Vimeo');
+    expect(preview).toHaveTextContent('76979871');
+    expect(preview).toHaveTextContent('1:30');
+    fireEvent.click(screen.getByTestId('slash-media-insert'));
+    expect(onInsertEmbedMarkdown).toHaveBeenLastCalledWith(
+      '![Wykład — ąćęłńóśźż](https://vimeo.com/76979871#t=90s)',
+    );
+
+    // Spotify track URL.
+    fireEvent.change(screen.getByTestId('slash-media-caption'), { target: { value: '' } });
+    fireEvent.change(input, {
+      target: { value: 'https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC' },
+    });
+    expect(screen.getByTestId('slash-media-preview')).toHaveTextContent('Spotify');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onInsertEmbedMarkdown).toHaveBeenLastCalledWith(
+      '![](https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC)',
+    );
+
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(onCloseSubPicker).toHaveBeenCalledTimes(1);
+  });
+
   it('meets the 44px mobile touch-target minimum for slash-menu date shortcut and keyboard hide button', () => {
     const css = readStylesheet('android-mobile.css');
     const doneRule = css.match(/\.mobile-keyboard-bar__done\s*\{([^}]*)\}/);

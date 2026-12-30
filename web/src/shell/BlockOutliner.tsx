@@ -4769,6 +4769,10 @@ export function BlockOutliner({
       setAppendSlashSubPicker('youtube-embed');
       return;
     }
+    if (option.action === 'media-embed') {
+      setAppendSlashSubPicker('media-embed');
+      return;
+    }
 
     if (option.action === 'encrypt-inline') {
       const cleaned = `${before}${after}`.trimEnd();

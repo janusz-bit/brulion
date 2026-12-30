@@ -263,6 +263,7 @@ export interface AppSettingsPatch {
   androidSafTreeUri?: string;
   androidShareImmediate?: boolean;
   androidShareTargetMode?: string;
+  autoLoadMediaEmbeds?: boolean;
   autoLoadXEmbeds?: boolean;
   autoLoadYouTubeEmbeds?: boolean;
   backgroundCheckMinutes?: number;
@@ -332,6 +333,7 @@ export interface AppSettingsSnapshot {
   androidSafTreeUri: string;
   androidShareImmediate: boolean;
   androidShareTargetMode: string;
+  autoLoadMediaEmbeds: boolean;
   autoLoadXEmbeds: boolean;
   autoLoadYouTubeEmbeds: boolean;
   backgroundCheckMinutes: number;
@@ -3814,6 +3816,7 @@ export interface PageRichBlocksResult {
   extensionViews?: RichExtensionViewBlock[];
   footnotes?: PageFootnoteDto[];
   inlineCalcs: RichInlineCalc[];
+  mediaEmbeds?: RichMediaEmbedBlock[];
   pageId: string;
   tables: RichTableBlock[];
   transclusions: RichTransclusion[];
@@ -4271,6 +4274,24 @@ export interface RichInlineCalc {
   result?: string;
   token: string;
 }
+
+export interface RichMediaEmbedBlock {
+  caption?: string;
+  embedUrl: string;
+  index: number;
+  itemId: string;
+  provider: RichMediaEmbedProvider;
+  resourceKind: string;
+  source: string;
+  sourceKind: RichMediaEmbedSourceKind;
+  startLine: number;
+  startSeconds?: number;
+  url: string;
+}
+
+export type RichMediaEmbedProvider = 'vimeo' | 'spotify' | 'soundcloud' | 'loom';
+
+export type RichMediaEmbedSourceKind = 'html' | 'markdownImage' | 'macro';
 
 export interface RichTableBlock {
   alignments: string[];

@@ -2,6 +2,7 @@ export * from './Badge';
 export * from './BrulionIcon';
 export * from './Button';
 export * from './Chip';
+export * from './EmbedFrame';
 export * from './EmptyState';
 export * from './Kbd';
 export * from './Modal';
