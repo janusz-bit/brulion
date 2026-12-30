@@ -585,7 +585,7 @@ export function ComponentGallery() {
 
           <Section names={['EmbedFrame']}>
             <div className="cg-row">
-              <State label="sandboxed (offline)">
+              <State label={t('xEmbedOfflineCard')}>
                 <EmbedFrame
                   src="about:blank"
                   title={t('richInlineKindMediaEmbed')}
