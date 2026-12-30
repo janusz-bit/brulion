@@ -11,6 +11,7 @@ type StudyGymMethod =
   | 'flashcards.due'
   | 'flashcards.saveOcclusion'
   | 'flashcards.review'
+  | 'flashcards.undo'
   | 'flashcards.stats'
   | 'flashcards.getSettings'
   | 'flashcards.saveSettings'
@@ -29,6 +30,12 @@ type StudyGymMethod =
   | 'gym.exercises';
 
 export function createStudyGymHandlers(ctx: MockContext): Pick<MockHandlerMap, StudyGymMethod> {
+  let nextUndoId = 1;
+  const flashcardUndoSnapshots = new Map<
+    string,
+    { card: MockContext['dueFlashcards'][number]; index: number; reviewedToday: number }
+  >();
+
   return {
     'flashcards.due': () => {
     return {
@@ -68,6 +75,12 @@ export function createStudyGymHandlers(ctx: MockContext): Pick<MockHandlerMap, S
       throw new Error(`Flashcard not found: ${p.cardId}`);
     }
     const card = ctx.dueFlashcards[cardIndex]!;
+    const undoId = `mock-fc-undo-${nextUndoId++}`;
+    flashcardUndoSnapshots.set(undoId, {
+      card: { ...card },
+      index: cardIndex,
+      reviewedToday: ctx.flashcardsReviewedToday,
+    });
     const baseDays = Math.max(1, card.intervalDays);
     const nextIntervalDays =
       p.rating === 1
@@ -83,6 +96,38 @@ export function createStudyGymHandlers(ctx: MockContext): Pick<MockHandlerMap, S
       cardId: p.cardId,
       nextIntervalDays,
       remaining: ctx.dueFlashcards.length,
+      undoSteps: [{ mockUndoId: undoId }],
+    };
+    },
+
+    'flashcards.undo': (params) => {
+    const p = params as RpcParams<'flashcards.undo'>;
+    let stepsUndone = 0;
+    for (const step of [...p.steps].reverse()) {
+      const mockUndoId =
+        step && typeof step === 'object' && 'mockUndoId' in step
+          ? String((step as { mockUndoId?: unknown }).mockUndoId ?? '')
+          : '';
+      if (!mockUndoId) continue;
+      const snap = flashcardUndoSnapshots.get(mockUndoId);
+      if (!snap) {
+        throw new Error('Cannot undo: review snapshot is no longer available');
+      }
+      flashcardUndoSnapshots.delete(mockUndoId);
+      if (!ctx.dueFlashcards.some((c) => c.id === snap.card.id)) {
+        const at = Math.min(Math.max(0, snap.index), ctx.dueFlashcards.length);
+        ctx.dueFlashcards = [
+          ...ctx.dueFlashcards.slice(0, at),
+          { ...snap.card },
+          ...ctx.dueFlashcards.slice(at),
+        ];
+      }
+      ctx.flashcardsReviewedToday = Math.max(0, snap.reviewedToday);
+      stepsUndone += 1;
+    }
+    return {
+      undone: stepsUndone > 0,
+      stepsUndone,
     };
     },
 

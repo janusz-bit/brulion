@@ -1,6 +1,7 @@
-//! Spaced-repetition flashcards (FSRS-6 via `brulion-fsrsfit` + review log + settings + parameter
-//! fitting) and habit tracking persisted in `.brulion/habits.json` over `VaultFs` (plus Markdown
-//! `habit::` / `nawyk::` discovery and optional Markdown export).
+//! Spaced-repetition flashcards (delegated to `fiszki.wasm` via `brulion-wasm-plugins`, or an
+//! approved `overrides: fiszki` vault plugin note; settings & FSRS parameter fitting host-owned)
+//! and habit tracking persisted in `.brulion/habits.json` over `VaultFs` (plus Markdown `habit::`
+//! / `nawyk::` discovery and optional Markdown export).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -15,16 +16,13 @@ use brulion_extensions::DataValue;
 use brulion_extensions::blockedit::{
     Placement, block_line_text, insert_block_lines, plain_words, task_character,
 };
-use brulion_extensions::builtin::builtin_for;
+use brulion_extensions::builtin::{builtin_extension, builtin_for};
 use brulion_extensions::host::{
     BlockQuery, Host, HostError, InsertAt, PageQuery, Variant, VariantExt, VariantMap, vtext,
 };
 use brulion_extensions::notebookhost::{DryWrite, NotebookHost, Options as HostOptions};
 use brulion_extensions::pageextension::page_tags;
-use brulion_fsrsfit::{
-    Memory, Options as FsrsFitOptions, Weights, default_weights, fit as fsrs_fit, is_log_path,
-    next as fsrs_next,
-};
+use brulion_fsrsfit::{Options as FsrsFitOptions, default_weights, fit as fsrs_fit, is_log_path};
 use brulion_index::VaultIndex;
 use brulion_markdown::frontmatter::{split_yaml_key_line, yaml_comment_start};
 use brulion_markdown::lines::{doc_comment_ranges, fence_open, is_fence_close};
@@ -33,8 +31,8 @@ use brulion_markdown::types::{NoteMode, ParsedNote};
 use brulion_markdown::value::Value;
 use brulion_markdown::{
     Block, BlockKind, TaskStatus, VaultConfig as DialectConfig, block_id_at_end, find_frontmatter,
-    find_math_spans, find_tags, is_encrypted_note_path, journal_date_from_path, mask_inline_code,
-    parse_frontmatter, parse_note, set_task_status, status_char, status_from_checkbox,
+    find_math_spans, find_tags, is_encrypted_note_path, journal_date_from_path, parse_frontmatter,
+    parse_note, set_task_status, status_char, status_from_checkbox,
 };
 use brulion_notebook::{
     append_block, build_index, dialect_config, encrypted_note_of, format_line_ref,
@@ -44,15 +42,17 @@ use brulion_qt::simplified;
 use brulion_qtjson::{JsonString, Value as QtJsonValue};
 use brulion_text::{Eol, Line, fnv1a64_hex, fold_key, join_lines, split_lines};
 use brulion_util::paths;
-use brulion_vault::config::{FlashcardsConfig, normalize_flashcard_tags};
-use brulion_vault::{ChangeSource, Vault, VaultClock, VaultFs, WriteOutcome};
+use brulion_vault::config::{flashcards_settings, normalize_flashcard_tags};
+use brulion_vault::{ChangeSource, MemFs, Vault, VaultClock, VaultFs, WriteOutcome};
 use brulion_wasm_plugins::{
     WasmEngine, WasmLimits, WasmPlugin, WasmiEngine, WasmiModule, builtin_wasm_plugin,
-    compile_module, is_wasm_plugin_folder, is_wasm_plugin_page, new_wasmi_engine,
+    compile_module, is_wasm_plugin_folder, is_wasm_plugin_page, json_to_variant, new_wasmi_engine,
+    variant_to_json,
 };
 use jiff::civil::DateTime;
-use jiff::tz::TimeZone;
+use jiff::tz::{Offset, TimeZone};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value as JsonValue, json};
 
 use crate::editor_extras::not_written;
 use crate::ext_overlay::builtin_module_hash;
@@ -67,6 +67,7 @@ use crate::protocol::{
     HabitsDeleteResult, HabitsLogParams, HabitsSummaryResult, HabitsToggleParams,
     HabitsToggleResult, HabitsUpdateParams, RpcError, UiLanguage,
 };
+use crate::security::{note_display_title, note_locked_error};
 use crate::store_file::{
     Kept, STORE_CHANGED, StoreFile, Stored, UnreadStore, put_back_store, read_store,
     understand_store, with_newest, write_store, written,
@@ -75,26 +76,26 @@ use crate::unwritten::{on_disk, read_utf8_for_edit};
 use crate::vault_ops::sync_vault_events;
 use crate::workspace_tools::{conflict_original, is_any_conflict_copy};
 
-const FLASHCARD_STATE_PREFIX: &str = "shell/flashcards/card/";
-const FLASHCARD_REVIEWED_PREFIX: &str = "shell/flashcards/reviewed/";
-const FLASHCARD_DAY_GRADES_PREFIX: &str = "shell/flashcards/grades/";
+const FISZKI_PLUGIN_ID: &str = "fiszki";
+const FISZKI_MAX_CACHED_MODULES: usize = 16;
+const MAX_DOT_FILE_BYTES: u64 = 64 * 1024 * 1024;
+const TRACKED_PLUGIN_DIRS: [&str; 2] = [
+    ".obsidian/plugins/obsidian-spaced-repetition-recall",
+    ".obsidian/plugins/obsidian-spaced-repetition",
+];
+const TRACKED_FILE_NAME: &str = "tracked_files.json";
+
+/// Host-side fallback counters written ONLY when the monthly review log is non-UTF-8 or
+/// unreadable (so normal UTF-8 reviews write zero bytes to `store.json`).
+const FLASHCARD_UNLOGGED_REVIEWED_PREFIX: &str = "shell/flashcards/reviewed_unlogged/";
+const FLASHCARD_UNLOGGED_GRADES_PREFIX: &str = "shell/flashcards/grades_unlogged/";
+
 const HABITS_FILE: StoreFile = StoreFile {
     rel: ".brulion/habits.json",
     limit: 4 * 1024 * 1024,
 };
 
-// ---- Flashcards (FSRS-6) ------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct StoredCardState {
-    stability: f64,
-    difficulty: f64,
-    interval_days: u32,
-    reps: u32,
-    due_date: String,
-    last_review_date: String,
-}
+// ---- Flashcards (delegated to fiszki.wasm) ------------------------------------------------------
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -106,46 +107,391 @@ struct StoredDayGrades {
 }
 
 #[derive(Debug, Clone)]
-struct ExtractedCard {
-    id: String,
-    deck: String,
-    decks: Vec<String>,
-    folder_deck: bool,
-    front: String,
-    back: String,
-    page_id: String,
-    note_state: Option<StoredCardState>,
-    occlusion: Option<FlashcardOcclusion>,
-    /// The index in the recall fork's `tracked_files.json` `items` of this card's side.
-    tracked_item: Option<usize>,
-    /// The state that item keeps.
-    tracked_state: Option<StoredCardState>,
+pub(crate) struct FlashcardUndoOutcome {
+    pub undone: bool,
+    pub steps_undone: usize,
 }
 
-/// What a pass over the notebook's cards found.
-struct Extraction {
-    cards: Vec<ExtractedCard>,
-    /// The pictures of deck notes masks can be drawn over.
-    images: Vec<FlashcardOcclusionImage>,
-    /// The recall fork's store, its path in the notebook and its text.
-    tracked: Option<(String, tracked::Store)>,
+#[derive(Debug, Clone)]
+pub(crate) struct FlashcardReviewOutcome {
+    pub result: FlashcardReviewResult,
+    pub unlocked_updates: Vec<(String, String)>,
 }
 
-/// The latest of the states the app keeps, the note's comment and the recall fork's store keep.
-fn effective_card_state(vault: &Vault, card: &ExtractedCard) -> Option<StoredCardState> {
-    let mut best = load_card_state(vault, &card.id);
-    for candidate in [&card.note_state, &card.tracked_state]
-        .into_iter()
-        .flatten()
-    {
-        if best
-            .as_ref()
-            .is_none_or(|b| candidate.last_review_date.as_str() > b.last_review_date.as_str())
-        {
-            best = Some(candidate.clone());
+struct FiszkiWasmCache {
+    engine: WasmiEngine,
+    modules: HashMap<(String, String), WasmiModule>,
+}
+
+fn fiszki_wasm_cache() -> &'static Mutex<FiszkiWasmCache> {
+    static CACHE: OnceLock<Mutex<FiszkiWasmCache>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        Mutex::new(FiszkiWasmCache {
+            engine: new_wasmi_engine(),
+            modules: HashMap::new(),
+        })
+    })
+}
+
+fn compile_fiszki_cached(
+    id: &str,
+    hash: &str,
+    bytes: &[u8],
+) -> Result<(WasmiEngine, WasmiModule), RpcError> {
+    let mut cache = fiszki_wasm_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let engine = cache.engine.clone();
+    let key = (id.to_owned(), hash.to_owned());
+    if let Some(module) = cache.modules.get(&key) {
+        return Ok((engine, module.clone()));
+    }
+    let module = compile_module(&engine, id, bytes)
+        .map_err(|e| RpcError::internal(format!("Failed to compile flashcards plugin: {e}")))?;
+    if cache.modules.len() >= FISZKI_MAX_CACHED_MODULES {
+        cache.modules.clear();
+    }
+    cache.modules.insert(key, module.clone());
+    Ok((engine, module))
+}
+
+#[derive(Debug)]
+struct FiszkiFixedClock {
+    now_ms: i64,
+    time_zone: TimeZone,
+}
+
+impl VaultClock for FiszkiFixedClock {
+    fn now_ms(&self) -> i64 {
+        self.now_ms
+    }
+
+    fn time_zone(&self) -> TimeZone {
+        self.time_zone.clone()
+    }
+}
+
+struct ResolvedFiszkiPlugin {
+    plugin: WasmPlugin,
+    hash: String,
+    is_override: bool,
+}
+
+fn builtin_fiszki_plugin(language: UiLanguage) -> Result<ResolvedFiszkiPlugin, RpcError> {
+    let mut plugin = builtin_wasm_plugin(FISZKI_PLUGIN_ID)
+        .ok_or_else(|| RpcError::internal("Built-in flashcards plugin (fiszki) is unavailable"))?;
+    let hash = builtin_module_hash(FISZKI_PLUGIN_ID, &plugin);
+    plugin.name = match language {
+        UiLanguage::Pl => "Fiszki",
+        UiLanguage::En => "Flashcards",
+        UiLanguage::De => "Lernkarten",
+    }
+    .to_owned();
+    if plugin.data.is_empty() {
+        plugin.data = builtin_extension(FISZKI_PLUGIN_ID).data;
+    }
+    Ok(ResolvedFiszkiPlugin {
+        plugin,
+        hash,
+        is_override: false,
+    })
+}
+
+/// Resolves active flashcards WASM plugins: any device-approved plugin note in `Plugins/` /
+/// `Wtyczki/` / `Erweiterungen/` with `overrides: fiszki` runs first; unapproved or tampered
+/// overrides are never executed. Built-in `fiszki.wasm` follows as fallback.
+fn fiszki_plugin_candidates(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    index: &VaultIndex,
+    language: UiLanguage,
+) -> Result<Vec<ResolvedFiszkiPlugin>, RpcError> {
+    let mut paths_found: Vec<String> = Vec::new();
+    for path in index.paths().iter() {
+        let rel = path.as_ref();
+        if !is_wasm_plugin_folder(rel) {
+            continue;
+        }
+        let Some(note) = index.note(rel) else {
+            continue;
+        };
+        let content_arc = index.content(rel);
+        let content = content_arc.as_deref().unwrap_or("");
+        if is_wasm_plugin_page(rel, note, content) {
+            paths_found.push(rel.to_owned());
         }
     }
-    best
+    paths_found.sort();
+
+    let mut out = Vec::new();
+    for rel in paths_found {
+        let ExtensionApproval::Approved(approved) =
+            verify_extension_approval(fs, vault_root, &rel, Some(index))
+        else {
+            continue;
+        };
+        let Ok((wp, bytes, hash)) = approved.into_verified_wasm() else {
+            continue;
+        };
+        if builtin_for(&wp.overrides) == FISZKI_PLUGIN_ID {
+            let mut plugin = WasmPlugin::new(format!("wasm:{rel}"), bytes)
+                .permissions(wp.permissions)
+                .named(if wp.title.trim().is_empty() {
+                    paths::page_title(&rel).to_owned()
+                } else {
+                    wp.title
+                });
+            if plugin.data.is_empty() {
+                plugin.data = builtin_extension(FISZKI_PLUGIN_ID).data;
+            }
+            out.push(ResolvedFiszkiPlugin {
+                plugin,
+                hash,
+                is_override: true,
+            });
+        }
+    }
+    out.push(builtin_fiszki_plugin(language)?);
+    Ok(out)
+}
+
+struct FiszkiCallOutput {
+    value: JsonValue,
+    dry_writes: Vec<DryWrite>,
+}
+
+fn time_zone_from_offset_ms(offset_ms: i64) -> TimeZone {
+    let secs = (offset_ms / 1000).clamp(-64_800, 64_800) as i32;
+    Offset::from_seconds(secs)
+        .map(TimeZone::fixed)
+        .unwrap_or(TimeZone::UTC)
+}
+
+fn format_local_stamp(dt: DateTime) -> String {
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        dt.year(),
+        dt.month(),
+        dt.day(),
+        dt.hour(),
+        dt.minute()
+    )
+}
+
+fn monthly_log_path(now_local: DateTime, language: UiLanguage) -> String {
+    let month = format!("{:04}-{:02}", now_local.year(), now_local.month());
+    match language {
+        UiLanguage::Pl => format!("Fiszki/Powtórki {month}.md"),
+        UiLanguage::En | UiLanguage::De => format!("Flashcards/Reviews {month}.md"),
+    }
+}
+
+fn strip_deck_prefix(deck: &str) -> &str {
+    deck.strip_prefix("tag:")
+        .or_else(|| deck.strip_prefix("folder:"))
+        .or_else(|| deck.strip_prefix("page:"))
+        .unwrap_or(deck)
+}
+
+fn effective_deck_tags(fc: &brulion_vault::config::FlashcardsConfig) -> Vec<String> {
+    let mut tags: Vec<String> = fc
+        .tags
+        .iter()
+        .map(|t| t.trim().trim_start_matches('#').to_lowercase())
+        .filter(|t| !t.is_empty())
+        .collect();
+    if tags.is_empty() {
+        tags.push("flashcards".to_string());
+        tags.push("fiszki".to_string());
+    }
+    tags
+}
+
+fn primary_display_deck(decks: &[String], folder_deck: bool, deck_tags: &[String]) -> String {
+    let Some(first) = decks.first() else {
+        return "Ogólne".to_string();
+    };
+    if folder_deck {
+        return first.clone();
+    }
+    for root in deck_tags {
+        if first.len() > root.len() + 1
+            && first.starts_with(root.as_str())
+            && first.as_bytes()[root.len()] == b'/'
+        {
+            return first[root.len() + 1..].to_string();
+        }
+    }
+    first.clone()
+}
+
+/// Builds an in-memory `MemFs` overlay mirroring the vault's plain Markdown notes and config,
+/// optionally omitting `skip_rel` (for unreadable/non-UTF-8 review logs) and materializing
+/// unlocked `.mdenc` notes at their plain `.md` shadow paths (so plaintext never touches disk).
+fn build_fiszki_overlay_fs(
+    vault: &mut Vault,
+    skip_rel: Option<&str>,
+    unlocked_mdenc: &[(&str, &str)],
+) -> Result<(MemFs, String, String, HashMap<String, String>), RpcError> {
+    let mem = MemFs::new();
+    let root = "/vault";
+    let state = "/state";
+    if !mem.mkdir_p(root) || !mem.mkdir_p(state) {
+        return Err(RpcError::io("Failed to initialize in-memory vault overlay"));
+    }
+    let src_fs = vault.fs();
+    let src_root = vault.root_path().to_owned();
+    let cfg_abs = format!("{}/.brulion/config.json", src_root.trim_end_matches('/'));
+    if let Ok(Some(cfg_bytes)) = src_fs.read(&cfg_abs, 4 * 1024 * 1024) {
+        let _ = mem.write_file(&format!("{root}/.brulion/config.json"), &cfg_bytes, None);
+    }
+    for stat in vault.markdown_files() {
+        if is_encrypted_note_path(&stat.path) {
+            continue;
+        }
+        if skip_rel.is_some_and(|s| s == stat.path) {
+            continue;
+        }
+        let abs = format!("{}/{}", src_root.trim_end_matches('/'), stat.path);
+        if let Ok(Some(bytes)) = src_fs.read(&abs, MAX_DOT_FILE_BYTES) {
+            let _ = mem.write_file(&format!("{root}/{}", stat.path), &bytes, None);
+        }
+    }
+    let mut shadow_to_enc = HashMap::new();
+    for &(enc_path, plaintext) in unlocked_mdenc {
+        let shadow = enc_path
+            .strip_suffix("enc")
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("{enc_path}.md"));
+        let _ = mem.write_file(&format!("{root}/{shadow}"), plaintext.as_bytes(), None);
+        shadow_to_enc.insert(shadow, enc_path.to_owned());
+    }
+    Ok((mem, root.to_owned(), state.to_owned(), shadow_to_enc))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_fiszki_plugin(
+    fs: Arc<dyn VaultFs>,
+    vault_root: &str,
+    state_dir: &str,
+    candidates: &[ResolvedFiszkiPlugin],
+    command: &str,
+    args: VariantMap,
+    now_local: DateTime,
+    now_utc_ms: i64,
+    time_zone: TimeZone,
+    language: UiLanguage,
+) -> Result<FiszkiCallOutput, RpcError> {
+    let code = lang_code(language);
+    let mut ctx = VariantMap::new();
+    ctx.insert("page".into(), vtext(""));
+    ctx.insert("selection".into(), vtext(""));
+    ctx.insert("args".into(), Variant::Map(args));
+
+    let mut last_err = None;
+    for candidate in candidates {
+        let (wasmi_engine, module) = compile_fiszki_cached(
+            &candidate.plugin.id,
+            &candidate.hash,
+            &candidate.plugin.bytes,
+        )?;
+        let mut host_vault = Vault::new(
+            vault_root,
+            state_dir,
+            Arc::clone(&fs),
+            Arc::new(FiszkiFixedClock {
+                now_ms: now_utc_ms,
+                time_zone: time_zone.clone(),
+            }),
+        );
+        host_vault
+            .open()
+            .map_err(|e| RpcError::io(format!("Failed to open notebook for flashcards: {e}")))?;
+        let mut host_index = build_index(&mut host_vault);
+        host_index.set_time_zone(time_zone.clone());
+        let host = Rc::new(RefCell::new(NotebookHost::new(
+            Rc::new(RefCell::new(host_vault)),
+            Rc::new(RefCell::new(host_index)),
+            HostOptions {
+                now: Some(Rc::new(move || now_local)),
+                language: code.to_owned(),
+                ui_language: code.to_owned(),
+                dry_run: true,
+                update_index: true,
+                ..HostOptions::default()
+            },
+        )));
+
+        let engine = WasmEngine::new();
+        engine
+            .start_with_engine(
+                wasmi_engine,
+                Rc::clone(&host) as Rc<RefCell<dyn Host>>,
+                WasmLimits::default(),
+            )
+            .map_err(|e| RpcError::internal(format!("Failed to start flashcards WASM: {e}")))?;
+        let loaded = engine.load_compiled(&candidate.plugin, module);
+        if !loaded.ok() {
+            let err = loaded.error;
+            if candidate.is_override {
+                log::warn!(
+                    "fiszki override '{}' failed to load: {err}",
+                    candidate.plugin.id
+                );
+                last_err = Some(err);
+                continue;
+            }
+            return Err(RpcError::internal(format!(
+                "Failed to load flashcards plugin: {err}"
+            )));
+        }
+        if candidate.is_override && !engine.commands().iter().any(|c| c.name == command) {
+            continue;
+        }
+        let res = engine.run_command(&candidate.plugin.id, command, &ctx);
+        if !res.ok() {
+            let err = if res.error.is_empty() {
+                format!(
+                    "Flashcards plugin command '{command}' failed ({})",
+                    res.status.name()
+                )
+            } else {
+                res.error
+            };
+            return Err(RpcError::internal(err));
+        }
+        let dry_writes = host.borrow().dry_writes().to_vec();
+        return Ok(FiszkiCallOutput {
+            value: variant_to_json(&res.value),
+            dry_writes,
+        });
+    }
+
+    Err(RpcError::internal(last_err.unwrap_or_else(|| {
+        format!("No flashcards plugin could handle '{command}'")
+    })))
+}
+
+fn build_fiszki_args(
+    vault: &Vault,
+    now_local: DateTime,
+    language: UiLanguage,
+    tracked_text: Option<&str>,
+) -> VariantMap {
+    let mut args = flashcards_settings(&vault.config().flashcards);
+    let dto = get_flashcards_settings(vault);
+    args.insert("newPerDay".into(), Variant::Int(i64::from(dto.new_per_day)));
+    args.insert(
+        "retention".into(),
+        Variant::Int(i64::from(dto.desired_retention)),
+    );
+    args.insert("at".into(), vtext(format_local_stamp(now_local)));
+    args.insert("language".into(), vtext(lang_code(language)));
+    if let Some(text) = tracked_text {
+        args.insert("trackedFiles".into(), vtext(text));
+    }
+    args
 }
 
 /// The local wall clock's offset from UTC in ms (rounded to the minute), from the clock's two
@@ -161,218 +507,636 @@ pub fn utc_offset_ms(now_local: DateTime, now_utc_ms: i64) -> i64 {
     (diff as f64 / 60_000.0).round() as i64 * 60_000
 }
 
-/// The local day of UTC ms.
-fn local_date_of_ms(ms: i64, utc_offset_ms: i64) -> Option<Date> {
-    let day = (ms + utc_offset_ms).div_euclid(86_400_000);
-    add_days(parse_iso_date("1970-01-01")?, day)
+fn load_unlogged_reviewed(vault: &Vault, date_iso: &str) -> usize {
+    let key = format!("{FLASHCARD_UNLOGGED_REVIEWED_PREFIX}{date_iso}");
+    usize::try_from(vault.store_ref().get(&key).to_integer()).unwrap_or(0)
 }
 
-/// A state of the recall fork's store as the app keeps states.
-fn stored_state_of_tracked(
-    item: &tracked::ItemState,
-    weights: &Weights,
-    utc_offset_ms: i64,
-) -> Option<StoredCardState> {
-    let (stability, difficulty) = match (item.stability, item.difficulty) {
-        (Some(s), Some(d)) => (s, d),
-        _ => memory_from_sm2(
-            weights,
-            item.ease.unwrap_or(250.0) / 100.0,
-            f64::from(item.interval_days.max(1)),
-        ),
+fn save_unlogged_reviewed(vault: &mut Vault, date_iso: &str, count: usize) {
+    let key = format!("{FLASHCARD_UNLOGGED_REVIEWED_PREFIX}{date_iso}");
+    if count == 0 {
+        vault.store().remove(&key);
+    } else {
+        vault.store().set(
+            &key,
+            QtJsonValue::Integer(i64::try_from(count).unwrap_or(i64::MAX)),
+        );
+    }
+}
+
+fn load_unlogged_grades(vault: &Vault, date_iso: &str) -> StoredDayGrades {
+    let key = format!("{FLASHCARD_UNLOGGED_GRADES_PREFIX}{date_iso}");
+    vault
+        .store_ref()
+        .get(&key)
+        .as_str()
+        .and_then(|json| serde_json::from_str::<StoredDayGrades>(json).ok())
+        .unwrap_or_default()
+}
+
+fn save_unlogged_grades(vault: &mut Vault, date_iso: &str, grades: &StoredDayGrades) {
+    let key = format!("{FLASHCARD_UNLOGGED_GRADES_PREFIX}{date_iso}");
+    if grades.again + grades.hard + grades.good + grades.easy == 0 {
+        vault.store().remove(&key);
+    } else if let Ok(json) = serde_json::to_string(grades) {
+        vault
+            .store()
+            .set(&key, QtJsonValue::String(JsonString::new(json)));
+    }
+}
+
+fn record_unlogged_review(vault: &mut Vault, date_iso: &str, rating: u8) {
+    let count = load_unlogged_reviewed(vault, date_iso).saturating_add(1);
+    save_unlogged_reviewed(vault, date_iso, count);
+    let mut grades = load_unlogged_grades(vault, date_iso);
+    match rating {
+        1 => grades.again = grades.again.saturating_add(1),
+        2 => grades.hard = grades.hard.saturating_add(1),
+        3 => grades.good = grades.good.saturating_add(1),
+        _ => grades.easy = grades.easy.saturating_add(1),
+    }
+    save_unlogged_grades(vault, date_iso, &grades);
+}
+
+fn undo_unlogged_review(vault: &mut Vault, date_iso: &str, rating: u8) {
+    let count = load_unlogged_reviewed(vault, date_iso).saturating_sub(1);
+    save_unlogged_reviewed(vault, date_iso, count);
+    let mut grades = load_unlogged_grades(vault, date_iso);
+    match rating {
+        1 => grades.again = grades.again.saturating_sub(1),
+        2 => grades.hard = grades.hard.saturating_sub(1),
+        3 => grades.good = grades.good.saturating_sub(1),
+        _ => grades.easy = grades.easy.saturating_sub(1),
+    }
+    save_unlogged_grades(vault, date_iso, &grades);
+}
+
+fn read_dot_file(vault: &Vault, rel: &str) -> Option<String> {
+    let abs = vault.absolute_path(rel);
+    let bytes = vault.fs().read(&abs, MAX_DOT_FILE_BYTES).ok().flatten()?;
+    String::from_utf8(bytes).ok()
+}
+
+fn is_safe_tracked_path(rel: &str) -> bool {
+    !rel.is_empty()
+        && !rel.contains('\0')
+        && !rel.starts_with('/')
+        && !rel.starts_with('\\')
+        && !rel.split(['/', '\\']).any(|s| s == "..")
+        && !is_encrypted_note_path(rel)
+}
+
+fn tracked_store_path_of(plugin_dir: &str, data_json: Option<&str>) -> String {
+    let default = format!("{plugin_dir}/{TRACKED_FILE_NAME}");
+    let Some(raw) = data_json else {
+        return default;
     };
-    let due = local_date_of_ms(item.due_ms, utc_offset_ms)?;
-    let last = local_date_of_ms(item.last_ms, utc_offset_ms).unwrap_or(due);
-    Some(StoredCardState {
-        stability,
-        difficulty,
-        interval_days: item.interval_days.max(1),
-        reps: item.reps.max(1),
-        due_date: iso_date(due),
-        last_review_date: iso_date(last),
+    let clean = raw.strip_prefix('\u{FEFF}').unwrap_or(raw);
+    let Ok(root) = serde_json::from_str::<JsonValue>(clean) else {
+        return default;
+    };
+    let settings = root.get("settings").unwrap_or(&root);
+    let location = settings
+        .get("dataLocation")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("");
+    match location {
+        "In Vault Folder" => TRACKED_FILE_NAME.to_string(),
+        "In the folder specified below" => {
+            let custom = settings
+                .get("customFolder")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("")
+                .trim()
+                .trim_matches('/');
+            if custom.is_empty() || !is_safe_tracked_path(custom) {
+                default
+            } else if custom.to_ascii_lowercase().ends_with(".json") {
+                custom.to_string()
+            } else {
+                format!("{custom}/{TRACKED_FILE_NAME}")
+            }
+        }
+        _ => default,
+    }
+}
+
+fn is_valid_tracked_json(text: &str) -> bool {
+    let clean = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+    let Ok(root) = serde_json::from_str::<JsonValue>(clean) else {
+        return false;
+    };
+    let Some(obj) = root.as_object() else {
+        return false;
+    };
+    obj.get("items").is_some_and(JsonValue::is_array)
+        && obj.get("trackedFiles").is_some_and(JsonValue::is_array)
+}
+
+/// Locates the recall fork's `tracked_files.json` of the notebook, returning `(rel_path, raw_text)`
+/// only when it parses as a JSON object with `items` and `trackedFiles` arrays.
+fn locate_tracked_files(vault: &Vault) -> Option<(String, String)> {
+    let mut candidates: Vec<String> = Vec::new();
+    for dir in TRACKED_PLUGIN_DIRS {
+        let data = read_dot_file(vault, &format!("{dir}/data.json"));
+        let path = tracked_store_path_of(dir, data.as_deref());
+        if !candidates.contains(&path) {
+            candidates.push(path);
+        }
+    }
+    let root = TRACKED_FILE_NAME.to_string();
+    if !candidates.contains(&root) {
+        candidates.push(root);
+    }
+    candidates.into_iter().find_map(|path| {
+        if !is_safe_tracked_path(&path) {
+            return None;
+        }
+        let text = read_dot_file(vault, &path)?;
+        if !is_valid_tracked_json(&text) {
+            return None;
+        }
+        Some((path, text))
     })
 }
 
-fn compare_deck_ids(a: &str, b: &str) -> std::cmp::Ordering {
-    let mut a_parts = a.split('/');
-    let mut b_parts = b.split('/');
-    loop {
-        match (a_parts.next(), b_parts.next()) {
-            (Some(ap), Some(bp)) => {
-                let ord = fold_key(ap).cmp(&fold_key(bp)).then_with(|| ap.cmp(bp));
-                if ord != std::cmp::Ordering::Equal {
-                    return ord;
-                }
-            }
-            (None, Some(_)) => return std::cmp::Ordering::Less,
-            (Some(_), None) => return std::cmp::Ordering::Greater,
-            (None, None) => return std::cmp::Ordering::Equal,
-        }
+/// Writes a file of the notebook the vault does not track (`.obsidian/…`) through a temporary
+/// file and a replace, so a crash never leaves it half written.
+fn write_dot_file(vault: &Vault, rel: &str, text: &str) -> bool {
+    if !is_safe_tracked_path(rel) {
+        return false;
     }
-}
-
-fn compute_interval_previews(
-    weights: &brulion_fsrsfit::Weights,
-    prev: Option<&StoredCardState>,
-    today: Date,
-) -> Vec<u32> {
-    let (before_mem, elapsed_days) = match prev {
-        Some(st) if st.reps > 0 && st.stability > 0.0 => {
-            let last_date = parse_iso_date(&st.last_review_date).unwrap_or(today);
-            let days = days_to(last_date, today).max(0) as f64;
-            (
-                Some(Memory {
-                    stability: st.stability,
-                    difficulty: st.difficulty,
-                }),
-                days,
-            )
-        }
-        _ => (None, 0.0),
+    let fs = vault.fs();
+    let abs = vault.absolute_path(rel);
+    let tmp = format!("{abs}.brulion-tmp");
+    let Ok(mut w) = fs.create_truncate(&tmp) else {
+        return false;
     };
-
-    (1..=4_i32)
-        .map(|rating| {
-            let next_mem = fsrs_next(weights, before_mem.as_ref(), rating, elapsed_days);
-            let raw_days = next_mem.stability.ceil().clamp(1.0, 36_500.0) as u32;
-            match rating {
-                1 => 1,
-                2 => raw_days.max(2),
-                3 => raw_days.max(3),
-                _ => raw_days.max(6),
-            }
-        })
-        .collect()
-}
-
-fn card_state_label(prev: Option<&StoredCardState>) -> &'static str {
-    match prev {
-        None => "new",
-        Some(st) if st.reps == 0 => "new",
-        Some(st) if st.interval_days <= 1 => "learning",
-        Some(_) => "review",
+    if w.write_all(text.as_bytes()).is_err() || w.sync().is_err() {
+        drop(w);
+        fs.remove_file(&tmp);
+        return false;
+    }
+    drop(w);
+    match fs.replace(&tmp, &abs) {
+        brulion_vault::Replaced::Done => true,
+        _ => {
+            fs.remove_file(&tmp);
+            false
+        }
     }
 }
 
-/// Build the `flashcards.due` snapshot by extracting real flashcards from Markdown notes in
-/// `vault` (honoring `vault.config().flashcards`) and filtering by each card's FSRS-6 due date.
+fn parse_occlusion_mask_json(v: &JsonValue) -> Option<FlashcardOcclusionMask> {
+    let obj = v.as_object()?;
+    let n = |k: &str| {
+        let x = obj.get(k)?.as_f64()?;
+        if !x.is_finite() || x < 0.0 || x > (u32::MAX as f64) {
+            return None;
+        }
+        Some(x.round() as u32)
+    };
+    let s = |k: &str| {
+        obj.get(k)
+            .and_then(JsonValue::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    Some(FlashcardOcclusionMask {
+        group: n("group")?,
+        x: n("x")?,
+        y: n("y")?,
+        width: n("width")?,
+        height: n("height")?,
+        label: s("label"),
+        hint: s("hint"),
+    })
+}
+
+fn parse_occlusion_json(v: &JsonValue) -> Option<FlashcardOcclusion> {
+    let obj = v.as_object()?;
+    let image = obj.get("image")?.as_str()?.to_owned();
+    let image_line = obj.get("imageLine")?.as_u64()? as usize;
+    let group = obj.get("group")?.as_u64()? as u32;
+    let caption = obj
+        .get("caption")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let masks = obj
+        .get("masks")
+        .and_then(JsonValue::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(parse_occlusion_mask_json)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    Some(FlashcardOcclusion {
+        image,
+        image_line,
+        group,
+        masks,
+        caption,
+    })
+}
+
+fn map_plugin_due_result(
+    raw: &JsonValue,
+    fc: &brulion_vault::config::FlashcardsConfig,
+    unlogged_today: usize,
+) -> FlashcardsDueResult {
+    let deck_tags = effective_deck_tags(fc);
+    let cards: Vec<FlashcardItem> = raw
+        .get("cards")
+        .and_then(JsonValue::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|c| {
+                    let obj = c.as_object()?;
+                    let id = obj.get("id")?.as_str()?.to_owned();
+                    let path = obj.get("path")?.as_str()?.to_owned();
+                    let occlusion = obj.get("occlusion").and_then(parse_occlusion_json);
+                    let front = if let Some(ref occ) = occlusion {
+                        if occ.caption.is_empty() {
+                            format!("![[{}]]", occ.image)
+                        } else {
+                            format!("{}\n\n![[{}]]", occ.caption, occ.image)
+                        }
+                    } else {
+                        obj.get("question")
+                            .and_then(JsonValue::as_str)
+                            .unwrap_or("")
+                            .to_owned()
+                    };
+                    let back = obj
+                        .get("answer")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    let decks: Vec<String> = obj
+                        .get("decks")
+                        .and_then(JsonValue::as_array)
+                        .map(|ds| {
+                            ds.iter()
+                                .filter_map(JsonValue::as_str)
+                                .map(str::to_owned)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let folder_deck = fc.folders_as_decks
+                        && decks.first().is_some_and(|d| {
+                            !deck_tags.iter().any(|root| {
+                                let low = d.to_lowercase();
+                                low == *root
+                                    || (low.len() > root.len()
+                                        && low.starts_with(root.as_str())
+                                        && low.as_bytes()[root.len()] == b'/')
+                            })
+                        });
+                    let deck = primary_display_deck(&decks, folder_deck, &deck_tags);
+                    let mem = obj.get("memory").and_then(JsonValue::as_object);
+                    let interval_days = mem
+                        .and_then(|m| m.get("interval"))
+                        .and_then(JsonValue::as_u64)
+                        .unwrap_or(0) as u32;
+                    let reps = mem
+                        .and_then(|m| m.get("reps"))
+                        .and_then(JsonValue::as_u64)
+                        .unwrap_or(0) as u32;
+                    let state = mem
+                        .and_then(|m| m.get("state"))
+                        .and_then(JsonValue::as_str)
+                        .map(str::to_owned);
+                    let interval_previews: Vec<u32> = obj
+                        .get("intervalPreviews")
+                        .and_then(JsonValue::as_array)
+                        .map(|ps| {
+                            ps.iter()
+                                .filter_map(JsonValue::as_u64)
+                                .map(|d| d as u32)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    Some(FlashcardItem {
+                        id,
+                        deck,
+                        decks,
+                        front,
+                        back,
+                        page_id: path,
+                        interval_days,
+                        reps,
+                        interval_previews,
+                        state,
+                        occlusion,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let decks: Vec<FlashcardDeckSummary> = raw
+        .get("decks")
+        .and_then(JsonValue::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|d| {
+                    let obj = d.as_object()?;
+                    let raw_id = obj.get("deck")?.as_str()?;
+                    let id = strip_deck_prefix(raw_id).to_owned();
+                    let name = obj
+                        .get("title")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or(&id)
+                        .to_owned();
+                    let depth = obj.get("depth").and_then(JsonValue::as_u64).unwrap_or(0) as usize;
+                    let due_count =
+                        obj.get("due").and_then(JsonValue::as_u64).unwrap_or(0) as usize;
+                    let new_count =
+                        obj.get("new").and_then(JsonValue::as_u64).unwrap_or(0) as usize;
+                    let total_count =
+                        obj.get("total").and_then(JsonValue::as_u64).unwrap_or(0) as usize;
+                    Some(FlashcardDeckSummary {
+                        id,
+                        name,
+                        depth,
+                        total_count,
+                        due_count,
+                        new_count,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let occlusion_images: Vec<FlashcardOcclusionImage> = raw
+        .get("occlusionImages")
+        .and_then(JsonValue::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|img| {
+                    let obj = img.as_object()?;
+                    let page_id = obj.get("path")?.as_str()?.to_owned();
+                    let image = obj.get("image")?.as_str()?.to_owned();
+                    let image_line = obj.get("imageLine")?.as_u64()? as usize;
+                    let masks = obj
+                        .get("masks")
+                        .and_then(JsonValue::as_array)
+                        .map(|ms| {
+                            ms.iter()
+                                .filter_map(parse_occlusion_mask_json)
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default();
+                    Some(FlashcardOcclusionImage {
+                        page_id,
+                        image,
+                        image_line,
+                        masks,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let due_count = raw
+        .get("dueCount")
+        .and_then(JsonValue::as_u64)
+        .map(|n| n as usize)
+        .unwrap_or(cards.len());
+    let reviewed_today = raw
+        .get("reviewedToday")
+        .and_then(JsonValue::as_u64)
+        .unwrap_or(0) as usize
+        + unlogged_today;
+
+    FlashcardsDueResult {
+        due_count,
+        reviewed_today,
+        cards,
+        decks,
+        occlusion_images,
+    }
+}
+
+/// Build the `flashcards.due` snapshot by delegating to `fiszki.wasm` (or an approved
+/// `overrides: fiszki` vault plugin note), honoring `newPerDay` and `desiredRetention`.
+#[allow(dead_code)]
 pub fn build_flashcards_due(
     vault: &mut Vault,
     index: &VaultIndex,
     today: Date,
     utc_offset_ms: i64,
 ) -> FlashcardsDueResult {
+    build_flashcards_due_at(
+        vault,
+        index,
+        today.at(12, 0, 0, 0),
+        utc_offset_ms,
+        UiLanguage::En,
+        &[],
+    )
+}
+
+/// Exact-clock variant of [`build_flashcards_due`] used by `AppShell` so learning-step due
+/// cutoffs, UI language, and unlocked `.mdenc` overlays match `flashcards.review`.
+pub(crate) fn build_flashcards_due_at(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    now_local: DateTime,
+    utc_offset_ms: i64,
+    language: UiLanguage,
+    unlocked_mdenc: &[(&str, &str)],
+) -> FlashcardsDueResult {
+    let today = now_local.date();
     let today_iso = iso_date(today);
-    let weights = notebook_weights(&vault.config().flashcards);
-    let Extraction {
-        cards: extracted,
-        images: occlusion_images,
-        ..
-    } = extract_vault_flashcards(vault, index, &weights, utc_offset_ms);
-
-    let mut due_review_cards: Vec<(String, FlashcardItem)> = Vec::new();
-    let mut new_cards: Vec<FlashcardItem> = Vec::new();
-    let mut deck_map: HashMap<String, FlashcardDeckSummary> = HashMap::new();
-
-    for card in extracted {
-        let state = effective_card_state(vault, &card);
-        let is_new = state.as_ref().is_none_or(|st| st.reps == 0);
-        let is_due_review = !is_new
-            && state
-                .as_ref()
-                .is_some_and(|st| st.due_date.as_str() <= today_iso.as_str());
-
-        let mut seen_deck_ids: HashSet<String> = HashSet::new();
-        for full_deck in &card.decks {
-            let mut prefix = String::with_capacity(full_deck.len());
-            for (depth, part) in full_deck.split('/').enumerate() {
-                if part.is_empty() {
-                    continue;
-                }
-                if !prefix.is_empty() {
-                    prefix.push('/');
-                }
-                prefix.push_str(part);
-                if !seen_deck_ids.insert(prefix.clone()) {
-                    continue;
-                }
-                let entry =
-                    deck_map
-                        .entry(prefix.clone())
-                        .or_insert_with(|| FlashcardDeckSummary {
-                            id: prefix.clone(),
-                            name: if depth == 0 && !card.folder_deck {
-                                format!("#{part}")
-                            } else {
-                                part.to_string()
-                            },
-                            depth,
-                            total_count: 0,
-                            due_count: 0,
-                            new_count: 0,
-                        });
-                entry.total_count += 1;
-                if is_new {
-                    entry.new_count += 1;
-                } else if is_due_review {
-                    entry.due_count += 1;
-                }
+    let now_utc_ms = parse_iso_date("1970-01-01").map_or(0, |epoch| days_to(epoch, today))
+        * 86_400_000
+        + ((i64::from(now_local.hour()) * 60 + i64::from(now_local.minute())) * 60
+            + i64::from(now_local.second()))
+            * 1000
+        - utc_offset_ms;
+    let tz = time_zone_from_offset_ms(utc_offset_ms);
+    let tracked = locate_tracked_files(vault);
+    let mut args = build_fiszki_args(
+        vault,
+        now_local,
+        language,
+        tracked.as_ref().map(|(_, text)| text.as_str()),
+    );
+    args.insert("uncapped".into(), Variant::Bool(false));
+    let candidates =
+        match fiszki_plugin_candidates(vault.fs().as_ref(), vault.root_path(), index, language) {
+            Ok(c) => c,
+            Err(err) => {
+                log::warn!("flashcards.due plugin resolution failed: {err:?}");
+                return FlashcardsDueResult {
+                    due_count: 0,
+                    reviewed_today: load_unlogged_reviewed(vault, &today_iso),
+                    cards: Vec::new(),
+                    decks: Vec::new(),
+                    occlusion_images: Vec::new(),
+                };
+            }
+        };
+    let (run_fs, run_root, run_state) = if !unlocked_mdenc.is_empty() {
+        match build_fiszki_overlay_fs(vault, None, unlocked_mdenc) {
+            Ok((mem, root, state, _)) => (Arc::new(mem) as Arc<dyn VaultFs>, root, state),
+            Err(err) => {
+                log::warn!("flashcards.due overlay failed: {err:?}");
+                return FlashcardsDueResult {
+                    due_count: 0,
+                    reviewed_today: load_unlogged_reviewed(vault, &today_iso),
+                    cards: Vec::new(),
+                    decks: Vec::new(),
+                    occlusion_images: Vec::new(),
+                };
             }
         }
-
-        if is_new || is_due_review {
-            let previews = compute_interval_previews(&weights, state.as_ref(), today);
-            let state_name = card_state_label(state.as_ref()).to_string();
-            let due_key = state
-                .as_ref()
-                .map(|st| st.due_date.clone())
-                .unwrap_or_default();
-            let (interval_days, reps) = state.map_or((0, 0), |st| (st.interval_days, st.reps));
-            let item = FlashcardItem {
-                id: card.id,
-                deck: card.deck,
-                decks: card.decks,
-                front: card.front,
-                back: card.back,
-                page_id: card.page_id,
-                interval_days,
-                reps,
-                interval_previews: previews,
-                state: Some(state_name),
-                occlusion: card.occlusion,
+    } else {
+        (
+            vault.fs(),
+            vault.root_path().to_owned(),
+            vault.device_state_path().to_owned(),
+        )
+    };
+    let output = match run_fiszki_plugin(
+        run_fs,
+        &run_root,
+        &run_state,
+        &candidates,
+        "due",
+        args,
+        now_local,
+        now_utc_ms,
+        tz,
+        language,
+    ) {
+        Ok(o) => o,
+        Err(err) => {
+            log::warn!("flashcards.due plugin call failed: {err:?}");
+            return FlashcardsDueResult {
+                due_count: 0,
+                reviewed_today: load_unlogged_reviewed(vault, &today_iso),
+                cards: Vec::new(),
+                decks: Vec::new(),
+                occlusion_images: Vec::new(),
             };
-            if is_due_review {
-                due_review_cards.push((due_key, item));
-            } else {
-                new_cards.push(item);
-            }
         }
+    };
+    if let Some(err) = output.value.get("error").and_then(JsonValue::as_str) {
+        log::warn!(
+            "flashcards.due plugin returned error '{err}': {}",
+            output.value
+        );
+        return FlashcardsDueResult {
+            due_count: 0,
+            reviewed_today: load_unlogged_reviewed(vault, &today_iso),
+            cards: Vec::new(),
+            decks: Vec::new(),
+            occlusion_images: Vec::new(),
+        };
     }
+    let unlogged = load_unlogged_reviewed(vault, &today_iso);
+    map_plugin_due_result(&output.value, &vault.config().flashcards, unlogged)
+}
 
-    due_review_cards.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut due_cards: Vec<FlashcardItem> =
-        Vec::with_capacity(due_review_cards.len() + new_cards.len());
-    due_cards.extend(due_review_cards.into_iter().map(|(_, item)| item));
-    due_cards.extend(new_cards);
-
-    let mut decks: Vec<FlashcardDeckSummary> = deck_map.into_values().collect();
-    decks.sort_by(|a, b| compare_deck_ids(&a.id, &b.id));
-
-    let reviewed_today = load_reviewed_today(vault, &today_iso);
-    FlashcardsDueResult {
-        due_count: due_cards.len(),
-        reviewed_today,
-        cards: due_cards,
-        decks,
-        occlusion_images,
+fn map_fiszki_error(value: &JsonValue) -> RpcError {
+    let code = value
+        .get("error")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("internal");
+    let message = value
+        .get("message")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("Flashcards command failed")
+        .to_owned();
+    match code {
+        "bad_argument" => RpcError::invalid_params(message),
+        "card_not_found" | "note_not_found" | "page_not_found" => RpcError::not_found(message),
+        "encrypted" => RpcError::invalid_params(message),
+        "read_only" | "write_failed" | "stale" => RpcError::io(message),
+        _ => RpcError::internal(message),
     }
 }
 
-/// Record a flashcard review (`flashcards.review`) using real FSRS-6 scheduling via
-/// `brulion_fsrsfit::next`, persist updated card state + daily grade counters into `vault.store()`,
-/// and append a canonical review-log line to `Flashcards/Reviews YYYY-MM.md` (or
-/// `Fiszki/Powtórki YYYY-MM.md` in Polish) so `flashcards.fitFsrs` and `brulion-cli card fit`
-/// can train personalized FSRS-6 parameters.
+struct AppliedWrites {
+    log_skipped: bool,
+    unlocked_updates: Vec<(String, String)>,
+}
+
+fn apply_fiszki_dry_writes(
+    vault: &mut Vault,
+    writes: &[DryWrite],
+    shadow_to_enc: &HashMap<String, String>,
+    language: UiLanguage,
+) -> Result<AppliedWrites, RpcError> {
+    let mut log_skipped = false;
+    let mut unlocked_updates = Vec::new();
+    for w in writes {
+        if let Some(enc_path) = shadow_to_enc.get(&w.path) {
+            unlocked_updates.push((enc_path.clone(), w.after.clone()));
+            continue;
+        }
+        if is_encrypted_note_path(&w.path) {
+            let title = note_display_title(&w.path);
+            return Err(note_locked_error(&title, language));
+        }
+        if !is_log_path(&w.path)
+            && (vault.exists(&format!("{}.enc", w.path)) || vault.exists(&format!("{}enc", w.path)))
+        {
+            let title = note_display_title(&w.path);
+            return Err(note_locked_error(&title, language));
+        }
+        if is_log_path(&w.path) {
+            if read_utf8_for_edit(vault, &w.path).is_err() {
+                log_skipped = true;
+                continue;
+            }
+        } else if w.existed && read_utf8_for_edit(vault, &w.path).is_err() {
+            return Err(RpcError::invalid_params(format!(
+                "The note {} cannot be safely edited (unreadable or not valid UTF-8)",
+                w.path
+            )));
+        }
+
+        if w.existed {
+            match vault.replace_text_if_unchanged(&w.path, &w.after, &w.before, ChangeSource::User)
+            {
+                WriteOutcome::Written => {}
+                WriteOutcome::Changed => {
+                    return Err(RpcError::io(format!(
+                        "The note changed while reviewing: {}",
+                        w.path
+                    )));
+                }
+                WriteOutcome::Failed => {
+                    return Err(RpcError::io(format!(
+                        "Cannot write the note {}: {}",
+                        w.path,
+                        vault.error_string()
+                    )));
+                }
+            }
+        } else if !vault.write_text(&w.path, &w.after, ChangeSource::User) {
+            return Err(RpcError::io(format!(
+                "Cannot write the note {}: {}",
+                w.path,
+                vault.error_string()
+            )));
+        }
+    }
+    Ok(AppliedWrites {
+        log_skipped,
+        unlocked_updates,
+    })
+}
+
+/// Record a flashcard review (`flashcards.review`) by delegating to `fiszki.wasm` (`grade`).
+/// Writes inline `<!--SR:!fsrs,...-->` / Logseq `card-*` properties, monthly review log, and
+/// `tracked_files.json` byte-for-byte identically to `brulion-cli card review`.
+#[cfg(test)]
 pub fn review_flashcard(
     vault: &mut Vault,
     index: &VaultIndex,
@@ -381,229 +1145,538 @@ pub fn review_flashcard(
     now_utc_ms: i64,
     language: UiLanguage,
 ) -> Result<FlashcardReviewResult, RpcError> {
+    let outcome =
+        review_flashcard_with_undo(vault, index, params, now_local, now_utc_ms, language, &[])?;
+    Ok(outcome.result)
+}
+
+/// Full review entrypoint returning the plugin's undo `steps` (ready for Phase 2 `flashcards.undo`)
+/// and any updated plaintext for unlocked `.mdenc` notes (which is never written to disk here).
+pub(crate) fn review_flashcard_with_undo(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    params: &FlashcardReviewParams,
+    now_local: DateTime,
+    now_utc_ms: i64,
+    language: UiLanguage,
+    unlocked_mdenc: &[(&str, &str)],
+) -> Result<FlashcardReviewOutcome, RpcError> {
     if !(1..=4).contains(&params.rating) {
         return Err(RpcError::invalid_params(format!(
             "Flashcard rating must be between 1 and 4, got {}",
             params.rating
         )));
     }
+    let offset_ms = utc_offset_ms(now_local, now_utc_ms);
+    let tz = time_zone_from_offset_ms(offset_ms);
+    let today_iso = iso_date(now_local.date());
+    let log_rel = monthly_log_path(now_local, language);
+    let log_unreadable = read_utf8_for_edit(vault, &log_rel).is_err();
+    let tracked = locate_tracked_files(vault);
 
-    let today = now_local.date();
-    let offset = utc_offset_ms(now_local, now_utc_ms);
-    let weights = notebook_weights(&vault.config().flashcards);
-    let Extraction {
-        cards: extracted,
-        tracked: tracked_store,
-        ..
-    } = extract_vault_flashcards(vault, index, &weights, offset);
-    let Some(card) = extracted.iter().find(|c| c.id == params.card_id) else {
-        return Err(RpcError::not_found(format!(
-            "Flashcard not found: {}",
-            params.card_id
-        )));
-    };
-
-    let today_iso = iso_date(today);
-    let prev = effective_card_state(vault, card);
-    let prev_state_label = card_state_label(prev.as_ref());
-
-    let (before_mem, elapsed_days) = match &prev {
-        Some(st) if st.reps > 0 && st.stability > 0.0 => {
-            let last_date = parse_iso_date(&st.last_review_date).unwrap_or(today);
-            let days = days_to(last_date, today).max(0) as f64;
-            (
-                Some(Memory {
-                    stability: st.stability,
-                    difficulty: st.difficulty,
-                }),
-                days,
-            )
-        }
-        _ => (None, 0.0),
-    };
-
-    let next_mem = fsrs_next(
-        &weights,
-        before_mem.as_ref(),
-        i32::from(params.rating),
-        elapsed_days,
-    );
-    let raw_days = next_mem.stability.ceil().clamp(1.0, 36_500.0) as u32;
-    let next_interval_days = match params.rating {
-        1 => 1,
-        2 => raw_days.max(2),
-        3 => raw_days.max(3),
-        _ => raw_days.max(6),
-    };
-
-    let due_date = add_days(today, i64::from(next_interval_days)).unwrap_or(today);
-    if let (Some(item), Some((store_path, store))) = (card.tracked_item, tracked_store.as_ref()) {
-        let was_review = prev
-            .as_ref()
-            .is_some_and(|st| st.reps > 0 && st.interval_days > 1);
-        let review = tracked::Review {
-            grade: params.rating,
-            stability: next_mem.stability,
-            difficulty: next_mem.difficulty,
-            state: match (params.rating, was_review) {
-                (1, true) => 3,
-                (1, false) => 1,
-                _ => 2,
-            },
-            was_review,
-            interval_days: next_interval_days,
-            elapsed_days: elapsed_days.max(0.0) as u32,
-            now_ms: now_utc_ms,
-            due_ms: now_utc_ms + i64::from(next_interval_days) * 86_400_000,
-            sm2_ease: 130.0 + (10.0 - next_mem.difficulty.clamp(1.0, 10.0)) / 9.0 * 170.0,
-        };
-        let text = store.reviewed(item, &review);
-        if text != store.text && !write_dot_file(vault, store_path, &text) {
-            return Err(RpcError::io(format!(
-                "Cannot write the review to {store_path}"
-            )));
-        }
-    }
-    let next_state = StoredCardState {
-        stability: next_mem.stability,
-        difficulty: next_mem.difficulty,
-        interval_days: next_interval_days,
-        reps: prev.map_or(1, |st| st.reps.saturating_add(1)),
-        due_date: iso_date(due_date),
-        last_review_date: today_iso.clone(),
-    };
-
-    save_card_state(vault, &params.card_id, &next_state)?;
-    let reviewed = load_reviewed_today(vault, &today_iso).saturating_add(1);
-    save_reviewed_today(vault, &today_iso, reviewed);
-    record_day_grade(vault, &today_iso, params.rating);
-    append_review_log_entry(
+    let mut args = build_fiszki_args(
         vault,
-        card,
-        prev_state_label,
-        params.rating,
         now_local,
         language,
+        tracked.as_ref().map(|(_, text)| text.as_str()),
     );
+    args.insert("id".into(), vtext(&params.card_id));
+    args.insert("grade".into(), Variant::Int(i64::from(params.rating)));
+    args.insert("uncapped".into(), Variant::Bool(false));
 
-    let remaining = extracted
-        .iter()
-        .filter(|c| {
-            effective_card_state(vault, c)
-                .is_none_or(|st| st.reps == 0 || st.due_date.as_str() <= today_iso.as_str())
-        })
-        .count();
+    let candidates =
+        fiszki_plugin_candidates(vault.fs().as_ref(), vault.root_path(), index, language)?;
 
-    Ok(FlashcardReviewResult {
-        card_id: params.card_id.clone(),
-        next_interval_days,
-        remaining,
+    let (run_fs, run_root, run_state, shadow_to_enc) =
+        if log_unreadable || !unlocked_mdenc.is_empty() {
+            let (mem, root, state, map) = build_fiszki_overlay_fs(
+                vault,
+                log_unreadable.then_some(log_rel.as_str()),
+                unlocked_mdenc,
+            )?;
+            (Arc::new(mem) as Arc<dyn VaultFs>, root, state, map)
+        } else {
+            (
+                vault.fs(),
+                vault.root_path().to_owned(),
+                vault.device_state_path().to_owned(),
+                HashMap::new(),
+            )
+        };
+
+    let output = run_fiszki_plugin(
+        run_fs,
+        &run_root,
+        &run_state,
+        &candidates,
+        "grade",
+        args,
+        now_local,
+        now_utc_ms,
+        tz,
+        language,
+    )?;
+    if output.value.get("error").is_some() {
+        return Err(map_fiszki_error(&output.value));
+    }
+
+    let applied = apply_fiszki_dry_writes(vault, &output.dry_writes, &shadow_to_enc, language)?;
+
+    if let (Some((store_path, prior)), Some(updated)) = (
+        tracked.as_ref(),
+        output.value.get("trackedFiles").and_then(JsonValue::as_str),
+    ) && updated != prior
+        && !write_dot_file(vault, store_path, updated)
+    {
+        return Err(RpcError::io(format!(
+            "Cannot write the review to {store_path}"
+        )));
+    }
+
+    let mut steps: Vec<JsonValue> = output
+        .value
+        .get("steps")
+        .and_then(JsonValue::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    if applied.log_skipped {
+        steps.retain(|s| {
+            let Some(r) = s.get("ref").and_then(JsonValue::as_str) else {
+                return true;
+            };
+            let path = r.split_once('#').map_or(r, |(p, _)| p);
+            let path = path.split_once(':').map_or(path, |(p, _)| p);
+            !is_log_path(path) && path != log_rel
+        });
+        record_unlogged_review(vault, &today_iso, params.rating);
+        steps.push(json!({
+            "kind": "unloggedReview",
+            "date": today_iso,
+            "rating": params.rating,
+        }));
+    }
+
+    let next_interval_days = output
+        .value
+        .get("nextIntervalDays")
+        .and_then(JsonValue::as_u64)
+        .unwrap_or(0) as u32;
+    let remaining = output
+        .value
+        .get("remaining")
+        .and_then(JsonValue::as_u64)
+        .unwrap_or(0) as usize;
+
+    Ok(FlashcardReviewOutcome {
+        result: FlashcardReviewResult {
+            card_id: params.card_id.clone(),
+            next_interval_days,
+            remaining,
+            undo_steps: steps,
+        },
+        unlocked_updates: applied.unlocked_updates,
     })
 }
 
-/// Build retention, 14-day review activity, 7-day forecast, and FSRS readiness statistics.
+/// Reverses serialized review undo `steps` returned by [`review_flashcard_with_undo`] via
+/// `fiszki.wasm`'s `undo` command (plus any host-side `unloggedReview` fallback marker).
+/// Ready for Phase 2 to wire into `shell.rs` as `flashcards.undo`.
+#[allow(dead_code)]
+pub(crate) fn undo_flashcard_review(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    steps: &[JsonValue],
+    now_local: DateTime,
+    now_utc_ms: i64,
+    language: UiLanguage,
+) -> Result<FlashcardUndoOutcome, RpcError> {
+    undo_flashcard_review_with_overlay(vault, index, steps, now_local, now_utc_ms, language, &[])
+        .map(|(outcome, _)| outcome)
+}
+
+pub(crate) fn undo_flashcard_review_with_overlay(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    steps: &[JsonValue],
+    now_local: DateTime,
+    now_utc_ms: i64,
+    language: UiLanguage,
+    unlocked_mdenc: &[(&str, &str)],
+) -> Result<(FlashcardUndoOutcome, Vec<(String, String)>), RpcError> {
+    let mut plugin_steps = Vec::with_capacity(steps.len());
+    let mut unlogged_markers: Vec<(String, u8)> = Vec::new();
+    for s in steps {
+        if s.get("kind").and_then(JsonValue::as_str) == Some("unloggedReview") {
+            let date = s
+                .get("date")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let rating = s.get("rating").and_then(JsonValue::as_u64).unwrap_or(3) as u8;
+            if !date.is_empty() {
+                unlogged_markers.push((date, rating));
+            }
+        } else {
+            plugin_steps.push(s.clone());
+        }
+    }
+
+    if plugin_steps.is_empty() && unlogged_markers.is_empty() {
+        return Ok((
+            FlashcardUndoOutcome {
+                undone: false,
+                steps_undone: 0,
+            },
+            Vec::new(),
+        ));
+    }
+
+    let mut steps_undone = 0usize;
+    let mut unlocked_updates = Vec::new();
+    if !plugin_steps.is_empty() {
+        let offset_ms = utc_offset_ms(now_local, now_utc_ms);
+        let tz = time_zone_from_offset_ms(offset_ms);
+        let log_rel = monthly_log_path(now_local, language);
+        let log_unreadable = read_utf8_for_edit(vault, &log_rel).is_err();
+        let tracked = locate_tracked_files(vault);
+
+        let mut args = build_fiszki_args(
+            vault,
+            now_local,
+            language,
+            tracked.as_ref().map(|(_, text)| text.as_str()),
+        );
+        let steps_variant = json_to_variant(&JsonValue::Array(plugin_steps))
+            .map_err(|e| RpcError::invalid_params(format!("Invalid undo steps: {e}")))?;
+        args.insert("steps".into(), steps_variant);
+
+        let candidates =
+            fiszki_plugin_candidates(vault.fs().as_ref(), vault.root_path(), index, language)?;
+        let (run_fs, run_root, run_state, shadow_to_enc) =
+            if log_unreadable || !unlocked_mdenc.is_empty() {
+                let (mem, root, state, map) = build_fiszki_overlay_fs(
+                    vault,
+                    log_unreadable.then_some(log_rel.as_str()),
+                    unlocked_mdenc,
+                )?;
+                (Arc::new(mem) as Arc<dyn VaultFs>, root, state, map)
+            } else {
+                (
+                    vault.fs(),
+                    vault.root_path().to_owned(),
+                    vault.device_state_path().to_owned(),
+                    HashMap::new(),
+                )
+            };
+
+        let output = run_fiszki_plugin(
+            run_fs,
+            &run_root,
+            &run_state,
+            &candidates,
+            "undo",
+            args,
+            now_local,
+            now_utc_ms,
+            tz,
+            language,
+        )?;
+        if output.value.get("error").is_some() {
+            return Err(map_fiszki_error(&output.value));
+        }
+        if output.value.get("undone").and_then(JsonValue::as_bool) != Some(true) {
+            return Ok((
+                FlashcardUndoOutcome {
+                    undone: false,
+                    steps_undone: 0,
+                },
+                Vec::new(),
+            ));
+        }
+        let applied = apply_fiszki_dry_writes(vault, &output.dry_writes, &shadow_to_enc, language)?;
+        unlocked_updates = applied.unlocked_updates;
+
+        if let (Some((store_path, _)), Some(restored)) = (
+            tracked.as_ref(),
+            output.value.get("trackedFiles").and_then(JsonValue::as_str),
+        ) && !write_dot_file(vault, store_path, restored)
+        {
+            return Err(RpcError::io(format!(
+                "Cannot restore {store_path} during undo"
+            )));
+        }
+
+        steps_undone += output
+            .value
+            .get("stepsUndone")
+            .and_then(JsonValue::as_u64)
+            .unwrap_or(0) as usize;
+    }
+
+    for (date, rating) in &unlogged_markers {
+        undo_unlogged_review(vault, date, *rating);
+        steps_undone += 1;
+    }
+
+    Ok((
+        FlashcardUndoOutcome {
+            undone: true,
+            steps_undone,
+        },
+        unlocked_updates,
+    ))
+}
+
+fn empty_stats_result(vault: &mut Vault, today: Date) -> FlashcardsStatsResult {
+    let today_iso = iso_date(today);
+    let reviewed_today = load_unlogged_reviewed(vault, &today_iso);
+    let daily_reviews = (0..14_i64)
+        .rev()
+        .map(|ago| {
+            let iso = iso_date(add_days(today, -ago).unwrap_or(today));
+            let g = load_unlogged_grades(vault, &iso);
+            FlashcardDayStats {
+                date: iso,
+                again: g.again,
+                hard: g.hard,
+                good: g.good,
+                easy: g.easy,
+            }
+        })
+        .collect();
+    let forecast_7d = (0..7_i64)
+        .map(|offset| FlashcardForecastDay {
+            date: iso_date(add_days(today, offset).unwrap_or(today)),
+            count: 0,
+        })
+        .collect();
+    let log = review_log(vault);
+    FlashcardsStatsResult {
+        total_cards: 0,
+        due_count: 0,
+        new_count: 0,
+        learning_count: 0,
+        review_count: 0,
+        reviewed_today,
+        retention_30d_pct: 0.0,
+        total_reviews_30d: 0,
+        streak_days: 0,
+        daily_reviews,
+        forecast_7d,
+        using_custom_weights: vault.config().flashcards.fsrs_weights.len()
+            == brulion_fsrsfit::PARAM_COUNT,
+        logged_reviews: log.len(),
+        min_reviews_for_fit: FsrsFitOptions::default().min_reviews,
+    }
+}
+
+/// Build retention, 14-day review activity, 7-day forecast, and FSRS readiness statistics by
+/// delegating to `fiszki.wasm` (`stats`), merging any host-side unlogged fallback counters.
+#[allow(dead_code)]
 pub fn build_flashcards_stats(
     vault: &mut Vault,
     index: &VaultIndex,
     today: Date,
     utc_offset_ms: i64,
 ) -> FlashcardsStatsResult {
+    build_flashcards_stats_at(
+        vault,
+        index,
+        today.at(12, 0, 0, 0),
+        utc_offset_ms,
+        UiLanguage::En,
+        &[],
+    )
+}
+
+/// Exact-clock variant of [`build_flashcards_stats`] used by `AppShell` so learning-step counts,
+/// UI language, and unlocked `.mdenc` overlays match `flashcards.due` and `flashcards.review`.
+pub(crate) fn build_flashcards_stats_at(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    now_local: DateTime,
+    utc_offset_ms: i64,
+    language: UiLanguage,
+    unlocked_mdenc: &[(&str, &str)],
+) -> FlashcardsStatsResult {
+    let today = now_local.date();
     let today_iso = iso_date(today);
-    let weights = notebook_weights(&vault.config().flashcards);
-    let extracted = extract_vault_flashcards(vault, index, &weights, utc_offset_ms).cards;
-    let total_cards = extracted.len();
-    let mut due_count = 0usize;
-    let mut new_count = 0usize;
-    let mut learning_count = 0usize;
-    let mut review_count = 0usize;
-    let mut forecast_counts: BTreeMap<String, usize> = BTreeMap::new();
-
-    for offset in 0..7_i64 {
-        let d = add_days(today, offset).unwrap_or(today);
-        forecast_counts.insert(iso_date(d), 0);
-    }
-
-    for card in &extracted {
-        match effective_card_state(vault, card) {
-            None => {
-                new_count += 1;
-                due_count += 1;
-                if let Some(c) = forecast_counts.get_mut(&today_iso) {
-                    *c += 1;
-                }
+    let now_utc_ms = parse_iso_date("1970-01-01").map_or(0, |epoch| days_to(epoch, today))
+        * 86_400_000
+        + ((i64::from(now_local.hour()) * 60 + i64::from(now_local.minute())) * 60
+            + i64::from(now_local.second()))
+            * 1000
+        - utc_offset_ms;
+    let tz = time_zone_from_offset_ms(utc_offset_ms);
+    let tracked = locate_tracked_files(vault);
+    let args = build_fiszki_args(
+        vault,
+        now_local,
+        language,
+        tracked.as_ref().map(|(_, text)| text.as_str()),
+    );
+    let candidates =
+        match fiszki_plugin_candidates(vault.fs().as_ref(), vault.root_path(), index, language) {
+            Ok(c) => c,
+            Err(err) => {
+                log::warn!("flashcards.stats plugin resolution failed: {err:?}");
+                return empty_stats_result(vault, today);
             }
-            Some(st) => {
-                if st.reps == 0 {
-                    new_count += 1;
-                } else if st.interval_days <= 1 {
-                    learning_count += 1;
-                } else {
-                    review_count += 1;
-                }
-                if st.reps == 0 || st.due_date.as_str() <= today_iso.as_str() {
-                    due_count += 1;
-                    if let Some(c) = forecast_counts.get_mut(&today_iso) {
-                        *c += 1;
-                    }
-                } else if let Some(c) = forecast_counts.get_mut(&st.due_date) {
-                    *c += 1;
-                }
+        };
+    let (run_fs, run_root, run_state) = if !unlocked_mdenc.is_empty() {
+        match build_fiszki_overlay_fs(vault, None, unlocked_mdenc) {
+            Ok((mem, root, state, _)) => (Arc::new(mem) as Arc<dyn VaultFs>, root, state),
+            Err(err) => {
+                log::warn!("flashcards.stats overlay failed: {err:?}");
+                return empty_stats_result(vault, today);
             }
         }
-    }
-
-    let reviewed_today = load_reviewed_today(vault, &today_iso);
-
-    // Combine persisted per-day grades across the last 30 days.
-    let mut total_reviews_30d = 0usize;
-    let mut passed_30d = 0usize;
-    let mut daily_reviews = Vec::with_capacity(14);
-    for days_ago in (0..30_i64).rev() {
-        let d = add_days(today, -days_ago).unwrap_or(today);
-        let iso = iso_date(d);
-        let grades = load_day_grades(vault, &iso);
-        let day_total = grades.again + grades.hard + grades.good + grades.easy;
-        total_reviews_30d += day_total;
-        passed_30d += grades.hard + grades.good + grades.easy;
-        if days_ago < 14 {
-            daily_reviews.push(FlashcardDayStats {
-                date: iso,
-                again: grades.again,
-                hard: grades.hard,
-                good: grades.good,
-                easy: grades.easy,
-            });
-        }
-    }
-
-    let retention_30d_pct = if total_reviews_30d > 0 {
-        ((passed_30d as f64 / total_reviews_30d as f64) * 1000.0).round() / 10.0
     } else {
-        0.0
+        (
+            vault.fs(),
+            vault.root_path().to_owned(),
+            vault.device_state_path().to_owned(),
+        )
+    };
+    let output = match run_fiszki_plugin(
+        run_fs,
+        &run_root,
+        &run_state,
+        &candidates,
+        "stats",
+        args,
+        now_local,
+        now_utc_ms,
+        tz,
+        language,
+    ) {
+        Ok(o) => o,
+        Err(err) => {
+            log::warn!("flashcards.stats plugin call failed: {err:?}");
+            return empty_stats_result(vault, today);
+        }
+    };
+    let raw = &output.value;
+    if raw.get("error").is_some() {
+        log::warn!("flashcards.stats plugin returned error: {raw}");
+        return empty_stats_result(vault, today);
+    }
+
+    let total_cards = raw.get("total").and_then(JsonValue::as_u64).unwrap_or(0) as usize;
+    let new_count = raw.get("new").and_then(JsonValue::as_u64).unwrap_or(0) as usize;
+    let learning_count = raw.get("learning").and_then(JsonValue::as_u64).unwrap_or(0) as usize;
+    let young = raw.get("young").and_then(JsonValue::as_u64).unwrap_or(0) as usize;
+    let mature = raw.get("mature").and_then(JsonValue::as_u64).unwrap_or(0) as usize;
+    let review_count = young.saturating_add(mature);
+    let due_non_new = raw.get("due").and_then(JsonValue::as_u64).unwrap_or(0) as usize;
+    let due_count = due_non_new.saturating_add(new_count);
+
+    let unlogged_today = load_unlogged_reviewed(vault, &today_iso);
+    let reviewed_today = raw
+        .get("reviewedToday")
+        .and_then(JsonValue::as_u64)
+        .unwrap_or(0) as usize
+        + unlogged_today;
+
+    let mut daily_reviews: Vec<FlashcardDayStats> = raw
+        .get("dailyReviews")
+        .and_then(JsonValue::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|d| {
+                    let obj = d.as_object()?;
+                    let date = obj.get("date")?.as_str()?.to_owned();
+                    let u = load_unlogged_grades(vault, &date);
+                    Some(FlashcardDayStats {
+                        date,
+                        again: obj.get("again").and_then(JsonValue::as_u64).unwrap_or(0) as usize
+                            + u.again,
+                        hard: obj.get("hard").and_then(JsonValue::as_u64).unwrap_or(0) as usize
+                            + u.hard,
+                        good: obj.get("good").and_then(JsonValue::as_u64).unwrap_or(0) as usize
+                            + u.good,
+                        easy: obj.get("easy").and_then(JsonValue::as_u64).unwrap_or(0) as usize
+                            + u.easy,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    if daily_reviews.is_empty() && unlogged_today > 0 {
+        daily_reviews = (0..14_i64)
+            .rev()
+            .map(|ago| {
+                let iso = iso_date(add_days(today, -ago).unwrap_or(today));
+                let g = load_unlogged_grades(vault, &iso);
+                FlashcardDayStats {
+                    date: iso,
+                    again: g.again,
+                    hard: g.hard,
+                    good: g.good,
+                    easy: g.easy,
+                }
+            })
+            .collect();
+    }
+
+    let mut unlogged_total_30d = 0usize;
+    let mut unlogged_passed_30d = 0usize;
+    for ago in 0..30_i64 {
+        let iso = iso_date(add_days(today, -ago).unwrap_or(today));
+        let g = load_unlogged_grades(vault, &iso);
+        unlogged_total_30d += g.again + g.hard + g.good + g.easy;
+        unlogged_passed_30d += g.hard + g.good + g.easy;
+    }
+
+    let plugin_total_30d = raw
+        .get("totalReviews30d")
+        .and_then(JsonValue::as_u64)
+        .unwrap_or(0) as usize;
+    let total_reviews_30d = plugin_total_30d + unlogged_total_30d;
+    let retention_30d_pct = if unlogged_total_30d == 0 {
+        raw.get("retention30dPct")
+            .and_then(JsonValue::as_f64)
+            .unwrap_or(0.0)
+    } else {
+        let plugin_pct = raw
+            .get("retention30dPct")
+            .and_then(JsonValue::as_f64)
+            .unwrap_or(0.0);
+        let plugin_passed = ((plugin_pct / 100.0) * plugin_total_30d as f64).round() as usize;
+        let passed = plugin_passed + unlogged_passed_30d;
+        if total_reviews_30d > 0 {
+            ((passed as f64 / total_reviews_30d as f64) * 1000.0).round() / 10.0
+        } else {
+            0.0
+        }
     };
 
-    // Review streak: consecutive days ending today (or yesterday) with >= 1 review.
-    let mut streak_days = 0u32;
-    let mut cursor = if reviewed_today > 0 {
-        Some(today)
-    } else {
-        add_days(today, -1)
-    };
-    while let Some(d) = cursor {
-        let iso = iso_date(d);
-        let g = load_day_grades(vault, &iso);
-        let count = (g.again + g.hard + g.good + g.easy).max(load_reviewed_today(vault, &iso));
-        if count == 0 {
-            break;
-        }
-        streak_days = streak_days.saturating_add(1);
-        cursor = add_days(d, -1);
+    let mut streak_days = raw
+        .get("streakDays")
+        .and_then(JsonValue::as_u64)
+        .unwrap_or(0) as u32;
+    if streak_days == 0 && unlogged_today > 0 {
+        streak_days = 1;
     }
 
-    let forecast_7d = forecast_counts
-        .into_iter()
-        .map(|(date, count)| FlashcardForecastDay { date, count })
-        .collect();
+    let forecast_7d: Vec<FlashcardForecastDay> = raw
+        .get("forecast")
+        .and_then(JsonValue::as_array)
+        .map(|arr| {
+            arr.iter()
+                .take(7)
+                .filter_map(|f| {
+                    let obj = f.as_object()?;
+                    Some(FlashcardForecastDay {
+                        date: obj.get("date")?.as_str()?.to_owned(),
+                        count: obj.get("count").and_then(JsonValue::as_u64).unwrap_or(0) as usize,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
 
     let log = review_log(vault);
     let using_custom_weights =
@@ -624,6 +1697,77 @@ pub fn build_flashcards_stats(
         using_custom_weights,
         logged_reviews: log.len(),
         min_reviews_for_fit: FsrsFitOptions::default().min_reviews,
+    }
+}
+
+/// The note's text with the masks of `params`' picture replaced (`flashcards.saveOcclusion`),
+/// delegated to `fiszki.wasm`'s `occlusion` command over a single-file in-memory overlay.
+pub fn note_with_occlusion_masks(
+    content: &str,
+    params: &FlashcardsSaveOcclusionParams,
+) -> Result<String, RpcError> {
+    let mem = MemFs::new();
+    if !mem.mkdir_p("/vault") || !mem.mkdir_p("/state") {
+        return Err(RpcError::io("Failed to initialize in-memory vault overlay"));
+    }
+    if !mem.write_file("/vault/note.md", content.as_bytes(), None) {
+        return Err(RpcError::io("Failed to stage note in memory"));
+    }
+    let masks_json = JsonValue::Array(
+        params
+            .masks
+            .iter()
+            .map(|m| {
+                json!({
+                    "group": m.group,
+                    "x": m.x,
+                    "y": m.y,
+                    "width": m.width,
+                    "height": m.height,
+                    "label": m.label,
+                    "hint": m.hint,
+                })
+            })
+            .collect(),
+    );
+    let mut args = VariantMap::new();
+    args.insert("page".into(), vtext("note.md"));
+    args.insert("image".into(), vtext(&params.image));
+    args.insert(
+        "imageLine".into(),
+        Variant::Int(i64::try_from(params.image_line).unwrap_or(i64::MAX)),
+    );
+    args.insert(
+        "masks".into(),
+        json_to_variant(&masks_json).map_err(RpcError::invalid_params)?,
+    );
+    let builtin = builtin_fiszki_plugin(UiLanguage::En)?;
+    let now_local = jiff::civil::date(2026, 1, 1).at(12, 0, 0, 0);
+    let output = run_fiszki_plugin(
+        Arc::new(mem),
+        "/vault",
+        "/state",
+        &[builtin],
+        "occlusion",
+        args,
+        now_local,
+        1_767_268_800_000,
+        TimeZone::UTC,
+        UiLanguage::En,
+    )?;
+    if output.value.get("error").is_some() {
+        let msg = output
+            .value
+            .get("message")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("Invalid occlusion masks")
+            .to_owned();
+        return Err(RpcError::invalid_params(msg));
+    }
+    if let Some(w) = output.dry_writes.into_iter().next() {
+        Ok(w.after)
+    } else {
+        Ok(content.to_owned())
     }
 }
 
@@ -945,2345 +2089,6 @@ pub fn fit_flashcards_fsrs(
     })
 }
 
-fn load_card_state(vault: &Vault, card_id: &str) -> Option<StoredCardState> {
-    let key = format!("{FLASHCARD_STATE_PREFIX}{card_id}");
-    let raw = vault.store_ref().get(&key);
-    raw.as_str()
-        .and_then(|json| serde_json::from_str::<StoredCardState>(json).ok())
-}
-
-fn save_card_state(
-    vault: &mut Vault,
-    card_id: &str,
-    state: &StoredCardState,
-) -> Result<(), RpcError> {
-    let key = format!("{FLASHCARD_STATE_PREFIX}{card_id}");
-    let json = serde_json::to_string(state)
-        .map_err(|e| RpcError::internal(format!("Failed to serialize flashcard state: {e}")))?;
-    vault
-        .store()
-        .set(&key, QtJsonValue::String(JsonString::new(json)));
-    Ok(())
-}
-
-fn load_reviewed_today(vault: &Vault, today_iso: &str) -> usize {
-    let key = format!("{FLASHCARD_REVIEWED_PREFIX}{today_iso}");
-    usize::try_from(vault.store_ref().get(&key).to_integer()).unwrap_or(0)
-}
-
-fn save_reviewed_today(vault: &mut Vault, today_iso: &str, count: usize) {
-    let key = format!("{FLASHCARD_REVIEWED_PREFIX}{today_iso}");
-    let value = i64::try_from(count).unwrap_or(i64::MAX);
-    vault.store().set(&key, QtJsonValue::Integer(value));
-}
-
-fn load_day_grades(vault: &Vault, date_iso: &str) -> StoredDayGrades {
-    let key = format!("{FLASHCARD_DAY_GRADES_PREFIX}{date_iso}");
-    vault
-        .store_ref()
-        .get(&key)
-        .as_str()
-        .and_then(|json| serde_json::from_str::<StoredDayGrades>(json).ok())
-        .unwrap_or_default()
-}
-
-fn record_day_grade(vault: &mut Vault, date_iso: &str, rating: u8) {
-    let mut grades = load_day_grades(vault, date_iso);
-    match rating {
-        1 => grades.again = grades.again.saturating_add(1),
-        2 => grades.hard = grades.hard.saturating_add(1),
-        3 => grades.good = grades.good.saturating_add(1),
-        _ => grades.easy = grades.easy.saturating_add(1),
-    }
-    if let Ok(json) = serde_json::to_string(&grades) {
-        let key = format!("{FLASHCARD_DAY_GRADES_PREFIX}{date_iso}");
-        vault
-            .store()
-            .set(&key, QtJsonValue::String(JsonString::new(json)));
-    }
-}
-
-fn append_review_log_entry(
-    vault: &mut Vault,
-    card: &ExtractedCard,
-    prev_state: &str,
-    rating: u8,
-    now_local: DateTime,
-    language: UiLanguage,
-) {
-    let month = format!("{:04}-{:02}", now_local.year(), now_local.month());
-    let log_path = match language {
-        UiLanguage::Pl => format!("Fiszki/Powtórki {month}.md"),
-        UiLanguage::En | UiLanguage::De => format!("Flashcards/Reviews {month}.md"),
-    };
-    let grade_word = match (language, rating) {
-        (UiLanguage::Pl, 1) => "znowu",
-        (UiLanguage::Pl, 2) => "trudne",
-        (UiLanguage::Pl, 3) => "dobrze",
-        (UiLanguage::Pl, _) => "łatwe",
-        (_, 1) => "again",
-        (_, 2) => "hard",
-        (_, 3) => "good",
-        (_, _) => "easy",
-    };
-    let state_word = match (language, prev_state) {
-        (UiLanguage::Pl, "new") => "nowa",
-        (UiLanguage::Pl, "learning") => "nauka",
-        (UiLanguage::Pl, _) => "powtórka",
-        (_, "new") => "new",
-        (_, "learning") => "learning",
-        (_, _) => "review",
-    };
-    let preview: String = card
-        .front
-        .replace(['\n', '\r', '·'], " ")
-        .chars()
-        .take(80)
-        .collect();
-    let line = format!(
-        "- {:04}-{:02}-{:02} {:02}:{:02} {grade_word} · {state_word} · {} <!--{}-->",
-        now_local.year(),
-        now_local.month(),
-        now_local.day(),
-        now_local.hour(),
-        now_local.minute(),
-        preview.trim(),
-        card.id
-    );
-    // Best effort, read strictly: a log that cannot be read is never taken for an empty one, and
-    // one that is not UTF-8 would be written back with U+FFFD in its letters. Either is left as
-    // it is; the review itself is kept in the card's state.
-    let Ok(existing) = read_utf8_for_edit(vault, &log_path) else {
-        return;
-    };
-    let updated = append_block(&existing.unwrap_or_default(), &line);
-    let _ = vault.write_text(&log_path, &updated, ChangeSource::User);
-}
-
-#[derive(Debug, Clone)]
-struct InlineSep {
-    sep: String,
-    reversed: bool,
-}
-
-#[derive(Debug, Clone)]
-struct ClozePattern {
-    open: String,
-    close: String,
-}
-
-#[derive(Debug, Clone)]
-struct ClozeDeletion {
-    from: usize,
-    to: usize,
-    answer: String,
-    number: usize,
-    hint: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FoundKind {
-    Basic,
-    Reversed,
-    Multiline,
-    MultiReversed,
-    Cloze,
-    /// A picture and its `%%occlusion …%%` masks.
-    Occlusion,
-}
-
-#[derive(Debug, Clone)]
-struct FoundCard {
-    kind: FoundKind,
-    /// 0-based inclusive line index.
-    first: usize,
-    /// 0-based inclusive line index.
-    last: usize,
-    /// For single-line cards: `(sep_byte_offset, sep_len)` on line `first`.
-    inline_sep: Option<(usize, usize)>,
-}
-
-#[derive(Debug, Clone)]
-struct ParsedCardDraft {
-    line: usize,
-    sibling: usize,
-    front: String,
-    back: String,
-    decks: Vec<String>,
-    folder_deck: bool,
-    note_state: Option<StoredCardState>,
-    /// The card's lines as written (the recall fork's card text hash).
-    raw_text: String,
-    /// A block id ending the card (`^abc123`, without `^`).
-    block_id: Option<String>,
-    /// What the card's id is made from instead of its two sides.
-    key: Option<String>,
-    occlusion: Option<FlashcardOcclusion>,
-}
-
-fn effective_deck_tags(fc: &FlashcardsConfig) -> Vec<String> {
-    let mut tags: Vec<String> = fc
-        .tags
-        .iter()
-        .map(|t| t.trim().trim_start_matches('#').to_lowercase())
-        .filter(|t| !t.is_empty())
-        .collect();
-    if tags.is_empty() {
-        tags.push("flashcards".to_string());
-        tags.push("fiszki".to_string());
-    }
-    tags
-}
-
-fn is_tag_under(tag_lower: &str, roots: &[String]) -> bool {
-    roots.iter().any(|root| {
-        tag_lower == root
-            || (tag_lower.len() > root.len()
-                && tag_lower.starts_with(root.as_str())
-                && tag_lower.as_bytes()[root.len()] == b'/')
-    })
-}
-
-fn is_deck_tag(tag: &str, deck_tags: &[String]) -> bool {
-    let clean = tag.trim().trim_start_matches('#').to_lowercase();
-    !clean.is_empty() && is_tag_under(&clean, deck_tags)
-}
-
-fn is_ignored_tag(tag: &str, ignored: &[String]) -> bool {
-    if ignored.is_empty() {
-        return false;
-    }
-    let clean = tag.trim().trim_start_matches('#').to_lowercase();
-    !clean.is_empty() && is_tag_under(&clean, ignored)
-}
-
-fn inline_separators(fc: &FlashcardsConfig) -> Vec<InlineSep> {
-    let single = if fc.single_line_separator.trim().is_empty() {
-        "::".to_string()
-    } else {
-        fc.single_line_separator.trim().to_string()
-    };
-    let reversed = if fc.single_line_reversed_separator.trim().is_empty() {
-        ":::".to_string()
-    } else {
-        fc.single_line_reversed_separator.trim().to_string()
-    };
-    let mut out = Vec::with_capacity(2);
-    if reversed.len() > single.len() {
-        out.push(InlineSep {
-            sep: reversed,
-            reversed: true,
-        });
-        out.push(InlineSep {
-            sep: single,
-            reversed: false,
-        });
-    } else {
-        out.push(InlineSep {
-            sep: single,
-            reversed: false,
-        });
-        if reversed != out[0].sep {
-            out.push(InlineSep {
-                sep: reversed,
-                reversed: true,
-            });
-        }
-    }
-    out
-}
-
-fn custom_cloze_patterns(fc: &FlashcardsConfig) -> Vec<ClozePattern> {
-    let mut out = Vec::new();
-    for raw in &fc.cloze_patterns {
-        let line = raw.trim();
-        let Some(pos) = line.find("answer") else {
-            continue;
-        };
-        let mut open = &line[..pos];
-        let mut close = &line[pos + "answer".len()..];
-        if let Some(bracket) = open.rfind('[')
-            && open.ends_with(']')
-        {
-            open = &open[..bracket];
-        }
-        if close.starts_with('[')
-            && let Some(end_bracket) = close.find(']')
-        {
-            close = &close[end_bracket + 1..];
-        }
-        if !open.is_empty() && !close.is_empty() {
-            out.push(ClozePattern {
-                open: open.to_string(),
-                close: close.to_string(),
-            });
-        }
-    }
-    out
-}
-
-fn primary_display_deck(decks: &[String], folder_deck: bool, deck_tags: &[String]) -> String {
-    let Some(first) = decks.first() else {
-        return "Ogólne".to_string();
-    };
-    if folder_deck {
-        return first.clone();
-    }
-    for root in deck_tags {
-        if first.len() > root.len() + 1
-            && first.starts_with(root.as_str())
-            && first.as_bytes()[root.len()] == b'/'
-        {
-            return first[root.len() + 1..].to_string();
-        }
-    }
-    first.clone()
-}
-
-fn extract_vault_flashcards(
-    vault: &mut Vault,
-    index: &VaultIndex,
-    weights: &Weights,
-    utc_offset_ms: i64,
-) -> Extraction {
-    let fc = vault.config().flashcards.clone();
-    let templates_folder = paths::normalize(&vault.config().templates_folder);
-    let mut files = vault.markdown_files();
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    let tracked = load_tracked_store(vault);
-
-    let mut out = Vec::new();
-    let mut images: Vec<FlashcardOcclusionImage> = Vec::new();
-    let mut seen_keys: HashMap<String, usize> = HashMap::new();
-
-    for stat in files {
-        let path = &stat.path;
-        if is_any_conflict_copy(path) || is_log_path(path) {
-            continue;
-        }
-        if !templates_folder.is_empty() && is_within_folder(path, &templates_folder) {
-            continue;
-        }
-        if is_ignored_folder(&fc.folders_to_ignore, path) {
-            continue;
-        }
-        let Some(content) = vault.read_text(path) else {
-            continue;
-        };
-
-        let page_level_tags: Vec<String> = index.note(path).map(page_tags).unwrap_or_default();
-
-        let mut note_images: Vec<(usize, String, Vec<occlusion::Mask>)> = Vec::new();
-        let drafts = extract_cards_from_note(
-            path,
-            &content,
-            &page_level_tags,
-            &fc,
-            weights,
-            &mut note_images,
-        );
-        for (image_line, image, masks) in note_images {
-            if images.len() < MAX_OCCLUSION_IMAGES {
-                images.push(FlashcardOcclusionImage {
-                    page_id: path.clone(),
-                    image,
-                    image_line,
-                    masks: masks.iter().map(mask_dto).collect(),
-                });
-            }
-        }
-        let deck_tags = effective_deck_tags(&fc);
-        for draft in drafts {
-            let deck = primary_display_deck(&draft.decks, draft.folder_deck, &deck_tags);
-            let (tracked_item, tracked_state) = tracked
-                .as_ref()
-                .and_then(|(_, store)| {
-                    let key = tracked::CardKey {
-                        path,
-                        line: draft.line,
-                        text: &draft.raw_text,
-                        block_id: draft.block_id.as_deref(),
-                    };
-                    let item = *store.card_items(&key).get(draft.sibling)?;
-                    let state = store
-                        .state(item)
-                        .and_then(|st| stored_state_of_tracked(&st, weights, utc_offset_ms));
-                    Some((Some(item), state))
-                })
-                .unwrap_or((None, None));
-            let base_key = draft
-                .key
-                .clone()
-                .unwrap_or_else(|| format!("{path}\0{}\0{}", draft.front, draft.back));
-            let occurrence = seen_keys.entry(base_key.clone()).or_insert(0);
-            *occurrence += 1;
-            let count = *occurrence;
-            let unique_key = if count == 1 {
-                base_key
-            } else {
-                format!("{base_key}#{count}")
-            };
-            let id = format!("fc-{}", fnv1a64_hex(unique_key.as_bytes()));
-            out.push(ExtractedCard {
-                id,
-                deck,
-                decks: draft.decks,
-                folder_deck: draft.folder_deck,
-                front: draft.front,
-                back: draft.back,
-                page_id: path.clone(),
-                note_state: draft.note_state,
-                occlusion: draft.occlusion,
-                tracked_item,
-                tracked_state,
-            });
-        }
-    }
-
-    Extraction {
-        cards: out,
-        images,
-        tracked,
-    }
-}
-
-/// The most pictures `flashcards.due` lists for the occlusion editor.
-const MAX_OCCLUSION_IMAGES: usize = 1000;
-
-fn mask_dto(m: &occlusion::Mask) -> FlashcardOcclusionMask {
-    FlashcardOcclusionMask {
-        group: m.group,
-        x: m.x,
-        y: m.y,
-        width: m.width,
-        height: m.height,
-        label: m.label.clone(),
-        hint: m.hint.clone(),
-    }
-}
-
-fn mask_of_dto(m: &FlashcardOcclusionMask) -> occlusion::Mask {
-    occlusion::Mask {
-        group: m.group,
-        x: m.x,
-        y: m.y,
-        width: m.width,
-        height: m.height,
-        label: m.label.clone(),
-        hint: m.hint.clone(),
-    }
-}
-
-/// The note's text with the masks of `params`' picture replaced (`flashcards.saveOcclusion`): a
-/// pure edit of `content` (`occlusion::with_masks`).
-pub fn note_with_occlusion_masks(
-    content: &str,
-    params: &FlashcardsSaveOcclusionParams,
-) -> Result<String, RpcError> {
-    let masks: Vec<occlusion::Mask> = params.masks.iter().map(mask_of_dto).collect();
-    occlusion::with_masks(content, params.image_line, &params.image, &masks)
-        .map_err(RpcError::invalid_params)
-}
-
-fn read_dot_file(vault: &Vault, rel: &str) -> Option<String> {
-    let abs = vault.absolute_path(rel);
-    let bytes = vault.fs().read(&abs, 64 * 1024 * 1024).ok().flatten()?;
-    String::from_utf8(bytes).ok()
-}
-
-/// Writes a file of the notebook the vault does not track (`.obsidian/…`) through a temporary
-/// file and a replace, so a crash never leaves it half written.
-fn write_dot_file(vault: &Vault, rel: &str, text: &str) -> bool {
-    let fs = vault.fs();
-    let abs = vault.absolute_path(rel);
-    let tmp = format!("{abs}.brulion-tmp");
-    let Ok(mut w) = fs.create_truncate(&tmp) else {
-        return false;
-    };
-    if w.write_all(text.as_bytes()).is_err() || w.sync().is_err() {
-        drop(w);
-        fs.remove_file(&tmp);
-        return false;
-    }
-    drop(w);
-    match fs.replace(&tmp, &abs) {
-        brulion_vault::Replaced::Done => true,
-        _ => {
-            fs.remove_file(&tmp);
-            false
-        }
-    }
-}
-
-/// The recall fork's `tracked_files.json` of the notebook, if there is one: where its
-/// `data.json` says, else in its plugin folder, else at the notebook's root.
-fn load_tracked_store(vault: &Vault) -> Option<(String, tracked::Store)> {
-    let mut candidates: Vec<String> = Vec::new();
-    for dir in tracked::PLUGIN_DIRS {
-        let data = read_dot_file(vault, &format!("{dir}/data.json"));
-        let path = tracked::store_path_of(dir, data.as_deref());
-        if !candidates.contains(&path) {
-            candidates.push(path);
-        }
-    }
-    let root = tracked::FILE_NAME.to_string();
-    if !candidates.contains(&root) {
-        candidates.push(root);
-    }
-    candidates.into_iter().find_map(|path| {
-        let text = read_dot_file(vault, &path)?;
-        let store = tracked::Store::parse(&text)?;
-        Some((path, store))
-    })
-}
-
-fn split_note_lines(content: &str) -> Vec<&str> {
-    let mut lines: Vec<&str> = content.lines().collect();
-    if let Some(first) = lines.first_mut() {
-        *first = first.strip_prefix('\u{FEFF}').unwrap_or(first);
-    }
-    lines
-}
-
-/// Mask inline code spans, `%%comments%%`, `<!-- html comments -->`, and `$...$` / `$$...$$`
-/// math spans with equal-byte-length ASCII spaces so byte offsets remain 1-to-1 with `line`.
-fn mask_non_card_spans(line: &str) -> String {
-    let masked = mask_inline_code(line);
-    let math_spans = find_math_spans(&masked);
-    if math_spans.is_empty() {
-        return masked;
-    }
-    let mut bytes = masked.into_bytes();
-    for span in math_spans {
-        let end = span.to.min(bytes.len());
-        for b in &mut bytes[span.from..end] {
-            if *b != b'\n' && *b != b'\r' {
-                *b = b' ';
-            }
-        }
-    }
-    String::from_utf8(bytes).unwrap_or_else(|_| line.to_string())
-}
-
-fn anki_prefix_len(b: &[u8]) -> Option<usize> {
-    let mut i = 0;
-    if i < b.len() && (b[i] == b'c' || b[i] == b'C') {
-        i += 1;
-    }
-    let digits_start = i;
-    while i < b.len() && b[i].is_ascii_digit() {
-        i += 1;
-    }
-    if i == digits_start || i + 2 > b.len() || &b[i..i + 2] != b"::" {
-        return None;
-    }
-    Some(i + 2)
-}
-
-fn find_bytes(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    if needle.is_empty() || from + needle.len() > haystack.len() {
-        return None;
-    }
-    let first = needle[0];
-    let limit = haystack.len() - needle.len();
-    let mut i = from;
-    while i <= limit {
-        if haystack[i] == first && &haystack[i..i + needle.len()] == needle {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
-}
-
-/// Replace `{{[cC]?\d+::.*?}}` spans with equal-length ASCII spaces so Anki cloze `::` is never
-/// mistaken for a single-line flashcard separator.
-fn blank_anki_clozes_bytes(src: &[u8]) -> Vec<u8> {
-    let mut out = src.to_vec();
-    let mut i = 0;
-    while let Some(pos) = find_bytes(src, b"{{", i) {
-        if let Some(pref) = anki_prefix_len(&src[pos + 2..])
-            && let Some(close) = find_bytes(src, b"}}", pos + 2 + pref)
-        {
-            for slot in &mut out[pos..close + 2] {
-                *slot = b' ';
-            }
-            i = close + 2;
-            continue;
-        }
-        i = pos + 1;
-    }
-    out
-}
-
-fn is_property_line(line: &str) -> bool {
-    let bytes = line.as_bytes();
-    let mut start = 0;
-    while start < bytes.len() && bytes[start].is_ascii_whitespace() {
-        start += 1;
-    }
-    let Some(colon_abs) = find_bytes(bytes, b"::", start) else {
-        return false;
-    };
-    let key_bytes = &bytes[start..colon_abs];
-    if key_bytes.is_empty()
-        || key_bytes
-            .iter()
-            .any(|&b| b.is_ascii_whitespace() || b == b':')
-    {
-        return false;
-    }
-    let after = &bytes[colon_abs + 2..];
-    if !after.is_empty() && !after[0].is_ascii_whitespace() {
-        return false;
-    }
-    if key_bytes.len() == 1 && matches!(key_bytes[0], b'-' | b'*' | b'+') {
-        return false;
-    }
-    !(key_bytes.len() >= 2
-        && matches!(key_bytes[key_bytes.len() - 1], b'.' | b')')
-        && key_bytes[..key_bytes.len() - 1]
-            .iter()
-            .all(u8::is_ascii_digit))
-}
-
-fn is_atx_heading(line: &str) -> bool {
-    let trimmed = line.trim_start();
-    let bytes = trimmed.as_bytes();
-    let mut hashes = 0;
-    while hashes < bytes.len() && bytes[hashes] == b'#' {
-        hashes += 1;
-    }
-    (1..=6).contains(&hashes)
-        && (hashes == bytes.len() || bytes[hashes] == b' ' || bytes[hashes] == b'\t')
-}
-
-fn is_display_math_open(trimmed: &str) -> bool {
-    if let Some(rest) = trimmed.strip_prefix("$$") {
-        !rest.contains("$$")
-    } else {
-        false
-    }
-}
-
-fn is_tag_break(b: u8) -> bool {
-    b.is_ascii_whitespace()
-        || matches!(
-            b,
-            b'#' | b'[' | b']' | b'(' | b')' | b',' | b';' | b'!' | b'?' | b'"' | b'\''
-        )
-}
-
-/// Extract all `#tags` (lowercased, without `#`) from `line` outside inline code, comments, and math.
-fn tags_in_line(line: &str, masked: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let bytes = masked.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'#' {
-            let prev_ok = i == 0
-                || bytes[i - 1].is_ascii_whitespace()
-                || matches!(bytes[i - 1], b'(' | b'[' | b',' | b';');
-            if prev_ok {
-                let mut end = i + 1;
-                while end < bytes.len() && !is_tag_break(bytes[end]) {
-                    end += 1;
-                }
-                if end > i + 1 && line.is_char_boundary(i + 1) && line.is_char_boundary(end) {
-                    let raw = line[i + 1..end].trim_end_matches(['.', ':', '/']);
-                    let t = raw.to_lowercase();
-                    if !t.is_empty() && !t.bytes().all(|b| b.is_ascii_digit()) {
-                        out.push(t);
-                    }
-                }
-                i = end;
-                continue;
-            }
-        }
-        i += 1;
-    }
-    out
-}
-
-/// True when `line` contains only flashcard deck tags (and whitespace), e.g. `#fiszki/hiszpański/liczby`.
-fn is_standalone_deck_tag_line(line: &str, masked: &str, deck_tags: &[String]) -> bool {
-    let trimmed = masked.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    let mut any = false;
-    for tok in trimmed.split_whitespace() {
-        let Some(after_hash) = tok.strip_prefix('#') else {
-            return false;
-        };
-        let clean = after_hash.trim_end_matches(['.', ':', '/']);
-        if clean.is_empty() || !is_deck_tag(clean, deck_tags) {
-            return false;
-        }
-        any = true;
-    }
-    let _ = line;
-    any
-}
-
-fn find_inline_separator(
-    line: &str,
-    masked: &str,
-    inline_seps: &[InlineSep],
-) -> Option<(usize, usize, bool)> {
-    if is_property_line(line) || line.trim_start().starts_with("<!--SR:") {
-        return None;
-    }
-    let raw_bytes = line.as_bytes();
-    let masked_bytes = masked.as_bytes();
-    let has_braces = find_bytes(raw_bytes, b"{{", 0).is_some();
-    let raw_cow;
-    let masked_cow;
-    let (raw_scan, masked_scan): (&[u8], &[u8]) = if has_braces {
-        raw_cow = blank_anki_clozes_bytes(raw_bytes);
-        masked_cow = blank_anki_clozes_bytes(masked_bytes);
-        (&raw_cow, &masked_cow)
-    } else {
-        (raw_bytes, masked_bytes)
-    };
-
-    for s in inline_seps {
-        let sb = s.sep.as_bytes();
-        if let Some(at) = find_bytes(raw_scan, sb, 0)
-            && at + sb.len() <= masked_scan.len()
-            && &masked_scan[at..at + sb.len()] == sb
-        {
-            return Some((at, sb.len(), s.reversed));
-        }
-    }
-    None
-}
-
-fn parse_deletion_inside(inner: &str, is_anki: bool) -> (String, usize, Option<String>) {
-    let sep = if is_anki { "::" } else { ";;" };
-    let (number, rest) = if is_anki {
-        let b = inner.as_bytes();
-        if let Some(pref) = anki_prefix_len(b)
-            && pref < b.len()
-        {
-            let digits_start = usize::from(b[0] == b'c' || b[0] == b'C');
-            let n = inner[digits_start..pref - 2].parse::<usize>().unwrap_or(0);
-            (n, &inner[pref..])
-        } else {
-            (0, inner)
-        }
-    } else {
-        let b = inner.as_bytes();
-        let mut i = 0;
-        while i < b.len() && b[i].is_ascii_digit() {
-            i += 1;
-        }
-        if i > 0 && i + 2 < b.len() && &b[i..i + 2] == b";;" {
-            let n = inner[..i].parse::<usize>().unwrap_or(0);
-            (n, &inner[i + 2..])
-        } else {
-            (0, inner)
-        }
-    };
-    if let Some(h) = rest.find(sep) {
-        (
-            rest[..h].to_string(),
-            number,
-            Some(rest[h + sep.len()..].to_string()),
-        )
-    } else {
-        (rest.to_string(), number, None)
-    }
-}
-
-fn deletions_in_line(
-    line: &str,
-    masked: &str,
-    fc: &FlashcardsConfig,
-    custom_patterns: &[ClozePattern],
-) -> Vec<ClozeDeletion> {
-    let mut out = Vec::new();
-    if !(fc.cloze_highlights
-        || fc.cloze_bold
-        || fc.cloze_curly
-        || !custom_patterns.is_empty()
-        || line.contains("{{"))
-    {
-        return out;
-    }
-    let scan = masked.as_bytes();
-
-    let mut delimited = |open: &str, close: &str| {
-        let ob = open.as_bytes();
-        let cb = close.as_bytes();
-        let mut at = 0;
-        while let Some(a) = find_bytes(scan, ob, at) {
-            let Some(z) = find_bytes(scan, cb, a + ob.len() + 1) else {
-                break;
-            };
-            let inner_start = a + ob.len();
-            if line.is_char_boundary(a)
-                && line.is_char_boundary(inner_start)
-                && line.is_char_boundary(z)
-                && line.is_char_boundary(z + cb.len())
-            {
-                let (answer, number, hint) = parse_deletion_inside(&line[inner_start..z], false);
-                if !answer.trim().is_empty() {
-                    out.push(ClozeDeletion {
-                        from: a,
-                        to: z + cb.len(),
-                        answer,
-                        number,
-                        hint,
-                    });
-                }
-            }
-            at = z + cb.len();
-        }
-    };
-
-    if fc.cloze_highlights {
-        delimited("==", "==");
-    }
-    if fc.cloze_bold {
-        delimited("**", "**");
-    }
-    for pat in custom_patterns {
-        delimited(&pat.open, &pat.close);
-    }
-
-    let mut at = 0;
-    while let Some(a) = find_bytes(scan, b"{{", at) {
-        let Some(z) = find_bytes(scan, b"}}", a + 2) else {
-            break;
-        };
-        if line.is_char_boundary(a + 2) && line.is_char_boundary(z) {
-            let inner = &line[a + 2..z];
-            let ib = inner.as_bytes();
-            if let Some(pref) = anki_prefix_len(ib)
-                && pref < ib.len()
-            {
-                let (answer, number, hint) = parse_deletion_inside(inner, true);
-                if !answer.trim().is_empty() {
-                    out.push(ClozeDeletion {
-                        from: a,
-                        to: z + 2,
-                        answer,
-                        number,
-                        hint,
-                    });
-                }
-            } else if fc.cloze_curly
-                && !(ib.starts_with(b"cloze")
-                    && ib
-                        .get(5)
-                        .is_some_and(|&c| c.is_ascii_whitespace() || c == b':'))
-            {
-                let (answer, number, hint) = parse_deletion_inside(inner, false);
-                if !answer.trim().is_empty() {
-                    out.push(ClozeDeletion {
-                        from: a,
-                        to: z + 2,
-                        answer,
-                        number,
-                        hint,
-                    });
-                }
-            }
-        }
-        at = z + 2;
-    }
-
-    out.sort_by_key(|d| d.from);
-    let mut kept = Vec::with_capacity(out.len());
-    let mut stop = 0;
-    for d in out {
-        if d.from >= stop {
-            stop = d.to;
-            kept.push(d);
-        }
-    }
-    kept
-}
-
-struct DeckScanRules<'a> {
-    fc: &'a FlashcardsConfig,
-    deck_tags: &'a [String],
-    inline_seps: &'a [InlineSep],
-    custom_patterns: &'a [ClozePattern],
-}
-
-fn find_deck_cards(
-    lines: &[&str],
-    masked_lines: &[String],
-    from: usize,
-    skip: &HashSet<usize>,
-    rules: &DeckScanRules<'_>,
-) -> Vec<FoundCard> {
-    let fc = rules.fc;
-    let deck_tags = rules.deck_tags;
-    let inline_seps = rules.inline_seps;
-    let custom_patterns = rules.custom_patterns;
-    let mut found = Vec::new();
-    let n = lines.len();
-    let ml_sep = if fc.multiline_separator.trim().is_empty() {
-        "?"
-    } else {
-        fc.multiline_separator.trim()
-    };
-    let ml_rev_sep = if fc.multiline_reversed_separator.trim().is_empty() {
-        "??"
-    } else {
-        fc.multiline_reversed_separator.trim()
-    };
-    let end_marker = fc.multiline_end_marker.trim();
-
-    let mut kind: Option<FoundKind> = None;
-    let mut first = from;
-    let mut count = 0usize;
-
-    let close = |found: &mut Vec<FoundCard>,
-                 kind: &mut Option<FoundKind>,
-                 count: &mut usize,
-                 first: usize,
-                 last_opt: Option<usize>| {
-        if let Some(k) = *kind
-            && *count > 0
-            && let Some(mut last) = last_opt
-            && last >= first
-        {
-            while last > first && lines[last].trim().is_empty() {
-                last -= 1;
-            }
-            found.push(FoundCard {
-                kind: k,
-                first,
-                last,
-                inline_sep: None,
-            });
-        }
-        *kind = None;
-        *count = 0;
-    };
-
-    let mut i = from;
-    while i < n {
-        let line = lines[i];
-        let masked = &masked_lines[i];
-        let trimmed = line.trim();
-
-        if skip.contains(&i)
-            || is_property_line(line)
-            || (!end_marker.is_empty() && trimmed == end_marker)
-        {
-            close(&mut found, &mut kind, &mut count, first, i.checked_sub(1));
-            first = i + 1;
-            i += 1;
-            continue;
-        }
-
-        if trimmed.is_empty() {
-            if kind.is_some() && !end_marker.is_empty() {
-                count += 1;
-            } else {
-                close(&mut found, &mut kind, &mut count, first, i.checked_sub(1));
-                first = i + 1;
-            }
-            i += 1;
-            continue;
-        }
-
-        if trimmed.starts_with("<!--") && !trimmed.starts_with("<!--SR:") {
-            close(&mut found, &mut kind, &mut count, first, i.checked_sub(1));
-            while i < n && !lines[i].contains("-->") {
-                i += 1;
-            }
-            first = i + 1;
-            i += 1;
-            continue;
-        }
-
-        // ATX headings and standalone deck-tag lines separate paragraphs outside an open card.
-        if kind.is_none()
-            && (is_atx_heading(line) || is_standalone_deck_tag_line(line, masked, deck_tags))
-        {
-            close(&mut found, &mut kind, &mut count, first, i.checked_sub(1));
-            first = i + 1;
-            i += 1;
-            continue;
-        }
-
-        if count == 0 {
-            first = i;
-        }
-        count += 1;
-
-        if let Some(open) = fence_open(line) {
-            while i + 1 < n && !is_fence_close(lines[i + 1], &open) {
-                i += 1;
-                count += 1;
-            }
-            if i + 1 < n {
-                i += 1;
-                count += 1;
-            }
-            i += 1;
-            continue;
-        }
-
-        if is_display_math_open(trimmed) {
-            while i + 1 < n && !lines[i + 1].contains("$$") {
-                i += 1;
-                count += 1;
-            }
-            if i + 1 < n {
-                i += 1;
-                count += 1;
-            }
-            i += 1;
-            continue;
-        }
-
-        if occlusion::mask_of_line(line).is_some() {
-            if matches!(kind, None | Some(FoundKind::Cloze)) {
-                kind = Some(FoundKind::Occlusion);
-            }
-            i += 1;
-            continue;
-        }
-
-        if let Some((sep_at, sep_len, reversed)) = find_inline_separator(line, masked, inline_seps)
-        {
-            let mut last = i;
-            if i + 1 < n && lines[i + 1].trim_start().starts_with("<!--SR:") {
-                last = i + 1;
-            }
-            found.push(FoundCard {
-                kind: if reversed {
-                    FoundKind::Reversed
-                } else {
-                    FoundKind::Basic
-                },
-                first: i,
-                last,
-                inline_sep: Some((sep_at, sep_len)),
-            });
-            kind = None;
-            count = 0;
-            i = last + 1;
-            first = i;
-            continue;
-        }
-
-        if trimmed == ml_sep {
-            if count > 1 && kind.is_none() {
-                kind = Some(FoundKind::Multiline);
-            }
-        } else if trimmed == ml_rev_sep {
-            if count > 1 && kind.is_none() {
-                kind = Some(FoundKind::MultiReversed);
-            }
-        } else if kind.is_none() && !deletions_in_line(line, masked, fc, custom_patterns).is_empty()
-        {
-            kind = Some(FoundKind::Cloze);
-        }
-
-        i += 1;
-    }
-
-    close(&mut found, &mut kind, &mut count, first, n.checked_sub(1));
-    found
-}
-
-fn sr_comment_span(line: &str) -> Option<(usize, usize)> {
-    let bytes = line.as_bytes();
-    let start = find_bytes(bytes, b"<!--SR:", 0)?;
-    let stop = find_bytes(bytes, b"-->", start + 7)?;
-    Some((start, stop + 3))
-}
-
-fn parse_sr_segments(line: &str) -> Vec<String> {
-    let Some((start, end)) = sr_comment_span(line) else {
-        return Vec::new();
-    };
-    let inner = &line[start + 7..end - 3];
-    inner
-        .split('!')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
-fn strip_sr_comment_owned(line: &str) -> String {
-    let Some((start, end)) = sr_comment_span(line) else {
-        return line.to_string();
-    };
-    let mut before = &line[..start];
-    let after = &line[end..];
-    if let Some(stripped) = before.strip_suffix(' ') {
-        before = stripped;
-    }
-    let mut out = String::with_capacity(before.len() + after.len());
-    out.push_str(before);
-    out.push_str(after);
-    out
-}
-
-fn memory_from_sm2(w: &Weights, ease: f64, interval: f64) -> (f64, f64) {
-    let sm2_scale = w[8].exp() * (((1.0 - 0.9) * w[10]).exp() - 1.0);
-    let s = interval.max(0.01);
-    let d = (11.0 - (ease - 1.0) / (sm2_scale * s.powf(-w[9]))).clamp(1.0, 10.0);
-    (s, d)
-}
-
-fn parse_sr_segment_state(segment: &str, weights: &Weights) -> Option<StoredCardState> {
-    if let Some(rest) = segment.strip_prefix("fsrs,") {
-        let parts: Vec<&str> = rest.split(',').map(str::trim).collect();
-        let due_raw = parts.first().copied().unwrap_or("");
-        let due_prefix = due_raw.get(..10)?;
-        let due_date = parse_iso_date(due_prefix)?;
-        let state_num = parts
-            .get(4)
-            .and_then(|s| s.parse::<f64>().ok())
-            .map(|x| x.floor() as i32)
-            .unwrap_or(2);
-        if state_num == 0 {
-            return None;
-        }
-        let interval_days = parts
-            .get(1)
-            .and_then(|s| s.parse::<f64>().ok())
-            .map(|x| x.floor().max(0.0) as u32)
-            .unwrap_or(1);
-        let mut stability = parts
-            .get(2)
-            .and_then(|s| s.parse::<f64>().ok())
-            .filter(|x| x.is_finite() && *x > 0.0)
-            .unwrap_or_else(|| f64::from(interval_days.max(1)));
-        if stability <= 0.0 {
-            stability = f64::from(interval_days.max(1));
-        }
-        let difficulty = parts
-            .get(3)
-            .and_then(|s| s.parse::<f64>().ok())
-            .filter(|x| x.is_finite() && *x > 0.0)
-            .unwrap_or(5.0)
-            .clamp(1.0, 10.0);
-        let reps = parts
-            .get(5)
-            .and_then(|s| s.parse::<f64>().ok())
-            .map(|x| x.floor().max(1.0) as u32)
-            .unwrap_or(1);
-        let last_date = parts
-            .get(8)
-            .and_then(|s| s.get(..10))
-            .and_then(parse_iso_date)
-            .or_else(|| add_days(due_date, -i64::from(interval_days)))
-            .unwrap_or(due_date);
-        return Some(StoredCardState {
-            stability,
-            difficulty,
-            interval_days,
-            reps,
-            due_date: iso_date(due_date),
-            last_review_date: iso_date(last_date),
-        });
-    }
-
-    // SM-2 format: `YYYY-MM-DD,interval,ease` (e.g. `2026-12-10,4,250`).
-    let mut parts = segment.split(',').map(str::trim);
-    let due_text = parts.next().unwrap_or("");
-    if due_text == "2000-01-01" {
-        return None;
-    }
-    let due_date = parse_iso_date(due_text)?;
-    let interval_days = parts
-        .next()
-        .and_then(|s| s.parse::<f64>().ok())
-        .map(|x| x.floor().max(0.0) as u32)
-        .unwrap_or(1);
-    let mut ease = parts
-        .next()
-        .and_then(|s| s.parse::<f64>().ok())
-        .filter(|x| x.is_finite() && *x > 0.0)
-        .unwrap_or(250.0)
-        / 100.0;
-    if !ease.is_finite() || ease <= 0.0 {
-        ease = 2.5;
-    }
-    let (stability, difficulty) = memory_from_sm2(weights, ease, f64::from(interval_days));
-    let reps = ((f64::from(interval_days) + 1.0).log2().round().max(1.0)) as u32;
-    let last_date = add_days(due_date, -i64::from(interval_days)).unwrap_or(due_date);
-    Some(StoredCardState {
-        stability,
-        difficulty,
-        interval_days,
-        reps,
-        due_date: iso_date(due_date),
-        last_review_date: iso_date(last_date),
-    })
-}
-
-fn split_trailing_block_id(line: &str) -> Option<(&str, &str)> {
-    let bytes = line.as_bytes();
-    let end_non_ws = line.trim_end().len();
-    let mut id_start = end_non_ws;
-    while id_start > 0 {
-        let b = bytes[id_start - 1];
-        if b.is_ascii_alphanumeric() || b == b'-' {
-            id_start -= 1;
-        } else {
-            break;
-        }
-    }
-    if id_start == end_non_ws || id_start == 0 || bytes[id_start - 1] != b'^' {
-        return None;
-    }
-    let caret = id_start - 1;
-    if caret == 0 || !bytes[caret - 1].is_ascii_whitespace() {
-        return None;
-    }
-    let mut ws_start = caret;
-    while ws_start > 0 && bytes[ws_start - 1].is_ascii_whitespace() {
-        ws_start -= 1;
-    }
-    Some((&line[..ws_start], &line[ws_start..]))
-}
-
-fn is_list_marker_line(line: &str) -> bool {
-    let b = line.as_bytes();
-    if b.len() >= 2 && matches!(b[0], b'-' | b'*' | b'+') && b[1].is_ascii_whitespace() {
-        return true;
-    }
-    let mut i = 0;
-    while i < b.len() && b[i].is_ascii_digit() {
-        i += 1;
-    }
-    i > 0 && i + 1 < b.len() && matches!(b[i], b'.' | b')') && b[i + 1].is_ascii_whitespace()
-}
-
-fn strip_leading_list_marker(line: &str) -> &str {
-    let b = line.as_bytes();
-    if b.len() >= 2 && matches!(b[0], b'-' | b'*' | b'+') && b[1].is_ascii_whitespace() {
-        let mut i = 1;
-        while i < b.len() && b[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        if i + 3 < b.len()
-            && b[i] == b'['
-            && let Some(ch) = line[i + 1..].chars().next()
-        {
-            let close = i + 1 + ch.len_utf8();
-            if close < b.len()
-                && b[close] == b']'
-                && close + 1 < b.len()
-                && b[close + 1].is_ascii_whitespace()
-            {
-                let mut j = close + 1;
-                while j < b.len() && b[j].is_ascii_whitespace() {
-                    j += 1;
-                }
-                return &line[j..];
-            }
-        }
-        return &line[i..];
-    }
-    let mut i = 0;
-    while i < b.len() && b[i].is_ascii_digit() {
-        i += 1;
-    }
-    if i > 0 && i + 1 < b.len() && matches!(b[i], b'.' | b')') && b[i + 1].is_ascii_whitespace() {
-        let mut j = i + 1;
-        while j < b.len() && b[j].is_ascii_whitespace() {
-            j += 1;
-        }
-        return &line[j..];
-    }
-    line
-}
-
-fn dedent_lines(texts: &[String]) -> Vec<String> {
-    if texts.len() == 1 {
-        let line = &texts[0];
-        let trimmed = line.trim_start_matches([' ', '\t']);
-        return vec![strip_leading_list_marker(trimmed).to_string()];
-    }
-    let mut indent: Option<usize> = None;
-    for t in texts {
-        if !t.trim().is_empty() {
-            let w = t
-                .as_bytes()
-                .iter()
-                .take_while(|&&b| b == b' ' || b == b'\t')
-                .count();
-            indent = Some(indent.map_or(w, |cur| cur.min(w)));
-        }
-    }
-    let ind = indent.unwrap_or(0);
-    let mut items = 0usize;
-    for t in texts {
-        let sliced = t.get(ind..).unwrap_or("");
-        if is_list_marker_line(sliced) {
-            items += 1;
-        }
-    }
-    texts
-        .iter()
-        .enumerate()
-        .map(|(idx, t)| {
-            let mut line = t.get(ind..).unwrap_or("");
-            if idx == 0 && items <= 1 {
-                line = strip_leading_list_marker(line);
-            }
-            line.to_string()
-        })
-        .collect()
-}
-
-fn strip_deck_tags_from_line(line: &str, deck_tags: &[String]) -> String {
-    if !line.contains('#') {
-        return line.to_string();
-    }
-    let masked = mask_non_card_spans(line);
-    let mb = masked.as_bytes();
-    let mut out = String::with_capacity(line.len());
-    let mut i = 0;
-    while i < mb.len() {
-        if mb[i] == b'#' {
-            let prev_ok = i == 0
-                || mb[i - 1].is_ascii_whitespace()
-                || matches!(mb[i - 1], b'(' | b'[' | b',' | b';');
-            if prev_ok {
-                let mut end = i + 1;
-                while end < mb.len() && !is_tag_break(mb[end]) {
-                    end += 1;
-                }
-                if end > i + 1 && line.is_char_boundary(i + 1) && line.is_char_boundary(end) {
-                    let raw = line[i + 1..end].trim_end_matches(['.', ':', '/']);
-                    let lower = raw.to_lowercase();
-                    if is_tag_under(&lower, deck_tags) || lower == "card" {
-                        if out.as_bytes().last().is_some_and(u8::is_ascii_whitespace) {
-                            out.pop();
-                        }
-                        i = end;
-                        continue;
-                    }
-                }
-                out.push_str(&line[i..end]);
-                i = end;
-                continue;
-            }
-        }
-        let ch = line[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
-}
-
-fn clean_card_lines(texts: &[String], deck_tags: &[String]) -> String {
-    let mut out = Vec::new();
-    for t in dedent_lines(texts) {
-        if is_property_line(&t) {
-            continue;
-        }
-        let mut line = if sr_comment_span(&t).is_some() {
-            strip_sr_comment_owned(&t)
-        } else {
-            t
-        };
-        if line.contains('^')
-            && let Some((body, _)) = split_trailing_block_id(&line)
-        {
-            line = body.to_string();
-        }
-        if line.contains('#') {
-            line = strip_deck_tags_from_line(&line, deck_tags);
-        }
-        out.push(line.trim_end().to_string());
-    }
-    while out.last().is_some_and(|s| s.trim().is_empty()) {
-        out.pop();
-    }
-    let start = out
-        .iter()
-        .position(|s| !s.trim().is_empty())
-        .unwrap_or(out.len());
-    let joined = out[start..].join("\n");
-    if out.len().saturating_sub(start) == 1 {
-        joined.trim().to_string()
-    } else {
-        joined
-    }
-}
-
-fn leading_deck_tag(line: &str, deck_tags: &[String]) -> Option<(String, String)> {
-    let stripped = strip_leading_list_marker(line.trim_start());
-    let after_hash = stripped.strip_prefix('#')?;
-    let end = after_hash
-        .as_bytes()
-        .iter()
-        .position(|&b| is_tag_break(b))
-        .unwrap_or(after_hash.len());
-    if end == 0 || !after_hash.is_char_boundary(end) {
-        return None;
-    }
-    let raw = after_hash[..end].trim_end_matches(['.', ':', '/']);
-    let lower = raw.to_lowercase();
-    if is_tag_under(&lower, deck_tags) {
-        let rest = after_hash[end..].trim_start().to_string();
-        Some((lower, rest))
-    } else {
-        None
-    }
-}
-
-fn render_cloze_front(
-    texts: &[String],
-    fc: &FlashcardsConfig,
-    custom_patterns: &[ClozePattern],
-    wanted: impl Fn(&ClozeDeletion, usize) -> bool,
-) -> (Vec<String>, Vec<String>) {
-    let mut out_lines = Vec::with_capacity(texts.len());
-    let mut answers = Vec::new();
-    let mut ordinal = 0usize;
-    for t in texts {
-        let masked = mask_non_card_spans(t);
-        let ds = deletions_in_line(t, &masked, fc, custom_patterns);
-        if ds.is_empty() {
-            out_lines.push(t.clone());
-            continue;
-        }
-        let mut built = String::with_capacity(t.len() + 16);
-        let mut at = 0usize;
-        for d in &ds {
-            ordinal += 1;
-            built.push_str(&t[at..d.from]);
-            if wanted(d, ordinal) {
-                answers.push(d.answer.trim().to_string());
-                if let Some(ref hint) = d.hint
-                    && !hint.trim().is_empty()
-                {
-                    built.push('[');
-                    built.push_str(hint.trim());
-                    built.push(']');
-                } else {
-                    built.push_str("[…]");
-                }
-            } else {
-                built.push_str(&d.answer);
-            }
-            at = d.to;
-        }
-        built.push_str(&t[at..]);
-        out_lines.push(built);
-    }
-    (out_lines, answers)
-}
-
-fn extract_frontmatter_tags(lines: &[&str], body_start: usize) -> Vec<String> {
-    if body_start < 2 {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let mut in_tags_list = false;
-    for &line in &lines[1..body_start - 1] {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        if in_tags_list {
-            if let Some(item) = trimmed.strip_prefix("- ") {
-                let clean = item
-                    .trim()
-                    .trim_matches(|c| c == '"' || c == '\'')
-                    .trim_start_matches('#')
-                    .to_lowercase();
-                if !clean.is_empty() && !out.contains(&clean) {
-                    out.push(clean);
-                }
-                continue;
-            }
-            if !line.starts_with(' ') && !line.starts_with('\t') {
-                in_tags_list = false;
-            }
-        }
-        if let Some((key, val)) = trimmed.split_once(':') {
-            let key_lower = key.trim().to_ascii_lowercase();
-            if key_lower == "tags" || key_lower == "tag" {
-                let val_trim = val.trim();
-                if val_trim.is_empty() {
-                    in_tags_list = true;
-                } else {
-                    let inner = val_trim
-                        .strip_prefix('[')
-                        .and_then(|s| s.strip_suffix(']'))
-                        .unwrap_or(val_trim);
-                    for part in inner.split([',', ' ', '\t']) {
-                        let clean = part
-                            .trim()
-                            .trim_matches(|c| c == '"' || c == '\'')
-                            .trim_start_matches('#')
-                            .to_lowercase();
-                        if !clean.is_empty() && !out.contains(&clean) {
-                            out.push(clean);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    out
-}
-
-fn parse_tags_property_line(line: &str) -> Vec<String> {
-    let Some((key, val)) = line.trim().split_once("::") else {
-        return Vec::new();
-    };
-    if !key.trim().eq_ignore_ascii_case("tags") {
-        return Vec::new();
-    }
-    val.split([',', ' ', '\t'])
-        .map(|part| {
-            part.trim()
-                .trim_matches(|c| c == '"' || c == '\'' || c == '[' || c == ']')
-                .trim_start_matches('#')
-                .to_lowercase()
-        })
-        .filter(|s| !s.is_empty())
-        .collect()
-}
-
-fn render_logseq_clozes(text: &str) -> (String, Vec<String>) {
-    let mut out = String::with_capacity(text.len());
-    let mut answers = Vec::new();
-    let mut at = 0usize;
-    while let Some(rel) = text[at..].find("{{cloze") {
-        let start = at + rel;
-        let after_kw = start + 7;
-        let bytes = text.as_bytes();
-        if after_kw >= bytes.len() || !bytes[after_kw].is_ascii_whitespace() {
-            out.push_str(&text[at..after_kw]);
-            at = after_kw;
-            continue;
-        }
-        let mut inner_start = after_kw;
-        while inner_start < bytes.len() && bytes[inner_start].is_ascii_whitespace() {
-            inner_start += 1;
-        }
-        let Some(close_rel) = text[inner_start..].find("}}") else {
-            break;
-        };
-        let close = inner_start + close_rel;
-        out.push_str(&text[at..start]);
-        let inner = &text[inner_start..close];
-        let (answer, cue) = match inner.rfind("\\\\") {
-            Some(pos) => (&inner[..pos], Some(&inner[pos + 2..])),
-            None => (inner, None),
-        };
-        answers.push(answer.trim().to_string());
-        if let Some(c) = cue
-            && !c.trim().is_empty()
-        {
-            out.push('(');
-            out.push_str(c.trim());
-            out.push(')');
-        } else {
-            out.push_str("[…]");
-        }
-        at = close + 2;
-    }
-    out.push_str(&text[at..]);
-    (out, answers)
-}
-
-fn extract_logseq_cards(
-    lines: &[&str],
-    masked_lines: &[String],
-    from: usize,
-    deck_tags: &[String],
-    weights: &Weights,
-) -> (Vec<ParsedCardDraft>, HashSet<usize>) {
-    let mut drafts = Vec::new();
-    let mut skip = HashSet::new();
-    let n = lines.len();
-    let mut i = from;
-
-    while i < n {
-        let line = lines[i];
-        let trimmed = line.trim();
-
-        if let Some(open) = fence_open(line) {
-            i += 1;
-            while i < n && !is_fence_close(lines[i], &open) {
-                i += 1;
-            }
-            i += 1;
-            continue;
-        }
-        if is_display_math_open(trimmed) {
-            i += 1;
-            while i < n && !lines[i].contains("$$") {
-                i += 1;
-            }
-            i += 1;
-            continue;
-        }
-        if trimmed.starts_with("<!--") && !trimmed.starts_with("<!--SR:") {
-            while i < n && !lines[i].contains("-->") {
-                i += 1;
-            }
-            i += 1;
-            continue;
-        }
-
-        let is_bullet = is_list_marker_line(trimmed);
-        let tags = tags_in_line(line, &masked_lines[i]);
-        let has_card_tag = tags.iter().any(|t| t == "card")
-            || masked_lines[i].to_lowercase().contains("#[[card]]");
-
-        if is_bullet && has_card_tag {
-            let base_indent = leading_indent_width(line);
-            let mut own_end = i;
-            let mut last = i;
-            let mut in_children = false;
-            let mut j = i + 1;
-            while j < n {
-                let child = lines[j];
-                if child.trim().is_empty() {
-                    break;
-                }
-                if leading_indent_width(child) <= base_indent {
-                    break;
-                }
-                if is_list_marker_line(child.trim()) {
-                    in_children = true;
-                }
-                if !in_children {
-                    own_end = j;
-                }
-                last = j;
-                j += 1;
-            }
-
-            let mut props: HashMap<String, String> = HashMap::new();
-            for &block_line in &lines[i..=last] {
-                let bt = block_line.trim();
-                if is_property_line(bt)
-                    && let Some((k, v)) = bt.split_once("::")
-                {
-                    props.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
-                }
-            }
-
-            let own_lines: Vec<String> = lines[i..=own_end]
-                .iter()
-                .map(|l| l.replace("#[[card]]", "").replace("#[[Card]]", ""))
-                .collect();
-            let child_lines: Vec<String> = if own_end < last {
-                lines[own_end + 1..=last]
-                    .iter()
-                    .map(|&l| l.to_string())
-                    .collect()
-            } else {
-                Vec::new()
-            };
-
-            let raw_front = clean_card_lines(&own_lines, deck_tags);
-            let raw_back = clean_card_lines(&child_lines, deck_tags);
-            let (front, cloze_answers) = render_logseq_clozes(&raw_front);
-            let back = if !cloze_answers.is_empty() {
-                let joined_answers = cloze_answers.join(", ");
-                if raw_back.is_empty() {
-                    joined_answers
-                } else {
-                    format!("{joined_answers}\n\n{raw_back}")
-                }
-            } else {
-                raw_back
-            };
-
-            if !front.is_empty() && !back.is_empty() {
-                for line_idx in i..=last {
-                    skip.insert(line_idx);
-                }
-                let mut decks = vec!["card".to_string()];
-                for t in tags {
-                    if t != "card" && !decks.contains(&t) {
-                        decks.push(t);
-                    }
-                }
-                let note_state = parse_logseq_props_state(&props, weights);
-                drafts.push(ParsedCardDraft {
-                    line: i,
-                    sibling: 0,
-                    front,
-                    back,
-                    decks,
-                    folder_deck: false,
-                    note_state,
-                    raw_text: lines[i..=last.min(n.saturating_sub(1))].join("\n"),
-                    block_id: None,
-                    key: None,
-                    occlusion: None,
-                });
-                i = last + 1;
-                continue;
-            }
-        }
-
-        i += 1;
-    }
-
-    (drafts, skip)
-}
-
-fn parse_logseq_props_state(
-    props: &HashMap<String, String>,
-    weights: &Weights,
-) -> Option<StoredCardState> {
-    if let Some(fsrs) = props.get("card-fsrs")
-        && let Some(st) = parse_sr_segment_state(&format!("fsrs,{fsrs}"), weights)
-    {
-        return Some(st);
-    }
-    let repeats = props
-        .get("card-repeats")
-        .and_then(|s| s.parse::<f64>().ok())
-        .unwrap_or(0.0);
-    if repeats < 1.0 {
-        return None;
-    }
-    let next_sched = props
-        .get("card-next-schedule")
-        .and_then(|s| s.get(..10))
-        .and_then(parse_iso_date)?;
-    let interval_days = props
-        .get("card-last-interval")
-        .and_then(|s| s.parse::<f64>().ok())
-        .map(|x| x.round().max(0.0) as u32)
-        .unwrap_or(1);
-    let ease = props
-        .get("card-ease-factor")
-        .and_then(|s| s.parse::<f64>().ok())
-        .filter(|x| x.is_finite() && *x > 0.0)
-        .unwrap_or(2.5);
-    let (stability, difficulty) = memory_from_sm2(weights, ease, f64::from(interval_days));
-    let last_date = props
-        .get("card-last-reviewed")
-        .and_then(|s| s.get(..10))
-        .and_then(parse_iso_date)
-        .or_else(|| add_days(next_sched, -i64::from(interval_days)))
-        .unwrap_or(next_sched);
-    Some(StoredCardState {
-        stability,
-        difficulty,
-        interval_days,
-        reps: repeats.floor().max(1.0) as u32,
-        due_date: iso_date(next_sched),
-        last_review_date: iso_date(last_date),
-    })
-}
-
-fn extract_cards_from_note(
-    path: &str,
-    content: &str,
-    indexed_page_tags: &[String],
-    fc: &FlashcardsConfig,
-    weights: &Weights,
-    images: &mut Vec<(usize, String, Vec<occlusion::Mask>)>,
-) -> Vec<ParsedCardDraft> {
-    let lines = split_note_lines(content);
-    if lines.is_empty() {
-        return Vec::new();
-    }
-    let from = skip_frontmatter(&lines);
-    let deck_tags = effective_deck_tags(fc);
-    let ignored_tags: Vec<String> = fc
-        .tags_to_ignore
-        .iter()
-        .map(|t| t.trim().trim_start_matches('#').to_lowercase())
-        .filter(|t| !t.is_empty())
-        .collect();
-
-    let mut page_level_tags: Vec<String> = extract_frontmatter_tags(&lines, from);
-    for t in indexed_page_tags {
-        let lower = t.trim().trim_start_matches('#').to_lowercase();
-        if !lower.is_empty() && !page_level_tags.contains(&lower) {
-            page_level_tags.push(lower);
-        }
-    }
-
-    let masked_lines: Vec<String> = lines.iter().map(|l| mask_non_card_spans(l)).collect();
-
-    // Check ignored tags in page-level tags.
-    if page_level_tags
-        .iter()
-        .any(|t| is_ignored_tag(t, &ignored_tags))
-    {
-        return Vec::new();
-    }
-
-    // Scan body outside code fences / HTML comments / display math for ignored tags and deck tags.
-    let mut front_decks: Vec<String> = page_level_tags
-        .iter()
-        .filter(|t| is_deck_tag(t, &deck_tags))
-        .cloned()
-        .collect();
-    let mut has_body_deck_tag = false;
-    {
-        let mut i = from;
-        while i < lines.len() {
-            let line = lines[i];
-            let trimmed = line.trim();
-            if let Some(open) = fence_open(line) {
-                i += 1;
-                while i < lines.len() && !is_fence_close(lines[i], &open) {
-                    i += 1;
-                }
-                i += 1;
-                continue;
-            }
-            if is_display_math_open(trimmed) {
-                i += 1;
-                while i < lines.len() && !lines[i].contains("$$") {
-                    i += 1;
-                }
-                i += 1;
-                continue;
-            }
-            if trimmed.starts_with("<!--") && !trimmed.starts_with("<!--SR:") {
-                while i < lines.len() && !lines[i].contains("-->") {
-                    i += 1;
-                }
-                i += 1;
-                continue;
-            }
-            if is_property_line(line) {
-                for t in parse_tags_property_line(line) {
-                    if is_ignored_tag(&t, &ignored_tags) {
-                        return Vec::new();
-                    }
-                    if is_deck_tag(&t, &deck_tags) && !front_decks.contains(&t) {
-                        front_decks.push(t);
-                    }
-                }
-                i += 1;
-                continue;
-            }
-            for t in tags_in_line(line, &masked_lines[i]) {
-                if is_ignored_tag(&t, &ignored_tags) {
-                    return Vec::new();
-                }
-                if is_deck_tag(&t, &deck_tags) {
-                    has_body_deck_tag = true;
-                }
-            }
-            i += 1;
-        }
-    }
-
-    let (mut drafts, logseq_skip) =
-        extract_logseq_cards(&lines, &masked_lines, from, &deck_tags, weights);
-
-    let folder = paths::dirname(path);
-    let folder_deck = fc.folders_as_decks && !folder.is_empty();
-    let is_deck_note = folder_deck || !front_decks.is_empty() || has_body_deck_tag;
-    if !is_deck_note {
-        return drafts;
-    }
-
-    let inline_seps = inline_separators(fc);
-    let custom_patterns = custom_cloze_patterns(fc);
-    let rules = DeckScanRules {
-        fc,
-        deck_tags: &deck_tags,
-        inline_seps: &inline_seps,
-        custom_patterns: &custom_patterns,
-    };
-    let found = find_deck_cards(&lines, &masked_lines, from, &logseq_skip, &rules);
-    collect_note_images(&lines, from, &logseq_skip, images);
-
-    let mut in_card = vec![false; lines.len()];
-    for f in &found {
-        for flag in &mut in_card[f.first..=f.last.min(lines.len().saturating_sub(1))] {
-            *flag = true;
-        }
-    }
-
-    // Collect non-card lines containing flashcard deck tags (outside fences/comments/math).
-    let mut tag_lines: Vec<(usize, Vec<String>)> = Vec::new();
-    let mut first_deck_tag: Option<String> = front_decks.first().cloned();
-    {
-        let mut i = from;
-        while i < lines.len() {
-            let line = lines[i];
-            let trimmed = line.trim();
-            if let Some(open) = fence_open(line) {
-                i += 1;
-                while i < lines.len() && !is_fence_close(lines[i], &open) {
-                    i += 1;
-                }
-                i += 1;
-                continue;
-            }
-            if is_display_math_open(trimmed) {
-                i += 1;
-                while i < lines.len() && !lines[i].contains("$$") {
-                    i += 1;
-                }
-                i += 1;
-                continue;
-            }
-            if trimmed.starts_with("<!--") && !trimmed.starts_with("<!--SR:") {
-                while i < lines.len() && !lines[i].contains("-->") {
-                    i += 1;
-                }
-                i += 1;
-                continue;
-            }
-            let card_tags: Vec<String> = tags_in_line(line, &masked_lines[i])
-                .into_iter()
-                .filter(|t| is_deck_tag(t, &deck_tags))
-                .collect();
-            if !card_tags.is_empty() {
-                if first_deck_tag.is_none() {
-                    first_deck_tag = card_tags.first().cloned();
-                }
-                if !in_card[i] {
-                    tag_lines.push((i, card_tags));
-                }
-            }
-            i += 1;
-        }
-    }
-
-    let folder_decks = if folder_deck {
-        Some(vec![folder.to_lowercase()])
-    } else {
-        None
-    };
-    let fallback_decks = vec![first_deck_tag.unwrap_or_else(|| deck_tags[0].clone())];
-
-    let ml_sep = if fc.multiline_separator.trim().is_empty() {
-        "?"
-    } else {
-        fc.multiline_separator.trim()
-    };
-    let ml_rev_sep = if fc.multiline_reversed_separator.trim().is_empty() {
-        "??"
-    } else {
-        fc.multiline_reversed_separator.trim()
-    };
-
-    for f in &found {
-        let mut card_decks = if let Some(ref fd) = folder_decks {
-            fd.clone()
-        } else {
-            tag_lines
-                .iter()
-                .rev()
-                .find(|(line_idx, _)| *line_idx < f.first)
-                .map(|(_, tags)| tags.clone())
-                .unwrap_or_else(|| {
-                    if !front_decks.is_empty() {
-                        front_decks.clone()
-                    } else {
-                        fallback_decks.clone()
-                    }
-                })
-        };
-
-        // Locate scheduling comment `<!--SR:...-->` on the card's lines (preferring own line at end).
-        let mut state_line = f.last;
-        let mut state_own = false;
-        let mut segments = Vec::new();
-        if lines[f.last].trim_start().starts_with("<!--SR:") && f.last > f.first {
-            state_own = true;
-            segments = parse_sr_segments(lines[f.last]);
-        } else {
-            for idx in (f.first..=f.last).rev() {
-                if let Some((cs, ce)) = sr_comment_span(lines[idx]) {
-                    state_line = idx;
-                    state_own =
-                        lines[idx][..cs].trim().is_empty() && lines[idx][ce..].trim().is_empty();
-                    segments = parse_sr_segments(lines[idx]);
-                    break;
-                }
-            }
-        }
-
-        let mut sides: Vec<(String, String)> = Vec::new();
-        match f.kind {
-            FoundKind::Basic | FoundKind::Reversed => {
-                if let Some((sep_at, sep_len)) = f.inline_sep {
-                    let line = lines[f.first];
-                    let q_raw = &line[..sep_at];
-                    let a_raw = &line[sep_at + sep_len..];
-                    let q_text = if let Some((lead_tag, rest)) = leading_deck_tag(q_raw, &deck_tags)
-                    {
-                        if !folder_deck {
-                            card_decks = vec![lead_tag];
-                        }
-                        rest
-                    } else {
-                        q_raw.to_string()
-                    };
-                    let front = clean_card_lines(&[q_text], &deck_tags);
-                    let back = clean_card_lines(&[a_raw.to_string()], &deck_tags);
-                    if !front.is_empty() && !back.is_empty() {
-                        sides.push((front.clone(), back.clone()));
-                        if f.kind == FoundKind::Reversed {
-                            sides.push((back, front));
-                        }
-                    }
-                }
-            }
-            FoundKind::Multiline | FoundKind::MultiReversed => {
-                let mut body: Vec<String> = Vec::new();
-                for (idx, line) in lines.iter().enumerate().take(f.last + 1).skip(f.first) {
-                    if !(state_own && idx == state_line) {
-                        body.push((*line).to_string());
-                    }
-                }
-                if let Some(first_line) = body.first()
-                    && let Some((lead_tag, rest)) = leading_deck_tag(first_line, &deck_tags)
-                {
-                    if !folder_deck {
-                        card_decks = vec![lead_tag];
-                    }
-                    body[0] = rest;
-                }
-                let mark = if f.kind == FoundKind::MultiReversed {
-                    ml_rev_sep
-                } else {
-                    ml_sep
-                };
-                if let Some(split_idx) = body.iter().position(|t| t.trim() == mark) {
-                    let qs = &body[..split_idx];
-                    let as_ = if split_idx + 1 < body.len() {
-                        &body[split_idx + 1..]
-                    } else {
-                        &[]
-                    };
-                    let front = clean_card_lines(qs, &deck_tags);
-                    let back = clean_card_lines(as_, &deck_tags);
-                    if !front.is_empty() && !back.is_empty() {
-                        sides.push((front.clone(), back.clone()));
-                        if f.kind == FoundKind::MultiReversed {
-                            sides.push((back, front));
-                        }
-                    }
-                }
-            }
-            FoundKind::Occlusion => {
-                let raw_text = lines[f.first..=f.last].join("\n");
-                for (idx, draft) in occlusion_drafts(
-                    path,
-                    &lines,
-                    f,
-                    (state_own, state_line),
-                    &deck_tags,
-                    folder_deck,
-                    &mut card_decks,
-                )
-                .into_iter()
-                .enumerate()
-                {
-                    let note_state = segments
-                        .get(idx)
-                        .and_then(|seg| parse_sr_segment_state(seg, weights));
-                    drafts.push(ParsedCardDraft {
-                        line: f.first,
-                        sibling: idx,
-                        decks: card_decks.clone(),
-                        folder_deck,
-                        note_state,
-                        raw_text: raw_text.clone(),
-                        block_id: None,
-                        ..draft
-                    });
-                }
-            }
-            FoundKind::Cloze => {
-                let mut body: Vec<String> = Vec::new();
-                for (idx, line) in lines.iter().enumerate().take(f.last + 1).skip(f.first) {
-                    if !(state_own && idx == state_line) {
-                        body.push((*line).to_string());
-                    }
-                }
-                if let Some(first_line) = body.first()
-                    && let Some((lead_tag, rest)) = leading_deck_tag(first_line, &deck_tags)
-                {
-                    if !folder_deck {
-                        card_decks = vec![lead_tag];
-                    }
-                    body[0] = rest;
-                }
-                let mut all = Vec::new();
-                let mut numbered = false;
-                for t in &body {
-                    let masked = mask_non_card_spans(t);
-                    for d in deletions_in_line(t, &masked, fc, &custom_patterns) {
-                        numbered = numbered || d.number > 0;
-                        all.push(d);
-                    }
-                }
-                if numbered {
-                    let mut numbers: BTreeSet<usize> = BTreeSet::new();
-                    for d in &all {
-                        if d.number > 0 && d.number <= 100 {
-                            numbers.insert(d.number);
-                        }
-                    }
-                    for k in numbers {
-                        let (front_lines, ans_list) =
-                            render_cloze_front(&body, fc, &custom_patterns, |d, _| d.number == k);
-                        let front = clean_card_lines(&front_lines, &deck_tags);
-                        let back = clean_card_lines(&[ans_list.join(", ")], &deck_tags);
-                        if !front.is_empty() && !back.is_empty() {
-                            sides.push((front, back));
-                        }
-                    }
-                } else {
-                    let count = all.len().min(100);
-                    for k in 1..=count {
-                        let (front_lines, ans_list) =
-                            render_cloze_front(&body, fc, &custom_patterns, |_, ord| ord == k);
-                        let front = clean_card_lines(&front_lines, &deck_tags);
-                        let back = clean_card_lines(&[ans_list.join(", ")], &deck_tags);
-                        if !front.is_empty() && !back.is_empty() {
-                            sides.push((front, back));
-                        }
-                    }
-                }
-            }
-        }
-
-        let raw_text = lines[f.first..=f.last.min(lines.len() - 1)].join("\n");
-        let block_id = split_trailing_block_id(&strip_sr_comment_owned(lines[f.last]))
-            .map(|(_, id)| id.trim().trim_start_matches('^').to_string());
-        for (idx, (front, back)) in sides.into_iter().enumerate() {
-            let note_state = segments
-                .get(idx)
-                .and_then(|seg| parse_sr_segment_state(seg, weights));
-            drafts.push(ParsedCardDraft {
-                line: f.first,
-                sibling: idx,
-                front,
-                back,
-                decks: card_decks.clone(),
-                folder_deck,
-                note_state,
-                raw_text: raw_text.clone(),
-                block_id: block_id.clone(),
-                key: None,
-                occlusion: None,
-            });
-        }
-    }
-
-    drafts.sort_by_key(|d| (d.line, d.sibling));
-    drafts
-}
-
-/// The cards of a picture occlusion paragraph `f`: one per group of its masks, ascending (their
-/// state segments in this order). No picture, no mask: none.
-fn occlusion_drafts(
-    path: &str,
-    lines: &[&str],
-    f: &FoundCard,
-    (state_own, state_line): (bool, usize),
-    deck_tags: &[String],
-    folder_deck: bool,
-    card_decks: &mut Vec<String>,
-) -> Vec<ParsedCardDraft> {
-    let in_card: Vec<usize> = (f.first..=f.last.min(lines.len().saturating_sub(1)))
-        .filter(|&i| !(state_own && i == state_line))
-        .collect();
-    let Some((image_line, image)) = in_card
-        .iter()
-        .find_map(|&i| occlusion::image_of_line(lines[i]).map(|img| (i, img)))
-    else {
-        return Vec::new();
-    };
-    let masks: Vec<occlusion::Mask> = in_card
-        .iter()
-        .filter(|&&i| i > image_line)
-        .filter_map(|&i| occlusion::mask_of_line(lines[i]))
-        .collect();
-    if masks.is_empty() {
-        return Vec::new();
-    }
-    let mut caption: Vec<String> = in_card
-        .iter()
-        .filter(|&&i| i != image_line && occlusion::mask_of_line(lines[i]).is_none())
-        .map(|&i| lines[i].to_string())
-        .collect();
-    if let Some(first) = caption.first()
-        && let Some((lead_tag, rest)) = leading_deck_tag(first, deck_tags)
-    {
-        if !folder_deck {
-            *card_decks = vec![lead_tag];
-        }
-        caption[0] = rest;
-    }
-    let caption = clean_card_lines(&caption, deck_tags);
-    let picture = lines[image_line].trim().to_string();
-    let front = if caption.is_empty() {
-        picture
-    } else {
-        format!("{caption}\n\n{picture}")
-    };
-    let mask_dtos: Vec<FlashcardOcclusionMask> = masks.iter().map(mask_dto).collect();
-    occlusion::groups(&masks)
-        .into_iter()
-        .map(|group| {
-            let labels: Vec<&str> = masks
-                .iter()
-                .filter(|m| m.group == group && !m.label.is_empty())
-                .map(|m| m.label.as_str())
-                .collect();
-            ParsedCardDraft {
-                line: f.first,
-                sibling: 0,
-                front: front.clone(),
-                back: labels.join(", "),
-                decks: Vec::new(),
-                folder_deck,
-                note_state: None,
-                raw_text: String::new(),
-                block_id: None,
-                key: Some(format!("{path}\0occlusion\0{image}\0{group}")),
-                occlusion: Some(FlashcardOcclusion {
-                    image: image.clone(),
-                    image_line,
-                    group,
-                    masks: mask_dtos.clone(),
-                    caption: caption.clone(),
-                }),
-            }
-        })
-        .collect()
-}
-
-/// The pictures alone on their lines in a deck note (outside code, comments and Logseq cards),
-/// with the masks after each.
-fn collect_note_images(
-    lines: &[&str],
-    from: usize,
-    skip: &HashSet<usize>,
-    out: &mut Vec<(usize, String, Vec<occlusion::Mask>)>,
-) {
-    let mut i = from;
-    while i < lines.len() {
-        let line = lines[i];
-        if let Some(open) = fence_open(line) {
-            i += 1;
-            while i < lines.len() && !is_fence_close(lines[i], &open) {
-                i += 1;
-            }
-            i += 1;
-            continue;
-        }
-        let trimmed = line.trim();
-        if trimmed.starts_with("<!--") && !trimmed.starts_with("<!--SR:") {
-            while i < lines.len() && !lines[i].contains("-->") {
-                i += 1;
-            }
-            i += 1;
-            continue;
-        }
-        if !skip.contains(&i)
-            && let Some(image) = occlusion::image_of_line(line)
-        {
-            out.push((i, image, occlusion::masks_after(lines, i)));
-        }
-        i += 1;
-    }
-}
-
-fn glob_matches(glob: &str, text: &str) -> bool {
-    #[derive(Clone, Copy)]
-    enum Tok {
-        DoubleStar,
-        Star,
-        Quest,
-        Lit(char),
-    }
-    let mut toks = Vec::new();
-    let chars: Vec<char> = glob.chars().collect();
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] == '*' {
-            if i + 1 < chars.len() && chars[i + 1] == '*' {
-                toks.push(Tok::DoubleStar);
-                i += 2;
-            } else {
-                toks.push(Tok::Star);
-                i += 1;
-            }
-        } else if chars[i] == '?' {
-            toks.push(Tok::Quest);
-            i += 1;
-        } else {
-            toks.push(Tok::Lit(chars[i]));
-            i += 1;
-        }
-    }
-    let tc: Vec<char> = text.chars().collect();
-    let m = tc.len();
-    let mut dp = vec![false; m + 1];
-    dp[0] = true;
-    for tok in &toks {
-        let mut next = vec![false; m + 1];
-        match *tok {
-            Tok::DoubleStar => {
-                let mut any = false;
-                for j in 0..=m {
-                    any = any || dp[j];
-                    next[j] = any;
-                }
-            }
-            Tok::Star => {
-                for j in 0..=m {
-                    if dp[j] {
-                        next[j] = true;
-                        let mut k = j;
-                        while k < m && tc[k] != '/' {
-                            k += 1;
-                            next[k] = true;
-                        }
-                    }
-                }
-            }
-            Tok::Quest => {
-                for j in 0..m {
-                    if dp[j] && tc[j] != '/' {
-                        next[j + 1] = true;
-                    }
-                }
-            }
-            Tok::Lit(c) => {
-                for j in 0..m {
-                    if dp[j] && tc[j] == c {
-                        next[j + 1] = true;
-                    }
-                }
-            }
-        }
-        dp = next;
-    }
-    dp[m]
-}
-
-fn is_ignored_folder(folders: &[String], path: &str) -> bool {
-    folders
-        .iter()
-        .any(|f| !f.is_empty() && (path.starts_with(f.as_str()) || glob_matches(f, path)))
-}
-
 fn skip_frontmatter(lines: &[&str]) -> usize {
     if lines.first().map(|l| l.trim()) != Some("---") {
         return 0;
@@ -3301,1105 +2106,6 @@ fn skip_frontmatter(lines: &[&str]) -> usize {
 fn is_property_line_of(trimmed: &str, key: &str) -> bool {
     let name = trimmed.split_once("::").map(|(name, _)| name);
     name.is_some_and(|name| name.eq_ignore_ascii_case(key))
-}
-
-fn leading_indent_width(line: &str) -> usize {
-    let mut width = 0;
-    for b in line.bytes() {
-        match b {
-            b' ' => width += 1,
-            b'\t' => width += 2,
-            _ => break,
-        }
-    }
-    width
-}
-
-fn is_within_folder(path: &str, folder: &str) -> bool {
-    let dir = paths::dirname(path);
-    dir.eq_ignore_ascii_case(folder)
-        || (dir.len() > folder.len()
-            && dir.is_char_boundary(folder.len())
-            && dir[..folder.len()].eq_ignore_ascii_case(folder)
-            && dir.as_bytes().get(folder.len()) == Some(&b'/'))
-}
-
-// ---- Obsidian Spaced Repetition (recall fork) `tracked_files.json` -----------------------------
-
-/// Reading and updating the FSRS state that Obsidian Spaced Repetition's recall fork
-/// (open-spaced-repetition/obsidian-spaced-repetition-recall) keeps in `tracked_files.json`
-/// (`docs/SYNTAX.md` §15 "The recall fork's `tracked_files.json`").
-///
-/// The file is never re-serialised: a review replaces only the bytes of the values Brulion owns
-/// (`nextReview`, `timesReviewed`, `timesCorrect`, `errorStreak` and the FSRS fields of `data`),
-/// so every other field, entry, key order, number spelling and the indentation stay byte for byte.
-pub(crate) mod tracked {
-    /// The plugin folders whose store is looked for, the recall fork's first.
-    pub const PLUGIN_DIRS: [&str; 2] = [
-        ".obsidian/plugins/obsidian-spaced-repetition-recall",
-        ".obsidian/plugins/obsidian-spaced-repetition",
-    ];
-    /// The store's file name (the fork's `ROOT_DATA_PATH`).
-    pub const FILE_NAME: &str = "tracked_files.json";
-    const MAX_DEPTH: usize = 128;
-    const DAY_MS: i64 = 86_400_000;
-
-    /// A JSON value with the byte span it was read from.
-    #[derive(Debug, Clone)]
-    pub struct Node {
-        pub start: usize,
-        pub end: usize,
-        pub value: Json,
-    }
-
-    #[derive(Debug, Clone)]
-    pub enum Json {
-        Null,
-        Bool,
-        Number(f64),
-        Text(String),
-        Array(Vec<Node>),
-        Object(Vec<(String, Node)>),
-    }
-
-    impl Node {
-        pub fn get(&self, key: &str) -> Option<&Node> {
-            match &self.value {
-                Json::Object(fields) => fields.iter().find(|(k, _)| k == key).map(|(_, v)| v),
-                _ => None,
-            }
-        }
-        pub fn number(&self) -> Option<f64> {
-            match self.value {
-                Json::Number(n) => Some(n),
-                _ => None,
-            }
-        }
-        pub fn text(&self) -> Option<&str> {
-            match &self.value {
-                Json::Text(s) => Some(s),
-                _ => None,
-            }
-        }
-        pub fn items(&self) -> &[Node] {
-            match &self.value {
-                Json::Array(items) => items,
-                _ => &[],
-            }
-        }
-    }
-
-    struct Reader<'a> {
-        bytes: &'a [u8],
-        at: usize,
-    }
-
-    impl Reader<'_> {
-        fn ws(&mut self) {
-            while self.at < self.bytes.len()
-                && matches!(self.bytes[self.at], b' ' | b'\t' | b'\n' | b'\r')
-            {
-                self.at += 1;
-            }
-        }
-
-        fn value(&mut self, depth: usize) -> Option<Node> {
-            if depth > MAX_DEPTH {
-                return None;
-            }
-            self.ws();
-            let start = self.at;
-            let value = match *self.bytes.get(self.at)? {
-                b'{' => {
-                    self.at += 1;
-                    let mut fields = Vec::new();
-                    self.ws();
-                    if self.bytes.get(self.at) == Some(&b'}') {
-                        self.at += 1;
-                    } else {
-                        loop {
-                            self.ws();
-                            let key = self.string()?;
-                            self.ws();
-                            if self.bytes.get(self.at) != Some(&b':') {
-                                return None;
-                            }
-                            self.at += 1;
-                            let v = self.value(depth + 1)?;
-                            fields.push((key, v));
-                            self.ws();
-                            match self.bytes.get(self.at) {
-                                Some(b',') => self.at += 1,
-                                Some(b'}') => {
-                                    self.at += 1;
-                                    break;
-                                }
-                                _ => return None,
-                            }
-                        }
-                    }
-                    Json::Object(fields)
-                }
-                b'[' => {
-                    self.at += 1;
-                    let mut items = Vec::new();
-                    self.ws();
-                    if self.bytes.get(self.at) == Some(&b']') {
-                        self.at += 1;
-                    } else {
-                        loop {
-                            items.push(self.value(depth + 1)?);
-                            self.ws();
-                            match self.bytes.get(self.at) {
-                                Some(b',') => self.at += 1,
-                                Some(b']') => {
-                                    self.at += 1;
-                                    break;
-                                }
-                                _ => return None,
-                            }
-                        }
-                    }
-                    Json::Array(items)
-                }
-                b'"' => Json::Text(self.string()?),
-                b't' => {
-                    self.word(b"true")?;
-                    Json::Bool
-                }
-                b'f' => {
-                    self.word(b"false")?;
-                    Json::Bool
-                }
-                b'n' => {
-                    self.word(b"null")?;
-                    Json::Null
-                }
-                _ => Json::Number(self.number()?),
-            };
-            Some(Node {
-                start,
-                end: self.at,
-                value,
-            })
-        }
-
-        fn word(&mut self, w: &[u8]) -> Option<()> {
-            if self.bytes.get(self.at..self.at + w.len())? == w {
-                self.at += w.len();
-                Some(())
-            } else {
-                None
-            }
-        }
-
-        fn number(&mut self) -> Option<f64> {
-            let start = self.at;
-            while self.at < self.bytes.len()
-                && matches!(
-                    self.bytes[self.at],
-                    b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E'
-                )
-            {
-                self.at += 1;
-            }
-            let text = std::str::from_utf8(&self.bytes[start..self.at]).ok()?;
-            let n: f64 = text.parse().ok()?;
-            n.is_finite().then_some(n)
-        }
-
-        fn hex4(&mut self) -> Option<u32> {
-            let text = std::str::from_utf8(self.bytes.get(self.at..self.at + 4)?).ok()?;
-            self.at += 4;
-            u32::from_str_radix(text, 16).ok()
-        }
-
-        fn string(&mut self) -> Option<String> {
-            if self.bytes.get(self.at) != Some(&b'"') {
-                return None;
-            }
-            self.at += 1;
-            let mut out: Vec<u8> = Vec::new();
-            loop {
-                let b = *self.bytes.get(self.at)?;
-                self.at += 1;
-                match b {
-                    b'"' => break,
-                    b'\\' => {
-                        let e = *self.bytes.get(self.at)?;
-                        self.at += 1;
-                        match e {
-                            b'"' => out.push(b'"'),
-                            b'\\' => out.push(b'\\'),
-                            b'/' => out.push(b'/'),
-                            b'b' => out.push(8),
-                            b'f' => out.push(12),
-                            b'n' => out.push(b'\n'),
-                            b'r' => out.push(b'\r'),
-                            b't' => out.push(b'\t'),
-                            b'u' => {
-                                let mut c = self.hex4()?;
-                                if (0xD800..0xDC00).contains(&c)
-                                    && self.bytes.get(self.at..self.at + 2) == Some(b"\\u")
-                                {
-                                    self.at += 2;
-                                    let lo = self.hex4()?;
-                                    if (0xDC00..0xE000).contains(&lo) {
-                                        c = 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00);
-                                    } else {
-                                        c = 0xFFFD;
-                                    }
-                                }
-                                let ch = char::from_u32(c).unwrap_or('\u{FFFD}');
-                                let mut buf = [0u8; 4];
-                                out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
-                            }
-                            _ => return None,
-                        }
-                    }
-                    0..=0x1F => return None,
-                    _ => out.push(b),
-                }
-            }
-            String::from_utf8(out).ok()
-        }
-    }
-
-    /// Parses JSON text, keeping each value's byte span; `None`: not JSON.
-    pub fn parse(text: &str) -> Option<Node> {
-        let bytes = text.as_bytes();
-        let skip = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-            3
-        } else {
-            0
-        };
-        let mut r = Reader { bytes, at: skip };
-        let root = r.value(0)?;
-        r.ws();
-        (r.at == bytes.len()).then_some(root)
-    }
-
-    /// The recall fork's 6-character card text hash (`BlockUtils.getTxtHash`: cyrb53 of the text
-    /// without its `<!--SR:…-->` comments and trailing white space, in UTF-16 code units).
-    pub fn text_hash(card_text: &str) -> String {
-        let mut cleaned = String::with_capacity(card_text.len());
-        // `/<!--SR:.+-->/gm`: per line, greedy from the first `<!--SR:` to the last `-->`.
-        let mut first = true;
-        for line in card_text.split('\n') {
-            if !first {
-                cleaned.push('\n');
-            }
-            first = false;
-            match (line.find("<!--SR:"), line.rfind("-->")) {
-                (Some(s), Some(e)) if e >= s + 8 => {
-                    cleaned.push_str(&line[..s]);
-                    cleaned.push_str(&line[e + 3..]);
-                }
-                _ => cleaned.push_str(line),
-            }
-        }
-        let trimmed = cleaned.trim_end();
-        let hash = cyrb53(trimmed);
-        hash.chars().take(6).collect()
-    }
-
-    /// cyrb53 (`src/utils/strings.ts`), seed 0, as lower-case hex.
-    pub fn cyrb53(text: &str) -> String {
-        let mut h1: u32 = 0xdead_beef;
-        let mut h2: u32 = 0x41c6_ce57;
-        for unit in text.encode_utf16() {
-            let ch = u32::from(unit);
-            h1 = (h1 ^ ch).wrapping_mul(2_654_435_761);
-            h2 = (h2 ^ ch).wrapping_mul(1_597_334_677);
-        }
-        h1 = (h1 ^ (h1 >> 16)).wrapping_mul(2_246_822_507)
-            ^ (h2 ^ (h2 >> 13)).wrapping_mul(3_266_489_909);
-        h2 = (h2 ^ (h2 >> 16)).wrapping_mul(2_246_822_507)
-            ^ (h1 ^ (h1 >> 13)).wrapping_mul(3_266_489_909);
-        let value = 4_294_967_296u64 * u64::from(2_097_151 & h2) + u64::from(h1);
-        format!("{value:x}")
-    }
-
-    /// Where a card is written in its note, to find its entry.
-    #[derive(Debug, Clone, Default)]
-    pub struct CardKey<'a> {
-        /// The note's path in the notebook (`/`-separated).
-        pub path: &'a str,
-        /// 0-based line of the card's first line (the fork's `firstLineNum`).
-        pub line: usize,
-        /// The card's text as written (its lines joined with `\n`).
-        pub text: &'a str,
-        /// A block id ending the card (`^abc123` without `^`), if any.
-        pub block_id: Option<&'a str>,
-    }
-
-    /// The state of one card side, read from its item.
-    #[derive(Debug, Clone, PartialEq)]
-    pub struct ItemState {
-        /// FSRS memory; `None` for an item of another algorithm (SM-2/Anki: `ease`).
-        pub stability: Option<f64>,
-        pub difficulty: Option<f64>,
-        /// SM-2 ease × 100 when the item is not FSRS.
-        pub ease: Option<f64>,
-        pub interval_days: u32,
-        pub reps: u32,
-        /// UTC ms of the next review.
-        pub due_ms: i64,
-        /// UTC ms of the last review.
-        pub last_ms: i64,
-    }
-
-    /// A parsed store.
-    #[derive(Debug, Clone)]
-    pub struct Store {
-        pub text: String,
-        pub root: Node,
-    }
-
-    impl Store {
-        /// `None`: not the recall fork's store (no `items` and `trackedFiles` arrays) or not JSON.
-        pub fn parse(text: &str) -> Option<Store> {
-            let root = parse(text)?;
-            if !matches!(root.get("items")?.value, Json::Array(_))
-                || !matches!(root.get("trackedFiles")?.value, Json::Array(_))
-            {
-                return None;
-            }
-            Some(Store {
-                text: text.to_string(),
-                root,
-            })
-        }
-
-        fn items(&self) -> &[Node] {
-            self.root.get("items").map_or(&[], Node::items)
-        }
-
-        /// The indexes in `items` of a card's sides (in the card's sibling order); empty: the fork
-        /// does not track the card.
-        pub fn card_items(&self, key: &CardKey<'_>) -> Vec<usize> {
-            let Some(files) = self.root.get("trackedFiles") else {
-                return Vec::new();
-            };
-            let Some(file) = files
-                .items()
-                .iter()
-                .find(|f| f.get("path").and_then(Node::text) == Some(key.path))
-            else {
-                return Vec::new();
-            };
-            let cards = file.get("cardItems").map_or(&[][..], Node::items);
-            let hash = text_hash(key.text);
-            // `TrackedFile.getCardInfo`: the block id, then the text's hash, then the line.
-            let found = key
-                .block_id
-                .and_then(|id| {
-                    cards
-                        .iter()
-                        .find(|c| c.get("blockID").and_then(Node::text) == Some(id))
-                })
-                .or_else(|| {
-                    cards.iter().find(|c| {
-                        c.get("cardTextHash")
-                            .and_then(Node::text)
-                            .is_some_and(|h| !hash.is_empty() && h.contains(&hash))
-                    })
-                })
-                .or_else(|| {
-                    cards
-                        .iter()
-                        .find(|c| c.get("lineNo").and_then(Node::number) == Some(key.line as f64))
-                });
-            let Some(card) = found else {
-                return Vec::new();
-            };
-            let items = self.items();
-            card.get("itemIds")
-                .map_or(&[][..], Node::items)
-                .iter()
-                .filter_map(Node::number)
-                .filter_map(|id| {
-                    items
-                        .iter()
-                        .position(|it| it.get("ID").and_then(Node::number) == Some(id))
-                })
-                .collect()
-        }
-
-        /// The state of `items[index]`; `None` while it is new (never reviewed) or unreadable.
-        pub fn state(&self, index: usize) -> Option<ItemState> {
-            let item = self.items().get(index)?;
-            let data = item.get("data");
-            let num = |n: &str| data.and_then(|d| d.get(n)).and_then(Node::number);
-            let time = |names: &[&str]| {
-                names.iter().find_map(|n| {
-                    let v = data?.get(n)?;
-                    match &v.value {
-                        Json::Text(t) => utc_ms_of_iso(t),
-                        Json::Number(ms) => Some(*ms as i64),
-                        _ => None,
-                    }
-                })
-            };
-            let next_review = item.get("nextReview").and_then(Node::number).unwrap_or(0.0) as i64;
-            let reviewed = item
-                .get("timesReviewed")
-                .and_then(Node::number)
-                .unwrap_or(0.0)
-                .max(0.0) as u32;
-            if let Some(state) = num("state") {
-                // FSRS (ts-fsrs's card: `dueAt`/`lastReviewAt`, before them `due`/`last_review`).
-                if state < 1.0 {
-                    return None;
-                }
-                let stability = num("stability").filter(|s| *s > 0.0)?;
-                let difficulty = num("difficulty").filter(|d| *d > 0.0)?.clamp(1.0, 10.0);
-                let due_ms = time(&["dueAt", "due"]).unwrap_or(next_review);
-                let interval = num("scheduledDays")
-                    .or_else(|| num("scheduled_days"))
-                    .unwrap_or(0.0)
-                    .max(0.0) as u32;
-                let last_ms = time(&["lastReviewAt", "last_review"])
-                    .unwrap_or(due_ms - i64::from(interval) * DAY_MS);
-                let reps = num("reps").map_or(reviewed, |r| r.max(1.0) as u32).max(1);
-                return Some(ItemState {
-                    stability: Some(stability),
-                    difficulty: Some(difficulty),
-                    ease: None,
-                    interval_days: interval,
-                    reps,
-                    due_ms,
-                    last_ms,
-                });
-            }
-            // SM-2 / Anki (`ease`, `lastInterval`, `iteration`).
-            if next_review <= 0 || reviewed == 0 && num("iteration").unwrap_or(0.0) <= 0.0 {
-                return None;
-            }
-            let mut ease = num("ease").filter(|e| *e > 0.0).unwrap_or(250.0);
-            if ease < 10.0 {
-                ease *= 100.0;
-            }
-            let interval = num("lastInterval").unwrap_or(1.0).max(0.0);
-            Some(ItemState {
-                stability: None,
-                difficulty: None,
-                ease: Some(ease),
-                interval_days: interval.round() as u32,
-                reps: reviewed.max(1),
-                due_ms: next_review,
-                last_ms: next_review - (interval * DAY_MS as f64) as i64,
-            })
-        }
-
-        /// The store's text after a review of `items[index]` (an unknown index: unchanged).
-        pub fn reviewed(&self, index: usize, review: &Review) -> String {
-            let Some(item) = self.items().get(index) else {
-                return self.text.clone();
-            };
-            let mut edits: Vec<(usize, usize, String)> = Vec::new();
-            let mut set = |node: Option<&Node>, value: String| {
-                if let Some(n) = node {
-                    edits.push((n.start, n.end, value));
-                }
-            };
-            let count = |n: Option<&Node>| n.and_then(Node::number).unwrap_or(0.0).max(0.0) as u64;
-            set(item.get("nextReview"), review.due_ms.to_string());
-            set(
-                item.get("timesReviewed"),
-                (count(item.get("timesReviewed")) + 1).to_string(),
-            );
-            if review.grade > 1 {
-                set(
-                    item.get("timesCorrect"),
-                    (count(item.get("timesCorrect")) + 1).to_string(),
-                );
-                set(item.get("errorStreak"), "0".to_string());
-            } else {
-                set(
-                    item.get("errorStreak"),
-                    (count(item.get("errorStreak")) + 1).to_string(),
-                );
-            }
-            if let Some(data) = item.get("data") {
-                let is_fsrs = data.get("state").is_some();
-                let iso = |ms: i64| format!("\"{}\"", iso_of_utc_ms(ms));
-                if is_fsrs {
-                    set(data.get("stability"), number(review.stability));
-                    set(data.get("difficulty"), number(review.difficulty));
-                    set(data.get("state"), review.state.to_string());
-                    set(data.get("reps"), (count(data.get("reps")) + 1).to_string());
-                    if review.grade == 1 && review.was_review {
-                        set(
-                            data.get("lapses"),
-                            (count(data.get("lapses")) + 1).to_string(),
-                        );
-                    }
-                    for k in ["scheduledDays", "scheduled_days"] {
-                        set(data.get(k), review.interval_days.to_string());
-                    }
-                    for k in ["elapsedDays", "elapsed_days"] {
-                        set(data.get(k), review.elapsed_days.to_string());
-                    }
-                    for k in ["learningStep", "learning_steps"] {
-                        set(data.get(k), "0".to_string());
-                    }
-                    for k in ["dueAt", "due"] {
-                        set(data.get(k), iso(review.due_ms));
-                    }
-                    for k in ["lastReviewAt", "last_review"] {
-                        set(data.get(k), iso(review.now_ms));
-                    }
-                    if let Some(status) = data.get("scheduleStatus")
-                        && matches!(status.value, Json::Text(_))
-                    {
-                        let word = if review.state == 2 {
-                            "review"
-                        } else {
-                            "learning"
-                        };
-                        edits.push((status.start, status.end, format!("\"{word}\"")));
-                    }
-                } else {
-                    set(data.get("lastInterval"), review.interval_days.to_string());
-                    set(
-                        data.get("iteration"),
-                        (count(data.get("iteration")) + 1).to_string(),
-                    );
-                    if let Some(e) = data.get("ease").and_then(Node::number) {
-                        let ease = review.sm2_ease;
-                        let v = if e < 10.0 { ease / 100.0 } else { ease };
-                        set(data.get("ease"), number((v * 100.0).round() / 100.0));
-                    }
-                }
-            }
-            edits.sort_by_key(|e| std::cmp::Reverse(e.0));
-            let mut out = self.text.clone();
-            for (start, end, value) in edits {
-                out.replace_range(start..end, &value);
-            }
-            out
-        }
-    }
-
-    /// What a review changes in an item.
-    #[derive(Debug, Clone, PartialEq)]
-    pub struct Review {
-        /// 1 Again … 4 Easy.
-        pub grade: u8,
-        pub stability: f64,
-        pub difficulty: f64,
-        /// ts-fsrs's state after it: 1 learning, 2 review, 3 relearning.
-        pub state: u8,
-        /// The card was in review before (an Again then counts a lapse).
-        pub was_review: bool,
-        pub interval_days: u32,
-        pub elapsed_days: u32,
-        pub now_ms: i64,
-        pub due_ms: i64,
-        /// The SM-2 ease × 100 for an item of another algorithm.
-        pub sm2_ease: f64,
-    }
-
-    /// JavaScript's spelling of a number (integers without a fraction).
-    pub fn number(v: f64) -> String {
-        if !v.is_finite() {
-            return "0".to_string();
-        }
-        if v.fract() == 0.0 && v.abs() < 1e15 {
-            format!("{}", v as i64)
-        } else {
-            format!("{v}")
-        }
-    }
-
-    fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-        let y = if m <= 2 { y - 1 } else { y };
-        let era = if y >= 0 { y } else { y - 399 } / 400;
-        let yoe = y - era * 400;
-        let mp = (m + 9) % 12;
-        let doy = (153 * mp + 2) / 5 + d - 1;
-        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-        era * 146_097 + doe - 719_468
-    }
-
-    fn civil_from_days(z: i64) -> (i64, i64, i64) {
-        let z = z + 719_468;
-        let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-        let doe = z - era * 146_097;
-        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-        let y = yoe + era * 400;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let d = doy - (153 * mp + 2) / 5 + 1;
-        let m = if mp < 10 { mp + 3 } else { mp - 9 };
-        (if m <= 2 { y + 1 } else { y }, m, d)
-    }
-
-    /// `2026-11-23T08:00:00.000Z` (JavaScript's `toISOString`) of UTC ms.
-    pub fn iso_of_utc_ms(ms: i64) -> String {
-        let days = ms.div_euclid(DAY_MS);
-        let rest = ms.rem_euclid(DAY_MS);
-        let (y, m, d) = civil_from_days(days);
-        format!(
-            "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z",
-            rest / 3_600_000,
-            rest / 60_000 % 60,
-            rest / 1000 % 60,
-            rest % 1000
-        )
-    }
-
-    /// UTC ms of `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM[:SS[.fff]]` with `Z` or `±HH:MM` (no zone: UTC).
-    pub fn utc_ms_of_iso(text: &str) -> Option<i64> {
-        let t = text.trim();
-        let b = t.as_bytes();
-        let num = |r: std::ops::Range<usize>| -> Option<i64> {
-            let s = t.get(r)?;
-            s.bytes()
-                .all(|c| c.is_ascii_digit())
-                .then(|| s.parse().ok())?
-        };
-        if b.len() < 10 || b[4] != b'-' || b[7] != b'-' {
-            return None;
-        }
-        let (y, mo, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
-        if !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
-            return None;
-        }
-        let mut ms = days_from_civil(y, mo, d) * DAY_MS;
-        if b.len() == 10 {
-            return Some(ms);
-        }
-        if b[10] != b'T' && b[10] != b' ' {
-            return None;
-        }
-        let h = num(11..13)?;
-        let mi = num(14..16)?;
-        if b.get(13) != Some(&b':') {
-            return None;
-        }
-        let mut at = 16;
-        let mut sec = 0;
-        let mut frac = 0;
-        if b.get(at) == Some(&b':') {
-            sec = num(at + 1..at + 3)?;
-            at += 3;
-            if b.get(at) == Some(&b'.') {
-                let start = at + 1;
-                let mut end = start;
-                while end < b.len() && b[end].is_ascii_digit() {
-                    end += 1;
-                }
-                let digits = t.get(start..end)?;
-                let three: String = digits.chars().chain("000".chars()).take(3).collect();
-                frac = three.parse().ok()?;
-                at = end;
-            }
-        }
-        ms += ((h * 60 + mi) * 60 + sec) * 1000 + frac;
-        match b.get(at) {
-            None | Some(b'Z') | Some(b'z') => Some(ms),
-            Some(sign @ (b'+' | b'-')) => {
-                let oh = num(at + 1..at + 3)?;
-                let om = if b.get(at + 3) == Some(&b':') {
-                    num(at + 4..at + 6)?
-                } else {
-                    num(at + 3..at + 5).unwrap_or(0)
-                };
-                let off = (oh * 60 + om) * 60_000;
-                Some(if *sign == b'+' { ms - off } else { ms + off })
-            }
-            _ => None,
-        }
-    }
-
-    /// The store's path a plugin's `data.json` names (the fork's `getStorePath`).
-    pub fn store_path_of(plugin_dir: &str, data_json: Option<&str>) -> String {
-        let default = format!("{plugin_dir}/{FILE_NAME}");
-        let Some(root) = data_json.and_then(parse) else {
-            return default;
-        };
-        let settings = root.get("settings").unwrap_or(&root);
-        let location = settings
-            .get("dataLocation")
-            .and_then(Node::text)
-            .unwrap_or("");
-        match location {
-            "In Vault Folder" => FILE_NAME.to_string(),
-            "In the folder specified below" => {
-                let custom = settings
-                    .get("customFolder")
-                    .and_then(Node::text)
-                    .unwrap_or("")
-                    .trim()
-                    .trim_matches('/');
-                if custom.is_empty() || custom.split('/').any(|s| s == "..") {
-                    default
-                } else if custom.to_ascii_lowercase().ends_with(".json") {
-                    custom.to_string()
-                } else {
-                    format!("{custom}/{FILE_NAME}")
-                }
-            }
-            _ => default,
-        }
-    }
-}
-
-// ---- Picture occlusion cards --------------------------------------------------------------------
-
-/// Picture occlusion cards (`docs/SYNTAX.md` §15 "Picture occlusion cards"): a picture embedded
-/// alone on its line in a deck note and, in its paragraph, one `%%occlusion …%%` line per mask —
-/// `%%occlusion <group> <x> <y> <width> <height>[;;<label>[;;<hint>]]%%`, the four numbers per cent
-/// of the picture's width and height. One card per group.
-pub(crate) mod occlusion {
-    /// The highest group number (as numbered clozes).
-    pub const MAX_GROUP: u32 = 100;
-    /// The most masks one picture keeps.
-    pub const MAX_MASKS: usize = 200;
-    /// 100 % in the units masks are kept in (hundredths of a per cent).
-    pub const FULL: u32 = 10_000;
-    const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"];
-
-    /// One mask: its group, its rectangle in hundredths of a per cent of the picture, its label
-    /// (the answer) and hint.
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct Mask {
-        pub group: u32,
-        pub x: u32,
-        pub y: u32,
-        pub width: u32,
-        pub height: u32,
-        pub label: String,
-        pub hint: String,
-    }
-
-    fn is_image_target(target: &str) -> bool {
-        let t = target.trim();
-        // A picture in the notebook only: no scheme (`https:`, `data:`, `javascript:`).
-        if t.is_empty() || t.contains(':') {
-            return false;
-        }
-        let lower = t.to_ascii_lowercase();
-        let path = lower.split(['?', '#']).next().unwrap_or("");
-        path.rsplit_once('.')
-            .is_some_and(|(_, ext)| IMAGE_EXTENSIONS.contains(&ext))
-    }
-
-    /// The picture a line embeds when the line is nothing but one embed of a picture in the
-    /// notebook — `![[Serce.png]]`, `![[Serce.png|300]]`, `![serce](Obrazy/Serce.png)` — as the
-    /// link is written (a wiki link's part before `|`); `None` otherwise (a web address too).
-    pub fn image_of_line(line: &str) -> Option<String> {
-        let t = line.trim().trim_start_matches('\u{feff}').trim();
-        if let Some(inner) = t.strip_prefix("![[").and_then(|r| r.strip_suffix("]]")) {
-            if inner.contains("[[") || inner.contains("]]") {
-                return None;
-            }
-            let target = inner.split('|').next().unwrap_or("").trim();
-            return is_image_target(target).then(|| target.to_string());
-        }
-        let rest = t.strip_prefix("![")?;
-        let close = rest.find("](")?;
-        if rest[..close].contains(']') {
-            return None;
-        }
-        let inner = rest[close + 2..].strip_suffix(')')?;
-        let inner = inner.trim();
-        let target = if let Some(angled) = inner.strip_prefix('<') {
-            angled.split_once('>')?.0.trim()
-        } else {
-            inner.split_whitespace().next().unwrap_or("")
-        };
-        is_image_target(target).then(|| target.to_string())
-    }
-
-    /// A per cent with up to two decimals (`12`, `12.5`, `12.25`) in hundredths; `None` past 100.
-    fn percent(text: &str) -> Option<u32> {
-        let (whole, frac) = text.split_once('.').unwrap_or((text, ""));
-        if whole.is_empty() && frac.is_empty()
-            || whole.len() > 3
-            || !whole.bytes().all(|b| b.is_ascii_digit())
-            || !frac.bytes().all(|b| b.is_ascii_digit())
-            || text.ends_with('.')
-        {
-            return None;
-        }
-        let w: u32 = if whole.is_empty() {
-            0
-        } else {
-            whole.parse().ok()?
-        };
-        let digits: Vec<u32> = frac.bytes().map(|b| u32::from(b - b'0')).collect();
-        let mut hundredths =
-            digits.first().copied().unwrap_or(0) * 10 + digits.get(1).copied().unwrap_or(0);
-        if digits.get(2).copied().unwrap_or(0) >= 5 {
-            hundredths += 1;
-        }
-        let v = w * 100 + hundredths;
-        (v <= FULL).then_some(v)
-    }
-
-    /// The text of a mask line without a scheduling comment after it.
-    fn without_comment(line: &str) -> (&str, Option<&str>) {
-        if let Some(at) = line.find("<!--SR:")
-            && line[at..].contains("-->")
-        {
-            let end = at + line[at..].find("-->").unwrap_or(0) + 3;
-            if line[end..].trim().is_empty() {
-                return (line[..at].trim_end(), Some(&line[at..end]));
-            }
-        }
-        (line, None)
-    }
-
-    /// A mask line's mask: the line holds `%%occlusion …%%` alone (a scheduling comment may
-    /// follow it).
-    pub fn mask_of_line(line: &str) -> Option<Mask> {
-        let (text, _) = without_comment(line);
-        let inner = text
-            .trim()
-            .strip_prefix("%%occlusion")?
-            .strip_suffix("%%")?;
-        if !inner.starts_with([' ', '\t']) || inner.contains("%%") {
-            return None;
-        }
-        let mut parts = inner.splitn(3, ";;");
-        let spec = parts.next().unwrap_or("");
-        let label = parts.next().unwrap_or("").trim().to_string();
-        let hint = parts.next().unwrap_or("").trim().to_string();
-        let fields: Vec<&str> = spec.split_whitespace().collect();
-        if fields.len() != 5 {
-            return None;
-        }
-        let group: u32 = fields[0]
-            .bytes()
-            .all(|b| b.is_ascii_digit())
-            .then(|| fields[0].parse().ok())??;
-        if !(1..=MAX_GROUP).contains(&group) {
-            return None;
-        }
-        let x = percent(fields[1])?;
-        let y = percent(fields[2])?;
-        let width = percent(fields[3])?;
-        let height = percent(fields[4])?;
-        if width == 0 || height == 0 || x >= FULL || y >= FULL {
-            return None;
-        }
-        Some(Mask {
-            group,
-            x,
-            y,
-            width: width.min(FULL - x),
-            height: height.min(FULL - y),
-            label,
-            hint,
-        })
-    }
-
-    fn format_percent(v: u32) -> String {
-        let whole = v / 100;
-        let frac = v % 100;
-        if frac == 0 {
-            whole.to_string()
-        } else if frac.is_multiple_of(10) {
-            format!("{whole}.{}", frac / 10)
-        } else {
-            format!("{whole}.{frac:02}")
-        }
-    }
-
-    /// A label or a hint as it can stand in a mask line: one line, no `;;` or `%%`.
-    pub fn clean_text(text: &str) -> String {
-        let one_line: String = text
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .collect();
-        let mut s = one_line.trim().to_string();
-        while s.contains(";;") {
-            s = s.replace(";;", ";");
-        }
-        while s.contains("%%") {
-            s = s.replace("%%", "%");
-        }
-        while s.contains("<!--") {
-            s = s.replace("<!--", "<!-");
-        }
-        s.trim().to_string()
-    }
-
-    /// A mask as its line (numbers kept in range, the texts cleaned).
-    pub fn mask_line(m: &Mask) -> String {
-        let m = normalized(m);
-        let mut out = format!(
-            "%%occlusion {} {} {} {} {}",
-            m.group,
-            format_percent(m.x),
-            format_percent(m.y),
-            format_percent(m.width),
-            format_percent(m.height)
-        );
-        if !m.label.is_empty() || !m.hint.is_empty() {
-            out.push_str(";;");
-            out.push_str(&m.label);
-        }
-        if !m.hint.is_empty() {
-            out.push_str(";;");
-            out.push_str(&m.hint);
-        }
-        out.push_str("%%");
-        out
-    }
-
-    /// `m` with its numbers in range and its texts cleaned.
-    pub fn normalized(m: &Mask) -> Mask {
-        let x = m.x.min(FULL - 1);
-        let y = m.y.min(FULL - 1);
-        Mask {
-            group: m.group.clamp(1, MAX_GROUP),
-            x,
-            y,
-            width: m.width.clamp(1, FULL - x),
-            height: m.height.clamp(1, FULL - y),
-            label: clean_text(&m.label),
-            hint: clean_text(&m.hint),
-        }
-    }
-
-    /// The groups of `masks`, ascending (a card each, in this order).
-    pub fn groups(masks: &[Mask]) -> Vec<u32> {
-        let mut g: Vec<u32> = masks.iter().map(|m| m.group).collect();
-        g.sort_unstable();
-        g.dedup();
-        g
-    }
-
-    /// A note's lines with their line endings (`\n`, `\r\n`, none for a last line without one).
-    fn lines_with_endings(content: &str) -> Vec<(&str, &str)> {
-        let mut out = Vec::new();
-        let mut rest = content;
-        while !rest.is_empty() {
-            match rest.find('\n') {
-                Some(at) => {
-                    let (line, eol) = if at > 0 && rest.as_bytes()[at - 1] == b'\r' {
-                        (&rest[..at - 1], &rest[at - 1..=at])
-                    } else {
-                        (&rest[..at], &rest[at..=at])
-                    };
-                    out.push((line, eol));
-                    rest = &rest[at + 1..];
-                }
-                None => {
-                    out.push((rest, ""));
-                    rest = "";
-                }
-            }
-        }
-        out
-    }
-
-    /// The masks of the picture on line `image_line` (0-based, as `str::lines` counts): the mask
-    /// lines of its paragraph after it.
-    pub fn masks_after(lines: &[&str], image_line: usize) -> Vec<Mask> {
-        let mut out = Vec::new();
-        for line in lines.iter().skip(image_line + 1) {
-            if line.trim().is_empty() {
-                break;
-            }
-            if let Some(m) = mask_of_line(line) {
-                out.push(m);
-            }
-        }
-        out
-    }
-
-    /// `content` with the masks of the picture on line `image_line` (0-based) replaced by
-    /// `masks`: its paragraph's mask lines go, the new ones take the first one's place (or follow
-    /// the picture). A mask equal to the one already in its place keeps its line as written; a
-    /// scheduling comment of the mask lines moves to the last new one (and goes with the last
-    /// mask). Every other byte — other lines, the line endings (CRLF stays), a BOM, a missing last
-    /// line break — stays. `Err` when the line is no longer that picture.
-    pub fn with_masks(
-        content: &str,
-        image_line: usize,
-        image: &str,
-        masks: &[Mask],
-    ) -> Result<String, String> {
-        if masks.len() > MAX_MASKS {
-            return Err(format!("At most {MAX_MASKS} masks a picture"));
-        }
-        let parts = lines_with_endings(content);
-        let Some((line, _)) = parts.get(image_line) else {
-            return Err("The picture is no longer in the note".to_string());
-        };
-        if image_of_line(line).as_deref() != Some(image.trim()) {
-            return Err("The picture is no longer on that line of the note".to_string());
-        }
-        let eol = match parts[image_line].1 {
-            "" => parts
-                .iter()
-                .map(|(_, e)| *e)
-                .find(|e| !e.is_empty())
-                .unwrap_or("\n"),
-            e => e,
-        };
-        let mut old: Vec<usize> = Vec::new();
-        let mut comment: Option<String> = None;
-        for (idx, (text, _)) in parts.iter().enumerate().skip(image_line + 1) {
-            if text.trim().is_empty() {
-                break;
-            }
-            if mask_of_line(text).is_some() {
-                old.push(idx);
-                if comment.is_none() {
-                    comment = without_comment(text).1.map(str::to_string);
-                }
-            }
-        }
-        let final_eol = parts.last().map_or("", |(_, e)| *e);
-        let mut new_lines: Vec<String> = masks
-            .iter()
-            .enumerate()
-            .map(|(i, m)| {
-                let m = normalized(m);
-                match old.get(i) {
-                    Some(&idx) if mask_of_line(parts[idx].0).as_ref() == Some(&m) => {
-                        without_comment(parts[idx].0).0.to_string()
-                    }
-                    _ => mask_line(&m),
-                }
-            })
-            .collect();
-        if let (Some(c), Some(last)) = (comment, new_lines.last_mut()) {
-            last.push(' ');
-            last.push_str(&c);
-        }
-        let insert_at = old.first().copied().unwrap_or(image_line + 1);
-        let mut out: Vec<(String, String)> = parts
-            .iter()
-            .map(|(t, e)| ((*t).to_string(), (*e).to_string()))
-            .collect();
-        for &idx in old.iter().rev() {
-            out.remove(idx);
-        }
-        for (k, text) in new_lines.into_iter().enumerate() {
-            out.insert(insert_at + k, (text, eol.to_string()));
-        }
-        let count = out.len();
-        for (idx, (_, e)) in out.iter_mut().enumerate() {
-            if idx + 1 == count {
-                *e = final_eol.to_string();
-            } else if e.is_empty() {
-                *e = eol.to_string();
-            }
-        }
-        let mut text = String::with_capacity(content.len() + 64);
-        for (t, e) in out {
-            text.push_str(&t);
-            text.push_str(&e);
-        }
-        Ok(text)
-    }
 }
 
 // ---- Habits (.brulion/habits.json + Markdown habit:: / nawyk:: discovery) -----------------------
@@ -9917,469 +7623,6 @@ fn project_habit_entry(
 }
 
 #[cfg(test)]
-mod occlusion_and_tracked_tests {
-    use super::occlusion::{self, Mask};
-    use super::tracked::{self, CardKey, Review, Store};
-
-    fn mask(group: u32, x: u32, y: u32, w: u32, h: u32, label: &str) -> Mask {
-        Mask {
-            group,
-            x,
-            y,
-            width: w,
-            height: h,
-            label: label.to_string(),
-            hint: String::new(),
-        }
-    }
-
-    // ---- Picture occlusion --------------------------------------------------------------------
-
-    #[test]
-    fn a_picture_alone_on_its_line_is_an_image_of_the_notebook_only() {
-        assert_eq!(
-            occlusion::image_of_line("![[Serce człowieka.png]]").as_deref(),
-            Some("Serce człowieka.png")
-        );
-        assert_eq!(
-            occlusion::image_of_line("  ![[Obrazy/Płuca.JPG|300]]  ").as_deref(),
-            Some("Obrazy/Płuca.JPG")
-        );
-        assert_eq!(
-            occlusion::image_of_line("![serce](Obrazy/Serce.webp)").as_deref(),
-            Some("Obrazy/Serce.webp")
-        );
-        assert_eq!(
-            occlusion::image_of_line("![serce](<Obrazy/Żółw morski.png> \"tytuł\")").as_deref(),
-            Some("Obrazy/Żółw morski.png")
-        );
-        for none in [
-            "![[Notatka]]",
-            "![[plik.pdf]]",
-            "![x](https://example.com/a.png)",
-            "![x](data:image/png;base64,AAAA)",
-            "![x](javascript:alert(1).png)",
-            "Tekst ![[a.png]]",
-            "![[a.png]] tekst",
-            "[[a.png]]",
-            "",
-        ] {
-            assert_eq!(occlusion::image_of_line(none), None, "{none}");
-        }
-    }
-
-    #[test]
-    fn a_mask_line_is_read_with_its_group_rectangle_label_and_hint() {
-        let m = occlusion::mask_of_line("%%occlusion 2 12.5 30 20 8.25;;Lewa komora;;pompuje%%")
-            .unwrap();
-        assert_eq!(
-            m,
-            Mask {
-                group: 2,
-                x: 1250,
-                y: 3000,
-                width: 2000,
-                height: 825,
-                label: "Lewa komora".into(),
-                hint: "pompuje".into(),
-            }
-        );
-        // A scheduling comment after it; a rectangle past the edge is cut at it.
-        let m = occlusion::mask_of_line("  %%occlusion 1 90 0 30 5%% <!--SR:!2026-12-01,3,250-->")
-            .unwrap();
-        assert_eq!((m.x, m.width, m.label.as_str()), (9000, 1000, ""));
-        for none in [
-            "%%occlusion 0 1 1 1 1%%",
-            "%%occlusion 101 1 1 1 1%%",
-            "%%occlusion 1 1 1 1%%",
-            "%%occlusion 1 1 1 0 5%%",
-            "%%occlusion 1 100 1 5 5%%",
-            "%%occlusion 1 -1 1 5 5%%",
-            "%%occlusion 1 1,5 1 5 5%%",
-            "%%occlusion 1 101 1 5 5%%",
-            "%%occlusionx 1 1 1 5 5%%",
-            "%%occlusion 1 1 1 5 5",
-            "- %%occlusion 1 1 1 5 5%%",
-            "%%occlusion 1 1 1 5 5%% tekst",
-        ] {
-            assert_eq!(occlusion::mask_of_line(none), None, "{none}");
-        }
-    }
-
-    #[test]
-    fn a_mask_is_written_back_as_it_is_read() {
-        let m = Mask {
-            group: 3,
-            x: 1250,
-            y: 5,
-            width: 2001,
-            height: 10_000,
-            label: "Prawy;;przedsionek %%".into(),
-            hint: "ząb\nkolano".into(),
-        };
-        let line = occlusion::mask_line(&m);
-        assert_eq!(
-            line,
-            "%%occlusion 3 12.5 0.05 20.01 99.95;;Prawy;przedsionek %;;ząb kolano%%"
-        );
-        let back = occlusion::mask_of_line(&line).unwrap();
-        assert_eq!(back.label, "Prawy;przedsionek %");
-        assert_eq!(back.height, 9995);
-        assert_eq!(
-            occlusion::mask_line(&mask(1, 0, 0, 100, 100, "")),
-            "%%occlusion 1 0 0 1 1%%"
-        );
-    }
-
-    #[test]
-    fn masks_replace_only_their_lines_keeping_crlf_bom_and_other_bytes() {
-        let note = "\u{feff}#fiszki\r\n\r\nSerce — budowa\r\n![[Serce.png]]\r\n%%occlusion 1 10.50 10 5 5;;Aorta%%\r\n%%occlusion 2 50 50 10 10;;Komora%% <!--SR:!fsrs,2026-12-20T08:00:00.000Z,3,3.17,5.28,2,4,0,0,2026-12-17T08:00:00.000Z-->\r\n\r\nżółw::turtle\r\n";
-        // The first mask kept as written (`10.50`), the second moved, a third added.
-        let out = occlusion::with_masks(
-            note,
-            3,
-            "Serce.png",
-            &[
-                mask(1, 1050, 1000, 500, 500, "Aorta"),
-                mask(2, 5100, 5000, 1000, 1000, "Komora"),
-                mask(3, 0, 0, 2000, 2000, "Przedsionek"),
-            ],
-        )
-        .unwrap();
-        assert_eq!(
-            out,
-            "\u{feff}#fiszki\r\n\r\nSerce — budowa\r\n![[Serce.png]]\r\n%%occlusion 1 10.50 10 5 5;;Aorta%%\r\n%%occlusion 2 51 50 10 10;;Komora%%\r\n%%occlusion 3 0 0 20 20;;Przedsionek%% <!--SR:!fsrs,2026-12-20T08:00:00.000Z,3,3.17,5.28,2,4,0,0,2026-12-17T08:00:00.000Z-->\r\n\r\nżółw::turtle\r\n"
-        );
-        // Every mask removed: the lines and the comment go, the rest stays.
-        let none = occlusion::with_masks(note, 3, "Serce.png", &[]).unwrap();
-        assert_eq!(
-            none,
-            "\u{feff}#fiszki\r\n\r\nSerce — budowa\r\n![[Serce.png]]\r\n\r\nżółw::turtle\r\n"
-        );
-    }
-
-    #[test]
-    fn masks_after_a_last_picture_without_a_line_break_keep_it_missing() {
-        let note = "#flashcards\n\n![[Mapa Polski.png]]";
-        let out = occlusion::with_masks(
-            note,
-            2,
-            "Mapa Polski.png",
-            &[mask(1, 4000, 2000, 1000, 800, "Łódź")],
-        )
-        .unwrap();
-        assert_eq!(
-            out,
-            "#flashcards\n\n![[Mapa Polski.png]]\n%%occlusion 1 40 20 10 8;;Łódź%%"
-        );
-        // The same masks again: nothing changes.
-        assert_eq!(
-            occlusion::with_masks(
-                &out,
-                2,
-                "Mapa Polski.png",
-                &[mask(1, 4000, 2000, 1000, 800, "Łódź")]
-            )
-            .unwrap(),
-            out
-        );
-        // A line that is no longer the picture.
-        assert!(occlusion::with_masks(note, 0, "Mapa Polski.png", &[]).is_err());
-        assert!(occlusion::with_masks(note, 9, "Mapa Polski.png", &[]).is_err());
-        assert!(occlusion::with_masks(note, 2, "Inna.png", &[]).is_err());
-    }
-
-    // ---- The recall fork's tracked_files.json ------------------------------------------------
-
-    const STORE: &str = r##"{
-  "queues": {"queue": [7], "repeatQueue": [], "cramQueue": []},
-  "reviewedCounts": {"2026-12-14": {"new": 1, "due": 2}},
-  "items": [
-    {"nextReview": 0, "ID": 0, "fileIndex": 0, "itemType": "note", "deckName": "default", "timesReviewed": 0, "timesCorrect": 0, "errorStreak": 0, "data": {}},
-    {
-      "nextReview": 1797148800000,
-      "ID": 7,
-      "fileIndex": 0,
-      "itemType": "card",
-      "deckName": "fiszki/hiszpański",
-      "timesReviewed": 3,
-      "timesCorrect": 2,
-      "errorStreak": 1,
-      "data": {"dueAt": "2026-12-12T08:00:00.000Z", "stability": 4.5, "difficulty": 6.25, "state": 2, "scheduledDays": 4, "learningStep": 0, "reps": 3, "lapses": 1, "lastReviewAt": "2026-12-08T08:00:00.000Z", "cardId": "7", "scheduleStatus": "review", "przyszłość": {"klucz": "wartość \u017c\ud83d\udc22"}}
-    },
-    {"nextReview": 1797400000000, "ID": 8, "fileIndex": 0, "itemType": "card", "deckName": "x", "timesReviewed": 2, "timesCorrect": 2, "errorStreak": 0, "data": {"due": "2026-12-15T09:00:00.000Z", "stability": 9, "difficulty": 4, "elapsed_days": 3, "scheduled_days": 9, "reps": 2, "lapses": 0, "state": 2, "last_review": "2026-12-06T09:00:00.000Z"}},
-    {"nextReview": 1797400000000, "ID": 9, "fileIndex": 0, "itemType": "card", "deckName": "x", "timesReviewed": 1, "timesCorrect": 1, "errorStreak": 0, "data": {"ease": 2.5, "lastInterval": 10, "iteration": 1}}
-  ],
-  "trackedFiles": [
-    {"path": "Nauka/Hiszpański — słówka.md", "items": {"file": 0}, "tags": ["#fiszki"], "cardItems": [
-      {"lineNo": 4, "cardTextHash": "000000", "itemIds": [7]},
-      {"lineNo": 9, "cardTextHash": "14b8d4", "itemIds": [8, 9]},
-      {"lineNo": 12, "cardTextHash": "abcdef", "blockID": "ab12", "itemIds": [9]}
-    ]}
-  ],
-  "mtime": 1797000000000,
-  "nieznane": [1.50, true, null, "ą"]
-}"##;
-
-    #[test]
-    fn cyrb53_and_the_card_text_hash_are_the_forks() {
-        assert_eq!(tracked::cyrb53("a"), "1c2ba782c97901");
-        assert_eq!(tracked::cyrb53("revenge"), "e64cc3b748385");
-        assert_eq!(tracked::cyrb53("Zażółć gęślą jaźń 🐢"), "119f69ab31bae3");
-        assert_eq!(tracked::text_hash("Stolica Peru::Lima"), "14b8d4");
-        assert_eq!(
-            tracked::text_hash("Stolica Peru::Lima <!--SR:!2026-12-10,4,250-->  \n"),
-            tracked::text_hash("Stolica Peru::Lima ")
-        );
-    }
-
-    #[test]
-    fn a_card_is_found_by_block_id_text_hash_then_line_in_a_polish_path() {
-        let store = Store::parse(STORE).unwrap();
-        let path = "Nauka/Hiszpański — słówka.md";
-        let by_line = CardKey {
-            path,
-            line: 4,
-            text: "el perro::pies",
-            block_id: None,
-        };
-        assert_eq!(store.card_items(&by_line), vec![1]);
-        let by_hash = CardKey {
-            path,
-            line: 30,
-            text: "Stolica Peru::Lima",
-            block_id: None,
-        };
-        assert_eq!(store.card_items(&by_hash), vec![2, 3]);
-        let by_block = CardKey {
-            path,
-            line: 4,
-            text: "x",
-            block_id: Some("ab12"),
-        };
-        assert_eq!(store.card_items(&by_block), vec![3]);
-        // Another note, an untracked card.
-        assert!(
-            store
-                .card_items(&CardKey {
-                    path: "Nauka/Hiszpanski — slowka.md",
-                    line: 4,
-                    text: "el perro::pies",
-                    block_id: None
-                })
-                .is_empty()
-        );
-        assert!(
-            store
-                .card_items(&CardKey {
-                    path,
-                    line: 5,
-                    text: "nic",
-                    block_id: None
-                })
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn items_states_read_fsrs_both_spellings_and_sm2() {
-        let store = Store::parse(STORE).unwrap();
-        assert_eq!(store.state(0), None);
-        let fsrs = store.state(1).unwrap();
-        assert_eq!(fsrs.stability, Some(4.5));
-        assert_eq!(fsrs.difficulty, Some(6.25));
-        assert_eq!(fsrs.interval_days, 4);
-        assert_eq!(fsrs.reps, 3);
-        assert_eq!(
-            tracked::iso_of_utc_ms(fsrs.due_ms),
-            "2026-12-12T08:00:00.000Z"
-        );
-        assert_eq!(
-            tracked::iso_of_utc_ms(fsrs.last_ms),
-            "2026-12-08T08:00:00.000Z"
-        );
-        let legacy = store.state(2).unwrap();
-        assert_eq!((legacy.stability, legacy.interval_days), (Some(9.0), 9));
-        assert_eq!(
-            tracked::iso_of_utc_ms(legacy.last_ms),
-            "2026-12-06T09:00:00.000Z"
-        );
-        let sm2 = store.state(3).unwrap();
-        assert_eq!(
-            (sm2.ease, sm2.stability, sm2.interval_days),
-            (Some(250.0), None, 10)
-        );
-        assert_eq!(store.state(99), None);
-    }
-
-    fn review(grade: u8) -> Review {
-        Review {
-            grade,
-            stability: 11.75,
-            difficulty: 5.5,
-            state: 2,
-            was_review: true,
-            interval_days: 12,
-            elapsed_days: 7,
-            now_ms: 1_797_235_200_000,
-            due_ms: 1_797_235_200_000 + 12 * 86_400_000,
-            sm2_ease: 260.0,
-        }
-    }
-
-    /// `after` is `before` but for the spans replaced.
-    fn changed_spans(before: &str, after: &str) -> (String, String) {
-        let prefix = before
-            .bytes()
-            .zip(after.bytes())
-            .take_while(|(a, b)| a == b)
-            .count();
-        let suffix = before
-            .bytes()
-            .rev()
-            .zip(after.bytes().rev())
-            .take_while(|(a, b)| a == b)
-            .count()
-            .min(before.len() - prefix)
-            .min(after.len() - prefix);
-        (
-            before[prefix..before.len() - suffix].to_string(),
-            after[prefix..after.len() - suffix].to_string(),
-        )
-    }
-
-    #[test]
-    fn a_review_changes_only_the_values_brulion_owns_byte_for_byte() {
-        let store = Store::parse(STORE).unwrap();
-        let out = store.reviewed(1, &review(3));
-        let expected = STORE
-            .replace("\"nextReview\": 1797148800000", "\"nextReview\": 1798272000000")
-            .replace("\"timesReviewed\": 3", "\"timesReviewed\": 4")
-            .replace("\"timesCorrect\": 2,\n      \"errorStreak\": 1", "\"timesCorrect\": 3,\n      \"errorStreak\": 0")
-            .replace(
-                r#""dueAt": "2026-12-12T08:00:00.000Z", "stability": 4.5, "difficulty": 6.25, "state": 2, "scheduledDays": 4, "learningStep": 0, "reps": 3, "lapses": 1, "lastReviewAt": "2026-12-08T08:00:00.000Z""#,
-                r#""dueAt": "2026-12-26T08:00:00.000Z", "stability": 11.75, "difficulty": 5.5, "state": 2, "scheduledDays": 12, "learningStep": 0, "reps": 4, "lapses": 1, "lastReviewAt": "2026-12-14T08:00:00.000Z""#,
-            );
-        assert_eq!(out, expected);
-        // Unknown fields, escapes and Polish text are as they were.
-        assert!(out.contains(r#""przyszłość": {"klucz": "wartość \u017c\ud83d\udc22"}"#));
-        assert!(out.contains(r#""nieznane": [1.50, true, null, "ą"]"#));
-        assert!(Store::parse(&out).is_some());
-        // The other items are untouched.
-        let (b, a) = changed_spans(STORE, &out);
-        assert!(!b.contains("\"ID\": 8") && !a.contains("\"ID\": 8"));
-    }
-
-    #[test]
-    fn again_counts_an_error_and_a_lapse_and_legacy_and_sm2_items_keep_their_spelling() {
-        let store = Store::parse(STORE).unwrap();
-        let mut again = review(1);
-        again.state = 3;
-        let out = store.reviewed(2, &again);
-        assert!(out.contains(r#""timesReviewed": 3, "timesCorrect": 2, "errorStreak": 1"#));
-        assert!(out.contains(r#""due": "2026-12-26T08:00:00.000Z", "stability": 11.75, "difficulty": 5.5, "elapsed_days": 7, "scheduled_days": 12, "reps": 3, "lapses": 1, "state": 3, "last_review": "2026-12-14T08:00:00.000Z""#));
-        let sm2 = store.reviewed(3, &review(4));
-        assert!(sm2.contains(r#""data": {"ease": 2.6, "lastInterval": 12, "iteration": 2}"#));
-        assert_eq!(store.reviewed(42, &review(3)), STORE);
-    }
-
-    #[test]
-    fn malformed_or_foreign_json_is_no_store() {
-        for bad in [
-            "",
-            "{",
-            "[]",
-            "{\"items\": [], \"trackedFiles\": {}}",
-            "{\"items\": []}",
-            "{\"items\": [], \"trackedFiles\": []} x",
-            "{\"items\": [1,], \"trackedFiles\": []}",
-            "{\"items\": [\"\u{1}\"], \"trackedFiles\": []}",
-            "{\"items\": [\"\\x\"], \"trackedFiles\": []}",
-        ] {
-            assert!(Store::parse(bad).is_none(), "{bad:?}");
-        }
-        let deep = format!("{}{}", "[".repeat(10_000), "]".repeat(10_000));
-        assert!(tracked::parse(&deep).is_none());
-        let bom = "\u{feff}{\"items\": [], \"trackedFiles\": []}";
-        assert!(Store::parse(bom).is_some());
-        // A tracked file without cardItems, an item without data.
-        let store = Store::parse(
-            r#"{"items": [{"ID": 1, "nextReview": 5}], "trackedFiles": [{"path": "a.md"}]}"#,
-        )
-        .unwrap();
-        assert!(
-            store
-                .card_items(&CardKey {
-                    path: "a.md",
-                    line: 0,
-                    text: "a::b",
-                    block_id: None
-                })
-                .is_empty()
-        );
-        assert_eq!(store.state(0), None);
-        assert!(
-            store
-                .reviewed(0, &review(3))
-                .contains("\"nextReview\": 1798272000000")
-        );
-    }
-
-    #[test]
-    fn times_and_the_store_path_follow_the_fork() {
-        assert_eq!(tracked::iso_of_utc_ms(0), "1970-01-01T00:00:00.000Z");
-        assert_eq!(
-            tracked::utc_ms_of_iso("2026-12-12T08:00:00.123Z"),
-            Some(1_797_062_400_123)
-        );
-        assert_eq!(
-            tracked::utc_ms_of_iso("2026-12-12T10:00:00+02:00"),
-            Some(1_797_062_400_000)
-        );
-        assert_eq!(
-            tracked::utc_ms_of_iso("2026-12-12"),
-            Some(1_797_033_600_000)
-        );
-        assert_eq!(tracked::utc_ms_of_iso("jutro"), None);
-        assert_eq!(tracked::utc_ms_of_iso("2026-13-01"), None);
-        let dir = tracked::PLUGIN_DIRS[0];
-        assert_eq!(
-            tracked::store_path_of(dir, None),
-            format!("{dir}/tracked_files.json")
-        );
-        assert_eq!(
-            tracked::store_path_of(
-                dir,
-                Some(r#"{"settings": {"dataLocation": "In Vault Folder"}}"#)
-            ),
-            "tracked_files.json"
-        );
-        assert_eq!(
-            tracked::store_path_of(
-                dir,
-                Some(
-                    r#"{"settings": {"dataLocation": "In the folder specified below", "customFolder": "Nauka/Powtórki"}}"#
-                )
-            ),
-            "Nauka/Powtórki/tracked_files.json"
-        );
-        assert_eq!(
-            tracked::store_path_of(
-                dir,
-                Some(
-                    r#"{"settings": {"dataLocation": "In the folder specified below", "customFolder": "../poza.json"}}"#
-                )
-            ),
-            format!("{dir}/tracked_files.json")
-        );
-        assert_eq!(
-            tracked::store_path_of(dir, Some("{zepsute")),
-            format!("{dir}/tracked_files.json")
-        );
-    }
-}
-
-#[cfg(test)]
 mod habit_schedule_tests {
     use super::*;
 
@@ -11143,5 +8386,284 @@ mod habit_schedule_tests {
         assert_eq!(clean_block_habit_name("Leki ⏫"), "Leki ⏫");
         assert_eq!(clean_block_habit_name("Joga %%ukryte%%"), "Joga %%ukryte%%");
         assert_eq!(clean_block_habit_name("##   ##"), "");
+    }
+}
+
+#[cfg(test)]
+mod fiszki_delegation_tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn open_vault_with(files: &[(&str, &[u8])]) -> (MemFs, Vault, VaultIndex) {
+        let fs = MemFs::new();
+        fs.mkdir_p("/vault");
+        fs.mkdir_p("/state");
+        for &(rel, bytes) in files {
+            let abs = format!("/vault/{rel}");
+            if let Some((parent, _)) = abs.rsplit_once('/') {
+                fs.mkdir_p(parent);
+            }
+            assert!(fs.write_file(&abs, bytes, None), "write {abs}");
+        }
+        let clock = Arc::new(FiszkiFixedClock {
+            now_ms: 1_797_246_000_000, // 2026-12-14T11:00:00Z
+            time_zone: TimeZone::fixed(Offset::from_seconds(3600).unwrap()),
+        });
+        let mut vault = Vault::new("/vault", "/state", Arc::new(fs.clone()), clock);
+        vault.open().expect("vault open");
+        let index = build_index(&mut vault);
+        (fs, vault, index)
+    }
+
+    fn read_file(fs: &MemFs, rel: &str) -> String {
+        String::from_utf8(
+            fs.read(&format!("/vault/{rel}"), 16 * 1024 * 1024)
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn due_grade_undo_exact_byte_round_trip_crlf_polish_log_tracked_and_logseq() {
+        let note_crlf = "#fiszki\r\n\r\nżółw::turtle\r\n";
+        let tracked = r##"{
+    "items": [
+        {"nextReview": 1796112000000, "ID": 8, "fileIndex": 0, "itemType": "card", "deckName": "fiszki", "timesReviewed": 2, "timesCorrect": 1, "errorStreak": 1,
+         "data": {"dueAt": "2026-12-01T08:00:00.000Z", "stability": 2.5, "difficulty": 7.75, "state": 2, "scheduledDays": 3, "learningStep": 0, "reps": 2, "lapses": 1, "lastReviewAt": "2026-11-28T08:00:00.000Z", "cardId": "8", "scheduleStatus": "review", "własne": "zostaje"}}
+    ],
+    "trackedFiles": [
+        {"path": "Nauka/Żółw.md", "items": {}, "tags": ["#fiszki"], "cardItems": [
+            {"lineNo": 2, "cardTextHash": "000000", "itemIds": [8]}
+        ]}
+    ],
+    "mtime": 1796000000000
+}"##;
+        let log_initial = "Powtórki fiszek: 2026-12.\n\n- 2026-12-01 09:00 dobrze · nowa · stara <!--00000001-->\n";
+        let tracked_rel = ".obsidian/plugins/obsidian-spaced-repetition-recall/tracked_files.json";
+        let (fs, mut vault, index) = open_vault_with(&[
+            ("Nauka/Żółw.md", note_crlf.as_bytes()),
+            (tracked_rel, tracked.as_bytes()),
+            ("Fiszki/Powtórki 2026-12.md", log_initial.as_bytes()),
+        ]);
+        let now_local = jiff::civil::date(2026, 12, 14).at(12, 0, 0, 0);
+        let now_utc_ms = 1_797_246_000_000;
+
+        let due = build_flashcards_due(&mut vault, &index, now_local.date(), 3_600_000);
+        assert_eq!(due.cards.len(), 1);
+        let card_id = due.cards[0].id.clone();
+
+        let FlashcardReviewOutcome {
+            result: reviewed,
+            unlocked_updates: unlocked,
+        } = review_flashcard_with_undo(
+            &mut vault,
+            &index,
+            &FlashcardReviewParams { card_id, rating: 3 },
+            now_local,
+            now_utc_ms,
+            UiLanguage::Pl,
+            &[],
+        )
+        .expect("review");
+        assert!(unlocked.is_empty());
+        assert!(!reviewed.undo_steps.is_empty());
+        assert!(reviewed.next_interval_days >= 1);
+        assert_ne!(read_file(&fs, "Nauka/Żółw.md"), note_crlf);
+        assert_ne!(read_file(&fs, tracked_rel), tracked);
+        assert_ne!(read_file(&fs, "Fiszki/Powtórki 2026-12.md"), log_initial);
+        assert!(
+            read_file(&fs, tracked_rel).contains("\"lastReviewAt\": \"2026-12-14T11:00:00.000Z\""),
+            "tracked_files.json must record UTC timestamp matching Warsaw +01:00"
+        );
+
+        let undone = undo_flashcard_review(
+            &mut vault,
+            &index,
+            &reviewed.undo_steps,
+            now_local,
+            now_utc_ms,
+            UiLanguage::Pl,
+        )
+        .expect("undo");
+        assert!(undone.undone);
+        assert!(undone.steps_undone >= 2);
+        assert_eq!(read_file(&fs, "Nauka/Żółw.md"), note_crlf);
+        assert_eq!(read_file(&fs, tracked_rel), tracked);
+        assert_eq!(read_file(&fs, "Fiszki/Powtórki 2026-12.md"), log_initial);
+    }
+
+    #[test]
+    fn non_utf8_log_fallback_records_and_undoes_without_touching_log_bytes() {
+        let cp1250: &[u8] = b"---\r\nstatus: open\r\n---\r\n- \xaf\xf3\xb3w\r\n";
+        let (fs, mut vault, index) = open_vault_with(&[
+            ("Slowka.md", b"#fiszki\n\nkot::cat\n"),
+            ("Fiszki/Powtórki 2026-12.md", cp1250),
+        ]);
+        let now_local = jiff::civil::date(2026, 12, 14).at(12, 0, 0, 0);
+        let now_utc_ms = 1_797_246_000_000;
+        let due = build_flashcards_due(&mut vault, &index, now_local.date(), 3_600_000);
+        let card_id = due.cards[0].id.clone();
+
+        let FlashcardReviewOutcome {
+            result: reviewed, ..
+        } = review_flashcard_with_undo(
+            &mut vault,
+            &index,
+            &FlashcardReviewParams { card_id, rating: 4 },
+            now_local,
+            now_utc_ms,
+            UiLanguage::Pl,
+            &[],
+        )
+        .expect("review with cp1250 log");
+        assert_eq!(
+            fs.read("/vault/Fiszki/Powtórki 2026-12.md", 1024)
+                .unwrap()
+                .as_deref(),
+            Some(cp1250)
+        );
+        let stats = build_flashcards_stats(&mut vault, &index, now_local.date(), 3_600_000);
+        assert_eq!(stats.reviewed_today, 1);
+
+        let undone = undo_flashcard_review(
+            &mut vault,
+            &index,
+            &reviewed.undo_steps,
+            now_local,
+            now_utc_ms,
+            UiLanguage::Pl,
+        )
+        .expect("undo with cp1250 log");
+        assert!(undone.undone);
+        assert_eq!(
+            fs.read("/vault/Fiszki/Powtórki 2026-12.md", 1024)
+                .unwrap()
+                .as_deref(),
+            Some(cp1250)
+        );
+        let stats_after = build_flashcards_stats(&mut vault, &index, now_local.date(), 3_600_000);
+        assert_eq!(stats_after.reviewed_today, 0);
+    }
+
+    #[test]
+    fn unlocked_mdenc_overlay_keeps_plaintext_in_memory_and_locked_mdenc_is_refused() {
+        let enc_rel = "Tajne.mdenc";
+        let plaintext = "#fiszki\n\nsekret ąćęłńóśźż::hasło\n";
+        let (fs, mut vault, index) = open_vault_with(&[(enc_rel, b"CIPHERTEXT-BYTES")]);
+        let now_local = jiff::civil::date(2026, 12, 14).at(12, 0, 0, 0);
+        let now_utc_ms = 1_797_246_000_000;
+
+        let (mem, root, state, _map) =
+            build_fiszki_overlay_fs(&mut vault, None, &[(enc_rel, plaintext)]).unwrap();
+        let due_args = build_fiszki_args(&vault, now_local, UiLanguage::Pl, None);
+        let candidates = fiszki_plugin_candidates(
+            vault.fs().as_ref(),
+            vault.root_path(),
+            &index,
+            UiLanguage::Pl,
+        )
+        .unwrap();
+        let due_out = run_fiszki_plugin(
+            Arc::new(mem),
+            &root,
+            &state,
+            &candidates,
+            "due",
+            due_args,
+            now_local,
+            now_utc_ms,
+            TimeZone::UTC,
+            UiLanguage::Pl,
+        )
+        .unwrap();
+        let card_id = due_out.value["cards"][0]["id"].as_str().unwrap().to_owned();
+
+        let FlashcardReviewOutcome {
+            unlocked_updates: unlocked,
+            ..
+        } = review_flashcard_with_undo(
+            &mut vault,
+            &index,
+            &FlashcardReviewParams { card_id, rating: 4 },
+            now_local,
+            now_utc_ms,
+            UiLanguage::Pl,
+            &[(enc_rel, plaintext)],
+        )
+        .expect("review unlocked mdenc");
+        assert_eq!(unlocked.len(), 1);
+        assert_eq!(unlocked[0].0, enc_rel);
+        assert!(unlocked[0].1.contains("<!--SR:!fsrs,"));
+        assert_eq!(
+            fs.read("/vault/Tajne.mdenc", 1024).unwrap().as_deref(),
+            Some(b"CIPHERTEXT-BYTES".as_slice())
+        );
+        assert!(!vault.exists("Tajne.md"));
+
+        let err = apply_fiszki_dry_writes(
+            &mut vault,
+            &[DryWrite {
+                path: enc_rel.to_owned(),
+                before: String::new(),
+                after: plaintext.to_owned(),
+                existed: true,
+            }],
+            &HashMap::new(),
+            UiLanguage::Pl,
+        )
+        .err()
+        .expect("writing locked .mdenc must fail");
+        assert!(
+            err.code == "note_locked"
+                || err.message.to_lowercase().contains("zaszyfr")
+                || err.message.to_lowercase().contains("encrypt"),
+            "unexpected error: {err:?}"
+        );
+    }
+
+    #[test]
+    fn bench_5000_card_deck_due_and_grade() {
+        let mut files: Vec<(String, Vec<u8>)> = Vec::with_capacity(50);
+        for f in 0..50 {
+            let mut text = String::from("#fiszki/bench\n\n");
+            for i in 0..100 {
+                text.push_str(&format!("pytanie_{f}_{i}::odpowiedź_{f}_{i} ąćę\n"));
+            }
+            files.push((format!("Bench/Deck_{f:02}.md"), text.into_bytes()));
+        }
+        let refs: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(p, b)| (p.as_str(), b.as_slice()))
+            .collect();
+        let (_fs, mut vault, index) = open_vault_with(&refs);
+        let now_local = jiff::civil::date(2026, 12, 14).at(12, 0, 0, 0);
+        let now_utc_ms = 1_797_246_000_000;
+
+        let t_cold = Instant::now();
+        let due_cold = build_flashcards_due(&mut vault, &index, now_local.date(), 3_600_000);
+        let cold_ms = t_cold.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(due_cold.cards.len(), 20);
+
+        let t_due = Instant::now();
+        let due_warm = build_flashcards_due(&mut vault, &index, now_local.date(), 3_600_000);
+        let due_ms = t_due.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(due_warm.cards.len(), 20);
+
+        let card_id = due_warm.cards[0].id.clone();
+        let t_grade = Instant::now();
+        let _res = review_flashcard(
+            &mut vault,
+            &index,
+            &FlashcardReviewParams { card_id, rating: 4 },
+            now_local,
+            now_utc_ms,
+            UiLanguage::Pl,
+        )
+        .expect("grade 1 card");
+        let grade_ms = t_grade.elapsed().as_secs_f64() * 1000.0;
+        eprintln!(
+            "BENCH_5000_CARDS_DEBUG: cold_due={cold_ms:.1}ms warm_due={due_ms:.1}ms grade={grade_ms:.1}ms"
+        );
     }
 }

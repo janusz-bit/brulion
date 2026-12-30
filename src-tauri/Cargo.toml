@@ -230,3 +230,15 @@ opt-level = "s"
 strip = true
 # No `panic = "abort"`: a panic in a command, plugin or the watcher thread must not take the
 # whole app (and the unsaved edits in the webview) down.
+
+[profile.dev.package]
+# Unoptimised wasmi makes concurrent built-in WASM plugin calls (nawyki, silownia, fiszki,
+# asystent) take seconds per call in debug builds and Desktop E2E tests (mirrors rust/Cargo.toml).
+wasmi = { opt-level = 3 }
+wasmi_core = { opt-level = 3 }
+wasmi_ir = { opt-level = 3 }
+wasmi_collections = { opt-level = 3 }
+# Workaround for wasmi-labs/wasmi#2061 / llvm/llvm-project#242844: FastISel miscompilation on
+# x86_64-pc-windows-msvc faults with 0xC0000005 when wasmi is optimised and its embedder
+# brulion-wasm-plugins is built at opt-level = 0.
+brulion-wasm-plugins = { opt-level = 2 }

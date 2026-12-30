@@ -4438,6 +4438,19 @@
       },
       "type": "object"
     },
+    "FlashcardsUndoParams": {
+      "description": "`flashcards.undo`: reverses the serialized undo steps returned by `flashcards.review`.",
+      "properties": {
+        "steps": {
+          "items": true,
+          "type": "array"
+        }
+      },
+      "required": [
+        "steps"
+      ],
+      "type": "object"
+    },
     "FolderCreateParams": {
       "properties": {
         "name": {
@@ -8296,7 +8309,7 @@
       "type": "object"
     }
   },
-  "methodCount": 230,
+  "methodCount": 231,
   "methods": {
     "agents.delete": {
       "params": {
@@ -8912,6 +8925,14 @@
       },
       "result": {
         "$ref": "#/$defs/FlashcardsStatsResult"
+      }
+    },
+    "flashcards.undo": {
+      "params": {
+        "$ref": "#/$defs/FlashcardsUndoParams"
+      },
+      "result": {
+        "$ref": "#/$defs/FlashcardsUndoResult"
       }
     },
     "folder.create": {
@@ -15813,6 +15834,11 @@
           "format": "uint",
           "minimum": 0,
           "type": "integer"
+        },
+        "undoSteps": {
+          "description": "Opaque serialized undo steps returned by `fiszki.wasm` (passed back to `flashcards.undo`).",
+          "items": true,
+          "type": "array"
         }
       },
       "required": [
@@ -16198,6 +16224,23 @@
         "usingCustomWeights",
         "loggedReviews",
         "minReviewsForFit"
+      ],
+      "type": "object"
+    },
+    "FlashcardsUndoResult": {
+      "properties": {
+        "stepsUndone": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "undone": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "undone",
+        "stepsUndone"
       ],
       "type": "object"
     },

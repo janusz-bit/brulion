@@ -537,6 +537,7 @@ fn m3_m4_rpc_methods_work_end_to_end_and_catalog_names_each_method_once() {
         "page.richBlocks",
         "flashcards.due",
         "flashcards.review",
+        "flashcards.undo",
         "habits.summary",
         "habits.toggle",
         "canvas.list",
@@ -727,7 +728,9 @@ fn m3_m4_rpc_methods_work_end_to_end_and_catalog_names_each_method_once() {
         json!({ "cardId": due.cards[0].id, "rating": 3 }),
     );
     assert_eq!(reviewed.card_id, due.cards[0].id);
-    assert!(reviewed.next_interval_days >= 3);
+    // Brand-new card rated Good (3) enters a short FSRS-6 learning step (0 days), matching m3_m4_parity.rs.
+    assert_eq!(reviewed.next_interval_days, 0);
+    assert!(!reviewed.undo_steps.is_empty());
     assert_eq!(reviewed.remaining, 1);
 
     let due_after: FlashcardsDueResult = rpc(&mut shell, "flashcards.due", json!({}));

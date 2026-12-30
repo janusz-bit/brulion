@@ -2432,6 +2432,8 @@ export interface FlashcardReviewResult {
   cardId: string;
   nextIntervalDays: number;
   remaining: number;
+  /** Opaque serialized undo steps returned by `fiszki.wasm` (passed back to `flashcards.undo`). */
+  undoSteps?: unknown[];
 }
 
 export interface FlashcardsDueResult {
@@ -2553,6 +2555,16 @@ export interface FlashcardsStatsResult {
   totalCards: number;
   totalReviews30d: number;
   usingCustomWeights: boolean;
+}
+
+/** `flashcards.undo`: reverses the serialized undo steps returned by `flashcards.review`. */
+export interface FlashcardsUndoParams {
+  steps: unknown[];
+}
+
+export interface FlashcardsUndoResult {
+  stepsUndone: number;
+  undone: boolean;
 }
 
 export interface FolderCreateParams {
@@ -5680,6 +5692,7 @@ export interface RpcMethods {
   'flashcards.saveOcclusion': { params: FlashcardsSaveOcclusionParams; result: FlashcardsSaveOcclusionResult };
   'flashcards.saveSettings': { params: FlashcardsSaveSettingsParams; result: FlashcardsSettingsDto };
   'flashcards.stats': { params: NoParams; result: FlashcardsStatsResult };
+  'flashcards.undo': { params: FlashcardsUndoParams; result: FlashcardsUndoResult };
   'folder.create': { params: FolderCreateParams; result: FolderCreateResult };
   'format.convert': { params: FormatConvertParams; result: FormatConvertResult };
   'graph.data': { params: GraphDataParams; result: GraphDataResult };
@@ -5914,6 +5927,7 @@ export const RPC_METHOD_NAMES = [
   'flashcards.saveOcclusion',
   'flashcards.saveSettings',
   'flashcards.stats',
+  'flashcards.undo',
   'folder.create',
   'format.convert',
   'graph.data',

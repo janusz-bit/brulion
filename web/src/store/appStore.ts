@@ -1519,6 +1519,7 @@ export interface AppState {
   flashcardsDecks: FlashcardDeckSummary[];
   flashcardsDueCount: number;
   flashcardsReviewedToday: number;
+  flashcardsUndoSteps: unknown[][];
   flashcardsStats: FlashcardsStatsResult | null;
   flashcardsSettings: FlashcardsSettingsDto | null;
   habits: HabitEntry[];
@@ -1954,6 +1955,7 @@ export interface AppState {
   }) => Promise<void>;
   loadFlashcards: () => Promise<void>;
   reviewFlashcard: (cardId: string, rating: FlashcardRating) => Promise<void>;
+  undoLastFlashcardReview: () => Promise<boolean>;
   loadFlashcardsStats: () => Promise<void>;
   loadFlashcardsSettings: () => Promise<void>;
   saveFlashcardsSettings: (patch: FlashcardsSaveSettingsParams) => Promise<FlashcardsSettingsDto | null>;
@@ -4696,6 +4698,7 @@ function createVaultScopedResetState(nextVaultPath: string) {
     flashcardsDecks: [] as FlashcardDeckSummary[],
     flashcardsDueCount: 0,
     flashcardsReviewedToday: 0,
+    flashcardsUndoSteps: [] as unknown[][],
     flashcardsStats: null as FlashcardsStatsResult | null,
     flashcardsSettings: null as FlashcardsSettingsDto | null,
     habits: [] as HabitEntry[],
@@ -5552,6 +5555,7 @@ const INITIAL_DATA_STATE = {
   flashcardsDecks: [] as FlashcardDeckSummary[],
   flashcardsDueCount: 0,
   flashcardsReviewedToday: 0,
+  flashcardsUndoSteps: [] as unknown[][],
   flashcardsStats: null as FlashcardsStatsResult | null,
   flashcardsSettings: null as FlashcardsSettingsDto | null,
   habits: [] as HabitEntry[],
@@ -10467,18 +10471,42 @@ export const useAppStore = create<AppState>((set, get) => ({
   reviewFlashcard: async (cardId, rating) => {
     const { client } = get();
     if (!client) return;
-    await client.call('flashcards.review', { cardId, rating });
+    const reviewRes = await client.call('flashcards.review', { cardId, rating });
     const [refreshed, stats] = await Promise.all([
       client.call('flashcards.due', {}),
       client.call('flashcards.stats', {}),
     ]);
-    set({
+    const undoSteps = reviewRes.undoSteps;
+    set((state) => ({
       flashcards: refreshed.cards,
       flashcardsDecks: refreshed.decks ?? [],
       flashcardsDueCount: refreshed.dueCount,
       flashcardsReviewedToday: refreshed.reviewedToday,
       flashcardsStats: stats,
-    });
+      ...(undoSteps && undoSteps.length > 0
+        ? { flashcardsUndoSteps: [...state.flashcardsUndoSteps.slice(-19), undoSteps] }
+        : {}),
+    }));
+  },
+
+  undoLastFlashcardReview: async () => {
+    const { client, flashcardsUndoSteps } = get();
+    if (!client || flashcardsUndoSteps.length === 0) return false;
+    const steps = flashcardsUndoSteps[flashcardsUndoSteps.length - 1]!;
+    const undoRes = await client.call('flashcards.undo', { steps });
+    const [refreshed, stats] = await Promise.all([
+      client.call('flashcards.due', {}),
+      client.call('flashcards.stats', {}),
+    ]);
+    set((state) => ({
+      flashcards: refreshed.cards,
+      flashcardsDecks: refreshed.decks ?? [],
+      flashcardsDueCount: refreshed.dueCount,
+      flashcardsReviewedToday: refreshed.reviewedToday,
+      flashcardsStats: stats,
+      flashcardsUndoSteps: state.flashcardsUndoSteps.filter((entry) => entry !== steps),
+    }));
+    return undoRes.undone;
   },
 
   loadFlashcardsStats: async () => {
@@ -11452,6 +11480,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         ...boardPatch,
         ...(nextToasts !== undefined ? { toasts: nextToasts } : {}),
         ...(res.locked ? clearExtensionTimersPatch(state) : {}),
+        ...(res.locked ? { flashcardsUndoSteps: [] } : {}),
         lockStatus: answeredLock(state, asked, {
           ...state.lockStatus,
           locked: res.locked,

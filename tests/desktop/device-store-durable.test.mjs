@@ -35,7 +35,7 @@ async function summary() {
   return { due: numbers[0], today: numbers[1] };
 }
 
-/** Rates `count` cards "Good" through the view, as the user does. */
+/** Rates `count` cards "Easy" (graduating immediately under FSRS-6) through the view. */
 async function rate(count) {
   // (The notes were just written: the view counts their cards once the notebook has read them.)
   const start = await until(async () => {
@@ -47,8 +47,8 @@ async function rate(count) {
   for (let i = 1; i <= count; i += 1) {
     await app.waitFor({ objectName: 'flashcard-stage' }, 20_000);
     await app.click({ text: 'Pokaż odpowiedź', type: 'button' });
-    await app.waitFor({ objectName: 'flashcard-rate-3' });
-    await app.click({ objectName: 'flashcard-rate-3' });
+    await app.waitFor({ objectName: 'flashcard-rate-4' });
+    await app.click({ objectName: 'flashcard-rate-4' });
     await until(
       async () => (await summary()).today === start.today + i,
       `${start.today + i} cards rated today`,

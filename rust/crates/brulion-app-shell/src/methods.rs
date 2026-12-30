@@ -160,6 +160,7 @@ rpc_methods! {
     "projects.list" => ProjectsList(NoParams) -> ProjectsListResult;
     "flashcards.due" => FlashcardsDue(NoParams) -> FlashcardsDueResult;
     "flashcards.review" => FlashcardsReview(FlashcardReviewParams) -> FlashcardReviewResult;
+    "flashcards.undo" => FlashcardsUndo(FlashcardsUndoParams) -> FlashcardsUndoResult;
     "flashcards.stats" => FlashcardsStats(NoParams) -> FlashcardsStatsResult;
     "flashcards.getSettings" => FlashcardsGetSettings(NoParams) -> FlashcardsSettingsDto;
     "flashcards.saveSettings" => FlashcardsSaveSettings(FlashcardsSaveSettingsParams) -> FlashcardsSettingsDto;

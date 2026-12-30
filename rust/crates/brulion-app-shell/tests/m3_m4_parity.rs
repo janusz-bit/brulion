@@ -37,10 +37,10 @@ fn new_shell(fs: &MemFs, config: ShellConfig) -> AppShell {
 }
 
 #[test]
-fn rpc_catalog_has_230_unique_methods_and_all_new_destinations_serialize_in_camel_case() {
-    assert_eq!(RPC_METHODS.len(), 230);
+fn rpc_catalog_has_231_unique_methods_and_all_new_destinations_serialize_in_camel_case() {
+    assert_eq!(RPC_METHODS.len(), 231);
     let unique: HashSet<&str> = RPC_METHODS.iter().copied().collect();
-    assert_eq!(unique.len(), 230);
+    assert_eq!(unique.len(), 231);
 
     for required in [
         "folder.create",
@@ -200,7 +200,13 @@ fn flashcards_extract_from_markdown_and_schedule_all_four_fsrs_ratings() {
     assert_eq!(due.cards.len(), 4);
     assert!(due.cards.iter().all(|c| c.deck == "rust"));
     assert!(due.cards.iter().all(|c| c.page_id == "Fiszki Rust.md"));
-    assert!(due.cards.iter().any(|c| c.back == "Lima"));
+    assert!(
+        due.cards
+            .iter()
+            .any(|c| c.back.contains("Lima") && c.front.contains("[…]")),
+        "expected cloze card for Lima: {:#?}",
+        due.cards
+    );
 
     // Invalid rating rejected cleanly.
     let bad_rating = shell
@@ -220,7 +226,8 @@ fn flashcards_extract_from_markdown_and_schedule_all_four_fsrs_ratings() {
         .unwrap_err();
     assert_eq!(missing.code, "not_found");
 
-    // Review all 4 cards with ratings 1..=4 (Again, Hard, Good, Easy) via real FSRS-6.
+    // Review all 4 brand-new cards with ratings 1..=4 (Again, Hard, Good, Easy) via real FSRS-6:
+    // ratings 1..=3 enter short learning steps (0 days), while Easy (4) graduates to days.
     let r1: FlashcardReviewResult = serde_json::from_value(
         shell
             .handle_rpc(
@@ -230,7 +237,7 @@ fn flashcards_extract_from_markdown_and_schedule_all_four_fsrs_ratings() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(r1.next_interval_days, 1);
+    assert_eq!(r1.next_interval_days, 0);
     assert_eq!(r1.remaining, 3);
 
     let r2: FlashcardReviewResult = serde_json::from_value(
@@ -242,7 +249,7 @@ fn flashcards_extract_from_markdown_and_schedule_all_four_fsrs_ratings() {
             .unwrap(),
     )
     .unwrap();
-    assert!(r2.next_interval_days >= 2);
+    assert_eq!(r2.next_interval_days, 0);
     assert_eq!(r2.remaining, 2);
 
     let r3: FlashcardReviewResult = serde_json::from_value(
@@ -254,7 +261,7 @@ fn flashcards_extract_from_markdown_and_schedule_all_four_fsrs_ratings() {
             .unwrap(),
     )
     .unwrap();
-    assert!(r3.next_interval_days >= 3);
+    assert_eq!(r3.next_interval_days, 0);
     assert_eq!(r3.remaining, 1);
 
     let r4: FlashcardReviewResult = serde_json::from_value(
@@ -266,15 +273,49 @@ fn flashcards_extract_from_markdown_and_schedule_all_four_fsrs_ratings() {
             .unwrap(),
     )
     .unwrap();
-    assert!(r4.next_interval_days >= 6);
-    assert!(r4.next_interval_days > r3.next_interval_days);
+    assert!(r4.next_interval_days >= 1);
     assert_eq!(r4.remaining, 0);
 
-    let after: FlashcardsDueResult =
+    // On graduated review cards (scheduled via SM-2/FSRS), intervals are strictly monotonic.
+    fs.write_file(
+        "/vault/Graduated.md",
+        concat!(
+            "---\n",
+            "tags: [fiszki/review]\n",
+            "---\n",
+            "a1::b1 <!--SR:!2026-01-01,10,250-->\n",
+            "a2::b2 <!--SR:!2026-01-01,10,250-->\n",
+            "a3::b3 <!--SR:!2026-01-01,10,250-->\n",
+            "a4::b4 <!--SR:!2026-01-01,10,250-->\n",
+        )
+        .as_bytes(),
+        None,
+    );
+    let rev_due: FlashcardsDueResult =
         serde_json::from_value(shell.handle_rpc("flashcards.due", json!({})).unwrap()).unwrap();
-    assert_eq!(after.due_count, 0);
-    assert_eq!(after.reviewed_today, 4);
-    assert!(after.cards.is_empty());
+    let rev_cards: Vec<_> = rev_due
+        .cards
+        .iter()
+        .filter(|c| c.page_id == "Graduated.md")
+        .collect();
+    assert_eq!(rev_cards.len(), 4);
+    let mut intervals = Vec::new();
+    for (idx, rating) in [1_u8, 2, 3, 4].into_iter().enumerate() {
+        let res: FlashcardReviewResult = serde_json::from_value(
+            shell
+                .handle_rpc(
+                    "flashcards.review",
+                    json!({ "cardId": rev_cards[idx].id, "rating": rating }),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        intervals.push(res.next_interval_days);
+    }
+    assert!(
+        intervals[3] > intervals[2] && intervals[2] > intervals[1] && intervals[1] >= intervals[0],
+        "expected monotonic review intervals (r4 > r3 > r2 >= r1), got {intervals:?}"
+    );
 }
 
 #[test]

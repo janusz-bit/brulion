@@ -25,10 +25,140 @@ use crate::context::Call;
 use crate::types::{CommandResult, EXIT_INTERNAL, EXIT_NOT_FOUND, EXIT_USAGE};
 
 const CARDS_ID: &str = "fiszki";
+const TRACKED_PLUGIN_DIRS: [&str; 2] = [
+    ".obsidian/plugins/obsidian-spaced-repetition-recall",
+    ".obsidian/plugins/obsidian-spaced-repetition",
+];
+const TRACKED_FILE_NAME: &str = "tracked_files.json";
+const MAX_TRACKED_BYTES: u64 = 64 * 1024 * 1024;
+
+/// A located Obsidian Spaced Repetition (recall fork) `tracked_files.json` store:
+/// its vault-relative path and exact raw UTF-8 text.
+struct TrackedOverlay {
+    path: String,
+    text: String,
+}
+
+fn read_vault_dot_file(vault: &brulion_vault::Vault, rel: &str) -> Option<String> {
+    let abs = vault.absolute_path(rel);
+    let bytes = vault.fs().read(&abs, MAX_TRACKED_BYTES).ok().flatten()?;
+    String::from_utf8(bytes).ok()
+}
+
+fn tracked_store_path_of(plugin_dir: &str, data_json: Option<&str>) -> String {
+    let default = format!("{plugin_dir}/{TRACKED_FILE_NAME}");
+    let Some(raw) = data_json else {
+        return default;
+    };
+    let clean = raw.strip_prefix('\u{FEFF}').unwrap_or(raw);
+    let Ok(doc) = brulion_qtjson::parse(clean.as_bytes()) else {
+        return default;
+    };
+    let Some(root) = doc.as_object() else {
+        return default;
+    };
+    let settings = root.value("settings").as_object().unwrap_or(root);
+    let location = settings.value("dataLocation").to_qstring();
+    match location.as_str() {
+        "In Vault Folder" => TRACKED_FILE_NAME.to_string(),
+        "In the folder specified below" => {
+            let custom = settings.value("customFolder").to_qstring();
+            let custom = custom.trim().trim_matches('/');
+            if custom.is_empty()
+                || custom.contains('\0')
+                || custom.starts_with('/')
+                || custom.starts_with('\\')
+                || custom.split(['/', '\\']).any(|s| s == "..")
+            {
+                default
+            } else if custom.to_ascii_lowercase().ends_with(".json") {
+                custom.to_string()
+            } else {
+                format!("{custom}/{TRACKED_FILE_NAME}")
+            }
+        }
+        _ => default,
+    }
+}
+
+fn is_valid_tracked_json(text: &str) -> bool {
+    let clean = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+    let Ok(doc) = brulion_qtjson::parse(clean.as_bytes()) else {
+        return false;
+    };
+    let Some(obj) = doc.as_object() else {
+        return false;
+    };
+    obj.value("items").is_array() && obj.value("trackedFiles").is_array()
+}
+
+fn is_safe_tracked_path(rel: &str) -> bool {
+    !rel.is_empty()
+        && !rel.contains('\0')
+        && !rel.starts_with('/')
+        && !rel.starts_with('\\')
+        && !rel.split(['/', '\\']).any(|s| s == "..")
+        && !rel.trim().to_ascii_lowercase().ends_with(".mdenc")
+}
+
+fn locate_tracked_files(vault: &brulion_vault::Vault) -> Option<TrackedOverlay> {
+    let mut candidates: Vec<String> = Vec::new();
+    for dir in TRACKED_PLUGIN_DIRS {
+        let data = read_vault_dot_file(vault, &format!("{dir}/data.json"));
+        let path = tracked_store_path_of(dir, data.as_deref());
+        if !candidates.contains(&path) {
+            candidates.push(path);
+        }
+    }
+    let root = TRACKED_FILE_NAME.to_string();
+    if !candidates.contains(&root) {
+        candidates.push(root);
+    }
+    candidates.into_iter().find_map(|path| {
+        if !is_safe_tracked_path(&path) {
+            return None;
+        }
+        let text = read_vault_dot_file(vault, &path)?;
+        if !is_valid_tracked_json(&text) {
+            return None;
+        }
+        Some(TrackedOverlay { path, text })
+    })
+}
+
+fn write_tracked_files_atomic(vault: &brulion_vault::Vault, rel: &str, text: &str) -> bool {
+    use std::io::Write;
+    if !is_safe_tracked_path(rel) {
+        return false;
+    }
+    let fs = vault.fs();
+    let abs = vault.absolute_path(rel);
+    let tmp = format!("{abs}.brulion-tmp");
+    let Ok(mut w) = fs.create_truncate(&tmp) else {
+        return false;
+    };
+    if w.write_all(text.as_bytes()).is_err() || w.sync().is_err() {
+        drop(w);
+        fs.remove_file(&tmp);
+        return false;
+    }
+    drop(w);
+    match fs.replace(&tmp, &abs) {
+        brulion_vault::Replaced::Done => true,
+        _ => {
+            fs.remove_file(&tmp);
+            false
+        }
+    }
+}
 
 /// The settings every card command takes: the notebook's, `--deck`, `--tags`, `--review-tags`,
-/// `--new-per-day`, `--retention`.
+/// `--new-per-day`, `--retention`, and the recall fork's `tracked_files.json` overlay if present.
 fn settings_args(call: &mut Call<'_>) -> Option<VariantMap> {
+    settings_args_with_tracked(call).map(|(args, _)| args)
+}
+
+fn settings_args_with_tracked(call: &mut Call<'_>) -> Option<(VariantMap, Option<TrackedOverlay>)> {
     let deck = call.str("deck");
     let tags = call.str("tags");
     let review_tags = call.str("reviewTags");
@@ -38,6 +168,10 @@ fn settings_args(call: &mut Call<'_>) -> Option<VariantMap> {
     let retention = call.integer("retention", 90);
     let nb = call.nb()?;
     let mut args = flashcards_settings(&nb.vault().config().flashcards);
+    let tracked = locate_tracked_files(nb.vault());
+    if let Some(ref ov) = tracked {
+        args.insert("trackedFiles".into(), vtext(&ov.text));
+    }
     if !deck.is_empty() {
         args.insert("deck".into(), vtext(deck));
     }
@@ -53,7 +187,7 @@ fn settings_args(call: &mut Call<'_>) -> Option<VariantMap> {
     if has_retention {
         args.insert("retention".into(), Variant::Int(i64::from(retention)));
     }
-    Some(args)
+    Some((args, tracked))
 }
 
 /// Runs command `name` of the built-in flashcards extension with `args` (its `ctx.args`) over a
@@ -250,7 +384,7 @@ pub(super) fn card_grade(call: &mut Call<'_>) -> CommandResult {
 
 /// `card review <id> <grade>` / `card grade <id> <grade>`.
 pub(super) fn card_review(call: &mut Call<'_>) -> CommandResult {
-    let Some(mut args) = settings_args(call) else {
+    let Some((mut args, tracked)) = settings_args_with_tracked(call) else {
         return call.failed();
     };
     let id = call.str("id");
@@ -297,6 +431,25 @@ pub(super) fn card_review(call: &mut Call<'_>) -> CommandResult {
     let Some(writes) = write_dry_changes(call, &dry_writes) else {
         return call.failed();
     };
+    if let (Some(ov), Some(Variant::String(updated))) = (tracked.as_ref(), r.get("trackedFiles"))
+        && updated != &ov.text
+        && !call.dry_run()
+    {
+        if !call.lock() {
+            return call.failed();
+        }
+        let Some(nb) = call.nb() else {
+            return call.failed();
+        };
+        if !write_tracked_files_atomic(nb.vault(), &ov.path, updated) {
+            return call.fail(
+                EXIT_INTERNAL,
+                "write_failed",
+                &tr!("brulion::cli", "Cannot write the review to %1", ov.path),
+                Object::new(),
+            );
+        }
+    }
     let mut o = variant_map_json(&r);
     o.insert("writes", writes);
     let text = format!(
