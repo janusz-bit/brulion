@@ -70,10 +70,16 @@ test('what a suite does keeps it off the pool, even when it says pooled', () => 
     ['starts the app itself', "const app = await App.start(new Profile(), ['--size', '412x915']);"],
     ['restarts the app', 'await session.restart();'],
     ['kills the app', 'await app.kill();'],
+    ['stops the app', 'await (await session.app()).stop();'],
     ['asks the app to quit', "await app.control.call('quit');"],
     ['starts the app locked', "await App.start(profile, [], { locked: true });"],
     ['uses App Lock', 'await app.click({ objectName: "applock-set-pin" });'],
     ['sets the app environment', `${'use'}App({ after, afterEach }, { env: { TZ: 'Pacific/Kiritimati' }, pooled: true });`],
+    ['sets the app environment (shorthand)', `${'use'}App({ after, afterEach }, { setup: true, pooled: true, env });`],
+    [
+      'sets the app environment (comment with paren)',
+      `${'use'}App(\n  { after, afterEach },\n  // comment (with parens).\n  { setup: true, pooled: true, env: { FOO: '1' } },\n);`,
+    ],
   ];
   for (const [why, line] of kept) {
     const verdict = classifySuite('notes.test.mjs', pooledSource(line));
@@ -81,7 +87,7 @@ test('what a suite does keeps it off the pool, even when it says pooled', () => 
     assert.equal(verdict.marked, true, why);
   }
   // …and each reason is named once, so that a run tells why a suite is not pooled.
-  assert.equal(new Set(FRESH_ONLY.map((rule) => rule.why)).size >= 8, true);
+  assert.equal(new Set(FRESH_ONLY.map((rule) => rule.why)).size >= 9, true);
 });
 
 test('a name that only contains such a word does not keep a suite off the pool', () => {
@@ -105,9 +111,10 @@ test('in the tree: every suite that asks for the pool may have it, and no suite 
     }
   }
   assert.deepEqual(mistakes, [], 'a suite that cannot be pooled must not ask for it');
-  assert.ok(pooled.length >= 5, `only ${pooled.length} suites are pooled`);
+  assert.ok(pooled.length >= 45, `only ${pooled.length} suites are pooled`);
 
-  // The tests of a start, a lock, a restart, a profile and a quit — the ones that exist.
+  // The tests of a start, a lock, a restart, a profile, a quit, custom env, OS clipboard,
+  // paired-computer state, or root crash/recovery logs — the ones that exist.
   const mustStayFresh = [
     'cold-start.test.mjs',
     'first-run.test.mjs',
@@ -116,8 +123,17 @@ test('in the tree: every suite that asks for the pool may have it, and no suite 
     'lock-covers-everything.test.mjs',
     'profile-web-storage.test.mjs',
     'drafts-asked-about.test.mjs',
+    'dates.test.mjs',
+    'remote-threads.test.mjs',
+    'cli.test.mjs',
+    'desktop-qa-sweep.test.mjs',
+    'extension-timers-notify.test.mjs',
+    'image-copy-share.test.mjs',
+    'remote-terminal.test.mjs',
+    'render-errors.test.mjs',
+    'secret-clipboard.test.mjs',
   ].filter((file) => fs.existsSync(path.join(here, file)));
-  assert.ok(mustStayFresh.length >= 4, 'the suites this guards are there');
+  assert.ok(mustStayFresh.length >= 15, 'the suites this guards are there');
   for (const file of mustStayFresh) {
     assert.equal(classifyFile(here, file).mode, 'fresh', file);
     assert.ok(!pooled.includes(file), file);
@@ -313,4 +329,74 @@ test('scripts/desktop-test.sh takes --pool and --reverse and says what they do',
   assert.match(help.stdout, /--pool\b/);
   assert.match(help.stdout, /--reverse\b/);
   assert.match(help.stdout, /pooled: true/);
+});
+
+test('pool-entry.mjs scopes afterEach and after hooks per suite without cross-suite fan-out', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pool-entry-scope-'));
+  try {
+    const logFile = path.join(dir, 'events.log');
+    const writeLog = (event) =>
+      `fs.appendFileSync(${JSON.stringify(logFile)}, ${JSON.stringify(event + '\n')});`;
+    fs.writeFileSync(
+      path.join(dir, 'a.test.mjs'),
+      `import fs from 'node:fs'; import { after, afterEach, test } from 'node:test';
+       afterEach(() => { ${writeLog('a:afterEach')} });
+       after(() => { ${writeLog('a:after')} });
+       test('a1', () => { ${writeLog('a:1')} });
+       test('a2', () => { ${writeLog('a:2')} });`,
+    );
+    fs.writeFileSync(
+      path.join(dir, 'b.test.mjs'),
+      `import fs from 'node:fs'; import { after, afterEach, test } from 'node:test';
+       afterEach(() => { ${writeLog('b:afterEach')} });
+       after(() => { ${writeLog('b:after')} });
+       test('b1', () => { ${writeLog('b:1')} });`,
+    );
+    const childEnv = { ...process.env, BRULION_DESKTOP_POOL_FILES: JSON.stringify(['a.test.mjs', 'b.test.mjs']) };
+    delete childEnv.NODE_TEST_CONTEXT;
+    const done = spawnSync(
+      process.execPath,
+      ['--test', '--test-concurrency=1', path.join(here, 'lib', 'pool-entry.mjs')],
+      {
+        cwd: dir,
+        env: childEnv,
+        encoding: 'utf8',
+      },
+    );
+    assert.equal(done.status, 0, done.stdout + done.stderr);
+    const events = fs.readFileSync(logFile, 'utf8').trim().split('\n');
+    assert.deepEqual(events, [
+      'a:1',
+      'a:afterEach',
+      'a:2',
+      'a:afterEach',
+      'a:after',
+      'b:1',
+      'b:afterEach',
+      'b:after',
+    ]);
+
+    // A suite with a broken import must fail the run non-zero while later suites still execute.
+    fs.writeFileSync(path.join(dir, 'broken.test.mjs'), 'this is not valid javascript (');
+    const brokenLog = path.join(dir, 'broken.log');
+    fs.writeFileSync(
+      path.join(dir, 'c.test.mjs'),
+      `import fs from 'node:fs'; import { test } from 'node:test';
+       test('c1', () => { fs.appendFileSync(${JSON.stringify(brokenLog)}, 'c:1\\n'); });`,
+    );
+    const brokenEnv = { ...childEnv, BRULION_DESKTOP_POOL_FILES: JSON.stringify(['broken.test.mjs', 'c.test.mjs']) };
+    const failed = spawnSync(
+      process.execPath,
+      ['--test', '--test-concurrency=1', path.join(here, 'lib', 'pool-entry.mjs')],
+      {
+        cwd: dir,
+        env: brokenEnv,
+        encoding: 'utf8',
+      },
+    );
+    assert.notEqual(failed.status, 0, failed.stdout + failed.stderr);
+    assert.equal(fs.readFileSync(brokenLog, 'utf8'), 'c:1\n');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

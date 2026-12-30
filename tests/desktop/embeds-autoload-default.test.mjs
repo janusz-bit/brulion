@@ -9,7 +9,7 @@ import { until, useApp } from './lib/app.mjs';
 
 const cli = process.env.BRULION_CLI ?? '';
 const cliAvailable = Boolean(cli) && process.env.BRULION_E2E_TRANSPORT !== 'tcp';
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 const NOTE_NAME = 'Embeds.md';
 const NOTE_BODY = [

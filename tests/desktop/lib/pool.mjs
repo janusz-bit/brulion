@@ -44,6 +44,11 @@ function nameWith(...words) {
   return new RegExp(`(^|-)(${alternatives.join('|')})(-|$)`);
 }
 
+function hasUseAppEnv(source) {
+  const noComments = source.replace(/\/\*[\s\S]*?\*\/|(?<!:)\/\/.*$/gm, '');
+  return /\buseApp\([^)]*\{[^}]*\benv\s*[:,}]/s.test(noComments);
+}
+
 /**
  * What keeps a suite on a process of its own whatever it says: it starts the app itself, restarts
  * or kills it, locks it, moves its profile, or reads what a start (and not a test) does. Each is
@@ -60,10 +65,11 @@ export const FRESH_ONLY = Object.freeze([
   { why: 'makes its own profile', source: /\bnew Profile\(/ },
   { why: 'restarts the app', source: /\.restart\(/ },
   { why: 'kills the app', source: /\.kill\(\)/ },
+  { why: 'stops the app', source: /\.app\(\)\)\.stop\(|\bapp\.stop\(/ },
   { why: 'asks the app to quit', source: /['"`]quit['"`]/ },
   { why: 'starts the app locked', source: /\blocked:\s*true\b/ },
   { why: 'uses App Lock', source: /applock|app-lock|appLock/i },
-  { why: 'sets the app environment', source: /\buseApp\([^)]*\benv:/s },
+  { why: 'sets the app environment', check: hasUseAppEnv },
 ]);
 
 /** The opt-in a suite carries: `pooled: true` in the options of its `useApp(…)`. */
@@ -78,7 +84,11 @@ export function classifySuite(file, source) {
   const name = path.posix.basename(file.replaceAll('\\', '/')).replace(/\.test\.mjs$/, '');
   const marked = MARKED.test(source);
   for (const rule of FRESH_ONLY) {
-    if ((rule.name && rule.name.test(name)) || (rule.source && rule.source.test(source))) {
+    if (
+      (rule.name && rule.name.test(name)) ||
+      (rule.source && rule.source.test(source)) ||
+      (rule.check && rule.check(source))
+    ) {
       return { mode: 'fresh', why: rule.why, marked };
     }
   }

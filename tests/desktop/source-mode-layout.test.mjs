@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { after, afterEach, test } from 'node:test';
 import { until, useApp } from './lib/app.mjs';
 
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 const PANGRAM = 'Zażółć gęślą jaźń — pójdźże, kiń, tę chmurność w głąb flaszy, ąćęłńóśźż.';
 const LONG = Array.from({ length: 4 }, () => PANGRAM).join(' ');

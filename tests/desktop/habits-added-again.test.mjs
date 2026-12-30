@@ -7,7 +7,7 @@ import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
 import { sleep, until, useApp } from './lib/app.mjs';
 
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 test('a habit deleted and added again keeps one definition and follows edits of its note', async () => {
   const app = await session.app();

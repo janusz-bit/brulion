@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { after, afterEach, test } from 'node:test';
 import { until, useApp } from './lib/app.mjs';
 
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 async function showJournal(app) {
   await app.control.call('navigate', { route: 'journal' });

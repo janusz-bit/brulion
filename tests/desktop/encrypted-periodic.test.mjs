@@ -8,7 +8,7 @@ import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
 import { useApp } from './lib/app.mjs';
 
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 const PASSWORD = 'Źdźbło trawy';
 const WEEK_TEXT = 'Plan tygodnia: zażółć gęślą jaźń';

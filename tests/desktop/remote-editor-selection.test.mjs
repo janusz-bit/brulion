@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { after, afterEach, test } from 'node:test';
 import { useApp } from './lib/app.mjs';
 
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 // The emoji is two UTF-16 units: the offsets are the DOM's, not the characters'.
 const TEXT = 'Zażółć 🙂 gęślą jaźń';

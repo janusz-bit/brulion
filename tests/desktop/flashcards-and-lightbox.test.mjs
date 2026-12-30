@@ -11,7 +11,7 @@ import { after, afterEach, test } from 'node:test';
 import { deflateSync } from 'node:zlib';
 import { until, useApp } from './lib/app.mjs';
 
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 /** A valid solid-colour RGBA8 PNG, built without dependencies. */
 function makePng(width, height, rgba) {

@@ -19,7 +19,7 @@ import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
 import { until, useApp } from './lib/app.mjs';
 
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 const SHARED_PAGE = 'Rozszerzenia/Wspólne funkcje.md';
 const SHARED_ID = `page:${SHARED_PAGE}`;

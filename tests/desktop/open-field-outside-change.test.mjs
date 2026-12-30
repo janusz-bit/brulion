@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { after, afterEach, test } from 'node:test';
 import { until, useApp } from './lib/app.mjs';
 
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 const table = (...rows) => ['- | Rzecz | Ile |', '  | --- | --- |', ...rows.map((r) => `  | ${r} |`), ''].join('\n');
 const BEFORE = table('Kawa | 12', 'Żółty ser | 5');
