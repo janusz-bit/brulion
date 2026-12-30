@@ -50,6 +50,7 @@
 
 mod cache;
 mod fetcher;
+pub mod link_preview;
 mod picture;
 
 pub use brulion_qurl::{ParsingMode, Url};
@@ -57,6 +58,17 @@ pub use cache::{CacheFs, DEFAULT_CACHE_BYTES, PictureCache, TOUCH_INTERVAL_SECS,
 pub use fetcher::{
     FetchError, FetchEvent, Finished, MAX_PARALLEL, MAX_REDIRECTS, NetworkError, PictureFetcher,
     PictureHttp, PictureRequest, error_name,
+};
+pub use link_preview::{
+    CachedLinkPreview, DEFAULT_MAX_HTML_BYTES, DEFAULT_MAX_OEMBED_BYTES,
+    DEFAULT_PREVIEW_CACHE_BYTES, DEFAULT_PREVIEW_CACHE_ENTRIES, DEFAULT_PREVIEW_TIMEOUT_MS,
+    DEFAULT_PREVIEW_TTL_SECS, LinkPreview, LinkPreviewCache, LinkPreviewError, LinkPreviewEvent,
+    LinkPreviewFetcher, MAX_DESCRIPTION_CHARS, MAX_HTML_SCAN_BYTES, MAX_SITE_NAME_CHARS,
+    MAX_TITLE_CHARS, MAX_URL_BYTES, OEmbedMetadata, PREVIEW_TOUCH_INTERVAL_SECS, StdCacheFs,
+    decode_html_entities, is_html_content_type, is_json_content_type, link_preview_error_name,
+    normalize_preview_url, parse_html_link_preview, parse_html_link_preview_with,
+    parse_oembed_json, parse_oembed_json_with, preview_cache_key, validate_public_preview_url,
+    validate_public_preview_url_with,
 };
 pub use picture::{
     MAX_BYTES, TIMEOUT_MS, attachment_name, display_name, is_private_host, is_web_url,
