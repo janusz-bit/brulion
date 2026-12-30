@@ -153,7 +153,7 @@ fn text_setting(args: &Map<String, Value>, key: &str, default: &str) -> String {
     }
 }
 
-fn flag_setting(args: &Map<String, Value>, key: &str, default: bool) -> bool {
+pub fn flag_setting(args: &Map<String, Value>, key: &str, default: bool) -> bool {
     match args.get(key) {
         Some(Value::Bool(b)) => *b,
         Some(Value::String(s)) if s == "true" => true,
@@ -312,6 +312,19 @@ pub fn at_of(args: &Map<String, Value>) -> Result<i64, String> {
     now_minutes()
 }
 
+/// Normalizes an optional `language` parameter (`"en"`, `"pl"`, `"de"`, or locale tag like `"pl-PL"`).
+pub fn language_of(args: &Map<String, Value>) -> Option<&'static str> {
+    let raw = args.get("language").and_then(Value::as_str)?;
+    let low = lower(trim(raw));
+    let primary = low.split(['-', '_']).next().unwrap_or("");
+    match primary {
+        "en" => Some("en"),
+        "pl" => Some("pl"),
+        "de" => Some("de"),
+        _ => None,
+    }
+}
+
 pub fn args_of(params: &Value) -> Map<String, Value> {
     let Some(obj) = params.as_object() else {
         return Map::new();
@@ -323,4 +336,25 @@ pub fn args_of(params: &Value) -> Map<String, Value> {
         return Map::new();
     }
     obj.clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use brulion_plugin_sdk::json;
+
+    #[test]
+    fn language_of_normalizes_supported_codes_and_ignores_unknown() {
+        let map = |v: Value| v.as_object().cloned().unwrap_or_default();
+        assert_eq!(language_of(&map(json!({"language": "pl"}))), Some("pl"));
+        assert_eq!(
+            language_of(&map(json!({"language": " PL-pl "}))),
+            Some("pl")
+        );
+        assert_eq!(language_of(&map(json!({"language": "de_DE"}))), Some("de"));
+        assert_eq!(language_of(&map(json!({"language": "en"}))), Some("en"));
+        assert_eq!(language_of(&map(json!({"language": "fr"}))), None);
+        assert_eq!(language_of(&map(json!({"language": ""}))), None);
+        assert_eq!(language_of(&map(json!({}))), None);
+    }
 }
