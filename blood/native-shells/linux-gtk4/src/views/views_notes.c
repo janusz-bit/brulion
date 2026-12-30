@@ -3572,8 +3572,11 @@ static char *load_journal_body_for_date(BrulionAppState *app, const char *date_i
     if (app == NULL || !app->ctrl.session_open || date_iso == NULL || !brulion_gtk_is_valid_iso_date(date_iso)) {
         return g_strdup("");
     }
-    char params[64];
-    (void)snprintf(params, sizeof(params), "{\"date\":\"%s\"}", date_iso);
+    char params[160];
+    int params_len = snprintf(params, sizeof(params), "{\"date\":\"%s\"}", date_iso);
+    if (params_len < 0 || (size_t)params_len >= sizeof(params)) {
+        return g_strdup("");
+    }
     BrulionRpcResult jres;
     uint32_t st = brulion_gtk_controller_rpc(&app->ctrl, "journal.dayPage", params, &jres);
     char *body = NULL;
