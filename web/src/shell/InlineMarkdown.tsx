@@ -71,6 +71,8 @@ import { YouTubeEmbedCard } from './YouTubeEmbedCard';
 import { parseYouTubeEmbedFallback } from './youtubeEmbedFallback';
 import { MediaEmbedCard } from './MediaEmbedCard';
 import { parseMediaEmbedFallback } from './mediaEmbedFallback';
+import { SocialEmbedCard } from './SocialEmbedCard';
+import { parseSocialEmbedFallback } from './socialEmbedFallback';
 
 export type { ClozeKinds } from './clozeText';
 export type { ParsedFileLink } from './markdownLinks';
@@ -1140,6 +1142,19 @@ function renderEmbedElement(
     );
   }
 
+  const socialEmbed = parseSocialEmbedFallback(rawToken, embedIdx);
+  if (socialEmbed) {
+    return (
+      <span
+        key={key}
+        className={`ofm-embed ofm-embed--social ofm-embed--${socialEmbed.provider}`}
+        data-testid="ofm-embed-social"
+      >
+        <SocialEmbedCard embed={socialEmbed} compact />
+      </span>
+    );
+  }
+
   if (IMAGE_EXT_RE.test(filePart)) {
     const webUrl = parseWebPictureUrl(filePart);
     if (webUrl) {
@@ -1547,6 +1562,10 @@ function parseInlineNodes(
       const ytEmbed = !xEmbed ? parseYouTubeEmbedFallback(token, ctx.embedCounter.count) : null;
       const mediaEmbed =
         !xEmbed && !ytEmbed ? parseMediaEmbedFallback(token, ctx.embedCounter.count) : null;
+      const socialEmbed =
+        !xEmbed && !ytEmbed && !mediaEmbed
+          ? parseSocialEmbedFallback(token, ctx.embedCounter.count)
+          : null;
       if (xEmbed) {
         ctx.embedCounter.count += 1;
         nodes.push(
@@ -1570,6 +1589,17 @@ function parseInlineNodes(
             data-testid="ofm-md-media"
           >
             <MediaEmbedCard embed={mediaEmbed} compact />
+          </span>,
+        );
+      } else if (socialEmbed) {
+        ctx.embedCounter.count += 1;
+        nodes.push(
+          <span
+            key={key}
+            className={`ofm-embed ofm-embed--social ofm-embed--${socialEmbed.provider}`}
+            data-testid="ofm-md-social"
+          >
+            <SocialEmbedCard embed={socialEmbed} compact />
           </span>,
         );
       } else {

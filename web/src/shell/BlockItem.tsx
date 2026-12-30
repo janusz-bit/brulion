@@ -1784,6 +1784,10 @@ function BlockItemInner({
       setSlashSubPicker('media-embed');
       return;
     }
+    if (option.action === 'social-embed') {
+      setSlashSubPicker('social-embed');
+      return;
+    }
 
     if (option.action === 'encrypt-inline') {
       const cleaned = `${before}${after}`.trimEnd();

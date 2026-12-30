@@ -247,6 +247,8 @@ pub struct AppSettingsSnapshot {
     #[serde(default)]
     pub auto_load_media_embeds: bool,
     #[serde(default)]
+    pub auto_load_social_embeds: bool,
+    #[serde(default)]
     pub properties_expanded: bool,
     #[serde(default)]
     pub vim_mode: bool,
@@ -358,6 +360,7 @@ impl Default for AppSettingsSnapshot {
             auto_load_x_embeds: false,
             auto_load_youtube_embeds: false,
             auto_load_media_embeds: false,
+            auto_load_social_embeds: false,
             properties_expanded: false,
             vim_mode: false,
             ocr_enabled: false,
@@ -474,6 +477,8 @@ pub struct AppSettingsPatch {
     pub auto_load_youtube_embeds: Option<bool>,
     #[serde(default)]
     pub auto_load_media_embeds: Option<bool>,
+    #[serde(default)]
+    pub auto_load_social_embeds: Option<bool>,
     #[serde(default)]
     pub properties_expanded: Option<bool>,
     #[serde(default)]

@@ -417,6 +417,75 @@ fn page_read_rich_blocks_extracts_media_embeds_via_cli_and_mcp() {
     assert_eq!(mcp_media.len(), 4);
 }
 
+#[test]
+fn page_read_rich_blocks_extracts_social_embeds_via_cli_and_mcp() {
+    let sb = Sandbox::new("rich-blocks-social");
+    sb.write(
+        "Social.md",
+        concat!(
+            "# Społeczności i narzędzia — ąćęłńóśźż\n\n",
+            "<blockquote class=\"bluesky-embed\" data-bluesky-uri=\"at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3l6oveex3ii2l\"><p lang=\"pl\">Cześć z Bluesky — ąćęłńóśźż</p>&mdash; Bluesky (@bsky.app) <a href=\"https://bsky.app/profile/did:plc:z72i7hdynmk6r22z27h6tvur/post/3l6oveex3ii2l\">October 17, 2024</a></blockquote>\n",
+            "<script async src=\"https://embed.bsky.app/static/embed.js\"></script>\n\n",
+            "![[https://www.reddit.com/r/rust/comments/1abc2de/rust_2024_edition/|Dyskusja Rust 2024]]\n\n",
+            "![Demo CSS](https://codepen.io/janusz/pen/AbCdEf12)\n\n",
+            "<iframe src=\"https://www.figma.com/embed?embed_host=share&url=https%3A%2F%2Fwww.figma.com%2Fdesign%2FLKQ4FJ4bTnCSjedbRpk931%2FBrulion%3Fnode-id%3D1-2\" title=\"Makieta UI\"></iframe>\n",
+        ),
+    );
+
+    let (code, out) = sb.run(&["page", "read", "Social", "--rich-blocks"]);
+    assert_eq!(code, 0, "{out:?}");
+    let rb = out
+        .value("result")
+        .to_object()
+        .value("richBlocks")
+        .to_object();
+
+    // Social wiki embeds must NOT produce broken page transclusions.
+    assert!(rb.value("transclusions").to_array().is_empty());
+
+    let social = rb.value("socialEmbeds").to_array();
+    assert_eq!(social.len(), 4, "expected 4 social embeds: {social:?}");
+
+    assert_eq!(social[0].get("provider").to_qstring(), "bluesky");
+    assert_eq!(social[0].get("sourceKind").to_qstring(), "html");
+    assert_eq!(social[0].get("authorName").to_qstring(), "Bluesky");
+    assert!(!social[0].get("paragraphs").to_array().is_empty());
+
+    assert_eq!(social[1].get("provider").to_qstring(), "reddit");
+    assert_eq!(social[1].get("sourceKind").to_qstring(), "markdownImage");
+    assert_eq!(social[1].get("community").to_qstring(), "r/rust");
+    assert_eq!(social[1].get("caption").to_qstring(), "Dyskusja Rust 2024");
+
+    assert_eq!(social[2].get("provider").to_qstring(), "codepen");
+    assert_eq!(social[2].get("sourceKind").to_qstring(), "markdownImage");
+    assert_eq!(social[2].get("caption").to_qstring(), "Demo CSS");
+
+    assert_eq!(social[3].get("provider").to_qstring(), "figma");
+    assert_eq!(social[3].get("sourceKind").to_qstring(), "html");
+    assert_eq!(social[3].get("resourceKind").to_qstring(), "design");
+    assert_eq!(social[3].get("caption").to_qstring(), "Makieta UI");
+    assert_eq!(
+        social[3].get("embedUrl").to_qstring(),
+        "https://embed.figma.com/design/LKQ4FJ4bTnCSjedbRpk931?embed-host=share&node-id=1-2"
+    );
+
+    // MCP `brulion_page_read` with `richBlocks: true` matches CLI JSON.
+    let mut ctx = sb.mcp_ctx();
+    let mut disp = McpDispatcher::new(&mut ctx);
+    let policy = McpPolicy::default();
+    let mut args = Object::new();
+    args.insert("ref", "Social");
+    args.insert("richBlocks", true);
+    let (is_err, env) = mcp_call(&mut disp, &policy, "brulion_page_read", args);
+    assert!(!is_err, "{env:?}");
+    let mcp_social = env
+        .value("result")
+        .get("richBlocks")
+        .get("socialEmbeds")
+        .to_array();
+    assert_eq!(mcp_social.len(), 4);
+}
+
 // ---- 2. search --semantic (real brulion-semantic hybrid search) ---------------------------------
 
 #[test]

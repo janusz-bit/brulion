@@ -19,10 +19,11 @@ use brulion_dataview::{
 use brulion_dates::weekday_of;
 use brulion_index::VaultIndex;
 use brulion_markdown::{
-    BlockKind, LinkKind, MediaEmbedSourceKind, ParsedNote, XEmbedRun, XEmbedSourceKind,
-    YouTubeEmbedSourceKind, block_id_at_end, find_heading, find_inline_expressions,
-    heading_matches, is_media_embed_url, is_x_post_url, is_youtube_url, match_property_line,
-    parse_footnotes, parse_media_embed, parse_x_embed, parse_youtube_embed, standalone_block_id,
+    BlockKind, LinkKind, MediaEmbedSourceKind, ParsedNote, SocialEmbedRun, SocialEmbedSourceKind,
+    XEmbedRun, XEmbedSourceKind, YouTubeEmbedSourceKind, block_id_at_end, find_heading,
+    find_inline_expressions, heading_matches, is_media_embed_url, is_social_embed_url,
+    is_x_post_url, is_youtube_url, match_property_line, parse_footnotes, parse_media_embed,
+    parse_social_embed, parse_x_embed, parse_youtube_embed, standalone_block_id,
 };
 use brulion_qtjson::{Object, Value};
 use brulion_text::split_lines;
@@ -95,6 +96,7 @@ pub(crate) fn compute_rich_blocks_json(
     o.insert("xEmbeds", evaluate_x_embeds(req.note));
     o.insert("youtubeEmbeds", evaluate_youtube_embeds(req.note));
     o.insert("mediaEmbeds", evaluate_media_embeds(req.note));
+    o.insert("socialEmbeds", evaluate_social_embeds(req.note));
     o
 }
 
@@ -771,6 +773,7 @@ fn resolve_transclusions(
                 if is_x_post_url(&link.target)
                     || is_youtube_url(&link.target)
                     || is_media_embed_url(&link.target)
+                    || is_social_embed_url(&link.target)
                 {
                     continue;
                 }
@@ -1078,6 +1081,93 @@ fn evaluate_media_embeds(parsed: &ParsedNote) -> Vec<Value> {
     out
 }
 
+fn evaluate_social_embeds(parsed: &ParsedNote) -> Vec<Value> {
+    let mut out = Vec::new();
+    for block in &parsed.blocks {
+        if !matches!(
+            block.kind,
+            BlockKind::Html | BlockKind::Paragraph | BlockKind::ListItem
+        ) {
+            continue;
+        }
+        let Some(embed) = parse_social_embed(&block.text) else {
+            continue;
+        };
+        let source_kind = match embed.source_kind {
+            SocialEmbedSourceKind::Html => "html",
+            SocialEmbedSourceKind::MarkdownImage => "markdownImage",
+        };
+        let paragraphs: Vec<Value> = embed
+            .paragraphs
+            .into_iter()
+            .map(|para| {
+                let runs: Vec<Value> = para
+                    .into_iter()
+                    .map(|run| {
+                        let mut ro = Object::new();
+                        match run {
+                            SocialEmbedRun::Text(text) => {
+                                ro.insert("kind", "text");
+                                ro.insert("text", text.as_str());
+                            }
+                            SocialEmbedRun::Link { label, href } => {
+                                ro.insert("kind", "link");
+                                ro.insert("label", label.as_str());
+                                ro.insert("href", href.as_str());
+                            }
+                            SocialEmbedRun::Break => {
+                                ro.insert("kind", "break");
+                            }
+                        }
+                        Value::Object(ro)
+                    })
+                    .collect();
+                Value::Array(runs)
+            })
+            .collect();
+
+        let mut eo = Object::new();
+        eo.insert("index", int(out.len()));
+        eo.insert("startLine", int(block.line));
+        eo.insert("source", block.text.trim());
+        eo.insert("sourceKind", source_kind);
+        eo.insert("provider", embed.provider.as_str());
+        eo.insert("itemId", embed.item_id.as_str());
+        eo.insert("resourceKind", embed.resource_kind.as_str());
+        eo.insert("url", embed.url.as_str());
+        eo.insert("embedUrl", embed.embed_url.as_str());
+        if let Some(v) = &embed.title {
+            eo.insert("title", v.as_str());
+        }
+        if let Some(v) = &embed.author_name {
+            eo.insert("authorName", v.as_str());
+        }
+        if let Some(v) = &embed.author_handle {
+            eo.insert("authorHandle", v.as_str());
+        }
+        if let Some(v) = &embed.community {
+            eo.insert("community", v.as_str());
+        }
+        if let Some(v) = &embed.date_label {
+            eo.insert("dateLabel", v.as_str());
+        }
+        if let Some(v) = &embed.lang {
+            eo.insert("lang", v.as_str());
+        }
+        if let Some(v) = &embed.dir {
+            eo.insert("dir", v.as_str());
+        }
+        if let Some(v) = &embed.caption {
+            eo.insert("caption", v.as_str());
+        }
+        if !paragraphs.is_empty() {
+            eo.insert("paragraphs", paragraphs);
+        }
+        out.push(Value::Object(eo));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1150,6 +1240,49 @@ mod tests {
         assert_eq!(embeds[3].get("provider").to_qstring(), "loom");
         assert_eq!(embeds[3].get("sourceKind").to_qstring(), "macro");
         assert_eq!(embeds[3].get("startSeconds").to_int(), 45);
+    }
+
+    #[test]
+    fn extracts_social_embeds_for_all_four_providers() {
+        let md = concat!(
+            "<blockquote class=\"bluesky-embed\" data-bluesky-uri=\"at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3l6oveex3ii2l\"><p lang=\"pl\">Cześć — ąćęłńóśźż</p>&mdash; Bluesky (@bsky.app) <a href=\"https://bsky.app/profile/did:plc:z72i7hdynmk6r22z27h6tvur/post/3l6oveex3ii2l\">October 17, 2024</a></blockquote>\n",
+            "<script async src=\"https://embed.bsky.app/static/embed.js\"></script>\n\n",
+            "<blockquote class=\"reddit-embed-bq\"><a href=\"https://www.reddit.com/r/rust/comments/1abc2de/rust_2024_edition/\">Rust 2024</a><br>by <a href=\"https://www.reddit.com/user/janusz\">u/janusz</a> in <a href=\"https://www.reddit.com/r/rust/\">rust</a></blockquote>\n",
+            "<script async src=\"https://embed.reddit.com/widgets.js\"></script>\n\n",
+            "![[https://codepen.io/janusz/pen/AbCdEf12|Animacja CSS]]\n\n",
+            "<iframe src=\"https://www.figma.com/design/LKQ4FJ4bTnCSjedbRpk931/Brulion?node-id=1-2\" title=\"Makieta UI\"></iframe>\n",
+        );
+        let dialect = dialect_config(&VaultConfig::default());
+        let note = parse_note("Social.md", md, &dialect, &TimeZone::UTC);
+        let embeds = evaluate_social_embeds(&note);
+        assert_eq!(embeds.len(), 4);
+        assert_eq!(embeds[0].get("provider").to_qstring(), "bluesky");
+        assert_eq!(embeds[0].get("sourceKind").to_qstring(), "html");
+        assert_eq!(embeds[0].get("authorName").to_qstring(), "Bluesky");
+        assert_eq!(embeds[0].get("authorHandle").to_qstring(), "bsky.app");
+        assert!(!embeds[0].get("paragraphs").to_array().is_empty());
+
+        assert_eq!(embeds[1].get("provider").to_qstring(), "reddit");
+        assert_eq!(embeds[1].get("community").to_qstring(), "r/rust");
+        assert_eq!(embeds[1].get("authorHandle").to_qstring(), "janusz");
+        assert_eq!(embeds[1].get("title").to_qstring(), "Rust 2024");
+
+        assert_eq!(embeds[2].get("provider").to_qstring(), "codepen");
+        assert_eq!(embeds[2].get("sourceKind").to_qstring(), "markdownImage");
+        assert_eq!(embeds[2].get("caption").to_qstring(), "Animacja CSS");
+        assert_eq!(
+            embeds[2].get("embedUrl").to_qstring(),
+            "https://codepen.io/janusz/embed/AbCdEf12?default-tab=result"
+        );
+
+        assert_eq!(embeds[3].get("provider").to_qstring(), "figma");
+        assert_eq!(embeds[3].get("sourceKind").to_qstring(), "html");
+        assert_eq!(embeds[3].get("resourceKind").to_qstring(), "design");
+        assert_eq!(embeds[3].get("caption").to_qstring(), "Makieta UI");
+        assert_eq!(
+            embeds[3].get("embedUrl").to_qstring(),
+            "https://embed.figma.com/design/LKQ4FJ4bTnCSjedbRpk931?embed-host=share&node-id=1-2"
+        );
     }
 
     #[test]

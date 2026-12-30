@@ -34,6 +34,7 @@ import {
   type RichXEmbedBlock,
   type RichYouTubeEmbedBlock,
   type RichMediaEmbedBlock,
+  type RichSocialEmbedBlock,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import {
@@ -47,6 +48,8 @@ import { InteractiveTableBlock } from './InteractiveTableBlock';
 import { MathRenderer } from './MathRenderer';
 import { MediaEmbedCard } from './MediaEmbedCard';
 import { parseMediaEmbedFallback } from './mediaEmbedFallback';
+import { SocialEmbedCard } from './SocialEmbedCard';
+import { parseSocialEmbedFallback } from './socialEmbedFallback';
 import { CodeBlockView, parseCalloutHeader } from './OfmBlocks';
 import {
   CalcBlockCard,
@@ -74,7 +77,8 @@ export type InlineRichKind =
   | 'transclusion'
   | 'xEmbed'
   | 'youtubeEmbed'
-  | 'mediaEmbed';
+  | 'mediaEmbed'
+  | 'socialEmbed';
 
 export interface DetectedInlineRichBlock {
   kind: InlineRichKind;
@@ -99,6 +103,7 @@ export interface DetectedInlineRichBlock {
   xEmbedBlock?: RichXEmbedBlock;
   youtubeEmbedBlock?: RichYouTubeEmbedBlock;
   mediaEmbedBlock?: RichMediaEmbedBlock;
+  socialEmbedBlock?: RichSocialEmbedBlock;
 }
 
 const IMAGE_AUDIO_VIDEO_PDF_RE =
@@ -463,6 +468,42 @@ export function detectInlineRichBlock(
     };
   }
 
+  // 4e. Embedded Bluesky, Reddit, CodePen, or Figma content (`![](url)`, `![[url|Caption]]`,
+  //     official `<blockquote>` + optional companion `<script>`, or official `<iframe>`).
+  const matchedBackendSocial = matchRichBySourceStrict(
+    richBlocks?.socialEmbeds,
+    trimmed,
+    occurrenceIndex,
+  );
+  if (matchedBackendSocial) {
+    return {
+      kind: 'socialEmbed',
+      body: trimmed,
+      socialEmbedBlock: matchedBackendSocial,
+      richBlocksLoaded,
+      richKey: `socialEmbed:${matchedBackendSocial.index}`,
+    };
+  }
+  const socialFallback = parseSocialEmbedFallback(trimmed, occurrenceIndex);
+  if (socialFallback) {
+    const candidateAtIndex = richBlocks?.socialEmbeds?.[occurrenceIndex];
+    const matchedByIdentity =
+      candidateAtIndex &&
+      candidateAtIndex.provider === socialFallback.provider &&
+      candidateAtIndex.itemId === socialFallback.itemId &&
+      candidateAtIndex.sourceKind === socialFallback.sourceKind
+        ? candidateAtIndex
+        : undefined;
+    const socialEmbedBlock = matchedByIdentity ?? socialFallback;
+    return {
+      kind: 'socialEmbed',
+      body: trimmed,
+      socialEmbedBlock,
+      richBlocksLoaded,
+      richKey: matchedByIdentity ? `socialEmbed:${matchedByIdentity.index}` : undefined,
+    };
+  }
+
   // 5. Standalone note/block transclusion (`![[Note]]`, `!((block-id))`, or `{{embed [[Note]]}}`)
   const transMatch =
     /^!\[\[([^\]\n]+)\]\]$/.exec(trimmed) ??
@@ -664,6 +705,8 @@ export function InlineRichBlock({
         return t('richInlineKindYouTubeEmbed');
       case 'mediaEmbed':
         return t('richInlineKindMediaEmbed');
+      case 'socialEmbed':
+        return t('richInlineKindSocialEmbed');
     }
   };
 
@@ -697,6 +740,7 @@ export function InlineRichBlock({
       case 'xEmbed':
       case 'youtubeEmbed':
       case 'mediaEmbed':
+      case 'socialEmbed':
         return <Link2 size={13} aria-hidden="true" />;
     }
   };
@@ -951,6 +995,30 @@ export function InlineRichBlock({
         onKeyDown={handleCardKeyDown}
       >
         <MediaEmbedCard embed={detected.mediaEmbedBlock} onEditSource={onEditSource} />
+      </div>
+    );
+  }
+
+  if (detected.kind === 'socialEmbed' && detected.socialEmbedBlock) {
+    return (
+      // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- composite widget handles its own keyboard interactions
+      <div
+        className={cardClasses}
+        role="group"
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- composite widget: one tab stop with its own key handling (WAI-ARIA APG)
+        tabIndex={0}
+        aria-label={t('richInlineAria', { kind: kindLabel() })}
+        data-kind="socialEmbed"
+        data-testid={`inline-rich-block-${block.id}`}
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement).closest('button, input, textarea, a, iframe')) return;
+          e.stopPropagation();
+          onEditSource();
+        }}
+        onKeyDown={handleCardKeyDown}
+      >
+        <SocialEmbedCard embed={detected.socialEmbedBlock} onEditSource={onEditSource} />
       </div>
     );
   }

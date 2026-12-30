@@ -264,6 +264,7 @@ export interface AppSettingsPatch {
   androidShareImmediate?: boolean;
   androidShareTargetMode?: string;
   autoLoadMediaEmbeds?: boolean;
+  autoLoadSocialEmbeds?: boolean;
   autoLoadXEmbeds?: boolean;
   autoLoadYouTubeEmbeds?: boolean;
   backgroundCheckMinutes?: number;
@@ -334,6 +335,7 @@ export interface AppSettingsSnapshot {
   androidShareImmediate: boolean;
   androidShareTargetMode: string;
   autoLoadMediaEmbeds: boolean;
+  autoLoadSocialEmbeds: boolean;
   autoLoadXEmbeds: boolean;
   autoLoadYouTubeEmbeds: boolean;
   backgroundCheckMinutes: number;
@@ -3830,6 +3832,7 @@ export interface PageRichBlocksResult {
   inlineCalcs: RichInlineCalc[];
   mediaEmbeds?: RichMediaEmbedBlock[];
   pageId: string;
+  socialEmbeds?: RichSocialEmbedBlock[];
   tables: RichTableBlock[];
   transclusions: RichTransclusion[];
   xEmbeds?: RichXEmbedBlock[];
@@ -4304,6 +4307,45 @@ export interface RichMediaEmbedBlock {
 export type RichMediaEmbedProvider = 'vimeo' | 'spotify' | 'soundcloud' | 'loom';
 
 export type RichMediaEmbedSourceKind = 'html' | 'markdownImage' | 'macro';
+
+export interface RichSocialEmbedBlock {
+  authorHandle?: string;
+  authorName?: string;
+  caption?: string;
+  community?: string;
+  dateLabel?: string;
+  dir?: string;
+  embedUrl: string;
+  index: number;
+  itemId: string;
+  lang?: string;
+  paragraphs?: RichSocialEmbedRun[][];
+  provider: RichSocialEmbedProvider;
+  resourceKind: string;
+  source: string;
+  sourceKind: RichSocialEmbedSourceKind;
+  startLine: number;
+  title?: string;
+  url: string;
+}
+
+export type RichSocialEmbedProvider = 'bluesky' | 'reddit' | 'codepen' | 'figma';
+
+export type RichSocialEmbedRun =
+  | {
+      kind: 'text';
+      text: string;
+    }
+  | {
+      kind: 'link';
+      href: string;
+      label: string;
+    }
+  | {
+      kind: 'break';
+    };
+
+export type RichSocialEmbedSourceKind = 'html' | 'markdownImage';
 
 export interface RichTableBlock {
   alignments: string[];

@@ -4773,6 +4773,10 @@ export function BlockOutliner({
       setAppendSlashSubPicker('media-embed');
       return;
     }
+    if (option.action === 'social-embed') {
+      setAppendSlashSubPicker('social-embed');
+      return;
+    }
 
     if (option.action === 'encrypt-inline') {
       const cleaned = `${before}${after}`.trimEnd();
