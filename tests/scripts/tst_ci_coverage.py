@@ -533,6 +533,7 @@ scripts = check_triggers(
         "rust/crates/brulion-codefiles/src/highlight.rs",
         "tests/scripts/tst_design_tokens.py",
         "web/src/rpc/nativeBridge.ts",
+        "web/src/rpc/nativeBridge/android.ts",
         "src-tauri/src/lib.rs",
         "src-tauri/plugins/brulion-android/src/command_names.rs",
         "src-tauri/capabilities/default.json",

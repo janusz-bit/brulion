@@ -34,7 +34,7 @@ ROOT = pathlib.Path(
 
 # A helper builds the name; its callers' literals are read and checked like any plugin command.
 DYNAMIC_COMMANDS: dict[tuple[str, str], str] = {
-    ("web/src/rpc/nativeBridge.ts", "checkAndroidPermissionCommand"): (
+    ("web/src/rpc/nativeBridge/android.ts", "checkAndroidPermissionCommand"): (
         "four Android permission probes share one helper that takes the command's name"
     ),
 }
@@ -2143,6 +2143,43 @@ fn main() { tauri::generate_handler![open_vault]; }
     ):
         probs = _fixture_check({"web/src/a.ts": renamed + code}, base_rs)
         expect(f"self-test: {what} is still checked", any(wanted in p for p in probs), "; ".join(probs))
+
+    # Split nativeBridge submodules importing a shared `export const invoke` wrapper
+    shared_wrapper = (
+        "import { invoke as tauriInvoke } from '@tauri-apps/api/core';\n"
+        "export const invoke = ((...call: Parameters<typeof tauriInvoke>) =>\n"
+        "  tauriInvoke(...call)) as typeof tauriInvoke;\n"
+    )
+    probs_split_ok = _fixture_check(
+        {
+            "web/src/rpc/nativeBridge/internal.ts": shared_wrapper,
+            "web/src/rpc/nativeBridge/sub.ts": (
+                "import { invoke } from './internal';\n"
+                "export const go = () => invoke('open_vault', { vaultPath: '/v' });\n"
+            ),
+        },
+        base_rs,
+    )
+    expect(
+        "self-test: split nativeBridge submodule importing shared invoke wrapper passes",
+        not probs_split_ok,
+        "; ".join(probs_split_ok),
+    )
+    probs_split_bad = _fixture_check(
+        {
+            "web/src/rpc/nativeBridge/internal.ts": shared_wrapper,
+            "web/src/rpc/nativeBridge/sub.ts": (
+                "import { invoke } from './internal';\n"
+                "export const bad = () => invoke('ghost_split_cmd', { ścieżka: 1 });\n"
+            ),
+        },
+        base_rs,
+    )
+    expect(
+        "self-test: split nativeBridge submodule unregistered command fails",
+        any("ghost_split_cmd" in p and "not registered" in p for p in probs_split_bad),
+        "; ".join(probs_split_bad),
+    )
 
     # 8. Masking TS (strings, templates, comments, JSX text, regex, `${invoke(...)}`, type args with `;` and `=>`)
     ts_mask_sample = r"""
