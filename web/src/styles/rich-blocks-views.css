@@ -4097,8 +4097,8 @@
 }
 
 .media-embed-card__play-circle {
-  width: 48px;
-  height: 48px;
+  width: var(--brulion-touch-target-comfortable);
+  height: var(--brulion-touch-target-comfortable);
   border-radius: var(--brulion-radius-full);
   background: var(--brulion-accent-solid);
   color: var(--brulion-accent-on);

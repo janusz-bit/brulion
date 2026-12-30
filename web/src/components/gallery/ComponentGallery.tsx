@@ -9,6 +9,7 @@ import {
   BrulionIcon,
   Button,
   Chip,
+  EmbedFrame,
   EmptyState,
   Field,
   Kbd,
@@ -580,6 +581,20 @@ export function ComponentGallery() {
                 </li>
               ))}
             </ul>
+          </Section>
+
+          <Section names={['EmbedFrame']}>
+            <div className="cg-row">
+              <State label="sandboxed (offline)">
+                <EmbedFrame
+                  src="about:blank"
+                  title={t('richInlineKindMediaEmbed')}
+                  sandbox=""
+                  width={240}
+                  height={90}
+                />
+              </State>
+            </div>
           </Section>
 
           <section className="cg-section">
