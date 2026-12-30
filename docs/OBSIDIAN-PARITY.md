@@ -92,4 +92,4 @@ All items below respect `docs/DECISIONS.md` and wait behind the active **Post-UI
 
 ## 6. RPC Contract Summary
 
-All backend capabilities live in the shared pure-Rust `brulion-app-shell` crate (**229 JSON-RPC methods** in `rust/crates/brulion-app-shell/src/methods.rs`, **21 navigation destinations** in `DestinationKind` in `rust/crates/brulion-app-shell/src/protocol.rs`) and work identically across Desktop Tauri (`src-tauri/`), Android, and Browser WASM (`src-wasm/`).
+All backend capabilities live in the shared pure-Rust `brulion-app-shell` crate (**229 JSON-RPC methods** in `rust/crates/brulion-app-shell/src/methods.rs`, **21 navigation destinations** in `DestinationKind` in `rust/crates/brulion-app-shell/src/protocol/core.rs`) and work identically across Desktop Tauri (`src-tauri/`), Android, and Browser WASM (`src-wasm/`).
