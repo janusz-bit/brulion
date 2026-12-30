@@ -110,7 +110,9 @@ if gtk4_dep.found() and adw_dep.found()
       'GTK_A11Y': 'test',
       'BRULION_GTK4_CSS_DIR': meson.current_source_dir() / 'src',
     },
-    timeout: 60,
+    # Full 21-destination / 20-Settings GTK4 GUI suite (~45s normal under software Mesa;
+    # 60s timed out under 6-way parallel CI load in blood.yml).
+    timeout: 180,
   )
 
   parity_e2e_exe = executable(
