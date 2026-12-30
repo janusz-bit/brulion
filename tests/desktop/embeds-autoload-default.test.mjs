@@ -136,16 +136,60 @@ test('X, YouTube, and media embed auto-load switches default off and toggle live
 
   // 4. Cards lazily go live when visible in the note, with sandboxed iframes.
   await app.control.call('open', { ref: 'Embeds' });
+  await app.waitFor({ objectName: 'x-embed-card' }, 20_000);
+  await app.waitFor({ objectName: 'youtube-embed-card' }, 20_000);
+  await app.waitFor({ objectName: 'media-embed-card' }, 20_000);
+
+  // X post is visible above the fold and auto-loads without scrolling.
   await until(
-    async () =>
-      (await cardAttrs(app, 'x-embed-card'))['data-live'] === 'true' &&
-      (await cardAttrs(app, 'youtube-embed-card'))['data-live'] === 'true' &&
-      (await mediaCardLiveStates(app)).some((s) => s.live === 'true'),
-    'embed cards auto-loaded',
+    async () => (await cardAttrs(app, 'x-embed-card'))['data-live'] === 'true',
+    'X embed card auto-loaded',
     20_000,
   );
   assert.equal(await app.exists({ objectName: 'x-embed-iframe' }), true);
+
+  // Below-the-fold cards stay lazy until scrolled into the viewport.
+  const preScrollMedia = await mediaCardLiveStates(app);
+  const loomBeforeScroll = preScrollMedia.find((s) => s.provider === 'loom');
+  assert.equal(loomBeforeScroll?.live, 'false', 'off-screen Loom card must stay lazy before scroll');
+
+  // Scroll YouTube into view (the live X widget pushes it below the 800 px fold).
+  await until(
+    async () => {
+      const ytItems = await app.find({ objectName: 'youtube-embed-card' });
+      assert.equal(ytItems.length, 1);
+      await app.control.call('scroll', { handle: ytItems[0].handle, dy: 0 });
+      return (await cardAttrs(app, 'youtube-embed-card'))['data-live'] === 'true';
+    },
+    'YouTube embed card auto-loaded after scrolling into view',
+    20_000,
+  );
   assert.equal(await app.exists({ objectName: 'youtube-embed-iframe' }), true);
+
+  // Scroll each media embed card into view and verify all four auto-load lazily.
+  for (const provider of ['vimeo', 'spotify', 'soundcloud', 'loom']) {
+    await until(
+      async () => {
+        const items = await app.find({ objectName: 'media-embed-card' });
+        for (const item of items) {
+          const { root } = await app.control.call('inspect', {
+            handle: item.handle,
+            depth: 0,
+            properties: true,
+          });
+          const attrs = root.properties.attributes ?? {};
+          if (attrs['data-provider'] === provider) {
+            if (attrs['data-live'] === 'true') return true;
+            await app.control.call('scroll', { handle: item.handle, dy: 0 });
+            return false;
+          }
+        }
+        return false;
+      },
+      `${provider} media embed card auto-loaded after scrolling into view`,
+      20_000,
+    );
+  }
   assert.equal(await app.exists({ objectName: 'media-embed-iframe' }), true);
 
   // 5. Per-card collapse back to Offline card still works.
