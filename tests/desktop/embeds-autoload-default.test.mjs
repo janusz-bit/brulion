@@ -158,7 +158,7 @@ test('X, YouTube, and media embed auto-load switches default off and toggle live
     async () => {
       const ytItems = await app.find({ objectName: 'youtube-embed-card' });
       assert.equal(ytItems.length, 1);
-      await app.control.call('scroll', { handle: ytItems[0].handle, dy: 0 });
+      await app.control.call('scroll', { handle: ytItems[0].handle, dy: 1 });
       return (await cardAttrs(app, 'youtube-embed-card'))['data-live'] === 'true';
     },
     'YouTube embed card auto-loaded after scrolling into view',
@@ -180,7 +180,7 @@ test('X, YouTube, and media embed auto-load switches default off and toggle live
           const attrs = root.properties.attributes ?? {};
           if (attrs['data-provider'] === provider) {
             if (attrs['data-live'] === 'true') return true;
-            await app.control.call('scroll', { handle: item.handle, dy: 0 });
+            await app.control.call('scroll', { handle: item.handle, dy: 1 });
             return false;
           }
         }
