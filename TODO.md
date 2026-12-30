@@ -67,7 +67,7 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** a captured crash dump / backtrace identifies the faulty stack frame, the root cause is named and fixed (or the upstream library fault is reported and worked around), and at least 2,000 consecutive starts on Windows (`scripts/windows-startup-soak.mjs`) pass with zero crashes or `.dmp` files.
   - **Test plan:** triage the first captured `desktop-e2e-Windows` / `desktop-e2e-Windows-crash-dumps` minidump (or Linux core/ASAN reproducer), add a regression test for the root cause, and run `node scripts/windows-startup-soak.mjs --runs 2000` on Windows.
 
-- [ ] **P3: small faults found in the independent reviews of 2026-12-23** *(partial: Windows #1057 `subscribeQuitRequested` reset fixed in #1294)*
+- [ ] **P3: small faults found in the independent reviews of 2026-12-23** *(partial: Notebooks #1063 fixed in #1064; Windows #1057 `subscribeQuitRequested` reset fixed in #1294)*
   - **Scope:** one line each; every point stands by itself and can be its own pull request.
   - **Problem:** each was seen in a scratch test, in the running app or in the code; most are older than the pull request they were found in.
     - Pages: the word count comes about 0.1 s after the text; in a window of 1200×800 with the side
@@ -81,9 +81,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
       `sync_events`, not `sync_notes_gone`).
     - macOS (#1057): Quit in the Dock, logging out and shutting down end the app without asking about
       a text the Source editor could not save (⌘Q and the menu ask; `docs/TAURI.md`).
-    - Notebooks (#1063): "Remove from list only" leaves the notebook's files and drops its drawings,
-      comments, tables and PDF notes that are not saved, without a word (`deleteVault` in
-      `web/src/store/appStore.ts` calls `forgetNotebookSessionDrafts` for this choice, too).
     - Forms (#1063): what is typed in a form of the calendar or the habits, in the title of a quick capture
       or in another dialog that asks before it closes (`useDiscardConfirm`) is not asked about at a quit.
   - **Acceptance criteria:** the point taken no longer happens, and its line here goes.
@@ -157,13 +154,7 @@ move from Qt, and the built-in modules exist twice.
   every component replaceable. It means taking apart `web/src/store/appStore.ts` (10,413 lines) and
   `AppShell.tsx` and keeping an API for each part of the screen: a great cost for little gain in a
   notes app. Begun only when the owner asks for it.
-* **Done (Stage 1 so far):** live `brulion.app` state, commands, settings, and actions (#1223), persistent extension timers and `brulion.notify` (#1242, #1247), and extension input rules, tag styles, `replaceView("journals", …)`, and replacement parameters (#1249).
-
-- [ ] **P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored**
-  - **Scope:** `web/src/shell/{ShellContributionItems,TabStrip,MobileChrome,BlockMenu,EditorAutocomplete,AndroidShareSheet}.tsx` and the folder tree's menu, `ExtensionActivateContributionParams` and `ExtensionCommandRef` in `rust/crates/brulion-app-shell/src/protocol.rs`, `extensions_activate_contribution_impl` in `shell.rs`. After #1045.
-  - **Problem:** (1) `toolbar`, `slash`, `tabMenu` and `folderMenu` accept an item and never show it; `bottomNav` and `share` have no code that draws them either (read in the code). Drawn: `statusbar`, `sidebar`, `pageMenu`, `blockMenu` and, read in the code, `keyboardToolbar`. (2) A command chosen in a block's menu gets `ctx.block = nil`: the line is sent and dropped (`shell.rs:8043`), and there is no field for a selection, a tab, a folder's path or what is shared. (3) `slotIcon` (`ShellContributionItems.tsx:38`) knows four icons and draws a puzzle piece for any other. (4) `brulion.command(…, { key = "Ctrl+Alt+W" })` is ignored; `ExtensionCommandRef` does not carry the key.
-  - **Acceptance criteria:** all eleven places of the table in `docs/EXTENSIONS.md` "Items of the UI" show their items within its limits, with the icon asked for, and nothing where no extension adds one; the command gets the context the table names; a suggested shortcut works, is listed in Settings → Keyboard shortcuts and never takes one that is in use; `DESIGN.md` and 44 px targets hold.
-  - **Test plan:** Vitest for each place and its context; `tests/desktop`: an item in each place, run, the note read from the disk; phone width for the bottom bar and the keyboard's bar; before and after pictures at both widths.
+* **Done (Stage 1 so far):** live `brulion.app` state, commands, settings, and actions (#1223), persistent extension timers and `brulion.notify` (#1242, #1247), extension input rules, tag styles, `replaceView("journals", …)`, and replacement parameters (#1249), and all 11 extension UI contribution slots, rich `CommandContext`, full `BRULION_ICONS` lookup, and suggested command shortcuts (#1281).
 
 - [ ] **P2: extensions inside a note — a macro shows its name instead of its value, a view block never finishes, panels and template variables do nothing**
   - **Scope:** `web/src/shell/{InlineMarkdown,InlineRichBlock,Inspector}.tsx`, `expandMacro` in `web/src/store/appStore.ts`, `rust/crates/brulion-app-shell/src/{rich_blocks,obsidian_features,lifecycle}.rs`, `src-tauri/src/extensions_vm.rs`, `rust/crates/brulion-app-extensions/src/macros.rs`.
