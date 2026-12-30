@@ -154,6 +154,8 @@ pub fn is_restricted_app_setting(raw_key: &str) -> bool {
         "followsoutsidelinks",
         "webpicturesshown",
         "restrictedmode",
+        // Device-local desktop layout preference
+        "sidebarwidth",
     ];
     if EXACT.contains(&norm.as_str()) {
         return true;
@@ -2876,5 +2878,12 @@ mod tests {
                 "invalid value for `{key}` must be rejected"
             );
         }
+    }
+
+    #[test]
+    fn sidebar_width_is_restricted_from_extensions() {
+        assert!(is_restricted_app_setting("sidebarWidth"));
+        assert!(is_restricted_app_setting("sidebar_width"));
+        assert!(is_restricted_app_setting("SIDEBAR-WIDTH"));
     }
 }

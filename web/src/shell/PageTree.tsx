@@ -11,6 +11,7 @@ import {
   FolderOpen,
   FolderPlus,
   Link2,
+  LocateFixed,
   PencilLine,
   Trash2,
 } from 'lucide-react';
@@ -20,7 +21,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
 import {
@@ -29,9 +32,11 @@ import {
   Button,
   Kbd,
   Menu,
+  SegmentedControl,
   Spinner,
   type MenuEntry,
   type MenuItemEntry,
+  type SegmentedOption,
 } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -43,12 +48,20 @@ import {
   type TreePageRef,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import {
+  clampSidebarWidth,
+  DEFAULT_SIDEBAR_WIDTH,
+  MAX_SIDEBAR_WIDTH,
+  MIN_SIDEBAR_WIDTH,
+} from '@/styles/theme';
 import { useLatestWins } from '@/utils/latestWins';
 import { requestPageTitleFocus } from '@/views/PageView';
 import {
   buildFolderTree,
   collectFolderIds,
+  filterFolderTree,
   findAncestorFolderIds,
+  foldForTreeFilter,
   isFolderNodeExpanded,
   toggleFolderExpanded,
   type FolderExpansionDefaults,
@@ -75,6 +88,8 @@ const DESKTOP_EXPANSION_DEFAULTS: FolderExpansionDefaults = {
   defaultExpandTemplates: false,
 };
 
+type TreeTab = 'files' | 'bookmarks' | 'recent';
+
 type TreeMenuTarget =
   | { kind: 'page'; page: TreePageRef; x: number; y: number; returnFocusTo: HTMLElement | null }
   | { kind: 'folder'; folder: TreeFolder; x: number; y: number; returnFocusTo: HTMLElement | null };
@@ -97,6 +112,7 @@ export function PageTree() {
   const activePageId = useAppStore((s) => s.activePageId);
   const activePage = useAppStore((s) => s.activePage);
   const agentThreads = useAppStore((s) => s.agentThreads);
+  const persistedSidebarWidth = useAppStore((s) => s.settings?.sidebarWidth);
   const createPage = useAppStore((s) => s.createPage);
   const openPage = useAppStore((s) => s.openPage);
   const pushToSidebarStack = useAppStore((s) => s.pushToSidebarStack);
@@ -115,10 +131,49 @@ export function PageTree() {
     const found = uiLayout?.sidebarSections?.find((s) => s.id === sectionId);
     return found ? found.visible : true;
   };
+  const showPagesSection = isSidebarSectionVisible('pages');
+  const showFavoritesSection = isSidebarSectionVisible('favorites');
+  const showBookmarksSection = isSidebarSectionVisible('bookmarks');
+  const showRecentSection = isSidebarSectionVisible('recent');
+
+  const tabOptions = useMemo<Array<SegmentedOption<TreeTab>>>(() => {
+    const opts: Array<SegmentedOption<TreeTab>> = [];
+    if (showPagesSection || showFavoritesSection) {
+      opts.push({ value: 'files', label: t('treeTabFiles') });
+    }
+    if (showBookmarksSection) {
+      opts.push({ value: 'bookmarks', label: t('treeTabBookmarks') });
+    }
+    if (showRecentSection) {
+      opts.push({ value: 'recent', label: t('treeTabRecent') });
+    }
+    return opts;
+  }, [showPagesSection, showFavoritesSection, showBookmarksSection, showRecentSection, t]);
+
+  const [activeTab, setActiveTab] = useState<TreeTab>('files');
+  const effectiveTab: TreeTab =
+    tabOptions.length === 0
+      ? 'bookmarks'
+      : tabOptions.some((opt) => opt.value === activeTab)
+        ? activeTab
+        : tabOptions[0]!.value;
+
+  const [filterQuery, setFilterQuery] = useState('');
+  const [revealSeq, setRevealSeq] = useState(0);
+  const [dragWidth, setDragWidth] = useState<number | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const filterInputRef = useRef<HTMLInputElement | null>(null);
+
+  const effectiveSidebarWidth =
+    dragWidth ??
+    (typeof persistedSidebarWidth === 'number' && Number.isFinite(persistedSidebarWidth)
+      ? clampSidebarWidth(persistedSidebarWidth)
+      : DEFAULT_SIDEBAR_WIDTH);
 
   const [folderExpanded, setFolderExpanded] = useState<Record<string, boolean>>({});
   const [sortMode, setSortMode] = useState<TreeSortMode>('name-asc');
-  const [bookmarksOpen, setBookmarksOpen] = useState(true);
   const [bookmarksState, setBookmarksState] = useState<BookmarksState>({
     status: 'loading',
     items: [],
@@ -131,13 +186,15 @@ export function PageTree() {
 
   const bookmarks = bookmarksState.items;
   const bookmarksGuard = useLatestWins();
-  const bookmarksToggleRef = useRef<HTMLButtonElement | null>(null);
+  const bookmarksHeadingRef = useRef<HTMLDivElement | null>(null);
   const bookmarksBaseRef = useRef<BookmarkItemDto[] | null>(null);
   const bookmarksProblemRef = useRef<string | null>(null);
   const bookmarksSavingRef = useRef(false);
   const bookmarksPendingReloadRef = useRef(false);
   const bookmarksVaultTokenRef = useRef(0);
   const canMutateBookmarks = bookmarksState.status === 'ready' && !bookmarksSaving && !lockLocked;
+
+  useEffect(() => () => resizeCleanupRef.current?.(), []);
 
   const closeMenu = useMemo(
     () => () => {
@@ -569,6 +626,139 @@ export function PageTree() {
     setFolderExpanded(map);
   };
 
+  const foldedFilterQuery = useMemo(() => foldForTreeFilter(filterQuery), [filterQuery]);
+  const isFiltering = foldedFilterQuery.length > 0;
+
+  const filteredTree = useMemo(
+    () => (isFiltering ? filterFolderTree(folderTree, filterQuery) : null),
+    [isFiltering, folderTree, filterQuery],
+  );
+  const visibleFolderTree = filteredTree ? filteredTree.nodes : folderTree;
+
+  const visibleFavorites = useMemo(() => {
+    const favorites = tree?.favorites ?? [];
+    if (!isFiltering) return favorites;
+    return favorites.filter(
+      (page) =>
+        foldForTreeFilter(page.title).includes(foldedFilterQuery) ||
+        foldForTreeFilter(page.id).includes(foldedFilterQuery),
+    );
+  }, [tree?.favorites, isFiltering, foldedFilterQuery]);
+
+  const applyTreeWidthCss = useCallback((width: number) => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.style.setProperty('--brulion-tree-width', `${width}px`);
+    }
+  }, []);
+
+  const commitSidebarWidth = useCallback(
+    (rawWidth: number) => {
+      const clamped = clampSidebarWidth(rawWidth);
+      applyTreeWidthCss(clamped);
+      const liveStore = useAppStore.getState();
+      if (liveStore.settings) {
+        useAppStore.setState({
+          settings: { ...liveStore.settings, sidebarWidth: clamped },
+        });
+      }
+      if (!client || lockLocked) return;
+      void client
+        .call('settings.set', { patch: { sidebarWidth: clamped } })
+        .then((next) => {
+          useAppStore.setState({ settings: next });
+          applyTreeWidthCss(clampSidebarWidth(next.sidebarWidth));
+        })
+        .catch(() => {
+          // Keep optimistic width in DOM for this session if transport rejects.
+        });
+    },
+    [applyTreeWidthCss, client, lockLocked],
+  );
+
+  const handleResizePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    resizeCleanupRef.current?.();
+    const startX = e.clientX;
+    const startW = effectiveSidebarWidth;
+    let latestW = startW;
+    setDragging(true);
+    setDragWidth(startW);
+    const onMove = (moveEv: PointerEvent) => {
+      if (!Number.isFinite(moveEv.clientX)) return;
+      latestW = clampSidebarWidth(startW + (moveEv.clientX - startX));
+      setDragWidth(latestW);
+      applyTreeWidthCss(latestW);
+    };
+    const cleanup = () => {
+      setDragging(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      if (resizeCleanupRef.current === cleanup) {
+        resizeCleanupRef.current = null;
+      }
+    };
+    const onUp = () => {
+      cleanup();
+      setDragWidth(null);
+      commitSidebarWidth(latestW);
+    };
+    resizeCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const handleResizeKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      commitSidebarWidth(effectiveSidebarWidth + 8);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      commitSidebarWidth(effectiveSidebarWidth - 8);
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      commitSidebarWidth(MIN_SIDEBAR_WIDTH);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      commitSidebarWidth(MAX_SIDEBAR_WIDTH);
+    }
+  };
+
+  const handleRevealActiveFile = () => {
+    if (!activeTreePageId) return;
+    if (tabOptions.some((opt) => opt.value === 'files')) {
+      setActiveTab('files');
+    }
+    if (isFiltering) {
+      setFilterQuery('');
+    }
+    const ancestors = findAncestorFolderIds(folderTree, activeTreePageId);
+    if (ancestors.size > 0) {
+      setFolderExpanded((prev) => {
+        const next = { ...prev };
+        for (const id of ancestors) {
+          next[id] = true;
+        }
+        return next;
+      });
+    }
+    setRevealSeq((n) => n + 1);
+  };
+
+  useEffect(() => {
+    if (revealSeq === 0 || !activeTreePageId || effectiveTab !== 'files') return;
+    const container = scrollRef.current;
+    if (!container) return;
+    const rows = container.querySelectorAll<HTMLElement>('[data-page-id]');
+    for (const row of rows) {
+      if (row.dataset.pageId === activeTreePageId) {
+        row.scrollIntoView?.({ block: 'nearest' });
+        break;
+      }
+    }
+  }, [revealSeq, activeTreePageId, effectiveTab, folderExpanded, filterQuery]);
+
   const handlePageRowClick = (event: ReactMouseEvent, pageId: string) => {
     if (event.shiftKey) {
       event.preventDefault();
@@ -589,6 +779,7 @@ export function PageTree() {
       <button
         key={page.id}
         type="button"
+        data-page-id={page.id}
         className={`shell-tree__row ${active ? 'shell-tree__row--active' : ''}`.trim()}
         onClick={(event) => handlePageRowClick(event, page.id)}
         onContextMenu={(event) => openPageMenu(event, page)}
@@ -651,7 +842,12 @@ export function PageTree() {
   const liveAgents = agentThreads.filter((th) => th.state === 'waiting' || th.state === 'working');
 
   return (
-    <aside className="shell-tree" aria-label={t('pages')} data-testid="page-tree">
+    <aside
+      className="shell-tree"
+      aria-label={t('pages')}
+      data-testid="page-tree"
+      data-sidebar-width={effectiveSidebarWidth}
+    >
       <div className="shell-tree__head">
         <button
           type="button"
@@ -705,56 +901,128 @@ export function PageTree() {
           className="shell-tree__search-btn"
           onClick={() => setSwitcherOpen(true)}
         >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
             <BrulionIcon name="search" size={14} />
-            <span>{t('quickOpen')}</span>
+            <span className="shell-tree__row-title">{t('quickOpen')}</span>
           </span>
           <Kbd>Ctrl+O</Kbd>
         </button>
+        <Button
+          variant="icon"
+          className="shell-tree__reveal-btn"
+          data-testid="pagetree-reveal-active-btn"
+          aria-label={t('treeRevealActive')}
+          title={t('treeRevealActive')}
+          disabled={!activeTreePageId}
+          onClick={handleRevealActiveFile}
+          icon={<LocateFixed size={14} />}
+        />
       </div>
 
-      <div className="shell-tree__scroll">
-        <div className="shell-tree__section" data-testid="pagetree-bookmarks">
-          <div className="shell-tree__section-head">
-            <button
-              ref={bookmarksToggleRef}
-              type="button"
-              className="shell-tree__section-title shell-tree__section-toggle"
-              onClick={() => setBookmarksOpen((v) => !v)}
-            >
-              {bookmarksState.status === 'ready'
-                ? `${t('bookmarksTitle')} (${bookmarks.length})`
-                : t('bookmarksTitle')}
-            </button>
-            <div className="shell-tree__section-actions">
-              {activePage ? (
+      {tabOptions.length > 0 ? (
+        <div className="shell-tree__tabs">
+          <SegmentedControl
+            options={tabOptions}
+            value={effectiveTab}
+            onChange={setActiveTab}
+            ariaLabel={t('treeTabsAria')}
+            block
+            testIdPrefix="pagetree-tab"
+            data-testid="pagetree-tabs"
+          />
+        </div>
+      ) : null}
+
+      {effectiveTab === 'files' && (showPagesSection || showFavoritesSection) ? (
+        <div className="shell-tree__filter">
+          <BrulionIcon name="search" size={13} className="shell-tree__filter-icon" />
+          <input
+            ref={filterInputRef}
+            type="search"
+            className="shell-tree__filter-input"
+            data-testid="pagetree-filter-input"
+            aria-label={t('treeFilterAria')}
+            placeholder={t('treeFilterPlaceholder')}
+            value={filterQuery}
+            onChange={(e) => setFilterQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (e.key === 'Escape' && filterQuery.length > 0) {
+                e.preventDefault();
+                e.stopPropagation();
+                setFilterQuery('');
+              }
+            }}
+          />
+          {filterQuery.length > 0 ? (
+            <Button
+              variant="icon"
+              size="sm"
+              className="shell-tree__filter-clear"
+              data-testid="pagetree-filter-clear-btn"
+              aria-label={t('treeFilterClear')}
+              onClick={() => {
+                setFilterQuery('');
+                filterInputRef.current?.focus();
+              }}
+              icon={<BrulionIcon name="x" size={12} />}
+            />
+          ) : null}
+        </div>
+      ) : null}
+
+      <div
+        ref={scrollRef}
+        className="shell-tree__scroll"
+        role="tabpanel"
+        aria-label={
+          effectiveTab === 'bookmarks'
+            ? t('treeTabBookmarks')
+            : effectiveTab === 'recent'
+              ? t('treeTabRecent')
+              : t('treeTabFiles')
+        }
+      >
+        {effectiveTab === 'bookmarks' && showBookmarksSection ? (
+          <div className="shell-tree__section" data-testid="pagetree-bookmarks">
+            <div className="shell-tree__section-head">
+              <div
+                ref={bookmarksHeadingRef}
+                tabIndex={-1}
+                className="shell-tree__section-title"
+              >
+                {bookmarksState.status === 'ready'
+                  ? `${t('bookmarksTitle')} (${bookmarks.length})`
+                  : t('bookmarksTitle')}
+              </div>
+              <div className="shell-tree__section-actions">
+                {activePage ? (
+                  <button
+                    type="button"
+                    className="shell-tree__mini-btn"
+                    data-testid="bookmarks-add-current-btn"
+                    title={t('bookmarksAddCurrent')}
+                    aria-label={t('bookmarksAddCurrent')}
+                    disabled={!canMutateBookmarks}
+                    onClick={handleBookmarkCurrent}
+                  >
+                    <Bookmark size={12} />
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="shell-tree__mini-btn"
-                  data-testid="bookmarks-add-current-btn"
-                  title={t('bookmarksAddCurrent')}
-                  aria-label={t('bookmarksAddCurrent')}
+                  data-testid="bookmarks-add-group-btn"
+                  title={t('bookmarksAddGroup')}
+                  aria-label={t('bookmarksAddGroup')}
                   disabled={!canMutateBookmarks}
-                  onClick={handleBookmarkCurrent}
+                  onClick={handleAddBookmarkGroup}
                 >
-                  <Bookmark size={12} />
+                  <FolderPlus size={12} />
                 </button>
-              ) : null}
-              <button
-                type="button"
-                className="shell-tree__mini-btn"
-                data-testid="bookmarks-add-group-btn"
-                title={t('bookmarksAddGroup')}
-                aria-label={t('bookmarksAddGroup')}
-                disabled={!canMutateBookmarks}
-                onClick={handleAddBookmarkGroup}
-              >
-                <FolderPlus size={12} />
-              </button>
+              </div>
             </div>
-          </div>
-          {bookmarksOpen ? (
-            bookmarksState.status === 'error' ? (
+            {bookmarksState.status === 'error' ? (
               <div
                 className="sp-inline-error"
                 role="alert"
@@ -765,7 +1033,7 @@ export function PageTree() {
                 <ReadAgainButton
                   read={() => loadBookmarks({ reset: false })}
                   isUnread={() => bookmarksProblemRef.current !== null}
-                  focusWhenRead={bookmarksToggleRef}
+                  focusWhenRead={bookmarksHeadingRef}
                   testId="bookmarks-file-retry-btn"
                 />
               </div>
@@ -775,19 +1043,31 @@ export function PageTree() {
               <div className="shell-tree__empty-hint">{t('bookmarksEmpty')}</div>
             ) : (
               bookmarks.map((item) => renderBookmarkItem(item))
-            )
-          ) : null}
-        </div>
+            )}
+          </div>
+        ) : null}
 
-        {isSidebarSectionVisible('favorites') && tree && tree.favorites.length > 0 ? (
-          <div className="shell-tree__section">
+        {effectiveTab === 'recent' && showRecentSection ? (
+          <div className="shell-tree__section" data-testid="pagetree-recent">
+            <div className="shell-tree__section-title">{t('recent')}</div>
+            {tree && tree.recent.length > 0 ? (
+              tree.recent.map(renderPageRow)
+            ) : (
+              <div className="shell-tree__empty-hint">{t('treeFilterEmpty')}</div>
+            )}
+          </div>
+        ) : null}
+
+        {effectiveTab === 'files' && showFavoritesSection && visibleFavorites.length > 0 ? (
+          <div className="shell-tree__section" data-testid="pagetree-favorites">
             <div className="shell-tree__section-title">{t('favorites')}</div>
-            {tree.favorites.map((page) => {
+            {visibleFavorites.map((page) => {
               const active = activeDestination === 'page' && activePageId === page.id;
               return (
                 <button
                   key={`fav-${page.id}`}
                   type="button"
+                  data-page-id={page.id}
                   className={`shell-tree__row ${active ? 'shell-tree__row--active' : ''}`.trim()}
                   onClick={(event) => handlePageRowClick(event, page.id)}
                 >
@@ -808,15 +1088,8 @@ export function PageTree() {
           </div>
         ) : null}
 
-        {isSidebarSectionVisible('recent') && tree && tree.recent.length > 0 ? (
-          <div className="shell-tree__section">
-            <div className="shell-tree__section-title">{t('recent')}</div>
-            {tree.recent.slice(0, 3).map(renderPageRow)}
-          </div>
-        ) : null}
-
-        {isSidebarSectionVisible('pages') && tree ? (
-          <div className="shell-tree__section">
+        {effectiveTab === 'files' && showPagesSection && tree ? (
+          <div className="shell-tree__section" data-testid="pagetree-files">
             <div className="shell-tree__section-head">
               <div className="shell-tree__section-title">{t('pages')}</div>
               <div className="shell-tree__section-actions">
@@ -853,14 +1126,21 @@ export function PageTree() {
                 </button>
               </div>
             </div>
-            {(() => {
+            {isFiltering && visibleFolderTree.length === 0 ? (
+              <div className="shell-tree__empty-hint" data-testid="pagetree-filter-empty">
+                {t('treeFilterEmpty')}
+              </div>
+            ) : (() => {
               const renderFolderNode = (node: FolderTreeNode): ReactNode => {
-                const isExpanded = isFolderNodeExpanded(
-                  node,
-                  folderExpanded,
-                  activePageAncestors,
-                  DESKTOP_EXPANSION_DEFAULTS,
-                );
+                const isExpanded =
+                  (filteredTree ? filteredTree.expandedIds.has(node.id) : false) ||
+                  (!isFiltering &&
+                    isFolderNodeExpanded(
+                      node,
+                      folderExpanded,
+                      activePageAncestors,
+                      DESKTOP_EXPANSION_DEFAULTS,
+                    ));
                 const hasContent = node.children.length > 0 || node.pages.length > 0;
                 return (
                   <div
@@ -932,7 +1212,7 @@ export function PageTree() {
                   </div>
                 );
               };
-              return folderTree.map((node) => renderFolderNode(node));
+              return visibleFolderTree.map((node) => renderFolderNode(node));
             })()}
           </div>
         ) : null}
@@ -965,6 +1245,21 @@ export function PageTree() {
           ))}
         </div>
       ) : null}
+
+      <div
+        className="shell-tree__resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={t('treeResizeAria')}
+        aria-valuemin={MIN_SIDEBAR_WIDTH}
+        aria-valuemax={MAX_SIDEBAR_WIDTH}
+        aria-valuenow={effectiveSidebarWidth}
+        tabIndex={0}
+        data-dragging={dragging ? 'true' : 'false'}
+        data-testid="page-tree-resizer"
+        onPointerDown={handleResizePointerDown}
+        onKeyDown={handleResizeKeyDown}
+      />
 
       <Menu
         open={menuTarget !== null}

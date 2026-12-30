@@ -18,6 +18,7 @@ pub fn canonical_setting_key(raw: &str) -> Option<&'static str> {
         "outlineStyle" | "outline_style" => Some("outlineStyle"),
         "reduceMotion" | "reduce_motion" => Some("reduceMotion"),
         "interfaceScale" | "interface_scale" => Some("interfaceScale"),
+        "sidebarWidth" | "sidebar_width" => Some("sidebarWidth"),
         "density" => Some("density"),
         "uiFont" | "ui_font" | "fontUi" => Some("uiFont"),
         "readingFont" | "reading_font" | "fontEditor" => Some("readingFont"),
@@ -188,6 +189,13 @@ pub fn format_settings_response(snapshot: &serde_json::Value) -> serde_json::Val
             group: "appearance",
             kind: "integer",
             label: "Interface scale",
+            options: &[],
+        },
+        EntryMeta {
+            key: "sidebarWidth",
+            group: "appearance",
+            kind: "integer",
+            label: "Sidebar width",
             options: &[],
         },
         EntryMeta {

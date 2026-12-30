@@ -140,6 +140,7 @@ describe('PageTree bookmarks safety', () => {
 
     seedStore(client, '/vault-1', 'Pierwszy');
     render(<PageTree />);
+    fireEvent.click(screen.getByTestId('pagetree-tab-bookmarks'));
 
     // Before the very first bookmarks.list answers, add & new-group must not save an empty list.
     fireEvent.click(screen.getByTestId('bookmarks-add-current-btn'));
@@ -214,6 +215,7 @@ describe('PageTree bookmarks safety', () => {
 
     seedStore(client, '/vault-1', 'Brulion');
     render(<PageTree />);
+    fireEvent.click(screen.getByTestId('pagetree-tab-bookmarks'));
 
     const problem = await screen.findByTestId('bookmarks-file-problem');
     expect(problem).toHaveTextContent(DAMAGED_PL);
@@ -259,6 +261,7 @@ describe('PageTree bookmarks safety', () => {
 
     seedStore(client, '/vault-1', 'Brulion');
     render(<PageTree />);
+    fireEvent.click(screen.getByTestId('pagetree-tab-bookmarks'));
     await waitFor(() =>
       expect(screen.getByTestId('pagetree-bookmarks')).toHaveTextContent('Start'),
     );
@@ -309,6 +312,7 @@ describe('PageTree bookmarks safety', () => {
 
     seedStore(client, '/vault-1', 'Brulion');
     render(<PageTree />);
+    fireEvent.click(screen.getByTestId('pagetree-tab-bookmarks'));
     await waitFor(() =>
       expect(screen.getByTestId('pagetree-bookmarks')).toHaveTextContent('Start'),
     );

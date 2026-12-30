@@ -659,7 +659,8 @@ export function AppShell() {
         !event.shiftKey &&
         !event.altKey &&
         lower === 'b' &&
-        (activeDestination === 'agents' || activeDestination === 'projects') &&
+        activeDestination !== 'settings' &&
+        (!isEditable || activeDestination === 'agents' || activeDestination === 'projects') &&
         !isDefaultOverridden('toggle-sidebar', 'shell.toggleSidebar')
       ) {
         event.preventDefault();

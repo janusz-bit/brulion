@@ -134,17 +134,18 @@ use crate::protocol::{
     IoImportFilesParams, JournalCaptureParams, JournalDayContextParams, JournalDayPageParams,
     JournalDayPageResult, JournalListParams, LinkedDevice, LockActivityParams, LockConfigureParams,
     LockLockResult, LockStatus, LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES,
-    MAX_SNOOZE_MINUTES, MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES, MediaModelActionParams,
-    NavigateTarget, NoteMode, NotificationItem, NotificationKind, NotificationsListResult,
-    NotificationsMarkAllReadResult, PageAppendParams, PageAppendResult, PageAppendSeparator,
-    PageAppendUndo, PageCreateParams, PageCreateUniqueParams, PageDeletePropertyParams,
-    PageDeleteResult, PageDetail, PageExtractParams, PageExtractResult, PageFollowLinkParams,
-    PageFollowLinkResult, PageIdParams, PageLinkMentionParams, PageMergeParams, PageMergeResult,
-    PageMoveParams, PageOutlineResult, PagePropertiesResult, PageQrParams, PageQrResult,
-    PageRandomParams, PageRenameParams, PageRichBlocksResult, PageSaveAttachmentParams,
-    PageSetPropertyParams, PageToggleFavoriteResult, PageUnappendResult, PageWriteParams,
-    PagesBulkActionKind, PagesBulkActionParams, PagesBulkActionResult, PagesListMetaParams,
-    PeriodicListParams, PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
+    MAX_SIDEBAR_WIDTH, MAX_SNOOZE_MINUTES, MIN_ALARM_RING_MINUTES, MIN_SIDEBAR_WIDTH,
+    MIN_SNOOZE_MINUTES, MediaModelActionParams, NavigateTarget, NoteMode, NotificationItem,
+    NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult, PageAppendParams,
+    PageAppendResult, PageAppendSeparator, PageAppendUndo, PageCreateParams,
+    PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult, PageDetail,
+    PageExtractParams, PageExtractResult, PageFollowLinkParams, PageFollowLinkResult, PageIdParams,
+    PageLinkMentionParams, PageMergeParams, PageMergeResult, PageMoveParams, PageOutlineResult,
+    PagePropertiesResult, PageQrParams, PageQrResult, PageRandomParams, PageRenameParams,
+    PageRichBlocksResult, PageSaveAttachmentParams, PageSetPropertyParams,
+    PageToggleFavoriteResult, PageUnappendResult, PageWriteParams, PagesBulkActionKind,
+    PagesBulkActionParams, PagesBulkActionResult, PagesListMetaParams, PeriodicListParams,
+    PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
     PropertiesManageParams, QrEncodeParams, QrReceiveParams, QuickCaptureResult, RecentVault,
     RemindersDismissMissedParams, RemindersDismissMissedResult, RemindersSnoozeParams,
     RemindersSnoozeResult, ReplaceApplyParams, ReplacePreviewParams, ReplaceUndoParams,
@@ -8204,6 +8205,9 @@ impl AppShell {
         }
         if let Some(scale) = patch.interface_scale {
             self.settings.interface_scale = normalize_interface_scale(scale);
+        }
+        if let Some(width) = patch.sidebar_width {
+            self.settings.sidebar_width = width.clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
         }
         if let Some(density) = patch.density {
             self.settings.density = density;

@@ -22,6 +22,13 @@ pub const MIN_ALARM_RING_MINUTES: i32 = 1;
 /// Longest allowed alarm ring duration (minutes).
 pub const MAX_ALARM_RING_MINUTES: i32 = 60;
 
+/// Default width of the desktop page-tree sidebar (px).
+pub const DEFAULT_SIDEBAR_WIDTH: i32 = 248;
+/// Minimum allowed width of the desktop page-tree sidebar (px).
+pub const MIN_SIDEBAR_WIDTH: i32 = 200;
+/// Maximum allowed width of the desktop page-tree sidebar (px).
+pub const MAX_SIDEBAR_WIDTH: i32 = 420;
+
 /// Allowed periodic background reminder check intervals in minutes (`0` = off).
 pub const BACKGROUND_CHECK_INTERVAL_CHOICES: [i32; 4] = [0, 15, 30, 60];
 /// Default periodic background reminder check interval in minutes.
@@ -109,6 +116,10 @@ pub(super) fn default_interface_scale() -> i32 {
     100
 }
 
+fn default_sidebar_width() -> i32 {
+    DEFAULT_SIDEBAR_WIDTH
+}
+
 fn default_editor_font_size() -> i32 {
     15
 }
@@ -188,6 +199,9 @@ pub struct AppSettingsSnapshot {
     pub dark_surface: String,
     #[serde(default = "default_interface_scale")]
     pub interface_scale: i32,
+    /// Device-local width of the desktop page-tree sidebar in pixels (`200..=420`, default `248`).
+    #[serde(default = "default_sidebar_width")]
+    pub sidebar_width: i32,
     #[serde(default)]
     pub density: UiDensity,
     #[serde(default)]
@@ -321,6 +335,7 @@ impl Default for AppSettingsSnapshot {
             light_surface: default_light_surface(),
             dark_surface: default_dark_surface(),
             interface_scale: default_interface_scale(),
+            sidebar_width: DEFAULT_SIDEBAR_WIDTH,
             density: UiDensity::Comfortable,
             ui_font: String::new(),
             reading_font: String::new(),
@@ -414,6 +429,8 @@ pub struct AppSettingsPatch {
     pub dark_surface: Option<String>,
     #[serde(default)]
     pub interface_scale: Option<i32>,
+    #[serde(default)]
+    pub sidebar_width: Option<i32>,
     #[serde(default)]
     pub density: Option<UiDensity>,
     #[serde(default)]

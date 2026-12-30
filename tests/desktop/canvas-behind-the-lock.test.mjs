@@ -138,6 +138,7 @@ test('a notebook with a PIN shows its board and its pictures after the unlock', 
 
   // The side panel stayed on the screen as well: it asks for the bookmarks itself, and what it
   // saves is the whole list.
+  await app.click({ objectName: 'pagetree-tab-bookmarks' });
   await app.waitFor({ text: 'Zakładka sejfu' });
   assert.equal(await app.exists({ text: 'Zakładka pierwszego' }), false, 'none of the other notebook');
   await app.click({ objectName: 'bookmarks-add-group-btn' });

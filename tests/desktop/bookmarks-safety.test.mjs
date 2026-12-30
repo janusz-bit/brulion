@@ -43,6 +43,7 @@ test('truncated bookmarks.json stays byte-for-byte intact and shows the error on
     'utf8',
   );
   writeBookmarksRaw(vault, validBytes);
+  await app.click({ objectName: 'pagetree-tab-bookmarks' });
   await app.waitFor({ text: 'Źdźbło', exact: true });
   await app.idle();
 
@@ -101,6 +102,7 @@ test('externally added bookmark "Źdźbło" is kept when adding a new group', as
     },
   ];
   writeBookmarksRaw(vault, Buffer.from(JSON.stringify({ items: initial }, null, 2), 'utf8'));
+  await app.click({ objectName: 'pagetree-tab-bookmarks' });
   await app.waitFor({ objectName: 'bookmarks-file-problem', gone: true });
   await app.waitFor({ text: 'Notatka początkowa', exact: true });
   await app.waitFor({ text: 'Źdźbło', exact: true, gone: true });

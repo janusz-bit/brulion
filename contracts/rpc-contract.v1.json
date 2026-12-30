@@ -1010,6 +1010,14 @@
             "null"
           ]
         },
+        "sidebarWidth": {
+          "default": null,
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "snoozeMinutes": {
           "default": null,
           "format": "int32",
@@ -10887,6 +10895,12 @@
           "default": "bge-small-en-v1.5-q4",
           "type": "string"
         },
+        "sidebarWidth": {
+          "default": 248,
+          "description": "Device-local width of the desktop page-tree sidebar in pixels (`200..=420`, default `248`).",
+          "format": "int32",
+          "type": "integer"
+        },
         "snoozeMinutes": {
           "default": 10,
           "format": "int32",
@@ -10957,6 +10971,7 @@
         "lightSurface",
         "darkSurface",
         "interfaceScale",
+        "sidebarWidth",
         "density",
         "uiFont",
         "readingFont",
