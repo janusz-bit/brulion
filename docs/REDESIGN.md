@@ -14,7 +14,7 @@ branch `t3/design-remake`, which is no longer present on the remote.
 * **"Nowy wygląd" / "New look" / "Neues Aussehen"** (`settingsNewLook`, row `appearance-newlook` in
   Settings → Appearance, placed after `appearance-outline`, `appearance-borderless`, and
   `appearance-motion` in `web/src/views/SettingsView.tsx`): backed by `newLook` in
-  `rust/crates/brulion-app-shell/src/protocol.rs`, **on by default**. When on,
+  `rust/crates/brulion-app-shell/src/protocol/settings.rs`, **on by default**. When on,
   `rust/crates/brulion-app-shell/src/theme.rs` selects the `papier2` (light) and `nocny2` (dark)
   surfaces; when off, it selects `paper` and `graphite` — all computed by
   `brulion_app_ui::palette::ThemeColors` (`rust/crates/brulion-app-ui/src/palette.rs`) and emitted
@@ -468,12 +468,12 @@ Each flow names its taps; the target is fewer than today, with no dead end.
    palettes and roles (`ThemeColors`), `rust/crates/brulion-app-shell/src/theme.rs` resolves the
    active look, and `web/src/styles/tokens.css` binds the `--brulion-*` CSS variables.
 2. **The setting:** `settingsNewLook` (`appearance-newlook` in `web/src/views/SettingsView.tsx`),
-   backed by `newLook` (default `true`) in `rust/crates/brulion-app-shell/src/protocol.rs`.
+   backed by `newLook` (default `true`) in `rust/crates/brulion-app-shell/src/protocol/settings.rs`.
 3. **The margin:** `rust/crates/brulion-app-editor/src/blockmargin.rs` computes `MarginTickKind`
    (overdue, conflict, agent, reminder), rendered by `web/src/shell/BlockItem.tsx` and
    `web/src/shell/BlockOutliner.tsx`.
 4. **Linie:** `OutlineStyle = 'dots' | 'lines'` (`web/src/rpc/protocol.generated.ts`, default
-   `dots` in `rust/crates/brulion-app-shell/src/protocol.rs`, `settingsOutlineStyle` in Settings →
+   `dots` in `rust/crates/brulion-app-shell/src/protocol/core.rs`, `settingsOutlineStyle` in Settings →
    Appearance).
 5. **Tests:** `rust/crates/brulion-app-ui/tests/palette.rs` tests palette tokens and contrast
    ratios. No automated golden screenshot comparison exists (the Qt golden test

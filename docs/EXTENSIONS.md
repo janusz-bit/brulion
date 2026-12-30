@@ -2960,7 +2960,7 @@ In the current desktop app (`src-tauri/src/extensions_vm/` + `web/src/`), the fo
 | `rust/crates/brulion-markdown/src/macros.rs` | Markdown syntax for `{{ext:…}}` macros, arguments, and fenced ```` ```view ```` blocks |
 | `rust/crates/brulion-syntax/src/luau.rs` | Luau syntax highlighting lexer |
 | `rust/crates/brulion-ai/` | Provider request/response formatting, HTTP client, local model metadata and chat formats |
-| `rust/crates/brulion-app-shell/src/` | Shared RPC contract and overlay (`ext_overlay.rs`, `ext_command.rs`, `ext_registry.rs`, `extensions_m9b.rs`, `protocol.rs`, `shell.rs`) — the live app layer |
+| `rust/crates/brulion-app-shell/src/` | Shared RPC contract and overlay (`ext_overlay.rs`, `ext_command.rs`, `ext_registry.rs`, `extensions_m9b.rs`, `protocol/`, `shell.rs`) — the live app layer |
 | `rust/crates/brulion-cli/src/commands/` | CLI subcommands: `extensions.rs`, `habits.rs`, `cards.rs`, `gym.rs` |
 | `src-tauri/src/extensions_vm/` & `src-tauri/src/extensions_ai.rs` | Dedicated desktop/Android VM worker actor hosting both Luau (`Engine`) and WASM (`WasmEngine`) plugins, console ring buffer, approvals, and AI provider execution |
 | `src-tauri/src/reactions.rs` | when they run: `ReactionFeed` collects what happens in the app (writes, the watcher, a sync, the view, the day, the ends of timers), `connect` asks the app whether anything may run and hands each round to the VM's thread (`VmSession::react` in `extensions_vm/`) |
