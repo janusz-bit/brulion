@@ -7,12 +7,13 @@
 //! first themed frame (or when [`FIRST_PAINT_REVEAL_FALLBACK`] expires), unless the app was
 //! started with `--hidden` (e.g. from autostart). On mobile none of this applies.
 //!
-//! Quitting (tray "Zakończ", "Quit" of the macOS app menu, or closing the window while it is not
-//! hidden to the tray) never tears the webview down in the middle of a save: the window is hidden,
-//! [`QUIT_EVENT`] is emitted so the frontend can flush pending writes and then call `quit_app`, and
-//! the app exits by itself after [`QUIT_GRACE`] when the frontend does not answer. Every window with
-//! text answers for itself; one whose text cannot be saved calls `quit_hold` and asks the user, and
-//! `quit_request` once they chose to go without it.
+//! Quitting (tray "Zakończ", "Quit" of the macOS app menu or Dock, macOS logout/shutdown, or
+//! closing the window while it is not hidden to the tray) never tears the webview down in the
+//! middle of a save: the window is hidden, [`QUIT_EVENT`] is emitted so the frontend can flush
+//! pending writes and then call `quit_app`, and the app exits by itself after [`QUIT_GRACE`] when
+//! the frontend does not answer. Every window with text answers for itself; one whose text cannot
+//! be saved calls `quit_hold` and asks the user, and `quit_request` once they chose to go without
+//! it.
 //!
 //! A note's own window is closed by its page in the same way, once what is typed is saved, and by
 //! the shell when that page says nothing for as long: it has died, or hangs.
@@ -257,6 +258,52 @@ pub enum CloseAction {
     Quit,
 }
 
+/// What `RunEvent::ExitRequested` should do on desktop.
+#[cfg_attr(mobile, allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExitDecision {
+    /// Let the event loop exit normally (approved exit, explicit exit code, or no text windows).
+    AllowExit,
+    /// Prevent immediate exit and start the `brulion://quit-requested` flush/confirm handshake.
+    PreventAndRequestQuit,
+    /// Prevent immediate exit because a quit handshake is already waiting for windows to answer.
+    PreventAlreadyQuitting,
+}
+
+/// How an approved quit should finish exiting the process.
+#[cfg_attr(mobile, allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuitCompletion {
+    /// Still waiting on other windows (or no quit is active).
+    Pending,
+    /// Exit through Tauri (`app.exit(0)`).
+    ExitApp,
+    /// Reply `YES` to a deferred macOS `NSApplication::terminate:` request.
+    ReplyMacosTerminate,
+}
+
+/// What macOS `NSApplicationDelegate::applicationShouldTerminate:` should return and do.
+#[cfg_attr(mobile, allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MacosTerminateDecision {
+    /// Return `NSTerminateNow` (approved exit already completing, or no text-holding windows).
+    TerminateNow,
+    /// Return `NSTerminateLater` and start a new `brulion://quit-requested` handshake with `id`.
+    TerminateLaterStartQuit { id: u64 },
+    /// Return `NSTerminateLater` and wait for the already in-flight quit handshake to finish.
+    TerminateLaterAlreadyQuitting,
+}
+
+/// Result of holding (cancelling) a quit because a window needs to ask the user.
+#[cfg_attr(mobile, allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeldQuit {
+    /// Whether the main window was visible before the quit hid it.
+    pub main_was_visible: bool,
+    /// Whether a deferred macOS `applicationShouldTerminate:` needs a `NO` reply.
+    pub reply_macos_cancel: bool,
+}
+
 /// A quit that waits for the windows to save what is typed in them.
 #[derive(Debug)]
 struct Quit {
@@ -267,10 +314,18 @@ struct Quit {
 }
 
 /// What waits for the windows to save what is typed in them.
+#[cfg_attr(mobile, allow(dead_code))]
 #[derive(Debug, Default)]
 struct Waits {
     last_id: u64,
     quit: Option<Quit>,
+    /// True once a quit handshake completed (all windows answered, grace expired, or no text
+    /// windows remained) so `ExitRequested` / `applicationShouldTerminate:` never re-prevents
+    /// the final exit.
+    approved_exit: bool,
+    /// True while macOS `applicationShouldTerminate:` returned `NSTerminateLater` and is still
+    /// awaiting a single `replyToApplicationShouldTerminate:` (`YES` or `NO`).
+    macos_terminate_pending: bool,
     /// The notes' own windows asked to close, by label, with the number of the request.
     closes: HashMap<String, u64>,
 }
@@ -355,10 +410,10 @@ impl CloseToTray {
     }
 
     /// Starts a quit that waits for the windows `awaited` and answers its number; `None` when one
-    /// is waiting already: that one goes on as it is.
+    /// is waiting already or an approved exit is already completing.
     pub fn begin_quit(&self, awaited: Vec<String>, main_was_visible: bool) -> Option<u64> {
         let mut waits = self.waits();
-        if waits.quit.is_some() {
+        if waits.quit.is_some() || waits.approved_exit {
             return None;
         }
         let id = waits.next_id();
@@ -370,20 +425,140 @@ impl CloseToTray {
         Some(id)
     }
 
+    /// Decides what `RunEvent::ExitRequested` should do.
+    ///
+    /// External OS exits (`code: None`) are prevented while desktop windows that may hold unsaved
+    /// text are open and no approved exit is already completing. Programmatic exits with an
+    /// explicit exit code (`code: Some(_)`), already-approved exits, and exits when no text
+    /// windows remain proceed without hanging.
+    pub fn decide_exit_requested(&self, code: Option<i32>, has_text_windows: bool) -> ExitDecision {
+        let waits = self.waits();
+        if waits.approved_exit || code.is_some() {
+            return ExitDecision::AllowExit;
+        }
+        if waits.quit.is_some() {
+            return ExitDecision::PreventAlreadyQuitting;
+        }
+        if !has_text_windows {
+            return ExitDecision::AllowExit;
+        }
+        ExitDecision::PreventAndRequestQuit
+    }
+
+    /// Decides what macOS `NSApplicationDelegate::applicationShouldTerminate:` should do when
+    /// triggered by Dock → Quit, logout or shutdown.
+    pub fn on_macos_terminate(
+        &self,
+        awaited: Vec<String>,
+        main_was_visible: bool,
+    ) -> MacosTerminateDecision {
+        let mut waits = self.waits();
+        if waits.approved_exit {
+            return MacosTerminateDecision::TerminateNow;
+        }
+        if waits.quit.is_some() {
+            waits.macos_terminate_pending = true;
+            return MacosTerminateDecision::TerminateLaterAlreadyQuitting;
+        }
+        if awaited.is_empty() {
+            waits.approved_exit = true;
+            return MacosTerminateDecision::TerminateNow;
+        }
+        let id = waits.next_id();
+        waits.quit = Some(Quit {
+            id,
+            awaited,
+            main_was_visible,
+        });
+        waits.macos_terminate_pending = true;
+        MacosTerminateDecision::TerminateLaterStartQuit { id }
+    }
+
+    /// Aborts a macOS `NSTerminateLater` handshake that failed to start before
+    /// `applicationShouldTerminate:` returned, so AppKit receives `NSTerminateNow` directly.
+    pub fn abort_macos_terminate_start(&self, id: u64) {
+        let mut waits = self.waits();
+        if waits.quit.as_ref().is_some_and(|q| q.id == id) {
+            waits.quit = None;
+        }
+        waits.macos_terminate_pending = false;
+        waits.approved_exit = true;
+    }
+
+    /// The window has saved what is typed in it. Returns how to finish exiting once no other
+    /// window is still awaited; [`QuitCompletion::Pending`] while others remain or when the quit
+    /// was already held.
+    pub fn complete_window_quit(&self, label: &str) -> QuitCompletion {
+        let mut waits = self.waits();
+        let done = waits.quit.as_mut().is_some_and(|quit| {
+            quit.awaited.retain(|awaited| awaited != label);
+            quit.awaited.is_empty()
+        });
+        if !done {
+            return QuitCompletion::Pending;
+        }
+        waits.quit = None;
+        waits.approved_exit = true;
+        if std::mem::take(&mut waits.macos_terminate_pending) {
+            QuitCompletion::ReplyMacosTerminate
+        } else {
+            QuitCompletion::ExitApp
+        }
+    }
+
     /// The window has saved what is typed in it. True when the quit waits for no other window;
     /// false also when it is off by now, as another window asks the user.
     pub fn window_may_quit(&self, label: &str) -> bool {
-        self.waits().quit.as_mut().is_some_and(|quit| {
-            quit.awaited.retain(|awaited| awaited != label);
-            quit.awaited.is_empty()
+        self.complete_window_quit(label) != QuitCompletion::Pending
+    }
+
+    /// Finishes the quit with `id` after [`QUIT_GRACE`] elapsed without every window answering.
+    pub fn complete_quit_on_grace(&self, id: u64) -> QuitCompletion {
+        let mut waits = self.waits();
+        if !waits.quit.as_ref().is_some_and(|q| q.id == id) {
+            return QuitCompletion::Pending;
+        }
+        waits.quit = None;
+        waits.approved_exit = true;
+        if std::mem::take(&mut waits.macos_terminate_pending) {
+            QuitCompletion::ReplyMacosTerminate
+        } else {
+            QuitCompletion::ExitApp
+        }
+    }
+
+    /// Marks the quit with `id` as immediately approved when the handshake cannot be started
+    /// (for example emitting [`QUIT_EVENT`] or spawning the grace timer failed).
+    pub fn approve_immediate_exit(&self, id: u64) -> QuitCompletion {
+        let mut waits = self.waits();
+        if waits.quit.as_ref().is_some_and(|q| q.id == id) {
+            waits.quit = None;
+        }
+        waits.approved_exit = true;
+        if std::mem::take(&mut waits.macos_terminate_pending) {
+            QuitCompletion::ReplyMacosTerminate
+        } else {
+            QuitCompletion::ExitApp
+        }
+    }
+
+    /// The app stays, as a window has to ask the user first. Answers whether the main window was
+    /// visible before the quit hid it and whether a deferred macOS `terminate:` must be cancelled;
+    /// `None` when no quit is waiting (another window was faster).
+    pub fn hold_quit_detailed(&self) -> Option<HeldQuit> {
+        let mut waits = self.waits();
+        let quit = waits.quit.take()?;
+        let reply_macos_cancel = std::mem::take(&mut waits.macos_terminate_pending);
+        Some(HeldQuit {
+            main_was_visible: quit.main_was_visible,
+            reply_macos_cancel,
         })
     }
 
     /// The app stays, as a window has to ask the user first. Answers whether the main window was
     /// visible before the quit hid it; `None` when no quit is waiting (another window was faster).
     pub fn hold_quit(&self) -> Option<bool> {
-        let quit = self.waits().quit.take()?;
-        Some(quit.main_was_visible)
+        self.hold_quit_detailed().map(|held| held.main_was_visible)
     }
 
     /// Whether the quit with this number still waits (it was not held).
@@ -403,15 +578,32 @@ impl CloseToTray {
         Some(id)
     }
 
-    /// The window is gone: nothing waits for it any more. True when a quit waited for it, and for no
-    /// other window.
-    pub fn window_gone(&self, label: &str) -> bool {
-        self.end_close(label);
-        self.waits().quit.as_mut().is_some_and(|quit| {
+    /// The window is gone: nothing waits for it any more. Returns how to finish exiting when a
+    /// quit waited for it and for no other window.
+    pub fn complete_window_gone(&self, label: &str) -> QuitCompletion {
+        let mut waits = self.waits();
+        waits.closes.remove(label);
+        let done = waits.quit.as_mut().is_some_and(|quit| {
             let waited = quit.awaited.len();
             quit.awaited.retain(|awaited| awaited != label);
             quit.awaited.len() < waited && quit.awaited.is_empty()
-        })
+        });
+        if !done {
+            return QuitCompletion::Pending;
+        }
+        waits.quit = None;
+        waits.approved_exit = true;
+        if std::mem::take(&mut waits.macos_terminate_pending) {
+            QuitCompletion::ReplyMacosTerminate
+        } else {
+            QuitCompletion::ExitApp
+        }
+    }
+
+    /// The window is gone: nothing waits for it any more. True when a quit waited for it, and for no
+    /// other window.
+    pub fn window_gone(&self, label: &str) -> bool {
+        self.complete_window_gone(label) != QuitCompletion::Pending
     }
 
     /// The window is gone, or its page answered that it asks the user: the request waits no more.
@@ -838,13 +1030,88 @@ fn window_holds_text(label: &str) -> bool {
         || label == crate::platform_desktop::QUICK_CAPTURE_WINDOW
 }
 
+/// Starts the flush/confirm handshake for an already-registered quit `id`: hides the main window,
+/// emits [`QUIT_EVENT`], and arms the [`QUIT_GRACE`] fallback timer. Returns `false` if emitting
+/// or spawning the timer failed so the caller can exit immediately without hanging.
+#[cfg(desktop)]
+fn start_quit_handshake<R: Runtime>(
+    app: &AppHandle<R>,
+    id: u64,
+    main: Option<tauri::WebviewWindow<R>>,
+) -> bool {
+    use tauri::Emitter;
+    if let Some(window) = main {
+        let _ = window.hide();
+    }
+    if let Err(e) = app.emit(QUIT_EVENT, ()) {
+        log::warn!("cannot emit {QUIT_EVENT}: {e}");
+        return false;
+    }
+    let handle = app.clone();
+    let timer = std::thread::Builder::new()
+        .name("brulion-quit".into())
+        .spawn(move || {
+            std::thread::sleep(QUIT_GRACE);
+            let completion = handle.state::<CloseToTray>().complete_quit_on_grace(id);
+            finish_quit_completion(&handle, completion);
+        });
+    timer.is_ok()
+}
+
+/// Finishes an approved quit by either replying `YES` to a deferred macOS `terminate:` or calling
+/// `app.exit(0)`.
+#[cfg(desktop)]
+fn finish_quit_completion<R: Runtime>(app: &AppHandle<R>, completion: QuitCompletion) {
+    match completion {
+        QuitCompletion::Pending => {}
+        QuitCompletion::ExitApp => app.exit(0),
+        QuitCompletion::ReplyMacosTerminate => {
+            #[cfg(target_os = "macos")]
+            {
+                if !macos_terminate::reply(true) {
+                    app.exit(0);
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            app.exit(0);
+        }
+    }
+}
+
+/// Handles `RunEvent::ExitRequested` on desktop: external OS quit requests (`code: None`) are held
+/// via `prevent_exit` while text-holding windows are open so they run the same
+/// `brulion://quit-requested` flush/confirm handshake as ⌘Q and the tray menu.
+#[cfg(desktop)]
+pub fn on_exit_requested<R: Runtime>(
+    app: &AppHandle<R>,
+    code: Option<i32>,
+    prevent_exit: impl FnOnce(),
+) {
+    let Some(state) = app.try_state::<CloseToTray>() else {
+        return;
+    };
+    let has_text_windows = app
+        .webview_windows()
+        .keys()
+        .any(|label| window_holds_text(label));
+    match state.decide_exit_requested(code, has_text_windows) {
+        ExitDecision::AllowExit => {}
+        ExitDecision::PreventAlreadyQuitting => {
+            prevent_exit();
+        }
+        ExitDecision::PreventAndRequestQuit => {
+            prevent_exit();
+            request_quit(app);
+        }
+    }
+}
+
 /// Quits after letting the frontend flush: hides the main window, emits [`QUIT_EVENT`] and
 /// exits after [`QUIT_GRACE`] unless every window with text calls `quit_app` first, or one of
 /// them `quit_hold`. A request that comes while a quit waits changes nothing: the windows answer
 /// within moments, and one that has a text to ask about must get to say so.
 #[cfg(desktop)]
 pub fn request_quit<R: Runtime>(app: &AppHandle<R>) {
-    use tauri::Emitter;
     let main = app.get_webview_window(MAIN_WINDOW);
     let was_visible = main
         .as_ref()
@@ -857,25 +1124,245 @@ pub fn request_quit<R: Runtime>(app: &AppHandle<R>) {
     let Some(id) = app.state::<CloseToTray>().begin_quit(awaited, was_visible) else {
         return;
     };
-    if let Some(window) = main {
-        let _ = window.hide();
+    if !start_quit_handshake(app, id, main) {
+        let completion = app.state::<CloseToTray>().approve_immediate_exit(id);
+        finish_quit_completion(app, completion);
     }
-    if let Err(e) = app.emit(QUIT_EVENT, ()) {
-        log::warn!("cannot emit {QUIT_EVENT}: {e}");
-        app.exit(0);
-        return;
+}
+
+/// Installs the macOS `NSApplicationDelegate::applicationShouldTerminate:` hook so Dock → Quit,
+/// logout and shutdown go through the `brulion://quit-requested` flush/confirm handshake.
+#[cfg(target_os = "macos")]
+pub fn install_macos_terminate_handler(app: &AppHandle<tauri::Wry>) {
+    macos_terminate::install(app);
+}
+
+/// Releases the macOS termination hook's stored handles during `RunEvent::Exit`.
+#[cfg(target_os = "macos")]
+pub fn clear_macos_terminate_handler() {
+    macos_terminate::clear();
+}
+
+#[cfg(target_os = "macos")]
+mod macos_terminate {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::sync::{Mutex, OnceLock};
+
+    use objc2::ffi;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
+    use objc2::{msg_send, sel};
+    use objc2_foundation::NSNumber;
+    use tauri::{AppHandle, Manager};
+
+    use super::{
+        CloseToTray, MAIN_WINDOW, MacosTerminateDecision, start_quit_handshake, window_holds_text,
+    };
+
+    /// `NSApplicationTerminateReply::NSTerminateNow` (`NSUInteger = 1`).
+    const NS_TERMINATE_NOW: usize = 1;
+    /// `NSApplicationTerminateReply::NSTerminateLater` (`NSUInteger = 2`).
+    const NS_TERMINATE_LATER: usize = 2;
+
+    /// Retained `NSApplication` delegate handle used exclusively to queue the thread-safe
+    /// `performSelectorOnMainThread:withObject:waitUntilDone:` reply back onto AppKit's main
+    /// thread and to release it during `RunEvent::Exit`.
+    struct SendDelegate(Retained<AnyObject>);
+
+    // SAFETY: `NSObject::performSelectorOnMainThread:withObject:waitUntilDone:` is explicitly
+    // thread-safe per Apple's Foundation documentation, and `SendDelegate` is only dropped on
+    // `RunEvent::Exit` (main thread).
+    #[allow(unsafe_code)]
+    unsafe impl Send for SendDelegate {}
+
+    struct MacosTerminateBridge {
+        app: AppHandle<tauri::Wry>,
+        delegate: SendDelegate,
     }
-    let handle = app.clone();
-    let timer = std::thread::Builder::new()
-        .name("brulion-quit".into())
-        .spawn(move || {
-            std::thread::sleep(QUIT_GRACE);
-            if handle.state::<CloseToTray>().is_quitting(id) {
-                handle.exit(0);
-            }
+
+    static BRIDGE: OnceLock<Mutex<Option<MacosTerminateBridge>>> = OnceLock::new();
+
+    fn bridge() -> &'static Mutex<Option<MacosTerminateBridge>> {
+        BRIDGE.get_or_init(|| Mutex::new(None))
+    }
+
+    #[allow(unsafe_code)]
+    pub(super) fn install(app: &AppHandle<tauri::Wry>) {
+        let Some(ns_app_cls) = AnyClass::get(c"NSApplication") else {
+            log::warn!("macOS terminate handler: NSApplication class not found");
+            return;
+        };
+        // SAFETY: `setup` runs on the main thread after `tao` initialized `NSApplication` and set
+        // its delegate (`TaoAppDelegateParent`).
+        let ns_app: *mut AnyObject = unsafe { msg_send![ns_app_cls, sharedApplication] };
+        if ns_app.is_null() {
+            log::warn!("macOS terminate handler: sharedApplication returned nil");
+            return;
+        }
+        // SAFETY: `ns_app` is the valid `NSApplication` singleton on the main thread.
+        let delegate_ptr: *mut AnyObject = unsafe { msg_send![ns_app, delegate] };
+        let Some(delegate) = (unsafe { Retained::retain(delegate_ptr) }) else {
+            log::warn!("macOS terminate handler: NSApplication has no delegate");
+            return;
+        };
+
+        let delegate_cls: *mut AnyClass = std::ptr::from_ref(delegate.class()).cast_mut();
+
+        // Register the main-thread reply helper before `applicationShouldTerminate:` so any
+        // `NSTerminateLater` return always has a valid selector to reply through.
+        let reply_imp: Imp = unsafe {
+            std::mem::transmute::<
+                unsafe extern "C-unwind" fn(*const AnyObject, Sel, *const AnyObject),
+                Imp,
+            >(reply_to_application_should_terminate)
+        };
+        let _ = unsafe {
+            ffi::class_addMethod(
+                delegate_cls,
+                sel!(brulionReplyToApplicationShouldTerminate:),
+                reply_imp,
+                c"v@:@".as_ptr(),
+            )
+        };
+
+        let should_terminate_imp: Imp = unsafe {
+            std::mem::transmute::<
+                unsafe extern "C-unwind" fn(*const AnyObject, Sel, *mut AnyObject) -> usize,
+                Imp,
+            >(application_should_terminate)
+        };
+        // SAFETY: `delegate_cls` is `tao`'s Obj-C delegate class (`TaoAppDelegateParent`), and
+        // `application_should_terminate` matches
+        // `-(NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)` (`Q@:@` on
+        // 64-bit macOS LP64). `class_addMethod` only adds the method if absent so a future `tao`
+        // implementation is never overwritten.
+        let added = unsafe {
+            ffi::class_addMethod(
+                delegate_cls,
+                sel!(applicationShouldTerminate:),
+                should_terminate_imp,
+                c"Q@:@".as_ptr(),
+            )
+        };
+        if !added.as_bool() {
+            log::debug!(
+                "macOS delegate already implements applicationShouldTerminate:; deferring to RunEvent::ExitRequested"
+            );
+            return;
+        }
+
+        *bridge().lock().unwrap_or_else(|e| e.into_inner()) = Some(MacosTerminateBridge {
+            app: app.clone(),
+            delegate: SendDelegate(delegate),
         });
-    if timer.is_err() {
-        app.exit(0);
+    }
+
+    pub(super) fn clear() {
+        if let Some(cell) = BRIDGE.get() {
+            *cell.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+    }
+
+    /// Replies to a deferred `NSTerminateLater` on the main thread via
+    /// `performSelectorOnMainThread:withObject:waitUntilDone:NO` so AppKit runs
+    /// `replyToApplicationShouldTerminate:` on `NSRunLoopCommonModes` outside `tao`'s
+    /// `HANDLER.callback` mutex (avoiding main-thread deadlock during `applicationWillTerminate:`).
+    #[allow(unsafe_code)]
+    pub(super) fn reply(allow: bool) -> bool {
+        let Some(cell) = BRIDGE.get() else {
+            return false;
+        };
+        let guard = cell.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(state) = guard.as_ref() else {
+            return false;
+        };
+        let boxed = NSNumber::new_bool(allow);
+        let arg: &AnyObject = &boxed;
+        // SAFETY: `performSelectorOnMainThread:withObject:waitUntilDone:` is thread-safe, retains
+        // `arg` until delivery, and invokes `brulionReplyToApplicationShouldTerminate:` on the
+        // main run loop in `NSRunLoopCommonModes`.
+        let _: () = unsafe {
+            msg_send![
+                &*state.delegate.0,
+                performSelectorOnMainThread: sel!(brulionReplyToApplicationShouldTerminate:),
+                withObject: arg,
+                waitUntilDone: Bool::NO,
+            ]
+        };
+        true
+    }
+
+    #[allow(unsafe_code)]
+    unsafe extern "C-unwind" fn application_should_terminate(
+        _this: *const AnyObject,
+        _cmd: Sel,
+        _sender: *mut AnyObject,
+    ) -> usize {
+        catch_unwind(AssertUnwindSafe(|| {
+            let app = BRIDGE.get().and_then(|cell| {
+                cell.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .map(|b| b.app.clone())
+            });
+            let Some(app) = app else {
+                return NS_TERMINATE_NOW;
+            };
+            handle_macos_terminate(&app)
+        }))
+        .unwrap_or(NS_TERMINATE_NOW)
+    }
+
+    #[allow(unsafe_code)]
+    unsafe extern "C-unwind" fn reply_to_application_should_terminate(
+        _this: *const AnyObject,
+        _cmd: Sel,
+        should_terminate: *const AnyObject,
+    ) {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            if should_terminate.is_null() {
+                return;
+            }
+            // SAFETY: `should_terminate` is the `NSNumber` passed to `performSelectorOnMainThread:`.
+            let allow: Bool = unsafe { msg_send![should_terminate, boolValue] };
+            let Some(ns_app_cls) = AnyClass::get(c"NSApplication") else {
+                return;
+            };
+            // SAFETY: runs on the main thread; `sharedApplication` returns the `NSApplication` singleton.
+            let ns_app: *mut AnyObject = unsafe { msg_send![ns_app_cls, sharedApplication] };
+            if ns_app.is_null() {
+                return;
+            }
+            // SAFETY: matches `-[NSApplication replyToApplicationShouldTerminate:(BOOL)]`.
+            let _: () = unsafe { msg_send![ns_app, replyToApplicationShouldTerminate: allow] };
+        }));
+    }
+
+    fn handle_macos_terminate(app: &AppHandle<tauri::Wry>) -> usize {
+        let Some(state) = app.try_state::<CloseToTray>() else {
+            return NS_TERMINATE_NOW;
+        };
+        let main = app.get_webview_window(MAIN_WINDOW);
+        let was_visible = main
+            .as_ref()
+            .is_some_and(|window| window.is_visible().unwrap_or(true));
+        let awaited = app
+            .webview_windows()
+            .into_keys()
+            .filter(|label| window_holds_text(label))
+            .collect();
+        match state.on_macos_terminate(awaited, was_visible) {
+            MacosTerminateDecision::TerminateNow => NS_TERMINATE_NOW,
+            MacosTerminateDecision::TerminateLaterAlreadyQuitting => NS_TERMINATE_LATER,
+            MacosTerminateDecision::TerminateLaterStartQuit { id } => {
+                if start_quit_handshake(app, id, main) {
+                    NS_TERMINATE_LATER
+                } else {
+                    state.abort_macos_terminate_start(id);
+                    NS_TERMINATE_NOW
+                }
+            }
+        }
     }
 }
 
@@ -913,9 +1400,10 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &tauri::Win
             window
                 .state::<crate::notebook_windows::NotebookWindows>()
                 .forget(window.label());
-            if window.state::<CloseToTray>().window_gone(window.label()) {
-                window.app_handle().exit(0);
-            }
+            let completion = window
+                .state::<CloseToTray>()
+                .complete_window_gone(window.label());
+            finish_quit_completion(window.app_handle(), completion);
         }
         _ => {}
     }
@@ -974,7 +1462,11 @@ pub async fn quit_app<R: Runtime>(
     window: tauri::WebviewWindow<R>,
     state: State<'_, CloseToTray>,
 ) -> Result<(), String> {
-    if state.window_may_quit(window.label()) {
+    let completion = state.complete_window_quit(window.label());
+    #[cfg(desktop)]
+    finish_quit_completion(window.app_handle(), completion);
+    #[cfg(mobile)]
+    if completion != QuitCompletion::Pending {
         window.app_handle().exit(0);
     }
     Ok(())
@@ -987,7 +1479,12 @@ pub async fn quit_hold<R: Runtime>(
     window: tauri::WebviewWindow<R>,
     state: State<'_, CloseToTray>,
 ) -> Result<(), String> {
-    let main_was_visible = state.hold_quit() == Some(true);
+    let held = state.hold_quit_detailed();
+    #[cfg(target_os = "macos")]
+    if held.is_some_and(|h| h.reply_macos_cancel) {
+        macos_terminate::reply(false);
+    }
+    let main_was_visible = held.is_some_and(|h| h.main_was_visible);
     if window.label() == MAIN_WINDOW {
         reveal_main_window(window.app_handle());
         return Ok(());
@@ -1508,5 +2005,253 @@ mod tests {
         assert!(!should_skip_window_state_for_start(&[
             "brulion", "--size", "invalid"
         ]));
+    }
+
+    #[test]
+    fn exit_requested_prevents_external_quit_with_open_text_windows_and_deduplicates() {
+        let s = CloseToTray::default();
+        // Unapproved external quit (`code: None`) with open note windows must be prevented and
+        // start the `brulion://quit-requested` handshake.
+        assert_eq!(
+            s.decide_exit_requested(None, true),
+            ExitDecision::PreventAndRequestQuit
+        );
+
+        let id = s
+            .begin_quit(vec![MAIN_WINDOW.to_owned(), "page-a".to_owned()], true)
+            .expect("handshake starts");
+        // Duplicate / re-entrant external quit while handshake is in flight must still prevent
+        // exit without starting a second round.
+        assert_eq!(
+            s.decide_exit_requested(None, true),
+            ExitDecision::PreventAlreadyQuitting
+        );
+        assert_eq!(
+            s.decide_exit_requested(None, false),
+            ExitDecision::PreventAlreadyQuitting
+        );
+        assert!(s.is_quitting(id));
+
+        // First window approves; quit still waits for the second window.
+        assert_eq!(s.complete_window_quit(MAIN_WINDOW), QuitCompletion::Pending);
+        assert_eq!(
+            s.decide_exit_requested(None, true),
+            ExitDecision::PreventAlreadyQuitting
+        );
+
+        // Final window approves: exit is now approved and must proceed without being re-prevented.
+        assert_eq!(s.complete_window_quit("page-a"), QuitCompletion::ExitApp);
+        assert_eq!(
+            s.complete_window_quit("page-a"),
+            QuitCompletion::Pending,
+            "completion triggers exit once"
+        );
+        assert_eq!(s.decide_exit_requested(None, true), ExitDecision::AllowExit);
+        assert_eq!(
+            s.decide_exit_requested(Some(0), true),
+            ExitDecision::AllowExit
+        );
+        assert!(
+            s.begin_quit(vec![MAIN_WINDOW.to_owned()], true).is_none(),
+            "no new quit round starts once exit is approved"
+        );
+    }
+
+    #[test]
+    fn exit_requested_allows_explicit_codes_and_empty_window_set() {
+        let s = CloseToTray::default();
+        // Explicit programmatic / error / restart exit codes never hang.
+        assert_eq!(
+            s.decide_exit_requested(Some(0), true),
+            ExitDecision::AllowExit
+        );
+        assert_eq!(
+            s.decide_exit_requested(Some(1), true),
+            ExitDecision::AllowExit
+        );
+        assert_eq!(
+            s.decide_exit_requested(Some(tauri::RESTART_EXIT_CODE), true),
+            ExitDecision::AllowExit
+        );
+        // When no text-holding windows remain (e.g. last window destroyed), external quit exits.
+        assert_eq!(
+            s.decide_exit_requested(None, false),
+            ExitDecision::AllowExit
+        );
+    }
+
+    #[test]
+    fn held_quit_resets_state_so_next_external_or_macos_quit_asks_again() {
+        let s = CloseToTray::default();
+
+        // macOS Dock Quit / logout starts a deferred termination handshake.
+        let first_id = match s.on_macos_terminate(vec![MAIN_WINDOW.to_owned()], true) {
+            MacosTerminateDecision::TerminateLaterStartQuit { id } => id,
+            other => panic!("expected TerminateLaterStartQuit, got {other:?}"),
+        };
+        assert!(s.is_quitting(first_id));
+
+        // Window has unsaved Source text and holds the quit: macOS termination is cancelled once.
+        assert_eq!(
+            s.hold_quit_detailed(),
+            Some(HeldQuit {
+                main_was_visible: true,
+                reply_macos_cancel: true,
+            })
+        );
+        // A second window calling hold_quit does not send a duplicate cancellation reply.
+        assert_eq!(s.hold_quit_detailed(), None);
+        // The old grace timer cannot end the app.
+        assert_eq!(s.complete_quit_on_grace(first_id), QuitCompletion::Pending);
+
+        // User clicked "Keep editing": a later external ExitRequested or Dock Quit asks again.
+        assert_eq!(
+            s.decide_exit_requested(None, true),
+            ExitDecision::PreventAndRequestQuit
+        );
+        let second_id = match s.on_macos_terminate(vec![MAIN_WINDOW.to_owned()], true) {
+            MacosTerminateDecision::TerminateLaterStartQuit { id } => id,
+            other => panic!("expected second TerminateLaterStartQuit, got {other:?}"),
+        };
+        assert_ne!(first_id, second_id);
+
+        // Now all windows approve: completes by replying YES to macOS terminate, and any further
+        // terminate/ExitRequested sees the approved exit and proceeds immediately.
+        assert_eq!(
+            s.complete_window_quit(MAIN_WINDOW),
+            QuitCompletion::ReplyMacosTerminate
+        );
+        assert_eq!(
+            s.on_macos_terminate(vec![MAIN_WINDOW.to_owned()], true),
+            MacosTerminateDecision::TerminateNow
+        );
+        assert_eq!(s.decide_exit_requested(None, true), ExitDecision::AllowExit);
+    }
+
+    #[test]
+    fn macos_terminate_coordinates_with_inflight_quit_grace_and_destroyed_windows() {
+        // 1. Empty text-window set terminates immediately without deferring.
+        let empty = CloseToTray::default();
+        assert_eq!(
+            empty.on_macos_terminate(Vec::new(), false),
+            MacosTerminateDecision::TerminateNow
+        );
+        assert_eq!(
+            empty.decide_exit_requested(None, true),
+            ExitDecision::AllowExit
+        );
+
+        // 2. Concurrent Dock Quit while ⌘Q/tray quit is already in flight attaches without
+        // duplicating the handshake, and completes via macOS reply when grace expires.
+        let grace = CloseToTray::default();
+        let id = grace
+            .begin_quit(vec![MAIN_WINDOW.to_owned()], true)
+            .expect("tray/menu quit starts");
+        assert_eq!(
+            grace.on_macos_terminate(vec![MAIN_WINDOW.to_owned()], true),
+            MacosTerminateDecision::TerminateLaterAlreadyQuitting
+        );
+        assert_eq!(
+            grace.complete_quit_on_grace(id),
+            QuitCompletion::ReplyMacosTerminate
+        );
+        assert_eq!(
+            grace.complete_quit_on_grace(id),
+            QuitCompletion::Pending,
+            "grace completion fires once"
+        );
+
+        // 3. Last awaited window destroyed during macOS terminate completes via macOS reply.
+        let gone = CloseToTray::default();
+        assert!(matches!(
+            gone.on_macos_terminate(vec!["page-z".to_owned()], false),
+            MacosTerminateDecision::TerminateLaterStartQuit { .. }
+        ));
+        assert_eq!(
+            gone.complete_window_gone("page-z"),
+            QuitCompletion::ReplyMacosTerminate
+        );
+        assert_eq!(gone.complete_window_gone("page-z"), QuitCompletion::Pending);
+
+        // 4. Failed handshake start before returning from applicationShouldTerminate: aborts
+        // cleanly without leaving a pending reply.
+        let aborted = CloseToTray::default();
+        let aborted_id = match aborted.on_macos_terminate(vec![MAIN_WINDOW.to_owned()], true) {
+            MacosTerminateDecision::TerminateLaterStartQuit { id } => id,
+            other => panic!("expected TerminateLaterStartQuit, got {other:?}"),
+        };
+        aborted.abort_macos_terminate_start(aborted_id);
+        assert!(!aborted.is_quitting(aborted_id));
+        assert_eq!(
+            aborted.on_macos_terminate(vec![MAIN_WINDOW.to_owned()], true),
+            MacosTerminateDecision::TerminateNow
+        );
+    }
+
+    #[test]
+    fn on_exit_requested_wires_prevent_exit_and_starts_quit_handshake_with_mock_app() {
+        use std::cell::Cell;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tauri::{Listener, WebviewWindowBuilder};
+
+        let app = tauri::test::mock_app();
+        app.manage(CloseToTray::default());
+        let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW, Default::default())
+            .general_autofill_enabled(false)
+            .build()
+            .unwrap();
+        crate::webview_privacy::harden(&main);
+        let emitted = Arc::new(AtomicUsize::new(0));
+        let emitted_counter = Arc::clone(&emitted);
+        app.listen_any(QUIT_EVENT, move |_| {
+            emitted_counter.fetch_add(1, Ordering::SeqCst);
+        });
+
+        let prevented = Cell::new(0u32);
+        on_exit_requested(app.handle(), None, || prevented.set(prevented.get() + 1));
+        assert_eq!(prevented.get(), 1, "first external quit must be prevented");
+        assert_eq!(
+            emitted.load(Ordering::SeqCst),
+            1,
+            "first external quit must emit brulion://quit-requested"
+        );
+
+        // Re-entrant external quit while waiting still prevents exit without starting a new round.
+        on_exit_requested(app.handle(), None, || prevented.set(prevented.get() + 1));
+        assert_eq!(prevented.get(), 2, "duplicate quit while waiting prevented");
+        assert_eq!(
+            emitted.load(Ordering::SeqCst),
+            1,
+            "duplicate external quit must not emit a second quit handshake"
+        );
+
+        // Hold & cancel resets state; next external quit prevents and starts a fresh round.
+        assert_eq!(app.state::<CloseToTray>().hold_quit(), Some(true));
+        on_exit_requested(app.handle(), None, || prevented.set(prevented.get() + 1));
+        assert_eq!(prevented.get(), 3, "quit after cancel asks again");
+        assert_eq!(
+            emitted.load(Ordering::SeqCst),
+            2,
+            "external quit after cancel must emit a fresh brulion://quit-requested"
+        );
+
+        // Once the window approves, neither external nor programmatic exit is prevented again.
+        assert_eq!(
+            app.state::<CloseToTray>().complete_window_quit(MAIN_WINDOW),
+            QuitCompletion::ExitApp
+        );
+        on_exit_requested(app.handle(), None, || prevented.set(prevented.get() + 1));
+        on_exit_requested(app.handle(), Some(0), || prevented.set(prevented.get() + 1));
+        assert_eq!(
+            prevented.get(),
+            3,
+            "approved exit must proceed without looping"
+        );
+        assert_eq!(
+            emitted.load(Ordering::SeqCst),
+            2,
+            "approved exit must not re-emit quit event"
+        );
     }
 }

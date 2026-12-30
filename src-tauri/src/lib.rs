@@ -537,6 +537,8 @@ pub fn run() {
             // Configure the hidden main window with the persisted theme's ground colour and arm
             // the bounded safety fallback timer so the window reveals only after first paint.
             tray::prepare_main_window_at_start(app.handle(), startup_state.vault.settings.as_ref());
+            #[cfg(target_os = "macos")]
+            tray::install_macos_terminate_handler(app.handle());
             // Keep native window backgrounds synced whenever `ThemeChanged` is emitted from any
             // path (RPC, remote control `brulion-cli app set`, extensions, or automation).
             let theme_sync_handle = app.handle().clone();
@@ -699,16 +701,23 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while running Brulion")
-        .run(|app, event| {
+        .run(|app, event| match event {
+            #[cfg(desktop)]
+            tauri::RunEvent::ExitRequested { api, code, .. } => {
+                tray::on_exit_requested(app, code, || api.prevent_exit());
+            }
             // The app ends: the open notebook's index cache is written, and the write waited
             // for, so the next start parses nothing again.
-            if matches!(event, tauri::RunEvent::Exit) {
+            tauri::RunEvent::Exit => {
                 cleanup_on_exit(app);
             }
+            _ => {}
         });
 }
 
 fn cleanup_on_exit<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    #[cfg(target_os = "macos")]
+    tray::clear_macos_terminate_handler();
     // First, and before anything that waits: plaintext secrets must not outlive the app.
     if let Some(acp) = app.try_state::<acp_agents::AcpAgentsRuntime>() {
         acp.close_secret_drops();
