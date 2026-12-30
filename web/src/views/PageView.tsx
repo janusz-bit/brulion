@@ -4443,32 +4443,12 @@ export function PageView({
                 </>
               ) : null}
             </div>
-            {pageStats || (vimModeEnabled && editorView !== 'source') ? (
+            {vimModeEnabled && editorView !== 'source' ? (
               <div className="page-toolbar__aside">
-                {vimModeEnabled && editorView !== 'source' ? (
-                  <span className="page-vim-pill voice-meta" data-testid="page-vim-pill">
-                    <Terminal size={12} aria-hidden="true" />
-                    <span>VIM · {vimStatusText}</span>
-                  </span>
-                ) : null}
-                {pageStats ? (
-                  <button
-                    type="button"
-                    className="page-stats-pill voice-meta"
-                    data-testid="page-stats-pill"
-                    title={pageStatsTooltip}
-                    onClick={() => void openMaintenanceTab('stats')}
-                  >
-                    <BarChart3 size={13} aria-hidden="true" />
-                    <span>
-                      {t('lifecycleStatsPagePill', {
-                        words: tp('countWords', pageStats.words),
-                        chars: tp('countChars', pageStats.characters),
-                        minutes: pageStats.readingMinutes,
-                      })}
-                    </span>
-                  </button>
-                ) : null}
+                <span className="page-vim-pill voice-meta" data-testid="page-vim-pill">
+                  <Terminal size={12} aria-hidden="true" />
+                  <span>VIM · {vimStatusText}</span>
+                </span>
               </div>
             ) : null}
           </div>
@@ -5780,35 +5760,57 @@ export function PageView({
         />
       ) : null}
 
+      {!isSplitPane && activePageBacklinks.linked.length > 0 ? (
+        <section className="in-doc-backlinks" data-testid="in-doc-backlinks">
+          <button
+            type="button"
+            className="in-doc-backlinks__toggle"
+            onClick={() => setInDocBacklinksOpen((v) => !v)}
+          >
+            <span>{t('linkedReferences')} ({activePageBacklinks.linked.length})</span>
+            <span>{inDocBacklinksOpen ? '▾' : '▸'}</span>
+          </button>
+          {inDocBacklinksOpen ? (
+            <div className="in-doc-backlinks__list">
+              {activePageBacklinks.linked.map((ref) => (
+                <button
+                  key={`doc-bl-${ref.pageId}-${ref.blockId}`}
+                  type="button"
+                  className="inspector-link-card"
+                  onClick={() => openPageWithOrigin(ref.pageId)}
+                >
+                  <strong>{ref.pageTitle}</strong>
+                  <span className="voice-meta">{ref.snippet}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {!compact && pageStats ? (
+        <footer className="page-footer-bar" data-testid="page-footer-bar">
+          <button
+            type="button"
+            className="page-stats-pill voice-meta"
+            data-testid="page-stats-pill"
+            title={pageStatsTooltip}
+            onClick={() => void openMaintenanceTab('stats')}
+          >
+            <BarChart3 size={13} aria-hidden="true" />
+            <span>
+              {t('lifecycleStatsPagePill', {
+                words: tp('countWords', pageStats.words),
+                chars: tp('countChars', pageStats.characters),
+                minutes: pageStats.readingMinutes,
+              })}
+            </span>
+          </button>
+        </footer>
+      ) : null}
+
       {!isSplitPane ? (
         <>
-          {activePageBacklinks.linked.length > 0 ? (
-            <section className="in-doc-backlinks" data-testid="in-doc-backlinks">
-              <button
-                type="button"
-                className="in-doc-backlinks__toggle"
-                onClick={() => setInDocBacklinksOpen((v) => !v)}
-              >
-                <span>{t('linkedReferences')} ({activePageBacklinks.linked.length})</span>
-                <span>{inDocBacklinksOpen ? '▾' : '▸'}</span>
-              </button>
-              {inDocBacklinksOpen ? (
-                <div className="in-doc-backlinks__list">
-                  {activePageBacklinks.linked.map((ref) => (
-                    <button
-                      key={`doc-bl-${ref.pageId}-${ref.blockId}`}
-                      type="button"
-                      className="inspector-link-card"
-                      onClick={() => openPageWithOrigin(ref.pageId)}
-                    >
-                      <strong>{ref.pageTitle}</strong>
-                      <span className="voice-meta">{ref.snippet}</span>
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-            </section>
-          ) : null}
           <PropertiesModal
             open={propertiesModalOpen}
             onClose={() => setPropertiesModalOpen(false)}

@@ -2617,6 +2617,7 @@
   .page-toolbar,
   .page-title-row__actions,
   .page-meta-bar,
+  .page-footer-bar,
   .mobile-pill-nav {
     display: none !important;
   }
@@ -2929,15 +2930,26 @@
   min-width: 0;
 }
 
-.page-toolbar__aside .page-stats-pill {
-  padding: 4px 6px;
+.page-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--brulion-space-2);
+  margin-top: var(--brulion-space-5);
+  padding-top: var(--brulion-space-2);
+  border-top: 1px solid var(--brulion-border-subtle);
+}
+
+.page-footer-bar .page-stats-pill {
+  padding: var(--brulion-space-1) var(--brulion-space-2);
   border-color: transparent;
   background: transparent;
   color: var(--brulion-fg-faint);
   white-space: nowrap;
 }
 
-.page-toolbar__aside .page-stats-pill:hover {
+.page-footer-bar .page-stats-pill:hover {
   background: var(--brulion-bg-hover);
   color: var(--brulion-fg);
 }

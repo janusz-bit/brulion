@@ -29,8 +29,10 @@ describe('c1: compact desktop page header', () => {
     expect(within(toolbar).getByTestId('page-find-btn')).toBeInTheDocument();
     expect(within(toolbar).getByTestId('page-spellcheck-btn')).toBeInTheDocument();
     expect(within(toolbar).getByTestId('page-split-btn')).toBeInTheDocument();
-    // The stats pill sits on the toolbar row, not on a row of its own.
-    expect(await within(toolbar).findByTestId('page-stats-pill')).toBeInTheDocument();
+    // The stats pill lives in the document footer, never in the toolbar row.
+    expect(within(toolbar).queryByTestId('page-stats-pill')).not.toBeInTheDocument();
+    const footer = await within(pageView).findByTestId('page-footer-bar');
+    expect(within(footer).getByTestId('page-stats-pill')).toBeInTheDocument();
 
     // Secondary actions are not inline any more.
     for (const id of ['page-drawing-btn', 'page-history-btn', 'page-encrypt-btn', 'page-qr-btn']) {
@@ -85,6 +87,52 @@ describe('c1: compact desktop page header', () => {
     fireEvent.click(within(pageView).getByTestId('page-history-btn'));
     expect(await screen.findByTestId('page-history-modal')).toBeInTheDocument();
     expect(within(pageView).queryByTestId('page-desktop-more-menu')).not.toBeInTheDocument();
+  });
+
+  it('keeps the desktop toolbar unchanged when page stats arrive asynchronously and places word count in the document footer', async () => {
+    const { pageView } = await openPageInApp();
+    const toolbar = within(pageView).getByTestId('page-desktop-toolbar');
+
+    // Clear stats as happens when note text paints ~0.1 s before stats arrive.
+    act(() => {
+      useAppStore.setState({ activePageStats: null });
+    });
+    expect(within(toolbar).queryByTestId('page-stats-pill')).not.toBeInTheDocument();
+    expect(toolbar.querySelector('.page-toolbar__aside')).toBeNull();
+    expect(within(pageView).queryByTestId('page-footer-bar')).not.toBeInTheDocument();
+    const toolbarHtmlBefore = toolbar.innerHTML;
+
+    // Populate stats asynchronously for the active page.
+    act(() => {
+      useAppStore.setState({
+        activePageStats: {
+          pageId: 'page-nocny2',
+          title: 'Nocny 2',
+          words: 142,
+          characters: 980,
+          charactersNoSpaces: 840,
+          lines: 24,
+          readingMinutes: 1,
+          openTasks: 1,
+          doneTasks: 0,
+          backlinks: 2,
+          outgoingLinks: 2,
+        },
+      });
+    });
+
+    // Toolbar must not mutate or wrap when stats arrive.
+    expect(within(toolbar).queryByTestId('page-stats-pill')).not.toBeInTheDocument();
+    expect(toolbar.querySelector('.page-toolbar__aside')).toBeNull();
+    expect(toolbar.innerHTML).toBe(toolbarHtmlBefore);
+
+    // Stats pill renders below the content in the dedicated document footer.
+    const footer = await within(pageView).findByTestId('page-footer-bar');
+    const pill = within(footer).getByTestId('page-stats-pill');
+    expect(pill).toHaveTextContent(/142 words/);
+    expect(pill.getAttribute('title')).toMatch(
+      /Readable prose: 142 words · Full document: \d+ words · Without spaces: 840 chars/,
+    );
   });
 
   it('keeps Properties folded on one metadata row until asked for', async () => {
