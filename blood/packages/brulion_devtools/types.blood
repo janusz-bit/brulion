@@ -1,7 +1,7 @@
 namespace brulion_devtools
 
 // =============================================================================
-// Shared Types for `brulion_devtools` (`caps: []`, pure Blood v0.0.24)
+// Shared Types for `brulion_devtools` (`caps: []`, pure Blood v0.0.28)
 //   - Terminal Emulator (`term.blood`)
 //   - Git CLI Parsers & Safe Argv Builder (`gitcli.blood`)
 //   - Code Files: .gitignore, Project Tree, Fuzzy Picker, Code Search (`codefiles.blood`)

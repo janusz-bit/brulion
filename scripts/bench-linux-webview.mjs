@@ -2071,7 +2071,7 @@ async function benchmarkGtk4NativeTarget(target, withDisplay, opts) {
     return aggregateTargetRuns(
       {
         ...target,
-        engine: 'Native GTK4 + Libadwaita + Blood v0.0.24 + Rust FFI (zero WebView)',
+        engine: 'Native GTK4 + Libadwaita + Blood v0.0.28 + Rust FFI (zero WebView)',
         closureBytes: queryNixClosureBytes(target.binary),
         notes:
           'brulion-gtk4 does not yet expose the brulion-cli app remote-control socket; cold start + vault open + single-process RSS and Nix closure are measured live, interactive note open/scroll cells are marked n/a.',

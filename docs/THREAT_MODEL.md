@@ -8,7 +8,7 @@ configuration files enforcing it.
 Brulion is an offline-first Markdown notebook application built from a pure-Rust core
 (`rust/crates/brulion-*`), a Tauri-free host and C11 FFI boundary (`rust/crates/brulion-app-host/`,
 `rust/crates/brulion-platform-ffi/`, `contracts/`), a Tauri v2 desktop/Android shell (`src-tauri/`),
-four native platform UI shells over a pure-Blood (`v0.0.24`) engine (`blood/`, `mobile/`,
+four native platform UI shells over a pure-Blood (`v0.0.28`) engine (`blood/`, `mobile/`,
 `blood/ffi-bridge/`), a browser WebAssembly shell (`src-wasm/`), a thin React 19/TypeScript frontend
 (`web/src/`), WebAssembly plugins (`plugins/`), and a standalone CLI/MCP/ACP binary
 (`rust/crates/brulion-cli/`).

@@ -861,7 +861,7 @@ priv fn PdfDocState.load_object(mut doc: PdfDocState, data: [u8], num: i64) -> P
     }
     doc.scan_once(data)
     if doc.scanned.get_view(num) is .Some(scan_off) {
-        let off_u64 = scan_off.to_owned()
+        let off_u64 = scan_off
         if off_u64.to_i64() != known_off {
             if doc.object_at(data, off_u64, num) is .Some(o) {
                 return o
@@ -960,7 +960,7 @@ priv fn PdfDocState.uncompressed_stream(mut doc: PdfDocState, data: [u8], num: i
         return .None
     }
     let start = match doc.streams.get_view(num) {
-        .Some(v) => v.to_owned()
+        .Some(v) => v
         .None => return .None
     }
     let filter = doc.resolve(data, dict_get(o, "Filter"))

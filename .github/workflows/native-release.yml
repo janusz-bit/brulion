@@ -61,7 +61,7 @@ defaults:
     shell: bash
 
 env:
-  BLOOD_VERSION: v0.0.24
+  BLOOD_VERSION: v0.0.28
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_RELEASE_DEBUG: "0"
@@ -85,10 +85,10 @@ jobs:
       - name: Set up pinned Rust toolchain
         run: scripts/rust-setup.sh
 
-      - name: Install Blood v0.0.24 Linux x86_64 (SHA-256 verified)
+      - name: Install Blood v0.0.28 Linux x86_64 (SHA-256 verified)
         env:
           GH_TOKEN: ${{ github.token }}
-          BLOOD_ASSET: blood-0.0.24-linux-x86_64.tar.gz
+          BLOOD_ASSET: blood-0.0.28-linux-x86_64.tar.gz
         run: |
           set -euo pipefail
           tmp=$(mktemp -d)
@@ -159,10 +159,10 @@ jobs:
             scripts/rust-setup.sh
           fi
 
-      - name: Install Blood v0.0.24 macOS arm64 (SHA-256 verified)
+      - name: Install Blood v0.0.28 macOS arm64 (SHA-256 verified)
         env:
           GH_TOKEN: ${{ github.token }}
-          BLOOD_ASSET: blood-0.0.24-macos-arm64.tar.gz
+          BLOOD_ASSET: blood-0.0.28-macos-arm64.tar.gz
         run: |
           set -euo pipefail
           tmp=$(mktemp -d)
@@ -231,11 +231,11 @@ jobs:
       - name: Set up pinned Rust toolchain
         run: scripts/rust-setup.sh
 
-      - name: Install Blood v0.0.24 Windows x86_64 (SHA-256 verified)
+      - name: Install Blood v0.0.28 Windows x86_64 (SHA-256 verified)
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          BLOOD_ASSET: blood-0.0.24-windows-x86_64.zip
+          BLOOD_ASSET: blood-0.0.28-windows-x86_64.zip
         run: |
           $ErrorActionPreference = 'Stop'
           $tmp = Join-Path $env:RUNNER_TEMP "blood-dl"
@@ -341,10 +341,10 @@ jobs:
       - name: Set up pinned Rust toolchain (aarch64-linux-android)
         run: scripts/rust-setup.sh aarch64-linux-android
 
-      - name: Install Blood v0.0.24 Linux x86_64 (SHA-256 verified)
+      - name: Install Blood v0.0.28 Linux x86_64 (SHA-256 verified)
         env:
           GH_TOKEN: ${{ github.token }}
-          BLOOD_ASSET: blood-0.0.24-linux-x86_64.tar.gz
+          BLOOD_ASSET: blood-0.0.28-linux-x86_64.tar.gz
         run: |
           set -euo pipefail
           tmp=$(mktemp -d)

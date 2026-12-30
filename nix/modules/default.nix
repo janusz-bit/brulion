@@ -73,7 +73,7 @@
       # nix build .#brulion-tauri           alias of .#brulion
       # nix build .#brulion-gtk4            native Linux GTK4 / Libadwaita desktop app (Blood + Rust FFI)
       # nix build .#brulion-native          alias of .#brulion-gtk4
-      # nix build .#blood-toolchain         pinned Blood v0.0.24 compiler toolchain
+      # nix build .#blood-toolchain         pinned Blood v0.0.28 compiler toolchain
       # nix build .#brulion-cli             pure-Rust command line (alias: .#brulion-cli-rs)
       # nix run .#brulion-android-sign -- result/*.apk   signs an APK/AAB with the release key
       packages = pkgSet.local // {

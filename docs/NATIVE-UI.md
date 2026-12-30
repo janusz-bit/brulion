@@ -3,7 +3,7 @@
 This document records the architecture, coupling audit, language-neutral contracts (`contracts/`),
 and phased rollout (`N0`–`N4`) for Brulion's **four native platform UIs** — **SwiftUI** (macOS /
 iOS), **Jetpack Compose** (Android), **GTK4 / Libadwaita** (Linux), and **WinUI 3** (Windows) —
-backed by the unified [Blood](https://github.com/anomalyco/blood) (`v0.0.24`) engine
+backed by the unified [Blood](https://github.com/anomalyco/blood) (`v0.0.28`) engine
 (`blood/`, `libbrulion_blood`) and audited Rust cryptography/TLS/`HostEffect` executors
 (`rust/crates/brulion-platform-ffi`, `blood/ffi-bridge/`), shipping side by side with Tauri v2
 (`src-tauri/` + `web/`) since `v0.58.0` while keeping the browser **WebAssembly** edition
@@ -309,7 +309,7 @@ The native Linux GTK4 / Libadwaita shell is packaged as a pure, 100% offline Nix
 alongside the default Tauri v2 desktop package (`.#brulion` remains Tauri v2 until full
 desktop/mobile E2E and F-Droid cutover completes):
 
-* **`.#blood-toolchain`** (`nix/packages/blood-toolchain.nix`): pinned `anomalyco/blood` `v0.0.24`
+* **`.#blood-toolchain`** (`nix/packages/blood-toolchain.nix`): pinned `anomalyco/blood` `v0.0.28`
   release tarball (`x86_64-linux` and `aarch64-linux`, SHA-256 verified against `SHA256SUMS.txt`),
   ELF-patched with `autoPatchelfHook` and wrapped with `BLOOD_STD_STORE`, `BLOOD_TOOLCHAIN=local`,
   and Nix's wrapped `BLOOD_CC` so `blood build` runs completely offline inside the Nix sandbox.

@@ -1,5 +1,5 @@
 Workspace {
-    toolchain: "0.0.24"
+    toolchain: "0.0.28"
     members: [
         "packages/brulion_vault"
         "packages/brulion_dates"

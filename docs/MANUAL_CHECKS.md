@@ -358,4 +358,4 @@ third-party accounts. Delete an entry once verified by hand.
   announcements (EN/PL/DE, zero PIN/passphrase echo), Gboard Polish diacritics (`ąćęłńóśźż`)
   composition, hardware Back gesture, recents-screen hiding (`FLAG_SECURE`), `AlarmManager`/Glance
   widget delivery, and owner sign-off before switching `packaging/fdroid/io.github.januszbit.brulion.yml`
-  from Tauri v2 (noting Blood `v0.0.24` builds `arm64-v8a` only).
+  from Tauri v2 (noting Blood `v0.0.28` builds `arm64-v8a` only).
