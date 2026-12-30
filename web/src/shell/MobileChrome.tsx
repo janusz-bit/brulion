@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Database } from 'lucide-react';
-import { BRULION_ICONS, BrulionIcon, Button, Modal, type BrulionIconName } from '@/components';
+import { BRULION_ICONS, BrulionIcon, Button, Menu, Modal, type BrulionIconName } from '@/components';
 import type { TranslationKey } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import type { DestinationKind, TreeFolder } from '@/rpc';
 import {
+  canonicalExtensionId,
   getPluginDestinations,
   isDestinationEnabled,
   isExtensionEnabled,
@@ -22,7 +23,30 @@ import {
   type FolderTreeNode,
 } from './folderTree';
 import { Inspector } from './Inspector';
+import { useItemContextMenu } from './itemContextMenu';
 import { recordQaSurface } from './qaCoverage';
+import {
+  ContributionIcon,
+  contributionKey,
+  contributionMenuEntries,
+  ExtensionSlot,
+  treeFolderPath,
+  useContributionRunner,
+  useSlotItems,
+} from './ShellContributionItems';
+import { useViewport } from './useViewport';
+
+/** The narrowest a button of the bottom navigation is (docs/EXTENSIONS.md "bottomNav"). */
+const BOTTOM_NAV_BUTTON_MIN_WIDTH = 48;
+/** The bottom navigation's room beside its buttons: the bar's margins and padding. */
+const BOTTOM_NAV_CHROME_WIDTH = 32;
+
+/** A row of the drawer's folder tree, as an item of `folderMenu` gets it. */
+interface TreeRowTarget {
+  path: string;
+  folder: boolean;
+  label: string;
+}
 
 const MOBILE_EXPANSION_DEFAULTS: FolderExpansionDefaults = {
   defaultExpandSystemPages: true,
@@ -105,6 +129,13 @@ export function MobileChrome({ title }: { title: string }) {
   const toggleDocsVault = useAppStore((s) => s.toggleDocsVault);
   const uiLayout = useAppStore((s) => s.uiLayout);
 
+  const viewport = useViewport();
+  const toolbarItems = useSlotItems('toolbar');
+  const bottomNavItems = useSlotItems('bottomNav');
+  const folderMenuItems = useSlotItems('folderMenu');
+  const { busyKey: contributionBusyKey, run: runContribution } = useContributionRunner();
+  // The drawer's tree has a row menu only for the extensions' items (`folderMenu`).
+  const treeRowMenu = useItemContextMenu<TreeRowTarget>(() => folderMenuItems.length > 0);
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [pagesExpanded, setPagesExpanded] = useState(true);
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
@@ -173,6 +204,14 @@ export function MobileChrome({ title }: { title: string }) {
       : [];
 
   const pillItems = customBottom.length > 0 ? customBottom : defaultPillItems;
+  // The extensions' buttons come after the views and never take one's place: as many as fit at
+  // their narrowest.
+  const bottomNavRoom = Math.max(
+    0,
+    Math.floor((viewport.width - BOTTOM_NAV_CHROME_WIDTH) / BOTTOM_NAV_BUTTON_MIN_WIDTH) -
+      pillItems.length,
+  );
+  const shownBottomNavItems = bottomNavItems.slice(0, bottomNavRoom);
   const activePillDestinationSet = new Set<DestinationKind>(pillItems.map((p) => p.id));
   if (activePillDestinationSet.has('agents')) {
     activePillDestinationSet.add('projects');
@@ -506,16 +545,15 @@ export function MobileChrome({ title }: { title: string }) {
             </button>
           ) : null}
 
-          <button
-            type="button"
-            className="b-btn b-btn--icon mobile-appbar__more-btn"
+          <Button
+            variant="icon"
+            className="mobile-appbar__more-btn"
             data-testid="mobile-overflow-btn"
             aria-label={t('moreActions')}
             aria-expanded={overflowOpen}
             onClick={() => setOverflowOpen((prev) => !prev)}
-          >
-            <BrulionIcon name="ellipsis-vertical" size={19} />
-          </button>
+            icon={<BrulionIcon name="ellipsis-vertical" size={19} />}
+          />
 
           {overflowOpen ? (
             <div
@@ -524,6 +562,28 @@ export function MobileChrome({ title }: { title: string }) {
               aria-label={t('mobileOverflowMenuAria')}
               data-testid="mobile-overflow-menu"
             >
+              {toolbarItems.length > 0 ? (
+                // The top bar's buttons of extensions, at the top of the More menu on phones.
+                <div className="mobile-overflow-menu__card" data-testid="ext-contrib-toolbar">
+                  {toolbarItems.map((item) => (
+                    <button
+                      key={contributionKey(item)}
+                      type="button"
+                      role="menuitem"
+                      className="mobile-overflow-menu__item"
+                      aria-busy={contributionBusyKey === contributionKey(item)}
+                      data-testid={`ext-contrib-toolbar-${item.id}`}
+                      onClick={() => {
+                        setOverflowOpen(false);
+                        void runContribution(item);
+                      }}
+                    >
+                      <ContributionIcon name={item.icon} size={18} />
+                      <span className="mobile-overflow-menu__label">{item.label}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               <div className="mobile-overflow-menu__card">
                 {showBackButton ? (
                   <button
@@ -718,30 +778,64 @@ export function MobileChrome({ title }: { title: string }) {
 
       <div className="mobile-pill-wrap">
         <nav className="mobile-pill" aria-label={t('appName')} data-testid="mobile-pill">
-          {pillItems.map((item) => {
-            // One "Agents" tab holds both of its faces: the threads and the projects
-            const active =
-              activeDestination === item.id ||
-              (item.id === 'agents' && activeDestination === 'projects');
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className={`mobile-pill__item ${active ? 'mobile-pill__item--active' : ''}`.trim()}
-                data-destination={item.id}
-                aria-current={active ? 'page' : undefined}
-                onClick={() => void navigate({ destination: item.id }, { recordHistory: false })}
-              >
-                <span className="mobile-pill__icon-wrap">
-                  {item.icon}
-                  {item.dot ? (
-                    <span className="shell-rail__dot shell-rail__dot--agent" aria-hidden="true" />
-                  ) : null}
-                </span>
-                <span className="mobile-pill__label">{item.label}</span>
-              </button>
-            );
-          })}
+          {[
+            ...pillItems.map((item) => {
+              // One "Agents" tab holds both of its faces: the threads and the projects
+              const active =
+                activeDestination === item.id ||
+                (item.id === 'agents' && activeDestination === 'projects');
+              return {
+                key: item.id,
+                active,
+                destination: item.id as DestinationKind | undefined,
+                busy: undefined as boolean | undefined,
+                testId: undefined as string | undefined,
+                label: item.label,
+                icon: item.icon,
+                dot: Boolean(item.dot),
+                onClick: () => void navigate({ destination: item.id }, { recordHistory: false }),
+              };
+            }),
+            ...shownBottomNavItems.map((item) => {
+              // An item that opens a view of its extension is current while that view shows.
+              const active =
+                item.actionKind === 'view' &&
+                activeDestination === 'extension' &&
+                canonicalExtensionId(activeExtensionId ?? '') ===
+                  canonicalExtensionId(item.extension) &&
+                (activeExtensionViewId ?? 'main') === (item.target || 'main');
+              return {
+                key: contributionKey(item),
+                active,
+                destination: undefined as DestinationKind | undefined,
+                busy: contributionBusyKey === contributionKey(item),
+                testId: `ext-contrib-bottomNav-${item.id}`,
+                label: item.label,
+                icon: <ContributionIcon name={item.icon} size={19} />,
+                dot: false,
+                onClick: () => void runContribution(item),
+              };
+            }),
+          ].map((entry) => (
+            <button
+              key={entry.key}
+              type="button"
+              className={`mobile-pill__item ${entry.active ? 'mobile-pill__item--active' : ''}`.trim()}
+              data-destination={entry.destination}
+              aria-current={entry.active ? 'page' : undefined}
+              aria-busy={entry.busy}
+              data-testid={entry.testId}
+              onClick={entry.onClick}
+            >
+              <span className="mobile-pill__icon-wrap">
+                {entry.icon}
+                {entry.dot ? (
+                  <span className="shell-rail__dot shell-rail__dot--agent" aria-hidden="true" />
+                ) : null}
+              </span>
+              <span className="mobile-pill__label">{entry.label}</span>
+            </button>
+          ))}
         </nav>
       </div>
 
@@ -891,6 +985,17 @@ export function MobileChrome({ title }: { title: string }) {
                 </div>
               ) : null}
 
+              <ExtensionSlot
+                slot="sidebar"
+                // The Gym's "Log workout set" is left out while the drawer shows the Gym itself.
+                excludeExtensions={
+                  drawerPlaceGroups.some((group) => group.some((place) => place.id === 'gym'))
+                    ? ['silownia']
+                    : undefined
+                }
+                onAfterRun={() => setMobileDrawerOpen(false)}
+              />
+
               <div className="mobile-drawer__pages-section">
                 <div className="mobile-drawer__pages-head">
                   <button
@@ -966,6 +1071,11 @@ export function MobileChrome({ title }: { title: string }) {
                               aria-expanded={isFolderExpanded}
                               title={node.fullPath}
                               onClick={() => toggleFolder(node.id, isFolderExpanded)}
+                              {...treeRowMenu.bind({
+                                path: treeFolderPath(node.folder),
+                                folder: true,
+                                label: node.leafName,
+                              })}
                             >
                               <BrulionIcon
                                 name={isFolderExpanded ? 'chevron-down' : 'chevron-right'}
@@ -1000,6 +1110,11 @@ export function MobileChrome({ title }: { title: string }) {
                                       type="button"
                                       className={`mobile-drawer__tree-row mobile-drawer__tree-row--page ${active ? 'mobile-drawer__place--active' : ''}`.trim()}
                                       onClick={() => void openPage(page.id)}
+                                      {...treeRowMenu.bind({
+                                        path: page.id,
+                                        folder: false,
+                                        label: page.title,
+                                      })}
                                     >
                                       {page.encrypted ? (
                                         <BrulionIcon
@@ -1091,6 +1206,31 @@ export function MobileChrome({ title }: { title: string }) {
                 <span>{t('navSettings')}</span>
               </button>
             </div>
+        <Menu
+          open={treeRowMenu.menuState !== null}
+          onClose={treeRowMenu.close}
+          anchor={
+            treeRowMenu.menuState
+              ? { x: treeRowMenu.menuState.x, y: treeRowMenu.menuState.y }
+              : null
+          }
+          returnFocusTo={treeRowMenu.menuState?.returnFocusTo ?? null}
+          closeOnWindowChange
+          aria-label={treeRowMenu.menuState?.payload.label ?? ''}
+          entries={
+            treeRowMenu.menuState
+              ? contributionMenuEntries(folderMenuItems, t('extSlotMenuGroup'), (item) => {
+                  const row = treeRowMenu.menuState?.payload;
+                  treeRowMenu.close();
+                  if (!row) return;
+                  setMobileDrawerOpen(false);
+                  void runContribution(item, { path: row.path, folder: row.folder });
+                })
+              : []
+          }
+          itemTestIdPrefix="mobile-tree-ctx-"
+          testId="mobile-tree-context-menu"
+        />
       </Modal>
 
       <Modal

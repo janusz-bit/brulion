@@ -3497,6 +3497,10 @@ pub struct ExtensionCommandRef {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// The keyboard shortcut the command suggests (`key` of `brulion.command`'s table or of a
+    /// plugin's manifest), as the extension wrote it. None: it suggests none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3591,6 +3595,11 @@ pub struct ExtensionPaletteCommandDto {
     pub extension_title: String,
     pub command_id: String,
     pub label: String,
+    /// The keyboard shortcut the command suggests (`brulion.command(…, { key = "Ctrl+Alt+W" })`),
+    /// as the extension wrote it: the window takes it only while nothing else has it
+    /// (docs/EXTENSIONS.md "Commands"). None: it suggests none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -8842,10 +8851,61 @@ pub struct ExtensionActivateContributionParams {
     pub extension: String,
     pub id: String,
     pub slot: String,
+    /// The page the item was used on: the page of a page's or a tab's menu, the page of the block
+    /// (`blockMenu`, `slash`, `keyboardToolbar`), the page shared from Brulion (`share`). A
+    /// command gets its name as `ctx.page`.
     #[serde(default)]
     pub page_path: Option<String>,
+    /// The 0-based line of the block in `page_path` (`blockMenu`, `slash`, `keyboardToolbar`):
+    /// a command gets that block as `ctx.block`.
     #[serde(default)]
     pub line: Option<i32>,
+    /// What is selected in the editor on screen (`ctx.selection`); the shell keeps at most
+    /// 200 000 characters of it.
+    #[serde(default)]
+    pub selection: Option<String>,
+    /// `folderMenu`: the tree row's path from the notebook's root (`ctx.path`), "" for its root.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// `folderMenu`: the row is a folder (`ctx.folder`); else a page or an attachment.
+    #[serde(default)]
+    pub folder: bool,
+    /// `share`: what is shared (`ctx.shared`).
+    #[serde(default)]
+    pub shared: Option<ExtensionSharedDto>,
+}
+
+/// What a share action of an extension is given (`ctx.shared`, docs/EXTENSIONS.md "Items of the
+/// UI").
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionSharedDto {
+    /// Shared into Brulion: the text as edited in the dialog; a page shared from Brulion: its
+    /// Markdown as stored.
+    #[serde(default)]
+    pub text: String,
+    /// The share's title (a web page's, the first file's name) or the shared page's name.
+    #[serde(default)]
+    pub title: String,
+    /// `true`: another app shared it into Brulion; `false`: a page is shared from Brulion.
+    #[serde(default)]
+    pub incoming: bool,
+    /// The readable text files shared into Brulion.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<ExtensionSharedFileDto>,
+}
+
+/// One readable `.md` / `.txt` file of a share (`ctx.shared.files`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionSharedFileDto {
+    pub name: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

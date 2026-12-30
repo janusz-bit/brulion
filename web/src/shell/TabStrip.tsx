@@ -1,10 +1,16 @@
 import { ChevronLeft, ChevronRight, Columns2, Layers, Pin, PinOff, Rows2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BrulionIcon, Button, Menu, type MenuItemEntry } from '@/components';
+import { BrulionIcon, Button, Menu, type MenuEntry } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { DestinationKind, TabItem } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { useItemContextMenu } from './itemContextMenu';
+import {
+  contributionMenuEntries,
+  ExtensionSlot,
+  useContributionRunner,
+  useSlotItems,
+} from './ShellContributionItems';
 
 /** Room kept beside the active tab for the ‹ › buttons that lie over the list's ends. */
 const SCROLL_BUTTON_CLEARANCE = 28;
@@ -51,6 +57,8 @@ export function TabStrip() {
   const toggleSplitDirection = useAppStore((s) => s.toggleSplitDirection);
 
   const tabMenu = useItemContextMenu<string>();
+  const tabMenuItems = useSlotItems('tabMenu');
+  const { run: runContribution } = useContributionRunner();
   const listRef = useRef<HTMLDivElement | null>(null);
   const [overflow, setOverflow] = useState({ left: false, right: false });
 
@@ -153,7 +161,7 @@ export function TabStrip() {
     }
   }, [menuTabId, tabs, closeTabMenu]);
   const menuTabTitle = menuTab ? labelForTab(menuTab) : '';
-  const menuEntries: MenuItemEntry[] = menuTab
+  const menuEntries: MenuEntry[] = menuTab
     ? [
         {
           id: 'pin',
@@ -172,6 +180,13 @@ export function TabStrip() {
               },
             ]
           : []),
+        // The extensions' items: a command gets the tab's page (`ctx.page`, "" for a tab that
+        // shows no page).
+        ...contributionMenuEntries(tabMenuItems, t('extSlotMenuGroup'), (item) => {
+          void runContribution(item, {
+            pagePath: menuTab.target.destination === 'page' ? (menuTab.target.pageId ?? '') : '',
+          });
+        }),
       ]
     : [];
 
@@ -274,6 +289,7 @@ export function TabStrip() {
       </div>
 
       <div className="shell-tabs__tools">
+        <ExtensionSlot slot="toolbar" />
         {splitPage ? (
           <Button
             variant="icon"

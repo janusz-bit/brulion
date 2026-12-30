@@ -18,7 +18,14 @@ import {
   openExternalPath,
   pickVaultDirectory,
 } from '@/rpc';
+import {
+  ContributionIcon,
+  contributionKey,
+  useContributionRunner,
+  useSlotItems,
+} from '@/shell/ShellContributionItems';
 import { useAppStore } from '@/store/appStore';
+import type { ExtensionContributionDto } from '@/rpc';
 import {
   DEFAULT_PAPER_OPTIONS,
   ExportProtectBox,
@@ -118,6 +125,9 @@ export function ContentExportDialog({
 }: ContentExportDialogProps) {
   const { t } = useI18n();
   const exportSinglePage = useAppStore((s) => s.exportSinglePage);
+  const client = useAppStore((s) => s.client);
+  const shareItems = useSlotItems('share');
+  const { busyKey: shareBusyKey, run: runContribution } = useContributionRunner();
   const platform = useAppStore((s) => s.platform);
   const nativeTauri = isTauriRuntime();
   const desktopNative = isDesktopTauri(platform);
@@ -235,6 +245,22 @@ export function ContentExportDialog({
       window.setTimeout(() => errorBannerRef.current?.focus(), 0);
     } finally {
       setRunning(false);
+    }
+  };
+
+  // An extension's share action takes the page (docs/EXTENSIONS.md "Items of the UI"): its
+  // command gets its Markdown as stored and its name, and the dialog closes, exporting nothing.
+  const takeShare = async (item: ExtensionContributionDto) => {
+    if (!client) return;
+    try {
+      const page = await client.call('page.read', { pageId });
+      await runContribution(item, {
+        pagePath: pageId,
+        shared: { text: page.content, title: page.title, incoming: false },
+      });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -457,6 +483,32 @@ export function ContentExportDialog({
                 </Button>
               ) : null}
             </div>
+          </div>
+        ) : null}
+
+        {shareItems.length > 0 ? (
+          <div
+            className="ext-share-actions"
+            role="group"
+            aria-label={t('extSlotMenuGroup')}
+            data-testid="ext-contrib-share"
+          >
+            {shareItems.map((item) => (
+              <Button
+                key={contributionKey(item)}
+                type="button"
+                variant="secondary"
+                size="sm"
+                icon={<ContributionIcon name={item.icon} size={14} />}
+                disabled={running || shareBusyKey !== null}
+                loading={shareBusyKey === contributionKey(item)}
+                title={t('extSlotItemAria', { title: item.label, name: item.extensionTitle })}
+                data-testid={`ext-contrib-share-${item.id}`}
+                onClick={() => void takeShare(item)}
+              >
+                {item.label}
+              </Button>
+            ))}
           </div>
         ) : null}
 

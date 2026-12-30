@@ -520,6 +520,7 @@ fn palette_command(extension: &str, id: &str, label: &str) -> ExtensionPaletteCo
         extension_title: "Żółw".to_owned(),
         command_id: id.to_owned(),
         label: label.to_owned(),
+        key: None,
     }
 }
 
@@ -669,6 +670,52 @@ fn labels_of_extensions_are_one_clean_short_line() {
     assert_eq!(
         brulion_app_shell::palette_commands("x", "x", &many).len(),
         256
+    );
+}
+
+/// `brulion.command(…, { key = "Ctrl+Alt+W" })`: the palette's list carries the shortcut the
+/// command suggests, so that the window can take it; one that is no chord written plainly is
+/// no suggestion.
+#[test]
+fn a_suggested_shortcut_reaches_the_palettes_list() {
+    let command = |name: &str, key: &str| CommandInfo {
+        extension: "page:X.md".into(),
+        name: name.into(),
+        label: name.into(),
+        needs_block: false,
+        palette: true,
+        key: key.into(),
+        chat: false,
+    };
+    let commands = [
+        command("week", " Ctrl+Alt+W "),
+        command("none", ""),
+        command("spaced", "Ctrl + W"),
+        command("hidden", "Ctrl+\u{202e}W"),
+        command("long", &"A".repeat(65)),
+    ];
+    let shown = brulion_app_shell::palette_commands("page:X.md", "X", &commands);
+    let keys: Vec<(&str, Option<&str>)> = shown
+        .iter()
+        .map(|c| (c.command_id.as_str(), c.key.as_deref()))
+        .collect();
+    assert_eq!(
+        keys,
+        vec![
+            ("week", Some("Ctrl+Alt+W")),
+            ("none", None),
+            ("spaced", None),
+            ("hidden", None),
+            ("long", None),
+        ]
+    );
+    let json = serde_json::to_value(&shown[0]).expect("json");
+    assert_eq!(json["key"], "Ctrl+Alt+W");
+    assert!(
+        serde_json::to_value(&shown[1])
+            .expect("json")
+            .get("key")
+            .is_none()
     );
 }
 

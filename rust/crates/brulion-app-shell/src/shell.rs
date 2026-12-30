@@ -8610,14 +8610,18 @@ impl AppShell {
         };
         let target = item.target.clone().unwrap_or_default();
         Ok(match item.action_kind.as_deref() {
-            Some("command") => ran(self.extensions_run_command(&ExtensionsRunCommandParams {
-                extension_id: item.extension,
-                command_id: if target.is_empty() { item.id } else { target },
-                page: params
-                    .page_path
-                    .as_deref()
-                    .map(|path| brulion_util::paths::page_title(path).to_owned()),
-            })?),
+            Some("command") => {
+                // What the item's place gives its command: the block, the selection, the tree's
+                // row, the share (docs/EXTENSIONS.md "Items of the UI").
+                let context = crate::ext_command::CommandContext::for_item(&item.slot, params);
+                ran(self.run_extension_command(
+                    &item.extension,
+                    if target.is_empty() { &item.id } else { &target },
+                    &context,
+                    self.clock.now_local(),
+                    Vec::new(),
+                )?)
+            }
             Some("app") => ran(self.run_gym_set_item(Vec::new())?),
             Some("view") => crate::protocol::ExtensionActivateContributionResult {
                 open_destination: Some(format!(
@@ -8685,7 +8689,7 @@ impl AppShell {
                     &vault_root,
                     EXTENSION,
                     "",
-                    "",
+                    &crate::ext_command::CommandContext::default(),
                     ctx.now_local,
                     answered,
                     question,
@@ -8800,11 +8804,12 @@ impl AppShell {
         params: &ExtensionsRunCommandParams,
     ) -> Result<ExtensionsRunCommandResult, RpcError> {
         let started = self.clock.now_local();
-        let page = params.page.clone().unwrap_or_default();
+        let context =
+            crate::ext_command::CommandContext::on_page(params.page.as_deref().unwrap_or_default());
         self.run_extension_command(
             &params.extension_id,
             &params.command_id,
-            &page,
+            &context,
             started,
             Vec::new(),
         )
@@ -8875,7 +8880,7 @@ impl AppShell {
             crate::ext_command::Asker::Plugin => self.run_extension_command(
                 &waiting.extension_id,
                 &waiting.command_id,
-                &waiting.page,
+                &waiting.context,
                 waiting.started,
                 answered,
             )?,
@@ -8896,7 +8901,7 @@ impl AppShell {
         &mut self,
         extension_id: &str,
         command_id: &str,
-        page: &str,
+        context: &crate::ext_command::CommandContext,
         started: jiff::civil::DateTime,
         answered: Vec<crate::ext_command::AnsweredQuestion>,
     ) -> Result<ExtensionsRunCommandResult, RpcError> {
@@ -8990,7 +8995,7 @@ impl AppShell {
                 CommandPlugin { plugin, hash },
                 &display_name,
                 command_id,
-                page,
+                context,
                 started,
                 answered,
             );
@@ -9035,7 +9040,7 @@ impl AppShell {
             Ok(plugin) => plugin,
             Err(message) => return refused(message),
         };
-        self.run_wasm_command(plugin, &ext.name, command_id, page, started, answered)
+        self.run_wasm_command(plugin, &ext.name, command_id, context, started, answered)
     }
 
     /// Executes a command of a WASM extension inside `wasmi`, identically on native hosts
@@ -9046,7 +9051,7 @@ impl AppShell {
         command_plugin: CommandPlugin,
         ext_name: &str,
         command_id: &str,
-        page: &str,
+        context: &crate::ext_command::CommandContext,
         started: jiff::civil::DateTime,
         answered: Vec<crate::ext_command::AnsweredQuestion>,
     ) -> Result<ExtensionsRunCommandResult, RpcError> {
@@ -9119,8 +9124,15 @@ impl AppShell {
             return failed(loaded.error);
         }
 
+        // `ctx.block`: the block on that line of the page as the notebook has it now.
+        let block = context
+            .block_at
+            .as_ref()
+            .map(|(path, line)| host.borrow().block_at(path, *line))
+            .unwrap_or_default();
+        let ctx = context.to_ctx(block);
         let res = match crate::ext_command::run_answering(
-            &engine, &plugin.id, command_id, page, &answered,
+            &engine, &plugin.id, command_id, &ctx, &answered,
         ) {
             crate::ext_command::CommandRun::Ended(res) => res,
             crate::ext_command::CommandRun::Changed => {
@@ -9148,7 +9160,7 @@ impl AppShell {
                     &vault_root,
                     &plugin.id,
                     command_id,
-                    page,
+                    context,
                     started,
                     answered,
                     question,
@@ -11964,6 +11976,71 @@ mod tests {
             .handle_rpc("replace.undo", json!({ "token": token }))
             .expect_err("the replace before the last one");
         assert_eq!(gone.code, "not_found");
+    }
+
+    /// A command of an item in a block's menu gets that block (`ctx.block`): the Gym's `tidy`
+    /// rewrites the line the menu was opened on, read with the line the editor's blocks carry;
+    /// the same command from the palette (no block) changes nothing.
+    #[test]
+    fn a_block_items_command_gets_the_block_it_was_used_on() {
+        let fs = MemFs::new();
+        fs.mkdir_p("/v");
+        let before = "# Linie\n\n- [[Przysiad]] 100kg 3x5\n- dalej\n";
+        fs.write_file("/v/Linie.md", before.as_bytes(), None);
+        let mut shell = AppShell::new(
+            Arc::new(fs.clone()),
+            Arc::new(FixedClock::new(
+                date(2026, 12, 22).at(9, 0, 0, 0),
+                1_797_930_000_000,
+            )),
+            ShellConfig {
+                vault_path: Some("/v".to_owned()),
+                time_zone: TimeZone::UTC,
+                ..ShellConfig::default()
+            },
+        );
+        let page: crate::protocol::PageDetail = serde_json::from_value(
+            shell
+                .handle_rpc("page.read", json!({ "pageId": "Linie.md" }))
+                .expect("page.read"),
+        )
+        .expect("a page");
+        let line = page
+            .blocks
+            .iter()
+            .find(|b| b.text.contains("Przysiad"))
+            .and_then(|b| b.line)
+            .expect("the block's line");
+        let text =
+            |fs: &MemFs| String::from_utf8(fs.file("/v/Linie.md").expect("the note")).unwrap();
+
+        // From the palette there is no block: the Gym says to put the caret on a set.
+        let palette = shell
+            .handle_rpc(
+                "extensions.runCommand",
+                json!({ "extensionId": "silownia", "commandId": "tidy", "page": "Linie" }),
+            )
+            .expect("extensions.runCommand");
+        assert_eq!(palette["ok"], true, "{palette}");
+        assert_eq!(text(&fs), before);
+
+        let context = crate::ext_command::CommandContext::for_item(
+            "blockMenu",
+            &crate::protocol::ExtensionActivateContributionParams {
+                extension: "silownia".into(),
+                id: "tidy".into(),
+                slot: "blockMenu".into(),
+                page_path: Some("Linie.md".into()),
+                line: Some(i32::try_from(line).expect("a small line")),
+                ..Default::default()
+            },
+        );
+        let now = shell.clock.now_local();
+        let ran = shell
+            .run_extension_command("silownia", "tidy", &context, now, Vec::new())
+            .expect("tidy");
+        assert!(ran.ok, "{}", ran.message);
+        assert_eq!(text(&fs), "# Linie\n\n- [[Przysiad]] 100 kg 3×5\n- dalej\n");
     }
 
     #[test]

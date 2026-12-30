@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Button, Chip, EmptyState, Kbd } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { CommandEntry } from '@/rpc';
+import { acceptedSuggestedShortcuts, extensionShortcutCommands } from '@/shell/extensionShortcuts';
 import { foldText } from '@/shell/fuzzy';
 import { useAppStore } from '@/store/appStore';
 import { InlineConfirm } from './SettingsM7Primitives';
@@ -38,6 +39,12 @@ function formatCapturedCombo(event: KeyboardEvent<HTMLButtonElement>): string | 
   return parts.join('+');
 }
 
+/**
+ * A row of the list: a command of the app, or one of an extension (`ext.<extension>.<command>`,
+ * as "<extension>: <label>", its default the key it suggests when the window took it).
+ */
+type ShortcutRow = Omit<CommandEntry, 'group'> & { group: CommandEntry['group'] | 'extensions' };
+
 function splitKeyCaps(combo: string): string[] {
   return combo
     .split('+')
@@ -47,8 +54,11 @@ function splitKeyCaps(combo: string): string[] {
 
 export function SettingsShortcutsSection() {
   const { t } = useI18n();
-  const commands = useAppStore((s) => s.commands);
+  const appCommands = useAppStore((s) => s.commands);
   const hotkeys = useAppStore((s) => s.hotkeys);
+  const extensions = useAppStore((s) => s.extensions);
+  const extensionOverlay = useAppStore((s) => s.extensionOverlay);
+  const restrictedMode = useAppStore((s) => s.restrictedMode);
   const settings = useAppStore((s) => s.settings);
   const loadHotkeys = useAppStore((s) => s.loadHotkeys);
   const setHotkey = useAppStore((s) => s.setHotkey);
@@ -86,12 +96,31 @@ export function SettingsShortcutsSection() {
 
   const vimMode = settings?.vimMode ?? false;
 
+  // Every command of the palette is listed, the extensions' ones too, once they have loaded.
+  const commands = useMemo<ShortcutRow[]>(() => {
+    const extensionCommands = extensionShortcutCommands({
+      overlay: extensionOverlay,
+      extensions,
+      restrictedMode,
+    });
+    const suggested = acceptedSuggestedShortcuts({ appCommands, hotkeys, extensionCommands });
+    return [
+      ...appCommands,
+      ...extensionCommands.map((cmd) => ({
+        id: cmd.id,
+        title: cmd.title,
+        group: 'extensions' as const,
+        ...(suggested.has(cmd.id) ? { shortcut: suggested.get(cmd.id) } : {}),
+      })),
+    ];
+  }, [appCommands, hotkeys, extensionOverlay, extensions, restrictedMode]);
+
   const customMap = useMemo(
     () => new Map(hotkeys.map((b) => [b.commandId, b.keys])),
     [hotkeys],
   );
 
-  const effectiveShortcutFor = (cmd: CommandEntry): string => {
+  const effectiveShortcutFor = (cmd: ShortcutRow): string => {
     if (customMap.has(cmd.id)) {
       const custom = customMap.get(cmd.id) ?? '';
       return custom === UNSET_SENTINEL ? '' : custom;
@@ -99,24 +128,25 @@ export function SettingsShortcutsSection() {
     return cmd.shortcut ?? '';
   };
 
-  const isChanged = (cmd: CommandEntry): boolean => customMap.has(cmd.id);
+  const isChanged = (cmd: ShortcutRow): boolean => customMap.has(cmd.id);
 
   const changedCount = useMemo(
     () => commands.filter((c) => customMap.has(c.id)).length,
     [commands, customMap],
   );
 
-  const groupLabels: Record<CommandEntry['group'], string> = {
+  const groupLabels: Record<ShortcutRow['group'], string> = {
     goTo: t('shortcutsCatNavigation'),
     create: t('create'),
     appearance: t('settingsSectionAppearance'),
     actions: t('moreActions'),
     recent: t('recent'),
+    extensions: t('navExtensions'),
   };
 
   const groupedCommands = useMemo(() => {
     const folded = foldText(query.trim());
-    const groups = new Map<CommandEntry['group'], CommandEntry[]>();
+    const groups = new Map<ShortcutRow['group'], ShortcutRow[]>();
     for (const cmd of commands) {
       const eff = effectiveShortcutFor(cmd);
       const groupName = groupLabels[cmd.group] ?? cmd.group;
@@ -132,7 +162,7 @@ export function SettingsShortcutsSection() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [commands, query, customMap, t]);
 
-  const startRecording = (cmd: CommandEntry) => {
+  const startRecording = (cmd: ShortcutRow) => {
     setConflict(null);
     setReservedErr(null);
     setHeldMods([]);
@@ -149,7 +179,7 @@ export function SettingsShortcutsSection() {
     }
   };
 
-  const commitBinding = async (cmd: CommandEntry, nextKeys: string) => {
+  const commitBinding = async (cmd: ShortcutRow, nextKeys: string) => {
     // If matches default, remove override cleanly.
     const defaultKeys = cmd.shortcut ?? '';
     await setHotkey(cmd.id, nextKeys === defaultKeys ? null : nextKeys);
@@ -157,14 +187,14 @@ export function SettingsShortcutsSection() {
     stopRecording(cmd.id);
   };
 
-  const clearBinding = async (cmd: CommandEntry) => {
+  const clearBinding = async (cmd: ShortcutRow) => {
     const defaultKeys = cmd.shortcut ?? '';
     await setHotkey(cmd.id, defaultKeys ? UNSET_SENTINEL : null);
     setPoliteMsg(t('keysClearedAnnounce', { command: cmd.title }));
     stopRecording(cmd.id);
   };
 
-  const handleRecordKeyDown = (event: KeyboardEvent<HTMLButtonElement>, cmd: CommandEntry) => {
+  const handleRecordKeyDown = (event: KeyboardEvent<HTMLButtonElement>, cmd: ShortcutRow) => {
     if (recordingId !== cmd.id) {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();

@@ -319,6 +319,16 @@
 .as-sheet__foot .b-btn--primary {
   flex: 1;
 }
+/* The extensions' share actions of the share dialogs: Save to Brulion and Export page
+   (docs/EXTENSIONS.md "Items of the UI", slot `share`). */
+.ext-share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--brulion-space-2);
+}
+.ext-share-actions .b-btn {
+  min-height: var(--brulion-touch-target-comfortable);
+}
 .as-inbox {
   list-style: none;
   margin: 0;

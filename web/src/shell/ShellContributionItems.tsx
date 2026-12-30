@@ -1,10 +1,19 @@
-import { Dumbbell, Flame, Layers, MoreHorizontal, Puzzle, Sparkles } from 'lucide-react';
-import { useState } from 'react';
-import { BRULION_ICONS, BrulionIcon, Spinner, type BrulionIconName } from '@/components';
+import { MoreHorizontal } from 'lucide-react';
+import { useCallback, useMemo, useState } from 'react';
+import {
+  BRULION_ICONS,
+  BrulionIcon,
+  Button,
+  Menu,
+  Spinner,
+  Tooltip,
+  type BrulionIconName,
+  type MenuEntry,
+} from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { ExtensionContributionDto } from '@/rpc';
+import type { ExtensionContributionDto, ExtensionSummary, TreeFolder } from '@/rpc';
 import { canonicalExtensionId } from '@/shell/destinations';
-import { useAppStore } from '@/store/appStore';
+import { useAppStore, type ContributionContext } from '@/store/appStore';
 
 /**
  * All 11 documented UI contribution slots (`docs/EXTENSIONS.md` + `mobileBar` alias for
@@ -35,24 +44,164 @@ function matchesSlot(itemSlot: string, targetSlot: ContributionSlot): boolean {
   return false;
 }
 
+/**
+ * The app's icon an item asks for (`icon`, one of the app's icons: docs/EXTENSIONS.md "Items of
+ * the UI"); a puzzle piece for a name the app has no icon of, or none.
+ */
+export function contributionIconName(name: string | undefined | null): BrulionIconName {
+  const wanted = (name ?? '').trim();
+  return wanted && Object.prototype.hasOwnProperty.call(BRULION_ICONS, wanted)
+    ? (wanted as BrulionIconName)
+    : 'puzzle';
+}
+
+/** An item's icon, drawn as the app draws its own. */
+export function ContributionIcon({ name, size }: { name: string | undefined; size: number }) {
+  return <BrulionIcon name={contributionIconName(name)} size={size} strokeWidth={1.85} />;
+}
+
 function slotIcon(name: string, size: number) {
-  switch (name) {
-    case 'dumbbell':
-      return <Dumbbell size={size} />;
-    case 'flame':
-      return <Flame size={size} />;
-    case 'layers':
-      return <Layers size={size} />;
-    case 'sparkles':
-      return <Sparkles size={size} />;
-    default:
-      return <Puzzle size={size} />;
-  }
+  return <ContributionIcon name={name} size={size} />;
 }
 
 function railSlotIcon(name: string, size: number) {
-  const safeName: BrulionIconName = name in BRULION_ICONS ? (name as BrulionIconName) : 'puzzle';
-  return <BrulionIcon name={safeName} size={size} strokeWidth={1.85} />;
+  return <ContributionIcon name={name} size={size} />;
+}
+
+/**
+ * How many items a place shows (docs/EXTENSIONS.md "Items of the UI"): of one extension and of
+ * all together. Each extension has at most 16 in a slot and all 64, except where there is less
+ * room: the bottom navigation takes 2 of all extensions, the keyboard's toolbar and the share
+ * dialogs 4 of one extension and 8 in all.
+ */
+export const SLOT_LIMITS: Record<string, { perExtension: number; total: number }> = {
+  bottomNav: { perExtension: 2, total: 2 },
+  keyboardToolbar: { perExtension: 4, total: 8 },
+  mobileBar: { perExtension: 4, total: 8 },
+  share: { perExtension: 4, total: 8 },
+};
+const DEFAULT_SLOT_LIMIT = { perExtension: 16, total: 64 };
+
+/** The top bar's buttons of extensions; the others are in its "More…" menu. */
+const TOOLBAR_BUTTONS = 4;
+
+/**
+ * The items of `slot` to show, in their order (`order`, smaller first; the extensions' own order
+ * after that): none of an extension that is off or excluded here, only the built-ins' in
+ * Restricted mode, and no more than the place takes.
+ */
+export function selectSlotItems(
+  all: readonly ExtensionContributionDto[],
+  slot: ContributionSlot,
+  options: {
+    extensions: readonly ExtensionSummary[];
+    restrictedMode: boolean;
+    excludeExtensions?: readonly string[];
+  },
+): ExtensionContributionDto[] {
+  const disabled = new Set<string>();
+  const builtIn = new Set<string>();
+  for (const ext of options.extensions) {
+    const id = canonicalExtensionId(ext.id);
+    if (ext.builtIn) builtIn.add(id);
+    if (!ext.enabled) disabled.add(id);
+  }
+  const excluded = new Set((options.excludeExtensions ?? []).map(canonicalExtensionId));
+  const limit = SLOT_LIMITS[slot] ?? DEFAULT_SLOT_LIMIT;
+  const perExtension = new Map<string, number>();
+  const out: ExtensionContributionDto[] = [];
+  const sorted = all
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => {
+      if (!matchesSlot(item.slot, slot)) return false;
+      const id = canonicalExtensionId(item.extension);
+      if (disabled.has(id) || excluded.has(id)) return false;
+      return !options.restrictedMode || builtIn.has(id);
+    })
+    .sort((a, b) => (a.item.order ?? 100) - (b.item.order ?? 100) || a.index - b.index);
+  for (const { item } of sorted) {
+    if (out.length >= limit.total) break;
+    const id = canonicalExtensionId(item.extension);
+    const count = perExtension.get(id) ?? 0;
+    if (count >= limit.perExtension) continue;
+    perExtension.set(id, count + 1);
+    out.push(item);
+  }
+  return out;
+}
+
+/** The items of `slot` the app shows now (`selectSlotItems` over the store). */
+export function useSlotItems(
+  slot: ContributionSlot,
+  excludeExtensions?: readonly string[],
+): ExtensionContributionDto[] {
+  const all = useAppStore((s) => s.extensionContributions);
+  const extensions = useAppStore((s) => s.extensions);
+  const restrictedMode = useAppStore((s) => s.restrictedMode);
+  const excludeKey = (excludeExtensions ?? []).join('\n');
+  return useMemo(
+    () =>
+      selectSlotItems(all, slot, {
+        extensions,
+        restrictedMode,
+        excludeExtensions: excludeKey ? excludeKey.split('\n') : [],
+      }),
+    [all, slot, extensions, restrictedMode, excludeKey],
+  );
+}
+
+/** A folder row's path from the notebook's root (`ctx.path`): "" for the root's "Pages". */
+export function treeFolderPath(folder: Pick<TreeFolder, 'id' | 'systemKind'>): string {
+  return folder.systemKind === 'pages' ? '' : folder.id;
+}
+
+/**
+ * What the keyboard's toolbar gives an item: the page and line of the block being edited in
+ * `field` (from the outliner around it) and the text selected in it.
+ */
+export function editedBlockContext(field: HTMLInputElement | HTMLTextAreaElement | null): ContributionContext {
+  if (!field) return {};
+  const page = field.closest<HTMLElement>('[data-outliner-page]')?.dataset.outlinerPage;
+  const rawLine = field.closest<HTMLElement>('[data-block-line]')?.dataset.blockLine;
+  const line = rawLine !== undefined && /^\d+$/.test(rawLine) ? Number(rawLine) : undefined;
+  const start = field.selectionStart ?? 0;
+  const end = field.selectionEnd ?? start;
+  const selection = end > start ? field.value.slice(start, end) : '';
+  return {
+    ...(page ? { pagePath: page } : {}),
+    ...(page && line !== undefined ? { line } : {}),
+    ...(selection ? { selection } : {}),
+  };
+}
+
+/** The key an item is known by in a place (its extension and its id). */
+export function contributionKey(item: Pick<ExtensionContributionDto, 'extension' | 'id'>): string {
+  return `${item.extension}:${item.id}`;
+}
+
+/**
+ * Runs an item with what its place gives it (`ContributionContext`); one run of an item at a
+ * time. Resolves with the Markdown an `insert` item writes, else null.
+ */
+export function useContributionRunner(): {
+  busyKey: string | null;
+  run: (item: ExtensionContributionDto, context?: ContributionContext) => Promise<string | null>;
+} {
+  const activate = useAppStore((s) => s.activateExtensionContribution);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const run = useCallback(
+    async (item: ExtensionContributionDto, context?: ContributionContext) => {
+      const key = contributionKey(item);
+      setBusyKey(key);
+      try {
+        return await activate(item, context);
+      } finally {
+        setBusyKey((current) => (current === key ? null : current));
+      }
+    },
+    [activate],
+  );
+  return { busyKey, run };
 }
 
 export interface ExtensionSlotProps {
@@ -69,6 +218,10 @@ export interface ExtensionSlotProps {
   onRailItemPointerLeave?: (id: string) => void;
   pagePath?: string;
   line?: number;
+  /** What the place gives an item's command beyond `pagePath` and `line` (`ContributionContext`). */
+  context?: ContributionContext;
+  /** Like `context`, read when the item is used (the editor's block and selection of that moment). */
+  getContext?: () => ContributionContext;
   onInsertText?: (text: string) => void;
   onAfterRun?: () => void;
 }
@@ -86,39 +239,16 @@ export function ExtensionSlot({
   onRailItemPointerLeave,
   pagePath,
   line,
+  context,
+  getContext,
   onInsertText,
   onAfterRun,
 }: ExtensionSlotProps) {
   const { t } = useI18n();
-  const allContributions = useAppStore((s) => s.extensionContributions);
-  const extensions = useAppStore((s) => s.extensions);
-  const restrictedMode = useAppStore((s) => s.restrictedMode);
-  const activateExtensionContribution = useAppStore((s) => s.activateExtensionContribution);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const items = useSlotItems(slot, excludeExtensions);
+  const { busyKey, run } = useContributionRunner();
   const [expanded, setExpanded] = useState(false);
-
-  const disabledExtensions = new Set<string>();
-  const builtInIds = new Set<string>();
-  for (const ext of extensions) {
-    const cid = canonicalExtensionId(ext.id);
-    if (ext.builtIn) builtInIds.add(cid);
-    if (!ext.enabled) disabledExtensions.add(cid);
-  }
-
-  const excludedSet = new Set(
-    (excludeExtensions ?? []).map((extId) => canonicalExtensionId(extId)),
-  );
-
-  const items = allContributions
-    .filter((item) => {
-      if (!matchesSlot(item.slot, slot)) return false;
-      const cid = canonicalExtensionId(item.extension);
-      if (disabledExtensions.has(cid)) return false;
-      if (excludedSet.has(cid)) return false;
-      if (restrictedMode && !builtInIds.has(cid)) return false;
-      return true;
-    })
-    .sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
+  const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
 
   if (items.length === 0) return null;
 
@@ -134,50 +264,51 @@ export function ExtensionSlot({
   const hasMore = !expanded && items.length > limit;
 
   const runItem = async (item: ExtensionContributionDto) => {
-    const key = `${item.extension}:${item.id}`;
-    if (busyKey === key) return;
-    setBusyKey(key);
-    try {
-      const inserted = await activateExtensionContribution(item, {
-        ...(pagePath ? { pagePath } : {}),
-        ...(line !== undefined ? { line } : {}),
-      });
-      if (inserted && onInsertText) {
-        onInsertText(inserted);
-      }
-      onAfterRun?.();
-    } finally {
-      setBusyKey(null);
+    if (busyKey === contributionKey(item)) return;
+    const inserted = await run(item, {
+      ...context,
+      ...(pagePath ? { pagePath } : {}),
+      ...(line !== undefined ? { line } : {}),
+      ...getContext?.(),
+    });
+    if (inserted && onInsertText) {
+      onInsertText(inserted);
     }
+    onAfterRun?.();
   };
 
   if (slot === 'mobileBar' || slot === 'keyboardToolbar') {
+    // The keyboard's toolbar: an icon each, the label its name and tooltip; a press keeps the
+    // caret in the block being edited.
     return (
       <>
-        <span className="m9b-contrib-sep" aria-hidden="true" />
+        <span className="mobile-keyboard-bar__sep" aria-hidden="true" />
         <div
-          style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          className="mobile-keyboard-bar__ext"
+          role="group"
+          aria-label={t('extSlotMenuGroup')}
           data-testid={`ext-contrib-${slot}`}
         >
-          {visible.map((item) => {
-            const key = `${item.extension}:${item.id}`;
+          {items.map((item) => {
+            const key = contributionKey(item);
             const isBusy = busyKey === key;
             return (
-              <button
-                key={key}
-                type="button"
-                className="m9b-contrib-pill"
-                aria-busy={isBusy}
-                aria-label={t('extSlotItemAria', {
-                  title: item.label,
-                  name: item.extensionTitle,
-                })}
-                onClick={() => void runItem(item)}
-                data-testid={`ext-contrib-${slot}-${item.id}`}
-              >
-                {isBusy ? <Spinner size={14} /> : slotIcon(item.icon, 15)}
-                <span>{item.label}</span>
-              </button>
+              <Tooltip key={key} label={item.label}>
+                <button
+                  type="button"
+                  className="mobile-keyboard-bar__icon-btn"
+                  aria-busy={isBusy}
+                  aria-label={t('extSlotItemAria', {
+                    title: item.label,
+                    name: item.extensionTitle,
+                  })}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => void runItem(item)}
+                  data-testid={`ext-contrib-${slot}-${item.id}`}
+                >
+                  {isBusy ? <Spinner size={16} /> : slotIcon(item.icon, 18)}
+                </button>
+              </Tooltip>
             );
           })}
         </div>
@@ -185,7 +316,61 @@ export function ExtensionSlot({
     );
   }
 
-  if (slot === 'statusbar' || slot === 'toolbar') {
+  if (slot === 'toolbar') {
+    // Buttons of the top bar: the icon, the label as name and tooltip; what does not fit is in
+    // a menu of its own.
+    const shown = items.slice(0, TOOLBAR_BUTTONS);
+    const rest = items.slice(TOOLBAR_BUTTONS);
+    return (
+      <div className="m9b-contrib-inline m9b-contrib-inline--toolbar" data-testid="ext-contrib-toolbar">
+        {shown.map((item) => {
+          const key = contributionKey(item);
+          const isBusy = busyKey === key;
+          return (
+            <Button
+              key={key}
+              variant="icon"
+              aria-busy={isBusy}
+              title={item.title || item.label}
+              aria-label={t('extSlotItemAria', { title: item.label, name: item.extensionTitle })}
+              onClick={() => void runItem(item)}
+              data-testid={`ext-contrib-toolbar-${item.id}`}
+              icon={isBusy ? <Spinner size={14} /> : slotIcon(item.icon, 15)}
+            />
+          );
+        })}
+        {rest.length > 0 ? (
+          <>
+            <Button
+              variant="icon"
+              aria-label={t('extSlotMore')}
+              title={t('extSlotMore')}
+              aria-haspopup="menu"
+              aria-expanded={moreAnchor !== null}
+              onClick={(event) => setMoreAnchor(event.currentTarget)}
+              data-testid="ext-contrib-toolbar-more"
+              icon={<MoreHorizontal size={15} aria-hidden="true" />}
+            />
+            <Menu
+              open={moreAnchor !== null}
+              onClose={() => setMoreAnchor(null)}
+              anchor={moreAnchor ? { element: moreAnchor } : null}
+              returnFocusTo={moreAnchor}
+              aria-label={t('extSlotMenuGroup')}
+              entries={contributionMenuEntries(rest, t('extSlotMenuGroup'), (item) => {
+                setMoreAnchor(null);
+                void runItem(item);
+              })}
+              itemTestIdPrefix="ext-contrib-toolbar-menu-"
+              testId="ext-contrib-toolbar-menu"
+            />
+          </>
+        ) : null}
+      </div>
+    );
+  }
+
+  if (slot === 'statusbar') {
     return (
       <div
         className={`m9b-contrib-inline m9b-contrib-inline--${slot}`}
@@ -359,6 +544,31 @@ export function ExtensionSlot({
       ) : null}
     </div>
   );
+}
+
+/**
+ * The items of a menu's slot as a group of that menu ("Extensions"), each run with what `run`
+ * gives it; nothing when no extension adds one.
+ */
+export function contributionMenuEntries(
+  items: readonly ExtensionContributionDto[],
+  label: string,
+  run: (item: ExtensionContributionDto) => void,
+): MenuEntry[] {
+  if (items.length === 0) return [];
+  return [
+    {
+      kind: 'group',
+      id: 'ext-items',
+      label,
+      entries: items.map((item) => ({
+        id: `ext-${item.extension}-${item.id}`,
+        label: item.label,
+        icon: <ContributionIcon name={item.icon} size={15} />,
+        run: () => run(item),
+      })),
+    },
+  ];
 }
 
 /** Backwards-compatible alias for existing callers and tests. */

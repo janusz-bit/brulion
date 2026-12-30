@@ -68,6 +68,7 @@ import { useToastSlot } from './toastSlot';
 import { useAppLockActivity } from './useAppLockActivity';
 import { useEncryptedNotesLock } from './useEncryptedNotesLock';
 import { useExtensionReactions } from './useExtensionReactions';
+import { useExtensionShortcuts } from './useExtensionShortcuts';
 import { useNativeAppEvents } from './useNativeAppEvents';
 import { useViewport } from './useViewport';
 import { useWebviewRecoveryNotice } from './useWebviewRecoveryNotice';
@@ -446,6 +447,8 @@ export function AppShell() {
 
   // The desktop app's events: control requests, navigation, `brulion://` links, tray actions.
   useNativeAppEvents(ready, platform);
+  // The keys the extensions' commands suggest, where nothing else has them (docs/EXTENSIONS.md).
+  useExtensionShortcuts();
 
   // Keep native IPC server informed of the active destination & page
   useEffect(() => {

@@ -698,6 +698,7 @@ pub(crate) fn builtin_commands(
                 id: c.name,
                 title: c.label,
                 description: None,
+                key: None,
             })
             .collect()
     })

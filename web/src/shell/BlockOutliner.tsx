@@ -111,6 +111,7 @@ import {
   type AutocompleteOption,
   type SlashSubPicker,
 } from './EditorAutocomplete';
+import { useSlotItems } from './ShellContributionItems';
 import { SlashMenu } from './SlashMenu';
 import { resolvePageByWikilink } from './fuzzy';
 import { findMatchesInText, type FindMatchOptions } from './sourceHighlight';
@@ -927,6 +928,7 @@ export function BlockOutliner({
   const tree = useAppStore((s) => s.tree);
   const tags = useAppStore((s) => s.tags);
   const extensions = useAppStore((s) => s.extensions);
+  const slashItems = useSlotItems('slash');
   const todaySummary = useAppStore((s) => s.todaySummary);
   const calendarToday = useAppStore((s) => s.calendarToday);
   const activeDestination = useAppStore((s) => s.activeDestination);
@@ -4600,8 +4602,10 @@ export function BlockOutliner({
       blockRefs: appendRemoteBlockRefs,
       headings: appendRemoteHeadings,
       userMacros,
+      slashItems,
     });
   }, [
+    slashItems,
     appendActiveTrigger,
     allPages,
     tags,
@@ -4716,6 +4720,20 @@ export function BlockOutliner({
       commitAppendProgrammaticDraft(cleaned, Math.min(before.length, cleaned.length));
       setAppendDismissedTriggerKey(null);
       runSafely(runExtensionCommand(option.extensionId, option.commandId));
+      return;
+    }
+
+    if (option.action === 'contribution' && option.contribution) {
+      // (The new row is no block of the page yet: the item gets the page, no block.)
+      const cleaned = `${before}${after}`.trimEnd();
+      commitAppendProgrammaticDraft(cleaned, Math.min(before.length, cleaned.length));
+      setAppendDismissedTriggerKey(null);
+      runSafely(
+        useAppStore
+          .getState()
+          .activateExtensionContribution(option.contribution, { pagePath: pageId })
+          .then(() => undefined),
+      );
       return;
     }
 
@@ -6063,6 +6081,7 @@ export function BlockOutliner({
     <div
       ref={outlinerRootRef}
       data-focus-scope="outliner"
+      data-outliner-page={pageId}
       className={[
         'block-outliner',
         documentMode ? 'block-outliner--document' : '',
@@ -6605,6 +6624,8 @@ export function BlockOutliner({
         canOutdent={Boolean(activeBlockMenuBlock && activeBlockMenuBlock.indent > 0)}
         onAction={(act) => runSafely(handleBlockMenuAction(act))}
         onClose={() => setBlockMenuState(null)}
+        pagePath={pageId}
+        line={activeBlockMenuBlock?.line}
       />
 
       {/* Spellcheck Suggestions Popover */}

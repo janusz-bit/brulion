@@ -104,6 +104,7 @@ import {
   SelectionToolbar,
   type SelectionFormatAction,
 } from './SelectionToolbar';
+import { useSlotItems } from './ShellContributionItems';
 import { SlashMenu } from './SlashMenu';
 import { findMatchesInText, type FindMatchOptions } from './sourceHighlight';
 import type { BlockStepKeys, Spot } from './outlineSteps';
@@ -1163,6 +1164,7 @@ function BlockItemInner({
   const justPastedRef = useRef(false);
   const inputRuleUndoRef = useRef<Array<{ textBefore: string; textAfter: string; caretBefore: number }>>([]);
   const tagStyles = useAppStore((s) => (s.restrictedMode ? undefined : s.extensionOverlay?.tagStyles));
+  const slashItems = useSlotItems('slash');
 
   // What is typed is never thrown away for a text that arrives from elsewhere.
   //
@@ -1632,8 +1634,10 @@ function BlockItemInner({
       parsedDateIso,
       parsedDateTime,
       userMacros: effectiveUserMacros,
+      slashItems,
     });
   }, [
+    slashItems,
     activeTrigger,
     pages,
     tags,
@@ -1741,6 +1745,24 @@ function BlockItemInner({
         void saveDraft(cleaned);
       }
       void onRunExtensionCommand?.(option.extensionId, option.commandId);
+      return;
+    }
+
+    if (option.action === 'contribution' && option.contribution) {
+      // An extension's `/` entry runs on this block (`ctx.block`), the page saved first so that
+      // the block is read as shown.
+      const item = option.contribution;
+      const cleaned = `${before}${after}`.trimEnd();
+      const nextCaret = Math.min(before.length, cleaned.length);
+      commitProgrammaticDraft(cleaned, nextCaret, nextCaret);
+      setDismissedTriggerKey(null);
+      const saved = cleaned !== block.text ? saveDraft(cleaned) : undefined;
+      void Promise.resolve(saved).then(() =>
+        useAppStore.getState().activateExtensionContribution(item, {
+          ...(activePageId ? { pagePath: activePageId } : {}),
+          ...(block.line !== undefined ? { line: block.line } : {}),
+        }),
+      );
       return;
     }
 
@@ -3134,6 +3156,7 @@ function BlockItemInner({
         .filter(Boolean)
         .join(' ')}
       data-block-id={block.id}
+      data-block-line={block.line}
       data-vis-index={visIndex}
       data-indent={block.indent}
       data-focused={isFocused ? 'true' : 'false'}

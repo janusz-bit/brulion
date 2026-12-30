@@ -88,6 +88,7 @@ import {
   isExtensionRunnable,
   luauExtensionsKey,
 } from '@/shell/destinations';
+import { resolveExtensionPaletteId } from '@/shell/extensionShortcuts';
 import { NON_NOTE_FILE_RE, resolvePageByWikilink, wikiLinkPagePart } from '@/shell/fuzzy';
 import {
   acpSessionCancel,
@@ -191,6 +192,7 @@ import {
   type ExtensionAppOverlayDto,
   type ExtensionContributionDto,
   type ExtensionQuestionDto,
+  type ExtensionSharedDto,
   type AppearanceParams,
   type AppSettingsSnapshot,
   type AppUpdateStatusDto,
@@ -532,6 +534,37 @@ function mapAcpToolsToStreamSteps(
       startedAtMs,
     };
   });
+}
+
+/**
+ * Where an item of the UI was used (docs/EXTENSIONS.md "Items of the UI"): the page and block
+ * line in the editor's places, the selection, the folder tree's row, the share.
+ */
+export interface ContributionContext {
+  pagePath?: string;
+  line?: number;
+  selection?: string;
+  /** `folderMenu`: the row's path from the notebook's root. */
+  path?: string;
+  /** `folderMenu`: the row is a folder. */
+  folder?: boolean;
+  shared?: ExtensionSharedDto;
+}
+
+/** `ctx.page` of an item's command: its page's name, '' for a folder's row, else unknown. */
+export function contributionPageName(
+  slot: string,
+  ctx: ContributionContext | undefined,
+): string | undefined {
+  const title = (path: string) => {
+    const name = path.split('/').pop() ?? '';
+    return /\.(md|markdown)$/i.test(name) ? name.replace(/\.(md|markdown)$/i, '') : '';
+  };
+  if (slot === 'folderMenu' && ctx?.path !== undefined) {
+    return ctx.folder ? '' : title(ctx.path);
+  }
+  if (ctx?.pagePath !== undefined) return ctx.pagePath ? title(ctx.pagePath) : '';
+  return undefined;
 }
 
 export function isLocalSyncProvider(provider: string | undefined | null): boolean {
@@ -1883,7 +1916,7 @@ export interface AppState {
   loadExtensionContributions: () => Promise<ExtensionContributionDto[]>;
   activateExtensionContribution: (
     item: ExtensionContributionDto,
-    ctx?: { pagePath?: string; line?: number },
+    ctx?: ContributionContext,
   ) => Promise<string | null>;
   loadExtensions: () => Promise<void>;
   /** `loadExtensions` for a caller that goes on with the list it has when that fails. */
@@ -1896,7 +1929,12 @@ export interface AppState {
   followLuauExtensions: (options?: { changed?: boolean }) => void;
   toggleExtension: (id: string, enabled: boolean) => Promise<void>;
   bypassViewReplacement: (builtin: string) => void;
-  runExtensionCommand: (extensionId: string, commandId: string) => Promise<void>;
+  /** `options.page`: the page the command is run on (`ctx.page`), else the page on screen. */
+  runExtensionCommand: (
+    extensionId: string,
+    commandId: string,
+    options?: { page?: string },
+  ) => Promise<void>;
   loadProjects: () => Promise<void>;
   loadBackups: () => Promise<void>;
   createBackup: () => Promise<void>;
@@ -8185,6 +8223,32 @@ export const useAppStore = create<AppState>((set, get) => ({
   runCommand: async (commandId, argument) => {
     const { client } = get();
     if (!client) return;
+    // A command or a view of an extension (`ext.<extension>.<command>`, `extview.…`): what the
+    // palette offers now runs it, as a shortcut given to it in Settings does.
+    if (commandId.startsWith('ext.') || commandId.startsWith('extview.')) {
+      const { extensionOverlay, extensions, restrictedMode } = get();
+      const target = resolveExtensionPaletteId(commandId, {
+        overlay: extensionOverlay,
+        extensions,
+        restrictedMode,
+      });
+      if (target?.kind === 'command') {
+        await get().runExtensionCommand(target.extensionId, target.commandId);
+      } else if (target?.kind === 'view') {
+        await get().navigate({
+          destination: 'extension',
+          extensionId: target.extensionId,
+          viewId: target.viewId,
+        });
+      } else {
+        get().pushToast({
+          id: `ext-missing-${Date.now()}`,
+          message: translate(get().language, 'extCommandNotOffered', { id: commandId }),
+          tone: 'warning',
+        });
+      }
+      return;
+    }
     if (commandId === 'toggle-focus') {
       get().toggleFocusMode();
       set({ paletteOpen: false });
@@ -9971,17 +10035,41 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client, pushToast, navigate } = get();
     if (!client) return null;
     try {
-      // The app's VM runs the commands of every extension, the built-in ones too.
-      if (item.actionKind === 'command' && isTauriRuntime()) {
-        await get().runExtensionCommand(item.extension, item.target ?? item.id);
+      // A command of the palette, the app's or another extension's: the window runs it.
+      if (item.actionKind === 'run' && item.target) {
+        await get().runCommand(item.target);
         return null;
       }
+      // The app's VM runs the commands of every extension, the built-in ones too. It is told
+      // the page the item was used on (`ctx.page`); the rest of the item's context reaches the
+      // commands the shell runs (docs/EXTENSIONS.md "Items of the UI").
+      if (item.actionKind === 'command' && isTauriRuntime()) {
+        const page = contributionPageName(item.slot, ctx);
+        await get().runExtensionCommand(
+          item.extension,
+          item.target ?? item.id,
+          page !== undefined ? { page } : undefined,
+        );
+        return null;
+      }
+      // An item with no page of its own runs on the page on screen (`ctx.page`); a place that
+      // shows no page says so with ''.
+      const { activeDestination, activePage } = get();
+      const pagePath =
+        ctx?.pagePath !== undefined
+          ? ctx.pagePath
+          : activeDestination === 'page'
+            ? activePage?.id
+            : undefined;
       const res = await client.call('extensions.activateContribution', {
         extension: item.extension,
         id: item.id,
         slot: item.slot,
-        ...(ctx?.pagePath ? { pagePath: ctx.pagePath } : {}),
+        ...(pagePath ? { pagePath } : {}),
         ...(ctx?.line !== undefined ? { line: ctx.line } : {}),
+        ...(ctx?.selection ? { selection: ctx.selection } : {}),
+        ...(ctx?.path !== undefined ? { path: ctx.path, folder: ctx.folder === true } : {}),
+        ...(ctx?.shared ? { shared: ctx.shared } : {}),
       });
       if (res.question) {
         set({ extensionQuestion: res.question, extensionQuestionNative: null });
@@ -10111,10 +10199,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  runExtensionCommand: async (extensionId, commandId) => {
+  runExtensionCommand: async (extensionId, commandId, options) => {
     const { client, activeDestination, activePage, extensions, extensionOverlay } = get();
-    // `ctx.page`: the page on screen, none in a view that is no page.
-    const page = activeDestination === 'page' ? activePage?.title : undefined;
+    // `ctx.page`: the page it is run on, else the page on screen, none in a view that is no page.
+    const page =
+      options && 'page' in options
+        ? options.page || undefined
+        : activeDestination === 'page'
+          ? activePage?.title
+          : undefined;
     const name =
       extensions.find((ext) => ext.id === extensionId)?.name ??
       extensionOverlay?.commands?.find((cmd) => cmd.extension === extensionId)?.extensionTitle ??

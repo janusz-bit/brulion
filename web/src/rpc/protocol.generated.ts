@@ -1889,9 +1889,29 @@ export interface EncryptionUnlockNoteResult {
 
 export interface ExtensionActivateContributionParams {
   extension: string;
+  /** `folderMenu`: the row is a folder (`ctx.folder`); else a page or an attachment. */
+  folder?: boolean;
   id: string;
+  /**
+   * The 0-based line of the block in `page_path` (`blockMenu`, `slash`, `keyboardToolbar`):
+   * a command gets that block as `ctx.block`.
+   */
   line?: number;
+  /**
+   * The page the item was used on: the page of a page's or a tab's menu, the page of the block
+   * (`blockMenu`, `slash`, `keyboardToolbar`), the page shared from Brulion (`share`). A
+   * command gets its name as `ctx.page`.
+   */
   pagePath?: string;
+  /** `folderMenu`: the tree row's path from the notebook's root (`ctx.path`), "" for its root. */
+  path?: string;
+  /**
+   * What is selected in the editor on screen (`ctx.selection`); the shell keeps at most
+   * 200 000 characters of it.
+   */
+  selection?: string;
+  /** `share`: what is shared (`ctx.shared`). */
+  shared?: ExtensionSharedDto;
   slot: string;
 }
 
@@ -2006,6 +2026,11 @@ export interface ExtensionApproveVersionResult {
 export interface ExtensionCommandRef {
   description?: string;
   id: string;
+  /**
+   * The keyboard shortcut the command suggests (`key` of `brulion.command`'s table or of a
+   * plugin's manifest), as the extension wrote it. None: it suggests none.
+   */
+  key?: string;
   title: string;
 }
 
@@ -2075,6 +2100,12 @@ export interface ExtensionPaletteCommandDto {
   commandId: string;
   extension: string;
   extensionTitle: string;
+  /**
+   * The keyboard shortcut the command suggests (`brulion.command(…, { key = "Ctrl+Alt+W" })`),
+   * as the extension wrote it: the window takes it only while nothing else has it
+   * (docs/EXTENSIONS.md "Commands"). None: it suggests none.
+   */
+  key?: string;
   label: string;
 }
 
@@ -2180,6 +2211,31 @@ export interface ExtensionSettingsResult {
   extensionId: string;
   rows: ExtensionSettingRowDto[];
   title: string;
+}
+
+/**
+ * What a share action of an extension is given (`ctx.shared`, docs/EXTENSIONS.md "Items of the
+ * UI").
+ */
+export interface ExtensionSharedDto {
+  /** The readable text files shared into Brulion. */
+  files?: ExtensionSharedFileDto[];
+  /** `true`: another app shared it into Brulion; `false`: a page is shared from Brulion. */
+  incoming?: boolean;
+  /**
+   * Shared into Brulion: the text as edited in the dialog; a page shared from Brulion: its
+   * Markdown as stored.
+   */
+  text?: string;
+  /** The share's title (a web page's, the first file's name) or the shared page's name. */
+  title?: string;
+}
+
+/** One readable `.md` / `.txt` file of a share (`ctx.shared.files`). */
+export interface ExtensionSharedFileDto {
+  name: string;
+  text?: string;
+  title?: string;
 }
 
 export interface ExtensionSourceResult {

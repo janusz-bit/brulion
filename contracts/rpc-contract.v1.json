@@ -3771,11 +3771,17 @@
         "extension": {
           "type": "string"
         },
+        "folder": {
+          "default": false,
+          "description": "`folderMenu`: the row is a folder (`ctx.folder`); else a page or an attachment.",
+          "type": "boolean"
+        },
         "id": {
           "type": "string"
         },
         "line": {
           "default": null,
+          "description": "The 0-based line of the block in `page_path` (`blockMenu`, `slash`, `keyboardToolbar`):\na command gets that block as `ctx.block`.",
           "format": "int32",
           "type": [
             "integer",
@@ -3784,10 +3790,39 @@
         },
         "pagePath": {
           "default": null,
+          "description": "The page the item was used on: the page of a page's or a tab's menu, the page of the block\n(`blockMenu`, `slash`, `keyboardToolbar`), the page shared from Brulion (`share`). A\ncommand gets its name as `ctx.page`.",
           "type": [
             "string",
             "null"
           ]
+        },
+        "path": {
+          "default": null,
+          "description": "`folderMenu`: the tree row's path from the notebook's root (`ctx.path`), \"\" for its root.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selection": {
+          "default": null,
+          "description": "What is selected in the editor on screen (`ctx.selection`); the shell keeps at most\n200 000 characters of it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shared": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExtensionSharedDto"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`share`: what is shared (`ctx.shared`)."
         },
         "slot": {
           "type": "string"
@@ -3996,6 +4031,54 @@
       },
       "required": [
         "extensionId"
+      ],
+      "type": "object"
+    },
+    "ExtensionSharedDto": {
+      "description": "What a share action of an extension is given (`ctx.shared`, docs/EXTENSIONS.md \"Items of the\nUI\").",
+      "properties": {
+        "files": {
+          "description": "The readable text files shared into Brulion.",
+          "items": {
+            "$ref": "#/$defs/ExtensionSharedFileDto"
+          },
+          "type": "array"
+        },
+        "incoming": {
+          "default": false,
+          "description": "`true`: another app shared it into Brulion; `false`: a page is shared from Brulion.",
+          "type": "boolean"
+        },
+        "text": {
+          "default": "",
+          "description": "Shared into Brulion: the text as edited in the dialog; a page shared from Brulion: its\nMarkdown as stored.",
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "description": "The share's title (a web page's, the first file's name) or the shared page's name.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ExtensionSharedFileDto": {
+      "description": "One readable `.md` / `.txt` file of a share (`ctx.shared.files`).",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "text": {
+          "default": "",
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
       ],
       "type": "object"
     },
@@ -14624,6 +14707,13 @@
         "id": {
           "type": "string"
         },
+        "key": {
+          "description": "The keyboard shortcut the command suggests (`key` of `brulion.command`'s table or of a\nplugin's manifest), as the extension wrote it. None: it suggests none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "title": {
           "type": "string"
         }
@@ -14813,6 +14903,13 @@
         },
         "extensionTitle": {
           "type": "string"
+        },
+        "key": {
+          "description": "The keyboard shortcut the command suggests (`brulion.command(…, { key = \"Ctrl+Alt+W\" })`),\nas the extension wrote it: the window takes it only while nothing else has it\n(docs/EXTENSIONS.md \"Commands\"). None: it suggests none.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "label": {
           "type": "string"
