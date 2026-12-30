@@ -188,7 +188,7 @@ guard changes.
 
 Encrypted notes (`.mdenc`, Meld Encrypt; `encryption.encryptNote`) are the protection of the
 devices, so encrypting a note leaves no plain copy of its text behind on this device
-(`purge_plaintext_traces` in `brulion-app-shell/src/shell.rs`, tested by
+(`purge_plaintext_traces` in `brulion-app-shell/src/shell/page_ops.rs`, tested by
 `tests/encrypt_note_history_purge.rs`):
 
 * **Version history.** Every earlier save of the `.md` note — and the version taken as the file is

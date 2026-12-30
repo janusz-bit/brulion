@@ -1114,7 +1114,7 @@
       "path": "Plugins/Outline.md",
       "folder": "Plugins",
       "status": "implemented",
-      "evidence": "`web/src/shell/Inspector.tsx`, `rust/crates/brulion-app-shell/src/shell.rs`",
+      "evidence": "`web/src/shell/Inspector.tsx`, `rust/crates/brulion-app-shell/src/shell/pages.rs`",
       "notes": "Live heading outline in the Inspector with click-to-jump navigation."
     },
     {
