@@ -108,6 +108,7 @@ test('a notebook with a PIN shows its board and its pictures after the unlock', 
   await app.waitFor({ objectName: 'applock-modal', gone: true });
 
   await openNotebook(app, first);
+  await app.click({ objectName: 'pagetree-tab-bookmarks' });
   await app.waitFor({ text: 'Zakładka pierwszego' });
   await app.control.call('navigate', { route: 'canvas' });
   await app.waitFor({ objectName: 'canvas-board' });

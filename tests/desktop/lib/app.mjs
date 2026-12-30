@@ -533,7 +533,21 @@ export class App {
     const file = path.join(await this.vault(), ...relative.split('/'));
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, text);
-    await this.waitFor({ text: path.posix.basename(relative, '.md'), exact: true }, 20_000);
+    const normalized = relative.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
+    const title = path.posix.basename(normalized, '.md');
+    const isCollapsedSystem = /^(journals|templates)\//i.test(normalized);
+    if (isCollapsedSystem && (await this.exists({ objectName: 'pagetree-tab-recent' }))) {
+      await this.click({ objectName: 'pagetree-tab-recent' });
+      try {
+        await this.waitFor({ text: title, exact: true }, 20_000);
+      } finally {
+        if (await this.exists({ objectName: 'pagetree-tab-files' })) {
+          await this.click({ objectName: 'pagetree-tab-files' });
+        }
+      }
+      return file;
+    }
+    await this.waitFor({ text: title, exact: true }, 20_000);
     return file;
   }
 

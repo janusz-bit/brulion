@@ -1380,10 +1380,6 @@ input[type='radio'] {
   color: var(--brulion-fg-faint);
 }
 
-.shell-tree__filter-input::-webkit-search-cancel-button {
-  display: none;
-}
-
 .shell-tree__filter-clear.b-btn--icon {
   width: 20px;
   height: 20px;

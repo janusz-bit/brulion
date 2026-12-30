@@ -147,6 +147,8 @@ describe('Desktop Files Variant A (Rail + PageTree)', () => {
 
     // Ctrl+B inside an editable input on a non-agent view must not toggle the sidebar.
     const filterInput = screen.getByTestId('pagetree-filter-input');
+    expect(filterInput).toHaveAttribute('type', 'text');
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
     fireEvent.keyDown(filterInput, { key: 'b', ctrlKey: true });
     expect(screen.getByTestId('page-tree')).toBeInTheDocument();
 

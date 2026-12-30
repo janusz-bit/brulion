@@ -943,7 +943,7 @@ export function PageTree() {
           <BrulionIcon name="search" size={13} className="shell-tree__filter-icon" />
           <input
             ref={filterInputRef}
-            type="search"
+            type="text"
             className="shell-tree__filter-input"
             data-testid="pagetree-filter-input"
             aria-label={t('treeFilterAria')}
