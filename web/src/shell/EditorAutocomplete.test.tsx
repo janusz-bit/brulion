@@ -171,6 +171,7 @@ describe('EditorAutocomplete ([[ wikilinks, # tags, / slash commands)', () => {
       'slash-x-embed',
       'slash-youtube-embed',
       'slash-media-embed',
+      'slash-social-embed',
       'slash-embed-note',
       'slash-block-ref',
       'slash-table',

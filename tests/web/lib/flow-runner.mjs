@@ -497,21 +497,6 @@ async function runWorkerPool({
       locale: 'pl-PL',
       colorScheme: 'dark',
     });
-    await context.addInitScript(() => {
-      window.__BRULION_FLOW_LONG_TASKS__ = [];
-      if (typeof PerformanceObserver === 'function') {
-        try {
-          const obs = new PerformanceObserver((list) => {
-            for (const entry of list.getEntries()) {
-              window.__BRULION_FLOW_LONG_TASKS__.push(entry.duration);
-            }
-          });
-          obs.observe({ type: 'longtask', buffered: false });
-        } catch {
-          // Engine without longtask observer support: empty list reported honestly.
-        }
-      }
-    });
 
     const page = await context.newPage();
     let cdp = null;
@@ -535,6 +520,23 @@ async function runWorkerPool({
     try {
       await page.goto(`${baseUrl}/?flowHarness=1`, { waitUntil: 'domcontentloaded' });
       await waitForWasmAppBoot(page);
+      // Install on the top-level frame only: context.addInitScript injects into every child iframe,
+      // causing Chromium to log a console.error when ComponentGallery mounts EmbedFrame with sandbox="".
+      await page.evaluate(() => {
+        window.__BRULION_FLOW_LONG_TASKS__ = [];
+        if (typeof PerformanceObserver === 'function') {
+          try {
+            const obs = new PerformanceObserver((list) => {
+              for (const entry of list.getEntries()) {
+                window.__BRULION_FLOW_LONG_TASKS__.push(entry.duration);
+              }
+            });
+            obs.observe({ type: 'longtask', buffered: false });
+          } catch {
+            // Engine without longtask observer support: empty list reported honestly.
+          }
+        }
+      });
       const harnessActive = await page.evaluate(
         () => window.__BRULION_FLOW_HARNESS__?.isActive?.() === true,
       );

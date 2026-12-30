@@ -718,6 +718,13 @@
             "null"
           ]
         },
+        "autoLoadSocialEmbeds": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "autoLoadXEmbeds": {
           "default": null,
           "type": [
@@ -10761,6 +10768,10 @@
           "default": false,
           "type": "boolean"
         },
+        "autoLoadSocialEmbeds": {
+          "default": false,
+          "type": "boolean"
+        },
         "autoLoadXEmbeds": {
           "default": false,
           "type": "boolean"
@@ -11023,6 +11034,7 @@
         "autoLoadXEmbeds",
         "autoLoadYouTubeEmbeds",
         "autoLoadMediaEmbeds",
+        "autoLoadSocialEmbeds",
         "propertiesExpanded",
         "vimMode",
         "ocrEnabled",
@@ -19439,6 +19451,12 @@
         "pageId": {
           "type": "string"
         },
+        "socialEmbeds": {
+          "items": {
+            "$ref": "#/$defs/RichSocialEmbedBlock"
+          },
+          "type": "array"
+        },
         "tables": {
           "items": {
             "$ref": "#/$defs/RichTableBlock"
@@ -20716,6 +20734,178 @@
         "html",
         "markdownImage",
         "macro"
+      ],
+      "type": "string"
+    },
+    "RichSocialEmbedBlock": {
+      "properties": {
+        "authorHandle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "authorName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "caption": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "community": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dateLabel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "embedUrl": {
+          "type": "string"
+        },
+        "index": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "itemId": {
+          "type": "string"
+        },
+        "lang": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "paragraphs": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/RichSocialEmbedRun"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "provider": {
+          "$ref": "#/$defs/RichSocialEmbedProvider"
+        },
+        "resourceKind": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "sourceKind": {
+          "$ref": "#/$defs/RichSocialEmbedSourceKind"
+        },
+        "startLine": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "index",
+        "startLine",
+        "source",
+        "sourceKind",
+        "provider",
+        "itemId",
+        "resourceKind",
+        "url",
+        "embedUrl"
+      ],
+      "type": "object"
+    },
+    "RichSocialEmbedProvider": {
+      "enum": [
+        "bluesky",
+        "reddit",
+        "codepen",
+        "figma"
+      ],
+      "type": "string"
+    },
+    "RichSocialEmbedRun": {
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "text",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "href": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "link",
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "label",
+            "href"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "break",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "RichSocialEmbedSourceKind": {
+      "enum": [
+        "html",
+        "markdownImage"
       ],
       "type": "string"
     },

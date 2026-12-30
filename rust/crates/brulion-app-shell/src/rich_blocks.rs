@@ -38,11 +38,12 @@ use brulion_index::query::{
 };
 use brulion_index::run_query as run_index_query;
 use brulion_markdown::{
-    BlockKind, LinkKind, MediaEmbedProvider, MediaEmbedSourceKind, ParsedNote, TaskStatus,
-    XEmbedRun, XEmbedSourceKind, YouTubeEmbedSourceKind, block_id_at_end, find_heading,
-    find_inline_expressions, heading_matches, is_media_embed_url, is_x_post_url, is_youtube_url,
-    match_property_line, parse_footnotes, parse_media_embed, parse_note, parse_x_embed,
-    parse_youtube_embed, standalone_block_id,
+    BlockKind, LinkKind, MediaEmbedProvider, MediaEmbedSourceKind, ParsedNote, SocialEmbedProvider,
+    SocialEmbedRun, SocialEmbedSourceKind, TaskStatus, XEmbedRun, XEmbedSourceKind,
+    YouTubeEmbedSourceKind, block_id_at_end, find_heading, find_inline_expressions,
+    heading_matches, is_media_embed_url, is_social_embed_url, is_x_post_url, is_youtube_url,
+    match_property_line, parse_footnotes, parse_media_embed, parse_note, parse_social_embed,
+    parse_x_embed, parse_youtube_embed, standalone_block_id,
 };
 use brulion_notebook::dialect_config;
 use brulion_text::split_lines;
@@ -58,9 +59,10 @@ use crate::protocol::{
     AccentName, PageFootnoteDto, PageRichBlocksResult, RichBaseBlock, RichCalcBlock, RichCalcLine,
     RichCellValue, RichChartBlock, RichDataviewBlock, RichDataviewItem, RichDataviewKind,
     RichDiagramBlock, RichExtensionViewBlock, RichInlineCalc, RichMediaEmbedBlock,
-    RichMediaEmbedProvider, RichMediaEmbedSourceKind, RichTableBlock, RichTableCell,
-    RichTransclusion, RichTransclusionKind, RichXEmbedBlock, RichXEmbedRun, RichXEmbedSourceKind,
-    RichYouTubeEmbedBlock, RichYouTubeEmbedSourceKind, UiLanguage,
+    RichMediaEmbedProvider, RichMediaEmbedSourceKind, RichSocialEmbedBlock,
+    RichSocialEmbedProvider, RichSocialEmbedRun, RichSocialEmbedSourceKind, RichTableBlock,
+    RichTableCell, RichTransclusion, RichTransclusionKind, RichXEmbedBlock, RichXEmbedRun,
+    RichXEmbedSourceKind, RichYouTubeEmbedBlock, RichYouTubeEmbedSourceKind, UiLanguage,
 };
 use crate::theme::compute_css_variables;
 
@@ -143,7 +145,7 @@ pub(crate) fn compute_page_rich_blocks(
     let bases = evaluate_base_blocks(vault, &fenced_blocks, content, &env);
     let extension_views = evaluate_extension_view_blocks(&fenced_blocks);
     let footnotes = extract_page_footnotes(content);
-    let (x_embeds, youtube_embeds, media_embeds) =
+    let (x_embeds, youtube_embeds, media_embeds, social_embeds) =
         evaluate_external_embeds(vault, page_id, content, &ctx.tz);
 
     PageRichBlocksResult {
@@ -161,6 +163,7 @@ pub(crate) fn compute_page_rich_blocks(
         x_embeds,
         youtube_embeds,
         media_embeds,
+        social_embeds,
     }
 }
 
@@ -1857,6 +1860,7 @@ fn resolve_transclusions(
                 if is_x_post_url(&link.target)
                     || is_youtube_url(&link.target)
                     || is_media_embed_url(&link.target)
+                    || is_social_embed_url(&link.target)
                 {
                     continue;
                 }
@@ -1969,12 +1973,14 @@ fn evaluate_external_embeds(
     Vec<RichXEmbedBlock>,
     Vec<RichYouTubeEmbedBlock>,
     Vec<RichMediaEmbedBlock>,
+    Vec<RichSocialEmbedBlock>,
 ) {
     let dialect = dialect_config(vault.config());
     let parsed = parse_note(page_id, content, &dialect, tz);
     let mut x_out = Vec::new();
     let mut yt_out = Vec::new();
     let mut media_out = Vec::new();
+    let mut social_out = Vec::new();
     for block in &parsed.blocks {
         if !matches!(
             block.kind,
@@ -2066,7 +2072,55 @@ fn evaluate_external_embeds(
                 caption: embed.caption,
                 start_seconds: embed.start_seconds,
             });
+            continue;
+        }
+        if let Some(embed) = parse_social_embed(&block.text) {
+            let source_kind = match embed.source_kind {
+                SocialEmbedSourceKind::Html => RichSocialEmbedSourceKind::Html,
+                SocialEmbedSourceKind::MarkdownImage => RichSocialEmbedSourceKind::MarkdownImage,
+            };
+            let provider = match embed.provider {
+                SocialEmbedProvider::Bluesky => RichSocialEmbedProvider::Bluesky,
+                SocialEmbedProvider::Reddit => RichSocialEmbedProvider::Reddit,
+                SocialEmbedProvider::CodePen => RichSocialEmbedProvider::CodePen,
+                SocialEmbedProvider::Figma => RichSocialEmbedProvider::Figma,
+            };
+            let paragraphs = embed
+                .paragraphs
+                .into_iter()
+                .map(|para| {
+                    para.into_iter()
+                        .map(|run| match run {
+                            SocialEmbedRun::Text(text) => RichSocialEmbedRun::Text { text },
+                            SocialEmbedRun::Link { label, href } => {
+                                RichSocialEmbedRun::Link { label, href }
+                            }
+                            SocialEmbedRun::Break => RichSocialEmbedRun::Break,
+                        })
+                        .collect()
+                })
+                .collect();
+            social_out.push(RichSocialEmbedBlock {
+                index: social_out.len(),
+                start_line: block.line,
+                source: block.text.trim().to_owned(),
+                source_kind,
+                provider,
+                item_id: embed.item_id,
+                resource_kind: embed.resource_kind,
+                url: embed.url,
+                embed_url: embed.embed_url,
+                title: embed.title,
+                author_name: embed.author_name,
+                author_handle: embed.author_handle,
+                community: embed.community,
+                date_label: embed.date_label,
+                lang: embed.lang,
+                dir: embed.dir,
+                caption: embed.caption,
+                paragraphs,
+            });
         }
     }
-    (x_out, yt_out, media_out)
+    (x_out, yt_out, media_out, social_out)
 }

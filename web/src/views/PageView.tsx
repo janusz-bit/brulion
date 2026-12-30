@@ -134,7 +134,14 @@ import {
 import { XPostEmbedCard } from '@/shell/XPostEmbedCard';
 import { YouTubeEmbedCard } from '@/shell/YouTubeEmbedCard';
 import { MediaEmbedCard } from '@/shell/MediaEmbedCard';
+import { SocialEmbedCard } from '@/shell/SocialEmbedCard';
 import { isXEmbedBlockquoteOpen, isXWidgetsScriptLine } from '@/shell/xEmbedFallback';
+import {
+  isBlueskyEmbedBlockquoteOpen,
+  isBlueskyEmbedScriptLine,
+  isRedditEmbedBlockquoteOpen,
+  isRedditEmbedScriptLine,
+} from '@/shell/socialEmbedFallback';
 import { renderTaskStateGlyph, type TaskStateValue } from '@/shell/TaskStatusMenu';
 import { MathRenderer } from '@/shell/MathRenderer';
 import {
@@ -756,7 +763,17 @@ export function groupReadingBlocks(blocks: EditorBlock[]): EditorBlock[] {
       continue;
     }
 
-    if (!block.isTask && isXEmbedBlockquoteOpen(trimmed)) {
+    const isCompanionScript = !block.isTask
+      ? isXEmbedBlockquoteOpen(trimmed)
+        ? isXWidgetsScriptLine
+        : isBlueskyEmbedBlockquoteOpen(trimmed)
+          ? isBlueskyEmbedScriptLine
+          : isRedditEmbedBlockquoteOpen(trimmed)
+            ? isRedditEmbedScriptLine
+            : null
+      : null;
+
+    if (isCompanionScript) {
       const parts: string[] = [trimmed];
       let hasClose = trimmed.toLowerCase().includes('</blockquote>');
       let j = i + 1;
@@ -770,7 +787,7 @@ export function groupReadingBlocks(blocks: EditorBlock[]): EditorBlock[] {
         }
       }
       if (hasClose) {
-        if (j < blocks.length && isXWidgetsScriptLine(blocks[j]!.text)) {
+        if (j < blocks.length && isCompanionScript(blocks[j]!.text)) {
           parts.push(blocks[j]!.text.replace(/\r\n?/g, '\n').trim());
           j += 1;
         }
@@ -3290,6 +3307,10 @@ export function PageView({
       case 'mediaEmbed':
         return detected.mediaEmbedBlock
           ? wrap(<MediaEmbedCard embed={detected.mediaEmbedBlock} />)
+          : null;
+      case 'socialEmbed':
+        return detected.socialEmbedBlock
+          ? wrap(<SocialEmbedCard embed={detected.socialEmbedBlock} />)
           : null;
       case 'base':
         // Rendered (editable) by the evaluated section below the text.

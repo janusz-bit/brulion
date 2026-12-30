@@ -338,6 +338,52 @@ describe('SlashMenu categorized sections and inline X / YouTube pickers', () => 
     expect(onCloseSubPicker).toHaveBeenCalledTimes(1);
   });
 
+  it('validates and inserts Bluesky, Reddit, CodePen, and Figma embeds in slash-social-picker', () => {
+    const onInsertEmbedMarkdown = vi.fn();
+    const onCloseSubPicker = vi.fn();
+    renderMenu({
+      subPicker: 'social-embed',
+      onInsertEmbedMarkdown,
+      onCloseSubPicker,
+    });
+
+    expect(screen.getByTestId('slash-social-picker')).toBeInTheDocument();
+
+    const input = screen.getByTestId('slash-social-input');
+    // YouTube belongs in /youtube, not /social.
+    fireEvent.change(input, { target: { value: 'https://youtu.be/dQw4w9WgXcQ' } });
+    expect(screen.getByTestId('slash-social-invalid')).toBeInTheDocument();
+
+    // Figma URL with node-id and Polish caption.
+    fireEvent.change(input, {
+      target: { value: 'https://figma.com/design/LKQ4FJ4bTnCSjedbRpk931/UI?node-id=1-2' },
+    });
+    fireEvent.change(screen.getByTestId('slash-social-caption'), {
+      target: { value: 'Makieta — ąćęłńóśźż' },
+    });
+    const preview = screen.getByTestId('slash-social-preview');
+    expect(preview).toHaveTextContent('Figma');
+    expect(preview).toHaveTextContent('design/LKQ4FJ4bTnCSjedbRpk931');
+    fireEvent.click(screen.getByTestId('slash-social-insert'));
+    expect(onInsertEmbedMarkdown).toHaveBeenLastCalledWith(
+      '![Makieta — ąćęłńóśźż](https://www.figma.com/design/LKQ4FJ4bTnCSjedbRpk931?node-id=1-2)',
+    );
+
+    // Bluesky URL.
+    fireEvent.change(screen.getByTestId('slash-social-caption'), { target: { value: '' } });
+    fireEvent.change(input, {
+      target: { value: 'https://bsky.app/profile/jay.bsky.team/post/3l6oveex3ii2l' },
+    });
+    expect(screen.getByTestId('slash-social-preview')).toHaveTextContent('Bluesky');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onInsertEmbedMarkdown).toHaveBeenLastCalledWith(
+      '![](https://bsky.app/profile/jay.bsky.team/post/3l6oveex3ii2l)',
+    );
+
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(onCloseSubPicker).toHaveBeenCalledTimes(1);
+  });
+
   it('meets the 44px mobile touch-target minimum for slash-menu date shortcut and keyboard hide button', () => {
     const css = readStylesheet('android-mobile.css');
     const doneRule = css.match(/\.mobile-keyboard-bar__done\s*\{([^}]*)\}/);

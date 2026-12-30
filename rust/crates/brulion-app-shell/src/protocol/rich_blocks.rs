@@ -288,6 +288,66 @@ pub struct RichMediaEmbedBlock {
     pub start_seconds: Option<u32>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum RichSocialEmbedProvider {
+    Bluesky,
+    Reddit,
+    CodePen,
+    Figma,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum RichSocialEmbedSourceKind {
+    Html,
+    MarkdownImage,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum RichSocialEmbedRun {
+    Text { text: String },
+    Link { label: String, href: String },
+    Break,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RichSocialEmbedBlock {
+    pub index: usize,
+    pub start_line: usize,
+    pub source: String,
+    pub source_kind: RichSocialEmbedSourceKind,
+    pub provider: RichSocialEmbedProvider,
+    pub item_id: String,
+    pub resource_kind: String,
+    pub url: String,
+    pub embed_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_handle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub community: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paragraphs: Vec<Vec<RichSocialEmbedRun>>,
+}
+
 /// Parsed ```` ```view ```` fenced block referencing an extension view (`<extension>/<view>`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -328,6 +388,8 @@ pub struct PageRichBlocksResult {
     pub youtube_embeds: Vec<RichYouTubeEmbedBlock>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub media_embeds: Vec<RichMediaEmbedBlock>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub social_embeds: Vec<RichSocialEmbedBlock>,
 }
 
 // ---------------------------------------------------------------------------

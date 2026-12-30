@@ -71,13 +71,17 @@ import {
   buildMediaMarkdownSnippet,
   getMediaProviderDisplayName,
 } from './mediaEmbedFallback';
+import {
+  buildSocialMarkdownSnippet,
+  getSocialProviderDisplayName,
+} from './socialEmbedFallback';
 
 export interface SlashMenuProps {
   trigger: AutocompleteTrigger;
   options: AutocompleteOption[];
   selectedIndex: number;
   datePickerOpen: boolean;
-  /** Active inline sub-picker (`date`, `x-embed`, `youtube-embed`, `media-embed`). Takes precedence over `datePickerOpen`. */
+  /** Active inline sub-picker (`date`, `x-embed`, `youtube-embed`, `media-embed`, `social-embed`). Takes precedence over `datePickerOpen`. */
   subPicker?: SlashSubPicker;
   onHighlight: (index: number) => void;
   onSelect: (option: AutocompleteOption) => void;
@@ -140,6 +144,8 @@ function iconForSlashOption(option: AutocompleteOption): ReactNode {
       return <XBrandGlyph size={13} />;
     case 'youtube-embed':
       return <Youtube size={14} />;
+    case 'social-embed':
+      return <Link2 size={14} />;
     case 'image':
       return <ImageIcon size={14} />;
     case 'drawing':
@@ -377,7 +383,8 @@ export function SlashMenu({
     if (
       activeSubPicker !== 'x-embed' &&
       activeSubPicker !== 'youtube-embed' &&
-      activeSubPicker !== 'media-embed'
+      activeSubPicker !== 'media-embed' &&
+      activeSubPicker !== 'social-embed'
     )
       return;
     setEmbedInput('');
@@ -430,6 +437,11 @@ export function SlashMenu({
   const mediaPreview = useMemo(() => {
     if (activeSubPicker !== 'media-embed') return null;
     return buildMediaMarkdownSnippet(embedInput, embedCaption);
+  }, [activeSubPicker, embedInput, embedCaption]);
+
+  const socialPreview = useMemo(() => {
+    if (activeSubPicker !== 'social-embed') return null;
+    return buildSocialMarkdownSnippet(embedInput, embedCaption);
   }, [activeSubPicker, embedInput, embedCaption]);
 
   // ── 1. Natural-language Date Picker ─────────────────────────────────────────
@@ -971,6 +983,135 @@ export function SlashMenu({
             )
           ) : (
             <div className="slash-date-picker__status voice-meta">{t('slashMediaHint')}</div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ── 3d. Social & Developer Embed Picker (Bluesky, Reddit, CodePen, Figma) ──
+  if (activeSubPicker === 'social-embed') {
+    const trimmed = embedInput.trim();
+    const submitSocial = () => {
+      if (!socialPreview) return;
+      insertEmbed(socialPreview.markdown);
+    };
+    const providerLabel = socialPreview
+      ? getSocialProviderDisplayName(socialPreview.parsed.provider)
+      : null;
+
+    return (
+      <div
+        ref={popupRef}
+        className="editor-autocomplete slash-date-picker slash-embed-picker"
+        role="region"
+        aria-label={t('slashSocialPickerTitle')}
+        data-testid="slash-social-picker"
+        data-placement={placement}
+        style={popupStyle}
+      >
+        <div className="slash-date-picker__head">
+          <span className="slash-date-picker__title">
+            <Link2 size={14} aria-hidden="true" />
+            <span>{t('slashSocialPickerTitle')}</span>
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="slash-date-picker__close"
+            aria-label={t('close')}
+            icon={<X size={13} />}
+            onClick={closeActiveSubPicker}
+          />
+        </div>
+
+        <div className="slash-date-picker__body">
+          <textarea
+            ref={embedInputRef}
+            rows={2}
+            className="slash-embed-picker__textarea slash-embed-picker__media-input"
+            data-testid="slash-social-input"
+            aria-label={t('slashSocialInputAria')}
+            placeholder={t('slashSocialPlaceholder')}
+            value={embedInput}
+            onChange={(e) => setEmbedInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                closeActiveSubPicker();
+              } else if (
+                e.key === 'Enter' &&
+                socialPreview &&
+                (e.ctrlKey || e.metaKey || (!e.shiftKey && !embedInput.includes('\n')))
+              ) {
+                e.preventDefault();
+                e.stopPropagation();
+                submitSocial();
+              }
+            }}
+          />
+
+          <input
+            type="text"
+            className="slash-embed-picker__caption slash-embed-picker__media-input"
+            data-testid="slash-social-caption"
+            aria-label={t('slashEmbedCaptionAria')}
+            placeholder={t('slashEmbedCaptionPlaceholder')}
+            value={embedCaption}
+            onChange={(e) => setEmbedCaption(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                closeActiveSubPicker();
+              } else if (e.key === 'Enter' && socialPreview) {
+                e.preventDefault();
+                e.stopPropagation();
+                submitSocial();
+              }
+            }}
+          />
+
+          {trimmed.length > 0 ? (
+            socialPreview ? (
+              <div className="slash-date-picker__result" data-testid="slash-social-preview">
+                <div className="slash-date-picker__preview-meta">
+                  <strong className="voice-meta">
+                    {providerLabel} · {socialPreview.parsed.itemId}
+                  </strong>
+                </div>
+                {socialPreview.caption ? (
+                  <p className="slash-embed-picker__quote">{socialPreview.caption}</p>
+                ) : (
+                  <p className="slash-embed-picker__url voice-meta">
+                    {socialPreview.parsed.canonicalUrl}
+                  </p>
+                )}
+                <div className="slash-date-picker__actions">
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    icon={<Link2 size={13} />}
+                    data-testid="slash-social-insert"
+                    onClick={submitSocial}
+                  >
+                    {t('slashSocialInsert')}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div
+                className="slash-date-picker__status voice-meta"
+                data-testid="slash-social-invalid"
+              >
+                {t('slashSocialInvalid')}
+              </div>
+            )
+          ) : (
+            <div className="slash-date-picker__status voice-meta">{t('slashSocialHint')}</div>
           )}
         </div>
       </div>

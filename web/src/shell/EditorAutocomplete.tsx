@@ -60,7 +60,7 @@ export interface AutocompleteTrigger {
   dateGlyph?: string;
 }
 
-export type SlashSubPicker = 'date' | 'x-embed' | 'youtube-embed' | 'media-embed' | null;
+export type SlashSubPicker = 'date' | 'x-embed' | 'youtube-embed' | 'media-embed' | 'social-embed' | null;
 
 export type SlashActionKind =
   | 'todo'
@@ -76,6 +76,7 @@ export type SlashActionKind =
   | 'x-embed'
   | 'youtube-embed'
   | 'media-embed'
+  | 'social-embed'
   | 'image'
   | 'drawing'
   | 'embed-note'
@@ -948,6 +949,32 @@ export function buildAutocompleteOptions({
         'player',
         'odtwarzacz',
         'embed media',
+      ],
+    },
+    {
+      id: 'slash-social-embed',
+      label: t('slashSocialTitle'),
+      description: t('slashSocialDesc'),
+      badge: 'EMBED',
+      kind: 'slash',
+      action: 'social-embed',
+      group: 'media',
+      groupLabel: grpMedia,
+      keywords: [
+        'bluesky',
+        'bsky',
+        'reddit',
+        'codepen',
+        'figma',
+        'social',
+        'developer',
+        'design',
+        'prototype',
+        'pen',
+        'code',
+        'kod',
+        'makieta',
+        'embed social',
       ],
     },
     {

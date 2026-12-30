@@ -86,13 +86,15 @@ your notes anywhere on its own.
 * **Pictures from the internet in notes**: a picture linked in a note is downloaded only when you
   tap "Show", or automatically if you turn that on. Its server sees your IP address; Brulion
   sends no cookies and no referrer.
-* **Embedded X posts, YouTube videos, and media embeds (Vimeo, Spotify, SoundCloud, Loom)** (off
-  until you turn them on in Settings → Editor): embedded posts, videos, and audio render as offline
-  cards with zero network requests. Loading a card — or turning on automatic loading when a card
-  scrolls into view — contacts `platform.twitter.com` (`dnt=true`), `youtube-nocookie.com`,
-  `player.vimeo.com` (`dnt=1`), `open.spotify.com`, `w.soundcloud.com` (`auto_play=false`), or
-  `loom.com` (never starting playback automatically), and that server sees your IP address. Nothing
-  auto-loads while App Lock is active, inside locked encrypted notes, or in static HTML/PDF exports.
+* **Embedded X posts, YouTube videos, media embeds (Vimeo, Spotify, SoundCloud, Loom), and social/developer embeds (Bluesky, Reddit, CodePen, Figma)** (off
+  until you turn them on in Settings → Editor): embedded posts, videos, audio, and frames render as
+  offline cards with zero network requests. Loading a card — or turning on automatic loading when a
+  card scrolls into view — contacts `platform.twitter.com` (`dnt=true`), `youtube-nocookie.com`,
+  `player.vimeo.com` (`dnt=1`), `open.spotify.com`, `w.soundcloud.com` (`auto_play=false`),
+  `loom.com` (never starting playback automatically), `embed.bsky.app`, `embed.reddit.com`,
+  `codepen.io`, or `embed.figma.com`, and that server sees your IP address. Scripts in pasted HTML
+  snippets never run. Nothing auto-loads while App Lock is active, inside locked encrypted notes,
+  or in static HTML/PDF exports.
 * **Imports** (when you start one): importing from Microsoft To Do or OneNote, Todoist or
   Airtable signs in with your account or token, which is kept only in memory during the import.
 * **Checking for a new version**: not in the app from Google Play. The app from GitHub or F-Droid
@@ -255,15 +257,16 @@ nigdy sam z siebie nie wysyła nigdzie Twoich notatek.
 * **Obrazy z internetu w notatkach**: obraz podlinkowany w notatce jest pobierany dopiero po
   stuknięciu „Pokaż” albo automatycznie, jeśli to włączysz. Jego serwer widzi Twój adres IP;
   Brulion nie wysyła ciasteczek ani adresu strony odsyłającej.
-* **Osadzone wpisy z X, filmy z YouTube oraz media (Vimeo, Spotify, SoundCloud, Loom)** (wyłączone,
-  dopóki nie włączysz ich w Ustawieniach → Edytor): osadzone wpisy, filmy i nagrania pokazują się
-  jako karty offline bez żadnych zapytań sieciowych. Wczytanie karty — albo włączenie
+* **Osadzone wpisy z X, filmy z YouTube, media (Vimeo, Spotify, SoundCloud, Loom) oraz osadzenia społecznościowe i deweloperskie (Bluesky, Reddit, CodePen, Figma)** (wyłączone,
+  dopóki nie włączysz ich w Ustawieniach → Edytor): osadzone wpisy, filmy, nagrania i ramki
+  pokazują się jako karty offline bez żadnych zapytań sieciowych. Wczytanie karty — albo włączenie
   automatycznego wczytywania, gdy karta pojawi się na ekranie — łączy się z `platform.twitter.com`
   (`dnt=true`), `youtube-nocookie.com`, `player.vimeo.com` (`dnt=1`), `open.spotify.com`,
-  `w.soundcloud.com` (`auto_play=false`) albo `loom.com` (odtwarzacze nigdy nie uruchamiają się
-  automatycznie), a ten serwer widzi Twój adres IP. Nic nie wczytuje się automatycznie, gdy aktywna
-  jest blokada aplikacji, w zablokowanych zaszyfrowanych notatkach ani w statycznym eksporcie
-  HTML/PDF.
+  `w.soundcloud.com` (`auto_play=false`), `loom.com` (odtwarzacze nigdy nie uruchamiają się
+  automatycznie), `embed.bsky.app`, `embed.reddit.com`, `codepen.io` albo `embed.figma.com`, a ten
+  serwer widzi Twój adres IP. Skrypty z wklejonego HTML nigdy się nie uruchamiają. Nic nie wczytuje
+  się automatycznie, gdy aktywna jest blokada aplikacji, w zablokowanych zaszyfrowanych notatkach ani
+  w statycznym eksporcie HTML/PDF.
 * **Importy** (gdy je uruchomisz): import z Microsoft To Do lub OneNote, Todoist albo Airtable
   loguje się Twoim kontem albo tokenem, trzymanym tylko w pamięci na czas importu.
 * **Sprawdzanie nowej wersji**: nie w aplikacji z Google Play. Aplikacja z GitHuba lub F-Droid i

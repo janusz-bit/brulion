@@ -11,7 +11,8 @@ use std::sync::Arc;
 
 use brulion_app_shell::{
     AppShell, PageRichBlocksResult, PlatformKind, RichDataviewKind, RichMediaEmbedProvider,
-    RichMediaEmbedSourceKind, RichTransclusionKind, RichXEmbedRun, RichXEmbedSourceKind,
+    RichMediaEmbedSourceKind, RichSocialEmbedProvider, RichSocialEmbedRun,
+    RichSocialEmbedSourceKind, RichTransclusionKind, RichXEmbedRun, RichXEmbedSourceKind,
     RichYouTubeEmbedSourceKind, ShellConfig, UiLanguage,
 };
 use brulion_host::testing::FixedClock;
@@ -994,4 +995,97 @@ fn media_embeds_parsed_for_all_providers_and_excluded_from_transclusions() {
     assert_eq!(sc_api.item_id, "tracks/123456789");
     assert!(sc_api.embed_url.contains("auto_play=false"));
     assert!(!sc_api.embed_url.contains("auto_play=true"));
+}
+
+#[test]
+fn social_embeds_parsed_for_all_providers_and_excluded_from_transclusions() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file(
+        "/vault/SocialEmbeds.md",
+        concat!(
+            "# Społeczności i narzędzia — ąćęłńóśźż\n\n",
+            "<blockquote class=\"bluesky-embed\" data-bluesky-uri=\"at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3l6oveex3ii2l\"><p lang=\"pl\">Cześć z Bluesky — ąćęłńóśźż <a href=\"https://brulion.app\">Brulion</a></p>&mdash; Bluesky (@bsky.app) <a href=\"https://bsky.app/profile/did:plc:z72i7hdynmk6r22z27h6tvur/post/3l6oveex3ii2l\">October 17, 2024</a></blockquote>\n",
+            "<script async src=\"https://embed.bsky.app/static/embed.js\"></script>\n\n",
+            "<blockquote class=\"reddit-embed-bq\"><a href=\"https://www.reddit.com/r/rust/comments/1abc2de/rust_2024_edition/\">Rust 2024</a><br>by <a href=\"https://www.reddit.com/user/janusz\">u/janusz</a> in <a href=\"https://www.reddit.com/r/rust/\">rust</a></blockquote>\n",
+            "<script async src=\"https://embed.reddit.com/widgets.js\"></script>\n\n",
+            "![[https://codepen.io/janusz/pen/AbCdEf12|Animacja CSS — ąćęłńóśźż]]\n\n",
+            "<iframe src=\"https://www.figma.com/embed?embed_host=share&url=https%3A%2F%2Fwww.figma.com%2Fdesign%2FLKQ4FJ4bTnCSjedbRpk931%2FBrulion%3Fnode-id%3D1-2\" title=\"Makieta UI\"></iframe>\n",
+        )
+        .as_bytes(),
+        None,
+    );
+
+    let mut shell = AppShell::new(
+        Arc::new(fs),
+        make_clock(),
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_owned()),
+            ..ShellConfig::default()
+        },
+    );
+
+    let raw = shell
+        .handle_rpc("page.richBlocks", json!({ "pageId": "SocialEmbeds.md" }))
+        .unwrap();
+    let rich: PageRichBlocksResult = serde_json::from_value(raw.clone()).unwrap();
+
+    assert!(
+        rich.transclusions.is_empty(),
+        "Social wiki embeds must not become broken transclusions: {:?}",
+        rich.transclusions
+    );
+    assert!(rich.x_embeds.is_empty());
+    assert!(rich.youtube_embeds.is_empty());
+    assert!(rich.media_embeds.is_empty());
+    assert_eq!(rich.social_embeds.len(), 4);
+
+    // Ensure JSON serializes provider names lowercase (`codepen`, not `codePen`).
+    assert_eq!(raw["socialEmbeds"][2]["provider"], json!("codepen"));
+
+    let bsky = &rich.social_embeds[0];
+    assert_eq!(bsky.index, 0);
+    assert_eq!(bsky.provider, RichSocialEmbedProvider::Bluesky);
+    assert_eq!(bsky.source_kind, RichSocialEmbedSourceKind::Html);
+    assert_eq!(bsky.author_name.as_deref(), Some("Bluesky"));
+    assert_eq!(bsky.author_handle.as_deref(), Some("bsky.app"));
+    assert_eq!(bsky.lang.as_deref(), Some("pl"));
+    assert!(matches!(
+        bsky.paragraphs.first().and_then(|p| p.first()),
+        Some(RichSocialEmbedRun::Text { text }) if text.contains("ąćęłńóśźż")
+    ));
+
+    let reddit = &rich.social_embeds[1];
+    assert_eq!(reddit.index, 1);
+    assert_eq!(reddit.provider, RichSocialEmbedProvider::Reddit);
+    assert_eq!(reddit.source_kind, RichSocialEmbedSourceKind::Html);
+    assert_eq!(reddit.community.as_deref(), Some("r/rust"));
+    assert_eq!(reddit.author_handle.as_deref(), Some("janusz"));
+    assert_eq!(reddit.title.as_deref(), Some("Rust 2024"));
+
+    let codepen = &rich.social_embeds[2];
+    assert_eq!(codepen.index, 2);
+    assert_eq!(codepen.provider, RichSocialEmbedProvider::CodePen);
+    assert_eq!(
+        codepen.source_kind,
+        RichSocialEmbedSourceKind::MarkdownImage
+    );
+    assert_eq!(codepen.caption.as_deref(), Some("Animacja CSS — ąćęłńóśźż"));
+    assert_eq!(
+        codepen.embed_url,
+        "https://codepen.io/janusz/embed/AbCdEf12?default-tab=result"
+    );
+
+    let figma = &rich.social_embeds[3];
+    assert_eq!(figma.index, 3);
+    assert_eq!(figma.provider, RichSocialEmbedProvider::Figma);
+    assert_eq!(figma.source_kind, RichSocialEmbedSourceKind::Html);
+    assert_eq!(figma.resource_kind, "design");
+    assert_eq!(figma.caption.as_deref(), Some("Makieta UI"));
+    assert_eq!(
+        figma.embed_url,
+        "https://embed.figma.com/design/LKQ4FJ4bTnCSjedbRpk931?embed-host=share&node-id=1-2"
+    );
 }

@@ -1,7 +1,9 @@
-import type { IframeHTMLAttributes } from 'react';
+import type { IframeHTMLAttributes, Ref } from 'react';
 
 export interface EmbedFrameProps
   extends Omit<IframeHTMLAttributes<HTMLIFrameElement>, 'title' | 'sandbox' | 'loading' | 'src'> {
+  /** Optional ref to the underlying iframe (e.g. for strict `postMessage` `event.source` checks). */
+  ref?: Ref<HTMLIFrameElement>;
   /** Validated HTTPS embed URL. */
   src: string;
   /** Accessible frame title required by WCAG / jsx-a11y. */
@@ -21,6 +23,7 @@ export interface EmbedFrameProps
  * by default. Callers must still validate `src` against provider-specific origin allowlists.
  */
 export function EmbedFrame({
+  ref,
   src,
   title,
   sandbox,
@@ -31,6 +34,7 @@ export function EmbedFrame({
   return (
     <iframe
       {...rest}
+      ref={ref}
       src={src}
       title={title}
       sandbox={sandbox}

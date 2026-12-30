@@ -29,6 +29,7 @@ import { InteractiveTableBlock } from './InteractiveTableBlock';
 import { XPostEmbedCard } from './XPostEmbedCard';
 import { YouTubeEmbedCard } from './YouTubeEmbedCard';
 import { MediaEmbedCard } from './MediaEmbedCard';
+import { SocialEmbedCard } from './SocialEmbedCard';
 import {
   BaseBlockRenderer,
   type BaseCellChange,
@@ -73,7 +74,8 @@ export function hasRichBlocks(
     (richBlocks.bases ?? []).some((b) => !ex?.has(`base:${b.index}`)) ||
     (richBlocks.xEmbeds ?? []).some((b) => !ex?.has(`xEmbed:${b.index}`)) ||
     (richBlocks.youtubeEmbeds ?? []).some((b) => !ex?.has(`youtubeEmbed:${b.index}`)) ||
-    (richBlocks.mediaEmbeds ?? []).some((b) => !ex?.has(`mediaEmbed:${b.index}`))
+    (richBlocks.mediaEmbeds ?? []).some((b) => !ex?.has(`mediaEmbed:${b.index}`)) ||
+    (richBlocks.socialEmbeds ?? []).some((b) => !ex?.has(`socialEmbed:${b.index}`))
   );
 }
 
@@ -947,6 +949,16 @@ export function RichPageBlocks({
             data-testid={`rich-media-embed-block-${embed.index}`}
           >
             <MediaEmbedCard embed={embed} compact={compact} />
+          </div>
+        ))}
+      {(richBlocks.socialEmbeds ?? [])
+        .filter((embed) => !excludeKeys?.has(`socialEmbed:${embed.index}`))
+        .map((embed) => (
+          <div
+            key={`socialembed-${embed.index}`}
+            data-testid={`rich-social-embed-block-${embed.index}`}
+          >
+            <SocialEmbedCard embed={embed} compact={compact} />
           </div>
         ))}
     </div>

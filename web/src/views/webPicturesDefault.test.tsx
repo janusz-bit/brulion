@@ -82,31 +82,40 @@ describe('embed auto-load settings are off by default', () => {
     useAppStore.setState(initialState, true);
   });
 
-  it('mock backend defaults autoLoadXEmbeds, autoLoadYouTubeEmbeds, and autoLoadMediaEmbeds to false and persists toggles', async () => {
+  it('mock backend defaults autoLoadXEmbeds, autoLoadYouTubeEmbeds, autoLoadMediaEmbeds, and autoLoadSocialEmbeds to false and persists toggles', async () => {
     const defaults = mockAppSettings();
     expect(defaults.autoLoadXEmbeds).toBe(false);
     expect(defaults.autoLoadYouTubeEmbeds).toBe(false);
     expect(defaults.autoLoadMediaEmbeds).toBe(false);
+    expect(defaults.autoLoadSocialEmbeds).toBe(false);
 
     const client = new BrulionClient(createMockTransport());
     const initial = await client.call('settings.get', {});
     expect(initial.autoLoadXEmbeds).toBe(false);
     expect(initial.autoLoadYouTubeEmbeds).toBe(false);
     expect(initial.autoLoadMediaEmbeds).toBe(false);
+    expect(initial.autoLoadSocialEmbeds).toBe(false);
 
     const updated = await client.call('settings.set', {
-      patch: { autoLoadXEmbeds: true, autoLoadYouTubeEmbeds: true, autoLoadMediaEmbeds: true },
+      patch: {
+        autoLoadXEmbeds: true,
+        autoLoadYouTubeEmbeds: true,
+        autoLoadMediaEmbeds: true,
+        autoLoadSocialEmbeds: true,
+      },
     });
     expect(updated.autoLoadXEmbeds).toBe(true);
     expect(updated.autoLoadYouTubeEmbeds).toBe(true);
     expect(updated.autoLoadMediaEmbeds).toBe(true);
+    expect(updated.autoLoadSocialEmbeds).toBe(true);
 
     const cleared = await client.call('settings.set', {
-      patch: { autoLoadXEmbeds: false, autoLoadMediaEmbeds: false },
+      patch: { autoLoadXEmbeds: false, autoLoadMediaEmbeds: false, autoLoadSocialEmbeds: false },
     });
     expect(cleared.autoLoadXEmbeds).toBe(false);
     expect(cleared.autoLoadYouTubeEmbeds).toBe(true);
     expect(cleared.autoLoadMediaEmbeds).toBe(false);
+    expect(cleared.autoLoadSocialEmbeds).toBe(false);
   });
 
   it('Settings › Editor renders all embed auto-load switches off by default and on when enabled', async () => {
@@ -126,6 +135,10 @@ describe('embed auto-load settings are off by default', () => {
       'aria-checked',
       'false',
     );
+    expect(screen.getByTestId('settings-editor-autoLoadSocialEmbeds')).toHaveAttribute(
+      'aria-checked',
+      'false',
+    );
 
     cleanup();
     useAppStore.setState({
@@ -134,6 +147,7 @@ describe('embed auto-load settings are off by default', () => {
         autoLoadXEmbeds: true,
         autoLoadYouTubeEmbeds: true,
         autoLoadMediaEmbeds: true,
+        autoLoadSocialEmbeds: true,
       }),
       language: 'pl',
     });
@@ -149,6 +163,10 @@ describe('embed auto-load settings are off by default', () => {
       'true',
     );
     expect(screen.getByTestId('settings-editor-autoLoadMediaEmbeds')).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(screen.getByTestId('settings-editor-autoLoadSocialEmbeds')).toHaveAttribute(
       'aria-checked',
       'true',
     );
