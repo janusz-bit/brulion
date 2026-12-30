@@ -5,14 +5,21 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use brulion_dates::{
-    Date, Freq, Now, RecurrenceRule, Weekday, add_days, add_months, add_years, days_to,
-    format_recurrence, iso_date, make_date, parse_iso_date, parse_recurrence, parse_weekday_list,
-    polish_plural, sanitize_week_start, start_of_week,
+    Date, Now, Weekday, add_days, days_to, iso_date, parse_iso_date, sanitize_week_start,
 };
-use brulion_extensions::blockedit::{Placement, block_line_text, insert_block_lines, plain_words};
+use brulion_extensions::DataValue;
+use brulion_extensions::blockedit::{
+    Placement, block_line_text, insert_block_lines, plain_words, task_character,
+};
+use brulion_extensions::builtin::builtin_for;
+use brulion_extensions::host::{
+    BlockQuery, Host, HostError, InsertAt, PageQuery, Variant, VariantExt, VariantMap, vtext,
+};
+use brulion_extensions::notebookhost::{DryWrite, NotebookHost, Options as HostOptions};
 use brulion_extensions::pageextension::page_tags;
 use brulion_fsrsfit::{
     Memory, Options as FsrsFitOptions, Weights, default_weights, fit as fsrs_fit, is_log_path,
@@ -27,23 +34,29 @@ use brulion_markdown::value::Value;
 use brulion_markdown::{
     Block, BlockKind, TaskStatus, VaultConfig as DialectConfig, block_id_at_end, find_frontmatter,
     find_math_spans, find_tags, is_encrypted_note_path, journal_date_from_path, mask_inline_code,
-    parse_frontmatter, parse_note, set_task_status,
+    parse_frontmatter, parse_note, set_task_status, status_char, status_from_checkbox,
 };
 use brulion_notebook::{
-    append_block, dialect_config, encrypted_note_of, journal_file_for, new_journal_text,
-    notebook_weights, review_log,
+    append_block, build_index, dialect_config, encrypted_note_of, format_line_ref,
+    journal_file_for, new_journal_text, notebook_weights, review_log,
 };
 use brulion_qt::simplified;
 use brulion_qtjson::{JsonString, Value as QtJsonValue};
 use brulion_text::{Eol, Line, fnv1a64_hex, fold_key, join_lines, split_lines};
 use brulion_util::paths;
 use brulion_vault::config::{FlashcardsConfig, normalize_flashcard_tags};
-use brulion_vault::{ChangeSource, Vault, VaultFs, WriteOutcome};
+use brulion_vault::{ChangeSource, Vault, VaultClock, VaultFs, WriteOutcome};
+use brulion_wasm_plugins::{
+    WasmEngine, WasmLimits, WasmPlugin, WasmiEngine, WasmiModule, builtin_wasm_plugin,
+    compile_module, is_wasm_plugin_folder, is_wasm_plugin_page, new_wasmi_engine,
+};
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use crate::editor_extras::not_written;
+use crate::ext_overlay::builtin_module_hash;
+use crate::extensions_m9b::{ExtensionApproval, verify_extension_approval};
 use crate::protocol::{
     FlashcardDayStats, FlashcardDeckSummary, FlashcardForecastDay, FlashcardItem,
     FlashcardOcclusion, FlashcardOcclusionImage, FlashcardOcclusionMask, FlashcardReviewParams,
@@ -4546,8 +4559,1064 @@ fn normalize_weekdays(days: &[u8]) -> Vec<u8> {
     set.into_iter().collect()
 }
 
-/// Build the `habits.summary` snapshot relative to `today`, merging persisted check-ins from
-/// `.brulion/habits.json` over `VaultFs` with any `habit::` / `nawyk::` definitions in the vault.
+const HABITS_PLUGIN_ID: &str = "nawyki";
+
+/// Instruction budget for `nawyki` `list`/`stats` calls (matching `brulion-cli/src/commands/habits.rs`).
+const HABITS_LIST_FUEL: u64 = 10_000_000_000;
+
+struct HabitsModuleCache {
+    entries: HashMap<(String, String), WasmiModule>,
+}
+
+fn habits_wasmi_engine() -> &'static WasmiEngine {
+    static ENGINE: OnceLock<WasmiEngine> = OnceLock::new();
+    ENGINE.get_or_init(new_wasmi_engine)
+}
+
+fn compile_habits_module(id: &str, hash: &str, bytes: &[u8]) -> Result<WasmiModule, RpcError> {
+    static CACHE: OnceLock<Mutex<HabitsModuleCache>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| {
+        Mutex::new(HabitsModuleCache {
+            entries: HashMap::new(),
+        })
+    });
+    let key = (id.to_string(), hash.to_string());
+    if let Ok(guard) = cache.lock()
+        && let Some(module) = guard.entries.get(&key)
+    {
+        return Ok(module.clone());
+    }
+    let module = compile_module(habits_wasmi_engine(), id, bytes)
+        .map_err(|e| RpcError::internal(format!("Failed to compile habits plugin: {e}")))?;
+    if let Ok(mut guard) = cache.lock() {
+        if guard.entries.len() >= 16 {
+            guard.entries.clear();
+        }
+        guard.entries.insert(key, module.clone());
+    }
+    Ok(module)
+}
+
+fn habits_schedule_cache() -> &'static Mutex<HashMap<(String, String), ParsedHabitSchedule>> {
+    static CACHE: OnceLock<Mutex<HashMap<(String, String), ParsedHabitSchedule>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[derive(Clone)]
+struct ResolvedHabitsPlugin {
+    id: String,
+    title: String,
+    hash: String,
+    permissions: Vec<String>,
+    bytes: Vec<u8>,
+    data: BTreeMap<String, DataValue>,
+    is_override: bool,
+}
+
+fn resolve_builtin_habits_plugin() -> Result<ResolvedHabitsPlugin, RpcError> {
+    let plugin = builtin_wasm_plugin(HABITS_PLUGIN_ID)
+        .ok_or_else(|| RpcError::internal("Built-in habits plugin (nawyki) is unavailable"))?;
+    let hash = builtin_module_hash(HABITS_PLUGIN_ID, &plugin);
+    Ok(ResolvedHabitsPlugin {
+        id: HABITS_PLUGIN_ID.to_string(),
+        title: "Nawyki".to_string(),
+        hash,
+        permissions: plugin.permissions,
+        bytes: plugin.bytes,
+        data: plugin.data,
+        is_override: false,
+    })
+}
+
+/// Resolves the active habits WASM plugin: checks for an approved user WASM plugin note in
+/// `Plugins/` / `Wtyczki/` / `Erweiterungen/` with `overrides: nawyki`, otherwise falls back
+/// to the built-in `nawyki.wasm`. Unapproved or tampered override pages are never executed.
+fn resolve_habits_plugin(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    index: &VaultIndex,
+    language: UiLanguage,
+) -> Result<ResolvedHabitsPlugin, RpcError> {
+    let mut candidates: Vec<String> = Vec::new();
+    for path in index.paths().iter() {
+        let rel = path.as_ref();
+        if !is_wasm_plugin_folder(rel) {
+            continue;
+        }
+        let Some(note) = index.note(rel) else {
+            continue;
+        };
+        let content_arc = index.content(rel);
+        let content = content_arc.as_deref().unwrap_or("");
+        if is_wasm_plugin_page(rel, note, content) {
+            candidates.push(rel.to_string());
+        }
+    }
+    candidates.sort();
+    for rel in candidates {
+        let ExtensionApproval::Approved(approved) =
+            verify_extension_approval(fs, vault_root, &rel, Some(index))
+        else {
+            continue;
+        };
+        let Ok((wp, bytes, hash)) = approved.into_verified_wasm() else {
+            continue;
+        };
+        if builtin_for(&wp.overrides) == HABITS_PLUGIN_ID {
+            let mut title = wp.title;
+            if title.is_empty() {
+                title = paths::page_title(&rel).to_string();
+            }
+            return Ok(ResolvedHabitsPlugin {
+                id: HABITS_PLUGIN_ID.to_string(),
+                title,
+                hash,
+                permissions: wp.permissions,
+                bytes,
+                data: BTreeMap::new(),
+                is_override: true,
+            });
+        }
+    }
+    let mut builtin = resolve_builtin_habits_plugin()?;
+    builtin.title = match language {
+        UiLanguage::Pl => "Nawyki",
+        UiLanguage::En => "Habits",
+        UiLanguage::De => "Gewohnheiten",
+    }
+    .to_string();
+    Ok(builtin)
+}
+
+fn lang_code(language: UiLanguage) -> &'static str {
+    match language {
+        UiLanguage::Pl => "pl",
+        UiLanguage::En => "en",
+        UiLanguage::De => "de",
+    }
+}
+
+/// Minimal clock/language/week-start `Host` for stateless plugin calls (`schedule`, `stats`)
+/// with zero vault I/O or index scanning.
+struct StatelessHabitsHost {
+    today: Date,
+    language: UiLanguage,
+    week_start: i64,
+}
+
+impl Host for StatelessHabitsHost {
+    fn pages(&mut self, _tag: &str) -> Vec<String> {
+        Vec::new()
+    }
+    fn read(&mut self, _page: &str) -> Option<String> {
+        None
+    }
+    fn page(&mut self, _page: &str) -> VariantMap {
+        VariantMap::new()
+    }
+    fn blocks(&mut self, _query: &BlockQuery) -> Vec<Variant> {
+        Vec::new()
+    }
+    fn search(&mut self, _query: &str, _limit: usize) -> Vec<Variant> {
+        Vec::new()
+    }
+    fn query(&mut self, _source: &str, _limit: usize) -> Result<VariantMap, HostError> {
+        Err("not available in stateless habits call".into())
+    }
+    fn write(&mut self, _ext: &str, _page: &str, _content: &str) -> Result<(), HostError> {
+        Err("read-only stateless habits call".into())
+    }
+    fn append_to_journal(&mut self, _ext: &str, _date: &str, _md: &str) -> Result<(), HostError> {
+        Err("read-only stateless habits call".into())
+    }
+    fn replace_block(
+        &mut self,
+        _ext: &str,
+        _reference: &str,
+        _text: &str,
+        _task: Option<&str>,
+    ) -> Result<String, HostError> {
+        Err("read-only stateless habits call".into())
+    }
+    fn today(&mut self) -> String {
+        iso_date(self.today)
+    }
+    fn week_start(&mut self) -> i64 {
+        self.week_start
+    }
+    fn language(&mut self) -> String {
+        lang_code(self.language).to_string()
+    }
+    fn ui_language(&mut self) -> String {
+        lang_code(self.language).to_string()
+    }
+    fn timer(&mut self, _ext: &str, _seconds: i64, _label: &str) {}
+    fn log(&mut self, _ext: &str, _message: &str) {}
+}
+
+struct FixedVaultClock {
+    now_ms: i64,
+    time_zone: TimeZone,
+}
+
+impl VaultClock for FixedVaultClock {
+    fn now_ms(&self) -> i64 {
+        self.now_ms
+    }
+    fn time_zone(&self) -> TimeZone {
+        self.time_zone.clone()
+    }
+}
+
+fn habits_property_text(value: &Value) -> String {
+    match value {
+        Value::StringList(_) | Value::List(_) => value.to_string_list().join(", "),
+        other => other.to_qstring(),
+    }
+}
+
+fn habits_props_map(props: &brulion_markdown::types::Properties) -> Variant {
+    Variant::Map(
+        props
+            .iter()
+            .map(|(k, v)| (k.clone(), vtext(habits_property_text(v))))
+            .collect(),
+    )
+}
+
+fn habits_block_map(
+    path: &str,
+    note: &ParsedNote,
+    lines: &[Line<'_>],
+    block_idx: usize,
+) -> Variant {
+    let block = &note.blocks[block_idx];
+    let line = lines.get(block.line).map(|l| l.text).unwrap_or("");
+    let mut map = VariantMap::new();
+    map.insert("ref".into(), vtext(format_line_ref(path, block.line, line)));
+    map.insert("page".into(), vtext(&note.title));
+    map.insert("path".into(), vtext(path));
+    map.insert("line".into(), Variant::Int(block.line as i64 + 1));
+    map.insert("text".into(), vtext(block_line_text(line)));
+    map.insert("tags".into(), Variant::StringList(block.tags.clone()));
+    map.insert("props".into(), habits_props_map(&block.properties));
+    let plain_source: &str = match &block.task {
+        Some(task) => &task.text,
+        None => &block.text,
+    };
+    map.insert("plain".into(), vtext(plain_words(plain_source)));
+    if let Some(date) = note.journal_date {
+        map.insert("date".into(), vtext(iso_date(date)));
+    }
+    if let Some(task) = &block.task {
+        let status = task_character(line).unwrap_or_else(|| status_char(task.status).to_string());
+        map.insert("task".into(), vtext(status));
+    }
+    map.insert("children".into(), Variant::List(Vec::new()));
+    Variant::Map(map)
+}
+
+/// Fast in-memory `Host` snapshot built directly from `&VaultIndex` containing only
+/// habit-defining notes, `#nawyk`/`#habit` journal check blocks, and (for `set`) the target
+/// day's note(s) and journal template — avoiding re-reading or re-parsing a 10k-note vault.
+struct HabitsPluginHost {
+    today: Date,
+    now_local: DateTime,
+    tz: TimeZone,
+    language: UiLanguage,
+    week_start: i64,
+    dialect: DialectConfig,
+    journals_folder: String,
+    journal_file_format: String,
+    journal_template: String,
+    new_journal_content: Option<(Date, String, String)>,
+    pages_with_def: Vec<String>,
+    page_meta: HashMap<String, VariantMap>,
+    page_texts: HashMap<String, String>,
+    def_blocks: Vec<Variant>,
+    check_blocks: Vec<(Date, String, Variant)>,
+    encrypted_target_day: Option<Date>,
+    dry_writes: Vec<DryWrite>,
+    dry_write_idx: HashMap<String, usize>,
+}
+
+impl HabitsPluginHost {
+    #[allow(clippy::too_many_arguments)]
+    fn from_index(
+        vault: &mut Vault,
+        index: &VaultIndex,
+        now_local: DateTime,
+        tz: &TimeZone,
+        language: UiLanguage,
+        target_day: Option<Date>,
+    ) -> Self {
+        let cfg = vault.config().clone();
+        let dialect = dialect_config(&cfg);
+        let week_start =
+            sanitize_week_start(i64::from(cfg.week_starts_on)).to_monday_one_offset() as i64;
+        let mut pages_with_def = Vec::new();
+        let mut page_meta = HashMap::new();
+        let mut page_texts = HashMap::new();
+        let mut def_blocks = Vec::new();
+        let mut check_blocks = Vec::new();
+
+        index.for_each_note(|path, note| {
+            let has_page_def =
+                note.properties.contains_key("habit") || note.properties.contains_key("nawyk");
+            let is_journal = note.journal_date.is_some();
+            let wants_blocks = has_page_def
+                || note.blocks.iter().any(|b| {
+                    (b.kind != BlockKind::Frontmatter
+                        && (b.properties.contains_key("habit")
+                            || b.properties.contains_key("nawyk")))
+                        || (is_journal && b.tags.iter().any(|t| is_check_tag(t)))
+                });
+            if !has_page_def && !wants_blocks {
+                return;
+            }
+            let content = index.content(path).unwrap_or_else(|| "".into());
+            let lines = split_lines(&content);
+            if has_page_def {
+                pages_with_def.push(path.to_string());
+                let mut map = VariantMap::new();
+                map.insert("name".into(), vtext(&note.title));
+                map.insert("path".into(), vtext(path));
+                map.insert("tags".into(), Variant::StringList(page_tags(note)));
+                map.insert("props".into(), habits_props_map(&note.properties));
+                if let Some(date) = note.journal_date {
+                    map.insert("date".into(), vtext(iso_date(date)));
+                }
+                page_meta.insert(path.to_string(), map);
+                page_texts.insert(path.to_string(), content.to_string());
+            }
+            for (i, block) in note.blocks.iter().enumerate() {
+                if block.kind != BlockKind::Frontmatter
+                    && (block.properties.contains_key("habit")
+                        || block.properties.contains_key("nawyk"))
+                {
+                    def_blocks.push(habits_block_map(path, note, &lines, i));
+                }
+                if let Some(day) = note.journal_date
+                    && block.tags.iter().any(|t| is_check_tag(t))
+                {
+                    check_blocks.push((
+                        day,
+                        path.to_string(),
+                        habits_block_map(path, note, &lines, i),
+                    ));
+                }
+            }
+        });
+        pages_with_def.sort();
+        check_blocks.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+
+        let mut encrypted_target_day = None;
+        let mut new_journal_content = None;
+        if let Some(day) = target_day {
+            if encrypted_note_of(vault, day).is_some() {
+                encrypted_target_day = Some(day);
+            } else {
+                let paths = journal_paths_for_date(vault, day);
+                for path in paths {
+                    if let Some(text) = vault.read_text(&path) {
+                        let title = index
+                            .note(&path)
+                            .map(|n| n.title.clone())
+                            .unwrap_or_else(|| paths::page_title(&path).to_string());
+                        let mut map = VariantMap::new();
+                        map.insert("name".into(), vtext(&title));
+                        map.insert("path".into(), vtext(&path));
+                        map.insert("date".into(), vtext(iso_date(day)));
+                        page_meta.entry(path.clone()).or_insert(map);
+                        page_texts.insert(path, text);
+                    }
+                }
+                let day_file = journal_file_for(vault, day);
+                let rendered = new_journal_text(
+                    vault,
+                    day,
+                    &Now::new(now_local, tz.clone()),
+                    language.to_dates_locale(),
+                );
+                new_journal_content = Some((day, day_file, rendered));
+            }
+            if !cfg.journal_template.trim().is_empty()
+                && let Some(tpl) = vault.read_text(cfg.journal_template.trim())
+            {
+                page_texts.insert(cfg.journal_template.trim().to_string(), tpl);
+            }
+        }
+
+        Self {
+            today: now_local.date(),
+            now_local,
+            tz: tz.clone(),
+            language,
+            week_start,
+            dialect,
+            journals_folder: cfg.journals_folder,
+            journal_file_format: cfg.journal_file_format,
+            journal_template: cfg.journal_template,
+            new_journal_content,
+            pages_with_def,
+            page_meta,
+            page_texts,
+            def_blocks,
+            check_blocks,
+            encrypted_target_day,
+            dry_writes: Vec::new(),
+            dry_write_idx: HashMap::new(),
+        }
+    }
+
+    fn current_text(&self, path: &str) -> Option<&str> {
+        if let Some(&idx) = self.dry_write_idx.get(path) {
+            return Some(&self.dry_writes[idx].after);
+        }
+        self.page_texts.get(path).map(String::as_str)
+    }
+
+    fn record_write(&mut self, path: &str, existed: bool, before: String, after: String) {
+        if let Some(&idx) = self.dry_write_idx.get(path) {
+            self.dry_writes[idx].after = after;
+        } else {
+            let idx = self.dry_writes.len();
+            self.dry_writes.push(DryWrite {
+                path: path.to_string(),
+                before,
+                after,
+                existed,
+            });
+            self.dry_write_idx.insert(path.to_string(), idx);
+        }
+    }
+
+    fn resolve_ref(&self, reference: &str) -> Result<(String, String, usize), HostError> {
+        let (path, rest) = reference
+            .split_once("#L")
+            .ok_or_else(|| format!("stale: {reference}"))?;
+        let line_str = rest.split('@').next().unwrap_or(rest);
+        let line_1based: usize = line_str
+            .parse()
+            .map_err(|_| format!("stale: {reference}"))?;
+        let line = line_1based
+            .checked_sub(1)
+            .ok_or_else(|| format!("stale: {reference}"))?;
+        let content = self
+            .current_text(path)
+            .ok_or_else(|| format!("stale: {reference}"))?
+            .to_string();
+        Ok((path.to_string(), content, line))
+    }
+
+    fn block_of_line(&self, path: &str, content: &str, line: usize) -> Option<(usize, usize)> {
+        let note = parse_note(path, content, &self.dialect, &self.tz);
+        note.blocks
+            .iter()
+            .find(|b| b.line == line)
+            .map(|b| (b.line, b.end_line))
+    }
+}
+
+impl Host for HabitsPluginHost {
+    fn pages(&mut self, _tag: &str) -> Vec<String> {
+        self.pages_with_def.clone()
+    }
+
+    fn find_pages(&mut self, query: &PageQuery) -> Vec<String> {
+        let wants_def = query
+            .props
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case("habit") || p.eq_ignore_ascii_case("nawyk"));
+        if wants_def {
+            self.pages_with_def.clone()
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn read(&mut self, page: &str) -> Option<String> {
+        self.current_text(page).map(str::to_string)
+    }
+
+    fn page(&mut self, page: &str) -> VariantMap {
+        if let Some(meta) = self.page_meta.get(page) {
+            return meta.clone();
+        }
+        let key = fold_key(page);
+        self.page_meta
+            .values()
+            .find(|meta| {
+                meta.get("name")
+                    .is_some_and(|v| fold_key(&v.to_qstring()) == key)
+            })
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn blocks(&mut self, query: &BlockQuery) -> Vec<Variant> {
+        let tag = query.tag.trim().to_ascii_lowercase();
+        let wants_def = query
+            .props
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case("habit") || p.eq_ignore_ascii_case("nawyk"));
+        if wants_def && tag.is_empty() {
+            return self.def_blocks.clone();
+        }
+        if !tag.is_empty() {
+            let from = (!query.from.is_empty())
+                .then(|| parse_iso_date(&query.from))
+                .flatten();
+            let to = (!query.to.is_empty())
+                .then(|| parse_iso_date(&query.to))
+                .flatten();
+            return self
+                .check_blocks
+                .iter()
+                .filter(|(day, _, v)| {
+                    if from.is_some_and(|f| *day < f) || to.is_some_and(|t| *day > t) {
+                        return false;
+                    }
+                    v.get("tags")
+                        .to_string_list()
+                        .iter()
+                        .any(|t| t.eq_ignore_ascii_case(&tag))
+                })
+                .map(|(_, _, v)| v.clone())
+                .collect();
+        }
+        Vec::new()
+    }
+
+    fn search(&mut self, _query: &str, _limit: usize) -> Vec<Variant> {
+        Vec::new()
+    }
+
+    fn query(&mut self, source: &str, limit: usize) -> Result<VariantMap, HostError> {
+        let tokens: Vec<&str> = source.split_whitespace().collect();
+        let wants_pages = tokens.iter().any(|t| t.eq_ignore_ascii_case("type:pages"));
+        let date_filter = tokens
+            .iter()
+            .find_map(|t| t.strip_prefix("date:"))
+            .and_then(parse_iso_date);
+        if wants_pages
+            && let Some(day) = date_filter
+            && tokens.len() == 2
+        {
+            let day_iso = iso_date(day);
+            let mut items = Vec::new();
+            for (path, meta) in &self.page_meta {
+                if journal_date_from_path(path, &self.dialect) == Some(day)
+                    || meta.get("date").is_some_and(|v| v.to_qstring() == day_iso)
+                {
+                    let mut item = VariantMap::new();
+                    let name = meta
+                        .get("name")
+                        .map(Variant::to_qstring)
+                        .unwrap_or_else(|| paths::page_title(path).to_string());
+                    item.insert("page".into(), vtext(name));
+                    item.insert("path".into(), vtext(path));
+                    items.push(Variant::Map(item));
+                    if limit > 0 && items.len() >= limit {
+                        break;
+                    }
+                }
+            }
+            let mut out = VariantMap::new();
+            out.insert("items".into(), Variant::List(items));
+            return Ok(out);
+        }
+        Err("not available here".into())
+    }
+
+    fn write(&mut self, _ext: &str, _page: &str, _content: &str) -> Result<(), HostError> {
+        Err("not available here".into())
+    }
+
+    fn append_to_journal(
+        &mut self,
+        _ext: &str,
+        date: &str,
+        markdown: &str,
+    ) -> Result<(), HostError> {
+        let day = parse_iso_date(date).ok_or_else(|| format!("bad date: {date}"))?;
+        if self.encrypted_target_day == Some(day) {
+            return Err(format!(
+                "the daily note of {date} is encrypted: nothing was written"
+            ));
+        }
+        let existing_path = self
+            .dry_writes
+            .iter()
+            .find(|w| journal_date_from_path(&w.path, &self.dialect) == Some(day))
+            .map(|w| w.path.clone())
+            .or_else(|| {
+                self.page_texts
+                    .keys()
+                    .find(|p| journal_date_from_path(p, &self.dialect) == Some(day))
+                    .cloned()
+            });
+        let (path, existed, before) = if let Some(path) = existing_path {
+            let text = self.current_text(&path).unwrap_or_default().to_string();
+            let existed = !self
+                .dry_write_idx
+                .get(&path)
+                .is_some_and(|&i| !self.dry_writes[i].existed);
+            (path, existed, text)
+        } else if let Some((target_day, day_file, rendered)) = self.new_journal_content.clone()
+            && target_day == day
+        {
+            (day_file, false, rendered)
+        } else {
+            return Err(format!("cannot open the daily note of {date}"));
+        };
+        let after = if markdown.is_empty() {
+            before.clone()
+        } else {
+            append_block(&before, markdown)
+        };
+        let orig_before = if existed {
+            self.page_texts.get(&path).cloned().unwrap_or_default()
+        } else {
+            String::new()
+        };
+        self.record_write(&path, existed, orig_before, after);
+        Ok(())
+    }
+
+    fn replace_block(
+        &mut self,
+        _ext: &str,
+        _reference: &str,
+        _text: &str,
+        _task: Option<&str>,
+    ) -> Result<String, HostError> {
+        Err("not available here".into())
+    }
+
+    fn insert_block(
+        &mut self,
+        _ext: &str,
+        reference: &str,
+        markdown: &str,
+        at: InsertAt,
+    ) -> Result<String, HostError> {
+        let (path, content, line) = self.resolve_ref(reference)?;
+        let (start_line, end_line) = self
+            .block_of_line(&path, &content, line)
+            .ok_or_else(|| format!("stale: {reference}"))?;
+        let placement = match at {
+            InsertAt::Before => Placement::Before,
+            InsertAt::After => Placement::After,
+            InsertAt::Child => Placement::Child,
+        };
+        let (edited, first) =
+            insert_block_lines(&content, start_line, end_line, markdown, placement, "")
+                .ok_or_else(|| "nothing to insert".to_string())?;
+        let existed = !self
+            .dry_write_idx
+            .get(&path)
+            .is_some_and(|&i| !self.dry_writes[i].existed);
+        let orig_before = if existed {
+            self.page_texts.get(&path).cloned().unwrap_or_default()
+        } else {
+            String::new()
+        };
+        self.record_write(&path, existed, orig_before, edited.clone());
+        let line_text = split_lines(&edited)
+            .get(first)
+            .map(|l| l.text.to_string())
+            .unwrap_or_default();
+        Ok(format_line_ref(&path, first, &line_text))
+    }
+
+    fn set_task(&mut self, _ext: &str, reference: &str, status: &str) -> Result<String, HostError> {
+        let (path, content, line) = self.resolve_ref(reference)?;
+        let wanted = status_from_checkbox(status.chars().next().unwrap_or(' '));
+        let line_text = split_lines(&content)
+            .get(line)
+            .map(|l| l.text.to_string())
+            .unwrap_or_default();
+        let current = task_character(&line_text);
+        let differs = match current {
+            None => true,
+            Some(c) => status_from_checkbox(c.chars().next().unwrap_or(' ')) != wanted,
+        };
+        let edited = if differs {
+            // Update repeating habit checks in place (matching `docs/SYNTAX.md`).
+            set_habit_check_status(&content, line, wanted, self.today)
+        } else {
+            content.clone()
+        };
+        if edited != content {
+            let existed = !self
+                .dry_write_idx
+                .get(&path)
+                .is_some_and(|&i| !self.dry_writes[i].existed);
+            let orig_before = if existed {
+                self.page_texts.get(&path).cloned().unwrap_or_default()
+            } else {
+                String::new()
+            };
+            self.record_write(&path, existed, orig_before, edited.clone());
+        }
+        let after_line = split_lines(&edited)
+            .get(line)
+            .map(|l| l.text.to_string())
+            .unwrap_or_default();
+        Ok(format_line_ref(&path, line, &after_line))
+    }
+
+    fn today(&mut self) -> String {
+        iso_date(self.today)
+    }
+
+    fn now(&mut self) -> String {
+        format!(
+            "{} {:02}:{:02}",
+            iso_date(self.now_local.date()),
+            self.now_local.hour(),
+            self.now_local.minute()
+        )
+    }
+
+    fn week_start(&mut self) -> i64 {
+        self.week_start
+    }
+
+    fn language(&mut self) -> String {
+        lang_code(self.language).to_string()
+    }
+
+    fn ui_language(&mut self) -> String {
+        lang_code(self.language).to_string()
+    }
+
+    fn timer(&mut self, _ext: &str, _seconds: i64, _label: &str) {}
+    fn log(&mut self, _ext: &str, _message: &str) {}
+
+    fn app(
+        &mut self,
+        _ext: &str,
+        operation: &str,
+        args: &VariantMap,
+    ) -> Result<Variant, HostError> {
+        if operation == "get" {
+            let key = args.get("key").map(Variant::to_qstring).unwrap_or_default();
+            return match key.as_str() {
+                "journalsFolder" => Ok(vtext(&self.journals_folder)),
+                "journalFileFormat" => Ok(vtext(&self.journal_file_format)),
+                "journalTemplate" => Ok(vtext(&self.journal_template)),
+                _ => Ok(Variant::Null),
+            };
+        }
+        Ok(Variant::Null)
+    }
+}
+
+fn run_habits_plugin_stateless(
+    plugin: &ResolvedHabitsPlugin,
+    command: &str,
+    args: VariantMap,
+    today: Date,
+    language: UiLanguage,
+    week_start: Weekday,
+) -> Result<VariantMap, RpcError> {
+    let module = compile_habits_module(&plugin.id, &plugin.hash, &plugin.bytes)?;
+    let host = Rc::new(RefCell::new(StatelessHabitsHost {
+        today,
+        language,
+        week_start: week_start.to_monday_one_offset() as i64,
+    }));
+    let engine = WasmEngine::new();
+    let limits = WasmLimits {
+        fuel: HABITS_LIST_FUEL,
+        ..WasmLimits::default()
+    };
+    engine
+        .start_with_engine(
+            habits_wasmi_engine().clone(),
+            host as Rc<RefCell<dyn Host>>,
+            limits,
+        )
+        .map_err(|e| RpcError::internal(format!("Habits WASM engine failed to start: {e}")))?;
+    let mut wp = WasmPlugin::new(&plugin.id, Vec::new()).permissions(plugin.permissions.clone());
+    wp.name = plugin.title.clone();
+    wp.data = plugin.data.clone();
+    let loaded = engine.load_compiled(&wp, module);
+    if !loaded.ok() {
+        return Err(RpcError::internal(format!(
+            "Habits plugin failed to load: {}",
+            loaded.error
+        )));
+    }
+    let mut ctx = VariantMap::new();
+    ctx.insert("page".into(), vtext(""));
+    ctx.insert("selection".into(), vtext(""));
+    ctx.insert("args".into(), Variant::Map(args));
+    let res = engine.run_command(&plugin.id, command, &ctx);
+    if !res.ok() {
+        return Err(RpcError::internal(format!(
+            "Habits plugin command `{command}` failed: {}",
+            res.error
+        )));
+    }
+    Ok(res.value.to_map())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_habits_plugin_indexed(
+    plugin: &ResolvedHabitsPlugin,
+    vault: &mut Vault,
+    index: &VaultIndex,
+    command: &str,
+    args: VariantMap,
+    target_day: Option<Date>,
+    now_local: DateTime,
+    tz: &TimeZone,
+    language: UiLanguage,
+) -> Result<(VariantMap, Vec<DryWrite>), RpcError> {
+    let module = compile_habits_module(&plugin.id, &plugin.hash, &plugin.bytes)?;
+    let limits = WasmLimits {
+        fuel: HABITS_LIST_FUEL,
+        ..WasmLimits::default()
+    };
+    let mut wp = WasmPlugin::new(&plugin.id, Vec::new()).permissions(plugin.permissions.clone());
+    wp.name = plugin.title.clone();
+    wp.data = plugin.data.clone();
+    let mut ctx = VariantMap::new();
+    ctx.insert("page".into(), vtext(""));
+    ctx.insert("selection".into(), vtext(""));
+    ctx.insert("args".into(), Variant::Map(args));
+
+    if plugin.is_override {
+        // User overrides get a full dry-run `NotebookHost` so they can inspect any page/block.
+        let mut host_vault = Vault::new(
+            vault.root_path(),
+            vault.device_state_path(),
+            vault.fs(),
+            Arc::new(FixedVaultClock {
+                now_ms: 0,
+                time_zone: tz.clone(),
+            }),
+        );
+        host_vault
+            .open()
+            .map_err(|e| RpcError::internal(format!("Habits override vault open failed: {e}")))?;
+        let host_index = build_index(&mut host_vault);
+        let cfg = vault.config().clone();
+        let rc_vault = Rc::new(RefCell::new(host_vault));
+        let rc_index = Rc::new(RefCell::new(host_index));
+        let mut raw_host = NotebookHost::new(
+            rc_vault,
+            rc_index,
+            HostOptions {
+                now: Some(Rc::new(move || now_local)),
+                language: lang_code(language).to_string(),
+                ui_language: lang_code(language).to_string(),
+                dry_run: true,
+                update_index: false,
+                ..HostOptions::default()
+            },
+        );
+        raw_host.on_app = Some(Box::new(move |_, operation, op_args| {
+            if operation == "get" {
+                let key = op_args
+                    .get("key")
+                    .map(Variant::to_qstring)
+                    .unwrap_or_default();
+                return match key.as_str() {
+                    "journalsFolder" => Ok(vtext(&cfg.journals_folder)),
+                    "journalFileFormat" => Ok(vtext(&cfg.journal_file_format)),
+                    "journalTemplate" => Ok(vtext(&cfg.journal_template)),
+                    _ => Ok(Variant::Null),
+                };
+            }
+            Ok(Variant::Null)
+        }));
+        let host = Rc::new(RefCell::new(raw_host));
+        let engine = WasmEngine::new();
+        engine
+            .start_with_engine(
+                habits_wasmi_engine().clone(),
+                Rc::clone(&host) as Rc<RefCell<dyn Host>>,
+                limits,
+            )
+            .map_err(|e| RpcError::internal(format!("Habits WASM engine failed to start: {e}")))?;
+        let loaded = engine.load_compiled(&wp, module);
+        if !loaded.ok() {
+            return Err(RpcError::internal(format!(
+                "Habits override plugin failed to load: {}",
+                loaded.error
+            )));
+        }
+        let res = engine.run_command(&plugin.id, command, &ctx);
+        if !res.ok() {
+            return Err(RpcError::internal(format!(
+                "Habits override command `{command}` failed: {}",
+                res.error
+            )));
+        }
+        let writes = host.borrow().dry_writes().to_vec();
+        return Ok((res.value.to_map(), writes));
+    }
+
+    let host = Rc::new(RefCell::new(HabitsPluginHost::from_index(
+        vault, index, now_local, tz, language, target_day,
+    )));
+    let engine = WasmEngine::new();
+    engine
+        .start_with_engine(
+            habits_wasmi_engine().clone(),
+            Rc::clone(&host) as Rc<RefCell<dyn Host>>,
+            limits,
+        )
+        .map_err(|e| RpcError::internal(format!("Habits WASM engine failed to start: {e}")))?;
+    let loaded = engine.load_compiled(&wp, module);
+    if !loaded.ok() {
+        return Err(RpcError::internal(format!(
+            "Habits plugin failed to load: {}",
+            loaded.error
+        )));
+    }
+    let res = engine.run_command(&plugin.id, command, &ctx);
+    if !res.ok() {
+        return Err(RpcError::internal(format!(
+            "Habits plugin command `{command}` failed: {}",
+            res.error
+        )));
+    }
+    let writes = host.borrow().dry_writes.clone();
+    Ok((res.value.to_map(), writes))
+}
+
+fn map_override_list_to_summary(listed: &VariantMap, today: Date) -> HabitsSummaryResult {
+    let today_iso = iso_date(today);
+    let items = listed
+        .get("habits")
+        .map(Variant::to_list)
+        .unwrap_or_default();
+    let mut habits = Vec::with_capacity(items.len());
+    for item in items {
+        let m = item.to_map();
+        let id = m.get("id").map(Variant::to_qstring).unwrap_or_default();
+        let name = m.get("name").map(Variant::to_qstring).unwrap_or_default();
+        if id.is_empty() && name.is_empty() {
+            continue;
+        }
+        let valid = m.get("valid").map(Variant::to_bool).unwrap_or(true);
+        let streak_obj = m.get("streak").map(Variant::to_map).unwrap_or_default();
+        let streak = streak_obj
+            .get("current")
+            .map(Variant::to_i64)
+            .unwrap_or(0)
+            .max(0) as u32;
+        let best_streak = streak_obj
+            .get("longest")
+            .map(Variant::to_i64)
+            .unwrap_or(0)
+            .max(0) as u32;
+        let streak_unit = match streak_obj.get("unit").map(Variant::to_qstring).as_deref() {
+            Some("days") => Some(HabitStreakUnit::Days),
+            Some("times") => Some(HabitStreakUnit::Times),
+            Some("weeks") => Some(HabitStreakUnit::Weeks),
+            Some("months") => Some(HabitStreakUnit::Months),
+            Some("years") => Some(HabitStreakUnit::Years),
+            _ => None,
+        };
+        let completed_today = m
+            .get("today")
+            .map(|t| t.get("mark").to_qstring() == "done")
+            .unwrap_or(false);
+        let completion_rate = m.get("rate").and_then(|v| {
+            let r = v.to_f64();
+            (v.is_number() && r.is_finite()).then(|| (r * 100.0).round().clamp(0.0, 100.0) as u32)
+        });
+        let days = m.get("days").map(Variant::to_list).unwrap_or_default();
+        let last14_days: Vec<bool> = days
+            .iter()
+            .rev()
+            .take(14)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .map(|d| d.get("state").to_qstring() == "done")
+            .collect();
+        let completed_dates: Vec<String> = m
+            .get("completedDates")
+            .map(|v| {
+                v.to_list()
+                    .into_iter()
+                    .map(|x| x.to_qstring())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let skipped_dates: Vec<String> = m
+            .get("skippedDates")
+            .map(|v| {
+                v.to_list()
+                    .into_iter()
+                    .map(|x| x.to_qstring())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let schedule_kind = if !valid {
+            HabitScheduleKind::Invalid
+        } else {
+            HabitScheduleKind::Daily
+        };
+        let schedule_raw = (!valid)
+            .then(|| m.get("schedule").map(Variant::to_qstring))
+            .flatten();
+        habits.push(HabitEntry {
+            id,
+            name,
+            target_per_week: if valid { 7 } else { 0 },
+            streak,
+            completed_today,
+            last14_days,
+            schedule_kind,
+            weekdays: Vec::new(),
+            schedule_interval: None,
+            month_day: None,
+            schedule_period: None,
+            schedule_times: None,
+            schedule_label: m
+                .get("scheduleText")
+                .map(Variant::to_qstring)
+                .filter(|s| !s.is_empty()),
+            schedule_raw,
+            kind: HabitKind::Boolean,
+            target_value: None,
+            unit: None,
+            today_value: None,
+            best_streak,
+            streak_unit,
+            completion_rate_30d: completion_rate.unwrap_or(0),
+            completion_rate,
+            scheduled_dates: None,
+            completed_dates,
+            skipped_dates,
+            values_by_date: BTreeMap::new(),
+        });
+    }
+    HabitsSummaryResult {
+        today: listed
+            .get("date")
+            .map(Variant::to_qstring)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(today_iso),
+        habits,
+        file_problem: None,
+    }
+}
+
+/// Build the `habits.summary` snapshot relative to `today`, delegating habit discovery,
+/// schedule parsing/formatting, and statistics to the active `nawyki` WASM plugin (or an
+/// approved `overrides: nawyki` user WASM plugin) while reconciling `.brulion/habits.json`,
+/// sync-conflict copies, and encrypted days in the host.
 pub fn build_habits_summary(
     fs: &dyn VaultFs,
     vault: &mut Vault,
@@ -4556,18 +5625,60 @@ pub fn build_habits_summary(
     language: UiLanguage,
 ) -> HabitsSummaryResult {
     clear_pending_toggle();
+    let plugin = match resolve_habits_plugin(fs, vault.root_path(), index, language) {
+        Ok(p) => p,
+        Err(err) => {
+            return HabitsSummaryResult {
+                today: iso_date(today),
+                habits: Vec::new(),
+                file_problem: Some(err.message),
+            };
+        }
+    };
+    if plugin.is_override {
+        let mut args = VariantMap::new();
+        args.insert("date".into(), vtext(iso_date(today)));
+        args.insert("days".into(), Variant::Int(14));
+        args.insert("includeArchived".into(), Variant::Bool(false));
+        args.insert("includeMarks".into(), Variant::Bool(true));
+        return match run_habits_plugin_indexed(
+            &plugin,
+            vault,
+            index,
+            "list",
+            args,
+            None,
+            today.at(12, 0, 0, 0),
+            index.time_zone(),
+            language,
+        ) {
+            Ok((listed, _)) => map_override_list_to_summary(&listed, today),
+            Err(err) => HabitsSummaryResult {
+                today: iso_date(today),
+                habits: Vec::new(),
+                file_problem: Some(err.message),
+            },
+        };
+    }
+
     let week_start = sanitize_week_start(i64::from(vault.config().week_starts_on));
     // Without the file no habit has its ticks: none is shown rather than each with an empty
     // history.
     let (habits, file_problem) = match load_merged_habits(fs, vault, index) {
         Ok(merged) => {
             let names = shown_names(&merged.store, &merged.defined, None);
-            let habits = merged.store.habits.iter().zip(names);
-            let habits = habits.map(|(habit, name)| HabitEntry {
-                name,
-                ..project_habit_entry(habit, today, language, week_start)
-            });
-            (habits.collect(), None)
+            let refs: Vec<&StoredHabit> = merged.store.habits.iter().map(|h| &**h).collect();
+            match project_habits_via_plugin(&plugin, &refs, today, language, week_start) {
+                Ok(projected) => {
+                    let habits = projected
+                        .into_iter()
+                        .zip(names)
+                        .map(|(habit, name)| HabitEntry { name, ..habit })
+                        .collect();
+                    (habits, None)
+                }
+                Err(err) => (Vec::new(), Some(err.message)),
+            }
         }
         Err(unread) => (Vec::new(), Some(unread.message(language))),
     };
@@ -4747,7 +5858,7 @@ pub fn create_habit(
     // The notes may have checks of this name already.
     apply_journal_checks(&mut store, vault, index);
     let habit = &store.habits[habit_idx];
-    let mut projected = project_habit_entry(habit, today, language, week_start);
+    let mut projected = project_habit_entry_checked(habit, today, language, week_start)?;
     save_habits_store(fs, vault.root_path(), &store, language)?;
 
     // Best effort: a note that cannot be read or written, or is not UTF-8, is left as it is. The
@@ -5174,7 +6285,8 @@ pub fn update_habit(
     }
 
     apply_journal_checks(&mut store, vault, index);
-    let mut projected = project_habit_entry(&store.habits[habit_idx], today, language, week_start);
+    let mut projected =
+        project_habit_entry_checked(&store.habits[habit_idx], today, language, week_start)?;
     projected.name = shown_names(&store, &defined, None).swap_remove(habit_idx);
     save_habits_store(fs, vault.root_path(), &store, language)?;
     Ok(HabitsToggleResult { habit: projected })
@@ -5554,21 +6666,174 @@ fn log_habit_with_merged(
         }
     };
 
-    let planned = plan_habit_check(
-        vault,
-        &HabitChecks::new(&store),
-        &WantedCheck {
-            habit_idx,
-            is_page: defined
-                .iter()
-                .any(|def| def.is_page && def.key == fold_key(&habit_name)),
-            habit_name: &habit_name,
-            day: target_date,
-            state: desired_state,
-        },
-        &Now::new(now_local, tz.clone()),
-        language,
-    )?;
+    let checks = HabitChecks::new(&store);
+    let wanted = WantedCheck {
+        habit_idx,
+        is_page: defined
+            .iter()
+            .any(|def| def.is_page && def.key == fold_key(&habit_name)),
+        habit_name: &habit_name,
+        day: target_date,
+        state: desired_state,
+    };
+    let has_conflict_copy_for_day = conflict_copies_of_days(vault)
+        .iter()
+        .any(|(day, _)| *day == target_date);
+    let has_former_collision = checks
+        .former
+        .iter()
+        .any(|(k, _)| *k == habit_check_key(&habit_name));
+    let defined_in_notes = defined.iter().any(|def| def.key == fold_key(&habit_name));
+    let is_encrypted_day = encrypted_note_of(vault, target_date).is_some();
+    let plugin = resolve_habits_plugin(fs, vault.root_path(), index, language)?;
+
+    let planned = if plugin.is_override {
+        let state_word = match desired_state {
+            HabitDayState::Done => "done",
+            HabitDayState::Skipped => "skipped",
+            HabitDayState::Open => "open",
+        };
+        let mut args = VariantMap::new();
+        args.insert("name".into(), vtext(&habit_name));
+        args.insert("state".into(), vtext(state_word));
+        args.insert("date".into(), vtext(&target_iso));
+        let (resp, dry_writes) = run_habits_plugin_indexed(
+            &plugin,
+            vault,
+            index,
+            "set",
+            args,
+            Some(target_date),
+            now_local,
+            tz,
+            language,
+        )?;
+        let error = resp
+            .get("error")
+            .map(Variant::to_qstring)
+            .unwrap_or_default();
+        if error == "bad_name" {
+            None
+        } else if !error.is_empty() {
+            plan_habit_check(
+                vault,
+                &checks,
+                &wanted,
+                &Now::new(now_local, tz.clone()),
+                language,
+            )?
+        } else if is_encrypted_day && dry_writes.iter().any(|w| !w.existed) {
+            None
+        } else {
+            let edits: Vec<NoteEdit> = dry_writes
+                .into_iter()
+                .filter(|w| w.before != w.after || !w.existed)
+                .map(|w| NoteEdit {
+                    path: w.path,
+                    before: w.existed.then_some(w.before),
+                    after: w.after,
+                })
+                .collect();
+            Some(PlannedCheck {
+                in_note: desired_state != HabitDayState::Open || !edits.is_empty(),
+                edits,
+            })
+        }
+    } else if !is_encrypted_day
+        && !has_conflict_copy_for_day
+        && !has_former_collision
+        && defined_in_notes
+    {
+        let state_word = match desired_state {
+            HabitDayState::Done => "done",
+            HabitDayState::Skipped => "skipped",
+            HabitDayState::Open => "open",
+        };
+        let mut args = VariantMap::new();
+        args.insert("name".into(), vtext(&habit_name));
+        args.insert("state".into(), vtext(state_word));
+        args.insert("date".into(), vtext(&target_iso));
+        let (resp, dry_writes) = run_habits_plugin_indexed(
+            &plugin,
+            vault,
+            index,
+            "set",
+            args,
+            Some(target_date),
+            now_local,
+            tz,
+            language,
+        )?;
+        let error = resp
+            .get("error")
+            .map(Variant::to_qstring)
+            .unwrap_or_default();
+        if error == "bad_name" {
+            None
+        } else if error == "habit_not_found" {
+            plan_habit_check(
+                vault,
+                &checks,
+                &wanted,
+                &Now::new(now_local, tz.clone()),
+                language,
+            )?
+        } else if !error.is_empty() {
+            return Err(RpcError::internal(format!(
+                "Habits plugin `set` failed: {error}"
+            )));
+        } else {
+            let existed_check = resp
+                .get("before")
+                .is_some_and(|v| !v.to_qstring().is_empty());
+            let dialect = dialect_config(vault.config());
+            let edits: Vec<NoteEdit> = dry_writes
+                .into_iter()
+                .filter(|w| w.before != w.after)
+                .map(|w| NoteEdit {
+                    path: w.path,
+                    before: w.existed.then_some(w.before),
+                    after: w.after,
+                })
+                .collect();
+            let read_back_ok = desired_state == HabitDayState::Open
+                || if edits.is_empty() {
+                    existed_check
+                } else {
+                    edits.iter().any(|edit| {
+                        parse_note(&edit.path, &edit.after, &dialect, tz)
+                            .blocks
+                            .iter()
+                            .filter_map(check_of)
+                            .any(|(name, state)| {
+                                state == wanted.state
+                                    && checks.owner(name) == Some(wanted.habit_idx)
+                                    && (!wanted.is_page
+                                        || fold_key(&plain_words(name))
+                                            == fold_key(wanted.habit_name))
+                            })
+                    })
+                };
+            if !read_back_ok {
+                None
+            } else {
+                Some(PlannedCheck {
+                    in_note: desired_state != HabitDayState::Open
+                        || existed_check
+                        || !edits.is_empty(),
+                    edits,
+                })
+            }
+        }
+    } else {
+        plan_habit_check(
+            vault,
+            &checks,
+            &wanted,
+            &Now::new(now_local, tz.clone()),
+            language,
+        )?
+    };
 
     let in_note = planned.as_ref().is_some_and(|p| p.in_note);
     if planned
@@ -5602,7 +6867,7 @@ fn log_habit_with_merged(
         }
         None => {}
     }
-    let mut projected = project_habit_entry(habit, today, language, week_start);
+    let mut projected = project_habit_entry_checked(habit, today, language, week_start)?;
     projected.name = shown_names(&store, &defined, None).swap_remove(habit_idx);
 
     // The file first, for it can be put back without touching a note of the person: the day is set
@@ -5950,163 +7215,35 @@ pub fn toggle_habit(
 }
 
 fn format_habit_schedule_md(habit: &StoredHabit, language: UiLanguage) -> String {
-    if let Some(label) = format_habit_schedule_label(habit, language) {
-        return label;
+    if habit.schedule_kind == HabitScheduleKind::Invalid {
+        return habit.schedule_raw.clone().unwrap_or_default();
     }
-    match habit.schedule_kind {
-        HabitScheduleKind::Daily => match language {
-            UiLanguage::Pl => "codziennie".to_string(),
-            UiLanguage::De => "täglich".to_string(),
-            UiLanguage::En => "every day".to_string(),
-        },
-        HabitScheduleKind::TimesPerWeek => match language {
-            UiLanguage::Pl => format!("{} razy w tygodniu", habit.target_per_week),
-            UiLanguage::De => format!("{} mal pro Woche", habit.target_per_week),
-            UiLanguage::En => format!("{} times a week", habit.target_per_week),
-        },
-        HabitScheduleKind::Weekdays => {
-            let names: [&str; 7] = match language {
-                UiLanguage::Pl => ["pn", "wt", "śr", "czw", "pt", "sob", "nd"],
-                UiLanguage::De => ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
-                UiLanguage::En => ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-            };
-            habit
-                .weekdays
-                .iter()
-                .filter_map(|&d| names.get(usize::from(d.saturating_sub(1))).copied())
-                .collect::<Vec<_>>()
-                .join(", ")
-        }
-        HabitScheduleKind::EveryNDays
-        | HabitScheduleKind::MonthDay
-        | HabitScheduleKind::TimesPerPeriod => String::new(),
-        HabitScheduleKind::Invalid => habit.schedule_raw.clone().unwrap_or_default(),
-    }
-}
-
-fn format_times_label(
-    times: u32,
-    period: HabitSchedulePeriod,
-    interval: u32,
-    language: UiLanguage,
-) -> String {
-    let n = i64::from(interval.max(1));
-    if times == 1 && n > 1 {
-        let freq = match period {
-            HabitSchedulePeriod::Week => Freq::Week,
-            HabitSchedulePeriod::Month => Freq::Month,
-            HabitSchedulePeriod::Year => Freq::Year,
-        };
-        return format_recurrence(&RecurrenceRule::new(freq, n), language.to_dates_locale());
-    }
-    match language {
-        UiLanguage::Pl => {
-            let count = if times == 1 {
-                "raz".to_string()
-            } else {
-                format!("{times} razy")
-            };
-            if n == 1 {
-                let where_str = match period {
-                    HabitSchedulePeriod::Week => " w tygodniu",
-                    HabitSchedulePeriod::Month => " w miesiącu",
-                    HabitSchedulePeriod::Year => " w roku",
-                };
-                return format!("{count}{where_str}");
-            }
-            let unit = match period {
-                HabitSchedulePeriod::Week => polish_plural(n, "tydzień", "tygodnie", "tygodni"),
-                HabitSchedulePeriod::Month => polish_plural(n, "miesiąc", "miesiące", "miesięcy"),
-                HabitSchedulePeriod::Year => polish_plural(n, "rok", "lata", "lat"),
-            };
-            format!("{count} na {n} {unit}")
-        }
-        UiLanguage::De => {
-            let count = match times {
-                1 => "einmal".to_string(),
-                2 => "zweimal".to_string(),
-                t => format!("{t}-mal"),
-            };
-            if n == 1 {
-                let where_str = match period {
-                    HabitSchedulePeriod::Week => " pro Woche",
-                    HabitSchedulePeriod::Month => " pro Monat",
-                    HabitSchedulePeriod::Year => " pro Jahr",
-                };
-                return format!("{count}{where_str}");
-            }
-            let unit = match period {
-                HabitSchedulePeriod::Week => "Wochen",
-                HabitSchedulePeriod::Month => "Monaten",
-                HabitSchedulePeriod::Year => "Jahren",
-            };
-            format!("{count} in {n} {unit}")
-        }
-        UiLanguage::En => {
-            let count = match times {
-                1 => "once".to_string(),
-                2 => "twice".to_string(),
-                t => format!("{t} times"),
-            };
-            let unit = match period {
-                HabitSchedulePeriod::Week => "week",
-                HabitSchedulePeriod::Month => "month",
-                HabitSchedulePeriod::Year => "year",
-            };
-            if n == 1 {
-                format!("{count} a {unit}")
-            } else {
-                format!("{count} every {n} {unit}s")
+    if let Ok(plugin) = resolve_builtin_habits_plugin() {
+        let mut item = VariantMap::new();
+        item.insert("id".into(), vtext(&habit.id));
+        item.insert("scheduleSpec".into(), schedule_spec_variant(habit));
+        let mut args = VariantMap::new();
+        args.insert("date".into(), vtext("2026-01-01"));
+        args.insert("lang".into(), vtext(lang_code(language)));
+        args.insert("habits".into(), Variant::List(vec![Variant::Map(item)]));
+        if let Ok(resp) = run_habits_plugin_stateless(
+            &plugin,
+            "stats",
+            args,
+            jiff::civil::date(2026, 1, 1),
+            language,
+            Weekday::Monday,
+        ) && let Some(first) = resp
+            .get("habits")
+            .and_then(|v| v.to_list().into_iter().next())
+        {
+            let label = first.get("scheduleLabel").to_qstring();
+            if !label.is_empty() {
+                return label;
             }
         }
     }
-}
-
-/// Human-readable localized label for schedules beyond the three basic forms (`daily`,
-/// `timesPerWeek`, weekly `weekdays`) that `HabitsView` formats directly.
-fn format_habit_schedule_label(habit: &StoredHabit, language: UiLanguage) -> Option<String> {
-    let locale = language.to_dates_locale();
-    let interval = i64::from(habit.schedule_interval.unwrap_or(1).max(1));
-    match habit.schedule_kind {
-        HabitScheduleKind::EveryNDays => Some(format_recurrence(
-            &RecurrenceRule::new(Freq::Day, interval),
-            locale,
-        )),
-        HabitScheduleKind::Weekdays if interval > 1 => {
-            let rule = RecurrenceRule {
-                freq: Freq::Week,
-                interval,
-                weekdays: habit.weekdays.iter().map(|&d| i64::from(d)).collect(),
-                ..RecurrenceRule::default()
-            };
-            Some(format_recurrence(&rule, locale))
-        }
-        HabitScheduleKind::MonthDay => {
-            let md = habit.month_day.unwrap_or(0);
-            let rule = RecurrenceRule {
-                freq: Freq::Month,
-                interval,
-                month_day: (md > 0).then_some(i64::from(md)),
-                last_day_of_month: md == 0,
-                ..RecurrenceRule::default()
-            };
-            Some(format_recurrence(&rule, locale))
-        }
-        HabitScheduleKind::TimesPerPeriod => {
-            let times = habit.schedule_times.unwrap_or(1).max(1);
-            let period = habit.schedule_period.unwrap_or(HabitSchedulePeriod::Month);
-            Some(format_times_label(
-                times,
-                period,
-                habit.schedule_interval.unwrap_or(1).max(1),
-                language,
-            ))
-        }
-        HabitScheduleKind::Daily
-        | HabitScheduleKind::TimesPerWeek
-        | HabitScheduleKind::Weekdays
-        | HabitScheduleKind::Invalid => None,
-    }
+    habit.schedule_raw.clone().unwrap_or_default()
 }
 
 /// The habits of `.brulion/habits.json`; an empty store only when there is no such file.
@@ -8180,10 +9317,8 @@ fn extract_habit_start_property(trimmed: &str) -> Option<String> {
     None
 }
 
-const MAX_HABIT_INTERVAL: i64 = 999;
-
 /// Parsed habit schedule matching `docs/SYNTAX.md` "Habits" and `plugins/nawyki/src/schedule.rs`,
-/// built directly on `brulion_dates::{parse_recurrence, parse_weekday_list}` and `fold_key`.
+/// delegated to the `nawyki` WASM plugin rather than re-implemented in the host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ParsedHabitSchedule {
     schedule_kind: HabitScheduleKind,
@@ -8299,266 +9434,96 @@ impl ParsedHabitSchedule {
     }
 }
 
-fn habit_period_max_days(period: HabitSchedulePeriod) -> i64 {
-    match period {
-        HabitSchedulePeriod::Week => 7,
-        HabitSchedulePeriod::Month => 31,
-        HabitSchedulePeriod::Year => 366,
+fn parsed_schedule_from_plugin_map(map: &VariantMap, raw: &str) -> ParsedHabitSchedule {
+    if map.contains_key("error") {
+        return ParsedHabitSchedule::invalid(raw);
     }
-}
-
-fn habit_count_word(word: &str) -> Option<i64> {
-    match word {
-        "raz" | "jeden" | "jednego" | "once" | "one" | "ein" | "eins" | "einmal" => Some(1),
-        "dwa" | "twice" | "two" | "zwei" | "zweimal" => Some(2),
-        "trzy" | "thrice" | "three" | "drei" | "dreimal" => Some(3),
-        "cztery" | "four" | "vier" | "viermal" => Some(4),
-        "piec" | "five" | "funf" | "funfmal" => Some(5),
-        "szesc" | "six" | "sechs" | "sechsmal" => Some(6),
-        "siedem" | "seven" | "sieben" | "siebenmal" => Some(7),
-        _ => None,
-    }
-}
-
-fn habit_period_word(word: &str) -> Option<HabitSchedulePeriod> {
-    match word {
-        "tydzien" | "tygodniu" | "tygodnie" | "tygodni" | "tydz" | "tyg" | "week" | "weeks"
-        | "wk" | "woche" | "wochen" => Some(HabitSchedulePeriod::Week),
-        "miesiac" | "miesiacu" | "miesiace" | "miesiecy" | "mies" | "month" | "months" | "mo"
-        | "monat" | "monate" | "monaten" => Some(HabitSchedulePeriod::Month),
-        "rok" | "roku" | "lata" | "lat" | "year" | "years" | "yr" | "jahr" | "jahre" | "jahren" => {
-            Some(HabitSchedulePeriod::Year)
-        }
-        _ => None,
-    }
-}
-
-fn habit_count_of(word: &str) -> Option<i64> {
-    if !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit()) {
-        word.parse::<i64>().ok()
-    } else {
-        habit_count_word(word)
-    }
-}
-
-const HABIT_UNITS: &[&str] = &[
-    "x", "×", "razy", "raz", "times", "time", "dni", "dzien", "days", "day", "-mal", "mal", "tage",
-    "tag",
-];
-const HABIT_SEPARATORS: &[&str] = &[
-    "w", "na", "a", "an", "per", "every", "each", "in", "in a", "in an", "pro", "im", "in der",
-    "je", "alle",
-];
-
-fn skip_ascii_spaces(s: &str, mut p: usize) -> usize {
-    let bytes = s.as_bytes();
-    while p < bytes.len() && bytes[p].is_ascii_whitespace() {
-        p += 1;
-    }
-    p
-}
-
-fn is_lower_ascii_word(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase())
-}
-
-fn habit_after_separator(s: &str, p: usize) -> Option<(Option<&str>, &str)> {
-    let p = skip_ascii_spaces(s, p);
-    let rest = &s[p..];
-    let digit_len = rest.bytes().take_while(u8::is_ascii_digit).count();
-    if digit_len > 0 {
-        let digits = &rest[..digit_len];
-        let q = skip_ascii_spaces(s, p + digit_len);
-        let word = &s[q..];
-        if is_lower_ascii_word(word) {
-            return Some((Some(digits), word));
-        }
-    }
-    if is_lower_ascii_word(rest) {
-        return Some((None, rest));
-    }
-    None
-}
-
-fn habit_separated(s: &str, p: usize) -> Option<(Option<&str>, &str)> {
-    let p = skip_ascii_spaces(s, p);
-    let rest = &s[p..];
-    if rest.starts_with('/')
-        && let Some(res) = habit_after_separator(s, p + 1)
-    {
-        return Some(res);
-    }
-    for &sep in HABIT_SEPARATORS {
-        if rest.starts_with(sep) {
-            let after = p + sep.len();
-            if let Some(&next) = s.as_bytes().get(after)
-                && (next.is_ascii_whitespace() || next.is_ascii_digit())
-                && let Some(res) = habit_after_separator(s, after)
-            {
-                return Some(res);
-            }
-        }
-    }
-    None
-}
-
-fn habit_times_rest(s: &str, at: usize) -> Option<(Option<&str>, &str)> {
-    let p = skip_ascii_spaces(s, at);
-    let rest = &s[p..];
-    for &unit in HABIT_UNITS {
-        if rest.starts_with(unit)
-            && let Some(res) = habit_separated(s, p + unit.len())
-        {
-            return Some(res);
-        }
-    }
-    habit_separated(s, p)
-}
-
-fn parse_habit_times(folded: &str) -> Option<ParsedHabitSchedule> {
-    let mut candidates: Vec<&str> = Vec::new();
-    let digit_len = folded.bytes().take_while(u8::is_ascii_digit).count();
-    if digit_len > 0 {
-        candidates.push(&folded[..digit_len]);
-    } else {
-        let word_len = folded.bytes().take_while(u8::is_ascii_lowercase).count();
-        for n in (1..=word_len).rev() {
-            candidates.push(&folded[..n]);
-        }
-    }
-    for count in candidates {
-        if let Some((interval_opt, period_str)) = habit_times_rest(folded, count.len()) {
-            let times = habit_count_of(count)?;
-            let period = habit_period_word(period_str)?;
-            if times < 1 {
-                return None;
-            }
-            let n = if let Some(interval_str) = interval_opt {
-                let parsed = interval_str.parse::<i64>().ok()?;
-                if !(1..=MAX_HABIT_INTERVAL).contains(&parsed) {
-                    return None;
-                }
-                parsed
-            } else {
-                1
-            };
-            if times > habit_period_max_days(period) * n {
-                return None;
-            }
-            return Some(ParsedHabitSchedule::times(
-                u32::try_from(times).ok()?,
-                period,
-                u32::try_from(n).ok()?,
-            ));
-        }
-    }
-    None
-}
-
-fn strip_when_done_suffix(folded: &str) -> &str {
-    for suffix in [" when done", " po wykonaniu", " nach erledigung"] {
-        if let Some(rest) = folded.strip_suffix(suffix) {
-            return rest.trim_end();
-        }
-    }
-    folded
-}
-
-fn habit_schedule_from_rule(rule: &RecurrenceRule) -> Option<ParsedHabitSchedule> {
-    if !(1..=MAX_HABIT_INTERVAL).contains(&rule.interval) {
-        return None;
-    }
-    let interval = u32::try_from(rule.interval).ok()?;
-    match rule.freq {
-        Freq::Day => {
-            if rule.weekdays_only {
-                if rule.interval != 1 {
-                    return None;
-                }
-                Some(ParsedHabitSchedule::weekdays(vec![1, 2, 3, 4, 5], 1))
-            } else {
-                Some(ParsedHabitSchedule::every_n_days(interval))
-            }
-        }
-        Freq::Week => {
-            if !rule.weekdays.is_empty() || rule.weekdays_only {
-                let weekdays: Vec<u8> = if rule.weekdays.is_empty() {
-                    vec![1, 2, 3, 4, 5]
-                } else {
-                    rule.weekdays
-                        .iter()
-                        .filter_map(|&d| u8::try_from(d).ok().filter(|v| (1..=7).contains(v)))
+    let kind = map.get("kind").map(Variant::to_qstring).unwrap_or_default();
+    let interval = map.get("interval").map(Variant::to_i64).unwrap_or(1).max(1) as u32;
+    match kind.as_str() {
+        "days" | "daily" => ParsedHabitSchedule::every_n_days(interval),
+        "weekdays" => {
+            let weekdays: Vec<u8> = map
+                .get("weekdays")
+                .map(|v| {
+                    v.to_list()
+                        .into_iter()
+                        .filter_map(|d| {
+                            u8::try_from(d.to_i64())
+                                .ok()
+                                .filter(|v| (1..=7).contains(v))
+                        })
                         .collect()
-                };
-                if weekdays.is_empty() {
-                    return None;
-                }
-                Some(ParsedHabitSchedule::weekdays(weekdays, interval))
+                })
+                .unwrap_or_default();
+            if weekdays.is_empty() {
+                ParsedHabitSchedule::invalid(raw)
             } else {
-                Some(ParsedHabitSchedule::times(
-                    1,
-                    HabitSchedulePeriod::Week,
-                    interval,
-                ))
+                ParsedHabitSchedule::weekdays(weekdays, interval)
             }
         }
-        Freq::Month => {
-            if rule.last_day_of_month || rule.month_day.is_some() {
-                let md = if rule.last_day_of_month {
-                    0
-                } else {
-                    u8::try_from(rule.month_day.unwrap_or(0)).ok()?
-                };
-                Some(ParsedHabitSchedule::month_day(md, interval))
-            } else {
-                Some(ParsedHabitSchedule::times(
-                    1,
-                    HabitSchedulePeriod::Month,
-                    interval,
-                ))
-            }
+        "monthDay" => {
+            let md = map
+                .get("monthDay")
+                .map(Variant::to_i64)
+                .unwrap_or(0)
+                .clamp(0, 31) as u8;
+            ParsedHabitSchedule::month_day(md, interval)
         }
-        Freq::Year => Some(ParsedHabitSchedule::times(
-            1,
-            HabitSchedulePeriod::Year,
-            interval,
-        )),
+        "times" => {
+            let period = match map.get("period").map(Variant::to_qstring).as_deref() {
+                Some("week") => HabitSchedulePeriod::Week,
+                Some("year") => HabitSchedulePeriod::Year,
+                Some("month") => HabitSchedulePeriod::Month,
+                _ => return ParsedHabitSchedule::invalid(raw),
+            };
+            let times = map.get("times").map(Variant::to_i64).unwrap_or(0);
+            if times < 1 {
+                return ParsedHabitSchedule::invalid(raw);
+            }
+            ParsedHabitSchedule::times(times as u32, period, interval)
+        }
+        _ => ParsedHabitSchedule::invalid(raw),
     }
+}
+
+fn parse_habit_schedule_via_plugin(
+    plugin: &ResolvedHabitsPlugin,
+    schedule: &str,
+) -> ParsedHabitSchedule {
+    let key = (plugin.hash.clone(), schedule.to_string());
+    if let Ok(guard) = habits_schedule_cache().lock()
+        && let Some(cached) = guard.get(&key)
+    {
+        return cached.clone();
+    }
+    let mut args = VariantMap::new();
+    args.insert("text".into(), vtext(schedule));
+    let parsed = match run_habits_plugin_stateless(
+        plugin,
+        "schedule",
+        args,
+        jiff::civil::date(2026, 1, 1),
+        UiLanguage::En,
+        Weekday::Monday,
+    ) {
+        Ok(resp) => parsed_schedule_from_plugin_map(&resp, schedule),
+        Err(_) => ParsedHabitSchedule::invalid(schedule),
+    };
+    if let Ok(mut guard) = habits_schedule_cache().lock() {
+        if guard.len() >= 512 {
+            guard.clear();
+        }
+        guard.insert(key, parsed.clone());
+    }
+    parsed
 }
 
 fn parse_habit_schedule(schedule: &str) -> ParsedHabitSchedule {
-    let raw_folded = simplified(&fold_key(schedule));
-    let trimmed = simplified(raw_folded.trim_end_matches('.'));
-    let folded = strip_when_done_suffix(&trimmed);
-    if folded.is_empty() || matches!(folded, "tak" | "yes" | "true") {
-        return ParsedHabitSchedule::daily();
-    }
-    if let Some(times) = parse_habit_times(folded) {
-        return times;
-    }
-    let weekdays = parse_weekday_list(folded);
-    if !weekdays.is_empty() {
-        let list: Vec<u8> = weekdays
-            .into_iter()
-            .filter_map(|d| u8::try_from(d).ok().filter(|v| (1..=7).contains(v)))
-            .collect();
-        if !list.is_empty() {
-            return ParsedHabitSchedule::weekdays(list, 1);
-        }
-    }
-    if let Some(rule) = parse_recurrence(schedule)
-        && let Some(parsed) = habit_schedule_from_rule(&rule)
-    {
-        return parsed;
-    }
-    let without_dot = schedule.trim().trim_end_matches('.');
-    if without_dot != schedule.trim()
-        && let Some(rule) = parse_recurrence(without_dot)
-        && let Some(parsed) = habit_schedule_from_rule(&rule)
-    {
-        return parsed;
-    }
-    ParsedHabitSchedule::invalid(schedule)
+    let Ok(plugin) = resolve_builtin_habits_plugin() else {
+        return ParsedHabitSchedule::invalid(schedule);
+    };
+    parse_habit_schedule_via_plugin(&plugin, schedule)
 }
 
 /// The schedule parser of Brulion 0.44.0 to 0.53.0, unchanged. Its records do not say whether a
@@ -8609,402 +9574,346 @@ fn parse_habit_schedule_053(schedule: &str) -> (HabitScheduleKind, u32, Vec<u8>)
     (HabitScheduleKind::Daily, 7, Vec::new())
 }
 
-fn habit_effective_start(habit: &StoredHabit, today: Date) -> Date {
-    if let Some(start) = habit.start_date.as_deref().and_then(parse_iso_date) {
-        return start;
+fn schedule_spec_variant(habit: &StoredHabit) -> Variant {
+    let mut spec = VariantMap::new();
+    match habit.schedule_kind {
+        HabitScheduleKind::Daily => {
+            spec.insert("kind".into(), vtext("daily"));
+        }
+        HabitScheduleKind::EveryNDays => {
+            spec.insert("kind".into(), vtext("everyNDays"));
+            spec.insert(
+                "interval".into(),
+                Variant::Int(i64::from(habit.schedule_interval.unwrap_or(1).max(1))),
+            );
+        }
+        HabitScheduleKind::Weekdays => {
+            spec.insert("kind".into(), vtext("weekdays"));
+            spec.insert(
+                "interval".into(),
+                Variant::Int(i64::from(habit.schedule_interval.unwrap_or(1).max(1))),
+            );
+            spec.insert(
+                "weekdays".into(),
+                Variant::List(
+                    habit
+                        .weekdays
+                        .iter()
+                        .map(|&d| Variant::Int(i64::from(d)))
+                        .collect(),
+                ),
+            );
+        }
+        HabitScheduleKind::MonthDay => {
+            spec.insert("kind".into(), vtext("monthDay"));
+            spec.insert(
+                "interval".into(),
+                Variant::Int(i64::from(habit.schedule_interval.unwrap_or(1).max(1))),
+            );
+            spec.insert(
+                "monthDay".into(),
+                Variant::Int(i64::from(habit.month_day.unwrap_or(0))),
+            );
+        }
+        HabitScheduleKind::TimesPerWeek => {
+            spec.insert("kind".into(), vtext("timesPerWeek"));
+            spec.insert(
+                "times".into(),
+                Variant::Int(i64::from(habit.target_per_week.clamp(1, 7))),
+            );
+        }
+        HabitScheduleKind::TimesPerPeriod => {
+            spec.insert("kind".into(), vtext("timesPerPeriod"));
+            let period = match habit.schedule_period.unwrap_or(HabitSchedulePeriod::Month) {
+                HabitSchedulePeriod::Week => "week",
+                HabitSchedulePeriod::Month => "month",
+                HabitSchedulePeriod::Year => "year",
+            };
+            spec.insert("period".into(), vtext(period));
+            spec.insert(
+                "interval".into(),
+                Variant::Int(i64::from(habit.schedule_interval.unwrap_or(1).max(1))),
+            );
+            spec.insert(
+                "times".into(),
+                Variant::Int(i64::from(habit.schedule_times.unwrap_or(1).max(1))),
+            );
+        }
+        HabitScheduleKind::Invalid => {
+            spec.insert("kind".into(), vtext("invalid"));
+        }
     }
-    let earliest = [
+    Variant::Map(spec)
+}
+
+fn habit_start_hint(habit: &StoredHabit, today: Date) -> Option<String> {
+    if let Some(start) = habit.start_date.as_deref()
+        && parse_iso_date(start).is_some()
+    {
+        return Some(start.to_string());
+    }
+    // Preserve host compatibility for habits whose earliest activity is a positive numeric value
+    // without a corresponding mark date in completed/skipped/open/cleared.
+    let earliest_value = habit
+        .values_by_date
+        .iter()
+        .filter(|(_, v)| v.is_finite() && **v > 0.0)
+        .find_map(|(s, _)| parse_iso_date(s));
+    let val_date = earliest_value.filter(|&d| d <= today)?;
+    let earliest_mark = [
         habit.completed_dates.iter().find_map(|s| parse_iso_date(s)),
         habit.skipped_dates.iter().find_map(|s| parse_iso_date(s)),
         habit.open_dates.iter().find_map(|s| parse_iso_date(s)),
         habit.cleared_dates.iter().find_map(|s| parse_iso_date(s)),
-        habit
-            .values_by_date
-            .iter()
-            .filter(|(_, v)| v.is_finite() && **v > 0.0)
-            .find_map(|(s, _)| parse_iso_date(s)),
     ]
     .into_iter()
     .flatten()
     .min();
-    if let Some(first) = earliest
-        && first <= today
-    {
-        return first;
-    }
-    today
-}
-
-fn is_scheduled_day(habit: &StoredHabit, anchor: Date, day: Date, week_start: Weekday) -> bool {
-    let interval = i64::from(habit.schedule_interval.unwrap_or(1).max(1));
-    match habit.schedule_kind {
-        HabitScheduleKind::Daily | HabitScheduleKind::TimesPerWeek => true,
-        HabitScheduleKind::EveryNDays => days_to(anchor, day).rem_euclid(interval) == 0,
-        HabitScheduleKind::Weekdays => {
-            if !habit.weekdays.is_empty() {
-                let iso_wd = day.weekday().to_monday_one_offset() as u8;
-                if !habit.weekdays.contains(&iso_wd) {
-                    return false;
-                }
-            }
-            if interval <= 1 {
-                return true;
-            }
-            let w_day = start_of_week(day, week_start).unwrap_or(day);
-            let w_anchor = start_of_week(anchor, week_start).unwrap_or(anchor);
-            days_to(w_anchor, w_day).div_euclid(7).rem_euclid(interval) == 0
-        }
-        HabitScheduleKind::MonthDay => {
-            let months_diff = (i64::from(day.year()) - i64::from(anchor.year())) * 12
-                + (i64::from(day.month()) - i64::from(anchor.month()));
-            if months_diff.rem_euclid(interval) != 0 {
-                return false;
-            }
-            let last = day.days_in_month() as u8;
-            let md = habit.month_day.unwrap_or(0);
-            let target = if md == 0 { last } else { md.min(last) };
-            day.day() as u8 == target
-        }
-        HabitScheduleKind::TimesPerPeriod | HabitScheduleKind::Invalid => false,
+    match earliest_mark {
+        Some(m) if m <= val_date => None,
+        _ => Some(iso_date(val_date)),
     }
 }
 
-fn period_start_date(period: HabitSchedulePeriod, day: Date, week_start: Weekday) -> Date {
-    match period {
-        HabitSchedulePeriod::Week => start_of_week(day, week_start).unwrap_or(day),
-        HabitSchedulePeriod::Month => {
-            make_date(i64::from(day.year()), i64::from(day.month()), 1).unwrap_or(day)
-        }
-        HabitSchedulePeriod::Year => make_date(i64::from(day.year()), 1, 1).unwrap_or(day),
+fn invalid_habit_entry(habit: &StoredHabit) -> HabitEntry {
+    HabitEntry {
+        id: habit.id.clone(),
+        name: habit.name.clone(),
+        target_per_week: 0,
+        streak: 0,
+        completed_today: false,
+        last14_days: Vec::new(),
+        schedule_kind: HabitScheduleKind::Invalid,
+        weekdays: Vec::new(),
+        schedule_interval: None,
+        month_day: None,
+        schedule_period: None,
+        schedule_times: None,
+        schedule_label: None,
+        schedule_raw: habit.schedule_raw.clone(),
+        kind: habit.kind,
+        target_value: habit.target_value,
+        unit: habit.unit.clone(),
+        today_value: None,
+        best_streak: 0,
+        streak_unit: None,
+        completion_rate_30d: 0,
+        completion_rate: None,
+        scheduled_dates: None,
+        completed_dates: Vec::new(),
+        skipped_dates: Vec::new(),
+        values_by_date: BTreeMap::new(),
     }
 }
 
-fn add_habit_periods(period: HabitSchedulePeriod, day: Date, count: i64) -> Option<Date> {
-    match period {
-        HabitSchedulePeriod::Week => add_days(day, count * 7),
-        HabitSchedulePeriod::Month => add_months(day, count),
-        HabitSchedulePeriod::Year => add_years(day, count),
-    }
-}
-
-fn periods_between_dates(period: HabitSchedulePeriod, a: Date, b: Date) -> i64 {
-    match period {
-        HabitSchedulePeriod::Week => days_to(a, b).div_euclid(7),
-        HabitSchedulePeriod::Month => {
-            (i64::from(b.year()) - i64::from(a.year())) * 12
-                + (i64::from(b.month()) - i64::from(a.month()))
-        }
-        HabitSchedulePeriod::Year => i64::from(b.year()) - i64::from(a.year()),
-    }
-}
-
-fn period_block_of(
-    period: HabitSchedulePeriod,
-    interval: i64,
-    anchor: Date,
-    day: Date,
-    week_start: Weekday,
-) -> (Date, Date) {
-    let interval = interval.max(1);
-    let anchor_start = period_start_date(period, anchor, week_start);
-    let day_start = period_start_date(period, day, week_start);
-    let idx = periods_between_dates(period, anchor_start, day_start).div_euclid(interval);
-    let first = add_habit_periods(period, anchor_start, idx * interval).unwrap_or(day_start);
-    let next_first = add_habit_periods(period, first, interval).unwrap_or(first);
-    let last = add_days(next_first, -1).unwrap_or(first);
-    (first, last)
-}
-
-fn habit_streak_unit(habit: &StoredHabit) -> HabitStreakUnit {
-    match habit.schedule_kind {
-        HabitScheduleKind::Daily | HabitScheduleKind::Invalid => HabitStreakUnit::Days,
-        HabitScheduleKind::EveryNDays
-        | HabitScheduleKind::Weekdays
-        | HabitScheduleKind::MonthDay => HabitStreakUnit::Times,
-        HabitScheduleKind::TimesPerWeek => HabitStreakUnit::Weeks,
-        HabitScheduleKind::TimesPerPeriod => {
-            match habit.schedule_period.unwrap_or(HabitSchedulePeriod::Month) {
-                HabitSchedulePeriod::Week => HabitStreakUnit::Weeks,
-                HabitSchedulePeriod::Month => HabitStreakUnit::Months,
-                HabitSchedulePeriod::Year => HabitStreakUnit::Years,
-            }
-        }
-    }
-}
-
-fn compute_times_per_period_stats(
-    habit: &StoredHabit,
-    anchor: Date,
+fn project_habits_via_plugin(
+    plugin: &ResolvedHabitsPlugin,
+    habits: &[&StoredHabit],
     today: Date,
+    language: UiLanguage,
     week_start: Weekday,
-) -> (u32, u32, Option<u32>) {
-    let (period, interval, times) = if habit.schedule_kind == HabitScheduleKind::TimesPerWeek {
-        (
-            HabitSchedulePeriod::Week,
-            1_i64,
-            i64::from(habit.target_per_week.clamp(1, 7)),
-        )
-    } else {
-        (
-            habit.schedule_period.unwrap_or(HabitSchedulePeriod::Month),
-            i64::from(habit.schedule_interval.unwrap_or(1).max(1)),
-            i64::from(habit.schedule_times.unwrap_or(1).max(1)),
-        )
-    };
-    if anchor > today {
-        return (0, 0, None);
+) -> Result<Vec<HabitEntry>, RpcError> {
+    if habits.is_empty() {
+        return Ok(Vec::new());
     }
-    let from = anchor.max(add_days(today, -3660).unwrap_or(anchor));
-    let mut streak = 0u32;
-    let mut best_streak = 0u32;
-    let mut met_count = 0u32;
-    let mut expected_count = 0u32;
-
-    let (mut first, mut last) = period_block_of(period, interval, anchor, from, week_start);
-    let mut guard = 0u32;
-    while first <= today && guard < 4000 {
-        guard += 1;
-        let range_start = iso_date(first.max(from));
-        let range_end = iso_date(last.min(today));
-        let done = habit
-            .completed_dates
-            .range(range_start.clone()..=range_end.clone())
-            .count() as i64;
-        // Done wins over skipped on one day.
-        let skipped = habit
-            .skipped_dates
-            .range(range_start..=range_end)
-            .filter(|d| !habit.completed_dates.contains(*d))
-            .count() as i64;
-        let target = (times - skipped).max(0);
-        let met = done > 0 && done >= target;
-        let excused = !met && target == 0;
-        let is_current = last >= today;
-        let is_partial = first < from;
-
-        if met {
-            streak = streak.saturating_add(1);
-            best_streak = best_streak.max(streak);
-            met_count = met_count.saturating_add(1);
-            expected_count = expected_count.saturating_add(1);
-        } else if excused || is_current || is_partial {
-            // Current, excused, or partial first period does not break the streak.
+    let today_iso = iso_date(today);
+    let cutoff_365 = iso_date(add_days(today, -365).unwrap_or(today));
+    let mut payload = Vec::with_capacity(habits.len());
+    for habit in habits {
+        let mut item = VariantMap::new();
+        item.insert("id".into(), vtext(&habit.id));
+        if habit.schedule_kind == HabitScheduleKind::Invalid {
+            item.insert(
+                "schedule".into(),
+                vtext(habit.schedule_raw.as_deref().unwrap_or("")),
+            );
         } else {
-            streak = 0;
-            expected_count = expected_count.saturating_add(1);
+            item.insert("scheduleSpec".into(), schedule_spec_variant(habit));
         }
-        let Some(next_day) = add_days(last, 1) else {
-            break;
+        if let Some(start) = habit_start_hint(habit, today) {
+            item.insert("start".into(), vtext(start));
+        }
+        item.insert(
+            "completedDates".into(),
+            Variant::List(habit.completed_dates.iter().map(vtext).collect()),
+        );
+        item.insert(
+            "skippedDates".into(),
+            Variant::List(habit.skipped_dates.iter().map(vtext).collect()),
+        );
+        item.insert(
+            "openDates".into(),
+            Variant::List(habit.open_dates.iter().map(vtext).collect()),
+        );
+        item.insert(
+            "clearedDates".into(),
+            Variant::List(habit.cleared_dates.iter().map(vtext).collect()),
+        );
+        payload.push(Variant::Map(item));
+    }
+
+    let mut args = VariantMap::new();
+    args.insert("date".into(), vtext(&today_iso));
+    args.insert("lang".into(), vtext(lang_code(language)));
+    args.insert(
+        "weekStart".into(),
+        Variant::Int(week_start.to_monday_one_offset() as i64),
+    );
+    args.insert("habits".into(), Variant::List(payload));
+
+    let resp = run_habits_plugin_stateless(plugin, "stats", args, today, language, week_start)?;
+    if resp.contains_key("error") {
+        let msg = resp
+            .get("message")
+            .map(Variant::to_qstring)
+            .unwrap_or_default();
+        return Err(RpcError::internal(if msg.is_empty() {
+            "Habits plugin stats command failed".to_string()
+        } else {
+            msg
+        }));
+    }
+    let stats_list = resp.get("habits").map(Variant::to_list).unwrap_or_default();
+
+    let mut out = Vec::with_capacity(habits.len());
+    for (habit, stats_val) in habits.iter().zip(stats_list) {
+        if habit.schedule_kind == HabitScheduleKind::Invalid || !stats_val.get("valid").to_bool() {
+            out.push(invalid_habit_entry(habit));
+            continue;
+        }
+        let streak = stats_val.get("streak").to_i64().max(0) as u32;
+        let best_streak = stats_val.get("bestStreak").to_i64().max(0) as u32;
+        let streak_unit = match stats_val.get("streakUnit").to_qstring().as_str() {
+            "days" => Some(HabitStreakUnit::Days),
+            "times" => Some(HabitStreakUnit::Times),
+            "weeks" => Some(HabitStreakUnit::Weeks),
+            "months" => Some(HabitStreakUnit::Months),
+            "years" => Some(HabitStreakUnit::Years),
+            _ => None,
         };
-        (first, last) = period_block_of(period, interval, anchor, next_day, week_start);
-    }
-
-    let rate = (expected_count > 0)
-        .then(|| ((f64::from(met_count) / f64::from(expected_count)) * 100.0).round() as u32);
-    (streak, best_streak, rate)
-}
-
-fn compute_due_day_stats(
-    habit: &StoredHabit,
-    anchor: Date,
-    today: Date,
-    week_start: Weekday,
-) -> (u32, u32, Option<u32>) {
-    if anchor > today {
-        return (0, 0, None);
-    }
-    let from = anchor.max(add_days(today, -3660).unwrap_or(anchor));
-    let mut streak = 0u32;
-    let mut best_streak = 0u32;
-    let mut met_count = 0u32;
-    let mut expected_count = 0u32;
-
-    let mut cursor = from;
-    let mut guard = 0u32;
-    while cursor <= today && guard <= 3665 {
-        guard += 1;
-        if is_scheduled_day(habit, anchor, cursor, week_start) {
-            let iso = iso_date(cursor);
-            if habit.completed_dates.contains(&iso) {
-                streak = streak.saturating_add(1);
-                best_streak = best_streak.max(streak);
-                met_count = met_count.saturating_add(1);
-                expected_count = expected_count.saturating_add(1);
-            } else if habit.skipped_dates.contains(&iso) {
-                // Excused: neither breaks nor extends the streak, and not counted as missed.
-            } else if cursor < today {
-                streak = 0;
-                expected_count = expected_count.saturating_add(1);
+        let completion_rate = {
+            let v = stats_val.get("completionRate");
+            v.is_number().then(|| v.to_i64().clamp(0, 100) as u32)
+        };
+        let completed_today = stats_val.get("completedToday").to_bool();
+        let last14_days: Vec<bool> = stats_val
+            .get("last14Days")
+            .to_list()
+            .into_iter()
+            .map(|v| v.to_bool())
+            .collect();
+        let scheduled_dates = {
+            let v = stats_val.get("scheduledDates");
+            if v.is_null() {
+                None
+            } else {
+                Some(
+                    v.to_list()
+                        .into_iter()
+                        .map(|d| d.to_qstring())
+                        .filter(|s| !s.is_empty())
+                        .collect(),
+                )
             }
-            // Today, not done yet: pending (does not break the streak or count as missed).
-        }
-        let Some(next) = add_days(cursor, 1) else {
-            break;
         };
-        cursor = next;
-    }
+        let schedule_label = match habit.schedule_kind {
+            HabitScheduleKind::Daily | HabitScheduleKind::TimesPerWeek => None,
+            HabitScheduleKind::Weekdays if habit.schedule_interval.unwrap_or(1) <= 1 => None,
+            _ => {
+                let s = stats_val.get("scheduleLabel").to_qstring();
+                (!s.is_empty()).then_some(s)
+            }
+        };
+        let completed_dates: Vec<String> = habit
+            .completed_dates
+            .iter()
+            .filter(|d| d.as_str() >= cutoff_365.as_str())
+            .cloned()
+            .collect();
+        let skipped_dates: Vec<String> = habit
+            .skipped_dates
+            .iter()
+            .filter(|d| d.as_str() >= cutoff_365.as_str() && !habit.completed_dates.contains(*d))
+            .cloned()
+            .collect();
+        let values_by_date: BTreeMap<String, f64> = habit
+            .values_by_date
+            .iter()
+            .filter(|(d, _)| d.as_str() >= cutoff_365.as_str())
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
+        let today_value = habit.values_by_date.get(&today_iso).copied();
 
-    let rate = (expected_count > 0)
-        .then(|| ((f64::from(met_count) / f64::from(expected_count)) * 100.0).round() as u32);
-    (streak, best_streak, rate)
+        let target_per_week = match habit.schedule_kind {
+            HabitScheduleKind::Daily | HabitScheduleKind::TimesPerWeek => {
+                habit.target_per_week.clamp(1, 7)
+            }
+            HabitScheduleKind::Weekdays if habit.schedule_interval.unwrap_or(1) <= 1 => {
+                habit.target_per_week.clamp(1, 7)
+            }
+            _ => 0,
+        };
+
+        out.push(HabitEntry {
+            id: habit.id.clone(),
+            name: habit.name.clone(),
+            target_per_week,
+            streak,
+            completed_today,
+            last14_days,
+            schedule_kind: habit.schedule_kind,
+            weekdays: habit.weekdays.clone(),
+            schedule_interval: habit.schedule_interval,
+            month_day: habit.month_day,
+            schedule_period: habit.schedule_period,
+            schedule_times: habit.schedule_times,
+            schedule_label,
+            schedule_raw: None,
+            kind: habit.kind,
+            target_value: habit.target_value,
+            unit: habit.unit.clone(),
+            today_value,
+            best_streak,
+            streak_unit,
+            completion_rate_30d: completion_rate.unwrap_or(0),
+            completion_rate,
+            scheduled_dates,
+            completed_dates,
+            skipped_dates,
+            values_by_date,
+        });
+    }
+    if out.len() != habits.len() {
+        return Err(RpcError::internal(format!(
+            "Habits plugin returned {} entries for {} habits",
+            out.len(),
+            habits.len()
+        )));
+    }
+    Ok(out)
 }
 
-fn compute_scheduled_dates(
+fn project_habit_entry_checked(
     habit: &StoredHabit,
-    anchor: Date,
     today: Date,
+    language: UiLanguage,
     week_start: Weekday,
-) -> Option<Vec<String>> {
-    if matches!(
-        habit.schedule_kind,
-        HabitScheduleKind::TimesPerWeek
-            | HabitScheduleKind::TimesPerPeriod
-            | HabitScheduleKind::Invalid
-    ) {
-        return None;
-    }
-    let end_of_month = make_date(
-        i64::from(today.year()),
-        i64::from(today.month()),
-        i64::from(today.days_in_month()),
-    )
-    .unwrap_or(today);
-    if anchor > end_of_month {
-        return Some(Vec::new());
-    }
-    let from = anchor.max(add_days(today, -400).unwrap_or(anchor));
-    let mut out = Vec::new();
-    let mut cursor = from;
-    let mut guard = 0u32;
-    while cursor <= end_of_month && guard <= 450 {
-        guard += 1;
-        if is_scheduled_day(habit, anchor, cursor, week_start) {
-            out.push(iso_date(cursor));
-        }
-        let Some(next) = add_days(cursor, 1) else {
-            break;
-        };
-        cursor = next;
-    }
-    Some(out)
+) -> Result<HabitEntry, RpcError> {
+    let plugin = resolve_builtin_habits_plugin()?;
+    project_habits_via_plugin(&plugin, &[habit], today, language, week_start)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| RpcError::internal("Habits plugin returned no projected entry"))
 }
 
+#[cfg(test)]
 fn project_habit_entry(
     habit: &StoredHabit,
     today: Date,
     language: UiLanguage,
     week_start: Weekday,
 ) -> HabitEntry {
-    if habit.schedule_kind == HabitScheduleKind::Invalid {
-        return HabitEntry {
-            id: habit.id.clone(),
-            name: habit.name.clone(),
-            target_per_week: 0,
-            streak: 0,
-            completed_today: false,
-            last14_days: Vec::new(),
-            schedule_kind: HabitScheduleKind::Invalid,
-            weekdays: Vec::new(),
-            schedule_interval: None,
-            month_day: None,
-            schedule_period: None,
-            schedule_times: None,
-            schedule_label: None,
-            schedule_raw: habit.schedule_raw.clone(),
-            kind: habit.kind,
-            target_value: habit.target_value,
-            unit: habit.unit.clone(),
-            today_value: None,
-            best_streak: 0,
-            streak_unit: None,
-            completion_rate_30d: 0,
-            completion_rate: None,
-            scheduled_dates: None,
-            completed_dates: Vec::new(),
-            skipped_dates: Vec::new(),
-            values_by_date: BTreeMap::new(),
-        };
-    }
-
-    let today_iso = iso_date(today);
-    let anchor = habit_effective_start(habit, today);
-    let mut last14_days = Vec::with_capacity(14);
-    for days_ago in (0..14_i64).rev() {
-        let day = add_days(today, -days_ago).unwrap_or(today);
-        last14_days.push(habit.completed_dates.contains(&iso_date(day)));
-    }
-    let completed_today = last14_days.last().copied().unwrap_or(false);
-
-    let (streak, best_streak, completion_rate) = if matches!(
-        habit.schedule_kind,
-        HabitScheduleKind::TimesPerWeek | HabitScheduleKind::TimesPerPeriod
-    ) {
-        compute_times_per_period_stats(habit, anchor, today, week_start)
-    } else {
-        compute_due_day_stats(habit, anchor, today, week_start)
-    };
-    let scheduled_dates = compute_scheduled_dates(habit, anchor, today, week_start);
-    let streak_unit = Some(habit_streak_unit(habit));
-
-    let cutoff_365 = iso_date(add_days(today, -365).unwrap_or(today));
-    let completed_dates: Vec<String> = habit
-        .completed_dates
-        .iter()
-        .filter(|d| d.as_str() >= cutoff_365.as_str())
-        .cloned()
-        .collect();
-    let skipped_dates: Vec<String> = habit
-        .skipped_dates
-        .iter()
-        .filter(|d| d.as_str() >= cutoff_365.as_str() && !habit.completed_dates.contains(*d))
-        .cloned()
-        .collect();
-    let values_by_date: BTreeMap<String, f64> = habit
-        .values_by_date
-        .iter()
-        .filter(|(d, _)| d.as_str() >= cutoff_365.as_str())
-        .map(|(k, v)| (k.clone(), *v))
-        .collect();
-    let today_value = habit.values_by_date.get(&today_iso).copied();
-
-    let target_per_week = match habit.schedule_kind {
-        HabitScheduleKind::Daily | HabitScheduleKind::TimesPerWeek => {
-            habit.target_per_week.clamp(1, 7)
-        }
-        HabitScheduleKind::Weekdays if habit.schedule_interval.unwrap_or(1) <= 1 => {
-            habit.target_per_week.clamp(1, 7)
-        }
-        _ => 0,
-    };
-
-    HabitEntry {
-        id: habit.id.clone(),
-        name: habit.name.clone(),
-        target_per_week,
-        streak,
-        completed_today,
-        last14_days,
-        schedule_kind: habit.schedule_kind,
-        weekdays: habit.weekdays.clone(),
-        schedule_interval: habit.schedule_interval,
-        month_day: habit.month_day,
-        schedule_period: habit.schedule_period,
-        schedule_times: habit.schedule_times,
-        schedule_label: format_habit_schedule_label(habit, language),
-        schedule_raw: None,
-        kind: habit.kind,
-        target_value: habit.target_value,
-        unit: habit.unit.clone(),
-        today_value,
-        best_streak,
-        streak_unit,
-        completion_rate_30d: completion_rate.unwrap_or(0),
-        completion_rate,
-        scheduled_dates,
-        completed_dates,
-        skipped_dates,
-        values_by_date,
-    }
+    project_habit_entry_checked(habit, today, language, week_start).expect("nawyki stats command")
 }
 
 #[cfg(test)]
@@ -9730,25 +10639,6 @@ mod habit_schedule_tests {
             journal_dates: BTreeSet::new(),
             values_by_date: BTreeMap::new(),
         };
-        let anchor = jiff::civil::date(2026, 1, 31);
-        assert!(is_scheduled_day(
-            &m31,
-            anchor,
-            jiff::civil::date(2026, 2, 28),
-            Weekday::Monday
-        ));
-        assert!(!is_scheduled_day(
-            &m31,
-            anchor,
-            jiff::civil::date(2026, 2, 27),
-            Weekday::Monday
-        ));
-        assert!(is_scheduled_day(
-            &m31,
-            anchor,
-            jiff::civil::date(2028, 2, 29),
-            Weekday::Monday
-        ));
         let proj_pl = project_habit_entry(
             &m31,
             jiff::civil::date(2026, 2, 28),
@@ -9756,7 +10646,21 @@ mod habit_schedule_tests {
             Weekday::Monday,
         );
         assert_eq!(proj_pl.streak, 2);
+        assert_eq!(
+            proj_pl.scheduled_dates.as_deref(),
+            Some(&["2026-01-31".to_string(), "2026-02-28".to_string()][..])
+        );
         assert!(proj_pl.schedule_label.is_some());
+
+        let proj_leap = project_habit_entry(
+            &m31,
+            jiff::civil::date(2028, 2, 29),
+            UiLanguage::Pl,
+            Weekday::Monday,
+        );
+        let leap_dates = proj_leap.scheduled_dates.unwrap_or_default();
+        assert!(leap_dates.iter().any(|d| d == "2028-02-29"));
+        assert!(!leap_dates.iter().any(|d| d == "2028-02-28"));
     }
 
     #[test]
