@@ -459,6 +459,9 @@ priv fn handle_session_event(mut srv: BrulionMcpServer, move ev: mcp.Event) need
         .GetPrompt(req) => {
             let _ = srv.session.reply_error(req.id, jsonrpc.RpcError.method_not_found_name("prompts/get"))
         }
+        .Request(req) => {
+            let _ = srv.session.reply_error(req.id, jsonrpc.RpcError.method_not_found_name(req.method))
+        }
         .Initialized { .. } | .Cancelled { .. } | .LogLevelChanged { .. } => ()
     }
 }
@@ -524,7 +527,13 @@ priv fn handle_read_resource(mut srv: BrulionMcpServer, id: mcp.CallId, uri: str
             text: tagged
         }
     ]
-    let _ = srv.session.reply_resource_contents(id, move contents)
+    try {
+        let _ = srv.session.reply_resource_contents(id, move contents)?
+    } catch {
+        mcp.Error { .. } => {
+            let _ = srv.session.reply_error(id, jsonrpc.RpcError.internal_error("failed to encode resource contents"))
+        }
+    }
 }
 
 // =============================================================================
@@ -857,7 +866,7 @@ priv fn tool_info(policy: McpPolicy) -> mcp.Tool.Result needs { std.sys.Fs } {
     structured_or_error(McpVaultInfo {
         ok: true
         version: "0.55.0"
-        engine: "blood-0.0.24"
+        engine: "blood-0.0.28"
         vault_root: policy.vault_root.clone()
         read_only: policy.read_only
         allow_destructive: policy.allow_destructive

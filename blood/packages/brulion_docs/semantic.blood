@@ -751,7 +751,7 @@ pub fn SemanticIndex.remove(mut idx: SemanticIndex, doc_id: str) -> bool {
         let keys = ch.term_freqs.keys_view()
         for t in keys {
             let cur_df = match idx.df.get_view(t) {
-                .Some(c) => c.to_owned()
+                .Some(c) => c
                 .None => 0u64
             }
             if cur_df <= 1u64 {
@@ -782,7 +782,7 @@ pub fn SemanticIndex.upsert_with(
         let tok_count = toks.len()
         for tok in move toks {
             let prev = match tf.get_view(tok) {
-                .Some(c) => c.to_owned()
+                .Some(c) => c
                 .None => 0u64
             }
             tf.insert(move tok, prev + 1u64)
@@ -790,7 +790,7 @@ pub fn SemanticIndex.upsert_with(
         let tf_keys = tf.keys_view()
         for term in tf_keys {
             let prev_df = match idx.df.get_view(term) {
-                .Some(c) => c.to_owned()
+                .Some(c) => c
                 .None => 0u64
             }
             idx.df.insert(term.clone(), prev_df + 1u64)
@@ -873,7 +873,7 @@ pub fn SemanticIndex.embed_text(idx: SemanticIndex, text: str, mode: SemanticMod
     let tok_len = toks.len()
     for tok in move toks {
         let prev = match tf.get_view(tok) {
-            .Some(c) => c.to_owned()
+            .Some(c) => c
             .None => 0u64
         }
         tf.insert(move tok, prev + 1u64)
@@ -983,17 +983,17 @@ pub fn fuse_convex(lexical: [ScoredId], semantic: [ScoredId], alpha: f64, limit:
     let lk = lex_map.keys_view()
     for id in lk {
         if lex_map.get_view(id) is .Some(v) {
-            combined.insert(id.clone(), (1.0 - a) * v.to_owned())
+            combined.insert(id.clone(), (1.0 - a) * v)
         }
     }
     let sk = sem_map.keys_view()
     for id in sk {
         if sem_map.get_view(id) is .Some(v) {
             let prev = match combined.get_view(id) {
-                .Some(p) => p.to_owned()
+                .Some(p) => p
                 .None => 0.0
             }
-            combined.insert(id.clone(), prev + a * v.to_owned())
+            combined.insert(id.clone(), prev + a * v)
         }
     }
 
@@ -1001,7 +1001,7 @@ pub fn fuse_convex(lexical: [ScoredId], semantic: [ScoredId], alpha: f64, limit:
     let ck = combined.keys_view()
     for id in ck {
         if combined.get_view(id) is .Some(sc) {
-            out.push(ScoredId { id: id.clone(), score: std.f64.clamp(sc.to_owned(), 0.0, 1.0) })
+            out.push(ScoredId { id: id.clone(), score: std.f64.clamp(sc, 0.0, 1.0) })
         }
     }
     out.sort_by(|x: ScoredId, y: ScoredId| {

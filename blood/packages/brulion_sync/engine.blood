@@ -476,7 +476,7 @@ pub fn sync_trigger_local_folder(req: LocalFolderSyncRequest) -> SyncRunReport
                 noop = noop + 1u64
                 if !action.local_hash.is_empty() {
                     let sz = match size_map.get_view_str(action.rel_path) {
-                        .Some(v) => v.to_owned()
+                        .Some(v) => v
                         .None => 0u64
                     }
                     let _ = next_base_map.put(

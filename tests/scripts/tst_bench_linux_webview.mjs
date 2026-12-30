@@ -218,7 +218,7 @@ test('aggregateTargetRuns, computeComparisonDeltas, and formatMarkdownComparison
     {
       label: 'brulion-gtk4 (Native GTK4 + Blood)',
       kind: 'gtk4-native',
-      engine: 'GTK4 4.24 + Libadwaita 1.10 + Blood v0.0.24',
+      engine: 'GTK4 4.24 + Libadwaita 1.10 + Blood v0.0.28',
       binary: '/nix/store/demo-brulion-gtk4/bin/brulion-gtk4',
       closureBytes: 1058952824,
     },

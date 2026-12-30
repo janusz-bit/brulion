@@ -16,7 +16,7 @@
   makeRustPlatform,
   # Pinned Rust toolchain matching rust/rust-toolchain.toml (nix/packages/default.nix).
   rustToolchain,
-  # Pinned Blood v0.0.24 toolchain (nix/packages/blood-toolchain.nix).
+  # Pinned Blood v0.0.28 toolchain (nix/packages/blood-toolchain.nix).
   bloodToolchain,
   b3sum,
   meson,
@@ -92,7 +92,7 @@ let
     '';
   };
 
-  # 2. Offline Blood package cache populated from the pinned anomalyco/blood v0.0.24 source tree
+  # 2. Offline Blood package cache populated from the pinned anomalyco/blood v0.0.28 source tree
   # with Blood's exact BLAKE3 provenance receipts (.git-*, .ws-*, .tag-*) matching blood/package.lock.
   bloodPkgCache =
     runCommand "brulion-blood-pkg-cache-${bloodToolchain.version}"

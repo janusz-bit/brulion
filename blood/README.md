@@ -1,7 +1,7 @@
 # Brulion — Blood Workspace (Waves 1–8)
 
 This directory contains the **Waves 1–8** pure-[Blood](https://github.com/anomalyco/blood)
-(`v0.0.24`) port of Brulion across **36 workspace packages** (`33/36` with `caps: []`), an
+(`v0.0.28`) port of Brulion across **36 workspace packages** (`33/36` with `caps: []`), an
 isolated C11 ABI bridge (`blood/ffi-bridge/`), and **6 isolated `wasm32-unknown` plugin packages**
 (`blood/wasm-plugins/`), totaling **`155,989` `.blood` LOC** (+ **`11,647` LOC** of C11/JS/Swift/
 Kotlin/JNI/C#/XAML/CSS/shell bindings, harnesses, and paused native UI shells = **`167,636` total
@@ -29,7 +29,7 @@ plugins** are ported with **zero stubs**:
 | `packages/brulion_base` | 2 | `[]` | §10 Obsidian Bases `.base` strict YAML parser, topological formula engine, filter lattice, views, 11 summary kinds |
 | `packages/brulion_fsrs` | 2 | `[]` | Exact §15 FSRS-6 scheduler (21 weights, `py-fsrs` 6.3.3 parity), Markdown flashcard & `#review` parser, due queue & stats |
 | `packages/brulion_gym` | 2 | `[]` | §5 Gym workout & bodyweight parser, 61-exercise PL/EN/DE catalog, Epley/Brzycki 1RM, ISO-week muscle volume, PRs |
-| `packages/brulion_sqlite` | 2 | `[.Clock, .Fs, .Stdio]` | 100% pure-Blood `bsqlite` WAL persistent incremental vault index + FTS5 (`unicode61 remove_diacritics 2`) + linear `SqliteVaultIndex` |
+| `packages/brulion_sqlite` | 2 | `[.Clock, .Fs, .Random, .Stdio]` | 100% pure-Blood `bsqlite` WAL persistent incremental vault index + FTS5 (`unicode61 remove_diacritics 2`) + linear `SqliteVaultIndex` |
 | `packages/brulion_history` | 3 | `[]` | `.trash/` move/list/restore/empty, device-local version history, pure-Blood LCS unified diff, sync conflict resolver, orphan cleanup |
 | `packages/brulion_templates` | 3 | `[]` | Single-pass §12 templates (EN/PL/DE, `{{cursor}}`, injection-safe), Notebook Settings & UI layout codec, shared comments |
 | `packages/brulion_ipc` | 3 | `[]` | Profile socket path jail, `@budget(0)` constant-time token auth, NDJSON JSON-RPC 2.0 (`<= 4 MiB`), live `IpcAppSession` + LIFO `app.revert` |
@@ -55,7 +55,7 @@ plugins** are ported with **zero stubs**:
 | `packages/brulion_tsgen` | 6 | `[]` | Pure-Blood RPC TypeScript codegen (`brulion-rpc-tsgen`) — verified **100% byte-for-byte identical** (`151,439 B`, 229 RPCs, 585 types) to `web/src/rpc/protocol.generated.ts` |
 | `packages/brulion_plugin_sdk` | 7 | `[]` | Guest WASM plugin SDK (ABI v1 wire types, `ui.*` viewtree builders, `PluginHost`/`FakePluginHost`) + pure-Blood WebAssembly Section-2 import relinker (`env` → `brulion`, fail-closed on WASI) |
 | `packages/brulion_plugins_builtin` | 7 | `[]` | Pure-Blood implementations of all 4 built-in plugins (`nawyki`, `silownia`, `fiszki`, `asystent`, EN/PL/DE) reusing `brulion_{dates,markdown,index,fsrs,gym}` |
-| `packages/brulion_cli` | 1–6 | `[.Fs, .Env, .Stdio, .Clock]` | Native `brulion-blood` CLI (**50 commands** across Waves 1–6) and **32 `blood bench` kernels** |
+| `packages/brulion_cli` | 1–6 | `[.Fs, .Env, .Stdio, .Clock, .Random]` | Native `brulion-blood` CLI (**50 commands** across Waves 1–6) and **32 `blood bench` kernels** |
 | `ffi-bridge/` (isolated) | 1+3 | `[]` + 9-symbol `ffi` | Linear-typed `RustSession` (memory + disk `brulion_session_new`) binding `contracts/brulion_ffi.h`, hybrid crypto-delegation router (`encryption.*` & `lock.*`), typed E2EE wrappers |
 | `wasm-plugins/` (isolated, 6 pkgs) | 7 | `[]` / `relink` | Standalone `wasm32-unknown` cdylibs (`nawyki`, `silownia`, `fiszki`, `asystent`) + ABI/relinker (`1,707,816 B` total, `-1.0%` vs Rust), verified live in Node v22 (`541` assertions) & unmodified Rust `wasmi 2.0.5` |
 
@@ -70,7 +70,7 @@ plugins** are ported with **zero stubs**:
 
 ## Reproduction commands
 
-Install Blood `v0.0.24` (`https://github.com/anomalyco/blood/releases/tag/v0.0.24`) and ensure `blood` is on `PATH`:
+Install Blood `v0.0.28` (`https://github.com/anomalyco/blood/releases/tag/v0.0.28`) and ensure `blood` is on `PATH`:
 
 ```bash
 # 1. Typecheck, lint (0 findings), and run all 307 workspace tests (Theorems 1–16, 18–37)

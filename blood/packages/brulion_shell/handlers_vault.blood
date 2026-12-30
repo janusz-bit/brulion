@@ -498,7 +498,7 @@ priv fn dispatch_vault_methods(
         }
         let dto = BootstrapDto {
             version: "0.55.0-blood-wave5"
-            engine: "blood-0.0.24"
+            engine: "blood-0.0.28"
             open: s.vault_root.is_some()
             vault_root: root_str
             theme: s.theme.clone()

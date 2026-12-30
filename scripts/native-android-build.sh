@@ -3,7 +3,7 @@
 #
 # Build and package the native Brulion Compose Multiplatform Android APK (arm64-v8a).
 #
-# Blood v0.0.24 supports ONLY `android-arm64` (`arm64-v8a`) on Android; unsupported ABIs
+# Blood v0.0.28 supports ONLY `android-arm64` (`arm64-v8a`) on Android; unsupported ABIs
 # (including `x86_64` / `android-x86_64` / `armeabi-v7a`) fail explicitly instead of stubbing.
 #
 # Stages the native shared libraries into mobile/androidApp/src/main/jniLibs/arm64-v8a/:
@@ -19,7 +19,7 @@
 # matching `--application-id`, and audits every `lib/<abi>/*.so` inside the APK so every `DT_NEEDED`
 # resolves to a sibling `.so` or an Android public NDK system library.
 #
-# Note: Blood v0.0.24 requires an Android NDK providing clang, ld.lld, sysroot/usr/include, and
+# Note: Blood v0.0.28 requires an Android NDK providing clang, ld.lld, sysroot/usr/include, and
 # API 28+ crtbegin_so.o (e.g. NDK 27.2.12479018 used in CI).
 #
 # Optional signing environment variables (forwarded to mobile/androidApp/build.gradle.kts):
@@ -71,7 +71,7 @@ usage() {
 Usage: scripts/native-android-build.sh [options]
 
 Options:
-  --abi ABI                     Android ABI (only arm64-v8a supported by Blood v0.0.24 android-arm64)
+  --abi ABI                     Android ABI (only arm64-v8a supported by Blood v0.0.28 android-arm64)
   --out DIR                     Output directory for packaged APK (default: dist-native-android)
   --version VER                 Version name X.Y.Z (default: version in rust/Cargo.toml, fallback 0.58.0)
   --version-code CODE           Positive integer versionCode (default: canonical per-ABI F-Droid formula)
@@ -149,7 +149,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# Enforce honest ABI support verified directly against Blood v0.0.24.
+# Enforce honest ABI support verified directly against Blood v0.0.28.
 case "$ABI" in
   arm64-v8a)
     BLOOD_TARGET="android-arm64"
@@ -157,7 +157,7 @@ case "$ABI" in
     JNILIBS_DIR="$MOBILE_DIR/androidApp/src/main/jniLibs/arm64-v8a"
     ;;
   *)
-    echo "error: unsupported --abi '$ABI'. Blood v0.0.24 supports only 'android-arm64' (Android ABI 'arm64-v8a')." >&2
+    echo "error: unsupported --abi '$ABI'. Blood v0.0.28 supports only 'android-arm64' (Android ABI 'arm64-v8a')." >&2
     exit 2
     ;;
 esac

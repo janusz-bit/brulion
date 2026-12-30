@@ -153,8 +153,8 @@ pub fn run_desktop(cfg: LaunchConfig) -> u8 needs { ui.WindowHost, std.sys.Fs } 
             .On { msg } => {
                 let sink = ui.dispatch_prepare(mut scene)
                 let sink2 = update_desktop(mut state, move msg, move sink)
-                ui.dispatch_commit(mut scene, move sink2)
-                pump = .Draw
+                ui.dispatch_enqueue(mut scene, move sink2)
+                pump = drv.after_on(mut scene)
             }
         }
     }

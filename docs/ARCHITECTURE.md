@@ -6,7 +6,7 @@ live queries, sync through Syncthing (plain folder) or Nextcloud (WebDAV), and i
 other apps.
 
 One pure-Rust core and application backend (`rust/crates/brulion-*`), a shared language-neutral
-contract layer (`contracts/`), a pure-Blood (`v0.0.24`) engine with audited Rust E2EE/TLS
+contract layer (`contracts/`), a pure-Blood (`v0.0.28`) engine with audited Rust E2EE/TLS
 (`blood/` + `blood/ffi-bridge/`), and the thin React 19 / TypeScript / Vite frontend (`web/`) serve
 five targets:
 
@@ -52,7 +52,7 @@ Five Cargo workspaces plus the Blood and Android Compose workspaces live in the 
 (core, application crates, `brulion-app-host`, `brulion-app-shell`, `brulion-platform-ffi`,
 `brulion-cli`), `src-tauri/` (desktop and Android Tauri shell), `src-wasm/` (browser WASM shell),
 `plugins/` (`wasm32-unknown-unknown` WASM plugins), `rust/atrament/` (superseded GPU UI crates kept
-as a historical record, `docs/DECISIONS.md`), `blood/` (Blood `v0.0.24` engine, C11 ABI, hybrid
+as a historical record, `docs/DECISIONS.md`), `blood/` (Blood `v0.0.28` engine, C11 ABI, hybrid
 bridge, codegen, and desktop native shells), and `mobile/` (Kotlin Multiplatform / Jetpack Compose
 Android shell).
 
@@ -355,7 +355,7 @@ Authoritative commands live in `CLAUDE.md` ("Commands & verification") and `docs
     Playwright E2E via `scripts/web-test.sh` and `tests/web/`).
   * `plugins/` (`wasm32-unknown-unknown` built-in WASM plugins built reproducibly by
     `scripts/build-wasm-plugins.sh` and verified by `builtin_freshness`).
-  * `blood/` and `mobile/` (Blood `v0.0.24` backend, hybrid C11 bridge, GTK4/SwiftUI/WinUI 3/Android
+  * `blood/` and `mobile/` (Blood `v0.0.28` backend, hybrid C11 bridge, GTK4/SwiftUI/WinUI 3/Android
     Compose native shells; CI in `.github/workflows/blood.yml` and `.github/workflows/native-release.yml`).
 * **Hardening & verification posture:** Pure-Rust memory safety (`#![forbid(unsafe_code)]`),
   `panic = "abort"` in `rust/` release builds, static recursion auditing

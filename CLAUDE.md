@@ -116,7 +116,7 @@ work it covers:
 * `web/` — thin React 19 + TypeScript + Vite frontend implementing Nocny 2 (`web/src/components`,
   `views`, `shell`, `rpc`, `store`, `styles`, `i18n/{en,pl,de}.ts`), shared across Tauri desktop,
   Android WebView, and the browser WASM bundle.
-* `blood/`, `mobile/`, `contracts/` — Blood `v0.0.24` engine, hybrid C11 FFI bridge to audited Rust
+* `blood/`, `mobile/`, `contracts/` — Blood `v0.0.28` engine, hybrid C11 FFI bridge to audited Rust
   E2EE/TLS (`blood/ffi-bridge/`), generated language-neutral contracts (`contracts/`), and four
   native platform shells (`blood/native-shells/{linux-gtk4,apple-swiftui,windows-winui3}`, `mobile/`).
 * `nix/` & `flake.nix` — `flake-parts` + `import-tree ./nix/modules` flake: skeleton
@@ -320,7 +320,7 @@ a full x86_64 workstation) run compilations and test suites.
   `nix flake check --no-build`, `.#brulion-cli`, `.#checks.x86_64-linux.brulion`, and
   `.#checks.x86_64-linux.nixos-module`; its `nixos-vm` job (also nightly) runs the NixOS VM tests
   `.#checks.x86_64-linux.web-vm` and `.#checks.x86_64-linux.acp-vm` under KVM.
-* `blood.yml` & `native-release.yml` — Blood `v0.0.24` backend/bridge tests, four native UI shells
+* `blood.yml` & `native-release.yml` — Blood `v0.0.28` backend/bridge tests, four native UI shells
   (GTK4, SwiftUI, WinUI 3, Android Compose), and side-by-side native release packages.
 * `tauri-desktop.yml`, `tauri-android.yml`, `tauri-release.yml` — multi-platform desktop packages
   (Linux `.AppImage`/`.deb`/`.rpm`, Windows NSIS/MSI/ZIP, macOS `.dmg`, verified with

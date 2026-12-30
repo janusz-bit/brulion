@@ -2,7 +2,7 @@ Package {
     name: "brulion_cli"
     version: "0.55.0"
     entry: "brulion_cli.main"
-    caps: [.Fs, .Env, .Stdio, .Clock]
+    caps: [.Fs, .Env, .Stdio, .Clock, .Random]
     test_caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler]
     deps: [
         Dep { name: "brulion_vault", source: .Path { path: "../brulion_vault" } }
@@ -14,7 +14,7 @@ Package {
         Dep { name: "brulion_base", source: .Path { path: "../brulion_base" } }
         Dep { name: "brulion_fsrs", source: .Path { path: "../brulion_fsrs" } }
         Dep { name: "brulion_gym", source: .Path { path: "../brulion_gym" } }
-        Dep { name: "brulion_sqlite", source: .Path { path: "../brulion_sqlite" }, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "brulion_sqlite", source: .Path { path: "../brulion_sqlite" }, caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "brulion_history", source: .Path { path: "../brulion_history" } }
         Dep { name: "brulion_templates", source: .Path { path: "../brulion_templates" } }
         Dep { name: "brulion_ipc", source: .Path { path: "../brulion_ipc" } }
