@@ -6,8 +6,11 @@ import {
   BookmarkPlus,
   Check,
   Columns2,
+  Copy,
   Download,
+  ExternalLink,
   Eye,
+  FolderOpen,
   GitMerge,
   History,
   Image,
@@ -67,6 +70,8 @@ import {
   normalizeRpcError,
   RpcCallError,
   rpcConflictOf,
+  vaultOpenExternalFile,
+  vaultRevealPath,
   type CommentListResult,
   type EditorBlock,
   type EncryptionStatusResult,
@@ -4130,6 +4135,67 @@ export function PageView({
                                 {!isEncryptedNote
                                   ? moreItem('page-encrypt-btn', <Lock size={15} />, t('encEncryptButton'), () =>
                                       setEncModalMode('encrypt-note'),
+                                    )
+                                  : null}
+                                {moreItem(
+                                  'page-copy-path-btn',
+                                  <Copy size={15} />,
+                                  t('acpSecretCopyPathBtn'),
+                                  () => {
+                                    void (async () => {
+                                      try {
+                                        if (
+                                          typeof navigator === 'undefined' ||
+                                          !navigator.clipboard?.writeText
+                                        ) {
+                                          throw new Error('Clipboard is not available');
+                                        }
+                                        await navigator.clipboard.writeText(page.id);
+                                        pushToast({
+                                          id: `page-copy-path-${Date.now()}`,
+                                          message: t('osPathCopied'),
+                                          tone: 'success',
+                                        });
+                                      } catch (err) {
+                                        pushToast({
+                                          id: `page-copy-path-err-${Date.now()}`,
+                                          message: err instanceof Error ? err.message : String(err),
+                                          tone: 'danger',
+                                        });
+                                      }
+                                    })();
+                                  },
+                                )}
+                                {isDesktopTauri(platform)
+                                  ? moreItem(
+                                      'page-reveal-in-folder-btn',
+                                      <FolderOpen size={15} />,
+                                      t('mediaImageReveal'),
+                                      () => {
+                                        void vaultRevealPath(page.id).catch((err: unknown) => {
+                                          pushToast({
+                                            id: `page-reveal-err-${Date.now()}`,
+                                            message: `${t('mediaImageRevealFailed')}: ${err instanceof Error ? err.message : String(err)}`,
+                                            tone: 'danger',
+                                          });
+                                        });
+                                      },
+                                    )
+                                  : null}
+                                {isDesktopTauri(platform)
+                                  ? moreItem(
+                                      'page-open-external-btn',
+                                      <ExternalLink size={15} />,
+                                      t('osOpenInDefaultApp'),
+                                      () => {
+                                        void vaultOpenExternalFile(page.id).catch((err: unknown) => {
+                                          pushToast({
+                                            id: `page-open-ext-err-${Date.now()}`,
+                                            message: `${t('osOpenFileFailed')}: ${err instanceof Error ? err.message : String(err)}`,
+                                            tone: 'danger',
+                                          });
+                                        });
+                                      },
                                     )
                                   : null}
                                 {isDesktopTauri(platform) && !isStandaloneWindow

@@ -145,6 +145,38 @@
       "aliases": []
     },
     {
+      "id": "vault-open-folder",
+      "title": "Open notebook folder",
+      "subtitle": "Open active notebook root in the system file manager",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": []
+    },
+    {
+      "id": "page-reveal-in-folder",
+      "title": "Show in folder",
+      "subtitle": "Reveal current page in the system file manager",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": []
+    },
+    {
+      "id": "page-open-external",
+      "title": "Open in default app",
+      "subtitle": "Open current page in the system default application",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": []
+    },
+    {
+      "id": "page-copy-path",
+      "title": "Copy path",
+      "subtitle": "Copy notebook-relative path of the current page",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": []
+    },
+    {
       "id": "component-gallery-open",
       "title": "Component gallery",
       "subtitle": "Every shared component in each of its states",

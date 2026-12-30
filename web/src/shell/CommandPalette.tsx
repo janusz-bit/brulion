@@ -9,8 +9,10 @@ import {
   CalendarRange,
   Columns2,
   Command,
+  Copy,
   Database,
   Dices,
+  ExternalLink,
   FilePlus2,
   FileText,
   Fingerprint,
@@ -367,6 +369,46 @@ export function CommandPalette() {
               group: t('paletteGroupActions'),
               keywords: ['window', 'okno', 'fenster', 'detach', 'popout', 'new window'],
               lifecycleAction: 'page-open-window' as const,
+            },
+            {
+              id: 'page-reveal-in-folder',
+              title: t('mediaImageReveal'),
+              description: activePageId,
+              group: t('paletteGroupActions'),
+              keywords: ['reveal', 'folder', 'finder', 'explorer', 'pokaż', 'ordner', 'anzeigen'],
+              lifecycleAction: 'page-reveal-in-folder' as const,
+            },
+            {
+              id: 'page-open-external',
+              title: t('osOpenInDefaultApp'),
+              description: activePageId,
+              group: t('paletteGroupActions'),
+              keywords: ['open', 'external', 'default', 'app', 'domyślna', 'aplikacja', 'standard'],
+              lifecycleAction: 'page-open-external' as const,
+            },
+          ]
+        : []),
+      ...(isDesktopTauri(platform)
+        ? [
+            {
+              id: 'vault-open-folder',
+              title: t('osOpenNotebookFolder'),
+              description: '',
+              group: t('paletteGroupActions'),
+              keywords: ['vault', 'notebook', 'folder', 'notatnik', 'notizbuch', 'explorer', 'finder'],
+              lifecycleAction: 'vault-open-folder' as const,
+            },
+          ]
+        : []),
+      ...(activePageId
+        ? [
+            {
+              id: 'page-copy-path',
+              title: t('acpSecretCopyPathBtn'),
+              description: activePageId,
+              group: t('paletteGroupActions'),
+              keywords: ['copy', 'path', 'relative', 'kopiuj', 'ścieżka', 'pfad', 'kopieren'],
+              lifecycleAction: 'page-copy-path' as const,
             },
           ]
         : []),
@@ -1083,6 +1125,13 @@ export function CommandPalette() {
                             <CalendarDays size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'page-open-window' ? (
                             <AppWindow size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'vault-open-folder' ||
+                            option.lifecycleAction === 'page-reveal-in-folder' ? (
+                            <FolderOpen size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'page-open-external' ? (
+                            <ExternalLink size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'page-copy-path' ? (
+                            <Copy size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'intro-open' ? (
                             <Sparkles size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'component-gallery-open' ? (

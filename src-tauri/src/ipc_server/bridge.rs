@@ -69,7 +69,13 @@ pub(crate) fn collect_palette_commands<R: Runtime>(
             .get("id")
             .and_then(serde_json::Value::as_str)
             .unwrap_or("");
-        !matches!(id, "vault-copy-image" | "vault-reveal-image")
+        !matches!(
+            id,
+            "vault-copy-image"
+                | "vault-reveal-image"
+                | "vault-reveal-path"
+                | "vault-open-external-file"
+        )
     });
     entries.extend(extension_palette_entries(&extensions));
     Ok(entries)

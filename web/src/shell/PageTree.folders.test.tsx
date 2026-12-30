@@ -62,7 +62,14 @@ describe('Page tree folders: context menu, New folder and Move page (M10)', () =
     const labels = within(menu)
       .getAllByRole('menuitem')
       .map((el) => el.textContent);
-    expect(labels).toEqual(['Rename', 'Move to…', 'New folder…', 'Copy link', 'Delete']);
+    expect(labels).toEqual([
+      'Rename',
+      'Move to…',
+      'New folder…',
+      'Copy link',
+      'Copy path',
+      'Delete',
+    ]);
 
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByTestId('pagetree-context-menu')).not.toBeInTheDocument());
@@ -239,6 +246,7 @@ describe('Page tree folders: context menu, New folder and Move page (M10)', () =
     expect(within(menu).getAllByRole('menuitem').map((el) => el.textContent)).toEqual([
       'New page in folder',
       'New subfolder…',
+      'Copy path',
     ]);
 
     fireEvent.click(within(menu).getByTestId('pagetree-ctx-new-subfolder'));

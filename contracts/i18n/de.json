@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "de",
-  "keyCount": 6284,
+  "keyCount": 6288,
   "messages": {
     "a11yCopyCode": "Code kopieren",
     "a11yDiagramZoomIn": "Diagramm vergrößern",
@@ -3656,6 +3656,10 @@
     "openAsPage": "Als Seite öffnen",
     "openInspector": "Inspektor öffnen",
     "openMenu": "Navigation öffnen",
+    "osOpenFileFailed": "Datei konnte nicht geöffnet werden",
+    "osOpenInDefaultApp": "In Standard-App öffnen",
+    "osOpenNotebookFolder": "Notizbuchordner öffnen",
+    "osPathCopied": "Pfad kopiert",
     "outlinerAddBlockHint": "Block hinzufügen…",
     "outlinerAppendBlockAria": "Neuen Block am Ende hinzufügen",
     "outlinerClickToWrite": "Hier klicken zum Schreiben…",

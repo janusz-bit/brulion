@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "en",
-  "keyCount": 6284,
+  "keyCount": 6288,
   "messages": {
     "a11yCopyCode": "Copy code",
     "a11yDiagramZoomIn": "Zoom in diagram",
@@ -3656,6 +3656,10 @@
     "openAsPage": "Open as page",
     "openInspector": "Open inspector",
     "openMenu": "Open navigation drawer",
+    "osOpenFileFailed": "Could not open file",
+    "osOpenInDefaultApp": "Open in default app",
+    "osOpenNotebookFolder": "Open notebook folder",
+    "osPathCopied": "Path copied",
     "outlinerAddBlockHint": "Add a block…",
     "outlinerAppendBlockAria": "Add a new block at the end",
     "outlinerClickToWrite": "Click here to write…",

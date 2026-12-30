@@ -34,9 +34,9 @@ use super::dispatch_chat::dispatch_chat_method;
 use super::dispatch_extensions::{dispatch_extension_method, push_overlay_to_backend};
 use super::params::{
     extension_palette_entries, format_commands_response, is_ui_only_command,
-    map_image_action_error, map_rpc_error, parse_ipc_image_command, parse_navigate_params,
-    parse_open_params, parse_theme_tokens, resolve_command_id, theme_catalog_json,
-    variant_map_to_serde,
+    map_image_action_error, map_rpc_error, map_vault_os_action_error, parse_ipc_image_command,
+    parse_ipc_vault_os_command, parse_navigate_params, parse_open_params, parse_theme_tokens,
+    resolve_command_id, theme_catalog_json, variant_map_to_serde,
 };
 #[cfg(any(
     all(unix, not(any(target_os = "android", target_os = "ios"))),
@@ -738,6 +738,57 @@ fn dispatch_sync_method<R: Runtime>(
                             "id": raw_id,
                             "commandId": img_cmd,
                             "revealed": true,
+                            "path": rel_path,
+                            "route": serde_json::Value::Null,
+                            "message": serde_json::Value::Null,
+                            "navigate": serde_json::Value::Null,
+                        }));
+                    }
+                    _ => {}
+                }
+            }
+
+            if let Some((os_cmd, rel_path_opt)) = parse_ipc_vault_os_command(raw_id, raw_arg) {
+                let Some(rel_path) = rel_path_opt else {
+                    return Err(MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        format!("{os_cmd} requires a vault-relative path in `arg`"),
+                    )
+                    .with_details(serde_json::json!({ "param": "arg" })));
+                };
+                match os_cmd {
+                    "vault-reveal-path" => {
+                        let revealed = tauri::async_runtime::block_on(
+                            crate::vault_os_actions::vault_reveal_path(
+                                app.clone(),
+                                rel_path.to_owned(),
+                            ),
+                        )
+                        .map_err(map_vault_os_action_error)?;
+                        return Ok(serde_json::json!({
+                            "ok": true,
+                            "id": raw_id,
+                            "commandId": os_cmd,
+                            "revealed": revealed,
+                            "path": rel_path,
+                            "route": serde_json::Value::Null,
+                            "message": serde_json::Value::Null,
+                            "navigate": serde_json::Value::Null,
+                        }));
+                    }
+                    "vault-open-external-file" => {
+                        let opened = tauri::async_runtime::block_on(
+                            crate::vault_os_actions::vault_open_external_file(
+                                app.clone(),
+                                rel_path.to_owned(),
+                            ),
+                        )
+                        .map_err(map_vault_os_action_error)?;
+                        return Ok(serde_json::json!({
+                            "ok": true,
+                            "id": raw_id,
+                            "commandId": os_cmd,
+                            "opened": opened,
                             "path": rel_path,
                             "route": serde_json::Value::Null,
                             "message": serde_json::Value::Null,

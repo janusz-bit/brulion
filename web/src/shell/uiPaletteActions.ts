@@ -1,10 +1,14 @@
 import { translate } from '@/i18n';
-import { desktopOpenPageWindow } from '@/rpc';
+import {
+  desktopOpenPageWindow,
+  vaultOpenExternalFile,
+  vaultRevealPath,
+} from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { requestPageTitleFocus } from '@/views/PageView';
 import uiCommandsCatalog from './ipcUiCommands.json';
 
-/** All 51 frontend lifecycle/palette actions exposed in `CommandPalette.tsx`. */
+/** All 55 frontend lifecycle/palette actions exposed in `CommandPalette.tsx`. */
 export type LifecycleActionId =
   | 'new-from-template'
   | 'open-weekly'
@@ -24,6 +28,10 @@ export type LifecycleActionId =
   | 'capture-open'
   | 'tray-calendar-preview'
   | 'page-open-window'
+  | 'vault-open-folder'
+  | 'page-reveal-in-folder'
+  | 'page-open-external'
+  | 'page-copy-path'
   | 'intro-open'
   | 'component-gallery-open'
   | 'start-screen-open'
@@ -122,6 +130,60 @@ function safeRun(work: Promise<unknown> | void): void {
   });
 }
 
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** Reveals a vault-relative note, folder, or root (`""`) in the OS file manager, reporting errors via toast. */
+export async function revealVaultPathWithToast(relPath: string): Promise<void> {
+  try {
+    await vaultRevealPath(relPath);
+  } catch (err) {
+    const store = useAppStore.getState();
+    store.pushToast({
+      id: `vault-reveal-err-${Date.now()}`,
+      message: `${translate(store.language, 'mediaImageRevealFailed')}: ${errorMessage(err)}`,
+      tone: 'danger',
+    });
+  }
+}
+
+/** Opens a regular vault-relative file in the OS default app, reporting errors via toast. */
+export async function openVaultFileWithToast(relPath: string): Promise<void> {
+  try {
+    await vaultOpenExternalFile(relPath);
+  } catch (err) {
+    const store = useAppStore.getState();
+    store.pushToast({
+      id: `vault-open-err-${Date.now()}`,
+      message: `${translate(store.language, 'osOpenFileFailed')}: ${errorMessage(err)}`,
+      tone: 'danger',
+    });
+  }
+}
+
+/** Copies a vault-relative path to the clipboard, reporting both success and errors via toast. */
+export async function copyRelativePathWithToast(relPath: string): Promise<void> {
+  const store = useAppStore.getState();
+  try {
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      throw new Error('Clipboard is not available');
+    }
+    await navigator.clipboard.writeText(relPath);
+    useAppStore.getState().pushToast({
+      id: `vault-copy-path-${Date.now()}`,
+      message: translate(store.language, 'osPathCopied'),
+      tone: 'success',
+    });
+  } catch (err) {
+    useAppStore.getState().pushToast({
+      id: `vault-copy-path-err-${Date.now()}`,
+      message: errorMessage(err),
+      tone: 'danger',
+    });
+  }
+}
+
 /**
  * Executes a UI-only CommandPalette or store command by canonical ID or alias.
  * Returns `true` when the ID matched a known UI-only command, `false` otherwise.
@@ -204,6 +266,30 @@ export function executeUiPaletteAction(
       if (targetPageId) {
         const title = targetPageId === store.activePageId ? store.activePage?.title : undefined;
         safeRun(desktopOpenPageWindow(targetPageId, title));
+      }
+      return true;
+    }
+    case 'vault-open-folder':
+      safeRun(revealVaultPathWithToast(''));
+      return true;
+    case 'page-reveal-in-folder': {
+      const targetPath = arg ?? store.activePageId;
+      if (targetPath) {
+        safeRun(revealVaultPathWithToast(targetPath));
+      }
+      return true;
+    }
+    case 'page-open-external': {
+      const targetPath = arg ?? store.activePageId;
+      if (targetPath) {
+        safeRun(openVaultFileWithToast(targetPath));
+      }
+      return true;
+    }
+    case 'page-copy-path': {
+      const targetPath = arg ?? store.activePageId;
+      if (targetPath) {
+        safeRun(copyRelativePathWithToast(targetPath));
       }
       return true;
     }

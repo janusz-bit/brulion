@@ -841,6 +841,7 @@ struct TrayLabels {
     show: &'static str,
     calendar: &'static str,
     capture: &'static str,
+    open_vault_folder: &'static str,
     sync_now: &'static str,
     quit: &'static str,
 }
@@ -852,6 +853,7 @@ fn tray_labels_for(language: UiLanguage) -> TrayLabels {
             show: "Show Brulion",
             calendar: "Calendar & Tasks",
             capture: "Quick Capture",
+            open_vault_folder: "Open notebook folder",
             sync_now: "Sync Now",
             quit: "Quit",
         },
@@ -859,6 +861,7 @@ fn tray_labels_for(language: UiLanguage) -> TrayLabels {
             show: "Brulion anzeigen",
             calendar: "Kalender & Aufgaben",
             capture: "Schnellerfassung",
+            open_vault_folder: "Notizbuchordner öffnen",
             sync_now: "Jetzt synchronisieren",
             quit: "Beenden",
         },
@@ -866,39 +869,330 @@ fn tray_labels_for(language: UiLanguage) -> TrayLabels {
             show: "Pokaż Brulion",
             calendar: "Kalendarz i zadania",
             capture: "Szybka notatka",
+            open_vault_folder: "Otwórz folder notatnika",
             sync_now: "Synchronizuj teraz",
             quit: "Zakończ",
         },
     }
 }
 
+/// Maximum number of recent notes shown in the desktop system tray menu.
+#[cfg(any(desktop, test))]
+pub const MAX_TRAY_RECENT_PAGES: usize = 5;
+
+/// Opaque menu ID prefix for recent-note tray entries (`recent-0`..`recent-4`).
+#[cfg(any(desktop, test))]
+pub const TRAY_RECENT_PREFIX: &str = "recent-";
+
+/// Minimal recent-note projection displayed in the desktop system tray when unlocked.
+#[cfg(any(desktop, test))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayRecentPage {
+    pub id: String,
+    pub title: String,
+}
+
+/// Platform-neutral description of a single tray menu entry (testable without a GUI/tray host).
+#[cfg(any(desktop, test))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrayItemSpec {
+    Action {
+        id: String,
+        label: String,
+        enabled: bool,
+    },
+    Separator,
+}
+
+/// Pure testable layout of the desktop tray menu and its opaque recent-page ID mapping.
+#[cfg(any(desktop, test))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TraySpec {
+    pub items: Vec<TrayItemSpec>,
+    pub recent_page_ids: Vec<String>,
+}
+
+/// Managed state keeping the tray's current locale and opaque `recent-N` -> `page_id` table.
+#[derive(Debug, Default)]
+pub struct TrayState {
+    #[cfg_attr(mobile, allow(dead_code))]
+    inner: Mutex<TrayStateInner>,
+}
+
+#[derive(Debug, Default)]
+#[cfg_attr(mobile, allow(dead_code))]
+struct TrayStateInner {
+    language: UiLanguage,
+    recent_page_ids: Vec<String>,
+}
+
+#[cfg(any(desktop, test))]
+impl TrayState {
+    pub fn set_language(&self, language: UiLanguage) {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .language = language;
+    }
+
+    pub fn language(&self) -> UiLanguage {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .language
+    }
+
+    pub fn set_recent_page_ids(&self, ids: Vec<String>) {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .recent_page_ids = ids;
+    }
+
+    pub fn clear_recent_page_ids(&self) {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .recent_page_ids
+            .clear();
+    }
+
+    pub fn lookup_recent(&self, menu_id: &str) -> Option<String> {
+        let idx = menu_id
+            .strip_prefix(TRAY_RECENT_PREFIX)?
+            .parse::<usize>()
+            .ok()?;
+        if idx >= MAX_TRAY_RECENT_PAGES {
+            return None;
+        }
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .recent_page_ids
+            .get(idx)
+            .cloned()
+    }
+}
+
+#[cfg(any(desktop, test))]
+fn sanitize_tray_title(raw: &str) -> String {
+    let single_line: String = raw
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    const MAX_CHARS: usize = 64;
+    if single_line.chars().count() <= MAX_CHARS {
+        return single_line;
+    }
+    let truncated: String = single_line.chars().take(MAX_CHARS - 1).collect();
+    format!("{truncated}…")
+}
+
+/// Builds the complete tray menu specification for `language`, lock state, active vault presence,
+/// and recent notes.
+///
+/// Security invariant (docs/THREAT_MODEL.md Boundary 3): when `locked` is `true`, recent notes
+/// are completely omitted (neither labels nor IDs are stored) and "Open notebook folder" is
+/// disabled so no note titles or vault structure leak behind App Lock.
+#[cfg(any(desktop, test))]
+pub fn build_tray_spec(
+    language: UiLanguage,
+    locked: bool,
+    has_vault: bool,
+    recent_pages: &[TrayRecentPage],
+) -> TraySpec {
+    let labels = tray_labels_for(language);
+    let can_access_vault = !locked && has_vault;
+    let mut items = vec![
+        TrayItemSpec::Action {
+            id: "show".to_owned(),
+            label: labels.show.to_owned(),
+            enabled: true,
+        },
+        TrayItemSpec::Action {
+            id: "calendar".to_owned(),
+            label: labels.calendar.to_owned(),
+            enabled: true,
+        },
+        TrayItemSpec::Action {
+            id: "capture".to_owned(),
+            label: labels.capture.to_owned(),
+            enabled: true,
+        },
+        TrayItemSpec::Action {
+            id: "open-vault-folder".to_owned(),
+            label: labels.open_vault_folder.to_owned(),
+            enabled: can_access_vault,
+        },
+        TrayItemSpec::Action {
+            id: "sync".to_owned(),
+            label: labels.sync_now.to_owned(),
+            enabled: true,
+        },
+    ];
+
+    let mut recent_page_ids = Vec::new();
+    if can_access_vault {
+        let mut recent_items = Vec::new();
+        for page in recent_pages {
+            if recent_page_ids.len() >= MAX_TRAY_RECENT_PAGES {
+                break;
+            }
+            let id = page.id.trim();
+            if id.is_empty() {
+                continue;
+            }
+            let title = sanitize_tray_title(&page.title);
+            if title.is_empty() {
+                continue;
+            }
+            let slot = recent_page_ids.len();
+            recent_page_ids.push(id.to_owned());
+            recent_items.push(TrayItemSpec::Action {
+                id: format!("{TRAY_RECENT_PREFIX}{slot}"),
+                label: title,
+                enabled: true,
+            });
+        }
+        if !recent_items.is_empty() {
+            items.push(TrayItemSpec::Separator);
+            items.extend(recent_items);
+        }
+    }
+
+    items.push(TrayItemSpec::Separator);
+    items.push(TrayItemSpec::Action {
+        id: "quit".to_owned(),
+        label: labels.quit.to_owned(),
+        enabled: true,
+    });
+
+    TraySpec {
+        items,
+        recent_page_ids,
+    }
+}
+
+/// Reads `(locked, has_vault, recent_pages)` from `AppBackend` without querying `tree.list` while
+/// App Lock is engaged or no vault is open.
+#[cfg(any(desktop, test))]
+pub fn read_tray_snapshot(backend: &mut AppBackend) -> (bool, bool, Vec<TrayRecentPage>) {
+    let locked = backend.is_locked();
+    let has_vault = backend.active_vault_path().is_some();
+    if locked || !has_vault {
+        return (locked, has_vault, Vec::new());
+    }
+    let recent = backend
+        .dispatch("tree.list", serde_json::json!({}))
+        .ok()
+        .and_then(|val| val.get("recent").cloned())
+        .and_then(|val| serde_json::from_value::<Vec<serde_json::Value>>(val).ok())
+        .map(|items| {
+            items
+                .into_iter()
+                .filter_map(|item| {
+                    let id = item.get("id")?.as_str()?.trim();
+                    if id.is_empty() {
+                        return None;
+                    }
+                    let title = item
+                        .get("title")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    let display = if title.is_empty() { id } else { title };
+                    Some(TrayRecentPage {
+                        id: id.to_owned(),
+                        title: display.to_owned(),
+                    })
+                })
+                .take(MAX_TRAY_RECENT_PAGES)
+                .collect()
+        })
+        .unwrap_or_default();
+    (locked, has_vault, recent)
+}
+
+#[cfg(desktop)]
+fn build_tray_spec_for_app<R: Runtime>(app: &AppHandle<R>, language: UiLanguage) -> TraySpec {
+    let (locked, has_vault, recent) = if let Some(state) = app.try_state::<Mutex<AppBackend>>() {
+        let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        read_tray_snapshot(&mut backend)
+    } else {
+        (true, false, Vec::new())
+    };
+    let spec = build_tray_spec(language, locked, has_vault, &recent);
+    if let Some(tray_state) = app.try_state::<TrayState>() {
+        tray_state.set_language(language);
+        tray_state.set_recent_page_ids(spec.recent_page_ids.clone());
+    }
+    spec
+}
+
 #[cfg(desktop)]
 fn build_tray_menu<R: Runtime>(
     app: &AppHandle<R>,
-    language: UiLanguage,
+    spec: &TraySpec,
 ) -> tauri::Result<tauri::menu::Menu<R>> {
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 
-    let labels = tray_labels_for(language);
-    let show = MenuItem::with_id(app, "show", labels.show, true, None::<&str>)?;
-    let calendar = MenuItem::with_id(app, "calendar", labels.calendar, true, None::<&str>)?;
-    let capture = MenuItem::with_id(app, "capture", labels.capture, true, None::<&str>)?;
-    let sync_now = MenuItem::with_id(app, "sync", labels.sync_now, true, None::<&str>)?;
-    let separator = PredefinedMenuItem::separator(app)?;
-    let quit = MenuItem::with_id(app, "quit", labels.quit, true, None::<&str>)?;
-    Menu::with_items(
-        app,
-        &[&show, &calendar, &capture, &sync_now, &separator, &quit],
-    )
+    let menu = Menu::new(app)?;
+    for item in &spec.items {
+        match item {
+            TrayItemSpec::Action { id, label, enabled } => {
+                let entry =
+                    MenuItem::with_id(app, id.as_str(), label.as_str(), *enabled, None::<&str>)?;
+                menu.append(&entry)?;
+            }
+            TrayItemSpec::Separator => {
+                let sep = PredefinedMenuItem::separator(app)?;
+                menu.append(&sep)?;
+            }
+        }
+    }
+    Ok(menu)
 }
 
-/// Rebuilds the system tray menu in the requested UI language.
+/// Rebuilds the system tray menu using the stored locale and live lock/vault/recent state.
+#[cfg(desktop)]
+pub fn refresh_tray<R: Runtime>(app: &AppHandle<R>) {
+    let language = app
+        .try_state::<TrayState>()
+        .map(|s| s.language())
+        .unwrap_or_default();
+    update_tray_locale(app, language);
+}
+
+/// Schedules a tray rebuild on the main thread so `ShellEvent` listeners never lock `AppBackend`
+/// synchronously while an emitter may still hold its mutex.
+pub fn schedule_refresh_tray<R: Runtime>(app: &AppHandle<R>, language: Option<UiLanguage>) {
+    #[cfg(desktop)]
+    {
+        if let Some(lang) = language
+            && let Some(tray_state) = app.try_state::<TrayState>()
+        {
+            tray_state.set_language(lang);
+        }
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            refresh_tray(&handle);
+        });
+    }
+    #[cfg(not(desktop))]
+    let _ = (app, language);
+}
+
+/// Rebuilds the system tray menu in the requested UI language with live lock/vault/recent state.
 #[cfg(desktop)]
 pub fn update_tray_locale<R: Runtime>(app: &AppHandle<R>, language: UiLanguage) {
+    let spec = build_tray_spec_for_app(app, language);
     let Some(tray) = app.tray_by_id("brulion") else {
         return;
     };
-    if let Ok(menu) = build_tray_menu(app, language) {
+    if let Ok(menu) = build_tray_menu(app, &spec) {
         let _ = tray.set_menu(Some(menu));
     }
 }
@@ -908,28 +1202,58 @@ fn build_tray<R: Runtime>(app: &AppHandle<R>, language: UiLanguage) -> tauri::Re
     use tauri::Emitter;
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-    let menu = build_tray_menu(app, language)?;
+    let spec = build_tray_spec_for_app(app, language);
+    let menu = build_tray_menu(app, &spec)?;
 
     let mut builder = TrayIconBuilder::with_id("brulion")
         .tooltip("Brulion")
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "show" => reveal_main_window(app),
-            "calendar" => {
-                let _ = crate::platform_desktop::open_tray_calendar_window(app);
+        .on_menu_event(|app, event| {
+            let id = event.id().as_ref();
+            match id {
+                "show" => reveal_main_window(app),
+                "calendar" => {
+                    let _ = crate::platform_desktop::open_tray_calendar_window(app);
+                }
+                "capture" => {
+                    let _ = crate::platform_desktop::open_quick_capture_window(app, None);
+                }
+                "open-vault-folder" => {
+                    if let Err(err) = crate::vault_os_actions::open_active_vault_root(app) {
+                        log::warn!("tray open notebook folder refused/failed: {err}");
+                    }
+                }
+                "sync" => {
+                    let _ = app.emit(
+                        crate::platform_desktop::TRAY_ACTION_EVENT,
+                        serde_json::json!({ "action": "sync" }),
+                    );
+                }
+                "quit" => request_quit(app),
+                other if other.starts_with(TRAY_RECENT_PREFIX) => {
+                    let locked = app.try_state::<Mutex<AppBackend>>().is_none_or(|state| {
+                        state.lock().unwrap_or_else(|e| e.into_inner()).is_locked()
+                    });
+                    if locked {
+                        if let Some(tray_state) = app.try_state::<TrayState>() {
+                            tray_state.clear_recent_page_ids();
+                        }
+                        return;
+                    }
+                    let page_id = app
+                        .try_state::<TrayState>()
+                        .and_then(|tray_state| tray_state.lookup_recent(other));
+                    if let Some(page_id) = page_id {
+                        reveal_main_window(app);
+                        let _ = app.emit(
+                            crate::platform_desktop::TRAY_ACTION_EVENT,
+                            serde_json::json!({ "action": "open-page", "pageId": page_id }),
+                        );
+                    }
+                }
+                _ => {}
             }
-            "capture" => {
-                let _ = crate::platform_desktop::open_quick_capture_window(app, None);
-            }
-            "sync" => {
-                let _ = app.emit(
-                    crate::platform_desktop::TRAY_ACTION_EVENT,
-                    serde_json::json!({ "action": "sync" }),
-                );
-            }
-            "quit" => request_quit(app),
-            _ => {}
         })
         .on_tray_icon_event(|tray, event| {
             // Not delivered by AppIndicator on Linux (menu only) — still useful elsewhere.
@@ -2253,5 +2577,109 @@ mod tests {
             2,
             "approved exit must not re-emit quit event"
         );
+    }
+
+    #[test]
+    fn build_tray_spec_redacts_recent_notes_and_disables_vault_folder_when_locked() {
+        let recent = vec![
+            TrayRecentPage {
+                id: "Projekty/Żółw.md".into(),
+                title: "Żółw".into(),
+            },
+            TrayRecentPage {
+                id: "Tajne/Hasła.mdenc".into(),
+                title: "Hasła bankowe".into(),
+            },
+            TrayRecentPage {
+                id: "Notes/3.md".into(),
+                title: "Line1\nLine2\tTitle".into(),
+            },
+            TrayRecentPage {
+                id: "Notes/4.md".into(),
+                title: "Cztery".into(),
+            },
+            TrayRecentPage {
+                id: "Notes/5.md".into(),
+                title: "Pięć".into(),
+            },
+            TrayRecentPage {
+                id: "Notes/6.md".into(),
+                title: "Sześć — poza limitem".into(),
+            },
+        ];
+
+        // Unlocked with vault: "open-vault-folder" enabled and capped at 5 opaque recent-N entries.
+        let unlocked = build_tray_spec(UiLanguage::Pl, false, true, &recent);
+        assert_eq!(unlocked.recent_page_ids.len(), MAX_TRAY_RECENT_PAGES);
+        assert_eq!(unlocked.recent_page_ids[0], "Projekty/Żółw.md");
+        assert_eq!(unlocked.recent_page_ids[4], "Notes/5.md");
+        let open_folder = unlocked
+            .items
+            .iter()
+            .find_map(|item| match item {
+                TrayItemSpec::Action { id, label, enabled } if id == "open-vault-folder" => {
+                    Some((label.as_str(), *enabled))
+                }
+                _ => None,
+            })
+            .expect("open-vault-folder present");
+        assert_eq!(open_folder, ("Otwórz folder notatnika", true));
+        let recent_ids: Vec<&str> = unlocked
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                TrayItemSpec::Action { id, .. } if id.starts_with(TRAY_RECENT_PREFIX) => {
+                    Some(id.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            recent_ids,
+            vec!["recent-0", "recent-1", "recent-2", "recent-3", "recent-4"]
+        );
+        // Control characters in titles are flattened to a single line.
+        assert!(unlocked.items.iter().any(|item| matches!(
+            item,
+            TrayItemSpec::Action { id, label, .. } if id == "recent-2" && label == "Line1 Line2 Title"
+        )));
+
+        // Locked: zero recent note titles or IDs, and "open-vault-folder" is disabled.
+        let locked = build_tray_spec(UiLanguage::En, true, true, &recent);
+        assert!(locked.recent_page_ids.is_empty());
+        assert!(!locked.items.iter().any(|item| match item {
+            TrayItemSpec::Action { id, label, .. } => {
+                id.starts_with(TRAY_RECENT_PREFIX)
+                    || label.contains("Żółw")
+                    || label.contains("Hasła bankowe")
+            }
+            TrayItemSpec::Separator => false,
+        }));
+        assert!(locked.items.iter().any(|item| matches!(
+            item,
+            TrayItemSpec::Action { id, label, enabled }
+                if id == "open-vault-folder" && label == "Open notebook folder" && !enabled
+        )));
+
+        // No active vault: "open-vault-folder" disabled and recent omitted.
+        let no_vault = build_tray_spec(UiLanguage::De, false, false, &recent);
+        assert!(no_vault.recent_page_ids.is_empty());
+        assert!(no_vault.items.iter().any(|item| matches!(
+            item,
+            TrayItemSpec::Action { id, label, enabled }
+                if id == "open-vault-folder" && label == "Notizbuchordner öffnen" && !enabled
+        )));
+
+        // TrayState opaque ID lookup enforces bounds and clears cleanly on lock.
+        let state = TrayState::default();
+        state.set_recent_page_ids(unlocked.recent_page_ids.clone());
+        assert_eq!(
+            state.lookup_recent("recent-0").as_deref(),
+            Some("Projekty/Żółw.md")
+        );
+        assert_eq!(state.lookup_recent("recent-5"), None);
+        assert_eq!(state.lookup_recent("Projekty/Żółw.md"), None);
+        state.clear_recent_page_ids();
+        assert_eq!(state.lookup_recent("recent-0"), None);
     }
 }
