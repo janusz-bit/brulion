@@ -73,7 +73,7 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** a captured crash dump / backtrace identifies the faulty stack frame, the root cause is named and fixed (or the upstream library fault is reported and worked around), and at least 2,000 consecutive starts on Windows (`scripts/windows-startup-soak.mjs`) pass with zero crashes or `.dmp` files.
   - **Test plan:** triage the first captured `desktop-e2e-Windows` / `desktop-e2e-Windows-crash-dumps` minidump (or Linux core/ASAN reproducer), add a regression test for the root cause, and run `node scripts/windows-startup-soak.mjs --runs 2000` on Windows.
 
-- [ ] **P3: small faults found in the independent reviews of 2026-12-23** *(partial: Notebooks #1063 fixed in #1064; Windows #1057 `subscribeQuitRequested` reset fixed in #1294)*
+- [ ] **P3: small faults found in the independent reviews of 2026-12-23** *(partial: Notebooks #1063 fixed in #1064; Windows #1057 `subscribeQuitRequested` reset fixed in #1294; Forms #1063 fixed in #1298)*
   - **Scope:** one line each; every point stands by itself and can be its own pull request.
   - **Problem:** each was seen in a scratch test, in the running app or in the code; most are older than the pull request they were found in.
     - Pages: the word count comes about 0.1 s after the text; in a window of 1200×800 with the side
@@ -87,8 +87,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
       `sync_events`, not `sync_notes_gone`).
     - macOS (#1057): Quit in the Dock, logging out and shutting down end the app without asking about
       a text the Source editor could not save (⌘Q and the menu ask; `docs/TAURI.md`).
-    - Forms (#1063): what is typed in a form of the calendar or the habits, in the title of a quick capture
-      or in another dialog that asks before it closes (`useDiscardConfirm`) is not asked about at a quit.
   - **Acceptance criteria:** the point taken no longer happens, and its line here goes.
   - **Test plan:** for each point a test that fails before, in the suite of its own area.
 
@@ -181,8 +179,9 @@ move from Qt, and the built-in modules exist twice.
   - **Acceptance criteria:** as with habits; the state written after a grade is byte for byte what the plugin writes, for FSRS and SM-2; the queue, its limits and undo stay; picture occlusion and the fitting of FSRS (`brulion-fsrsfit`) keep working.
   - **Test plan:** the formats and vectors of `rust/crates/brulion-extensions/tests/flashcards.rs` against both, the notes compared; a deck of 5,000 cards for the time of opening and of a grade; `tests/desktop`: a review with each grade and an undo, the note read from the disk.
 
-- [ ] **P3: gym — one implementation: the app's screen runs the plugin**
-  - **Scope:** `rust/crates/brulion-app-shell/src/{gym,gym_media}.rs` and the six `gym.*` methods, `plugins/silownia` (7,795 lines), `web/src/views/{GymView,GymExerciseMedia}.tsx`. Last of the three, after #1028, #1039 and #1055.
+- [ ] **P3: gym — one implementation: the app's screen runs the plugin** *(Wave A `plugins/silownia` non-interactive `summary`/`log-set`/`start-plan`/`toggle-exercise`/`exercises` + hardened `weight` commands completed in #1301; Wave B `gym.rs` delegation & `GymView` remain)*
+  - **Done (Wave A, #1301):** non-interactive structured `summary`, `log-set`, `start-plan`, `toggle-exercise`, and `exercises` commands plus hardened `weight` in `plugins/silownia` (preserving CRLF/LF, surrounding Markdown, Polish keys/diacritics `ąćęłńóśźż`, decimal comma, `kg`/`lb`, `loses_explicit_weight` guard, rebuilt `silownia.wasm` + `SOURCE_SHA256`, 20/20 checks green).
+  - **Scope (Wave B remaining):** `rust/crates/brulion-app-shell/src/{gym,gym_media}.rs` and the six `gym.*` methods, `web/src/views/{GymView,GymExerciseMedia}.tsx`. Last of the three, after #1028, #1039, #1055, and #1301.
   - **Problem:** as with habits: `brulion-cli gym …` runs `plugins/silownia`, the screen runs `gym.rs`, with two readers of the same sets, plans and units.
   - **Acceptance criteria:** as with habits; `kg` and `lb`, a decimal comma and the Polish keys read alike everywhere; the pictures of the exercises and their cache stay; nothing already written in a note changes.
   - **Test plan:** one table of workouts, plans and weigh-ins for both, compared before the change; `tests/desktop`: a set, a plan started, the rest timer, the note read from the disk.
