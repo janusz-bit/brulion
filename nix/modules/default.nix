@@ -117,7 +117,9 @@
       };
 
       devShells.default = pkgs.mkShell {
-        inputsFrom = [ config.packages.brulion-tauri ];
+        # Pull from checks.brulion (doCheck = true) so the dev shell keeps nativeCheckInputs
+        # (git, python3) alongside the desktop package's build inputs.
+        inputsFrom = [ config.checks.brulion ];
         shellHook = config.pre-commit.installationScript;
         # A note's audio and video in an app built here (`cargo build`, scripts/desktop-test.sh,
         # scripts/app-control.sh): the package's GStreamer plugins come with `inputsFrom`, and
@@ -146,9 +148,12 @@
       };
 
       checks = {
-        # Builds the Tauri v2 desktop app (running cargo test --workspace and
-        # desktop-file-validate) and pure-Rust brulion-cli (with end-to-end installCheckPhase).
-        inherit (config.packages) brulion brulion-cli;
+        # Builds the Tauri v2 desktop app with Rust workspace tests (cargo test --workspace) and
+        # desktop-file-validate enabled; normal package builds (`packages.<system>.brulion`) skip
+        # checkPhase so installs do not recompile the workspace in debug profile.
+        brulion = config.packages.brulion.overrideAttrs { doCheck = true; };
+        # Pure-Rust brulion-cli (with end-to-end installCheckPhase).
+        inherit (config.packages) brulion-cli;
 
         # The NixOS module evaluates; its nginx config, autostart entry and systemd units build.
         nixos-module = import ../tests/module-eval.nix {

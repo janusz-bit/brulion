@@ -116,8 +116,17 @@ let
   withoutPackage = evalSystem { };
   failedAssertions = lib.filter (a: !a.assertion) withoutPackage.config.assertions;
 
-  # Stand-in package matching brulion-gtk4's passthru.autostartArgs so desktop-file-validate
-  # verifies the generated autostart .desktop without forcing nixos-module to compile brulion-gtk4.
+  # Stand-in packages so desktop-file-validate verifies the generated autostart .desktop entries
+  # (default Tauri `--hidden` and brulion-gtk4 `autostartArgs = []`) without forcing nixos-module
+  # to compile brulion-tauri or brulion-gtk4.
+  fakeTauri = pkgs.writeShellScriptBin "brulion" "exit 0";
+  tauriAutostartCheck = evalSystem {
+    services.brulion-web.package = fakeWebBuild;
+    programs.brulion = {
+      package = lib.mkForce fakeTauri;
+      cliPackage = lib.mkForce fakeCli;
+    };
+  };
   fakeGtk4 = (pkgs.writeShellScriptBin "brulion" "exit 0").overrideAttrs (_: {
     passthru.autostartArgs = [ ];
   });
@@ -287,6 +296,20 @@ assert lib.assertMsg (
   && overlaidPkgs.brulion.pname == "brulion-tauri"
 ) "overlays.default must export brulion-gtk4 and brulion-native alongside Tauri v2 brulion";
 
+# Normal desktop package installs skip Rust checkPhase (which recompiles the workspace in debug
+# profile); checks.<system>.brulion re-enables doCheck for `nix flake check` and CI.
+assert lib.assertMsg
+  (
+    !(flakePkgs.brulion.doCheck or true)
+    && !(overlaidPkgs.brulion.doCheck or true)
+    && !(main.config.programs.brulion.package.doCheck or true)
+  )
+  "packages.<system>.brulion (and overlays.default / programs.brulion.package) must set doCheck = false";
+assert lib.assertMsg (
+  (flake.checks.${system}.brulion.doCheck or false)
+  && (flake.checks.${system}.brulion.checkType or null) == "debug"
+) "checks.<system>.brulion must keep doCheck = true (debug profile) for flake checks and CI";
+
 pkgs.runCommand "brulion-nixos-module"
   {
     toplevel = builtins.unsafeDiscardStringContext main.config.system.build.toplevel.drvPath;
@@ -310,7 +333,11 @@ pkgs.runCommand "brulion-nixos-module"
     nginxConf = main.config.environment.etc."nginx/nginx.conf".source;
     nextcloudFrameConf = framedByNextcloud.config.environment.etc."nginx/nginx.conf".source;
     anyFrameConf = framedByAnyone.config.environment.etc."nginx/nginx.conf".source;
-    autostart = main.config.environment.etc."xdg/autostart/io.github.januszbit.brulion.desktop".source;
+    autostartText =
+      builtins.unsafeDiscardStringContext
+        main.config.environment.etc."xdg/autostart/io.github.januszbit.brulion.desktop".source.text;
+    autostart =
+      tauriAutostartCheck.config.environment.etc."xdg/autostart/io.github.januszbit.brulion.desktop".source;
     # The Web Clipper's host for the Chromium browsers (docs/CLIPPER.md).
     # (paths only: the package itself is not built here)
     chromiumHost =
@@ -367,6 +394,8 @@ pkgs.runCommand "brulion-nixos-module"
       *) fail "the Chromium browsers' host manifest is not linked into /etc: $chromiumHost $chromeHost" ;;
     esac
     [ "$ports" = 80 ] || fail "open ports: '$ports', expected 80"
+    grep -Eq '^Exec=/nix/store/[^ ]+-brulion-tauri-[^ ]+/bin/brulion --hidden$' <<<"$autostartText" ||
+      fail "brulion-tauri autostart entry does not run .../bin/brulion --hidden: $autostartText"
     grep -Eq '^Exec=/nix/store/[^ ]+/bin/brulion --hidden$' "$autostart" ||
       fail "no 'Exec=.../bin/brulion --hidden' in the autostart entry"
     expect 'application/wasm wasm;'

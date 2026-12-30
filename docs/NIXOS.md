@@ -4,7 +4,7 @@ The repository is a Nix flake. It provides:
 
 | Output | What it is |
 |---|---|
-| `packages.<system>.brulion` (= `default`, alias `brulion-tauri`) | the Tauri v2 desktop app (React 19 + Vite frontend over the pure-Rust `brulion-app-shell`, zero Qt): `bin/brulion`, `.desktop` entry, hicolor icons (`nix/packages/tauri.nix`) |
+| `packages.<system>.brulion` (= `default`, alias `brulion-tauri`) | the Tauri v2 desktop app (React 19 + Vite frontend over the pure-Rust `brulion-app-shell`, zero Qt): `bin/brulion`, `.desktop` entry, hicolor icons (`nix/packages/tauri.nix`; skips Rust unit tests on install — `checks.<system>.brulion` enables them) |
 | `packages.<system>.brulion-cli` (alias `brulion-cli-rs`) | standalone pure-Rust command line (`nix/packages/cli-rs.nix`, zero Qt): `bin/brulion-cli`, compatibility symlink `bin/brulion-cli-rs`, agent skill (`SKILL.md`), and Web Clipper native messaging host manifests |
 | `packages.<system>.brulion-android-sign` | runtime Android APK/AAB signing helper (`nix/packages/android-sign.nix`) for builds from `scripts/tauri-android-build.sh` |
 | `packages.<system>.rust-toolchain` | pinned Rust toolchain from `rust/rust-toolchain.toml` (via `rust-overlay`) with Linux, Android, Windows, and `wasm32-unknown-unknown` targets |
@@ -602,7 +602,7 @@ What `nix flake check` checks (also verified in CI by `.github/workflows/nix-rus
 
 | Check | What it does |
 |---|---|
-| `brulion` | builds the Tauri v2 desktop app (`nix/packages/tauri.nix`), runs `cargo test --workspace` (including IPC checks against `docs/TAURI.md`), and runs `desktop-file-validate` on the installed `.desktop` file |
+| `brulion` | builds the Tauri v2 desktop app (`nix/packages/tauri.nix`) with `doCheck = true`, runs `cargo test --workspace` (including IPC checks against `docs/TAURI.md`), and runs `desktop-file-validate` on the installed `.desktop` file |
 | `brulion-cli` | builds the pure-Rust CLI (`nix/packages/cli-rs.nix`) and runs `installCheckPhase`: `brulion-cli` / `brulion-cli-rs` version, `init`, natural-date `capture`, `info`, `help`, agent `SKILL.md`, and Firefox/Chromium Web Clipper native messaging manifests |
 | `nixos-module` | evaluates minimal NixOS configurations with `programs.brulion` (+ autostart & Web Clipper), `services.brulion-web` (+ Nextcloud proxy, `basePath`, `release`, `frameAncestors`, missing-package assertion), `services.brulion-mcp`, and `services.brulion-acp`; validates `nginx.conf` (`gixy`), the autostart entry (`desktop-file-validate`), systemd units, and admin wrappers |
 | `pre-commit` | runs `git-hooks-nix` hooks: `nixfmt`, `statix`, `deadnix`, and `gitleaks` |
