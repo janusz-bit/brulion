@@ -60,6 +60,17 @@ pub struct Catalog {
     pub muscle_by_name: FastMap<String, String>,
     sorted_pos_pl: RefCell<Option<Vec<usize>>>,
     sorted_pos_en: RefCell<Option<Vec<usize>>>,
+    extra_index: RefCell<Option<ExtraSearchIndex>>,
+}
+
+pub struct ExtraSearchIndex {
+    pub folded_id: Vec<String>,
+    pub folded_aliases: Vec<Vec<String>>,
+    pub extra_search: Vec<String>,
+    pub muscles_facets_pl: Vec<Value>,
+    pub muscles_facets_en: Vec<Value>,
+    pub equipment_facets_pl: Vec<Value>,
+    pub equipment_facets_en: Vec<Value>,
 }
 
 fn take_str_vec(val: Value) -> Vec<String> {
@@ -286,7 +297,123 @@ impl Catalog {
             muscle_by_name,
             sorted_pos_pl: RefCell::new(None),
             sorted_pos_en: RefCell::new(None),
+            extra_index: RefCell::new(None),
         })
+    }
+
+    pub fn with_extra_index<R>(&self, f: impl FnOnce(&ExtraSearchIndex) -> R) -> R {
+        if self.extra_index.borrow().is_none() {
+            let fold = crate::edit::fold_key_pure;
+            let muscle_blobs: FastMap<&str, String> = self
+                .muscles
+                .iter()
+                .map(|(id, n)| {
+                    let mut s = format!(" {id} {} {}", fold(&n.pl), fold(&n.en));
+                    for syn in &n.names {
+                        s.push(' ');
+                        s.push_str(&fold(syn));
+                    }
+                    (id.as_str(), s)
+                })
+                .collect();
+            let eq_blobs: FastMap<&str, String> = self
+                .equipment
+                .iter()
+                .map(|(id, n)| {
+                    (
+                        id.as_str(),
+                        format!(" {id} {} {}", fold(&n.pl), fold(&n.en)),
+                    )
+                })
+                .collect();
+            let cat_blobs: FastMap<&str, String> = self
+                .categories
+                .iter()
+                .map(|(id, n)| {
+                    (
+                        id.as_str(),
+                        format!(" {id} {} {}", fold(&n.pl), fold(&n.en)),
+                    )
+                })
+                .collect();
+
+            let len = self.exercises.len();
+            let mut folded_id = Vec::with_capacity(len);
+            let mut folded_aliases = Vec::with_capacity(len);
+            let mut extra_search = Vec::with_capacity(len);
+            let mut muscle_counts: FastMap<String, usize> = FastMap::default();
+            let mut equipment_counts: FastMap<String, usize> = FastMap::default();
+
+            for item in &self.exercises {
+                folded_id.push(fold(&item.id));
+                folded_aliases.push(item.aliases.iter().map(|a| fold(a)).collect());
+                for m in &item.primary {
+                    *muscle_counts.entry(m.clone()).or_insert(0) += 1;
+                }
+                if let Some(eq) = &item.equipment {
+                    *equipment_counts.entry(eq.clone()).or_insert(0) += 1;
+                }
+                let mut extra = String::with_capacity(96);
+                for m in item.primary.iter().chain(&item.secondary) {
+                    if let Some(blob) = muscle_blobs.get(m.as_str()) {
+                        extra.push_str(blob);
+                    } else {
+                        extra.push(' ');
+                        extra.push_str(m);
+                    }
+                }
+                if let Some(eq) = &item.equipment {
+                    if let Some(blob) = eq_blobs.get(eq.as_str()) {
+                        extra.push_str(blob);
+                    } else {
+                        extra.push(' ');
+                        extra.push_str(eq);
+                    }
+                }
+                if !item.category.is_empty() {
+                    if let Some(blob) = cat_blobs.get(item.category.as_str()) {
+                        extra.push_str(blob);
+                    } else {
+                        extra.push(' ');
+                        extra.push_str(&item.category);
+                    }
+                }
+                extra_search.push(extra);
+            }
+            let build_facets =
+                |table: &BTreeMap<String, Names>, counts: &FastMap<String, usize>, lang: &str| {
+                    let mut list: Vec<(String, String, Value)> = table
+                        .keys()
+                        .map(|id| {
+                            let label = self.name_in(table, id, lang).to_string();
+                            let count = counts.get(id).copied().unwrap_or(0);
+                            let dto = json!({
+                                "id": id,
+                                "label": label,
+                                "count": count,
+                            });
+                            (fold(&label), id.clone(), dto)
+                        })
+                        .collect();
+                    list.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+                    list.into_iter().map(|(_, _, dto)| dto).collect::<Vec<_>>()
+                };
+            let muscles_facets_pl = build_facets(&self.muscles, &muscle_counts, "pl");
+            let muscles_facets_en = build_facets(&self.muscles, &muscle_counts, "en");
+            let equipment_facets_pl = build_facets(&self.equipment, &equipment_counts, "pl");
+            let equipment_facets_en = build_facets(&self.equipment, &equipment_counts, "en");
+            *self.extra_index.borrow_mut() = Some(ExtraSearchIndex {
+                folded_id,
+                folded_aliases,
+                extra_search,
+                muscles_facets_pl,
+                muscles_facets_en,
+                equipment_facets_pl,
+                equipment_facets_en,
+            });
+        }
+        let guard = self.extra_index.borrow();
+        f(guard.as_ref().expect("initialized"))
     }
 
     fn sorted_positions(&self, ui_lang: &str) -> Result<Vec<usize>, String> {
