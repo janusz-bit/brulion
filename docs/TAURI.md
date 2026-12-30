@@ -634,11 +634,20 @@ cannot be written, the disk is full, the note was locked meanwhile) leaves the t
   window by then, nor does anything that was asked about drafts as well (below). A deleted note takes
   its text with it. The journal shows its blocks, when the setting was turned off, once the text is
   saved and no day is typed in.
-* **On macOS** "Quit Brulion" of the app menu (Cmd+Q) asks as the tray's "Quit" does: it is an item of
-  the app's own in the place of the system's (`app_menu` in `src-tauri/src/tray.rs`). "Quit" in the
-  Dock, and logging out or shutting down, end the app without asking: the system sends them as
-  `terminate:`, which the window library (tao 0.37) gives an app no way to hold. A text that was
-  refused is lost then, and so are the drafts below.
+* **On macOS** "Quit Brulion" of the app menu (Cmd+Q), "Quit" in the Dock, and logging out or
+  shutting down all ask as the tray's "Quit" does: `app_menu` replaces the app menu's system Quit
+  item with Brulion's own (`src-tauri/src/tray.rs`), and because `tao 0.37`'s
+  `NSApplicationDelegate` does not implement `applicationShouldTerminate:`,
+  `install_macos_terminate_handler` registers `applicationShouldTerminate:` on the delegate's class
+  at startup (deferring to `RunEvent::ExitRequested` if a newer `tao` already implements it). When
+  the system sends `terminate:` while windows that may hold unsaved text are open, Brulion returns
+  `NSTerminateLater` and runs the `brulion://quit-requested` handshake: once every window answers
+  `quit_app` (or the 3 s grace period elapses), Brulion replies `YES` via
+  `replyToApplicationShouldTerminate:` so logout and shutdown proceed cleanly; if a window has an
+  unsaved Source text or draft and calls `quit_hold`, Brulion replies `NO` to cancel termination and
+  brings that window forward to ask the user. Desktop `RunEvent::ExitRequested` (`tray::on_exit_requested`
+  in `src-tauri/src/lib.rs`) applies the same guard to external `code: None` exit requests while
+  letting explicit exit codes (`code: Some(_)`) and approved exits finish without looping.
 * **A composition is not cut** (an input method, a dead key, the word an Android keyboard is on;
   `useComposition`). Saves go on during one, and an outside change is merged into the file as ever,
   but neither the text nor the caret of the field is set before it ends. The Enter that ends a
