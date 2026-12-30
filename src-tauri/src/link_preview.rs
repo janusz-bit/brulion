@@ -806,45 +806,35 @@ async fn execute_single_request_with_ssrf(
     }
 }
 
+fn terminal_event(events: Vec<LinkPreviewEvent>) -> Option<Result<LinkPreview, (String, String)>> {
+    events.into_iter().next().map(|event| match event {
+        LinkPreviewEvent::Fetched { preview, .. } => Ok(preview),
+        LinkPreviewEvent::Failed { error, detail, .. } => Err((
+            error_code_for(error).to_owned(),
+            if detail.is_empty() {
+                link_preview_error_name(error).to_owned()
+            } else {
+                detail
+            },
+        )),
+    })
+}
+
 async fn fetch_link_preview_metadata(initial_url: &Url) -> Result<LinkPreview, (String, String)> {
     let timeout_ms = u64::try_from(DEFAULT_PREVIEW_TIMEOUT_MS).unwrap_or(15_000);
     let client = build_http_client(timeout_ms).map_err(|e| ("network".to_owned(), e))?;
     let mut fetcher = LinkPreviewFetcher::new();
     let mut http = CaptureHttp::new();
 
-    for event in fetcher.fetch(&mut http, initial_url) {
-        match event {
-            LinkPreviewEvent::Fetched { preview, .. } => return Ok(preview),
-            LinkPreviewEvent::Failed { error, detail, .. } => {
-                return Err((
-                    error_code_for(error).to_owned(),
-                    if detail.is_empty() {
-                        link_preview_error_name(error).to_owned()
-                    } else {
-                        detail
-                    },
-                ));
-            }
-        }
+    if let Some(res) = terminal_event(fetcher.fetch(&mut http, initial_url)) {
+        return res;
     }
 
     while let Some((id, request)) = http.pending.pop_front() {
         let reply =
             execute_single_request_with_ssrf(&client, &mut fetcher, &mut http, id, &request).await;
-        for event in fetcher.on_finished(&mut http, id, reply) {
-            match event {
-                LinkPreviewEvent::Fetched { preview, .. } => return Ok(preview),
-                LinkPreviewEvent::Failed { error, detail, .. } => {
-                    return Err((
-                        error_code_for(error).to_owned(),
-                        if detail.is_empty() {
-                            link_preview_error_name(error).to_owned()
-                        } else {
-                            detail
-                        },
-                    ));
-                }
-            }
+        if let Some(res) = terminal_event(fetcher.on_finished(&mut http, id, reply)) {
+            return res;
         }
     }
 
