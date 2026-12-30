@@ -8,7 +8,7 @@ import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
 import { until, useApp } from './lib/app.mjs';
 
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 const OTHER = '# Inny plik\r\n\r\n- Zob. [[nowa strona żółwia|żółw]] oraz [[Nowa strona żółwia#Sekcja]]\r\n- bez zmian: [[Nowa strona]] ąę\r\n';
 

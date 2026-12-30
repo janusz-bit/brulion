@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { after, afterEach, test } from 'node:test';
 import { until, useApp } from './lib/app.mjs';
 
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 const ORIGINAL = '- pierwszy blok\n- drugi blok: źdźbło\n- trzeci blok\n';
 const EDITED = '- pierwszy blok\n- drugi blok: źdźbło z dopiskiem\n- trzeci blok\n';

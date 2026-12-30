@@ -8,7 +8,7 @@ import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
 import { until, useApp } from './lib/app.mjs';
 
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 // The repository's own files: a lecture of three pages ("Wykład 3 — Zażółć gęślą jaźń", a red
 // square, "Strona trzecia: żółw") and a Word 97 document ("… żółw przechodzi przez łąkę.").
