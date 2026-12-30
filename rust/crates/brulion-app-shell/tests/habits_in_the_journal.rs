@@ -1942,3 +1942,126 @@ fn two_devices_random_sync_converges_without_losing_ticks() {
         assert_eq!(a.habits(), b.habits(), "seed {seed}: devices diverged");
     }
 }
+
+#[test]
+fn cleanup_trash_keeps_note_only_ticks_of_a_daily_conflict_copy() {
+    let defined = "- Czytanie książek\n  habit:: codziennie\n- Ćwiczenia\n  habit:: codziennie\n";
+    let plain = "journals/2026_12_08.md";
+    let copy = "journals/2026_12_08.conflict.laptop.md";
+    let mut device = Device::with(&[
+        ("Nawyki.md", defined),
+        (plain, "- zwykły wpis\n"),
+        (
+            copy,
+            "- [x] Czytanie książek #nawyk\n- [-] Ćwiczenia #nawyk\n",
+        ),
+    ]);
+
+    let scan = device.call("cleanup.scan", json!({}));
+    let offered: Vec<&str> = scan["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["path"].as_str())
+        .collect();
+    assert!(
+        offered.contains(&copy),
+        "conflict copy offered: {offered:?}"
+    );
+    assert!(
+        !offered.contains(&plain),
+        "plain daily note must not be offered: {offered:?}"
+    );
+    // Sanity check: the ticks are visible from the conflict copy before cleanup.trash.
+    assert_eq!(device.done("Czytanie książek"), ["2026-12-08"]);
+    assert_eq!(device.habit("Ćwiczenia").skipped_dates, ["2026-12-08"]);
+
+    let trashed = device.call("cleanup.trash", json!({ "paths": [copy, plain] }));
+    assert_eq!(trashed["trashedPaths"], json!([copy]));
+    assert_eq!(trashed["keptPaths"], json!([plain]));
+    assert_eq!(device.text(copy), None);
+    assert_eq!(device.text(plain).as_deref(), Some("- zwykły wpis\n"));
+
+    assert_eq!(device.done("Czytanie książek"), ["2026-12-08"]);
+    assert_eq!(device.habit("Ćwiczenia").skipped_dates, ["2026-12-08"]);
+    assert_eq!(
+        device.stored("Czytanie książek")["completedDates"],
+        json!(["2026-12-08"])
+    );
+    assert_eq!(
+        device.stored("Ćwiczenia")["skippedDates"],
+        json!(["2026-12-08"])
+    );
+
+    device.open();
+    assert_eq!(device.done("Czytanie książek"), ["2026-12-08"]);
+    assert_eq!(device.habit("Ćwiczenia").skipped_dates, ["2026-12-08"]);
+}
+
+#[test]
+fn cleanup_trash_preserves_ticks_across_multiple_daily_conflict_copies_and_an_orphan_note() {
+    let defined = "- Czytanie książek\n  habit:: codziennie\n\
+                   - Ćwiczenia\n  habit:: codziennie\n\
+                   - Medytacja\n  habit:: codziennie\n";
+    let copy_a = "journals/2026_12_07.conflict.phone.md";
+    let copy_b = "journals/2026-12-08.conflict.laptop.md";
+    let orphan = "Luźna notatka.md";
+    let mut device = Device::with(&[("Nawyki.md", defined), (orphan, "- tylko notatka\n")]);
+    device.log("Medytacja", "2026-12-06", "done");
+    // Conflict copies arrive after the last save of `.brulion/habits.json`.
+    device.put(copy_a, "- [x] Czytanie książek #nawyk\n");
+    device.put(
+        copy_b,
+        "- [x] Ćwiczenia #nawyk\n- [x] Czytanie książek #nawyk\n",
+    );
+    device.open();
+
+    device.call("editor.open", json!({ "pageId": orphan }));
+    device.shell.drain_events();
+
+    let trashed = device.call(
+        "cleanup.trash",
+        json!({ "paths": [copy_a, copy_b, orphan] }),
+    );
+    assert_eq!(trashed["trashedCount"], json!(3));
+    assert!(
+        device.shell.drain_events().iter().any(|event| matches!(
+            event,
+            ShellEvent::VaultChanged {
+                reason: brulion_app_shell::VaultChangeReason::Pages,
+                ..
+            }
+        )),
+        "expected VaultChanged(Pages) after cleanup.trash"
+    );
+    for path in [copy_a, copy_b, orphan] {
+        assert_eq!(device.text(path), None, "{path}");
+    }
+
+    assert_eq!(
+        device.done("Czytanie książek"),
+        ["2026-12-07", "2026-12-08"]
+    );
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-08"]);
+    assert_eq!(device.done("Medytacja"), ["2026-12-06"]);
+    assert_eq!(
+        device.stored("Czytanie książek")["completedDates"],
+        json!(["2026-12-07", "2026-12-08"])
+    );
+    assert_eq!(
+        device.stored("Ćwiczenia")["completedDates"],
+        json!(["2026-12-08"])
+    );
+    assert_eq!(
+        device.stored("Medytacja")["completedDates"],
+        json!(["2026-12-06"])
+    );
+
+    device.open();
+    assert_eq!(
+        device.done("Czytanie książek"),
+        ["2026-12-07", "2026-12-08"]
+    );
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-08"]);
+    assert_eq!(device.done("Medytacja"), ["2026-12-06"]);
+}
