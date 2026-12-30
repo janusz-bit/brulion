@@ -4701,6 +4701,32 @@ export const pl = {
   editorSetAutoLoadSocialEmbeds: 'Automatycznie wczytuj osadzenia Bluesky, Reddit, CodePen i Figma',
   editorSetAutoLoadSocialEmbedsDesc:
     'Łączy się z embed.bsky.app, embed.reddit.com, codepen.io lub embed.figma.com, gdy osadzenie pojawi się na ekranie, i ujawnia Twój adres IP. Skrypty z wklejonego HTML nigdy się nie uruchamiają.',
+  editorSetAutoLoadLinkPreviews: 'Automatycznie wczytuj karty podglądu linków',
+  editorSetAutoLoadLinkPreviewsDesc:
+    'Pobiera tytuł, opis, nazwę witryny i opcjonalną miniaturę na tym urządzeniu, gdy samodzielny link pojawi się na ekranie. Nie wysyła ciasteczek ani adresu odsyłającego i odrzuca adresy sieci lokalnej. Niedostępne w wersji przeglądarkowej.',
+  editorSetLinkPreviewCacheTitle: 'Zapisane podglądy linków',
+  editorSetLinkPreviewCacheDesc:
+    'Metadane i miniatury podglądów linków zostają na tym urządzeniu i nie są synchronizowane.',
+  editorSetLinkPreviewCacheEmpty: 'Brak zapisanych podglądów linków',
+  editorSetLinkPreviewCacheUsage: 'Zapisane: {count} · {size}',
+  editorSetLinkPreviewCacheCleared: 'Wyczyszczono zapisane podglądy linków.',
+  editorSetLinkPreviewCacheClear: 'Wyczyść pamięć',
+  linkPreviewKind: 'Podgląd linku',
+  linkPreviewLoad: 'Wczytaj podgląd',
+  linkPreviewHide: 'Ukryj podgląd',
+  linkPreviewOpenLink: 'Otwórz link',
+  linkPreviewOfflineHint:
+    'Jeszcze nie pobrano. Wczytaj podgląd, aby pobrać tytuł i opis bez ciasteczek i adresu odsyłającego.',
+  linkPreviewBlockedAppLock: 'Podglądy są niedostępne, gdy blokada aplikacji jest aktywna.',
+  linkPreviewBlockedEncrypted: 'Podglądy nie wczytują się automatycznie w zablokowanych zaszyfrowanych notatkach.',
+  linkPreviewBlockedPrivateHost:
+    'Podgląd zablokowany: adresy prywatne, loopback i sieci lokalnej są odrzucane.',
+  linkPreviewBrowserUnsupported:
+    'Karty podglądu linków są niedostępne w wersji przeglądarkowej z powodu ograniczeń CORS i SSRF. Otwórz link bezpośrednio.',
+  linkPreviewError: 'Nie udało się wczytać podglądu linku.',
+  linkPreviewRetry: 'Spróbuj ponownie',
+  linkPreviewCachedBadge: 'W pamięci',
+  linkPreviewSourceAction: 'Źródło',
   editorSetSpellTitle: 'Sprawdzanie pisowni',
   editorSetSpellCheck: 'Sprawdzaj pisownię',
   editorSetSpellLangs: 'Języki',

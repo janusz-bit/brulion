@@ -3049,6 +3049,28 @@ cards showing the provider badge, author/community metadata, extracted text or c
 canonical link to the source URL (inline embeds inside a paragraph become plain external links).
 Markdown, Obsidian, and Logseq exports preserve the source verbatim.
 
+### Rich link preview cards (OpenGraph / oEmbed)
+
+A standalone external `http://` or `https://` web bookmark on its own line (`https://example.com`,
+`<https://example.com>`, or `[Title](https://example.com)`) outside the dedicated embed providers
+above and direct media/image/PDF file URLs renders as an offline bookmark card with zero automatic
+network requests by default (`autoLoadLinkPreviews`, device-local, off by default, never synced).
+
+* **Opt-in loading** — click **Load preview** on an individual card, or turn on automatic lazy
+  loading (`IntersectionObserver`) in Settings → Editor.
+* **Privacy & SSRF protection** — on desktop and Android, metadata (`og:*`, `twitter:*`,
+  `<title>`, and optional `application/json+oembed`) and optional raster thumbnails (never SVG) are
+  fetched exclusively in Rust without cookies, referrers, or authorization headers. Private,
+  loopback, RFC1918, link-local, CGNAT, ULA, and local-DNS addresses are rejected on the initial
+  URL, every redirect hop (up to 5), DNS resolution, secondary oEmbed endpoints, and thumbnails.
+  Cached entries live only in the device-local cache directory outside the synced notebook folder
+  and can be cleared in Settings → Editor.
+* **Encryption & App Lock** — previews are refused while App Lock is active and never auto-fetch
+  inside locked encrypted (`.mdenc`) notes.
+* **Browser edition & exports** — in the standalone browser WASM edition, preview fetching is
+  unavailable due to browser CORS/SSRF restrictions and reports an explicit unsupported message.
+  Static HTML exports emit plain external links; Markdown exports preserve the source verbatim.
+
 ### Encrypted text
 
 Text under a password, in the format of Obsidian's **Meld Encrypt** plugin, so one notebook opens

@@ -50,6 +50,8 @@ import { MediaEmbedCard } from './MediaEmbedCard';
 import { parseMediaEmbedFallback } from './mediaEmbedFallback';
 import { SocialEmbedCard } from './SocialEmbedCard';
 import { parseSocialEmbedFallback } from './socialEmbedFallback';
+import { WebLinkPreviewCard } from './WebLinkPreviewCard';
+import { parseStandaloneWebBookmark, type StandaloneWebBookmark } from './webLinkPreview';
 import { CodeBlockView, parseCalloutHeader } from './OfmBlocks';
 import {
   CalcBlockCard,
@@ -78,7 +80,8 @@ export type InlineRichKind =
   | 'xEmbed'
   | 'youtubeEmbed'
   | 'mediaEmbed'
-  | 'socialEmbed';
+  | 'socialEmbed'
+  | 'linkPreview';
 
 export interface DetectedInlineRichBlock {
   kind: InlineRichKind;
@@ -104,6 +107,7 @@ export interface DetectedInlineRichBlock {
   youtubeEmbedBlock?: RichYouTubeEmbedBlock;
   mediaEmbedBlock?: RichMediaEmbedBlock;
   socialEmbedBlock?: RichSocialEmbedBlock;
+  linkPreviewBookmark?: StandaloneWebBookmark;
 }
 
 const IMAGE_AUDIO_VIDEO_PDF_RE =
@@ -529,6 +533,18 @@ export function detectInlineRichBlock(
     }
   }
 
+  // 6. Standalone external web bookmark URL (`https://example.com`, `<https://...>`, or
+  //    `[Title](https://...)`) outside dedicated embed providers and direct media URLs.
+  const webBookmark = parseStandaloneWebBookmark(trimmed);
+  if (webBookmark) {
+    return {
+      kind: 'linkPreview',
+      body: trimmed,
+      linkPreviewBookmark: webBookmark,
+      richBlocksLoaded,
+    };
+  }
+
   return null;
 }
 
@@ -707,6 +723,8 @@ export function InlineRichBlock({
         return t('richInlineKindMediaEmbed');
       case 'socialEmbed':
         return t('richInlineKindSocialEmbed');
+      case 'linkPreview':
+        return t('linkPreviewKind');
     }
   };
 
@@ -741,6 +759,7 @@ export function InlineRichBlock({
       case 'youtubeEmbed':
       case 'mediaEmbed':
       case 'socialEmbed':
+      case 'linkPreview':
         return <Link2 size={13} aria-hidden="true" />;
     }
   };
@@ -1019,6 +1038,33 @@ export function InlineRichBlock({
         onKeyDown={handleCardKeyDown}
       >
         <SocialEmbedCard embed={detected.socialEmbedBlock} onEditSource={onEditSource} />
+      </div>
+    );
+  }
+
+  if (detected.kind === 'linkPreview' && detected.linkPreviewBookmark) {
+    return (
+      // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- composite widget handles its own keyboard interactions
+      <div
+        className={cardClasses}
+        role="group"
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- composite widget: one tab stop with its own key handling (WAI-ARIA APG)
+        tabIndex={0}
+        aria-label={t('richInlineAria', { kind: kindLabel() })}
+        data-kind="linkPreview"
+        data-testid={`inline-rich-block-${block.id}`}
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement).closest('button, input, textarea, a')) return;
+          e.stopPropagation();
+          onEditSource();
+        }}
+        onKeyDown={handleCardKeyDown}
+      >
+        <WebLinkPreviewCard
+          bookmark={detected.linkPreviewBookmark}
+          onEditSource={onEditSource}
+        />
       </div>
     );
   }

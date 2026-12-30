@@ -43,6 +43,7 @@ pub mod io_publish;
 pub mod ipc_server;
 pub mod keychain;
 pub mod legacy_qt;
+pub mod link_preview;
 pub mod local_ai;
 #[cfg(target_os = "linux")]
 pub mod media_linux;
@@ -508,6 +509,9 @@ pub fn run() {
                 gym_photo_cache::gym_photo_cache_resolve,
                 gym_photo_cache::gym_photo_cache_status,
                 gym_photo_cache::gym_photo_cache_clear,
+                link_preview::link_preview_fetch,
+                link_preview::link_preview_cache_status,
+                link_preview::link_preview_cache_clear,
                 blood_engine::blood_engine_status,
             ],
         )))
@@ -661,6 +665,12 @@ pub fn run() {
                     gym_photo_cache_fallback.as_deref(),
                 ),
             );
+            let link_preview_cache_runtime = link_preview::LinkPreviewCacheRuntime::new(
+                link_preview::cache_dir_for_device_state(
+                    device_state.as_ref(),
+                    gym_photo_cache_fallback.as_deref(),
+                ),
+            );
             let docs_base_dir = app
                 .path()
                 .app_data_dir()
@@ -695,9 +705,15 @@ pub fn run() {
                         device_state,
                         &mut backend_timeline,
                     );
-                    // Before the gate opens and off the main thread: no image of the notebook or
-                    // the gym photo cache is ever refused by the asset protocol.
-                    allow_startup_asset_scopes(&handle, &backend, &gym_photo_cache_runtime);
+                    // Before the gate opens and off the main thread: no image of the notebook,
+                    // the gym photo cache, or the link preview thumbnail cache is ever refused by
+                    // the asset protocol.
+                    allow_startup_asset_scopes(
+                        &handle,
+                        &backend,
+                        &gym_photo_cache_runtime,
+                        &link_preview_cache_runtime,
+                    );
                     backend_timeline.mark("asset-scopes");
                     timeline.mark("backend");
                     if let Some(dir) = backend.device_state_dir() {
@@ -721,6 +737,7 @@ pub fn run() {
                                 code_mode: code_mode_runtime,
                                 acp: acp_runtime,
                                 gym_photo_cache: gym_photo_cache_runtime,
+                                link_preview_cache: link_preview_cache_runtime,
                             },
                             reminders_store_dir,
                             &ipc_runtime,
@@ -825,15 +842,18 @@ struct SetupRuntimes {
     code_mode: code_mode::CodeModeRuntime,
     acp: acp_agents::AcpAgentsRuntime,
     gym_photo_cache: gym_photo_cache::GymPhotoCacheRuntime,
+    link_preview_cache: link_preview::LinkPreviewCacheRuntime,
 }
 
-/// Lets the WebView load the open notebook's files and the gym photo cache through the asset
-/// protocol. Runs on the `brulion-startup` thread before the gate opens, so the first journal's
-/// images never meet a scope that is not there yet, and the main thread does not wait for it.
+/// Lets the WebView load the open notebook's files, the gym photo cache, and cached link preview
+/// thumbnails through the asset protocol. Runs on the `brulion-startup` thread before the gate
+/// opens, so the first journal's images never meet a scope that is not there yet, and the main
+/// thread does not wait for it.
 fn allow_startup_asset_scopes<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     backend: &AppBackend,
     gym_photo_cache: &gym_photo_cache::GymPhotoCacheRuntime,
+    link_preview_cache: &link_preview::LinkPreviewCacheRuntime,
 ) {
     if let Some(root) = backend.active_vault_path()
         && let Err(e) = shell::allow_vault_assets_sync(app, root)
@@ -842,6 +862,9 @@ fn allow_startup_asset_scopes<R: tauri::Runtime>(
     }
     if let Err(e) = gym_photo_cache.allow_asset_scope(app) {
         log::warn!("cannot allow gym photo cache assets: {e}");
+    }
+    if let Err(e) = link_preview_cache.allow_asset_scope(app) {
+        log::warn!("cannot allow link preview thumbnail assets: {e}");
     }
 }
 
@@ -864,6 +887,7 @@ fn manage_runtime_state<R: tauri::Runtime>(
         code_mode: code_mode_runtime,
         acp: acp_runtime,
         gym_photo_cache: gym_photo_cache_runtime,
+        link_preview_cache: link_preview_cache_runtime,
     } = runtimes;
     if let Some(close_to_tray) = app.try_state::<tray::CloseToTray>() {
         close_to_tray.set_enabled(backend.close_to_tray());
@@ -895,6 +919,7 @@ fn manage_runtime_state<R: tauri::Runtime>(
     app.manage(code_mode_runtime);
     app.manage(acp_runtime);
     app.manage(gym_photo_cache_runtime);
+    app.manage(link_preview_cache_runtime);
     timeline.mark("services");
     initial_vault
 }
@@ -1130,6 +1155,7 @@ mod startup_order_tests {
             code_mode: code_mode::CodeModeRuntime::from_persisted(None, shell_state.code_mode),
             acp: acp_agents::AcpAgentsRuntime::with_paths(None, None, None),
             gym_photo_cache: gym_photo_cache::GymPhotoCacheRuntime::new(None),
+            link_preview_cache: link_preview::LinkPreviewCacheRuntime::new(None),
         }
     }
 
@@ -1144,6 +1170,7 @@ mod startup_order_tests {
         code_mode: bool,
         acp: bool,
         gym_photo_cache: bool,
+        link_preview_cache: bool,
         device_publisher: bool,
     }
 
@@ -1160,6 +1187,9 @@ mod startup_order_tests {
             acp: app.try_state::<acp_agents::AcpAgentsRuntime>().is_some(),
             gym_photo_cache: app
                 .try_state::<gym_photo_cache::GymPhotoCacheRuntime>()
+                .is_some(),
+            link_preview_cache: app
+                .try_state::<link_preview::LinkPreviewCacheRuntime>()
                 .is_some(),
             device_publisher: app
                 .try_state::<remote_threads::DevicePublisherRuntime>()
@@ -1228,6 +1258,7 @@ mod startup_order_tests {
                 code_mode: true,
                 acp: true,
                 gym_photo_cache: true,
+                link_preview_cache: true,
                 device_publisher: false,
             },
             "every state is managed, and the deferred services have not held the command up"
@@ -1285,6 +1316,7 @@ mod startup_order_tests {
             &handle,
             &backend,
             &gym_photo_cache::GymPhotoCacheRuntime::new(None),
+            &link_preview::LinkPreviewCacheRuntime::new(None),
         );
 
         assert!(scope.is_allowed(&image), "the notebook's image loads");

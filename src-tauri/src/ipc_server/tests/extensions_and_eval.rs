@@ -995,6 +995,7 @@ fn brulion_app_eval_reads_live_state_commands_settings_and_applies_actions() {
         "autoLoadYouTubeEmbeds",
         "autoLoadMediaEmbeds",
         "autoLoadSocialEmbeds",
+        "autoLoadLinkPreviews",
         "followsOutsideLinks",
     ] {
         assert!(

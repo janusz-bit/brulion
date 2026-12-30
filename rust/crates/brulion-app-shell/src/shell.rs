@@ -1492,6 +1492,22 @@ impl AppShell {
         self.security.is_locked()
     }
 
+    /// Whether device-local rich link preview auto-loading is enabled.
+    pub fn auto_load_link_previews(&self) -> bool {
+        self.settings.auto_load_link_previews
+    }
+
+    /// Whether `page_id` refers to an encrypted `.mdenc` note that is currently locked.
+    pub fn is_encrypted_note_locked(&self, page_id: &str) -> bool {
+        if !is_encrypted_note_path(page_id) {
+            return false;
+        }
+        match normalize_page_id(page_id) {
+            Ok(norm) => self.security.unlocked_note(&norm).is_none(),
+            Err(_) => true,
+        }
+    }
+
     /// Whether the extension `id` of `extensions.list` is switched on for the open notebook.
     pub fn is_extension_enabled(&self, id: &str) -> bool {
         is_extension_enabled_for_vault(
@@ -8370,6 +8386,9 @@ impl AppShell {
         }
         if let Some(v) = patch.auto_load_social_embeds {
             self.settings.auto_load_social_embeds = v;
+        }
+        if let Some(v) = patch.auto_load_link_previews {
+            self.settings.auto_load_link_previews = v;
         }
         if let Some(v) = patch.properties_expanded {
             self.settings.properties_expanded = v;

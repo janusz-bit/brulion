@@ -4679,6 +4679,32 @@ export const de: TranslationDict = {
   editorSetAutoLoadSocialEmbeds: 'Bluesky-, Reddit-, CodePen- und Figma-Einbettungen automatisch laden',
   editorSetAutoLoadSocialEmbedsDesc:
     'Verbindet sich mit embed.bsky.app, embed.reddit.com, codepen.io oder embed.figma.com, sobald eine Einbettung sichtbar wird, und übermittelt deine IP-Adresse. Skripte aus eingefügtem HTML laufen nie.',
+  editorSetAutoLoadLinkPreviews: 'Link-Vorschaukarten automatisch laden',
+  editorSetAutoLoadLinkPreviewsDesc:
+    'Lädt Titel, Beschreibung, Websitenamen und optionales Vorschaubild auf diesem Gerät, sobald ein eigenständiger Link sichtbar wird. Sendet keine Cookies oder Referrer und blockiert private Netzwerkadressen. In der Browser-Version nicht verfügbar.',
+  editorSetLinkPreviewCacheTitle: 'Gespeicherte Link-Vorschauen',
+  editorSetLinkPreviewCacheDesc:
+    'Metadaten und Vorschaubilder bleiben auf diesem Gerät und werden nie synchronisiert.',
+  editorSetLinkPreviewCacheEmpty: 'Noch keine gespeicherten Link-Vorschauen',
+  editorSetLinkPreviewCacheUsage: 'Gespeichert: {count} · {size}',
+  editorSetLinkPreviewCacheCleared: 'Gespeicherte Link-Vorschauen geleert.',
+  editorSetLinkPreviewCacheClear: 'Cache leeren',
+  linkPreviewKind: 'Link-Vorschau',
+  linkPreviewLoad: 'Vorschau laden',
+  linkPreviewHide: 'Vorschau ausblenden',
+  linkPreviewOpenLink: 'Link öffnen',
+  linkPreviewOfflineHint:
+    'Noch nicht geladen. Lade die Vorschau, um Titel und Beschreibung ohne Cookies oder Referrer abzurufen.',
+  linkPreviewBlockedAppLock: 'Vorschauen sind bei aktiver App-Sperre nicht verfügbar.',
+  linkPreviewBlockedEncrypted: 'Vorschauen werden in gesperrten verschlüsselten Notizen nicht automatisch geladen.',
+  linkPreviewBlockedPrivateHost:
+    'Vorschau blockiert: Private, Loopback- und lokale Netzwerkadressen werden abgelehnt.',
+  linkPreviewBrowserUnsupported:
+    'Link-Vorschaukarten sind in der Browser-Version wegen CORS- und SSRF-Einschränkungen nicht verfügbar. Öffne den Link direkt.',
+  linkPreviewError: 'Link-Vorschau konnte nicht geladen werden.',
+  linkPreviewRetry: 'Erneut versuchen',
+  linkPreviewCachedBadge: 'Im Cache',
+  linkPreviewSourceAction: 'Quelltext',
   editorSetSpellTitle: 'Rechtschreibprüfung',
   editorSetSpellCheck: 'Rechtschreibung prüfen',
   editorSetSpellLangs: 'Sprachen',

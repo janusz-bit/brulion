@@ -868,6 +868,16 @@ impl AppBackend {
         self.shell.is_locked()
     }
 
+    /// Whether device-local rich link preview auto-loading is enabled.
+    pub fn auto_load_link_previews(&self) -> bool {
+        self.shell.auto_load_link_previews()
+    }
+
+    /// Whether `page_id` refers to an encrypted `.mdenc` note that is currently locked.
+    pub fn is_encrypted_note_locked(&self, page_id: &str) -> bool {
+        self.shell.is_encrypted_note_locked(page_id)
+    }
+
     /// Whether the extension `id` of `extensions.list` is switched on for the open notebook.
     pub fn is_extension_enabled(&self, id: &str) -> bool {
         self.shell.is_extension_enabled(id)

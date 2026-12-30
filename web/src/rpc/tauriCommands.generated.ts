@@ -2122,6 +2122,31 @@ export interface KeychainStatusDto {
   storedKeys: number;
 }
 
+export interface LinkPreviewCacheClearDto {
+  freedBytes: number;
+  removedFiles: number;
+}
+
+export interface LinkPreviewCacheStatusDto {
+  cacheDir: string;
+  count: number;
+  maxBytes: number;
+  totalBytes: number;
+}
+
+export interface LinkPreviewFetchDto {
+  description?: string;
+  error?: string;
+  errorCode?: string;
+  fromCache: boolean;
+  imageUrl?: string;
+  ok: boolean;
+  siteName?: string;
+  thumbnailPath?: string;
+  title?: string;
+  url?: string;
+}
+
 export interface LocalLlmModelDto {
   active: boolean;
   adapted: boolean;
@@ -3669,6 +3694,9 @@ export interface TauriCommandMap {
   ipc_set_enabled: { args: { enabled: boolean }; result: IpcStatusDto };
   ipc_take_pending_actions: { args: TauriEmptyArgs; result: unknown[] };
   ipc_ui_reply: { args: { reply: IpcUiReplyPayload }; result: void };
+  link_preview_cache_clear: { args: TauriEmptyArgs; result: LinkPreviewCacheClearDto };
+  link_preview_cache_status: { args: TauriEmptyArgs; result: LinkPreviewCacheStatusDto };
+  link_preview_fetch: { args: { allowNetwork?: boolean | null; isAuto?: boolean | null; pagePath?: string | null; url: string }; result: LinkPreviewFetchDto };
   mcp_supervisor_clear_log: { args: TauriEmptyArgs; result: McpSupervisorStatusDto };
   mcp_supervisor_configure: { args: { input: McpSupervisorConfigInput }; result: McpSupervisorStatusDto };
   mcp_supervisor_restart: { args: TauriEmptyArgs; result: McpSupervisorStatusDto };

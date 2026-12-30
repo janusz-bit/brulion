@@ -711,6 +711,13 @@
             "null"
           ]
         },
+        "autoLoadLinkPreviews": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "autoLoadMediaEmbeds": {
           "default": null,
           "type": [
@@ -10764,6 +10771,10 @@
           "default": "journal",
           "type": "string"
         },
+        "autoLoadLinkPreviews": {
+          "default": false,
+          "type": "boolean"
+        },
         "autoLoadMediaEmbeds": {
           "default": false,
           "type": "boolean"
@@ -11035,6 +11046,7 @@
         "autoLoadYouTubeEmbeds",
         "autoLoadMediaEmbeds",
         "autoLoadSocialEmbeds",
+        "autoLoadLinkPreviews",
         "propertiesExpanded",
         "vimMode",
         "ocrEnabled",

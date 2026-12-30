@@ -20,3 +20,4 @@ export * from './nativeBridge/acp';
 export * from './nativeBridge/remoteThreads';
 export * from './nativeBridge/codeMode';
 export * from './nativeBridge/gymPhotosAndImages';
+export * from './nativeBridge/linkPreviews';

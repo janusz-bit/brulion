@@ -1117,7 +1117,7 @@ fn build_webpicture_filename(
     attachment_name(final_url, format)
 }
 
-fn verify_resolved_host_is_public(url: &reqwest::Url) -> Result<(), String> {
+pub(crate) fn verify_resolved_host_is_public(url: &reqwest::Url) -> Result<(), String> {
     let host = url
         .host_str()
         .filter(|h| !h.is_empty())
