@@ -8,7 +8,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react';
-import { BrulionIcon, Button, Menu } from '@/components';
+import { BrulionIcon, Button, Menu, Tooltip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { isSafeExternalUrl, isTauriRuntime, openExternalUrl, type SpellMarkDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -292,130 +292,71 @@ function InlineMacroChip({ token, pagePath }: { token: string; pagePath?: string
     }
 
     const chipState = evaluated?.state ?? 'loading';
-    if (chipState === 'off') {
+    if (chipState !== 'resolved') {
+      let reason: 'off' | 'approve' | 'unknown' | 'error';
+      let ariaLabel: string;
+      let tooltipLabel: string;
+      let content: ReactNode;
+      if (chipState === 'off') {
+        reason = 'off';
+        ariaLabel = t('extMacroChipOffAria', { macro: token });
+        tooltipLabel = evaluated?.error || ariaLabel;
+        content = (
+          <>
+            <Power size={12} aria-hidden="true" />
+            <span>{t('extMacroChipOff')}</span>
+          </>
+        );
+      } else if (chipState === 'pending') {
+        reason = 'approve';
+        ariaLabel = t('extMacroChipPendingAria', { macro: token });
+        tooltipLabel = evaluated?.error || ariaLabel;
+        content = (
+          <>
+            <Lock size={12} aria-hidden="true" />
+            <span>{t('extMacroChipPending')}</span>
+          </>
+        );
+      } else if (chipState === 'unknown') {
+        reason = 'unknown';
+        ariaLabel = t('extMacroChipUnknownAria', { macro: token });
+        tooltipLabel = evaluated?.error || ariaLabel;
+        content = token;
+      } else if (chipState === 'error') {
+        reason = 'error';
+        ariaLabel = t('extMacroChipErrorAria', { macro: token });
+        tooltipLabel = evaluated?.error || ariaLabel;
+        content = t('extMacroChipError');
+      } else {
+        reason = 'approve';
+        ariaLabel = t('extMacroChipLoadingAria', { macro: token });
+        tooltipLabel = `${ext.name} · ${macroName}`;
+        content = '…';
+      }
       return (
-        <button
-          type="button"
-          className="m9b-macro-chip"
-          data-testid="macro-chip"
-          data-state="off"
-          data-macro={spec}
-          aria-label={t('extMacroChipOffAria', { macro: token })}
-          title={evaluated?.error || t('extMacroChipOffAria', { macro: token })}
-          onClick={(e) => {
-            e.stopPropagation();
-            openExtMacroDialog({
-              reason: 'off',
-              subject: token,
-              extensionId: extId,
-              extensionName: ext.name,
-            });
-          }}
-        >
-          <Power size={12} aria-hidden="true" />
-          <span>{t('extMacroChipOff')}</span>
-        </button>
-      );
-    }
-
-    if (chipState === 'pending') {
-      return (
-        <button
-          type="button"
-          className="m9b-macro-chip"
-          data-testid="macro-chip"
-          data-state="pending"
-          data-macro={spec}
-          aria-label={t('extMacroChipPendingAria', { macro: token })}
-          title={evaluated?.error || t('extMacroChipPendingAria', { macro: token })}
-          onClick={(e) => {
-            e.stopPropagation();
-            openExtMacroDialog({
-              reason: 'approve',
-              subject: token,
-              extensionId: extId,
-              extensionName: ext.name,
-            });
-          }}
-        >
-          <Lock size={12} aria-hidden="true" />
-          <span>{t('extMacroChipPending')}</span>
-        </button>
-      );
-    }
-
-    if (chipState === 'unknown') {
-      return (
-        <button
-          type="button"
-          className="m9b-macro-chip"
-          data-testid="macro-chip"
-          data-state="unknown"
-          data-macro={spec}
-          aria-label={t('extMacroChipUnknownAria', { macro: token })}
-          title={evaluated?.error || t('extMacroChipUnknownAria', { macro: token })}
-          onClick={(e) => {
-            e.stopPropagation();
-            openExtMacroDialog({
-              reason: 'unknown',
-              subject: token,
-              extensionId: extId,
-              extensionName: ext.name,
-            });
-          }}
-        >
-          {token}
-        </button>
-      );
-    }
-
-    if (chipState === 'error') {
-      return (
-        <button
-          type="button"
-          className="m9b-macro-chip"
-          data-testid="macro-chip"
-          data-state="error"
-          data-macro={spec}
-          aria-label={t('extMacroChipErrorAria', { macro: token })}
-          title={evaluated?.error || t('extMacroChipErrorAria', { macro: token })}
-          onClick={(e) => {
-            e.stopPropagation();
-            openExtMacroDialog({
-              reason: 'error',
-              subject: token,
-              extensionId: extId,
-              extensionName: ext.name,
-            });
-          }}
-        >
-          {t('extMacroChipError')}
-        </button>
-      );
-    }
-
-    if (chipState === 'loading') {
-      return (
-        <button
-          type="button"
-          className="m9b-macro-chip"
-          data-testid="macro-chip"
-          data-state="loading"
-          data-macro={spec}
-          aria-label={t('extMacroChipLoadingAria', { macro: token })}
-          title={`${ext.name} · ${macroName}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            openExtMacroDialog({
-              reason: 'approve',
-              subject: token,
-              extensionId: extId,
-              extensionName: ext.name,
-            });
-          }}
-        >
-          …
-        </button>
+        <Tooltip label={tooltipLabel}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="m9b-macro-chip"
+            data-testid="macro-chip"
+            data-state={chipState}
+            data-macro={spec}
+            aria-label={ariaLabel}
+            onClick={(e) => {
+              e.stopPropagation();
+              openExtMacroDialog({
+                reason,
+                subject: token,
+                extensionId: extId,
+                extensionName: ext.name,
+              });
+            }}
+          >
+            {content}
+          </Button>
+        </Tooltip>
       );
     }
 

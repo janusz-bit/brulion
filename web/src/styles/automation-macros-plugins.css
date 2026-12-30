@@ -244,6 +244,7 @@
   max-width: 100%;
   margin: 0;
   padding: 0 4px;
+  height: auto;
   border: 0;
   border-radius: var(--brulion-radius-xs);
   background: var(--brulion-bg-sunken);

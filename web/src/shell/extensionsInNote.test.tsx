@@ -136,8 +136,9 @@ describe('extensions inside a note', () => {
       expect(expandMock).toHaveBeenCalledTimes(3);
     });
     await waitFor(() => {
-      expect(chips[1]).toHaveAttribute('data-state', 'error');
-      expect(chips[2]).toHaveAttribute('data-state', 'unknown');
+      const updated = screen.getAllByTestId('macro-chip');
+      expect(updated[1]).toHaveAttribute('data-state', 'error');
+      expect(updated[2]).toHaveAttribute('data-state', 'unknown');
     });
 
     await act(async () => {
@@ -145,9 +146,10 @@ describe('extensions inside a note', () => {
     });
 
     await waitFor(() => {
-      expect(chips[0]).toHaveAttribute('data-state', 'resolved');
-      expect(chips[0]).toHaveTextContent('Seria: 3 dni');
-      expect(chips[0]).not.toHaveTextContent('Habits: seria');
+      const resolved = screen.getAllByTestId('macro-chip')[0];
+      expect(resolved).toHaveAttribute('data-state', 'resolved');
+      expect(resolved).toHaveTextContent('Seria: 3 dni');
+      expect(resolved).not.toHaveTextContent('Habits: seria');
     });
   });
 
