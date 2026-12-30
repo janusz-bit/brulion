@@ -146,6 +146,30 @@ function openQuitLivenessChannel(
   return { post() {}, close() {} };
 }
 
+const quitCalledOffListeners = new Set<(isAsking: boolean) => void>();
+
+/**
+ * Notified whenever a quit is called off in this window — from `QUIT_CALLED_OFF_EVENT`, the
+ * dead-peer liveness watchdog, or a failed `quit_request` invoke — without registering a duplicate
+ * Tauri event listener.
+ */
+export function subscribeQuitCalledOff(listener: (isAsking: boolean) => void): () => void {
+  quitCalledOffListeners.add(listener);
+  return () => {
+    quitCalledOffListeners.delete(listener);
+  };
+}
+
+function notifyQuitCalledOff(isAsking: boolean): void {
+  for (const listener of quitCalledOffListeners) {
+    try {
+      listener(isAsking);
+    } catch (err) {
+      logQuitLivenessFailure('quit-called-off listener', err);
+    }
+  }
+}
+
 /**
  * Subscribes to desktop `brulion://quit-requested`, flushes via `onFlush`, and always answers:
  * `quit_app` when `mayQuit` says `true` at once, also when the flush failed. Else the user is being
@@ -228,6 +252,7 @@ export function subscribeQuitRequested(
     ownQuitRequestPending = false;
     knownAskers.clear();
     stopLiveness();
+    notifyQuitCalledOff(false);
     onCalledOff(false);
   };
 
@@ -388,6 +413,7 @@ export function subscribeQuitRequested(
       ownQuitRequestPending = false;
       knownAskers.clear();
       stopLiveness();
+      notifyQuitCalledOff(false);
       onCalledOff(false);
       throw err;
     }
@@ -451,6 +477,7 @@ export function subscribeQuitRequested(
     ownQuitRequestPending = false;
     knownAskers.clear();
     stopLiveness();
+    notifyQuitCalledOff(isAsking);
     onCalledOff(isAsking);
   });
 

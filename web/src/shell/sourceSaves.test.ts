@@ -286,6 +286,105 @@ describe('leaving a text that could not be saved', () => {
     await expect(answered).resolves.toBe(true);
   });
 
+  it('keeps text intact on Discard during a waiting quit, skips re-asking until edited or changed, and drops on non-quit Discard', async () => {
+    const content = { value: 'Wersja 1: ąćęłńóśźż' };
+    const state = { isUnsaved: true };
+    const editor: SourceEditor = {
+      place: 'page',
+      note: () => ({ id: 'Zażółć.md', title: 'Zażółć gęślą jaźń' }),
+      text: () => content.value,
+      isLocked: () => false,
+      save: vi.fn(async () => {
+        if (state.isUnsaved) saves.refused(REFUSED);
+      }),
+      drop: vi.fn(() => {
+        state.isUnsaved = false;
+        content.value = '';
+      }),
+      tell: vi.fn(),
+    };
+    const saves = openSourceSaves(editor);
+    opened.push(saves);
+
+    await editor.save();
+    const quitLeave = leaveSources(undefined, { isTried: true, staysWhenSaved: true });
+    await vi.waitFor(() => expect(question().asked).not.toBeNull());
+    question().answer(true);
+    await expect(quitLeave).resolves.toBe(true);
+
+    // During a waiting quit, the text is NOT dropped and the refusal stays alive.
+    expect(editor.drop).not.toHaveBeenCalled();
+    expect(content.value).toBe('Wersja 1: ąćęłńóśźż');
+    expect(saves.refusal).toEqual({ code: 'io_error', message: 'dysk pełny' });
+
+    // A second quit round-trip does not ask again while the text and refusal are unchanged.
+    expect(leaveSources(undefined, { isTried: true, staysWhenSaved: true })).toBe(true);
+    expect(question().asked).toBeNull();
+
+    // Closing the window by its own button (staysWhenSaved: false) still asks and drops on Discard.
+    const closeLeave = leaveSources(undefined, { isTried: true });
+    await vi.waitFor(() => expect(question().asked).not.toBeNull());
+    question().answer(false);
+    await expect(closeLeave).resolves.toBe(false);
+    expect(editor.drop).not.toHaveBeenCalled();
+
+    // Editing the text after Discard to a waiting quit re-arms the quit prompt.
+    content.value = 'Wersja 2: źródło ąćęłńóśźż';
+    const rearmedQuit = leaveSources(undefined, { isTried: true, staysWhenSaved: true });
+    expect(rearmedQuit).toBeInstanceOf(Promise);
+    await vi.waitFor(() => expect(question().asked).not.toBeNull());
+    question().answer(true);
+    await expect(rearmedQuit).resolves.toBe(true);
+    expect(editor.drop).not.toHaveBeenCalled();
+
+    // Explicitly discarding on a non-quit close drops the text and clears the refusal.
+    const finalClose = leaveSources(undefined, { isTried: true });
+    await vi.waitFor(() => expect(question().asked).not.toBeNull());
+    question().answer(true);
+    await expect(finalClose).resolves.toBe(true);
+    expect(editor.drop).toHaveBeenCalledTimes(1);
+    expect(saves.refusal).toBeNull();
+  });
+
+  it('re-arms a waiting quit Discard when the refusal reason changes and survives identical retries', async () => {
+    const content = { value: 'Notatka: gęślą jaźń ąćęłńóśźż' };
+    const editor: SourceEditor = {
+      place: 'day',
+      note: () => ({ id: 'journal:2026-12-30', title: '2026-12-30' }),
+      text: () => content.value,
+      isLocked: () => false,
+      save: vi.fn(async () => {
+        saves.refused(REFUSED);
+      }),
+      drop: vi.fn(() => {
+        content.value = '';
+      }),
+      tell: vi.fn(),
+    };
+    const saves = openSourceSaves(editor);
+    opened.push(saves);
+
+    await editor.save();
+    const firstQuit = leaveSources(undefined, { isTried: true, staysWhenSaved: true });
+    await vi.waitFor(() => expect(question().asked).not.toBeNull());
+    question().answer(true);
+    await expect(firstQuit).resolves.toBe(true);
+
+    // An identical retry refusal does not re-arm the waiting quit.
+    saves.refused(new RpcCallError('dysk pełny', 'io_error'));
+    expect(leaveSources(undefined, { isTried: true, staysWhenSaved: true })).toBe(true);
+
+    // A different refusal reason re-arms the quit prompt (even if later changing back).
+    saves.refused(new RpcCallError('The note is locked', 'note_locked'));
+    saves.refused(new RpcCallError('dysk pełny', 'io_error'));
+    const rearmed = leaveSources(undefined, { isTried: true, staysWhenSaved: true });
+    expect(rearmed).toBeInstanceOf(Promise);
+    await vi.waitFor(() => expect(question().asked).not.toBeNull());
+    question().answer(false);
+    await expect(rearmed).resolves.toBe(false);
+    expect(editor.drop).not.toHaveBeenCalled();
+  });
+
   it('says in the question why by now, and tells it nowhere else meanwhile', async () => {
     const { editor, saves } = openEditor();
     saves.refused(new RpcCallError('The note is locked', 'note_locked'));

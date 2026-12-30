@@ -294,6 +294,7 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
     const editor = {
       place: 'day',
       note: () => ({ id: pageIdRef.current, title: headingRef.current }),
+      text: () => draftRef.current,
       isLocked: () => useAppStore.getState().lockStatus.locked,
       save,
       drop: () => {

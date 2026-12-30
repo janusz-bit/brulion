@@ -139,6 +139,108 @@ describe('the app asked to quit', () => {
     expect(quits(shell.commands)).toEqual(['quit_hold', 'quit_hold']);
   });
 
+  it('preserves open-notebook Source text when Discard is followed by quit-called-off, re-shows toast, and asks again on the next quit', async () => {
+    const { field, file, shell, type } = await open(null, 'main');
+    file.isWritable = false;
+    type();
+    await shell.emit(QUIT);
+    await answer('Discard');
+    await waitFor(() => expect(quits(shell.commands)).toEqual(['quit_hold', 'quit_request']));
+    expect(field.value).toContain(TYPED);
+
+    // Rust's second round-trip while another window is still answering does not re-ask.
+    await shell.emit(QUIT);
+    await waitFor(() =>
+      expect(quits(shell.commands)).toEqual(['quit_hold', 'quit_request', 'quit_app']),
+    );
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(field.value).toContain(TYPED);
+
+    // The other window chooses "Keep editing": text stays intact and the error toast returns.
+    await shell.emit('brulion://quit-called-off');
+    await settle();
+    expect(field.value).toContain(TYPED);
+    await screen.findByText(/^Could not save “.+” \(No space left on device\)\./);
+
+    // A later quit MUST ask again instead of silently calling quit_app.
+    await shell.emit(QUIT);
+    expect(await question()).toHaveTextContent('No space left on device');
+    await answer('Keep editing');
+    await settle();
+    expect(field.value).toContain(TYPED);
+  });
+
+  it('preserves open-notebook Source text and resets quit Discard when quit_request fails', async () => {
+    const { field, file, shell, type } = await open(null, 'main');
+    file.isWritable = false;
+    type();
+    shell.answers.set('quit_request', () => Promise.reject(new Error('IPC quit_request failed')));
+
+    await shell.emit(QUIT);
+    await answer('Discard');
+    await waitFor(() => expect(quits(shell.commands)).toEqual(['quit_hold', 'quit_request']));
+    await settle();
+
+    // Text stays intact and the error toast is restored.
+    expect(field.value).toContain(TYPED);
+    await screen.findByText(/^Could not save “.+” \(No space left on device\)\./);
+
+    // The next quit asks again.
+    await shell.emit(QUIT);
+    expect(await question()).toHaveTextContent('No space left on device');
+    await answer('Keep editing');
+  });
+
+  it('preserves open-notebook Source text and resets quit Discard when a peer asking window dies', async () => {
+    const origBC = globalThis.BroadcastChannel;
+    Object.defineProperty(globalThis, 'BroadcastChannel', {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const { field, file, shell, type } = await open(null, 'main');
+      file.isWritable = false;
+      type();
+
+      await shell.emit(QUIT);
+      // A peer window announces via storage event that it is asking about the same quit.
+      await act(async () => {
+        window.dispatchEvent(
+          new StorageEvent('storage', {
+            key: 'brulion:quit-liveness',
+            newValue: JSON.stringify({
+              message: { type: 'asking', from: 'dead-peer-window' },
+              n: 'dead-peer-window:1',
+            }),
+          }),
+        );
+      });
+      await answer('Discard');
+      await waitFor(() => expect(quits(shell.commands)).toEqual(['quit_hold', 'quit_request']));
+      expect(field.value).toContain(TYPED);
+
+      // Wait for the real liveness watchdog (2s interval + 350ms ping timeout).
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 2_600));
+      });
+
+      expect(field.value).toContain(TYPED);
+      await screen.findByText(/^Could not save “.+” \(No space left on device\)\./);
+
+      // After the peer died, the next quit asks again.
+      await shell.emit(QUIT);
+      expect(await question()).toHaveTextContent('No space left on device');
+      await answer('Keep editing');
+    } finally {
+      Object.defineProperty(globalThis, 'BroadcastChannel', {
+        value: origBC,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
+
   it('stays when the text gets saved while the question is open: only an answer quits', async () => {
     const { file, onDisk, shell, type } = await open(null, 'main');
     file.isWritable = false;
@@ -332,6 +434,49 @@ describe('a note in a window of its own', () => {
     expect(field.value).toContain(next);
 
     await shell.emit(CLOSE);
+    await answer('Discard');
+    await waitFor(() => expect(closed(shell.commands)).toBe(1));
+  });
+
+  it('keeps open-notebook Source text on Discard to a waiting quit, still asks on own close without new edits, and re-arms quit when edited', async () => {
+    const QUIT = 'brulion://quit-requested';
+    const quits = (commands: string[]) => commands.filter((command) => command.startsWith('quit_'));
+    const { field, file, shell, type } = await open('page', 'page-1');
+    file.isWritable = false;
+    type();
+    await shell.emit(QUIT);
+    await answer('Discard');
+    await waitFor(() => expect(quits(shell.commands)).toEqual(['quit_hold', 'quit_request']));
+    expect(field.value).toContain(TYPED);
+
+    // Rust's second quit round-trip does not ask again.
+    await shell.emit(QUIT);
+    await waitFor(() =>
+      expect(quits(shell.commands)).toEqual(['quit_hold', 'quit_request', 'quit_app']),
+    );
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+
+    // Closing Window A by its own button STILL asks even without typing new text.
+    await shell.emit(CLOSE);
+    await question();
+    expect(held(shell.commands)).toBe(1);
+    await answer('Keep editing');
+    await settle();
+    expect(closed(shell.commands)).toBe(0);
+    expect(field.value).toContain(TYPED);
+
+    // Editing the text after Discard to a waiting quit re-arms the quit prompt too.
+    const edited = 'Poprawiony wpis: ąćęłńóśźż';
+    fireEvent.change(field, { target: { value: `${field.value}\n${edited}` } });
+    await shell.emit(QUIT);
+    await question();
+    await answer('Discard');
+    await waitFor(() => expect(quits(shell.commands).at(-1)).toBe('quit_request'));
+    expect(field.value).toContain(edited);
+
+    // Explicit Discard on the window's own close button drops the text and closes.
+    await shell.emit(CLOSE);
+    await question();
     await answer('Discard');
     await waitFor(() => expect(closed(shell.commands)).toBe(1));
   });
