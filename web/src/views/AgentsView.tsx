@@ -37,8 +37,21 @@ import {
   type FormEvent,
   type ReactNode,
 } from 'react';
-import { Badge, BrulionIcon, Button, Chip, Kbd, Menu, Modal, Spinner, type MenuItemEntry } from '@/components';
+import {
+  Badge,
+  BrulionIcon,
+  Button,
+  Chip,
+  Kbd,
+  Menu,
+  Modal,
+  SegmentedControl,
+  Spinner,
+  type MenuItemEntry,
+} from '@/components';
+import { AgentsFilesPanel } from '@/shell/AgentsFilesPanel';
 import { useItemContextMenu } from '@/shell/itemContextMenu';
+import { fileMentionToken } from './m10a/code/fileMentions';
 import { useI18n } from '@/i18n/useI18n';
 import {
   acpDevicesManage,
@@ -634,6 +647,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const answerAiQuestion = useAppStore((s) => s.answerAiQuestion);
   const openAiReportDialog = useAppStore((s) => s.openAiReportDialog);
   const openPage = useAppStore((s) => s.openPage);
+  const tree = useAppStore((s) => s.tree);
   const activePage = useAppStore((s) => s.activePage);
   const saveMadeFrom = useSaveMadeFrom();
   const captureToToday = useAppStore((s) => s.captureToToday);
@@ -810,6 +824,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const [targetDeviceId, setTargetDeviceId] = useState<string | null>(null);
   const [legacyActiveProjectId, setLegacyActiveProjectId] = useState<string | null>(null);
   const [threadSearch, setThreadSearch] = useState('');
+  const [sidebarTab, setSidebarTab] = useState<'threads' | 'files'>('threads');
   const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
   const [automationsOpen, setAutomationsOpen] = useState(false);
   const [composerModeOverride, setComposerModeOverride] = useState<'t3code' | 'notes' | null>(null);
@@ -1796,6 +1811,20 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       setDraftNotesAccess(next);
     }
   };
+
+  const handleInsertNoteReference = useCallback(
+    (notePath: string) => {
+      // Boundary 5 (docs/THREAT_MODEL.md): never insert vault references when notes access is off.
+      if (!effectiveNotesAccess) return;
+      const token = fileMentionToken(notePath, false);
+      setDraft((prev) => {
+        if (!prev.trim()) return `${token} `;
+        return /\s$/.test(prev) ? `${prev}${token} ` : `${prev} ${token} `;
+      });
+      composerTextareaRef.current?.focus();
+    },
+    [effectiveNotesAccess, setDraft],
+  );
 
   const handleSelectAcpOption = async (optionId: string, value: string) => {
     if (!linkedThreadAcpSession || busyAcpOptionId) return;
@@ -4161,9 +4190,26 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             </div>
           </div>
 
-          <div className="t3-sidebar-search-wrap">
-            <AgentsSidebarSearch value={threadSearch} onChange={setThreadSearch} />
+          <div className="agents-unified-sidebar__tabs">
+            <SegmentedControl<'threads' | 'files'>
+              options={[
+                { value: 'threads', label: t('agentsSidebarTabThreads') },
+                { value: 'files', label: t('agentsSidebarTabFiles') },
+              ]}
+              value={sidebarTab}
+              onChange={setSidebarTab}
+              ariaLabel={t('agentsSidebarTabsAria')}
+              block
+              testIdPrefix="agents-sidebar-tab"
+              data-testid="agents-sidebar-tabs"
+            />
           </div>
+
+          {sidebarTab === 'threads' ? (
+            <>
+              <div className="t3-sidebar-search-wrap">
+                <AgentsSidebarSearch value={threadSearch} onChange={setThreadSearch} />
+              </div>
 
           {activeProjectFilter ? (
             <div className="agents-project-filter" data-testid="agents-project-filter">
@@ -4442,6 +4488,20 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               </p>
             ) : null}
           </div>
+            </>
+          ) : (
+            <AgentsFilesPanel
+              folders={tree?.folders ?? []}
+              activePageId={activePage?.id ?? null}
+              notesAccess={effectiveNotesAccess}
+              notesAccessBusy={notesAccessBusy}
+              onInsertReference={handleInsertNoteReference}
+              onOpenPage={(pid) => void openPage(pid)}
+              onEnableNotesAccess={
+                activeComposerMode === 'notes' ? undefined : () => void handleToggleNotesAccess(true)
+              }
+            />
+          )}
 
           <AgentsUsageFooter
             limits={limitsStatus}
