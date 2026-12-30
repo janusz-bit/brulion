@@ -9,10 +9,12 @@ const SRC_ROOT = resolve(STYLES_DIR, '..');
 const TOKENS_CSS_PATH = resolve(STYLES_DIR, 'tokens.css');
 const APP_CSS_PATH = resolve(STYLES_DIR, 'app.css');
 
+const isMockFixture = (rel: string): boolean =>
+  rel === 'rpc/transports/mock.ts' || rel.startsWith('rpc/transports/mock/');
+
 const HEX_COLOR_ALLOWLIST = new Set([
   'styles/tokens.css',
   'styles/theme.ts',
-  'rpc/transports/mock.ts',
 ]);
 
 function walkSourceFiles(dir: string): string[] {
@@ -40,7 +42,7 @@ describe('CSS design token hygiene (Nocny 2 & Papier 2)', () => {
 
     for (const filePath of walkSourceFiles(SRC_ROOT)) {
       const rel = toPosixRelative(filePath);
-      if (HEX_COLOR_ALLOWLIST.has(rel)) continue;
+      if (HEX_COLOR_ALLOWLIST.has(rel) || isMockFixture(rel)) continue;
 
       const lines = readFileSync(filePath, 'utf8').split('\n');
       lines.forEach((line, idx) => {
@@ -60,7 +62,7 @@ describe('CSS design token hygiene (Nocny 2 & Papier 2)', () => {
 
     for (const filePath of walkSourceFiles(SRC_ROOT)) {
       const rel = toPosixRelative(filePath);
-      if (rel === 'styles/tokens.css' || rel === 'rpc/transports/mock.ts') continue;
+      if (rel === 'styles/tokens.css' || isMockFixture(rel)) continue;
 
       const lines = readFileSync(filePath, 'utf8').split('\n');
       lines.forEach((line, idx) => {
