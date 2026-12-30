@@ -421,6 +421,10 @@ pub trait Host {
     fn now(&mut self) -> String {
         format!("{} 00:00", self.today())
     }
+    /// The host's local timezone for `toUtc`/`fromUtc`; defaults to the system timezone.
+    fn time_zone(&self) -> jiff::tz::TimeZone {
+        jiff::tz::TimeZone::system()
+    }
     /// The notebook's first day of the week, 1 = Monday … 7 = Sunday.
     fn week_start(&mut self) -> i64 {
         1

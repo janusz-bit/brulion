@@ -892,8 +892,8 @@ pub(crate) fn dispatch_host_call(
                 ui_locale_or(&language),
             )))
         }
-        "toUtc" => to_utc_op(args),
-        "fromUtc" => from_utc_op(args),
+        "toUtc" => to_utc_op(args, &ctx.host.borrow().time_zone()),
+        "fromUtc" => from_utc_op(args, &ctx.host.borrow().time_zone()),
         "log" => {
             let text = opt_str(args, "text").unwrap_or("");
             let cut = cut_text(text, 4000);
@@ -1755,7 +1755,7 @@ fn parse_hms(s: &str) -> Option<(i8, i8, i8)> {
     Some((hour, minute, second))
 }
 
-fn to_utc_op(args: &JsonValue) -> HostOutcome {
+fn to_utc_op(args: &JsonValue, time_zone: &jiff::tz::TimeZone) -> HostOutcome {
     let original = match req_str(args, "datetime", "toUtc") {
         Ok(s) => s,
         Err(e) => return HostOutcome::Err(e),
@@ -1774,7 +1774,7 @@ fn to_utc_op(args: &JsonValue) -> HostOutcome {
         return HostOutcome::Err(format!("brulion.toUtc: not a date and time: {original}"));
     };
     let local = date.at(h, m, s, 0);
-    let Ok(timestamp) = jiff::tz::TimeZone::system().to_timestamp(local) else {
+    let Ok(timestamp) = time_zone.to_timestamp(local) else {
         return HostOutcome::Err(format!("brulion.toUtc: not a date and time: {original}"));
     };
     let utc = jiff::tz::TimeZone::UTC.to_datetime(timestamp);
@@ -1787,7 +1787,7 @@ fn to_utc_op(args: &JsonValue) -> HostOutcome {
     )))
 }
 
-fn from_utc_op(args: &JsonValue) -> HostOutcome {
+fn from_utc_op(args: &JsonValue, time_zone: &jiff::tz::TimeZone) -> HostOutcome {
     let text = match req_str(args, "iso", "fromUtc") {
         Ok(s) => s,
         Err(e) => return HostOutcome::Err(e),
@@ -1810,7 +1810,7 @@ fn from_utc_op(args: &JsonValue) -> HostOutcome {
     let Ok(ts) = offset.to_timestamp(civil) else {
         return HostOutcome::Ok(JsonValue::Null);
     };
-    let local = jiff::tz::TimeZone::system().to_datetime(ts);
+    let local = time_zone.to_datetime(ts);
     HostOutcome::Ok(JsonValue::String(format!(
         "{} {:02}:{:02}",
         iso_date(local.date()),

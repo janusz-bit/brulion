@@ -1643,6 +1643,10 @@ impl Host for NotebookHost {
         same_minute_text(clock.date(), clock.hour(), clock.minute())
     }
 
+    fn time_zone(&self) -> jiff::tz::TimeZone {
+        self.index.borrow().time_zone().clone()
+    }
+
     fn week_start(&mut self) -> i64 {
         i64::from(
             self.index

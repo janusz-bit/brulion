@@ -148,14 +148,14 @@ fn hiszpanski_note_matches_exact_cards_sr_dates_and_nested_deck_tree() {
                 "new",
             ),
             (
-                "Hiszpańskie […] to „być” na stałe, a estar — „być” chwilowo.",
-                "ser",
+                "Hiszpańskie **[…]** to „być” na stałe, a estar — „być” chwilowo.",
+                "Hiszpańskie ==ser== to „być” na stałe, a estar — „być” chwilowo.",
                 "hiszpański",
                 "new",
             ),
             (
-                "Hiszpańskie ser to „być” na stałe, a […] — „być” chwilowo.",
-                "estar",
+                "Hiszpańskie ser to „być” na stałe, a **[…]** — „być” chwilowo.",
+                "Hiszpańskie ser to „być” na stałe, a ==estar== — „być” chwilowo.",
                 "hiszpański",
                 "new",
             ),
@@ -169,7 +169,8 @@ fn hiszpanski_note_matches_exact_cards_sr_dates_and_nested_deck_tree() {
     assert_eq!(due.cards[0].decks, vec!["fiszki/hiszpański"]);
     assert_eq!(due.cards[7].decks, vec!["fiszki/hiszpański/liczby"]);
 
-    // Note file with SR comments stays completely intact after reading and reviewing.
+    // Reviewing writes the plugin's inline FSRS comment on the reviewed card while leaving
+    // the unreviewed card and surrounding Spanish/Polish UTF-8 text intact.
     shell
         .handle_rpc(
             "flashcards.review",
@@ -181,9 +182,16 @@ fn hiszpanski_note_matches_exact_cards_sr_dates_and_nested_deck_tree() {
         .unwrap()
         .unwrap();
     let note_after = String::from_utf8(note_bytes).unwrap();
-    assert_eq!(note_after, HISZPANSKI_NOTE);
-    assert!(note_after.contains("<!--SR:!2026-12-10,4,250-->"));
-    assert!(note_after.contains("<!--SR:!2026-12-11,6,260-->"));
+    let perro_line = note_after
+        .lines()
+        .find(|l| l.starts_with("el perro::pies "))
+        .expect("el perro line kept");
+    assert!(
+        perro_line.contains("<!--SR:!fsrs,"),
+        "expected inline FSRS comment written by fiszki.wasm, got: {perro_line}"
+    );
+    assert!(note_after.contains("el gato::kot <!--SR:!2026-12-11,6,260-->"));
+    assert!(note_after.contains("la tortuga:::żółw"));
 
     // On 2026-12-11: el gato (due 2026-12-11, interval 6) becomes due as well!
     let fs_next = MemFs::new();

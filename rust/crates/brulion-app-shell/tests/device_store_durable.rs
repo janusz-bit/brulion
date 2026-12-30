@@ -90,7 +90,7 @@ fn study_and_mark(shell: &mut AppShell) {
         let _: Value = call(
             shell,
             "flashcards.review",
-            json!({"cardId": card.id, "rating": 3}),
+            json!({"cardId": card.id, "rating": 4}),
         );
     }
     let saved: TasksSavedQueriesResult = call(
@@ -143,7 +143,24 @@ fn the_store_is_written_by_the_call_and_survives_an_app_that_never_drops_its_she
         text.contains(&format!("shell/favorites/{FAVORITE}")),
         "{text}"
     );
-    assert!(text.contains("shell/flashcards/card/"), "{text}");
+    // Flashcard schedules now live in the Markdown note (<!--SR:...-->) and monthly review log.
+    assert!(
+        !text.contains("shell/flashcards/card/"),
+        "normal reviews must not duplicate card state in store.json: {text}"
+    );
+    let note_text =
+        String::from_utf8(fs.file(&format!("{VAULT}/Słówka.md")).expect("note")).expect("UTF-8");
+    assert_eq!(
+        note_text.matches("<!--SR:!fsrs,").count(),
+        3,
+        "all 3 rated cards must persist inline SR state: {note_text}"
+    );
+    let log_text = String::from_utf8(
+        fs.file(&format!("{VAULT}/Fiszki/Powtórki 2026-12.md"))
+            .expect("log"),
+    )
+    .expect("UTF-8");
+    assert!(log_text.contains("łatwe"), "{log_text}");
     // Killed: no `Drop`, no flush.
     std::mem::forget(app);
 
