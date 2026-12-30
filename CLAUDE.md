@@ -317,7 +317,7 @@ a full x86_64 workstation) run compilations and test suites.
   E2E helpers' unit tests (`node --test tests/android/unit/*.test.mjs`) on every PR touching
   `tests/android/**`.
 * `nix-rust.yml` — `pre-commit` (`nixfmt`, `statix`, `deadnix`, `gitleaks`),
-  `nix flake check --no-build`, `.#brulion-cli`, `.#brulion`, and
+  `nix flake check --no-build`, `.#brulion-cli`, `.#checks.x86_64-linux.brulion`, and
   `.#checks.x86_64-linux.nixos-module`; its `nixos-vm` job (also nightly) runs the NixOS VM tests
   `.#checks.x86_64-linux.web-vm` and `.#checks.x86_64-linux.acp-vm` under KVM.
 * `blood.yml` & `native-release.yml` — Blood `v0.0.24` backend/bridge tests, four native UI shells

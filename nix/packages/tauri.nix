@@ -131,7 +131,15 @@ rustPlatform.buildRustPackage (finalAttrs: {
     "--ignore-version-mismatches"
   ];
 
-  # Run the Rust workspace unit/contract tests (including IPC checks against docs/TAURI.md).
+  # Normal package installs skip checkPhase so users do not recompile the workspace a second time
+  # in debug profile and run 800+ unit tests on every rebuild (full workspace tests run in
+  # .github/workflows/tauri.yml, and `checks.<system>.brulion` enables `doCheck = true` for
+  # `nix flake check` and .github/workflows/nix-rust.yml). postInstall still validates the .desktop
+  # entry, bundled dictionaries, and notices on every build.
+  doCheck = false;
+
+  # Settings used when checkPhase is enabled (checks.<system>.brulion via overrideAttrs):
+  # run the Rust workspace unit/contract tests (including IPC checks against docs/TAURI.md).
   # Debug profile avoids linking every test binary with release LTO.
   checkType = "debug";
   cargoTestFlags = [ "--workspace" ];
