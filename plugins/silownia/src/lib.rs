@@ -9,9 +9,11 @@
 
 mod catalog;
 mod commands;
+mod edit;
 mod i18n;
 mod media;
 mod parser;
+mod rpc;
 mod util;
 mod views;
 mod weight;
@@ -164,6 +166,11 @@ impl Plugin for SilowniaPlugin {
                 { "name": "catalog-search", "palette": false },
                 { "name": "volume-report", "palette": false },
                 { "name": "weights", "palette": false },
+                { "name": "summary", "palette": false },
+                { "name": "log-set", "palette": false },
+                { "name": "start-plan", "palette": false },
+                { "name": "toggle-exercise", "palette": false },
+                { "name": "exercises", "palette": false },
             ],
             "macros": [
                 {

@@ -7,11 +7,12 @@ use brulion_plugin_sdk::prelude::*;
 use crate::catalog::{Catalog, Filters, IdLookup, catalog_note_media, instructions_of};
 use crate::i18n::{counted, fmt1};
 use crate::media::MediaItem;
-use crate::parser::{format_entry, format_load, parse_entry, parse_weighing};
+use crate::parser::{format_entry, format_load, parse_entry};
+use crate::rpc;
 use crate::util::{
     add_days_iso, ctx_arg, fold_text, format_mass, round_decimals, shown, trim_ascii, val_to_f64,
 };
-use crate::weight::{weight_summary, write_weighing};
+use crate::weight::weight_summary;
 use crate::workout::{
     average_before, best_of, days_from, plan_pages, rest_seconds, sessions_of, volume_report,
     workout_text,
@@ -29,10 +30,15 @@ pub fn handle_command(
         "tidy" => cmd_tidy(env, params),
         "add-set" => cmd_add_set(env, params),
         "from-catalog" => cmd_from_catalog(plugin, env),
-        "weight" => cmd_weight(plugin, env, params),
+        "weight" => rpc::cmd_weight(plugin, env, params),
         "catalog-search" => cmd_catalog_search(plugin, env, params),
         "volume-report" => cmd_volume_report(plugin, env, params),
         "weights" => cmd_weights(plugin, env, params),
+        "summary" => rpc::cmd_summary(plugin, env, params),
+        "log-set" => rpc::cmd_log_set(plugin, env, params),
+        "start-plan" => rpc::cmd_start_plan(plugin, env, params),
+        "toggle-exercise" => rpc::cmd_toggle_exercise(plugin, env, params),
+        "exercises" => rpc::cmd_exercises(plugin, env, params),
         _ => Err(format!("unknown command: {name}")),
     }
 }
@@ -215,109 +221,6 @@ fn cmd_from_catalog(plugin: &mut SilowniaPlugin, env: &Env) -> Result<Value, Str
     };
     let msg = cat.create_exercise_page(&cat.exercises[idx], &env.lang, env.w, env.t)?;
     Ok(json!(msg))
-}
-
-fn cmd_weight(plugin: &mut SilowniaPlugin, env: &Env, params: &Value) -> Result<Value, String> {
-    let args = params.get("args");
-    let date = match args
-        .and_then(|a| a.get("date"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
-        Some(d) => d.to_string(),
-        None => brulion::today()?,
-    };
-    if brulion::weekday(&date).is_err() {
-        return Ok(json!({ "message": format!("{date}?"), "tone": "error" }));
-    }
-
-    let raw_weight_arg = args.and_then(|a| a.get("weight"));
-    let raw_text_arg = args.and_then(|a| a.get("text"));
-    let mut weight = raw_weight_arg.and_then(val_to_f64);
-    let mut weight_unit = match args.and_then(|a| a.get("unit")).and_then(Value::as_str) {
-        Some("lb") => "lb".to_string(),
-        Some("kg") => "kg".to_string(),
-        _ => env.unit.clone(),
-    };
-    let mut fat = args.and_then(|a| a.get("fat")).and_then(val_to_f64);
-    let mut notes = args
-        .and_then(|a| a.get("notes"))
-        .and_then(Value::as_str)
-        .map(|s| trim_ascii(s).to_string())
-        .unwrap_or_default();
-
-    if weight.is_none()
-        && let Some(text) = raw_text_arg.and_then(Value::as_str)
-    {
-        if let Some(p) = parse_weighing(text, &env.unit) {
-            weight = Some(p.weight);
-            weight_unit = p.unit;
-            fat = p.fat;
-            let combined = format!("{} {notes}", p.notes);
-            notes = trim_ascii(&combined).to_string();
-        } else {
-            weight = None;
-            fat = None;
-        }
-    }
-
-    if weight.is_none()
-        && raw_weight_arg.is_none_or(Value::is_null)
-        && raw_text_arg.is_none_or(Value::is_null)
-    {
-        let (_, days) = plugin.weights.get(&env.unit)?;
-        let last = days.last();
-        let default_w = match last {
-            Some(d) => round_decimals(shown(d.kg, &env.unit), 1),
-            None => {
-                if env.unit == "lb" {
-                    180.0
-                } else {
-                    80.0
-                }
-            }
-        };
-        let default_fat = last.and_then(|d| d.fat).unwrap_or(0.0);
-        let fields = json!([
-            {
-                "key": "weight",
-                "label": env.t.weight_field,
-                "value": default_w,
-                "step": 0.1,
-                "unit": env.unit,
-            },
-            {
-                "key": "fat",
-                "label": env.t.fat_field,
-                "value": default_fat,
-                "step": 0.5,
-                "unit": "%",
-            }
-        ]);
-        let Some(answer) = brulion::form(env.t.body_weight, fields)? else {
-            return Ok(json!(env.t.cancelled));
-        };
-        weight = answer.get("weight").and_then(val_to_f64);
-        fat = answer.get("fat").and_then(val_to_f64);
-        weight_unit = env.unit.clone();
-    }
-
-    let Some(w_val) = weight.filter(|&w| w > 0.0 && w <= 2000.0) else {
-        return Ok(json!({ "message": env.t.weight_not_understood, "tone": "warning" }));
-    };
-    if let Some(f) = fat
-        && (f <= 0.0 || f >= 100.0)
-    {
-        fat = None;
-    }
-
-    let line = write_weighing(&date, w_val, &weight_unit, fat, &notes, env.w, env.comma)?;
-    Ok(json!({
-        "message": fmt1(env.t.weight_saved, &line),
-        "tone": "success",
-        "date": date,
-        "line": line,
-    }))
 }
 
 fn cmd_catalog_search(

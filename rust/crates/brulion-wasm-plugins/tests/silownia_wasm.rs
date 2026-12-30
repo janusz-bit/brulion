@@ -93,7 +93,8 @@ impl GymNb {
         let cfg = dialect_config(vault.config());
         let mut index = VaultIndex::new(cfg);
         for &(path, content) in files {
-            index.update(path, content);
+            let indexed = vault.read_text(path).unwrap_or_else(|| content.to_string());
+            index.update(path, &indexed);
         }
         vault.take_events();
 
@@ -326,7 +327,7 @@ fn manifest_and_settings() {
         .into_iter()
         .map(|c| (c.name.clone(), c))
         .collect();
-    assert_eq!(commands.len(), 8);
+    assert_eq!(commands.len(), 13);
     assert!(commands["start"].palette && !commands["start"].needs_block);
     assert!(commands["tidy"].palette && commands["tidy"].needs_block);
     assert!(commands["add-set"].palette && commands["add-set"].needs_block);
@@ -335,6 +336,11 @@ fn manifest_and_settings() {
     assert!(!commands["catalog-search"].palette);
     assert!(!commands["volume-report"].palette);
     assert!(!commands["weights"].palette);
+    assert!(!commands["summary"].palette);
+    assert!(!commands["log-set"].palette);
+    assert!(!commands["start-plan"].palette);
+    assert!(!commands["toggle-exercise"].palette);
+    assert!(!commands["exercises"].palette);
 
     let views: BTreeMap<String, _> = nb
         .engine
@@ -1591,4 +1597,1057 @@ fn english_german_hostile_and_two_years() {
     let d2 = t1.elapsed().as_millis();
     assert_eq!(all.get("children").to_list().len(), 4);
     eprintln!("silownia.wasm 400 workouts: progress(one)={d1}ms, progress(all)={d2}ms");
+}
+
+// ---- Wave A: Non-interactive structured commands (`summary`, `log-set`, `start-plan`, ---------
+//      `toggle-exercise`, `exercises`, and structured `weight`) ---------------------------------
+
+fn open_readonly(files: &[(&str, &str)], language: &str) -> GymNb {
+    let fs = MemFs::new();
+    assert!(fs.mkdir_p("/vault"));
+    for &(path, content) in files {
+        assert!(fs.write_file(&format!("/vault/{path}"), content.as_bytes(), None));
+    }
+    let now = date(2026, 11, 11).at(18, 30, 0, 0);
+    let mut vault = Vault::new("/vault", "/state", Arc::new(fs), Arc::new(FixedClock));
+    vault.open().expect("open mem vault");
+    let cfg = dialect_config(vault.config());
+    let mut index = VaultIndex::new(cfg);
+    for &(path, content) in files {
+        index.update(path, content);
+    }
+    vault.take_events();
+
+    let vault = Rc::new(RefCell::new(vault));
+    let index = Rc::new(RefCell::new(index));
+    let options = HostOptions {
+        now: Some(Rc::new(move || now)),
+        language: language.into(),
+        ui_language: language.into(),
+        update_index: true,
+        ..HostOptions::default()
+    };
+    let host = Rc::new(RefCell::new(NotebookHost::new(
+        vault.clone(),
+        index.clone(),
+        options,
+    )));
+    let timers: Rc<RefCell<Vec<(i64, String)>>> = Rc::new(RefCell::new(Vec::new()));
+    let engine = WasmEngine::new();
+    engine
+        .start(host.clone(), WasmLimits::default())
+        .expect("start wasm engine");
+    // No `write` permission!
+    let mut plugin = WasmPlugin::new(ID, silownia_wasm_bytes().to_vec()).named(ID);
+    plugin.data = builtin_extension(ID).data;
+    let loaded = engine.load(&plugin);
+    assert!(loaded.ok(), "failed to load silownia.wasm: {loaded:?}");
+    GymNb {
+        vault,
+        index,
+        host,
+        engine,
+        timers,
+    }
+}
+
+fn serde_to_variant(v: &serde_json::Value) -> Variant {
+    match v {
+        serde_json::Value::Null => Variant::Null,
+        serde_json::Value::Bool(b) => Variant::Bool(*b),
+        serde_json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Variant::Int(i)
+            } else {
+                Variant::Double(n.as_f64().unwrap_or(0.0))
+            }
+        }
+        serde_json::Value::String(s) => Variant::String(s.clone()),
+        serde_json::Value::Array(arr) => Variant::List(arr.iter().map(serde_to_variant).collect()),
+        serde_json::Value::Object(obj) => {
+            let mut m = VariantMap::new();
+            for (k, val) in obj {
+                m.insert(k.clone(), serde_to_variant(val));
+            }
+            Variant::Map(m)
+        }
+    }
+}
+
+fn call_cmd(nb: &GymNb, name: &str, args: serde_json::Value) -> serde_json::Value {
+    let args_variant = serde_to_variant(&args);
+    let ctx = params([
+        ("page", vtext("")),
+        ("selection", vtext("")),
+        ("args", args_variant),
+    ]);
+    let res = nb.command(name, &ctx);
+    assert!(
+        res.ok(),
+        "command `{name}` failed (status={:?}): {}",
+        res.status,
+        res.error
+    );
+    assert!(
+        !nb.engine.is_waiting(),
+        "non-interactive command `{name}` must never suspend on prompts"
+    );
+    variant_to_json_simple(&res.value)
+}
+
+#[test]
+fn wave_a_summary_workouts_plans_progress_volume_weigh_ins_media_and_units() {
+    let files = [
+        (
+            "Trening A.md",
+            concat!(
+                "tags:: plan-treningowy\n",
+                "przerwa:: 3 min\n\n",
+                "- [[Przysiad ze sztangą]] 3×5\n",
+                "  progresja:: +5 kg\n",
+                "- [[Wyciskanie leżąc]] 3×5\n",
+                "  progression:: +5 lb\n",
+                "- [[Martwy ciąg]] 100 kg 1×5; 30 s\n",
+                "- [[Podciąganie ąćęłńóśźż]] MC × 10, 8, 6\n",
+                "- [[Interwały żwawe]] 3×400 m\n",
+                "- [[Kardio łagodne]] 45 min\n",
+                "```md\n",
+                "- [[Fałszywe ćwiczenie]] 200 kg 5×5\n",
+                "```\n",
+            ),
+        ),
+        (
+            "Zapas/Trening A.md",
+            "tags:: plan-treningowy\nprzerwa:: 30 s\n\n- [[Przysiad ze sztangą]] 3×5\n",
+        ),
+        (
+            "Plan Niemiecki.md",
+            "tags:: trainingsplan\nrest:: 1:30\n\n- [[Kniebeuge]] 3×5\n  progresja:: 0 kg\n",
+        ),
+        (
+            "Ćwiczenia/Przysiad ze sztangą.md",
+            concat!(
+                "katalog:: back-squat\n",
+                "video:: [[przysiad-bok.mp4]], https://youtu.be/abc\n",
+                "media:: javascript:alert(1); ../poza.mp4; brak.webm\n\n",
+                "- Technika ąćęłńóśźż ![[łydki.jpg]]\n",
+            ),
+        ),
+        ("assets/przysiad-bok.mp4", ""),
+        ("Ćwiczenia/łydki.jpg", ""),
+        (
+            "Moje ćwiczenie.md",
+            "miesnie:: klatka piersiowa, przednie aktony barków\nmiesnie-pomocnicze:: triceps\nwideo:: moje.webm\n",
+        ),
+        ("moje.webm", ""),
+        (
+            "journals/2026-11-02.md",
+            "- 80,0 kg 19 % rano #waga\n- Trening A #trening\n  plan:: [[Trening A]]\n  - [x] [[Przysiad ze sztangą]] 100 kg 3×5\n  - [x] [[Wyciskanie leżąc]] 72,5 kg 3×5\n  - [x] [[Podciąganie ąćęłńóśźż]] MC × 10, 8, 6\n",
+        ),
+        (
+            "journals/2026-11-09.md",
+            "- 82,0 kg 18,5 % po treningu #waga\n- Trening własny #trening\n  - [x] [[Moje ćwiczenie]] 20 kg 3×10\n  - [x] [[Kniebeuge]] 90 kg 3×5\n",
+        ),
+        (
+            "journals/2026-11-11.md",
+            concat!(
+                "- Dzień 1 #trening\n",
+                "- Trening A #trening\n",
+                "  plan:: [[Trening A#Sekcja]]\n",
+                "  - [x] [[Przysiad ze sztangą]] 105 kg 3×5 @8,5\n",
+                "  - [ ] [[Wyciskanie leżąc]] 75 kg 3×5\n",
+                "  - [-] [[Martwy ciąg]] 140 kg 1×5\n",
+                "  - [-] Odwołany podtrening #trening\n",
+                "    - [x] [[Martwy ciąg]] 200 kg 1×5\n",
+                "- Zapasowy #trening\n",
+                "  plan:: [[Zapas/Trening A]]\n",
+                "  - [x] [[Bieg]] 5,25 km 27:30\n",
+                "```md\n",
+                "- W kodzie #trening\n",
+                "  - [x] [[Przysiad ze sztangą]] 300 kg 5×5\n",
+                "- 150 kg #waga\n",
+                "```\n",
+            ),
+        ),
+    ];
+
+    let nb = open_pl(&files);
+    assert!(
+        nb.host
+            .borrow_mut()
+            .set_setting(ID, "rest", &Variant::Int(45))
+            .is_ok()
+    );
+
+    let sum = call_cmd(&nb, "summary", serde_json::json!({ "weeks": 4 }));
+    assert_eq!(sum["ok"], true, "{sum}");
+    assert_eq!(sum["today"], "2026-11-11");
+    assert_eq!(sum["unit"], "kg");
+    assert_eq!(sum["restSeconds"], 45);
+
+    // Today's workouts: 3 valid workouts (empty numeric heading `Dzień 1` has 0 exercises,
+    // `Trening A` inherits 180s from root `Trening A.md` and skips cancelled & nested cancelled,
+    // `Zapasowy` inherits 30s from `Zapas/Trening A.md`, fenced workout ignored).
+    let today_w = sum["todayWorkouts"].as_array().expect("todayWorkouts");
+    assert_eq!(today_w.len(), 3, "{today_w:?}");
+    assert_eq!(today_w[0]["title"], "Dzień 1");
+    assert_eq!(today_w[0]["exercises"].as_array().unwrap().len(), 0);
+    assert_eq!(today_w[1]["restSeconds"], 180);
+    let tw_ex = today_w[1]["exercises"].as_array().unwrap();
+    assert_eq!(tw_ex.len(), 2, "{tw_ex:?}");
+    assert_eq!(tw_ex[0]["name"], "Przysiad ze sztangą");
+    assert_eq!(tw_ex[0]["done"], true);
+    assert_eq!(tw_ex[0]["sets"].as_array().unwrap().len(), 3);
+    assert_eq!(tw_ex[0]["sets"][0]["weight"], 105.0);
+    assert_eq!(tw_ex[0]["sets"][0]["rpe"], 8.5);
+    assert_eq!(tw_ex[0]["volume"], 1575.0);
+    assert!(approx(tw_ex[0]["est1rm"].as_f64().unwrap(), 122.5));
+    assert_eq!(tw_ex[0]["catalogId"], "back-squat");
+    assert_eq!(tw_ex[0]["pictures"].as_array().unwrap().len(), 2);
+    assert_eq!(tw_ex[0]["media"].as_array().unwrap().len(), 4);
+    assert_eq!(tw_ex[1]["name"], "Wyciskanie leżąc");
+    assert_eq!(tw_ex[1]["done"], false);
+    assert_eq!(today_w[2]["restSeconds"], 30);
+    assert_eq!(today_w[2]["exercises"][0]["sets"][0]["distanceKm"], 5.25);
+    assert_eq!(today_w[2]["exercises"][0]["sets"][0]["durationSec"], 1650);
+
+    // Plans: auto-progression + mixed sets + zero step + code fence skipped.
+    let plans = sum["plans"].as_array().expect("plans");
+    assert_eq!(plans.len(), 3, "{plans:?}");
+    let root_plan = plans
+        .iter()
+        .find(|p| p["pageId"] == "Trening A.md")
+        .expect("root Trening A");
+    assert_eq!(root_plan["restSeconds"], 180);
+    let root_exs = root_plan["exercises"].as_array().unwrap();
+    assert_eq!(root_exs.len(), 6, "{root_exs:?}");
+    // Przysiad ze sztangą: last completed 105 kg 3×5 + 5 kg = 110 kg.
+    assert_eq!(root_exs[0]["suggestedWeight"], 110.0);
+    assert_eq!(root_exs[0]["progressionStep"], 5.0);
+    // Wyciskanie leżąc: last completed 72,5 kg 3×5 + 5 lb (today's 75 kg is open, not done!) = 74,8 kg.
+    assert!(approx(
+        root_exs[1]["suggestedWeight"].as_f64().unwrap(),
+        74.8
+    ));
+    assert_eq!(root_exs[2]["setsSummary"], "100 kg × 5; 30 s");
+    assert_eq!(root_exs[3]["setsSummary"], "MC × 10, 8, 6");
+    assert_eq!(root_exs[4]["setsSummary"], "3×400 m");
+    assert_eq!(root_exs[5]["setsSummary"], "45 min");
+
+    let de_plan = plans
+        .iter()
+        .find(|p| p["pageId"] == "Plan Niemiecki.md")
+        .expect("Plan Niemiecki");
+    assert_eq!(de_plan["restSeconds"], 90);
+    assert_eq!(de_plan["exercises"][0]["progressionStep"], 0.0);
+    assert_eq!(de_plan["exercises"][0]["suggestedWeight"], 90.0);
+
+    // Progress & exercise filter (case- and diacritic-insensitive).
+    let filtered = call_cmd(
+        &nb,
+        "summary",
+        serde_json::json!({ "exercise": "przysiad ze sztanga" }),
+    );
+    let prog = filtered["progress"].as_array().expect("progress");
+    assert_eq!(prog.len(), 1, "{prog:?}");
+    assert_eq!(prog[0]["name"], "Przysiad ze sztangą");
+    assert_eq!(prog[0]["sessions"], 2);
+    assert_eq!(prog[0]["prWeight"], 105.0);
+    assert!(approx(prog[0]["pr1rm"].as_f64().unwrap(), 122.5));
+
+    // Bodyweight volume uses weigh-ins (80 kg * (10 + 8 + 6) = 1920 kg).
+    let pullup_prog = sum["progress"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "Podciąganie ąćęłńóśźż")
+        .expect("pullup progress");
+    assert_eq!(pullup_prog["history"][0]["volume"], 1920.0);
+
+    // Volume rows include primary (1.0x) and secondary (0.5x) muscles.
+    let vol = sum["volume"].as_array().expect("volume");
+    assert!(!vol.is_empty(), "{vol:?}");
+    let chest = vol
+        .iter()
+        .find(|r| r["muscle"] == "klatka piersiowa")
+        .expect("klatka piersiowa row");
+    assert_eq!(chest["thisWeekSets"], 3.0);
+    assert_eq!(chest["thisWeekVolume"], 600.0);
+
+    // Weigh-ins + Hacker's Diet trend + `weightDays` windowing.
+    let weigh_ins = sum["weighIns"].as_array().expect("weighIns");
+    assert_eq!(weigh_ins.len(), 2, "{weigh_ins:?}");
+    assert_eq!(weigh_ins[0]["weight"], 80.0);
+    assert_eq!(weigh_ins[0]["trend"], 80.0);
+    assert_eq!(weigh_ins[0]["bodyFatPct"], 19.0);
+    assert_eq!(weigh_ins[1]["weight"], 82.0);
+    let expected_trend = ((80.0 + (1.0 - 0.9_f64.powi(7)) * 2.0) * 10.0).round() / 10.0;
+    assert!(approx(
+        weigh_ins[1]["trend"].as_f64().unwrap(),
+        expected_trend
+    ));
+
+    let recent_weigh = call_cmd(&nb, "summary", serde_json::json!({ "weightDays": 5 }));
+    let windowed = recent_weigh["weighIns"].as_array().unwrap();
+    assert_eq!(windowed.len(), 1);
+    assert_eq!(windowed[0]["date"], "2026-11-09");
+    // Windowed trend keeps full historical smoothing, not reset to 82.0!
+    assert!(approx(
+        windowed[0]["trend"].as_f64().unwrap(),
+        expected_trend
+    ));
+
+    // Viewing in `lb` converts weights/volumes without modifying notes.
+    let sum_lb = call_cmd(&nb, "summary", serde_json::json!({ "unit": "lb" }));
+    assert_eq!(sum_lb["unit"], "lb");
+    let sq_lb = sum_lb["todayWorkouts"][1]["exercises"][0]["sets"][0]["weight"]
+        .as_f64()
+        .unwrap();
+    assert!((sq_lb - 105.0 / 0.453_592_37).abs() < 0.2, "{sq_lb}");
+
+    // Invalid date / unit / weightDays refused cleanly.
+    for bad in [
+        serde_json::json!({ "date": "2026-02-30" }),
+        serde_json::json!({ "unit": "stones" }),
+        serde_json::json!({ "weightDays": -5 }),
+    ] {
+        let err = call_cmd(&nb, "summary", bad.clone());
+        assert_eq!(err["ok"], false, "{bad}: {err}");
+        assert_eq!(err["error"], "bad_argument", "{bad}: {err}");
+    }
+}
+
+#[test]
+fn wave_a_log_set_preserves_formatting_guards_explicit_weights_and_supports_polish_keys() {
+    // 1. CRLF + BOM + trailing spaces + Polish property lines (`ćwiczenie::`, `serie::`, `ciężar::`)
+    //    + open planned exercise -> `(plan: ...)` + new exercise insertion + no trailing newline.
+    let crlf_note = concat!(
+        "\u{feff}- Trening siłowy #trening\r\n",
+        "  przerwa:: 3 min\r\n",
+        "  ćwiczenie:: główne\r\n",
+        "  serie:: 5\r\n",
+        "  ciężar:: progresja\r\n",
+        "  - [ ] [[Przysiad ze sztangą]] 60 kg 5×5\r\n",
+        "  - [x] [[Wyciskanie leżąc]] 50 kg 3×5 (lekko) ✅ 2026-11-11 ^ab12cd\r\n",
+        "- Zażółć gęślą jaźń  ",
+    );
+    let nb = open_pl(&[("journals/2026-11-11.md", crlf_note)]);
+
+    // First done set on open planned exercise turns planned sets into `(plan: 60 kg 5×5)`.
+    let r1 = call_cmd(
+        &nb,
+        "log-set",
+        serde_json::json!({
+            "exercise": "[[przysiad ze sztanga|Siady]]",
+            "weight": "72,5",
+            "reps": 5,
+            "rpe": "8,5",
+        }),
+    );
+    assert_eq!(r1["ok"], true, "{r1}");
+    assert_eq!(r1["modified"], true);
+    assert_eq!(r1["path"], "journals/2026-11-11.md");
+    assert_eq!(r1["restSeconds"], 180);
+    assert!(
+        r1["formatted"]
+            .as_str()
+            .unwrap()
+            .contains("72,5 kg × 5 @8,5 (plan: 60 kg 5×5)"),
+        "{r1}"
+    );
+
+    // Second set via Polish argument keys (`ćwiczenie`, `ciężar`, `powtórzenia`, `serie`) joins before `(plan: ...)`.
+    let r2 = call_cmd(
+        &nb,
+        "log-set",
+        serde_json::json!({
+            "ćwiczenie": "Przysiad ze sztangą",
+            "ciężar": 75.0,
+            "powtórzenia": 5,
+            "serie": 2,
+        }),
+    );
+    assert_eq!(r2["ok"], true, "{r2}");
+    assert_eq!(r2["modified"], true);
+    assert_eq!(r2["restSeconds"], 180);
+
+    // Append set to completed exercise with remark, ✅ date, and ^block-id.
+    let r3 = call_cmd(
+        &nb,
+        "log-set",
+        serde_json::json!({
+            "exercise": "Wyciskanie leżąc",
+            "weight": 55.0,
+            "reps": 4,
+            "unit": "kg",
+        }),
+    );
+    assert_eq!(r3["ok"], true, "{r3}");
+
+    // New exercise with Polish diacritics (`ąćęłńóśźżĄĆĘŁŃÓŚŹŻ`) and bodyweight + lb.
+    let r4 = call_cmd(
+        &nb,
+        "log-set",
+        serde_json::json!({
+            "exercise": "Podciąganie ąćęłńóśźżĄĆĘŁŃÓŚŹŻ",
+            "bodyweight": true,
+            "weight": 25,
+            "unit": "lb",
+            "reps": 6,
+            "note": "(uchwyt młotkowy)",
+        }),
+    );
+    assert_eq!(r4["ok"], true, "{r4}");
+
+    assert_eq!(
+        nb.file("journals/2026-11-11.md"),
+        concat!(
+            "- Trening siłowy #trening\r\n",
+            "  przerwa:: 3 min\r\n",
+            "  ćwiczenie:: główne\r\n",
+            "  serie:: 5\r\n",
+            "  ciężar:: progresja\r\n",
+            "  - [x] [[Przysiad ze sztangą]] 72,5 kg × 5 @8,5; 75 kg 2×5 (plan: 60 kg 5×5)\r\n",
+            "  - [x] [[Wyciskanie leżąc]] 50 kg 3×5; 55 kg × 4 (lekko) ✅ 2026-11-11 ^ab12cd\r\n",
+            "  - [x] [[Podciąganie ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]] MC+25 lb × 6 (uchwyt młotkowy)\r\n",
+            "- Zażółć gęślą jaźń  ",
+        )
+    );
+
+    // 2. Logging to another date sets `restSeconds` to null and creates journal cleanly.
+    let r_past = call_cmd(
+        &nb,
+        "log-set",
+        serde_json::json!({
+            "date": "2026-11-10",
+            "exercise": "Bieg leśny",
+            "distance": "5,25 km",
+            "duration": "27:30",
+        }),
+    );
+    assert_eq!(r_past["ok"], true, "{r_past}");
+    assert_eq!(r_past["path"], "journals/2026-11-10.md");
+    assert!(r_past["restSeconds"].is_null(), "{r_past}");
+    assert_eq!(
+        nb.file("journals/2026-11-10.md"),
+        "- Trening #trening\n  - [x] [[Bieg leśny]] 5,25 km 27:30\n"
+    );
+
+    // 3. Explicit `blockRef` + `loses_explicit_weight` guard leaves guarded lines byte-for-byte intact!
+    let guarded_note = concat!(
+        "- Trening #trening\n",
+        "  - [x] [[Guarded]] 10,8,6 60kg\n",
+        "  - [x] [[Clean]] 80 kg 3×5\n",
+    );
+    let nb_guard = open_pl(&[("journals/2026-11-11.md", guarded_note)]);
+    let guarded_ref = nb_guard
+        .host
+        .borrow()
+        .block_at("journals/2026-11-11.md", 1)
+        .get("ref")
+        .map(Variant::to_qstring)
+        .unwrap();
+    let clean_ref = nb_guard
+        .host
+        .borrow()
+        .block_at("journals/2026-11-11.md", 2)
+        .get("ref")
+        .map(Variant::to_qstring)
+        .unwrap();
+
+    // Guarded via `blockRef`
+    let g1 = call_cmd(
+        &nb_guard,
+        "log-set",
+        serde_json::json!({
+            "blockRef": guarded_ref,
+            "exercise": "Guarded",
+            "weight": 65.0,
+            "reps": 5,
+        }),
+    );
+    assert_eq!(g1["ok"], false, "{g1}");
+    assert_eq!(g1["modified"], false);
+    assert_eq!(g1["error"], "guarded_weight");
+    assert_eq!(nb_guard.file("journals/2026-11-11.md"), guarded_note);
+
+    // Guarded via automatic exercise matching on the day
+    let g2 = call_cmd(
+        &nb_guard,
+        "log-set",
+        serde_json::json!({
+            "exercise": "Guarded",
+            "weight": 65.0,
+            "reps": 5,
+        }),
+    );
+    assert_eq!(g2["ok"], false, "{g2}");
+    assert_eq!(g2["modified"], false);
+    assert_eq!(g2["error"], "guarded_weight");
+    assert_eq!(nb_guard.file("journals/2026-11-11.md"), guarded_note);
+
+    // Valid `blockRef` appends cleanly
+    let ok_ref = call_cmd(
+        &nb_guard,
+        "log-set",
+        serde_json::json!({
+            "blockRef": clean_ref,
+            "exercise": "Clean",
+            "weight": 82.5,
+            "reps": 5,
+        }),
+    );
+    assert_eq!(ok_ref["ok"], true, "{ok_ref}");
+    assert_eq!(ok_ref["modified"], true);
+    assert_eq!(
+        nb_guard.line_of("journals/2026-11-11.md", 2),
+        "  - [x] [[Clean]] 80 kg 3×5; 82,5 kg × 5"
+    );
+
+    // 4. Empty/invalid/multiline/encrypted/read-only refusals.
+    for bad in [
+        serde_json::json!({ "exercise": "   ", "weight": 60, "reps": 5 }),
+        serde_json::json!({ "exercise": "[[]]", "weight": 60, "reps": 5 }),
+        serde_json::json!({ "exercise": "Przysiad", "weight": -10, "reps": 5 }),
+        serde_json::json!({ "exercise": "Przysiad", "weight": "NaN", "reps": 5 }),
+        serde_json::json!({ "exercise": "Przysiad", "weight": 60, "reps": 0 }),
+        serde_json::json!({ "exercise": "Przysiad", "weight": 60, "unit": "stones" }),
+        serde_json::json!({ "exercise": "Przysiad", "weight": 60, "date": "2026-13-40" }),
+        serde_json::json!({ "exercise": "Przysiad", "weight": 60, "note": "linia 1\n  - wstrzyknięcie" }),
+    ] {
+        let err = call_cmd(&nb_guard, "log-set", bad.clone());
+        assert_eq!(err["ok"], false, "{bad}: {err}");
+        assert_eq!(err["modified"], false, "{bad}: {err}");
+    }
+
+    let nb_enc = open_pl(&[("journals/2026-11-11.mdenc", "CIPHERTEXT")]);
+    let enc_err = call_cmd(
+        &nb_enc,
+        "log-set",
+        serde_json::json!({ "exercise": "Przysiad", "weight": 60, "reps": 5 }),
+    );
+    assert_eq!(enc_err["ok"], false, "{enc_err}");
+    assert_eq!(enc_err["error"], "encrypted", "{enc_err}");
+
+    let nb_ro = open_readonly(&[], "pl");
+    let ro_err = call_cmd(
+        &nb_ro,
+        "log-set",
+        serde_json::json!({ "exercise": "Przysiad", "weight": 60, "reps": 5 }),
+    );
+    assert_eq!(ro_err["ok"], false, "{ro_err}");
+    assert_eq!(ro_err["error"], "read_only", "{ro_err}");
+}
+
+#[test]
+fn wave_a_start_plan_resolves_titles_paths_diacritics_and_refuses_unknown() {
+    let files = [
+        (
+            "Plan Siłowy ąćęłńóśźż.md",
+            concat!(
+                "tags:: plan-treningowy\n",
+                "przerwa:: 150 s\n\n",
+                "- [[Przysiad ze sztangą]] 3×5\n",
+                "  progresja:: +5 kg\n",
+                "- [[Martwy ciąg]] 100 kg 2×5; 30 s\n",
+                "- [[Podciąganie]] MC × 10, 8, 6\n",
+                "- [[Interwały]] 3×400 m\n",
+            ),
+        ),
+        (
+            "Trening A.md",
+            "tags:: plan-treningowy\nprzerwa:: 180 s\n\n- [[Wyciskanie leżąc]] 3×5\n",
+        ),
+        (
+            "Zapas/Trening A.md",
+            "tags:: plan-treningowy\nprzerwa:: 30 s\n\n- [[Wiosłowanie sztangą]] 3×8\n",
+        ),
+        (
+            "Zwykła notatka.md",
+            "To nie jest plan treningowy.\n- [[Przysiad]] 3×5\n",
+        ),
+        (
+            "journals/2026-11-09.md",
+            "- Trening #trening\n  - [x] [[Przysiad ze sztangą]] 100 kg 3×5\n",
+        ),
+        ("journals/2026-11-11.md", "\u{feff}- Notatka poranna\r\n"),
+    ];
+    let nb = open_pl(&files);
+
+    // 1. Resolve case- and diacritic-insensitively (`plan silowy acelnoszz`), preserve BOM + CRLF!
+    let r1 = call_cmd(
+        &nb,
+        "start-plan",
+        serde_json::json!({ "plan": "plan silowy acelnoszz" }),
+    );
+    assert_eq!(r1["ok"], true, "{r1}");
+    assert_eq!(r1["modified"], true);
+    assert_eq!(r1["path"], "journals/2026-11-11.md");
+    assert_eq!(r1["plan"], "Plan Siłowy ąćęłńóśźż");
+    let expected_md = concat!(
+        "- Plan Siłowy ąćęłńóśźż #trening\n",
+        "  plan:: [[Plan Siłowy ąćęłńóśźż]]\n",
+        "  - [ ] [[Przysiad ze sztangą]] 105 kg 3×5\n",
+        "  - [ ] [[Martwy ciąg]] 100 kg 2×5; 30 s\n",
+        "  - [ ] [[Podciąganie]] MC × 10, 8, 6\n",
+        "  - [ ] [[Interwały]] 3×400 m",
+    );
+    assert_eq!(r1["markdown"], expected_md);
+    assert_eq!(
+        nb.file("journals/2026-11-11.md"),
+        format!(
+            "- Notatka poranna\r\n{}\r\n",
+            expected_md.replace('\n', "\r\n")
+        )
+    );
+
+    // 2. Folder collision (`Zapas/Trening A.md` vs root `Trening A.md`) writes unambiguous `plan:: [[Zapas/Trening A]]`.
+    let r2 = call_cmd(
+        &nb,
+        "start-plan",
+        serde_json::json!({
+            "plan": "Zapas/Trening A.md",
+            "date": "2026-11-10",
+        }),
+    );
+    assert_eq!(r2["ok"], true, "{r2}");
+    assert_eq!(r2["path"], "journals/2026-11-10.md");
+    assert!(
+        nb.file("journals/2026-11-10.md")
+            .contains("  plan:: [[Zapas/Trening A]]\n"),
+        "{}",
+        nb.file("journals/2026-11-10.md")
+    );
+
+    // 3. Unknown plan, untagged page, empty plan, and invalid date refused with explicit error!
+    for (bad, want_code) in [
+        (
+            serde_json::json!({ "plan": "Nieistniejący plan" }),
+            "not_found",
+        ),
+        (serde_json::json!({ "plan": "Zwykła notatka" }), "not_found"),
+        (serde_json::json!({ "plan": "   " }), "bad_argument"),
+        (
+            serde_json::json!({ "plan": "Trening A", "date": "nie-data" }),
+            "bad_argument",
+        ),
+    ] {
+        let err = call_cmd(&nb, "start-plan", bad.clone());
+        assert_eq!(err["ok"], false, "{bad}: {err}");
+        assert_eq!(err["modified"], false, "{bad}: {err}");
+        assert_eq!(err["error"], want_code, "{bad}: {err}");
+    }
+}
+
+#[test]
+fn wave_a_toggle_exercise_by_ref_and_path_line_preserves_bytes() {
+    let head = "- Trening #trening\r\n";
+    let l1_todo = "  - [ ] [[Przysiad ze sztangą]] 100 kg 5×5 (głęboko) ^sq1";
+    let l1_done = "  - [x] [[Przysiad ze sztangą]] 100 kg 5×5 (głęboko) ✅ 2026-11-11 ^sq1";
+    let l2_todo = "  - TODO [[Wyciskanie leżąc]] 80 kg × 5, 5, 4 @9";
+    let l2_done = "  - DONE [[Wyciskanie leżąc]] 80 kg × 5, 5, 4 @9 ✅ 2026-11-11";
+    let tail = "\r\n\t- Zażółć gęślą jaźń ąćęłńóśźż  ";
+    let initial = format!("{head}{l1_todo}\r\n{l2_todo}{tail}");
+
+    let nb = open_pl(&[("journals/2026-11-11.md", &initial)]);
+
+    // 1. Toggle checkbox line via `{ path, line }` (0-based line 1).
+    let t1 = call_cmd(
+        &nb,
+        "toggle-exercise",
+        serde_json::json!({ "path": "journals/2026-11-11.md", "line": 1 }),
+    );
+    assert_eq!(t1["ok"], true, "{t1}");
+    assert_eq!(t1["modified"], true);
+    assert_eq!(t1["path"], "journals/2026-11-11.md");
+    assert_eq!(t1["task"], "x");
+    assert_eq!(t1["done"], true);
+    assert_eq!(
+        nb.file("journals/2026-11-11.md"),
+        format!("{head}{l1_done}\r\n{l2_todo}{tail}")
+    );
+
+    // Idempotent when `done: true` requested again -> `modified: false`.
+    let t1_idem = call_cmd(
+        &nb,
+        "toggle-exercise",
+        serde_json::json!({ "pageId": "journals/2026-11-11.md", "line": 1, "done": true }),
+    );
+    assert_eq!(t1_idem["ok"], true, "{t1_idem}");
+    assert_eq!(t1_idem["modified"], false);
+
+    // Toggle back to `[ ]`.
+    let t1_back = call_cmd(
+        &nb,
+        "toggle-exercise",
+        serde_json::json!({ "path": "journals/2026-11-11.md", "line": 1 }),
+    );
+    assert_eq!(t1_back["ok"], true);
+    assert_eq!(t1_back["modified"], true);
+    assert_eq!(t1_back["task"], " ");
+    assert_eq!(nb.file("journals/2026-11-11.md"), initial);
+
+    // 2. Toggle Logseq `TODO` <-> `DONE` via `{ ref }`.
+    let l2_ref = nb
+        .host
+        .borrow()
+        .block_at("journals/2026-11-11.md", 2)
+        .get("ref")
+        .map(Variant::to_qstring)
+        .unwrap();
+    let t2 = call_cmd(&nb, "toggle-exercise", serde_json::json!({ "ref": l2_ref }));
+    assert_eq!(t2["ok"], true, "{t2}");
+    assert_eq!(t2["modified"], true);
+    assert_eq!(t2["path"], "journals/2026-11-11.md");
+    assert_eq!(t2["task"], "x");
+    assert_eq!(
+        nb.file("journals/2026-11-11.md"),
+        format!("{head}{l1_todo}\r\n{l2_done}{tail}")
+    );
+
+    let new_l2_ref = t2["ref"].as_str().unwrap().to_string();
+    let t2_back = call_cmd(
+        &nb,
+        "toggle-exercise",
+        serde_json::json!({ "ref": new_l2_ref }),
+    );
+    assert_eq!(t2_back["ok"], true, "{t2_back}");
+    assert_eq!(t2_back["task"], " ");
+    assert_eq!(nb.file("journals/2026-11-11.md"), initial);
+
+    // 3. Missing file, out-of-range line, and invalid ref return structured errors.
+    let miss = call_cmd(
+        &nb,
+        "toggle-exercise",
+        serde_json::json!({ "path": "journals/1999-01-01.md", "line": 0 }),
+    );
+    assert_eq!(miss["ok"], false, "{miss}");
+    assert_eq!(miss["error"], "not_found");
+
+    let oor = call_cmd(
+        &nb,
+        "toggle-exercise",
+        serde_json::json!({ "path": "journals/2026-11-11.md", "line": 99 }),
+    );
+    assert_eq!(oor["ok"], false, "{oor}");
+    assert_eq!(oor["error"], "bad_argument");
+
+    let bad_ref = call_cmd(
+        &nb,
+        "toggle-exercise",
+        serde_json::json!({ "ref": "not-a-valid-ref" }),
+    );
+    assert_eq!(bad_ref["ok"], false, "{bad_ref}");
+}
+
+#[test]
+fn wave_a_exercises_combines_vault_custom_pages_own_exercises_and_catalog_facets() {
+    let files = [
+        (
+            "Żuraw nordycki ąćęłńóśźż.md",
+            concat!(
+                "miesnie:: dwugłowe uda, pośladki\n",
+                "miesnie-pomocnicze:: łydki\n",
+                "sprzet:: masa ciała\n",
+                "kategoria:: siłowe\n",
+                "poziom:: zaawansowany\n\n",
+                "## Wykonanie\n\n",
+                "1. Zablokuj kostki i opuszczaj tułów powoli.\n",
+                "2. Wróć dynamicznie do pionu.\n",
+            ),
+        ),
+        (
+            "Plan Nogi.md",
+            "tags:: plan-treningowy\n\n- [[Wspięcia stojąc własne]] 4×15\n",
+        ),
+        (
+            "journals/2026-11-09.md",
+            "- Trening #trening\n  - [x] [[Przysiad ze sztangą]] 100 kg 3×5\n",
+        ),
+        (
+            "journals/2026-11-11.md",
+            concat!(
+                "- Trening #trening\n",
+                "  - [x] [[Żuraw nordycki ąćęłńóśźż]] MC 3×6\n",
+                "  - [ ] [[Wyciskanie leżąc]] 80 kg 3×5\n",
+            ),
+        ),
+    ];
+    let nb = open_pl(&files);
+    nb.engine.set_limits(WasmLimits {
+        fuel: 500_000_000,
+        ..WasmLimits::default()
+    });
+
+    // 1. Search custom vault exercise with `includeVault: true` (default) & diacritic-free query.
+    let found_vault = call_cmd(
+        &nb,
+        "exercises",
+        serde_json::json!({ "query": "zuraw nordycki acelnoszz", "includeVault": true }),
+    );
+    assert_eq!(found_vault["ok"], true, "{found_vault}");
+    assert_eq!(found_vault["locale"], "pl");
+    let items = found_vault["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["name"], "Żuraw nordycki ąćęłńóśźż");
+    assert_eq!(items[0]["custom"], true);
+    assert_eq!(items[0]["instructions"].as_array().unwrap().len(), 2);
+    assert!(!found_vault["muscles"].as_array().unwrap().is_empty());
+    assert!(!found_vault["equipment"].as_array().unwrap().is_empty());
+
+    // `ownExercises` follows `own_exercises` ordering:
+    // 1) done last today (`Żuraw nordycki ąćęłńóśźż`), 2) planned today (`Wyciskanie leżąc`),
+    // 3) done in past (`Przysiad ze sztangą`), 4) only in plan (`Wspięcia stojąc własne`).
+    let all_own = call_cmd(
+        &nb,
+        "exercises",
+        serde_json::json!({ "limit": 5, "includeVault": true }),
+    );
+    let own_names: Vec<&str> = all_own["ownExercises"]
+        .as_array()
+        .expect("ownExercises")
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        own_names,
+        vec![
+            "Żuraw nordycki ąćęłńóśźż",
+            "Wyciskanie leżąc",
+            "Przysiad ze sztangą",
+            "Wspięcia stojąc własne",
+        ]
+    );
+
+    // 2. With `includeVault: false`, custom vault exercises are omitted and bundled catalog search runs alone.
+    let catalog_only = call_cmd(
+        &nb,
+        "exercises",
+        serde_json::json!({ "query": "zuraw nordycki acelnoszz", "includeVault": false }),
+    );
+    assert_eq!(catalog_only["total"], 0, "{catalog_only}");
+
+    // 3. Bundled catalog search with diacritic-free query + muscle + equipment filters + instructions + pictures.
+    let bench = call_cmd(
+        &nb,
+        "exercises",
+        serde_json::json!({
+            "query": "wyciskanie lezac",
+            "muscle": "klatka piersiowa",
+            "equipment": "sztanga",
+            "category": "strength",
+            "includeVault": false,
+            "limit": 10,
+        }),
+    );
+    let bench_items = bench["items"].as_array().unwrap();
+    assert!(!bench_items.is_empty(), "{bench}");
+    assert_eq!(bench_items[0]["id"], "bench-press");
+    assert!(
+        !bench_items[0]["instructions"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(bench_items[0]["pictures"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn wave_a_weight_supports_gym_log_weight_params_validation_and_safety() {
+    let nb = open_pl(&[("journals/2026-11-11.md", "- Poranek\r\n")]);
+
+    // 1. Structured `GymLogWeightParams` (`weight`, `unit`, `bodyFatPct`, `note`, `date`) + decimal comma!
+    let ok1 = call_cmd(
+        &nb,
+        "weight",
+        serde_json::json!({
+            "weight": "82,5",
+            "unit": "kg",
+            "bodyFatPct": 18.4,
+            "note": "rano po biegu ąćęłńóśźż",
+            "date": "2026-11-11",
+        }),
+    );
+    assert_eq!(ok1["ok"], true, "{ok1}");
+    assert_eq!(ok1["modified"], true);
+    assert_eq!(ok1["tone"], "success");
+    assert_eq!(ok1["path"], "journals/2026-11-11.md");
+    assert_eq!(ok1["line"], "82,5 kg 18,4 % rano po biegu ąćęłńóśźż #waga");
+    assert_eq!(
+        nb.file("journals/2026-11-11.md"),
+        "- Poranek\r\n- 82,5 kg 18,4 % rano po biegu ąćęłńóśźż #waga\r\n"
+    );
+
+    // 2. Pound entry converts `kg` metadata cleanly.
+    let ok_lb = call_cmd(
+        &nb,
+        "weight",
+        serde_json::json!({
+            "weight": 181.0,
+            "unit": "lb",
+            "date": "2026-11-10",
+        }),
+    );
+    assert_eq!(ok_lb["ok"], true, "{ok_lb}");
+    assert_eq!(ok_lb["unit"], "lb");
+    assert!(approx(ok_lb["kg"].as_f64().unwrap(), 181.0 * 0.453_592_37));
+
+    // 3. Invalid / non-finite / negative / zero / multiline / missing weight in structured args
+    //    must fail non-interactively (never suspend on `brulion::form`!).
+    for bad in [
+        serde_json::json!({ "weight": 0 }),
+        serde_json::json!({ "weight": -75.5 }),
+        serde_json::json!({ "weight": "NaN" }),
+        serde_json::json!({ "weight": "Infinity" }),
+        serde_json::json!({ "weight": 5000 }),
+        serde_json::json!({ "weight": 80, "unit": "stones" }),
+        serde_json::json!({ "weight": 80, "note": "a\nb" }),
+        serde_json::json!({ "date": "2026-11-11", "bodyFatPct": 18.0 }),
+    ] {
+        let err = call_cmd(&nb, "weight", bad.clone());
+        assert_eq!(err["ok"], false, "{bad}: {err}");
+        assert_eq!(err["modified"], false, "{bad}: {err}");
+        assert_ne!(err["tone"], "success", "{bad}: {err}");
+    }
+
+    // 4. Encrypted daily note & read-only plugin refused safely with structured error.
+    let nb_enc = open_pl(&[("journals/2026-11-11.mdenc", "CIPHERTEXT")]);
+    let enc = call_cmd(&nb_enc, "weight", serde_json::json!({ "weight": 80.0 }));
+    assert_eq!(enc["ok"], false, "{enc}");
+    assert_eq!(enc["error"], "encrypted", "{enc}");
+
+    let nb_ro = open_readonly(&[], "pl");
+    let ro = call_cmd(&nb_ro, "weight", serde_json::json!({ "weight": 80.0 }));
+    assert_eq!(ro["ok"], false, "{ro}");
+    assert_eq!(ro["error"], "read_only", "{ro}");
+}
+
+#[test]
+fn wave_a_inline_hashtag_plans_non_utf8_refusal_and_warm_fuel_budget() {
+    // 1. Plan page tagged with inline `#plan-treningowy` (no `tags::` property) is discovered by
+    //    `summary`, `start-plan`, and `exercises`.
+    let nb = open_pl(&[(
+        "Plan Inline.md",
+        "#plan-treningowy\n\n- [[Przysiad ze sztangą]] 60 kg 3×5\n",
+    )]);
+    let sum = call_cmd(&nb, "summary", serde_json::json!({}));
+    assert_eq!(sum["plans"].as_array().unwrap().len(), 1, "{sum}");
+    assert_eq!(sum["plans"][0]["title"], "Plan Inline");
+
+    let started = call_cmd(
+        &nb,
+        "start-plan",
+        serde_json::json!({ "plan": "Plan Inline" }),
+    );
+    assert_eq!(started["ok"], true, "{started}");
+    assert_eq!(
+        nb.file("journals/2026-11-11.md"),
+        "- Plan Inline #trening\n  plan:: [[Plan Inline]]\n  - [ ] [[Przysiad ze sztangą]] 60 kg 3×5\n"
+    );
+
+    // First `exercises` call fits inside `WasmLimits::default()`, and warm `exercises` fits
+    // well inside a tight 50M fuel budget (1/10th of `DEFAULT_CALL_FUEL`)!
+    let cold_ex = call_cmd(
+        &nb,
+        "exercises",
+        serde_json::json!({ "query": "wyciskanie", "limit": 10 }),
+    );
+    assert_eq!(cold_ex["ok"], true, "{cold_ex}");
+    nb.engine.set_limits(WasmLimits {
+        fuel: 50_000_000,
+        ..WasmLimits::default()
+    });
+    let warm_ex = call_cmd(
+        &nb,
+        "exercises",
+        serde_json::json!({ "query": "przysiad", "limit": 10 }),
+    );
+    assert_eq!(warm_ex["ok"], true, "{warm_ex}");
+    assert_eq!(warm_ex["items"][0]["id"], "back-squat");
+
+    // 2. Non-UTF-8 raw disk journal is refused cleanly (`not_utf8`, `modified: false`, raw bytes untouched).
+    let non_utf8_bytes: &[u8] =
+        b"- Trening #trening\r\n  - [ ] [[\xAF\xF3\xB3w]] 60 kg 3x5\r\n- \xAF\xF3\xB3w\r\n";
+    let fs = MemFs::new();
+    assert!(fs.mkdir_p("/vault/journals"));
+    assert!(fs.write_file(
+        "/vault/Plan.md",
+        "#plan-treningowy\n\n- [[Przysiad]] 60 kg 3×5\n".as_bytes(),
+        None,
+    ));
+    // First open with valid UTF-8 so index knows line 1, then overwrite raw disk bytes with Windows-1250!
+    assert!(fs.write_file(
+        "/vault/journals/2026-11-11.md",
+        "- Trening #trening\r\n  - [ ] [[Żółw]] 60 kg 3×5\r\n- Żółw\r\n".as_bytes(),
+        None,
+    ));
+    let mut vault = Vault::new(
+        "/vault",
+        "/state",
+        Arc::new(fs.clone()),
+        Arc::new(FixedClock),
+    );
+    vault.open().expect("open");
+    let mut index = VaultIndex::new(dialect_config(vault.config()));
+    for p in ["Plan.md", "journals/2026-11-11.md"] {
+        let t = vault.read_text(p).unwrap();
+        index.update(p, &t);
+    }
+    assert!(fs.write_file("/vault/journals/2026-11-11.md", non_utf8_bytes, None));
+
+    let now = date(2026, 11, 11).at(18, 30, 0, 0);
+    let host = Rc::new(RefCell::new(NotebookHost::new(
+        Rc::new(RefCell::new(vault)),
+        Rc::new(RefCell::new(index)),
+        HostOptions {
+            now: Some(Rc::new(move || now)),
+            language: "pl".into(),
+            ui_language: "pl".into(),
+            update_index: true,
+            ..HostOptions::default()
+        },
+    )));
+    let engine = WasmEngine::new();
+    engine
+        .start(host.clone(), WasmLimits::default())
+        .expect("start");
+    let mut plugin = WasmPlugin::new(ID, silownia_wasm_bytes().to_vec())
+        .named(ID)
+        .permissions(["write"]);
+    plugin.data = builtin_extension(ID).data;
+    assert!(engine.load(&plugin).ok());
+    let nb_bad = GymNb {
+        vault: Rc::new(RefCell::new(Vault::new(
+            "/vault",
+            "/state",
+            Arc::new(fs.clone()),
+            Arc::new(FixedClock),
+        ))),
+        index: Rc::new(RefCell::new(VaultIndex::new(Default::default()))),
+        host,
+        engine,
+        timers: Rc::new(RefCell::new(Vec::new())),
+    };
+
+    for (cmd, args) in [
+        (
+            "log-set",
+            serde_json::json!({ "exercise": "Żółw", "weight": 65.0, "reps": 5 }),
+        ),
+        ("start-plan", serde_json::json!({ "plan": "Plan" })),
+        (
+            "toggle-exercise",
+            serde_json::json!({ "path": "journals/2026-11-11.md", "line": 1 }),
+        ),
+        ("weight", serde_json::json!({ "weight": 80.0 })),
+    ] {
+        let res = call_cmd(&nb_bad, cmd, args);
+        assert_eq!(res["ok"], false, "{cmd}: {res}");
+        assert_eq!(res["modified"], false, "{cmd}: {res}");
+        assert_eq!(
+            fs.file("/vault/journals/2026-11-11.md").as_deref(),
+            Some(non_utf8_bytes),
+            "{cmd} must never overwrite non-UTF-8 bytes"
+        );
+    }
 }
