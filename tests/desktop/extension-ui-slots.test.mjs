@@ -60,28 +60,33 @@ function written(app, where) {
   return until(async () => (await app.read(`Miejsce ${where}.md`)) || null, `Miejsce ${where}.md written`, 30_000);
 }
 
-async function setUp(app) {
-  const vault = await app.vault();
-  await app.writeNote('Dom.md', '# Dom\n\n- Żółw mieszka w stawie\n');
-  const extPath = path.join(vault, ...EXT_PAGE.split('/'));
-  fs.mkdirSync(path.dirname(extPath), { recursive: true });
-  fs.writeFileSync(extPath, EXT_SOURCE);
+let prepared = false;
 
-  await app.control.call('navigate', { route: 'extensions' });
-  await app.waitFor({ objectName: 'extensions-view' }, 30_000);
-  await approveExtension(app, EXT_ID);
-  // Restricted mode leaves only the built-ins' items.
-  await app.waitFor({ objectName: 'extensions-restricted-hint' }, 20_000);
-  await app.click({ objectName: 'extensions-restricted-mode-toggle' });
-  await app.waitFor({ objectName: 'extensions-restricted-hint', gone: true }, 20_000);
-  await until(
-    async () => {
-      const { items } = await app.control.call('contributions');
-      return items.some((item) => item.extension === EXT_ID && item.id === 's-pasek') ? true : null;
-    },
-    'the extension’s items are contributed',
-    30_000,
-  );
+async function setUp(app) {
+  if (!prepared) {
+    const vault = await app.vault();
+    await app.writeNote('Dom.md', '# Dom\n\n- Żółw mieszka w stawie\n');
+    const extPath = path.join(vault, ...EXT_PAGE.split('/'));
+    fs.mkdirSync(path.dirname(extPath), { recursive: true });
+    fs.writeFileSync(extPath, EXT_SOURCE);
+
+    await app.control.call('navigate', { route: 'extensions' });
+    await app.waitFor({ objectName: 'extensions-view' }, 30_000);
+    await approveExtension(app, EXT_ID);
+    // Restricted mode leaves only the built-ins' items.
+    await app.waitFor({ objectName: 'extensions-restricted-hint' }, 20_000);
+    await app.click({ objectName: 'extensions-restricted-mode-toggle' });
+    await app.waitFor({ objectName: 'extensions-restricted-hint', gone: true }, 20_000);
+    await until(
+      async () => {
+        const { items } = await app.control.call('contributions');
+        return items.some((item) => item.extension === EXT_ID && item.id === 's-pasek') ? true : null;
+      },
+      'the extension’s items are contributed',
+      30_000,
+    );
+    prepared = true;
+  }
 
   await app.control.call('open', { ref: 'Dom' });
   await app.waitFor({ route: 'page' }, 15_000);
@@ -93,10 +98,23 @@ test('the top bar, a tab’s menu, the folder tree’s menu and the / menu show 
   const app = await session.app();
   await setUp(app);
 
-  // The top bar: a button with the icon asked for; its command gets the page on screen.
+  // The top bar: an icon-only button whose label is its accessible name and tooltip.
   await app.waitFor({ objectName: 'ext-contrib-toolbar-s-pasek' }, 20_000);
   const [button] = await app.find({ objectName: 'ext-contrib-toolbar-s-pasek' });
-  assert.equal(button.text ?? '', '', 'an icon only: the label is its name and tooltip');
+  assert.ok(button.text?.includes('Pasek żółwia'), `expected accessible name, got ${JSON.stringify(button.text)}`);
+  const inspected = await app.control.call('inspect', {
+    handle: button.handle,
+    depth: 1,
+    properties: true,
+  });
+  const attrs = inspected.root?.properties?.attributes ?? {};
+  assert.equal(attrs.title, 'Pasek żółwia', 'tooltip carries the item label');
+  assert.ok(attrs['aria-label']?.includes('Pasek żółwia'), `aria-label: ${attrs['aria-label']}`);
+  assert.ok(attrs.class?.includes('b-btn--icon'), `icon-only button class: ${attrs.class}`);
+  assert.equal(inspected.root?.children?.length, 1, 'icon-only: a single SVG child');
+  assert.equal(inspected.root?.children?.[0]?.tag, 'svg', 'icon-only: child is the icon SVG');
+  assert.equal(inspected.root?.children?.[0]?.text ?? '', '', 'icon-only: SVG carries no label text');
+  assert.ok(button.geometry.width <= 44, `icon-only width: ${button.geometry.width}`);
   await app.click({ objectName: 'ext-contrib-toolbar-s-pasek' });
   assert.equal(await written(app, 'pasek'), 'strona:Dom\n');
 
