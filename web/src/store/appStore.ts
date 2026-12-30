@@ -266,6 +266,8 @@ import {
   type FlashcardsSettingsDto,
   type FlashcardsStatsResult,
   type FolderCreateResult,
+  type FolderDeleteResult,
+  type FolderRelocateResult,
   type GraphDataResult,
   type GymLogSetParams,
   type GymLogWeightParams,
@@ -438,6 +440,8 @@ export type MaintenanceTab = 'backups' | 'trash' | 'cleanup' | 'stats';
 
 export type FolderModalState =
   | { mode: 'create-folder'; parentFolderId?: string }
+  | { mode: 'rename-folder'; folderId: string; folderName: string }
+  | { mode: 'move-folder'; folderId: string; folderName: string }
   | { mode: 'move-page'; pageId: string }
   | null;
 
@@ -1665,6 +1669,9 @@ export interface AppState {
    */
   createNewPage: (title?: string, folderId?: string) => Promise<PageDetail | null>;
   createFolder: (name: string, parentFolderId?: string) => Promise<FolderCreateResult | null>;
+  renameFolder: (folderId: string, name: string) => Promise<FolderRelocateResult | null>;
+  moveFolder: (folderId: string, targetFolderId: string) => Promise<FolderRelocateResult | null>;
+  deleteFolder: (folderId: string) => Promise<FolderDeleteResult | null>;
   /** Answers once the page has its new name, as `setPageProperty` once the note is written. */
   renamePage: (pageId: string, title: string) => Promise<void>;
   movePage: (pageId: string, folderId: string) => Promise<PageDetail | null>;
@@ -7683,6 +7690,125 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch (err) {
       get().pushToast({
         id: `folder-create-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+      return null;
+    }
+  },
+
+  renameFolder: async (folderId, name) => {
+    const { client, language } = get();
+    if (!client) return null;
+    const trimmed = name.trim();
+    if (!trimmed) return null;
+    try {
+      const result = await client.call('folder.rename', { folderId, name: trimmed });
+      const oldPrefix = `${result.oldPath}/`;
+      set((state) => {
+        const retargetId = (id: string | null): string | null =>
+          id && id.startsWith(oldPrefix) ? `${result.path}/${id.slice(oldPrefix.length)}` : id;
+        const nextActivePageId = retargetId(state.activePageId);
+        const nextActivePage =
+          state.activePage && state.activePage.id.startsWith(oldPrefix)
+            ? {
+                ...state.activePage,
+                id: `${result.path}/${state.activePage.id.slice(oldPrefix.length)}`,
+                folderId: result.folderId,
+                folderName: result.folderName,
+              }
+            : state.activePage;
+        return {
+          activePageId: nextActivePageId,
+          activePage: nextActivePage,
+          splitPageId: retargetId(state.splitPageId),
+        };
+      });
+      await get().refreshCoreData();
+      get().pushToast({
+        id: `folder-rename-${Date.now()}`,
+        message: translate(language, 'folderModalRenamedToast', { name: result.path }),
+        tone: 'success',
+      });
+      return result;
+    } catch (err) {
+      get().pushToast({
+        id: `folder-rename-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+      return null;
+    }
+  },
+
+  moveFolder: async (folderId, targetFolderId) => {
+    const { client, language } = get();
+    if (!client) return null;
+    try {
+      const result = await client.call('folder.move', { folderId, targetFolderId });
+      const oldPrefix = `${result.oldPath}/`;
+      set((state) => {
+        const retargetId = (id: string | null): string | null =>
+          id && id.startsWith(oldPrefix) ? `${result.path}/${id.slice(oldPrefix.length)}` : id;
+        const nextActivePageId = retargetId(state.activePageId);
+        const nextActivePage =
+          state.activePage && state.activePage.id.startsWith(oldPrefix)
+            ? {
+                ...state.activePage,
+                id: `${result.path}/${state.activePage.id.slice(oldPrefix.length)}`,
+                folderId: result.folderId,
+                folderName: result.folderName,
+              }
+            : state.activePage;
+        return {
+          activePageId: nextActivePageId,
+          activePage: nextActivePage,
+          splitPageId: retargetId(state.splitPageId),
+        };
+      });
+      await get().refreshCoreData();
+      get().pushToast({
+        id: `folder-move-${Date.now()}`,
+        message: translate(language, 'folderModalMovedToast', { name: result.path }),
+        tone: 'success',
+      });
+      return result;
+    } catch (err) {
+      get().pushToast({
+        id: `folder-move-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+      return null;
+    }
+  },
+
+  deleteFolder: async (folderId) => {
+    const { client, language } = get();
+    if (!client) return null;
+    try {
+      const result = await client.call('folder.delete', { folderId });
+      const prefix = `${result.path}/`;
+      set((state) => ({
+        activePageId:
+          state.activePageId && state.activePageId.startsWith(prefix) ? null : state.activePageId,
+        activePage:
+          state.activePage && state.activePage.id.startsWith(prefix) ? null : state.activePage,
+        splitPageId:
+          state.splitPageId && state.splitPageId.startsWith(prefix) ? null : state.splitPageId,
+      }));
+      await get().refreshCoreData();
+      if (result.deleted) {
+        get().pushToast({
+          id: `folder-delete-${Date.now()}`,
+          message: translate(language, 'treeCtxFolderDeleted', { name: result.path }),
+          tone: 'neutral',
+        });
+      }
+      return result;
+    } catch (err) {
+      get().pushToast({
+        id: `folder-delete-err-${Date.now()}`,
         message: normalizeRpcError(err).message,
         tone: 'danger',
       });

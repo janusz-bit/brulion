@@ -239,6 +239,18 @@ pub enum SystemFolderKind {
     Pages,
 }
 
+/// Kind of file shown in the sidebar file tree (`tree.list`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum TreeFileKind {
+    Canvas,
+    Base,
+    Pdf,
+    Excalidraw,
+    Attachment,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -256,6 +268,9 @@ pub struct TreePageRef {
     pub is_journal: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encrypted: Option<bool>,
+    /// Present for non-note file types shown when `showAllFileTypes` is enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_kind: Option<TreeFileKind>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -298,6 +313,51 @@ pub struct FolderCreateResult {
     pub folder_id: String,
     pub folder_name: String,
     pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct FolderRenameParams {
+    pub folder_id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct FolderMoveParams {
+    pub folder_id: String,
+    pub target_folder_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct FolderRelocateResult {
+    pub old_path: String,
+    pub path: String,
+    pub folder_id: String,
+    pub folder_name: String,
+    pub rewritten: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_utf8: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct FolderDeleteParams {
+    pub folder_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct FolderDeleteResult {
+    pub deleted: bool,
+    pub path: String,
+    pub trash_path: String,
 }
 
 // ---- Commands & Tabs ----------------------------------------------------------------------------

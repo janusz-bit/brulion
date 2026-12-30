@@ -12,13 +12,14 @@ use std::sync::Arc;
 use brulion_app_shell::{
     AppShell, BackupsCreateResult, BackupsListResult, CalendarItemKind, CalendarRangeResult,
     CommandRunResult, CommandsListResult, ExtensionsListResult, FolderCreateResult,
-    IoExportPlanResult, JournalDayContextResult, JournalListResult, NotificationsListResult,
-    PageDetail, PageFollowLinkResult, PagePropertiesResult, PlatformKind, SearchQueryResult,
-    ShellConfig, ShellEvent, SyncStateKind, SyncStatus, TabsState, TaskMutationResult,
-    TaskPriority, TaskSectionKey, TasksListResult, TreeListResult, UiLanguage, VaultChangeReason,
+    FolderDeleteResult, FolderRelocateResult, IoExportPlanResult, JournalDayContextResult,
+    JournalListResult, NotificationsListResult, PageDetail, PageFollowLinkResult,
+    PagePropertiesResult, PlatformKind, SearchQueryResult, ShellConfig, ShellEvent, SyncStateKind,
+    SyncStatus, TabsState, TaskMutationResult, TaskPriority, TaskSectionKey, TasksListResult,
+    TreeFileKind, TreeListResult, UiLanguage, VaultChangeReason,
 };
 use brulion_host::testing::FixedClock;
-use brulion_vault::MemFs;
+use brulion_vault::{MemFs, VaultFs};
 use serde_json::json;
 
 fn make_clock() -> Arc<FixedClock> {
@@ -1292,4 +1293,442 @@ fn an_approved_plugin_tells_what_it_reacts_to() {
         )
         .unwrap();
     assert_eq!(reactions(&mut shell), ["task", "save"]);
+}
+
+#[test]
+fn folder_crud_polish_names_link_rewriting_guards_mdenc_and_trash() {
+    let fs = MemFs::new();
+    let root = "/vault";
+    let ciphertext = "BRULION-ENC-V1-OPAQUE-CIPHERTEXT-DO-NOT-TOUCH\n";
+    fs.write_file(
+        &format!("{root}/Projekty/Żółw/Plan.md"),
+        "# Plan\n\nSzczegóły projektu.\n".as_bytes(),
+        None,
+    );
+    fs.write_file(
+        &format!("{root}/Projekty/Żółw/Tajny.mdenc"),
+        ciphertext.as_bytes(),
+        None,
+    );
+    fs.write_file(
+        &format!("{root}/Projekty/Żółw/Pod/Notatka.md"),
+        "# Notatka\n".as_bytes(),
+        None,
+    );
+    fs.write_file(
+        &format!("{root}/Projekty/Inny/Keep.md"),
+        "# Inny\n".as_bytes(),
+        None,
+    );
+    fs.write_file(
+        &format!("{root}/Projekty/inny_case/A.md"),
+        "# A\n".as_bytes(),
+        None,
+    );
+    fs.write_file(
+        &format!("{root}/Index.md"),
+        "# Index\n\nZobacz [[Projekty/Żółw/Plan]] oraz [[Projekty/Żółw/Pod/Notatka]].\n".as_bytes(),
+        None,
+    );
+    fs.write_file(
+        &format!("{root}/Board.canvas"),
+        r#"{"nodes":[{"id":"n1","type":"file","file":"Projekty/Żółw/Plan.md","x":0,"y":0,"width":200,"height":100}],"edges":[]}"#
+            .as_bytes(),
+        None,
+    );
+    fs.write_file(
+        &format!("{root}/Projekty.base"),
+        "filters:\n  and:\n    - file.inFolder(\"Projekty/Żółw\")\n".as_bytes(),
+        None,
+    );
+    fs.write_file(&format!("{root}/.git/config"), b"[core]\n", None);
+    fs.write_file(&format!("{root}/.trash/old.md"), b"# Old\n", None);
+    fs.write_file(&format!("{root}/.brulion/config.json"), b"{}", None);
+
+    let mut shell = AppShell::new(
+        Arc::new(fs.clone()),
+        make_clock(),
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            ..ShellConfig::default()
+        },
+    );
+    shell
+        .handle_rpc("vault.open", json!({ "path": root }))
+        .unwrap();
+
+    // Protected source directories MUST be refused with invalid_params (not not_found) for
+    // rename, move, and delete.
+    for protected in [
+        "",
+        "root",
+        "pages",
+        "folder-pages",
+        ".brulion",
+        ".brulion/sub",
+        ".git",
+        ".git/hooks",
+        ".trash",
+        ".trash/old",
+        ".hidden",
+        "../escape",
+    ] {
+        for (method, params) in [
+            (
+                "folder.rename",
+                json!({ "folderId": protected, "name": "Nowy" }),
+            ),
+            (
+                "folder.move",
+                json!({ "folderId": protected, "targetFolderId": "Archiwum" }),
+            ),
+            ("folder.delete", json!({ "folderId": protected })),
+        ] {
+            let err = shell.handle_rpc(method, params).expect_err(&format!(
+                "{method} must refuse protected source '{protected}'"
+            ));
+            assert_eq!(
+                err.code, "invalid_params",
+                "{method}('{protected}') returned wrong code: {:?}",
+                err
+            );
+            if protected.starts_with('.') && !protected.contains("..") {
+                assert!(
+                    err.message.contains("protected directory"),
+                    "{method}('{protected}') must explicitly reject protected directory, got: {}",
+                    err.message
+                );
+            }
+        }
+    }
+
+    // Protected target directories and cycles MUST be refused for folder.move.
+    for bad_target in [".brulion", ".git", ".trash", ".secret", "../escape"] {
+        assert!(
+            shell
+                .handle_rpc(
+                    "folder.move",
+                    json!({ "folderId": "Projekty/Żółw", "targetFolderId": bad_target })
+                )
+                .is_err(),
+            "folder.move must refuse protected target '{bad_target}'"
+        );
+    }
+    assert!(
+        shell
+            .handle_rpc(
+                "folder.move",
+                json!({ "folderId": "Projekty/Żółw", "targetFolderId": "Projekty/Żółw" })
+            )
+            .is_err(),
+        "self-move cycle must be rejected"
+    );
+    assert!(
+        shell
+            .handle_rpc(
+                "folder.move",
+                json!({ "folderId": "Projekty/Żółw", "targetFolderId": "Projekty/Żółw/Pod" })
+            )
+            .is_err(),
+        "descendant cycle must be rejected"
+    );
+
+    // Path separators and leading dot in rename MUST be rejected.
+    assert!(
+        shell
+            .handle_rpc(
+                "folder.rename",
+                json!({ "folderId": "Projekty/Żółw", "name": "A/B" })
+            )
+            .is_err()
+    );
+    assert!(
+        shell
+            .handle_rpc(
+                "folder.rename",
+                json!({ "folderId": "Projekty/Żółw", "name": ".ukryty" })
+            )
+            .is_err()
+    );
+
+    // Case collision with sibling folder MUST be rejected.
+    assert!(
+        shell
+            .handle_rpc(
+                "folder.rename",
+                json!({ "folderId": "Projekty/inny_case", "name": "INNY" })
+            )
+            .is_err(),
+        "case collision must be rejected"
+    );
+
+    // Rename Projekty/Żółw -> Projekty/Łódź; verify wikilink, .canvas, .base rewrite & .mdenc untouched.
+    let renamed: FolderRelocateResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "folder.rename",
+                json!({ "folderId": "Projekty/Żółw", "name": "Łódź" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(renamed.old_path, "Projekty/Żółw");
+    assert_eq!(renamed.path, "Projekty/Łódź");
+    assert_eq!(renamed.folder_id, "Projekty/Łódź");
+
+    let index_text = String::from_utf8(
+        fs.read(&format!("{root}/Index.md"), 1 << 20)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        index_text.contains("Projekty/Łódź/Plan"),
+        "wikilink must follow rename: {index_text}"
+    );
+    let canvas_text = String::from_utf8(
+        fs.read(&format!("{root}/Board.canvas"), 1 << 20)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        canvas_text.contains("Projekty/Łódź/Plan.md"),
+        ".canvas reference must follow rename: {canvas_text}"
+    );
+    let base_text = String::from_utf8(
+        fs.read(&format!("{root}/Projekty.base"), 1 << 20)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        base_text.contains("Projekty/Łódź"),
+        ".base filter must follow rename: {base_text}"
+    );
+    let enc_bytes = fs
+        .read(&format!("{root}/Projekty/Łódź/Tajny.mdenc"), 1 << 20)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        enc_bytes,
+        ciphertext.as_bytes(),
+        "encrypted .mdenc bytes must remain untouched"
+    );
+
+    // Move Projekty/Łódź -> vault root (folder-pages).
+    let moved: FolderRelocateResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "folder.move",
+                json!({ "folderId": "Projekty/Łódź", "targetFolderId": "folder-pages" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(moved.old_path, "Projekty/Łódź");
+    assert_eq!(moved.path, "Łódź");
+    let enc_after_move = fs
+        .read(&format!("{root}/Łódź/Tajny.mdenc"), 1 << 20)
+        .unwrap()
+        .unwrap();
+    assert_eq!(enc_after_move, ciphertext.as_bytes());
+    let index_after_move = String::from_utf8(
+        fs.read(&format!("{root}/Index.md"), 1 << 20)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        index_after_move.contains("Łódź/Plan"),
+        "wikilink must follow move: {index_after_move}"
+    );
+
+    // Delete moves to .trash/ (never permanently wipes).
+    let deleted: FolderDeleteResult = serde_json::from_value(
+        shell
+            .handle_rpc("folder.delete", json!({ "folderId": "Łódź" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(deleted.deleted);
+    assert!(
+        deleted.trash_path.starts_with(".trash/"),
+        "delete must move folder into .trash/, got {}",
+        deleted.trash_path
+    );
+    assert!(fs.metadata(&format!("{root}/Łódź/Plan.md")).is_none());
+    assert!(
+        fs.read_dir(&format!("{root}/.trash"))
+            .unwrap()
+            .iter()
+            .any(|name| name.contains("Łódź")),
+        "deleted folder must be preserved in .trash/"
+    );
+
+    // App Lock refuses folder mutations.
+    shell
+        .handle_rpc("lock.configure", json!({ "pin": "1234", "enabled": true }))
+        .unwrap();
+    shell.handle_rpc("lock.lock", json!({})).unwrap();
+    assert!(
+        shell
+            .handle_rpc(
+                "folder.rename",
+                json!({ "folderId": "Projekty/Inny", "name": "Blocked" })
+            )
+            .is_err()
+    );
+    assert!(
+        shell
+            .handle_rpc(
+                "folder.move",
+                json!({ "folderId": "Projekty/Inny", "targetFolderId": "folder-pages" })
+            )
+            .is_err()
+    );
+    assert!(
+        shell
+            .handle_rpc("folder.delete", json!({ "folderId": "Projekty/Inny" }))
+            .is_err()
+    );
+}
+
+#[test]
+fn tree_list_all_file_types_and_save_attachment_into_folder() {
+    let fs = MemFs::new();
+    let root = "/vault";
+    fs.write_file(&format!("{root}/Projekty/Notatka.md"), b"# Notatka\n", None);
+    fs.write_file(&format!("{root}/Projekty/Tablica.canvas"), b"{}", None);
+    fs.write_file(&format!("{root}/Projekty/Baza.base"), b"views: []\n", None);
+    fs.write_file(&format!("{root}/Projekty/Spec.pdf"), b"%PDF-1.4\n", None);
+    fs.write_file(
+        &format!("{root}/Projekty/Rysunek.excalidraw.md"),
+        b"# Drawing\n",
+        None,
+    );
+    fs.write_file(&format!("{root}/assets/logo.png"), b"\x89PNG", None);
+    fs.write_file(&format!("{root}/.brulion/secret.json"), b"{}", None);
+    fs.write_file(
+        &format!("{root}/.git/HEAD"),
+        b"ref: refs/heads/main\n",
+        None,
+    );
+    fs.write_file(&format!("{root}/.trash/old.pdf"), b"%PDF-1.4\n", None);
+    fs.write_file(&format!("{root}/.hidden/file.pdf"), b"%PDF-1.4\n", None);
+
+    let mut shell = AppShell::new(
+        Arc::new(fs.clone()),
+        make_clock(),
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            ..ShellConfig::default()
+        },
+    );
+    shell
+        .handle_rpc("vault.open", json!({ "path": root }))
+        .unwrap();
+
+    // Default showAllFileTypes = false hides non-note files.
+    let tree_default: TreeListResult =
+        serde_json::from_value(shell.handle_rpc("tree.list", json!({})).unwrap()).unwrap();
+    let all_ids_default: Vec<&str> = tree_default
+        .folders
+        .iter()
+        .flat_map(|f| f.pages.iter().map(|p| p.id.as_str()))
+        .collect();
+    assert!(all_ids_default.contains(&"Projekty/Notatka.md"));
+    assert!(!all_ids_default.contains(&"Projekty/Tablica.canvas"));
+    assert!(!all_ids_default.contains(&"Projekty/Baza.base"));
+    assert!(!all_ids_default.contains(&"Projekty/Spec.pdf"));
+    assert!(!all_ids_default.contains(&"assets/logo.png"));
+
+    // Enable device-local showAllFileTypes = true.
+    shell
+        .handle_rpc(
+            "settings.set",
+            json!({ "patch": { "showAllFileTypes": true } }),
+        )
+        .unwrap();
+    let tree_all: TreeListResult =
+        serde_json::from_value(shell.handle_rpc("tree.list", json!({})).unwrap()).unwrap();
+    let find_item = |id: &str| {
+        tree_all
+            .folders
+            .iter()
+            .flat_map(|f| f.pages.iter())
+            .find(|p| p.id == id)
+    };
+    assert_eq!(
+        find_item("Projekty/Tablica.canvas").and_then(|p| p.file_kind),
+        Some(TreeFileKind::Canvas)
+    );
+    assert_eq!(
+        find_item("Projekty/Baza.base").and_then(|p| p.file_kind),
+        Some(TreeFileKind::Base)
+    );
+    assert_eq!(
+        find_item("Projekty/Spec.pdf").and_then(|p| p.file_kind),
+        Some(TreeFileKind::Pdf)
+    );
+    assert_eq!(
+        find_item("Projekty/Rysunek.excalidraw.md").and_then(|p| p.file_kind),
+        Some(TreeFileKind::Excalidraw)
+    );
+    assert_eq!(
+        find_item("assets/logo.png").and_then(|p| p.file_kind),
+        Some(TreeFileKind::Attachment)
+    );
+    // Ignored/hidden files MUST remain hidden even when showAllFileTypes is enabled.
+    assert!(find_item(".brulion/secret.json").is_none());
+    assert!(find_item(".git/HEAD").is_none());
+    assert!(find_item(".trash/old.pdf").is_none());
+    assert!(find_item(".hidden/file.pdf").is_none());
+
+    // Dropping an OS file onto a folder uses page.saveAttachment with folderId.
+    let saved = shell
+        .handle_rpc(
+            "page.saveAttachment",
+            json!({
+                "filename": "Załącznik.txt",
+                "base64Data": "aGVsbG8=",
+                "folderId": "Projekty"
+            }),
+        )
+        .unwrap();
+    assert_eq!(saved["path"], "Projekty/Załącznik.txt");
+    assert_eq!(
+        fs.read(&format!("{root}/Projekty/Załącznik.txt"), 1 << 20)
+            .unwrap()
+            .unwrap(),
+        b"hello"
+    );
+
+    // Dropping into protected folder MUST be rejected.
+    assert!(
+        shell
+            .handle_rpc(
+                "page.saveAttachment",
+                json!({
+                    "filename": "evil.txt",
+                    "base64Data": "aGVsbG8=",
+                    "folderId": ".git"
+                }),
+            )
+            .is_err()
+    );
+    assert!(
+        shell
+            .handle_rpc(
+                "page.saveAttachment",
+                json!({
+                    "filename": "evil.txt",
+                    "base64Data": "aGVsbG8=",
+                    "folderId": ".trash"
+                }),
+            )
+            .is_err()
+    );
 }

@@ -1324,7 +1324,7 @@ int main(void) {
     size_t rlen = 0u;
     CHECK(hybrid_rpc_two_phase(host, "app.bootstrap", "{}", &route, &resp, &rlen) == BRULION_HYBRID_OK);
     CHECK(route == BRULION_HYBRID_ROUTE_BLOOD);
-    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"canonical_method_count\":231"));
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"canonical_method_count\":234"));
     CHECK(bytes_contains((const uint8_t *)resp, rlen, "blood"));
     free(resp);
 

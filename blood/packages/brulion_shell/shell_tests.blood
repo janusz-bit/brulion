@@ -32,10 +32,10 @@ priv fn call_tracked(
 // 1. Exhaustive 231-Method Canonical Contract & Zero-Green-Stub Audit
 // =============================================================================
 
-test "canonical 231-method contract registry has exact count, zero duplicates, and honest routing" {
+test "canonical 234-method contract registry has exact count, zero duplicates, and honest routing" {
     let specs = canonical_rpc_methods()
     assert specs.len() == CANONICAL_RPC_METHOD_COUNT
-    assert specs.len() == 231u64
+    assert specs.len() == 234u64
 
     let seen = Set.new<str>()
     let native_count = 0u64
@@ -67,8 +67,8 @@ test "canonical 231-method contract registry has exact count, zero duplicates, a
     assert deferred_count == count_methods_by_route(.Wave4Deferred)
     assert native_count == 218u64
     assert crypto_count == 12u64
-    assert deferred_count == 1u64
-    assert native_count + crypto_count + deferred_count == 231u64
+    assert deferred_count == 4u64
+    assert native_count + crypto_count + deferred_count == 234u64
     assert classify_rpc_method("unknown.method").is_none()
 
     // Execute every RustCryptoFfi and Wave4Deferred method against a real AppShell over MemFs
@@ -153,7 +153,7 @@ test "every single one of the 218 NativeBlood methods executes genuinely over Me
         // --- App & Vault lifecycle (9) ---
         let boot0 = call_tracked(mut shell, mut exercised, "app.bootstrap", "{}")
         let boot0_dto = std.json.decode<BootstrapDto>(boot0.result_json)?
-        assert !boot0_dto.open && boot0_dto.canonical_method_count == 231u64
+        assert !boot0_dto.open && boot0_dto.canonical_method_count == 234u64
 
         let st0 = call_tracked(mut shell, mut exercised, "vault.status", "{}")
         assert !(std.json.decode<VaultStatusDto>(st0.result_json)?).open

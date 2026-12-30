@@ -2438,7 +2438,11 @@ fn write_new_attachment(
             (_, Some(ext)) => format!("{stem}-{i}.{ext}"),
             (_, None) => format!("{stem}-{i}"),
         };
-        let candidate = format!("{folder}/{file}");
+        let candidate = if folder.is_empty() {
+            file
+        } else {
+            format!("{folder}/{file}")
+        };
         if vault.exists(&candidate) || fs.metadata(&join_abs(&root, &candidate)).is_some() {
             continue;
         }
@@ -2479,7 +2483,26 @@ pub fn save_base64_attachment(
         return Err(RpcError::invalid_params("Attachment exceeds 32 MiB limit"));
     }
 
-    let folder = {
+    let folder = if let Some(raw_folder) = params.folder_id.as_deref() {
+        let resolved = crate::vault_ops::resolve_folder_path(raw_folder, vault.config())?;
+        if !resolved.is_empty() {
+            let lower = resolved.to_ascii_lowercase();
+            if paths::is_ignored(&resolved)
+                || resolved.split('/').any(|seg| seg.starts_with('.'))
+                || lower == brulion_vault::TRASH_FOLDER
+                || lower.starts_with(&format!("{}/", brulion_vault::TRASH_FOLDER))
+                || lower == ".brulion"
+                || lower.starts_with(".brulion/")
+                || lower == ".git"
+                || lower.starts_with(".git/")
+            {
+                return Err(RpcError::invalid_params(format!(
+                    "Cannot import file into protected folder '{resolved}'"
+                )));
+            }
+        }
+        resolved
+    } else {
         let cfg = vault.config().attachments_folder.trim();
         if cfg.is_empty() {
             "assets".to_string()

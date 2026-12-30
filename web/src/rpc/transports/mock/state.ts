@@ -767,6 +767,63 @@ export function createMockContext(
     ];
 
     const allRefs = Array.from(ctx.pages.values()).map(pageToRef);
+    if (ctx.settings.showAllFileTypes) {
+      allRefs.push(
+        {
+          id: 'Projekty/Board.canvas',
+          title: 'Board.canvas',
+          folderId: 'folder-projects',
+          folderName: 'Projekty',
+          openTasks: 0,
+          overdueTasks: 0,
+          updatedAt: 'dziś',
+          fileKind: 'canvas',
+        },
+        {
+          id: 'Projekty/Books.base',
+          title: 'Books.base',
+          folderId: 'folder-projects',
+          folderName: 'Projekty',
+          openTasks: 0,
+          overdueTasks: 0,
+          updatedAt: 'dziś',
+          fileKind: 'base',
+        },
+        {
+          id: 'Projekty/Spec.pdf',
+          title: 'Spec.pdf',
+          folderId: 'folder-projects',
+          folderName: 'Projekty',
+          openTasks: 0,
+          overdueTasks: 0,
+          updatedAt: 'dziś',
+          fileKind: 'pdf',
+        },
+        {
+          id: 'Projekty/Sketch.excalidraw.md',
+          title: 'Sketch',
+          folderId: 'folder-projects',
+          folderName: 'Projekty',
+          openTasks: 0,
+          overdueTasks: 0,
+          updatedAt: 'dziś',
+          fileKind: 'excalidraw',
+        },
+        {
+          id: 'assets/logo.png',
+          title: 'logo.png',
+          folderId: 'assets',
+          folderName: 'assets',
+          openTasks: 0,
+          overdueTasks: 0,
+          updatedAt: 'dziś',
+          fileKind: 'attachment',
+        },
+      );
+      if (!folderOrder.some((f) => f.id === 'assets')) {
+        folderOrder.push({ id: 'assets', name: 'assets' });
+      }
+    }
     const folders: TreeFolder[] = folderOrder.map((f) => {
       const folderPages = allRefs.filter((p) => p.folderId === f.id);
       return {
@@ -782,7 +839,7 @@ export function createMockContext(
     return {
       folders,
       favorites: allRefs.filter((p) => p.favorite),
-      recent: allRefs.filter((p) => !p.isJournal).slice(0, 4),
+      recent: allRefs.filter((p) => !p.isJournal && !p.fileKind).slice(0, 4),
       totalPages: allRefs.length,
       openTasks: counts.open,
       overdueTasks: counts.overdue,

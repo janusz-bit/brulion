@@ -28,14 +28,16 @@ use brulion_notebook::{
     CaptureKind, DayNote, LoaderStats, PathProblemKind, Relocation, WorkerPool, append_block,
     build_capture_line, build_index, capture_kind_name, create_folder, create_page, day_note,
     delete_path, dialect_config, encrypted_note_stem, encrypted_page_at, move_path, new_page_path,
-    parse_item_ref, planned_page, rename_page, resolve as resolve_item_ref,
+    parse_item_ref, planned_page, rename_folder, rename_page, resolve as resolve_item_ref,
     resolve_encrypted_page_link,
 };
 use brulion_reminders::ScheduledNotification;
 use brulion_text::fold_key;
 use brulion_util::paths;
 use brulion_vault::config::{CHATS_FOLDER, VaultConfig, is_chat_data_file};
-use brulion_vault::{ChangeSource, HistoryPolicy, Replaced, Vault, VaultClock, VaultFs};
+use brulion_vault::{
+    ChangeSource, HistoryPolicy, Replaced, TRASH_FOLDER, Vault, VaultClock, VaultFs,
+};
 use brulion_wasm_plugins::{
     WasmEngine, WasmLimits, WasmPlugin, is_wasm_plugin_folder, is_wasm_plugin_page,
 };
@@ -126,34 +128,36 @@ use crate::protocol::{
     ExtensionsRunCommandResult, ExtensionsToggleParams, ExtensionsToggleResult,
     FlashcardReviewParams, FlashcardsFitParams, FlashcardsSaveOcclusionParams,
     FlashcardsSaveOcclusionResult, FlashcardsSaveSettingsParams, FlashcardsUndoParams,
-    FlashcardsUndoResult, FolderCreateParams, FolderCreateResult, FormatConvertParams,
-    GraphDataParams, GraphSaveConfigParams, GymExercisesParams, GymLogSetParams,
-    GymLogWeightParams, GymStartPlanParams, GymSummaryParams, GymToggleExerciseParams,
-    HabitLogState, HabitsCreateParams, HabitsDeleteParams, HabitsLogParams, HabitsToggleParams,
-    HabitsUpdateParams, HistorySnapshotParams, HotkeysSetParams, IoAnalyzeCsvParams,
-    IoExportPageParams, IoExportPlanParams, IoImportFilesParams, JournalCaptureParams,
-    JournalDayContextParams, JournalDayPageParams, JournalDayPageResult, JournalListParams,
-    LinkedDevice, LockActivityParams, LockConfigureParams, LockLockResult, LockStatus,
-    LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES, MAX_SIDEBAR_WIDTH,
-    MAX_SNOOZE_MINUTES, MIN_ALARM_RING_MINUTES, MIN_SIDEBAR_WIDTH, MIN_SNOOZE_MINUTES,
-    MediaModelActionParams, NavigateTarget, NoteMode, NotificationItem, NotificationKind,
-    NotificationsListResult, NotificationsMarkAllReadResult, PageAppendParams, PageAppendResult,
-    PageAppendSeparator, PageAppendUndo, PageCreateParams, PageCreateUniqueParams,
-    PageDeletePropertyParams, PageDeleteResult, PageDetail, PageExtractParams, PageExtractResult,
-    PageFollowLinkParams, PageFollowLinkResult, PageIdParams, PageLinkMentionParams,
-    PageMergeParams, PageMergeResult, PageMoveParams, PageOutlineResult, PagePropertiesResult,
-    PageQrParams, PageQrResult, PageRandomParams, PageRenameParams, PageRichBlocksResult,
-    PageSaveAttachmentParams, PageSetPropertyParams, PageToggleFavoriteResult, PageUnappendResult,
-    PageWriteParams, PagesBulkActionKind, PagesBulkActionParams, PagesBulkActionResult,
-    PagesListMetaParams, PeriodicListParams, PeriodicOpenParams, PeriodicOpenResult, PlatformKind,
-    ProjectsListResult, PropertiesManageParams, QrEncodeParams, QrReceiveParams,
-    QuickCaptureResult, RecentVault, RemindersDismissMissedParams, RemindersDismissMissedResult,
-    RemindersSnoozeParams, RemindersSnoozeResult, ReplaceApplyParams, ReplacePreviewParams,
-    ReplaceUndoParams, ResolvedOpenRef, RpcError, SearchDeleteParams, SearchQueryParams,
-    SearchSaveParams, SettingsSetParams, ShellEvent, SnippetsDeleteParams, SnippetsSaveParams,
-    SnippetsToggleParams, SpellCheckBatchParams, SpellCheckParams, SpellSetConfigParams,
-    SpellSuggestParams, SpellWordParams, StatsSummaryParams, StatsSummaryResult, SyncStateKind,
-    SyncStatus, TabIdParams, TabItem, TableExportCsvParams, TableMutateParams, TableMutateResult,
+    FlashcardsUndoResult, FolderCreateParams, FolderCreateResult, FolderDeleteParams,
+    FolderDeleteResult, FolderMoveParams, FolderRelocateResult, FolderRenameParams,
+    FormatConvertParams, GraphDataParams, GraphSaveConfigParams, GymExercisesParams,
+    GymLogSetParams, GymLogWeightParams, GymStartPlanParams, GymSummaryParams,
+    GymToggleExerciseParams, HabitLogState, HabitsCreateParams, HabitsDeleteParams,
+    HabitsLogParams, HabitsToggleParams, HabitsUpdateParams, HistorySnapshotParams,
+    HotkeysSetParams, IoAnalyzeCsvParams, IoExportPageParams, IoExportPlanParams,
+    IoImportFilesParams, JournalCaptureParams, JournalDayContextParams, JournalDayPageParams,
+    JournalDayPageResult, JournalListParams, LinkedDevice, LockActivityParams, LockConfigureParams,
+    LockLockResult, LockStatus, LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES,
+    MAX_SIDEBAR_WIDTH, MAX_SNOOZE_MINUTES, MIN_ALARM_RING_MINUTES, MIN_SIDEBAR_WIDTH,
+    MIN_SNOOZE_MINUTES, MediaModelActionParams, NavigateTarget, NoteMode, NotificationItem,
+    NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult, PageAppendParams,
+    PageAppendResult, PageAppendSeparator, PageAppendUndo, PageCreateParams,
+    PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult, PageDetail,
+    PageExtractParams, PageExtractResult, PageFollowLinkParams, PageFollowLinkResult, PageIdParams,
+    PageLinkMentionParams, PageMergeParams, PageMergeResult, PageMoveParams, PageOutlineResult,
+    PagePropertiesResult, PageQrParams, PageQrResult, PageRandomParams, PageRenameParams,
+    PageRichBlocksResult, PageSaveAttachmentParams, PageSetPropertyParams,
+    PageToggleFavoriteResult, PageUnappendResult, PageWriteParams, PagesBulkActionKind,
+    PagesBulkActionParams, PagesBulkActionResult, PagesListMetaParams, PeriodicListParams,
+    PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
+    PropertiesManageParams, QrEncodeParams, QrReceiveParams, QuickCaptureResult, RecentVault,
+    RemindersDismissMissedParams, RemindersDismissMissedResult, RemindersSnoozeParams,
+    RemindersSnoozeResult, ReplaceApplyParams, ReplacePreviewParams, ReplaceUndoParams,
+    ResolvedOpenRef, RpcError, SearchDeleteParams, SearchQueryParams, SearchSaveParams,
+    SettingsSetParams, ShellEvent, SnippetsDeleteParams, SnippetsSaveParams, SnippetsToggleParams,
+    SpellCheckBatchParams, SpellCheckParams, SpellSetConfigParams, SpellSuggestParams,
+    SpellWordParams, StatsSummaryParams, StatsSummaryResult, SyncStateKind, SyncStatus,
+    TabIdParams, TabItem, TableExportCsvParams, TableMutateParams, TableMutateResult,
     TabsOpenParams, TabsPinParams, TabsState, TagsBlocksParams, TagsRenameParams, TagsRenameResult,
     TasksAddParams, TasksDeleteQueryParams, TasksListParams, TasksSaveQueryParams,
     TasksTimeSummaryParams, TasksToggleParams, TasksUpdateParams, TemplateCreatePageParams,
@@ -199,9 +203,9 @@ use crate::tracking_fs::TrackingFs;
 use crate::unwritten::{UnwrittenNotes, on_disk};
 use crate::vault_ops::{
     ViewContext, build_backlinks, build_locked_encrypted_page_detail, build_page_detail,
-    build_tree, build_unlocked_encrypted_page_detail, check_property_base, check_set_property,
-    delete_property_in_content, folder_meta_for_path, resolve_create_folder, resolve_folder_path,
-    save_favorite, set_property_in_content, sync_vault_events_with_stats,
+    build_tree_with_options, build_unlocked_encrypted_page_detail, check_property_base,
+    check_set_property, delete_property_in_content, folder_meta_for_path, resolve_create_folder,
+    resolve_folder_path, save_favorite, set_property_in_content, sync_vault_events_with_stats,
     validate_relative_folder_input, vault_display_name,
 };
 use crate::views::{
@@ -2456,16 +2460,37 @@ impl AppShell {
             "vault.status" => reply::<rpc_method::VaultStatus>(method, self.vault_status()),
             "tree.list" => {
                 let ctx = self.view_context();
+                let show_all_file_types = self.settings.show_all_file_types;
                 let open = self.require_vault()?;
                 reply::<rpc_method::TreeList>(
                     method,
-                    build_tree(&open.vault, &open.index, &open.favorites, &ctx),
+                    build_tree_with_options(
+                        &open.vault,
+                        &open.index,
+                        &open.favorites,
+                        &ctx,
+                        show_all_file_types,
+                    ),
                 )
             }
             "folder.create" => {
                 let p: FolderCreateParams =
                     parse_params::<rpc_method::FolderCreate>(method, params)?;
                 reply::<rpc_method::FolderCreate>(method, self.folder_create(&p)?)
+            }
+            "folder.rename" => {
+                let p: FolderRenameParams =
+                    parse_params::<rpc_method::FolderRename>(method, params)?;
+                reply::<rpc_method::FolderRename>(method, self.folder_rename(&p)?)
+            }
+            "folder.move" => {
+                let p: FolderMoveParams = parse_params::<rpc_method::FolderMove>(method, params)?;
+                reply::<rpc_method::FolderMove>(method, self.folder_move(&p)?)
+            }
+            "folder.delete" => {
+                let p: FolderDeleteParams =
+                    parse_params::<rpc_method::FolderDelete>(method, params)?;
+                reply::<rpc_method::FolderDelete>(method, self.folder_delete(&p)?)
             }
             "journal.list" => {
                 let p: JournalListParams =
@@ -4122,6 +4147,18 @@ impl AppShell {
                     parse_params::<rpc_method::PageSaveAttachment>(method, params)?;
                 if let Some(page) = &p.for_page_id {
                     self.page_text_for_write(&normalize_page_id(page)?)?;
+                }
+                if let Some(raw_folder) = p.folder_id.as_deref() {
+                    let (root, resolved) = {
+                        let open = self.require_vault()?;
+                        (
+                            open.vault.root_path().to_string(),
+                            resolve_folder_path(raw_folder, open.vault.config())?,
+                        )
+                    };
+                    if !resolved.is_empty() {
+                        validate_no_symlink_components(self.fs.as_ref(), &root, &resolved)?;
+                    }
                 }
                 let fs = Arc::clone(&self.fs);
                 let (result, vault_path) = {
@@ -6111,6 +6148,280 @@ impl AppShell {
             reason: VaultChangeReason::Pages,
         });
         Ok(result)
+    }
+
+    fn folder_rename(
+        &mut self,
+        params: &FolderRenameParams,
+    ) -> Result<FolderRelocateResult, RpcError> {
+        let new_name = params.name.trim();
+        if new_name.is_empty() {
+            return Err(RpcError::invalid_params("Folder name cannot be empty"));
+        }
+        if new_name.contains('/') || new_name.contains('\\') {
+            return Err(RpcError::invalid_params(
+                "Folder name cannot contain path separators; use folder.move to relocate",
+            ));
+        }
+        if new_name == "." || new_name == ".." || new_name.starts_with('.') {
+            return Err(RpcError::invalid_params(
+                "Folder name cannot start with '.' or be '.' / '..'",
+            ));
+        }
+        if is_protected_folder_path(new_name) {
+            return Err(RpcError::invalid_params(format!(
+                "Cannot rename folder to protected name '{new_name}'"
+            )));
+        }
+
+        let fs = Arc::clone(&self.fs);
+        let (spelled_from, moved_files, reloc) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let spelled_from =
+                validate_mutable_folder_source(fs.as_ref(), open, &params.folder_id)?;
+            let prefix = format!("{spelled_from}/");
+            let moved_files: Vec<String> = open
+                .vault
+                .files()
+                .into_iter()
+                .filter(|f| f.path.starts_with(&prefix))
+                .map(|f| f.path)
+                .collect();
+            let reloc = rename_folder(
+                &mut open.vault,
+                Some(&open.index),
+                &spelled_from,
+                new_name,
+                false,
+                ChangeSource::User,
+                None,
+            );
+            (spelled_from, moved_files, reloc)
+        };
+        self.finish_folder_relocation(&spelled_from, moved_files, reloc, "rename")
+    }
+
+    fn folder_move(&mut self, params: &FolderMoveParams) -> Result<FolderRelocateResult, RpcError> {
+        let fs = Arc::clone(&self.fs);
+        let (spelled_from, moved_files, reloc) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let spelled_from =
+                validate_mutable_folder_source(fs.as_ref(), open, &params.folder_id)?;
+            let raw_target = resolve_folder_path(&params.target_folder_id, open.vault.config())?;
+            let target = if raw_target.is_empty() {
+                String::new()
+            } else {
+                if is_protected_folder_path(&raw_target) {
+                    return Err(RpcError::invalid_params(format!(
+                        "Cannot move folder into protected directory '{raw_target}'"
+                    )));
+                }
+                let root = open.vault.root_path().to_string();
+                validate_no_symlink_components(fs.as_ref(), &root, &raw_target)?;
+                let spelled_target = open.vault.existing_case(&raw_target);
+                if is_protected_folder_path(&spelled_target) {
+                    return Err(RpcError::invalid_params(format!(
+                        "Cannot move folder into protected directory '{spelled_target}'"
+                    )));
+                }
+                validate_no_symlink_components(fs.as_ref(), &root, &spelled_target)?;
+                if let Some(st) = open.vault.stat(&spelled_target)
+                    && !st.is_dir
+                {
+                    return Err(RpcError::invalid_params(format!(
+                        "Target path is not a folder: '{spelled_target}'"
+                    )));
+                }
+                let from_lower = spelled_from.to_lowercase();
+                let target_lower = spelled_target.to_lowercase();
+                if target_lower == from_lower || target_lower.starts_with(&format!("{from_lower}/"))
+                {
+                    return Err(RpcError::invalid_params(
+                        "Cannot move a folder into itself or one of its subfolders",
+                    ));
+                }
+                spelled_target
+            };
+            let prefix = format!("{spelled_from}/");
+            let moved_files: Vec<String> = open
+                .vault
+                .files()
+                .into_iter()
+                .filter(|f| f.path.starts_with(&prefix))
+                .map(|f| f.path)
+                .collect();
+            let reloc = move_path(
+                &mut open.vault,
+                Some(&open.index),
+                &spelled_from,
+                &target,
+                ChangeSource::User,
+                None,
+            );
+            (spelled_from, moved_files, reloc)
+        };
+        self.finish_folder_relocation(&spelled_from, moved_files, reloc, "move")
+    }
+
+    fn finish_folder_relocation(
+        &mut self,
+        old_path: &str,
+        moved_files: Vec<String>,
+        reloc: Relocation,
+        verb: &str,
+    ) -> Result<FolderRelocateResult, RpcError> {
+        if reloc.path.is_empty() || !reloc.problem.is_ok() {
+            return match reloc.problem.kind {
+                PathProblemKind::Missing => {
+                    Err(RpcError::not_found(format!("Folder not found: {old_path}")))
+                }
+                PathProblemKind::Failed => {
+                    let detail = if !reloc.problem.detail.is_empty() {
+                        reloc.problem.detail
+                    } else {
+                        "filesystem operation failed".to_string()
+                    };
+                    Err(RpcError::io(format!(
+                        "Cannot {verb} folder '{old_path}': {detail}"
+                    )))
+                }
+                _ => {
+                    let detail = if !reloc.problem.detail.is_empty() {
+                        reloc.problem.detail
+                    } else if !reloc.problem.name.is_empty() {
+                        reloc.problem.name
+                    } else {
+                        format!("{:?}", reloc.problem.kind)
+                    };
+                    Err(RpcError::invalid_params(format!(
+                        "Cannot {verb} folder '{old_path}': {detail}"
+                    )))
+                }
+            };
+        }
+
+        let ctx = self.view_context();
+        let new_path = reloc.path;
+        let old_prefix = format!("{old_path}/");
+        let pairs: Vec<(String, String)> = moved_files
+            .into_iter()
+            .filter_map(|old_file| {
+                let tail = old_file.strip_prefix(&old_prefix)?;
+                Some((old_file.clone(), format!("{new_path}/{tail}")))
+            })
+            .collect();
+
+        let (vault_path, folder_id, folder_name) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            open.sync_events();
+            for (old_file, new_file) in &pairs {
+                migrate_relocated_page_state(
+                    open,
+                    &mut self.sessions,
+                    &mut self.security,
+                    &self.time_zone,
+                    old_file,
+                    new_file,
+                    &[],
+                );
+            }
+            for rewritten_path in &reloc.rewritten {
+                if let Some(session) = self.sessions.get_mut(rewritten_path)
+                    && let Some(updated_text) = open.vault.read_text(rewritten_path)
+                {
+                    session.sync_from_source(&updated_text);
+                }
+            }
+            let dummy = format!("{new_path}/_.md");
+            let (folder_id, folder_name, _) =
+                folder_meta_for_path(&dummy, open.vault.config(), ctx.language);
+            (open.vault.root_path().to_string(), folder_id, folder_name)
+        };
+
+        self.retarget_folder_tabs(old_path, &new_path);
+        self.emit(ShellEvent::VaultChanged {
+            vault_path,
+            reason: VaultChangeReason::Pages,
+        });
+        Ok(FolderRelocateResult {
+            old_path: old_path.to_string(),
+            path: new_path,
+            folder_id,
+            folder_name,
+            rewritten: reloc.rewritten,
+            not_utf8: reloc.not_utf8,
+        })
+    }
+
+    fn folder_delete(
+        &mut self,
+        params: &FolderDeleteParams,
+    ) -> Result<FolderDeleteResult, RpcError> {
+        let fs = Arc::clone(&self.fs);
+        let (spelled_from, removed_files, deleted) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let spelled_from =
+                validate_mutable_folder_source(fs.as_ref(), open, &params.folder_id)?;
+            let prefix = format!("{spelled_from}/");
+            let removed_files: Vec<String> = open
+                .vault
+                .files()
+                .into_iter()
+                .filter(|f| f.path.starts_with(&prefix))
+                .map(|f| f.path)
+                .collect();
+            let deleted = delete_path(&mut open.vault, &spelled_from, ChangeSource::User);
+            (spelled_from, removed_files, deleted)
+        };
+        if deleted.trash_path.is_empty() {
+            if deleted.problem.kind == PathProblemKind::Missing {
+                return Ok(FolderDeleteResult {
+                    deleted: false,
+                    path: spelled_from,
+                    trash_path: String::new(),
+                });
+            }
+            return Err(RpcError::io(format!(
+                "Cannot delete folder '{spelled_from}': {}",
+                deleted.problem.detail
+            )));
+        }
+
+        let vault_path = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            open.sync_notes_gone(self.fs.as_ref(), &removed_files);
+            for path in &removed_files {
+                if open.favorites.remove(path) {
+                    save_favorite(&mut open.vault, path, false);
+                }
+                self.sessions.remove(path);
+                self.security.lock_page(path);
+            }
+            open.vault.root_path().to_string()
+        };
+
+        let prefix = format!("{spelled_from}/");
+        let active_removed_pos = self
+            .tabs
+            .iter()
+            .position(|tab| tab.id == self.active_tab_id && tab_references_prefix(tab, &prefix));
+        self.tabs.retain(|tab| !tab_references_prefix(tab, &prefix));
+        if let Some(pos) = active_removed_pos
+            && !self.tabs.is_empty()
+        {
+            let next_idx = pos.saturating_sub(1).min(self.tabs.len() - 1);
+            self.active_tab_id = self.tabs[next_idx].id.clone();
+        }
+        self.ensure_valid_tabs();
+        self.emit(ShellEvent::VaultChanged {
+            vault_path,
+            reason: VaultChangeReason::Pages,
+        });
+        Ok(FolderDeleteResult {
+            deleted: true,
+            path: spelled_from,
+            trash_path: deleted.trash_path,
+        })
     }
 
     fn page_rename(&mut self, params: &PageRenameParams) -> Result<PageDetail, RpcError> {
@@ -8298,6 +8609,9 @@ impl AppShell {
         }
         if let Some(width) = patch.sidebar_width {
             self.settings.sidebar_width = width.clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
+        }
+        if let Some(show_all) = patch.show_all_file_types {
+            self.settings.show_all_file_types = show_all;
         }
         if let Some(density) = patch.density {
             self.settings.density = density;
@@ -11431,6 +11745,23 @@ impl AppShell {
         }
     }
 
+    fn retarget_folder_tabs(&mut self, old_folder: &str, new_folder: &str) {
+        let prefix = format!("{old_folder}/");
+        let rewrite = |slot: &mut Option<String>| {
+            if let Some(current) = slot.as_deref()
+                && let Some(tail) = current.strip_prefix(&prefix)
+            {
+                *slot = Some(format!("{new_folder}/{tail}"));
+            }
+        };
+        for tab in &mut self.tabs {
+            rewrite(&mut tab.target.page_id);
+            rewrite(&mut tab.target.canvas_id);
+            rewrite(&mut tab.target.base_id);
+            rewrite(&mut tab.target.file_path);
+        }
+    }
+
     /// After `page.merge` deleted `source`: its tabs show `target` instead, with `target` open in
     /// one tab only — the target's own tab when it had one, else the first of the source's. The
     /// active tab stays on the merged page; a pinned source tab leaves its keeper pinned.
@@ -12378,6 +12709,104 @@ fn reconcile_habits_after_relocation(
 /// its favourite mark, its editor session, its comments, the security cache (an unlocked
 /// `.mdenc` note, its remembered password and decrypted inline fragments), and the sessions of
 /// the notes whose links the relocation rewrote. Nothing changes when the path stayed the same.
+fn is_protected_folder_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let trash_lower = TRASH_FOLDER.to_ascii_lowercase();
+    paths::is_ignored(path)
+        || path.split('/').any(|seg| seg.starts_with('.'))
+        || lower == trash_lower
+        || lower.starts_with(&format!("{trash_lower}/"))
+        || lower == ".brulion"
+        || lower.starts_with(".brulion/")
+        || lower == ".git"
+        || lower.starts_with(".git/")
+}
+
+fn validate_no_symlink_components(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    rel_path: &str,
+) -> Result<(), RpcError> {
+    let root = vault_root.trim_end_matches(['/', '\\']);
+    let mut current = String::from(root);
+    for seg in rel_path.split('/') {
+        if seg.is_empty() {
+            continue;
+        }
+        current.push('/');
+        current.push_str(seg);
+        if let Some(meta) = fs.metadata(&current)
+            && meta.is_symlink
+        {
+            return Err(RpcError::invalid_params(format!(
+                "Refusing operation through symlinked folder '{rel_path}'"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_mutable_folder_source(
+    fs: &dyn VaultFs,
+    open: &mut OpenVault,
+    raw: &str,
+) -> Result<String, RpcError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(RpcError::invalid_params("Folder path cannot be empty"));
+    }
+    validate_relative_folder_input(trimmed)?;
+    let norm = resolve_folder_path(trimmed, open.vault.config())?;
+    if norm.is_empty() {
+        return Err(RpcError::invalid_params(
+            "Cannot modify the vault root folder",
+        ));
+    }
+    if is_protected_folder_path(&norm) {
+        return Err(RpcError::invalid_params(format!(
+            "Cannot modify protected directory '{norm}'"
+        )));
+    }
+    let root = open.vault.root_path().to_string();
+    validate_no_symlink_components(fs, &root, &norm)?;
+    let spelled = open.vault.existing_case(&norm);
+    if is_protected_folder_path(&spelled) {
+        return Err(RpcError::invalid_params(format!(
+            "Cannot modify protected directory '{spelled}'"
+        )));
+    }
+    validate_no_symlink_components(fs, &root, &spelled)?;
+    match open.vault.stat(&spelled) {
+        None => Err(RpcError::not_found(format!("Folder not found: {spelled}"))),
+        Some(st) if !st.is_dir => Err(RpcError::invalid_params(format!(
+            "Path is not a folder: '{spelled}'"
+        ))),
+        Some(_) => Ok(spelled),
+    }
+}
+
+fn tab_references_prefix(tab: &TabItem, prefix: &str) -> bool {
+    tab.target
+        .page_id
+        .as_deref()
+        .is_some_and(|p| p.starts_with(prefix))
+        || tab
+            .target
+            .canvas_id
+            .as_deref()
+            .is_some_and(|p| p.starts_with(prefix))
+        || tab
+            .target
+            .base_id
+            .as_deref()
+            .is_some_and(|p| p.starts_with(prefix))
+        || tab
+            .target
+            .file_path
+            .as_deref()
+            .is_some_and(|p| p.starts_with(prefix))
+}
+
 fn migrate_relocated_page_state(
     open: &mut OpenVault,
     sessions: &mut HashMap<String, PageEditorSession>,

@@ -54,7 +54,7 @@ mod tests {
 
     #[test]
     fn rpc_methods_catalog_reexports_all_231_methods() {
-        assert_eq!(RPC_METHODS.len(), 231);
+        assert_eq!(RPC_METHODS.len(), 234);
         assert!(RPC_METHODS.contains(&"flashcards.undo"));
         assert!(RPC_METHODS.contains(&"spell.checkBatch"));
         assert!(RPC_METHODS.contains(&"editor.pasteHtml"));

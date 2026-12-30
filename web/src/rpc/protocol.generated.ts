@@ -304,6 +304,7 @@ export interface AppSettingsPatch {
   screenSecurity?: ScreenSecurityMode;
   semanticAutoIndex?: boolean;
   semanticModel?: string;
+  showAllFileTypes?: boolean;
   sidebarWidth?: number;
   snoozeMinutes?: number;
   taskStatusHistory?: boolean;
@@ -376,6 +377,11 @@ export interface AppSettingsSnapshot {
   screenSecurity: ScreenSecurityMode;
   semanticAutoIndex: boolean;
   semanticModel: string;
+  /**
+   * Device-local toggle to show all non-hidden vault file types (`.canvas`, `.base`, `.pdf`,
+   * `.excalidraw.md`, and attachments) inside their real folders in `tree.list` / `PageTree`.
+   */
+  showAllFileTypes: boolean;
   /** Device-local width of the desktop page-tree sidebar in pixels (`200..=420`, default `248`). */
   sidebarWidth: number;
   snoozeMinutes: number;
@@ -2582,6 +2588,35 @@ export interface FolderCreateResult {
   path: string;
 }
 
+export interface FolderDeleteParams {
+  folderId: string;
+}
+
+export interface FolderDeleteResult {
+  deleted: boolean;
+  path: string;
+  trashPath: string;
+}
+
+export interface FolderMoveParams {
+  folderId: string;
+  targetFolderId: string;
+}
+
+export interface FolderRelocateResult {
+  folderId: string;
+  folderName: string;
+  notUtf8?: string[];
+  oldPath: string;
+  path: string;
+  rewritten: string[];
+}
+
+export interface FolderRenameParams {
+  folderId: string;
+  name: string;
+}
+
 export interface FormatConvertParams {
   dryRun?: boolean;
   linksToWikilinks?: boolean;
@@ -3844,6 +3879,11 @@ export interface PageRichBlocksResult {
 export interface PageSaveAttachmentParams {
   base64Data: string;
   filename: string;
+  /**
+   * Optional target vault folder (`""` / `"folder-pages"` for root) for importing dropped files
+   * directly into a folder instead of the default `attachments_folder`.
+   */
+  folderId?: string;
   /**
    * The page the caller adds the link to itself (`page.append`): when it can take none, the
    * answer is its refusal and nothing is saved.
@@ -5243,6 +5283,9 @@ export interface TrashRestoreResult {
   restoredPath: string;
 }
 
+/** Kind of file shown in the sidebar file tree (`tree.list`). */
+export type TreeFileKind = 'canvas' | 'base' | 'pdf' | 'excalidraw' | 'attachment';
+
 export interface TreeFolder {
   id: string;
   name: string;
@@ -5263,6 +5306,8 @@ export interface TreeListResult {
 export interface TreePageRef {
   encrypted?: boolean;
   favorite?: boolean;
+  /** Present for non-note file types shown when `showAllFileTypes` is enabled. */
+  fileKind?: TreeFileKind;
   folderId: string;
   folderName: string;
   id: string;
@@ -5738,6 +5783,9 @@ export interface RpcMethods {
   'flashcards.stats': { params: NoParams; result: FlashcardsStatsResult };
   'flashcards.undo': { params: FlashcardsUndoParams; result: FlashcardsUndoResult };
   'folder.create': { params: FolderCreateParams; result: FolderCreateResult };
+  'folder.delete': { params: FolderDeleteParams; result: FolderDeleteResult };
+  'folder.move': { params: FolderMoveParams; result: FolderRelocateResult };
+  'folder.rename': { params: FolderRenameParams; result: FolderRelocateResult };
   'format.convert': { params: FormatConvertParams; result: FormatConvertResult };
   'graph.data': { params: GraphDataParams; result: GraphDataResult };
   'graph.saveConfig': { params: GraphSaveConfigParams; result: GraphConfigDto };
@@ -5973,6 +6021,9 @@ export const RPC_METHOD_NAMES = [
   'flashcards.stats',
   'flashcards.undo',
   'folder.create',
+  'folder.delete',
+  'folder.move',
+  'folder.rename',
   'format.convert',
   'graph.data',
   'graph.saveConfig',

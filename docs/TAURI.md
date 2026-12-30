@@ -1,7 +1,7 @@
 # Brulion Tauri v2 Shell & IPC Contract
 
 `src-tauri/` is Brulion's standalone Tauri v2 desktop (Linux, Windows, macOS) and Android shell.
-It delegates the full 231-method typed JSON-RPC and `ShellEvent` contract directly to the shared
+It delegates the full 234-method typed JSON-RPC and `ShellEvent` contract directly to the shared
 pure-Rust `brulion-app-shell` crate (`../rust/crates/brulion-app-shell`), layering native desktop
 and Android host capabilities beside it (OS filesystem `StdFs`, system clock, persisted
 `recentVaults` / `lastVault`, recursive filesystem watching, asset-protocol scoping, desktop tray,
@@ -348,7 +348,7 @@ and the `brulion-android` plugin).
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 
-All 231 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
+All 234 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
 `brulion-wasm`. Every text position exchanged over this JSON-RPC contract (offsets, cursors,
 columns, and ranges) is measured in **UTF-16 code units** (JavaScript string indices) of the string
 the web frontend holds; `brulion-app-shell` converts to and from internal UTF-8 byte offsets at the
@@ -359,7 +359,8 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `app.bootstrap` | Platform (`linux`/`macos`/`windows`/`android`/`ios`), language, Nocny 2 `--brulion-*` CSS variables, open vault metadata, persisted recent vaults, and `todayEncrypted` when today's journal page is encrypted (said by a locked app, too) |
 | `theme.getCssVariables` / `theme.setAppearance` | Active `--brulion-*` CSS custom properties from `brulion-app-ui`; mutating emits `theme.changed` |
 | `vault.open` / `vault.create` / `vault.close` / `vault.delete` / `vault.openDocs` / `vault.status` | Open/create/close/delete/inspect user vaults (list-only or permanent folder removal) persisted in `<config_dir>/shell-state.json`, and open/toggle the embedded offline Brulion Documentation notebook (`en`/`pl`/`de`) without polluting recent vaults |
-| `tree.list` | Folders, pages, task/overdue counts, favorites, recent pages |
+| `tree.list` | Folders, pages, task/overdue counts, favorites, recent pages; includes non-hidden `.canvas`, `.base`, `.pdf`, `.excalidraw.md`, and attachments with `fileKind` when device-local `showAllFileTypes` is enabled |
+| `folder.create` / `folder.rename` / `folder.move` / `folder.delete` | Folder CRUD with strict vault-jail, protected-directory (`.brulion/`, `.git/`, `.trash/`, hidden dot segments), symlink-escape, case-collision, and cycle guards; renames/moves rewrite wikilinks, `.canvas`, and `.base` references and leave `.mdenc` files untouched; `folder.delete` always moves to `.trash/` |
 | `journal.list` | Daily journal notes + today's state strip (overdue count, next alarm/reminder); today is listed before it has a note, as what it starts with. A today whose page is encrypted is listed with that page's id, `encrypted: true` and no blocks, also while the page is unlocked |
 | `journal.capture` | `{ text }` → `{ kind, text, date, time, when, line, path }`: quick capture into today's journal, as `brulion-cli capture` and the remote control's `app capture --text` take a line down. The first date phrase of the line ("jutro o 18", "w piątek", "tomorrow at 9"; docs/SYNTAX.md §8, the UI's language) is taken out of the text and makes it a task: with a time a `⏰` reminder (`kind: "reminder"`), without one a `📅` due date (`"due"`); a line without a date is a plain block (`"note"`). Fails with `io_error` without writing if today's journal file exists and cannot be read, with `note_locked` if today's page is encrypted and locked (see "A day whose page is encrypted"), and appends via compare-and-swap (see "Writing a whole note"). The quick capture window's journal target calls it; a new page's text and the tray's note are never read for dates |
 | `journal.dayPage` | `{ date }` → `{ date, pageId, exists }`: where a day's note is (also under another name the journal folder accepts) or will be. Never writes — see "Days without a note" below |

@@ -202,6 +202,10 @@ pub struct AppSettingsSnapshot {
     /// Device-local width of the desktop page-tree sidebar in pixels (`200..=420`, default `248`).
     #[serde(default = "default_sidebar_width")]
     pub sidebar_width: i32,
+    /// Device-local toggle to show all non-hidden vault file types (`.canvas`, `.base`, `.pdf`,
+    /// `.excalidraw.md`, and attachments) inside their real folders in `tree.list` / `PageTree`.
+    #[serde(default)]
+    pub show_all_file_types: bool,
     #[serde(default)]
     pub density: UiDensity,
     #[serde(default)]
@@ -346,6 +350,7 @@ impl Default for AppSettingsSnapshot {
             dark_surface: default_dark_surface(),
             interface_scale: default_interface_scale(),
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
+            show_all_file_types: false,
             density: UiDensity::Comfortable,
             ui_font: String::new(),
             reading_font: String::new(),
@@ -444,6 +449,8 @@ pub struct AppSettingsPatch {
     pub interface_scale: Option<i32>,
     #[serde(default)]
     pub sidebar_width: Option<i32>,
+    #[serde(default)]
+    pub show_all_file_types: Option<bool>,
     #[serde(default)]
     pub density: Option<UiDensity>,
     #[serde(default)]

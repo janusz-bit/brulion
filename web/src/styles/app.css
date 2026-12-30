@@ -1432,6 +1432,30 @@ input[type='radio'] {
   color: var(--brulion-fg);
 }
 
+.shell-tree__folder-head[data-drop-target='true'] {
+  background: var(--brulion-accent-bg);
+  color: var(--brulion-fg);
+  outline: 1.5px solid var(--brulion-accent);
+  outline-offset: -1.5px;
+}
+
+.shell-tree__folder-head[data-drop-invalid='true'] {
+  background: var(--brulion-danger-bg);
+  color: var(--brulion-danger-text);
+  outline: 1.5px dashed var(--brulion-danger);
+  outline-offset: -1.5px;
+}
+
+.shell-tree__row[data-dragging='true'],
+.shell-tree__folder-head[data-dragging='true'] {
+  opacity: 0.45;
+}
+
+.shell-tree__mini-btn--active {
+  background: var(--brulion-accent-bg);
+  color: var(--brulion-accent-text);
+}
+
 .shell-tree__folder-label {
   display: inline-flex;
   align-items: center;
