@@ -307,6 +307,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   useAppStore.getState().dispose();
   delete window.__TAURI_INTERNALS__;
   delete (window as { __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown })
@@ -621,6 +622,575 @@ describe('nativeBridge runtime helpers', () => {
           undefined,
         );
       }
+    });
+
+    /**
+     * Multi-window Tauri quit harness where each window can be killed abruptly (`killProcess`,
+     * mimicking WebKitWebProcess / WKWebView / WebView2 process termination with zero JS teardown)
+     * or unloaded gracefully (`pagehide` / `unsubscribe`).
+     */
+    function installMultiWindowQuitHarness() {
+      const channelsByWindow = new Map<string, BroadcastChannel[]>();
+      const listenersByWindow = new Map<string, Array<{ event: string; eventId: number }>>();
+      const pagehideByWindow = new Map<string, EventListenerOrEventListenerObject[]>();
+      let currentWindow = 'main';
+      const NativeBC = globalThis.BroadcastChannel;
+      const TrackedBC = class extends NativeBC {
+        constructor(name: string) {
+          super(name);
+          const owner = currentWindow;
+          const list = channelsByWindow.get(owner) ?? [];
+          list.push(this);
+          channelsByWindow.set(owner, list);
+        }
+      };
+      Object.defineProperty(globalThis, 'BroadcastChannel', {
+        value: TrackedBC,
+        configurable: true,
+        writable: true,
+      });
+
+      const origAddEventListener = window.addEventListener.bind(window);
+      const origRemoveEventListener = window.removeEventListener.bind(window);
+      vi.spyOn(window, 'addEventListener').mockImplementation((type, listener, options) => {
+        if (type === 'pagehide' && listener) {
+          const owner = currentWindow;
+          const list = pagehideByWindow.get(owner) ?? [];
+          list.push(listener);
+          pagehideByWindow.set(owner, list);
+        }
+        origAddEventListener(type, listener, options);
+      });
+
+      const emittedEvents: string[] = [];
+      const quitCommands: Array<{ cmd: string; args: Record<string, unknown> }> = [];
+      const harness = installMockTauri((cmd, args) => {
+        if (cmd === 'plugin:event|emit') {
+          const event = String(args.event ?? '');
+          emittedEvents.push(event);
+          harness.emitEvent(event, args.payload);
+          return null;
+        }
+        if (cmd === 'quit_request') {
+          quitCommands.push({ cmd, args });
+          harness.emitEvent(QUIT_REQUESTED_EVENT);
+          return null;
+        }
+        if (cmd.startsWith('quit_')) {
+          quitCommands.push({ cmd, args });
+          return null;
+        }
+        return undefined;
+      });
+
+      const origInvoke = harness.invoke.getMockImplementation()!;
+      harness.invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+        const owner = currentWindow;
+        const res = await origInvoke(cmd, args);
+        if (cmd === 'plugin:event|listen' && typeof res === 'number') {
+          const list = listenersByWindow.get(owner) ?? [];
+          list.push({ event: String(args.event ?? ''), eventId: res });
+          listenersByWindow.set(owner, list);
+        }
+        return res;
+      });
+
+      const subscribeWindow = (
+        label: string,
+        mayQuit: () => true | Promise<boolean>,
+        onCalledOff: (isAsking: boolean) => void,
+      ) => {
+        currentWindow = label;
+        return subscribeQuitRequested(vi.fn(), mayQuit, onCalledOff);
+      };
+
+      /** Simulates SIGKILL / renderer OOM: severs Tauri listeners, pagehide and channels with zero JS teardown. */
+      const killProcess = (label: string) => {
+        for (const { event, eventId } of listenersByWindow.get(label) ?? []) {
+          harness.unregisterListener(event, eventId);
+        }
+        listenersByWindow.delete(label);
+        for (const listener of pagehideByWindow.get(label) ?? []) {
+          origRemoveEventListener('pagehide', listener);
+        }
+        pagehideByWindow.delete(label);
+        for (const ch of channelsByWindow.get(label) ?? []) {
+          ch.onmessage = null;
+          ch.close();
+        }
+        channelsByWindow.delete(label);
+      };
+
+      const dispatchPageHideFor = (label: string) => {
+        for (const listener of pagehideByWindow.get(label) ?? []) {
+          const ev = new Event('pagehide');
+          if (typeof listener === 'function') listener(ev);
+          else listener.handleEvent(ev);
+        }
+      };
+
+      const restore = () => {
+        for (const list of pagehideByWindow.values()) {
+          for (const listener of list) {
+            origRemoveEventListener('pagehide', listener);
+          }
+        }
+        pagehideByWindow.clear();
+        for (const list of channelsByWindow.values()) {
+          for (const ch of list) {
+            ch.onmessage = null;
+            ch.close();
+          }
+        }
+        channelsByWindow.clear();
+        Object.defineProperty(globalThis, 'BroadcastChannel', {
+          value: NativeBC,
+          configurable: true,
+          writable: true,
+        });
+      };
+
+      return {
+        harness,
+        emittedEvents,
+        quitCommands,
+        subscribeWindow,
+        killProcess,
+        dispatchPageHideFor,
+        restore,
+      };
+    }
+
+    /** Drains microtasks and Node BroadcastChannel I/O callbacks without advancing fake timers. */
+    async function flushChannels(): Promise<void> {
+      for (let i = 0; i < 4; i += 1) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+    }
+
+    function useFakeQuitTimers(): void {
+      vi.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+      });
+    }
+
+    it('forgets "Discard" in another window when the asking window process dies and does not reload', async () => {
+      useFakeQuitTimers();
+      const multi = installMultiWindowQuitHarness();
+      try {
+        let aDiscarded = false;
+        const aAnswers: Array<(leave: boolean) => void> = [];
+        const aCalledOff = vi.fn(() => {
+          aDiscarded = false;
+        });
+        const unsubA = multi.subscribeWindow(
+          'page-zażółć',
+          () => (aDiscarded ? true : new Promise((resolve) => aAnswers.push(resolve))),
+          aCalledOff,
+        );
+
+        const bAnswers: Array<(leave: boolean) => void> = [];
+        const bCalledOff = vi.fn();
+        multi.subscribeWindow(
+          'main',
+          () => new Promise((resolve) => bAnswers.push(resolve)),
+          bCalledOff,
+        );
+        await flushChannels();
+
+        // Both windows ask on quit.
+        multi.harness.emitEvent(QUIT_REQUESTED_EVENT);
+        await flushChannels();
+        expect(aAnswers).toHaveLength(1);
+        expect(bAnswers).toHaveLength(1);
+
+        // User clicks "Discard" in window A; window B keeps asking and holds the quit.
+        aDiscarded = true;
+        aAnswers[0]!(true);
+        await flushChannels();
+        expect(aCalledOff).not.toHaveBeenCalled();
+
+        // Window B's drawing process crashes (no Keep editing, no pagehide, no reload).
+        multi.killProcess('main');
+
+        // Watchdog detects no live asking window remains and calls off the remembered Discard.
+        await vi.advanceTimersByTimeAsync(5_000);
+        await flushChannels();
+        expect(aCalledOff.mock.calls).toEqual([[false]]);
+        expect(aDiscarded).toBe(false);
+
+        // The next quit asks window A again instead of silently discarding its unsaved work.
+        multi.harness.emitEvent(QUIT_REQUESTED_EVENT);
+        await flushChannels();
+        expect(aAnswers).toHaveLength(2);
+        unsubA();
+      } finally {
+        multi.restore();
+        vi.useRealTimers();
+      }
+    });
+
+    it('asks again immediately when a new quit arrives right after the asking window process died', async () => {
+      useFakeQuitTimers();
+      const multi = installMultiWindowQuitHarness();
+      try {
+        let aDiscarded = false;
+        const aAnswers: Array<(leave: boolean) => void> = [];
+        const aCalledOff = vi.fn(() => {
+          aDiscarded = false;
+        });
+        const unsubA = multi.subscribeWindow(
+          'page-gęślą',
+          () => (aDiscarded ? true : new Promise((resolve) => aAnswers.push(resolve))),
+          aCalledOff,
+        );
+
+        const bAnswers: Array<(leave: boolean) => void> = [];
+        multi.subscribeWindow(
+          'main',
+          () => new Promise((resolve) => bAnswers.push(resolve)),
+          vi.fn(),
+        );
+        await flushChannels();
+
+        multi.harness.emitEvent(QUIT_REQUESTED_EVENT);
+        await flushChannels();
+        aDiscarded = true;
+        aAnswers[0]!(true);
+        await flushChannels();
+
+        // Window B dies and the user tries to quit again BEFORE the periodic watchdog fires.
+        multi.killProcess('main');
+        multi.harness.emitEvent(QUIT_REQUESTED_EVENT);
+        await vi.advanceTimersByTimeAsync(500);
+        await flushChannels();
+
+        expect(aCalledOff.mock.calls).toEqual([[false]]);
+        expect(aDiscarded).toBe(false);
+        expect(aAnswers).toHaveLength(2);
+        unsubA();
+      } finally {
+        multi.restore();
+        vi.useRealTimers();
+      }
+    });
+
+    it('forgets "Discard" promptly when the dead asking window reloads a fresh page', async () => {
+      useFakeQuitTimers();
+      const multi = installMultiWindowQuitHarness();
+      try {
+        let aDiscarded = false;
+        const aAnswers: Array<(leave: boolean) => void> = [];
+        const aCalledOff = vi.fn(() => {
+          aDiscarded = false;
+        });
+        const unsubA = multi.subscribeWindow(
+          'page-jaźń',
+          () => (aDiscarded ? true : new Promise((resolve) => aAnswers.push(resolve))),
+          aCalledOff,
+        );
+
+        const bAnswers: Array<(leave: boolean) => void> = [];
+        multi.subscribeWindow(
+          'main',
+          () => new Promise((resolve) => bAnswers.push(resolve)),
+          vi.fn(),
+        );
+        await flushChannels();
+
+        multi.harness.emitEvent(QUIT_REQUESTED_EVENT);
+        await flushChannels();
+        aDiscarded = true;
+        aAnswers[0]!(true);
+        await flushChannels();
+
+        // Window B's web process dies and reloads (Linux webview_recovery / macOS WKWebView).
+        multi.killProcess('main');
+        const unsubBReloaded = multi.subscribeWindow('main-reloaded', () => true, vi.fn());
+        await flushChannels();
+        await vi.advanceTimersByTimeAsync(500);
+        await flushChannels();
+
+        expect(aCalledOff.mock.calls).toEqual([[false]]);
+        expect(aDiscarded).toBe(false);
+
+        multi.harness.emitEvent(QUIT_REQUESTED_EVENT);
+        await flushChannels();
+        expect(aAnswers).toHaveLength(2);
+        unsubA();
+        unsubBReloaded();
+      } finally {
+        multi.restore();
+        vi.useRealTimers();
+      }
+    });
+
+    it('calls off the quit on pagehide or disposal while a window is asking, and not when idle', async () => {
+      const multi = installMultiWindowQuitHarness();
+      try {
+        let aDiscarded = false;
+        const aAnswers: Array<(leave: boolean) => void> = [];
+        const aCalledOff = vi.fn(() => {
+          aDiscarded = false;
+        });
+        const unsubA = multi.subscribeWindow(
+          'page-1',
+          () => (aDiscarded ? true : new Promise((resolve) => aAnswers.push(resolve))),
+          aCalledOff,
+        );
+        const unsubB = multi.subscribeWindow('main', () => new Promise(() => {}), vi.fn());
+        await flushChannels();
+
+        // Idle pagehide emits nothing.
+        window.dispatchEvent(new Event('pagehide'));
+        await flushChannels();
+        expect(multi.emittedEvents).toEqual([]);
+
+        multi.harness.emitEvent(QUIT_REQUESTED_EVENT);
+        await flushChannels();
+        aDiscarded = true;
+        aAnswers[0]!(true);
+        await flushChannels();
+
+        // Graceful pagehide of the asking window notifies other windows immediately.
+        multi.dispatchPageHideFor('main');
+        await flushChannels();
+        expect(multi.emittedEvents).toEqual([QUIT_CALLED_OFF_EVENT]);
+        expect(aCalledOff.mock.calls).toEqual([[false]]);
+        expect(aDiscarded).toBe(false);
+
+        // And a second quit called off by disposal (unmount) while asking also notifies others.
+        multi.emittedEvents.length = 0;
+        multi.harness.emitEvent(QUIT_REQUESTED_EVENT);
+        await flushChannels();
+        aDiscarded = true;
+        aAnswers[1]!(true);
+        await flushChannels();
+
+        unsubB();
+        await flushChannels();
+        expect(multi.emittedEvents).toEqual([QUIT_CALLED_OFF_EVENT]);
+        expect(aCalledOff.mock.calls).toEqual([[false], [false]]);
+        expect(aDiscarded).toBe(false);
+        unsubA();
+      } finally {
+        multi.restore();
+      }
+    });
+
+    it('keeps "Discard" while the other asking window stays alive, and exits cleanly once it discards', async () => {
+      useFakeQuitTimers();
+      const multi = installMultiWindowQuitHarness();
+      try {
+        let aDiscarded = false;
+        let bDiscarded = false;
+        const aAnswers: Array<(leave: boolean) => void> = [];
+        const bAnswers: Array<(leave: boolean) => void> = [];
+        const aCalledOff = vi.fn(() => {
+          aDiscarded = false;
+        });
+        const bCalledOff = vi.fn(() => {
+          bDiscarded = false;
+        });
+        const unsubA = multi.subscribeWindow(
+          'page-1',
+          () => (aDiscarded ? true : new Promise((resolve) => aAnswers.push(resolve))),
+          aCalledOff,
+        );
+        const unsubB = multi.subscribeWindow(
+          'main',
+          () => (bDiscarded ? true : new Promise((resolve) => bAnswers.push(resolve))),
+          bCalledOff,
+        );
+        await flushChannels();
+
+        multi.harness.emitEvent(QUIT_REQUESTED_EVENT);
+        await flushChannels();
+        aDiscarded = true;
+        aAnswers[0]!(true);
+        await flushChannels();
+
+        // User thinks for 10 seconds in window B: A stays ready to quit and never falsely resets.
+        for (let step = 0; step < 5; step += 1) {
+          await vi.advanceTimersByTimeAsync(2_000);
+          await flushChannels();
+        }
+        expect(aCalledOff).not.toHaveBeenCalled();
+        expect(aDiscarded).toBe(true);
+
+        // Another quit request while B is still alive does not re-ask A.
+        multi.harness.emitEvent(QUIT_REQUESTED_EVENT);
+        await flushChannels();
+        await vi.advanceTimersByTimeAsync(500);
+        await flushChannels();
+        expect(aAnswers).toHaveLength(1);
+        expect(aCalledOff).not.toHaveBeenCalled();
+
+        // User finally clicks "Discard" in B: both windows agree and call quit_app without re-asking.
+        bDiscarded = true;
+        bAnswers[0]!(true);
+        await flushChannels();
+        await vi.advanceTimersByTimeAsync(500);
+        await flushChannels();
+        expect(aAnswers).toHaveLength(1);
+        expect(bAnswers).toHaveLength(1);
+        expect(aCalledOff).not.toHaveBeenCalled();
+        expect(bCalledOff).not.toHaveBeenCalled();
+        unsubA();
+        unsubB();
+      } finally {
+        multi.restore();
+        vi.useRealTimers();
+      }
+    });
+
+    it('does not let two discarded windows fool each other on a simultaneous quit after the third dies', async () => {
+      useFakeQuitTimers();
+      const multi = installMultiWindowQuitHarness();
+      try {
+        let aDiscarded = false;
+        let bDiscarded = false;
+        const aAnswers: Array<(leave: boolean) => void> = [];
+        const bAnswers: Array<(leave: boolean) => void> = [];
+        const aCalledOff = vi.fn(() => {
+          aDiscarded = false;
+        });
+        const bCalledOff = vi.fn(() => {
+          bDiscarded = false;
+        });
+        const unsubA = multi.subscribeWindow(
+          'page-a',
+          () => (aDiscarded ? true : new Promise((resolve) => aAnswers.push(resolve))),
+          aCalledOff,
+        );
+        const unsubB = multi.subscribeWindow(
+          'page-b',
+          () => (bDiscarded ? true : new Promise((resolve) => bAnswers.push(resolve))),
+          bCalledOff,
+        );
+        const cAnswers: Array<(leave: boolean) => void> = [];
+        multi.subscribeWindow(
+          'main',
+          () => new Promise((resolve) => cAnswers.push(resolve)),
+          vi.fn(),
+        );
+        await flushChannels();
+
+        multi.harness.emitEvent(QUIT_REQUESTED_EVENT);
+        await flushChannels();
+        aDiscarded = true;
+        aAnswers[0]!(true);
+        await flushChannels();
+        bDiscarded = true;
+        bAnswers[0]!(true);
+        await flushChannels();
+
+        // The only remaining asking window (C) dies, and a new quit hits A and B simultaneously.
+        multi.killProcess('main');
+        multi.harness.emitEvent(QUIT_REQUESTED_EVENT);
+        await flushChannels();
+        await vi.advanceTimersByTimeAsync(500);
+        await flushChannels();
+
+        expect(aCalledOff.mock.calls).toEqual([[false]]);
+        expect(bCalledOff.mock.calls).toEqual([[false]]);
+        expect(aAnswers).toHaveLength(2);
+        expect(bAnswers).toHaveLength(2);
+        unsubA();
+        unsubB();
+      } finally {
+        multi.restore();
+        vi.useRealTimers();
+      }
+    });
+
+    it('falls back to storage events when BroadcastChannel is unavailable', async () => {
+      useFakeQuitTimers();
+      const origBC = globalThis.BroadcastChannel;
+      Object.defineProperty(globalThis, 'BroadcastChannel', {
+        value: undefined,
+        configurable: true,
+        writable: true,
+      });
+      const harness = installMockTauri((cmd) => {
+        if (cmd === 'quit_request') {
+          harness.emitEvent(QUIT_REQUESTED_EVENT);
+          return null;
+        }
+        return null;
+      });
+      try {
+        let aDiscarded = false;
+        const aAnswers: Array<(leave: boolean) => void> = [];
+        const aCalledOff = vi.fn(() => {
+          aDiscarded = false;
+        });
+        const unsubA = subscribeQuitRequested(
+          vi.fn(),
+          () => (aDiscarded ? true : new Promise((resolve) => aAnswers.push(resolve))),
+          aCalledOff,
+        );
+        await flushChannels();
+
+        harness.emitEvent(QUIT_REQUESTED_EVENT);
+        await flushChannels();
+        // Another window announces via storage event that it is asking about the quit.
+        window.dispatchEvent(
+          new StorageEvent('storage', {
+            key: 'brulion:quit-liveness',
+            newValue: JSON.stringify({
+              message: { type: 'asking', from: 'other-window' },
+              n: 'other-window:1',
+            }),
+          }),
+        );
+        aDiscarded = true;
+        aAnswers[0]!(true);
+        await flushChannels();
+
+        // The other window dies (never replies to pings over storage).
+        await vi.advanceTimersByTimeAsync(5_000);
+        await flushChannels();
+        expect(aCalledOff.mock.calls).toEqual([[false]]);
+        expect(aDiscarded).toBe(false);
+        unsubA();
+      } finally {
+        Object.defineProperty(globalThis, 'BroadcastChannel', {
+          value: origBC,
+          configurable: true,
+          writable: true,
+        });
+        vi.useRealTimers();
+      }
+    });
+
+    it('does not invoke quit_request if quit was called off while quit_hold was still settling', async () => {
+      const resolveHolds: Array<(value: null) => void> = [];
+      const harness = installMockTauri((cmd) =>
+        cmd === 'quit_hold' ? new Promise((resolve) => resolveHolds.push(resolve)) : null,
+      );
+      let answer!: (leave: boolean) => void;
+      const onCalledOff = vi.fn();
+      const unsub = subscribeQuitRequested(
+        vi.fn(),
+        () => new Promise<boolean>((resolve) => (answer = resolve)),
+        onCalledOff,
+      );
+      await flushChannels();
+
+      harness.emitEvent(QUIT_REQUESTED_EVENT);
+      await flushChannels();
+      answer(true);
+      await flushChannels();
+
+      // Another window calls off the quit before quit_hold finishes settling.
+      harness.emitEvent(QUIT_CALLED_OFF_EVENT);
+      resolveHolds.forEach((resolve) => resolve(null));
+      await flushChannels();
+
+      expect(onCalledOff.mock.calls).toEqual([[false]]);
+      expect(harness.invoke.mock.calls.filter(([cmd]) => cmd === 'quit_request')).toHaveLength(0);
+      unsub();
     });
   });
 
