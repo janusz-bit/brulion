@@ -14,14 +14,15 @@ use brulion_dates::{
 };
 use brulion_encryption::{Plaintext, fragments, meld};
 use brulion_extensions::appapi::ThemeLayer;
+use brulion_extensions::blockedit::plain_words;
 use brulion_extensions::notebookhost::{NotebookHost, Options as HostOptions};
 use brulion_host::Clock;
 use brulion_index::VaultIndex;
 use brulion_index::resolve::{TargetForm, clean_target, is_page_target};
 use brulion_markdown::{
-    BlockKind, ENCRYPTED_NOTE_EXTENSION, TaskStatus, find_encrypted_fragments,
-    is_encrypted_note_path, is_valid_encrypted_hint, journal_date_from_path, resolve_note_mode,
-    set_note_mode_key, set_task_status,
+    Block, BlockKind, ENCRYPTED_NOTE_EXTENSION, TaskStatus, find_encrypted_fragments, find_tags,
+    is_encrypted_note_path, is_valid_encrypted_hint, journal_date_from_path, parse_note,
+    resolve_note_mode, set_note_mode_key, set_task_status,
 };
 use brulion_notebook::{
     CaptureKind, DayNote, LoaderStats, PathProblemKind, Relocation, WorkerPool, append_block,
@@ -31,6 +32,7 @@ use brulion_notebook::{
     resolve_encrypted_page_link,
 };
 use brulion_reminders::ScheduledNotification;
+use brulion_text::fold_key;
 use brulion_util::paths;
 use brulion_vault::config::{CHATS_FOLDER, VaultConfig, is_chat_data_file};
 use brulion_vault::{ChangeSource, HistoryPolicy, Replaced, Vault, VaultClock, VaultFs};
@@ -126,23 +128,23 @@ use crate::protocol::{
     FlashcardsSaveOcclusionResult, FlashcardsSaveSettingsParams, FolderCreateParams,
     FolderCreateResult, FormatConvertParams, GraphDataParams, GraphSaveConfigParams,
     GymExercisesParams, GymLogSetParams, GymLogWeightParams, GymStartPlanParams, GymSummaryParams,
-    GymToggleExerciseParams, HabitsCreateParams, HabitsDeleteParams, HabitsLogParams,
-    HabitsToggleParams, HabitsUpdateParams, HistorySnapshotParams, HotkeysSetParams,
-    IoAnalyzeCsvParams, IoExportPageParams, IoExportPlanParams, IoImportFilesParams,
-    JournalCaptureParams, JournalDayContextParams, JournalDayPageParams, JournalDayPageResult,
-    JournalListParams, LinkedDevice, LockActivityParams, LockConfigureParams, LockLockResult,
-    LockStatus, LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES, MAX_SNOOZE_MINUTES,
-    MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES, MediaModelActionParams, NavigateTarget, NoteMode,
-    NotificationItem, NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult,
-    PageAppendParams, PageAppendResult, PageAppendSeparator, PageAppendUndo, PageCreateParams,
-    PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult, PageDetail,
-    PageExtractParams, PageExtractResult, PageFollowLinkParams, PageFollowLinkResult, PageIdParams,
-    PageLinkMentionParams, PageMergeParams, PageMergeResult, PageMoveParams, PageOutlineResult,
-    PagePropertiesResult, PageQrParams, PageQrResult, PageRandomParams, PageRenameParams,
-    PageRichBlocksResult, PageSaveAttachmentParams, PageSetPropertyParams,
-    PageToggleFavoriteResult, PageUnappendResult, PageWriteParams, PagesBulkActionKind,
-    PagesBulkActionParams, PagesBulkActionResult, PagesListMetaParams, PeriodicListParams,
-    PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
+    GymToggleExerciseParams, HabitLogState, HabitsCreateParams, HabitsDeleteParams,
+    HabitsLogParams, HabitsToggleParams, HabitsUpdateParams, HistorySnapshotParams,
+    HotkeysSetParams, IoAnalyzeCsvParams, IoExportPageParams, IoExportPlanParams,
+    IoImportFilesParams, JournalCaptureParams, JournalDayContextParams, JournalDayPageParams,
+    JournalDayPageResult, JournalListParams, LinkedDevice, LockActivityParams, LockConfigureParams,
+    LockLockResult, LockStatus, LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES,
+    MAX_SNOOZE_MINUTES, MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES, MediaModelActionParams,
+    NavigateTarget, NoteMode, NotificationItem, NotificationKind, NotificationsListResult,
+    NotificationsMarkAllReadResult, PageAppendParams, PageAppendResult, PageAppendSeparator,
+    PageAppendUndo, PageCreateParams, PageCreateUniqueParams, PageDeletePropertyParams,
+    PageDeleteResult, PageDetail, PageExtractParams, PageExtractResult, PageFollowLinkParams,
+    PageFollowLinkResult, PageIdParams, PageLinkMentionParams, PageMergeParams, PageMergeResult,
+    PageMoveParams, PageOutlineResult, PagePropertiesResult, PageQrParams, PageQrResult,
+    PageRandomParams, PageRenameParams, PageRichBlocksResult, PageSaveAttachmentParams,
+    PageSetPropertyParams, PageToggleFavoriteResult, PageUnappendResult, PageWriteParams,
+    PagesBulkActionKind, PagesBulkActionParams, PagesBulkActionResult, PagesListMetaParams,
+    PeriodicListParams, PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
     PropertiesManageParams, QrEncodeParams, QrReceiveParams, QuickCaptureResult, RecentVault,
     RemindersDismissMissedParams, RemindersDismissMissedResult, RemindersSnoozeParams,
     RemindersSnoozeResult, ReplaceApplyParams, ReplacePreviewParams, ReplaceUndoParams,
@@ -178,7 +180,9 @@ use crate::settings_parity_m7::{
     restore_vault_prefs_on_mount, sanitize_font_name, save_extension_source, set_ui_layout,
     set_vault_config,
 };
-use crate::store_file::with_newest;
+use crate::store_file::{
+    StoreFile, read_store, understand_store, with_newest, write_store, written,
+};
 use crate::study::{
     HabitOfPage, build_flashcards_due, build_flashcards_stats, build_habits_summary, create_habit,
     delete_habit, fit_flashcards_fsrs, get_flashcards_settings, habit_of_page, keep_habit_days_of,
@@ -5583,7 +5587,14 @@ impl AppShell {
                         None,
                     );
                     if !r.path.is_empty() && r.path != norm {
-                        open.sync_notes_gone(self.fs.as_ref(), std::slice::from_ref(&norm));
+                        reconcile_habits_after_relocation(
+                            self.fs.as_ref(),
+                            open,
+                            &norm,
+                            &r.path,
+                            Some(params.content.as_str()),
+                            self.settings.language,
+                        );
                     }
                     r
                 };
@@ -6013,6 +6024,10 @@ impl AppShell {
         if new_title.is_empty() {
             return Err(RpcError::invalid_params("New page title cannot be empty"));
         }
+        let enc_plaintext = (is_encrypted_note_path(&old_path)
+            && self.security.unlocked_note(&old_path).is_some())
+        .then(|| self.encrypted_text_to_change(&old_path).ok())
+        .flatten();
         let fs = Arc::clone(&self.fs);
         let (habit, reloc) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
@@ -6028,7 +6043,8 @@ impl AppShell {
             );
             (habit, reloc)
         };
-        let detail = self.finish_page_relocation(&old_path, reloc, "rename")?;
+        let detail =
+            self.finish_page_relocation(&old_path, reloc, "rename", enc_plaintext.as_deref())?;
         if let Some(open) = &mut self.open {
             let language = self.settings.language;
             rename_habit_with_page(fs.as_ref(), open, habit, &detail.title, language);
@@ -6038,6 +6054,10 @@ impl AppShell {
 
     fn page_move(&mut self, params: &PageMoveParams) -> Result<PageDetail, RpcError> {
         let old_path = normalize_page_id(&params.page_id)?;
+        let enc_plaintext = (is_encrypted_note_path(&old_path)
+            && self.security.unlocked_note(&old_path).is_some())
+        .then(|| self.encrypted_text_to_change(&old_path).ok())
+        .flatten();
         let reloc = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
             let target_folder = resolve_folder_path(&params.folder_id, open.vault.config())?;
@@ -6050,7 +6070,7 @@ impl AppShell {
                 None,
             )
         };
-        self.finish_page_relocation(&old_path, reloc, "move")
+        self.finish_page_relocation(&old_path, reloc, "move", enc_plaintext.as_deref())
     }
 
     /// Moves a relocated note's state (favourite, editor session, comments, security cache)
@@ -6079,6 +6099,7 @@ impl AppShell {
         old_path: &str,
         reloc: Relocation,
         verb: &str,
+        enc_plaintext: Option<&str>,
     ) -> Result<PageDetail, RpcError> {
         let ctx = self.view_context();
         if reloc.path.is_empty() || !reloc.problem.is_ok() {
@@ -6103,8 +6124,15 @@ impl AppShell {
 
         let (vault_path, new_path) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-            open.sync_notes_gone(self.fs.as_ref(), &[old_path.to_string()]);
             let new_path = reloc.path;
+            reconcile_habits_after_relocation(
+                self.fs.as_ref(),
+                open,
+                old_path,
+                &new_path,
+                enc_plaintext,
+                self.settings.language,
+            );
             migrate_relocated_page_state(
                 open,
                 &mut self.sessions,
@@ -9825,9 +9853,17 @@ impl AppShell {
         };
 
         let ctx = self.view_context();
+        let planning_ctx = self.planning_context();
+        let fs = Arc::clone(&self.fs);
         let decrypted_text = decrypted.as_str();
-        let (vault_path, detail) = {
+        let (vault_path, detail, modified_habit_notes) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let dialect = dialect_config(open.vault.config());
+            let cleared_day_and_ids = journal_date_from_path(&target_path, &dialect).map(|day| {
+                let day_iso = iso_date(day);
+                let ids = cleared_habit_ids_for_day(fs.as_ref(), open.vault.root_path(), &day_iso);
+                (day_iso, ids)
+            });
             if !open
                 .vault
                 .write_text(&target_path, decrypted_text, ChangeSource::User)
@@ -9838,6 +9874,42 @@ impl AppShell {
                 return Err(RpcError::io(open.vault.error_string().to_string()));
             }
             open.sync_events();
+            let mut modified_habit_notes: Vec<(String, String)> = Vec::new();
+            if let Some((day_iso, ids)) = cleared_day_and_ids {
+                for habit_id in ids {
+                    let log_params = HabitsLogParams {
+                        habit_id,
+                        date: Some(day_iso.clone()),
+                        state: Some(HabitLogState::Clear),
+                        value: None,
+                    };
+                    match with_newest(|| {
+                        log_habit(
+                            fs.as_ref(),
+                            &mut open.vault,
+                            &mut open.index,
+                            &log_params,
+                            planning_ctx.now_local,
+                            &planning_ctx.tz,
+                            planning_ctx.language,
+                        )
+                    }) {
+                        Ok((_, modified)) => modified_habit_notes.extend(modified),
+                        Err(err) if err.code == "not_found" => {}
+                        Err(err) => log::warn!(
+                            "could not re-apply cleared habit day {day_iso} after decrypting {target_path}: {}",
+                            err.message
+                        ),
+                    }
+                }
+            }
+            let effective_text = if modified_habit_notes.is_empty() {
+                decrypted_text.to_string()
+            } else {
+                open.vault
+                    .read_text(&target_path)
+                    .unwrap_or_else(|| decrypted_text.to_string())
+            };
             if open.favorites.remove(&norm) {
                 save_favorite(&mut open.vault, &norm, false);
                 save_favorite(&mut open.vault, &target_path, true);
@@ -9847,20 +9919,27 @@ impl AppShell {
             let session = self
                 .sessions
                 .entry(target_path.clone())
-                .or_insert_with(|| PageEditorSession::from_source(decrypted_text));
-            session.sync_from_source(decrypted_text);
+                .or_insert_with(|| PageEditorSession::from_source(&effective_text));
+            session.sync_from_source(&effective_text);
             let detail = build_page_detail(
                 &mut open.vault,
                 &open.index,
                 session,
                 &target_path,
-                decrypted_text,
+                &effective_text,
                 &open.favorites,
                 &ctx,
             );
-            (open.vault.root_path().to_string(), detail)
+            (
+                open.vault.root_path().to_string(),
+                detail,
+                modified_habit_notes,
+            )
         };
 
+        if !modified_habit_notes.is_empty() {
+            self.follow_habit_check(&modified_habit_notes);
+        }
         self.security.lock_page(&norm);
         self.retarget_tabs(&norm, &target_path, &detail.title);
         self.emit(ShellEvent::EncryptionDecrypted { page_id: norm });
@@ -10429,10 +10508,21 @@ impl AppShell {
     // ---- Wave 7A: Vault Lifecycle, Periodic Notes & Templates -----------------------------------
 
     fn trash_restore(&mut self, raw_trash_path: &str) -> Result<TrashRestoreResult, RpcError> {
+        let fs = Arc::clone(&self.fs);
+        let language = self.settings.language;
         let (result, vault_path) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
             let res = restore_from_trash(&mut open.vault, raw_trash_path)?;
             open.sync_events();
+            let _ = with_newest(|| {
+                keep_habit_days_of(
+                    fs.as_ref(),
+                    &mut open.vault,
+                    &open.index,
+                    &res.restored_path,
+                    language,
+                )
+            });
             (res, open.vault.root_path().to_string())
         };
         self.emit(ShellEvent::VaultChanged {
@@ -11291,6 +11381,431 @@ fn rename_habit_with_page(
             e.message
         );
     }
+}
+
+const HABITS_STORE_FILE: StoreFile = StoreFile {
+    rel: ".brulion/habits.json",
+    limit: 4 * 1024 * 1024,
+};
+
+fn read_day_set(val: Option<&JsonValue>) -> std::collections::BTreeSet<String> {
+    val.and_then(JsonValue::as_object)
+        .into_iter()
+        .flat_map(|months| {
+            months.iter().flat_map(|(month, days)| {
+                days.as_str().into_iter().flat_map(move |s| {
+                    s.split_whitespace()
+                        .map(move |day| format!("{month}-{day}"))
+                })
+            })
+        })
+        .collect()
+}
+
+fn write_day_set(days: &std::collections::BTreeSet<String>) -> Option<JsonValue> {
+    if days.is_empty() {
+        return None;
+    }
+    let mut months: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    for (month, day) in days.iter().filter_map(|d| d.rsplit_once('-')) {
+        months.entry(month.to_string()).or_default().push(day);
+    }
+    let map: serde_json::Map<String, JsonValue> = months
+        .into_iter()
+        .map(|(m, ds)| (m, JsonValue::String(ds.join(" "))))
+        .collect();
+    Some(JsonValue::Object(map))
+}
+
+fn read_iso_date_array(val: Option<&JsonValue>) -> std::collections::BTreeSet<String> {
+    val.and_then(JsonValue::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(JsonValue::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+fn write_iso_date_array(days: &std::collections::BTreeSet<String>) -> JsonValue {
+    JsonValue::Array(days.iter().cloned().map(JsonValue::String).collect())
+}
+
+fn day_of_any_note(
+    path: &str,
+    dialect: &brulion_markdown::VaultConfig,
+) -> Option<brulion_dates::Date> {
+    if !is_encrypted_note_path(path) {
+        return journal_date_from_path(path, dialect);
+    }
+    let (stem, _) = path.rsplit_once('.')?;
+    journal_date_from_path(&format!("{stem}.md"), dialect)
+}
+
+fn is_habit_check_tag(tag: &str) -> bool {
+    matches!(fold_key(tag).as_str(), "nawyk" | "habit")
+}
+
+fn habit_check_of_block(block: &Block) -> Option<(&str, u8)> {
+    let task = block.task.as_ref()?;
+    if !block.tags.iter().any(|t| is_habit_check_tag(t))
+        || block.properties.contains_key("habit")
+        || block.properties.contains_key("nawyk")
+    {
+        return None;
+    }
+    let rank = match task.status {
+        TaskStatus::Done => 2,
+        TaskStatus::Cancelled => 1,
+        _ => 0,
+    };
+    Some((&task.text, rank))
+}
+
+fn habit_check_identity(text: &str) -> (String, std::collections::BTreeSet<String>) {
+    let key = fold_key(&plain_words(text));
+    let tags = find_tags(text)
+        .iter()
+        .filter(|tag| !is_habit_check_tag(&tag.name))
+        .map(|tag| fold_key(&tag.name))
+        .collect();
+    (key, tags)
+}
+
+/// Habit IDs explicitly cleared for `day_iso` in `.brulion/habits.json` while their daily note
+/// was encrypted (and not re-ticked since).
+fn cleared_habit_ids_for_day(fs: &dyn VaultFs, vault_root: &str, day_iso: &str) -> Vec<String> {
+    let Ok(read) = read_store(fs, vault_root, HABITS_STORE_FILE) else {
+        return Vec::new();
+    };
+    let Some(file) = read.json else {
+        return Vec::new();
+    };
+    let Some(habits) = file.get("habits").and_then(JsonValue::as_array) else {
+        return Vec::new();
+    };
+    habits
+        .iter()
+        .filter_map(|habit| {
+            let id = habit.get("id")?.as_str()?;
+            let cleared = read_day_set(habit.get("clearedDates"));
+            if !cleared.contains(day_iso) {
+                return None;
+            }
+            let completed = read_iso_date_array(habit.get("completedDates"));
+            let skipped = read_iso_date_array(habit.get("skippedDates"));
+            if completed.contains(day_iso) || skipped.contains(day_iso) {
+                return None;
+            }
+            Some(id.to_owned())
+        })
+        .collect()
+}
+
+/// Reconciles `.brulion/habits.json` and `VaultIndex` after `old_path` was relocated to
+/// `new_path`, handling `.mdenc -> .mdenc` daily-note renames without dropping or duplicating days.
+fn reconcile_habits_after_relocation(
+    fs: &dyn VaultFs,
+    open: &mut OpenVault,
+    old_path: &str,
+    new_path: &str,
+    enc_plaintext: Option<&str>,
+    language: UiLanguage,
+) {
+    if is_encrypted_note_path(old_path) && is_encrypted_note_path(new_path) {
+        let dialect = dialect_config(open.vault.config());
+        if let (Some(old_date), Some(new_date)) = (
+            day_of_any_note(old_path, &dialect),
+            day_of_any_note(new_path, &dialect),
+        ) {
+            if old_date == new_date {
+                open.sync_events();
+                return;
+            }
+            let old_iso = iso_date(old_date);
+            let new_iso = iso_date(new_date);
+            let other_encrypted_on_old = open.vault.files().into_iter().any(|f| {
+                f.path != old_path
+                    && is_encrypted_note_path(&f.path)
+                    && day_of_any_note(&f.path, &dialect) == Some(old_date)
+            });
+            if enc_plaintext.is_none() && other_encrypted_on_old {
+                open.sync_notes_gone(fs, &[old_path.to_string()]);
+                return;
+            }
+            let mut sibling_checks: Vec<(String, u8)> = Vec::new();
+            for journal in open.index.journals().iter() {
+                if journal.date == old_date
+                    && journal.path.as_ref() != old_path
+                    && let Some(note) = open.index.note(&journal.path)
+                {
+                    for (text, rank) in note.blocks.iter().filter_map(habit_check_of_block) {
+                        sibling_checks.push((text.to_string(), rank));
+                    }
+                }
+            }
+            for (copy_path, original_path) in conflict_copies(&mut open.vault) {
+                if journal_date_from_path(&original_path, &dialect) == Some(old_date)
+                    && let Some(text) = open.vault.read_text(&copy_path)
+                {
+                    let parsed = parse_note(&copy_path, &text, &dialect, &TimeZone::UTC);
+                    for (text, rank) in parsed.blocks.iter().filter_map(habit_check_of_block) {
+                        sibling_checks.push((text.to_string(), rank));
+                    }
+                }
+            }
+            let moved_checks: Option<Vec<(String, u8)>> = enc_plaintext.map(|text| {
+                let parsed = parse_note(old_path, text, &dialect, &TimeZone::UTC);
+                parsed
+                    .blocks
+                    .iter()
+                    .filter_map(habit_check_of_block)
+                    .map(|(t, r)| (t.to_string(), r))
+                    .collect()
+            });
+            let vault_root = open.vault.root_path().to_string();
+            let _ = with_newest(|| {
+                let read = read_store(fs, &vault_root, HABITS_STORE_FILE)
+                    .map_err(|e| e.refusal(language))?;
+                let Some(json) = read.json else {
+                    return Ok(());
+                };
+                #[derive(serde::Serialize, serde::Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct RawHabitsFile {
+                    #[serde(default)]
+                    habits: Vec<JsonValue>,
+                    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+                    deleted_ids: Vec<JsonValue>,
+                }
+                let (mut file, kept_file): (RawHabitsFile, _) =
+                    understand_store(HABITS_STORE_FILE, &json, &["habits"])
+                        .map_err(|e| e.refusal(language))?;
+                let mut by_name: HashMap<String, Vec<(usize, std::collections::BTreeSet<String>)>> =
+                    HashMap::new();
+                for (idx, h) in file.habits.iter().enumerate() {
+                    if let Some(name) = h.get("name").and_then(JsonValue::as_str) {
+                        let (key, tags) = habit_check_identity(name);
+                        by_name.entry(key).or_default().push((idx, tags));
+                    }
+                }
+                let former: HashSet<(String, std::collections::BTreeSet<String>)> = file
+                    .deleted_ids
+                    .iter()
+                    .filter_map(JsonValue::as_str)
+                    .filter_map(|entry| entry.strip_prefix("renamed:"))
+                    .map(habit_check_identity)
+                    .collect();
+                let owner_of = |text: &str| -> Option<usize> {
+                    let id = habit_check_identity(text);
+                    let habits = by_name.get(&id.0)?;
+                    habits
+                        .iter()
+                        .find(|(_, own)| *own == id.1)
+                        .or_else(|| habits.first().filter(|_| !former.contains(&id)))
+                        .map(|(idx, _)| *idx)
+                };
+                let mut sibling_by_owner: HashMap<usize, u8> = HashMap::new();
+                for (text, rank) in &sibling_checks {
+                    if let Some(idx) = owner_of(text) {
+                        sibling_by_owner
+                            .entry(idx)
+                            .and_modify(|prev| *prev = (*prev).max(*rank))
+                            .or_insert(*rank);
+                    }
+                }
+                let moved_by_owner: Option<HashMap<usize, u8>> =
+                    moved_checks.as_ref().map(|list| {
+                        let mut map: HashMap<usize, u8> = HashMap::new();
+                        for (text, rank) in list {
+                            if let Some(idx) = owner_of(text) {
+                                map.entry(idx)
+                                    .and_modify(|prev| *prev = (*prev).max(*rank))
+                                    .or_insert(*rank);
+                            }
+                        }
+                        map
+                    });
+                let mut changed = false;
+                for (idx, habit_val) in file.habits.iter_mut().enumerate() {
+                    let Some(obj) = habit_val.as_object_mut() else {
+                        continue;
+                    };
+                    let mut completed = read_iso_date_array(obj.get("completedDates"));
+                    let mut skipped = read_iso_date_array(obj.get("skippedDates"));
+                    let mut open_dates = read_day_set(obj.get("openDates"));
+                    let mut cleared_dates = read_day_set(obj.get("clearedDates"));
+                    let mut journal_dates = read_day_set(obj.get("journalDates"));
+
+                    let had_old_journal = journal_dates.contains(&old_iso);
+                    let old_state = if completed.contains(&old_iso) {
+                        2
+                    } else if skipped.contains(&old_iso) {
+                        1
+                    } else {
+                        0
+                    };
+                    let sibling_state = sibling_by_owner.get(&idx).copied();
+                    let before = (
+                        completed.clone(),
+                        skipped.clone(),
+                        open_dates.clone(),
+                        cleared_dates.clone(),
+                        journal_dates.clone(),
+                    );
+
+                    let apply_state = |day: &str,
+                                       state: u8,
+                                       completed: &mut std::collections::BTreeSet<String>,
+                                       skipped: &mut std::collections::BTreeSet<String>,
+                                       open_dates: &mut std::collections::BTreeSet<String>,
+                                       cleared_dates: &mut std::collections::BTreeSet<String>,
+                                       journal_dates: &mut std::collections::BTreeSet<String>| {
+                        let is_done = completed.contains(day);
+                        let is_taken = match state {
+                            0 => !is_done && !skipped.contains(day),
+                            1 => !is_done,
+                            _ => true,
+                        };
+                        if !is_taken {
+                            return;
+                        }
+                        completed.remove(day);
+                        skipped.remove(day);
+                        open_dates.remove(day);
+                        cleared_dates.remove(day);
+                        journal_dates.remove(day);
+                        match state {
+                            2 => {
+                                completed.insert(day.to_string());
+                                journal_dates.insert(day.to_string());
+                            }
+                            1 => {
+                                skipped.insert(day.to_string());
+                                journal_dates.insert(day.to_string());
+                            }
+                            _ => {
+                                open_dates.insert(day.to_string());
+                            }
+                        }
+                    };
+
+                    if let Some(moved_map) = &moved_by_owner {
+                        if other_encrypted_on_old {
+                            journal_dates.remove(&old_iso);
+                            open_dates.remove(&old_iso);
+                        } else {
+                            if journal_dates.remove(&old_iso) {
+                                completed.remove(&old_iso);
+                                skipped.remove(&old_iso);
+                            }
+                            open_dates.remove(&old_iso);
+                            if let Some(s) = sibling_state {
+                                apply_state(
+                                    &old_iso,
+                                    s,
+                                    &mut completed,
+                                    &mut skipped,
+                                    &mut open_dates,
+                                    &mut cleared_dates,
+                                    &mut journal_dates,
+                                );
+                            }
+                        }
+                        if let Some(s) = moved_map.get(&idx).copied() {
+                            apply_state(
+                                &new_iso,
+                                s,
+                                &mut completed,
+                                &mut skipped,
+                                &mut open_dates,
+                                &mut cleared_dates,
+                                &mut journal_dates,
+                            );
+                        }
+                    } else if had_old_journal {
+                        journal_dates.remove(&old_iso);
+                        completed.remove(&old_iso);
+                        skipped.remove(&old_iso);
+                        open_dates.remove(&old_iso);
+                        if let Some(s) = sibling_state {
+                            apply_state(
+                                &old_iso,
+                                s,
+                                &mut completed,
+                                &mut skipped,
+                                &mut open_dates,
+                                &mut cleared_dates,
+                                &mut journal_dates,
+                            );
+                        } else if old_state > 0 {
+                            apply_state(
+                                &new_iso,
+                                old_state,
+                                &mut completed,
+                                &mut skipped,
+                                &mut open_dates,
+                                &mut cleared_dates,
+                                &mut journal_dates,
+                            );
+                        }
+                    } else {
+                        open_dates.remove(&old_iso);
+                    }
+
+                    if (
+                        completed.clone(),
+                        skipped.clone(),
+                        open_dates.clone(),
+                        cleared_dates.clone(),
+                        journal_dates.clone(),
+                    ) != before
+                    {
+                        obj.insert("completedDates".into(), write_iso_date_array(&completed));
+                        obj.insert("skippedDates".into(), write_iso_date_array(&skipped));
+                        match write_day_set(&open_dates) {
+                            Some(v) => {
+                                obj.insert("openDates".into(), v);
+                            }
+                            None => {
+                                obj.remove("openDates");
+                            }
+                        }
+                        match write_day_set(&cleared_dates) {
+                            Some(v) => {
+                                obj.insert("clearedDates".into(), v);
+                            }
+                            None => {
+                                obj.remove("clearedDates");
+                            }
+                        }
+                        match write_day_set(&journal_dates) {
+                            Some(v) => {
+                                obj.insert("journalDates".into(), v);
+                            }
+                            None => {
+                                obj.remove("journalDates");
+                            }
+                        }
+                        changed = true;
+                    }
+                }
+                if changed {
+                    write_store(
+                        fs,
+                        &vault_root,
+                        HABITS_STORE_FILE,
+                        Some(&read.mark),
+                        &written(&file, &kept_file),
+                        language,
+                    )?;
+                }
+                Ok(())
+            });
+            open.sync_events();
+            return;
+        }
+    }
+    open.sync_notes_gone(fs, &[old_path.to_string()]);
 }
 
 /// The state a note carries besides its file, moved from `old_path` to `new_path` after the

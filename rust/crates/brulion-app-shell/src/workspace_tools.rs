@@ -52,6 +52,7 @@ use crate::protocol::{
     ReplacePageRef, ReplacePreviewParams, ReplacePreviewResult, ReplaceSample, ReplaceUndoResult,
     RpcError, UiLanguage,
 };
+use crate::study::own_habit_days_of;
 use crate::unwritten::{on_disk, read_utf8_for_edit};
 use crate::vault_ops::{ViewContext, format_updated_at, sync_vault_events};
 
@@ -1018,6 +1019,18 @@ pub fn resolve_conflict(
 
     let remaining = count_conflict_copies(vault);
     sync_vault_events(vault, index);
+    if resolved {
+        // Keep note-only habit ticks carried by a discarded conflict copy in `.brulion/habits.json`.
+        // Running after `sync_vault_events` lets `Remote`/`Both`/`Merged` keep ticks that landed in
+        // the resolved original journal-owned, while ticks omitted from the original become file-owned.
+        let fs = vault.fs();
+        own_habit_days_of(
+            fs.as_ref(),
+            vault,
+            index,
+            std::slice::from_ref(&desc.conflict_path),
+        );
+    }
     index.flush_search();
 
     sessions.remove(&desc.conflict_path);
