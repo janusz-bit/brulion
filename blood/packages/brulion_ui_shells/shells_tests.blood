@@ -126,7 +126,7 @@ test "hybrid TCB routing directs all 12 encryption.*/lock.* RPCs strictly to aud
             }
         }
         assert rust_count == 12u64
-        assert blood_count == 219u64
+        assert blood_count == 222u64
         assert route_shell_rpc(m, "brulion.nonexistent") == .UnknownMethod
     }
 }
