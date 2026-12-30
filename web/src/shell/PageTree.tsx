@@ -668,8 +668,13 @@ export function PageTree() {
           useAppStore.setState({ settings: next });
           applyTreeWidthCss(clampSidebarWidth(next.sidebarWidth));
         })
-        .catch(() => {
-          // Keep optimistic width in DOM for this session if transport rejects.
+        .catch((err) => {
+          // Keep optimistic width in DOM for this session and record why persistence failed.
+          void diagLogEvent(
+            'settings',
+            'warning',
+            `settings.set sidebarWidth failed: ${normalizeRpcError(err).message}`,
+          );
         });
     },
     [applyTreeWidthCss, client, lockLocked],
