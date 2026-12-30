@@ -585,7 +585,18 @@ pub fn run() {
                         tray::schedule_refresh_tray(&theme_sync_handle, None);
                     }
                     rpc::ShellEvent::SettingsChanged { settings } => {
-                        tray::schedule_refresh_tray(&theme_sync_handle, Some(settings.language));
+                        #[cfg(any(desktop, test))]
+                        let changed = theme_sync_handle
+                            .try_state::<tray::TrayState>()
+                            .is_none_or(|s| s.language() != settings.language);
+                        #[cfg(not(any(desktop, test)))]
+                        let changed = false;
+                        if changed {
+                            tray::schedule_refresh_tray(
+                                &theme_sync_handle,
+                                Some(settings.language),
+                            );
+                        }
                     }
                     _ => {}
                 }

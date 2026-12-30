@@ -917,6 +917,8 @@ pub struct TraySpec {
 pub struct TrayState {
     #[cfg_attr(mobile, allow(dead_code))]
     inner: Mutex<TrayStateInner>,
+    #[cfg_attr(mobile, allow(dead_code))]
+    refresh_pending: AtomicBool,
 }
 
 #[derive(Debug, Default)]
@@ -1167,19 +1169,32 @@ pub fn refresh_tray<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// Schedules a tray rebuild on the main thread so `ShellEvent` listeners never lock `AppBackend`
-/// synchronously while an emitter may still hold its mutex.
+/// synchronously while an emitter may still hold its mutex. Rapid event bursts coalesce into a
+/// single pending rebuild.
 pub fn schedule_refresh_tray<R: Runtime>(app: &AppHandle<R>, language: Option<UiLanguage>) {
     #[cfg(desktop)]
     {
-        if let Some(lang) = language
-            && let Some(tray_state) = app.try_state::<TrayState>()
-        {
-            tray_state.set_language(lang);
+        if let Some(tray_state) = app.try_state::<TrayState>() {
+            if let Some(lang) = language {
+                tray_state.set_language(lang);
+            }
+            if tray_state.refresh_pending.swap(true, Ordering::AcqRel) {
+                return;
+            }
         }
         let handle = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            refresh_tray(&handle);
-        });
+        if app
+            .run_on_main_thread(move || {
+                if let Some(tray_state) = handle.try_state::<TrayState>() {
+                    tray_state.refresh_pending.store(false, Ordering::Release);
+                }
+                refresh_tray(&handle);
+            })
+            .is_err()
+            && let Some(tray_state) = app.try_state::<TrayState>()
+        {
+            tray_state.refresh_pending.store(false, Ordering::Release);
+        }
     }
     #[cfg(not(desktop))]
     let _ = (app, language);
@@ -1188,10 +1203,13 @@ pub fn schedule_refresh_tray<R: Runtime>(app: &AppHandle<R>, language: Option<Ui
 /// Rebuilds the system tray menu in the requested UI language with live lock/vault/recent state.
 #[cfg(desktop)]
 pub fn update_tray_locale<R: Runtime>(app: &AppHandle<R>, language: UiLanguage) {
-    let spec = build_tray_spec_for_app(app, language);
+    if let Some(tray_state) = app.try_state::<TrayState>() {
+        tray_state.set_language(language);
+    }
     let Some(tray) = app.tray_by_id("brulion") else {
         return;
     };
+    let spec = build_tray_spec_for_app(app, language);
     if let Ok(menu) = build_tray_menu(app, &spec) {
         let _ = tray.set_menu(Some(menu));
     }
