@@ -360,6 +360,7 @@ fn manifest_and_viewtree() {
         cmd_names,
         vec![
             "count",
+            "due",
             "grade",
             "list",
             "notes",
@@ -369,6 +370,7 @@ fn manifest_and_viewtree() {
             "schedule-note",
             "show",
             "stats",
+            "undo",
         ]
     );
     assert!(cmds.iter().all(|x| !x.palette));
@@ -2026,4 +2028,364 @@ fn the_recall_forks_tracked_files_given_as_an_option_schedule_and_update_a_card(
         a
     });
     assert!(t(&r, "trackedFiles").is_empty());
+}
+
+#[test]
+fn wave_a_due_returns_decks_previews_images_uncapped_and_tracked_overlay() {
+    let c = open(&[
+        (
+            "Nauka/Słówka.md",
+            "#fiszki/polski\n\nżółć::diacritics\nłąka::meadow\nćma::moth\n",
+        ),
+        (
+            "Obrazy/Atlas.md",
+            "---\ntags: [fiszki]\n---\n![[Płuca — przekrój.png]]\n```\n![[W_kodzie.png]]\n```\n<!--\n![[W_komentarzu.png]]\n-->\n",
+        ),
+        (
+            "Fiszki/Powtórki 2026-11.md",
+            "Powtórki fiszek: 2026-11.\n\n- 2026-11-20 09:00 dobrze · nowa · pierwsza <!--a1-->\n- 2026-11-20 09:15 łatwe · powtórka · druga <!--a2-->\n",
+        ),
+    ]);
+
+    // Capped default (newPerDay=2, 1 new already logged today -> 1 new card returned).
+    let capped = c.command(
+        "due",
+        &params([("newPerDay", Variant::Int(2)), ("language", vtext("en"))]),
+    );
+    assert!(t(&capped, "error").is_empty(), "{capped:?}");
+    assert!(!capped.get("uncapped").to_bool());
+    assert_eq!(capped.get("reviewedToday").to_i64(), 2);
+    assert_eq!(capped.get("dueCount").to_i64(), 1);
+    assert_eq!(capped.get("cards").to_list().len(), 1);
+
+    // Uncapped returns all 3 new cards with intervalPreviews in requested language.
+    let uncapped_en = c.command(
+        "due",
+        &params([
+            ("newPerDay", Variant::Int(2)),
+            ("uncapped", Variant::Bool(true)),
+            ("language", vtext("en")),
+        ]),
+    );
+    assert!(uncapped_en.get("uncapped").to_bool());
+    assert_eq!(uncapped_en.get("dueCount").to_i64(), 3);
+    let cards_en = uncapped_en.get("cards").to_list();
+    assert_eq!(cards_en.len(), 3);
+    let zolc = cards_en
+        .iter()
+        .find(|x| t(x, "question") == "żółć")
+        .expect("Polish card present");
+    let p_days = zolc.get("intervalPreviews").to_list();
+    let p_mins = zolc.get("intervalPreviewsMinutes").to_list();
+    let p_text_en = zolc.get("intervalPreviewsText").to_list();
+    assert_eq!(p_days.len(), 4);
+    assert_eq!(p_mins.len(), 4);
+    assert_eq!(p_text_en.len(), 4);
+    assert_eq!(p_days[0].to_i64(), 0);
+    assert!(p_mins[0].to_i64() >= 1);
+    assert!(p_days[3].to_i64() >= 1);
+    assert!(p_text_en[3].to_qstring().contains("day"), "{p_text_en:?}");
+
+    // Language switch on intervalPreviewsText (pl / de).
+    let due_pl = c.command(
+        "due",
+        &params([("allNew", Variant::Bool(true)), ("language", vtext("pl"))]),
+    );
+    let p_text_pl = at(&due_pl.get("cards").to_list(), 0)
+        .get("intervalPreviewsText")
+        .to_list();
+    assert!(
+        p_text_pl[3].to_qstring().contains("dn") || p_text_pl[3].to_qstring().contains("dzień"),
+        "{p_text_pl:?}"
+    );
+    let due_de = c.command(
+        "due",
+        &params([("allNew", Variant::Bool(true)), ("language", vtext("de"))]),
+    );
+    let p_text_de = at(&due_de.get("cards").to_list(), 0)
+        .get("intervalPreviewsText")
+        .to_list();
+    assert!(p_text_de[3].to_qstring().contains("Tg."), "{p_text_de:?}");
+
+    // Hierarchical decks.
+    let decks = uncapped_en.get("decks").to_list();
+    assert!(
+        decks
+            .iter()
+            .any(|d| t(d, "deck") == "tag:fiszki" && d.get("depth").to_i64() == 0),
+        "{decks:?}"
+    );
+    assert!(
+        decks.iter().any(|d| t(d, "deck") == "tag:fiszki/polski"
+            && d.get("depth").to_i64() == 1
+            && d.get("new").to_i64() == 3),
+        "{decks:?}"
+    );
+
+    // occlusionImages collects unmasked deck-note picture and skips fenced/commented images.
+    let imgs = uncapped_en.get("occlusionImages").to_list();
+    assert_eq!(imgs.len(), 1, "{imgs:?}");
+    let img0 = &imgs[0];
+    assert_eq!(t(img0, "image"), "Płuca — przekrój.png");
+    assert_eq!(img0.get("imageLine").to_i64(), 3);
+    assert!(img0.get("masks").to_list().is_empty());
+
+    // trackedFiles overlay promotes matching card to review state inside `due`.
+    let tracked_json = r##"{
+      "items": [
+        {"nextReview": 1700000000000, "ID": 9, "fileIndex": 0, "itemType": "card", "deckName": "fiszki", "timesReviewed": 3, "timesCorrect": 3, "errorStreak": 0,
+         "data": {"dueAt": "2026-11-19T08:00:00.000Z", "stability": 12.0, "difficulty": 5.0, "state": 2, "scheduledDays": 12, "learningStep": 0, "reps": 3, "lapses": 0, "lastReviewAt": "2026-11-07T08:00:00.000Z"}}
+      ],
+      "trackedFiles": [{"path": "Nauka/Słówka.md", "items": {}, "tags": ["#fiszki/polski"], "cardItems": [{"lineNo": 2, "cardTextHash": "000000", "itemIds": [9]}]}],
+      "mtime": 0
+    }"##;
+    let due_tracked = c.command("due", &params([("trackedFiles", vtext(tracked_json))]));
+    let zolc_tracked = due_tracked
+        .get("cards")
+        .to_list()
+        .into_iter()
+        .find(|x| t(x, "question") == "żółć")
+        .expect("tracked card present");
+    assert_eq!(t(&zolc_tracked.get("memory"), "state"), "review");
+}
+
+#[test]
+fn wave_a_grade_and_undo_round_trip_restores_notes_logs_logseq_and_tracked_files() {
+    // 1. LF + CRLF Polish note with sibling reversed card + existing monthly log page.
+    let lf_note = "#fiszki\n\nżółw:::turtle\nćma::moth\n";
+    let crlf_note = "#fiszki\r\n\r\nłąka::meadow\r\n";
+    let log_page =
+        "Powtórki fiszek: 2026-11.\n\n- 2026-11-19 08:00 dobrze · nowa · stara <!--00000000-->\n";
+    let c = open(&[
+        ("LF.md", lf_note),
+        ("CRLF.md", crlf_note),
+        ("Fiszki/Powtórki 2026-11.md", log_page),
+    ]);
+
+    // Grade one sibling of `żółw:::turtle` (LF).
+    let zolw = c
+        .all_cards()
+        .into_iter()
+        .find(|x| t(x, "question") == "żółw" && x.get("sibling").to_i64() == 1)
+        .unwrap();
+    let g1 = c.command(
+        "grade",
+        &params([
+            ("id", zolw.get("id")),
+            ("grade", vtext("easy")),
+            ("allNew", Variant::Bool(true)),
+        ]),
+    );
+    assert!(t(&g1, "error").is_empty(), "{g1:?}");
+    assert!(g1.get("nextIntervalDays").to_i64() >= 1);
+    // 4 cards total (żółw:::turtle = 2 siblings, ćma::moth, łąka::meadow); 1 graded -> 3 left.
+    assert_eq!(g1.get("remaining").to_i64(), 3);
+    assert_ne!(c.on_disk("LF.md"), lf_note);
+    assert_ne!(c.on_disk("Fiszki/Powtórki 2026-11.md"), log_page);
+    let u1 = c.command("undo", &params([("steps", g1.get("steps"))]));
+    assert!(u1.get("undone").to_bool(), "{u1:?}");
+    assert_eq!(c.on_disk("LF.md"), lf_note);
+    assert_eq!(c.on_disk("Fiszki/Powtórki 2026-11.md"), log_page);
+
+    // Grade CRLF note and undo back byte-for-byte.
+    let laka = c.card_where("łąka");
+    let g2 = c.command(
+        "grade",
+        &params([("id", laka.get("id")), ("grade", vtext("good"))]),
+    );
+    assert!(t(&g2, "error").is_empty(), "{g2:?}");
+    assert_eq!(g2.get("nextIntervalDays").to_i64(), 0);
+    assert!(g2.get("nextIntervalMinutes").to_i64() >= 1);
+    assert_ne!(c.on_disk("CRLF.md"), crlf_note);
+    let u2 = c.command("undo", &params([("steps", g2.get("steps"))]));
+    assert!(u2.get("undone").to_bool(), "{u2:?}");
+    assert_eq!(c.on_disk("CRLF.md"), crlf_note);
+    assert_eq!(c.on_disk("Fiszki/Powtórki 2026-11.md"), log_page);
+
+    // 2. Logseq #card block round-trip.
+    let logseq_note = "- Pytanie o gżegżółkę #card\n  - Odpowiedź z ąę\n";
+    let c_ls = open(&[
+        ("Logseq.md", logseq_note),
+        ("Fiszki/Powtórki 2026-11.md", log_page),
+    ]);
+    let ls_card = c_ls
+        .all_cards()
+        .into_iter()
+        .find(|x| t(x, "kind") == "logseq")
+        .expect("logseq card");
+    let g_ls = c_ls.command(
+        "grade",
+        &params([("id", ls_card.get("id")), ("grade", vtext("good"))]),
+    );
+    assert!(t(&g_ls, "error").is_empty(), "{g_ls:?}");
+    assert!(c_ls.on_disk("Logseq.md").contains("card-repeats::"));
+    let u_ls = c_ls.command("undo", &params([("steps", g_ls.get("steps"))]));
+    assert!(u_ls.get("undone").to_bool(), "{u_ls:?}");
+    assert!(
+        !c_ls.on_disk("Logseq.md").contains("card-repeats:: 1"),
+        "{}",
+        c_ls.on_disk("Logseq.md")
+    );
+    assert_eq!(c_ls.on_disk("Fiszki/Powtórki 2026-11.md"), log_page);
+
+    // 3. trackedFiles round-trip via grade -> undo.
+    let c_tr = open(&[
+        (
+            "Hiszpański — słówka.md",
+            "#fiszki\n\nel perro::pies\nel gato::kot\n",
+        ),
+        ("Fiszki/Powtórki 2026-11.md", log_page),
+    ]);
+    let perro = c_tr
+        .cards(&params([("trackedFiles", vtext(TRACKED))]))
+        .into_iter()
+        .find(|x| t(x, "question") == "el perro")
+        .unwrap();
+    let g_tr = c_tr.command(
+        "grade",
+        &params([
+            ("id", perro.get("id")),
+            ("grade", vtext("good")),
+            ("trackedFiles", vtext(TRACKED)),
+        ]),
+    );
+    assert!(!t(&g_tr, "trackedFiles").is_empty());
+    let u_tr = c_tr.command("undo", &params([("steps", g_tr.get("steps"))]));
+    assert!(u_tr.get("undone").to_bool(), "{u_tr:?}");
+    assert_eq!(t(&u_tr, "trackedFiles"), TRACKED);
+    assert_eq!(
+        c_tr.on_disk("Hiszpański — słówka.md"),
+        "#fiszki\n\nel perro::pies\nel gato::kot\n"
+    );
+
+    // 4. Reject malformed, traversal, and .mdenc undo payloads without modifying files.
+    for bad in [
+        vtext("not-an-array"),
+        Variant::List(vec![Variant::Map(params([
+            ("kind", vtext("write")),
+            ("ref", vtext("../escape.md")),
+            ("text", vtext("x")),
+        ]))]),
+        Variant::List(vec![Variant::Map(params([
+            ("kind", vtext("write")),
+            ("ref", vtext("tajne.mdenc")),
+            ("text", vtext("x")),
+        ]))]),
+    ] {
+        let res = c.command("undo", &params([("steps", bad)]));
+        assert!(!res.get("undone").to_bool(), "{res:?}");
+        assert_eq!(t(&res, "error"), "bad_argument", "{res:?}");
+    }
+    assert_eq!(c.on_disk("LF.md"), lf_note);
+    assert_eq!(c.on_disk("CRLF.md"), crlf_note);
+}
+
+#[test]
+fn wave_a_stats_includes_4_grade_daily_reviews_streak_and_retention_30d_pct() {
+    let c = open(&[
+        ("Deck.md", "#fiszki\n\nżółw::turtle\n"),
+        (
+            "Fiszki/Powtórki 2026-11.md",
+            "Powtórki fiszek: 2026-11.\n\n\
+             - 2026-11-18 10:00 dobrze · nowa · a <!--1-->\n\
+             - 2026-11-19 10:00 trudne · powtórka · b <!--2-->\n\
+             - 2026-11-19 10:05 łatwe · powtórka · c <!--3-->\n\
+             - 2026-11-20 08:00 znowu · powtórka · d <!--4-->\n\
+             - 2026-11-20 08:05 trudne · nauka · e <!--5-->\n\
+             - 2026-11-20 08:10 dobrze · powtórka · f <!--6-->\n\
+             - 2026-11-20 08:15 łatwe · nowa · g <!--7-->\n",
+        ),
+    ]);
+    let s = c.cmd("stats");
+    assert_eq!(s.get("perDay").to_list().len(), 30);
+    assert_eq!(s.get("forecast").to_list().len(), 30);
+    assert_eq!(s.get("reviewedToday").to_i64(), 4);
+    assert_eq!(s.get("totalReviews30d").to_i64(), 7);
+    assert_eq!(s.get("reviews").to_i64(), 7);
+    assert_eq!(s.get("streakDays").to_i64(), 3);
+    // Passed = 6 / 7 -> 85.7%
+    check_close(
+        s.get("retention30dPct").to_f64(),
+        85.7,
+        1e-6,
+        "retention30dPct",
+    );
+    // state==2 reviews: 4 total (b, c, d, f), 3 recalled -> 0.75
+    check_close(s.get("retention").to_f64(), 0.75, 1e-6, "retention");
+
+    let daily = s.get("dailyReviews").to_list();
+    assert_eq!(daily.len(), 14);
+    let today = &daily[13];
+    assert_eq!(t(today, "date"), "2026-11-20");
+    assert_eq!(today.get("again").to_i64(), 1);
+    assert_eq!(today.get("hard").to_i64(), 1);
+    assert_eq!(today.get("good").to_i64(), 1);
+    assert_eq!(today.get("easy").to_i64(), 1);
+    let yesterday = &daily[12];
+    assert_eq!(t(yesterday, "date"), "2026-11-19");
+    assert_eq!(yesterday.get("again").to_i64(), 0);
+    assert_eq!(yesterday.get("hard").to_i64(), 1);
+    assert_eq!(yesterday.get("good").to_i64(), 0);
+    assert_eq!(yesterday.get("easy").to_i64(), 1);
+}
+
+#[test]
+fn wave_a_occlusion_supports_0based_image_line_and_rejects_conflicts() {
+    let note = "\u{feff}#fiszki\r\n\r\nSerce\r\n![[Serce.png]]\r\n";
+    let c = open(&[("Anatomia.md", note)]);
+
+    let masks = Variant::List(vec![Variant::Map(params([
+        ("group", Variant::Int(1)),
+        ("x", Variant::Int(1250)),
+        ("y", Variant::Int(2500)),
+        ("width", Variant::Int(3000)),
+        ("height", Variant::Int(1500)),
+        ("label", vtext("Żółć")),
+        ("hint", vtext("wątroba")),
+    ]))]);
+
+    // Save using 0-based `imageLine: 3`.
+    let r = c.command(
+        "occlusion",
+        &params([
+            ("page", vtext("Anatomia")),
+            ("image", vtext("Serce.png")),
+            ("imageLine", Variant::Int(3)),
+            ("masks", masks.clone()),
+        ]),
+    );
+    assert!(t(&r, "error").is_empty(), "{r:?}");
+    assert!(r.get("changed").to_bool());
+    assert_eq!(r.get("imageLine").to_i64(), 3);
+    assert_eq!(r.get("line").to_i64(), 4);
+    let expected = "\u{feff}#fiszki\r\n\r\nSerce\r\n![[Serce.png]]\r\n%%occlusion 1 12.5 25 30 15;;Żółć;;wątroba%%\r\n";
+    assert_eq!(c.on_disk("Anatomia.md"), expected);
+
+    // Agreeing pair (`line: 4`, `imageLine: 3`) succeeds with `changed: false`.
+    let r_same = c.command(
+        "occlusion",
+        &params([
+            ("page", vtext("Anatomia")),
+            ("image", vtext("Serce.png")),
+            ("line", Variant::Int(4)),
+            ("imageLine", Variant::Int(3)),
+            ("masks", masks.clone()),
+        ]),
+    );
+    assert!(t(&r_same, "error").is_empty(), "{r_same:?}");
+    assert!(!r_same.get("changed").to_bool());
+
+    // Conflicting pair (`line: 4`, `imageLine: 4`) is rejected explicitly.
+    let r_conflict = c.command(
+        "occlusion",
+        &params([
+            ("page", vtext("Anatomia")),
+            ("image", vtext("Serce.png")),
+            ("line", Variant::Int(4)),
+            ("imageLine", Variant::Int(4)),
+            ("masks", masks),
+        ]),
+    );
+    assert_eq!(t(&r_conflict, "error"), "bad_argument", "{r_conflict:?}");
+    assert_eq!(c.on_disk("Anatomia.md"), expected);
 }
