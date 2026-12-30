@@ -1884,7 +1884,7 @@ the keyboard; use it before typing. A click beside an item, or on a part of it, 
   its socket. The profile is a temporary folder the app is pointed at through its environment
   (`HOME`, `XDG_*`; `BRULION_APP_INSTANCE` names the socket).
 - **Windows** — general remote control is served by `WindowsPipeControl`
-  (`src-tauri/src/ipc_server.rs`) on the Windows named pipe `\\.\pipe\brulion-<hash>-control`
+  (`src-tauri/src/ipc_server/windows_pipe.rs`) on the Windows named pipe `\\.\pipe\brulion-<hash>-control`
   whenever remote control is enabled (`Settings` or `--remote-control`), using
   `first_pipe_instance(true)`, `reject_remote_clients(true)`, and `PipeMode::Byte` over safe Tokio
   (zero `unsafe`); `tests/desktop/cli.test.mjs` drives `brulion-cli app …` directly over that pipe.
