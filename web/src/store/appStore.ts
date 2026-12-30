@@ -2539,6 +2539,8 @@ function showsTarget(state: AppState, target: NavigateTarget): boolean {
 }
 
 const navGuard = createLatestWins();
+/** A split-pane open asked for later (or a close/swap/vault switch) supersedes earlier reads. */
+const splitPaneGuard = createLatestWins();
 /** A drawing asked for later replaces one whose `drawing.read` has not answered yet. */
 const drawingOpenGuard = createLatestWins();
 const calendarLoadGuard = createLatestWins();
@@ -3937,6 +3939,19 @@ function lockedEncryption(
   };
 }
 
+/** Clears any half-typed Vim Ex/search command line or pending Normal operator from the store. */
+function clearVimCommandPatch(state: AppState): Partial<AppState> {
+  if (state.vimCommandBuffer.length === 0) return {};
+  return {
+    vimCommandBuffer: '',
+    ...(state.vimStatusText === state.vimCommandBuffer
+      ? { vimMode: 'normal', vimStatusText: 'NORMAL' }
+      : state.vimStatusText === `NORMAL (${state.vimCommandBuffer})`
+        ? { vimStatusText: 'NORMAL' }
+        : {}),
+  };
+}
+
 /**
  * What locking encrypted notes takes out of the store, so no decrypted text stays on screen or in
  * memory: for every page `locks` names, the active page and everything derived from it (outline,
@@ -3959,9 +3974,11 @@ function scrubLockedNotes(
   const ofLocked = (pageId: string | undefined) =>
     pageId !== undefined &&
     ((activeLocked && active?.id === pageId) || (splitLocked && split?.id === pageId));
+  const hasEncryptedText = activeLocked || splitLocked || showsEncryptedText(state);
   return {
     encryptionLockRevision: state.encryptionLockRevision + 1,
     vimMessage: null,
+    ...(hasEncryptedText ? clearVimCommandPatch(state) : {}),
     // (These wait here only until the comments panel or a chat takes them, so whose text it is is
     // not kept. One that a chat took is the chat's.)
     ...(showsEncryptedText(state)
@@ -4211,10 +4228,13 @@ function lockedSince(pageId: string, asked: number): boolean {
  * while the answer was on its way, unless the user opened it again since.
  */
 function withoutLockedText(state: AppState, read: PageDetail, asked: number): PageDetail {
+  if (!isOpenEncryptedPage(read)) return read;
   const isOpenAgain = [state.activePage, state.splitPage].some(
     (shown) => shown?.id === read.id && isOpenEncryptedPage(shown),
   );
-  const isStale = isOpenEncryptedPage(read) && !isOpenAgain && lockedSince(read.id, asked);
+  const lockedByApp = state.lockStatus.locked;
+  const lockedByKeyring = asked <= lockOrder.keys && state.lockStatus.keyringCount === 0;
+  const isStale = lockedByApp || (!isOpenAgain && (lockedSince(read.id, asked) || lockedByKeyring));
   return isStale ? blankLockedPage(read) : read;
 }
 
@@ -4223,8 +4243,19 @@ function passagesAsShown(
   encryption: EncryptionStatusResult | null,
   pageId: string,
   asked: number,
+  state?: AppState,
 ): EncryptionStatusResult | null {
-  const isStale = encryption !== null && lockedSince(pageId, asked) && asked >= lockOrder.opened;
+  if (encryption === null) return null;
+  const lockedByApp = state?.lockStatus.locked === true;
+  const lockedByKeyring =
+    state !== undefined &&
+    asked <= lockOrder.keys &&
+    state.lockStatus.keyringCount === 0 &&
+    asked >= lockOrder.opened;
+  const isStale =
+    lockedByApp ||
+    lockedByKeyring ||
+    (lockedSince(pageId, asked) && asked >= lockOrder.opened);
   return isStale ? lockedEncryption(encryption, 0) : encryption;
 }
 
@@ -4293,6 +4324,7 @@ function shownLockStatus(state: AppState, asked: number, answer: LockStatus): Pa
           ...boardPatch,
           ...(nextToasts !== undefined ? { toasts: nextToasts } : {}),
           ...clearExtensionTimersPatch(state),
+          ...clearVimCommandPatch(state),
           appLockModalOpen: false,
         }
       : {}),
@@ -6448,6 +6480,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       calendarPickGuard.invalidate();
       tasksLoadGuard.invalidate();
       searchGuard.invalidate();
+      splitPaneGuard.invalidate();
       attachmentsLoadGuard.invalidate();
       aiConfigLoadGuard.invalidate();
       macrosGuard.invalidate();
@@ -6997,20 +7030,33 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (!navTicket.isCurrent()) {
           return;
         }
-        const page = withoutLockedText(get(), read, lockAsked);
-        const status = passagesAsShown(encStatus, target.pageId, lockAsked);
-        tabTitle = page.title;
-        set({
-          activePage: page,
-          activePageBacklinks: backlinks,
-          activePageOutline: outline.items,
-          activePageRichBlocks: richBlocks,
-          activePageStats: statsRes?.page ?? null,
-          vaultStats: statsRes?.vault ?? get().vaultStats,
-          activePageEncryption: status,
-          lockStatus: answeredLock(get(), lockAsked, encStatus),
-          activePageComments: commentsRes,
-          ...(page === read ? {} : NOTHING_OF_A_PAGE),
+        set((state) => {
+          const lockStatus = answeredLock(state, lockAsked, encStatus);
+          const nextState = { ...state, lockStatus };
+          const status = passagesAsShown(encStatus, target.pageId!, lockAsked, nextState);
+          let page = withoutLockedText(nextState, read, lockAsked);
+          if (
+            status !== null &&
+            status.isEncryptedNote &&
+            !status.isUnlocked &&
+            lockAsked >= lockOrder.opened &&
+            isOpenEncryptedPage(page)
+          ) {
+            page = blankLockedPage(page);
+          }
+          tabTitle = page.title;
+          const shown = page === read;
+          return {
+            activePage: page,
+            activePageBacklinks: shown ? backlinks : NOTHING_OF_A_PAGE.activePageBacklinks,
+            activePageOutline: shown ? outline.items : NOTHING_OF_A_PAGE.activePageOutline,
+            activePageRichBlocks: shown ? richBlocks : NOTHING_OF_A_PAGE.activePageRichBlocks,
+            activePageStats: shown ? (statsRes?.page ?? null) : NOTHING_OF_A_PAGE.activePageStats,
+            vaultStats: statsRes?.vault ?? state.vaultStats,
+            activePageEncryption: status,
+            lockStatus,
+            activePageComments: shown ? commentsRes : NOTHING_OF_A_PAGE.activePageComments,
+          };
         });
       } catch (err) {
         if (!navTicket.isCurrent()) {
@@ -12129,7 +12175,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   // Wave 9: Split View, Natural Dates, Vim Mode, Comments, Custom Themes & Interactive SVG Drawings
   openInSplitPane: async (pageId) => {
-    const { client, attachments } = get();
+    const { client, attachments, vaultPath: expectedVaultPath } = get();
     if (!client) return;
     if (
       DRAWING_FILE_RE.test(stripPageTargetFragment(pageId)) ||
@@ -12138,12 +12184,21 @@ export const useAppStore = create<AppState>((set, get) => ({
       await get().openPage(pageId);
       return;
     }
+    const ticket = splitPaneGuard.begin();
     try {
       const asked = askLock();
       const page = await client.call('page.read', { pageId });
+      if (!ticket.isCurrent() || get().vaultPath !== expectedVaultPath) return;
       const leave = page.id === get().splitPageId || leaveSources(isInSplitPane);
       if (leave !== true && !(await leave)) return;
-      set((state) => ({ splitPageId: page.id, splitPage: withoutLockedText(state, page, asked) }));
+      if (!ticket.isCurrent() || get().vaultPath !== expectedVaultPath) return;
+      set((state) => {
+        if (!ticket.isCurrent() || state.vaultPath !== expectedVaultPath) return state;
+        return {
+          splitPageId: page.id,
+          splitPage: withoutLockedText(state, page, asked),
+        };
+      });
     } catch {
       // Ignore if page no longer exists.
     }
@@ -12151,6 +12206,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   closeSplitPane: async () => {
     const leave = leaveSources(isInSplitPane);
     if (leave !== true && !(await leave)) return false;
+    splitPaneGuard.invalidate();
     set({ splitPageId: null, splitPage: null });
     return true;
   },
@@ -12170,6 +12226,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const oldMainPage = activePage;
     const oldMainId = activePage.id;
     const oldSplitId = splitPageId;
+    splitPaneGuard.invalidate();
     set({ splitPageId: oldMainId, splitPage: oldMainPage });
     await get().openPage(oldSplitId);
   },
@@ -12225,26 +12282,29 @@ export const useAppStore = create<AppState>((set, get) => ({
       const asked = askLock();
       const read = await client.call('page.read', { pageId: resolvedPageId });
       if (get().vaultPath !== expectedVaultPath) return;
-      const page = withoutLockedText(get(), read, asked);
-      const loadedCard: StackedSidebarPage = {
-        id: page.id,
-        title: page.title,
-        content: page.content,
-        tags: page.tags ?? [],
-        collapsed: false,
-        loading: false,
-        ...(page.encrypted ? { encrypted: true } : {}),
-      };
-      set((state) => ({
-        inspectorOpen: true,
-        inspectorTab: 'stack' as InspectorTab,
-        stackedPages: [
-          loadedCard,
-          ...state.stackedPages.filter(
-            (card) => card.id !== page.id && card.id !== resolvedPageId,
-          ),
-        ].slice(0, 8),
-      }));
+      set((state) => {
+        if (state.vaultPath !== expectedVaultPath) return state;
+        const page = withoutLockedText(state, read, asked);
+        const loadedCard: StackedSidebarPage = {
+          id: page.id,
+          title: page.title,
+          content: page.content,
+          tags: page.tags ?? [],
+          collapsed: false,
+          loading: false,
+          ...(page.encrypted ? { encrypted: true } : {}),
+        };
+        return {
+          inspectorOpen: true,
+          inspectorTab: 'stack' as InspectorTab,
+          stackedPages: [
+            loadedCard,
+            ...state.stackedPages.filter(
+              (card) => card.id !== page.id && card.id !== resolvedPageId,
+            ),
+          ].slice(0, 8),
+        };
+      });
     } catch {
       if (get().vaultPath !== expectedVaultPath) return;
       set((state) => ({

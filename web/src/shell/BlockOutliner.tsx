@@ -129,6 +129,7 @@ import {
 import {
   asNoteReads,
   classifySplitKey,
+  extractSplitChangeOps,
   mergedOver,
   placeInReading,
   splitKeyOf,
@@ -2701,6 +2702,23 @@ export function BlockOutliner({
       if (now.text !== sent || inNote === made) return { blockId: here, ...spot, base: made };
       return { blockId: here, ...asNoteReads(made, spot, inNote), base: inNote };
     };
+    /** Lands a step whose note locked, also reporting any uncommitted composition left in the field. */
+    const lockedStep = () => {
+      const field = focusedBlockField();
+      const heldValue =
+        !step.isAway() && field?.getAttribute('data-block-input') === blockId ? field.value : null;
+      const composed =
+        heldValue !== null && heldValue !== begun.text && heldValue !== step.now().text
+          ? extractSplitChangeOps(begun.text, heldValue)
+              .filter((op) => op.type === 'insert')
+              .map((op) => op.text)
+              .join('') || heldValue
+          : '';
+      step.land('gone');
+      if (composed) {
+        sayTextNotSaved(new Error('the note is locked'), composed);
+      }
+    };
     /** Saves the text the step began with: what the block reads, `null` when the step ends here. */
     const save = async (): Promise<string | null> => {
       if (step.isReleased) return text;
@@ -2716,7 +2734,7 @@ export function BlockOutliner({
       const kept = saving ? await saving : { kind: 'saved' as const, reads: text };
       step.saved = text;
       if (kept.kind === 'locked') {
-        step.land('gone');
+        lockedStep();
         return null;
       }
       if (kept.kind === 'saved') return kept.reads;
@@ -2735,7 +2753,7 @@ export function BlockOutliner({
         // (As the answer comes in, and again when the command is done.)
         if (isAnswered) return undefined;
         isAnswered = true;
-        if (res?.locked) return step.land('gone');
+        if (res?.locked) return lockedStep();
         if (!res) return step.land('stays');
         const next = after(res.changes ?? [], before, res.focus);
         if (step.isAway() && typeof next === 'object') noteJoined(texts, before, here, next.blockId);
