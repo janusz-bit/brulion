@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Settings,
   Sparkles,
+  Undo2,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Chip, EmptyState, Kbd, SegmentedControl } from '@/components';
@@ -159,6 +160,8 @@ export function FlashcardsView() {
   const shortcutsOpen = useAppStore((s) => s.shortcutsOpen);
   const conflictModalOpen = useAppStore((s) => s.conflictModalOpen);
   const reviewFlashcard = useAppStore((s) => s.reviewFlashcard);
+  const undoLastFlashcardReview = useAppStore((s) => s.undoLastFlashcardReview);
+  const flashcardsUndoCount = useAppStore((s) => s.flashcardsUndoSteps.length);
   const loadFlashcardsStats = useAppStore((s) => s.loadFlashcardsStats);
   const loadFlashcardsSettings = useAppStore((s) => s.loadFlashcardsSettings);
   const saveFlashcardsSettings = useAppStore((s) => s.saveFlashcardsSettings);
@@ -396,6 +399,28 @@ export function FlashcardsView() {
     [activeCard, submittingCardId, reviewFlashcard, pushToast],
   );
 
+  const [undoing, setUndoing] = useState(false);
+  const handleUndo = useCallback(async () => {
+    if (undoing || flashcardsUndoCount === 0) return;
+    setUndoing(true);
+    try {
+      const undone = await undoLastFlashcardReview();
+      if (undone) {
+        setFlippedCardId(null);
+        setSubmittedTyped(null);
+        setTypedAnswer('');
+      }
+    } catch (err) {
+      pushToast({
+        id: `flashcard-undo-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    } finally {
+      setUndoing(false);
+    }
+  }, [undoing, flashcardsUndoCount, undoLastFlashcardReview, pushToast]);
+
   const toggleTypeAnswer = useCallback(() => {
     void saveFlashcardsSettings({ typeAnswer: !typeAnswerEnabled }).catch((err) => {
       pushToast({
@@ -597,6 +622,21 @@ export function FlashcardsView() {
               { value: 'pictures', label: t('flashcardsTabPictures') },
             ]}
           />
+          {flashcardsUndoCount > 0 ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="flashcards-undo-btn"
+              aria-label={t('commonUndo')}
+              title={t('commonUndo')}
+              disabled={undoing}
+              icon={<Undo2 size={14} />}
+              onClick={() => void handleUndo()}
+            >
+              {!isPhone ? t('commonUndo') : null}
+            </Button>
+          ) : null}
           <Button
             type="button"
             variant="ghost"

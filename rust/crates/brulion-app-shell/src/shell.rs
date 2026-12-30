@@ -125,19 +125,20 @@ use crate::protocol::{
     ExtensionSaveSourceParams, ExtensionsListResult, ExtensionsRunCommandParams,
     ExtensionsRunCommandResult, ExtensionsToggleParams, ExtensionsToggleResult,
     FlashcardReviewParams, FlashcardsFitParams, FlashcardsSaveOcclusionParams,
-    FlashcardsSaveOcclusionResult, FlashcardsSaveSettingsParams, FolderCreateParams,
-    FolderCreateResult, FormatConvertParams, GraphDataParams, GraphSaveConfigParams,
-    GymExercisesParams, GymLogSetParams, GymLogWeightParams, GymStartPlanParams, GymSummaryParams,
-    GymToggleExerciseParams, HabitLogState, HabitsCreateParams, HabitsDeleteParams,
-    HabitsLogParams, HabitsToggleParams, HabitsUpdateParams, HistorySnapshotParams,
-    HotkeysSetParams, IoAnalyzeCsvParams, IoExportPageParams, IoExportPlanParams,
-    IoImportFilesParams, JournalCaptureParams, JournalDayContextParams, JournalDayPageParams,
-    JournalDayPageResult, JournalListParams, LinkedDevice, LockActivityParams, LockConfigureParams,
-    LockLockResult, LockStatus, LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES,
-    MAX_SIDEBAR_WIDTH, MAX_SNOOZE_MINUTES, MIN_ALARM_RING_MINUTES, MIN_SIDEBAR_WIDTH,
-    MIN_SNOOZE_MINUTES, MediaModelActionParams, NavigateTarget, NoteMode, NotificationItem,
-    NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult, PageAppendParams,
-    PageAppendResult, PageAppendSeparator, PageAppendUndo, PageCreateParams,
+    FlashcardsSaveOcclusionResult, FlashcardsSaveSettingsParams, FlashcardsUndoParams,
+    FlashcardsUndoResult, FolderCreateParams, FolderCreateResult, FormatConvertParams,
+    GraphDataParams, GraphSaveConfigParams, GymExercisesParams, GymLogSetParams,
+    GymLogWeightParams, GymStartPlanParams, GymSummaryParams, GymToggleExerciseParams,
+    HabitLogState, HabitsCreateParams, HabitsDeleteParams, HabitsLogParams, HabitsToggleParams,
+    HabitsUpdateParams, HistorySnapshotParams, HotkeysSetParams, IoAnalyzeCsvParams,
+    IoExportPageParams, IoExportPlanParams, IoImportFilesParams, JournalCaptureParams,
+    JournalDayContextParams, JournalDayPageParams, JournalDayPageResult, JournalListParams,
+    LinkedDevice, LockActivityParams, LockConfigureParams, LockLockResult, LockStatus,
+    LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES, MAX_SIDEBAR_WIDTH,
+    MAX_SNOOZE_MINUTES, MIN_ALARM_RING_MINUTES, MIN_SIDEBAR_WIDTH, MIN_SNOOZE_MINUTES,
+    MediaModelActionParams, NavigateTarget, NoteMode, NotificationItem, NotificationKind,
+    NotificationsListResult, NotificationsMarkAllReadResult, PageAppendParams, PageAppendResult,
+    PageAppendSeparator, PageAppendUndo, PageCreateParams,
     PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult, PageDetail,
     PageExtractParams, PageExtractResult, PageFollowLinkParams, PageFollowLinkResult, PageIdParams,
     PageLinkMentionParams, PageMergeParams, PageMergeResult, PageMoveParams, PageOutlineResult,
@@ -185,10 +186,11 @@ use crate::store_file::{
     StoreFile, read_store, understand_store, with_newest, write_store, written,
 };
 use crate::study::{
-    HabitOfPage, build_flashcards_due, build_flashcards_stats, build_habits_summary, create_habit,
-    delete_habit, fit_flashcards_fsrs, get_flashcards_settings, habit_of_page, keep_habit_days_of,
-    log_habit, note_with_occlusion_masks, own_habit_days_of, rename_habit_of_page,
-    review_flashcard, save_flashcards_settings, toggle_habit, update_habit, utc_offset_ms,
+    HabitOfPage, build_flashcards_due_at, build_flashcards_stats_at, build_habits_summary,
+    create_habit, delete_habit, fit_flashcards_fsrs, get_flashcards_settings, habit_of_page,
+    keep_habit_days_of, log_habit, note_with_occlusion_masks, own_habit_days_of,
+    rename_habit_of_page, review_flashcard_with_undo, save_flashcards_settings, toggle_habit,
+    undo_flashcard_review_with_overlay, update_habit, utc_offset_ms,
 };
 use crate::theme::{
     build_theme_response, compute_css_variables_full, normalize_dark_surface,
@@ -3072,10 +3074,23 @@ impl AppShell {
             "flashcards.due" => {
                 let now_local = self.clock.now_local();
                 let offset = utc_offset_ms(now_local, self.clock.now_utc_ms());
+                let language = self.settings.language;
+                let overlays = self.unlocked_flashcard_overlays()?;
+                let overlay_refs: Vec<(&str, &str)> = overlays
+                    .iter()
+                    .map(|(p, t)| (p.as_str(), t.as_str()))
+                    .collect();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::FlashcardsDue>(
                     method,
-                    build_flashcards_due(&mut open.vault, &open.index, now_local.date(), offset),
+                    build_flashcards_due_at(
+                        &mut open.vault,
+                        &open.index,
+                        now_local,
+                        offset,
+                        language,
+                        &overlay_refs,
+                    ),
                 )
             }
             "flashcards.review" => {
@@ -3084,26 +3099,86 @@ impl AppShell {
                 let now_local = self.clock.now_local();
                 let now_utc_ms = self.clock.now_utc_ms();
                 let language = self.settings.language;
-                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                reply::<rpc_method::FlashcardsReview>(
-                    method,
-                    review_flashcard(
+                let overlays = self.unlocked_flashcard_overlays()?;
+                let overlay_refs: Vec<(&str, &str)> = overlays
+                    .iter()
+                    .map(|(p, t)| (p.as_str(), t.as_str()))
+                    .collect();
+                let outcome = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let outcome = review_flashcard_with_undo(
                         &mut open.vault,
                         &open.index,
                         &p,
                         now_local,
                         now_utc_ms,
                         language,
-                    )?,
+                        &overlay_refs,
+                    )?;
+                    open.sync_events();
+                    outcome
+                };
+                for (enc_path, plaintext) in outcome.unlocked_updates {
+                    let _ = self.encrypt_and_write_unlocked_note(&enc_path, &plaintext)?;
+                }
+                reply::<rpc_method::FlashcardsReview>(method, outcome.result)
+            }
+            "flashcards.undo" => {
+                let p: FlashcardsUndoParams =
+                    parse_params::<rpc_method::FlashcardsUndo>(method, params)?;
+                let now_local = self.clock.now_local();
+                let now_utc_ms = self.clock.now_utc_ms();
+                let language = self.settings.language;
+                let overlays = self.unlocked_flashcard_overlays()?;
+                let overlay_refs: Vec<(&str, &str)> = overlays
+                    .iter()
+                    .map(|(p, t)| (p.as_str(), t.as_str()))
+                    .collect();
+                let (outcome, unlocked_updates) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let res = undo_flashcard_review_with_overlay(
+                        &mut open.vault,
+                        &open.index,
+                        &p.steps,
+                        now_local,
+                        now_utc_ms,
+                        language,
+                        &overlay_refs,
+                    )?;
+                    open.sync_events();
+                    res
+                };
+                for (enc_path, plaintext) in unlocked_updates {
+                    let _ = self.encrypt_and_write_unlocked_note(&enc_path, &plaintext)?;
+                }
+                reply::<rpc_method::FlashcardsUndo>(
+                    method,
+                    FlashcardsUndoResult {
+                        undone: outcome.undone,
+                        steps_undone: outcome.steps_undone,
+                    },
                 )
             }
             "flashcards.stats" => {
                 let now_local = self.clock.now_local();
                 let offset = utc_offset_ms(now_local, self.clock.now_utc_ms());
+                let language = self.settings.language;
+                let overlays = self.unlocked_flashcard_overlays()?;
+                let overlay_refs: Vec<(&str, &str)> = overlays
+                    .iter()
+                    .map(|(p, t)| (p.as_str(), t.as_str()))
+                    .collect();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::FlashcardsStats>(
                     method,
-                    build_flashcards_stats(&mut open.vault, &open.index, now_local.date(), offset),
+                    build_flashcards_stats_at(
+                        &mut open.vault,
+                        &open.index,
+                        now_local,
+                        offset,
+                        language,
+                        &overlay_refs,
+                    ),
                 )
             }
             "flashcards.getSettings" => {
@@ -10342,6 +10417,28 @@ impl AppShell {
         norm: &str,
     ) -> Result<Option<(String, String)>, RpcError> {
         self.open_notes()?.unlocked_text(norm)
+    }
+
+    fn unlocked_flashcard_overlays(&mut self) -> Result<Vec<(String, String)>, RpcError> {
+        let Some(open) = self.open.as_ref() else {
+            return Err(RpcError::vault_not_open());
+        };
+        let enc_paths: Vec<String> = open
+            .vault
+            .markdown_files()
+            .into_iter()
+            .filter(|f| {
+                is_encrypted_note_path(&f.path) && self.security.unlocked_note(&f.path).is_some()
+            })
+            .map(|f| f.path)
+            .collect();
+        let mut out = Vec::with_capacity(enc_paths.len());
+        for path in enc_paths {
+            if let Some((plaintext, _)) = self.resolve_unlocked_encrypted_note(&path)? {
+                out.push((path, plaintext));
+            }
+        }
+        Ok(out)
     }
 
     fn encrypted_text_to_change(&mut self, norm: &str) -> Result<String, RpcError> {

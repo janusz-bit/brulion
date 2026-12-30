@@ -106,18 +106,15 @@ struct StoredDayGrades {
     easy: usize,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub(crate) struct FlashcardUndoOutcome {
     pub undone: bool,
     pub steps_undone: usize,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub(crate) struct FlashcardReviewOutcome {
     pub result: FlashcardReviewResult,
-    pub steps: Vec<JsonValue>,
     pub unlocked_updates: Vec<(String, String)>,
 }
 
@@ -925,56 +922,96 @@ fn map_plugin_due_result(
 
 /// Build the `flashcards.due` snapshot by delegating to `fiszki.wasm` (or an approved
 /// `overrides: fiszki` vault plugin note), honoring `newPerDay` and `desiredRetention`.
+#[allow(dead_code)]
 pub fn build_flashcards_due(
     vault: &mut Vault,
     index: &VaultIndex,
     today: Date,
     utc_offset_ms: i64,
 ) -> FlashcardsDueResult {
+    build_flashcards_due_at(
+        vault,
+        index,
+        today.at(12, 0, 0, 0),
+        utc_offset_ms,
+        UiLanguage::En,
+        &[],
+    )
+}
+
+/// Exact-clock variant of [`build_flashcards_due`] used by `AppShell` so learning-step due
+/// cutoffs, UI language, and unlocked `.mdenc` overlays match `flashcards.review`.
+pub(crate) fn build_flashcards_due_at(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    now_local: DateTime,
+    utc_offset_ms: i64,
+    language: UiLanguage,
+    unlocked_mdenc: &[(&str, &str)],
+) -> FlashcardsDueResult {
+    let today = now_local.date();
     let today_iso = iso_date(today);
-    let now_local = today.at(12, 0, 0, 0);
     let now_utc_ms = parse_iso_date("1970-01-01").map_or(0, |epoch| days_to(epoch, today))
         * 86_400_000
-        + 12 * 3_600_000
+        + ((i64::from(now_local.hour()) * 60 + i64::from(now_local.minute())) * 60
+            + i64::from(now_local.second()))
+            * 1000
         - utc_offset_ms;
     let tz = time_zone_from_offset_ms(utc_offset_ms);
     let tracked = locate_tracked_files(vault);
     let mut args = build_fiszki_args(
         vault,
         now_local,
-        UiLanguage::En,
+        language,
         tracked.as_ref().map(|(_, text)| text.as_str()),
     );
     args.insert("uncapped".into(), Variant::Bool(false));
-    let candidates = match fiszki_plugin_candidates(
-        vault.fs().as_ref(),
-        vault.root_path(),
-        index,
-        UiLanguage::En,
-    ) {
-        Ok(c) => c,
-        Err(err) => {
-            log::warn!("flashcards.due plugin resolution failed: {err:?}");
-            return FlashcardsDueResult {
-                due_count: 0,
-                reviewed_today: load_unlogged_reviewed(vault, &today_iso),
-                cards: Vec::new(),
-                decks: Vec::new(),
-                occlusion_images: Vec::new(),
-            };
+    let candidates =
+        match fiszki_plugin_candidates(vault.fs().as_ref(), vault.root_path(), index, language) {
+            Ok(c) => c,
+            Err(err) => {
+                log::warn!("flashcards.due plugin resolution failed: {err:?}");
+                return FlashcardsDueResult {
+                    due_count: 0,
+                    reviewed_today: load_unlogged_reviewed(vault, &today_iso),
+                    cards: Vec::new(),
+                    decks: Vec::new(),
+                    occlusion_images: Vec::new(),
+                };
+            }
+        };
+    let (run_fs, run_root, run_state) = if !unlocked_mdenc.is_empty() {
+        match build_fiszki_overlay_fs(vault, None, unlocked_mdenc) {
+            Ok((mem, root, state, _)) => (Arc::new(mem) as Arc<dyn VaultFs>, root, state),
+            Err(err) => {
+                log::warn!("flashcards.due overlay failed: {err:?}");
+                return FlashcardsDueResult {
+                    due_count: 0,
+                    reviewed_today: load_unlogged_reviewed(vault, &today_iso),
+                    cards: Vec::new(),
+                    decks: Vec::new(),
+                    occlusion_images: Vec::new(),
+                };
+            }
         }
+    } else {
+        (
+            vault.fs(),
+            vault.root_path().to_owned(),
+            vault.device_state_path().to_owned(),
+        )
     };
     let output = match run_fiszki_plugin(
-        vault.fs(),
-        vault.root_path(),
-        vault.device_state_path(),
+        run_fs,
+        &run_root,
+        &run_state,
         &candidates,
         "due",
         args,
         now_local,
         now_utc_ms,
         tz,
-        UiLanguage::En,
+        language,
     ) {
         Ok(o) => o,
         Err(err) => {
@@ -1099,6 +1136,7 @@ fn apply_fiszki_dry_writes(
 /// Record a flashcard review (`flashcards.review`) by delegating to `fiszki.wasm` (`grade`).
 /// Writes inline `<!--SR:!fsrs,...-->` / Logseq `card-*` properties, monthly review log, and
 /// `tracked_files.json` byte-for-byte identically to `brulion-cli card review`.
+#[cfg(test)]
 pub fn review_flashcard(
     vault: &mut Vault,
     index: &VaultIndex,
@@ -1235,8 +1273,8 @@ pub(crate) fn review_flashcard_with_undo(
             card_id: params.card_id.clone(),
             next_interval_days,
             remaining,
+            undo_steps: steps,
         },
-        steps,
         unlocked_updates: applied.unlocked_updates,
     })
 }
@@ -1435,49 +1473,83 @@ fn empty_stats_result(vault: &mut Vault, today: Date) -> FlashcardsStatsResult {
 
 /// Build retention, 14-day review activity, 7-day forecast, and FSRS readiness statistics by
 /// delegating to `fiszki.wasm` (`stats`), merging any host-side unlogged fallback counters.
+#[allow(dead_code)]
 pub fn build_flashcards_stats(
     vault: &mut Vault,
     index: &VaultIndex,
     today: Date,
     utc_offset_ms: i64,
 ) -> FlashcardsStatsResult {
+    build_flashcards_stats_at(
+        vault,
+        index,
+        today.at(12, 0, 0, 0),
+        utc_offset_ms,
+        UiLanguage::En,
+        &[],
+    )
+}
+
+/// Exact-clock variant of [`build_flashcards_stats`] used by `AppShell` so learning-step counts,
+/// UI language, and unlocked `.mdenc` overlays match `flashcards.due` and `flashcards.review`.
+pub(crate) fn build_flashcards_stats_at(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    now_local: DateTime,
+    utc_offset_ms: i64,
+    language: UiLanguage,
+    unlocked_mdenc: &[(&str, &str)],
+) -> FlashcardsStatsResult {
+    let today = now_local.date();
     let today_iso = iso_date(today);
-    let now_local = today.at(12, 0, 0, 0);
     let now_utc_ms = parse_iso_date("1970-01-01").map_or(0, |epoch| days_to(epoch, today))
         * 86_400_000
-        + 12 * 3_600_000
+        + ((i64::from(now_local.hour()) * 60 + i64::from(now_local.minute())) * 60
+            + i64::from(now_local.second()))
+            * 1000
         - utc_offset_ms;
     let tz = time_zone_from_offset_ms(utc_offset_ms);
     let tracked = locate_tracked_files(vault);
     let args = build_fiszki_args(
         vault,
         now_local,
-        UiLanguage::En,
+        language,
         tracked.as_ref().map(|(_, text)| text.as_str()),
     );
-    let candidates = match fiszki_plugin_candidates(
-        vault.fs().as_ref(),
-        vault.root_path(),
-        index,
-        UiLanguage::En,
-    ) {
-        Ok(c) => c,
-        Err(err) => {
-            log::warn!("flashcards.stats plugin resolution failed: {err:?}");
-            return empty_stats_result(vault, today);
+    let candidates =
+        match fiszki_plugin_candidates(vault.fs().as_ref(), vault.root_path(), index, language) {
+            Ok(c) => c,
+            Err(err) => {
+                log::warn!("flashcards.stats plugin resolution failed: {err:?}");
+                return empty_stats_result(vault, today);
+            }
+        };
+    let (run_fs, run_root, run_state) = if !unlocked_mdenc.is_empty() {
+        match build_fiszki_overlay_fs(vault, None, unlocked_mdenc) {
+            Ok((mem, root, state, _)) => (Arc::new(mem) as Arc<dyn VaultFs>, root, state),
+            Err(err) => {
+                log::warn!("flashcards.stats overlay failed: {err:?}");
+                return empty_stats_result(vault, today);
+            }
         }
+    } else {
+        (
+            vault.fs(),
+            vault.root_path().to_owned(),
+            vault.device_state_path().to_owned(),
+        )
     };
     let output = match run_fiszki_plugin(
-        vault.fs(),
-        vault.root_path(),
-        vault.device_state_path(),
+        run_fs,
+        &run_root,
+        &run_state,
         &candidates,
         "stats",
         args,
         now_local,
         now_utc_ms,
         tz,
-        UiLanguage::En,
+        language,
     ) {
         Ok(o) => o,
         Err(err) => {
@@ -8383,7 +8455,6 @@ mod fiszki_delegation_tests {
 
         let FlashcardReviewOutcome {
             result: reviewed,
-            steps,
             unlocked_updates: unlocked,
         } = review_flashcard_with_undo(
             &mut vault,
@@ -8396,7 +8467,7 @@ mod fiszki_delegation_tests {
         )
         .expect("review");
         assert!(unlocked.is_empty());
-        assert!(!steps.is_empty());
+        assert!(!reviewed.undo_steps.is_empty());
         assert!(reviewed.next_interval_days >= 1);
         assert_ne!(read_file(&fs, "Nauka/Żółw.md"), note_crlf);
         assert_ne!(read_file(&fs, tracked_rel), tracked);
@@ -8409,7 +8480,7 @@ mod fiszki_delegation_tests {
         let undone = undo_flashcard_review(
             &mut vault,
             &index,
-            &steps,
+            &reviewed.undo_steps,
             now_local,
             now_utc_ms,
             UiLanguage::Pl,
@@ -8434,7 +8505,9 @@ mod fiszki_delegation_tests {
         let due = build_flashcards_due(&mut vault, &index, now_local.date(), 3_600_000);
         let card_id = due.cards[0].id.clone();
 
-        let FlashcardReviewOutcome { steps, .. } = review_flashcard_with_undo(
+        let FlashcardReviewOutcome {
+            result: reviewed, ..
+        } = review_flashcard_with_undo(
             &mut vault,
             &index,
             &FlashcardReviewParams { card_id, rating: 4 },
@@ -8456,7 +8529,7 @@ mod fiszki_delegation_tests {
         let undone = undo_flashcard_review(
             &mut vault,
             &index,
-            &steps,
+            &reviewed.undo_steps,
             now_local,
             now_utc_ms,
             UiLanguage::Pl,

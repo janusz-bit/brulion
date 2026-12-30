@@ -367,6 +367,7 @@ fn disabled_fiszki_module_refuses_all_flashcards_rpcs() {
     for (method, params) in [
         ("flashcards.due", json!({})),
         ("flashcards.review", json!({ "cardId": "x", "rating": 3 })),
+        ("flashcards.undo", json!({ "steps": [] })),
         ("flashcards.stats", json!({})),
         ("flashcards.getSettings", json!({})),
         ("flashcards.saveSettings", json!({ "newPerDay": 5 })),
@@ -414,6 +415,10 @@ fn review_writes_sr_comment_and_review_log_matching_fiszki_wasm_with_polish_crlf
     )
     .unwrap();
     assert!(reviewed.next_interval_days >= 1);
+    assert!(
+        !reviewed.undo_steps.is_empty(),
+        "flashcards.review must return undoSteps"
+    );
 
     let after = read_vault(&fs, "Nauka/Zwierzęta.md");
     assert!(after.starts_with('\u{feff}'), "BOM preserved");
@@ -431,6 +436,22 @@ fn review_writes_sr_comment_and_review_log_matching_fiszki_wasm_with_polish_crlf
     assert!(log.contains(&format!("<!--{}-->", card.id)), "{log}");
     assert!(log.contains("łatwe"), "{log}");
     assert!(log.contains("żółw"), "{log}");
+
+    // Undo through the public RPC restores the exact original bytes and clears the due drop.
+    let undo_val = shell
+        .handle_rpc("flashcards.undo", json!({ "steps": reviewed.undo_steps }))
+        .expect("flashcards.undo");
+    assert_eq!(undo_val["undone"], true);
+    assert!(undo_val["stepsUndone"].as_u64().unwrap_or(0) >= 1);
+    assert_eq!(
+        read_vault(&fs, "Nauka/Zwierzęta.md"),
+        initial,
+        "flashcards.undo must restore note byte-for-byte including BOM, CRLF, and Polish diacritics"
+    );
+    let due_after_undo: FlashcardsDueResult =
+        serde_json::from_value(shell.handle_rpc("flashcards.due", json!({})).unwrap()).unwrap();
+    assert_eq!(due_after_undo.cards.len(), 1);
+    assert_eq!(due_after_undo.reviewed_today, 0);
 }
 
 #[test]

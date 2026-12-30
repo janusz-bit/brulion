@@ -44,7 +44,7 @@ const ABOUT_THE_NOTEBOOK: &[(&str, &[&str])] = &[
     ("backups", &["list", "create", "restore", "saveConfig", "delete", "runScheduled", "restoreFromFile"]),
     ("io", &["formats", "exportPlan", "analyzeCsv", "importFiles", "exportPage"]),
     ("projects", &["list"]),
-    ("flashcards", &["due", "review", "stats", "getSettings", "saveSettings", "fitFsrs", "saveOcclusion"]),
+    ("flashcards", &["due", "review", "undo", "stats", "getSettings", "saveSettings", "fitFsrs", "saveOcclusion"]),
     ("habits", &["summary", "toggle", "create", "update", "delete", "log"]),
     ("gym", &["summary", "logSet", "startPlan", "toggleExercise", "logWeight", "exercises"]),
     ("canvas", &["read", "save", "list"]),

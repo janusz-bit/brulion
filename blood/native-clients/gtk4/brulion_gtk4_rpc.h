@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define BRULION_RPC_COUNT 230u
+#define BRULION_RPC_COUNT 231u
 #define BRULION_RPC_NATIVE_BLOOD_COUNT 218u
 #define BRULION_RPC_RUST_CRYPTO_COUNT 12u
 
@@ -39,7 +39,7 @@ typedef enum BrulionRpcRoute {
     BRULION_RPC_ROUTE_RUST_CRYPTO_FFI = 1
 } BrulionRpcRoute;
 
-/* All 230 canonical JSON-RPC method wire names. */
+/* All 231 canonical JSON-RPC method wire names. */
 #define BRULION_RPC_APP_BOOTSTRAP "app.bootstrap"
 #define BRULION_RPC_THEME_GET_CSS_VARIABLES "theme.getCssVariables"
 #define BRULION_RPC_THEME_SET_APPEARANCE "theme.setAppearance"
@@ -127,6 +127,7 @@ typedef enum BrulionRpcRoute {
 #define BRULION_RPC_PROJECTS_LIST "projects.list"
 #define BRULION_RPC_FLASHCARDS_DUE "flashcards.due"
 #define BRULION_RPC_FLASHCARDS_REVIEW "flashcards.review"
+#define BRULION_RPC_FLASHCARDS_UNDO "flashcards.undo"
 #define BRULION_RPC_FLASHCARDS_STATS "flashcards.stats"
 #define BRULION_RPC_FLASHCARDS_GET_SETTINGS "flashcards.getSettings"
 #define BRULION_RPC_FLASHCARDS_SAVE_SETTINGS "flashcards.saveSettings"

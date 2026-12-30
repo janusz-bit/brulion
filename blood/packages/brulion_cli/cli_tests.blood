@@ -441,18 +441,18 @@ test "Wave 6 CLI commands: chart, diagram, pdf-outline, semantic, periodic, sche
         assert run_cli(["--vault", "/vault", "--read-only", "publish", "--out", "/site-ro"])? == 7u8
         assert run_cli(["--vault", "/vault", "publish", "--protect-password"])? == 7u8
 
-        // 11. tsgen (canonical 230/230 audit + file emission + read-only refusal)
+        // 11. tsgen (canonical 231/231 audit + file emission + read-only refusal)
         std.sys.Stdio.Capture.clear_stdout()
         assert run_cli(["tsgen", "--canonical", "--audit"])? == 0u8
         let ts_rep = std.json.decode<brulion_tsgen.ParityReport>((std.sys.Stdio.Capture.stdout_text()?).trim())?
         assert ts_rep.passed
-        assert ts_rep.canonical_count == 230u64
-        assert ts_rep.emitted_method_names_count == 230u64
+        assert ts_rep.canonical_count == 231u64
+        assert ts_rep.emitted_method_names_count == 231u64
 
         std.sys.Stdio.Capture.clear_stdout()
         assert run_cli(["tsgen", "--canonical", "--out", "/gen/protocol.ts"])? == 0u8
         let ts_sum = std.json.decode<TsgenSummaryPayload>((std.sys.Stdio.Capture.stdout_text()?).trim())?
-        assert ts_sum.method_count == 230u64
+        assert ts_sum.method_count == 231u64
         let gen_ts = std.sys.Fs.read_text("/gen/protocol.ts")?
         assert gen_ts.contains("export interface RpcMethods {")
         assert gen_ts.contains("export const RPC_METHOD_NAMES = [")
@@ -461,7 +461,7 @@ test "Wave 6 CLI commands: chart, diagram, pdf-outline, semantic, periodic, sche
     }
 }
 
-test "Wave 6 live host tsgen: real contracts/rpc-contract.v1.json 230/230 parity against web/src/rpc/protocol.generated.ts" {
+test "Wave 6 live host tsgen: real contracts/rpc-contract.v1.json 231/231 parity against web/src/rpc/protocol.generated.ts" {
     provide { std.sys.Host } {
         let prefix = if std.sys.Fs.exists("workspace.blood")? { ".." } else { "." }
         let contract_path = "${prefix}/${brulion_tsgen.RPC_CONTRACT_JSON_PATH}"
@@ -475,11 +475,11 @@ test "Wave 6 live host tsgen: real contracts/rpc-contract.v1.json 230/230 parity
             assert rc == 0u8
             let rep = std.json.decode<brulion_tsgen.ParityReport>((std.sys.Stdio.Capture.stdout_text()?).trim())?
             assert rep.passed
-            assert rep.canonical_count == 230u64
-            assert rep.contract_count == 230u64
-            assert rep.emitted_rpc_methods_count == 230u64
-            assert rep.emitted_method_names_count == 230u64
-            assert rep.shipped_method_names_count == 230u64
+            assert rep.canonical_count == 231u64
+            assert rep.contract_count == 231u64
+            assert rep.emitted_rpc_methods_count == 231u64
+            assert rep.emitted_method_names_count == 231u64
+            assert rep.shipped_method_names_count == 231u64
             assert rep.missing_methods.is_empty()
             assert rep.extra_methods.is_empty()
             assert rep.findings.is_empty()

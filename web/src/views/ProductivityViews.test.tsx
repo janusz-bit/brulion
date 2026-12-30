@@ -99,6 +99,43 @@ describe('Phase 9 M3 Productivity Views: Flashcards, Habits, Canvas & DrawingBoa
     await within(view).findByTestId('flashcard-stage');
   });
 
+  it('undoes the last flashcard review and restores card and counters', async () => {
+    setViewportWidth(1280);
+    const client = new BrulionClient(createMockTransport());
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    fireEvent.click(within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Fiszki' }));
+    const view = await screen.findByTestId('flashcards-view');
+    expect(within(view).queryByTestId('flashcards-undo-btn')).not.toBeInTheDocument();
+
+    const firstCardId = within(view).getByTestId('flashcard-stage').getAttribute('data-card-id');
+    expect(within(view).getByTestId('flashcards-summary')).toHaveTextContent('4 do powtórki · 3 dziś');
+
+    fireEvent.keyDown(window, { key: ' ' });
+    await within(view).findByTestId('flashcard-back');
+    fireEvent.keyDown(window, { key: '4' });
+
+    await waitFor(() => {
+      expect(within(view).getByTestId('flashcards-summary')).toHaveTextContent(
+        '3 do powtórki · 4 dziś',
+      );
+      expect(within(view).getByTestId('flashcards-undo-btn')).toBeInTheDocument();
+    });
+
+    fireEvent.click(within(view).getByTestId('flashcards-undo-btn'));
+
+    await waitFor(() => {
+      expect(within(view).getByTestId('flashcards-summary')).toHaveTextContent(
+        '4 do powtórki · 3 dziś',
+      );
+      expect(within(view).getByTestId('flashcard-stage').getAttribute('data-card-id')).toBe(
+        firstCardId,
+      );
+      expect(within(view).queryByTestId('flashcards-undo-btn')).not.toBeInTheDocument();
+    });
+  });
+
   it('opens source note page when clicking the flashcard source page link', async () => {
     setViewportWidth(1280);
     const client = new BrulionClient(createMockTransport());

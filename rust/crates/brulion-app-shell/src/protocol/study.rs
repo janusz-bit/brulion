@@ -140,6 +140,25 @@ pub struct FlashcardReviewResult {
     pub card_id: String,
     pub next_interval_days: u32,
     pub remaining: usize,
+    /// Opaque serialized undo steps returned by `fiszki.wasm` (passed back to `flashcards.undo`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub undo_steps: Vec<serde_json::Value>,
+}
+
+/// `flashcards.undo`: reverses the serialized undo steps returned by `flashcards.review`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardsUndoParams {
+    pub steps: Vec<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardsUndoResult {
+    pub undone: bool,
+    pub steps_undone: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
