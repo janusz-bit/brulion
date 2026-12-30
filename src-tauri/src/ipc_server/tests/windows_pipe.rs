@@ -153,7 +153,14 @@ fn pipe_control_core_bridges_polish_requests_backpressure_and_disconnects() {
 #[cfg(windows)]
 #[test]
 fn windows_pipe_control_serves_control_client_polish_reopen_and_blocks_squatting() {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
     use brulion_ipc::windows_transport::{ControlClient, pipe_path_for_key};
+    use brulion_qtjson::{Object as QtObject, Value as QtValue};
+    use tauri::Manager;
+
+    use crate::backend::AppBackend;
 
     let rand = brulion_crypto::random_bytes(8, None);
     let suffix: String = rand.iter().map(|b| format!("{b:02x}")).collect();

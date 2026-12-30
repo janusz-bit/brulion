@@ -22,6 +22,10 @@ use super::app_message::handle_app_message;
     feature = "e2e"
 ))]
 use super::pump::ControlPump;
+#[cfg(windows)]
+use super::transport::LoopbackShareControl;
+#[cfg(windows)]
+use super::windows_pipe;
 use super::{
     CHAT_NOTIFY_MAX_PER_HOUR, CHAT_NOTIFY_WINDOW, IPC_UI_REQUEST_EVENT, MAX_CHANGE_LOG,
     MAX_EVENT_LOG, MAX_PENDING_ACTIONS,
