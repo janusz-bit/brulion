@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { after, afterEach, test } from 'node:test';
 import { sleep, until, useApp } from './lib/app.mjs';
 
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 async function macroDescription(app) {
   await app.control.call('command', { id: 'manage-macros' });

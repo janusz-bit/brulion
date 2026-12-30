@@ -10,7 +10,7 @@ import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
 import { until, useApp } from './lib/app.mjs';
 
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 // The repository's own lecture of three pages (the first one A4 portrait).
 const LECTURE_PDF = path.join(import.meta.dirname, '..', 'data', 'pdf', 'wyklad.pdf');

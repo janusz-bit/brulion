@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { after, afterEach, test } from 'node:test';
 import { until, useApp } from './lib/app.mjs';
 
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 test('a task typed with its marker in Vim mode is in the note once, and is typed on', async () => {
   const app = await session.app();

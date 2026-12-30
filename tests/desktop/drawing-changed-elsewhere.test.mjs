@@ -11,7 +11,7 @@ import { inflateSync } from 'node:zlib';
 import { useApp } from './lib/app.mjs';
 import { drawStroke } from './lib/drawing.mjs';
 
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 const fixture = (name) =>
   fs.readFileSync(fileURLToPath(new URL(`../data/drawing/${name}`, import.meta.url)));

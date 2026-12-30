@@ -22,7 +22,7 @@ import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
 import { until, useApp } from './lib/app.mjs';
 
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 const EXT_PAGE = 'Rozszerzenia/Sterowanie aplikacją.md';
 const EXT_ID = `page:${EXT_PAGE}`;

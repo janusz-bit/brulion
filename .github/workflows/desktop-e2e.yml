@@ -363,13 +363,14 @@ jobs:
       - name: Run the desktop tests
         id: tests
         shell: bash
-        # Linux partitions the 114 suites across 4 isolated Xvfb + dbus workers; macOS and Windows
-        # share one display and run sequentially.
+        # Linux partitions the 128 suites across 4 isolated Xvfb + dbus workers; macOS and Windows
+        # share one display and run sequentially. `--pool` runs opted-in stateless suites on a warm
+        # app per worker while keeping every `FRESH_ONLY` suite on its own dedicated process.
         timeout-minutes: 130
         env:
           BRULION_E2E_WORKERS: ${{ runner.os == 'Linux' && '4' || '1' }}
           UXB_SMOKE_ONLY: ${{ needs.plan.outputs.uxb_smoke_only }}
-        run: scripts/desktop-test.sh --artifacts e2e-artifacts
+        run: scripts/desktop-test.sh --pool --artifacts e2e-artifacts
 
       - name: Inspect Windows crash dumps (WER LocalDumps)
         id: dumps

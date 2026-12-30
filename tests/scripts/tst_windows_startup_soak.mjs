@@ -164,7 +164,7 @@ test('desktop-e2e.yml configures Windows Error Reporting LocalDumps for brulion.
   // Ordering invariant: LocalDumps setup must precede running desktop tests,
   // and dump inspection must run after tests and before uploading artifacts.
   const werIdx = workflow.indexOf('LocalDumps\\brulion.exe');
-  const runTestsIdx = workflow.indexOf('scripts/desktop-test.sh --artifacts e2e-artifacts');
+  const runTestsIdx = workflow.search(/run:\s*scripts\/desktop-test\.sh(?:\s+--pool)?\s+--artifacts e2e-artifacts\b/);
   const inspectIdx = workflow.indexOf('cdb.exe');
   const uploadIdx = workflow.indexOf('name: desktop-e2e-${{ matrix.cache }}');
   assert.ok(werIdx > 0 && runTestsIdx > werIdx, 'LocalDumps must be configured before running desktop tests');

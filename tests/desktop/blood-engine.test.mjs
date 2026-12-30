@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { after, afterEach, test } from 'node:test';
 import { until, useApp } from './lib/app.mjs';
 
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 const EXPECTED_RUST_TCB_METHODS = [
   'encryption.status',

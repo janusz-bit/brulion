@@ -13,7 +13,7 @@ const skipCli =
   (usesPort && 'the command line speaks to the socket, not to the test port') ||
   (!cli && 'no brulion-cli (BRULION_CLI, or scripts/desktop-test.sh --cli)');
 
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 const NOTE_FILE = 'Wklejanie.md';
 const NOTE = '- Lista:\n- Link:\n- Zwykły:\n- Z wiersza poleceń:\n';

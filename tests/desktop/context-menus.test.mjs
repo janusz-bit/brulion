@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { after, afterEach, test } from 'node:test';
 import { until, useApp } from './lib/app.mjs';
 
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 const PAGE = '# Strony QA\r\n\r\n- Zobacz [[Zażółć gęślą jaźń]] oraz [[Nie ma takiej strony]].\r\n- Strona: [Żółwik](https://example.org/zażółć) i https://example.com/a.\r\n- | Pozycja | Koszt żółwia |\r\n  |---|---|\r\n  | Serwer | 100 |\r\n';
 const TARGET = '# Zażółć gęślą jaźń\r\n\r\n- Żółw błotny mieszka w stawie\r\n';

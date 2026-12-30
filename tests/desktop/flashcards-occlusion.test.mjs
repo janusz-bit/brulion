@@ -10,7 +10,7 @@ import zlib from 'node:zlib';
 import { after, afterEach, test } from 'node:test';
 import { until, useApp } from './lib/app.mjs';
 
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 /** A 240×160 RGB PNG, a gradient (so the picture is no blank box in a screenshot). */
 function gradientPng(width = 240, height = 160) {

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import { after, afterEach, test } from 'node:test';
 import { until, useApp } from './lib/app.mjs';
 
-const session = useApp({ after, afterEach }, { setup: true });
+const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
 function shiftIsoDate(iso, daysDelta) {
   const d = new Date(`${iso}T12:00:00Z`);

@@ -67,13 +67,13 @@ jobs:
               npm run bundle:check
 
   test:
-    name: Web frontend tests (shard ${{ matrix.shard }}/3)
+    name: Web frontend tests (shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: web
@@ -90,5 +90,5 @@ jobs:
         run: npm ci
 
       # Honor maxWorkers in web/vitest.config.ts (50% in CI = 2 workers on 4-vCPU runners).
-      - name: Test (shard ${{ matrix.shard }}/3)
-        run: npx vitest run --shard=${{ matrix.shard }}/3
+      - name: Test (shard ${{ matrix.shard }}/4)
+        run: npx vitest run --shard=${{ matrix.shard }}/4
