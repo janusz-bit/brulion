@@ -51,8 +51,16 @@ async function openSwitcher(runningApp) {
   await runningApp.waitFor({ objectName: 'vault-switcher-modal' });
 }
 
+function samePath(a, b) {
+  const left = path.resolve(a);
+  const right = path.resolve(b);
+  return process.platform === 'win32'
+    ? left.toLowerCase() === right.toLowerCase()
+    : left === right;
+}
+
 async function isOpen(runningApp, vault) {
-  await until(async () => (await runningApp.vault()) === vault, `the notebook ${vault} is open`);
+  await until(async () => samePath(await runningApp.vault(), vault), `the notebook ${vault} is open`);
   await runningApp.idle();
 }
 
@@ -62,8 +70,11 @@ async function switchTo(runningApp, vault) {
   await isOpen(runningApp, vault);
 }
 
-async function createNotebook(runningApp, firstVault, name) {
-  const vault = path.join(path.dirname(firstVault), name);
+async function createNotebook(runningApp, baseDir, name) {
+  // Put the second notebook under `profile.base` (not `dirname(firstVault)`): on Windows
+  // `firstVault` lives in real `os.homedir()/Brulion`, so a sibling there would outlive
+  // `profile.remove()` and collide with later suites (e.g. `canvas-saves.test.mjs`).
+  const vault = path.posix.join(fs.realpathSync.native(baseDir).replaceAll('\\', '/'), name);
   await openSwitcher(runningApp);
   const form = await runningApp.handleOf('vault-create-form');
   const [nameField, folder] = await runningApp.find({ type: 'textbox', within: form });
@@ -74,7 +85,7 @@ async function createNotebook(runningApp, firstVault, name) {
   await runningApp.type(vault);
   await runningApp.key('Return');
   await isOpen(runningApp, vault);
-  return vault;
+  return runningApp.vault();
 }
 
 function readChatThreads(vault) {
@@ -154,7 +165,7 @@ test('a quit while another notebook is open saves the partial answer and waiting
   fs.writeFileSync(path.join(chatsDirFirst, conflictName), conflictBytes, 'utf8');
 
   // Switch to a second notebook while the first notebook's agent is still mid-turn with a queue.
-  const secondVault = await createNotebook(app, firstVault, 'Drugi');
+  const secondVault = await createNotebook(app, profile.base, 'Drugi');
 
   // Simulate a sync edit arriving on the first notebook's thread file while the second is open.
   const syncedThread = JSON.parse(fs.readFileSync(path.join(chatsDirFirst, beforeEntry.file), 'utf8'));

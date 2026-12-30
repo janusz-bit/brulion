@@ -5,6 +5,7 @@
 // is asked to quit with both: "Edytuj dalej" leaves them as they were, also after another notebook
 // was opened, and "Odrzuć" ends the app.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
 import { sleep, until, useApp } from './lib/app.mjs';
@@ -141,8 +142,12 @@ test('a comment goes with its note when several notes are deleted at once', asyn
 test('drafts of a notebook that was left are there when it is back, and asked about from the other', async () => {
   const app = await session.restart();
   const first = await app.vault();
-  // (The app tells every path with slashes, on Windows too.)
-  const second = path.posix.join(path.posix.dirname(first), 'Drugi');
+  // (The app tells every path with slashes, on Windows too. Put it under `profile.base` so
+  // `profile.remove()` cleans it up on Windows instead of polluting `os.homedir()`.)
+  const second = path.posix.join(
+    fs.realpathSync.native(session.profile().base).replaceAll('\\', '/'),
+    'Drugi',
+  );
   const isOpen = async (vault) => {
     await until(async () => (await app.vault()) === vault, `the notebook ${vault} is open`);
     await app.idle();
