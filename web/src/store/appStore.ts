@@ -6,6 +6,7 @@ import { caldavSyncResultText } from '@/i18n/caldavSyncText';
 import { createNewPage as createNewPageRpc } from '@/rpc/createNewPage';
 import { createAnswerOrder, createLatestWins, type LatestTicket } from '@/utils/latestWins';
 import { forgetCaptureDrafts, releaseCaptureDrafts } from '@/shell/captureDraft';
+import { clearExtMacroCache } from '@/shell/extMacroCache';
 import {
   assertFlowHarnessActive,
   getFixedDateMirror,
@@ -1506,6 +1507,8 @@ export interface AppState {
   extensionOverlay: ExtensionAppOverlayDto | null;
   /** Goes up with every `extensions.changed`: what is known of the VM is asked for again. */
   extensionsRevision: number;
+  /** Goes up with every `vault.changed` (except `closed`): cached extension macros/views refresh. */
+  vaultRevision: number;
   bypassedViewReplacements: Record<string, boolean>;
   projects: CodeProjectSummary[];
   backupsInfo: BackupsListResult | null;
@@ -4476,6 +4479,7 @@ function followAppLock(get: () => AppState, set: StoreSetter, locked: boolean): 
   const asked = askLock();
   if (locked) {
     cancelPendingDerivedRefresh(true);
+    clearExtMacroCache();
     textLocked();
     set((state) =>
       shownLockStatus(state, asked, { ...state.lockStatus, locked: true, keyringCount: 0 }),
@@ -5537,6 +5541,7 @@ const INITIAL_DATA_STATE = {
   extensions: [] as ExtensionSummary[],
   extensionOverlay: null as ExtensionAppOverlayDto | null,
   extensionsRevision: 0,
+  vaultRevision: 0,
   bypassedViewReplacements: {} as Record<string, boolean>,
   projects: [] as CodeProjectSummary[],
   backupsInfo: null as BackupsListResult | null,
@@ -5837,6 +5842,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
           case 'vault.changed': {
             if (event.reason === 'created' && event.vaultPath === get().vaultPath) {
+              clearExtMacroCache();
+              set((state) => ({ vaultRevision: state.vaultRevision + 1 }));
               // Told after `createVault` had its answer: what was typed since is the new notebook's.
               // (What was kept there before stays with it. The answer does not say whether the
               // folder had a notebook already, whose drafts would be lost.)
@@ -5846,8 +5853,12 @@ export const useAppStore = create<AppState>((set, get) => ({
             if (event.reason === 'deleted' || event.reason === 'created') {
               // A notebook deleted, or made anew at a path, starts without the drafts kept there.
               forgetNotebookSessionDrafts(event.vaultPath);
+              clearExtMacroCache();
             }
-            if (event.reason !== 'closed' && get().vaultPath) {
+            if (event.reason === 'closed') {
+              clearExtMacroCache();
+            } else if (get().vaultPath) {
+              set((state) => ({ vaultRevision: state.vaultRevision + 1 }));
               if (consumeOwnEditorVaultEvent(event.vaultPath, event.reason)) {
                 break;
               }
