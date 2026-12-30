@@ -4,8 +4,8 @@
 
 use brulion_markdown::{
     BlockDocument, InlineRenderer, RenderContext, VaultConfig, extract_inline, find_math_spans,
-    parse_frontmatter, parse_media_embed, parse_note, parse_x_embed, parse_yaml, render_math,
-    stringify_yaml,
+    parse_frontmatter, parse_media_embed, parse_note, parse_social_embed, parse_x_embed,
+    parse_yaml, render_math, stringify_yaml,
 };
 use jiff::tz::TimeZone;
 
@@ -182,6 +182,41 @@ fn media_embed_nesting_ladder() {
 }
 
 #[test]
+fn social_embed_nesting_ladder() {
+    run_on_bounded_stack(|| {
+        for &depth in LADDER_DEPTHS {
+            let nested_bsky = format!(
+                "<blockquote class=\"bluesky-embed\" data-bluesky-uri=\"at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3l6oveex3ii2l\">{}<p>{POLISH_SAMPLE}</p>{}\
+                 <a href=\"https://bsky.app/profile/jay.bsky.team/post/3l6oveex3ii2l\">19 gru 2026</a></blockquote>",
+                "<div>".repeat(depth),
+                "</div>".repeat(depth),
+            );
+            let _ = parse_social_embed(&nested_bsky);
+
+            let nested_reddit = format!(
+                "<blockquote class=\"reddit-embed-bq\">{}<a href=\"https://www.reddit.com/r/rust/comments/1abc2de/\">{POLISH_SAMPLE}</a>{}</blockquote>",
+                "<div>".repeat(depth),
+                "</div>".repeat(depth),
+            );
+            let _ = parse_social_embed(&nested_reddit);
+
+            let nested_iframe = format!(
+                "<iframe src=\"https://codepen.io/jan/embed/PoZgQWE\">{}<p>{POLISH_SAMPLE}</p>{}</iframe>",
+                "<div>".repeat(depth),
+                "</div>".repeat(depth),
+            );
+            assert!(parse_social_embed(&nested_iframe).is_none());
+
+            let deep_figma = format!(
+                "https://www.figma.com/embed?embed_host=share&url={}",
+                "https%3A%2F%2Fwww.figma.com%2Fembed%3Furl%3D".repeat(depth.min(200))
+            );
+            assert!(parse_social_embed(&format!("![]({deep_figma})")).is_none());
+        }
+    });
+}
+
+#[test]
 fn mid_utf8_and_structural_truncation_ladder() {
     run_on_bounded_stack(|| {
         let rich_note = concat!(
@@ -198,6 +233,8 @@ fn mid_utf8_and_structural_truncation_ladder() {
             "  - Podpunkt **pogrubiony ==wyróżniony==** oraz {{cloze::odpowiedź}}\n\n",
             "<blockquote class=\"twitter-tweet\"><p>Wpis ąćęłńóśźż</p>",
             "<a href=\"https://x.com/user/status/987654321\">Dec 19, 2026</a></blockquote>\n",
+            "<blockquote class=\"bluesky-embed\" data-bluesky-uri=\"at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3l6oveex3ii2l\"><p>Wpis ąćęłńóśźż</p></blockquote>\n",
+            "<blockquote class=\"reddit-embed-bq\"><a href=\"https://www.reddit.com/r/rust/comments/1abc2de/\">Rust ąćęłńóśźż</a></blockquote>\n",
         );
 
         let cfg = VaultConfig::default();
@@ -215,6 +252,7 @@ fn mid_utf8_and_structural_truncation_ladder() {
             let _ = renderer.render(&prefix);
             let _ = parse_x_embed(&prefix);
             let _ = parse_media_embed(&prefix);
+            let _ = parse_social_embed(&prefix);
         }
     });
 }

@@ -427,6 +427,7 @@ pub fn is_web_picture_target(target: &str) -> bool {
     if brulion_markdown::is_x_post_url(text)
         || brulion_markdown::is_youtube_url(text)
         || brulion_markdown::is_media_embed_url(text)
+        || brulion_markdown::is_social_embed_url(text)
     {
         return false;
     }

@@ -1148,6 +1148,7 @@ fn shown_picture_target(target: &str) -> bool {
     if brulion_markdown::is_x_post_url(target)
         || brulion_markdown::is_youtube_url(target)
         || brulion_markdown::is_media_embed_url(target)
+        || brulion_markdown::is_social_embed_url(target)
     {
         return false;
     }
@@ -1199,7 +1200,8 @@ pub fn embeds_of(body: &str) -> Vec<Embed> {
         if link.kind == LinkKind::Embed
             && (brulion_markdown::is_x_post_url(&link.target)
                 || brulion_markdown::is_youtube_url(&link.target)
-                || brulion_markdown::is_media_embed_url(&link.target))
+                || brulion_markdown::is_media_embed_url(&link.target)
+                || brulion_markdown::is_social_embed_url(&link.target))
         {
             continue;
         }
