@@ -680,6 +680,98 @@ describe('a window that closes', () => {
     await waitFor(() => expect(quits(shell.commands).at(-1)).toBe('quit_app'));
   });
 
+  it('asks again on its own close button about unsaved drafts after Discard to a waiting quit (open notebook)', async () => {
+    const { shell } = await open('page');
+    const held = (commands: string[]) =>
+      commands.filter((command) => command === 'window_hold').length;
+    draw('z pliku', { activeDrawingPath: 'assets/Żółw na łące.svg' });
+    comment('Projekty/Gęślą jaźń.md', { body: 'Czy ąćęłńóśźż?' });
+    setPdfCiteDraft(state().vaultPath, 'docs/żółw.pdf', 'cytat źródłowy');
+
+    // Window A answers "Discard" to quit while Window B is still waiting.
+    await shell.emit(QUIT_REQUESTED_EVENT);
+    expect(await told()).toEqual([
+      'Your drawing “Żółw na łące.svg” is not saved.',
+      'Your comment on “Projekty/Gęślą jaźń” is not saved.',
+      'Your note on “żółw.pdf” is not saved.',
+    ]);
+    await answer('Discard');
+    await waitFor(() => expect(quits(shell.commands)).toEqual(['quit_hold', 'quit_request']));
+
+    // The second quit round-trip does NOT ask Window A again.
+    await shell.emit(QUIT_REQUESTED_EVENT);
+    await waitFor(() =>
+      expect(quits(shell.commands)).toEqual(['quit_hold', 'quit_request', 'quit_app']),
+    );
+    expect(isAsked()).toBe(false);
+    // Drafts were only let go of for the quit, not for the window's own close button.
+    expect(draftsToAskAbout()).toHaveLength(3);
+
+    // Closing Window A by its own button MUST still ask about all three drafts.
+    await shell.emit('tauri://close-requested');
+    expect(await told()).toEqual([
+      'Your drawing “Żółw na łące.svg” is not saved.',
+      'Your comment on “Projekty/Gęślą jaźń” is not saved.',
+      'Your note on “żółw.pdf” is not saved.',
+    ]);
+    expect(held(shell.commands)).toBe(1);
+    await answer('Keep editing');
+    await settle();
+    expect(closed(shell.commands)).toBe(0);
+    expect(unsavedDrafts()).toHaveLength(3);
+
+    // The second quit round-trip still does not re-ask, and quit-called-off resets it cleanly.
+    await shell.emit(QUIT_REQUESTED_EVENT);
+    await waitFor(() =>
+      expect(quits(shell.commands)).toEqual(['quit_hold', 'quit_request', 'quit_app', 'quit_app']),
+    );
+    await shell.emit(QUIT_CALLED_OFF_EVENT);
+    await shell.emit(QUIT_REQUESTED_EVENT);
+    expect(await told()).toHaveLength(3);
+    await answer('Discard');
+    await waitFor(() => expect(quits(shell.commands).at(-1)).toBe('quit_request'));
+
+    // Answering "Discard" on the window's own close button closes cleanly without double-prompting.
+    await shell.emit('tauri://close-requested');
+    expect(await told()).toHaveLength(3);
+    await answer('Discard');
+    await waitFor(() => expect(closed(shell.commands)).toBe(1));
+  });
+
+  it('asks again on its own close button about an unsaved draft after Discard to a waiting quit (notebook away)', async () => {
+    const { shell } = await open('page');
+    const held = (commands: string[]) =>
+      commands.filter((command) => command === 'window_hold').length;
+    const { recentVaults, vaultPath } = state();
+    const { name } = recentVaults.find(({ path }) => path === vaultPath)!;
+    table('Projekty/Ogród ąćęłńóśźż.md');
+    act(() => useAppStore.setState({ notebookIsAway: true }));
+    await screen.findByTestId('page-window-away');
+
+    await shell.emit(QUIT_REQUESTED_EVENT);
+    const expectedLine = `Your table for “Ogród ąćęłńóśźż” is not saved. It is in the notebook “${name}”.`;
+    expect(await told()).toEqual([expectedLine]);
+    await answer('Discard');
+    await waitFor(() => expect(quits(shell.commands)).toEqual(['quit_hold', 'quit_request']));
+    await shell.emit(QUIT_REQUESTED_EVENT);
+    await waitFor(() => expect(quits(shell.commands).at(-1)).toBe('quit_app'));
+    expect(isAsked()).toBe(false);
+
+    // Clicking Window A's own close button while Window B waits MUST still ask!
+    await shell.emit('tauri://close-requested');
+    expect(await told()).toEqual([expectedLine]);
+    expect(held(shell.commands)).toBe(1);
+    await answer('Keep editing');
+    await settle();
+    expect(closed(shell.commands)).toBe(0);
+    expect(unsavedDrafts()).toHaveLength(1);
+
+    await shell.emit('tauri://close-requested');
+    expect(await told()).toEqual([expectedLine]);
+    await answer('Discard');
+    await waitFor(() => expect(closed(shell.commands)).toBe(1));
+  });
+
   it("has a browser's tab ask, until nothing is unsaved", async () => {
     await open();
     removeShell();

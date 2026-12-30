@@ -3341,30 +3341,65 @@ async function flushBeforeLeaving(ms: number): Promise<void> {
 const flushActiveEditorBeforeQuit = (): Promise<void> => flushBeforeLeaving(500);
 
 /**
+ * The drafts the user said may go with a quit, as they were then (not for a window's own close).
+ * A draft that changed since is a new object and is asked about again.
+ */
+let quitLetGoDrafts = new WeakSet<object>();
+
+function quitDraftsToAskAbout(): UnsavedDraft[] {
+  return draftsToAskAbout().filter(
+    ({ work }) => !work.every((draft) => quitLetGoDrafts.has(draft)),
+  );
+}
+
+function letGoOfDraftsForQuit(): void {
+  for (const { work } of unsavedDrafts()) work.forEach((draft) => quitLetGoDrafts.add(draft));
+}
+
+function keepQuitDraftsAgain(): void {
+  quitLetGoDrafts = new WeakSet();
+}
+
+/**
  * The app or a window closes, and what was typed was just tried: whether the user is not to be asked
  * first about what is lost with it: a text that could not be saved, and the drafts of every notebook
- * (`draftsToAskAbout`). (Behind the lock the lock screen asks, naming no note.)
+ * (`draftsToAskAbout`, plus `quitLetGoDrafts` during a quit). (Behind the lock the lock screen asks,
+ * naming no note.)
  */
-function mayLeaveWindow({ staysWhenSaved = false } = {}): true | Promise<boolean> {
+function mayLeaveWindow({
+  staysWhenSaved = false,
+  isQuit = false,
+} = {}): true | Promise<boolean> {
   const answer = useAppStore.getState().notebookIsAway
-    ? mayLeaveAway(staysWhenSaved)
-    : leaveSources(undefined, { isTried: true, staysWhenSaved, drafts: draftsToAskAbout });
+    ? mayLeaveAway(staysWhenSaved, isQuit)
+    : leaveSources(undefined, {
+        isTried: true,
+        staysWhenSaved,
+        drafts: isQuit ? quitDraftsToAskAbout : draftsToAskAbout,
+      });
   if (answer === true) return true;
   return answer.then((leave) => {
-    // They are there until the window ends: who asks again on the way there is told nothing more.
-    if (leave) letGoOfDrafts();
+    // They are there until the window or the app ends: who asks again on the way there is told
+    // nothing more. What was let go of for a quit counts for the quit alone, so closing a window by
+    // its own button while another window still answers the quit asks again.
+    if (leave) {
+      if (isQuit) letGoOfDraftsForQuit();
+      else letGoOfDrafts();
+    }
     return leave;
   });
 }
 
 /** The same of a note's window whose notebook is not open. */
-function mayLeaveAway(staysWhenSaved: boolean): true | Promise<boolean> {
+function mayLeaveAway(staysWhenSaved: boolean, isQuit: boolean): true | Promise<boolean> {
   const { keptTextIsLetGo, toasts, activePage, language } = useAppStore.getState();
   const isTextOnScreen = unsavedTexts().length > 0;
-  const holdsText = !keptTextIsLetGo && (toasts.some(holdsNotSavedText) || isTextOnScreen);
+  const holdsText =
+    !(isQuit && keptTextIsLetGo) && (toasts.some(holdsNotSavedText) || isTextOnScreen);
   // (The table being typed for the note on the screen is one of its texts already.)
+  const baseDrafts = isQuit ? quitDraftsToAskAbout : draftsToAskAbout;
   const drafts = () =>
-    draftsToAskAbout().filter(
+    baseDrafts().filter(
       ({ kind, pageId }) => !(isTextOnScreen && kind === 'table' && pageId === activePage?.id),
     );
   if (!holdsText && drafts().length === 0) return true;
@@ -3381,7 +3416,7 @@ function mayLeaveAway(staysWhenSaved: boolean): true | Promise<boolean> {
  * may be at work in another window by the time the text gets saved.
  */
 function mayQuit(): true | Promise<boolean> {
-  const answer = mayLeaveWindow({ staysWhenSaved: true });
+  const answer = mayLeaveWindow({ staysWhenSaved: true, isQuit: true });
   if (answer === true || !useAppStore.getState().notebookIsAway) return answer;
   return answer.then((leave) => {
     // The shell asks every window once more before it quits: this one says nothing again then.
@@ -3396,6 +3431,7 @@ function mayQuit(): true | Promise<boolean> {
  */
 function quitIsOff(isAsking: boolean): void {
   useAppStore.setState({ keptTextIsLetGo: false });
+  keepQuitDraftsAgain();
   keepDraftsAgain();
   if (isAsking) useUnsavedSources.getState().answer(false);
 }
@@ -4324,6 +4360,7 @@ function startAgainWith(vaultPath: string, get: () => AppState, set: StoreSetter
 /** The notebook of this note's window is open again: what waited here is saved, the note read. */
 async function goOnInNotebook(get: () => AppState, set: StoreSetter): Promise<void> {
   set({ notebookIsAway: false, keptTextIsLetGo: false });
+  keepQuitDraftsAgain();
   keepDraftsAgain();
   // (Who was asked whether the window may go without its text stays: it can be saved again.)
   useUnsavedSources.getState().answer(false);
@@ -6445,6 +6482,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       forgetSecretSessionDrafts();
       clearAllSessionDrafts();
+      keepQuitDraftsAgain();
       useUnsavedSources.getState().answer(true);
       getActiveVaultAssetUrls()?.clear();
       suspendedDrawingBoard = null;
@@ -6512,6 +6550,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     cancelScrollToFragment();
     recentToastSignatures.clear();
     clearAllSessionDrafts();
+    keepQuitDraftsAgain();
     suspendedDrawingBoard = null;
     encryptedTextUsedAt = null;
     unsubscribe?.();

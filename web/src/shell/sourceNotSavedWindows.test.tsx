@@ -259,6 +259,83 @@ describe('a note in a window of its own', () => {
     expect(held(shell.commands)).toBe(2);
   });
 
+  it('asks again on its own close button after Discard to a quit that waits on another window (notebook away)', async () => {
+    const QUIT = 'brulion://quit-requested';
+    const quits = (commands: string[]) => commands.filter((command) => command.startsWith('quit_'));
+    const { base, field, file, shell, type } = await open('page', 'page-1');
+    file.isWritable = false;
+    type();
+    await act(async () => {
+      await Promise.allSettled(flushActiveEdits());
+    });
+    // Another notebook opens in the main window while this window keeps its unsaved Polish text.
+    await act(async () => {
+      await base.call('vault.open', { path: '/home/jan/Drugi żółty' });
+    });
+    await screen.findByTestId('page-window-away');
+
+    // Window A answers "Discard" to the quit; Window B is still answering.
+    await shell.emit(QUIT);
+    expect(await question()).toHaveTextContent('The notebook it belongs to is not open now');
+    await answer('Discard');
+    await waitFor(() => expect(quits(shell.commands)).toEqual(['quit_hold', 'quit_request']));
+
+    // The second quit round-trip from Rust does NOT ask Window A again.
+    await shell.emit(QUIT);
+    await waitFor(() => expect(quits(shell.commands)).toEqual(['quit_hold', 'quit_request', 'quit_app']));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+
+    // Closing Window A by its own button while Window B still waits MUST ask again.
+    await shell.emit(CLOSE);
+    expect(await question()).toHaveTextContent('The notebook it belongs to is not open now');
+    expect(held(shell.commands)).toBe(1);
+    await answer('Keep editing');
+    await settle();
+    expect(closed(shell.commands)).toBe(0);
+    expect(field.value).toContain(TYPED);
+
+    // Calling off the quit resets the remembered quit discard so the next quit asks again.
+    await shell.emit('brulion://quit-called-off');
+    await shell.emit(QUIT);
+    expect(await question()).toHaveTextContent('The notebook it belongs to is not open now');
+    await answer('Discard');
+    await waitFor(() => expect(quits(shell.commands).at(-1)).toBe('quit_request'));
+
+    // Explicitly answering "Discard" on the window's own close button closes cleanly without double-prompting.
+    await shell.emit(CLOSE);
+    await question();
+    await answer('Discard');
+    await waitFor(() => expect(closed(shell.commands)).toBe(1));
+  });
+
+  it('asks again on its own close button when new Source text is typed after Discard to a waiting quit (open notebook)', async () => {
+    const QUIT = 'brulion://quit-requested';
+    const quits = (commands: string[]) => commands.filter((command) => command.startsWith('quit_'));
+    const { field, file, shell, type } = await open('page', 'page-1');
+    file.isWritable = false;
+    type();
+    await shell.emit(QUIT);
+    await answer('Discard');
+    await waitFor(() => expect(quits(shell.commands)).toEqual(['quit_hold', 'quit_request']));
+    await shell.emit(QUIT);
+    await waitFor(() => expect(quits(shell.commands).at(-1)).toBe('quit_app'));
+
+    // New unsaved Source text (with Polish diacritics) typed before the window closes.
+    const next = 'Nowy wpis: gęślą jaźń ąćęłńóśźż';
+    fireEvent.change(field, { target: { value: `${field.value}\n${next}` } });
+    await shell.emit(CLOSE);
+    await question();
+    expect(held(shell.commands)).toBe(1);
+    await answer('Keep editing');
+    await settle();
+    expect(closed(shell.commands)).toBe(0);
+    expect(field.value).toContain(next);
+
+    await shell.emit(CLOSE);
+    await answer('Discard');
+    await waitFor(() => expect(closed(shell.commands)).toBe(1));
+  });
+
   it('stays behind the lock too, until the text is let go of', async () => {
     const { file, shell, type } = await open('page', 'page-1');
     file.isWritable = false;
