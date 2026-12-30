@@ -1,26 +1,21 @@
 //! Extensions written in the notebook (`tst_extensions_pages.cpp`): which pages are extensions,
 //! their ids, their code from ```luau blocks with the page's line numbers kept, the permissions in
-//! either language, the hash an approval covers, the new-extension page. (What needs the built-in
-//! extensions — the built-in sources as pages, the assistant's chat turn — comes with `builtin`.)
+//! either language, the hash an approval covers, the new-extension page.
 
 #![allow(clippy::type_complexity)]
 
 mod common;
 
 use brulion_dates::TimeZone;
-use brulion_extensions::builtin::{builtin_extension, builtin_extensions, builtin_for};
+use brulion_extensions::builtin::{builtin_extension, builtin_extensions};
 use brulion_extensions::pageextension::{
     PageExtension, builtin_source_page, code_block_at, error_line, extension_code, extension_hash,
     extension_id, extension_page_text, is_extension_page, new_extension_page, permissions_from,
     read_page_extension,
 };
-use brulion_extensions::{
-    Extension, Status, Variant, VariantExt, VariantMap, source_bytes, source_text, vmap, vtext,
-};
+use brulion_extensions::{Extension, Status, VariantExt, VariantMap, source_bytes, source_text};
 use brulion_markdown::{VaultConfig, find_frontmatter, parse_note};
-use common::nb::{Nb, options_at};
 use common::{fixture, load_ok};
-use jiff::civil::date;
 
 fn note_of(path: &str, content: &str) -> brulion_markdown::ParsedNote {
     parse_note(path, content, &VaultConfig::default(), &TimeZone::UTC)
