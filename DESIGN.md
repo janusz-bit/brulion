@@ -431,6 +431,7 @@ its readable shades on the look's surfaces); the job colours do not follow the a
 | `Tooltip` | `web/src/components/Tooltip.tsx` | `.b-tooltip` | on hover after 500 ms and at once on keyboard focus, never on touch; `aria-describedby` while shown; Esc hides it; sides top, bottom, right; `TooltipBubble` draws one for a control that coordinates several (the rail's, under its icon) |
 | `Switch` | `web/src/components/Switch.tsx` | `.b-switch`, `.b-switch--on` | on, off, disabled, busy (`aria-busy`); named by a label, `aria-label` or `aria-labelledby` |
 | `Field` | `web/src/components/Field.tsx` | `.b-field-group`, the control's `.b-field` | a label, a hint, an error (Crimson text and an icon, `aria-invalid`), required, a hidden label |
+| `EmbedFrame` | `web/src/components/EmbedFrame.tsx` | | sandboxed `<iframe>` wrapper for third-party embeds; requires an accessible frame title and explicit sandbox, defaults to lazy loading and a no-referrer policy |
 
 Every shared component in each of its states, in the current theme: palette → Component gallery
 (`brulion-cli app command component-gallery-open`).
