@@ -9,7 +9,7 @@ import { computeMockRichBlocks } from '../richBlocks';
 import { RpcCallError } from '../../../client';
 import type { MockContext, MockHandlerMap } from '../types';
 
-export type EditorMethod =
+type EditorMethod =
   | 'editor.open'
   | 'editor.blocks'
   | 'editor.command'

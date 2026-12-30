@@ -10,7 +10,7 @@ import { computeMockCssVars, buildMockLayoutDsl, createDefaultMockLayout } from 
 import { recomputeBlockMeta, markdownToBlocks } from '../blocks';
 import type { MockContext, MockHandlerMap } from '../types';
 
-export type AppThemeVaultMethod =
+type AppThemeVaultMethod =
   | 'app.bootstrap'
   | 'theme.getCssVariables'
   | 'theme.setAppearance'

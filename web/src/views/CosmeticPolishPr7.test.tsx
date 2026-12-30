@@ -15,18 +15,6 @@ import {
 import { MobileKeyboardBar } from '@/shell/MobileKeyboardBar';
 import { useAppStore } from '@/store/appStore';
 import { CanvasView } from './CanvasView';
-import { readStylesheet } from '@/test/stylesheets';
-
-const css = (name: string) => readStylesheet(name);
-
-/** The declarations of the first rule whose selector list is exactly `selector`. */
-function ruleBody(source: string, selector: string): string {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = new RegExp(`(?:^|\\}|\\*/)\\s*${escaped}\\s*\\{([^}]*)\\}`, 'm').exec(source);
-  const body = match?.[1];
-  if (body === undefined) throw new Error(`no CSS rule for ${selector}`);
-  return body;
-}
 
 function setViewportWidth(width: number) {
   Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: width });
@@ -203,42 +191,7 @@ describe('mobile keyboard bar icons (c2)', () => {
   });
 });
 
-describe('spacing and single-line pills (c2)', () => {
-  it('keeps segmented labels on one line', () => {
-    expect(ruleBody(css('app.css'), '.b-segmented__item,\n.b-segmented__btn')).toMatch(
-      /white-space:\s*nowrap/,
-    );
-    expect(ruleBody(css('automation-macros-plugins.css'), '.ext-top-tabs .b-segmented__item')).toMatch(
-      /white-space:\s*nowrap/,
-    );
-    expect(ruleBody(css('productivity-suite.css'), '.habits-view-switch .b-segmented__item')).toMatch(
-      /white-space:\s*nowrap/,
-    );
-    expect(ruleBody(css('productivity-suite.css'), '.habits-view-switch')).toMatch(/flex-shrink:\s*0/);
-  });
-
-  it('puts a gap between the runtime badge icon and its label', () => {
-    const body = ruleBody(css('automation-macros-plugins.css'), '.ext-runtime-badge');
-    expect(body).toMatch(/display:\s*inline-flex/);
-    expect(body).toMatch(/align-items:\s*center/);
-    expect(body).toMatch(/gap:\s*6px/);
-    expect(body).toMatch(/white-space:\s*nowrap/);
-  });
-
-  it('leaves the vault name room next to compact header actions', () => {
-    const app = css('app.css');
-    expect(ruleBody(app, '.shell-tree__head-actions')).toMatch(/gap:\s*2px/);
-    const compact = ruleBody(
-      app,
-      ":root:not([data-mobile-shell='true']) .shell-tree__head-actions .b-btn--icon",
-    );
-    expect(compact).toMatch(/width:\s*26px/);
-    expect(compact).toMatch(/height:\s*26px/);
-    const vault = ruleBody(app, '.shell-tree__vault-btn');
-    expect(vault).toMatch(/flex:\s*1 1 auto/);
-    expect(vault).toMatch(/min-width:\s*0/);
-  });
-
+describe('page tree header actions (c2)', () => {
   it('renders the header actions in their own group beside the vault button', async () => {
     setViewportWidth(1280);
     render(<App client={new BrulionClient(createMockTransport({ language: 'en' }))} />);

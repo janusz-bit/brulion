@@ -644,4 +644,53 @@ describe('Command palette: sync-now and page-rename integration', () => {
       expect(title.selectionEnd).toBe(title.value.length);
     });
   });
+
+  describe('restored pre-Rust commands', () => {
+    async function openRestoredApp(language: 'en' | 'pl' = 'pl') {
+      Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1280 });
+      window.dispatchEvent(new Event('resize'));
+      const client = new BrulionClient(createMockTransport({ language }));
+      render(<App client={client} />);
+      await screen.findByTestId('journal-view');
+      return client;
+    }
+
+    async function searchRestoredPalette(query: string) {
+      act(() => useAppStore.getState().setPaletteOpen(true));
+      const input = await screen.findByRole('textbox', { name: /polecenie|command/i });
+      fireEvent.change(input, { target: { value: query } });
+      return screen.getByRole('listbox', { name: /paleta poleceń|command palette|command results/i });
+    }
+
+    it('finds yesterday’s journal and back by their Polish names', async () => {
+      await openRestoredApp('pl');
+      let list = await searchRestoredPalette('wczoraj');
+      expect(within(list).getByText('Wczorajszy dziennik')).toBeInTheDocument();
+      list = await searchRestoredPalette('wstecz');
+      expect(within(list).getByText('Wstecz')).toBeInTheDocument();
+    });
+
+    it('offers page commands only while a page is open and switches the note mode', async () => {
+      const client = await openRestoredApp('pl');
+      let list = await searchRestoredPalette('zmień nazwę');
+      expect(within(list).queryByText('Zmień nazwę strony…')).toBeNull();
+
+      await act(async () => {
+        await useAppStore.getState().openPage('page-books');
+      });
+      await screen.findByTestId('page-view');
+      const call = vi.spyOn(client, 'call');
+      list = await searchRestoredPalette('zmień nazwę');
+      expect(within(list).getByText('Zmień nazwę strony…')).toBeInTheDocument();
+
+      list = await searchRestoredPalette('przełącz tryb');
+      fireEvent.click(within(list).getByText('Przełącz tryb notatki (dokument ↔ konspekt)'));
+      await waitFor(() => {
+        expect(call).toHaveBeenCalledWith(
+          'editor.command',
+          expect.objectContaining({ command: { type: 'setMode', mode: 'outline' } }),
+        );
+      });
+    });
+  });
 });

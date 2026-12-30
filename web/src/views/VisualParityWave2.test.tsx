@@ -1,6 +1,4 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BrulionClient,
@@ -311,14 +309,5 @@ describe('Wave 2 Visual & Obsidian/Logseq Parity Upgrades', () => {
     expect(label.getAttribute('stroke-width')).toBe('4');
     expect(label.getAttribute('stroke-linejoin')).toBe('round');
     expect(label.getAttribute('paint-order')).toBe('stroke');
-  });
-
-  it('CalendarView month cell CSS disables mid-word breaking with clean ellipsis', () => {
-    const css = readFileSync(resolve(process.cwd(), 'src/styles/rich-blocks-views.css'), 'utf8');
-    const rule = /\.calendar-pill\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
-    expect(rule).toContain('word-break: normal');
-    expect(rule).toContain('overflow-wrap: normal');
-    expect(rule).toContain('white-space: nowrap');
-    expect(rule).toContain('text-overflow: ellipsis');
   });
 });

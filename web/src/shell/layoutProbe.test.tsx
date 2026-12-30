@@ -1,5 +1,13 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stopFocusTracking } from './focusReturnTracker';
+import {
+  DESIGN_LARGE_TEXT_CONTRAST,
+  DESIGN_TEXT_CONTRAST,
+  DESIGN_TOUCH_TARGET_PX,
+} from './layoutMetrics';
 import {
   collectLayoutHealth,
   FINDING_RULES,
@@ -1458,5 +1466,23 @@ describe('a control drawn small whose touch area is larger', () => {
       ]);
       expect(judged()).toEqual({ small: [], cut: ['y'] });
     });
+  });
+});
+
+describe('the probe’s thresholds are DESIGN.md’s', () => {
+  const designMdPath = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'DESIGN.md');
+  const design = readFileSync(designMdPath, 'utf8').replace(/\s+/g, ' ');
+  const rule = /keep text ≥ ([\d.]+):1, large text and marks ≥ ([\d.]+):1, touch targets ≥ (\d+) px/.exec(
+    design,
+  );
+
+  it('finds the rule in the "Do\'s and Don\'ts" section', () => {
+    expect(rule).not.toBeNull();
+  });
+
+  it('agrees on the text contrast, the large-text contrast and the touch target', () => {
+    expect(Number(rule![1])).toBe(DESIGN_TEXT_CONTRAST);
+    expect(Number(rule![2])).toBe(DESIGN_LARGE_TEXT_CONTRAST);
+    expect(Number(rule![3])).toBe(DESIGN_TOUCH_TARGET_PX);
   });
 });

@@ -31,7 +31,7 @@ export function extractInlineTags(text: string): string[] {
   );
 }
 
-export function extractInlineLinks(text: string): string[] {
+function extractInlineLinks(text: string): string[] {
   return Array.from(text.matchAll(/\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g), (m) => (m[1] ?? '').trim()).filter(
     Boolean,
   );

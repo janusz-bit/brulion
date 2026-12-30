@@ -76,6 +76,41 @@ jobs:
       base_path: './'
       deploy: false
 
+  wasm-vitest:
+    name: Node WASM Vitest Integration
+    needs: build-wasm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download WASM web bundle artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: brulion-wasm-web
+          path: dist-wasm-web
+
+      - name: Verify staged WASM files
+        run: |
+          test -s dist-wasm-web/site/wasm/brulion_wasm.js
+          test -s dist-wasm-web/site/wasm/brulion_wasm_bg.wasm
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies
+        run: npm --prefix web ci --no-audit --no-fund
+
+      - name: Run real brulion-wasm Vitest suites (fail-loud)
+        env:
+          BRULION_REQUIRE_WASM_VITEST: '1'
+          BRULION_WASM_NODE_DIR: ${{ github.workspace }}/dist-wasm-web/site/wasm
+        run: npm --prefix web run test:wasm
+
   e2e-chromium:
     name: Chromium E2E (Desktop + Mobile)
     needs: build-wasm
