@@ -3,7 +3,7 @@ import type { CsvImportOptionsDto, IoCsvAnalysisResult } from '../protocol';
 import { isTauriRuntime } from '../transports/tauri';
 import { isWasmRuntime } from '../transports/wasm';
 import type { GitHostKind } from './githubSync';
-import { invoke } from './internal';
+import { invokeTyped } from './internal';
 
 export interface ImporterCapabilityDto {
   id: string;
@@ -125,7 +125,7 @@ export async function ioListCapabilities(): Promise<IoCapabilitiesDto> {
   }
 
   try {
-    const res = await invoke<Partial<IoCapabilitiesDto>>('io_list_capabilities');
+    const res = await invokeTyped('io_list_capabilities');
     const importers: ImporterCapabilityDto[] = Array.isArray(res?.importers)
       ? res.importers
           .filter((item): item is ImporterCapabilityDto => Boolean(item && typeof item.id === 'string'))
@@ -168,7 +168,7 @@ export async function ioRunImport(request: ImportRunRequest): Promise<ImportRunR
     throw new Error('Native import is available only in the desktop or Android app.');
   }
 
-  const res = await invoke<Partial<ImportRunResult>>('io_run_import', { request });
+  const res = await invokeTyped('io_run_import', { request });
   return {
     importerId: typeof res?.importerId === 'string' ? res.importerId : request.importerId,
     ...(res?.dryRun !== undefined ? { dryRun: Boolean(res.dryRun) } : {}),
@@ -194,7 +194,7 @@ export async function ioAnalyzeCsvFile(
   if (!isTauriRuntime()) {
     throw new Error('Disk CSV analysis is available only in the desktop or Android app.');
   }
-  const res = await invoke<Partial<IoCsvAnalysisResult>>('io_analyze_csv_file', { request });
+  const res = await invokeTyped('io_analyze_csv_file', { request });
   return {
     files: Array.isArray(res?.files) ? res.files : [],
     warnings: Array.isArray(res?.warnings)
@@ -214,7 +214,7 @@ export async function ioRunExport(request: ExportRunRequest): Promise<ExportRunR
     throw new Error('Native export is available only in the desktop or Android app.');
   }
 
-  const res = await invoke<Partial<ExportRunResult>>('io_run_export', { request });
+  const res = await invokeTyped('io_run_export', { request });
   return {
     exporterId: typeof res?.exporterId === 'string' ? res.exporterId : request.exporterId,
     filesWritten: typeof res?.filesWritten === 'number' ? res.filesWritten : 0,
@@ -237,7 +237,7 @@ export async function publishPreview(request: PublishRequest): Promise<PublishPr
     throw new Error('Static site publishing is available only in the desktop or Android app.');
   }
 
-  const res = await invoke<Partial<PublishPreviewResult>>('publish_preview', { request });
+  const res = await invokeTyped('publish_preview', { request });
   return {
     pageCount: typeof res?.pageCount === 'number' ? res.pageCount : 0,
     assetCount: typeof res?.assetCount === 'number' ? res.assetCount : 0,
@@ -261,7 +261,7 @@ export async function publishToFolder(request: PublishFolderRequest): Promise<Pu
     throw new Error('Static site publishing is available only in the desktop or Android app.');
   }
 
-  const res = await invoke<Partial<PublishFolderResult>>('publish_to_folder', { request });
+  const res = await invokeTyped('publish_to_folder', { request });
   return {
     filesWritten: typeof res?.filesWritten === 'number' ? res.filesWritten : 0,
     totalBytes: typeof res?.totalBytes === 'number' ? res.totalBytes : 0,
@@ -454,7 +454,7 @@ export async function publishListTargets(): Promise<PublishTargetDto[]> {
     return [];
   }
   try {
-    const res = await invoke<PublishTargetDto[]>('publish_list_targets');
+    const res = await invokeTyped('publish_list_targets');
     return Array.isArray(res) ? res : [];
   } catch {
     return [];
@@ -467,14 +467,14 @@ export async function publishSaveTarget(
   if (!isTauriRuntime()) {
     throw new Error('Remote publish targets require the desktop app.');
   }
-  return invoke<PublishTargetDto>('publish_save_target', { request });
+  return invokeTyped('publish_save_target', { request });
 }
 
 export async function publishDeleteTarget(targetId: string): Promise<boolean> {
   if (!isTauriRuntime()) {
     return false;
   }
-  return invoke<boolean>('publish_delete_target', { targetId });
+  return invokeTyped('publish_delete_target', { targetId });
 }
 
 export async function publishTestTarget(
@@ -483,7 +483,7 @@ export async function publishTestTarget(
   if (!isTauriRuntime()) {
     return { ok: false, message: 'Remote targets require the desktop app.', isNextcloud: false };
   }
-  return invoke<PublishTargetTestResult>('publish_test_target', { request });
+  return invokeTyped('publish_test_target', { request });
 }
 
 export async function publishRunTarget(
@@ -492,7 +492,7 @@ export async function publishRunTarget(
   if (!isTauriRuntime()) {
     throw new Error('Remote publish targets require the desktop app.');
   }
-  return invoke<PublishTargetRunResult>('publish_run_target', { request });
+  return invokeTyped('publish_run_target', { request });
 }
 
 export async function publishUnpublishTarget(
@@ -502,7 +502,7 @@ export async function publishUnpublishTarget(
   if (!isTauriRuntime()) {
     throw new Error('Remote publish targets require the desktop app.');
   }
-  return invoke<PublishTargetRunResult>('publish_unpublish_target', {
+  return invokeTyped('publish_unpublish_target', {
     targetId,
     force: force ?? false,
   });
@@ -514,14 +514,22 @@ export async function cloudMsTodoStartAuth(
   if (!isTauriRuntime()) {
     throw new Error('Cloud sign-in requires the desktop or Android app.');
   }
-  return invoke<MsAuthStartResult>('cloud_mstodo_start_auth', { request });
+  return invokeTyped('cloud_mstodo_start_auth', { request });
 }
 
 export async function cloudMsTodoPollAuth(sessionId: string): Promise<MsAuthPollResult> {
   if (!isTauriRuntime()) {
     throw new Error('Cloud sign-in requires the desktop or Android app.');
   }
-  return invoke<MsAuthPollResult>('cloud_mstodo_poll_auth', { sessionId });
+  const raw = await invokeTyped('cloud_mstodo_poll_auth', { sessionId });
+  const status: MsAuthPollResult['status'] =
+    raw.status === 'pending' ||
+    raw.status === 'signed_in' ||
+    raw.status === 'declined' ||
+    raw.status === 'expired'
+      ? raw.status
+      : 'error';
+  return { ...raw, status };
 }
 
 export async function cloudMsTodoCancelAuth(sessionId: string): Promise<boolean> {
@@ -529,7 +537,7 @@ export async function cloudMsTodoCancelAuth(sessionId: string): Promise<boolean>
     return false;
   }
   try {
-    return await invoke<boolean>('cloud_mstodo_cancel_auth', { sessionId });
+    return await invokeTyped('cloud_mstodo_cancel_auth', { sessionId });
   } catch {
     return false;
   }
@@ -543,7 +551,7 @@ export async function cloudMsTodoImport(request: {
   if (!isTauriRuntime()) {
     throw new Error('Cloud import requires the desktop or Android app.');
   }
-  return invoke<ImportRunResult>('cloud_mstodo_import', { request });
+  return invokeTyped('cloud_mstodo_import', { request });
 }
 
 export async function cloudOneNoteListNotebooks(
@@ -552,7 +560,7 @@ export async function cloudOneNoteListNotebooks(
   if (!isTauriRuntime()) {
     return [];
   }
-  const res = await invoke<CloudOneNoteNotebookDto[]>('cloud_onenote_list_notebooks', {
+  const res = await invokeTyped('cloud_onenote_list_notebooks', {
     sessionId,
   });
   return Array.isArray(res) ? res : [];
@@ -567,14 +575,14 @@ export async function cloudOneNoteImport(request: {
   if (!isTauriRuntime()) {
     throw new Error('Cloud import requires the desktop or Android app.');
   }
-  return invoke<ImportRunResult>('cloud_onenote_import', { request });
+  return invokeTyped('cloud_onenote_import', { request });
 }
 
 export async function cloudTodoistVerify(token: string): Promise<CloudVerifyResult> {
   if (!isTauriRuntime()) {
     return { ok: false, message: 'Cloud import requires the desktop or Android app.' };
   }
-  return invoke<CloudVerifyResult>('cloud_todoist_verify', { request: { token } });
+  return invokeTyped('cloud_todoist_verify', { request: { token } });
 }
 
 export async function cloudTodoistImport(request: {
@@ -585,14 +593,14 @@ export async function cloudTodoistImport(request: {
   if (!isTauriRuntime()) {
     throw new Error('Cloud import requires the desktop or Android app.');
   }
-  return invoke<ImportRunResult>('cloud_todoist_import', { request });
+  return invokeTyped('cloud_todoist_import', { request });
 }
 
 export async function cloudAirtableListBases(token: string): Promise<CloudAirtableBaseDto[]> {
   if (!isTauriRuntime()) {
     return [];
   }
-  const res = await invoke<CloudAirtableBaseDto[]>('cloud_airtable_list_bases', {
+  const res = await invokeTyped('cloud_airtable_list_bases', {
     request: { token },
   });
   return Array.isArray(res) ? res : [];
@@ -605,7 +613,7 @@ export async function cloudAirtableListTables(
   if (!isTauriRuntime()) {
     return [];
   }
-  const res = await invoke<CloudAirtableTableDto[]>('cloud_airtable_list_tables', {
+  const res = await invokeTyped('cloud_airtable_list_tables', {
     request: { token, baseId },
   });
   return Array.isArray(res) ? res : [];
@@ -622,7 +630,41 @@ export async function cloudAirtableImport(request: {
   if (!isTauriRuntime()) {
     throw new Error('Cloud import requires the desktop or Android app.');
   }
-  return invoke<ImportRunResult>('cloud_airtable_import', { request });
+  return invokeTyped('cloud_airtable_import', { request });
+}
+
+function narrowClipperConfig(raw: {
+  destination: string;
+  extraChromeIds: string[];
+  folder: string;
+  heading: string;
+  template: string;
+  downloadImages: boolean;
+}): PersistedClipperConfig {
+  const destination: PersistedClipperConfig['destination'] =
+    raw.destination === 'journal' || raw.destination === 'heading' ? raw.destination : 'new-page';
+  const template: PersistedClipperConfig['template'] =
+    raw.template === 'obsidian' || raw.template === 'joplin' || raw.template === 'link'
+      ? raw.template
+      : 'brulion';
+  return { ...raw, destination, template };
+}
+
+function narrowClipperStatus(raw: {
+  supported: boolean;
+  isNixOs: boolean;
+  programPath: string;
+  browsers: ClipperStatusDto['browsers'];
+  config: {
+    destination: string;
+    extraChromeIds: string[];
+    folder: string;
+    heading: string;
+    template: string;
+    downloadImages: boolean;
+  };
+}): ClipperStatusDto {
+  return { ...raw, config: narrowClipperConfig(raw.config) };
 }
 
 export async function clipperGetStatus(): Promise<ClipperStatusDto> {
@@ -635,7 +677,7 @@ export async function clipperGetStatus(): Promise<ClipperStatusDto> {
       config: { ...DEFAULT_CLIPPER_CONFIG },
     };
   }
-  return invoke<ClipperStatusDto>('clipper_get_status');
+  return narrowClipperStatus(await invokeTyped('clipper_get_status'));
 }
 
 export async function clipperInstallHost(
@@ -645,16 +687,18 @@ export async function clipperInstallHost(
   if (!isTauriRuntime()) {
     throw new Error('Web Clipper host installation requires the desktop app.');
   }
-  return invoke<ClipperStatusDto>('clipper_install_host', {
-    request: { browsers, extraChromeIds },
-  });
+  return narrowClipperStatus(
+    await invokeTyped('clipper_install_host', {
+      request: { browsers, extraChromeIds },
+    }),
+  );
 }
 
 export async function clipperUninstallHost(browsers: string[]): Promise<ClipperStatusDto> {
   if (!isTauriRuntime()) {
     throw new Error('Web Clipper host removal requires the desktop app.');
   }
-  return invoke<ClipperStatusDto>('clipper_uninstall_host', { browsers });
+  return narrowClipperStatus(await invokeTyped('clipper_uninstall_host', { browsers }));
 }
 
 export async function clipperSaveConfig(
@@ -663,7 +707,7 @@ export async function clipperSaveConfig(
   if (!isTauriRuntime()) {
     return config;
   }
-  return invoke<PersistedClipperConfig>('clipper_save_config', { config });
+  return narrowClipperConfig(await invokeTyped('clipper_save_config', { config }));
 }
 
 export async function clipperPreviewClip(request: {
@@ -675,5 +719,5 @@ export async function clipperPreviewClip(request: {
   if (!isTauriRuntime()) {
     throw new Error('Web Clipper test requires the desktop app.');
   }
-  return invoke<ClipperPreviewResult>('clipper_preview_clip', { request });
+  return invokeTyped('clipper_preview_clip', { request });
 }

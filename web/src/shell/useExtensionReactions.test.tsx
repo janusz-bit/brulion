@@ -87,7 +87,12 @@ describe('what the reactions of extensions need of the main window', () => {
     app.told.length = 0;
 
     app.ask(1);
-    await waitFor(() => expect(app.told).toEqual([{ restricted: false, route: { view: 'journals' } }]));
+    // `src-tauri/src/reactions.rs::WindowRoute` requires all 5 `String` fields with no `#[serde(default)]`.
+    await waitFor(() =>
+      expect(app.told).toEqual([
+        { restricted: false, route: { view: 'journals', path: '', date: '', extension: '', name: '' } },
+      ]),
+    );
     app.told.length = 0;
     act(() =>
       useAppStore.setState({ activeDestination: 'page', activePageId: 'Żółwie/Łąka.md' }),
@@ -109,9 +114,9 @@ describe('what the reactions of extensions need of the main window', () => {
     );
     await waitFor(() => expect(app.told).toHaveLength(3));
     expect(app.told.map((args) => (args as { route: unknown }).route)).toEqual([
-      { view: 'page', path: 'Żółwie/Łąka.md' },
-      { view: 'calendar', date: '2026-12-24' },
-      { view: 'extension', extension: 'page:Tablica.md', name: 'main' },
+      { view: 'page', path: 'Żółwie/Łąka.md', date: '', extension: '', name: '' },
+      { view: 'calendar', path: '', date: '2026-12-24', extension: '', name: '' },
+      { view: 'extension', path: '', date: '', extension: 'page:Tablica.md', name: 'main' },
     ]);
 
     // Asked anew (another notebook, the extension loaded again), it says the same view again.

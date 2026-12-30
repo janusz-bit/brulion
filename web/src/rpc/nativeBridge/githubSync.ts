@@ -1,7 +1,7 @@
 import { loadBrowserParity } from '../browserClient';
 import { isTauriRuntime } from '../transports/tauri';
 import { isWasmRuntime } from '../transports/wasm';
-import { extractNativeErrorMessage, invoke } from './internal';
+import { invokeTyped, extractNativeErrorMessage } from './internal';
 
 // Wave 11A: GitHub / GitLab / Codeberg (Forgejo) DTOs
 export type GitHostKind = 'github' | 'gitlab' | 'forgejo';
@@ -136,7 +136,7 @@ export async function githubGetConfig(): Promise<GitHubConfigDto> {
     return { ...DEFAULT_GITHUB_CONFIG };
   }
   try {
-    const res = await invoke<Partial<GitHubConfigDto>>('github_get_config');
+    const res = await invokeTyped('github_get_config');
     return normalizeGitHubConfig(res);
   } catch {
     return { ...DEFAULT_GITHUB_CONFIG };
@@ -165,7 +165,7 @@ export async function githubSaveConfig(payload: SaveGitHubConfigPayload): Promis
       lastCommitSha: '',
     };
   }
-  const res = await invoke<Partial<GitHubConfigDto>>('github_save_config', { config: payload });
+  const res = await invokeTyped('github_save_config', { config: payload });
   return normalizeGitHubConfig(res);
 }
 
@@ -184,7 +184,7 @@ export async function githubTestConnection(
     };
   }
   try {
-    const res = await invoke<Partial<GitHubTestResult>>(
+    const res = await invokeTyped(
       'github_test_connection',
       payload ? { config: payload } : {},
     );
@@ -222,7 +222,7 @@ export async function githubSyncNow(
   if (typeof commitMessage === 'string' && commitMessage.trim().length > 0) {
     args.commitMessage = commitMessage.trim();
   }
-  const res = await invoke<Partial<GitHubSyncResult>>('github_sync_now', args);
+  const res = await invokeTyped('github_sync_now', args);
   return {
     ok: Boolean(res?.ok),
     pulledFiles: typeof res?.pulledFiles === 'number' ? res.pulledFiles : 0,
@@ -246,7 +246,7 @@ export async function githubLocalChanges(): Promise<GitHubLocalChangesDto> {
     return { hasPulled: false, headCommit: '', changes: [] };
   }
   try {
-    const raw = await invoke<Partial<GitHubLocalChangesDto>>('github_local_changes');
+    const raw = await invokeTyped('github_local_changes');
     const changes: GitHubLocalChangeDto[] = Array.isArray(raw?.changes)
       ? raw.changes
           .filter((c): c is GitHubLocalChangeDto => Boolean(c && typeof c.path === 'string'))
@@ -283,7 +283,7 @@ export async function githubCommitChanges(
       message: 'Git repository sync is available only in the desktop or Android app.',
     };
   }
-  const res = await invoke<Partial<GitHubSyncResult>>('github_commit_changes', { args: payload });
+  const res = await invokeTyped('github_commit_changes', { args: payload });
   return {
     ok: Boolean(res?.ok),
     pulledFiles: typeof res?.pulledFiles === 'number' ? res.pulledFiles : 0,
@@ -313,7 +313,7 @@ export async function githubCloneAsVault(payload: GitHubClonePayload): Promise<G
       message: 'Git repository cloning is available only in the desktop or Android app.',
     };
   }
-  const res = await invoke<Partial<GitHubCloneResult>>('github_clone_as_vault', { args: payload });
+  const res = await invokeTyped('github_clone_as_vault', { args: payload });
   return {
     ok: Boolean(res?.ok),
     vaultPath: typeof res?.vaultPath === 'string' ? res.vaultPath : '',

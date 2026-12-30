@@ -1,6 +1,7 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { isTauriRuntime } from '../transports/tauri';
-import { invoke } from './internal';
+import { invokeTyped } from './internal';
+import type { TauriCommandResult } from '../tauriCommands.generated';
 import { openExternalUrl, safeUnlisten } from './runtime';
 
 // Wave 12A: Real Code Mode, Git & Terminal DTOs
@@ -257,7 +258,9 @@ function normalizeGitStatus(raw: Partial<GitStatusDto> | null | undefined): GitS
   };
 }
 
-function normalizeDiffLine(raw: Partial<GitDiffLineDto> | null | undefined): GitDiffLineDto {
+function normalizeDiffLine(
+  raw: (Omit<Partial<GitDiffLineDto>, 'kind'> & { kind?: string }) | null | undefined,
+): GitDiffLineDto {
   const kind: GitDiffLineKind =
     raw?.kind === 'add' || raw?.kind === 'del' || raw?.kind === 'meta' ? raw.kind : 'context';
   return {
@@ -269,7 +272,14 @@ function normalizeDiffLine(raw: Partial<GitDiffLineDto> | null | undefined): Git
   };
 }
 
-function normalizeDiffHunk(raw: Partial<DiffHunkDto> | null | undefined): DiffHunkDto {
+function normalizeDiffHunk(
+  raw:
+    | (Omit<Partial<DiffHunkDto>, 'lines'> & {
+        lines?: Array<(Omit<Partial<GitDiffLineDto>, 'kind'> & { kind?: string }) | null | undefined>;
+      })
+    | null
+    | undefined,
+): DiffHunkDto {
   return {
     header: typeof raw?.header === 'string' ? raw.header : '',
     oldStart: typeof raw?.oldStart === 'number' ? raw.oldStart : 0,
@@ -301,12 +311,12 @@ export async function codeProjectsList(): Promise<CodeProjectDto[]> {
     return [];
   }
   try {
-    const res = await invoke<Array<Partial<CodeProjectDto>>>('code_projects_list');
+    const res = await invokeTyped('code_projects_list');
     if (!Array.isArray(res)) {
       return [];
     }
     return res
-      .filter((p): p is Partial<CodeProjectDto> => Boolean(p && typeof p.id === 'string'))
+      .filter((p) => Boolean(p && typeof p.id === 'string'))
       .map(normalizeCodeProject);
   } catch {
     return [];
@@ -321,7 +331,7 @@ export async function codeProjectsAdd(rootPath: string, name?: string): Promise<
   if (typeof name === 'string' && name.trim().length > 0) {
     args.name = name.trim();
   }
-  const res = await invoke<Partial<CodeProjectDto>>('code_projects_add', args);
+  const res = await invokeTyped('code_projects_add', args);
   return normalizeCodeProject(res);
 }
 
@@ -329,7 +339,7 @@ export async function codeProjectsRemove(projectId: string): Promise<CodeOkDto> 
   if (!isTauriRuntime()) {
     return { ok: false };
   }
-  const res = await invoke<Partial<CodeOkDto>>('code_projects_remove', { projectId });
+  const res = await invokeTyped('code_projects_remove', { projectId });
   return { ok: Boolean(res?.ok) };
 }
 
@@ -337,7 +347,7 @@ export async function codeGitStatus(projectId: string): Promise<GitStatusDto> {
   if (!isTauriRuntime()) {
     return { ...DEFAULT_GIT_STATUS };
   }
-  const res = await invoke<Partial<GitStatusDto>>('code_git_status', { projectId });
+  const res = await invokeTyped('code_git_status', { projectId });
   return normalizeGitStatus(res);
 }
 
@@ -349,7 +359,7 @@ export async function codeGitDiff(
   if (!isTauriRuntime()) {
     return { filePath, staged, isBinary: false, hunks: [], rawDiff: '', truncated: false };
   }
-  const res = await invoke<Partial<GitDiffDto>>('code_git_diff', { projectId, filePath, staged });
+  const res = await invokeTyped('code_git_diff', { projectId, filePath, staged });
   return {
     filePath: typeof res?.filePath === 'string' ? res.filePath : filePath,
     staged: typeof res?.staged === 'boolean' ? res.staged : staged,
@@ -368,7 +378,7 @@ export async function codeGitStage(
   if (!isTauriRuntime()) {
     throw new Error('Git staging is available only in the native desktop or Android app.');
   }
-  const res = await invoke<Partial<GitStatusDto>>('code_git_stage', {
+  const res = await invokeTyped('code_git_stage', {
     projectId,
     paths,
     unstage,
@@ -380,7 +390,7 @@ export async function codeGitDiscard(projectId: string, paths: string[]): Promis
   if (!isTauriRuntime()) {
     return { ok: false };
   }
-  const res = await invoke<Partial<CodeOkDto>>('code_git_discard', { projectId, paths });
+  const res = await invokeTyped('code_git_discard', { projectId, paths });
   return { ok: Boolean(res?.ok) };
 }
 
@@ -391,7 +401,7 @@ export async function codeGitCommit(
   if (!isTauriRuntime()) {
     throw new Error('Git commit is available only in the native desktop or Android app.');
   }
-  const res = await invoke<Partial<GitCommitResultDto>>('code_git_commit', {
+  const res = await invokeTyped('code_git_commit', {
     projectId,
     message,
   });
@@ -410,7 +420,7 @@ export async function codeGitSwitchBranch(
   if (!isTauriRuntime()) {
     throw new Error('Git branches are available only in the native desktop or Android app.');
   }
-  const res = await invoke<Partial<GitBranchSwitchResultDto>>('code_git_switch_branch', {
+  const res = await invokeTyped('code_git_switch_branch', {
     projectId,
     branch,
     create,
@@ -443,7 +453,7 @@ export async function codeGitCheckpoint(
   if (typeof options?.stashRef === 'string' && options.stashRef.trim().length > 0) {
     args.stashRef = options.stashRef.trim();
   }
-  const res = await invoke<Partial<GitCheckpointResultDto>>('code_git_checkpoint', args);
+  const res = await invokeTyped('code_git_checkpoint', args);
   return {
     ok: Boolean(res?.ok),
     checkpoints: Array.isArray(res?.checkpoints) ? res.checkpoints.map(normalizeCheckpoint) : [],
@@ -470,7 +480,7 @@ export async function codeFilesList(
   if (typeof options?.limit === 'number' && Number.isFinite(options.limit) && options.limit > 0) {
     args.limit = Math.floor(options.limit);
   }
-  const res = await invoke<Partial<CodeFilesListDto>>('code_files_list', args);
+  const res = await invokeTyped('code_files_list', args);
   const files = Array.isArray(res?.files)
     ? res.files
         .filter((f): f is CodeFileEntryDto => Boolean(f && typeof f.path === 'string'))
@@ -497,7 +507,7 @@ export async function codeFileRead(
   if (!isTauriRuntime()) {
     throw new Error('Reading local repository files is available only in the native desktop or Android app.');
   }
-  const res = await invoke<Partial<CodeFileContentDto>>('code_file_read', {
+  const res = await invokeTyped('code_file_read', {
     projectId,
     relativePath,
   });
@@ -528,7 +538,7 @@ export async function codeTerminalExec(
   if (typeof options?.rows === 'number' && Number.isFinite(options.rows)) {
     args.rows = Math.floor(options.rows);
   }
-  const res = await invoke<Partial<CodeTerminalExecDto>>('code_terminal_exec', args);
+  const res = await invokeTyped('code_terminal_exec', args);
   return {
     exitCode: typeof res?.exitCode === 'number' ? res.exitCode : -1,
     outputLines: Array.isArray(res?.outputLines)
@@ -854,7 +864,7 @@ export async function codePtySpawn(params: {
       altScreen: false,
     };
   }
-  return invoke<PtySessionInfoDto>('code_pty_spawn', params);
+  return invokeTyped('code_pty_spawn', params);
 }
 
 export async function codePtyInput(params: {
@@ -867,7 +877,30 @@ export async function codePtyInput(params: {
   if (!isTauriRuntime()) {
     return { ok: false };
   }
-  return invoke<CodeOkDto>('code_pty_input', params);
+  return invokeTyped('code_pty_input', params);
+}
+
+export function narrowPtyRows(
+  rows: TauriCommandResult<'code_pty_resize'>['screenRows'],
+): PtyRowDto[] {
+  return rows.map((row) => ({
+    ...row,
+    links: row.links?.map((link) => ({
+      ...link,
+      kind: link.kind === 'file' ? 'file' : 'url',
+    })),
+  }));
+}
+
+function narrowPtySnapshot(raw: TauriCommandResult<'code_pty_resize'>): PtyScreenSnapshotDto {
+  const cursorShape: PtyScreenSnapshotDto['cursorShape'] =
+    raw.cursorShape === 'bar' || raw.cursorShape === 'underline' ? raw.cursorShape : 'block';
+  return {
+    ...raw,
+    cursorShape,
+    historyRows: narrowPtyRows(raw.historyRows),
+    screenRows: narrowPtyRows(raw.screenRows),
+  };
 }
 
 export async function codePtyResize(
@@ -878,14 +911,14 @@ export async function codePtyResize(
   if (!isTauriRuntime()) {
     return emptyPtyScreenSnapshot(sessionId, cols, rows);
   }
-  return invoke<PtyScreenSnapshotDto>('code_pty_resize', { sessionId, cols, rows });
+  return narrowPtySnapshot(await invokeTyped('code_pty_resize', { sessionId, cols, rows }));
 }
 
 export async function codePtySnapshot(sessionId: string): Promise<PtyScreenSnapshotDto> {
   if (!isTauriRuntime()) {
     return emptyPtyScreenSnapshot(sessionId, 80, 24);
   }
-  return invoke<PtyScreenSnapshotDto>('code_pty_snapshot', { sessionId });
+  return narrowPtySnapshot(await invokeTyped('code_pty_snapshot', { sessionId }));
 }
 
 export async function codePtySearch(
@@ -896,21 +929,21 @@ export async function codePtySearch(
   if (!isTauriRuntime()) {
     return { sessionId, query, total: 0, hits: [] };
   }
-  return invoke<PtySearchResultDto>('code_pty_search', { sessionId, query, caseSensitive });
+  return invokeTyped('code_pty_search', { sessionId, query, caseSensitive });
 }
 
 export async function codePtyClose(sessionId: string): Promise<CodeOkDto> {
   if (!isTauriRuntime()) {
     return { ok: false };
   }
-  return invoke<CodeOkDto>('code_pty_close', { sessionId });
+  return invokeTyped('code_pty_close', { sessionId });
 }
 
 export async function codePtyList(projectId?: string): Promise<PtySessionInfoDto[]> {
   if (!isTauriRuntime()) {
     return [];
   }
-  return invoke<PtySessionInfoDto[]>('code_pty_list', projectId ? { projectId } : {});
+  return invokeTyped('code_pty_list', projectId ? { projectId } : {});
 }
 
 export function subscribeTerminalOutput(cb: (snap: PtyScreenSnapshotDto) => void): () => void {
@@ -948,7 +981,7 @@ export async function codeGitRemoteOp(params: {
       status: { ...DEFAULT_GIT_STATUS },
     };
   }
-  return invoke<GitRemoteOpResultDto>('code_git_remote_op', params);
+  return invokeTyped('code_git_remote_op', params);
 }
 
 export async function codeGitStash(params: {
@@ -966,7 +999,7 @@ export async function codeGitStash(params: {
       status: { ...DEFAULT_GIT_STATUS },
     };
   }
-  return invoke<GitStashResultDto>('code_git_stash', params);
+  return invokeTyped('code_git_stash', params);
 }
 
 export async function codeGitDiffBase(params: {
@@ -988,7 +1021,20 @@ export async function codeGitDiffBase(params: {
       branches: [],
     };
   }
-  return invoke<GitDiffBaseDto>('code_git_diff_base', params);
+  const raw = await invokeTyped('code_git_diff_base', params);
+  return {
+    ...raw,
+    hunks: raw.hunks.map((h) => ({
+      ...h,
+      lines: h.lines.map((line) => ({
+        ...line,
+        kind:
+          line.kind === 'add' || line.kind === 'del' || line.kind === 'meta'
+            ? line.kind
+            : 'context',
+      })),
+    })),
+  };
 }
 
 export async function codeGitStageHunk(params: {
@@ -1000,7 +1046,7 @@ export async function codeGitStageHunk(params: {
   if (!isTauriRuntime()) {
     return { ...DEFAULT_GIT_STATUS };
   }
-  return invoke<GitStatusDto>('code_git_stage_hunk', params);
+  return invokeTyped('code_git_stage_hunk', params);
 }
 
 export async function codeGitWorktrees(params: {
@@ -1018,7 +1064,7 @@ export async function codeGitWorktrees(params: {
       worktrees: [],
     };
   }
-  return invoke<GitWorktreesResultDto>('code_git_worktrees', params);
+  return invokeTyped('code_git_worktrees', params);
 }
 
 export async function codeGitClone(params: {
@@ -1029,7 +1075,7 @@ export async function codeGitClone(params: {
   if (!isTauriRuntime()) {
     throw new Error(M10A_CODE_NATIVE_ONLY_MSG);
   }
-  return invoke<CodeProjectDto>('code_git_clone', params);
+  return invokeTyped('code_git_clone', params);
 }
 
 export async function codeGitPr(params: {
@@ -1055,7 +1101,7 @@ export async function codeGitPr(params: {
       ghAvailable: false,
     };
   }
-  return invoke<GitPrResultDto>('code_git_pr', params);
+  return invokeTyped('code_git_pr', params);
 }
 
 export async function codeRepoSearch(params: {
@@ -1074,7 +1120,7 @@ export async function codeRepoSearch(params: {
       matches: [],
     };
   }
-  return invoke<CodeSearchResultDto>('code_repo_search', params);
+  return invokeTyped('code_repo_search', params);
 }
 
 export async function codeFileHighlight(
@@ -1090,14 +1136,14 @@ export async function codeFileHighlight(
       lines: [],
     };
   }
-  return invoke<CodeHighlightedFileDto>('code_file_highlight', { projectId, relativePath });
+  return invokeTyped('code_file_highlight', { projectId, relativePath });
 }
 
 export async function codeThreadsList(projectFilter?: string): Promise<CodeThreadsListDto> {
   if (!isTauriRuntime()) {
     return { threads: [] };
   }
-  return invoke<CodeThreadsListDto>(
+  return invokeTyped(
     'code_threads_list',
     projectFilter ? { projectFilter } : {},
   );
@@ -1122,14 +1168,14 @@ export async function codeThreadsAction(params: {
       updatedAtMs: 0,
     };
   }
-  return invoke<CodeThreadItemDto>('code_threads_action', params);
+  return invokeTyped('code_threads_action', params);
 }
 
 export async function codeScriptsLoad(projectId: string): Promise<CodeScriptsResultDto> {
   if (!isTauriRuntime()) {
     return { scripts: [] };
   }
-  return invoke<CodeScriptsResultDto>('code_scripts_load', { projectId });
+  return invokeTyped('code_scripts_load', { projectId });
 }
 
 export async function codeScriptsSave(
@@ -1139,7 +1185,7 @@ export async function codeScriptsSave(
   if (!isTauriRuntime()) {
     return { scripts: [] };
   }
-  return invoke<CodeScriptsResultDto>('code_scripts_save', { projectId, scripts });
+  return invokeTyped('code_scripts_save', { projectId, scripts });
 }
 
 const INTERNAL_TAURI_HOSTS = new Set([
@@ -1215,7 +1261,7 @@ export async function codeOpenPreviewWindow(
   if (isTauriRuntime()) {
     try {
       const payload = title && title.trim().length > 0 ? { url: normalized, title } : { url: normalized };
-      const res = await invoke<CodeOpenPreviewResultDto>('code_open_preview_window', payload);
+      const res = await invokeTyped('code_open_preview_window', payload);
       if (res?.openedInApp) {
         return res;
       }
@@ -1262,5 +1308,5 @@ export async function codeOpenInIde(params: {
       availableIdes: [],
     };
   }
-  return invoke<CodeOpenIdeResultDto>('code_open_in_ide', params);
+  return invokeTyped('code_open_in_ide', params);
 }

@@ -7,9 +7,9 @@ import type {
 import { getWebNotificationPermission, requestWebNotificationPermission } from '../pwaRuntime';
 import { isTauriRuntime } from '../transports/tauri';
 import {
+  invokeTyped,
   ANDROID_PLUGIN_NAME,
   extractNativeErrorMessage,
-  invoke,
   parseLocalDateTimeMs,
 } from './internal';
 import { pickImportFile } from './runtime';
@@ -241,7 +241,7 @@ export async function getRemindersStatus(
     return buildBrowserRemindersStatus(fallbackSettings, fallbackCalendarItems);
   }
   try {
-    const raw = await invoke<Partial<RemindersStatusDto>>('reminders_status');
+    const raw = await invokeTyped('reminders_status');
     return normalizeRemindersStatus(raw);
   } catch {
     return buildBrowserRemindersStatus(fallbackSettings, fallbackCalendarItems);
@@ -266,7 +266,7 @@ export async function previewReminderSound(
     };
   }
   try {
-    const res = await invoke<Partial<ReminderPreviewResultDto>>('reminders_preview_sound', {
+    const res = await invokeTyped('reminders_preview_sound', {
       kind,
       sound: sound ?? null,
     });
@@ -328,7 +328,7 @@ export async function sendTestReminderNotification(
     }
   }
   try {
-    const res = await invoke<Partial<ReminderTestResultDto>>('reminders_send_test', {
+    const res = await invokeTyped('reminders_send_test', {
       alarm,
     });
     return {
@@ -353,7 +353,7 @@ export async function dismissMissedReminder(id?: string): Promise<RemindersStatu
   if (!isTauriRuntime()) {
     return null;
   }
-  const raw = await invoke<Partial<RemindersStatusDto>>('reminders_dismiss_missed', {
+  const raw = await invokeTyped('reminders_dismiss_missed', {
     id: id ?? null,
   });
   return normalizeRemindersStatus(raw);
@@ -381,7 +381,7 @@ export async function openAndroidNotificationChannel(
     return false;
   }
   try {
-    await invoke<void>(`plugin:${ANDROID_PLUGIN_NAME}|open_notification_channel`, { channel });
+    await invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|open_notification_channel`, { channel });
     return true;
   } catch {
     return false;

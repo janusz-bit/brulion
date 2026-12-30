@@ -3,7 +3,7 @@ import { loadBrowserParity } from '../browserClient';
 import type { AgentDrawingPreview, AgentProposedChange, AgentQuestionCard } from '../protocol';
 import { isTauriRuntime } from '../transports/tauri';
 import { isWasmRuntime } from '../transports/wasm';
-import { invoke, MEDIA_SEMANTIC_NATIVE_ONLY_MSG } from './internal';
+import { invokeTyped, MEDIA_SEMANTIC_NATIVE_ONLY_MSG } from './internal';
 import { safeUnlisten } from './runtime';
 
 export type AiProviderKind = 'none' | 'local' | 'anthropic' | 'openai';
@@ -148,7 +148,7 @@ export async function getAiConfig(): Promise<AiConfigDto> {
     return { ...DEFAULT_AI_CONFIG };
   }
 
-  const res = await invoke<Partial<AiConfigDto>>('ai_get_config');
+  const res = await invokeTyped('ai_get_config');
   return normalizeAiConfig(res);
 }
 
@@ -193,7 +193,7 @@ export async function saveAiConfig(payload: SaveAiConfigPayload): Promise<AiConf
     };
   }
 
-  const res = await invoke<Partial<AiConfigDto>>('ai_save_config', { config: payload });
+  const res = await invokeTyped('ai_save_config', { config: payload });
   return normalizeAiConfig(res);
 }
 
@@ -213,7 +213,7 @@ export async function testAiConnection(payload?: SaveAiConfigPayload): Promise<A
   }
 
   try {
-    const res = await invoke<Partial<AiTestResult>>(
+    const res = await invokeTyped(
       'ai_test_connection',
       payload ? { config: payload } : {},
     );
@@ -250,7 +250,7 @@ export async function sendNativeAiMessage(args: AiSendArgs): Promise<AiSendResul
   }
 
   try {
-    const res = await invoke<Partial<AiSendResult>>('ai_send_message', { args });
+    const res = await invokeTyped('ai_send_message', { args });
     return {
       ok: Boolean(res?.ok),
       text: typeof res?.text === 'string' ? res.text : '',
@@ -356,7 +356,17 @@ export async function aiWritingRun(
       error: 'not_available',
     };
   }
-  return invoke<AiWritingResultDto>('ai_writing_run', { args });
+  const raw = await invokeTyped('ai_writing_run', { args });
+  return {
+    ...raw,
+    diff: raw.diff.map((chunk) => ({
+      ...chunk,
+      kind:
+        chunk.kind === 'added' || chunk.kind === 'removed' || chunk.kind === 'same'
+          ? chunk.kind
+          : 'same',
+    })),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -607,7 +617,7 @@ export async function aiLocalModelsStatus(
   }
   try {
     const trimmed = runtimePath?.trim();
-    const res = await invoke<Partial<LocalLlmStatusDto>>(
+    const res = await invokeTyped(
       'ai_local_models_status',
       trimmed ? { runtimePath: trimmed } : undefined,
     );
@@ -629,17 +639,17 @@ export async function aiLocalModelDownload(modelId: string): Promise<LocalModelP
       error: 'Local models require the desktop or Android app.',
     };
   }
-  return invoke<LocalModelProgressDto>('ai_local_model_download', { modelId });
+  return invokeTyped('ai_local_model_download', { modelId });
 }
 
 export async function aiLocalModelPause(modelId: string): Promise<boolean> {
   if (!isTauriRuntime()) return false;
-  return invoke<boolean>('ai_local_model_pause', { modelId });
+  return invokeTyped('ai_local_model_pause', { modelId });
 }
 
 export async function aiLocalModelDelete(modelId: string): Promise<LocalLlmStatusDto> {
   if (!isTauriRuntime()) return { ...DEFAULT_LOCAL_LLM_STATUS };
-  return invoke<LocalLlmStatusDto>('ai_local_model_delete', { modelId });
+  return invokeTyped('ai_local_model_delete', { modelId });
 }
 
 export async function aiLocalModelAddCustom(
@@ -648,7 +658,7 @@ export async function aiLocalModelAddCustom(
   projectorPath?: string,
 ): Promise<LocalLlmStatusDto> {
   if (!isTauriRuntime()) return { ...DEFAULT_LOCAL_LLM_STATUS };
-  return invoke<LocalLlmStatusDto>('ai_local_model_add_custom', {
+  return invokeTyped('ai_local_model_add_custom', {
     path,
     ...(name ? { name } : {}),
     ...(projectorPath ? { projectorPath } : {}),
@@ -660,7 +670,7 @@ export async function aiLocalModelSetProjector(
   projectorPath?: string | null,
 ): Promise<LocalLlmStatusDto> {
   if (!isTauriRuntime()) return { ...DEFAULT_LOCAL_LLM_STATUS };
-  return invoke<LocalLlmStatusDto>('ai_local_model_set_projector', {
+  return invokeTyped('ai_local_model_set_projector', {
     modelId,
     projectorPath: projectorPath ?? null,
   });
@@ -668,7 +678,7 @@ export async function aiLocalModelSetProjector(
 
 export async function aiLocalStopServer(): Promise<boolean> {
   if (!isTauriRuntime()) return false;
-  return invoke<boolean>('ai_local_stop_server');
+  return invokeTyped('ai_local_stop_server');
 }
 
 export async function aiSendMessageStream(
@@ -711,7 +721,7 @@ export async function aiSendMessageStream(
     };
   }
   try {
-    const res = await invoke<Partial<AiStreamFinalResultDto> | null | undefined>(
+    const res = await invokeTyped(
       'ai_send_message_stream',
       {
         args: {
@@ -788,7 +798,7 @@ export async function aiSendMessageStream(
 
 export async function aiCancelStream(streamId: string): Promise<boolean> {
   if (!isTauriRuntime()) return false;
-  return invoke<boolean>('ai_cancel_stream', { streamId });
+  return invokeTyped('ai_cancel_stream', { streamId });
 }
 
 export async function aiApplyProposedChange(
@@ -797,7 +807,7 @@ export async function aiApplyProposedChange(
   if (!isTauriRuntime()) {
     return { ok: false, pageId: args.pageId, title: args.title ?? '' };
   }
-  return invoke<ApplyProposedChangeResultDto>('ai_apply_proposed_change', {
+  return invokeTyped('ai_apply_proposed_change', {
     args: {
       pageId: args.pageId,
       title: args.title ?? '',
@@ -820,7 +830,7 @@ const REPORT_REASON_LABELS: Record<string, string> = {
 export async function aiBuildReport(args: AiBuildReportArgs): Promise<AiBuildReportResultDto> {
   if (isTauriRuntime()) {
     try {
-      return await invoke<AiBuildReportResultDto>('ai_build_report', {
+      return await invokeTyped('ai_build_report', {
         args: {
           reason: args.reason,
           comment: args.comment ?? '',
@@ -877,7 +887,7 @@ export async function speechModelsStatus(): Promise<SpeechModelsStatusDto> {
     };
   }
   try {
-    const res = await invoke<Partial<SpeechModelsStatusDto>>('speech_models_status');
+    const res = await invokeTyped('speech_models_status');
     return {
       runtimeAvailable: Boolean(res?.runtimeAvailable),
       ...(typeof res?.runtimePath === 'string' ? { runtimePath: res.runtimePath } : {}),
@@ -909,12 +919,12 @@ export async function speechModelDownload(modelId: string): Promise<LocalModelPr
       error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG,
     };
   }
-  return invoke<LocalModelProgressDto>('speech_model_download', { modelId });
+  return invokeTyped('speech_model_download', { modelId });
 }
 
 export async function speechModelPause(modelId: string): Promise<boolean> {
   if (!isTauriRuntime()) return false;
-  return invoke<boolean>('speech_model_pause', { modelId });
+  return invokeTyped('speech_model_pause', { modelId });
 }
 
 export async function speechModelDelete(modelId: string): Promise<SpeechModelsStatusDto> {
@@ -927,7 +937,7 @@ export async function speechModelDelete(modelId: string): Promise<SpeechModelsSt
       models: [],
     };
   }
-  return invoke<SpeechModelsStatusDto>('speech_model_delete', { modelId });
+  return invokeTyped('speech_model_delete', { modelId });
 }
 
 export async function speechTranscribeFile(options: {
@@ -947,7 +957,7 @@ export async function speechTranscribeFile(options: {
       error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG,
     };
   }
-  return invoke<SpeechTranscribeResultDto>('speech_transcribe_file', {
+  return invokeTyped('speech_transcribe_file', {
     path: options.path,
     ...(options.language ? { language: options.language } : {}),
     ...(options.modelId ? { modelId: options.modelId } : {}),
@@ -970,7 +980,7 @@ export async function speechDictationStart(options?: {
       sampleRate: options?.sampleRate ?? 16000,
     };
   }
-  return invoke<DictationSessionStartDto>('speech_dictation_start', {
+  return invokeTyped('speech_dictation_start', {
     ...(options?.language ? { language: options.language } : {}),
     ...(options?.modelId ? { modelId: options.modelId } : {}),
     ...(typeof options?.sampleRate === 'number' ? { sampleRate: options.sampleRate } : {}),
@@ -993,7 +1003,7 @@ export async function speechDictationPushPcm(
       recordedMs: 0,
     };
   }
-  return invoke<DictationUpdateDto>('speech_dictation_push_pcm', { sessionId, pcmF32B64 });
+  return invokeTyped('speech_dictation_push_pcm', { sessionId, pcmF32B64 });
 }
 
 export async function speechDictationStop(sessionId: string): Promise<DictationUpdateDto> {
@@ -1009,7 +1019,7 @@ export async function speechDictationStop(sessionId: string): Promise<DictationU
       recordedMs: 0,
     };
   }
-  return invoke<DictationUpdateDto>('speech_dictation_stop', { sessionId });
+  return invokeTyped('speech_dictation_stop', { sessionId });
 }
 
 export function subscribeLocalModelProgress(

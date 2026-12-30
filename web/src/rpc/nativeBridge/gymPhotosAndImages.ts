@@ -1,6 +1,6 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { isTauriRuntime } from '../transports/tauri';
-import { invoke } from './internal';
+import { invokeTyped } from './internal';
 
 // ---------------------------------------------------------------------------
 // Offline cache for pinned free-exercise-db exercise photos (Tauri asset
@@ -284,7 +284,7 @@ export async function gymPhotoCacheResolve(
     if (existing) return existing;
     const task = (async (): Promise<GymPhotoResolvedResult> => {
       try {
-        const res = await invoke<Partial<GymPhotoCacheResolveDto>>('gym_photo_cache_resolve', {
+        const res = await invokeTyped('gym_photo_cache_resolve', {
           url: pinned,
           allowNetwork,
         });
@@ -460,7 +460,7 @@ export async function gymPhotoCacheResolve(
 export async function gymPhotoCacheStatus(): Promise<GymPhotoCacheStatusDto> {
   if (isTauriRuntime()) {
     try {
-      const res = await invoke<Partial<GymPhotoCacheStatusDto>>('gym_photo_cache_status');
+      const res = await invokeTyped('gym_photo_cache_status');
       return {
         count: typeof res?.count === 'number' ? res.count : 0,
         totalBytes: typeof res?.totalBytes === 'number' ? res.totalBytes : 0,
@@ -522,7 +522,7 @@ export async function gymPhotoCacheStatus(): Promise<GymPhotoCacheStatusDto> {
 export async function gymPhotoCacheClear(): Promise<GymPhotoCacheClearDto> {
   resetGymPhotoCacheMemory();
   if (isTauriRuntime()) {
-    const res = await invoke<Partial<GymPhotoCacheClearDto>>('gym_photo_cache_clear');
+    const res = await invokeTyped('gym_photo_cache_clear');
     return {
       removedFiles: typeof res?.removedFiles === 'number' ? res.removedFiles : 0,
       freedBytes: typeof res?.freedBytes === 'number' ? res.freedBytes : 0,
@@ -579,7 +579,7 @@ export async function vaultCopyImage(
       error: 'Native runtime unavailable',
     };
   }
-  return invoke<VaultImageCopyResult>('vault_copy_image', {
+  return invokeTyped('vault_copy_image', {
     relPath,
     ...(fallbackPngBase64 ? { fallbackPngBase64 } : {}),
   });
@@ -600,7 +600,7 @@ export async function vaultShareImage(
       error: 'Native runtime unavailable',
     };
   }
-  return invoke<VaultImageShareResult>('vault_share_image', {
+  return invokeTyped('vault_share_image', {
     relPath,
     ...(options?.title ? { title: options.title } : {}),
     ...(options?.chooserTitle ? { chooserTitle: options.chooserTitle } : {}),
@@ -622,7 +622,7 @@ export async function vaultSaveImageCopy(
       error: 'Native runtime unavailable',
     };
   }
-  return invoke<VaultImageSaveResult>('vault_save_image_copy', {
+  return invokeTyped('vault_save_image_copy', {
     relPath,
     ...(options?.dialogTitle ? { dialogTitle: options.dialogTitle } : {}),
   });
@@ -635,5 +635,5 @@ export async function vaultRevealImage(relPath: string): Promise<boolean> {
   if (!isTauriRuntime()) {
     return false;
   }
-  return Boolean(await invoke<boolean>('vault_reveal_image', { relPath }));
+  return Boolean(await invokeTyped('vault_reveal_image', { relPath }));
 }

@@ -1,4 +1,10 @@
 import { type PluginListener, invoke as tauriInvoke } from '@tauri-apps/api/core';
+import type {
+  TauriCommandArgs,
+  TauriCommandName,
+  TauriCommandResult,
+  TauriEmptyArgs,
+} from '../tauriCommands.generated';
 
 export const ANDROID_PLUGIN_NAME = 'brulion-android';
 
@@ -17,6 +23,25 @@ export const invoke = ((...call: Parameters<typeof tauriInvoke>) =>
   androidPageRetired && call[0].startsWith(`plugin:${ANDROID_PLUGIN_NAME}|`)
     ? new Promise(() => {}) // Its answers go to the new page in any case.
     : tauriInvoke(...call)) as typeof tauriInvoke;
+
+type InvokeTypedCall<A> = [A] extends [TauriEmptyArgs]
+  ? [args?: TauriEmptyArgs]
+  : {
+        [K in keyof A]-?: undefined extends A[K] ? never : K;
+      }[keyof A] extends never
+    ? [args?: A]
+    : [args: A];
+
+/**
+ * Calls a registered Tauri command with compile-time checking of command name, argument keys,
+ * argument types, and return type against `web/src/rpc/tauriCommands.generated.ts`.
+ */
+export function invokeTyped<K extends TauriCommandName>(
+  cmd: K,
+  ...call: InvokeTypedCall<TauriCommandArgs<K>>
+): Promise<TauriCommandResult<K>> {
+  return invoke<TauriCommandResult<K>>(cmd, call[0] as Record<string, unknown> | undefined);
+}
 
 export function safeUnregister(handle: PluginListener | null | undefined): void {
   if (!handle) {

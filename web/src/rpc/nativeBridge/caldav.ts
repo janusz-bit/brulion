@@ -1,7 +1,7 @@
 import { loadBrowserParity } from '../browserClient';
 import { isTauriRuntime } from '../transports/tauri';
 import { isWasmRuntime } from '../transports/wasm';
-import { extractNativeErrorMessage, invoke } from './internal';
+import { invokeTyped, extractNativeErrorMessage } from './internal';
 
 export interface CalDavAccountDto {
   id: string;
@@ -268,7 +268,7 @@ export async function caldavGetConfig(): Promise<CalDavConfigDto> {
     return { ...DEFAULT_CALDAV_CONFIG, emailAddresses: [], icsFeedUrls: [], extraAccounts: [] };
   }
   try {
-    const res = await invoke<Partial<CalDavConfigDto>>('caldav_get_config');
+    const res = await invokeTyped('caldav_get_config');
     return normalizeCalDavConfig(res);
   } catch {
     return { ...DEFAULT_CALDAV_CONFIG, emailAddresses: [], icsFeedUrls: [], extraAccounts: [] };
@@ -312,7 +312,7 @@ export async function caldavSaveConfig(payload: SaveCalDavConfigPayload): Promis
       lastSyncedAt: '',
     };
   }
-  const res = await invoke<Partial<CalDavConfigDto>>('caldav_save_config', { config: payload });
+  const res = await invokeTyped('caldav_save_config', { config: payload });
   return normalizeCalDavConfig(res);
 }
 
@@ -330,7 +330,7 @@ export async function caldavTestConnection(
     };
   }
   try {
-    const res = await invoke<Partial<CalDavTestResult>>(
+    const res = await invokeTyped(
       'caldav_test_connection',
       payload ? { config: payload } : {},
     );
@@ -370,7 +370,7 @@ export async function caldavSyncNow(): Promise<CalDavSyncResult> {
       message: 'CalDAV synchronization is available only in the desktop or Android app.',
     };
   }
-  const res = await invoke<Partial<CalDavSyncResult>>('caldav_sync_now');
+  const res = await invokeTyped('caldav_sync_now');
   return {
     ok: Boolean(res?.ok),
     eventsSynced: typeof res?.eventsSynced === 'number' ? res.eventsSynced : 0,
@@ -418,16 +418,13 @@ export async function caldavListEvents(
     return { events: [], calendars: [] };
   }
   try {
-    const res = await invoke<Partial<CalDavEventListResult>>('caldav_list_events', {
+    const res = await invokeTyped('caldav_list_events', {
       fromDate,
       toDate,
     });
     const events: ExternalCalendarEventDto[] = Array.isArray(res?.events)
       ? res.events
-          .filter(
-            (ev): ev is ExternalCalendarEventDto =>
-              Boolean(ev && typeof ev.id === 'string' && typeof ev.date === 'string'),
-          )
+          .filter((ev) => Boolean(ev && typeof ev.id === 'string' && typeof ev.date === 'string'))
           .map((ev) => {
             const organizer = normalizeParticipant(ev.organizer);
             const attendees = Array.isArray(ev.attendees)
@@ -524,7 +521,7 @@ export async function caldavCreateEvent(
       message: 'CalDAV events are available only in the desktop or Android app.',
     };
   }
-  const res = await invoke<Partial<CalDavEventMutationResult>>('caldav_create_event', {
+  const res = await invokeTyped('caldav_create_event', {
     event: payload,
   });
   return normalizeMutationResult(res, payload.calendarId);
@@ -542,7 +539,7 @@ export async function caldavUpdateEvent(
       message: 'CalDAV events are available only in the desktop or Android app.',
     };
   }
-  const res = await invoke<Partial<CalDavEventMutationResult>>('caldav_update_event', {
+  const res = await invokeTyped('caldav_update_event', {
     event: payload,
   });
   return normalizeMutationResult(res, payload.calendarId, payload.uid);
@@ -560,7 +557,7 @@ export async function caldavDeleteEvent(
       message: 'CalDAV events are available only in the desktop or Android app.',
     };
   }
-  const res = await invoke<Partial<CalDavEventMutationResult>>('caldav_delete_event', {
+  const res = await invokeTyped('caldav_delete_event', {
     event: payload,
   });
   return normalizeMutationResult(res, payload.calendarId, payload.uid);
@@ -578,7 +575,7 @@ export async function caldavRsvpEvent(
       message: 'CalDAV invitations are available only in the desktop or Android app.',
     };
   }
-  const res = await invoke<Partial<CalDavEventMutationResult>>('caldav_rsvp_event', {
+  const res = await invokeTyped('caldav_rsvp_event', {
     rsvp: payload,
   });
   return normalizeMutationResult(res, payload.calendarId, payload.uid);

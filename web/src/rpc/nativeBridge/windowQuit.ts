@@ -1,7 +1,7 @@
 import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { isTauriRuntime } from '../transports/tauri';
 import { diagLogEvent } from './desktop';
-import { invoke } from './internal';
+import { invokeTyped } from './internal';
 import { safeUnlisten } from './runtime';
 
 export const QUIT_REQUESTED_EVENT = 'brulion://quit-requested';
@@ -223,7 +223,7 @@ export function subscribeQuitRequested(
     promise: Promise<boolean>;
   } | null = null;
 
-  const hold = () => Promise.allSettled([invoke<void>('quit_hold')]);
+  const hold = () => Promise.allSettled([invokeTyped('quit_hold')]);
 
   const stopLiveness = () => {
     if (watchdogTimer !== null) {
@@ -404,7 +404,7 @@ export function subscribeQuitRequested(
       await mine.held;
       if (disposed || !waitingAfterDiscard) return;
       channel.post({ type: 'discarded', from: selfId });
-      await invoke<void>('quit_request');
+      await invokeTyped('quit_request');
       if (!disposed && waitingAfterDiscard && knownAskers.size > 0) {
         scheduleWatchdog();
       }
@@ -458,7 +458,7 @@ export function subscribeQuitRequested(
       quitting = false;
       try {
         if (answer === true) {
-          await invoke<void>('quit_app');
+          await invokeTyped('quit_app');
           if (!disposed && waitingAfterDiscard && knownAskers.size > 0) {
             scheduleWatchdog();
           }
@@ -513,7 +513,7 @@ export function subscribeNotebookLeaving(save: () => Promise<void>): () => void 
     try {
       await save();
     } finally {
-      await invoke<void>('notebook_window_saved', { id });
+      await invokeTyped('notebook_window_saved', { id });
     }
   };
   listen<{ id: number }>(NOTEBOOK_LEAVING_EVENT, ({ payload }) => {

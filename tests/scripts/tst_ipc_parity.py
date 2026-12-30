@@ -1250,7 +1250,7 @@ def _enclosing_function_name(masked: str, pos: int) -> str | None:
     prefix = masked[:pos]
     matches = list(
         re.finditer(
-            r"(?:\bfunction\s+([A-Za-z_$][\w$]*)\s*\(|\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\()",
+            r"(?:\bfunction\s+([A-Za-z_$][\w$]*)\s*(?:<[^>]*>\s*)?\(|\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\()",
             prefix,
         )
     )
@@ -1357,24 +1357,28 @@ def scan_invoke_sites(
     for rel_path, source in sorted(files.items()):
         masked = masked_files[rel_path]
         aliases = _invoke_import_aliases(masked)
-        names = "|".join(re.escape(name) for name in ("invoke", *aliases))
+        names = "|".join(re.escape(name) for name in ("invoke", "invokeTyped", *aliases))
         token_re = re.compile(rf"(?<![\w$.])(?:{names})(?![\w$])")
         wraps = bool(aliases) and re.search(r"\b(?:const|function)\s+invoke\b", masked) is not None
         for m in token_re.finditer(masked):
             ln = line_of(source, m.start())
+            line_start = masked.rfind("\n", 0, m.start()) + 1
+            if re.search(r"\bfunction\s+$", masked[line_start : m.start()]):
+                non_calls += 1
+                continue
             open_p, is_call = _skip_optional_type_args(masked, m.end())
             if not is_call:
                 if _is_non_call_invoke_token(masked, m.start(), m.end()):
                     non_calls += 1
                 else:
                     problems.append(
-                        f"{rel_path}:{ln}: unrecognized `invoke` token (neither call nor known reference)"
+                        f"{rel_path}:{ln}: unrecognized `{m.group(0)}` token (neither call nor known reference)"
                     )
                 continue
 
             close_p = find_matching(masked, open_p, "(", ")")
             if close_p < 0:
-                problems.append(f"{rel_path}:{ln}: unterminated `invoke(` call")
+                problems.append(f"{rel_path}:{ln}: unterminated `{m.group(0)}(` call")
                 continue
 
             args_orig = source[open_p + 1 : close_p]
@@ -1383,6 +1387,13 @@ def scan_invoke_sites(
                 wraps
                 and m.group(0) in aliases
                 and re.fullmatch(r"\s*\.\.\.[A-Za-z_$][\w$]*\s*", args_mask)
+            ):
+                non_calls += 1
+                continue
+            if (
+                m.group(0) == "invoke"
+                and _enclosing_function_name(masked, m.start()) == "invokeTyped"
+                and re.match(r"\s*cmd\s*,\s*call\s*\[\s*0\s*\](?:\s+as\b|\s*$)", args_mask)
             ):
                 non_calls += 1
                 continue
@@ -2250,6 +2261,203 @@ fn main() { tauri::generate_handler![complex_cmd]; }
     expect("self-test: malformed inputs never raise", malformed_ok)
 
 
+def _load_gen_module(repo_root: pathlib.Path):
+    import importlib.util
+
+    gen_path = repo_root / "scripts/gen-tauri-commands.py"
+    spec = importlib.util.spec_from_file_location("gen_tauri_commands", gen_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {gen_path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def run_tauri_contract_checks(repo_root: pathlib.Path) -> None:
+    gen = _load_gen_module(repo_root)
+
+    # Self-test 1: sound fixture covering Option + skip_serializing_if, fixed array, tagged enum,
+    # shared input+output DTO, Channel<T>, and duplicate DTO disambiguation.
+    app_rs = {
+        "src-tauri/src/lib.rs": (
+            "fn main() { tauri::generate_handler![alpha::cmd_a, beta::cmd_b, cmd_listen]; }"
+        ),
+        "src-tauri/src/alpha.rs": r"""
+use serde::{Deserialize, Serialize};
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffHunkDto {
+    pub alpha_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub always_emitted: String,
+    pub corners: [u32; 4],
+}
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ActionDto {
+    #[serde(rename_all = "camelCase")]
+    Run { target_id: String },
+    Stop,
+}
+#[tauri::command]
+pub fn cmd_a(item: DiffHunkDto) -> Result<DiffHunkDto, String> {
+    let _ = ActionDto::Stop;
+    Ok(item)
+}
+""",
+        "src-tauri/src/beta.rs": r"""
+use serde::{Deserialize, Serialize};
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffHunkDto {
+    pub beta_flag: bool,
+}
+#[tauri::command]
+pub fn cmd_b(opt: Option<String>) -> Result<DiffHunkDto, String> {
+    let _ = opt;
+    Ok(DiffHunkDto { beta_flag: true })
+}
+#[tauri::command]
+pub fn cmd_listen(ch: tauri::ipc::Channel<serde_json::Value>) -> Result<(), String> {
+    let _ = ch;
+    Ok(())
+}
+""",
+    }
+    android_rs = {
+        "src-tauri/plugins/brulion-android/src/command_names.rs": (
+            'pub const COMMANDS: &[&str] = &["ping"];'
+        ),
+        "src-tauri/plugins/brulion-android/src/lib.rs": (
+            "fn init() { tauri::generate_handler![commands::ping]; }"
+        ),
+        "src-tauri/plugins/brulion-android/src/commands.rs": (
+            "#[tauri::command]\npub(crate) fn ping() -> Result<bool, String> { Ok(true) }"
+        ),
+    }
+    generated, stats = gen.generate_from_sources(
+        app_rs_files=app_rs,
+        app_lib_rs_path="src-tauri/src/lib.rs",
+        android_rs_files=android_rs,
+        android_lib_rs_path="src-tauri/plugins/brulion-android/src/lib.rs",
+        android_command_names_path="src-tauri/plugins/brulion-android/src/command_names.rs",
+        external_dto_sources={},
+    )
+    expect(
+        "self-test: generator emits disambiguated DTOs, fixed tuple, skip_serializing_if, shared default, Channel",
+        stats["total_commands"] == 4
+        and "export interface AlphaDiffHunkDto" in generated
+        and "export interface BetaDiffHunkDto" in generated
+        and "note?: string;" in generated
+        and "alwaysEmitted: string;" in generated
+        and "corners: [number, number, number, number];" in generated
+        and "import type { Channel } from '@tauri-apps/api/core';" in generated
+        and "'plugin:brulion-android|ping': { args: TauriEmptyArgs; result: boolean };" in generated,
+        generated[:400],
+    )
+
+    # Self-test 2: fails loudly on unknown DTO type.
+    bad_unknown = dict(app_rs)
+    bad_unknown["src-tauri/src/beta.rs"] += (
+        "\n#[tauri::command]\npub fn cmd_bad() -> Result<MissingDto, String> { todo!() }\n"
+    )
+    bad_unknown["src-tauri/src/lib.rs"] = (
+        "fn main() { tauri::generate_handler![alpha::cmd_a, beta::cmd_b, cmd_listen, beta::cmd_bad]; }"
+    )
+    unknown_failed = False
+    try:
+        gen.generate_from_sources(
+            bad_unknown,
+            "src-tauri/src/lib.rs",
+            android_rs,
+            "src-tauri/plugins/brulion-android/src/lib.rs",
+            "src-tauri/plugins/brulion-android/src/command_names.rs",
+            {},
+        )
+    except gen.GenError as exc:
+        unknown_failed = "MissingDto" in str(exc)
+    expect("self-test: generator fails loudly on unknown DTO type", unknown_failed)
+
+    # Self-test 3: fails loudly on unsupported #[serde(flatten)].
+    bad_serde = dict(app_rs)
+    bad_serde["src-tauri/src/beta.rs"] = r"""
+use serde::{Deserialize, Serialize};
+#[derive(Serialize, Deserialize)]
+pub struct FlatDto { #[serde(flatten)] pub inner: std::collections::HashMap<String, String> }
+#[tauri::command]
+pub fn cmd_b() -> Result<FlatDto, String> { todo!() }
+#[tauri::command]
+pub fn cmd_listen(ch: tauri::ipc::Channel<serde_json::Value>) -> Result<(), String> { let _ = ch; Ok(()) }
+"""
+    serde_failed = False
+    try:
+        gen.generate_from_sources(
+            bad_serde,
+            "src-tauri/src/lib.rs",
+            android_rs,
+            "src-tauri/plugins/brulion-android/src/lib.rs",
+            "src-tauri/plugins/brulion-android/src/command_names.rs",
+            {},
+        )
+    except gen.GenError as exc:
+        serde_failed = "flatten" in str(exc)
+    expect("self-test: generator fails loudly on unsupported serde(flatten)", serde_failed)
+
+    # Self-test 4: dynamic invokeTyped call outside allow-list still fails parity.
+    dyn_probs = _fixture_check(
+        {"web/src/a.ts": "import { invokeTyped } from './internal';\ninvokeTyped(someVar, {});"},
+        "#[tauri::command]\nfn open_vault(vault_path: String) {}\nfn main() { tauri::generate_handler![open_vault]; }",
+    )
+    expect(
+        "self-test: dynamic invokeTyped() outside allow-list fails",
+        any("dynamic invoke()" in p for p in dyn_probs),
+        "; ".join(dyn_probs),
+    )
+
+    # Repository check 1: generated contract freshness.
+    contract_path = repo_root / gen.DEFAULT_OUTPUT
+    repo_generated, repo_stats = gen.generate_repo(repo_root)
+    repo_current = contract_path.read_text(encoding="utf-8") if contract_path.exists() else ""
+    expect(
+        f"repository {gen.DEFAULT_OUTPUT} matches Rust command signatures/DTOs",
+        repo_current == repo_generated,
+        f"stale — regenerate with `{gen.REGEN_COMMAND}`",
+    )
+
+    # Repository check 2: every imported type from ./protocol.generated exists there.
+    proto_text = (repo_root / "web/src/rpc/protocol.generated.ts").read_text(encoding="utf-8")
+    proto_exports = set(re.findall(r"^export (?:interface|type) ([A-Za-z_]\w*)\b", proto_text, re.M))
+    imp_m = re.search(r"import type \{([^}]+)\} from '\./protocol\.generated';", repo_generated)
+    imported = [x.strip() for x in imp_m.group(1).split(",") if x.strip()] if imp_m else []
+    missing_exports = [x for x in imported if x not in proto_exports]
+    expect(
+        "repository tauriCommands.generated.ts protocol imports exist",
+        not missing_exports,
+        f"missing in protocol.generated.ts: {missing_exports}",
+    )
+
+    # Repository check 3: no loose `invoke<unknown>` left in nativeBridge/.
+    loose_hits: list[str] = []
+    for fp in sorted((repo_root / "web/src/rpc/nativeBridge").glob("*.ts")):
+        txt = fp.read_text(encoding="utf-8")
+        for m in re.finditer(r"\binvoke(?:Typed)?\s*<\s*unknown\s*>", mask_ts(txt)):
+            loose_hits.append(f"{fp.relative_to(repo_root)}:{line_of(txt, m.start())}")
+    expect(
+        "repository nativeBridge has zero loose invoke<unknown> sites",
+        not loose_hits,
+        ", ".join(loose_hits),
+    )
+
+    print(
+        f"Contract: {repo_stats['app_commands']} app + {repo_stats['android_commands']} Android = "
+        f"{repo_stats['total_commands']} commands, {repo_stats['generated_dtos']} DTOs, "
+        f"{repo_stats['external_dtos']} imported DTOs."
+    )
+
+
 def main() -> int:
     run_self_tests()
 
@@ -2281,6 +2489,8 @@ def main() -> int:
         len(problems) == 0,
         "; ".join(problems[:10]) + (f" (+{len(problems) - 10} more)" if len(problems) > 10 else ""),
     )
+
+    run_tauri_contract_checks(ROOT)
 
     print()
     print(
