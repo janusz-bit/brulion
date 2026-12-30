@@ -453,7 +453,7 @@ fn manifest_metadata_and_localization() {
         .collect();
     assert_eq!(
         hidden_pl,
-        vec!["delete", "list", "schedule", "set", "update"]
+        vec!["delete", "list", "schedule", "set", "stats", "update"]
     );
 
     let views_pl = h_pl.engine.views();
