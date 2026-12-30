@@ -230,3 +230,11 @@ opt-level = "s"
 strip = true
 # No `panic = "abort"`: a panic in a command, plugin or the watcher thread must not take the
 # whole app (and the unsaved edits in the webview) down.
+
+[profile.dev.package]
+# Unoptimised wasmi makes concurrent built-in WASM plugin calls (nawyki, silownia, fiszki,
+# asystent) take seconds per call in debug builds and Desktop E2E tests (mirrors rust/Cargo.toml).
+wasmi = { opt-level = 3 }
+wasmi_core = { opt-level = 3 }
+wasmi_ir = { opt-level = 3 }
+wasmi_collections = { opt-level = 3 }
