@@ -8,8 +8,10 @@ import {
 import type { useAppStore as Store } from "./appStore";
 
 /**
- * "Allow" in the deletion guard sends the list the user approved, so the backend deletes nothing
- * when a fresh pass would delete anything else; a changed list reopens the guard with a warning.
+ * Sync deletion guard decisions:
+ * - "allow" sends the exact list the user approved and reopens with a warning if the list changed.
+ * - "keep" omits the approved list.
+ * - "cancel" closes the modal and drops the held-back list even if the backend call fails.
  */
 
 const mocks = vi.hoisted(() => ({
@@ -37,6 +39,11 @@ const APPROVED: SyncDeletionItemDto[] = [
   { path: "Archiwum/Zażółć-ąćęłńóśźż-2.md", direction: "local" },
 ];
 
+const PENDING_CANCEL: SyncDeletionItemDto[] = [
+  { path: "Notatki/Żółw — łąka.md", direction: "local" },
+  { path: "Archiwum/Zażółć-ąćęłńóśźż.md", direction: "remote" },
+];
+
 function result(over: Partial<SyncRunResult>): SyncRunResult {
   return {
     ok: true,
@@ -56,29 +63,32 @@ function result(over: Partial<SyncRunResult>): SyncRunResult {
   };
 }
 
-describe('resolveSyncDeletionGuard("allow")', () => {
+describe("resolveSyncDeletionGuard", () => {
   let useAppStore: typeof Store;
+  const unhandled = vi.fn();
 
   beforeEach(async () => {
     mocks.syncResolveDeletionGuard.mockReset();
-    // The test setup loaded the store before the mocks: load it again with them.
+    unhandled.mockReset();
+    process.on("unhandledRejection", unhandled);
     vi.resetModules();
     ({ useAppStore } = await import("./appStore"));
     await useAppStore
       .getState()
       .bootstrap(new BrulionClient(createMockTransport()));
+  });
+
+  afterEach(() => {
+    process.off("unhandledRejection", unhandled);
+    useAppStore.getState().dispose();
+  });
+
+  it("sends the approved list with allow", async () => {
     useAppStore.setState({
       syncPendingDeletions: APPROVED,
       syncDeletionGuardOpen: true,
       toasts: [],
     });
-  });
-
-  afterEach(() => {
-    useAppStore.getState().dispose();
-  });
-
-  it("sends the approved list with the decision", async () => {
     mocks.syncResolveDeletionGuard.mockResolvedValue(result({ deleted: 2 }));
     await useAppStore.getState().resolveSyncDeletionGuard("allow");
     expect(mocks.syncResolveDeletionGuard).toHaveBeenCalledWith(
@@ -89,6 +99,11 @@ describe('resolveSyncDeletionGuard("allow")', () => {
   });
 
   it('does not send a list for "keep"', async () => {
+    useAppStore.setState({
+      syncPendingDeletions: APPROVED,
+      syncDeletionGuardOpen: true,
+      toasts: [],
+    });
     mocks.syncResolveDeletionGuard.mockResolvedValue(result({}));
     await useAppStore.getState().resolveSyncDeletionGuard("keep");
     expect(mocks.syncResolveDeletionGuard).toHaveBeenCalledWith(
@@ -98,6 +113,11 @@ describe('resolveSyncDeletionGuard("allow")', () => {
   });
 
   it("reopens the guard with the fresh list and warns when the list changed", async () => {
+    useAppStore.setState({
+      syncPendingDeletions: APPROVED,
+      syncDeletionGuardOpen: true,
+      toasts: [],
+    });
     const fresh: SyncDeletionItemDto[] = [
       ...APPROVED,
       { path: "Notatka-0.md", direction: "local" },
@@ -117,5 +137,45 @@ describe('resolveSyncDeletionGuard("allow")', () => {
     expect(state.syncDeletionGuardOpen).toBe(true);
     expect(state.syncPendingDeletions).toEqual(fresh);
     expect(state.toasts.some((t) => t.tone === "warning")).toBe(true);
+  });
+
+  it("closes the modal and clears the held-back list on cancel", async () => {
+    useAppStore.setState({
+      syncPendingDeletions: PENDING_CANCEL,
+      syncDeletionGuardOpen: true,
+      toasts: [],
+    });
+    mocks.syncResolveDeletionGuard.mockResolvedValue(
+      result({
+        state: "local",
+        message: "Sync cancelled; no files were changed",
+      }),
+    );
+    await useAppStore.getState().resolveSyncDeletionGuard("cancel");
+    expect(mocks.syncResolveDeletionGuard).toHaveBeenCalledWith("cancel");
+    const state = useAppStore.getState();
+    expect(state.syncDeletionGuardOpen).toBe(false);
+    expect(state.syncPendingDeletions).toEqual([]);
+    expect(state.toasts.some((t) => t.tone === "danger")).toBe(false);
+  });
+
+  it("closes the modal, surfaces the error and rejects nothing when cancel fails", async () => {
+    useAppStore.setState({
+      syncPendingDeletions: PENDING_CANCEL,
+      syncDeletionGuardOpen: true,
+      toasts: [],
+    });
+    mocks.syncResolveDeletionGuard.mockRejectedValue(
+      new Error("Invalid deletion guard decision 'cancel'"),
+    );
+    await expect(
+      useAppStore.getState().resolveSyncDeletionGuard("cancel"),
+    ).resolves.toBeUndefined();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const state = useAppStore.getState();
+    expect(state.syncDeletionGuardOpen).toBe(false);
+    expect(state.syncPendingDeletions).toEqual([]);
+    expect(state.toasts.some((t) => t.tone === "danger")).toBe(true);
+    expect(unhandled).not.toHaveBeenCalled();
   });
 });

@@ -18,7 +18,7 @@
     "wasm:build": "wasm-pack build ../src-wasm --target web --out-dir ../web/src/wasm",
     "wasm:build:node": "bash ../scripts/wasm-node-build.sh",
     "wasm:verify": "node scripts/wasm-verify.mjs",
-    "test:wasm": "BRULION_REQUIRE_WASM_VITEST=1 vitest run src/rpc/wasmNodeBases.test.ts src/store/wasmNodeEncryption.test.ts",
+    "test:wasm": "BRULION_REQUIRE_WASM_VITEST=1 vitest run src/rpc/wasmNode src/store/wasmNode",
     "tauri": "tauri"
   },
   "dependencies": {

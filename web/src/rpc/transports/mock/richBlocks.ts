@@ -20,7 +20,7 @@ import type {
 } from '../../protocol';
 import { normalizeForMatch } from './blocks';
 
-export function escapeMockXml(text: string): string {
+function escapeMockXml(text: string): string {
   return text
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
@@ -29,7 +29,7 @@ export function escapeMockXml(text: string): string {
     .replaceAll("'", '&apos;');
 }
 
-export function evaluateSimpleMockExpr(
+function evaluateSimpleMockExpr(
   rawExpr: string,
   scope: Map<string, number>,
 ): { value?: string; error?: string; numeric?: number } {
@@ -97,7 +97,7 @@ export function evaluateSimpleMockExpr(
   return { error: `Cannot evaluate: ${rawExpr.trim()}` };
 }
 
-export function buildMockDiagramSvg(source: string, dark: boolean): string {
+function buildMockDiagramSvg(source: string, dark: boolean): string {
   const bg = dark ? '#141417' : '#f0f2f5';
   const fill = dark ? '#1c1c20' : '#ffffff';
   const stroke = dark ? '#ff7a66' : '#b8461c';
@@ -116,7 +116,7 @@ export function buildMockDiagramSvg(source: string, dark: boolean): string {
   ].join('\n');
 }
 
-export function buildMockChartSvg(title: string, dark: boolean): string {
+function buildMockChartSvg(title: string, dark: boolean): string {
   const bg = dark ? '#141417' : '#f0f2f5';
   const bar = dark ? '#ff7a66' : '#b8461c';
   const fg = dark ? '#ededf0' : '#1f2430';

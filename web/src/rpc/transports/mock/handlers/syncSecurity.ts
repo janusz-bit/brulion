@@ -9,7 +9,7 @@ import { MOCK_RETRY_DELAYS_MS } from '../theme';
 import { recomputeBlockMeta, markdownToBlocks, computeMockLineDiff } from '../blocks';
 import type { MockContext, MockHandlerMap } from '../types';
 
-export type SyncSecurityMethod =
+type SyncSecurityMethod =
   | 'sync.status'
   | 'sync.trigger'
   | 'conflicts.list'

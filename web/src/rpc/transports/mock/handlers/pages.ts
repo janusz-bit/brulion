@@ -15,7 +15,7 @@ import { RpcCallError } from '../../../client';
 import { appendText, removeAppended, sameNoteText } from '../../pageAppendText';
 import type { MockContext, MockHandlerMap } from '../types';
 
-export type PagesMethod =
+type PagesMethod =
   | 'page.read'
   | 'page.write'
   | 'page.append'

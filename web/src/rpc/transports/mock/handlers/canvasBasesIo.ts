@@ -12,7 +12,7 @@ import { cloneDrawingScene, cloneCanvas } from '../seedFeatures';
 import { RpcCallError } from '../../../client';
 import type { MockContext, MockHandlerMap } from '../types';
 
-export type CanvasBasesIoMethod =
+type CanvasBasesIoMethod =
   | 'canvas.list'
   | 'canvas.read'
   | 'canvas.save'

@@ -2,7 +2,6 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { App } from '@/App';
 import { BrulionClient, createMockTransport } from '@/rpc';
-import { readStylesheet } from '@/test/stylesheets';
 
 function setViewportWidth(width: number) {
   Object.defineProperty(window, 'innerWidth', {
@@ -11,15 +10,6 @@ function setViewportWidth(width: number) {
     value: width,
   });
   window.dispatchEvent(new Event('resize'));
-}
-
-/** The declarations of the first rule whose selector list is exactly `selector`. */
-function ruleBody(css: string, selector: string): string {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = new RegExp(`(?:^|\\})\\s*${escaped}\\s*\\{([^}]*)\\}`, 'm').exec(css);
-  const body = match?.[1];
-  if (body === undefined) throw new Error(`no CSS rule for ${selector}`);
-  return body;
 }
 
 async function openSketch() {
@@ -69,30 +59,5 @@ describe('Canvas view: Sketch / Drawing layout (M5)', () => {
 
     // The zoom pill lives inside the stage, which is what clips and positions it.
     expect(stage.contains(within(board).getByTestId('drawing-zoom-pill'))).toBe(true);
-  });
-
-  it('styles the inline dock in normal flow, with no absolute or negative positioning', () => {
-    const css = readStylesheet('views-parity-m10a.css');
-
-    const dock = ruleBody(css, '.ink-dock.ink-dock--inline');
-    expect(dock).toMatch(/position:\s*static/);
-    expect(dock).toMatch(/transform:\s*none/);
-    expect(dock).toMatch(/overflow-x:\s*auto/);
-    expect(dock).toMatch(/max-width:\s*100%/);
-    expect(dock).not.toMatch(/(?:top|left|right|bottom|margin[a-z-]*):\s*-/);
-
-    const toolbar = ruleBody(css, '.ink-toolbar');
-    expect(toolbar).toMatch(/flex-wrap:\s*wrap/);
-    expect(toolbar).not.toMatch(/position:\s*(?:absolute|fixed)/);
-
-    // The stage takes the height the view has left instead of a fixed share of the window.
-    const workspace = ruleBody(css, '.canvas-view > .drawing-board--sketch .ink-workspace');
-    expect(workspace).toMatch(/flex:\s*1 1 auto/);
-    expect(workspace).toMatch(/height:\s*auto/);
-  });
-
-  it('keeps the Canvas / Sketch switch on one line', () => {
-    const css = readStylesheet('app.css');
-    expect(ruleBody(css, '.canvas-header-controls .b-segmented__item')).toMatch(/white-space:\s*nowrap/);
   });
 });

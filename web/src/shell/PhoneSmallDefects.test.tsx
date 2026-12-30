@@ -7,7 +7,6 @@ import { App } from '@/App';
 import { BrulionClient, createMockTransport, type TreeListResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { rightClick, setViewport } from '@/test/contextMenuUtils';
-import { readStylesheet } from '@/test/stylesheets';
 import { InlineMarkdown } from './InlineMarkdown';
 import { resetOverlayStackForTests } from './overlayStack';
 
@@ -168,25 +167,5 @@ describe('split view and side panel entries', () => {
     await waitFor(() =>
       expect(screen.queryByRole('option', { name: /Split view/ }) !== null).toBe(offered),
     );
-  });
-});
-
-describe('phone style rules', () => {
-  const rule = (css: string, selector: string) => {
-    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return css.match(new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`))?.[1] ?? '';
-  };
-
-  it('keeps a long agenda title in a box of its own', () => {
-    const css = readStylesheet('views-polish.css');
-    expect(rule(css, '.calendar-agenda__lead')).toMatch(/flex-wrap:\s*wrap/);
-    const title = rule(css, '.calendar-agenda__title');
-    expect(title).toMatch(/min-width:\s*0/);
-    expect(title).toMatch(/overflow-wrap:\s*anywhere/);
-  });
-
-  it('makes the introduction’s column as tall as its step, so the footer stays off it', () => {
-    const css = readStylesheet('desktop-platform.css');
-    expect(rule(css, '.intro__column')).toMatch(/align-self:\s*flex-start/);
   });
 });

@@ -182,7 +182,7 @@ export const PAPIER2_CSS_VARS: Record<string, string> = {
   '--brulion-shadow': '#1f243029',
 };
 
-export const ACCENT_OVERRIDES: Record<
+const ACCENT_OVERRIDES: Record<
   Exclude<AccentName, 'custom'>,
   { dark: [string, string, string, string]; light: [string, string, string, string] }
 > = {
@@ -384,11 +384,9 @@ export function mockAppSettings(overrides: Partial<AppSettingsSnapshot> = {}): A
   };
 }
 
-/** An agent's proposed change as Rust reads it: left-out keys take their zero values. */
-
 /** The fields of a tab's target that Rust `same_target` (brulion-app-shell) compares; `blockId`
  * and the origin fields are not part of a tab's identity. */
-export const TAB_TARGET_IDENTITY = [
+const TAB_TARGET_IDENTITY = [
   'destination',
   'pageId',
   'threadId',
@@ -430,7 +428,7 @@ export const ANSWERED_WHILE_LOCKED: ReadonlySet<RpcMethodName> = new Set<RpcMeth
   'vault.status',
 ]);
 
-export const DEFAULT_MOCK_RAIL_IDS = [
+const DEFAULT_MOCK_RAIL_IDS = [
   'journals',
   'calendar',
   'tasks',
@@ -442,8 +440,8 @@ export const DEFAULT_MOCK_RAIL_IDS = [
   'graph',
   'search',
 ];
-export const DEFAULT_MOCK_PANEL_IDS = ['pages', 'favorites', 'recent'];
-export const DEFAULT_MOCK_MORE_IDS = [
+const DEFAULT_MOCK_PANEL_IDS = ['pages', 'favorites', 'recent'];
+const DEFAULT_MOCK_MORE_IDS = [
   'favorite',
   'rename',
   'move',
@@ -466,7 +464,7 @@ export const DEFAULT_MOCK_MORE_IDS = [
   'importNotes',
   'trash',
 ];
-export const DEFAULT_MOCK_BOTTOM_TABS = ['journals', 'calendar', 'tasks', 'search', 'allPages'];
+const DEFAULT_MOCK_BOTTOM_TABS = ['journals', 'calendar', 'tasks', 'search', 'allPages'];
 
 export const buildMockLayoutDsl = (layout: {
   railItems: Array<{ id: string; visible: boolean; separatorAfter?: boolean }>;

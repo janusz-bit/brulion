@@ -7,7 +7,7 @@ import type {
 import { HABITS_TODAY, computeHabitStreak } from '../seedFeatures';
 import type { MockContext, MockHandlerMap } from '../types';
 
-export type StudyGymMethod =
+type StudyGymMethod =
   | 'flashcards.due'
   | 'flashcards.saveOcclusion'
   | 'flashcards.review'

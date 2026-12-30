@@ -10,7 +10,7 @@ export const mockHash = (src: string): string => {
 };
 // Mirrors `extensions_m9b.rs`: the rows are what each built-in plugin's manifest declares
 // (`settings`), the only keys its `brulion.setting` reads; other extensions are refused.
-export type MockSettingRow = {
+type MockSettingRow = {
   key: string;
   kind: 'heading' | 'toggle' | 'number' | 'text' | 'choice';
   label: string;

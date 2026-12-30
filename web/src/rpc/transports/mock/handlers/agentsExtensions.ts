@@ -9,7 +9,7 @@ import { mockHash, mockSettingsCid, mockDeclaredSettings } from '../extensionsHe
 import { mockProposedChange, mockQuestionCard } from '../seedPages';
 import type { MockContext, MockHandlerMap } from '../types';
 
-export type AgentsExtensionsMethod =
+type AgentsExtensionsMethod =
   | 'agents.list'
   | 'agents.send'
   | 'agents.fork'

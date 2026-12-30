@@ -657,7 +657,7 @@ type HabitSeed = Pick<
   HabitEntry,
   'id' | 'name' | 'targetPerWeek' | 'completedToday' | 'last14Days' | 'streak'
 >;
-export const mockHabit = (seed: HabitSeed): HabitEntry => {
+const mockHabit = (seed: HabitSeed): HabitEntry => {
   const today = new Date(`${HABITS_TODAY}T00:00:00Z`);
   const completedDates = seed.last14Days.flatMap((done, idx) => {
     if (!done) return [];

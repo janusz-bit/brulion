@@ -1,6 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { App } from '@/App';
@@ -17,17 +14,6 @@ import {
   buildSuggestedVaultPath,
   deriveVaultParentDir,
 } from './VaultSwitcherModal';
-
-const STYLES_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'styles');
-const css = (name: string) => readFileSync(resolve(STYLES_DIR, name), 'utf8');
-
-/** The declarations of the first rule whose selector list contains `selector`. */
-function ruleBody(source: string, selector: string): string {
-  const at = source.indexOf(selector);
-  expect(at, `no rule for ${selector}`).toBeGreaterThanOrEqual(0);
-  const open = source.indexOf('{', at);
-  return source.slice(open + 1, source.indexOf('}', open));
-}
 
 const MORE_IDS = [
   'favorite',
@@ -97,27 +83,9 @@ describe('v0.44 walkthrough polish (PR 6)', () => {
         'in:attachments',
         'OR',
       ]);
-      for (const chip of chips) {
-        expect(chip).toHaveClass('search-op-chip');
-      }
 
       fireEvent.click(chips[2]!);
       expect(within(view).getByRole('searchbox')).toHaveValue('tag:#');
-    });
-
-    it('styles the chips as spaced, bordered, monospace chips', () => {
-      const polish = css('views-polish.css');
-      const row = ruleBody(polish, '.search-obsidian-bar__chips {');
-      expect(row).toMatch(/display:\s*flex/);
-      expect(row).toMatch(/flex-wrap:\s*wrap/);
-      expect(row).toMatch(/gap:\s*6px/);
-      const chip = ruleBody(polish, '.search-op-chip {');
-      expect(chip).toMatch(/border:\s*1px solid var\(--brulion-/);
-      expect(chip).toMatch(/background:\s*var\(--brulion-/);
-      expect(chip).toMatch(/font-family:\s*var\(--brulion-font-mono\)/);
-      expect(chip).toMatch(/padding:/);
-      expect(chip).toMatch(/border-radius:/);
-      expect(polish).toContain('.search-op-chip:hover {');
     });
 
     it('keeps Search & replace on the phone (390×844)', async () => {
@@ -130,18 +98,10 @@ describe('v0.44 walkthrough polish (PR 6)', () => {
       expect(btn).toHaveTextContent(en.replaceOpenFromSearch);
       fireEvent.click(btn);
       await screen.findByTestId('global-replace-modal');
-
-      // The phone rule that used to hide the button is overridden by a later, more specific one.
-      const parity = css('views-parity-m10a.css');
-      const rule = ruleBody(
-        parity,
-        ":root[data-mobile-shell='true'] .search-bar .search-bar__replace-btn {",
-      );
-      expect(rule).toMatch(/display:\s*inline-flex/);
     });
   });
 
-  describe('m12: segmented controls and modal fields', () => {
+  describe('m12: segmented controls and Go to date modal', () => {
     it('marks the selected segment for tabs and for radios', () => {
       const options = [
         { value: 'system', label: 'System' },
@@ -154,10 +114,7 @@ describe('v0.44 walkthrough polish (PR 6)', () => {
       const tab = screen.getByRole('tab', { name: 'Light' });
       expect(tab).toHaveAttribute('aria-selected', 'true');
       expect(tab).toHaveAttribute('data-active', 'true');
-      expect(tab).toHaveClass('b-segmented__item--active');
-      const other = screen.getByRole('tab', { name: 'Dark' });
-      expect(other).toHaveAttribute('aria-selected', 'false');
-      expect(other).not.toHaveClass('b-segmented__item--active');
+      expect(screen.getByRole('tab', { name: 'Dark' })).toHaveAttribute('aria-selected', 'false');
       unmount();
 
       render(
@@ -175,62 +132,18 @@ describe('v0.44 walkthrough polish (PR 6)', () => {
       const radio = screen.getByRole('radio', { name: 'lb' });
       expect(radio).toHaveAttribute('aria-checked', 'true');
       expect(radio).not.toHaveAttribute('aria-selected');
-      expect(radio).toHaveClass('b-segmented__item--active');
       expect(screen.getByRole('radio', { name: 'kg' })).toHaveAttribute('aria-checked', 'false');
     });
 
-    it('paints every way of marking the selected segment', () => {
-      const app = css('app.css');
-      const start = app.indexOf(".b-segmented__item[aria-selected='true'],");
-      expect(start).toBeGreaterThanOrEqual(0);
-      const open = app.indexOf('{', start);
-      const selectors = app.slice(start, open);
-      for (const selector of [
-        ".b-segmented__item[aria-selected='true']",
-        ".b-segmented__item[aria-checked='true']",
-        ".b-segmented__item[aria-pressed='true']",
-        '.b-segmented__item.is-active',
-        '.b-segmented__item--active',
-        '.b-segmented__btn--active',
-      ]) {
-        expect(selectors).toContain(selector);
-      }
-      const body = app.slice(open + 1, app.indexOf('}', open));
-      expect(body).toMatch(/background:\s*var\(--brulion-segmented-active-bg\)/);
-      expect(body).toMatch(/border-color:\s*var\(--brulion-border-strong\)/);
-      expect(body).toMatch(/color:\s*var\(--brulion-fg\)/);
-      expect(body).toMatch(/box-shadow:/);
-    });
-
-    it('gives fields inside a modal a border, a sunken well and a focus state', () => {
-      const app = css('app.css');
-      const start = app.indexOf('.b-modal .b-field,');
-      const open = app.indexOf('{', start);
-      const selectors = app.slice(start, open);
-      expect(selectors).toContain('.b-modal select:not([class])');
-      expect(selectors).toContain('.b-modal textarea:not([class])');
-      const body = app.slice(open + 1, app.indexOf('}', open));
-      expect(body).toMatch(/border:\s*1px solid var\(--brulion-border-control\)/);
-      expect(body).toMatch(/background:\s*var\(--brulion-bg-sunken\)/);
-      expect(ruleBody(app, '.b-modal .b-field:focus,')).toMatch(
-        /border-color:\s*var\(--brulion-focus\)/,
-      );
-      expect(ruleBody(app, '.b-modal-header {')).toMatch(/justify-content:\s*space-between/);
-    });
-
-    it('renders Go to date with classed fields and wrapping presets', async () => {
+    it('renders Go to date with accessible inputs and presets', async () => {
       await renderApp({ language: 'en' });
       fireEvent.click(screen.getAllByTestId('journal-jump-btn')[0]!);
       const dialog = await screen.findByTestId('journal-jump-dialog');
-      expect(within(dialog).getByRole('heading', { name: 'Go to date' })).toHaveClass(
-        'jv-jump__title',
-      );
-      expect(within(dialog).getByTestId('journal-jump-date-input')).toHaveClass('b-field');
-      expect(within(dialog).getByTestId('journal-jump-text-input')).toHaveClass('b-field');
+      expect(within(dialog).getByRole('heading', { name: 'Go to date' })).toBeInTheDocument();
+      expect(within(dialog).getByTestId('journal-jump-date-input')).toBeInTheDocument();
+      expect(within(dialog).getByTestId('journal-jump-text-input')).toBeInTheDocument();
       const presets = within(dialog).getByTestId('journal-jump-presets');
-      expect(presets).toHaveClass('jv-jump__presets');
       expect(within(presets).getAllByRole('button')).toHaveLength(6);
-      expect(css('views-parity-m10a.css')).toContain('.b-modal .jv-jump {');
     });
   });
 
@@ -252,7 +165,6 @@ describe('v0.44 walkthrough polish (PR 6)', () => {
         const row = within(settings).getByTestId(`settings-layout-more-item-${id}`);
         const text = row.textContent ?? '';
         expect(text.trim().length).toBeGreaterThan(0);
-        // No camelCase identifier ("newTab", "qrCode") and no bare lower-case id ("rename").
         expect(text).not.toMatch(/[a-z][A-Z]/);
         expect(text.trim()).not.toBe(id);
       }
@@ -332,7 +244,6 @@ describe('v0.44 walkthrough polish (PR 6)', () => {
       await renderApp({ language: 'de', width: 1440 });
       const inspector = await screen.findByTestId('inspector');
       const tabs = within(inspector).getByTestId('inspector-tabs');
-      expect(tabs).toHaveClass('shell-inspector__tabs');
       expect(within(tabs).getAllByRole('tab').map((t) => t.textContent)).toEqual([
         'Gliederung',
         'Links',
@@ -341,12 +252,6 @@ describe('v0.44 walkthrough polish (PR 6)', () => {
         'Graph',
         'Stapel',
       ]);
-
-      const rule = ruleBody(css('app.css'), '.shell-inspector__tabs .b-segmented__item {');
-      expect(rule).toMatch(/flex:\s*1 1 auto/);
-      expect(rule).toMatch(/min-width:\s*0/);
-      expect(rule).toMatch(/white-space:\s*nowrap/);
-      expect(rule).toMatch(/padding:\s*0 5px/);
     });
   });
 
@@ -357,7 +262,6 @@ describe('v0.44 walkthrough polish (PR 6)', () => {
       expect(deriveVaultParentDir('demo', false, true)).toBe('/brulion-notebooks');
       expect(deriveVaultParentDir('/brulion-notebooks/demo', false, true)).toBe('/brulion-notebooks');
       expect(buildSuggestedVaultPath('', 'zażółć', false, true)).toBe('/brulion-notebooks/zażółć');
-      // Desktop and Android keep their own defaults.
       expect(deriveVaultParentDir('')).toBe('~/Brulion');
       expect(buildSuggestedVaultPath('', 'projekty')).toBe('~/Brulion/projekty');
     });

@@ -18,7 +18,7 @@ import { normalizeForMatch, recomputeBlockMeta, blocksToMarkdown, mockContentHas
 import { RpcCallError } from '../../../client';
 import type { MockContext, MockHandlerMap } from '../types';
 
-export type TasksSearchMethod =
+type TasksSearchMethod =
   | 'tasks.list'
   | 'tasks.toggle'
   | 'tasks.add'
