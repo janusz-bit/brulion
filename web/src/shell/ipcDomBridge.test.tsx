@@ -90,7 +90,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('the contract with the shell (src-tauri/src/ipc_server.rs)', () => {
+describe('the contract with the shell (src-tauri/src/ipc_server/mod.rs)', () => {
   it('answers every control method under the name the shell sends', async () => {
     expect(IPC_UI_CONTROL_METHODS.length).toBeGreaterThan(0);
     for (const method of [...IPC_UI_CONTROL_METHODS, ...IPC_UI_INTERNAL_METHODS]) {
@@ -105,7 +105,7 @@ describe('the contract with the shell (src-tauri/src/ipc_server.rs)', () => {
 
   it('knows the same methods as the Rust side', () => {
     const here = dirname(fileURLToPath(import.meta.url));
-    const rust = readFileSync(resolve(here, '../../../src-tauri/src/ipc_server.rs'), 'utf8');
+    const rust = readFileSync(resolve(here, '../../../src-tauri/src/ipc_server/mod.rs'), 'utf8');
     const list = (name: string) => {
       const body = rust.match(new RegExp(`pub const ${name}: &\\[&str\\] = &\\[([^\\]]*)\\]`))?.[1];
       expect(body, name).toBeTruthy();
