@@ -118,8 +118,12 @@ test('a board that cannot be saved stays with its notebook when another one is o
   await app.waitFor({ text: 'Tablica „Malwy” nie jest zapisana' }, 20_000);
 
   // The one opened next has a board of the same name.
-  // (The app tells every path with slashes, on Windows too.)
-  const second = path.posix.join(path.posix.dirname(vault), 'Drugi');
+  // (The app tells every path with slashes, on Windows too. Put it under `profile.base` so
+  // `profile.remove()` cleans it up on Windows instead of colliding in `os.homedir()`.)
+  const second = path.posix.join(
+    fs.realpathSync.native(session.profile().base).replaceAll('\\', '/'),
+    'Drugi',
+  );
   const there = path.join(second, 'Malwy.canvas');
   fs.mkdirSync(second);
   fs.writeFileSync(there, board(TURTLE, SALAD));
