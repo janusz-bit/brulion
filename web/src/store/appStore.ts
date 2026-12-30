@@ -11589,21 +11589,26 @@ export const useAppStore = create<AppState>((set, get) => ({
         client.call('encryption.status', { pageId }).catch(() => null),
       ]);
       // (It locked again before all of it was read.)
-      if (withoutLockedText(get(), res.page, act) !== res.page) return res;
-      set((state) => ({
-        activePage: state.activePageId === pageId ? res.page! : state.activePage,
-        splitPage: state.splitPageId === pageId ? res.page! : state.splitPage,
-        activePageOutline: state.activePageId === pageId ? outline.items : state.activePageOutline,
-        activePageRichBlocks:
-          state.activePageId === pageId ? richBlocks : state.activePageRichBlocks,
-        activePageStats:
-          state.activePageId === pageId
-            ? (statsRes?.page ?? state.activePageStats)
-            : state.activePageStats,
-        activePageEncryption:
-          state.activePageId === pageId ? encStatus : state.activePageEncryption,
-        lockStatus: answeredLock(state, asked, encStatus ?? res),
-      }));
+      set((state) => {
+        if (state.lockStatus.locked || lockedSince(res.page!.id, act)) return state;
+        const lockStatus = answeredLock(state, asked, encStatus ?? res);
+        if (lockStatus.keyringCount === 0) return { lockStatus };
+        return {
+          activePage: state.activePageId === pageId ? res.page! : state.activePage,
+          splitPage: state.splitPageId === pageId ? res.page! : state.splitPage,
+          activePageOutline:
+            state.activePageId === pageId ? outline.items : state.activePageOutline,
+          activePageRichBlocks:
+            state.activePageId === pageId ? richBlocks : state.activePageRichBlocks,
+          activePageStats:
+            state.activePageId === pageId
+              ? (statsRes?.page ?? state.activePageStats)
+              : state.activePageStats,
+          activePageEncryption:
+            state.activePageId === pageId ? encStatus : state.activePageEncryption,
+          lockStatus,
+        };
+      });
     }
     return res;
   },
