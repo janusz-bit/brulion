@@ -1053,7 +1053,7 @@ public final class BrulionViewModel: ObservableObject {
         switch normKind {
         case "file":
             guard let safePath = BrulionVaultPathValidator.normalizeRelativePath(trimmed) else {
-                let msg = BrulionWave2Errors.formatUnsafeLinkError(trimmed, locale: locale)
+                let msg = BrulionWave2Errors.formatUnsafeLinkError(target: trimmed, locale: locale)
                 canvasSaveError = msg
                 statusMessage = msg
                 return false
@@ -1061,7 +1061,7 @@ public final class BrulionViewModel: ObservableObject {
             fileField = safePath
         case "link":
             guard BrulionCanvasHelpers.isSafeCanvasUrl(trimmed) else {
-                let msg = BrulionWave2Errors.formatUnsafeLinkError(trimmed, locale: locale)
+                let msg = BrulionWave2Errors.formatUnsafeLinkError(target: trimmed, locale: locale)
                 canvasSaveError = msg
                 statusMessage = msg
                 return false
@@ -1121,13 +1121,13 @@ public final class BrulionViewModel: ObservableObject {
         switch normKind {
         case "file":
             guard let safePath = BrulionVaultPathValidator.normalizeRelativePath(trimmed) else {
-                canvasSaveError = BrulionWave2Errors.formatUnsafeLinkError(trimmed, locale: locale)
+                canvasSaveError = BrulionWave2Errors.formatUnsafeLinkError(target: trimmed, locale: locale)
                 return false
             }
             fileField = safePath
         case "link":
             guard BrulionCanvasHelpers.isSafeCanvasUrl(trimmed) else {
-                canvasSaveError = BrulionWave2Errors.formatUnsafeLinkError(trimmed, locale: locale)
+                canvasSaveError = BrulionWave2Errors.formatUnsafeLinkError(target: trimmed, locale: locale)
                 return false
             }
             urlField = trimmed
@@ -1268,7 +1268,7 @@ public final class BrulionViewModel: ObservableObject {
         if normKind == "file" || !node.file.isEmpty {
             let rawPath = !node.file.isEmpty ? node.file : node.displayTitle
             guard let safePath = BrulionVaultPathValidator.normalizeRelativePath(rawPath) else {
-                let msg = BrulionWave2Errors.formatUnsafeLinkError(rawPath, locale: locale)
+                let msg = BrulionWave2Errors.formatUnsafeLinkError(target: rawPath, locale: locale)
                 canvasSaveError = msg
                 statusMessage = msg
                 return .failed(status: .invalidArgument, rawJson: "{\"ok\":false,\"code\":\"invalid_path\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
@@ -1280,7 +1280,7 @@ public final class BrulionViewModel: ObservableObject {
         if normKind == "link" {
             let rawUrl = !node.url.isEmpty ? node.url : node.displayTitle
             guard BrulionCanvasHelpers.isSafeCanvasUrl(rawUrl) else {
-                let msg = BrulionWave2Errors.formatUnsafeLinkError(rawUrl, locale: locale)
+                let msg = BrulionWave2Errors.formatUnsafeLinkError(target: rawUrl, locale: locale)
                 canvasSaveError = msg
                 statusMessage = msg
                 return .failed(status: .invalidArgument, rawJson: "{\"ok\":false,\"code\":\"unsafe_url\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
@@ -1453,7 +1453,7 @@ public final class BrulionViewModel: ObservableObject {
             return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"app_locked\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
         }
         guard let safePath = BrulionVaultPathValidator.normalizeRelativePath(id) else {
-            let msg = BrulionWave2Errors.formatUnsafeLinkError(id, locale: locale)
+            let msg = BrulionWave2Errors.formatUnsafeLinkError(target: id, locale: locale)
             statusMessage = msg
             return .failed(status: .invalidArgument, rawJson: "{\"ok\":false,\"code\":\"invalid_path\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
         }
@@ -2330,7 +2330,7 @@ public final class BrulionViewModel: ObservableObject {
             return .failed(status: .rpcError, rawJson: "{\"ok\":false,\"code\":\"app_locked\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
         }
         guard BrulionViewTreeDecoder.isSafeExtensionLink(target) else {
-            let msg = BrulionWave2Errors.formatUnsafeLinkError(target, locale: locale)
+            let msg = BrulionWave2Errors.formatUnsafeLinkError(target: target, locale: locale)
             extensionViewErrorMessage = msg
             statusMessage = msg
             return .failed(status: .invalidArgument, rawJson: "{\"ok\":false,\"code\":\"view_tree_unsafe_link\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
@@ -2342,7 +2342,7 @@ public final class BrulionViewModel: ObservableObject {
             return .succeeded(json: "{\"url\":\"\(BrulionFFIBridge.jsonEscape(trimmed))\"}")
         }
         guard let safePath = BrulionVaultPathValidator.normalizeRelativePath(trimmed) else {
-            let msg = BrulionWave2Errors.formatUnsafeLinkError(target, locale: locale)
+            let msg = BrulionWave2Errors.formatUnsafeLinkError(target: target, locale: locale)
             extensionViewErrorMessage = msg
             return .failed(status: .invalidArgument, rawJson: "{\"ok\":false,\"code\":\"view_tree_unsafe_link\",\"message\":\"\(BrulionFFIBridge.jsonEscape(msg))\"}")
         }

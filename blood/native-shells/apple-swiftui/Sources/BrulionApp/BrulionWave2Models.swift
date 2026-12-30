@@ -1955,8 +1955,8 @@ public enum BrulionGitDiffParser {
         }
         let rangePart = String(header[first.upperBound..<second.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = rangePart.split(separator: " ").map(String.init)
-        let oldR = parts.count >= 1 ? parseRange(parts[0], sign: "-") : (1, 0)
-        let newR = parts.count >= 2 ? parseRange(parts[1], sign: "+") : (1, 0)
+        let oldR = parts.count >= 1 ? parseRange(parts[0], sign: "-") : (start: 1, count: 0)
+        let newR = parts.count >= 2 ? parseRange(parts[1], sign: "+") : (start: 1, count: 0)
         return (oldR.start, oldR.count, newR.start, newR.count)
     }
 
