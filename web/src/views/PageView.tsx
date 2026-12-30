@@ -98,6 +98,7 @@ import {
   wasRenamed,
   type BlockOutlinerImageHandle,
 } from '@/shell/BlockOutliner';
+import { FolderBreadcrumbs } from '@/shell/FolderBreadcrumbs';
 import {
   FLUSH_ACTIVE_EDIT_EVENT,
   UNSAVED_TEXT_EVENT,
@@ -981,6 +982,7 @@ export function PageView({
   const deletePage = useAppStore((s) => s.deletePage);
   const runEditorCommand = useAppStore((s) => s.runEditorCommand);
   const openPage = useAppStore((s) => s.openPage);
+  const createPage = useAppStore((s) => s.createPage);
   const followLink = useAppStore((s) => s.followLink);
   const navigate = useAppStore((s) => s.navigate);
   const loadStatsSummary = useAppStore((s) => s.loadStatsSummary);
@@ -3519,6 +3521,23 @@ export function PageView({
               </span>
             </button>
           </div>
+        ) : null}
+
+        {!compact && !focusMode ? (
+          <FolderBreadcrumbs
+            page={page}
+            folders={tree?.folders ?? []}
+            onOpenPage={(targetPageId) => void openPage(targetPageId)}
+            onCreatePageInFolder={(folderId) =>
+              void createPage(undefined, folderId).catch((err: unknown) =>
+                pushToast({
+                  id: `breadcrumb-new-err-${Date.now()}`,
+                  message: String(err),
+                  tone: 'danger',
+                }),
+              )
+            }
+          />
         ) : null}
 
         {compact ? (
