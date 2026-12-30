@@ -67,19 +67,22 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** a captured crash dump / backtrace identifies the faulty stack frame, the root cause is named and fixed (or the upstream library fault is reported and worked around), and at least 2,000 consecutive starts on Windows (`scripts/windows-startup-soak.mjs`) pass with zero crashes or `.dmp` files.
   - **Test plan:** triage the first captured `desktop-e2e-Windows` / `desktop-e2e-Windows-crash-dumps` minidump (or Linux core/ASAN reproducer), add a regression test for the root cause, and run `node scripts/windows-startup-soak.mjs --runs 2000` on Windows.
 
-- [ ] **P3: small faults found in the independent reviews of 2026-12-23** *(partial: Notebooks #1063 fixed in #1064; Windows #1057 `subscribeQuitRequested` reset fixed in #1294; Forms #1063 fixed in #1298; Habits #1049 `cleanup.trash` fixed in #1303)*
+- [ ] **P3: small faults found in the independent reviews of 2026-12-23** *(partial: Notebooks #1063 fixed in #1064; Windows #1057 `subscribeQuitRequested` reset fixed in #1294; Forms #1063 fixed in #1298; Habits #1049 `cleanup.trash` fixed in #1303; Windows #1057 Discard window-close fixed in #1304)*
   - **Scope:** one line each; every point stands by itself and can be its own pull request.
   - **Problem:** each was seen in a scratch test, in the running app or in the code; most are older than the pull request they were found in.
     - Pages: the word count comes about 0.1 s after the text; in a window of 1200×800 with the side
       panel open it takes another line of the toolbar and pushes the text 41 px down. Keeping room for
       it is a choice of look: ask the owner.
-    - Windows (#1057): "Discard" given to a quit that waits for another window's answer also closes a
-      window by its own button without a question (`mayLeaveWindow` and `keptTextIsLetGo` in
-      `web/src/store/appStore.ts`).
     - macOS (#1057): Quit in the Dock, logging out and shutting down end the app without asking about
       a text the Source editor could not save (⌘Q and the menu ask; `docs/TAURI.md`).
   - **Acceptance criteria:** the point taken no longer happens, and its line here goes.
   - **Test plan:** for each point a test that fails before, in the suite of its own area.
+
+- [ ] **P1: open-notebook Source text is dropped immediately on "Discard" during a multi-window quit before other windows answer** *(harvested from merged #1304)*
+  - **Scope:** `web/src/shell/sourceSaves.ts:246-247,259-260`, `web/src/views/PageView.tsx:1672-1683`, `web/src/views/JournalDaySource.tsx:299-304`.
+  - **Problem:** When `notebookIsAway === false`, answering **Discard** in `mayQuit()` causes `ask()` in `sourceSaves.ts` to invoke `letGo` (`editor.drop()`, `saves.saved()`) immediately. If another window subsequently answers **Keep editing** and emits `brulion://quit-called-off`, Window A's unsaved Source text was already reverted rather than preserved like `notebookIsAway` Source text and session drafts.
+  - **Acceptance criteria:** Unsaved open-notebook Source text stays intact when the user chooses **Discard** during a multi-window quit and another window calls the quit off (`brulion://quit-called-off`), matching `notebookIsAway` Source text and session drafts.
+  - **Test plan:** Vitest fail-first test simulating multi-window quit where Window A picks **Discard** and `brulion://quit-called-off` arrives afterward, asserting Window A's unsaved Source text is preserved; `npm --prefix web run check`.
 
 - [ ] **P1: `openInSplitPane` lacks `expectedVaultPath` and `latestWins` guards, allowing cross-vault and out-of-order stale split-pane state** *(harvested from merged #1316, `fast-check` `seed: 1112692044`)*
   - **Scope:** `web/src/store/appStore.ts:12092-12111` (`openInSplitPane`), `web/src/store/appStoreRaces.property.test.ts`.
