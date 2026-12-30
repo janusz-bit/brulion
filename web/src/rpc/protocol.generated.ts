@@ -263,6 +263,7 @@ export interface AppSettingsPatch {
   androidSafTreeUri?: string;
   androidShareImmediate?: boolean;
   androidShareTargetMode?: string;
+  autoLoadLinkPreviews?: boolean;
   autoLoadMediaEmbeds?: boolean;
   autoLoadSocialEmbeds?: boolean;
   autoLoadXEmbeds?: boolean;
@@ -334,6 +335,7 @@ export interface AppSettingsSnapshot {
   androidSafTreeUri: string;
   androidShareImmediate: boolean;
   androidShareTargetMode: string;
+  autoLoadLinkPreviews: boolean;
   autoLoadMediaEmbeds: boolean;
   autoLoadSocialEmbeds: boolean;
   autoLoadXEmbeds: boolean;

@@ -248,6 +248,11 @@ pub struct AppSettingsSnapshot {
     pub auto_load_media_embeds: bool,
     #[serde(default)]
     pub auto_load_social_embeds: bool,
+    // Off until the user opts in: standalone external web bookmark URLs make zero metadata
+    // fetches until explicitly clicked or auto-loaded lazily via SSRF-guarded Rust fetching
+    // (docs/PRIVACY.md, docs/THREAT_MODEL.md, docs/SYNTAX.md).
+    #[serde(default)]
+    pub auto_load_link_previews: bool,
     #[serde(default)]
     pub properties_expanded: bool,
     #[serde(default)]
@@ -361,6 +366,7 @@ impl Default for AppSettingsSnapshot {
             auto_load_youtube_embeds: false,
             auto_load_media_embeds: false,
             auto_load_social_embeds: false,
+            auto_load_link_previews: false,
             properties_expanded: false,
             vim_mode: false,
             ocr_enabled: false,
@@ -479,6 +485,8 @@ pub struct AppSettingsPatch {
     pub auto_load_media_embeds: Option<bool>,
     #[serde(default)]
     pub auto_load_social_embeds: Option<bool>,
+    #[serde(default)]
+    pub auto_load_link_previews: Option<bool>,
     #[serde(default)]
     pub properties_expanded: Option<bool>,
     #[serde(default)]

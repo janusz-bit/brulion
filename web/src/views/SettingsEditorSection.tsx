@@ -3,11 +3,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Chip, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
+  diagLogEvent,
   gymPhotoCacheClear,
   gymPhotoCacheStatus,
+  linkPreviewCacheClear,
+  linkPreviewCacheStatus,
   type AppSettingsSnapshot,
   type BrulionClient,
   type GymPhotoCacheStatusDto,
+  type LinkPreviewCacheStatus,
   type SpellConfigResult,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -68,6 +72,9 @@ export function SettingsEditorSection({
   const [photoCacheStatus, setPhotoCacheStatus] = useState<GymPhotoCacheStatusDto | null>(null);
   const [clearingPhotoCache, setClearingPhotoCache] = useState(false);
   const [photoCacheCleared, setPhotoCacheCleared] = useState(false);
+  const [linkPreviewStatus, setLinkPreviewStatus] = useState<LinkPreviewCacheStatus | null>(null);
+  const [clearingLinkPreviewCache, setClearingLinkPreviewCache] = useState(false);
+  const [linkPreviewCacheCleared, setLinkPreviewCacheCleared] = useState(false);
   /** The engine's last answer: what the next spellcheck change is worked out from. */
   const spellKnownRef = useRef<SpellSettings>(SPELL_DEFAULTS);
   /** Settles once the spellcheck requests on their way have; `null` while none is. */
@@ -169,6 +176,45 @@ export function SettingsEditorSection({
     }
   }, [clearingPhotoCache, isMounted]);
 
+  useEffect(() => {
+    let active = true;
+    void linkPreviewCacheStatus()
+      .then((next) => {
+        if (active) setLinkPreviewStatus(next);
+      })
+      .catch(() => {
+        if (active) {
+          setLinkPreviewStatus({
+            supported: false,
+            count: 0,
+            totalBytes: 0,
+            maxBytes: 0,
+            cacheDir: '',
+          });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleClearLinkPreviewCache = useCallback(async () => {
+    if (clearingLinkPreviewCache) return;
+    setClearingLinkPreviewCache(true);
+    try {
+      await linkPreviewCacheClear();
+      const next = await linkPreviewCacheStatus();
+      if (!isMounted()) return;
+      setLinkPreviewStatus(next);
+      setLinkPreviewCacheCleared(true);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err ?? '');
+      void diagLogEvent('app', 'warning', `clearing link preview cache failed: ${reason}`);
+    } finally {
+      if (isMounted()) setClearingLinkPreviewCache(false);
+    }
+  }, [clearingLinkPreviewCache, isMounted]);
+
   const savePatch = useCallback(
     (patch: Partial<AppSettingsSnapshot>) => runPatch(patch, updateSettings),
     [runPatch, updateSettings],
@@ -243,6 +289,7 @@ export function SettingsEditorSection({
   const autoLoadYouTubeEmbeds = settings?.autoLoadYouTubeEmbeds === true;
   const autoLoadMediaEmbeds = settings?.autoLoadMediaEmbeds === true;
   const autoLoadSocialEmbeds = settings?.autoLoadSocialEmbeds === true;
+  const autoLoadLinkPreviews = settings?.autoLoadLinkPreviews === true;
 
   const showSpell = (field: keyof SpellSettings, config: SpellSettings) => {
     if (!isMounted()) return;
@@ -649,6 +696,57 @@ export function SettingsEditorSection({
             highlighted={isRowHighlighted?.('editor', 'editor-media')}
             onChange={(next) => void savePatch({ autoLoadSocialEmbeds: next })}
           />
+          <div className="sheet-divider" />
+          <SettingsSwitchRow
+            title={t('editorSetAutoLoadLinkPreviews')}
+            description={t('editorSetAutoLoadLinkPreviewsDesc')}
+            checked={autoLoadLinkPreviews}
+            testId="settings-editor-autoLoadLinkPreviews"
+            highlighted={isRowHighlighted?.('editor', 'editor-media')}
+            onChange={(next) => void savePatch({ autoLoadLinkPreviews: next })}
+          />
+          {linkPreviewStatus?.supported ? (
+            <>
+              <div className="sheet-divider" />
+              <div
+                className="sheet-row sp-row settings-row--stack-mobile"
+                data-testid="settings-link-preview-cache-row"
+              >
+                <div>
+                  <div className="settings-field-title">{t('editorSetLinkPreviewCacheTitle')}</div>
+                  <div className="settings-field-desc">{t('editorSetLinkPreviewCacheDesc')}</div>
+                  <div
+                    className="settings-field-desc"
+                    role="status"
+                    aria-live="polite"
+                    data-testid="settings-link-preview-cache-status"
+                  >
+                    {linkPreviewCacheCleared
+                      ? t('editorSetLinkPreviewCacheCleared')
+                      : linkPreviewStatus.count === 0
+                        ? t('editorSetLinkPreviewCacheEmpty')
+                        : t('editorSetLinkPreviewCacheUsage', {
+                            count: linkPreviewStatus.count,
+                            size: formatPhotoCacheBytes(linkPreviewStatus.totalBytes),
+                          })}
+                  </div>
+                </div>
+                <div className="sp-row__control">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    loading={clearingLinkPreviewCache}
+                    disabled={clearingLinkPreviewCache || linkPreviewStatus.count === 0}
+                    data-testid="settings-link-preview-cache-clear"
+                    onClick={() => void handleClearLinkPreviewCache()}
+                  >
+                    {t('editorSetLinkPreviewCacheClear')}
+                  </Button>
+                </div>
+              </div>
+            </>
+          ) : null}
           <div className="sheet-divider" />
           <div
             className={`sheet-row sp-row settings-row--stack-mobile ${

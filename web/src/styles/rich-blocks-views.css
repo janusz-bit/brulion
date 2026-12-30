@@ -4466,6 +4466,183 @@
   }
 }
 
+/* Rich web bookmark preview cards (OpenGraph / oEmbed, opt-in, SSRF-guarded). */
+.link-preview-card {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 640px;
+  margin: var(--brulion-space-2) 0;
+  border: 1px solid var(--brulion-border);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-well);
+  color: var(--brulion-fg);
+  overflow: hidden;
+}
+
+.link-preview-card--compact {
+  max-width: 100%;
+}
+
+.link-preview-card__layout {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.link-preview-card__thumb-wrap {
+  flex: 0 0 132px;
+  background: var(--brulion-bg-elevated);
+  border-right: 1px solid var(--brulion-border-subtle);
+  overflow: hidden;
+}
+
+.link-preview-card__thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.link-preview-card__content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  min-width: 0;
+  padding: var(--brulion-space-3) var(--brulion-space-4);
+}
+
+.link-preview-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  min-width: 0;
+}
+
+.link-preview-card__site {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-1);
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+  font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.link-preview-card__head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  flex-shrink: 0;
+}
+
+.link-preview-card__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--brulion-space-2);
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-bg-elevated2);
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+  font-weight: 600;
+}
+
+.link-preview-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-1);
+  min-width: 0;
+}
+
+.link-preview-card__title {
+  margin: 0;
+  color: var(--brulion-fg);
+  font-size: var(--brulion-text-body);
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.link-preview-card__desc {
+  margin: 0;
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-meta);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.link-preview-card__hint {
+  margin: 0;
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.link-preview-card__error {
+  margin: 0;
+  color: var(--brulion-danger);
+  font-size: var(--brulion-text-label);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.link-preview-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-top: var(--brulion-space-2);
+  border-top: 1px solid var(--brulion-border-subtle);
+}
+
+.link-preview-card__foot-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--brulion-space-2);
+}
+
+.link-preview-card__open-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-1);
+  color: var(--brulion-link);
+  font-size: var(--brulion-text-label);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.link-preview-card__open-link:hover,
+.link-preview-card__open-link:focus-visible {
+  text-decoration: underline;
+}
+
+@media (max-width: 600px) {
+  .link-preview-card__layout {
+    flex-direction: column;
+  }
+
+  .link-preview-card__thumb-wrap {
+    flex: 0 0 auto;
+    max-height: 160px;
+    border-right: 0;
+    border-bottom: 1px solid var(--brulion-border-subtle);
+  }
+
+  .link-preview-card__content {
+    padding: var(--brulion-space-3);
+  }
+
+  .link-preview-card__foot-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}
+
 /* Phone touch-target rules for PageView expanded typed properties & InteractiveTableBlock inputs */
 :root[data-mobile-shell='true'] .tp-chips {
   gap: var(--brulion-space-2);

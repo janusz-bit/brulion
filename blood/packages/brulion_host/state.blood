@@ -4,7 +4,7 @@ namespace brulion_host
 // Stateful Pure-Blood Host Services (`HostServices`, `caps: []`, zero `std.crypto`)
 //
 // Consolidates persistent device-local configuration, registries, local event
-// stores, diagnostics buffers, and quit/window hold coordination for all 276
+// stores, diagnostics buffers, and quit/window hold coordination for all 279
 // non-`commands::rpc` host commands registered in `src-tauri/src/lib.rs`.
 //
 // Operations needing audited TLS (`rustls`), audited cryptography (`brulion-crypto`),
@@ -94,7 +94,7 @@ pub struct HostServicesSnapshot {
     pub agent_streams: brulion_ui_state.AgentStreamController
 }
 
-/// Unified pure-Blood host service engine backing all 276 non-`commands::rpc` commands.
+/// Unified pure-Blood host service engine backing all 279 non-`commands::rpc` commands.
 pub struct HostServices {
     pub config_dir: str
     pub data_dir: str
@@ -555,7 +555,7 @@ priv fn fail_adapter(mut hs: HostServices, command: str, params_json: str, reaso
     h_err_with_effect(command, .PlatformAdapter, "host_os_adapter_required", reason, eff)
 }
 
-/// Top-level dispatcher for all 276 canonical non-`commands::rpc` host commands.
+/// Top-level dispatcher for all 279 canonical non-`commands::rpc` host commands.
 pub fn HostServices.call(
     mut hs: HostServices,
     mut shell: brulion_shell.AppShell,

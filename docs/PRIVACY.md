@@ -95,6 +95,16 @@ your notes anywhere on its own.
   `codepen.io`, or `embed.figma.com`, and that server sees your IP address. Scripts in pasted HTML
   snippets never run. Nothing auto-loads while App Lock is active, inside locked encrypted notes,
   or in static HTML/PDF exports.
+* **Rich link preview cards for web bookmarks** (off until you turn them on in Settings → Editor):
+  standalone external `http://` and `https://` links make zero automatic network requests. Loading
+  a preview — or enabling automatic lazy loading as a link scrolls into view — fetches page title,
+  description, site name, and an optional raster thumbnail exclusively through Rust on desktop and
+  Android. Brulion sends no cookies, referrer, or authorization headers, blocks private, loopback,
+  and local-network addresses (including redirects and DNS resolution), caches results only in the
+  device-local cache folder outside your synced notebook (with a Clear cache button in Settings),
+  and never runs scripts or loads previews while App Lock is active or inside locked encrypted
+  notes. In the browser edition, rich link previews are unavailable due to CORS and SSRF limits;
+  static exports render plain links.
 * **Imports** (when you start one): importing from Microsoft To Do or OneNote, Todoist or
   Airtable signs in with your account or token, which is kept only in memory during the import.
 * **Checking for a new version**: not in the app from Google Play. The app from GitHub or F-Droid
@@ -267,6 +277,17 @@ nigdy sam z siebie nie wysyła nigdzie Twoich notatek.
   serwer widzi Twój adres IP. Skrypty z wklejonego HTML nigdy się nie uruchamiają. Nic nie wczytuje
   się automatycznie, gdy aktywna jest blokada aplikacji, w zablokowanych zaszyfrowanych notatkach ani
   w statycznym eksporcie HTML/PDF.
+* **Karty podglądu linków dla zakładek WWW** (wyłączone, dopóki nie włączysz ich w Ustawieniach →
+  Edytor): samodzielne zewnętrzne linki `http://` i `https://` nie wykonują żadnych automatycznych
+  zapytań sieciowych. Wczytanie podglądu — albo włączenie automatycznego leniwego wczytywania po
+  przewinięciu linku na ekran — pobiera tytuł strony, opis, nazwę witryny i opcjonalną miniaturę
+  wyłącznie przez Rust na komputerze i Androidzie. Brulion nie wysyła ciasteczek, adresu strony
+  odsyłającej ani nagłówków autoryzacji, blokuje adresy prywatne, loopback i sieci lokalnej (także
+  przy przekierowaniach i rozpoznawaniu DNS), zapisuje pamięć podręczną wyłącznie w lokalnym
+  katalogu urządzenia poza synchronizowanym notatnikiem (z przyciskiem wyczyszczenia w Ustawieniach)
+  i nigdy nie uruchamia skryptów ani nie wczytuje podglądów przy aktywnej blokadzie aplikacji ani w
+  zablokowanych zaszyfrowanych notatkach. W wersji przeglądarkowej karty podglądu linków są
+  niedostępne z powodu ograniczeń CORS i SSRF; statyczny eksport zapisuje zwykłe linki.
 * **Importy** (gdy je uruchomisz): import z Microsoft To Do lub OneNote, Todoist albo Airtable
   loguje się Twoim kontem albo tokenem, trzymanym tylko w pamięci na czas importu.
 * **Sprawdzanie nowej wersji**: nie w aplikacji z Google Play. Aplikacja z GitHuba lub F-Droid i

@@ -4672,6 +4672,32 @@ export const en: TranslationDict = {
   editorSetAutoLoadSocialEmbeds: 'Auto-load Bluesky, Reddit, CodePen, and Figma embeds',
   editorSetAutoLoadSocialEmbedsDesc:
     'Contacts embed.bsky.app, embed.reddit.com, codepen.io, or embed.figma.com when an embed scrolls into view and reveals your IP address. Scripts in pasted snippets never run.',
+  editorSetAutoLoadLinkPreviews: 'Auto-load rich link preview cards',
+  editorSetAutoLoadLinkPreviewsDesc:
+    'Fetches page title, description, site name, and optional thumbnail on this device when a standalone link scrolls into view. Sends no cookies or referrer and refuses private-network addresses. Unavailable in the browser edition.',
+  editorSetLinkPreviewCacheTitle: 'Cached link previews',
+  editorSetLinkPreviewCacheDesc:
+    'Link preview metadata and thumbnails stay on this device and are never synced.',
+  editorSetLinkPreviewCacheEmpty: 'No cached link previews yet',
+  editorSetLinkPreviewCacheUsage: '{count} cached · {size}',
+  editorSetLinkPreviewCacheCleared: 'Cached link previews cleared.',
+  editorSetLinkPreviewCacheClear: 'Clear cache',
+  linkPreviewKind: 'Link preview',
+  linkPreviewLoad: 'Load preview',
+  linkPreviewHide: 'Hide preview',
+  linkPreviewOpenLink: 'Open link',
+  linkPreviewOfflineHint:
+    'Not fetched yet. Load the preview to fetch title and description without cookies or referrer.',
+  linkPreviewBlockedAppLock: 'Previews are unavailable while app lock is active.',
+  linkPreviewBlockedEncrypted: 'Previews do not auto-load inside locked encrypted notes.',
+  linkPreviewBlockedPrivateHost:
+    'Preview blocked: private, loopback, or local-network addresses are refused.',
+  linkPreviewBrowserUnsupported:
+    'Rich link previews are unavailable in the browser edition due to CORS and SSRF limits. Open the link directly instead.',
+  linkPreviewError: 'Could not load link preview.',
+  linkPreviewRetry: 'Retry',
+  linkPreviewCachedBadge: 'Cached',
+  linkPreviewSourceAction: 'Source',
   editorSetSpellTitle: 'Spellcheck',
   editorSetSpellCheck: 'Check spelling',
   editorSetSpellLangs: 'Languages',
