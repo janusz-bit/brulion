@@ -28,6 +28,9 @@ pub struct ExtensionViewRef {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// `meta.panel`: `"page"`, `"journal"`, `"all"`, or `"sidebar"`. None when not a panel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

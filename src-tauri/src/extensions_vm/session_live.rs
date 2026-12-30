@@ -628,20 +628,53 @@ impl VmSession {
             ctx.insert("path".into(), vtext(p));
             ctx.insert("page".into(), vtext(brulion_util::paths::page_title(p)));
         }
-        // Luau's budget is in milliseconds, a plugin's in instructions: `None` is that of a macro.
+        // Luau's budget is in milliseconds (`MACRO_TIMEOUT_MS`), a plugin's in instructions.
         let result = if is_wasm {
             self.wasm_engine.run_macro(ext_id, name, &ctx, None)
         } else {
-            self.engine.run_macro(ext_id, name, &ctx, 2_000)
+            self.engine.run_macro(
+                ext_id,
+                name,
+                &ctx,
+                brulion_extensions::macros::MACRO_TIMEOUT_MS,
+            )
         };
+        if result.status == Status::NotFound {
+            return ExtMacroEvalResultDto {
+                ok: false,
+                text: String::new(),
+                state: "unknown".to_owned(),
+                error: Some(if result.error.is_empty() {
+                    format!("Macro '{ext_id}/{name}' not found.")
+                } else {
+                    result.error
+                }),
+            };
+        }
         if result.status == Status::Ok {
-            let text = if let Variant::Map(ref m) = result.value {
-                m.get("text")
-                    .or_else(|| m.get("value"))
-                    .map(format_variant_output)
-                    .unwrap_or_else(|| format_variant_output(&result.value))
+            let comma = brulion_dates::decimal_comma(brulion_dates::ui_locale_or(&self.locale));
+            let view = brulion_extensions::macros::macro_view_from(&result.value, comma);
+            if view.state != brulion_markdown::MacroViewState::Ok {
+                return ExtMacroEvalResultDto {
+                    ok: false,
+                    text: String::new(),
+                    state: "error".to_owned(),
+                    error: Some(view.message),
+                };
+            }
+            let text = if view.pieces.is_empty() {
+                "—".to_owned()
             } else {
-                format_variant_output(&result.value)
+                view.pieces
+                    .iter()
+                    .map(|p| {
+                        if p.text.is_empty() {
+                            p.page.as_str()
+                        } else {
+                            p.text.as_str()
+                        }
+                    })
+                    .collect::<String>()
             };
             ExtMacroEvalResultDto {
                 ok: true,

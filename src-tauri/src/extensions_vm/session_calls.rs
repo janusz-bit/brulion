@@ -137,6 +137,7 @@ impl VmSession {
                     .map(|v| ExtensionViewRefDto {
                         id: v.name.clone(),
                         title: localized_view_title(&m.id, v, &self.locale),
+                        panel: (!v.panel.is_empty()).then(|| v.panel.clone()),
                     })
                     .collect();
 

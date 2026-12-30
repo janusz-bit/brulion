@@ -12,22 +12,25 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use brulion_dates::{decimal_comma, iso_date};
 use brulion_extensions::appapi::{
     Contribution, notebook_setting, notebook_setting_change, notebook_setting_rows,
     notebook_setting_value,
 };
 use brulion_extensions::builtin::builtin_extension;
+use brulion_extensions::macros::{macro_view_from, variable_text_from};
 use brulion_extensions::notebookhost::{NotebookHost, Options as HostOptions};
 use brulion_extensions::themepage::is_theme_page;
 use brulion_extensions::viewtree::{
     self, CardPart, ChartKind, CheckState, Control, Line, LineContent, MenuItem, Target, TextSize,
     check_state_name, day_state_name, tone_name,
 };
-use brulion_extensions::{CommandInfo, Variant, VariantExt, VariantMap, vtext};
+use brulion_extensions::{CommandInfo, Status, Variant, VariantExt, VariantMap, vtext};
 use brulion_host::Clock;
 use brulion_index::VaultIndex;
 use brulion_markdown::types::NoteMode;
-use brulion_notebook::{build_index, vault_config_json};
+use brulion_markdown::{MacroViewState, journal_date_from_path, macro_arguments};
+use brulion_notebook::{build_index, dialect_config, vault_config_json};
 use brulion_periodic::{Period, is_usable_format};
 use brulion_qtjson::Value as QtJsonValue;
 use brulion_util::paths as vault_paths;
@@ -39,7 +42,7 @@ use brulion_wasm_plugins::{
     builtin_wasm_plugin, compile_module, inspect_wasm_compiled, is_wasm_plugin_folder,
     is_wasm_plugin_page, new_wasmi_engine, variant_to_json,
 };
-use jiff::civil::Time;
+use jiff::civil::{DateTime, Time};
 use jiff::tz::TimeZone;
 use serde_json::{Value as JsonValue, json};
 
@@ -1557,6 +1560,403 @@ impl ExtensionRuntimeState {
             mutated,
         ))
     }
+
+    /// Evaluates a real WASM macro (`{{ext:id/name args}}`) in `wasmi`, read-only (`dry_run: true`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn eval_wasm_macro(
+        &mut self,
+        fs: Arc<dyn VaultFs>,
+        clock: Arc<dyn Clock>,
+        time_zone: TimeZone,
+        vault_root: &str,
+        vault: &Vault,
+        index: &VaultIndex,
+        enabled_map: &HashMap<String, bool>,
+        extension_id: &str,
+        macro_name: &str,
+        arguments: &str,
+        page_path: Option<&str>,
+        page_title: Option<&str>,
+        lang: UiLanguage,
+    ) -> WasmEvalOutcome {
+        let ctx = build_wasm_macro_context(arguments, page_path, page_title, vault, index);
+        self.eval_wasm_entry(
+            fs,
+            clock,
+            time_zone,
+            vault_root,
+            vault,
+            index,
+            enabled_map,
+            extension_id,
+            macro_name,
+            ctx,
+            true,
+            lang,
+        )
+    }
+
+    /// Evaluates a real WASM template variable (`{{ext/name args}}`) in `wasmi`, read-only.
+    #[allow(clippy::too_many_arguments)]
+    pub fn eval_wasm_variable(
+        &mut self,
+        fs: Arc<dyn VaultFs>,
+        clock: Arc<dyn Clock>,
+        time_zone: TimeZone,
+        vault_root: &str,
+        vault: &Vault,
+        index: &VaultIndex,
+        enabled_map: &HashMap<String, bool>,
+        extension_id: &str,
+        variable_name: &str,
+        arguments: &str,
+        page_path: Option<&str>,
+        page_title: Option<&str>,
+        date: Option<DateTime>,
+        template_path: Option<&str>,
+        lang: UiLanguage,
+    ) -> WasmEvalOutcome {
+        let mut ctx = build_wasm_macro_context(arguments, page_path, page_title, vault, index);
+        if let Some(dt) = date {
+            ctx.insert("date".into(), vtext(iso_date(dt.date())));
+        }
+        if let Some(tpl) = template_path.filter(|s| !s.trim().is_empty()) {
+            ctx.insert("template".into(), vtext(tpl));
+        }
+        self.eval_wasm_entry(
+            fs,
+            clock,
+            time_zone,
+            vault_root,
+            vault,
+            index,
+            enabled_map,
+            extension_id,
+            variable_name,
+            ctx,
+            false,
+            lang,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn eval_wasm_entry(
+        &mut self,
+        fs: Arc<dyn VaultFs>,
+        clock: Arc<dyn Clock>,
+        time_zone: TimeZone,
+        vault_root: &str,
+        vault: &Vault,
+        index: &VaultIndex,
+        enabled_map: &HashMap<String, bool>,
+        extension_id: &str,
+        entry_name: &str,
+        ctx: VariantMap,
+        is_macro: bool,
+        lang: UiLanguage,
+    ) -> WasmEvalOutcome {
+        let raw_id = extension_id.trim();
+        let cid = canonical_extension_id(raw_id);
+        let lang_code = lang_code_of(lang);
+
+        let (resolved_id, display_title, hash, permissions, wasm_bytes, bundled_data, is_builtin) =
+            if let Some(wp) = builtin_wasm_plugin(cid) {
+                let title = builtin_extension_title(cid, lang);
+                if !is_extension_enabled_for_vault(enabled_map, Some(vault_root), cid, Some(index))
+                {
+                    return WasmEvalOutcome::Disabled {
+                        id: cid.to_string(),
+                        title,
+                        built_in: true,
+                    };
+                }
+                let h = builtin_module_hash(cid, &wp);
+                let data = if wp.data.is_empty() {
+                    builtin_extension(cid).data
+                } else {
+                    wp.data
+                };
+                (
+                    cid.to_string(),
+                    title,
+                    h,
+                    wp.permissions,
+                    wp.bytes,
+                    data,
+                    true,
+                )
+            } else {
+                let rel_opt = raw_id.strip_prefix("wasm:").map(str::to_owned).or_else(|| {
+                    index.paths().iter().find_map(|p| {
+                        let rel = p.as_ref();
+                        if !is_wasm_plugin_folder(rel) {
+                            return None;
+                        }
+                        let stem = vault_paths::page_title(rel);
+                        (brulion_text::fold_key(stem) == brulion_text::fold_key(raw_id))
+                            .then(|| rel.to_owned())
+                    })
+                });
+                let Some(rel_path) = rel_opt else {
+                    return WasmEvalOutcome::NotInstalled;
+                };
+                let full_id = format!("wasm:{rel_path}");
+                if !is_extension_enabled_for_vault(
+                    enabled_map,
+                    Some(vault_root),
+                    &full_id,
+                    Some(index),
+                ) {
+                    return WasmEvalOutcome::Disabled {
+                        id: full_id,
+                        title: vault_paths::page_title(&rel_path).to_string(),
+                        built_in: false,
+                    };
+                }
+                match verify_extension_approval(fs.as_ref(), vault_root, &rel_path, Some(index)) {
+                    ExtensionApproval::Approved(approved) => match approved.into_verified_wasm() {
+                        Ok((wp, bytes, h)) => (
+                            full_id,
+                            wp.title,
+                            h,
+                            wp.permissions,
+                            bytes,
+                            BTreeMap::new(),
+                            false,
+                        ),
+                        Err(err) => {
+                            return WasmEvalOutcome::Error {
+                                id: full_id,
+                                title: vault_paths::page_title(&rel_path).to_string(),
+                                built_in: false,
+                                message: err,
+                            };
+                        }
+                    },
+                    ExtensionApproval::NotApproved => {
+                        return WasmEvalOutcome::NotApproved {
+                            id: full_id,
+                            title: vault_paths::page_title(&rel_path).to_string(),
+                            path: rel_path,
+                        };
+                    }
+                    ExtensionApproval::Blocked(err) => {
+                        return WasmEvalOutcome::Error {
+                            id: full_id,
+                            title: vault_paths::page_title(&rel_path).to_string(),
+                            built_in: false,
+                            message: err,
+                        };
+                    }
+                }
+            };
+
+        let module = match self.compile_or_cached(&resolved_id, &hash, &wasm_bytes) {
+            Ok(m) => m,
+            Err(err) => {
+                return WasmEvalOutcome::Error {
+                    id: resolved_id,
+                    title: display_title,
+                    built_in: is_builtin,
+                    message: err,
+                };
+            }
+        };
+
+        let mut host_vault = Vault::new(
+            vault.root_path(),
+            "",
+            fs,
+            Arc::new(OverlayVaultClock { clock, time_zone }),
+        );
+        if let Err(err) = host_vault.open() {
+            return WasmEvalOutcome::Error {
+                id: resolved_id,
+                title: display_title,
+                built_in: is_builtin,
+                message: err,
+            };
+        }
+        let host_index = build_index(&mut host_vault);
+        let host = Rc::new(RefCell::new(NotebookHost::new(
+            Rc::new(RefCell::new(host_vault)),
+            Rc::new(RefCell::new(host_index)),
+            HostOptions {
+                language: lang_code.to_string(),
+                ui_language: lang_code.to_string(),
+                dry_run: true,
+                update_index: false,
+                ..HostOptions::default()
+            },
+        )));
+
+        let engine = WasmEngine::new();
+        if let Err(err) =
+            engine.start_with_engine(self.wasmi_engine.clone(), host, WasmLimits::default())
+        {
+            return WasmEvalOutcome::Error {
+                id: resolved_id,
+                title: display_title,
+                built_in: is_builtin,
+                message: err,
+            };
+        }
+        let mut plugin = WasmPlugin::new(&resolved_id, Vec::new()).permissions(permissions);
+        plugin.name = display_title.clone();
+        plugin.data = bundled_data;
+        let loaded = engine.load_compiled(&plugin, module);
+        if !loaded.ok() {
+            return WasmEvalOutcome::Error {
+                id: resolved_id,
+                title: display_title,
+                built_in: is_builtin,
+                message: loaded.error,
+            };
+        }
+
+        let res = if is_macro {
+            engine.run_macro(&resolved_id, entry_name, &ctx, None)
+        } else {
+            engine.run_variable(&resolved_id, entry_name, &ctx, None)
+        };
+        if res.status == Status::NotFound {
+            return WasmEvalOutcome::UnknownEntry {
+                id: resolved_id,
+                title: display_title,
+                built_in: is_builtin,
+            };
+        }
+        if !res.ok() {
+            return WasmEvalOutcome::Error {
+                id: resolved_id,
+                title: display_title,
+                built_in: is_builtin,
+                message: if res.error.is_empty() {
+                    format!("Evaluation failed ({})", res.status.name())
+                } else {
+                    res.error
+                },
+            };
+        }
+
+        let comma = decimal_comma(lang.to_dates_locale());
+        if is_macro {
+            let view = macro_view_from(&res.value, comma);
+            if view.state != MacroViewState::Ok {
+                return WasmEvalOutcome::Error {
+                    id: resolved_id,
+                    title: display_title,
+                    built_in: is_builtin,
+                    message: view.message,
+                };
+            }
+            let text = if view.pieces.is_empty() {
+                "—".to_string()
+            } else {
+                view.pieces
+                    .iter()
+                    .map(|p| {
+                        if p.text.is_empty() {
+                            p.page.as_str()
+                        } else {
+                            p.text.as_str()
+                        }
+                    })
+                    .collect::<String>()
+            };
+            WasmEvalOutcome::Ok {
+                id: resolved_id,
+                title: display_title,
+                built_in: is_builtin,
+                text,
+            }
+        } else {
+            match variable_text_from(&res.value, comma) {
+                Some(text) => WasmEvalOutcome::Ok {
+                    id: resolved_id,
+                    title: display_title,
+                    built_in: is_builtin,
+                    text,
+                },
+                None => WasmEvalOutcome::Error {
+                    id: resolved_id,
+                    title: display_title,
+                    built_in: is_builtin,
+                    message: "a template variable returns a text".to_string(),
+                },
+            }
+        }
+    }
+}
+
+/// Outcome of evaluating a WASM extension macro or template variable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WasmEvalOutcome {
+    Ok {
+        id: String,
+        title: String,
+        built_in: bool,
+        text: String,
+    },
+    NotInstalled,
+    UnknownEntry {
+        id: String,
+        title: String,
+        built_in: bool,
+    },
+    Disabled {
+        id: String,
+        title: String,
+        built_in: bool,
+    },
+    NotApproved {
+        id: String,
+        title: String,
+        path: String,
+    },
+    Error {
+        id: String,
+        title: String,
+        built_in: bool,
+        message: String,
+    },
+}
+
+fn build_wasm_macro_context(
+    arguments: &str,
+    page_path: Option<&str>,
+    page_title: Option<&str>,
+    vault: &Vault,
+    index: &VaultIndex,
+) -> VariantMap {
+    let args: Vec<Variant> = macro_arguments(arguments)
+        .into_iter()
+        .map(Variant::String)
+        .collect();
+    let mut ctx = VariantMap::new();
+    ctx.insert("args".into(), Variant::List(args));
+    ctx.insert("text".into(), vtext(arguments.trim()));
+    if let Some(p) = page_path.filter(|s| !s.trim().is_empty()) {
+        let norm = vault_paths::normalize(p);
+        ctx.insert("path".into(), vtext(&norm));
+        let title = page_title
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                index
+                    .note(&norm)
+                    .filter(|n| !n.title.is_empty())
+                    .map(|n| n.title.clone())
+            })
+            .unwrap_or_else(|| vault_paths::page_title(&norm).to_string());
+        ctx.insert("page".into(), vtext(title));
+        if let Some(day) = journal_date_from_path(&norm, &dialect_config(vault.config())) {
+            ctx.insert("date".into(), vtext(iso_date(day)));
+        }
+    } else if let Some(title) = page_title.filter(|s| !s.trim().is_empty()) {
+        ctx.insert("page".into(), vtext(title));
+    }
+    ctx
 }
 
 /// The commands of a WASM plugin the lists offer, from what the plugin registers.
@@ -1596,6 +1996,7 @@ pub fn summary_views_to_refs(summary: &WasmInspectSummary) -> Vec<ExtensionViewR
                 v.label.clone()
             },
             icon: (!v.icon.is_empty()).then(|| v.icon.clone()),
+            panel: (!v.panel.is_empty()).then(|| v.panel.clone()),
         })
         .collect()
 }

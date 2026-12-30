@@ -701,11 +701,22 @@ pub fn build_templates_list(vault: &mut Vault) -> TemplatesListResult {
     TemplatesListResult { templates }
 }
 
+#[allow(dead_code)]
 pub fn create_page_from_template(
     vault: &mut Vault,
     params: &TemplateCreatePageParams,
     default_mode: NoteMode,
     ctx: &LifecycleContext,
+) -> Result<TemplateCreatePageResult, RpcError> {
+    create_page_from_template_with_vars(vault, params, default_mode, ctx, None)
+}
+
+pub fn create_page_from_template_with_vars(
+    vault: &mut Vault,
+    params: &TemplateCreatePageParams,
+    default_mode: NoteMode,
+    ctx: &LifecycleContext,
+    variable: Option<brulion_markdown::templates::TemplateVariable<'_>>,
 ) -> Result<TemplateCreatePageResult, RpcError> {
     let norm_template = normalize_vault_path(&params.template_path, "templatePath")?;
     let template_content = vault
@@ -724,7 +735,7 @@ pub fn create_page_from_template(
             title,
             locale: ctx.language.to_dates_locale(),
             end: None,
-            variable: None,
+            variable,
         },
     )
     .text;

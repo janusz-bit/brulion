@@ -269,10 +269,11 @@ pub fn builtin_extension_title(ext_id: &str, lang: UiLanguage) -> String {
 /// Kept verified against live `inspect_builtin_wasm` output across `en`/`pl`/`de` by unit tests so
 /// `extensions.list` returns exact built-in metadata with zero `wasmi` compilation on cold start.
 pub fn builtin_extension_views(ext_id: &str, lang: UiLanguage) -> Option<Vec<ExtensionViewRef>> {
-    let view = |id: &str, title: &str, icon: Option<&str>| ExtensionViewRef {
+    let view = |id: &str, title: &str, icon: Option<&str>, panel: Option<&str>| ExtensionViewRef {
         id: id.to_string(),
         title: title.to_string(),
         icon: icon.map(str::to_string),
+        panel: panel.map(str::to_string),
     };
     let views = match canonical_extension_id(ext_id) {
         "silownia" => {
@@ -294,12 +295,12 @@ pub fn builtin_extension_views(ext_id: &str, lang: UiLanguage) -> Option<Vec<Ext
                 ),
             };
             vec![
-                view("catalog", catalog, Some("search")),
-                view("exercise", "exercise", None),
-                view("progress", "progress", None),
-                view("today", "today", None),
-                view("volume", volume, Some("chart-column")),
-                view("weight", weight, Some("weight")),
+                view("catalog", catalog, Some("search"), None),
+                view("exercise", "exercise", None, None),
+                view("progress", "progress", None, None),
+                view("today", "today", None, None),
+                view("volume", volume, Some("chart-column"), None),
+                view("weight", weight, Some("weight"), None),
             ]
         }
         "nawyki" => {
@@ -309,15 +310,15 @@ pub fn builtin_extension_views(ext_id: &str, lang: UiLanguage) -> Option<Vec<Ext
                 UiLanguage::De => "Gewohnheiten des Tages",
             };
             vec![
-                view("dzien", dzien, Some("flame")),
-                view("month", "month", Some("flame")),
+                view("dzien", dzien, Some("flame"), Some("journal")),
+                view("month", "month", Some("flame"), None),
             ]
         }
         "fiszki" => vec![
-            view("decks", "decks", Some("layers")),
-            view("notes", "notes", Some("file-text")),
-            view("review", "review", Some("layers")),
-            view("stats", "stats", Some("chart-column")),
+            view("decks", "decks", Some("layers"), None),
+            view("notes", "notes", Some("file-text"), None),
+            view("review", "review", Some("layers"), None),
+            view("stats", "stats", Some("chart-column"), None),
         ],
         _ => Vec::new(),
     };

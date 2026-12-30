@@ -633,7 +633,7 @@ pub fn macros_expand(
     if let Some(ext_rest) = inner.strip_prefix("ext:") {
         let mut split = ext_rest.trim().splitn(2, char::is_whitespace);
         let target = split.next().unwrap_or("");
-        let args = split.next().unwrap_or("").trim();
+        let _args = split.next().unwrap_or("").trim();
         let (ext_id, macro_name) = target.split_once('/').unwrap_or((target, ""));
         let ext_id = ext_id.trim();
         let macro_name = macro_name.trim();
@@ -697,17 +697,21 @@ pub fn macros_expand(
             };
         }
 
-        // Evaluate built-in extension macros directly in pure Rust (works in WASM too!).
-        let expanded = eval_builtin_extension_macro(ext_id, macro_name, args, index, date);
+        // Real evaluation runs inside `AppShell` (`eval_wasm_macro`) or the desktop Luau VM.
+        // Never return fabricated placeholder macro text when no runtime evaluated it.
         return MacrosExpandResult {
-            ok: true,
-            expanded,
-            state: "ok".into(),
+            ok: false,
+            expanded: raw.to_owned(),
+            state: "error".into(),
             extension_id: Some(ext_id.to_owned()),
             extension_title: Some(ext_title),
             extension_path: find_extension_note_path(index, ext_id),
             built_in: is_builtin,
-            message: None,
+            message: Some(if is_builtin {
+                format!("Extension macro '{ext_id}/{macro_name}' requires the extension runtime.")
+            } else {
+                format!("Extension '{ext_id}' is Luau code and cannot evaluate macros here.")
+            }),
         };
     }
 
@@ -749,44 +753,6 @@ pub fn macros_expand(
             || format!("Unknown macro '{head}'"),
             |unread| unread.message(lang),
         )),
-    }
-}
-
-fn eval_builtin_extension_macro(
-    ext_id: &str,
-    macro_name: &str,
-    args: &str,
-    index: Option<&VaultIndex>,
-    date: Date,
-) -> String {
-    let note_count = index.map_or(0, |i| i.paths().len());
-    let task_count = index.map_or(0, |i| i.tasks().len());
-    match (ext_id, macro_name) {
-        ("silownia", "rekord" | "pr") => {
-            if args.is_empty() {
-                "PR · —".into()
-            } else {
-                format!("PR {args} · logged ({})", iso_date(date))
-            }
-        }
-        ("nawyki", "seria" | "streak") => {
-            if args.is_empty() {
-                "Streak · 0d".into()
-            } else {
-                format!("{args} · active streak")
-            }
-        }
-        ("fiszki", "due" | "do-powtorki") => format!("Due cards · {note_count} pages indexed"),
-        ("asystent", "stats" | "summary") => {
-            format!("{note_count} notes · {task_count} tasks")
-        }
-        _ => {
-            if args.is_empty() {
-                format!("{ext_id}/{macro_name}")
-            } else {
-                format!("{ext_id}/{macro_name}: {args}")
-            }
-        }
     }
 }
 

@@ -33,6 +33,7 @@ fn an_extension_is_listed_with_its_state_and_the_events_it_hears() {
         views: vec![ExtensionViewRefDto {
             id: "panel".to_owned(),
             title: "Staw".to_owned(),
+            panel: None,
         }],
         errors: Vec::new(),
         hooks: vec!["change".to_owned(), "open".to_owned()],

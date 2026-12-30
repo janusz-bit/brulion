@@ -2550,6 +2550,15 @@ pub fn save_base64_attachment(
 // ---- Templates Insert (`templates.insert`) ------------------------------------------------------
 
 pub fn expand_template_text(raw: &str, title: &str, now: DateTime) -> (String, Option<usize>) {
+    expand_template_text_with_vars(raw, title, now, None)
+}
+
+pub fn expand_template_text_with_vars(
+    raw: &str,
+    title: &str,
+    now: DateTime,
+    variable: Option<brulion_markdown::templates::TemplateVariable<'_>>,
+) -> (String, Option<usize>) {
     let date_iso = iso_date(now.date());
     let time_hm = format!("{:02}:{:02}", now.hour(), now.minute());
     let mut out = raw
@@ -2557,23 +2566,37 @@ pub fn expand_template_text(raw: &str, title: &str, now: DateTime) -> (String, O
         .replace("{{date}}", &date_iso)
         .replace("{{time}}", &time_hm);
 
-    // Support {{date:FORMAT}} and {{time:FORMAT}} with Moment.js + Qt tokens
+    // Support {{date:FORMAT}}, {{time:FORMAT}} (Moment.js + Qt tokens), and
+    // {{extension/variable args}} (Unicode/Polish diacritics preserved).
     let mut result = String::with_capacity(out.len());
     let mut rest = out.as_str();
     while let Some(start) = rest.find("{{") {
         result.push_str(&rest[..start]);
         let after = &rest[start + 2..];
         if let Some(end) = after.find("}}") {
+            let written = &rest[start..start + 2 + end + 2];
             let token = after[..end].trim();
             if let Some(fmt) = token
                 .strip_prefix("date:")
                 .or_else(|| token.strip_prefix("time:"))
             {
                 result.push_str(&format_moment_pattern(fmt.trim(), now));
+            } else if let Some(var_fn) = variable
+                && let Some((ext_id, name_and_args)) = parse_extension_template_var(token)
+            {
+                let (var_name, args) = match name_and_args.find([' ', '\t']) {
+                    Some(pos) => (name_and_args[..pos].trim(), name_and_args[pos..].trim()),
+                    None => (name_and_args.trim(), ""),
+                };
+                if brulion_markdown::is_macro_name(var_name)
+                    && let Some(val) = var_fn(&ext_id.to_ascii_lowercase(), var_name, args)
+                {
+                    result.push_str(&val);
+                } else {
+                    result.push_str(written);
+                }
             } else {
-                result.push_str("{{");
-                result.push_str(&after[..end]);
-                result.push_str("}}");
+                result.push_str(written);
             }
             rest = &after[end + 2..];
         } else {
@@ -2591,11 +2614,42 @@ pub fn expand_template_text(raw: &str, title: &str, now: DateTime) -> (String, O
     (out, cursor_offset)
 }
 
+fn parse_extension_template_var(token: &str) -> Option<(&str, &str)> {
+    let (ext_id, rest) = token.split_once('/')?;
+    if ext_id.is_empty()
+        || !ext_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    let trimmed = rest.trim_start();
+    if trimmed.is_empty() || trimmed.contains(['\r', '\n', '{', '}']) {
+        return None;
+    }
+    let name = trimmed.split([' ', '\t']).next().unwrap_or_default();
+    if name.is_empty() || name.contains('/') {
+        return None;
+    }
+    Some((ext_id, trimmed))
+}
+
+#[allow(dead_code)]
 pub fn expand_template_for_insert(
     vault: &mut Vault,
     index: &VaultIndex,
     params: &TemplatesInsertParams,
     now: DateTime,
+) -> Result<TemplatesInsertResult, RpcError> {
+    expand_template_for_insert_with_vars(vault, index, params, now, None)
+}
+
+pub fn expand_template_for_insert_with_vars(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    params: &TemplatesInsertParams,
+    now: DateTime,
+    variable: Option<brulion_markdown::templates::TemplateVariable<'_>>,
 ) -> Result<TemplatesInsertResult, RpcError> {
     let raw_path = params.template_path.trim();
     if raw_path.is_empty() {
@@ -2622,7 +2676,8 @@ pub fn expand_template_for_insert(
         })
         .unwrap_or_else(|| "Untitled".to_string());
 
-    let (expanded, cursor_byte_offset) = expand_template_text(&raw, &title, now);
+    let (expanded, cursor_byte_offset) =
+        expand_template_text_with_vars(&raw, &title, now, variable);
     let cursor_offset = cursor_byte_offset.map(|b| byte_to_utf16_offset(&expanded, b));
     Ok(TemplatesInsertResult {
         expanded,

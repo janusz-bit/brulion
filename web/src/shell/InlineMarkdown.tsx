@@ -12,6 +12,7 @@ import { BrulionIcon, Button, Menu } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { isSafeExternalUrl, isTauriRuntime, openExternalUrl, type SpellMarkDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { useExtMacroValue } from './extMacroCache';
 import { wikiLinkPagePart } from './fuzzy';
 import { MenuEventShield, useItemContextMenu, type ItemMenuState } from './itemContextMenu';
 import {
@@ -170,27 +171,50 @@ const PDF_EXT_RE = /\.pdf$/i;
 
 const BUILTIN_DIRECTIVE_HEADS = new Set(['embed', 'query', 'renderer', 'cards', 'video']);
 
-function InlineMacroChip({ token }: { token: string }) {
+function InlineMacroChip({ token, pagePath }: { token: string; pagePath?: string }) {
   const { t } = useI18n();
   const userMacros = useAppStore((s) => s.userMacros);
   const extensions = useAppStore((s) => s.extensions);
   const activePage = useAppStore((s) => s.activePage);
+  const activePageId = useAppStore((s) => s.activePageId);
+  const vaultPath = useAppStore((s) => s.vaultPath);
+  const locked = useAppStore((s) => s.lockStatus.locked);
+  const vaultRevision = useAppStore((s) => s.vaultRevision);
+  const extensionsRevision = useAppStore((s) => s.extensionsRevision);
+  const expandMacro = useAppStore((s) => s.expandMacro);
   const openMacroManager = useAppStore((s) => s.openMacroManager);
   const openExtMacroDialog = useAppStore((s) => s.openExtMacroDialog);
 
   const inner = token.slice(2, -2).trim();
+  const isExt = inner.toLowerCase().startsWith('ext:');
+  const body = isExt ? inner.slice(4).trim() : '';
+  const spaceIdx = isExt ? body.search(/\s/) : -1;
+  const spec = isExt ? (spaceIdx >= 0 ? body.slice(0, spaceIdx) : body) : '';
+  const slashIdx = spec.indexOf('/');
+  const extId = slashIdx >= 0 ? spec.slice(0, slashIdx) : spec;
+  const macroName = slashIdx >= 0 ? spec.slice(slashIdx + 1) : 'default';
+  const ext = isExt ? extensions.find((item) => item.id === extId) : undefined;
+  const effectivePagePath = pagePath ?? activePageId ?? '';
+  const revision = vaultRevision * 10_000 + extensionsRevision;
+  const canEvaluate = Boolean(isExt && ext && ext.enabled && ext.trusted && !locked);
+
+  const evaluated = useExtMacroValue({
+    enabled: canEvaluate,
+    token,
+    vaultPath,
+    pagePath: effectivePagePath,
+    revision,
+    evaluate: () =>
+      expandMacro(token, {
+        ...(effectivePagePath ? { pagePath: effectivePagePath } : {}),
+        ...(activePage?.title ? { pageTitle: activePage.title } : {}),
+      }),
+  });
+
   if (!inner) return <>{token}</>;
 
   // Extension macro: {{ext:id/name args...}}
-  if (inner.toLowerCase().startsWith('ext:')) {
-    const body = inner.slice(4).trim();
-    const spaceIdx = body.search(/\s/);
-    const spec = spaceIdx >= 0 ? body.slice(0, spaceIdx) : body;
-    const slashIdx = spec.indexOf('/');
-    const extId = slashIdx >= 0 ? spec.slice(0, slashIdx) : spec;
-    const macroName = slashIdx >= 0 ? spec.slice(slashIdx + 1) : 'default';
-    const ext = extensions.find((item) => item.id === extId);
-
+  if (isExt) {
     if (!ext) {
       return (
         <button
@@ -267,6 +291,134 @@ function InlineMacroChip({ token }: { token: string }) {
       );
     }
 
+    const chipState = evaluated?.state ?? 'loading';
+    if (chipState === 'off') {
+      return (
+        <button
+          type="button"
+          className="m9b-macro-chip"
+          data-testid="macro-chip"
+          data-state="off"
+          data-macro={spec}
+          aria-label={t('extMacroChipOffAria', { macro: token })}
+          title={evaluated?.error || t('extMacroChipOffAria', { macro: token })}
+          onClick={(e) => {
+            e.stopPropagation();
+            openExtMacroDialog({
+              reason: 'off',
+              subject: token,
+              extensionId: extId,
+              extensionName: ext.name,
+            });
+          }}
+        >
+          <Power size={12} aria-hidden="true" />
+          <span>{t('extMacroChipOff')}</span>
+        </button>
+      );
+    }
+
+    if (chipState === 'pending') {
+      return (
+        <button
+          type="button"
+          className="m9b-macro-chip"
+          data-testid="macro-chip"
+          data-state="pending"
+          data-macro={spec}
+          aria-label={t('extMacroChipPendingAria', { macro: token })}
+          title={evaluated?.error || t('extMacroChipPendingAria', { macro: token })}
+          onClick={(e) => {
+            e.stopPropagation();
+            openExtMacroDialog({
+              reason: 'approve',
+              subject: token,
+              extensionId: extId,
+              extensionName: ext.name,
+            });
+          }}
+        >
+          <Lock size={12} aria-hidden="true" />
+          <span>{t('extMacroChipPending')}</span>
+        </button>
+      );
+    }
+
+    if (chipState === 'unknown') {
+      return (
+        <button
+          type="button"
+          className="m9b-macro-chip"
+          data-testid="macro-chip"
+          data-state="unknown"
+          data-macro={spec}
+          aria-label={t('extMacroChipUnknownAria', { macro: token })}
+          title={evaluated?.error || t('extMacroChipUnknownAria', { macro: token })}
+          onClick={(e) => {
+            e.stopPropagation();
+            openExtMacroDialog({
+              reason: 'unknown',
+              subject: token,
+              extensionId: extId,
+              extensionName: ext.name,
+            });
+          }}
+        >
+          {token}
+        </button>
+      );
+    }
+
+    if (chipState === 'error') {
+      return (
+        <button
+          type="button"
+          className="m9b-macro-chip"
+          data-testid="macro-chip"
+          data-state="error"
+          data-macro={spec}
+          aria-label={t('extMacroChipErrorAria', { macro: token })}
+          title={evaluated?.error || t('extMacroChipErrorAria', { macro: token })}
+          onClick={(e) => {
+            e.stopPropagation();
+            openExtMacroDialog({
+              reason: 'error',
+              subject: token,
+              extensionId: extId,
+              extensionName: ext.name,
+            });
+          }}
+        >
+          {t('extMacroChipError')}
+        </button>
+      );
+    }
+
+    if (chipState === 'loading') {
+      return (
+        <button
+          type="button"
+          className="m9b-macro-chip"
+          data-testid="macro-chip"
+          data-state="loading"
+          data-macro={spec}
+          aria-label={t('extMacroChipLoadingAria', { macro: token })}
+          title={`${ext.name} · ${macroName}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            openExtMacroDialog({
+              reason: 'approve',
+              subject: token,
+              extensionId: extId,
+              extensionName: ext.name,
+            });
+          }}
+        >
+          …
+        </button>
+      );
+    }
+
     return (
       <button
         type="button"
@@ -285,7 +437,7 @@ function InlineMacroChip({ token }: { token: string }) {
           });
         }}
       >
-        {ext.name}: {macroName}
+        {evaluated?.text || '—'}
       </button>
     );
   }
