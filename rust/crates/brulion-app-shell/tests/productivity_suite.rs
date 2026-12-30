@@ -1651,7 +1651,7 @@ fn gym_workouts_plans_auto_progression_1rm_volume_and_weight_trend() {
             .summary
             .volume
             .iter()
-            .any(|v| v.muscle == "Quads" && v.this_week_sets >= 6.0)
+            .any(|v| v.muscle == "quadriceps" && v.this_week_sets >= 6.0)
     );
 
     // Log two weigh-ins and check Hacker's Diet trend.

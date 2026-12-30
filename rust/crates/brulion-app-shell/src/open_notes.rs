@@ -358,43 +358,6 @@ fn reminders_in(text: &str) -> usize {
 pub(crate) mod tests {
     use super::*;
 
-    /// A notebook's own things, as `AppShell` holds them.
-    pub(crate) struct OwnNotes {
-        pub vault: Vault,
-        pub index: VaultIndex,
-        sessions: HashMap<String, PageEditorSession>,
-        stats_cache: VaultStatsCache,
-        threads_changed: bool,
-        security: SecurityState,
-    }
-
-    impl OwnNotes {
-        pub(crate) fn new(vault: Vault) -> Self {
-            Self {
-                vault,
-                index: VaultIndex::new(brulion_markdown::VaultConfig::default()),
-                sessions: HashMap::new(),
-                stats_cache: VaultStatsCache::default(),
-                threads_changed: false,
-                security: SecurityState::new(0, false, None, 0),
-            }
-        }
-
-        pub(crate) fn notes(&mut self) -> OpenNotes<'_> {
-            OpenNotes {
-                vault: &mut self.vault,
-                index: &mut self.index,
-                stats_cache: &mut self.stats_cache,
-                threads_changed: &mut self.threads_changed,
-                sessions: &mut self.sessions,
-                security: &mut self.security,
-                now: Moment::default(),
-                language: UiLanguage::Pl,
-                warning: None,
-            }
-        }
-    }
-
     /// Runs `run` on the notes of `vault`, none of them open.
     pub(crate) fn with_notes<T>(
         vault: &mut Vault,
