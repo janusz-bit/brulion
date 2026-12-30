@@ -135,11 +135,11 @@
     {
       "name": "brulion.command",
       "status": "tested",
-      "test": "tests/desktop/notebook-extensions.test.mjs",
+      "test": "tests/desktop/extension-ui-slots.test.mjs",
       "match": "brulion.command",
       "partialGap": {
-        "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-        "reason": "The shortcut option `key` is ignored (ExtensionCommandRef does not carry it); every command receives only ctx.page, always-empty ctx.selection, and ctx.args (no block/folder/path/shared); chat = true partners are not implemented."
+        "todo": "untracked",
+        "reason": "Suggested `key` shortcuts and `brulion-app-shell` `CommandContext` (`ctx.block`, `ctx.selection`, `ctx.path`, `ctx.folder`, `ctx.shared`) landed in #1281; desktop/Android `ext_vm_run_command` still forwards `ctx.page` only, and `chat = true` partners are not implemented."
       }
     },
     {
