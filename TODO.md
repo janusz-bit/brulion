@@ -73,7 +73,7 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** a captured crash dump / backtrace identifies the faulty stack frame, the root cause is named and fixed (or the upstream library fault is reported and worked around), and at least 2,000 consecutive starts on Windows (`scripts/windows-startup-soak.mjs`) pass with zero crashes or `.dmp` files.
   - **Test plan:** triage the first captured `desktop-e2e-Windows` / `desktop-e2e-Windows-crash-dumps` minidump (or Linux core/ASAN reproducer), add a regression test for the root cause, and run `node scripts/windows-startup-soak.mjs --runs 2000` on Windows.
 
-- [ ] **P3: small faults found in the independent reviews of 2026-12-23** *(partial: Notebooks #1063 fixed in #1064; Windows #1057 `subscribeQuitRequested` reset fixed in #1294; Forms #1063 fixed in #1298)*
+- [ ] **P3: small faults found in the independent reviews of 2026-12-23** *(partial: Notebooks #1063 fixed in #1064; Windows #1057 `subscribeQuitRequested` reset fixed in #1294; Forms #1063 fixed in #1298; Habits #1049 `cleanup.trash` fixed in #1303)*
   - **Scope:** one line each; every point stands by itself and can be its own pull request.
   - **Problem:** each was seen in a scratch test, in the running app or in the code; most are older than the pull request they were found in.
     - Pages: the word count comes about 0.1 s after the text; in a window of 1200×800 with the side
@@ -82,9 +82,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
     - Windows (#1057): "Discard" given to a quit that waits for another window's answer also closes a
       window by its own button without a question (`mayLeaveWindow` and `keptTextIsLetGo` in
       `web/src/store/appStore.ts`).
-    - Habits (#1049): `cleanup.trash` called by hand with a day's note does not take over the ticks
-      that stand in this note only, as deleting the note does (`cleanup_trash` in `shell.rs` calls
-      `sync_events`, not `sync_notes_gone`).
     - macOS (#1057): Quit in the Dock, logging out and shutting down end the app without asking about
       a text the Source editor could not save (⌘Q and the menu ask; `docs/TAURI.md`).
   - **Acceptance criteria:** the point taken no longer happens, and its line here goes.
