@@ -67,15 +67,12 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** a captured crash dump / backtrace identifies the faulty stack frame, the root cause is named and fixed (or the upstream library fault is reported and worked around), and at least 2,000 consecutive starts on Windows (`scripts/windows-startup-soak.mjs`) pass with zero crashes or `.dmp` files.
   - **Test plan:** triage the first captured `desktop-e2e-Windows` / `desktop-e2e-Windows-crash-dumps` minidump (or Linux core/ASAN reproducer), add a regression test for the root cause, and run `node scripts/windows-startup-soak.mjs --runs 2000` on Windows.
 
-- [ ] **P3: small faults found in the independent reviews of 2026-12-23**
+- [ ] **P3: small faults found in the independent reviews of 2026-12-23** *(partial: Windows #1057 `subscribeQuitRequested` reset fixed in #1294)*
   - **Scope:** one line each; every point stands by itself and can be its own pull request.
   - **Problem:** each was seen in a scratch test, in the running app or in the code; most are older than the pull request they were found in.
     - Pages: the word count comes about 0.1 s after the text; in a window of 1200×800 with the side
       panel open it takes another line of the toolbar and pushes the text 41 px down. Keeping room for
       it is a choice of look: ask the owner.
-    - Windows (#1057): when the process that draws a window dies while the app asks about a quit, the
-      other windows keep the answer "Discard" and do not ask again (`subscribeQuitRequested` in
-      `nativeBridge.ts`).
     - Windows (#1057): "Discard" given to a quit that waits for another window's answer also closes a
       window by its own button without a question (`mayLeaveWindow` and `keptTextIsLetGo` in
       `web/src/store/appStore.ts`).
