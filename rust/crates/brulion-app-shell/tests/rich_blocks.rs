@@ -10,8 +10,9 @@
 use std::sync::Arc;
 
 use brulion_app_shell::{
-    AppShell, PageRichBlocksResult, PlatformKind, RichDataviewKind, RichTransclusionKind,
-    RichXEmbedRun, RichXEmbedSourceKind, RichYouTubeEmbedSourceKind, ShellConfig, UiLanguage,
+    AppShell, PageRichBlocksResult, PlatformKind, RichDataviewKind, RichMediaEmbedProvider,
+    RichMediaEmbedSourceKind, RichTransclusionKind, RichXEmbedRun, RichXEmbedSourceKind,
+    RichYouTubeEmbedSourceKind, ShellConfig, UiLanguage,
 };
 use brulion_host::testing::FixedClock;
 use brulion_vault::MemFs;
@@ -895,4 +896,102 @@ fn youtube_embeds_parsed_for_all_syntaxes_and_excluded_from_transclusions() {
     assert_eq!(html.video_id, "ZyXwVu_98-1");
     assert_eq!(html.start_seconds, Some(42));
     assert_eq!(html.caption.as_deref(), Some("Demo wideo"));
+}
+
+#[test]
+fn media_embeds_parsed_for_all_providers_and_excluded_from_transclusions() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file(
+        "/vault/MediaEmbeds.md",
+        concat!(
+            "# Media zewnętrzne — ąćęłńóśźż\n\n",
+            "![Wykład z Vimeo](https://vimeo.com/76979871#t=1m30s)\n\n",
+            "- ![[https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC|Ulubiony utwór — ąćęłńóśźż]]\n\n",
+            "{{video https://www.loom.com/share/0123456789abcdef0123456789abcdef?t=45}}\n\n",
+            "<iframe src=\"https://w.soundcloud.com/player/?url=https%3A%2F%2Fsoundcloud.com%2Fjanusz-bit%2Fodcinek-1\" title=\"Podcast Brulion\"></iframe>\n\n",
+            "<iframe src=\"https://w.soundcloud.com/player/?url=https%3A%2F%2Fapi.soundcloud.com%2Ftracks%2F123456789&auto_play=true\" title=\"API Track\"></iframe>\n",
+        )
+        .as_bytes(),
+        None,
+    );
+
+    let mut shell = AppShell::new(
+        Arc::new(fs),
+        make_clock(),
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_owned()),
+            ..ShellConfig::default()
+        },
+    );
+
+    let raw = shell
+        .handle_rpc("page.richBlocks", json!({ "pageId": "MediaEmbeds.md" }))
+        .unwrap();
+    let rich: PageRichBlocksResult = serde_json::from_value(raw.clone()).unwrap();
+
+    assert!(
+        rich.transclusions.is_empty(),
+        "Media wiki embeds must not become broken transclusions: {:?}",
+        rich.transclusions
+    );
+    assert!(rich.x_embeds.is_empty());
+    assert!(rich.youtube_embeds.is_empty());
+    assert_eq!(rich.media_embeds.len(), 5);
+
+    // Ensure JSON serializes provider names lowercase (`soundcloud`, not `soundCloud`).
+    assert_eq!(raw["mediaEmbeds"][3]["provider"], json!("soundcloud"));
+
+    let vimeo = &rich.media_embeds[0];
+    assert_eq!(vimeo.index, 0);
+    assert_eq!(vimeo.provider, RichMediaEmbedProvider::Vimeo);
+    assert_eq!(vimeo.source_kind, RichMediaEmbedSourceKind::MarkdownImage);
+    assert_eq!(vimeo.item_id, "76979871");
+    assert_eq!(vimeo.start_seconds, Some(90));
+    assert_eq!(vimeo.caption.as_deref(), Some("Wykład z Vimeo"));
+    assert_eq!(
+        vimeo.embed_url,
+        "https://player.vimeo.com/video/76979871?dnt=1#t=90s"
+    );
+
+    let spotify = &rich.media_embeds[1];
+    assert_eq!(spotify.index, 1);
+    assert_eq!(spotify.provider, RichMediaEmbedProvider::Spotify);
+    assert_eq!(spotify.source_kind, RichMediaEmbedSourceKind::MarkdownImage);
+    assert_eq!(spotify.resource_kind, "track");
+    assert_eq!(
+        spotify.caption.as_deref(),
+        Some("Ulubiony utwór — ąćęłńóśźż")
+    );
+    assert_eq!(
+        spotify.embed_url,
+        "https://open.spotify.com/embed/track/4uLU6hMCjMI75M1A2tKUQC"
+    );
+
+    let loom = &rich.media_embeds[2];
+    assert_eq!(loom.index, 2);
+    assert_eq!(loom.provider, RichMediaEmbedProvider::Loom);
+    assert_eq!(loom.source_kind, RichMediaEmbedSourceKind::Macro);
+    assert_eq!(loom.start_seconds, Some(45));
+    assert_eq!(
+        loom.embed_url,
+        "https://www.loom.com/embed/0123456789abcdef0123456789abcdef?t=45"
+    );
+
+    let sc = &rich.media_embeds[3];
+    assert_eq!(sc.index, 3);
+    assert_eq!(sc.provider, RichMediaEmbedProvider::SoundCloud);
+    assert_eq!(sc.source_kind, RichMediaEmbedSourceKind::Html);
+    assert_eq!(sc.item_id, "janusz-bit/odcinek-1");
+    assert_eq!(sc.caption.as_deref(), Some("Podcast Brulion"));
+    assert!(sc.embed_url.contains("auto_play=false"));
+
+    let sc_api = &rich.media_embeds[4];
+    assert_eq!(sc_api.index, 4);
+    assert_eq!(sc_api.provider, RichMediaEmbedProvider::SoundCloud);
+    assert_eq!(sc_api.item_id, "tracks/123456789");
+    assert!(sc_api.embed_url.contains("auto_play=false"));
+    assert!(!sc_api.embed_url.contains("auto_play=true"));
 }

@@ -250,6 +250,44 @@ pub struct RichYouTubeEmbedBlock {
     pub is_shorts: Option<bool>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum RichMediaEmbedProvider {
+    Vimeo,
+    Spotify,
+    SoundCloud,
+    Loom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum RichMediaEmbedSourceKind {
+    Html,
+    MarkdownImage,
+    Macro,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RichMediaEmbedBlock {
+    pub index: usize,
+    pub start_line: usize,
+    pub source: String,
+    pub source_kind: RichMediaEmbedSourceKind,
+    pub provider: RichMediaEmbedProvider,
+    pub item_id: String,
+    pub resource_kind: String,
+    pub url: String,
+    pub embed_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_seconds: Option<u32>,
+}
+
 /// Parsed ```` ```view ```` fenced block referencing an extension view (`<extension>/<view>`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -288,6 +326,8 @@ pub struct PageRichBlocksResult {
     pub x_embeds: Vec<RichXEmbedBlock>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub youtube_embeds: Vec<RichYouTubeEmbedBlock>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media_embeds: Vec<RichMediaEmbedBlock>,
 }
 
 // ---------------------------------------------------------------------------

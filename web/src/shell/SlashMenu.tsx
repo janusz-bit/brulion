@@ -16,6 +16,7 @@ import {
   EyeOff,
   FileInput,
   FileText,
+  Film,
   Flame,
   GitBranch,
   Heading1,
@@ -66,13 +67,17 @@ import { pointerMoved } from './pointerMoved';
 import { useViewport } from './useViewport';
 import { buildXEmbedMarkdownSnippet } from './xEmbedFallback';
 import { buildYouTubeMarkdownSnippet, formatYouTubeTimestamp } from './youtubeEmbedFallback';
+import {
+  buildMediaMarkdownSnippet,
+  getMediaProviderDisplayName,
+} from './mediaEmbedFallback';
 
 export interface SlashMenuProps {
   trigger: AutocompleteTrigger;
   options: AutocompleteOption[];
   selectedIndex: number;
   datePickerOpen: boolean;
-  /** Active inline sub-picker (`date`, `x-embed`, `youtube-embed`). Takes precedence over `datePickerOpen`. */
+  /** Active inline sub-picker (`date`, `x-embed`, `youtube-embed`, `media-embed`). Takes precedence over `datePickerOpen`. */
   subPicker?: SlashSubPicker;
   onHighlight: (index: number) => void;
   onSelect: (option: AutocompleteOption) => void;
@@ -369,7 +374,12 @@ export function SlashMenu({
   }, [activeSubPicker]);
 
   useEffect(() => {
-    if (activeSubPicker !== 'x-embed' && activeSubPicker !== 'youtube-embed') return;
+    if (
+      activeSubPicker !== 'x-embed' &&
+      activeSubPicker !== 'youtube-embed' &&
+      activeSubPicker !== 'media-embed'
+    )
+      return;
     setEmbedInput('');
     setEmbedCaption('');
     const raf = requestAnimationFrame(() => embedInputRef.current?.focus());
@@ -415,6 +425,11 @@ export function SlashMenu({
   const youtubePreview = useMemo(() => {
     if (activeSubPicker !== 'youtube-embed') return null;
     return buildYouTubeMarkdownSnippet(embedInput, embedCaption);
+  }, [activeSubPicker, embedInput, embedCaption]);
+
+  const mediaPreview = useMemo(() => {
+    if (activeSubPicker !== 'media-embed') return null;
+    return buildMediaMarkdownSnippet(embedInput, embedCaption);
   }, [activeSubPicker, embedInput, embedCaption]);
 
   // ── 1. Natural-language Date Picker ─────────────────────────────────────────
@@ -821,6 +836,141 @@ export function SlashMenu({
             )
           ) : (
             <div className="slash-date-picker__status voice-meta">{t('slashYouTubeHint')}</div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ── 3c. Media Embed Picker (Vimeo, Spotify, SoundCloud, Loom) ───────────────
+  if (activeSubPicker === 'media-embed') {
+    const trimmed = embedInput.trim();
+    const submitMedia = () => {
+      if (!mediaPreview) return;
+      insertEmbed(mediaPreview.markdown);
+    };
+    const startBadge = mediaPreview?.parsed.startSeconds
+      ? formatYouTubeTimestamp(mediaPreview.parsed.startSeconds)
+      : null;
+    const providerLabel = mediaPreview
+      ? getMediaProviderDisplayName(mediaPreview.parsed.provider)
+      : null;
+
+    return (
+      <div
+        ref={popupRef}
+        className="editor-autocomplete slash-date-picker slash-embed-picker"
+        role="region"
+        aria-label={t('slashMediaPickerTitle')}
+        data-testid="slash-media-picker"
+        data-placement={placement}
+        style={popupStyle}
+      >
+        <div className="slash-date-picker__head">
+          <span className="slash-date-picker__title">
+            <Film size={14} aria-hidden="true" />
+            <span>{t('slashMediaPickerTitle')}</span>
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="slash-date-picker__close"
+            aria-label={t('close')}
+            icon={<X size={13} />}
+            onClick={closeActiveSubPicker}
+          />
+        </div>
+
+        <div className="slash-date-picker__body">
+          <textarea
+            ref={embedInputRef}
+            rows={2}
+            className="slash-embed-picker__textarea slash-embed-picker__media-input"
+            data-testid="slash-media-input"
+            aria-label={t('slashMediaInputAria')}
+            placeholder={t('slashMediaPlaceholder')}
+            value={embedInput}
+            onChange={(e) => setEmbedInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                closeActiveSubPicker();
+              } else if (
+                e.key === 'Enter' &&
+                mediaPreview &&
+                (e.ctrlKey || e.metaKey || (!e.shiftKey && !embedInput.includes('\n')))
+              ) {
+                e.preventDefault();
+                e.stopPropagation();
+                submitMedia();
+              }
+            }}
+          />
+
+          <input
+            type="text"
+            className="slash-embed-picker__caption slash-embed-picker__media-input"
+            data-testid="slash-media-caption"
+            aria-label={t('slashEmbedCaptionAria')}
+            placeholder={t('slashEmbedCaptionPlaceholder')}
+            value={embedCaption}
+            onChange={(e) => setEmbedCaption(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                closeActiveSubPicker();
+              } else if (e.key === 'Enter' && mediaPreview) {
+                e.preventDefault();
+                e.stopPropagation();
+                submitMedia();
+              }
+            }}
+          />
+
+          {trimmed.length > 0 ? (
+            mediaPreview ? (
+              <div className="slash-date-picker__result" data-testid="slash-media-preview">
+                <div className="slash-date-picker__preview-meta">
+                  <strong className="voice-meta">
+                    {providerLabel} · {mediaPreview.parsed.itemId}
+                  </strong>
+                  {startBadge ? (
+                    <span className="slash-date-picker__rel">@ {startBadge}</span>
+                  ) : null}
+                </div>
+                {mediaPreview.caption ? (
+                  <p className="slash-embed-picker__quote">{mediaPreview.caption}</p>
+                ) : (
+                  <p className="slash-embed-picker__url voice-meta">
+                    {mediaPreview.parsed.canonicalUrl}
+                  </p>
+                )}
+                <div className="slash-date-picker__actions">
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    icon={<Film size={13} />}
+                    data-testid="slash-media-insert"
+                    onClick={submitMedia}
+                  >
+                    {t('slashMediaInsert')}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div
+                className="slash-date-picker__status voice-meta"
+                data-testid="slash-media-invalid"
+              >
+                {t('slashMediaInvalid')}
+              </div>
+            )
+          ) : (
+            <div className="slash-date-picker__status voice-meta">{t('slashMediaHint')}</div>
           )}
         </div>
       </div>

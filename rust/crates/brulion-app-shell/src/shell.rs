@@ -8291,6 +8291,9 @@ impl AppShell {
         if let Some(v) = patch.auto_load_youtube_embeds {
             self.settings.auto_load_youtube_embeds = v;
         }
+        if let Some(v) = patch.auto_load_media_embeds {
+            self.settings.auto_load_media_embeds = v;
+        }
         if let Some(v) = patch.properties_expanded {
             self.settings.properties_expanded = v;
         }

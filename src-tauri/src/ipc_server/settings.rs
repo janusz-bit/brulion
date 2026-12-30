@@ -47,6 +47,7 @@ pub fn canonical_setting_key(raw: &str) -> Option<&'static str> {
         "autoLoadYouTubeEmbeds" | "auto_load_youtube_embeds" | "autoLoadYoutubeEmbeds" => {
             Some("autoLoadYouTubeEmbeds")
         }
+        "autoLoadMediaEmbeds" | "auto_load_media_embeds" => Some("autoLoadMediaEmbeds"),
         "propertiesExpanded" | "properties_expanded" => Some("propertiesExpanded"),
         "vimMode" | "vim_mode" | "vim" => Some("vimMode"),
         "ocrEnabled" | "ocr_enabled" => Some("ocrEnabled"),
@@ -343,6 +344,13 @@ pub fn format_settings_response(snapshot: &serde_json::Value) -> serde_json::Val
             group: "editor",
             kind: "bool",
             label: "Auto-load embedded YouTube videos",
+            options: &[],
+        },
+        EntryMeta {
+            key: "autoLoadMediaEmbeds",
+            group: "editor",
+            kind: "bool",
+            label: "Auto-load Vimeo, Spotify, SoundCloud, and Loom embeds",
             options: &[],
         },
         EntryMeta {

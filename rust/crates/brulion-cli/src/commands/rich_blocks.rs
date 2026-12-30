@@ -19,10 +19,10 @@ use brulion_dataview::{
 use brulion_dates::weekday_of;
 use brulion_index::VaultIndex;
 use brulion_markdown::{
-    BlockKind, LinkKind, ParsedNote, XEmbedRun, XEmbedSourceKind, YouTubeEmbedSourceKind,
-    block_id_at_end, find_heading, find_inline_expressions, heading_matches, is_x_post_url,
-    is_youtube_url, match_property_line, parse_footnotes, parse_x_embed, parse_youtube_embed,
-    standalone_block_id,
+    BlockKind, LinkKind, MediaEmbedSourceKind, ParsedNote, XEmbedRun, XEmbedSourceKind,
+    YouTubeEmbedSourceKind, block_id_at_end, find_heading, find_inline_expressions,
+    heading_matches, is_media_embed_url, is_x_post_url, is_youtube_url, match_property_line,
+    parse_footnotes, parse_media_embed, parse_x_embed, parse_youtube_embed, standalone_block_id,
 };
 use brulion_qtjson::{Object, Value};
 use brulion_text::split_lines;
@@ -94,6 +94,7 @@ pub(crate) fn compute_rich_blocks_json(
     o.insert("footnotes", extract_footnotes(req.content));
     o.insert("xEmbeds", evaluate_x_embeds(req.note));
     o.insert("youtubeEmbeds", evaluate_youtube_embeds(req.note));
+    o.insert("mediaEmbeds", evaluate_media_embeds(req.note));
     o
 }
 
@@ -767,7 +768,10 @@ fn resolve_transclusions(
                 }
             }
             LinkKind::Embed => {
-                if is_x_post_url(&link.target) || is_youtube_url(&link.target) {
+                if is_x_post_url(&link.target)
+                    || is_youtube_url(&link.target)
+                    || is_media_embed_url(&link.target)
+                {
                     continue;
                 }
                 let target_ext = paths::extension(&link.target);
@@ -1036,6 +1040,44 @@ pub(crate) fn evaluate_youtube_embeds(note: &ParsedNote) -> Vec<Value> {
     out
 }
 
+fn evaluate_media_embeds(parsed: &ParsedNote) -> Vec<Value> {
+    let mut out = Vec::new();
+    for block in &parsed.blocks {
+        if !matches!(
+            block.kind,
+            BlockKind::Html | BlockKind::Paragraph | BlockKind::ListItem
+        ) {
+            continue;
+        }
+        let Some(embed) = parse_media_embed(&block.text) else {
+            continue;
+        };
+        let source_kind = match embed.source_kind {
+            MediaEmbedSourceKind::Html => "html",
+            MediaEmbedSourceKind::MarkdownImage => "markdownImage",
+            MediaEmbedSourceKind::Macro => "macro",
+        };
+        let mut eo = Object::new();
+        eo.insert("index", int(out.len()));
+        eo.insert("startLine", int(block.line));
+        eo.insert("source", block.text.trim());
+        eo.insert("sourceKind", source_kind);
+        eo.insert("provider", embed.provider.as_str());
+        eo.insert("itemId", embed.item_id.as_str());
+        eo.insert("resourceKind", embed.resource_kind.as_str());
+        eo.insert("url", embed.url.as_str());
+        eo.insert("embedUrl", embed.embed_url.as_str());
+        if let Some(v) = &embed.caption {
+            eo.insert("caption", v.as_str());
+        }
+        if let Some(secs) = embed.start_seconds {
+            eo.insert("startSeconds", i64::from(secs));
+        }
+        out.push(Value::Object(eo));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1068,6 +1110,46 @@ mod tests {
         );
         assert_eq!(embeds[1].get("authorName").to_qstring(), "Jan");
         assert_eq!(embeds[1].get("lang").to_qstring(), "pl");
+    }
+
+    #[test]
+    fn extracts_media_embeds_for_all_four_providers() {
+        let md = concat!(
+            "![Wykład — ąćęłńóśźż](https://vimeo.com/76979871#t=1m30s)\n\n",
+            "![[https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC|Ulubiony utwór]]\n\n",
+            "![Podcast](https://soundcloud.com/janusz-bit/pierwszy-odcinek)\n\n",
+            "{{video https://www.loom.com/share/0123456789abcdef0123456789abcdef?t=45}}\n"
+        );
+        let dialect = dialect_config(&VaultConfig::default());
+        let note = parse_note("Media.md", md, &dialect, &TimeZone::UTC);
+        let embeds = evaluate_media_embeds(&note);
+        assert_eq!(embeds.len(), 4);
+        assert_eq!(embeds[0].get("provider").to_qstring(), "vimeo");
+        assert_eq!(embeds[0].get("sourceKind").to_qstring(), "markdownImage");
+        assert_eq!(embeds[0].get("itemId").to_qstring(), "76979871");
+        assert_eq!(embeds[0].get("caption").to_qstring(), "Wykład — ąćęłńóśźż");
+        assert_eq!(embeds[0].get("startSeconds").to_int(), 90);
+        assert!(embeds[0].get("embedUrl").to_qstring().contains("dnt=1"));
+
+        assert_eq!(embeds[1].get("provider").to_qstring(), "spotify");
+        assert_eq!(embeds[1].get("resourceKind").to_qstring(), "track");
+        assert_eq!(embeds[1].get("caption").to_qstring(), "Ulubiony utwór");
+
+        assert_eq!(embeds[2].get("provider").to_qstring(), "soundcloud");
+        assert_eq!(
+            embeds[2].get("itemId").to_qstring(),
+            "janusz-bit/pierwszy-odcinek"
+        );
+        assert!(
+            embeds[2]
+                .get("embedUrl")
+                .to_qstring()
+                .contains("auto_play=false")
+        );
+
+        assert_eq!(embeds[3].get("provider").to_qstring(), "loom");
+        assert_eq!(embeds[3].get("sourceKind").to_qstring(), "macro");
+        assert_eq!(embeds[3].get("startSeconds").to_int(), 45);
     }
 
     #[test]
