@@ -1133,7 +1133,7 @@ written, its plan and steps, the diffs of files, its questions, its model and mo
   `chatResume` — never the
   schedules, secrets, notifications or anything that changes the app; its caller acts as the user),
   the control socket path (on Unix) or `tcp://127.0.0.1:<port>` (on Windows, where
-  `LoopbackShareControl` in `src-tauri/src/ipc_server.rs` opens a loopback port only while a share
+  `LoopbackShareControl` in `src-tauri/src/ipc_server/transport.rs` opens a loopback port only while a share
   grant is held, answers `unauthorized` to every request before `hello {token}` proves the 256-bit
   token in constant time, and permits only `GrantScope::Share` methods) in `BRULION_APP_SOCKET` and
   the token in `BRULION_APP_SHARE_TOKEN` of its
@@ -1819,7 +1819,7 @@ brulion-cli app wait --idle                      # nothing moving, nothing loadi
 ### Protocol
 
 JSON lines over the socket (`rust/crates/brulion-ipc`, version 1; the app's side is
-`src-tauri/src/ipc_server.rs`, the page's `web/src/shell/ipcDomBridge.ts`):
+`src-tauri/src/ipc_server/`, the page's `web/src/shell/ipcDomBridge.ts`):
 `{"id": 1, "method": "state", "params": {}}` → `{"id": 1, "ok": true, "result": {…}}` or
 `{"id": 1, "ok": false, "error": {"code": "bad_params", "message": "…", "details": {…}}}`. Requests
 may be pipelined; answers come as they finish (the `id` ties them). Malformed lines get
@@ -1877,7 +1877,7 @@ mistyped parameters `bad_params` (with `param`) before the app runs anything.
 | `chatNotify` | `text`, `title`, `page`, `path` (a script's; an agent's grant: its own conversation) | `{sent, conversation?, opens?}`; `refused` (`reason`: off — the user's setting —, limit with `retryAfterMs`; another conversation of an agent), `not_found` (the page), `bad_params` (no text) |
 | `chatHook` | `token`, `text`, `kind` (empty \| text \| json \| form), `bytes`, `cut` | `{status: started \| unknown \| busy \| unavailable, conversation?, retryAfterMs?}` — only for the webhooks' grant (`unauthorized` for every other connection) |
 
-> **Current Tauri server status (`src-tauri/src/ipc_server.rs`):** All 55 methods above are defined
+> **Current Tauri server status (`src-tauri/src/ipc_server/`):** All 55 methods above are defined
 > and validated in `rust/crates/brulion-ipc/src/protocol.rs`. In the current desktop shell,
 > core navigation, DOM control (`find`, `click`, `type`, `paste`, `key`, `waitFor`, `inspect`,
 > `setProperty`, `screenshot`), `state`, `eval`, `theme`, `settings`/`set`, and primary `chats` /
@@ -1988,7 +1988,7 @@ brulion-cli app changes && brulion-cli app revert          # what changed, and a
   an agent you trust with the notebook.
 * **An agent on another computer** (`acp serve`, the phone's case) with "Let it change the app while
   it runs" — set for it on this device, in the same dialog — uses an in-process grant
-  (`rust/crates/brulion-app-services/src/remotecontrol.rs` / `src-tauri/src/ipc_server.rs`: its
+  (`rust/crates/brulion-app-services/src/remotecontrol.rs` / `src-tauri/src/ipc_server/`: its
   token never leaves the app, no socket listens for it — Android has none): its tools there call
   that computer's tunnel, which hands each call to this app over the agent's stream ("The app's
   live tools" above), noted as "<agent> on <computer>". It never quits the app, and a screenshot
@@ -2186,7 +2186,7 @@ curl -fsS -X POST https://home.example.com/brulion/hooks/Xk3d… \
   among the open notebook's schedules — constant time, every one compared in full —, the limits and
   the conversation, and starts the run. *(Status: standalone `brulion-cli app hooks serve`
   long-running command dispatch in `rust/crates/brulion-cli/src/run.rs` and `chatHook` execution in
-  `src-tauri/src/ipc_server.rs` are tracked as P0 items in `TODO.md`; the desktop app currently
+  `src-tauri/src/ipc_server/` are tracked as P0 items in `TODO.md`; the desktop app currently
   serves local loopback webhooks directly via `src-tauri/src/automation.rs`.)*
 * **A request**: `POST` only (`GET` and the rest: 405 with `Allow: POST` — a link preview or a
   browser's prefetch must never start a run); its path ends in `/hooks/<token>`, whatever a proxy
@@ -2231,10 +2231,10 @@ the 55 methods and their parameters, targets, routes), the single-instance messa
 (`rust/crates/brulion-ipc/src/server.rs`), the Unix owner-only socket and `SO_PEERCRED` transport
 (`rust/crates/brulion-ipc/src/transport.rs`), the Windows named-pipe client
 (`rust/crates/brulion-ipc/src/windows_transport.rs`, paired with `WindowsPipeControl` in
-`src-tauri/src/ipc_server.rs`), and the sync/async clients
+`src-tauri/src/ipc_server/windows_pipe.rs`), and the sync/async clients
 (`rust/crates/brulion-ipc/src/client.rs`, `rust/crates/brulion-ipc/src/async_client.rs`, taking
 identity from `BRULION_APP_TOKEN` and `BRULION_APP_CLIENT`). The desktop app's side lives in
-`src-tauri/src/ipc_server.rs` (wired with `src-tauri/src/remote_threads.rs`,
+`src-tauri/src/ipc_server/` (wired with `src-tauri/src/remote_threads.rs`,
 `src-tauri/src/acp_agents.rs`, `src-tauri/src/automation.rs`, and
 `src-tauri/src/webview_capture.rs`, alongside shared service state machines in
 `rust/crates/brulion-app-services/src/remotecontrol.rs`), driving the main window's WebView DOM
@@ -2245,7 +2245,7 @@ in `rust/crates/brulion-cli/src/commands/app.rs`, and the webhook HTTP server in
 
 Tests: unit tests in `rust/crates/brulion-ipc/`, `rust/crates/brulion-acp/src/apptunnel.rs`,
 `rust/crates/brulion-acp/src/appchats.rs`, `rust/crates/brulion-schedule/`, and
-`src-tauri/src/ipc_server.rs`; CLI and server integration tests in
+`src-tauri/src/ipc_server/`; CLI and server integration tests in
 `rust/crates/brulion-cli/tests/commands_calendar_app.rs`,
 `rust/crates/brulion-cli/tests/commands_serve.rs`, `rust/crates/brulion-cli-serve/tests/acp_host.rs`,
 and `rust/crates/brulion-cli-serve/tests/hooks_and_sync.rs`; and real-app desktop E2E suites in

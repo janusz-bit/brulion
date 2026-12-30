@@ -147,7 +147,7 @@ offsets. Key groups:
   Luau/WASM extension VM (`extensions_vm.rs`, `reactions.rs`), AI & ACP (`ai.rs`, `local_ai.rs`,
   `acp_agents.rs`, `remote_threads.rs`), Code mode (`code_mode.rs`, `code_tools.rs`, `code_pty.rs`),
   remote MCP & hook supervisors (`services.rs`), desktop tray/windows (`tray.rs`,
-  `notebook_windows.rs`, `platform_desktop.rs`), local IPC remote control (`ipc_server.rs`), and
+  `notebook_windows.rs`, `platform_desktop.rs`), local IPC remote control (`ipc_server/`), and
   optional `libbrulion_blood` bridge (`blood_engine.rs`).
 * **Android Kotlin plugin (`src-tauri/plugins/brulion-android/`):** Native exact alarms and
   reminders (`AndroidReminder` in `Reminder.kt`), background sync/reminder worker, home-screen

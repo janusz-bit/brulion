@@ -3,7 +3,7 @@
 Every command below is typed after `scripts/app-control.sh cli` (or `scripts/app-control.sh cli --name <name>`).
 Every row pairs an action with the **independent second observation** that proves the app actually
 performed it. Surfaces are catalogued separately in `tests/android/mobile-surface-manifest.json`;
-view names for `app navigate` live in `src-tauri/src/ipc_server.rs` (`map_view_to_destination`).
+view names for `app navigate` live in `src-tauri/src/ipc_server/params.rs` (`map_view_to_destination`).
 
 | # | Feature | Do | Then observe | Also run by |
 |---|---|---|---|---|
