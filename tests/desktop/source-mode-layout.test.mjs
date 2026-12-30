@@ -64,8 +64,8 @@ test('Source mode opens notes and journal days as Markdown, off brings the block
   await app.control.call('navigate', { route: 'journal' });
   await app.waitFor({ route: 'journal' });
   const daySource = await until(async () => {
-    const [item] = await app.find({ type: 'textbox' });
-    return item?.objectName?.startsWith('journal-day-source-') && item.text.startsWith(first) ? item : null;
+    const items = await app.find({ type: 'textbox' });
+    return items.find((i) => i.objectName?.startsWith('journal-day-source-') && i.text.startsWith(first)) ?? null;
   }, 'the journal day shows its Markdown');
   assert.equal(await app.exists({ objectName: 'outliner-append-trigger' }), false, 'no blocks beside it');
   await app.click({ objectName: daySource.objectName });
