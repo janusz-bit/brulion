@@ -1,17 +1,16 @@
 //! Habits (`commands_habits.cpp`, docs/SYNTAX.md §5 "Habits"): `habit list`, `habit set`
-//! (`habit tick`, `habit skip`) — run by the built-in habits plugin (`nawyki.wasm`, falling back
-//! to `nawyki.luau`; its commands `list` and `set`) over a dry-run [`NotebookHost`]: what it
-//! would write goes through [`Call::edit`] like every other write of the command line (the lock,
-//! `--dry-run`, `--diff`, the hashes, a daily note made from its template).
+//! (`habit tick`, `habit skip`) — run by the built-in habits WASM plugin (`nawyki.wasm`, its
+//! commands `list` and `set`) over a dry-run [`NotebookHost`]: what it would write goes through
+//! [`Call::edit`] like every other write of the command line (the lock, `--dry-run`, `--diff`,
+//! the hashes, a daily note made from its template).
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use brulion_dates::{TimeZone, iso_date};
 use brulion_extensions::blockedit::plain_words;
-use brulion_extensions::builtin::builtin_extension;
 use brulion_extensions::notebookhost::{DryWrite, NotebookHost};
-use brulion_extensions::{Engine, Host, Limits, Variant, VariantExt, VariantMap, vtext};
+use brulion_extensions::{Host, Variant, VariantExt, VariantMap, vtext};
 use brulion_markdown::{TaskStatus, VaultConfig as DialectConfig, parse_note};
 use brulion_notebook::{day_note, dialect_config};
 use brulion_qt::{number_f, simplified};
@@ -51,54 +50,38 @@ fn run_habits(
             ctx.insert("page".into(), vtext(""));
             ctx.insert("selection".into(), vtext(""));
             ctx.insert("args".into(), Variant::Map(args));
-            let r = if let Some(wasm_plugin) = builtin_wasm_plugin(HABITS_ID) {
-                let engine = WasmEngine::new();
-                let mut limits = WasmLimits::default();
-                if name == "list" {
-                    limits.fuel = LIST_FUEL;
-                }
-                if let Err(error) = engine.start(Rc::clone(&host) as Rc<RefCell<dyn Host>>, limits)
-                {
-                    return Err((
-                        "engine_unavailable",
-                        tr!("brulion::cli", "The WASM engine did not start: %1", error),
-                    ));
-                }
-                let loaded = engine.load(&wasm_plugin);
-                if !loaded.ok() {
-                    return Err((
-                        "extension_error",
-                        tr!(
-                            "brulion::cli",
-                            "The habits extension does not load: %1",
-                            loaded.error
-                        ),
-                    ));
-                }
-                engine.run_command(HABITS_ID, name, &ctx)
-            } else {
-                let engine = Engine::new();
-                if let Err(error) =
-                    engine.start(Rc::clone(&host) as Rc<RefCell<dyn Host>>, Limits::default())
-                {
-                    return Err((
-                        "engine_unavailable",
-                        tr!("brulion::cli", "The Luau engine did not start: %1", error),
-                    ));
-                }
-                let loaded = engine.load(&builtin_extension(HABITS_ID));
-                if !loaded.ok() {
-                    return Err((
-                        "extension_error",
-                        tr!(
-                            "brulion::cli",
-                            "The habits extension does not load: %1",
-                            loaded.error
-                        ),
-                    ));
-                }
-                engine.run_command(HABITS_ID, name, &ctx)
+            let Some(wasm_plugin) = builtin_wasm_plugin(HABITS_ID) else {
+                return Err((
+                    "engine_unavailable",
+                    tr!(
+                        "brulion::cli",
+                        "The built-in habits plugin (nawyki.wasm) is unavailable"
+                    ),
+                ));
             };
+            let engine = WasmEngine::new();
+            let mut limits = WasmLimits::default();
+            if name == "list" {
+                limits.fuel = LIST_FUEL;
+            }
+            if let Err(error) = engine.start(Rc::clone(&host) as Rc<RefCell<dyn Host>>, limits) {
+                return Err((
+                    "engine_unavailable",
+                    tr!("brulion::cli", "The WASM engine did not start: %1", error),
+                ));
+            }
+            let loaded = engine.load(&wasm_plugin);
+            if !loaded.ok() {
+                return Err((
+                    "extension_error",
+                    tr!(
+                        "brulion::cli",
+                        "The habits extension does not load: %1",
+                        loaded.error
+                    ),
+                ));
+            }
+            let r = engine.run_command(HABITS_ID, name, &ctx);
             if !r.ok() {
                 let first = r.error.split('\n').next().unwrap_or("");
                 return Err((

@@ -6,13 +6,9 @@ use std::path::{Path, PathBuf};
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
 
-/// Built-in extension sources and data files compressed with raw DEFLATE at build time so every
-/// binary (especially multi-ABI Android builds and WASM) embeds ~0.48 MiB instead of ~2.05 MiB.
+/// Built-in extension data files compressed with raw DEFLATE at build time so every binary
+/// (especially multi-ABI Android builds and WASM) embeds compact read-only assets.
 const ASSETS: &[(&str, &str)] = &[
-    ("builtin/silownia.luau", "silownia.luau.deflate"),
-    ("builtin/asystent.luau", "asystent.luau.deflate"),
-    ("builtin/nawyki.luau", "nawyki.luau.deflate"),
-    ("builtin/fiszki.luau", "fiszki.luau.deflate"),
     ("builtin/exercises.json", "exercises.json.deflate"),
     (
         "builtin/exercise-instructions.json",

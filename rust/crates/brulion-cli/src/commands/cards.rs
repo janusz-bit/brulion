@@ -1,15 +1,14 @@
 //! Flashcards (`commands_cards.cpp`, docs/SYNTAX.md "Flashcards"): `card list`, `card due`,
 //! `card show`, `card review` (`card grade`), `card notes`, `card review-note`, `card stats` — run
-//! by the built-in flashcards extension (`fiszki.luau`) over a dry-run [`NotebookHost`], its
+//! by the built-in flashcards WASM plugin (`fiszki.wasm`) over a dry-run [`NotebookHost`], its
 //! writes going through [`Call::edit`] — and `card fit` over `brulion_fsrsfit` and the notebook's
 //! `review_log`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use brulion_extensions::builtin::builtin_extension;
 use brulion_extensions::notebookhost::{DryWrite, NotebookHost};
-use brulion_extensions::{Engine, Host, Limits, Variant, VariantExt, VariantMap, vtext};
+use brulion_extensions::{Host, Variant, VariantExt, VariantMap, vtext};
 use brulion_fsrsfit::{FitResult, Options, default_weights, fit};
 use brulion_notebook::{notebook_weights, review_log};
 use brulion_qt::{number_g, simplified};
@@ -206,52 +205,37 @@ fn run_cards(
             ctx.insert("page".into(), vtext(""));
             ctx.insert("selection".into(), vtext(""));
             ctx.insert("args".into(), Variant::Map(args));
-            let r = if let Some(wasm_plugin) = builtin_wasm_plugin(CARDS_ID) {
-                let engine = WasmEngine::new();
-                if let Err(error) = engine.start(
-                    Rc::clone(&host) as Rc<RefCell<dyn Host>>,
-                    WasmLimits::default(),
-                ) {
-                    return Err((
-                        "engine_unavailable",
-                        tr!("brulion::cli", "The WASM engine did not start: %1", error),
-                    ));
-                }
-                let loaded = engine.load(&wasm_plugin);
-                if !loaded.ok() {
-                    return Err((
-                        "extension_error",
-                        tr!(
-                            "brulion::cli",
-                            "The flashcards extension does not load: %1",
-                            loaded.error
-                        ),
-                    ));
-                }
-                engine.run_command(CARDS_ID, name, &ctx)
-            } else {
-                let engine = Engine::new();
-                if let Err(error) =
-                    engine.start(Rc::clone(&host) as Rc<RefCell<dyn Host>>, Limits::default())
-                {
-                    return Err((
-                        "engine_unavailable",
-                        tr!("brulion::cli", "The Luau engine did not start: %1", error),
-                    ));
-                }
-                let loaded = engine.load(&builtin_extension(CARDS_ID));
-                if !loaded.ok() {
-                    return Err((
-                        "extension_error",
-                        tr!(
-                            "brulion::cli",
-                            "The flashcards extension does not load: %1",
-                            loaded.error
-                        ),
-                    ));
-                }
-                engine.run_command(CARDS_ID, name, &ctx)
+            let Some(wasm_plugin) = builtin_wasm_plugin(CARDS_ID) else {
+                return Err((
+                    "engine_unavailable",
+                    tr!(
+                        "brulion::cli",
+                        "The built-in flashcards plugin (fiszki.wasm) is unavailable"
+                    ),
+                ));
             };
+            let engine = WasmEngine::new();
+            if let Err(error) = engine.start(
+                Rc::clone(&host) as Rc<RefCell<dyn Host>>,
+                WasmLimits::default(),
+            ) {
+                return Err((
+                    "engine_unavailable",
+                    tr!("brulion::cli", "The WASM engine did not start: %1", error),
+                ));
+            }
+            let loaded = engine.load(&wasm_plugin);
+            if !loaded.ok() {
+                return Err((
+                    "extension_error",
+                    tr!(
+                        "brulion::cli",
+                        "The flashcards extension does not load: %1",
+                        loaded.error
+                    ),
+                ));
+            }
+            let r = engine.run_command(CARDS_ID, name, &ctx);
             if !r.ok() {
                 let first = r.error.split('\n').next().unwrap_or("");
                 return Err((

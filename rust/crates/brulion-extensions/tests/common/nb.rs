@@ -122,26 +122,6 @@ impl Nb {
         }
     }
 
-    /// A notebook as the tests of the built-in extensions open it: `files`, the host's clock at
-    /// `now`, the languages `language` (the interface's and the notebook's), the index kept up to
-    /// date, and the built-in extension `id` loaded.
-    pub fn open_builtin(files: &[(&str, &str)], id: &str, language: &str, now: DateTime) -> Nb {
-        let nb = Nb::open(
-            files,
-            Options {
-                language: language.into(),
-                ui_language: language.into(),
-                update_index: true,
-                ..options_at(now, false)
-            },
-        );
-        let loaded = nb
-            .engine
-            .load(&brulion_extensions::builtin::builtin_extension(id));
-        assert!(loaded.ok(), "{}", loaded.error);
-        nb
-    }
-
     /// The text of a note through the vault (`Vault::readText`), "" when it is none.
     pub fn file(&self, path: &str) -> String {
         self.vault.borrow_mut().read_text(path).unwrap_or_default()

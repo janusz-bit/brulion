@@ -1,6 +1,6 @@
 //! The gym (`commands_gym.cpp`, docs/SYNTAX.md §5 "Gym"): `gym volume`, `gym weights`,
-//! `gym weigh`, `gym exercises`, `gym exercise` — run by the built-in gym extension
-//! (`silownia.luau`, its commands `volume-report`, `weights`, `weight` and `catalog-search`) over
+//! `gym weigh`, `gym exercises`, `gym exercise` — run by the built-in gym WASM plugin
+//! (`silownia.wasm`, its commands `volume-report`, `weights`, `weight` and `catalog-search`) over
 //! a dry-run [`NotebookHost`]: what `gym weigh` would write — a weigh-in at the end of a daily
 //! note — goes through [`Call::edit`] like every other write of the command line (the lock,
 //! `--dry-run`, `--diff`, a daily note made from its template).
@@ -9,9 +9,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use brulion_dates::iso_date;
-use brulion_extensions::builtin::builtin_extension;
 use brulion_extensions::notebookhost::{DryWrite, NotebookHost};
-use brulion_extensions::{Engine, Host, Limits, Variant, VariantExt, VariantMap, vtext};
+use brulion_extensions::{Host, Variant, VariantExt, VariantMap, vtext};
 use brulion_qt::{number_f, number_g};
 use brulion_qtjson::{Object, Value};
 use brulion_tr::tr;
@@ -46,52 +45,37 @@ fn run_gym(
             ctx.insert("page".into(), vtext(""));
             ctx.insert("selection".into(), vtext(""));
             ctx.insert("args".into(), Variant::Map(args));
-            let r = if let Some(wasm_plugin) = builtin_wasm_plugin(GYM_ID) {
-                let engine = WasmEngine::new();
-                if let Err(error) = engine.start(
-                    Rc::clone(&host) as Rc<RefCell<dyn Host>>,
-                    WasmLimits::default(),
-                ) {
-                    return Err((
-                        "engine_unavailable",
-                        tr!("brulion::cli", "The WASM engine did not start: %1", error),
-                    ));
-                }
-                let loaded = engine.load(&wasm_plugin);
-                if !loaded.ok() {
-                    return Err((
-                        "extension_error",
-                        tr!(
-                            "brulion::cli",
-                            "The gym extension does not load: %1",
-                            loaded.error
-                        ),
-                    ));
-                }
-                engine.run_command(GYM_ID, name, &ctx)
-            } else {
-                let engine = Engine::new();
-                if let Err(error) =
-                    engine.start(Rc::clone(&host) as Rc<RefCell<dyn Host>>, Limits::default())
-                {
-                    return Err((
-                        "engine_unavailable",
-                        tr!("brulion::cli", "The Luau engine did not start: %1", error),
-                    ));
-                }
-                let loaded = engine.load(&builtin_extension(GYM_ID));
-                if !loaded.ok() {
-                    return Err((
-                        "extension_error",
-                        tr!(
-                            "brulion::cli",
-                            "The gym extension does not load: %1",
-                            loaded.error
-                        ),
-                    ));
-                }
-                engine.run_command(GYM_ID, name, &ctx)
+            let Some(wasm_plugin) = builtin_wasm_plugin(GYM_ID) else {
+                return Err((
+                    "engine_unavailable",
+                    tr!(
+                        "brulion::cli",
+                        "The built-in gym plugin (silownia.wasm) is unavailable"
+                    ),
+                ));
             };
+            let engine = WasmEngine::new();
+            if let Err(error) = engine.start(
+                Rc::clone(&host) as Rc<RefCell<dyn Host>>,
+                WasmLimits::default(),
+            ) {
+                return Err((
+                    "engine_unavailable",
+                    tr!("brulion::cli", "The WASM engine did not start: %1", error),
+                ));
+            }
+            let loaded = engine.load(&wasm_plugin);
+            if !loaded.ok() {
+                return Err((
+                    "extension_error",
+                    tr!(
+                        "brulion::cli",
+                        "The gym extension does not load: %1",
+                        loaded.error
+                    ),
+                ));
+            }
+            let r = engine.run_command(GYM_ID, name, &ctx);
             if !r.ok() {
                 let first = r.error.split('\n').next().unwrap_or("");
                 return Err((

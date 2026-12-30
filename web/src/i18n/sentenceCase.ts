@@ -129,7 +129,6 @@ export const ALLOWED_PHRASES: Readonly<Record<string, string>> = {
   'Press Space': 'Keyboard Space key instruction (flashcardsFlipHint)',
   'Space to drop': 'Keyboard Space key instruction in drag-and-drop hints',
   'Gym plugin': 'Name of the built-in Gym plugin',
-  'Gym extension': 'Name of the built-in Gym extension',
   'Open Gym': 'Button opening the built-in Gym plugin',
   'Habits plugin': 'Name of the built-in Habits plugin',
   'Flashcards plugin': 'Name of the built-in Flashcards plugin',

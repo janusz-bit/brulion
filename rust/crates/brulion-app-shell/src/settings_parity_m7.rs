@@ -17,7 +17,7 @@
 use std::collections::HashSet;
 
 use brulion_dates::qt_format::{QtLocale, format_date};
-use brulion_extensions::builtin::{builtin_extension, builtin_extensions};
+use brulion_extensions::builtin::builtin_extensions;
 use brulion_index::VaultIndex;
 use brulion_periodic::{Period, is_usable_format, path_for as periodic_path_for};
 use brulion_uilayout::{
@@ -822,14 +822,14 @@ pub fn get_extension_source(
 ) -> Result<ExtensionSourceResult, RpcError> {
     let trimmed = id.trim();
     if let Some(rel) = builtin_override_rel_path(trimmed) {
-        let builtin = builtin_extension(trimmed);
-        let default_source = builtin.embedded_source.unwrap_or_default().to_string();
+        // Built-in extensions run as compiled WASM plugins with no embedded Luau default source;
+        // `.brulion/extensions/<id>.luau` holds an optional device-local Luau override.
         let override_src = vault
             .as_ref()
             .and_then(|v| read_dot_text(fs, v.root_path(), &rel));
         let (customized, source) = match override_src {
             Some(custom) => (true, custom),
-            None => (false, default_source.clone()),
+            None => (false, String::new()),
         };
         return Ok(ExtensionSourceResult {
             id: trimmed.to_string(),
@@ -837,7 +837,7 @@ pub fn get_extension_source(
             built_in: true,
             customized,
             source,
-            default_source,
+            default_source: String::new(),
             file_path: Some(rel),
         });
     }
@@ -881,15 +881,13 @@ pub fn save_extension_source(
     if let Some(rel) = builtin_override_rel_path(trimmed) {
         let v = vault.ok_or_else(RpcError::vault_not_open)?;
         write_dot_text(fs, v.root_path(), &rel, &params.source)?;
-        let builtin = builtin_extension(trimmed);
-        let default_source = builtin.embedded_source.unwrap_or_default().to_string();
         return Ok(ExtensionSourceResult {
             id: trimmed.to_string(),
             name: builtin_title(trimmed, lang),
             built_in: true,
-            customized: params.source != default_source,
+            customized: true,
             source: params.source.clone(),
-            default_source,
+            default_source: String::new(),
             file_path: Some(rel),
         });
     }
@@ -934,15 +932,13 @@ pub fn restore_builtin_extension(
     if let Some(v) = vault {
         remove_dot_file(fs, v.root_path(), &rel);
     }
-    let builtin = builtin_extension(trimmed);
-    let default_source = builtin.embedded_source.unwrap_or_default().to_string();
     Ok(ExtensionSourceResult {
         id: trimmed.to_string(),
         name: builtin_title(trimmed, lang),
         built_in: true,
         customized: false,
-        source: default_source.clone(),
-        default_source,
+        source: String::new(),
+        default_source: String::new(),
         file_path: Some(rel),
     })
 }

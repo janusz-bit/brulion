@@ -229,9 +229,17 @@ describe('v0.44 walkthrough polish (PR 6)', () => {
       },
     );
 
-    it('keeps the browser Gym wording free of the Luau file name in every language', () => {
+    it('keeps the Gym wording free of the Luau file name in every language', () => {
       for (const dict of [en, pl, de]) {
-        for (const key of ['gymQuickSubtitleWeb', 'gymQuickSubtitleLiveWeb', 'gymQuickMissingWeb'] as const) {
+        for (const key of [
+          'gymQuickSubtitle',
+          'gymQuickSubtitleLive',
+          'gymQuickMissing',
+          'gymQuickPaletteDesc',
+          'gymQuickSubtitleWeb',
+          'gymQuickSubtitleLiveWeb',
+          'gymQuickMissingWeb',
+        ] as const) {
           expect(dict[key]).not.toContain('.luau');
           expect(dict[key].length).toBeGreaterThan(10);
         }

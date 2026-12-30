@@ -19,16 +19,15 @@ use brulion_extensions::builtin::{
 use brulion_extensions::macros::{MACRO_TIMEOUT_MS, macro_view_from};
 use brulion_extensions::notebookhost::{DryWrite, NotebookHost, settings_store_key};
 use brulion_extensions::pageextension::{
-    DiffKind, PageExtension, approved_store_key, builtin_source_page, code_diff, error_line,
-    extension_id, extension_page_text, is_extension_page, off_store_key, permissions_from,
-    read_page_extension,
+    DiffKind, PageExtension, approved_store_key, code_diff, error_line, extension_id,
+    extension_page_text, is_extension_page, off_store_key, permissions_from, read_page_extension,
 };
 use brulion_extensions::sandbox::check_extension;
 use brulion_extensions::share::{approved_code, copy_extension, required_names};
 use brulion_extensions::text::QuestionLimits;
 use brulion_extensions::{
     CallResult, Engine, Extension, Host, Limits, Status, Variant, VariantExt, VariantMap,
-    resolved_data, source_text, vtext,
+    resolved_data, vtext,
 };
 use brulion_markdown::{
     is_encrypted_note_path, journal_date_from_path, macro_arguments, macro_view_text, parse_note,
@@ -452,17 +451,26 @@ fn target_json(t: &Target) -> Object {
     o
 }
 
-/// The extension as the engine loads it.
-fn loadable(t: &Target) -> Extension {
+/// The extension as the Luau engine loads it. Built-in extensions are compiled WASM plugins with
+/// no embedded Luau source; use `brulion-cli wasm check/run` for them.
+fn loadable(t: &Target) -> Result<Extension, CliError> {
     if !t.is_page {
-        return builtin_extension(&t.builtin);
+        return Err(CliError::new(
+            EXIT_USAGE,
+            "builtin_is_wasm",
+            tr!(
+                "brulion::cli",
+                "Built-in extension \"%1\" is a compiled WASM plugin with no embedded Luau source; use `brulion-cli wasm check/run %1`",
+                &t.builtin
+            ),
+        ));
     }
     let mut x = t.page.extension();
     x.id = t.run_id.clone();
     if !t.builtin.is_empty() {
         x.data = builtin_extension(&t.builtin).data;
     }
-    x
+    Ok(x)
 }
 
 fn title_of(t: &Target) -> &str {
@@ -528,14 +536,16 @@ pub(crate) fn extension_show(call: &mut Call<'_>) -> CommandResult {
         return call.ok(o, &t.content);
     }
     let b = builtin_extension(&t.builtin);
-    let code = source_text(&b);
-    o.insert("code", code.as_str());
-    // The page that would run instead of it (the app's "Edit the code"): extension write --content.
-    let override_page = builtin_source_page(&b, &call.ctx.language());
-    o.insert("overridePage", override_page.as_str());
+    o.insert("runtime", "wasm");
+    o.insert("permissions", string_array(&b.permissions));
     let data_keys: Vec<Value> = b.data.keys().map(|k| Value::from(k.as_str())).collect();
     o.insert("data", data_keys);
-    call.ok(o, &code)
+    let message = tr!(
+        "brulion::cli",
+        "Built-in extension \"%1\" is a compiled WASM plugin with no embedded Luau source; use `brulion-cli wasm check/run %1`",
+        &t.builtin
+    );
+    call.fail(EXIT_USAGE, "builtin_no_luau_source", &message, o)
 }
 
 // ---- the sandbox ------------------------------------------------------------------------------------
@@ -603,7 +613,17 @@ fn check_json(call: &mut Call<'_>, t: &Target) -> (Object, bool) {
         o.insert("error", err);
         return (o, false);
     }
-    let ext_to_load = loadable(t);
+    let ext_to_load = match loadable(t) {
+        Ok(x) => x,
+        Err(cli_err) => {
+            o.insert("loaded", false);
+            let mut err = Object::new();
+            err.insert("status", cli_err.code);
+            err.insert("message", cli_err.message);
+            o.insert("error", err);
+            return (o, false);
+        }
+    };
     let Some(nb) = call.nb() else {
         return (o, false);
     };
@@ -1005,7 +1025,7 @@ fn start_sandbox(
 }
 
 fn load_into(engine: &Engine, t: &Target) -> Result<Extension, CliError> {
-    let x = loadable(t);
+    let x = loadable(t)?;
     let r = engine.load(&x);
     if r.ok() {
         return Ok(x);

@@ -6,8 +6,8 @@ fn pin_c_numeric_locale() {
     // GTK3 (`gtk_init`) calls `setlocale(LC_ALL, "")`, which switches `LC_NUMERIC` to the user's
     // locale (e.g. `pl_PL.UTF-8` with `,` decimal separators). Luau's C++ number lexer uses
     // `strtod`, so non-English Linux locales fail with `Malformed number` on decimal literals in
-    // built-in `.luau` extensions (`silownia.luau`, `asystent.luau`). Pinning `LC_NUMERIC=C` at
-    // startup keeps `.` decimals while preserving `LANG` / `LC_MESSAGES` / `LC_TIME`.
+    // Luau extensions (user scripts and `.brulion/extensions/` overrides). Pinning `LC_NUMERIC=C`
+    // at startup keeps `.` decimals while preserving `LANG` / `LC_MESSAGES` / `LC_TIME`.
     //
     // SAFETY: called once at the start of `main()` before any worker threads or GTK start.
     unsafe {

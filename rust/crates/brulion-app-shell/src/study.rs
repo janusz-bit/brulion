@@ -16,7 +16,7 @@ use brulion_extensions::DataValue;
 use brulion_extensions::blockedit::{
     Placement, block_line_text, insert_block_lines, plain_words, task_character,
 };
-use brulion_extensions::builtin::{builtin_extension, builtin_for};
+use brulion_extensions::builtin::builtin_for;
 use brulion_extensions::host::{
     BlockQuery, Host, HostError, InsertAt, PageQuery, Variant, VariantExt, VariantMap, vtext,
 };
@@ -187,9 +187,6 @@ fn builtin_fiszki_plugin(language: UiLanguage) -> Result<ResolvedFiszkiPlugin, R
         UiLanguage::De => "Lernkarten",
     }
     .to_owned();
-    if plugin.data.is_empty() {
-        plugin.data = builtin_extension(FISZKI_PLUGIN_ID).data;
-    }
     Ok(ResolvedFiszkiPlugin {
         plugin,
         hash,
@@ -234,16 +231,13 @@ fn fiszki_plugin_candidates(
             continue;
         };
         if builtin_for(&wp.overrides) == FISZKI_PLUGIN_ID {
-            let mut plugin = WasmPlugin::new(format!("wasm:{rel}"), bytes)
+            let plugin = WasmPlugin::new(format!("wasm:{rel}"), bytes)
                 .permissions(wp.permissions)
                 .named(if wp.title.trim().is_empty() {
                     paths::page_title(&rel).to_owned()
                 } else {
                     wp.title
                 });
-            if plugin.data.is_empty() {
-                plugin.data = builtin_extension(FISZKI_PLUGIN_ID).data;
-            }
             out.push(ResolvedFiszkiPlugin {
                 plugin,
                 hash,

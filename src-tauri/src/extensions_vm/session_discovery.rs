@@ -7,11 +7,11 @@ use brulion_app_shell::{
     ExtensionAppOverlayDto, ExtensionDestinationDto, ExtensionInputRuleDto, ExtensionTagStyleDto,
     ExtensionViewReplacementDto, one_line_label, palette_commands,
 };
-use brulion_extensions::Extension;
 use brulion_extensions::builtin::{builtin_extensions, builtin_for};
 use brulion_extensions::pageextension::{
     PageExtension, extension_code, extension_id, is_extension_page, read_page_extension,
 };
+use brulion_extensions::{CallResult, Extension, Status, Variant};
 use brulion_util::paths as vault_paths;
 use brulion_wasm_plugins::{
     MAX_WASM_BYTES, WasmPayloadSource, WasmPlugin, builtin_wasm_plugin, is_wasm_plugin_page,
@@ -547,7 +547,6 @@ impl VmSession {
                 .map(|(_, source)| source.as_str())
                 .filter(|source| {
                     !source.trim().is_empty()
-                        && Some(*source) != builtin.extension.embedded_source
                         && is_text_approved(&approvals, &id, &override_rel, source)
                 });
             let (code, key) = if let Some((wp, verified_companion)) = wasm_shadows.remove(&id) {
@@ -682,7 +681,15 @@ impl VmSession {
                     plugin.name = name.to_owned();
                     (self.wasm_engine.load(&plugin), plugin.permissions)
                 }
-                None => (self.engine.load(&ext), ext.permissions),
+                None => (
+                    CallResult {
+                        status: Status::NotFound,
+                        value: Variant::Null,
+                        error: format!("{name}: built-in WASM plugin '{}' is unavailable", ext.id),
+                        call: 0,
+                    },
+                    ext.permissions,
+                ),
             },
         };
         LoadedRecord {

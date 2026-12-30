@@ -10,7 +10,6 @@ mod common;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use brulion_extensions::builtin::builtin_extension;
 use brulion_extensions::macros::{
     MACRO_TIMEOUT_MS, MAX_MACRO_CHARACTERS, MAX_MACRO_PIECES, MAX_MACROS_PER_PAGE, MacroCache,
     MacroRequest, macro_view_from, variable_text_from,
@@ -639,93 +638,6 @@ fn progress_forms() {
     assert_eq!(
         bare.value,
         vmap([("type", vtext("progress")), ("value", Variant::Double(0.5))])
-    );
-}
-
-#[test]
-fn builtins() {
-    // The gym's and the habits' own macros, the gym's plan variable and the habits' day panel.
-    let nb = open();
-    write_note(
-        &nb,
-        "journals/2026-11-17.md",
-        "- Trening #trening\n  - [x] [[Przysiad]] 100 kg 5×5\n  - [x] [[Martwy ciąg]] 140 kg 3×3\n",
-    );
-    write_note(
-        &nb,
-        "journals/2026-11-19.md",
-        "- Trening #trening\n  - [x] [[Przysiad]] 105 kg 3×5\n- [x] Czytanie #nawyk\n",
-    );
-    write_note(&nb, "journals/2026-11-20.md", "- [x] Czytanie #nawyk\n");
-    write_note(
-        &nb,
-        "Nogi.md",
-        "tags:: plan-treningowy\n\n- [[Przysiad]] 3×5\n- [[Martwy ciąg]] 1×5\n",
-    );
-    write_note(
-        &nb,
-        "Nawyki.md",
-        "- Czytanie\n  habit:: codziennie\n- Bieganie\n  habit:: pn, śr, pt\n",
-    );
-    for id in ["silownia", "nawyki"] {
-        let loaded = nb.engine.load(&builtin_extension(id));
-        assert!(loaded.ok(), "{}", loaded.error);
-    }
-    let run = |extension: &str, name: &str, arguments: &str| -> String {
-        let r = nb.engine.run_macro(extension, name, &ctx(arguments), 2000);
-        if r.ok() {
-            macro_view_text(&macro_view_from(&r.value, true))
-        } else {
-            format!("<error: {}>", r.error)
-        }
-    };
-    // The best squat by its estimated 1RM: 105 × 5 rather than 100 × 5.
-    let record = run("silownia", "rekord", "Przysiad");
-    assert!(record.starts_with("105 kg × 5"), "{record}");
-    assert!(record.contains("2026-11-19"), "{record}");
-    assert_eq!(run("silownia", "rekord", "przysiad"), record); // any case
-    assert!(run("silownia", "rekord", "Wiosłowanie").contains("brak"));
-    assert_eq!(run("silownia", "sesje", "Przysiad"), "2 sesje");
-    assert_eq!(run("silownia", "sesje", "Przysiad, 2"), "1 sesja"); // 19–20 November
-    let series = run("nawyki", "seria", "Czytanie");
-    assert!(series.starts_with("Seria: 2 dni · "), "{series}");
-    assert!(run("nawyki", "seria", "Medytacja").contains("Medytacja"));
-    // {{silownia/plan Nogi}}: the plan's workout, as "Start a workout" writes it.
-    let plan = nb
-        .engine
-        .run_variable("silownia", "plan", &ctx("nogi"), 2000);
-    assert!(plan.ok(), "{}", plan.error);
-    let workout = variable_text_from(&plan.value, true).unwrap_or_default();
-    assert!(
-        workout.starts_with("- Nogi #trening\n  plan:: [[Nogi]]\n  - [ ] [[Przysiad]]"),
-        "{workout}"
-    );
-    let brak = nb
-        .engine
-        .run_variable("silownia", "plan", &ctx("Brak"), 250);
-    assert_eq!(variable_text_from(&brak.value, true), Some(String::new()));
-    // The habits' panel beside a day: a row per habit with that day's check.
-    let panel = nb
-        .engine
-        .views()
-        .iter()
-        .any(|v| v.extension == "nawyki" && v.name == "dzien" && v.panel == "journal");
-    assert!(panel);
-    let mut params = VariantMap::new();
-    params.insert("date".into(), vtext("2026-11-20"));
-    let day = nb.engine.render("nawyki", "dzien", &params);
-    assert!(day.ok(), "{}", day.error);
-    let rows = day.value.get("children").to_list();
-    assert_eq!(rows.len(), 2);
-    // In the notes' order: Czytanie done that day, Bieganie not.
-    let reading = rows[0].get("children").to_list()[0].clone();
-    assert_eq!(reading.get("type").to_qstring(), "check");
-    assert_eq!(reading.get("label").to_qstring(), "Czytanie");
-    assert!(reading.get("checked").to_bool());
-    assert!(
-        !rows[1].get("children").to_list()[0]
-            .get("checked")
-            .to_bool()
     );
 }
 
