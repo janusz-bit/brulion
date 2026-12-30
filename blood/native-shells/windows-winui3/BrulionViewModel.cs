@@ -2785,8 +2785,10 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         PtyCols = clampedCols;
         PtyRows = clampedRows;
 
-        string payload =
-            $"{{\"op\":\"pty_open\",\"cols\":{clampedCols},\"rows\":{clampedRows},\"cwd\":\"{EscapeJson(cwd ?? string.Empty)}\"}}";
+        string trimmedCwd = (cwd ?? string.Empty).Trim();
+        string payload = string.IsNullOrEmpty(trimmedCwd)
+            ? $"{{\"op\":\"pty_spawn\",\"cols\":{clampedCols},\"rows\":{clampedRows}}}"
+            : $"{{\"op\":\"pty_spawn\",\"cols\":{clampedCols},\"rows\":{clampedRows},\"cwd\":\"{EscapeJson(trimmedCwd)}\"}}";
         BrulionRpcResponse resp = CallHostEffect("host_pty_required", payload);
         if (!resp.IsOk)
         {
@@ -2806,6 +2808,8 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
 
         PtySessionId = sessionId;
         PtyState = BrulionPtySessionState.Open;
+        PtyOutputLines.Clear();
+        _ptyNextSeq = 1;
         PtyHasError = false;
         PtyErrorMessage = string.Empty;
         PtyStatusMessage = Locale switch
@@ -2815,6 +2819,7 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
             _ => $"PTY session open ({clampedCols}×{clampedRows}).",
         };
         StatusMessage = PtyStatusMessage;
+        _ = ReadCodePty(50);
         return resp;
     }
 
@@ -2852,6 +2857,41 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         {
             AppendPtyOutput("stdout", output);
         }
+        _ = ReadCodePty(50);
+        return resp;
+    }
+
+    public BrulionRpcResponse ReadCodePty(int timeoutMs = 50)
+    {
+        if (IsAppLocked)
+        {
+            return AppLockedResponse("pty.read");
+        }
+        if (!PtyIsOpen)
+        {
+            string msg = BrulionWave2Errors.FormatPtyError("pty_not_open", string.Empty, Locale);
+            var closedResp = new BrulionRpcResponse(
+                BrulionStatus.RpcError,
+                $"{{\"code\":\"pty_not_open\",\"error_code\":\"pty_not_open\",\"message\":\"{EscapeJson(msg)}\"}}");
+            PtyHasError = true;
+            PtyErrorMessage = msg;
+            StatusMessage = msg;
+            return closedResp;
+        }
+
+        int clampedTimeout = Math.Clamp(timeoutMs, 0, 5000);
+        string payload =
+            $"{{\"op\":\"pty_read\",\"sessionId\":\"{EscapeJson(PtySessionId)}\",\"timeoutMs\":{clampedTimeout}}}";
+        BrulionRpcResponse resp = CallHostEffect("host_pty_required", payload);
+        if (!resp.IsOk)
+        {
+            ApplyPtyFailure(resp, isUnavailable: resp.RequiresHostRuntime || resp.IsFailClosedBoundary);
+            return resp;
+        }
+
+        PtyHasError = false;
+        PtyErrorMessage = string.Empty;
+        ApplyPtyReadPayload(resp.Json);
         return resp;
     }
 
@@ -2887,7 +2927,12 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
 
         PtyHasError = false;
         PtyErrorMessage = string.Empty;
-        PtyStatusMessage = $"PTY resized ({clampedCols}×{clampedRows})";
+        PtyStatusMessage = Locale switch
+        {
+            "pl" => $"Zmieniono rozmiar PTY ({clampedCols}×{clampedRows}).",
+            "de" => $"PTY-Größe geändert ({clampedCols}×{clampedRows}).",
+            _ => $"PTY resized ({clampedCols}×{clampedRows}).",
+        };
         return resp;
     }
 
@@ -2904,7 +2949,7 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         }
 
         string sid = PtySessionId;
-        string payload = $"{{\"op\":\"pty_close\",\"sessionId\":\"{EscapeJson(sid)}\"}}";
+        string payload = $"{{\"op\":\"pty_kill\",\"sessionId\":\"{EscapeJson(sid)}\"}}";
         BrulionRpcResponse resp = CallHostEffect("host_pty_required", payload);
         PtySessionId = string.Empty;
         PtyState = BrulionPtySessionState.Closed;
@@ -2922,6 +2967,120 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
             _ => "PTY session closed.",
         };
         return resp;
+    }
+
+    private void ApplyPtyReadPayload(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return;
+        }
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return;
+            }
+            JsonElement root = doc.RootElement;
+
+            List<string>? screenLines = null;
+            if (root.TryGetProperty("lines", out JsonElement linesEl) && linesEl.ValueKind == JsonValueKind.Array)
+            {
+                var parsed = new List<string>();
+                foreach (JsonElement item in linesEl.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.String)
+                    {
+                        parsed.Add(item.GetString() ?? string.Empty);
+                    }
+                }
+                while (parsed.Count > 0 && string.IsNullOrWhiteSpace(parsed[^1]))
+                {
+                    parsed.RemoveAt(parsed.Count - 1);
+                }
+                if (parsed.Count > 0)
+                {
+                    screenLines = parsed;
+                }
+            }
+
+            if (screenLines is null
+                && root.TryGetProperty("text", out JsonElement textEl)
+                && textEl.ValueKind == JsonValueKind.String)
+            {
+                string textVal = textEl.GetString() ?? string.Empty;
+                if (!string.IsNullOrWhiteSpace(textVal))
+                {
+                    var parsed = textVal
+                        .Replace("\r\n", "\n", StringComparison.Ordinal)
+                        .Replace('\r', '\n')
+                        .Split('\n')
+                        .ToList();
+                    while (parsed.Count > 0 && string.IsNullOrWhiteSpace(parsed[^1]))
+                    {
+                        parsed.RemoveAt(parsed.Count - 1);
+                    }
+                    if (parsed.Count > 0)
+                    {
+                        screenLines = parsed;
+                    }
+                }
+            }
+
+            if (screenLines is not null)
+            {
+                ReplacePtyOutputLines(screenLines);
+            }
+            else
+            {
+                string rawOut = ExtractJsonStringField(json, "raw", "output");
+                if (!string.IsNullOrEmpty(rawOut))
+                {
+                    AppendPtyOutput("stdout", rawOut);
+                }
+            }
+
+            bool exited =
+                (root.TryGetProperty("exited", out JsonElement exitedEl) && exitedEl.ValueKind == JsonValueKind.True)
+                || (root.TryGetProperty("running", out JsonElement runningEl) && runningEl.ValueKind == JsonValueKind.False);
+            if (exited)
+            {
+                int? exitCode = null;
+                if (root.TryGetProperty("exitCode", out JsonElement ecEl) && ecEl.ValueKind == JsonValueKind.Number && ecEl.TryGetInt32(out int ec))
+                {
+                    exitCode = ec;
+                }
+                else if (root.TryGetProperty("exit_code", out JsonElement ecSnakeEl) && ecSnakeEl.ValueKind == JsonValueKind.Number && ecSnakeEl.TryGetInt32(out int ecSnake))
+                {
+                    exitCode = ecSnake;
+                }
+                PtySessionId = string.Empty;
+                PtyState = BrulionPtySessionState.Closed;
+                PtyStatusMessage = Locale switch
+                {
+                    "pl" => exitCode.HasValue ? $"Sesja PTY zakończona (kod {exitCode.Value})." : "Sesja PTY zakończona.",
+                    "de" => exitCode.HasValue ? $"PTY-Sitzung beendet (Code {exitCode.Value})." : "PTY-Sitzung beendet.",
+                    _ => exitCode.HasValue ? $"PTY session exited (code {exitCode.Value})." : "PTY session exited.",
+                };
+                StatusMessage = PtyStatusMessage;
+            }
+        }
+        catch (JsonException)
+        {
+            // Malformed payload leaves existing terminal buffer intact.
+        }
+    }
+
+    private void ReplacePtyOutputLines(IReadOnlyList<string> lines)
+    {
+        int start = lines.Count > MaxPtyOutputLines ? lines.Count - MaxPtyOutputLines : 0;
+        PtyOutputLines.Clear();
+        _ptyNextSeq = 1;
+        for (int i = start; i < lines.Count; i++)
+        {
+            PtyOutputLines.Add(new BrulionPtyLine(_ptyNextSeq++, "stdout", lines[i]));
+        }
     }
 
     private void ApplyPtyFailure(BrulionRpcResponse resp, bool isUnavailable)

@@ -87,6 +87,7 @@ class BrulionMobileWave2ParityTest {
             """{"ok":false,"route":"HostRuntimeRequired","code":"host_pty_required","error_code":"host_pty_required","message":"PTY requires host runtime"}""",
             "PTY requires host runtime",
         )
+        var ptyEffectHandler: ((String) -> RpcResponse)? = null
 
         val pages = linkedMapOf(
             "Notes/Cel.md" to "# Cel Łódź\n\n- Opis ąćęłńóśźż\n",
@@ -128,7 +129,7 @@ class BrulionMobileWave2ParityTest {
 
         override fun hostEffect(effectKind: String, payloadJson: String): RpcResponse {
             calls.add(RecordedCall("hostEffect", effectKind, payloadJson))
-            return ptyEffectResponse
+            return ptyEffectHandler?.invoke(payloadJson) ?: ptyEffectResponse
         }
 
         override fun uiAction(actionJson: String): RpcResponse =
@@ -483,21 +484,136 @@ class BrulionMobileWave2ParityTest {
         assertTrue(ctrl.state.ptyError.contains("Hostlaufzeit"))
         assertTrue(ctrl.state.ptyError.contains("host_pty_required"))
 
-        // Send when closed fails honestly with pty_not_open
+        // Send / read when closed fail honestly with pty_not_open
         assertFalse(ctrl.sendPtyInput("ls").ok)
         assertTrue(ctrl.state.ptyError.isNotBlank())
+        assertFalse(ctrl.readCodePty().ok)
+        assertTrue(ctrl.state.ptyError.isNotBlank())
 
-        // Attached host lifecycle
-        engine.ptyEffectResponse = RpcResponse(true, """{"sessionId":"pty-1","output":"ok ąćęłńóśźż"}""")
+        // Strict attached-host contract lifecycle (accepts ONLY live Rust FFI ops)
+        var simulateExit = false
+        engine.ptyEffectHandler = { payload ->
+            when {
+                payload.contains("\"op\":\"pty_spawn\"") ->
+                    RpcResponse(true, """{"ok":true,"sessionId":"pty-1","running":true}""")
+                payload.contains("\"op\":\"pty_write\"") ->
+                    RpcResponse(true, """{"ok":true,"sessionId":"pty-1","bytesWritten":7}""")
+                payload.contains("\"op\":\"pty_read\"") ->
+                    if (simulateExit) {
+                        RpcResponse(
+                            true,
+                            """{"ok":true,"sessionId":"pty-1","lines":["ok ąćęłńóśźż","done"],"text":"ok ąćęłńóśźż\ndone","exited":true,"running":false,"exitCode":0}""",
+                        )
+                    } else {
+                        RpcResponse(
+                            true,
+                            """{"ok":true,"sessionId":"pty-1","lines":["ok ąćęłńóśźż",""],"text":"ok ąćęłńóśźż\n","running":true}""",
+                        )
+                    }
+                payload.contains("\"op\":\"pty_resize\"") ->
+                    RpcResponse(true, """{"ok":true,"sessionId":"pty-1","cols":100,"rows":30,"ptyResized":true}""")
+                payload.contains("\"op\":\"pty_kill\"") ->
+                    RpcResponse(true, """{"ok":true,"sessionId":"pty-1","killed":true}""")
+                else ->
+                    RpcResponse(false, """{"code":"unsupported_pty_op","message":"Unsupported PTY op"}""", "Unsupported PTY op")
+            }
+        }
         assertTrue(ctrl.openPtySession(cols = 999, rows = 1).ok)
         assertEquals(PtySessionState.Open, ctrl.state.ptyState)
         assertEquals(500, ctrl.state.ptyCols)
         assertEquals(4, ctrl.state.ptyRows)
-        assertTrue(ctrl.sendPtyInput("echo hi").ok)
+        assertTrue(engine.calls.any { it.kind == "hostEffect" && it.payload.contains("\"op\":\"pty_spawn\"") })
+        assertTrue(engine.calls.any { it.kind == "hostEffect" && it.payload.contains("\"op\":\"pty_read\"") })
+        assertTrue(ctrl.sendPtyInput("echo hi\n").ok)
         assertEquals(1, ctrl.state.ptyLines.size)
+        assertEquals("ok ąćęłńóśźż", ctrl.state.ptyLines.single().text)
+        assertTrue(ctrl.readCodePty(100).ok)
+        assertEquals(1, ctrl.state.ptyLines.size, "Repeated readCodePty must not duplicate terminal screen lines")
         assertTrue(ctrl.resizePtySession(100, 30).ok)
         assertTrue(ctrl.closePtySession().ok)
         assertEquals(PtySessionState.Closed, ctrl.state.ptyState)
+        assertTrue(engine.calls.any { it.kind == "hostEffect" && it.payload.contains("\"op\":\"pty_kill\"") })
+        assertTrue(engine.calls.none { it.payload.contains("\"op\":\"pty_open\"") || it.payload.contains("\"op\":\"pty_close\"") })
+
+        // Exited PTY payload transitions honestly to Closed
+        ctrl.setLocale(MobileLocale.En)
+        assertTrue(ctrl.openPtySession(80, 24).ok)
+        simulateExit = true
+        assertTrue(ctrl.readCodePty(50).ok)
+        assertEquals(PtySessionState.Closed, ctrl.state.ptyState)
+        assertTrue(ctrl.state.ptySessionId.isEmpty())
+        assertTrue(ctrl.state.ptyStatus.contains("exited", ignoreCase = true))
+    }
+
+    @Test
+    fun liveHybridPtyLifecycleWithPolishUtf8AndAppLockRefusalOverLiveJni() {
+        JniBrulionEngine.openMemory(seedSample = true).use { engine ->
+            val ctrl = BrulionMobileController(engine)
+            val tmpCwd = System.getProperty("java.io.tmpdir") ?: ""
+            val openRep = ctrl.openPtySession(cols = 80, rows = 24, cwd = tmpCwd)
+            assertTrue(
+                openRep.ok && ctrl.state.ptyState == PtySessionState.Open && ctrl.state.ptySessionId.isNotBlank(),
+                "Live Rust FFI openPtySession failed: $openRep error=${ctrl.state.ptyError}",
+            )
+            val marker = "COMPOSE_PTY_ąćęłńóśźż"
+            val writeRep = ctrl.sendPtyInput("printf '$marker\\n'\n")
+            assertTrue(writeRep.ok, "Live Rust FFI sendPtyInput failed: $writeRep")
+            var sawMarker = ctrl.state.ptyLines.any { it.text.contains(marker) }
+            val markerDeadline = System.currentTimeMillis() + 8_000L
+            while (!sawMarker && System.currentTimeMillis() < markerDeadline) {
+                val readRep = ctrl.readCodePty(timeoutMs = 250)
+                assertTrue(readRep.ok, "Live Rust FFI readCodePty failed: $readRep")
+                sawMarker = ctrl.state.ptyLines.any { it.text.contains(marker) }
+                if (!sawMarker) Thread.sleep(25L)
+            }
+            assertTrue(
+                sawMarker,
+                "Live Rust FFI readCodePty did not surface Polish UTF-8 marker '$marker'. Lines=${ctrl.state.ptyLines.map { it.text }}",
+            )
+            val resizeRep = ctrl.resizePtySession(100, 30)
+            assertTrue(
+                resizeRep.ok && ctrl.state.ptyCols == 100 && ctrl.state.ptyRows == 30,
+                "Live Rust FFI resizePtySession failed: $resizeRep",
+            )
+            val closeRep = ctrl.closePtySession()
+            assertTrue(
+                closeRep.ok && ctrl.state.ptyState == PtySessionState.Closed && ctrl.state.ptySessionId.isEmpty(),
+                "Live Rust FFI closePtySession failed: $closeRep",
+            )
+
+            // Live natural exit (`running: false`) closes session honestly
+            assertTrue(ctrl.openPtySession(80, 24, cwd = tmpCwd).ok, "Live PTY reopen for exit check failed")
+            assertTrue(ctrl.sendPtyInput("exit 0\n").ok, "Live PTY exit command write failed")
+            val exitDeadline = System.currentTimeMillis() + 8_000L
+            while (ctrl.state.ptyState == PtySessionState.Open && System.currentTimeMillis() < exitDeadline) {
+                ctrl.readCodePty(timeoutMs = 250)
+                if (ctrl.state.ptyState == PtySessionState.Open) Thread.sleep(25L)
+            }
+            assertEquals(PtySessionState.Closed, ctrl.state.ptyState, "Live PTY exit must transition cleanly to Closed")
+            assertTrue(ctrl.state.ptySessionId.isEmpty(), "Live PTY exit must clear ptySessionId")
+
+            // Live App Lock scrubbing & refusal of all PTY operations while locked
+            assertTrue(ctrl.openPtySession(80, 24, cwd = tmpCwd).ok, "Live PTY open before App Lock failed")
+            assertTrue(ctrl.sendPtyInput("printf 'SECRET_COMPOSE_PTY\\n'\n").ok)
+            ctrl.readCodePty(timeoutMs = 200)
+            ctrl.updatePtyCommandInput("tajny-sekret")
+            assertTrue(ctrl.configureAppLock(newPassphrase = "4829", hint = "Rok").ok, "lock.configure failed")
+            val lockRep = ctrl.lockAppNow()
+            assertTrue(lockRep.ok && ctrl.state.appLocked, "Live lockAppNow failed: $lockRep")
+            assertTrue(ctrl.state.ptySessionId.isEmpty(), "Live lockAppNow must scrub ptySessionId")
+            assertTrue(ctrl.state.ptyLines.isEmpty(), "Live lockAppNow must scrub ptyLines")
+            assertTrue(ctrl.state.ptyCommandInput.isEmpty(), "Live lockAppNow must scrub ptyCommandInput")
+            assertEquals(PtySessionState.Closed, ctrl.state.ptyState, "Live lockAppNow must close PTY UI state")
+
+            assertFalse(ctrl.openPtySession().ok, "openPtySession must refuse while locked")
+            assertFalse(ctrl.sendPtyInput("ls\n").ok, "sendPtyInput must refuse while locked")
+            assertFalse(ctrl.readCodePty().ok, "readCodePty must refuse while locked")
+            assertFalse(ctrl.resizePtySession(90, 25).ok, "resizePtySession must refuse while locked")
+            assertFalse(ctrl.closePtySession().ok, "closePtySession must refuse while locked")
+
+            val unlockRep = ctrl.unlockAppWithPin("4829")
+            assertTrue(unlockRep.ok && !ctrl.state.appLocked, "Live unlock failed: $unlockRep")
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -542,6 +658,7 @@ class BrulionMobileWave2ParityTest {
         assertFalse(ctrl.saveActiveCanvas().ok)
         assertFalse(ctrl.renderExtensionView("nawyki", "overview").ok)
         assertFalse(ctrl.openPtySession().ok)
+        assertFalse(ctrl.readCodePty().ok)
         assertEquals("", ctrl.exportExcalidrawV2())
     }
 
@@ -600,6 +717,7 @@ class BrulionMobileWave2ParityTest {
         waitForIdle()
         assertTrue(onAllNodesWithTag("code-diff-viewer", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
         assertTrue(onAllNodesWithTag("code-pty-panel", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(onAllNodesWithTag("pty-read-button", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
         onNodeWithTag("pty-open-button", useUnmergedTree = true).performClick()
         waitForIdle()
         val projTexts = collectAllTexts(onNodeWithTag("phone-shell", useUnmergedTree = false).fetchSemanticsNode())

@@ -3351,12 +3351,16 @@ class BrulionMobileController(
         if (state.appLocked) return wave2AppLockedResponse("pty.open")
         val clampedCols = cols.coerceIn(10, 500)
         val clampedRows = rows.coerceIn(4, 200)
-        val payload = BrulionJson.objectOf(
-            "op" to "pty_open",
-            "cols" to clampedCols,
-            "rows" to clampedRows,
-            "cwd" to cwd,
-        )
+        val trimmedCwd = cwd.trim()
+        val payloadFields = buildList<Pair<String, Any?>> {
+            add("op" to "pty_spawn")
+            add("cols" to clampedCols)
+            add("rows" to clampedRows)
+            if (trimmedCwd.isNotEmpty()) {
+                add("cwd" to trimmedCwd)
+            }
+        }
+        val payload = BrulionJson.objectFrom(payloadFields)
         val rep = engine.hostEffect("host_pty_required", payload)
         if (!rep.ok) {
             applyPtyFailure(rep)
@@ -3377,10 +3381,12 @@ class BrulionMobileController(
             ptyState = PtySessionState.Open,
             ptyCols = clampedCols,
             ptyRows = clampedRows,
+            ptyLines = emptyList(),
             ptyError = "",
             ptyStatus = msg,
             statusMessage = msg,
         )
+        readCodePty(timeoutMs = 50)
         return rep
     }
 
@@ -3405,12 +3411,34 @@ class BrulionMobileController(
             ?: extractJsonStringField(rep.json, "data")
             ?: ""
         val nextLines = if (output.isNotEmpty()) {
-            val seq = (state.ptyLines.lastOrNull()?.seq ?: 0L) + 1L
-            (state.ptyLines + PtyOutputLine(seq, "stdout", output)).takeLast(500)
+            appendPtyOutputLines(state.ptyLines, output)
         } else {
             state.ptyLines
         }
         state = state.copy(ptyLines = nextLines, ptyCommandInput = "", ptyError = "")
+        readCodePty(timeoutMs = 50)
+        return rep
+    }
+
+    fun readCodePty(timeoutMs: Int = 50): RpcResponse {
+        if (state.appLocked) return wave2AppLockedResponse("pty.read")
+        if (state.ptyState != PtySessionState.Open || state.ptySessionId.isBlank()) {
+            val msg = BrulionWave2Errors.formatPtyError("pty_not_open", "", state.locale)
+            state = state.copy(ptyError = msg, statusMessage = msg)
+            return RpcResponse(false, BrulionJson.objectOf("code" to "pty_not_open", "message" to msg), msg)
+        }
+        val clampedTimeout = timeoutMs.coerceIn(0, 5000)
+        val payload = BrulionJson.objectOf(
+            "op" to "pty_read",
+            "sessionId" to state.ptySessionId,
+            "timeoutMs" to clampedTimeout,
+        )
+        val rep = engine.hostEffect("host_pty_required", payload)
+        if (!rep.ok) {
+            applyPtyFailure(rep)
+            return rep
+        }
+        applyPtyReadPayload(rep.json)
         return rep
     }
 
@@ -3446,7 +3474,7 @@ class BrulionMobileController(
             state = state.copy(ptyState = PtySessionState.Closed, ptyError = "", ptyStatus = BrulionMobileI18n.t(state.locale, "pty.closed"))
             return RpcResponse(true, BrulionJson.objectOf("closed" to true))
         }
-        val rep = engine.hostEffect("host_pty_required", BrulionJson.objectOf("op" to "pty_close", "sessionId" to sid))
+        val rep = engine.hostEffect("host_pty_required", BrulionJson.objectOf("op" to "pty_kill", "sessionId" to sid))
         state = state.copy(ptySessionId = "", ptyState = PtySessionState.Closed)
         if (!rep.ok) {
             applyPtyFailure(rep)
@@ -3455,6 +3483,69 @@ class BrulionMobileController(
         val msg = BrulionMobileI18n.t(state.locale, "pty.closed")
         state = state.copy(ptyError = "", ptyStatus = msg, statusMessage = msg)
         return rep
+    }
+
+    private fun applyPtyReadPayload(json: String) {
+        val obj = BrulionJson.parse(json) as? BrulionJsonValue.Obj ?: return
+        val linesFromArr = obj.stringList("lines").dropLastWhile { it.isBlank() }
+        val screenLines: List<String>? = when {
+            linesFromArr.isNotEmpty() -> linesFromArr
+            else -> {
+                val textVal = obj.str("text").orEmpty()
+                if (textVal.isNotBlank()) {
+                    textVal.replace("\r\n", "\n")
+                        .replace('\r', '\n')
+                        .split('\n')
+                        .dropLastWhile { it.isBlank() }
+                        .takeIf { it.isNotEmpty() }
+                } else {
+                    null
+                }
+            }
+        }
+        val nextLines = if (screenLines != null) {
+            screenLines.takeLast(500).mapIndexed { index, text ->
+                PtyOutputLine(seq = index + 1L, stream = "stdout", text = text)
+            }
+        } else {
+            val rawOut = obj.str("raw", "output").orEmpty()
+            if (rawOut.isNotEmpty()) {
+                appendPtyOutputLines(state.ptyLines, rawOut)
+            } else {
+                state.ptyLines
+            }
+        }
+        val exited = obj.bool("exited") == true || obj.bool("running") == false
+        if (exited) {
+            val exitCode = (obj.fields["exitCode"] as? BrulionJsonValue.Num)?.longValue
+                ?: (obj.fields["exit_code"] as? BrulionJsonValue.Num)?.longValue
+            val baseMsg = BrulionMobileI18n.t(state.locale, "pty.exited")
+            val exitMsg = if (exitCode != null) {
+                "$baseMsg (${BrulionMobileI18n.t(state.locale, "pty.exit_code")} $exitCode)"
+            } else {
+                baseMsg
+            }
+            state = state.copy(
+                ptySessionId = "",
+                ptyState = PtySessionState.Closed,
+                ptyLines = nextLines,
+                ptyError = "",
+                ptyStatus = exitMsg,
+                statusMessage = exitMsg,
+            )
+        } else {
+            state = state.copy(
+                ptyLines = nextLines,
+                ptyError = "",
+            )
+        }
+    }
+
+    private fun appendPtyOutputLines(existing: List<PtyOutputLine>, text: String): List<PtyOutputLine> {
+        val parts = text.replace("\r\n", "\n").replace('\r', '\n').split('\n')
+        var nextSeq = (existing.lastOrNull()?.seq ?: 0L) + 1L
+        val appended = parts.map { line -> PtyOutputLine(seq = nextSeq++, stream = "stdout", text = line) }
+        return (existing + appended).takeLast(500)
     }
 
     private fun applyPtyFailure(rep: RpcResponse) {
