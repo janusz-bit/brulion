@@ -408,7 +408,11 @@ describe('a note in a window of its own, when another notebook is opened', () =>
       expect(app.shell.sent('quit_request')).toHaveLength(1);
       await app.shell.emit(QUIT_REQUESTED_EVENT);
       await waitFor(() => expect(app.shell.sent('quit_app')).toHaveLength(1));
+      // Closing this window by its own button while the quit still waits on another window asks again.
       await app.shell.emit('tauri://close-requested');
+      expect(await question()).toHaveTextContent('The notebook it belongs to is not open now');
+      expect(app.shell.sent('window_hold')).toHaveLength(2);
+      await answer('Discard');
       await waitFor(() => expect(app.isClosed()).toBe(true));
     },
   );
