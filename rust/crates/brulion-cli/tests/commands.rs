@@ -4729,7 +4729,8 @@ brulion.on(\"route\", function(e) return e.view .. \": \" .. e.path end)\n\
     assert_eq!(r.code, 0, "{}", r.describe());
     assert_eq!(r.array("values"), vec![Value::from("page: Zakupy.md")]);
 
-    // A command's arguments (ctx.args): the built-in habits' schedule reader.
+    // Built-ins are compiled WASM plugins with no embedded Luau source: `extension run/check/show`
+    // return explicit errors pointing to `brulion-cli wasm`.
     let r = sandbox.run(
         &dir,
         &[
@@ -4741,8 +4742,18 @@ brulion.on(\"route\", function(e) return e.view .. \": \" .. e.path end)\n\
             r#"{"text": "3 razy w tygodniu"}"#,
         ],
     );
-    assert_eq!(r.code, 0, "{}", r.describe());
-    assert_eq!(r.result("value").get("times").to_integer(), 3);
+    assert_eq!((r.code, r.error_code()), (2, "builtin_is_wasm".to_owned()));
+    let r = sandbox.run(&dir, &["extension", "check", "nawyki"]);
+    assert_eq!(r.code, 6, "{}", r.describe());
+    assert_eq!(
+        r.json
+            .value("error")
+            .get("details")
+            .get("error")
+            .get("status")
+            .to_qstring(),
+        "builtin_is_wasm"
+    );
     let r = sandbox.run(&dir, &["extension", "run", "Licznik", "brak"]);
     assert_eq!(r.code, 6, "{}", r.describe());
     let r = sandbox.run(&dir, &["extension", "run", "Licznik"]);
@@ -4772,11 +4783,29 @@ brulion.on(\"route\", function(e) return e.view .. \": \" .. e.path end)\n\
         1
     );
 
-    // A built-in's source and the page that would replace it.
+    // Built-in `extension show` reports WASM runtime metadata and no embedded Luau source.
     let r = sandbox.run(&dir, &["extension", "show", "silownia"]);
-    assert_eq!(r.code, 0, "{}", r.describe());
-    assert!(r.text("code").contains("brulion.command"));
-    assert!(r.text("overridePage").contains("silownia"));
+    assert_eq!(
+        (r.code, r.error_code()),
+        (2, "builtin_no_luau_source".to_owned())
+    );
+    assert_eq!(
+        r.json
+            .value("error")
+            .get("details")
+            .get("runtime")
+            .to_qstring(),
+        "wasm"
+    );
+    assert!(
+        r.json
+            .value("error")
+            .get("details")
+            .get("data")
+            .to_array()
+            .iter()
+            .any(|v| v.to_qstring() == "exercises")
+    );
 
     // Writing: a new page around the code, in the notebook language's folder; checked first.
     let code = r#"brulion.command("hej", function() return "Cześć" end, { label = "Hej" })"#;

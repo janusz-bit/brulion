@@ -1768,7 +1768,7 @@ export interface AppState {
   clearPreferredSettingsSection: () => void;
   setSettingsMobileSection: (section: SettingsSectionId | null) => void;
   setSettingsSearchOpen: (open: boolean) => void;
-  /** Navigates straight to Extensions with the Gym (`silownia.luau`) panel focused. */
+  /** Navigates straight to Extensions with the built-in Gym plugin panel focused. */
   openGymShortcut: () => Promise<void>;
   clearPreferredExtensionId: () => void;
   sendAgentMessage: (params: {

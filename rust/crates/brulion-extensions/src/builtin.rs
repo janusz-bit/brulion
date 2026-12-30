@@ -1,21 +1,15 @@
-//! The extensions that come with Brulion (`builtin/`): trusted
-//! code, written only with the public API (docs/EXTENSIONS.md). Their sources and data are
-//! compressed at build time (`build.rs`, raw DEFLATE) into `.rodata` and inflated lazily only when
-//! loaded or read.
+//! Metadata and bundled read-only data for Brulion's built-in extensions. Execution runs via the
+//! compiled WebAssembly plugins in `brulion-wasm-plugins` (`plugins/{silownia,asystent,nawyki,fiszki}`);
+//! the legacy embedded `.luau` sources have been retired.
 //!
-//! * `silownia` — the gym (docs/SYNTAX.md §5 "Gym"): `silownia.luau` + `exercises.json`
-//!   (`brulion.data("exercises")`).
-//! * `asystent` — the AI assistant (docs/EXTENSIONS.md "AI"): `asystent.luau`, `brulion.ai` about
-//!   the page on screen.
-//! * `nawyki` — the habits (docs/SYNTAX.md §5 "Habits"): the month view, checks written into daily
-//!   notes, and the commands `brulion-cli habit …` runs.
-//! * `fiszki` — the flashcards (docs/SYNTAX.md "Flashcards"): cards of the Obsidian Spaced
-//!   Repetition plugin and of Logseq, FSRS-6, the decks, review and statistics views, and the
-//!   commands `brulion-cli card …` runs.
+//! * `silownia` — the gym (docs/SYNTAX.md §5 "Gym"): `exercises.json` and instructions
+//!   (`brulion.data("exercises")`, `"instructions"`, `"instructions-pl"`).
+//! * `asystent` — the AI assistant (docs/EXTENSIONS.md "AI"): `docs/EXTENSIONS.md`
+//!   (`brulion.data("reference")`).
+//! * `nawyki` — the habits (docs/SYNTAX.md §5 "Habits").
+//! * `fiszki` — the flashcards (docs/SYNTAX.md "Flashcards").
 
-use std::sync::OnceLock;
-
-use crate::engine::{DataValue, Extension, inflate_deflate};
+use crate::engine::{DataValue, Extension};
 use crate::pageextension::extension_id;
 
 /// A built-in extension with its titles.
@@ -39,22 +33,10 @@ fn embedded_compressed(name: &'static str, deflate: &'static [u8]) -> DataValue 
     DataValue::EmbeddedCompressed { name, deflate }
 }
 
-fn inflate_cached(slot: &'static OnceLock<String>, deflate: &'static [u8]) -> &'static str {
-    slot.get_or_init(|| {
-        let bytes = inflate_deflate(deflate);
-        String::from_utf8(bytes).expect("built-in extension source is valid UTF-8")
-    })
-    .as_str()
-}
-
 fn build_gym() -> Extension {
-    static SRC: OnceLock<String> = OnceLock::new();
     let mut gym = Extension {
         id: "silownia".into(),
-        embedded_source: Some(inflate_cached(
-            &SRC,
-            include_bytes!(concat!(env!("OUT_DIR"), "/silownia.luau.deflate")),
-        )),
+        embedded_source: None,
         permissions: vec!["write".into()],
         ..Extension::default()
     };
@@ -93,15 +75,11 @@ fn build_gym() -> Extension {
 }
 
 fn build_assistant() -> Extension {
-    static SRC: OnceLock<String> = OnceLock::new();
     // (`app`: its tools for the app itself — settings, a theme, a button, a command —, offered
     // only where the app runs it and the model is on the network: ctx.appTools.)
     let mut assistant = Extension {
         id: "asystent".into(),
-        embedded_source: Some(inflate_cached(
-            &SRC,
-            include_bytes!(concat!(env!("OUT_DIR"), "/asystent.luau.deflate")),
-        )),
+        embedded_source: None,
         permissions: vec!["ai".into(), "app".into(), "write".into()],
         ..Extension::default()
     };
@@ -117,26 +95,18 @@ fn build_assistant() -> Extension {
 }
 
 fn build_habits() -> Extension {
-    static SRC: OnceLock<String> = OnceLock::new();
     Extension {
         id: "nawyki".into(),
-        embedded_source: Some(inflate_cached(
-            &SRC,
-            include_bytes!(concat!(env!("OUT_DIR"), "/nawyki.luau.deflate")),
-        )),
+        embedded_source: None,
         permissions: vec!["write".into()],
         ..Extension::default()
     }
 }
 
 fn build_cards() -> Extension {
-    static SRC: OnceLock<String> = OnceLock::new();
     Extension {
         id: "fiszki".into(),
-        embedded_source: Some(inflate_cached(
-            &SRC,
-            include_bytes!(concat!(env!("OUT_DIR"), "/fiszki.luau.deflate")),
-        )),
+        embedded_source: None,
         permissions: vec!["write".into()],
         ..Extension::default()
     }

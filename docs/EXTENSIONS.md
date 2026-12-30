@@ -148,8 +148,7 @@ numbers keep `.` regardless of system locale.
   should. `brulion.now()` is the local date and time, `brulion.addDays` / `brulion.addMonths` move a date
   ("Helpers"); `os.date` and `os.time` follow the system's clock, not the app's.
 * **Patterns backtrack**: `^(%d+[,.]?%d*)%s*(%a+)` on a line of 20 000 digits is quadratic
-  (seconds, then the time limit). Read long input in anchored steps (`silownia.luau`,
-  `readNumber`).
+  (seconds, then the time limit). Read long input in anchored steps.
 
 ## Types
 
@@ -1832,7 +1831,7 @@ end, { label = "Ask my notes (AI)" })
   other chat formats, the Hermes convention and the grammars. `src/localrunner.rs` — local runner
   abstractions.
 
-**The AI assistant** (built in, `rust/crates/brulion-extensions/builtin/asystent.luau` and WASM plugin `plugins/asystent`; Settings → AI, off by default) is an agent that the **AI chat** talks to (docs/UI.md "AI chat"): a
+**The AI assistant** (built in, compiled WASM plugin `plugins/asystent`; Settings → AI, off by default) is an agent that the **AI chat** talks to (docs/UI.md "AI chat"): a
 conversation is a page in `AI/` (docs/SYNTAX.md §14), and every message sent there runs one turn,
 its command `chat` (`palette = false, chat = true`: the palette does not offer it; run by hand it
 says to use the chat). The app gives it the conversation's messages (`ctx.messages`, the user's
@@ -2955,7 +2954,7 @@ In the current desktop app (`src-tauri/src/extensions_vm/` + `web/src/`), the fo
 | `rust/crates/brulion-extensions/src/share.rs` | Copying extensions and required shared pages between notebooks and storing approvals |
 | `rust/crates/brulion-extensions/src/pageextension.rs` | Extension page detection, IDs, code block extraction, permissions, approval hashes, and diffs |
 | `rust/crates/brulion-extensions/src/macros.rs` | `macro_view_from`, `variable_text_from`, and `MacroCache` |
-| `rust/crates/brulion-extensions/src/builtin.rs` | Built-in Luau extension sources and bundled data under `rust/crates/brulion-extensions/builtin/` (`silownia.luau`, `nawyki.luau`, `fiszki.luau`, `asystent.luau`, `exercises.json`) |
+| `rust/crates/brulion-extensions/src/builtin.rs` | Built-in extension metadata and bundled read-only data under `rust/crates/brulion-extensions/builtin/` (`exercises.json`, `exercise-instructions.json`, `exercise-instructions-pl.json`) and `docs/EXTENSIONS.md` |
 | `rust/crates/brulion-wasm-plugins/` & `plugins/` | Pure-Rust `wasmi` runtime (`engine.rs`, `host_dispatch.rs`, `builtin.rs`), guest SDK (`plugins/brulion-plugin-sdk`), and compiled built-in WASM plugins (`plugins/{nawyki,silownia,fiszki,asystent}`) |
 | `rust/crates/brulion-markdown/src/macros.rs` | Markdown syntax for `{{ext:…}}` macros, arguments, and fenced ```` ```view ```` blocks |
 | `rust/crates/brulion-syntax/src/luau.rs` | Luau syntax highlighting lexer |

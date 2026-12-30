@@ -3,10 +3,11 @@
 use std::sync::Arc;
 
 use brulion_app_shell::{
-    AccentName, AppSettingsSnapshot, AppShell, ExtensionSourceResult, FlashcardsSettingsDto,
-    HotkeysListResult, JournalListResult, MediaModelsStatusResult, NoteMode, PeriodicListResult,
-    ScreenSecurityMode, ShellConfig, TabsState, ThemeMode, ThemeResponse, TreeListResult,
-    UiDensity, UiLayoutSnapshot, VaultConfigDto,
+    AccentName, AppSettingsSnapshot, AppShell, ExtensionApprovalReviewResult,
+    ExtensionSourceResult, FlashcardsSettingsDto, HotkeysListResult, JournalListResult,
+    MediaModelsStatusResult, NoteMode, PeriodicListResult, ScreenSecurityMode, ShellConfig,
+    TabsState, ThemeMode, ThemeResponse, TreeListResult, UiDensity, UiLayoutSnapshot,
+    VaultConfigDto,
 };
 use brulion_host::testing::FixedClock;
 use brulion_vault::MemFs;
@@ -291,7 +292,7 @@ fn layout_extensions_source_hotkeys_reset_and_media_models_work() {
     assert!(reset_layout.tab_bar);
     assert_eq!(reset_layout.bottom_nav_tabs.len(), 5);
 
-    // Extension source edit & restore built-in
+    // Extension source edit & restore built-in (built-ins are compiled WASM with no embedded Luau source)
     let orig: ExtensionSourceResult = serde_json::from_value(
         shell
             .handle_rpc("extensions.getSource", json!({ "id": "nawyki" }))
@@ -300,7 +301,16 @@ fn layout_extensions_source_hotkeys_reset_and_media_models_work() {
     .unwrap();
     assert!(orig.built_in);
     assert!(!orig.customized);
-    assert!(!orig.source.is_empty());
+    assert!(orig.source.is_empty());
+    assert!(orig.default_source.is_empty());
+
+    let clean_review: ExtensionApprovalReviewResult = serde_json::from_value(
+        shell
+            .handle_rpc("extensions.approvalReview", json!({ "id": "nawyki" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(clean_review.approved);
 
     let edited: ExtensionSourceResult = serde_json::from_value(
         shell
@@ -321,6 +331,7 @@ fn layout_extensions_source_hotkeys_reset_and_media_models_work() {
     )
     .unwrap();
     assert!(!restored.customized);
+    assert!(restored.source.is_empty());
     assert_eq!(restored.source, orig.default_source);
 
     // Hotkeys resetAll
@@ -605,4 +616,46 @@ fn tabs_open_replace_updates_unpinned_active_tab_and_respects_pinned_and_duplica
         active_settings.target.destination,
         brulion_app_shell::DestinationKind::Settings
     );
+}
+
+#[test]
+fn builtin_approval_review_requires_review_for_unapproved_override() {
+    let fs = Arc::new(MemFs::new());
+    let dt = jiff::civil::date(2026, 12, 9).at(10, 0, 0, 0);
+    let clock = Arc::new(FixedClock::new(dt, 1_796_810_400_000));
+    let mut shell = AppShell::new(fs.clone(), clock, ShellConfig::default());
+    shell
+        .handle_rpc(
+            "vault.create",
+            json!({ "name": "Test Vault", "path": "/vault-override" }),
+        )
+        .expect("create vault");
+
+    // Clean built-in WASM extension with no override file needs no review.
+    let clean: ExtensionApprovalReviewResult = serde_json::from_value(
+        shell
+            .handle_rpc("extensions.approvalReview", json!({ "id": "nawyki" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(clean.approved);
+    assert!(!clean.before);
+    assert!(clean.builtin.is_empty());
+
+    // An unapproved `.brulion/extensions/nawyki.luau` override written externally MUST require review.
+    fs.write_file(
+        "/vault-override/.brulion/extensions/nawyki.luau",
+        b"-- synced override\nreturn {}",
+        None,
+    );
+    let review: ExtensionApprovalReviewResult = serde_json::from_value(
+        shell
+            .handle_rpc("extensions.approvalReview", json!({ "id": "nawyki" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!review.approved);
+    assert!(!review.before);
+    assert!(!review.builtin.is_empty());
+    assert!(review.added > 0);
 }

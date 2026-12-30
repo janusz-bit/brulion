@@ -449,24 +449,16 @@ fn error_line_of_a_message() {
 }
 
 #[test]
-fn builtins_keep_no_source_until_loaded() {
-    // The built-ins hold no copy of their source's text — only the program's own, read when one
-    // is loaded (and for its page).
+fn builtins_have_no_embedded_luau_source() {
+    // Legacy embedded `.luau` sources are retired; built-ins execute via compiled WASM plugins.
     for b in builtin_extensions() {
         let id = &b.extension.id;
         assert!(b.extension.source.is_empty(), "{id}");
-        assert!(b.extension.embedded_source.is_some(), "{id}");
-        let text = source_text(&b.extension);
-        assert!(
-            text.contains("brulion.command") || text.contains("brulion.view"),
-            "{id}"
-        );
-        assert_eq!(source_bytes(&b.extension), text.into_bytes(), "{id}");
-        let f = fixture();
-        let loaded = f.engine.load(&b.extension);
-        assert_eq!(loaded.status, Status::Ok, "{id}: {}", loaded.error);
+        assert!(b.extension.embedded_source.is_none(), "{id}");
+        assert!(source_text(&b.extension).is_empty(), "{id}");
+        assert!(source_bytes(&b.extension).is_empty(), "{id}");
     }
-    // An extension of its own text: that text.
+    // User-authored extensions still carry their own source text.
     let own = Extension::new("own", "return {}");
     assert_eq!(source_bytes(&own), b"return {}");
     assert_eq!(source_text(&own), "return {}");
@@ -474,8 +466,8 @@ fn builtins_keep_no_source_until_loaded() {
 
 #[test]
 fn assistants_source_keeps_its_permissions() {
-    // The assistant changes the app too (its tools over brulion.app): its source as a page asks
-    // for `app` as well, in the page's language, and reads back as the built-in's.
+    // The assistant changes the app too (its tools over brulion.app): its metadata page header
+    // keeps `app` as well, in the page's language.
     let rows = [
         ("pl", "uprawnienia: [ai, aplikacja, zapis]\n"),
         ("en", "permissions: [ai, app, write]\n"),
@@ -497,138 +489,6 @@ fn assistants_source_keeps_its_permissions() {
         };
         let path = format!("{title}.md");
         let page = page_of(&path, &content);
-        assert!(
-            page.problems.is_empty(),
-            "{language}: {}",
-            page.problems.join(", ")
-        );
         assert_eq!(page.permissions, assistant.permissions, "{language}");
     }
-}
-
-#[test]
-fn builtin_source_as_a_page() {
-    // The gym's source as a page of the notebook runs like the built-in: the same commands and
-    // views, under the same id (the page overrides it), with the built-in's data.
-    for language in ["pl", "en", "de"] {
-        let gym = builtin_extension("silownia");
-        assert!(!source_text(&gym).is_empty());
-        let content = builtin_source_page(&gym, language);
-        // Its words in the page's language, the keys English but in Polish.
-        let words: &[&str] = match language {
-            "pl" => &[
-                "zastępuje: silownia\n",
-                "**kod wbudowanego rozszerzenia**",
-                "\n## Początek\n",
-            ],
-            "en" => &[
-                "overrides: silownia\n",
-                "**source of a built-in extension**",
-                "\n## Start\n",
-            ],
-            _ => &[
-                "overrides: silownia\n",
-                "**Code einer eingebauten Erweiterung**",
-                "\n## Anfang\n",
-            ],
-        };
-        for word in words {
-            assert!(content.contains(word), "{language}: {word}");
-        }
-        assert!(content.contains("\n## Parsing\n"));
-        assert!(content.contains("\n## Views\n"));
-        let title = if language == "en" { "Gym" } else { "Siłownia" };
-        let path = format!("{title}.md");
-        let note = note_of(&path, &content);
-        assert!(is_extension_page(&note));
-        let page = read_page_extension(&path, &note, &content);
-        assert!(
-            page.problems.is_empty(),
-            "{language}: {}",
-            page.problems.join(", ")
-        );
-        assert_eq!(page.permissions, gym.permissions);
-        assert_eq!(page.overrides, gym.id);
-        assert!(page.blocks > 5);
-
-        let f = fixture();
-        assert!(f.engine.load(&gym).ok());
-        let commands = f.engine.commands();
-        let views = f.engine.views();
-        f.engine.unload(&gym.id);
-        let mut from_page = page.extension();
-        from_page.id = gym.id.clone(); // what the app does for a page named like a built-in
-        from_page.data = gym.data.clone();
-        let loaded = f.engine.load(&from_page);
-        assert!(loaded.ok(), "{}", loaded.error);
-        assert_eq!(f.engine.commands().len(), commands.len());
-        for (a, b) in f.engine.commands().iter().zip(&commands) {
-            assert_eq!(a.name, b.name);
-        }
-        assert_eq!(f.engine.views().len(), views.len());
-        assert_eq!(builtin_for(&page.id), gym.id); // "Siłownia" and "Gym" both name it too
-        assert!(builtin_for("licznik-slow").is_empty());
-    }
-}
-
-#[test]
-fn assistant_answers_a_chat_turn() {
-    // The built-in AI assistant: a turn of a conversation goes to brulion.ai with the text of the
-    // page it is about and the agent's tools (tst_extensions_assistant: the tools on a notebook);
-    // the answer is the command's value, as the model wrote it (the app writes it into the
-    // conversation), and nothing is written by the command itself.
-    let nb = Nb::open(
-        &[(
-            "Trening A.md",
-            "tags:: plan-treningowy\n\n- [[Przysiad]] 3×5\n",
-        )],
-        options_at(date(2026, 11, 11).at(9, 0, 0, 0), false),
-    );
-    let assistant = builtin_extension("asystent");
-    assert!(assistant.permissions.contains(&"ai".to_string()));
-    load_ok(&nb.engine, &assistant);
-    assert_eq!(nb.engine.commands().len(), 1);
-    let messages = Variant::List(vec![vmap([
-        ("role", vtext("user")),
-        ("content", vtext("O czym to jest?")),
-    ])]);
-    let mut ctx = VariantMap::new();
-    ctx.insert("page".into(), vtext("Trening A"));
-    ctx.insert("messages".into(), messages.clone());
-    let mut r = nb.engine.run_command("asystent", "chat", &ctx);
-    assert_eq!(r.status, Status::Suspended);
-    let request = r.value.get("request");
-    assert_eq!(r.value.get("kind").to_qstring(), "ai");
-    let first = request.get("messages").to_list()[0]
-        .get("content")
-        .to_qstring();
-    assert!(first.contains("[[Przysiad]] 3×5"), "{first}");
-    assert!(first.ends_with("O czym to jest?"));
-    assert!(!request.get("system").to_qstring().is_empty());
-    assert!(!request.get("tools").to_list().is_empty());
-    let answer = "Plan siłowy.\n\n## Ćwiczenia\n- Przysiad\n1. Martwy ciąg\n```\nkod\n```";
-    r = nb.engine.resume_call(
-        r.call,
-        &vmap([("text", vtext(answer)), ("raw", vtext("[]"))]),
-    );
-    assert!(r.ok(), "{}", r.error);
-    assert_eq!(r.value.to_qstring(), answer);
-    assert_eq!(nb.on_disk("journals/2026-11-11.md"), "<missing>");
-    // An error of the model is the command's error.
-    let mut ctx = VariantMap::new();
-    ctx.insert("page".into(), vtext(""));
-    ctx.insert("messages".into(), messages);
-    r = nb.engine.run_command("asystent", "chat", &ctx);
-    assert_eq!(r.status, Status::Suspended);
-    r = nb.engine.resume_call(
-        r.call,
-        &vmap([("error", vtext("the API key was refused (HTTP 401)"))]),
-    );
-    assert_eq!(r.status, Status::Error);
-    assert!(
-        r.error.contains("brulion.ai: the API key was refused"),
-        "{}",
-        r.error
-    );
-    assert_eq!(nb.on_disk("journals/2026-11-11.md"), "<missing>");
 }

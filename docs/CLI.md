@@ -329,7 +329,7 @@ Never compute a hash yourself.
 | `history restore <ref> <id>` | | write a version back (the current text is kept as one); a version that is not UTF-8 — or any version over a page that is not UTF-8 now — comes back as the bytes it recorded (warning `invalid_utf8`) | destructive |
 | `extension docs [<section>]` | | the reference for writing extensions (docs/EXTENSIONS.md as built in): `{sections, text}`; a section's words give only the sections whose heading has them (`extension docs views`) | |
 | `extension list` | | the extension pages `{id, title, path, hash, codeHash, permissions, description, overrides?, problems, state}` — state on this device: `approved`, `approval` (waits for the user), `off`, `problem`, `duplicate` — and the built-ins (with `enabled`) | |
-| `extension show <name>` | | an extension's page and code (a built-in's source, and `overridePage`: the page that replaces it) | |
+| `extension show <name>` | | a user extension's page and code (built-ins are compiled WASM plugins with no embedded Luau source; returns exit 2 with `runtime: "wasm"` metadata and `data` keys) | |
 | `extension check <name>` | `[--content T \| --stdin]` | load it in a sandbox: `{loaded, commands, views, hooks, macros, variables, contributions?, theme?, inputRules?, tagStyles?, replacedViews?, printed}` or the error with the page's `line` (exit 6); `--content` checks a text before it is written | |
 | `extension run <name> [<command>]` | `[--view V [--action A]] [--hook E] [--macro M] [--variable V] [--text T] [--args JSON] [--page P] [--block REF] [--answers JSON]` | try a command, a view (its node tree), an action, the hooks of an event, a macro or a template variable in a sandbox: `{status, value, writes (diffs, never made), printed, questions}`; `--args` is a view's params, an action's args or a command's `ctx.args`; `--text` a macro's or a variable's arguments as written (`"Przysiad, 30"`), `--page` the note it is in (its `ctx.page`, `ctx.path`, `ctx.date`); a macro also gives `shows`, what the note shows as text (docs/EXTENSIONS.md "Macros") | |
 | `extension eval <code>` | `[--extension N] [--answers JSON] [--stdin]` | Luau with the notebook's `brulion`, as the app's console (writes only computed) | |
@@ -437,8 +437,8 @@ Never compute a hash yourself.
 | `acp usage` | `[--agent claude\|codex] [--days N] [--notebook \| --all]` | what Claude Code and Codex used on this computer, from their own session logs: `{days, from, to, folder, pricesAsOf, note, agents [{agent, name, folders, found, files, skippedLines, total, days [{date, …}], models [{model, priced, …}], projects [{folder, …}]}]}`, each total `{input, output, cacheWrite5m, cacheWrite1h, cacheRead, reasoning, tokens, requests, costUsd, costKnown, unpricedRequests, unpricedTokens}` ("What the agents used" below) | |
 <!-- /commands -->
 
-The `habit` commands are run by the app's built-in habits plugin (`nawyki.wasm` on `wasmi`, with
-`nawyki.luau` fallback — commands `list` and `set` with the options as `ctx.args`) over the
+The `habit` commands are run by the app's built-in habits WASM plugin (`nawyki.wasm` on `wasmi`,
+commands `list` and `set` with the options as `ctx.args`) over the
 notebook, the same code as the app's Habits view: it computes the write, and the command line makes
 it through its usual edit — the notebook's lock, `--dry-run`, `--diff`, the hashes and the exit
 codes as for every other write. A day with several daily notes is one day: its checks in all of
@@ -456,8 +456,8 @@ decks, the plugin's separators, end marker, cloze kinds and folders as decks: do
 "Settings of the cards"; `brulion-cli info` shows them as `config.flashcards`); `--tags` overrides
 the tags.
 
-The `card` commands are run by the built-in flashcards plugin (`fiszki.wasm` on `wasmi`, with
-`fiszki.luau` fallback — commands `list`, `show`, `grade`, `notes`, `review-note` and `stats` with
+The `card` commands are run by the built-in flashcards WASM plugin (`fiszki.wasm` on `wasmi`,
+commands `list`, `show`, `grade`, `notes`, `review-note` and `stats` with
 the options as `ctx.args`) as the app's Flashcards view runs them: a grade's two writes — the
 card's note and the month's review log (made when missing) — go each through the command line's
 edit (the lock, `--dry-run`, `--diff`, hashes; a note that changed while it was computed is exit 4
@@ -469,8 +469,8 @@ edit (the lock, `--dry-run`, `--diff`, hashes; a note that changed while it was 
 the review tag is exit 2 `not_review_note`, one that does not exist exit 3 `note_not_found`, a grade
 that is none exit 2 `bad_argument` (`again` is none: a note is graded hard, good or easy).
 
-The `gym` commands are run by the built-in gym plugin (`silownia.wasm` on `wasmi`, with
-`silownia.luau` fallback — commands `volume-report`, `weights`, `weight` and `catalog-search` with
+The `gym` commands are run by the built-in gym WASM plugin (`silownia.wasm` on `wasmi`,
+commands `volume-report`, `weights`, `weight` and `catalog-search` with
 the options as `ctx.args`) whether the gym is on in the app or not: `gym weigh`'s write goes
 through the command line's edit (the lock, `--dry-run`, `--diff`). `--unit` stands for the app's
 setting (the device's: kg by default). A weight that is none is exit 2 `bad_argument`, an id the
@@ -556,7 +556,7 @@ An agent can write Brulion's extensions (docs/EXTENSIONS.md: Luau pages tagged `
 add commands, views and hooks) and try them without the app:
 
 1. **Learn the API**: `extension docs` (all of it, about 55 kB) or a part (`extension docs views`,
-   `extension docs recipes`); `extension show silownia` is a large extension to learn from.
+   `extension docs recipes`); `brulion-cli wasm check silownia` inspects a built-in WASM plugin.
 2. **Try code**: `extension eval 'brulion.query("type:tasks status:open").total'` runs Luau with the
    notebook's `brulion`; `extension check <name> --stdin` loads a page text not written yet and names the
    page's line of an error.

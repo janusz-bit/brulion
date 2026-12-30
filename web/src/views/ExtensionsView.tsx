@@ -79,7 +79,7 @@ const BUILTIN_VM_ID_ALIASES: Record<string, string> = {
   'ext-assistant': 'asystent',
 };
 
-/** Known identifiers of the Gym / workout tracker extension (`silownia.luau`). */
+/** Known identifiers of the built-in Gym / workout tracker plugin (`silownia`). */
 const GYM_EXTENSION_IDS = ['silownia', 'ext-gym', 'gym'];
 const GYM_VM_ID = 'silownia';
 /** The Gym plugin's own command the quick-log button runs (`plugins/silownia`: "start a workout"). */
@@ -98,8 +98,7 @@ export function ExtensionsView() {
   const toggleExtension = useAppStore((s) => s.toggleExtension);
   const runExtensionCommand = useAppStore((s) => s.runExtensionCommand);
   const language = useAppStore((s) => s.language);
-  // The browser build ships Gym as a built-in WebAssembly plugin: there is no silownia.luau file
-  // to install there.
+  // The browser build ships Gym as a built-in WebAssembly plugin (same as desktop/Android).
   const isWebPlatform = useAppStore((s) => s.platform) === 'web';
   const dark = useAppStore((s) => s.dark);
   const vaultPath = useAppStore((s) => s.vaultPath);

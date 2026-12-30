@@ -915,10 +915,10 @@ struct NamedExtension {
     id: String,
     path: String,
     title: String,
-    /// The code as it is on disk now.
+    /// The Luau code on disk now (empty for a built-in with no override file).
     source: String,
-    /// A built-in's own source; "" for the notebook's own.
-    builtin_source: String,
+    /// True when `id` resolved to a built-in WASM extension (not a user notebook page).
+    is_builtin: bool,
 }
 
 /// Finds the extension `id` names; `None` when there is none. `path_hint` is what the caller
@@ -961,13 +961,12 @@ fn read_extension_source_and_meta(
                 .and_then(|b| String::from_utf8(b).ok())
         });
         let title = builtin_extension_title(&builtin.id, lang);
-        let default_src = builtin.embedded_source.unwrap_or_default().to_owned();
         return Ok(Some(NamedExtension {
             id: builtin.id.to_owned(),
             path: override_rel,
             title,
-            source: override_src.unwrap_or_else(|| default_src.clone()),
-            builtin_source: default_src,
+            source: override_src.unwrap_or_default(),
+            is_builtin: true,
         }));
     }
 
@@ -1005,7 +1004,7 @@ fn read_extension_source_and_meta(
         path,
         title,
         source,
-        builtin_source: String::new(),
+        is_builtin: false,
     }))
 }
 
@@ -1437,7 +1436,7 @@ pub fn extensions_approval_review(
         path: resolved_path,
         title,
         source: current_src,
-        builtin_source: builtin_src,
+        is_builtin,
     }) = read_extension_source_and_meta(
         fs,
         vault_root,
@@ -1494,10 +1493,10 @@ pub fn extensions_approval_review(
                 false,
             )
         }
-        None if !builtin_src.is_empty() && builtin_src != current_src => {
-            (builtin_src.as_str(), true, &[][..], false)
-        }
-        None => ("", false, &[][..], !builtin_src.is_empty()),
+        // A built-in with no override file runs the shipped WASM plugin (no review needed); any
+        // unapproved `.brulion/extensions/<id>.luau` override or user page requires review.
+        None if is_builtin && current_src.is_empty() => ("", false, &[][..], true),
+        None => ("", false, &[][..], false),
     };
 
     let (diff_lines, added, removed) = compute_line_diff(base_src, &current_src);
@@ -1514,7 +1513,7 @@ pub fn extensions_approval_review(
         hash: current_hash,
         before,
         approved_code_gone,
-        builtin: if !builtin_src.is_empty() && builtin_src != current_src {
+        builtin: if is_builtin && !current_src.is_empty() {
             title
         } else {
             String::new()

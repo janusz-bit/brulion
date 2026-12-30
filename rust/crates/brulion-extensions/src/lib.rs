@@ -12,7 +12,7 @@
 //! | [`reactions`] | — | the hooks' calls as the app makes them: who changed which notes, merged and bounded, a failing hook taken off ([`reactions::Reactions`]) |
 //! | [`viewtree`] | `viewtree.h`, `viewtree.cpp` | the typed tree of a view: [`viewtree::parse_view`] → lines and controls, [`viewtree::parse_number`], [`viewtree::step_number`] |
 //! | [`pageextension`] | `pageextension.h`, `pageextension.cpp` | extension pages: fences, padded code keeping page line numbers, permissions, hashes, ids, new pages, `code_diff`, a built-in's source as a page |
-//! | [`builtin`] | `builtin.h`, `builtin.cpp` | the four built-in extensions (silownia, nawyki, fiszki, asystent) embedded with `include_str!` |
+//! | [`builtin`] | `builtin.h`, `builtin.cpp` | metadata, shadow-title matching, and bundled read-only data for the four built-in extensions (silownia, nawyki, fiszki, asystent); execution runs via `brulion-wasm-plugins` |
 //! | [`macros`] | `macros.h`, `macros.cpp` | macro views ([`macros::macro_view_from`]), template variables, [`macros::MacroCache`] |
 //! | [`share`] | `share.h`, `share.cpp` | `brulion.require` names, copying extension pages, approval records in device state |
 //! | [`typecheck`] | `typecheck.h` | the [`typecheck::TypeChecker`] seam (Luau's Analysis has no Rust binding) |
