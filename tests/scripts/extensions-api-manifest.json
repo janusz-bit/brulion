@@ -229,8 +229,8 @@
     {
       "name": "brulion.macro",
       "status": "gap",
-      "todo": "P2: extensions inside a note — a macro shows its name instead of its value, a view block never finishes, panels and template variables do nothing",
-      "reason": "Inline macros ({{ext:...}}) show their names instead of values; nothing in the note renderer calls expandMacro."
+      "todo": "untracked",
+      "reason": "Inline macro evaluation (extMacroCache.ts + InlineMacroChip, WASM built-ins/approved plugins, fake stub removed) shipped in #1329 and is tested in Rust (rust/crates/brulion-app-shell/tests/extensions_in_note.rs) and Vitest (web/src/shell/extensionsInNote.test.tsx), without a dedicated tests/desktop/*.test.mjs test yet."
     },
     {
       "name": "brulion.monthName",
@@ -607,8 +607,8 @@
     {
       "name": "brulion.variable",
       "status": "gap",
-      "todo": "P2: extensions inside a note — a macro shows its name instead of its value, a view block never finishes, panels and template variables do nothing",
-      "reason": "Template variables ({{extension/variable}}) are left unexpanded by expand_template_text in rust/crates/brulion-app-shell/src/obsidian_features.rs."
+      "todo": "untracked",
+      "reason": "Template variable expansion ({{extension/variable}} in expand_template_text) shipped in #1329 and is tested in Rust (rust/crates/brulion-app-shell/tests/extensions_in_note.rs) and Vitest (web/src/shell/extensionsInNote.test.tsx), without a dedicated tests/desktop/*.test.mjs test yet."
     },
     {
       "name": "brulion.view",
@@ -616,8 +616,8 @@
       "test": "tests/desktop/notebook-extensions.test.mjs",
       "match": "brulion.view",
       "partialGap": {
-        "todo": "P2: extensions inside a note — a macro shows its name instead of its value, a view block never finishes, panels and template variables do nothing",
-        "reason": "Side-panel views (panel) are never rendered, and fenced ```view blocks with extension/view are treated as Obsidian bases."
+        "todo": "untracked",
+        "reason": "Fenced ```view blocks (InlineExtensionViewBlock.tsx) and Inspector panel views (InspectorExtensionPanels.tsx, e.g. nawyki/dzien) shipped in #1329 and are tested in Rust (rust/crates/brulion-app-shell/tests/extensions_in_note.rs) and Vitest (web/src/shell/extensionsInNote.test.tsx), without a dedicated tests/desktop/*.test.mjs test yet."
       }
     },
     {
