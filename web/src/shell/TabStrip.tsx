@@ -326,7 +326,7 @@ export function TabStrip() {
                     ? sidebarOpen
                       ? t('agentsFoldSidebar')
                       : t('agentsUnfoldSidebar')
-                    : t('toggleSidebar')
+                    : `${t('toggleSidebar')} (Ctrl+B)`
                 }
                 onClick={toggleSidebar}
                 icon={<BrulionIcon name="panel-left" size={16} />}

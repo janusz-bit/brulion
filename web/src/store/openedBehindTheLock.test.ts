@@ -164,6 +164,7 @@ describe('a notebook that opens locked', () => {
   it('has its own bookmarks in the side panel, and adds to those', async () => {
     window.innerWidth = 1280;
     render(createElement(AppShell));
+    fireEvent.click(screen.getByTestId('pagetree-tab-bookmarks'));
     const shown = () => screen.getByTestId('pagetree-bookmarks').textContent;
     const { items: others } = await app.files.call('bookmarks.list', {});
     await vi.waitFor(() => expect(shown()).toContain(others[0]!.title));
@@ -172,6 +173,7 @@ describe('a notebook that opens locked', () => {
     await app.files.call('bookmarks.save', { items: [own] });
 
     await act(() => app.lock(false));
+    fireEvent.click(screen.getByTestId('pagetree-tab-bookmarks'));
     await vi.waitFor(() => expect(shown()).toContain('Skrytka żółwia'));
     expect(shown()).not.toContain(others[0]!.title);
     fireEvent.click(screen.getByTestId('bookmarks-add-group-btn'));

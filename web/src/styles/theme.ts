@@ -300,6 +300,20 @@ export function applyEditorSettingsToDom(settings: Partial<AppSettingsSnapshot> 
   if (typeof settings.typewriterScrolling === 'boolean') {
     root.dataset.typewriterScrolling = settings.typewriterScrolling ? 'true' : 'false';
   }
+  if (typeof settings.sidebarWidth === 'number' && Number.isFinite(settings.sidebarWidth)) {
+    root.style.setProperty('--brulion-tree-width', `${clampSidebarWidth(settings.sidebarWidth)}px`);
+  }
+}
+
+export const DEFAULT_SIDEBAR_WIDTH = 248;
+export const MIN_SIDEBAR_WIDTH = 200;
+export const MAX_SIDEBAR_WIDTH = 420;
+
+export function clampSidebarWidth(raw: number): number {
+  if (!Number.isFinite(raw)) {
+    return DEFAULT_SIDEBAR_WIDTH;
+  }
+  return Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, Math.round(raw)));
 }
 
 const TOKEN_HEX_FALLBACKS: Record<string, string> = {

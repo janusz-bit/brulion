@@ -3,6 +3,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } f
 import {
   BRULION_ICONS,
   BrulionIcon,
+  Button,
   isKeyboardFocus,
   TooltipBubble,
   type BrulionIconName,
@@ -68,6 +69,8 @@ export function Rail({ tablet = false }: RailProps) {
   const isDocsVault = useAppStore((s) => s.isDocsVault);
   const toggleDocsVault = useAppStore((s) => s.toggleDocsVault);
   const uiLayout = useAppStore((s) => s.uiLayout);
+  const sidebarOpen = useAppStore((s) => s.sidebarOpen);
+  const toggleSidebar = useAppStore((s) => s.toggleSidebar);
   const railExpands = uiLayout?.railExpands ?? true;
   const flashcardsEnabled = isExtensionEnabled(extensions, 'fiszki');
 
@@ -290,6 +293,38 @@ export function Rail({ tablet = false }: RailProps) {
           <span className="shell-rail__avatar" aria-hidden="true" />
           <span className="shell-rail__label">{vaultName}</span>
         </button>
+
+        {!tablet ? (() => {
+          const filesSuppressed = activeDestination === 'settings' || agentsActive;
+          const filesOpen = !filesSuppressed && sidebarOpen;
+          const filesLabel = t('railFiles');
+          const filesTip = `${filesLabel} (Ctrl+B)`;
+          return (
+            <>
+              <Button
+                variant="ghost"
+                data-testid="rail-files-btn"
+                data-active={filesOpen ? 'true' : 'false'}
+                className={`shell-rail__item shell-rail__files ${filesOpen ? 'shell-rail__item--active shell-rail__files--active' : ''}`.trim()}
+                aria-label={filesLabel}
+                aria-pressed={filesOpen}
+                aria-describedby={activeTip?.id === 'files' ? RAIL_FOCUS_TIP_ID : undefined}
+                disabled={filesSuppressed}
+                onClick={toggleSidebar}
+                onFocus={(e) => handleItemFocus('files', filesTip, e.currentTarget)}
+                onBlur={() => handleItemBlur('files')}
+                onPointerEnter={(e) => handleItemPointerEnter('files', filesTip, e.currentTarget)}
+                onPointerLeave={() => handleItemPointerLeave('files')}
+              >
+                <span className="shell-rail__icon">
+                  <BrulionIcon name="panel-left" size={19} strokeWidth={1.85} />
+                </span>
+                <span className="shell-rail__label">{filesLabel}</span>
+              </Button>
+              <div className="shell-rail__divider" aria-hidden="true" />
+            </>
+          );
+        })() : null}
 
         <div
           ref={navRef}

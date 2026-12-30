@@ -301,6 +301,7 @@ export interface AppSettingsPatch {
   screenSecurity?: ScreenSecurityMode;
   semanticAutoIndex?: boolean;
   semanticModel?: string;
+  sidebarWidth?: number;
   snoozeMinutes?: number;
   taskStatusHistory?: boolean;
   themeMode?: ThemeMode;
@@ -369,6 +370,8 @@ export interface AppSettingsSnapshot {
   screenSecurity: ScreenSecurityMode;
   semanticAutoIndex: boolean;
   semanticModel: string;
+  /** Device-local width of the desktop page-tree sidebar in pixels (`200..=420`, default `248`). */
+  sidebarWidth: number;
   snoozeMinutes: number;
   taskStatusHistory: boolean;
   themeMode: ThemeMode;

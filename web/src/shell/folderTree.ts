@@ -330,3 +330,98 @@ export function toggleFolderExpanded(
     [folderId]: !currentlyExpanded,
   };
 }
+
+/**
+ * Normalize text for case- and diacritic-insensitive tree filtering, including Polish `ł`/`Ł`
+ * (which Unicode NFD does not decompose).
+ */
+export function foldForTreeFilter(input: string): string {
+  return input
+    .toLowerCase()
+    .replace(/ł/g, 'l')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+}
+
+export interface FilteredFolderTreeResult {
+  nodes: FolderTreeNode[];
+  expandedIds: Set<string>;
+  matchCount: number;
+}
+
+/**
+ * Filter a recursive folder tree against a raw query using diacritic-insensitive substring
+ * matching on page titles, page IDs, and folder names. Matching folders keep their subtree;
+ * matching ancestor folders are returned in `expandedIds` so matches become visible immediately.
+ */
+export function filterFolderTree(
+  nodes: readonly FolderTreeNode[],
+  rawQuery: string,
+): FilteredFolderTreeResult {
+  const query = foldForTreeFilter(rawQuery);
+  const expandedIds = new Set<string>();
+  if (!query) {
+    let total = 0;
+    const countAll = (list: readonly FolderTreeNode[]) => {
+      for (const n of list) {
+        total += n.pages.length;
+        countAll(n.children);
+      }
+    };
+    countAll(nodes);
+    return { nodes: [...nodes], expandedIds, matchCount: total };
+  }
+
+  let matchCount = 0;
+
+  const visit = (node: FolderTreeNode): FolderTreeNode | null => {
+    const folderMatches =
+      foldForTreeFilter(node.leafName).includes(query) ||
+      foldForTreeFilter(node.fullPath).includes(query);
+
+    if (folderMatches) {
+      matchCount += node.totalPageCount;
+      if (node.children.length > 0 || node.pages.length > 0) {
+        expandedIds.add(node.id);
+      }
+      return node;
+    }
+
+    const keptChildren: FolderTreeNode[] = [];
+    for (const child of node.children) {
+      const filteredChild = visit(child);
+      if (filteredChild) {
+        keptChildren.push(filteredChild);
+      }
+    }
+
+    const keptPages = node.pages.filter(
+      (page) =>
+        foldForTreeFilter(page.title).includes(query) ||
+        foldForTreeFilter(page.id).includes(query),
+    );
+    matchCount += keptPages.length;
+
+    if (keptChildren.length === 0 && keptPages.length === 0) {
+      return null;
+    }
+
+    expandedIds.add(node.id);
+    const descendantTotal = keptChildren.reduce((sum, child) => sum + child.totalPageCount, 0);
+    return {
+      ...node,
+      children: keptChildren,
+      pages: keptPages,
+      totalPageCount: keptPages.length + descendantTotal,
+    };
+  };
+
+  const filtered: FolderTreeNode[] = [];
+  for (const root of nodes) {
+    const next = visit(root);
+    if (next) filtered.push(next);
+  }
+
+  return { nodes: filtered, expandedIds, matchCount };
+}

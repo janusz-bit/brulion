@@ -25,18 +25,23 @@ branch `t3/design-remake`, which is no longer present on the remote.
 
 ### Desktop (≥ 900 px, pointer)
 
-* **Rail** (56 px, Layer 0): the notebook's mark (the notebook switcher) · Dziennik, Kalendarz,
+* **Rail** (56 px, Layer 0): the notebook's mark (the notebook switcher), **Pliki** (toggles the
+  page tree with `Ctrl+B`, active bar in Night Coral when open, works even when the tab bar is
+  hidden) · Dziennik, Kalendarz,
   Zadania | Nawyki, Fiszki (the review count as a crimson badge) | Wszystkie strony, Tagi, Graf |
   Szukaj | **Agenci** (one destination for the AI chat and Code mode; a violet dot while an agent
   works, a violet count while one waits for you) · at the foot the sync state and Ustawienia. Names
   beside the icons on hover, as today's expanding rail; on keyboard focus the rail stays narrow and
   the focused view's name shows in its tooltip (round 5 of the UX benchmark: the rail widened by Tab
   and narrow on the next screen read as two sidebars).
-* **Page tree** (248 px, Layer 1): the notebook's name and switcher, the page search field
-  (Ctrl O), Favorites / Recent / Pages as today, **counters** beside folders (pages) and pages (open
-  tasks, crimson when one is overdue), and at its foot **Agenci**: the running and waiting agent
-  threads (spinner or state, title, project · state · files changed), a click opens the thread.
-  In the Agenci destination the tree's place lists the conversations and projects instead.
+* **Page tree** (default 248 px, resizable 200–420 px per device via pointer or keyboard separator,
+  Layer 1): the notebook's name and switcher, quick open (`Ctrl+O`) with a **Reveal active file**
+  button, compact **Pliki | Zakładki | Ostatnie** tabs (honoring `sidebarSections` visibility), an
+  inline diacritic-insensitive tree filter (matching Polish `ąćęłńóśźż` and auto-expanding matching
+  ancestor folders), **counters** beside folders (pages) and pages (open tasks, crimson when one is
+  overdue), and at its foot **Agenci**: the running and waiting agent threads (spinner or state,
+  title, project · state · files changed), a click opens the thread. In the Agenci destination the
+  tree's place lists the conversations and projects instead.
 * **Tabs** (36 px, Layer 1) over the **sheet**: the work area is a rounded sheet on Ground inset
   6 px from the panes (`radiusLg`); the active tab joins it. The top bar of today goes: back /
   forward sit at the tab strip's start, the sidebar and inspector toggles and More (⋯) at its end,

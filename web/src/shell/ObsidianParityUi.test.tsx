@@ -53,7 +53,8 @@ describe('Obsidian full feature parity UI', () => {
     fireEvent.click(stackedBtn);
     expect(screen.getByTestId('tab-strip')).toHaveClass('shell-tabs--stacked');
 
-    // Bookmarks section present in PageTree
+    // Bookmarks section present in PageTree on the Bookmarks tab
+    fireEvent.click(screen.getByTestId('pagetree-tab-bookmarks'));
     expect(screen.getByTestId('pagetree-bookmarks')).toBeInTheDocument();
 
     // Navigate to Bases view

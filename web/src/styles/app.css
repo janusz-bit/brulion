@@ -1171,14 +1171,84 @@ input[type='radio'] {
   background: var(--brulion-accent);
 }
 
-/* Page Tree (Layer 1, 248px) */
+/* Dedicated desktop Rail Files button (shared <Button variant="ghost">) */
+.shell-rail__files.b-btn {
+  width: 100%;
+  justify-content: flex-start;
+  height: 34px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--brulion-radius-md);
+  background: transparent;
+  color: var(--brulion-fg-muted);
+  font-weight: 500;
+}
+
+.shell-rail__files.b-btn:hover:not(:disabled) {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.shell-rail__files.shell-rail__item--active.b-btn,
+.shell-rail__files.shell-rail__item--active.b-btn:hover:not(:disabled) {
+  background: var(--brulion-accent-bg);
+  color: var(--brulion-accent);
+}
+
+.shell-rail__files--active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-accent);
+}
+
+.shell-rail--hovered .shell-rail__files.shell-rail__item--active.b-btn,
+.shell-rail--hovered .shell-rail__files.shell-rail__item--active.b-btn:hover:not(:disabled) {
+  background: var(--brulion-bg-elevated2);
+  color: var(--brulion-fg);
+}
+
+/* Page Tree (Layer 1, default 248px, resizable 200px-420px) */
 .shell-tree {
+  position: relative;
   width: var(--brulion-tree-width);
+  min-width: 200px;
+  max-width: 420px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   background: var(--brulion-bg-pane);
-  overflow: hidden;
+  overflow: visible;
+}
+
+.shell-tree__resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -3px;
+  width: 6px;
+  cursor: col-resize;
+  z-index: var(--brulion-z-raised);
+  transition: background-color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.shell-tree__resizer:hover,
+.shell-tree__resizer[data-dragging='true'] {
+  background: var(--brulion-bg-hover);
+}
+
+.shell-tree__resizer:focus-visible {
+  outline: 2px solid var(--brulion-focus);
+  outline-offset: -1px;
+  background: var(--brulion-accent-bg);
+}
+
+:root[data-mobile-shell='true'] .shell-tree__resizer {
+  display: none;
 }
 
 .shell-tree__head {
@@ -1198,7 +1268,8 @@ input[type='radio'] {
 
 /* Four 32px actions left the vault's name some 50px ("bruli…"); the pointer-sized ones give it
    room. The phone keeps its full touch targets. */
-:root:not([data-mobile-shell='true']) .shell-tree__head-actions .b-btn--icon {
+:root:not([data-mobile-shell='true']) .shell-tree__head-actions .b-btn--icon,
+:root:not([data-mobile-shell='true']) .shell-tree__reveal-btn.b-btn--icon {
   width: 26px;
   height: 26px;
 }
@@ -1220,15 +1291,20 @@ input[type='radio'] {
 }
 
 .shell-tree__search {
-  padding: 0 10px 8px;
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-1);
+  padding: 0 8px var(--brulion-space-2);
 }
 
 .shell-tree__search-btn {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  width: 100%;
-  height: 32px;
+  gap: 6px;
+  height: 30px;
   padding: 0 10px;
   border-radius: var(--brulion-radius-full);
   background: var(--brulion-bg-elevated);
@@ -1241,9 +1317,80 @@ input[type='radio'] {
   color: var(--brulion-fg);
 }
 
+.shell-tree__reveal-btn {
+  flex-shrink: 0;
+}
+
+.shell-tree__tabs {
+  padding: 0 8px var(--brulion-space-2);
+}
+
+.shell-tree__tabs .b-segmented {
+  width: 100%;
+  max-width: 100%;
+}
+
+.shell-tree__tabs .b-segmented__item {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 4px;
+  font-size: var(--brulion-text-meta);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shell-tree__filter {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin: 0 8px var(--brulion-space-2);
+  height: 28px;
+  padding: 0 6px 0 8px;
+  gap: 6px;
+  border-radius: var(--brulion-radius-sm);
+  border: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg-muted);
+}
+
+.shell-tree__filter:focus-within {
+  border-color: var(--brulion-focus);
+  box-shadow: 0 0 0 1px var(--brulion-focus);
+}
+
+.shell-tree__filter-icon {
+  flex-shrink: 0;
+  color: var(--brulion-fg-faint);
+}
+
+.shell-tree__filter-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  line-height: 1.2;
+  outline: none;
+}
+
+.shell-tree__filter-input::placeholder {
+  color: var(--brulion-fg-faint);
+}
+
+.shell-tree__filter-clear.b-btn--icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
 .shell-tree__scroll {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 4px 8px 12px;
 }
 

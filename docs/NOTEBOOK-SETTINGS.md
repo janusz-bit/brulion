@@ -88,7 +88,8 @@ item hidden where it would be by default.
 
 * **Places** (`uilayout::defaultVocabulary()`): `rail` (the icon bar: `journals`, `calendar`, `tasks`,
   `habits`, `gym`, `flashcards`, `allPages`, `tags`, `graph`, `search`), `panel` (the pages panel's
-  sections: `pages`, `favorites`, `recent`), `bottom` (the phone's bottom navigation: the views of
+  sections and tabs: `pages`, `favorites`, `recent`; desktop `sidebarWidth` stays device-local in
+  `200..=420` px, default `248` px, and is never synced in `.brulion/config.json`), `bottom` (the phone's bottom navigation: the views of
   `AppSettings::bottomNavViews()`, at most five), `tabs` (`bar`: the tab bar of a wide window,
   `#tabs(-bar)` hides it — `AppSettings.tabBar`, key `ui/tabs/bar`, also Settings → Appearance → Layout →
   "Show the tab bar"; the top bar's tab switcher then shows the tabs), `more` (the top bar's "More" menu:

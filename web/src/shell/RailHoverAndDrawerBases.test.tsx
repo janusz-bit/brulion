@@ -108,12 +108,14 @@ describe('Desktop Rail hover geometry (M2)', () => {
         (el) => `${el.className}|${el.getAttribute('data-destination') ?? ''}`,
       );
     const collapsed = structure();
-    expect(rail.querySelectorAll('.shell-rail__divider')).toHaveLength(3);
+    expect(rail.querySelectorAll('.shell-rail__nav .shell-rail__divider')).toHaveLength(3);
+    expect(rail.querySelectorAll('.shell-rail__divider')).toHaveLength(4);
 
     fireEvent.pointerEnter(rail);
     expect(rail).toHaveClass('shell-rail--hovered');
     expect(structure()).toEqual(collapsed);
-    expect(rail.querySelectorAll('.shell-rail__divider')).toHaveLength(3);
+    expect(rail.querySelectorAll('.shell-rail__nav .shell-rail__divider')).toHaveLength(3);
+    expect(rail.querySelectorAll('.shell-rail__divider')).toHaveLength(4);
     fireEvent.pointerLeave(rail);
   });
 });

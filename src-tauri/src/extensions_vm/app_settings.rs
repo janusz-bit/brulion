@@ -104,6 +104,7 @@ pub(super) fn is_restricted_app_setting(raw_key: &str) -> bool {
         "followsoutsidelinks",
         "webpicturesshown",
         "restrictedmode",
+        "sidebarwidth",
     ];
     if EXACT.contains(&norm.as_str()) {
         return true;

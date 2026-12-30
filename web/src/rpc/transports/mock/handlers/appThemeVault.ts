@@ -682,6 +682,11 @@ export function createAppThemeVaultHandlers(ctx: MockContext): Pick<MockHandlerM
     // Sound configs are read with Rust's defaults (`mode: 'default'`, empty uri and title).
     const { reminderSound, alarmSound, ...patch } = p.patch;
     const next: AppSettingsSnapshot = { ...ctx.settings, ...patch };
+    if (typeof p.patch.sidebarWidth === 'number') {
+      next.sidebarWidth = Number.isFinite(p.patch.sidebarWidth)
+        ? Math.min(420, Math.max(200, Math.round(p.patch.sidebarWidth)))
+        : ctx.settings.sidebarWidth;
+    }
     if (typeof p.patch.snoozeMinutes === 'number') {
       next.snoozeMinutes = Math.min(120, Math.max(1, Math.round(p.patch.snoozeMinutes)));
     }
