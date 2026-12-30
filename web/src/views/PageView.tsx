@@ -3523,7 +3523,7 @@ export function PageView({
           </div>
         ) : null}
 
-        {!compact && !focusMode ? (
+        {!compact && !focusMode && !isStandaloneWindow ? (
           <FolderBreadcrumbs
             page={page}
             folders={tree?.folders ?? []}

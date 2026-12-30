@@ -270,6 +270,9 @@ describe('FolderBreadcrumbs', () => {
     rerender(<PageView compact />);
     expect(screen.queryByTestId('page-breadcrumbs')).not.toBeInTheDocument();
 
+    rerender(<PageView isStandaloneWindow />);
+    expect(screen.queryByTestId('page-breadcrumbs')).not.toBeInTheDocument();
+
     act(() => {
       useAppStore.setState({ sidebarOpen: true });
     });
