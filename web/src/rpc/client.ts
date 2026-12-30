@@ -42,29 +42,47 @@ export function rpcConflictOf(err: unknown): RpcConflict | null {
 
 function conflictFromObject(value: unknown): RpcConflict | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  const obj = value as Record<string, unknown>;
-  if (typeof obj.currentContent !== 'string') return undefined;
-  return {
-    pageId: typeof obj.pageId === 'string' ? obj.pageId : '',
-    currentContent: obj.currentContent,
-  };
+  try {
+    const obj = value as Record<string, unknown>;
+    if (typeof obj.currentContent !== 'string') return undefined;
+    return {
+      pageId: typeof obj.pageId === 'string' ? obj.pageId : '',
+      currentContent: obj.currentContent,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function readErrorCode(value: object): string | undefined {
+  try {
+    const maybeCode = (value as { code?: unknown }).code;
+    return typeof maybeCode === 'string' && maybeCode.trim().length > 0 ? maybeCode : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function extractMessageFromObject(obj: Record<string, unknown>): RpcCallError | null {
-  const code = typeof obj.code === 'string' && obj.code.trim().length > 0 ? obj.code : undefined;
-  if (typeof obj.message === 'string' && obj.message.trim().length > 0) {
-    return new RpcCallError(obj.message, code, conflictFromObject(obj.conflict));
-  }
-  if (typeof obj.error === 'string' && obj.error.trim().length > 0) {
-    return new RpcCallError(obj.error, code);
-  }
-  if (obj.error && typeof obj.error === 'object' && !Array.isArray(obj.error)) {
-    const nested = extractMessageFromObject(obj.error as Record<string, unknown>);
-    if (nested) {
-      return code && !nested.code ? new RpcCallError(nested.message, code) : nested;
+  try {
+    const code = readErrorCode(obj);
+    if (typeof obj.message === 'string' && obj.message.trim().length > 0) {
+      return new RpcCallError(obj.message, code, conflictFromObject(obj.conflict));
     }
+    if (typeof obj.error === 'string' && obj.error.trim().length > 0) {
+      return new RpcCallError(obj.error, code);
+    }
+    if (obj.error && typeof obj.error === 'object' && !Array.isArray(obj.error)) {
+      const nested = extractMessageFromObject(obj.error as Record<string, unknown>);
+      if (nested) {
+        return code && !nested.code ? new RpcCallError(nested.message, code) : nested;
+      }
+    }
+    return null;
+  } catch {
+    // Throwing getters or revoked proxies fall back to safeSerializeUnknown.
+    return null;
   }
-  return null;
 }
 
 function tryParseJsonError(raw: string): RpcCallError | null {
@@ -122,9 +140,7 @@ export function normalizeRpcError(err: unknown): RpcCallError {
     return err;
   }
   if (err instanceof Error) {
-    const maybeCode = (err as { code?: unknown }).code;
-    const code =
-      typeof maybeCode === 'string' && maybeCode.trim().length > 0 ? maybeCode : undefined;
+    const code = readErrorCode(err);
     const fromJson = tryParseJsonError(err.message);
     if (fromJson) {
       return code && !fromJson.code ? new RpcCallError(fromJson.message, code) : fromJson;
@@ -143,10 +159,7 @@ export function normalizeRpcError(err: unknown): RpcCallError {
     if (fromObj) {
       return fromObj;
     }
-    const maybeCode = (err as { code?: unknown }).code;
-    const code =
-      typeof maybeCode === 'string' && maybeCode.trim().length > 0 ? maybeCode : undefined;
-    return new RpcCallError(safeSerializeUnknown(err), code);
+    return new RpcCallError(safeSerializeUnknown(err), readErrorCode(err));
   }
   return new RpcCallError(safeSerializeUnknown(err));
 }

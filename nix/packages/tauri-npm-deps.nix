@@ -22,5 +22,5 @@ fetchNpmDeps {
   name = "brulion-web-npm-deps";
   src = normalizedLock;
   # Update with `scripts/update-nix-npm-hash.sh` (or from CI's hash mismatch output).
-  hash = "sha256-Rnru0uYb/mEgaUjYDhY1x5ksO9yqhYYFjWFGUsmHj2Q=";
+  hash = "sha256-LLPQ7jNDbmHsQwjuTrx2zWteWEgNd4hKbQ+C99EduV4=";
 }
