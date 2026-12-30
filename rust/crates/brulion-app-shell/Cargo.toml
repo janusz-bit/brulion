@@ -64,6 +64,7 @@ schemars = { workspace = true, optional = true }
 [dev-dependencies]
 # The real disk of `tests/syncthing_encrypted_live.rs` (scripts/syncthing-conflict-test.sh).
 brulion-vault = { workspace = true, features = ["std-fs"] }
+stateright.workspace = true
 
 [features]
 # Derives `schemars::JsonSchema` on every RPC payload and `ShellEvent`, and exposes the typed
