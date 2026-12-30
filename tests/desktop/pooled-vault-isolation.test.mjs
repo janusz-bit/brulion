@@ -161,9 +161,14 @@ test('the notes, tabs, toasts, dialogs, drafts and settings of one suite never r
 
       // The notebook is a new, empty one, and the one the last suite had is gone.
       const vault = await app.vault();
-      assert.ok(!vaults.has(vault), `step ${step + 1}: ${vault} was a notebook before`);
-      vaults.add(vault);
-      assert.equal(vault, lease.profile.vault, 'the pool and the app name the same notebook');
+      const canonicalVault = path.resolve(vault);
+      assert.ok(!vaults.has(canonicalVault), `step ${step + 1}: ${vault} was a notebook before`);
+      vaults.add(canonicalVault);
+      assert.equal(
+        canonicalVault,
+        path.resolve(lease.profile.vault),
+        'the pool and the app name the same notebook',
+      );
       if (previous) {
         assert.ok(!fs.existsSync(previous.vault), `${previous.vault} is deleted`);
       }

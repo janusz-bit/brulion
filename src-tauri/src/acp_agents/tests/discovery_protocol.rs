@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex, mpsc};
 use brulion_acp::{Block, Client, ClientEvent, LineSink, TurnInput};
 
 use crate::acp_agents::discovery::{
-    build_local_mcp_servers, discover_agents_in_dirs, split_acp_command, standard_search_dirs,
+    build_local_mcp_servers, discover_agents_in_dirs, split_acp_command,
+    split_acp_command_for_platform, standard_search_dirs,
 };
 use crate::acp_agents::dto::AcpCapabilitiesDto;
 use crate::acp_agents::runtime::AcpAgentsRuntime;
@@ -221,6 +222,85 @@ fn antigravity_discovery_gemini_flag_claude_codex_adapters_and_command_splitting
     assert_eq!(split_acp_command("agy acp").unwrap(), vec!["agy", "acp"]);
     assert!(split_acp_command("node 'unclosed").is_err());
     assert!(split_acp_command("node\0arg").is_err());
+}
+
+#[test]
+fn split_acp_command_preserves_windows_backslashes_and_direct_paths_with_spaces() {
+    // Unquoted Windows executable path (e.g. Node.js on GitHub Actions windows-2022).
+    assert_eq!(
+        split_acp_command_for_platform(
+            r"C:\hostedtoolcache\windows\node\22.24.0\x64\node.exe",
+            true
+        )
+        .unwrap(),
+        vec![r"C:\hostedtoolcache\windows\node\22.24.0\x64\node.exe"]
+    );
+
+    // Unquoted Polish UTF-8 Windows path with arguments and escaped quotes.
+    assert_eq!(
+        split_acp_command_for_platform(
+            r#"D:\Narzędzia\Żółć\agent.exe --acp --label "zażółć \"gęślą\"""#,
+            true
+        )
+        .unwrap(),
+        vec![
+            r"D:\Narzędzia\Żółć\agent.exe",
+            "--acp",
+            "--label",
+            r#"zażółć "gęślą""#,
+        ]
+    );
+
+    // UNC paths (both unquoted and double-quoted) and trailing escaped backslash before quote.
+    assert_eq!(
+        split_acp_command_for_platform(r#"\\server\share\agent.exe "\\server\share\dir\\""#, true)
+            .unwrap(),
+        vec![r"\\server\share\agent.exe", r"\\server\share\dir\"]
+    );
+
+    // Double-quoted path with spaces on Windows.
+    assert_eq!(
+        split_acp_command_for_platform(
+            r#""C:\Program Files\Node\node.exe" "C:\Users\Żółć\echo.mjs""#,
+            true
+        )
+        .unwrap(),
+        vec![r"C:\Program Files\Node\node.exe", r"C:\Users\Żółć\echo.mjs"]
+    );
+
+    // Unix keeps POSIX backslash escaping outside quotes.
+    assert_eq!(
+        split_acp_command_for_platform(r"/usr/bin/my\ agent --flag", false).unwrap(),
+        vec!["/usr/bin/my agent", "--flag"]
+    );
+
+    // Direct executable path containing spaces in `custom.command` (stored alongside `custom.args`)
+    // resolves cleanly without being broken on whitespace.
+    let tmp = tempfile::tempdir().unwrap();
+    let spaced_dir = tmp.path().join("Narzędzia z spacją");
+    fs::create_dir_all(&spaced_dir).unwrap();
+    let fake_bin = spaced_dir.join("echo-agent");
+    fs::write(&fake_bin, "#!/bin/sh\nexit 0\n").unwrap();
+    #[cfg(unix)]
+    fs::set_permissions(&fake_bin, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let custom = vec![PersistedAcpAgentConfig {
+        id: "spaced".to_owned(),
+        name: "Spaced Agent".to_owned(),
+        command: fake_bin.to_string_lossy().into_owned(),
+        args: vec!["--acp".to_owned()],
+    }];
+    let discovered = discover_agents_in_dirs(&[], &custom);
+    let spaced = discovered.iter().find(|a| a.id == "spaced").unwrap();
+    assert!(
+        spaced.installed,
+        "direct executable path with spaces should resolve: {spaced:?}"
+    );
+    assert_eq!(
+        spaced.resolved_path.as_deref(),
+        Some(fake_bin.to_string_lossy().as_ref())
+    );
+    assert_eq!(spaced.args, vec!["--acp"]);
 }
 
 #[test]

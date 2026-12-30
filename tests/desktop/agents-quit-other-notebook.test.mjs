@@ -51,8 +51,16 @@ async function openSwitcher(runningApp) {
   await runningApp.waitFor({ objectName: 'vault-switcher-modal' });
 }
 
+function samePath(a, b) {
+  const left = path.resolve(a);
+  const right = path.resolve(b);
+  return process.platform === 'win32'
+    ? left.toLowerCase() === right.toLowerCase()
+    : left === right;
+}
+
 async function isOpen(runningApp, vault) {
-  await until(async () => (await runningApp.vault()) === vault, `the notebook ${vault} is open`);
+  await until(async () => samePath(await runningApp.vault(), vault), `the notebook ${vault} is open`);
   await runningApp.idle();
 }
 
@@ -63,7 +71,7 @@ async function switchTo(runningApp, vault) {
 }
 
 async function createNotebook(runningApp, firstVault, name) {
-  const vault = path.join(path.dirname(firstVault), name);
+  const vault = path.posix.join(path.posix.dirname(firstVault), name);
   await openSwitcher(runningApp);
   const form = await runningApp.handleOf('vault-create-form');
   const [nameField, folder] = await runningApp.find({ type: 'textbox', within: form });
@@ -74,7 +82,7 @@ async function createNotebook(runningApp, firstVault, name) {
   await runningApp.type(vault);
   await runningApp.key('Return');
   await isOpen(runningApp, vault);
-  return vault;
+  return runningApp.vault();
 }
 
 function readChatThreads(vault) {

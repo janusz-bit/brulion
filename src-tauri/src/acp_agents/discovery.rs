@@ -163,8 +163,15 @@ pub(super) fn find_executable_in_dirs(binary: &str, dirs: &[PathBuf]) -> Option<
 }
 
 /// Splits a shell-style command string into `[program, args...]` respecting single quotes,
-/// double quotes, and backslash escapes without spawning a shell.
+/// double quotes, and platform-appropriate backslash rules without spawning a shell.
 pub(super) fn split_acp_command(input: &str) -> Result<Vec<String>, String> {
+    split_acp_command_for_platform(input, cfg!(windows))
+}
+
+pub(super) fn split_acp_command_for_platform(
+    input: &str,
+    windows: bool,
+) -> Result<Vec<String>, String> {
     if input.contains('\0') {
         return Err("ACP command contains NUL byte".to_owned());
     }
@@ -186,15 +193,36 @@ pub(super) fn split_acp_command(input: &str) -> Result<Vec<String>, String> {
             if c == '"' {
                 in_double = false;
             } else if c == '\\' {
-                match chars.peek().copied() {
-                    Some(next @ ('"' | '\\' | '$' | '`')) => {
+                if windows {
+                    let mut slashes = 1usize;
+                    while chars.peek() == Some(&'\\') {
                         chars.next();
-                        current.push(next);
+                        slashes += 1;
                     }
-                    Some('\n') => {
-                        chars.next();
+                    if chars.peek() == Some(&'"') {
+                        for _ in 0..(slashes / 2) {
+                            current.push('\\');
+                        }
+                        if slashes % 2 == 1 {
+                            chars.next();
+                            current.push('"');
+                        }
+                    } else {
+                        for _ in 0..slashes {
+                            current.push('\\');
+                        }
                     }
-                    _ => current.push('\\'),
+                } else {
+                    match chars.peek().copied() {
+                        Some(next @ ('"' | '\\' | '$' | '`')) => {
+                            chars.next();
+                            current.push(next);
+                        }
+                        Some('\n') => {
+                            chars.next();
+                        }
+                        _ => current.push('\\'),
+                    }
                 }
             } else {
                 current.push(c);
@@ -207,6 +235,27 @@ pub(super) fn split_acp_command(input: &str) -> Result<Vec<String>, String> {
                 }
                 '"' => {
                     in_double = true;
+                    in_token = true;
+                }
+                '\\' if windows => {
+                    let mut slashes = 1usize;
+                    while chars.peek() == Some(&'\\') {
+                        chars.next();
+                        slashes += 1;
+                    }
+                    if chars.peek() == Some(&'"') {
+                        for _ in 0..(slashes / 2) {
+                            current.push('\\');
+                        }
+                        if slashes % 2 == 1 {
+                            chars.next();
+                            current.push('"');
+                        }
+                    } else {
+                        for _ in 0..slashes {
+                            current.push('\\');
+                        }
+                    }
                     in_token = true;
                 }
                 '\\' => {
@@ -299,15 +348,25 @@ pub(super) fn discover_agents_in_dirs(
         if custom.id.is_empty() || custom.command.is_empty() {
             continue;
         }
-        let (prog, mut args) = match split_acp_command(&custom.command) {
-            Ok(mut parts) if !parts.is_empty() => {
-                let prog = parts.remove(0);
-                parts.extend(custom.args.iter().cloned());
-                (prog, parts)
-            }
-            _ => (custom.command.clone(), custom.args.clone()),
-        };
-        let resolved = find_executable_in_dirs(&prog, dirs);
+        let (prog, mut args, resolved) =
+            if let Some(direct) = find_executable_in_dirs(&custom.command, dirs) {
+                (
+                    custom.command.trim().to_owned(),
+                    custom.args.clone(),
+                    Some(direct),
+                )
+            } else {
+                let (prog, args) = match split_acp_command(&custom.command) {
+                    Ok(mut parts) if !parts.is_empty() => {
+                        let prog = parts.remove(0);
+                        parts.extend(custom.args.iter().cloned());
+                        (prog, parts)
+                    }
+                    _ => (custom.command.clone(), custom.args.clone()),
+                };
+                let resolved = find_executable_in_dirs(&prog, dirs);
+                (prog, args, resolved)
+            };
         if args.is_empty() && !custom.args.is_empty() {
             args.clone_from(&custom.args);
         }
