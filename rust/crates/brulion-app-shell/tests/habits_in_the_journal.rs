@@ -2065,3 +2065,369 @@ fn cleanup_trash_preserves_ticks_across_multiple_daily_conflict_copies_and_an_or
     assert_eq!(device.done("Ćwiczenia"), ["2026-12-08"]);
     assert_eq!(device.done("Medytacja"), ["2026-12-06"]);
 }
+
+// ---- Remaining shell.rs / workspace_tools.rs paths after #1193 ----------------------------------
+
+#[test]
+fn renaming_an_encrypted_daily_note_to_another_mdenc_keeps_days_consistent() {
+    let defined = concat!(
+        "- Ćwiczenia\n  habit:: codziennie\n",
+        "- Czytanie książek\n  habit:: codziennie\n",
+        "- Żółty dziennik\n  habit:: codziennie\n",
+    );
+    let password = "zażółć-gęślą-12";
+    let old_plain = "journals/2026-12-08.md";
+    let old_enc = "journals/2026-12-08.mdenc";
+    let new_enc = "journals/2026-12-09.mdenc";
+    let old_tick = "- [x] Ćwiczenia #nawyk ✅ 2026-12-08\r\n";
+
+    // Case A: unlocked .mdenc -> another day's .mdenc via page.rename moves journal-backed ticks
+    // off the old day onto the new day while keeping file-owned ticks on the old day.
+    let seed = of_0_53_0(
+        "Czytanie książek",
+        json!({ "completedDates": ["2026-12-08"] }),
+    );
+    let mut device = Device::with(&[("Nawyki.md", defined), (STORE, &seed)]);
+    device.log("Ćwiczenia", "2026-12-08", "done");
+    device.put(old_plain, old_tick);
+    device.open();
+    device.call(
+        "encryption.encryptNote",
+        json!({ "pageId": old_plain, "password": password }),
+    );
+    device.call(
+        "page.rename",
+        json!({ "pageId": old_enc, "title": "2026-12-09" }),
+    );
+    assert_eq!(device.text(old_enc), None);
+    assert!(device.text(new_enc).is_some());
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"]);
+    assert_eq!(device.done("Czytanie książek"), ["2026-12-08"]);
+    assert_eq!(
+        device.stored("Ćwiczenia")["completedDates"],
+        json!(["2026-12-09"])
+    );
+    assert_eq!(
+        device.stored("Czytanie książek")["completedDates"],
+        json!(["2026-12-08"])
+    );
+    device.open();
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"]);
+    assert_eq!(device.done("Czytanie książek"), ["2026-12-08"]);
+    device.call(
+        "encryption.decryptNotePermanently",
+        json!({ "pageId": new_enc, "password": password }),
+    );
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"]);
+    assert_eq!(device.done("Czytanie książek"), ["2026-12-08"]);
+
+    // Case B: unlocked .mdenc -> another day's .mdenc via page.write with title preserves ticks
+    // from a sibling plain note on the old day.
+    let mut device = Device::with(&[("Nawyki.md", defined)]);
+    device.log("Ćwiczenia", "2026-12-08", "done");
+    device.put(old_plain, old_tick);
+    device.put("journals/2026_12_08.md", "- [x] Żółty dziennik #nawyk\n");
+    device.open();
+    device.call(
+        "encryption.encryptNote",
+        json!({ "pageId": old_plain, "password": password }),
+    );
+    device.call(
+        "page.write",
+        json!({ "pageId": old_enc, "title": "2026-12-09", "content": old_tick }),
+    );
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"]);
+    assert_eq!(device.done("Żółty dziennik"), ["2026-12-08"]);
+    device.open();
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"]);
+    assert_eq!(device.done("Żółty dziennik"), ["2026-12-08"]);
+
+    // Case C: locked .mdenc -> another day's .mdenc via page.rename moves journal-backed ticks
+    // and leaves file-owned ticks on the old day.
+    let seed = of_0_53_0(
+        "Czytanie książek",
+        json!({ "completedDates": ["2026-12-08"] }),
+    );
+    let mut device = Device::with(&[("Nawyki.md", defined), (STORE, &seed)]);
+    device.log("Ćwiczenia", "2026-12-08", "done");
+    device.call(
+        "encryption.encryptNote",
+        json!({ "pageId": old_plain, "password": password }),
+    );
+    device.call("encryption.lockNote", json!({ "pageId": old_enc }));
+    device.call(
+        "page.rename",
+        json!({ "pageId": old_enc, "title": "2026-12-09" }),
+    );
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"]);
+    assert_eq!(device.done("Czytanie książek"), ["2026-12-08"]);
+    device.call(
+        "encryption.decryptNotePermanently",
+        json!({ "pageId": new_enc, "password": password }),
+    );
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"]);
+    assert_eq!(device.done("Czytanie książek"), ["2026-12-08"]);
+
+    // Case D: renaming to another filename format of the same day keeps journal ownership intact.
+    let mut device = Device::with(&[("Nawyki.md", defined)]);
+    device.log("Ćwiczenia", "2026-12-08", "done");
+    device.call(
+        "encryption.encryptNote",
+        json!({ "pageId": old_plain, "password": password }),
+    );
+    device.call(
+        "page.rename",
+        json!({ "pageId": old_enc, "title": "2026_12_08" }),
+    );
+    device.call(
+        "encryption.decryptNotePermanently",
+        json!({ "pageId": "journals/2026_12_08.mdenc", "password": password }),
+    );
+    device.put("journals/2026_12_08.md", "- [ ] Ćwiczenia #nawyk\n");
+    device.open();
+    assert_eq!(device.done("Ćwiczenia"), Vec::<String>::new());
+    // Saving another habit persists the cleared journal-backed day to `.brulion/habits.json`.
+    device.log("Żółty dziennik", "2026-12-09", "done");
+    assert_eq!(device.done("Ćwiczenia"), Vec::<String>::new());
+    assert_eq!(device.stored("Ćwiczenia")["completedDates"], json!([]));
+}
+
+#[test]
+fn trash_restore_reconciles_journal_checks_immediately() {
+    let defined = concat!(
+        "- Ćwiczenia\n  habit:: codziennie\n",
+        "- Czytanie książek\n  habit:: codziennie\n",
+        "- Żółty dziennik\n  habit:: codziennie\n",
+    );
+    let note = "journals/2026-12-08.md";
+
+    // Case A: after delete -> trash.restore, opening the check by hand clears it immediately on
+    // reload without clicking in the Habits view or saving another tick first.
+    let mut device = Device::with(&[("Nawyki.md", defined)]);
+    device.log("Ćwiczenia", "2026-12-08", "done");
+    device.log("Czytanie książek", "2026-12-08", "done");
+    device.call("page.delete", json!({ "pageId": note }));
+    assert_eq!(device.text(note), None);
+    let trash = device.call("trash.list", json!({}));
+    let trash_path = trash["items"][0]["trashPath"].clone();
+
+    device.call("trash.restore", json!({ "trashPath": trash_path }));
+    assert!(device.text(note).is_some());
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-08"]);
+    assert_eq!(
+        device.stored("Ćwiczenia")["journalDates"],
+        json!({ "2026-12": "08" }),
+        "restored note should regain journal ownership in .brulion/habits.json"
+    );
+
+    // Open Ćwiczenia by hand and keep Czytanie książek checked.
+    device.put(
+        note,
+        "- [ ] Ćwiczenia #nawyk\n- [x] Czytanie książek #nawyk\n- Żółty dziennik\n",
+    );
+    device.open();
+    assert_eq!(device.done("Ćwiczenia"), Vec::<String>::new());
+    assert_eq!(device.done("Czytanie książek"), ["2026-12-08"]);
+
+    // Case B: a daily note with an open check restored while `.brulion/habits.json` still has a
+    // stale journal-backed tick clears both the view and the store immediately on trash.restore.
+    let mut device = Device::with(&[("Nawyki.md", defined)]);
+    device.log("Czytanie książek", "2026-12-08", "done");
+    let stale_store = device.text(STORE).unwrap();
+    device.put(note, "- [ ] Czytanie książek #nawyk\n- Żółty dziennik\n");
+    device.open();
+    device.call("page.delete", json!({ "pageId": note }));
+    device.put(STORE, &stale_store);
+    let trash = device.call("trash.list", json!({}));
+    let trash_path = trash["items"][0]["trashPath"].clone();
+    device.call("trash.restore", json!({ "trashPath": trash_path }));
+    assert_eq!(device.done("Czytanie książek"), Vec::<String>::new());
+    assert_eq!(
+        device.stored("Czytanie książek")["completedDates"],
+        json!([])
+    );
+}
+
+#[test]
+fn decrypting_a_daily_note_permanently_does_not_resurrect_a_cleared_habit_day() {
+    let defined = concat!(
+        "- Ćwiczenia\n  habit:: codziennie\n",
+        "- Czytanie książek\n  habit:: codziennie\n",
+        "- Żółty dziennik\n  habit:: codziennie\n",
+    );
+    let password = "zażółć-gęślą-12";
+    let enc = "journals/2026-12-09.mdenc";
+    let initial = concat!(
+        "- [x] Ćwiczenia #nawyk\n",
+        "- [x] Czytanie książek #nawyk\n",
+        "- Żółty dziennik\n",
+    );
+    let mut device = Device::with(&[("Nawyki.md", defined), (DAY, initial)]);
+    device.call(
+        "encryption.encryptNote",
+        json!({ "pageId": DAY, "password": password }),
+    );
+    device.call("encryption.lockNote", json!({ "pageId": enc }));
+    device.open();
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"]);
+    assert_eq!(device.done("Czytanie książek"), ["2026-12-09"]);
+
+    // Take Ćwiczenia back while the note is encrypted and locked.
+    device.log("Ćwiczenia", "2026-12-09", "clear");
+    assert_eq!(device.done("Ćwiczenia"), Vec::<String>::new());
+    assert_eq!(device.done("Czytanie książek"), ["2026-12-09"]);
+
+    // Permanently decrypt: Ćwiczenia must stay cleared across view, note on disk, and habits.json.
+    let decrypted = device.call(
+        "encryption.decryptNotePermanently",
+        json!({ "pageId": enc, "password": password }),
+    );
+    assert_eq!(decrypted["ok"], json!(true));
+    assert_eq!(device.text(enc), None);
+    let note_text = device.text(DAY).unwrap();
+    assert!(
+        note_text.contains("- [ ] Ćwiczenia #nawyk"),
+        "expected unchecked Ćwiczenia in decrypted note, got: {note_text:?}"
+    );
+    assert!(
+        note_text.contains("- [x] Czytanie książek #nawyk"),
+        "expected checked Czytanie książek in decrypted note, got: {note_text:?}"
+    );
+    assert!(note_text.contains("Żółty dziennik"));
+    assert_eq!(
+        decrypted["page"]["content"].as_str(),
+        Some(note_text.as_str())
+    );
+    assert_eq!(device.done("Ćwiczenia"), Vec::<String>::new());
+    assert_eq!(device.done("Czytanie książek"), ["2026-12-09"]);
+    assert_eq!(device.stored("Ćwiczenia")["completedDates"], json!([]));
+    assert_eq!(
+        device.stored("Czytanie książek")["completedDates"],
+        json!(["2026-12-09"])
+    );
+
+    // Reloading confirms the cleared day never returns.
+    device.open();
+    assert_eq!(device.done("Ćwiczenia"), Vec::<String>::new());
+    assert_eq!(device.done("Czytanie książek"), ["2026-12-09"]);
+}
+
+#[test]
+fn resolving_a_sync_conflict_preserves_note_only_habit_ticks() {
+    let defined = concat!(
+        "- Ćwiczenia\n  habit:: codziennie\n",
+        "- Czytanie książek\n  habit:: codziennie\n",
+        "- Żółty dziennik\n  habit:: codziennie\n",
+    );
+    let main_note = "- [x] Żółty dziennik #nawyk\r\n- [ ] Ćwiczenia #nawyk\r\n";
+    let copy_note = "- [x] Ćwiczenia #nawyk ✅ 2026-12-09\r\n- [x] Żółty dziennik #nawyk\r\n";
+    let copy_a = "journals/2026-12-09.sync-conflict-20261209-101010-ABCDEFG.md";
+
+    // Case A: choice = "local" keeps the tick that only the discarded conflict copy had.
+    let mut device = Device::with(&[
+        ("Nawyki.md", defined),
+        (DAY, main_note),
+        (copy_a, copy_note),
+    ]);
+    assert_eq!(device.text(STORE), None);
+    let res = device.call(
+        "conflicts.resolve",
+        json!({ "conflictId": copy_a, "choice": "local" }),
+    );
+    assert_eq!(res["resolved"], json!(true));
+    assert_eq!(device.text(copy_a), None);
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"]);
+    assert_eq!(device.done("Żółty dziennik"), ["2026-12-09"]);
+    assert_eq!(
+        device.stored("Ćwiczenia")["completedDates"],
+        json!(["2026-12-09"])
+    );
+    device.open();
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"]);
+    assert_eq!(device.done("Żółty dziennik"), ["2026-12-09"]);
+    // Opening Żółty dziennik in the surviving main note clears it while keeping Ćwiczenia.
+    device.put(
+        DAY,
+        "- [ ] Żółty dziennik #nawyk\r\n- [ ] Ćwiczenia #nawyk\r\n",
+    );
+    device.open();
+    assert_eq!(device.done("Żółty dziennik"), Vec::<String>::new());
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"]);
+
+    // Case B: choice = "merged" omitting the conflict copy's tick still preserves it in habits.json.
+    let mut device = Device::with(&[
+        ("Nawyki.md", defined),
+        (DAY, main_note),
+        (copy_a, copy_note),
+    ]);
+    let merged = "- [x] Czytanie książek #nawyk\n- [ ] Ćwiczenia #nawyk\n";
+    let res = device.call(
+        "conflicts.resolve",
+        json!({ "conflictId": copy_a, "choice": "merged", "mergedContent": merged }),
+    );
+    assert_eq!(res["resolved"], json!(true));
+    assert_eq!(device.done("Czytanie książek"), ["2026-12-09"]);
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"]);
+    assert_eq!(
+        device.stored("Ćwiczenia")["completedDates"],
+        json!(["2026-12-09"])
+    );
+    device.open();
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"]);
+
+    // Case C: choice = "both" keeps both notes' ticks in view, note, and store.
+    let mut device = Device::with(&[
+        ("Nawyki.md", defined),
+        (DAY, main_note),
+        (copy_a, copy_note),
+    ]);
+    let res = device.call(
+        "conflicts.resolve",
+        json!({ "conflictId": copy_a, "choice": "both" }),
+    );
+    assert_eq!(res["resolved"], json!(true));
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"]);
+    assert_eq!(device.done("Żółty dziennik"), ["2026-12-09"]);
+
+    // Case D: choice = "remote" keeps the conflict copy's ticks and stays consistent after reload.
+    let mut device = Device::with(&[
+        ("Nawyki.md", defined),
+        (DAY, "- [ ] Ćwiczenia #nawyk\n"),
+        (copy_a, copy_note),
+    ]);
+    let res = device.call(
+        "conflicts.resolve",
+        json!({ "conflictId": copy_a, "choice": "remote" }),
+    );
+    assert_eq!(res["resolved"], json!(true));
+    assert_eq!(device.done("Ćwiczenia"), ["2026-12-09"]);
+    assert_eq!(device.done("Żółty dziennik"), ["2026-12-09"]);
+    // After choosing remote, opening Ćwiczenia by hand in the resulting note clears it.
+    device.put(
+        DAY,
+        "- [ ] Ćwiczenia #nawyk\r\n- [x] Żółty dziennik #nawyk\r\n",
+    );
+    device.open();
+    assert_eq!(device.done("Ćwiczenia"), Vec::<String>::new());
+
+    // Case E: choice = "local" on a *.conflict-laptop-* copy preserves a skipped note-only tick.
+    let copy_b = "journals/2026-12-09.conflict-laptop-20261209-101010.md";
+    let mut device = Device::with(&[
+        ("Nawyki.md", defined),
+        (DAY, "- Żółty dziennik\n"),
+        (copy_b, "- [-] Czytanie książek #nawyk\n"),
+    ]);
+    let res = device.call(
+        "conflicts.resolve",
+        json!({ "conflictId": copy_b, "choice": "local" }),
+    );
+    assert_eq!(res["resolved"], json!(true));
+    assert_eq!(
+        device.habit("Czytanie książek").skipped_dates,
+        ["2026-12-09"]
+    );
+    assert_eq!(
+        device.stored("Czytanie książek")["skippedDates"],
+        json!(["2026-12-09"])
+    );
+}
