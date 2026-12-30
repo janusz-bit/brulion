@@ -24,6 +24,8 @@ pub struct ExtensionCommandRefDto {
 pub struct ExtensionViewRefDto {
     pub id: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<String>,
 }
 
 /// Runtime metadata for one built-in or vault extension inside the sandboxed Luau VM.

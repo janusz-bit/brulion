@@ -2280,6 +2280,8 @@ export interface ExtensionTagStyleDto {
 export interface ExtensionViewRef {
   icon?: string;
   id: string;
+  /** `meta.panel`: `"page"`, `"journal"`, `"all"`, or `"sidebar"`. None when not a panel. */
+  panel?: string;
   title: string;
 }
 
@@ -3806,6 +3808,7 @@ export interface PageRichBlocksResult {
   charts: RichChartBlock[];
   dataviews: RichDataviewBlock[];
   diagrams: RichDiagramBlock[];
+  extensionViews?: RichExtensionViewBlock[];
   footnotes?: PageFootnoteDto[];
   inlineCalcs: RichInlineCalc[];
   pageId: string;
@@ -4245,6 +4248,17 @@ export interface RichDiagramBlock {
   source: string;
   startLine: number;
   svg?: string;
+}
+
+/** Parsed ```` ```view ```` fenced block referencing an extension view (`<extension>/<view>`). */
+export interface RichExtensionViewBlock {
+  error?: string;
+  extensionId: string;
+  index: number;
+  params?: Record<string, string>;
+  source: string;
+  startLine: number;
+  viewId: string;
 }
 
 export interface RichInlineCalc {

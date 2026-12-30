@@ -15392,6 +15392,13 @@
         "id": {
           "type": "string"
         },
+        "panel": {
+          "description": "`meta.panel`: `\"page\"`, `\"journal\"`, `\"all\"`, or `\"sidebar\"`. None when not a panel.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "title": {
           "type": "string"
         }
@@ -19335,6 +19342,12 @@
           },
           "type": "array"
         },
+        "extensionViews": {
+          "items": {
+            "$ref": "#/$defs/RichExtensionViewBlock"
+          },
+          "type": "array"
+        },
         "footnotes": {
           "items": {
             "$ref": "#/$defs/PageFootnoteDto"
@@ -20472,6 +20485,50 @@
         "index",
         "startLine",
         "source"
+      ],
+      "type": "object"
+    },
+    "RichExtensionViewBlock": {
+      "description": "Parsed ```` ```view ```` fenced block referencing an extension view (`<extension>/<view>`).",
+      "properties": {
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "extensionId": {
+          "type": "string"
+        },
+        "index": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "params": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "source": {
+          "type": "string"
+        },
+        "startLine": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "viewId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "index",
+        "startLine",
+        "source",
+        "extensionId",
+        "viewId"
       ],
       "type": "object"
     },

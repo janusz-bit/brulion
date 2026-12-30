@@ -12,6 +12,7 @@ import {
   Info,
   Link2,
   Pencil,
+  Puzzle,
   Sigma,
   Table2,
 } from 'lucide-react';
@@ -27,6 +28,7 @@ import {
   type RichChartBlock,
   type RichDataviewBlock,
   type RichDiagramBlock,
+  type RichExtensionViewBlock,
   type RichTableBlock,
   type RichTransclusion,
   type RichXEmbedBlock,
@@ -38,6 +40,7 @@ import {
   type BaseCellChange,
   type BaseCellSaveOutcome,
 } from '@/views/BasesView';
+import { InlineExtensionViewBlock } from './InlineExtensionViewBlock';
 import { InlineMarkdown } from './InlineMarkdown';
 import { InteractiveTableBlock } from './InteractiveTableBlock';
 import { MathRenderer } from './MathRenderer';
@@ -64,6 +67,7 @@ export type InlineRichKind =
   | 'diagram'
   | 'chart'
   | 'base'
+  | 'extensionView'
   | 'transclusion'
   | 'xEmbed'
   | 'youtubeEmbed';
@@ -86,6 +90,7 @@ export interface DetectedInlineRichBlock {
   diagramBlock?: RichDiagramBlock;
   chartBlock?: RichChartBlock;
   baseBlock?: RichBaseBlock;
+  extensionViewBlock?: RichExtensionViewBlock;
   transclusion?: { item: RichTransclusion; index: number };
   xEmbedBlock?: RichXEmbedBlock;
   youtubeEmbedBlock?: RichYouTubeEmbedBlock;
@@ -253,7 +258,22 @@ export function detectInlineRichBlock(
         richKey: chartBlock ? `chart:${chartBlock.index}` : undefined,
       };
     }
-    if (lang === 'base' || lang === 'view' || lang === 'database') {
+    if (lang === 'view') {
+      const extensionViewBlock = matchRichBySource(
+        richBlocks?.extensionViews,
+        body,
+        occurrenceIndex,
+      );
+      return {
+        kind: 'extensionView',
+        lang: 'view',
+        body,
+        extensionViewBlock,
+        richBlocksLoaded,
+        richKey: extensionViewBlock ? `extensionView:${extensionViewBlock.index}` : undefined,
+      };
+    }
+    if (lang === 'base' || lang === 'database') {
       const baseBlock = (richBlocks?.bases ?? [])[occurrenceIndex] ?? richBlocks?.bases?.[0];
       return {
         kind: 'base',
@@ -593,6 +613,8 @@ export function InlineRichBlock({
         return t('richInlineKindChart');
       case 'base':
         return t('richInlineKindBase');
+      case 'extensionView':
+        return t('richInlineKindView');
       case 'transclusion':
         return t('richInlineKindTransclusion');
       case 'xEmbed':
@@ -617,6 +639,8 @@ export function InlineRichBlock({
       case 'query':
       case 'base':
         return <Database size={13} aria-hidden="true" />;
+      case 'extensionView':
+        return <Puzzle size={13} aria-hidden="true" />;
       case 'diagram':
         return <GitBranch size={13} aria-hidden="true" />;
       case 'chart':
@@ -1087,6 +1111,15 @@ export function InlineRichBlock({
               <span>{t('richInlineError')}</span>
             </div>
           )
+        ) : detected.kind === 'extensionView' ? (
+          <div data-testid={`inline-ext-view-${block.id}`}>
+            <InlineExtensionViewBlock
+              source={detected.body}
+              parsed={detected.extensionViewBlock}
+              pageId={pageId}
+              onOpenPage={onOpenPage}
+            />
+          </div>
         ) : detected.kind === 'base' ? (
           <div data-testid={`inline-base-${block.id}`}>
             {detected.baseBlock ? (
@@ -1096,6 +1129,11 @@ export function InlineRichBlock({
                 onCellsSave={handleBaseCellsSave}
                 onOpenPage={onOpenPage}
               />
+            ) : detected.richBlocksLoaded ? (
+              <div className="rich-error-banner" role="alert" data-testid={`inline-rich-error-${block.id}`}>
+                <AlertTriangle size={14} aria-hidden="true" />
+                <span>{t('richInlineError')}</span>
+              </div>
             ) : (
               <div className="rbv-empty">{t('richInlineLoading')}</div>
             )}

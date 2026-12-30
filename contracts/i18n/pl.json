@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "pl",
-  "keyCount": 6278,
+  "keyCount": 6284,
   "messages": {
     "a11yCopyCode": "Kopiuj kod",
     "a11yDiagramZoomIn": "Powiększ diagram",
@@ -2201,6 +2201,11 @@
     "extSlotMore": "Więcej…",
     "extSlotSidebarTitle": "Rozszerzenia",
     "extUseBuiltinView": "Widok wbudowany",
+    "extViewInvalidHeader": "Nieprawidłowy blok widoku: {error}",
+    "extViewLocked": "Odblokuj aplikację, aby pokazać ten widok.",
+    "extViewOff": "„{name}” jest wyłączone.",
+    "extViewPending": "„{name}” wymaga zatwierdzenia przed uruchomieniem.",
+    "extViewUnknown": "Żadne rozszerzenie nie udostępnia {name}.",
     "extensionsBuiltIn": "Wbudowane",
     "extensionsCommandsHeading": "Polecenia",
     "extensionsConsoleClearBtn": "Wyczyść historię",
@@ -4151,6 +4156,7 @@
     "richInlineKindQuery": "Zapytanie",
     "richInlineKindTable": "Tabela",
     "richInlineKindTransclusion": "Osadzona notatka",
+    "richInlineKindView": "Widok rozszerzenia",
     "richInlineKindXEmbed": "Wpis z X",
     "richInlineKindYouTubeEmbed": "Film YouTube",
     "richInlineLoading": "Renderowanie…",

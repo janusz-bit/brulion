@@ -94,6 +94,8 @@ struct Start {
     template: String,
     /// The language its names (the weekday, the month) were written in.
     locale: UiLocale,
+    /// Whether extension template variables were evaluated for this cached start text.
+    vars_resolved: bool,
     text: String,
 }
 
@@ -124,7 +126,7 @@ impl UnwrittenNotes {
         })
     }
 
-    /// [`Self::read_or_start`] for a change that writes the text back. That one decodes lossily,
+    /// The text of the note at `path` for an edit that writes it back. That one decodes lossily,
     /// which is for looking only: here a file that is not UTF-8 is an error (see
     /// [`utf8_for_edit`]), and so is one that is there and cannot be read.
     pub fn read_utf8_or_start(
@@ -134,6 +136,18 @@ impl UnwrittenNotes {
         now: &Now,
         locale: UiLocale,
     ) -> Result<NoteText, RpcError> {
+        self.read_utf8_or_start_with_vars(vault, path, now, locale, None)
+    }
+
+    /// [`Self::read_utf8_or_start`] with optional extension template variable resolver.
+    pub fn read_utf8_or_start_with_vars(
+        &mut self,
+        vault: &mut Vault,
+        path: &str,
+        now: &Now,
+        locale: UiLocale,
+        variable: Option<brulion_markdown::templates::TemplateVariable<'_>>,
+    ) -> Result<NoteText, RpcError> {
         if let Some(bytes) = vault.read_binary(path) {
             let text = utf8_for_edit(path, &bytes)?;
             self.starts.remove(path);
@@ -142,7 +156,7 @@ impl UnwrittenNotes {
                 unwritten: false,
             });
         }
-        if let Some(text) = self.start_text(vault, path, now, locale) {
+        if let Some(text) = self.start_text_with_vars(vault, path, now, locale, variable) {
             return Ok(NoteText {
                 text,
                 unwritten: true,
@@ -165,6 +179,18 @@ impl UnwrittenNotes {
         now: &Now,
         locale: UiLocale,
     ) -> Option<String> {
+        self.start_text_with_vars(vault, path, now, locale, None)
+    }
+
+    /// [`Self::start_text`] with optional extension template variable resolver.
+    pub fn start_text_with_vars(
+        &mut self,
+        vault: &mut Vault,
+        path: &str,
+        now: &Now,
+        locale: UiLocale,
+        variable: Option<brulion_markdown::templates::TemplateVariable<'_>>,
+    ) -> Option<String> {
         let kind = Kind::of(vault, path)?;
         if vault.exists(path) || on_disk(vault, path) || kind.file(vault) != path {
             self.starts.remove(path);
@@ -176,14 +202,36 @@ impl UnwrittenNotes {
         } else {
             vault.read_text(&template_path).unwrap_or_default()
         };
+        let has_vars = variable.is_some();
         if let Some(start) = self.starts.get(path)
             && start.template == template
             && start.locale == locale
+            && (start.vars_resolved || !has_vars)
         {
             return Some(start.text.clone());
         }
         let text = if template.is_empty() {
             String::new()
+        } else if let Some(var_fn) = variable {
+            let (when, end) = match kind {
+                Kind::Day(day) => (day.to_datetime(now.datetime.time()), None),
+                Kind::Period(period, day) => {
+                    let start = brulion_periodic::period_start(period, day).unwrap_or(day);
+                    let end = brulion_periodic::period_end(period, day);
+                    (start.to_datetime(now.datetime.time()), end)
+                }
+            };
+            brulion_markdown::templates::apply_template(
+                &template,
+                &brulion_markdown::templates::TemplateVars {
+                    now: when,
+                    title: paths::page_title(path),
+                    locale,
+                    end,
+                    variable: Some(var_fn),
+                },
+            )
+            .text
         } else {
             kind.start_text(vault, now, locale)
         };
@@ -192,6 +240,7 @@ impl UnwrittenNotes {
             Start {
                 template,
                 locale,
+                vars_resolved: has_vars,
                 text: text.clone(),
             },
         );

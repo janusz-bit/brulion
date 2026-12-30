@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "en",
-  "keyCount": 6278,
+  "keyCount": 6284,
   "messages": {
     "a11yCopyCode": "Copy code",
     "a11yDiagramZoomIn": "Zoom in diagram",
@@ -2201,6 +2201,11 @@
     "extSlotMore": "More…",
     "extSlotSidebarTitle": "Extensions",
     "extUseBuiltinView": "Built-in view",
+    "extViewInvalidHeader": "Invalid view block: {error}",
+    "extViewLocked": "Unlock the app to show this view.",
+    "extViewOff": "“{name}” is switched off.",
+    "extViewPending": "“{name}” needs approval before running.",
+    "extViewUnknown": "No extension provides {name}.",
     "extensionsBuiltIn": "Built-in",
     "extensionsCommandsHeading": "Commands",
     "extensionsConsoleClearBtn": "Clear history",
@@ -4151,6 +4156,7 @@
     "richInlineKindQuery": "Query",
     "richInlineKindTable": "Table",
     "richInlineKindTransclusion": "Embedded note",
+    "richInlineKindView": "Extension view",
     "richInlineKindXEmbed": "X post",
     "richInlineKindYouTubeEmbed": "YouTube video",
     "richInlineLoading": "Rendering…",

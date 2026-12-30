@@ -15,6 +15,7 @@ import { useAppStore, type InspectorTab } from '@/store/appStore';
 import { EncryptedTextOnScreen } from './encryptedTextOnScreen';
 import { CommentsPanel } from './CommentsPanel';
 import { clozeAnswersOfLine, InlineMarkdown, useClozeKinds } from './InlineMarkdown';
+import { InspectorExtensionPanels } from './InspectorExtensionPanels';
 import { slugifyHeading } from './OfmBlocks';
 import { hasSidePanes } from './pageActions';
 import { isFlashcardDeckTags, markdownToPreviewText, textHasFlashcardTag } from './plainText';
@@ -1017,6 +1018,20 @@ export function Inspector() {
           )}
         </div>
       ) : null}
+
+      <InspectorExtensionPanels
+        isJournal={
+          activeDestination === 'journal' ||
+          Boolean(activePage?.id && /^\d{4}-\d{2}-\d{2}/.test(activePage.id.split('/').pop() ?? ''))
+        }
+        isPage={pageScoped}
+        pageTitle={activePage?.title}
+        pagePath={activePage?.id}
+        date={
+          activePage?.id?.match(/(\d{4}-\d{2}-\d{2})/)?.[1] ??
+          (activeDestination === 'journal' ? todayIso : undefined)
+        }
+      />
     </aside>
   );
 }

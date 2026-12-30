@@ -1744,6 +1744,7 @@ export interface ExtensionRuntimeDto {
 
 export interface ExtensionViewRefDto {
   id: string;
+  panel?: string;
   title: string;
 }
 

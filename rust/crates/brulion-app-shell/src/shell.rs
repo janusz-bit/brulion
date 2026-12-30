@@ -82,14 +82,14 @@ use crate::index_cache::{
 use crate::lifecycle::{
     LifecycleContext, VaultStatsCache, build_history_list, build_periodic_list,
     build_stats_summary, build_templates_list, build_trash_list, cleanup_scan_result,
-    create_page_from_template, delete_trash_permanently, empty_vault_trash, load_verified_snapshot,
-    open_periodic_note, read_history_snapshot, restore_from_trash, save_template_from_page,
-    scan_vault_cleanup, trash_cleanup_paths,
+    create_page_from_template_with_vars, delete_trash_permanently, empty_vault_trash,
+    load_verified_snapshot, open_periodic_note, read_history_snapshot, restore_from_trash,
+    save_template_from_page, scan_vault_cleanup, trash_cleanup_paths,
 };
 use crate::methods::{RpcMethod, rpc_method};
 use crate::obsidian_features::{
     build_enhanced_graph_data, convert_vault_format, create_unique_note_path, delete_snippet,
-    evaluate_base_request, expand_template_for_insert, extract_selection_in_vault,
+    evaluate_base_request, expand_template_for_insert_with_vars, extract_selection_in_vault,
     link_unlinked_mention, list_bases, list_bookmarks, list_hotkeys, list_snippets,
     list_vault_properties, list_workspaces, manage_vault_properties, merge_pages_in_vault,
     pick_random_page, reset_all_hotkeys, restore_vault_backup, restore_vault_backup_from_file,
@@ -2453,6 +2453,7 @@ impl AppShell {
                 let p: JournalListParams =
                     parse_optional_params::<rpc_method::JournalList>(method, params)?;
                 let ctx = self.planning_context();
+                self.prime_unwritten_today(ctx.now_local.date());
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::JournalList>(
                     method,
@@ -2898,22 +2899,7 @@ impl AppShell {
             "macros.expand" => {
                 let p: crate::protocol::MacrosExpandParams =
                     parse_params::<rpc_method::MacrosExpand>(method, params)?;
-                let root = self.open.as_ref().map(|o| o.vault.root_path().to_owned());
-                let index = self.open.as_ref().map(|o| &o.index);
-                let local = self.clock.now_local();
-                reply::<rpc_method::MacrosExpand>(
-                    method,
-                    crate::extensions_m9b::macros_expand(
-                        self.fs.as_ref(),
-                        root.as_deref(),
-                        index,
-                        &self.extension_enabled,
-                        &p,
-                        self.settings.language,
-                        local.date(),
-                        local.time(),
-                    ),
-                )
+                reply::<rpc_method::MacrosExpand>(method, self.macros_expand_with_runtime(&p))
             }
             "extensions.approvalReview" => {
                 let p: crate::protocol::ExtensionApprovalReviewParams =
@@ -4065,12 +4051,7 @@ impl AppShell {
             "templates.insert" => {
                 let p: TemplatesInsertParams =
                     parse_params::<rpc_method::TemplatesInsert>(method, params)?;
-                let now = self.clock.now_local();
-                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                reply::<rpc_method::TemplatesInsert>(
-                    method,
-                    expand_template_for_insert(&mut open.vault, &open.index, &p, now)?,
-                )
+                reply::<rpc_method::TemplatesInsert>(method, self.templates_insert_with_vars(&p)?)
             }
             "snippets.list" => {
                 let fs = Arc::clone(&self.fs);
@@ -5410,6 +5391,7 @@ impl AppShell {
 
         // A journal day without a note reads as what it starts with (`crate::unwritten`).
         let (now, locale) = self.now_and_locale();
+        self.prime_unwritten_path(&norm);
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
         let note = self
             .unwritten
@@ -6579,6 +6561,7 @@ impl AppShell {
         }
 
         let (now, locale) = self.now_and_locale();
+        self.prime_unwritten_path(&norm);
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
         let dialect = dialect_config(open.vault.config());
         let is_journal = journal_date_from_path(&norm, &dialect).is_some();
@@ -8777,9 +8760,21 @@ impl AppShell {
         &mut self,
         params: &crate::protocol::ExtensionSandboxRenderViewParams,
     ) -> crate::protocol::ExtensionSandboxRenderViewResult {
-        // Run real compiled WASM plugins (`wasm:<rel_path>`) in `wasmi` identically on Desktop,
-        // Android, and Browser WASM!
-        if params.extension_id.trim().starts_with("wasm:") {
+        // Run real compiled WASM plugins (`wasm:<rel_path>`) and explicit built-in plugin views
+        // (e.g. `nawyki/dzien`, `silownia/progress` from ```view blocks and Inspector panels) in
+        // `wasmi` identically on Desktop, Android, and Browser WASM!
+        let ext_id_trimmed = params.extension_id.trim();
+        let explicit_view = params
+            .view_id
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|v| !v.is_empty() && v != "main");
+        let is_builtin_wasm = explicit_view
+            && brulion_wasm_plugins::builtin_wasm_plugin(
+                crate::ext_registry::canonical_extension_id(ext_id_trimmed),
+            )
+            .is_some();
+        if ext_id_trimmed.starts_with("wasm:") || is_builtin_wasm {
             let fs = Arc::clone(&self.fs);
             let clock = Arc::clone(&self.clock);
             let time_zone = self.time_zone.clone();
@@ -10720,15 +10715,427 @@ impl AppShell {
         open_periodic_note(&mut open.vault, params, &ctx)
     }
 
+    fn macros_expand_with_runtime(
+        &mut self,
+        params: &crate::protocol::MacrosExpandParams,
+    ) -> crate::protocol::MacrosExpandResult {
+        let raw = params.source.trim();
+        let inner = raw
+            .strip_prefix("{{")
+            .and_then(|s| s.strip_suffix("}}"))
+            .unwrap_or(raw)
+            .trim();
+        let local = self.clock.now_local();
+        let lang = self.settings.language;
+
+        if !self.is_locked()
+            && let Some(ext_rest) = inner.strip_prefix("ext:")
+            && let Some(open) = self.open.as_mut()
+        {
+            let mut split = ext_rest.trim().splitn(2, char::is_whitespace);
+            let target = split.next().unwrap_or("");
+            let args = split.next().unwrap_or("").trim();
+            let (ext_id, macro_name) = target.split_once('/').unwrap_or((target, ""));
+            let ext_id = ext_id.trim();
+            let macro_name = macro_name.trim();
+            let root = open.vault.root_path().to_string();
+            let outcome = self.ext_runtime.eval_wasm_macro(
+                Arc::clone(&self.fs),
+                Arc::clone(&self.clock),
+                self.time_zone.clone(),
+                &root,
+                &open.vault,
+                &open.index,
+                &self.extension_enabled,
+                ext_id,
+                macro_name,
+                args,
+                params.page_path.as_deref(),
+                params.page_title.as_deref(),
+                lang,
+            );
+            match outcome {
+                crate::ext_overlay::WasmEvalOutcome::Ok {
+                    id,
+                    title,
+                    built_in,
+                    text,
+                } => {
+                    return crate::protocol::MacrosExpandResult {
+                        ok: true,
+                        expanded: text,
+                        state: "ok".into(),
+                        extension_id: Some(id),
+                        extension_title: Some(title),
+                        extension_path: None,
+                        built_in,
+                        message: None,
+                    };
+                }
+                crate::ext_overlay::WasmEvalOutcome::UnknownEntry {
+                    id,
+                    title,
+                    built_in,
+                } => {
+                    return crate::protocol::MacrosExpandResult {
+                        ok: false,
+                        expanded: raw.to_owned(),
+                        state: "unknown".into(),
+                        extension_id: Some(id),
+                        extension_title: Some(title),
+                        extension_path: None,
+                        built_in,
+                        message: Some(format!("Unknown macro '{macro_name}' in '{ext_id}'.")),
+                    };
+                }
+                crate::ext_overlay::WasmEvalOutcome::Disabled {
+                    id,
+                    title,
+                    built_in,
+                } => {
+                    return crate::protocol::MacrosExpandResult {
+                        ok: false,
+                        expanded: raw.to_owned(),
+                        state: "off".into(),
+                        extension_id: Some(id),
+                        extension_title: Some(title.clone()),
+                        extension_path: None,
+                        built_in,
+                        message: Some(format!(
+                            "Extension '{title}' is switched off on this device."
+                        )),
+                    };
+                }
+                crate::ext_overlay::WasmEvalOutcome::NotApproved { id, title, path } => {
+                    return crate::protocol::MacrosExpandResult {
+                        ok: false,
+                        expanded: raw.to_owned(),
+                        state: "approval".into(),
+                        extension_id: Some(id),
+                        extension_title: Some(title),
+                        extension_path: Some(path),
+                        built_in: false,
+                        message: Some("Extension code requires approval before running.".into()),
+                    };
+                }
+                crate::ext_overlay::WasmEvalOutcome::Error {
+                    id,
+                    title,
+                    built_in,
+                    message,
+                } => {
+                    return crate::protocol::MacrosExpandResult {
+                        ok: false,
+                        expanded: raw.to_owned(),
+                        state: "error".into(),
+                        extension_id: Some(id),
+                        extension_title: Some(title),
+                        extension_path: None,
+                        built_in,
+                        message: Some(message),
+                    };
+                }
+                crate::ext_overlay::WasmEvalOutcome::NotInstalled => {}
+            }
+        }
+
+        let root = self.open.as_ref().map(|o| o.vault.root_path().to_owned());
+        let index = self.open.as_ref().map(|o| &o.index);
+        crate::extensions_m9b::macros_expand(
+            self.fs.as_ref(),
+            root.as_deref(),
+            index,
+            &self.extension_enabled,
+            params,
+            lang,
+            local.date(),
+            local.time(),
+        )
+    }
+
+    fn templates_insert_with_vars(
+        &mut self,
+        params: &TemplatesInsertParams,
+    ) -> Result<crate::protocol::TemplatesInsertResult, RpcError> {
+        let now = self.clock.now_local();
+        let locked = self.is_locked();
+        let fs = Arc::clone(&self.fs);
+        let clock = Arc::clone(&self.clock);
+        let tz = self.time_zone.clone();
+        let lang = self.settings.language;
+        let enabled = &self.extension_enabled;
+        let ext_runtime = &mut self.ext_runtime;
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let root = open.vault.root_path().to_string();
+        let template_path = paths::normalize(params.template_path.trim());
+        let page_path = params.page_id.as_deref();
+        let page_title = params.title.as_deref();
+        if locked || page_path.is_some_and(is_encrypted_note_path) {
+            return expand_template_for_insert_with_vars(
+                &mut open.vault,
+                &open.index,
+                params,
+                now,
+                None,
+            );
+        }
+        let raw = open
+            .vault
+            .read_text(&template_path)
+            .ok_or_else(|| RpcError::not_found(format!("Template not found: {template_path}")))?;
+        let title = params
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                params.page_id.as_deref().map(|pid| {
+                    open.index
+                        .note(pid)
+                        .map(|n| n.title.clone())
+                        .unwrap_or_else(|| paths::page_title(pid).to_string())
+                })
+            })
+            .unwrap_or_else(|| "Untitled".to_string());
+        let runtime_cell = std::cell::RefCell::new(ext_runtime);
+        let vault_ref = &open.vault;
+        let index_ref = &open.index;
+        let resolver = |ext_id: &str, var_name: &str, args: &str| -> Option<String> {
+            let mut rt = runtime_cell.borrow_mut();
+            match rt.eval_wasm_variable(
+                Arc::clone(&fs),
+                Arc::clone(&clock),
+                tz.clone(),
+                &root,
+                vault_ref,
+                index_ref,
+                enabled,
+                ext_id,
+                var_name,
+                args,
+                page_path,
+                page_title,
+                Some(now),
+                Some(&template_path),
+                lang,
+            ) {
+                crate::ext_overlay::WasmEvalOutcome::Ok { text, .. } => Some(text),
+                _ => None,
+            }
+        };
+        let (expanded, cursor_byte_offset) =
+            crate::obsidian_features::expand_template_text_with_vars(
+                &raw,
+                &title,
+                now,
+                Some(&resolver),
+            );
+        let cursor_offset =
+            cursor_byte_offset.map(|b| expanded[..b.min(expanded.len())].encode_utf16().count());
+        Ok(crate::protocol::TemplatesInsertResult {
+            expanded,
+            cursor_offset,
+        })
+    }
+
+    fn prime_unwritten_today(&mut self, today: jiff::civil::Date) {
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        let path = brulion_notebook::journals::day_note(&mut open.vault, today)
+            .to_open()
+            .to_owned();
+        self.prime_unwritten_path(&path);
+    }
+
+    fn prime_unwritten_path(&mut self, norm: &str) {
+        if self.is_locked() || is_encrypted_note_path(norm) {
+            return;
+        }
+        let (now, locale) = self.now_and_locale();
+        let fs = Arc::clone(&self.fs);
+        let clock = Arc::clone(&self.clock);
+        let tz = self.time_zone.clone();
+        let lang = self.settings.language;
+        let enabled = &self.extension_enabled;
+        let ext_runtime = &mut self.ext_runtime;
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        if open.vault.exists(norm) {
+            return;
+        }
+        let root = open.vault.root_path().to_string();
+        let template_path = paths::normalize(&open.vault.config().journal_template);
+        let raw_template = if template_path.is_empty() {
+            None
+        } else {
+            open.vault.read_text(&template_path)
+        };
+        let Some(raw_template) = raw_template else {
+            return;
+        };
+        let Some(day) = brulion_markdown::journal_date_from_path(
+            norm,
+            &brulion_notebook::dialect_config(open.vault.config()),
+        ) else {
+            return;
+        };
+        let runtime_cell = std::cell::RefCell::new(ext_runtime);
+        let vault_ref = &open.vault;
+        let index_ref = &open.index;
+        let resolver = |ext_id: &str, var_name: &str, args: &str| -> Option<String> {
+            let mut rt = runtime_cell.borrow_mut();
+            match rt.eval_wasm_variable(
+                Arc::clone(&fs),
+                Arc::clone(&clock),
+                tz.clone(),
+                &root,
+                vault_ref,
+                index_ref,
+                enabled,
+                ext_id,
+                var_name,
+                args,
+                Some(norm),
+                Some(paths::page_title(norm)),
+                Some(day.to_datetime(now.datetime.time())),
+                Some(template_path.as_str()),
+                lang,
+            ) {
+                crate::ext_overlay::WasmEvalOutcome::Ok { text, .. } => Some(text),
+                _ => None,
+            }
+        };
+        let resolved_cache =
+            std::cell::RefCell::new(std::collections::HashMap::<String, String>::new());
+        {
+            let _ = brulion_markdown::templates::apply_template(
+                &raw_template,
+                &brulion_markdown::templates::TemplateVars {
+                    now: day.to_datetime(now.datetime.time()),
+                    title: paths::page_title(norm),
+                    locale,
+                    end: None,
+                    variable: Some(&|ext_id: &str, var_name: &str, args: &str| {
+                        let key = format!("{ext_id}\0{var_name}\0{args}");
+                        if let Some(v) = resolved_cache.borrow().get(&key) {
+                            return Some(v.clone());
+                        }
+                        let v = resolver(ext_id, var_name, args)?;
+                        resolved_cache.borrow_mut().insert(key, v.clone());
+                        Some(v)
+                    }),
+                },
+            );
+        }
+        let resolved_cache = resolved_cache.into_inner();
+        let cached_resolver = |ext_id: &str, var_name: &str, args: &str| -> Option<String> {
+            resolved_cache
+                .get(&format!("{ext_id}\0{var_name}\0{args}"))
+                .cloned()
+        };
+        let _ = self.unwritten.start_text_with_vars(
+            &mut open.vault,
+            norm,
+            &now,
+            locale,
+            Some(&cached_resolver),
+        );
+    }
+
     fn templates_create_page(
         &mut self,
         params: &TemplateCreatePageParams,
     ) -> Result<TemplateCreatePageResult, RpcError> {
         let ctx = self.lifecycle_context();
         let default_mode = self.settings.default_note_mode;
+        let locked = self.is_locked();
+        let fs = Arc::clone(&self.fs);
+        let clock = Arc::clone(&self.clock);
+        let tz = self.time_zone.clone();
+        let lang = self.settings.language;
+        let enabled = &self.extension_enabled;
+        let ext_runtime = &mut self.ext_runtime;
         let (result, vault_path) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-            let res = create_page_from_template(&mut open.vault, params, default_mode, &ctx)?;
+            let root = open.vault.root_path().to_string();
+            let template_path = paths::normalize(params.template_path.trim());
+            let page_title = params.title.trim();
+            let res = if locked {
+                create_page_from_template_with_vars(
+                    &mut open.vault,
+                    params,
+                    default_mode,
+                    &ctx,
+                    None,
+                )?
+            } else {
+                let raw_template = open.vault.read_text(&template_path).ok_or_else(|| {
+                    RpcError::not_found(format!("Template not found: {template_path}"))
+                })?;
+                let resolved_cache =
+                    std::cell::RefCell::new(std::collections::HashMap::<String, String>::new());
+                {
+                    let runtime_cell = std::cell::RefCell::new(ext_runtime);
+                    let vault_ref = &open.vault;
+                    let index_ref = &open.index;
+                    let _ = brulion_markdown::templates::apply_template(
+                        &raw_template,
+                        &brulion_markdown::templates::TemplateVars {
+                            now: ctx.now_local,
+                            title: page_title,
+                            locale: lang.to_dates_locale(),
+                            end: None,
+                            variable: Some(&|ext_id: &str, var_name: &str, args: &str| {
+                                let key = format!("{ext_id}\0{var_name}\0{args}");
+                                if let Some(v) = resolved_cache.borrow().get(&key) {
+                                    return Some(v.clone());
+                                }
+                                let mut rt = runtime_cell.borrow_mut();
+                                match rt.eval_wasm_variable(
+                                    Arc::clone(&fs),
+                                    Arc::clone(&clock),
+                                    tz.clone(),
+                                    &root,
+                                    vault_ref,
+                                    index_ref,
+                                    enabled,
+                                    ext_id,
+                                    var_name,
+                                    args,
+                                    None,
+                                    Some(page_title),
+                                    Some(ctx.now_local),
+                                    Some(&template_path),
+                                    lang,
+                                ) {
+                                    crate::ext_overlay::WasmEvalOutcome::Ok { text, .. } => {
+                                        resolved_cache.borrow_mut().insert(key, text.clone());
+                                        Some(text)
+                                    }
+                                    _ => None,
+                                }
+                            }),
+                        },
+                    );
+                }
+                let resolved_cache = resolved_cache.into_inner();
+                let cached_resolver =
+                    |ext_id: &str, var_name: &str, args: &str| -> Option<String> {
+                        resolved_cache
+                            .get(&format!("{ext_id}\0{var_name}\0{args}"))
+                            .cloned()
+                    };
+                create_page_from_template_with_vars(
+                    &mut open.vault,
+                    params,
+                    default_mode,
+                    &ctx,
+                    Some(&cached_resolver),
+                )?
+            };
             open.sync_events();
             (res, open.vault.root_path().to_string())
         };

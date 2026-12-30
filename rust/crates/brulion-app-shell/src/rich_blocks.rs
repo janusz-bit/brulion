@@ -56,8 +56,8 @@ use crate::obsidian_features::evaluate_base_yaml;
 use crate::protocol::{
     AccentName, PageFootnoteDto, PageRichBlocksResult, RichBaseBlock, RichCalcBlock, RichCalcLine,
     RichCellValue, RichChartBlock, RichDataviewBlock, RichDataviewItem, RichDataviewKind,
-    RichDiagramBlock, RichInlineCalc, RichTableBlock, RichTableCell, RichTransclusion,
-    RichTransclusionKind, RichXEmbedBlock, RichXEmbedRun, RichXEmbedSourceKind,
+    RichDiagramBlock, RichExtensionViewBlock, RichInlineCalc, RichTableBlock, RichTableCell,
+    RichTransclusion, RichTransclusionKind, RichXEmbedBlock, RichXEmbedRun, RichXEmbedSourceKind,
     RichYouTubeEmbedBlock, RichYouTubeEmbedSourceKind, UiLanguage,
 };
 use crate::theme::compute_css_variables;
@@ -139,6 +139,7 @@ pub(crate) fn compute_page_rich_blocks(
     let charts = evaluate_charts(&fenced_blocks, content, &env);
     let transclusions = resolve_transclusions(vault, index, page_id, content, &ctx.tz);
     let bases = evaluate_base_blocks(vault, &fenced_blocks, content, &env);
+    let extension_views = evaluate_extension_view_blocks(&fenced_blocks);
     let footnotes = extract_page_footnotes(content);
     let (x_embeds, youtube_embeds) = evaluate_external_embeds(vault, page_id, content, &ctx.tz);
 
@@ -152,6 +153,7 @@ pub(crate) fn compute_page_rich_blocks(
         charts,
         transclusions,
         bases,
+        extension_views,
         footnotes,
         x_embeds,
         youtube_embeds,
@@ -482,6 +484,75 @@ fn evaluate_inline_calcs(
             }
         })
         .collect()
+}
+
+/// Parse a ```` ```view ```` fenced block (`<extension>/<view>` on first non-empty line,
+/// followed by `key: value` params). Preserves UTF-8 / Polish diacritics.
+pub(crate) fn parse_extension_view_block(
+    source: &str,
+) -> (
+    String,
+    String,
+    std::collections::BTreeMap<String, String>,
+    Option<String>,
+) {
+    let mut params = std::collections::BTreeMap::new();
+    let mut lines = source.lines().map(str::trim).filter(|l| !l.is_empty());
+    let Some(header) = lines.next() else {
+        return (
+            String::new(),
+            String::new(),
+            params,
+            Some("Missing extension/view header.".to_string()),
+        );
+    };
+    let Some((raw_ext, raw_view)) = header.split_once('/') else {
+        return (
+            header.to_string(),
+            String::new(),
+            params,
+            Some("Expected <extension>/<view> on the first line.".to_string()),
+        );
+    };
+    let ext_id = raw_ext.trim().to_string();
+    let view_id = raw_view.trim().to_string();
+    if ext_id.is_empty() || view_id.is_empty() {
+        return (
+            ext_id,
+            view_id,
+            params,
+            Some("Expected <extension>/<view> on the first line.".to_string()),
+        );
+    }
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim();
+            if !key.is_empty() {
+                params.insert(key.to_string(), v.trim().to_string());
+            }
+        }
+    }
+    (ext_id, view_id, params, None)
+}
+
+fn evaluate_extension_view_blocks(fenced_blocks: &[FencedBlock]) -> Vec<RichExtensionViewBlock> {
+    let mut out = Vec::new();
+    for block in fenced_blocks {
+        if block.lang != "view" {
+            continue;
+        }
+        let (extension_id, view_id, params, error) = parse_extension_view_block(&block.source);
+        out.push(RichExtensionViewBlock {
+            index: out.len(),
+            start_line: block.start_line,
+            source: block.source.clone(),
+            extension_id,
+            view_id,
+            params,
+            error,
+        });
+    }
+    out
 }
 
 fn evaluate_base_blocks(

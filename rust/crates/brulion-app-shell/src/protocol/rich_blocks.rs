@@ -250,6 +250,22 @@ pub struct RichYouTubeEmbedBlock {
     pub is_shorts: Option<bool>,
 }
 
+/// Parsed ```` ```view ```` fenced block referencing an extension view (`<extension>/<view>`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RichExtensionViewBlock {
+    pub index: usize,
+    pub start_line: usize,
+    pub source: String,
+    pub extension_id: String,
+    pub view_id: String,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub params: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -264,6 +280,8 @@ pub struct PageRichBlocksResult {
     pub transclusions: Vec<RichTransclusion>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bases: Vec<RichBaseBlock>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extension_views: Vec<RichExtensionViewBlock>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub footnotes: Vec<PageFootnoteDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

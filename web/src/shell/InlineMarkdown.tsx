@@ -8,10 +8,11 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react';
-import { BrulionIcon, Button, Menu } from '@/components';
+import { BrulionIcon, Button, Menu, Tooltip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { isSafeExternalUrl, isTauriRuntime, openExternalUrl, type SpellMarkDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { useExtMacroValue } from './extMacroCache';
 import { wikiLinkPagePart } from './fuzzy';
 import { MenuEventShield, useItemContextMenu, type ItemMenuState } from './itemContextMenu';
 import {
@@ -170,27 +171,50 @@ const PDF_EXT_RE = /\.pdf$/i;
 
 const BUILTIN_DIRECTIVE_HEADS = new Set(['embed', 'query', 'renderer', 'cards', 'video']);
 
-function InlineMacroChip({ token }: { token: string }) {
+function InlineMacroChip({ token, pagePath }: { token: string; pagePath?: string }) {
   const { t } = useI18n();
   const userMacros = useAppStore((s) => s.userMacros);
   const extensions = useAppStore((s) => s.extensions);
   const activePage = useAppStore((s) => s.activePage);
+  const activePageId = useAppStore((s) => s.activePageId);
+  const vaultPath = useAppStore((s) => s.vaultPath);
+  const locked = useAppStore((s) => s.lockStatus.locked);
+  const vaultRevision = useAppStore((s) => s.vaultRevision);
+  const extensionsRevision = useAppStore((s) => s.extensionsRevision);
+  const expandMacro = useAppStore((s) => s.expandMacro);
   const openMacroManager = useAppStore((s) => s.openMacroManager);
   const openExtMacroDialog = useAppStore((s) => s.openExtMacroDialog);
 
   const inner = token.slice(2, -2).trim();
+  const isExt = inner.toLowerCase().startsWith('ext:');
+  const body = isExt ? inner.slice(4).trim() : '';
+  const spaceIdx = isExt ? body.search(/\s/) : -1;
+  const spec = isExt ? (spaceIdx >= 0 ? body.slice(0, spaceIdx) : body) : '';
+  const slashIdx = spec.indexOf('/');
+  const extId = slashIdx >= 0 ? spec.slice(0, slashIdx) : spec;
+  const macroName = slashIdx >= 0 ? spec.slice(slashIdx + 1) : 'default';
+  const ext = isExt ? extensions.find((item) => item.id === extId) : undefined;
+  const effectivePagePath = pagePath ?? activePageId ?? '';
+  const revision = vaultRevision * 10_000 + extensionsRevision;
+  const canEvaluate = Boolean(isExt && ext && ext.enabled && ext.trusted && !locked);
+
+  const evaluated = useExtMacroValue({
+    enabled: canEvaluate,
+    token,
+    vaultPath,
+    pagePath: effectivePagePath,
+    revision,
+    evaluate: () =>
+      expandMacro(token, {
+        ...(effectivePagePath ? { pagePath: effectivePagePath } : {}),
+        ...(activePage?.title ? { pageTitle: activePage.title } : {}),
+      }),
+  });
+
   if (!inner) return <>{token}</>;
 
   // Extension macro: {{ext:id/name args...}}
-  if (inner.toLowerCase().startsWith('ext:')) {
-    const body = inner.slice(4).trim();
-    const spaceIdx = body.search(/\s/);
-    const spec = spaceIdx >= 0 ? body.slice(0, spaceIdx) : body;
-    const slashIdx = spec.indexOf('/');
-    const extId = slashIdx >= 0 ? spec.slice(0, slashIdx) : spec;
-    const macroName = slashIdx >= 0 ? spec.slice(slashIdx + 1) : 'default';
-    const ext = extensions.find((item) => item.id === extId);
-
+  if (isExt) {
     if (!ext) {
       return (
         <button
@@ -267,6 +291,75 @@ function InlineMacroChip({ token }: { token: string }) {
       );
     }
 
+    const chipState = evaluated?.state ?? 'loading';
+    if (chipState !== 'resolved') {
+      let reason: 'off' | 'approve' | 'unknown' | 'error';
+      let ariaLabel: string;
+      let tooltipLabel: string;
+      let content: ReactNode;
+      if (chipState === 'off') {
+        reason = 'off';
+        ariaLabel = t('extMacroChipOffAria', { macro: token });
+        tooltipLabel = evaluated?.error || ariaLabel;
+        content = (
+          <>
+            <Power size={12} aria-hidden="true" />
+            <span>{t('extMacroChipOff')}</span>
+          </>
+        );
+      } else if (chipState === 'pending') {
+        reason = 'approve';
+        ariaLabel = t('extMacroChipPendingAria', { macro: token });
+        tooltipLabel = evaluated?.error || ariaLabel;
+        content = (
+          <>
+            <Lock size={12} aria-hidden="true" />
+            <span>{t('extMacroChipPending')}</span>
+          </>
+        );
+      } else if (chipState === 'unknown') {
+        reason = 'unknown';
+        ariaLabel = t('extMacroChipUnknownAria', { macro: token });
+        tooltipLabel = evaluated?.error || ariaLabel;
+        content = token;
+      } else if (chipState === 'error') {
+        reason = 'error';
+        ariaLabel = t('extMacroChipErrorAria', { macro: token });
+        tooltipLabel = evaluated?.error || ariaLabel;
+        content = t('extMacroChipError');
+      } else {
+        reason = 'approve';
+        ariaLabel = t('extMacroChipLoadingAria', { macro: token });
+        tooltipLabel = `${ext.name} · ${macroName}`;
+        content = '…';
+      }
+      return (
+        <Tooltip label={tooltipLabel}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="m9b-macro-chip"
+            data-testid="macro-chip"
+            data-state={chipState}
+            data-macro={spec}
+            aria-label={ariaLabel}
+            onClick={(e) => {
+              e.stopPropagation();
+              openExtMacroDialog({
+                reason,
+                subject: token,
+                extensionId: extId,
+                extensionName: ext.name,
+              });
+            }}
+          >
+            {content}
+          </Button>
+        </Tooltip>
+      );
+    }
+
     return (
       <button
         type="button"
@@ -285,7 +378,7 @@ function InlineMacroChip({ token }: { token: string }) {
           });
         }}
       >
-        {ext.name}: {macroName}
+        {evaluated?.text || '—'}
       </button>
     );
   }

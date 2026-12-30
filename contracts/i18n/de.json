@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "de",
-  "keyCount": 6278,
+  "keyCount": 6284,
   "messages": {
     "a11yCopyCode": "Code kopieren",
     "a11yDiagramZoomIn": "Diagramm vergrößern",
@@ -2201,6 +2201,11 @@
     "extSlotMore": "Mehr…",
     "extSlotSidebarTitle": "Erweiterungen",
     "extUseBuiltinView": "Integrierte Ansicht",
+    "extViewInvalidHeader": "Ungültiger Ansichtsblock: {error}",
+    "extViewLocked": "App entsperren, um diese Ansicht anzuzeigen.",
+    "extViewOff": "„{name}“ ist ausgeschaltet.",
+    "extViewPending": "„{name}“ muss vor dem Ausführen freigegeben werden.",
+    "extViewUnknown": "Keine Erweiterung bietet {name}.",
     "extensionsBuiltIn": "Integriert",
     "extensionsCommandsHeading": "Befehle",
     "extensionsConsoleClearBtn": "Verlauf leeren",
@@ -4151,6 +4156,7 @@
     "richInlineKindQuery": "Abfrage",
     "richInlineKindTable": "Tabelle",
     "richInlineKindTransclusion": "Eingebettete Notiz",
+    "richInlineKindView": "Erweiterungsansicht",
     "richInlineKindXEmbed": "X-Beitrag",
     "richInlineKindYouTubeEmbed": "YouTube-Video",
     "richInlineLoading": "Wird gerendert…",
