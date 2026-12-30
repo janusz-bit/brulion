@@ -76,24 +76,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** the point taken no longer happens, and its line here goes.
   - **Test plan:** for each point a test that fails before, in the suite of its own area.
 
-- [ ] **P1: open-notebook Source text is dropped immediately on "Discard" during a multi-window quit before other windows answer** *(harvested from merged #1304)*
-  - **Scope:** `web/src/shell/sourceSaves.ts:246-247,259-260`, `web/src/views/PageView.tsx:1672-1683`, `web/src/views/JournalDaySource.tsx:299-304`.
-  - **Problem:** When `notebookIsAway === false`, answering **Discard** in `mayQuit()` causes `ask()` in `sourceSaves.ts` to invoke `letGo` (`editor.drop()`, `saves.saved()`) immediately. If another window subsequently answers **Keep editing** and emits `brulion://quit-called-off`, Window A's unsaved Source text was already reverted rather than preserved like `notebookIsAway` Source text and session drafts.
-  - **Acceptance criteria:** Unsaved open-notebook Source text stays intact when the user chooses **Discard** during a multi-window quit and another window calls the quit off (`brulion://quit-called-off`), matching `notebookIsAway` Source text and session drafts.
-  - **Test plan:** Vitest fail-first test simulating multi-window quit where Window A picks **Discard** and `brulion://quit-called-off` arrives afterward, asserting Window A's unsaved Source text is preserved; `npm --prefix web run check`.
-
-- [ ] **P1: `openInSplitPane` lacks `expectedVaultPath` and `latestWins` guards, allowing cross-vault and out-of-order stale split-pane state** *(harvested from merged #1316, `fast-check` `seed: 1112692044`)*
-  - **Scope:** `web/src/store/appStore.ts:12092-12111` (`openInSplitPane`), `web/src/store/appStoreRaces.property.test.ts`.
-  - **Problem:** Verified with `fast-check` (`seed: 1112692044`): (1) cross-vault leak `["zażółć.md"]` — `openInSplitPane` started in `/notes/a` and settled after switching to `/notes/b` → set `splitPageId = 'zażółć.md'` inside `/notes/b`; (2) out-of-order race `["zażółć.md","źródło.md"]` — earlier `openInSplitPane('zażółć.md')` settled last → overwrote `'źródło.md'`. (Note: `navigate` showing decrypted `page.read` when `encryption.status` locks at `appStore.ts:6961-6975` is already tracked in `P3: encrypted notes` below.)
-  - **Acceptance criteria:** `openInSplitPane` guards async state writes with `expectedVaultPath` (active vault check) and a `latestWins` sequence guard, plus lock-epoch (`lockOrder`) consistency matching `navigate`.
-  - **Test plan:** Un-skip / tighten the regression assertions in `web/src/store/appStoreRaces.property.test.ts` (fail-first on `origin/main` with `seed: 1112692044`) and run `npm --prefix web run check`.
-
-- [ ] **P3: encrypted notes — small things left after #1040**
-  - **Scope:** `web/src/shell/{BlockOutliner,BlockItem}.tsx`, `navigate`, `openInSplitPane` and `pushToSidebarStack` in `web/src/store/appStore.ts`, `rust/crates/brulion-app-shell/src/shell.rs`.
-  - **Problem:** (1) Letters typed in the few milliseconds between Enter and an answer that finds the time over are dropped without a word (seen in a test). (2) `spell.suggest` keeps its corrections of single words over a lock, and a Vim command line half typed in an encrypted note stays after it (read in the code). (3) An encrypted note opened in the moment of the lock can be on the screen after it: the answer of `page.read` is shown without a look at the keys (`lockOrder`; read in the code).
-  - **Acceptance criteria:** nothing typed is dropped without a word; nothing made of an encrypted note's text is left after the lock.
-  - **Test plan:** Vitest: Enter, letters, an answer with `locked: true`; the answer of `page.read` after the lock, in the page, the split pane and the side panel; Rust: the two texts after a lock.
-
 ### NixOS / Linux (Tauri v2 / WebKitGTK) UI smoothness
 
 Reported by the owner on 2026-12-29 and reproduced live on NixOS 27.05 (x86_64, Intel i5-13450HX,
@@ -158,8 +140,9 @@ move from Qt, and the built-in modules exist twice.
   - **Acceptance criteria:** a macro shows its value, computed again when what it read changes, and its error or missing approval as `docs/EXTENSIONS.md` says; a view block is the view itself, its controls work; a panel is in the inspector (the drawer on a phone) and left out when empty; a variable is filled where a template is inserted, a page is made from one and a day starts from one; reading mode and the exports show the same. The limits of "Sandbox and limits" hold: 200 macros in a note do not hold up its first frame.
   - **Test plan:** Rust: values, a time limit, an unknown name, Polish arguments, a template with `ąćęłńóśźż`; Vitest for each state of the chip and the block; `tests/desktop`: one note with a macro and a view block, a tick in the block read from the file, a page made from a template.
 
-- [ ] **P3: flashcards — one implementation: the app's screen runs the plugin**
-  - **Scope:** the flashcards part of `rust/crates/brulion-app-shell/src/study.rs` and the seven `flashcards.*` methods, `plugins/fiszki` (11,386 lines), `web/src/views/{FlashcardsView,FlashcardsSettingsModal,FlashcardsOcclusion}.tsx`. After habits, in the same way, and after #1028.
+- [ ] **P3: flashcards — one implementation: the app's screen runs the plugin** *(Wave A `plugins/fiszki` non-interactive `due`/`undo` commands & structured parity fields completed in #1327; Wave B `study.rs` delegation, `flashcards.undo`, `FlashcardsView`, and CLI `trackedFiles` remain)*
+  - **Done (Wave A, #1327):** added `due` (`decks`, `intervalPreviews`/`Minutes`/`Text` in EN/PL/DE, `reviewedToday`, `occlusionImages`, `uncapped`/`allNew`, `trackedFiles`) and strict stateless `undo` commands, extended `grade` (`steps`, `nextIntervalDays`/`Minutes`, `remaining`), `stats` (14d 4-grade `dailyReviews`, `streakDays`, `retention30dPct`, `totalReviews30d`), and `occlusion` (0-based `imageLine` + conflict rejection), rebuilt `fiszki.wasm` + 6 `SOURCE_SHA256` entries (`72/72` `fiszki`, `10/10` `builtin_freshness`, `16/16` `fiszki_wasm` green).
+  - **Scope (Wave B remaining):** the flashcards part of `rust/crates/brulion-app-shell/src/study.rs` and the seven `flashcards.*` methods (plus `flashcards.undo`), `rust/crates/brulion-cli/src/commands/cards.rs`, `web/src/views/{FlashcardsView,FlashcardsSettingsModal,FlashcardsOcclusion}.tsx`. After habits (`#1318`) and Wave A (`#1327`).
   - **Problem:** as with habits: `brulion-cli card …` runs `plugins/fiszki`, the screen runs `study.rs`, each with its own parser of cards, FSRS state and store of Obsidian's Spaced Repetition.
   - **Acceptance criteria:** as with habits; the state written after a grade is byte for byte what the plugin writes, for FSRS and SM-2; the queue, its limits and undo stay; picture occlusion and the fitting of FSRS (`brulion-fsrsfit`) keep working.
   - **Test plan:** the formats and vectors of `rust/crates/brulion-extensions/tests/flashcards.rs` against both, the notes compared; a deck of 5,000 cards for the time of opening and of a grade; `tests/desktop`: a review with each grade and an undo, the note read from the disk.
