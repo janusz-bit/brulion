@@ -430,8 +430,8 @@ Requested and chosen by the owner on 2026-12-27 (`docs/DECISIONS.md`, `docs/NATI
   - **Done (#1104, #1110, #1114, #1117, #1220):** Unpackaged self-contained `Brulion.WinUI.csproj` (`App.xaml`, `App.xaml.cs`, `app.manifest`), unsafe-free `brulion_session_host_effect`, `brulion_vault` Windows `\` root normalization (`#1118`), `scripts/native-windows-pack.ps1` (`.zip`) live in `native-release.yml`, complete Windows UIA metadata (`AutomationId`, localized EN/PL/DE `Name`/`HelpText`/`LabeledBy`, `LiveSetting` banners, `AppLockCoverOverlay`, `Escape` + 5 core accelerators), dirty-buffer quit/navigation guard, full desktop parity operations (`BrulionViewModel`), and `XDocument` XAML UIA audit + standalone/hybrid live `.NET 10` tests (`Brulion.Shell.Tests`).
 
 - [ ] **P2: Release cutover (`v0.58.0+`) — ship native packages alongside Tauri v2, then retire `src-tauri/` once E2E parity completes**
-  - **Done (Phase N4 & #1237):** `.github/workflows/native-release.yml` builds and verifies all four native UI packages (`brulion-native-0.58.0-*`), `tauri-release.yml` bundles them into the unified `v0.58.0` release alongside browser WASM, `brulion-cli`, Web Clipper, and F-Droid/Tauri compatibility assets, and pure offline Nix packaging for the Linux GTK4 native shell landed in `#1237`.
-  - **Remaining:** All native interactive UI & Blood/Rust parity items below, and retiring `src-tauri/` once F-Droid and long-tail desktop/mobile E2E suites cut over.
+  - **Done (Phase N4, #1237, #1243–#1275, #1293):** `.github/workflows/native-release.yml` builds and verifies all four native UI packages (`brulion-native-0.58.0-*`), `tauri-release.yml` bundles them into the unified `v0.58.0` release alongside browser WASM, `brulion-cli`, Web Clipper, and F-Droid/Tauri compatibility assets, pure offline Nix packaging for the Linux GTK4 native shell landed in `#1237`, and all four platform-native shells (Linux GTK4, Windows WinUI 3, Android Jetpack Compose, Apple SwiftUI) reached 100% interactive Wave 1/2/3 & live Rust FFI PTY parity (`#1255`–`#1275`, `#1293`).
+  - **Remaining:** Owner sign-off and retiring `src-tauri/` once F-Droid and long-tail desktop/mobile E2E suites cut over (`docs/MANUAL_CHECKS.md`).
 
 #### Native Blood UI Live QA (`v0.58.0`, `3d943e61a`, 2026-12-28 — Linux GTK4 & Android Compose)
 
@@ -439,27 +439,13 @@ All items from this QA round are merged (`#1184`, `#1186`, `#1194`, `#1204`).
 
 #### Native UI Interactive Parity & Dual-Backend Drift Audit (`e423b721e`, 2026-12-29)
 
-Code audit of all four native platform shells (`blood/native-shells/*`, `mobile/`) and the Blood
-backend (`blood/packages/brulion_shell/`) against the shipped Tauri v2 + React (`web/`) app on
-`2026-12-29`. While the Phase N3–N4 accessibility, packaging, and smoke/E2E gates above landed —
-interactive raw-JSON replacements merged for Windows WinUI 3 (`#1245`), Android Jetpack Compose
-(`#1246`), and Apple SwiftUI (`#1243`), and Blood vs Rust dual-backend safety & parity landed in
-`#1248`, `#1259` (`qr.encode` canonical envelope + `page.create`/`journal.dayPage` encrypted
-read-through parity), and `#1267` (`bases.saveCells` CAS comparison against unquoted YAML display
-values + YAML 1.2 leading-zero scalar parity), and full Linux GTK4 interactive parity landed across
-Wave 1 (`#1257` — Flashcards, Habits, Gym, editable Bases, host-wired PDF), Wave 2 (`#1265` —
-interactive block outliner & inline Markdown), and Wave 3 (`#1275` — interactive Canvas/Graph
-pan/zoom/CRUD, bounded declarative Extension ViewTree, Code mode git-diff & host-wired PTY, and
-Excalidraw-compatible vector DrawingBoard; 7/7 GTK4 Meson E2E + hybrid CI suites green) — remaining
-interactive UI parity on Apple SwiftUI (Wave 2) must land before `src-tauri/` can retire. (The
-intermittent Windows startup crash is tracked separately above; virtualization `#1182`, WebKitGTK
-60 FPS cap `#1196`, outliner/wikilink memoization `#1213`, and batched `spell.checkBatch` / refresh
-coalescing `#1241` are already merged.)
+All items from this audit are merged across all four native platform shells (`#1243`, `#1245`,
+`#1246`, `#1248`, `#1255`, `#1257`, `#1258`, `#1259`, `#1261`, `#1265`, `#1266`, `#1267`, `#1269`,
+`#1273`, `#1275`, and live Rust FFI PTY ops fix `#1293`). (The intermittent Windows startup crash
+is tracked separately above; virtualization `#1182`, WebKitGTK 60 FPS cap `#1196`, outliner/wikilink
+memoization `#1213`, and batched `spell.checkBatch` / refresh coalescing `#1241` are already
+merged.)
 
-- [ ] **P2: Android Compose, Apple SwiftUI & Windows WinUI 3 — reach rich editor, PDF, Excalidraw, Bases, Canvas, Extensions & Code mode parity with Tauri/`web/`** *(Wave 1 completed on all 3 platforms: `#1255`, `#1258`, `#1261`; Wave 2 completed for Windows WinUI 3 `#1266` and Android Compose `#1269`; Apple SwiftUI Wave 2 remains)*
+- [x] **P2: Android Compose, Apple SwiftUI & Windows WinUI 3 — reach rich editor, PDF, Excalidraw, Bases, Canvas, Extensions & Code mode parity with Tauri/`web/`** *(completed across Wave 1 `#1255`/`#1258`/`#1261`, Wave 2 `#1266`/`#1269`/`#1273`, and live Rust FFI PTY ops alignment `#1293`)*
   - **Done (Wave 1, `#1255`, `#1258`, `#1261`):** Windows WinUI 3 (`#1255`), Android Jetpack Compose (`#1258`), and Apple SwiftUI (`#1261`, 35/35 XCTest on `macos-15`) interactive block outliner with inline Markdown, clickable `[[wikilinks]]`/`#tags`, task toggles, indent/outdent/reorder/fold, Outliner/Source mode sync, editable `Bases` table (`bases.saveCells`/`bases.save` conflict guards), and host-wired `Pdf` page rendering (`brulion_session_host_effect`, 8-byte PNG signature validation, honest fail-closed errors, App Lock clear).
-  - **Done (Wave 2, `#1266`, `#1269`):** Windows WinUI 3 (`#1266`, `4738210`) and Android Jetpack Compose (`#1269`, `c284d7f`) interactive `Canvas`/`Graph` pan/zoom/reset/hit-test/activation/CRUD with live `canvas.save` conflict/dirty guards, bounded declarative Extension `ViewTree` renderer (`extensions.sandboxRenderView` + `extensions.runCommand`), Excalidraw-compatible vector `DrawingBoard` tools (`.drawing.json` v1 + Excalidraw v2 round-trip preserving Polish UTF-8 `ąćęłńóśźż`), structured unified git-diff viewer, and host-wired PTY panel (`host_pty_required` fail-closed EN/PL/DE errors, full App Lock scrubbing).
-  - **Scope:** `mobile/shared/src/commonMain/kotlin/io/github/januszbit/brulion/mobile/{BrulionMobileApp,BrulionAuxiliaryViews,BrulionDestinationViews}.kt`, `blood/native-shells/apple-swiftui/Sources/BrulionApp/Views/{CoreWorkspaceViews,PlanningAndKnowledgeViews,CodeAndToolsViews,AuxiliaryViews}.swift`, `blood/native-shells/windows-winui3/{MainWindow.xaml,MainWindow.xaml.cs,BrulionViewModel.cs}`. Depends on the three P1 raw-JSON replacement items above.
-  - **Problem:** Verified in code at `e423b721e`: after Wave 1 across all three platforms (`#1255`, `#1258`, `#1261`) and Wave 2 for Windows WinUI 3 (`#1266`) and Android Jetpack Compose (`#1269`), Apple SwiftUI still lacks Wave 2 (Excalidraw shape/selection/stylus tools, interactive Canvas/Graph manipulation, declarative extension ViewTree rendering, and Code mode PTY/git-diff views) required for 100% parity before retiring `src-tauri/` (`docs/DECISIONS.md`, 2026-12-27).
-  - **Acceptance criteria:** In per-platform incremental waves (Android Compose, Apple SwiftUI, Windows WinUI 3), reach functional parity with `web/` across: (1) block outliner with inline Markdown, clickable `[[wikilinks]]`, and rich blocks; (2) interactive `PDF` page rendering via `brulion_session_host_effect` (honest fail-closed when unavailable); (3) Excalidraw-compatible vector drawing tools, editable `Bases` tables, interactive `Canvas`/`Graph`, declarative extension ViewTree renderer, and Code mode git-diff/PTY panels; preserving Nocny 2 / Papier 2 tokens, EN/PL/DE localization, and platform accessibility.
-  - **Test plan:** Per-platform automated parity suites (`:shared:desktopTest` + `BrulionMainActivityComposeTest` on Android, `BrulionAppParityTests.swift` on `macos-15`, `Brulion.Shell.Tests` on `.NET 10`) exercising each wave's interactive workflows with Polish UTF-8 (`ąćęłńóśźż`) data and disk persistence.
+  - **Done (Wave 2 & PTY FFI alignment, `#1266`, `#1269`, `#1273`, `#1293`):** Windows WinUI 3 (`#1266`), Android Jetpack Compose (`#1269`), and Apple SwiftUI (`#1273`, 7/7 checks + `Apple SwiftUI build & XCTest (macOS arm64)` green) interactive `Canvas`/`Graph` pan/zoom/reset/hit-test/activation/CRUD with live `canvas.save` conflict/dirty guards, bounded declarative Extension `ViewTree` renderer (`extensions.sandboxRenderView` + `extensions.runCommand`), Excalidraw-compatible vector `DrawingBoard` tools (`.drawing.json` v1 + Excalidraw v2 round-trip preserving Polish UTF-8 `ąćęłńóśźż`), structured unified git-diff viewer, and host-wired PTY panel (`host_pty_required` fail-closed EN/PL/DE errors, full App Lock scrubbing, and live `pty_spawn`/`pty_write`/`pty_read`/`pty_resize`/`pty_kill` Rust FFI alignment on WinUI 3 & Compose verified in `#1293`).
