@@ -1667,6 +1667,7 @@ export function PageView({
     const editor = {
       place: sourcePlace,
       note: () => sourceNoteRef.current,
+      text: () => session.draft,
       isLocked: () => isPageLockedRef.current || useAppStore.getState().lockStatus.locked,
       save: () => Promise.allSettled([flushSourceSave()]),
       drop: () => {

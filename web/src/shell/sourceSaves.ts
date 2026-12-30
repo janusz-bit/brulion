@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { normalizeRpcError } from '@/rpc';
+import { subscribeQuitCalledOff } from '@/rpc/nativeBridge/windowQuit';
 import { settleWithin } from './draftFlush';
 import { watchSessionDrafts, type UnsavedDraft } from './sessionDrafts';
 
@@ -24,6 +25,8 @@ export interface SourceEditor {
   place: SourcePlace;
   /** The note as it is called now. */
   note: () => { id: string; title: string };
+  /** What is typed now (used to re-arm a quit prompt if the user edits after Discard). */
+  text?: () => string;
   /** Saves what is typed, if it is not saved. The answer goes to `saved` or `refused`. */
   save: () => Promise<unknown>;
   /** No save is tried by itself behind a lock: the unlock has the text saved. */
@@ -60,6 +63,13 @@ interface OpenSource {
   saves: SourceSaves;
 }
 
+interface QuitDiscard {
+  hasText: boolean;
+  text: string | undefined;
+  code: string | undefined;
+  message: string;
+}
+
 export interface UnsavedSource {
   id: string;
   title: string;
@@ -79,6 +89,11 @@ interface UnsavedSourcesState {
 
 const NOBODY_ASKS = { asked: null, askedDrafts: [], answer: () => {} };
 const open = new Set<OpenSource>();
+/**
+ * Refused sources the user chose "Discard" on during a waiting multi-window quit, kept intact until
+ * the app actually exits or the quit is called off (`keepQuitSourcesAgain`).
+ */
+const quitLetGo = new Map<OpenSource, QuitDiscard>();
 let askedAbout: OpenSource[] = [];
 /** Brings the open question up to what is not saved now. */
 let showQuestion: () => void = () => {};
@@ -88,6 +103,49 @@ export const useUnsavedSources = create<UnsavedSourcesState>(() => ({
   ...NOBODY_ASKS,
   isDayRefused: false,
 }));
+
+function letGoForQuit(source: OpenSource): void {
+  const { refusal } = source.saves;
+  if (!refusal) return;
+  quitLetGo.set(source, {
+    hasText: typeof source.editor.text === 'function',
+    text: source.editor.text?.(),
+    code: refusal.code,
+    message: refusal.message,
+  });
+}
+
+function isLetGoForQuit(source: OpenSource): boolean {
+  const kept = quitLetGo.get(source);
+  if (!kept) return false;
+  const { refusal } = source.saves;
+  if (!refusal) {
+    quitLetGo.delete(source);
+    return false;
+  }
+  const matchesRefusal = kept.code === refusal.code && kept.message === refusal.message;
+  const matchesText = !kept.hasText || kept.text === source.editor.text?.();
+  if (matchesRefusal && matchesText) return true;
+  quitLetGo.delete(source);
+  return false;
+}
+
+/**
+ * The quit is off: deferred Source texts stay intact and ask again on the next quit, and their
+ * dismissed refusal messages come back (unless another question currently displays them).
+ */
+export function keepQuitSourcesAgain(): void {
+  if (quitLetGo.size === 0) return;
+  const deferred = [...quitLetGo.keys()];
+  quitLetGo.clear();
+  for (const source of deferred) {
+    if (open.has(source) && source.saves.refusal !== null && !askedAbout.includes(source)) {
+      source.saves.tellAgain();
+    }
+  }
+}
+
+subscribeQuitCalledOff(keepQuitSourcesAgain);
 
 /** The refusals changed: what the app shows of them follows. */
 function showRefusals(): void {
@@ -121,6 +179,7 @@ export function openSourceSaves(editor: SourceEditor): SourceSaves {
     }, pause);
   };
   const forget = () => {
+    quitLetGo.delete(source);
     if (timer !== null) clearTimeout(timer);
     timer = null;
     pause = SOURCE_RETRY_FIRST_MS;
@@ -151,6 +210,10 @@ export function openSourceSaves(editor: SourceEditor): SourceSaves {
       // unlock sends it again.
       if (code === 'locked' && before) return;
       refusal = { code, message };
+      const kept = quitLetGo.get(source);
+      if (kept && (kept.code !== code || kept.message !== message)) {
+        quitLetGo.delete(source);
+      }
       showRefusals();
       // Once for each reason (the note is unlocked, and now the disk is full), and not while the
       // question says it.
@@ -175,9 +238,11 @@ export function openSourceSaves(editor: SourceEditor): SourceSaves {
 /**
  * Whether the editors `leaves` names may go. `true` at once when none of them has a text that was
  * refused; else each is tried once more (not with `isTried`: the caller just did), and the user is
- * asked about what is still not saved. "Discard" lets go of it and answers `true`. A try that saves
- * it while the question is open answers `true` too, or `false` with `staysWhenSaved` and where the
- * question was about drafts as well.
+ * asked about what is still not saved. "Discard" lets go of it and answers `true` — except with
+ * `staysWhenSaved` (a multi-window quit), where the text stays intact until the quit either ends
+ * the app or is called off (`keepQuitSourcesAgain`), while own-window close and navigation still
+ * ask and discard immediately. A try that saves it while the question is open answers `true` too,
+ * or `false` with `staysWhenSaved` and where the question was about drafts as well.
  *
  * `drafts`: the work in no file yet that is lost too. The one question is about all of it, and
  * letting go of the drafts is the caller's.
@@ -191,7 +256,12 @@ export function leaveSources(
   }: { isTried?: boolean; staysWhenSaved?: boolean; drafts?: () => UnsavedDraft[] } = {},
 ): true | Promise<boolean> {
   const unsaved = () =>
-    [...open].filter(({ editor, saves }) => saves.refusal !== null && leaves(editor));
+    [...open].filter(
+      (source) =>
+        source.saves.refusal !== null &&
+        leaves(source.editor) &&
+        !(staysWhenSaved && isLetGoForQuit(source)),
+    );
   if (unsaved().length === 0 && drafts().length === 0) return true;
   return (async () => {
     if (!isTried) {
@@ -248,8 +318,12 @@ function ask({ sources = [], texts = [], drafts, whenSaved }: Question): Promise
         showQuestion = () => {};
         useUnsavedSources.setState(NOBODY_ASKS);
         const unsaved = sources.filter(({ saves }) => saves.refusal !== null);
-        if (leave) unsaved.forEach(letGo);
-        else unsaved.forEach(({ saves }) => saves.tellAgain());
+        if (leave) {
+          if (whenSaved) unsaved.forEach(letGo);
+          else unsaved.forEach(letGoForQuit);
+        } else {
+          unsaved.forEach(({ saves }) => saves.tellAgain());
+        }
         resolve(leave);
       },
     });
@@ -266,9 +340,10 @@ export function askAboutTexts(
   return ask({ texts, drafts, whenSaved: !staysWhenSaved });
 }
 
-function letGo({ editor, saves }: OpenSource): void {
-  editor.drop();
-  saves.saved();
+function letGo(source: OpenSource): void {
+  quitLetGo.delete(source);
+  source.editor.drop();
+  source.saves.saved();
 }
 
 /** The note was deleted: what was typed into it goes with it. */
