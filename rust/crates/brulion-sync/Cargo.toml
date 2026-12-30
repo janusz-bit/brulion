@@ -26,6 +26,7 @@ regex.workspace = true
 [dev-dependencies]
 flate2.workspace = true
 proptest.workspace = true
+stateright.workspace = true
 brulion-qurl.workspace = true
 unicode-normalization.workspace = true
 
