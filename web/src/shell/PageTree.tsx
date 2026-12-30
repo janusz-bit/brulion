@@ -3,16 +3,22 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Copy,
+  Database,
   Dices,
   ExternalLink,
   FilePlus2,
+  Files,
+  FileType,
   Fingerprint,
   FolderInput,
   FolderOpen,
   FolderPlus,
+  LayoutDashboard,
   Link2,
   LocateFixed,
+  Paperclip,
   PencilLine,
+  PenTool,
   Trash2,
 } from 'lucide-react';
 import {
@@ -21,6 +27,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -34,6 +41,7 @@ import {
   Menu,
   SegmentedControl,
   Spinner,
+  Tooltip,
   type MenuEntry,
   type MenuItemEntry,
   type SegmentedOption,
@@ -77,6 +85,14 @@ import {
   useSlotItems,
 } from './ShellContributionItems';
 import {
+  isFolderDropCycle,
+  isSameDropParent,
+  parseTreeDragPayload,
+  readFileAsBase64,
+  TREE_DRAG_MIME,
+  type TreeDragPayload,
+} from './treeDragDrop';
+import {
   copyRelativePathWithToast,
   openVaultFileWithToast,
   revealVaultPathWithToast,
@@ -113,6 +129,7 @@ export function PageTree() {
   const activePage = useAppStore((s) => s.activePage);
   const agentThreads = useAppStore((s) => s.agentThreads);
   const persistedSidebarWidth = useAppStore((s) => s.settings?.sidebarWidth);
+  const showAllFileTypes = useAppStore((s) => s.settings?.showAllFileTypes ?? false);
   const createPage = useAppStore((s) => s.createPage);
   const openPage = useAppStore((s) => s.openPage);
   const pushToSidebarStack = useAppStore((s) => s.pushToSidebarStack);
@@ -126,6 +143,9 @@ export function PageTree() {
   const setTemplatePickerOpen = useAppStore((s) => s.setTemplatePickerOpen);
   const setFolderModal = useAppStore((s) => s.setFolderModal);
   const deletePage = useAppStore((s) => s.deletePage);
+  const movePage = useAppStore((s) => s.movePage);
+  const moveFolder = useAppStore((s) => s.moveFolder);
+  const deleteFolder = useAppStore((s) => s.deleteFolder);
   const uiLayout = useAppStore((s) => s.uiLayout);
   const isSidebarSectionVisible = (sectionId: string): boolean => {
     const found = uiLayout?.sidebarSections?.find((s) => s.id === sectionId);
@@ -181,6 +201,10 @@ export function PageTree() {
   const [bookmarksSaving, setBookmarksSaving] = useState(false);
   const [menuTarget, setMenuTarget] = useState<TreeMenuTarget | null>(null);
   const [deleteArmed, setDeleteArmed] = useState(false);
+  const [draggingKey, setDraggingKey] = useState<string | null>(null);
+  const [dropTargetFolderId, setDropTargetFolderId] = useState<string | null>(null);
+  const [dropInvalidFolderId, setDropInvalidFolderId] = useState<string | null>(null);
+  const dragItemRef = useRef<TreeDragPayload | null>(null);
   const folderMenuItems = useSlotItems('folderMenu');
   const { run: runContribution } = useContributionRunner();
 
@@ -249,6 +273,192 @@ export function PageTree() {
       pushToast({ id: `tree-del-err-${Date.now()}`, message: String(err), tone: 'danger' });
     }
   };
+
+  const handleDeleteFolder = async (folder: TreeFolder) => {
+    await deleteFolder(folder.id);
+  };
+
+  const handleToggleShowAllFileTypes = () => {
+    const next = !showAllFileTypes;
+    const liveStore = useAppStore.getState();
+    if (liveStore.settings) {
+      useAppStore.setState({
+        settings: { ...liveStore.settings, showAllFileTypes: next },
+      });
+    }
+    if (!client || lockLocked) return;
+    void client
+      .call('settings.set', { patch: { showAllFileTypes: next } })
+      .then((updated) => {
+        useAppStore.setState({ settings: updated });
+        return refreshCoreData();
+      })
+      .catch((err) => {
+        void diagLogEvent(
+          'settings',
+          'warning',
+          `settings.set showAllFileTypes failed: ${normalizeRpcError(err).message}`,
+        );
+      });
+  };
+
+  const clearDragState = useCallback(() => {
+    dragItemRef.current = null;
+    setDraggingKey(null);
+    setDropTargetFolderId(null);
+    setDropInvalidFolderId(null);
+  }, []);
+
+  const handleTreeDragStart = useCallback(
+    (event: ReactDragEvent<HTMLElement>, payload: TreeDragPayload) => {
+      dragItemRef.current = payload;
+      setDraggingKey(payload.kind === 'page' ? `page:${payload.id}` : `folder:${payload.id}`);
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData(TREE_DRAG_MIME, JSON.stringify(payload));
+        event.dataTransfer.setData('text/plain', payload.kind === 'page' ? payload.id : payload.path);
+      }
+    },
+    [],
+  );
+
+  const readActiveDragPayload = useCallback((event: ReactDragEvent<HTMLElement>): TreeDragPayload | null => {
+    if (dragItemRef.current) return dragItemRef.current;
+    const raw = event.dataTransfer?.getData(TREE_DRAG_MIME) ?? '';
+    return parseTreeDragPayload(raw);
+  }, []);
+
+  const hasOsFiles = (event: ReactDragEvent<HTMLElement>): boolean => {
+    const types = event.dataTransfer?.types;
+    if (!types) return false;
+    return Array.from(types).includes('Files');
+  };
+
+  const handleFolderDragOver = useCallback(
+    (event: ReactDragEvent<HTMLElement>, targetFolder: TreeFolder, targetPath: string) => {
+      const payload = readActiveDragPayload(event);
+      const osDrop = !payload && hasOsFiles(event);
+      if (!payload && !osDrop) return;
+      if (targetFolder.systemKind === 'journals') return;
+
+      event.preventDefault();
+      if (payload?.kind === 'folder' && isFolderDropCycle(payload.path, targetPath)) {
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
+        setDropTargetFolderId(null);
+        setDropInvalidFolderId(targetFolder.id);
+        return;
+      }
+      if (payload && isSameDropParent(payload, targetFolder.id, targetPath)) {
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
+        setDropTargetFolderId(null);
+        setDropInvalidFolderId(null);
+        return;
+      }
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = osDrop ? 'copy' : 'move';
+      }
+      setDropInvalidFolderId(null);
+      setDropTargetFolderId(targetFolder.id);
+    },
+    [readActiveDragPayload],
+  );
+
+  const handleFolderDragLeave = useCallback(
+    (event: ReactDragEvent<HTMLElement>, targetFolderId: string) => {
+      const related = event.relatedTarget;
+      if (related instanceof Node && event.currentTarget.contains(related)) return;
+      setDropTargetFolderId((prev) => (prev === targetFolderId ? null : prev));
+      setDropInvalidFolderId((prev) => (prev === targetFolderId ? null : prev));
+    },
+    [],
+  );
+
+  const importDroppedOsFiles = useCallback(
+    async (files: FileList, targetFolderId: string, targetPath: string) => {
+      if (!client) return;
+      if (lockLocked) {
+        pushToast({
+          id: `tree-drop-locked-${Date.now()}`,
+          message: t('treeDropLocked'),
+          tone: 'danger',
+        });
+        return;
+      }
+      let importedCount = 0;
+      for (const file of Array.from(files)) {
+        try {
+          const base64Data = await readFileAsBase64(file);
+          await client.call('page.saveAttachment', {
+            filename: file.name,
+            base64Data,
+            folderId: targetPath || targetFolderId,
+          });
+          importedCount += 1;
+          pushToast({
+            id: `tree-drop-ok-${Date.now()}-${importedCount}`,
+            message: t('treeDropImported', { name: file.name }),
+            tone: 'success',
+          });
+        } catch (err) {
+          pushToast({
+            id: `tree-drop-err-${Date.now()}-${file.name}`,
+            message: `${t('treeDropImportFailed', { name: file.name })} ${normalizeRpcError(err).message}`,
+            tone: 'danger',
+          });
+        }
+      }
+      if (importedCount > 0) {
+        setFolderExpanded((prev) => ({ ...prev, [targetFolderId]: true }));
+        await refreshCoreData();
+      }
+    },
+    [client, lockLocked, pushToast, refreshCoreData, t],
+  );
+
+  const handleFolderDrop = useCallback(
+    (event: ReactDragEvent<HTMLElement>, targetFolder: TreeFolder, targetPath: string) => {
+      const payload = readActiveDragPayload(event);
+      const osFiles = event.dataTransfer?.files;
+      clearDragState();
+      if (targetFolder.systemKind === 'journals') return;
+
+      if (payload) {
+        event.preventDefault();
+        if (payload.kind === 'folder') {
+          if (isFolderDropCycle(payload.path, targetPath)) {
+            pushToast({
+              id: `tree-drop-cycle-${Date.now()}`,
+              message: t('treeDropCycleRefused'),
+              tone: 'danger',
+            });
+            return;
+          }
+          if (isSameDropParent(payload, targetFolder.id, targetPath)) return;
+          setFolderExpanded((prev) => ({ ...prev, [targetFolder.id]: true }));
+          void moveFolder(payload.id, targetPath || targetFolder.id);
+          return;
+        }
+        if (isSameDropParent(payload, targetFolder.id, targetPath)) return;
+        setFolderExpanded((prev) => ({ ...prev, [targetFolder.id]: true }));
+        void movePage(payload.id, targetPath || targetFolder.id).then((moved) => {
+          if (moved) {
+            pushToast({
+              id: `tree-drop-move-${Date.now()}`,
+              message: t('treeDropMoved', { name: payload.title }),
+              tone: 'neutral',
+            });
+          }
+        });
+        return;
+      }
+
+      if (osFiles && osFiles.length > 0) {
+        event.preventDefault();
+        void importDroppedOsFiles(osFiles, targetFolder.id, targetPath);
+      }
+    },
+    [clearDragState, importDroppedOsFiles, moveFolder, movePage, pushToast, readActiveDragPayload, t],
+  );
 
   const desktopOs = isDesktopTauri(platform);
   const ownMenuEntries: MenuItemEntry[] = !menuTarget
@@ -340,6 +550,28 @@ export function PageTree() {
           ...(treeFolderPath(menuTarget.folder)
             ? [
                 {
+                  id: 'rename-folder',
+                  label: t('treeCtxRenameFolder'),
+                  icon: <PencilLine size={15} />,
+                  run: () =>
+                    setFolderModal({
+                      mode: 'rename-folder',
+                      folderId: menuTarget.folder.id,
+                      folderName: menuTarget.folder.name,
+                    }),
+                },
+                {
+                  id: 'move-folder',
+                  label: t('treeCtxMoveFolder'),
+                  icon: <FolderInput size={15} />,
+                  run: () =>
+                    setFolderModal({
+                      mode: 'move-folder',
+                      folderId: menuTarget.folder.id,
+                      folderName: menuTarget.folder.name,
+                    }),
+                },
+                {
                   id: 'copy-path',
                   label: t('acpSecretCopyPathBtn'),
                   icon: <Copy size={15} />,
@@ -356,6 +588,21 @@ export function PageTree() {
                     : t('osOpenNotebookFolder'),
                   icon: <FolderOpen size={15} />,
                   run: () => void revealVaultPathWithToast(treeFolderPath(menuTarget.folder)),
+                },
+              ]
+            : []),
+          ...(treeFolderPath(menuTarget.folder)
+            ? [
+                {
+                  id: 'delete-folder',
+                  label: deleteArmed ? t('treeCtxDeleteFolderConfirm') : t('treeCtxDeleteFolder'),
+                  icon: <Trash2 size={15} />,
+                  danger: true,
+                  keepOpen: !deleteArmed,
+                  run: () => {
+                    if (deleteArmed) void handleDeleteFolder(menuTarget.folder);
+                    else setDeleteArmed(true);
+                  },
                 },
               ]
             : []),
@@ -778,28 +1025,114 @@ export function PageTree() {
     void openPage(pageId);
   };
 
+  const handleTreeFileClick = (event: ReactMouseEvent, page: TreePageRef) => {
+    if (page.fileKind === 'canvas') {
+      void navigate({ destination: 'canvas', canvasId: page.id });
+      return;
+    }
+    if (page.fileKind === 'base') {
+      void navigate({ destination: 'bases', baseId: page.id });
+      return;
+    }
+    if (page.fileKind === 'pdf') {
+      void navigate({ destination: 'pdf', filePath: page.id });
+      return;
+    }
+    if (page.fileKind === 'attachment') {
+      void navigate({ destination: 'attachments', filePath: page.id });
+      return;
+    }
+    handlePageRowClick(event, page.id);
+  };
+
+  const renderTreeFileIcon = (page: TreePageRef) => {
+    if (page.encrypted) {
+      return (
+        <BrulionIcon
+          name="lock"
+          size={14}
+          strokeWidth={1.85}
+          style={{ flexShrink: 0, color: 'var(--brulion-accent)' }}
+          aria-label={t('encTreeEncryptedAria')}
+        />
+      );
+    }
+    switch (page.fileKind) {
+      case 'canvas':
+        return (
+          <LayoutDashboard
+            size={14}
+            strokeWidth={1.85}
+            style={{ flexShrink: 0 }}
+            aria-label={t('treeFileKindCanvas')}
+          />
+        );
+      case 'base':
+        return (
+          <Database
+            size={14}
+            strokeWidth={1.85}
+            style={{ flexShrink: 0 }}
+            aria-label={t('treeFileKindBase')}
+          />
+        );
+      case 'pdf':
+        return (
+          <FileType
+            size={14}
+            strokeWidth={1.85}
+            style={{ flexShrink: 0 }}
+            aria-label={t('treeFileKindPdf')}
+          />
+        );
+      case 'excalidraw':
+        return (
+          <PenTool
+            size={14}
+            strokeWidth={1.85}
+            style={{ flexShrink: 0 }}
+            aria-label={t('treeFileKindExcalidraw')}
+          />
+        );
+      case 'attachment':
+        return (
+          <Paperclip
+            size={14}
+            strokeWidth={1.85}
+            style={{ flexShrink: 0 }}
+            aria-label={t('treeFileKindAttachment')}
+          />
+        );
+      default:
+        return <BrulionIcon name="file-text" size={15} strokeWidth={1.85} style={{ flexShrink: 0 }} />;
+    }
+  };
+
   const renderPageRow = (page: TreePageRef) => {
     const active = activeDestination === 'page' && activePageId === page.id;
+    const isDragging = draggingKey === `page:${page.id}`;
     return (
       <button
         key={page.id}
         type="button"
+        draggable
         data-page-id={page.id}
+        data-file-kind={page.fileKind ?? 'note'}
+        data-dragging={isDragging ? 'true' : undefined}
         className={`shell-tree__row ${active ? 'shell-tree__row--active' : ''}`.trim()}
-        onClick={(event) => handlePageRowClick(event, page.id)}
+        onClick={(event) => handleTreeFileClick(event, page)}
         onContextMenu={(event) => openPageMenu(event, page)}
+        onDragStart={(event) =>
+          handleTreeDragStart(event, {
+            kind: 'page',
+            id: page.id,
+            folderId: page.folderId,
+            title: page.title,
+          })
+        }
+        onDragEnd={clearDragState}
       >
-        {page.encrypted ? (
-          <BrulionIcon
-            name="lock"
-            size={14}
-            strokeWidth={1.85}
-            style={{ flexShrink: 0, color: 'var(--brulion-accent)' }}
-            aria-label={t('encTreeEncryptedAria')}
-          />
-        ) : (
-          <BrulionIcon name="file-text" size={15} strokeWidth={1.85} style={{ flexShrink: 0 }} />
-        )}
+        {renderTreeFileIcon(page)}
         <span className="shell-tree__row-title">{page.title}</span>
         {page.overdueTasks > 0 ? (
           <Badge kind="danger">{page.overdueTasks}</Badge>
@@ -1109,6 +1442,18 @@ export function PageTree() {
                   <option value="name-desc">{t('searchSortNameDesc')}</option>
                   <option value="modified-desc">{t('searchSortModifiedDesc')}</option>
                 </select>
+                <Tooltip label={t('treeShowAllFiles')}>
+                  <Button
+                    variant="icon"
+                    size="sm"
+                    className={`shell-tree__mini-btn ${showAllFileTypes ? 'shell-tree__mini-btn--active' : ''}`.trim()}
+                    data-testid="pagetree-all-files-toggle"
+                    aria-pressed={showAllFileTypes}
+                    aria-label={t('treeShowAllFiles')}
+                    onClick={handleToggleShowAllFileTypes}
+                    icon={<Files size={12} />}
+                  />
+                </Tooltip>
                 <button
                   type="button"
                   className="shell-tree__mini-btn"
@@ -1147,6 +1492,11 @@ export function PageTree() {
                       DESKTOP_EXPANSION_DEFAULTS,
                     ));
                 const hasContent = node.children.length > 0 || node.pages.length > 0;
+                const folderPath = treeFolderPath(node.folder);
+                const canDragFolder = Boolean(folderPath) && node.folder.systemKind !== 'journals';
+                const isDropTarget = dropTargetFolderId === node.id;
+                const isDropInvalid = dropInvalidFolderId === node.id;
+                const isDraggingFolder = draggingKey === `folder:${node.id}`;
                 return (
                   <div
                     key={node.id}
@@ -1156,11 +1506,30 @@ export function PageTree() {
                   >
                     <button
                       type="button"
+                      draggable={canDragFolder}
+                      data-dragging={isDraggingFolder ? 'true' : undefined}
+                      data-drop-target={isDropTarget ? 'true' : undefined}
+                      data-drop-invalid={isDropInvalid ? 'true' : undefined}
                       className="shell-tree__folder-head"
                       aria-expanded={isExpanded}
                       title={node.fullPath}
                       onClick={() => toggleFolder(node.id, isExpanded)}
                       onContextMenu={(event) => openFolderMenu(event, node.folder)}
+                      onDragStart={
+                        canDragFolder
+                          ? (event) =>
+                              handleTreeDragStart(event, {
+                                kind: 'folder',
+                                id: node.id,
+                                path: folderPath,
+                                name: node.leafName,
+                              })
+                          : undefined
+                      }
+                      onDragEnd={canDragFolder ? clearDragState : undefined}
+                      onDragOver={(event) => handleFolderDragOver(event, node.folder, folderPath)}
+                      onDragLeave={(event) => handleFolderDragLeave(event, node.id)}
+                      onDrop={(event) => handleFolderDrop(event, node.folder, folderPath)}
                     >
                       <span className="shell-tree__folder-label">
                         {isExpanded ? (

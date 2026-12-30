@@ -157,8 +157,9 @@ pub fn is_restricted_app_setting(raw_key: &str) -> bool {
         "autoloadsocialembeds",
         "autoloadlinkpreviews",
         "restrictedmode",
-        // Device-local desktop layout preference
+        // Device-local desktop layout preferences
         "sidebarwidth",
+        "showallfiletypes",
     ];
     if EXACT.contains(&norm.as_str()) {
         return true;
@@ -2891,5 +2892,8 @@ mod tests {
         assert!(is_restricted_app_setting("sidebarWidth"));
         assert!(is_restricted_app_setting("sidebar_width"));
         assert!(is_restricted_app_setting("SIDEBAR-WIDTH"));
+        assert!(is_restricted_app_setting("showAllFileTypes"));
+        assert!(is_restricted_app_setting("show_all_file_types"));
+        assert!(is_restricted_app_setting("SHOW-ALL-FILE-TYPES"));
     }
 }

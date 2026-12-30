@@ -7,7 +7,7 @@ pub const EXPECTED_ABI_VERSION: u64 = 1u64
 pub const EXPECTED_CONTRACT_VERSION: u64 = 1u64
 
 /// Expected canonical JSON-RPC method count synchronized with `brulion_shell`.
-pub const EXPECTED_METHOD_COUNT: u64 = 231u64
+pub const EXPECTED_METHOD_COUNT: u64 = 234u64
 
 /// Default recursion/depth cap for `$ref` chain resolution and schema nesting.
 pub const DEFAULT_MAX_REF_DEPTH: u64 = 64u64

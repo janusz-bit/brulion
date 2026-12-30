@@ -1230,12 +1230,13 @@ pub fn relocate(
     out.folder = vault.stat(&from).is_some_and(|s| s.is_dir);
     out.moving = paths::dirname(&from) != paths::dirname(&to);
     // Every note that links to a moved file must be in the index before the plan asks.
-    let plan = match index {
+    let (moves, plan) = match index {
         Some(index) => {
             let moves = file_moves(vault, &from, &to);
-            index.plan_relocation(&moves)
+            let plan = index.plan_relocation(&moves);
+            (moves, plan)
         }
-        None => RelocationPlan::default(),
+        None => (Vec::new(), RelocationPlan::default()),
     };
     if !vault.rename(&from, &to, source) {
         out.problem = problem(PathProblemKind::Failed, "", vault.error_string());
@@ -1244,6 +1245,7 @@ pub fn relocate(
     out.path = to.clone();
     // The planned notes, where they are now (also a moved note itself); one write — one history
     // step — each. A note saved since the plan was made gets the plan applied to its text.
+    let mut already_rewritten: HashSet<String> = HashSet::new();
     for f in plan.files() {
         let Some(content) = vault.read_text(&f.new_path) else {
             continue;
@@ -1264,7 +1266,41 @@ pub fn relocate(
             None => vault.write_text(&f.new_path, &rewritten, source),
         };
         if written {
+            already_rewritten.insert(f.new_path.clone());
             out.rewritten.push(f.new_path.clone());
+        }
+    }
+    // `.base` YAML files are not indexed as markdown notes, so rewrite their `file.path`,
+    // `file.folder`, and `file.inFolder(...)` references directly when a relocation plan exists.
+    if index.is_some() && !moves.is_empty() {
+        let base_paths: Vec<String> = vault
+            .files()
+            .into_iter()
+            .filter(|f| f.path.to_ascii_lowercase().ends_with(".base"))
+            .map(|f| f.path)
+            .collect();
+        for base_path in base_paths {
+            if already_rewritten.contains(&base_path) {
+                continue;
+            }
+            let Some(content) = vault.read_text(&base_path) else {
+                continue;
+            };
+            let rewritten = plan.rewrite(&base_path, &content);
+            if rewritten == content {
+                continue;
+            }
+            if !holds_utf8(vault, &base_path, &content) {
+                out.not_utf8.push(base_path);
+                continue;
+            }
+            let written = match write.as_mut() {
+                Some(write) => write(&base_path, &rewritten),
+                None => vault.write_text(&base_path, &rewritten, source),
+            };
+            if written {
+                out.rewritten.push(base_path);
+            }
         }
     }
     // Settings naming `from` or a path in it follow it.

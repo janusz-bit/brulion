@@ -1560,6 +1560,33 @@ impl AppBackend {
                     self.record_own_write(path, true);
                 }
             }
+            "folder.rename" | "folder.move" => {
+                if let Some(old_path) = value.get("oldPath").and_then(Value::as_str) {
+                    self.record_own_write(old_path, true);
+                }
+                if let Some(new_path) = value.get("path").and_then(Value::as_str) {
+                    self.record_own_write(new_path, true);
+                }
+                if let Some(rewritten) = value.get("rewritten").and_then(Value::as_array) {
+                    for entry in rewritten {
+                        if let Some(p) = entry.as_str() {
+                            self.record_own_write(p, false);
+                        }
+                    }
+                }
+                self.record_own_write(".brulion", true);
+            }
+            "folder.delete" => {
+                if let Some(path) = value.get("path").and_then(Value::as_str).or_else(|| {
+                    params
+                        .and_then(|p| p.get("folderId"))
+                        .and_then(Value::as_str)
+                }) {
+                    self.record_own_write(path, true);
+                }
+                self.record_own_write(".trash", true);
+                self.record_own_write(".brulion", true);
+            }
             "page.delete" => {
                 if let Some(id) = value
                     .get("pageId")

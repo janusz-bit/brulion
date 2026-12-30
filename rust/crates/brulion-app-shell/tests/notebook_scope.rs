@@ -25,7 +25,7 @@ const ABOUT_THE_NOTEBOOK: &[(&str, &[&str])] = &[
     ("theme", &["getCssVariables", "setAppearance", "resetLook"]),
     ("vault", &["close", "status", "getConfig", "setConfig"]),
     ("tree", &["list"]),
-    ("folder", &["create"]),
+    ("folder", &["create", "rename", "move", "delete"]),
     ("journal", &["list", "dayPage", "dayContext", "capture"]),
     ("page", &["read", "write", "append", "unappend", "create", "followLink", "rename", "move", "delete", "backlinks", "outline", "richBlocks", "toggleFavorite", "setProperty", "deleteProperty", "qr", "merge", "extract", "createUnique", "random", "linkMention", "saveAttachment"]),
     ("editor", &["open", "blocks", "command", "blockRefs", "headings", "inputRule", "pasteHtml"]),

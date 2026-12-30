@@ -335,6 +335,7 @@ export function mockAppSettings(overrides: Partial<AppSettingsSnapshot> = {}): A
     darkSurface: 'nocny2',
     interfaceScale: 100,
     sidebarWidth: 248,
+    showAllFileTypes: false,
     density: 'comfortable',
     uiFont: '',
     readingFont: '',

@@ -24,7 +24,7 @@ use crate::editor::PageEditorSession;
 use crate::lifecycle::VaultStatsCache;
 use crate::protocol::{
     BacklinkItem, NoteMode, PageBacklinksResult, PageDetail, PageProperty, PageSetPropertyParams,
-    RpcError, SystemFolderKind, TreeFolder, TreeListResult, TreePageRef, UiLanguage,
+    RpcError, SystemFolderKind, TreeFileKind, TreeFolder, TreeListResult, TreePageRef, UiLanguage,
 };
 use crate::security::note_display_title;
 
@@ -204,12 +204,38 @@ pub fn format_updated_at(
     }
 }
 
-/// Build the full sidebar tree (`tree.list`) from `Vault` + `VaultIndex`.
-pub fn build_tree(
+/// Classify a vault-relative file path for the sidebar tree (`None` for ordinary `.md` / `.mdenc` notes).
+pub fn classify_tree_file_kind(path: &str) -> Option<TreeFileKind> {
+    let lower = path.to_ascii_lowercase();
+    if lower.ends_with(".excalidraw.md") {
+        Some(TreeFileKind::Excalidraw)
+    } else if lower.ends_with(".canvas") {
+        Some(TreeFileKind::Canvas)
+    } else if lower.ends_with(".base") {
+        Some(TreeFileKind::Base)
+    } else if lower.ends_with(".pdf") {
+        Some(TreeFileKind::Pdf)
+    } else if paths::is_markdown(path) || is_encrypted_note_path(path) {
+        None
+    } else {
+        Some(TreeFileKind::Attachment)
+    }
+}
+
+fn is_hidden_vault_path(path: &str) -> bool {
+    paths::is_ignored(path) || path.split('/').any(|seg| seg.starts_with('.'))
+}
+
+/// Build the full sidebar tree (`tree.list`) from `Vault` + `VaultIndex`. When
+/// `show_all_file_types` is `true`, non-hidden `.canvas`, `.base`, `.pdf`, `.excalidraw.md`, and
+/// attachment files are included inside their real folders (still strictly skipping `.brulion/`,
+/// `.git/`, `.trash/`, and dot-prefixed hidden entries).
+pub fn build_tree_with_options(
     vault: &Vault,
     index: &VaultIndex,
     favorites: &HashSet<String>,
     ctx: &ViewContext,
+    show_all_file_types: bool,
 ) -> TreeListResult {
     let today = ctx.today;
     let tz = &ctx.tz;
@@ -244,8 +270,16 @@ pub fn build_tree(
     }
 
     let mut note_files = vault.markdown_files();
+    let mut seen_paths: HashSet<String> = note_files.iter().map(|s| s.path.clone()).collect();
     for stat in vault.files() {
-        if is_encrypted_note_path(&stat.path) {
+        if is_encrypted_note_path(&stat.path) && seen_paths.insert(stat.path.clone()) {
+            note_files.push(stat);
+            continue;
+        }
+        if show_all_file_types
+            && !is_hidden_vault_path(&stat.path)
+            && seen_paths.insert(stat.path.clone())
+        {
             note_files.push(stat);
         }
     }
@@ -255,11 +289,16 @@ pub fn build_tree(
 
     for stat in &note_files {
         let is_encrypted = is_encrypted_note_path(&stat.path);
+        let is_md = paths::is_markdown(&stat.path);
+        let file_kind = classify_tree_file_kind(&stat.path);
         let (folder_id, folder_name, system_kind) =
             folder_meta_for_path(&stat.path, config, language);
-        let is_journal = !is_encrypted && journal_date_from_path(&stat.path, &dialect).is_some();
+        let is_journal =
+            is_md && !is_encrypted && journal_date_from_path(&stat.path, &dialect).is_some();
         let title = if is_encrypted {
             note_display_title(&stat.path)
+        } else if !is_md {
+            paths::basename(&stat.path).to_string()
         } else {
             index
                 .note(&stat.path)
@@ -274,12 +313,12 @@ pub fn build_tree(
             folder_id: folder_id.clone(),
             folder_name: folder_name.clone(),
             favorite: is_fav.then_some(true),
-            open_tasks: if is_encrypted {
+            open_tasks: if is_encrypted || !is_md {
                 0
             } else {
                 open_by_page.get(&stat.path).copied().unwrap_or(0)
             },
-            overdue_tasks: if is_encrypted {
+            overdue_tasks: if is_encrypted || !is_md {
                 0
             } else {
                 overdue_by_page.get(&stat.path).copied().unwrap_or(0)
@@ -287,11 +326,14 @@ pub fn build_tree(
             updated_at: format_updated_at(stat.mtime, today, tz, language),
             is_journal: is_journal.then_some(true),
             encrypted: is_encrypted.then_some(true),
+            file_kind,
         };
         if is_fav {
             favorite_refs.push(page_ref.clone());
         }
-        all_refs_with_mtime.push((stat.mtime, page_ref.clone()));
+        if is_md || is_encrypted {
+            all_refs_with_mtime.push((stat.mtime, page_ref.clone()));
+        }
         grouped
             .entry(folder_id)
             .or_insert_with(|| FolderGroup {
@@ -304,14 +346,16 @@ pub fn build_tree(
     }
 
     // Include empty user folders explicitly created in the vault, skipping hidden dot-folders,
-    // ignored system directories (.brulion/.git/.trash/...), and the attachments directory.
+    // ignored system directories (.brulion/.git/.trash/...), and (when hiding attachments) the
+    // attachments directory.
     let attachments = paths::normalize(&config.attachments_folder);
     for dir_stat in vault.folders() {
         let dir = paths::normalize(&dir_stat.path);
         if dir.is_empty()
-            || paths::is_ignored(&dir)
-            || dir.split('/').any(|seg| seg.starts_with('.'))
-            || (!attachments.is_empty() && same_folder_or_child(&dir, &attachments))
+            || is_hidden_vault_path(&dir)
+            || (!show_all_file_types
+                && !attachments.is_empty()
+                && same_folder_or_child(&dir, &attachments))
         {
             continue;
         }

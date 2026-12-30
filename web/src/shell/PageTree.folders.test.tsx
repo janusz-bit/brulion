@@ -246,7 +246,10 @@ describe('Page tree folders: context menu, New folder and Move page (M10)', () =
     expect(within(menu).getAllByRole('menuitem').map((el) => el.textContent)).toEqual([
       'New page in folder',
       'New subfolder…',
+      'Rename folder',
+      'Move folder',
       'Copy path',
+      'Delete folder',
     ]);
 
     fireEvent.click(within(menu).getByTestId('pagetree-ctx-new-subfolder'));

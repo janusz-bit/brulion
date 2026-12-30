@@ -1031,6 +1031,13 @@
             "null"
           ]
         },
+        "showAllFileTypes": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "sidebarWidth": {
           "default": null,
           "format": "int32",
@@ -4483,6 +4490,47 @@
       ],
       "type": "object"
     },
+    "FolderDeleteParams": {
+      "properties": {
+        "folderId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "folderId"
+      ],
+      "type": "object"
+    },
+    "FolderMoveParams": {
+      "properties": {
+        "folderId": {
+          "type": "string"
+        },
+        "targetFolderId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "folderId",
+        "targetFolderId"
+      ],
+      "type": "object"
+    },
+    "FolderRenameParams": {
+      "properties": {
+        "folderId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "folderId",
+        "name"
+      ],
+      "type": "object"
+    },
     "FormatConvertParams": {
       "properties": {
         "dryRun": {
@@ -6113,6 +6161,13 @@
         },
         "filename": {
           "type": "string"
+        },
+        "folderId": {
+          "description": "Optional target vault folder (`\"\"` / `\"folder-pages\"` for root) for importing dropped files\ndirectly into a folder instead of the default `attachments_folder`.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "forPageId": {
           "description": "The page the caller adds the link to itself (`page.append`): when it can take none, the\nanswer is its refusal and nothing is saved.",
@@ -8323,7 +8378,7 @@
       "type": "object"
     }
   },
-  "methodCount": 231,
+  "methodCount": 234,
   "methods": {
     "agents.delete": {
       "params": {
@@ -8955,6 +9010,30 @@
       },
       "result": {
         "$ref": "#/$defs/FolderCreateResult"
+      }
+    },
+    "folder.delete": {
+      "params": {
+        "$ref": "#/$defs/FolderDeleteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/FolderDeleteResult"
+      }
+    },
+    "folder.move": {
+      "params": {
+        "$ref": "#/$defs/FolderMoveParams"
+      },
+      "result": {
+        "$ref": "#/$defs/FolderRelocateResult"
+      }
+    },
+    "folder.rename": {
+      "params": {
+        "$ref": "#/$defs/FolderRenameParams"
+      },
+      "result": {
+        "$ref": "#/$defs/FolderRelocateResult"
       }
     },
     "format.convert": {
@@ -10949,6 +11028,11 @@
           "default": "bge-small-en-v1.5-q4",
           "type": "string"
         },
+        "showAllFileTypes": {
+          "default": false,
+          "description": "Device-local toggle to show all non-hidden vault file types (`.canvas`, `.base`, `.pdf`,\n`.excalidraw.md`, and attachments) inside their real folders in `tree.list` / `PageTree`.",
+          "type": "boolean"
+        },
         "sidebarWidth": {
           "default": 248,
           "description": "Device-local width of the desktop page-tree sidebar in pixels (`200..=420`, default `248`).",
@@ -11026,6 +11110,7 @@
         "darkSurface",
         "interfaceScale",
         "sidebarWidth",
+        "showAllFileTypes",
         "density",
         "uiFont",
         "readingFont",
@@ -16284,6 +16369,61 @@
         "folderId",
         "folderName",
         "path"
+      ],
+      "type": "object"
+    },
+    "FolderDeleteResult": {
+      "properties": {
+        "deleted": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "trashPath": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "deleted",
+        "path",
+        "trashPath"
+      ],
+      "type": "object"
+    },
+    "FolderRelocateResult": {
+      "properties": {
+        "folderId": {
+          "type": "string"
+        },
+        "folderName": {
+          "type": "string"
+        },
+        "notUtf8": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "oldPath": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "rewritten": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "oldPath",
+        "path",
+        "folderId",
+        "folderName",
+        "rewritten"
       ],
       "type": "object"
     },
@@ -23293,6 +23433,17 @@
       ],
       "type": "object"
     },
+    "TreeFileKind": {
+      "description": "Kind of file shown in the sidebar file tree (`tree.list`).",
+      "enum": [
+        "canvas",
+        "base",
+        "pdf",
+        "excalidraw",
+        "attachment"
+      ],
+      "type": "string"
+    },
     "TreeFolder": {
       "properties": {
         "id": {
@@ -23390,6 +23541,17 @@
             "boolean",
             "null"
           ]
+        },
+        "fileKind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TreeFileKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present for non-note file types shown when `showAllFileTypes` is enabled."
         },
         "folderId": {
           "type": "string"

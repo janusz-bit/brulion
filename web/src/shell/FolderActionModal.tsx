@@ -1,4 +1,4 @@
-import { FolderInput, FolderPlus, X } from 'lucide-react';
+import { FolderInput, FolderPlus, PencilLine, X } from 'lucide-react';
 import {
   useEffect,
   useMemo,
@@ -48,6 +48,8 @@ export function FolderActionModal() {
   const tree = useAppStore((s) => s.tree);
   const activePage = useAppStore((s) => s.activePage);
   const createFolder = useAppStore((s) => s.createFolder);
+  const renameFolder = useAppStore((s) => s.renameFolder);
+  const moveFolder = useAppStore((s) => s.moveFolder);
   const movePage = useAppStore((s) => s.movePage);
 
   const [name, setName] = useState('');
@@ -60,14 +62,22 @@ export function FolderActionModal() {
 
   const mode = folderModal?.mode ?? null;
   const movePageId = folderModal?.mode === 'move-page' ? folderModal.pageId : null;
+  const activeFolderId =
+    folderModal?.mode === 'rename-folder' || folderModal?.mode === 'move-folder'
+      ? folderModal.folderId
+      : null;
+  const activeFolderName =
+    folderModal?.mode === 'rename-folder' || folderModal?.mode === 'move-folder'
+      ? folderModal.folderName
+      : '';
   const initialParentId =
     folderModal?.mode === 'create-folder' ? folderModal.parentFolderId : undefined;
 
   const isRootFolderId = (id: string | null | undefined): boolean =>
     !id || id === ROOT_FOLDER_ID || id === 'pages' || id === 'root';
 
-  // Top level first, then every folder a page can live in (journals and templates are managed
-  // by their own features).
+  // Top level first, then every folder a page or folder can live in (journals and templates are
+  // managed by their own features).
   const folderChoices = useMemo<FolderChoice[]>(() => {
     const folders = (tree?.folders ?? []).filter(
       (f) => f.systemKind !== 'journals' && f.systemKind !== 'templates',
@@ -77,6 +87,30 @@ export function FolderActionModal() {
       .map((f) => ({ id: f.id, label: f.name }));
     return [{ id: ROOT_FOLDER_ID, label: t('folderModalRoot') }, ...choices];
   }, [tree, t]);
+
+  const movingFolderCurrentParent = useMemo(() => {
+    if (mode !== 'move-folder' || !activeFolderId) return null;
+    const norm = activeFolderName || activeFolderId;
+    const slashIdx = norm.lastIndexOf('/');
+    return slashIdx > 0 ? norm.slice(0, slashIdx) : ROOT_FOLDER_ID;
+  }, [mode, activeFolderId, activeFolderName]);
+
+  const moveFolderChoices = useMemo<FolderChoice[]>(() => {
+    if (mode !== 'move-folder' || !activeFolderId) return folderChoices;
+    const sourceNorm = (activeFolderName || activeFolderId).replace(/\\/g, '/').toLowerCase();
+    const idNorm = activeFolderId.replace(/\\/g, '/').toLowerCase();
+    return folderChoices.filter((choice) => {
+      if (choice.id === ROOT_FOLDER_ID) return true;
+      const cId = choice.id.replace(/\\/g, '/').toLowerCase();
+      const cLabel = choice.label.replace(/\\/g, '/').toLowerCase();
+      return (
+        cId !== idNorm &&
+        !cId.startsWith(`${idNorm}/`) &&
+        cLabel !== sourceNorm &&
+        !cLabel.startsWith(`${sourceNorm}/`)
+      );
+    });
+  }, [mode, activeFolderId, activeFolderName, folderChoices]);
 
   const movingPage = useMemo(() => {
     if (!movePageId) return null;
@@ -97,18 +131,27 @@ export function FolderActionModal() {
     }
     return null;
   }, [movePageId, tree, activePage]);
-  const currentFolderId = movingPage?.folderId ?? null;
+  const currentFolderId =
+    mode === 'move-folder' ? movingFolderCurrentParent : (movingPage?.folderId ?? null);
 
   useEffect(() => {
     if (!mode) return;
-    setName('');
+    if (mode === 'rename-folder') {
+      const slashIdx = activeFolderName.lastIndexOf('/');
+      setName(slashIdx >= 0 ? activeFolderName.slice(slashIdx + 1) : activeFolderName);
+    } else {
+      setName('');
+    }
     setError(null);
     setBusy(false);
     setTargetId(null);
     setParentId(initialParentId ?? ROOT_FOLDER_ID);
     const rafId = requestAnimationFrame(() => {
-      if (mode === 'create-folder') {
+      if (mode === 'create-folder' || mode === 'rename-folder') {
         nameInputRef.current?.focus();
+        if (mode === 'rename-folder') {
+          nameInputRef.current?.select();
+        }
       } else {
         listRef.current
           ?.querySelector<HTMLElement>('[role="option"]:not([aria-disabled="true"])')
@@ -116,7 +159,7 @@ export function FolderActionModal() {
       }
     });
     return () => cancelAnimationFrame(rafId);
-  }, [mode, movePageId, initialParentId]);
+  }, [mode, movePageId, activeFolderId, activeFolderName, initialParentId]);
 
   // A parent passed by the caller that the list does not know (e.g. a system folder) still shows.
   const parentChoices = useMemo<FolderChoice[]>(() => {
@@ -164,6 +207,33 @@ export function FolderActionModal() {
     }
   };
 
+  const submitRename = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || !activeFolderId) return;
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setError(t('folderModalNameRequired'));
+      nameInputRef.current?.focus();
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const renamed = await renameFolder(activeFolderId, trimmed);
+      if (renamed) {
+        setFolderModal(null);
+      } else {
+        setError(lastDangerToastMessage() ?? t('folderModalRenameFailed'));
+        nameInputRef.current?.focus();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('folderModalRenameFailed'));
+      nameInputRef.current?.focus();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const creatingNew = targetId === NEW_FOLDER_CHOICE;
   const canMove =
     targetId !== null &&
@@ -171,7 +241,9 @@ export function FolderActionModal() {
     (!creatingNew || name.trim().length > 0);
 
   const runMove = async (chosenId: string | null) => {
-    if (busy || !movePageId || !chosenId) return;
+    const isMovingFolder = mode === 'move-folder';
+    const subjectId = isMovingFolder ? activeFolderId : movePageId;
+    if (busy || !subjectId || !chosenId) return;
     const makeNew = chosenId === NEW_FOLDER_CHOICE;
     if (makeNew && !name.trim()) {
       setError(t('folderModalNameRequired'));
@@ -192,14 +264,25 @@ export function FolderActionModal() {
         }
         destination = created.folderId;
       }
-      const moved = await movePage(movePageId, destination);
+      const moved = isMovingFolder
+        ? await moveFolder(subjectId, destination)
+        : await movePage(subjectId, destination);
       if (moved) {
         setFolderModal(null);
       } else {
-        setError(lastDangerToastMessage() ?? t('moveModalFailed'));
+        setError(
+          lastDangerToastMessage() ??
+            (isMovingFolder ? t('folderModalMoveFailed') : t('moveModalFailed')),
+        );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('moveModalFailed'));
+      setError(
+        err instanceof Error
+          ? err.message
+          : isMovingFolder
+            ? t('folderModalMoveFailed')
+            : t('moveModalFailed'),
+      );
     } finally {
       setBusy(false);
     }
@@ -324,28 +407,112 @@ export function FolderActionModal() {
     );
   }
 
-  const pageTitle = movingPage?.title ?? folderModal.pageId;
+  if (folderModal.mode === 'rename-folder') {
+    return (
+      <Modal open onClose={close} ariaLabel={t('folderModalRenameTitle')} className="b-modal--folder">
+        <form
+          className="folder-modal"
+          data-testid="folder-rename-modal"
+          onSubmit={(event) => void submitRename(event)}
+          noValidate
+        >
+          <header className="modal-header">
+            <div className="modal-header__title-group">
+              <PencilLine size={18} className="modal-header__icon" aria-hidden="true" />
+              <h2 className="modal-header__title">{t('folderModalRenameTitle')}</h2>
+            </div>
+            <Button variant="icon" aria-label={t('close')} icon={<X size={16} />} onClick={close} />
+          </header>
+
+          <div className="folder-modal__body">
+            <label className="folder-modal__field">
+              <span className="folder-modal__label">{t('folderModalNameLabel')}</span>
+              <input
+                ref={nameInputRef}
+                type="text"
+                className="folder-modal__input"
+                data-testid="folder-rename-input"
+                placeholder={t('folderModalNamePlaceholder')}
+                value={name}
+                autoComplete="off"
+                spellCheck={false}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? 'folder-modal-error' : undefined}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (error) setError(null);
+                }}
+              />
+            </label>
+
+            {error ? (
+              <div
+                id="folder-modal-error"
+                className="folder-modal__error"
+                role="alert"
+                data-testid="folder-modal-error"
+              >
+                {error}
+              </div>
+            ) : null}
+          </div>
+
+          <footer className="folder-modal__footer">
+            <Button type="button" variant="ghost" onClick={close} data-testid="folder-modal-cancel">
+              {t('cancel')}
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              loading={busy}
+              data-testid="folder-modal-submit"
+            >
+              {t('folderModalRenameBtn')}
+            </Button>
+          </footer>
+        </form>
+      </Modal>
+    );
+  }
+
+  const isMovingFolder = folderModal.mode === 'move-folder';
+  const subjectTitle = isMovingFolder
+    ? folderModal.folderName || folderModal.folderId
+    : (movingPage?.title ?? folderModal.pageId);
+  const visibleMoveChoices = isMovingFolder ? moveFolderChoices : folderChoices;
 
   return (
-    <Modal open onClose={close} ariaLabel={t('moveModalTitle')} className="b-modal--folder">
+    <Modal
+      open
+      onClose={close}
+      ariaLabel={isMovingFolder ? t('folderModalMoveTitle') : t('moveModalTitle')}
+      className="b-modal--folder"
+    >
       <form
         className="folder-modal"
-        data-testid="page-move-modal"
+        data-testid={isMovingFolder ? 'folder-move-modal' : 'page-move-modal'}
         onSubmit={submitMove}
         noValidate
       >
         <header className="modal-header">
           <div className="modal-header__title-group">
             <FolderInput size={18} className="modal-header__icon" aria-hidden="true" />
-            <h2 className="modal-header__title">{t('moveModalTitle')}</h2>
+            <h2 className="modal-header__title">
+              {isMovingFolder ? t('folderModalMoveTitle') : t('moveModalTitle')}
+            </h2>
           </div>
           <Button variant="icon" aria-label={t('close')} icon={<X size={16} />} onClick={close} />
         </header>
 
         <div className="folder-modal__body">
           <div className="folder-modal__page" data-testid="page-move-subject">
-            <BrulionIcon name="file-text" size={15} strokeWidth={1.85} style={{ flexShrink: 0 }} />
-            <span className="folder-modal__page-title">{pageTitle}</span>
+            <BrulionIcon
+              name={isMovingFolder ? 'folder' : 'file-text'}
+              size={15}
+              strokeWidth={1.85}
+              style={{ flexShrink: 0 }}
+            />
+            <span className="folder-modal__page-title">{subjectTitle}</span>
           </div>
 
           <div className="folder-modal__label" id="page-move-list-label">
@@ -360,7 +527,7 @@ export function FolderActionModal() {
             data-testid="page-move-folder-list"
             onKeyDown={moveListKeyDown}
           >
-            {folderChoices.map((choice) => {
+            {visibleMoveChoices.map((choice) => {
               const isCurrent = choice.id === currentFolderId;
               const selected = targetId === choice.id;
               return (

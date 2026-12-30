@@ -561,6 +561,10 @@ pub struct PageSaveAttachmentParams {
     /// answer is its refusal and nothing is saved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub for_page_id: Option<String>,
+    /// Optional target vault folder (`""` / `"folder-pages"` for root) for importing dropped files
+    /// directly into a folder instead of the default `attachments_folder`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -85,6 +85,9 @@ rpc_methods! {
     "vault.status" => VaultStatus(NoParams) -> VaultStatus;
     "tree.list" => TreeList(NoParams) -> TreeListResult;
     "folder.create" => FolderCreate(FolderCreateParams) -> FolderCreateResult;
+    "folder.rename" => FolderRename(FolderRenameParams) -> FolderRelocateResult;
+    "folder.move" => FolderMove(FolderMoveParams) -> FolderRelocateResult;
+    "folder.delete" => FolderDelete(FolderDeleteParams) -> FolderDeleteResult;
     "journal.list" => JournalList(JournalListParams) -> JournalListResult;
     "journal.dayPage" => JournalDayPage(JournalDayPageParams) -> JournalDayPageResult;
     "page.read" => PageRead(PageIdParams) -> PageDetail;

@@ -122,6 +122,31 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(res.path).toBe('Projekty ąćęłńóśźż');
     },
   },
+  'folder.rename': {
+    params: { folderId: 'folder-projects', name: 'Żółw' },
+    validate: (res) => {
+      expect(res.oldPath).toBe('Projekty');
+      expect(res.path).toBe('Żółw');
+      expect(res.folderId).toBe('Żółw');
+      expect(Array.isArray(res.rewritten)).toBe(true);
+    },
+  },
+  'folder.move': {
+    params: { folderId: 'folder-projects', targetFolderId: 'folder-pages' },
+    validate: (res) => {
+      expect(res.oldPath).toBe('Projekty');
+      expect(res.path).toBe('Projekty');
+      expect(Array.isArray(res.rewritten)).toBe(true);
+    },
+  },
+  'folder.delete': {
+    params: { folderId: 'folder-projects' },
+    validate: (res) => {
+      expect(res.deleted).toBe(true);
+      expect(res.path).toBe('Projekty');
+      expect(res.trashPath.startsWith('.trash/')).toBe(true);
+    },
+  },
   'journal.list': {
     params: { limit: 10 },
     validate: (res) => {
@@ -1761,17 +1786,17 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   webViewer: 'web-viewer-view',
 };
 
-describe('RPC protocol parity (231/231) & DestinationKind render contract', () => {
+describe('RPC protocol parity (234/234) & DestinationKind render contract', () => {
   // `RpcMethods` and `RPC_METHOD_NAMES` are generated from Rust's typed method table
   // (protocol.generated.ts), and the matrix's mapped type makes tsc demand an entry per method.
   it('covers every RPC method of the generated table', () => {
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(RPC_METHOD_NAMES).toHaveLength(231);
+    expect(RPC_METHOD_NAMES).toHaveLength(234);
     expect(matrixMethods).toEqual([...RPC_METHOD_NAMES].sort());
   });
 
-  it('handles every single one of the 231 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 234 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {

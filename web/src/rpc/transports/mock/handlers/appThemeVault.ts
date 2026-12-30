@@ -25,6 +25,9 @@ type AppThemeVaultMethod =
   | 'vault.setConfig'
   | 'tree.list'
   | 'folder.create'
+  | 'folder.rename'
+  | 'folder.move'
+  | 'folder.delete'
   | 'layout.get'
   | 'layout.set'
   | 'layout.reset'
@@ -578,6 +581,139 @@ export function createAppThemeVaultHandlers(ctx: MockContext): Pick<MockHandlerM
     }
     ctx.emit({ type: 'vault.changed', vaultPath: ctx.vaultPath, reason: 'pages' });
     return { folderId, folderName, path: fullPath };
+    },
+
+    'folder.rename': (params) => {
+    const p = params as RpcParams<'folder.rename'>;
+    const rawName = p.name.trim();
+    if (!rawName) throw new Error('Folder name cannot be empty');
+    if (rawName.includes('/') || rawName.includes('\\')) {
+      throw new Error('Folder name cannot contain path separators');
+    }
+    if (rawName === '.' || rawName === '..' || rawName.startsWith('.')) {
+      throw new Error('Folder name cannot start with a dot');
+    }
+    const source = ctx.resolveMockFolder(p.folderId);
+    const oldPath = source.path.trim();
+    if (!oldPath || /^\.(brulion|git|trash)(\/|$)/i.test(oldPath)) {
+      throw new Error(`Cannot modify protected directory '${oldPath}'`);
+    }
+    const parent = oldPath.includes('/') ? oldPath.slice(0, oldPath.lastIndexOf('/')) : '';
+    const nextPath = parent ? `${parent}/${rawName}` : rawName;
+    const idx = ctx.customFolders.findIndex((f) => f.id === source.id || f.path === oldPath);
+    if (idx >= 0) {
+      ctx.customFolders[idx] = { id: nextPath, name: nextPath, path: nextPath };
+    } else {
+      ctx.customFolders.push({ id: nextPath, name: nextPath, path: nextPath });
+    }
+    for (const page of ctx.pages.values()) {
+      if (page.folderId === source.id || page.folderId === oldPath) {
+        page.folderId = nextPath;
+        page.folderName = nextPath;
+      } else if (page.folderId.startsWith(`${oldPath}/`)) {
+        const updated = `${nextPath}${page.folderId.slice(oldPath.length)}`;
+        page.folderId = updated;
+        page.folderName = updated;
+      }
+    }
+    for (const cf of ctx.customFolders) {
+      if (cf.path.startsWith(`${oldPath}/`)) {
+        const updated = `${nextPath}${cf.path.slice(oldPath.length)}`;
+        cf.id = updated;
+        cf.name = updated;
+        cf.path = updated;
+      }
+    }
+    ctx.emit({ type: 'vault.changed', vaultPath: ctx.vaultPath, reason: 'pages' });
+    return {
+      oldPath,
+      path: nextPath,
+      folderId: nextPath,
+      folderName: nextPath,
+      rewritten: [],
+    };
+    },
+
+    'folder.move': (params) => {
+    const p = params as RpcParams<'folder.move'>;
+    const source = ctx.resolveMockFolder(p.folderId);
+    const oldPath = source.path.trim();
+    if (!oldPath || /^\.(brulion|git|trash)(\/|$)/i.test(oldPath)) {
+      throw new Error(`Cannot modify protected directory '${oldPath}'`);
+    }
+    const rawTarget = p.targetFolderId.trim();
+    const isRootTarget =
+      !rawTarget || rawTarget === 'root' || rawTarget === 'pages' || rawTarget === 'folder-pages';
+    const targetPath = isRootTarget ? '' : ctx.resolveMockFolder(rawTarget).path.trim();
+    if (targetPath && /^\.(brulion|git|trash)(\/|$)/i.test(targetPath)) {
+      throw new Error(`Cannot move folder into protected directory '${targetPath}'`);
+    }
+    const oldLower = oldPath.toLowerCase();
+    const targetLower = targetPath.toLowerCase();
+    if (targetLower === oldLower || targetLower.startsWith(`${oldLower}/`)) {
+      throw new Error('Cannot move a folder into itself or one of its subfolders');
+    }
+    const leaf = oldPath.includes('/') ? oldPath.slice(oldPath.lastIndexOf('/') + 1) : oldPath;
+    const nextPath = targetPath ? `${targetPath}/${leaf}` : leaf;
+    const idx = ctx.customFolders.findIndex((f) => f.id === source.id || f.path === oldPath);
+    if (idx >= 0) {
+      ctx.customFolders[idx] = { id: nextPath, name: nextPath, path: nextPath };
+    } else {
+      ctx.customFolders.push({ id: nextPath, name: nextPath, path: nextPath });
+    }
+    for (const page of ctx.pages.values()) {
+      if (page.folderId === source.id || page.folderId === oldPath) {
+        page.folderId = nextPath;
+        page.folderName = nextPath;
+      } else if (page.folderId.startsWith(`${oldPath}/`)) {
+        const updated = `${nextPath}${page.folderId.slice(oldPath.length)}`;
+        page.folderId = updated;
+        page.folderName = updated;
+      }
+    }
+    for (const cf of ctx.customFolders) {
+      if (cf.path.startsWith(`${oldPath}/`)) {
+        const updated = `${nextPath}${cf.path.slice(oldPath.length)}`;
+        cf.id = updated;
+        cf.name = updated;
+        cf.path = updated;
+      }
+    }
+    ctx.emit({ type: 'vault.changed', vaultPath: ctx.vaultPath, reason: 'pages' });
+    return {
+      oldPath,
+      path: nextPath,
+      folderId: nextPath,
+      folderName: nextPath,
+      rewritten: [],
+    };
+    },
+
+    'folder.delete': (params) => {
+    const p = params as RpcParams<'folder.delete'>;
+    const source = ctx.resolveMockFolder(p.folderId);
+    const oldPath = source.path.trim();
+    if (!oldPath || /^\.(brulion|git|trash)(\/|$)/i.test(oldPath)) {
+      throw new Error(`Cannot modify protected directory '${oldPath}'`);
+    }
+    ctx.customFolders = ctx.customFolders.filter(
+      (cf) => cf.id !== source.id && cf.path !== oldPath && !cf.path.startsWith(`${oldPath}/`),
+    );
+    for (const [id, page] of Array.from(ctx.pages.entries())) {
+      if (
+        page.folderId === source.id ||
+        page.folderId === oldPath ||
+        page.folderId.startsWith(`${oldPath}/`)
+      ) {
+        ctx.pages.delete(id);
+      }
+    }
+    ctx.emit({ type: 'vault.changed', vaultPath: ctx.vaultPath, reason: 'pages' });
+    return {
+      deleted: true,
+      path: oldPath,
+      trashPath: `.trash/${oldPath}`,
+    };
     },
 
     'layout.get': () => {
