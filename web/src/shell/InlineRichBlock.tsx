@@ -1044,28 +1044,17 @@ export function InlineRichBlock({
 
   if (detected.kind === 'linkPreview' && detected.linkPreviewBookmark) {
     return (
-      // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- composite widget handles its own keyboard interactions
-      <div
+      <section
         className={cardClasses}
-        role="group"
-        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- composite widget: one tab stop with its own key handling (WAI-ARIA APG)
-        tabIndex={0}
         aria-label={t('richInlineAria', { kind: kindLabel() })}
         data-kind="linkPreview"
         data-testid={`inline-rich-block-${block.id}`}
-        onClick={(e) => e.stopPropagation()}
-        onDoubleClick={(e) => {
-          if ((e.target as HTMLElement).closest('button, input, textarea, a')) return;
-          e.stopPropagation();
-          onEditSource();
-        }}
-        onKeyDown={handleCardKeyDown}
       >
         <WebLinkPreviewCard
           bookmark={detected.linkPreviewBookmark}
           onEditSource={onEditSource}
         />
-      </div>
+      </section>
     );
   }
 

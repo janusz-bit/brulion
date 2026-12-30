@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Chip, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
+  diagLogEvent,
   gymPhotoCacheClear,
   gymPhotoCacheStatus,
   linkPreviewCacheClear,
@@ -206,8 +207,9 @@ export function SettingsEditorSection({
       if (!isMounted()) return;
       setLinkPreviewStatus(next);
       setLinkPreviewCacheCleared(true);
-    } catch {
-      // Keep current count on failure.
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err ?? '');
+      void diagLogEvent('app', 'warning', `clearing link preview cache failed: ${reason}`);
     } finally {
       if (isMounted()) setClearingLinkPreviewCache(false);
     }

@@ -1012,7 +1012,7 @@ pub async fn link_preview_fetch<R: Runtime>(
     let lookup_store = store.clone();
     let lookup_url = validated_url.clone();
     let cached =
-        crate::shell::blocking(move || lookup_store.lookup_metadata(&lookup_url, now)).await?;
+        crate::shell::blocking(move || Ok(lookup_store.lookup_metadata(&lookup_url, now))).await?;
     if let Some(preview) = cached {
         let mut thumb_path = None;
         if let Some(img_url) = preview
@@ -1022,7 +1022,7 @@ pub async fn link_preview_fetch<R: Runtime>(
         {
             let ts = store.clone();
             let ti = img_url.clone();
-            thumb_path = crate::shell::blocking(move || ts.lookup_thumbnail(&ti)).await?;
+            thumb_path = crate::shell::blocking(move || Ok(ts.lookup_thumbnail(&ti))).await?;
             if thumb_path.is_some() {
                 runtime.allow_asset_scope(&app)?;
             }
@@ -1059,7 +1059,7 @@ pub async fn link_preview_fetch<R: Runtime>(
         let lookup_ts = store.clone();
         let lookup_img = img_url.clone();
         thumb_path =
-            crate::shell::blocking(move || lookup_ts.lookup_thumbnail(&lookup_img)).await?;
+            crate::shell::blocking(move || Ok(lookup_ts.lookup_thumbnail(&lookup_img))).await?;
         if thumb_path.is_none()
             && let Ok(bytes) = download_thumbnail_bytes(&img_url).await
         {

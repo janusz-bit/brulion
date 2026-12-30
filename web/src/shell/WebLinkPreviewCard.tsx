@@ -218,7 +218,6 @@ export function WebLinkPreviewCard({
     .join(' ');
 
   return (
-    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- stops click propagation to the editor line underneath; not an interactive control
     <article
       ref={containerRef}
       className={cardClasses}
@@ -228,7 +227,6 @@ export function WebLinkPreviewCard({
       data-status={status}
       data-error={errorCode ?? ''}
       aria-label={displayTitle}
-      onClick={(e) => e.stopPropagation()}
     >
       <div className="link-preview-card__layout">
         {safeThumbSrc ? (
