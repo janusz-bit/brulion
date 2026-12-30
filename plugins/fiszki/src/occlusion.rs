@@ -6,10 +6,14 @@
 //! The same reading and writing as `brulion-app-shell`'s `study.rs` (the app's Flashcards view),
 //! so the plugin and the app make the same cards of a note and the same edits to it.
 
+use std::collections::HashSet;
+
 /// The highest group number (as numbered clozes).
 pub const MAX_GROUP: u32 = 100;
 /// The most masks one picture keeps.
 pub const MAX_MASKS: usize = 200;
+/// The most pictures `due` lists for the occlusion editor.
+pub const MAX_OCCLUSION_IMAGES: usize = 1000;
 /// 100 % in the units masks are kept in (hundredths of a per cent).
 pub const FULL: u32 = 10_000;
 const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"];
@@ -248,6 +252,114 @@ fn lines_with_endings(content: &str) -> Vec<(&str, &str)> {
         }
     }
     out
+}
+
+/// The masks of the picture on line `image_line` (0-based): the mask lines of its paragraph after it.
+pub fn masks_after(lines: &[&str], image_line: usize) -> Vec<Mask> {
+    let mut out = Vec::new();
+    for line in lines.iter().skip(image_line + 1) {
+        if line.trim().is_empty() {
+            break;
+        }
+        if let Some(m) = mask_of_line(line) {
+            out.push(m);
+        }
+    }
+    out
+}
+
+#[derive(Clone, Copy)]
+struct FenceOpen {
+    marker: char,
+    length: usize,
+}
+
+/// Detects a Markdown fenced code block opener, skipping leading whitespace and blockquote/list prefixes
+/// (matching `brulion-app-shell`'s `rich_blocks::fence_open`).
+fn fence_open(line: &str) -> Option<FenceOpen> {
+    let mut i = 0;
+    let bytes = line.as_bytes();
+    let skip_ws = |idx: &mut usize| {
+        while *idx < bytes.len() && (bytes[*idx] == b' ' || bytes[*idx] == b'\t') {
+            *idx += 1;
+        }
+    };
+    skip_ws(&mut i);
+    while i < bytes.len() && bytes[i] == b'>' {
+        i += 1;
+        skip_ws(&mut i);
+    }
+    if let Some(rest) = line.get(i..) {
+        if rest.starts_with("- ") || rest.starts_with("* ") || rest.starts_with("+ ") {
+            i += 2;
+            skip_ws(&mut i);
+        } else {
+            let digits = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
+            if digits > 0
+                && matches!(rest.as_bytes().get(digits), Some(b'.' | b')'))
+                && rest.as_bytes().get(digits + 1) == Some(&b' ')
+            {
+                i += digits + 2;
+                skip_ws(&mut i);
+            }
+        }
+    }
+    let tail = line.get(i..)?;
+    let fence_char = tail.chars().next().filter(|&c| c == '`' || c == '~')?;
+    let run = tail.bytes().take_while(|&b| b == fence_char as u8).count();
+    if run < 3 {
+        return None;
+    }
+    let info = tail[run..].trim();
+    if fence_char == '`' && info.contains('`') {
+        return None;
+    }
+    Some(FenceOpen {
+        marker: fence_char,
+        length: run,
+    })
+}
+
+fn is_fence_close(line: &str, open: FenceOpen) -> bool {
+    let t = line.trim();
+    t.len() >= open.length && t.len() >= 3 && t.chars().all(|c| c == open.marker)
+}
+
+/// The pictures alone on their lines in a deck note (outside fenced code, HTML comments and
+/// 0-based `skip` lines such as Logseq `#card` blocks), with the masks after each.
+/// Matches `brulion-app-shell`'s `study::collect_note_images`.
+pub fn collect_note_images(
+    lines: &[&str],
+    from: usize,
+    skip: &HashSet<usize>,
+    out: &mut Vec<(usize, String, Vec<Mask>)>,
+) {
+    let mut i = from;
+    while i < lines.len() {
+        let line = lines[i];
+        if let Some(open) = fence_open(line) {
+            i += 1;
+            while i < lines.len() && !is_fence_close(lines[i], open) {
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        let trimmed = line.trim();
+        if trimmed.starts_with("<!--") && !trimmed.starts_with("<!--SR:") {
+            while i < lines.len() && !lines[i].contains("-->") {
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if !skip.contains(&i)
+            && let Some(image) = image_of_line(line)
+        {
+            out.push((i, image, masks_after(lines, i)));
+        }
+        i += 1;
+    }
 }
 
 /// `content` with the masks of the picture on line `image_line` (0-based) replaced by
@@ -506,5 +618,63 @@ mod tests {
         assert!(with_masks(note, 0, "Mapa Polski.png", &[]).is_err());
         assert!(with_masks(note, 9, "Mapa Polski.png", &[]).is_err());
         assert!(with_masks(note, 2, "Inna.png", &[]).is_err());
+    }
+
+    #[test]
+    fn collect_note_images_skips_fences_comments_and_skip_lines_and_keeps_polish_masks() {
+        let lines = vec![
+            "---",
+            "tags: [fiszki]",
+            "---",
+            "![[Płuca — przekrój.png]]",
+            "%%occlusion 1 10 20 30 40;;Płat górny;;oddech%%",
+            "",
+            "```markdown",
+            "![[W_kodzie.png]]",
+            "```",
+            "  > - ~~~",
+            "![[W_tyldach.png]]",
+            "~~~",
+            "<!--",
+            "![[W_komentarzu.png]]",
+            "-->",
+            "<!--SR:!2026-12-20,3,250-->",
+            "![[Po_komentarzu_sr.webp]]",
+            "![[Pominięty.png]]",
+            "![opis](<Obrazy/Żółw.jpg>)",
+        ];
+        let mut skip = HashSet::new();
+        skip.insert(17);
+        let mut out = Vec::new();
+        collect_note_images(&lines, 3, &skip, &mut out);
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[0].0, 3);
+        assert_eq!(out[0].1, "Płuca — przekrój.png");
+        assert_eq!(out[0].2.len(), 1);
+        assert_eq!(out[0].2[0].label, "Płat górny");
+        assert_eq!(out[0].2[0].hint, "oddech");
+        assert_eq!((out[1].0, out[1].1.as_str()), (16, "Po_komentarzu_sr.webp"));
+        assert!(out[1].2.is_empty());
+        assert_eq!((out[2].0, out[2].1.as_str()), (18, "Obrazy/Żółw.jpg"));
+        assert!(out[2].2.is_empty());
+    }
+
+    #[test]
+    fn collect_note_images_terminates_on_unclosed_fence_and_comment_and_ignores_inline_ticks() {
+        let lines = vec![
+            "```inline``` text",
+            "![[Widoczny.png]]",
+            "```",
+            "![[Niewidoczny.png]]",
+        ];
+        let mut out = Vec::new();
+        collect_note_images(&lines, 0, &HashSet::new(), &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!((out[0].0, out[0].1.as_str()), (1, "Widoczny.png"));
+
+        let unclosed_comment = vec!["<!-- start", "![[Ukryty.png]]"];
+        let mut out2 = Vec::new();
+        collect_note_images(&unclosed_comment, 0, &HashSet::new(), &mut out2);
+        assert!(out2.is_empty());
     }
 }

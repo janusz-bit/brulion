@@ -76,8 +76,10 @@ impl Plugin for FiszkiPlugin {
             "commands": [
                 { "name": "count", "palette": false },
                 { "name": "list", "palette": false },
+                { "name": "due", "palette": false },
                 { "name": "show", "palette": false },
                 { "name": "grade", "palette": false },
+                { "name": "undo", "palette": false },
                 { "name": "notes", "palette": false },
                 { "name": "review-note", "palette": false },
                 { "name": "schedule-note", "palette": false },
@@ -115,8 +117,10 @@ impl Plugin for FiszkiPlugin {
             }
             ("command", "count", _) => commands::cmd_count(&mut self.store, &args_of(&req.params)),
             ("command", "list", _) => commands::cmd_list(&mut self.store, &args_of(&req.params)),
+            ("command", "due", _) => commands::cmd_due(&mut self.store, &args_of(&req.params)),
             ("command", "show", _) => commands::cmd_show(&mut self.store, &args_of(&req.params)),
             ("command", "grade", _) => commands::cmd_grade(&mut self.store, &args_of(&req.params)),
+            ("command", "undo", _) => commands::cmd_undo(&args_of(&req.params)),
             ("command", "notes", _) => commands::cmd_notes(&mut self.store, &args_of(&req.params)),
             ("command", "review-note", _) => {
                 commands::cmd_review_note(&mut self.store, &args_of(&req.params))

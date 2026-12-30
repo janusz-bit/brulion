@@ -12,6 +12,7 @@ use crate::i18n::{
     minutes_of, month_of, recent_months, stamp_of, state_word, trim, trim_end, written,
 };
 use crate::notegraph::{GraphHost, Links, NoteGraph, add_ease, collect_links};
+use crate::occlusion::{MAX_OCCLUSION_IMAGES, Mask, collect_note_images};
 use crate::parser::{
     Card, Heading, LOGSEQ_KEYS, Line, MAX_CARDS, NEW_SEGMENT, NOTE_KEYS, NoteRow, NoteState,
     cards_of_found, clean_side, comment_of, context_of, find_cards, folder_of, format_fsrs,
@@ -35,7 +36,7 @@ pub struct Entry {
     pub state: i32,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
     Line {
         r#ref: String,
@@ -54,11 +55,22 @@ pub enum Step {
     },
 }
 
+/// A picture alone on its line in a deck note, collected for the picture occlusion editor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteImage {
+    pub page: String,
+    pub path: String,
+    pub image: String,
+    pub image_line: usize,
+    pub masks: Vec<Mask>,
+}
+
 #[derive(Debug, Clone)]
 struct PageCacheEntry {
     text: String,
     tags: String,
     cards: Vec<Rc<Card>>,
+    images: Vec<NoteImage>,
 }
 
 #[derive(Debug)]
@@ -66,6 +78,7 @@ pub struct CardsStore {
     rev: i64,
     tags: String,
     cards: Vec<Rc<Card>>,
+    images: Vec<NoteImage>,
     by_id: HashMap<Rc<str>, usize>,
     page_cache: HashMap<String, PageCacheEntry>,
 }
@@ -76,6 +89,7 @@ impl Default for CardsStore {
             rev: -1,
             tags: String::new(),
             cards: Vec::new(),
+            images: Vec::new(),
             by_id: HashMap::new(),
             page_cache: HashMap::new(),
         }
@@ -222,6 +236,14 @@ impl CardsStore {
         self.by_id.get(id).and_then(|&idx| self.cards.get(idx))
     }
 
+    pub fn cards_slice(&self) -> &[Rc<Card>] {
+        &self.cards
+    }
+
+    pub fn images(&self) -> &[NoteImage] {
+        &self.images
+    }
+
     pub fn collect(&mut self, st: &Settings) -> Result<&[Rc<Card>], String> {
         let rev = brulion::revision()?;
         if self.rev == rev && self.tags == st.parse_key {
@@ -312,6 +334,7 @@ impl CardsStore {
         by_path.sort_by(|x, y| x.0.cmp(&y.0));
 
         let mut page_cards_out: Vec<Rc<Card>> = Vec::new();
+        let mut images_out: Vec<NoteImage> = Vec::new();
         let mut kept: HashMap<String, PageCacheEntry> = HashMap::with_capacity(by_path.len());
         for (path, name, info) in by_path {
             if page_cards_out.len() + logseq_out.len() >= MAX_CARDS {
@@ -319,22 +342,34 @@ impl CardsStore {
             }
             let skipped = skip.get(&path);
             let text = brulion::read(&name)?;
-            let cards_of_page = if skipped.is_none()
+            let (cards_of_page, images_of_page) = if skipped.is_none()
                 && let Some(ref txt) = text
                 && let Some(hit) = self.page_cache.remove(&path)
                 && hit.text == *txt
                 && hit.tags == st.parse_key
             {
-                hit.cards
+                (hit.cards, hit.images)
             } else {
                 let mut parsed = Vec::new();
+                let mut parsed_images = Vec::new();
                 if let Some(ref txt) = text {
                     let empty_skip = HashSet::new();
-                    parse_page_cards(st, &info, txt, skipped.unwrap_or(&empty_skip), &mut parsed);
+                    parse_page_cards(
+                        st,
+                        &info,
+                        txt,
+                        skipped.unwrap_or(&empty_skip),
+                        &mut parsed,
+                        &mut parsed_images,
+                    );
                 }
-                parsed
+                (parsed, parsed_images)
             };
             page_cards_out.extend(cards_of_page.iter().cloned());
+            if images_out.len() < MAX_OCCLUSION_IMAGES {
+                let room = MAX_OCCLUSION_IMAGES - images_out.len();
+                images_out.extend(images_of_page.iter().take(room).cloned());
+            }
             if skipped.is_none()
                 && let Some(txt) = text
             {
@@ -344,6 +379,7 @@ impl CardsStore {
                         text: txt,
                         tags: st.parse_key.clone(),
                         cards: cards_of_page,
+                        images: images_of_page,
                     },
                 );
             }
@@ -389,6 +425,7 @@ impl CardsStore {
         self.rev = brulion::revision()?;
         self.tags = st.parse_key.clone();
         self.cards = page_cards_out;
+        self.images = images_out;
         self.by_id = by_id;
         Ok(&self.cards)
     }
@@ -633,6 +670,7 @@ fn parse_page_cards(
     content: &str,
     skip: &HashSet<usize>,
     out: &mut Vec<Rc<Card>>,
+    out_images: &mut Vec<NoteImage>,
 ) {
     let lines = split_content_lines(content);
     if lines.is_empty() {
@@ -647,6 +685,18 @@ fn parse_page_cards(
                 break;
             }
         }
+    }
+    let skip_zero: HashSet<usize> = skip.iter().filter_map(|&i| i.checked_sub(1)).collect();
+    let mut raw_images = Vec::new();
+    collect_note_images(&lines, from.saturating_sub(1), &skip_zero, &mut raw_images);
+    for (image_line, image, masks) in raw_images {
+        out_images.push(NoteImage {
+            page: info.name.clone(),
+            path: info.path.clone(),
+            image,
+            image_line,
+            masks,
+        });
     }
     let mut front_decks = Vec::new();
     for t in &info.tags {
@@ -1076,6 +1126,20 @@ pub fn queue_of(
     ahead: i64,
     more: i64,
 ) -> Result<Queue, String> {
+    queue_of_opt(log, st, cards, deck, now, ahead, more, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn queue_of_opt(
+    log: &mut LogStore,
+    st: &Settings,
+    cards: &[Rc<Card>],
+    deck: &str,
+    now: i64,
+    ahead: i64,
+    more: i64,
+    uncapped: bool,
+) -> Result<Queue, String> {
     let today = now.div_euclid(1440);
     let mut learning = Vec::new();
     let mut review_cards = Vec::new();
@@ -1123,9 +1187,11 @@ pub fn queue_of(
             .then_with(|| x.sibling.cmp(&y.sibling))
     });
 
-    let new_left = (st.new_per_day + more - log.new_today(today)?).max(0);
-    let take_n = (new_left as usize).min(new_cards.len());
-    new_cards.truncate(take_n);
+    if !uncapped {
+        let new_left = (st.new_per_day + more - log.new_today(today)?).max(0);
+        let take_n = (new_left as usize).min(new_cards.len());
+        new_cards.truncate(take_n);
+    }
 
     Ok(Queue {
         learning,
@@ -1202,6 +1268,51 @@ pub fn counts_of(
     })
 }
 
+/// Computes remaining due/learning/new cards in `deck` immediately after grading `graded_id`
+/// from `before` to `after` at `now`, avoiding an extra host vault rescan.
+#[allow(clippy::too_many_arguments)]
+pub fn remaining_after_grade(
+    st: &Settings,
+    cards: &[Rc<Card>],
+    deck: &str,
+    graded_id: &str,
+    before: &Memory,
+    after: &Memory,
+    now: i64,
+    new_today_before: i64,
+    uncapped: bool,
+) -> i64 {
+    let today = now.div_euclid(1440);
+    let mut due = 0i64;
+    let mut new_total = 0i64;
+    for c in cards {
+        if !in_deck(c, deck) {
+            continue;
+        }
+        let m = if &*c.id == graded_id {
+            after
+        } else {
+            &c.memory
+        };
+        if m.state == 0 {
+            new_total += 1;
+        } else if m.is_learning() {
+            if m.due <= now {
+                due += 1;
+            }
+        } else if m.due.div_euclid(1440) <= today {
+            due += 1;
+        }
+    }
+    if uncapped {
+        due + new_total
+    } else {
+        let new_today_after = new_today_before + i64::from(before.state == 0);
+        let new_left = (st.new_per_day - new_today_after).max(0);
+        due + new_total.min(new_left)
+    }
+}
+
 pub fn next_card<'a>(cards: &'a [Rc<Card>], q: &Queue, last: Option<&str>) -> Option<&'a Card> {
     let iter = q.learning.iter().chain(q.review.iter()).chain(q.new.iter());
     if let Some(&idx) = iter.clone().find(|&&i| Some(&*cards[i].id) != last) {
@@ -1266,8 +1377,24 @@ pub fn decks_with_counts(
     root_label: &str,
     now: i64,
 ) -> Result<Vec<DeckInfo>, String> {
+    decks_with_counts_opt(log, st, cards, group, root_label, now, false)
+}
+
+pub fn decks_with_counts_opt(
+    log: &mut LogStore,
+    st: &Settings,
+    cards: &[Rc<Card>],
+    group: &str,
+    root_label: &str,
+    now: i64,
+    uncapped: bool,
+) -> Result<Vec<DeckInfo>, String> {
     let today = now.div_euclid(1440);
-    let new_left = (st.new_per_day - log.new_today(today)?).max(0);
+    let new_left = if uncapped {
+        None
+    } else {
+        Some((st.new_per_day - log.new_today(today)?).max(0))
+    };
 
     let mut entries: Vec<Option<DeckInfo>> = Vec::new();
     let mut keys: Vec<String> = Vec::new();
@@ -1387,7 +1514,9 @@ pub fn decks_with_counts(
         if let Some(&idx) = index_by_key.get(&k)
             && let Some(mut info) = entries[idx].take()
         {
-            info.counts.new = info.counts.new.min(new_left);
+            if let Some(cap) = new_left {
+                info.counts.new = info.counts.new.min(cap);
+            }
             out.push(info);
         }
     }
@@ -1398,6 +1527,15 @@ pub struct DayReviewStat {
     pub date: String,
     pub correct: i64,
     pub again: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DayGradeStat {
+    pub date: String,
+    pub again: i64,
+    pub hard: i64,
+    pub good: i64,
+    pub easy: i64,
 }
 
 pub struct ForecastStat {
@@ -1414,9 +1552,120 @@ pub struct Stats {
     pub due: i64,
     pub reviewed_today: i64,
     pub retention: Option<f64>,
+    pub retention_30d_pct: f64,
+    pub total_reviews_30d: i64,
+    pub streak_days: u32,
     pub reviews: i64,
     pub per_day: Vec<DayReviewStat>,
+    pub daily_reviews: Vec<DayGradeStat>,
     pub forecast: Vec<ForecastStat>,
+}
+
+pub struct LogStats {
+    pub per_day: Vec<DayReviewStat>,
+    pub daily_reviews: Vec<DayGradeStat>,
+    pub reviewed_today: i64,
+    pub retention: Option<f64>,
+    pub retention_30d_pct: f64,
+    pub total_reviews_30d: i64,
+    pub streak_days: u32,
+}
+
+/// Computes 30-day 2-bucket `per_day`, 14-day 4-grade `daily_reviews`, review streak, and
+/// retention metrics from parsed review-log entries (matching `brulion-app-shell`'s `study.rs`).
+pub fn compute_log_stats(entries: &[Entry], today: i64) -> LogStats {
+    let mut per_day: Vec<DayReviewStat> = (0..30)
+        .rev()
+        .map(|k| DayReviewStat {
+            date: date_of(today - k),
+            correct: 0,
+            again: 0,
+        })
+        .collect();
+    let mut daily_reviews: Vec<DayGradeStat> = (0..14)
+        .rev()
+        .map(|k| DayGradeStat {
+            date: date_of(today - k),
+            again: 0,
+            hard: 0,
+            good: 0,
+            easy: 0,
+        })
+        .collect();
+    let mut active_days: HashSet<i64> = HashSet::new();
+    let mut recalled = 0i64;
+    let mut reviews = 0i64;
+    let mut reviewed_today = 0i64;
+    let mut total_reviews_30d = 0i64;
+    let mut passed_30d = 0i64;
+
+    for e in entries {
+        let day = e.at.div_euclid(1440);
+        active_days.insert(day);
+        let k = day - (today - 29);
+        if !(0..=29).contains(&k) {
+            continue;
+        }
+        total_reviews_30d += 1;
+        let d = &mut per_day[k as usize];
+        if e.grade == 1 {
+            d.again += 1;
+        } else {
+            d.correct += 1;
+            passed_30d += 1;
+        }
+        let dk = day - (today - 13);
+        if (0..=13).contains(&dk) {
+            let g4 = &mut daily_reviews[dk as usize];
+            match e.grade {
+                1 => g4.again += 1,
+                2 => g4.hard += 1,
+                3 => g4.good += 1,
+                4 => g4.easy += 1,
+                _ => {}
+            }
+        }
+        if day == today {
+            reviewed_today += 1;
+        }
+        if e.state == 2 {
+            reviews += 1;
+            if e.grade > 1 {
+                recalled += 1;
+            }
+        }
+    }
+
+    let retention_30d_pct = if total_reviews_30d > 0 {
+        ((passed_30d as f64 / total_reviews_30d as f64) * 1000.0).round() / 10.0
+    } else {
+        0.0
+    };
+
+    let mut streak_days = 0u32;
+    let mut cursor = if active_days.contains(&today) {
+        today
+    } else {
+        today - 1
+    };
+    while active_days.contains(&cursor) {
+        streak_days = streak_days.saturating_add(1);
+        cursor -= 1;
+    }
+
+    LogStats {
+        per_day,
+        daily_reviews,
+        reviewed_today,
+        retention: if reviews > 0 {
+            Some(recalled as f64 / reviews as f64)
+        } else {
+            None
+        },
+        retention_30d_pct,
+        total_reviews_30d,
+        streak_days,
+    }
 }
 
 pub fn stats_of(
@@ -1456,43 +1705,9 @@ pub fn stats_of(
         }
     }
 
-    let mut per_day: Vec<DayReviewStat> = (0..30)
-        .rev()
-        .map(|k| DayReviewStat {
-            date: date_of(today - k),
-            correct: 0,
-            again: 0,
-        })
-        .collect();
-    let mut recalled = 0i64;
-    let mut reviews = 0i64;
-    let mut reviewed_today = 0i64;
-    let mut all = 0i64;
-
     let months = recent_months(today);
-    for e in log.entries(&months)? {
-        let day = e.at.div_euclid(1440);
-        let k = day - (today - 29);
-        if !(0..=29).contains(&k) {
-            continue;
-        }
-        all += 1;
-        let d = &mut per_day[k as usize];
-        if e.grade == 1 {
-            d.again += 1;
-        } else {
-            d.correct += 1;
-        }
-        if day == today {
-            reviewed_today += 1;
-        }
-        if e.state == 2 {
-            reviews += 1;
-            if e.grade > 1 {
-                recalled += 1;
-            }
-        }
-    }
+    let entries = log.entries(&months)?;
+    let ls = compute_log_stats(entries, today);
 
     Ok(Stats {
         total: counts.total,
@@ -1501,14 +1716,14 @@ pub fn stats_of(
         young,
         mature,
         due: counts.due,
-        reviewed_today,
-        retention: if reviews > 0 {
-            Some(recalled as f64 / reviews as f64)
-        } else {
-            None
-        },
-        reviews: all,
-        per_day,
+        reviewed_today: ls.reviewed_today,
+        retention: ls.retention,
+        retention_30d_pct: ls.retention_30d_pct,
+        total_reviews_30d: ls.total_reviews_30d,
+        streak_days: ls.streak_days,
+        reviews: ls.total_reviews_30d,
+        per_day: ls.per_day,
+        daily_reviews: ls.daily_reviews,
         forecast,
     })
 }
@@ -1809,28 +2024,64 @@ pub fn write_log(c: &Card, g: i32, state: i32, now: i64) -> Result<Option<Step>,
     Ok(None)
 }
 
-pub fn undo_steps(steps: &[Step]) -> Result<(), String> {
+pub trait UndoHost {
+    fn replace_line(&mut self, reference: &str, text: &str) -> Result<(), String>;
+    fn remove_line(&mut self, reference: &str) -> Result<(), String>;
+    fn set_properties(&mut self, reference: &str, props: &[(String, String)])
+    -> Result<(), String>;
+    fn write(&mut self, path: &str, text: &str) -> Result<(), String>;
+}
+
+pub struct SdkUndoHost;
+
+impl UndoHost for SdkUndoHost {
+    fn replace_line(&mut self, reference: &str, text: &str) -> Result<(), String> {
+        brulion::replace_line(reference, text).map(|_| ())
+    }
+
+    fn remove_line(&mut self, reference: &str) -> Result<(), String> {
+        brulion::remove_line(reference)
+    }
+
+    fn set_properties(
+        &mut self,
+        reference: &str,
+        props: &[(String, String)],
+    ) -> Result<(), String> {
+        let pairs: Vec<(&str, Option<&str>)> = props
+            .iter()
+            .map(|(k, v)| (k.as_str(), Some(v.as_str())))
+            .collect();
+        brulion::set_properties(reference, &pairs).map(|_| ())
+    }
+
+    fn write(&mut self, path: &str, text: &str) -> Result<(), String> {
+        brulion::write(path, text).map(|_| ())
+    }
+}
+
+pub fn undo_steps_with_host(host: &mut impl UndoHost, steps: &[Step]) -> Result<(), String> {
     for s in steps.iter().rev() {
         match s {
             Step::Line { r#ref, text } => {
-                brulion::replace_line(r#ref, text)?;
+                host.replace_line(r#ref, text)?;
             }
             Step::Remove { r#ref } => {
-                brulion::remove_line(r#ref)?;
+                host.remove_line(r#ref)?;
             }
             Step::Props { r#ref, props } => {
-                let pairs: Vec<(&str, Option<&str>)> = props
-                    .iter()
-                    .map(|(k, v)| (k.as_str(), Some(v.as_str())))
-                    .collect();
-                brulion::set_properties(r#ref, &pairs)?;
+                host.set_properties(r#ref, props)?;
             }
             Step::Write { r#ref, text } => {
-                brulion::write(r#ref, text)?;
+                host.write(r#ref, text)?;
             }
         }
     }
     Ok(())
+}
+
+pub fn undo_steps(steps: &[Step]) -> Result<(), String> {
+    undo_steps_with_host(&mut SdkUndoHost, steps)
 }
 
 pub fn grade_card(
@@ -2092,5 +2343,265 @@ mod tests {
                 entry("- 2026-12-16 07:05 dobrze · nowa · Gęś").unwrap(),
             ]
         );
+    }
+
+    #[test]
+    fn parse_page_cards_collects_occlusion_images_even_without_cards_and_skips_logseq_lines() {
+        let st = settings_of(&Map::new());
+        let info = PageInfo {
+            name: "Anatomia".to_string(),
+            path: "Nauka/Anatomia.md".to_string(),
+            tags: vec!["fiszki".to_string()],
+        };
+        let content = "\
+---
+tags: [fiszki]
+---
+![[Serce.png]]
+![[W_bloku_logseq.png]]
+```
+![[W_kodzie.png]]
+```
+";
+        let mut skip = HashSet::new();
+        skip.insert(5); // 1-based line of `![[W_bloku_logseq.png]]`
+        let mut cards = Vec::new();
+        let mut images = Vec::new();
+        parse_page_cards(&st, &info, content, &skip, &mut cards, &mut images);
+        assert!(cards.is_empty());
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].page, "Anatomia");
+        assert_eq!(images[0].path, "Nauka/Anatomia.md");
+        assert_eq!(images[0].image, "Serce.png");
+        assert_eq!(images[0].image_line, 3); // 0-based line
+        assert!(images[0].masks.is_empty());
+    }
+
+    #[test]
+    fn compute_log_stats_computes_4_grade_daily_reviews_streak_and_retention() {
+        let today = minutes_of("2026-12-30 12:00").unwrap().div_euclid(1440);
+        let mk = |days_ago: i64, grade: i32, state: i32| Entry {
+            at: (today - days_ago) * 1440 + 600,
+            grade,
+            state,
+        };
+        let entries = vec![
+            mk(35, 3, 2), // outside 30d window
+            mk(14, 1, 2), // inside 30d, outside 14d
+            mk(2, 3, 0),  // 2 days ago (streak day 3)
+            mk(1, 2, 2),  // yesterday (streak day 2)
+            mk(1, 4, 2),  // yesterday
+            mk(0, 1, 2),  // today (streak day 1)
+            mk(0, 2, 1),  // today
+            mk(0, 3, 2),  // today
+            mk(0, 4, 0),  // today
+        ];
+        let ls = compute_log_stats(&entries, today);
+        assert_eq!(ls.per_day.len(), 30);
+        assert_eq!(ls.daily_reviews.len(), 14);
+        assert_eq!(ls.reviewed_today, 4);
+        assert_eq!(ls.total_reviews_30d, 8);
+        // Passed in 30d = 6 (grades > 1) / 8 = 75.0%
+        assert_eq!(ls.retention_30d_pct, 75.0);
+        // State==2 in 30d: 5 total (mk(14,1,2), mk(1,2,2), mk(1,4,2), mk(0,1,2), mk(0,3,2)), 3 recalled -> 0.6
+        assert!((ls.retention.unwrap() - 0.6).abs() < 1e-9);
+        assert_eq!(ls.streak_days, 3);
+        let last = ls.daily_reviews.last().unwrap();
+        assert_eq!(last.date, date_of(today));
+        assert_eq!((last.again, last.hard, last.good, last.easy), (1, 1, 1, 1));
+        let prev = &ls.daily_reviews[12];
+        assert_eq!(prev.date, date_of(today - 1));
+        assert_eq!((prev.again, prev.hard, prev.good, prev.easy), (0, 1, 0, 1));
+        assert_eq!(ls.per_day[29].again, 1);
+        assert_eq!(ls.per_day[29].correct, 3);
+        // Outside 14d (days_ago == 14) still counted in per_day[15]
+        assert_eq!(ls.per_day[15].again, 1);
+
+        // Streak survives when today has 0 reviews and yesterday + day-before have reviews.
+        let y_entries = vec![mk(2, 3, 0), mk(1, 3, 0)];
+        let y_ls = compute_log_stats(&y_entries, today);
+        assert_eq!(y_ls.reviewed_today, 0);
+        assert_eq!(y_ls.streak_days, 2);
+
+        // Empty log -> 0 streak, 0.0% retention_30d_pct, None retention.
+        let empty = compute_log_stats(&[], today);
+        assert_eq!(empty.streak_days, 0);
+        assert_eq!(empty.retention_30d_pct, 0.0);
+        assert_eq!(empty.retention, None);
+
+        // Broken streak (only 2 days ago) -> 0 streak.
+        let broken = compute_log_stats(&[mk(2, 4, 2)], today);
+        assert_eq!(broken.streak_days, 0);
+        assert_eq!(broken.retention_30d_pct, 100.0);
+    }
+
+    #[test]
+    fn remaining_after_grade_respects_capped_and_uncapped_limits() {
+        let mut args = Map::new();
+        args.insert("newPerDay".into(), json!(2));
+        let st = settings_of(&args);
+        let now = minutes_of("2026-12-30 10:00").unwrap();
+        let mk_card = |id: &str, mem: Memory| {
+            Rc::new(Card {
+                id: Rc::from(id),
+                base_id: Rc::from(id),
+                key_hash: 0,
+                kind: "basic",
+                sibling: 1,
+                siblings: 1,
+                question: id.to_string(),
+                answer: "a".to_string(),
+                context: Rc::from("p"),
+                page: Rc::from("p"),
+                path: Rc::from("p.md"),
+                line: 1,
+                last_line: 1,
+                decks: Rc::new(vec!["fiszki".to_string()]),
+                folder_deck: false,
+                folder: Rc::from(""),
+                memory: mem,
+                state_ref: String::new(),
+                state_text: String::new(),
+                state_line: 1,
+                state_own: false,
+                segments: Vec::new(),
+                logseq: false,
+                block_ref: None,
+                props: None,
+                occlusion: None,
+            })
+        };
+        let due_mem = Memory {
+            state: 2,
+            due: now - 10,
+            ..Memory::default()
+        };
+        let cards = vec![
+            mk_card("c1", Memory::default()),
+            mk_card("c2", Memory::default()),
+            mk_card("c3", Memory::default()),
+            mk_card("c4", due_mem),
+        ];
+        let after_learning = Memory {
+            state: 1,
+            due: now + 10,
+            reps: 1,
+            ..Memory::default()
+        };
+        // Capped (newPerDay = 2, 0 reviewed today): before grading c1 -> 1 due + min(3, 2) = 3;
+        // after grading c1 (now in learning, due +10m) -> 1 due + min(2, 1) = 2.
+        assert_eq!(
+            remaining_after_grade(
+                &st,
+                &cards,
+                "",
+                "c1",
+                &Memory::default(),
+                &after_learning,
+                now,
+                0,
+                false
+            ),
+            2
+        );
+        // Uncapped: 1 due + 2 remaining new = 3.
+        assert_eq!(
+            remaining_after_grade(
+                &st,
+                &cards,
+                "",
+                "c1",
+                &Memory::default(),
+                &after_learning,
+                now,
+                0,
+                true
+            ),
+            3
+        );
+    }
+
+    #[derive(Default)]
+    struct MockUndoHost {
+        ops: Vec<String>,
+        fail_on: Option<String>,
+    }
+
+    impl UndoHost for MockUndoHost {
+        fn replace_line(&mut self, reference: &str, text: &str) -> Result<(), String> {
+            if self.fail_on.as_deref() == Some(reference) {
+                return Err(format!("encrypted: {reference}"));
+            }
+            self.ops.push(format!("line:{reference}={text}"));
+            Ok(())
+        }
+        fn remove_line(&mut self, reference: &str) -> Result<(), String> {
+            if self.fail_on.as_deref() == Some(reference) {
+                return Err(format!("encrypted: {reference}"));
+            }
+            self.ops.push(format!("remove:{reference}"));
+            Ok(())
+        }
+        fn set_properties(
+            &mut self,
+            reference: &str,
+            props: &[(String, String)],
+        ) -> Result<(), String> {
+            self.ops.push(format!("props:{reference}={}", props.len()));
+            Ok(())
+        }
+        fn write(&mut self, path: &str, text: &str) -> Result<(), String> {
+            if self.fail_on.as_deref() == Some(path) {
+                return Err(format!("encrypted: {path}"));
+            }
+            self.ops.push(format!("write:{path}={}", text.len()));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn undo_steps_with_host_runs_in_reverse_order_and_propagates_errors() {
+        let mut host = MockUndoHost::default();
+        let steps = vec![
+            Step::Line {
+                r#ref: "note.md:3".to_string(),
+                text: "żółw::turtle".to_string(),
+            },
+            Step::Props {
+                r#ref: "blk-1".to_string(),
+                props: vec![("card-repeats".to_string(), "1".to_string())],
+            },
+            Step::Write {
+                r#ref: "log.md".to_string(),
+                text: "a\r\nb".to_string(),
+            },
+            Step::Remove {
+                r#ref: "log.md:4".to_string(),
+            },
+        ];
+        undo_steps_with_host(&mut host, &steps).unwrap();
+        assert_eq!(
+            host.ops,
+            vec![
+                "remove:log.md:4",
+                "write:log.md=4",
+                "props:blk-1=1",
+                "line:note.md:3=żółw::turtle",
+            ]
+        );
+
+        let mut failing = MockUndoHost {
+            ops: Vec::new(),
+            fail_on: Some("secret.mdenc".to_string()),
+        };
+        let err = undo_steps_with_host(
+            &mut failing,
+            &[Step::Write {
+                r#ref: "secret.mdenc".to_string(),
+                text: "x".to_string(),
+            }],
+        )
+        .unwrap_err();
+        assert!(err.contains("encrypted"));
     }
 }
