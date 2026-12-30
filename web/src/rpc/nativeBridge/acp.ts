@@ -1,6 +1,7 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { isTauriRuntime } from '../transports/tauri';
-import { invoke } from './internal';
+import { invokeTyped } from './internal';
+import type { TauriCommandArgs } from '../tauriCommands.generated';
 import { safeUnlisten } from './runtime';
 
 // Wave 12B: ACP Coding Agents, Usage & Limits, Secret Drop & Tailscale Pairing
@@ -677,7 +678,7 @@ export async function acpDiscoverAgents(): Promise<AcpDiscoverResultDto> {
     return { agents: [] };
   }
   try {
-    const res = await invoke<Partial<AcpDiscoverResultDto>>('acp_discover_agents', {});
+    const res = await invokeTyped('acp_discover_agents', {});
     return {
       agents: normalizeAcpAgents(res?.agents),
       ...(res?.activeSession && typeof res.activeSession.sessionId === 'string'
@@ -699,7 +700,7 @@ export async function acpAgentsManage(
   if (!isTauriRuntime()) {
     return { agents: [], customAgents: [] };
   }
-  const args: Record<string, unknown> = { action: options.action };
+  const args: TauriCommandArgs<'acp_agents_manage'> = { action: options.action };
   if (typeof options.id === 'string' && options.id.trim().length > 0) {
     args.id = options.id.trim();
   }
@@ -712,7 +713,7 @@ export async function acpAgentsManage(
   if (Array.isArray(options.args)) {
     args.args = options.args;
   }
-  const res = await invoke<Partial<AcpAgentsManageDto>>('acp_agents_manage', args);
+  const res = await invokeTyped('acp_agents_manage', args);
   return {
     agents: normalizeAcpAgents(res?.agents),
     customAgents: normalizePersistedAcpAgents(res?.customAgents),
@@ -732,7 +733,7 @@ export async function acpSessionStart(
   if (!isTauriRuntime()) {
     throw new Error(ACP_DESKTOP_ONLY_MSG);
   }
-  const args: Record<string, unknown> = {
+  const args: TauriCommandArgs<'acp_session_start'> = {
     agentId: options.agentId,
     workingDir: options.workingDir,
   };
@@ -757,7 +758,7 @@ export async function acpSessionStart(
   if (typeof options.branch === 'string' && options.branch.trim().length > 0) {
     args.branch = options.branch.trim();
   }
-  const res = await invoke<Partial<AcpSessionStartDto>>('acp_session_start', args);
+  const res = await invokeTyped('acp_session_start', args);
   return {
     sessionId: typeof res?.sessionId === 'string' ? res.sessionId : '',
     agentId: typeof res?.agentId === 'string' ? res.agentId : options.agentId,
@@ -786,11 +787,11 @@ export async function acpSessionSend(
   if (!isTauriRuntime()) {
     throw new Error(ACP_DESKTOP_ONLY_MSG);
   }
-  const args: Record<string, unknown> = { sessionId, prompt };
+  const args: TauriCommandArgs<'acp_session_send'> = { sessionId, prompt };
   if (typeof mode === 'string' && mode.trim().length > 0) {
     args.mode = mode.trim();
   }
-  const res = await invoke<Partial<AcpSessionSendDto>>('acp_session_send', args);
+  const res = await invokeTyped('acp_session_send', args);
   return {
     ok: Boolean(res?.ok),
     turnId: typeof res?.turnId === 'string' ? res.turnId : '',
@@ -809,7 +810,7 @@ export async function acpSessionSetOption(
   if (!isTauriRuntime()) {
     return { ok: false };
   }
-  const res = await invoke<Partial<AcpSessionOptionResultDto>>('acp_session_set_option', {
+  const res = await invokeTyped('acp_session_set_option', {
     sessionId,
     optionId,
     value,
@@ -832,7 +833,7 @@ export async function acpSessionQueue(
   if (!isTauriRuntime()) {
     return { ok: false, queuedPrompts: [], queueHeld: false, status: 'stopped' };
   }
-  const res = await invoke<Partial<AcpQueueResultDto>>('acp_session_queue', {
+  const res = await invokeTyped('acp_session_queue', {
     sessionId,
     prompt,
     ...(typeof steer === 'boolean' ? { steer } : {}),
@@ -848,7 +849,7 @@ export async function acpSessionResumeQueue(sessionId: string): Promise<AcpQueue
   if (!isTauriRuntime()) {
     return { ok: false, queuedPrompts: [], queueHeld: false, status: 'stopped' };
   }
-  const res = await invoke<Partial<AcpQueueResultDto>>('acp_session_resume_queue', {
+  const res = await invokeTyped('acp_session_resume_queue', {
     sessionId,
   });
   return normalizeAcpQueueResult(res);
@@ -867,11 +868,15 @@ export async function acpSessionRespondPermission(
   if (!isTauriRuntime()) {
     return { ok: false };
   }
-  const args: Record<string, unknown> = { sessionId, requestId, approved };
+  const args: TauriCommandArgs<'acp_session_respond_permission'> = {
+    sessionId,
+    requestId,
+    approved,
+  };
   if (typeof optionId === 'string' && optionId.trim().length > 0) {
     args.optionId = optionId.trim();
   }
-  const res = await invoke<Partial<AcpOkDto>>('acp_session_respond_permission', args);
+  const res = await invokeTyped('acp_session_respond_permission', args);
   return { ok: Boolean(res?.ok) };
 }
 
@@ -883,7 +888,7 @@ export async function acpSessionCancel(sessionId: string): Promise<AcpOkDto> {
   if (!isTauriRuntime()) {
     return { ok: false };
   }
-  const res = await invoke<Partial<AcpOkDto>>('acp_session_cancel', { sessionId });
+  const res = await invokeTyped('acp_session_cancel', { sessionId });
   return { ok: Boolean(res?.ok) };
 }
 
@@ -895,7 +900,7 @@ export async function acpSessionStop(sessionId: string): Promise<AcpOkDto> {
   if (!isTauriRuntime()) {
     return { ok: false };
   }
-  const res = await invoke<Partial<AcpOkDto>>('acp_session_stop', { sessionId });
+  const res = await invokeTyped('acp_session_stop', { sessionId });
   return { ok: Boolean(res?.ok) };
 }
 
@@ -917,7 +922,7 @@ export async function acpSessionPoll(sessionId: string): Promise<AcpSessionPollD
       events: [],
     };
   }
-  const res = await invoke<Partial<AcpSessionPollDto>>('acp_session_poll', { sessionId });
+  const res = await invokeTyped('acp_session_poll', { sessionId });
   return {
     sessionId: typeof res?.sessionId === 'string' ? res.sessionId : sessionId,
     ...(typeof res?.acpSessionId === 'string' && res.acpSessionId.length > 0
@@ -983,7 +988,7 @@ export async function agentUsageSummary(days?: number): Promise<AgentUsageSummar
     if (typeof days === 'number' && days > 0) {
       args.days = Math.floor(days);
     }
-    const res = await invoke<Partial<AgentUsageSummaryDto>>('agent_usage_summary', args);
+    const res = await invokeTyped('agent_usage_summary', args);
     return {
       days: typeof res?.days === 'number' ? res.days : fallbackDays,
       pricesAsOf: typeof res?.pricesAsOf === 'string' ? res.pricesAsOf : '',
@@ -1011,7 +1016,7 @@ export async function agentLimitsStatus(): Promise<AgentLimitsStatusDto> {
     return { accounts: [] };
   }
   try {
-    const res = await invoke<Partial<AgentLimitsStatusDto>>('agent_limits_status', {});
+    const res = await invokeTyped('agent_limits_status', {});
     return {
       accounts: Array.isArray(res?.accounts) ? res.accounts : [],
     };
@@ -1026,7 +1031,7 @@ export async function secretDropCreate(
   if (!isTauriRuntime()) {
     throw new Error(ACP_DESKTOP_ONLY_MSG);
   }
-  const args: Record<string, unknown> = {
+  const args: TauriCommandArgs<'secret_drop_create'> = {
     owner: options.owner,
     label: options.label,
     secretValue: options.secretValue,
@@ -1034,7 +1039,7 @@ export async function secretDropCreate(
   if (typeof options.lifetimeSeconds === 'number' && options.lifetimeSeconds > 0) {
     args.lifetimeSeconds = Math.floor(options.lifetimeSeconds);
   }
-  const res = await invoke<Partial<SecretDropInfoDto>>('secret_drop_create', args);
+  const res = await invokeTyped('secret_drop_create', args);
   return {
     id: typeof res?.id === 'string' ? res.id : '',
     owner: typeof res?.owner === 'string' ? res.owner : options.owner,
@@ -1053,11 +1058,11 @@ export async function secretDropListOrDiscard(
   if (!isTauriRuntime()) {
     return { drops: [], discardedCount: 0 };
   }
-  const args: Record<string, unknown> = { action };
+  const args: TauriCommandArgs<'secret_drop_list_or_discard'> = { action };
   if (typeof owner === 'string' && owner.trim().length > 0) {
     args.owner = owner.trim();
   }
-  const res = await invoke<Partial<SecretDropListDto>>('secret_drop_list_or_discard', args);
+  const res = await invokeTyped('secret_drop_list_or_discard', args);
   return {
     drops: Array.isArray(res?.drops) ? res.drops : [],
     discardedCount: typeof res?.discardedCount === 'number' ? res.discardedCount : 0,
@@ -1076,7 +1081,7 @@ export async function acpDevicesManage(
       notebookOffers: [],
     };
   }
-  const args: Record<string, unknown> = { action: options.action };
+  const args: TauriCommandArgs<'acp_devices_manage'> = { action: options.action };
   if (typeof options.offerOrUrl === 'string' && options.offerOrUrl.trim().length > 0) {
     args.offerOrUrl = options.offerOrUrl.trim();
   }
@@ -1086,7 +1091,7 @@ export async function acpDevicesManage(
   if (typeof options.name === 'string' && options.name.trim().length > 0) {
     args.name = options.name.trim();
   }
-  const res = await invoke<Partial<AcpDevicesManageDto>>('acp_devices_manage', args);
+  const res = await invokeTyped('acp_devices_manage', args);
   return {
     ok: Boolean(res?.ok),
     action: typeof res?.action === 'string' ? res.action : options.action,
@@ -1159,10 +1164,10 @@ export async function acpShareStatus(options?: {
   try {
     const res =
       typeof options?.probeTailscale === 'boolean'
-        ? await invoke<Partial<AcpShareStatusDto>>('acp_share_status', {
+        ? await invokeTyped('acp_share_status', {
             probeTailscale: options.probeTailscale,
           })
-        : await invoke<Partial<AcpShareStatusDto>>('acp_share_status');
+        : await invokeTyped('acp_share_status');
     return normalizeAcpShareStatus(res);
   } catch {
     return { ...DEFAULT_ACP_SHARE_STATUS };
@@ -1175,7 +1180,7 @@ export async function acpShareConfigure(options: {
   trustTailnet?: boolean;
 }): Promise<AcpShareStatusDto> {
   if (!isTauriRuntime()) return { ...DEFAULT_ACP_SHARE_STATUS };
-  const res = await invoke<Partial<AcpShareStatusDto>>('acp_share_configure', {
+  const res = await invokeTyped('acp_share_configure', {
     ...(typeof options.port === 'number' ? { port: options.port } : {}),
     ...(typeof options.useTailscale === 'boolean' ? { useTailscale: options.useTailscale } : {}),
     ...(typeof options.trustTailnet === 'boolean' ? { trustTailnet: options.trustTailnet } : {}),
@@ -1189,7 +1194,7 @@ export async function acpShareStart(options?: {
   trustTailnet?: boolean;
 }): Promise<AcpShareStatusDto> {
   if (!isTauriRuntime()) return { ...DEFAULT_ACP_SHARE_STATUS };
-  const res = await invoke<Partial<AcpShareStatusDto>>('acp_share_start', {
+  const res = await invokeTyped('acp_share_start', {
     ...(typeof options?.port === 'number' ? { port: options.port } : {}),
     ...(typeof options?.useTailscale === 'boolean' ? { useTailscale: options.useTailscale } : {}),
     ...(typeof options?.trustTailnet === 'boolean' ? { trustTailnet: options.trustTailnet } : {}),
@@ -1199,19 +1204,19 @@ export async function acpShareStart(options?: {
 
 export async function acpShareStop(): Promise<AcpShareStatusDto> {
   if (!isTauriRuntime()) return { ...DEFAULT_ACP_SHARE_STATUS };
-  const res = await invoke<Partial<AcpShareStatusDto>>('acp_share_stop');
+  const res = await invokeTyped('acp_share_stop');
   return normalizeAcpShareStatus(res);
 }
 
 export async function acpShareCreatePairingCode(): Promise<AcpShareStatusDto> {
   if (!isTauriRuntime()) return { ...DEFAULT_ACP_SHARE_STATUS };
-  const res = await invoke<Partial<AcpShareStatusDto>>('acp_share_create_pairing_code');
+  const res = await invokeTyped('acp_share_create_pairing_code');
   return normalizeAcpShareStatus(res);
 }
 
 export async function acpShareRevokeDevice(deviceId: string): Promise<AcpShareStatusDto> {
   if (!isTauriRuntime()) return { ...DEFAULT_ACP_SHARE_STATUS };
-  const res = await invoke<Partial<AcpShareStatusDto>>('acp_share_revoke_device', { deviceId });
+  const res = await invokeTyped('acp_share_revoke_device', { deviceId });
   return normalizeAcpShareStatus(res);
 }
 
@@ -1220,7 +1225,7 @@ export async function acpShareUpdateScopes(
   scopes: string[],
 ): Promise<AcpShareStatusDto> {
   if (!isTauriRuntime()) return { ...DEFAULT_ACP_SHARE_STATUS };
-  const res = await invoke<Partial<AcpShareStatusDto>>('acp_share_update_scopes', {
+  const res = await invokeTyped('acp_share_update_scopes', {
     deviceId,
     scopes,
   });

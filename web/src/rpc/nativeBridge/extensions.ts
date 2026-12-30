@@ -2,7 +2,8 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { ExtensionQuestionDto, ExtensionQuestionFieldDto } from '../protocol';
 import { isTauriRuntime } from '../transports/tauri';
 import { diagLogEvent } from './desktop';
-import { extractNativeErrorMessage, invoke } from './internal';
+import { invokeTyped, extractNativeErrorMessage } from './internal';
+import type { TauriCommandArgs, TauriCommandResult } from '../tauriCommands.generated';
 import { safeUnlisten } from './runtime';
 
 export const VIEW_WANTED_EVENT = 'brulion://view-wanted';
@@ -416,13 +417,13 @@ const EXT_VM_DESKTOP_ONLY_MSG =
   'Live Luau Extensions VM runs in the native Desktop or Android Tauri app.';
 
 function normalizeExtViewResult(
-  raw: Partial<ExtViewResultDto> | null | undefined,
+  raw: Partial<TauriCommandResult<'ext_vm_render_view'>> | null | undefined,
   fallbackExtId: string,
   fallbackViewId: string,
 ): ExtViewResultDto {
   const root: ExtNodeDto =
     raw?.root && typeof raw.root === 'object' && typeof raw.root.type === 'string'
-      ? raw.root
+      ? (raw.root as ExtNodeDto)
       : { type: 'stack', children: [] };
   return {
     extensionId: typeof raw?.extensionId === 'string' ? raw.extensionId : fallbackExtId,
@@ -454,7 +455,18 @@ export async function extVmReportWindow(
   route: WindowRouteDto | null,
 ): Promise<number> {
   if (!isTauriRuntime()) return 0;
-  return invoke<number>('ext_vm_report_window', { restricted, route });
+  return invokeTyped('ext_vm_report_window', {
+    restricted,
+    route: route
+      ? {
+          view: route.view,
+          path: route.path ?? '',
+          date: route.date ?? '',
+          extension: route.extension ?? '',
+          name: route.name ?? '',
+        }
+      : null,
+  });
 }
 
 /** Hears from the app that an extension wants to know the view on screen, or no longer does. */
@@ -500,14 +512,14 @@ function normalizeExtTimersEvent(
 /** Lists all persisted active extension timers from the desktop/Android VM runtime. */
 export async function extVmListTimers(): Promise<ExtTimersEventDto> {
   if (!isTauriRuntime()) return { timers: [] };
-  const raw = await invoke<Partial<ExtTimersEventDto>>('ext_vm_list_timers');
+  const raw = await invokeTyped('ext_vm_list_timers');
   return normalizeExtTimersEvent(raw);
 }
 
 /** Stops an active extension timer by its UI id (`ext:<extensionId>` or `ext:<extensionId>:<timerId>`). */
 export async function extVmStopTimer(id: string): Promise<ExtTimersEventDto> {
   if (!isTauriRuntime()) return { timers: [] };
-  const raw = await invoke<Partial<ExtTimersEventDto>>('ext_vm_stop_timer', { id });
+  const raw = await invokeTyped('ext_vm_stop_timer', { id });
   return normalizeExtTimersEvent(raw);
 }
 
@@ -578,10 +590,10 @@ export async function extVmList(locale?: string): Promise<ExtVmListDto> {
     if (typeof locale === 'string' && locale.trim().length > 0) {
       args.locale = locale.trim();
     }
-    const res = await invoke<Partial<ExtVmListDto>>('ext_vm_list', args);
+    const res = await invokeTyped('ext_vm_list', args);
     const extensions: ExtensionRuntimeDto[] = Array.isArray(res?.extensions)
       ? res.extensions
-          .filter((ext): ext is ExtensionRuntimeDto => Boolean(ext && typeof ext.id === 'string'))
+          .filter((ext) => Boolean(ext && typeof ext.id === 'string'))
           .map((ext) => ({
             id: ext.id,
             name: typeof ext.name === 'string' ? ext.name : ext.id,
@@ -641,12 +653,12 @@ export async function extVmRenderView(options: ExtVmRenderViewOptions): Promise<
     };
   }
   try {
-    const args: Record<string, unknown> = { extensionId: options.extensionId };
+    const args: TauriCommandArgs<'ext_vm_render_view'> = { extensionId: options.extensionId };
     if (options.viewId) args.viewId = options.viewId;
     if (options.locale) args.locale = options.locale;
     if (options.theme) args.theme = options.theme;
     if (options.params) args.params = options.params;
-    const res = await invoke<Partial<ExtViewResultDto>>('ext_vm_render_view', args);
+    const res = await invokeTyped('ext_vm_render_view', args);
     return normalizeExtViewResult(res, options.extensionId, options.viewId ?? '');
   } catch (err) {
     const message = extractNativeErrorMessage(err);
@@ -738,14 +750,14 @@ export async function extVmDispatchAction(
     };
   }
   try {
-    const args: Record<string, unknown> = {
+    const args: TauriCommandArgs<'ext_vm_dispatch_action'> = {
       extensionId: options.extensionId,
       actionId: options.actionId,
     };
     if (options.viewId) args.viewId = options.viewId;
     if (options.payload) args.payload = options.payload;
     if (options.formState) args.formState = options.formState;
-    const res = await invoke<Partial<ExtActionResultDto>>('ext_vm_dispatch_action', args);
+    const res = await invokeTyped('ext_vm_dispatch_action', args);
     const question = normalizeExtSuspendedQuestion(res?.question);
     return {
       ok: Boolean(res?.ok),
@@ -787,7 +799,7 @@ function failedExtCommand(error: string): ExtCommandResultDto {
 }
 
 function normalizeExtCommandResult(
-  res: Partial<ExtCommandResultDto> | null | undefined,
+  res: Partial<TauriCommandResult<'ext_vm_run_command'>> | null | undefined,
 ): ExtCommandResultDto {
   const question = normalizeExtSuspendedQuestion(res?.question);
   const text = (value: unknown) => (typeof value === 'string' && value.length > 0 ? value : null);
@@ -817,14 +829,14 @@ export async function extVmRunCommand(
 ): Promise<ExtCommandResultDto> {
   if (!isTauriRuntime()) return failedExtCommand(EXT_VM_DESKTOP_ONLY_MSG);
   try {
-    const args: Record<string, unknown> = {
+    const args: TauriCommandArgs<'ext_vm_run_command'> = {
       extensionId: options.extensionId,
       commandId: options.commandId,
     };
     if (options.args) args.args = options.args;
     if (options.page) args.page = options.page;
     return normalizeExtCommandResult(
-      await invoke<Partial<ExtCommandResultDto>>('ext_vm_run_command', args),
+      await invokeTyped('ext_vm_run_command', args),
     );
   } catch (err) {
     return failedExtCommand(extractNativeErrorMessage(err));
@@ -838,7 +850,7 @@ export async function extVmRunCommand(
 export async function extVmUnloadLive(id: string): Promise<boolean> {
   if (!isTauriRuntime()) return false;
   try {
-    return (await invoke<boolean>('ext_vm_unload_live', { id })) === true;
+    return (await invokeTyped('ext_vm_unload_live', { id })) === true;
   } catch (err) {
     throw new Error(extractNativeErrorMessage(err));
   }
@@ -861,11 +873,11 @@ export async function extVmEvalConsole(
     };
   }
   try {
-    const args: Record<string, unknown> = { code };
+    const args: TauriCommandArgs<'ext_vm_eval_console'> = { code };
     if (typeof extensionId === 'string' && extensionId.trim().length > 0) {
       args.extensionId = extensionId.trim();
     }
-    const res = await invoke<Partial<ExtConsoleResultDto>>('ext_vm_eval_console', args);
+    const res = await invokeTyped('ext_vm_eval_console', args);
     return {
       ok: Boolean(res?.ok),
       status: typeof res?.status === 'string' ? res.status : res?.ok ? 'ok' : 'error',
@@ -913,7 +925,7 @@ export async function extVmExercisesSearch(
     if (typeof options?.limit === 'number' && options.limit > 0) {
       args.limit = Math.floor(options.limit);
     }
-    const res = await invoke<Partial<ExerciseSearchResultDto>>('ext_vm_exercises_search', args);
+    const res = await invokeTyped('ext_vm_exercises_search', args);
     return {
       total: typeof res?.total === 'number' ? res.total : 0,
       locale: typeof res?.locale === 'string' ? res.locale : fallbackLocale,
@@ -941,13 +953,16 @@ export async function extVmEvalMacro(
   if (!isTauriRuntime()) {
     return { ok: false, text: '', state: 'unknown', error: 'Native VM unavailable' };
   }
-  const raw = await invoke<ExtMacroEvalResultDto | undefined>('ext_vm_eval_macro', {
+  const raw = await invokeTyped('ext_vm_eval_macro', {
     extensionId,
     macroName,
     arguments: args ?? '',
     pagePath,
   });
-  return raw ?? { ok: false, text: '', state: 'unknown' };
+  if (!raw) return { ok: false, text: '', state: 'unknown' };
+  const state: ExtMacroEvalResultDto['state'] =
+    raw.state === 'ok' || raw.state === 'off' || raw.state === 'error' ? raw.state : 'unknown';
+  return { ...raw, state };
 }
 
 export async function extVmAnswerQuestion(payload: {
@@ -959,7 +974,7 @@ export async function extVmAnswerQuestion(payload: {
   if (!isTauriRuntime()) return failedExtCommand('Native VM unavailable');
   try {
     return normalizeExtCommandResult(
-      await invoke<Partial<ExtCommandResultDto>>('ext_vm_answer_question', payload),
+      await invokeTyped('ext_vm_answer_question', payload),
     );
   } catch (err) {
     return failedExtCommand(extractNativeErrorMessage(err));

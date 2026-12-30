@@ -2,7 +2,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { loadBrowserParity } from '../browserClient';
 import { isTauriRuntime } from '../transports/tauri';
 import { isWasmRuntime } from '../transports/wasm';
-import { extractNativeErrorMessage, invoke } from './internal';
+import { invokeTyped, extractNativeErrorMessage } from './internal';
 import { safeUnlisten } from './runtime';
 
 export type SyncProviderKind = 'local' | 'nextcloud' | 'webdav' | 'folder';
@@ -100,7 +100,7 @@ export const SYNC_PROGRESS_EVENT = 'brulion:sync-progress';
 
 export interface SyncRunResult {
   ok: boolean;
-  state: 'synced' | 'conflict' | 'offline' | 'local';
+  state: 'synced' | 'syncing' | 'conflict' | 'offline' | 'local';
   provider: string;
   lastSyncedAt: string;
   uploaded: number;
@@ -212,7 +212,7 @@ export async function getSyncConfig(): Promise<SyncConfigDto> {
   }
 
   try {
-    const res = await invoke<Partial<SyncConfigDto>>('sync_get_config');
+    const res = await invokeTyped('sync_get_config');
     return normalizeSyncConfig(res);
   } catch {
     return { ...DEFAULT_SYNC_CONFIG };
@@ -248,7 +248,7 @@ export async function saveSyncConfig(payload: SaveSyncConfigPayload): Promise<Sy
     };
   }
 
-  const res = await invoke<Partial<SyncConfigDto>>('sync_save_config', { config: payload });
+  const res = await invokeTyped('sync_save_config', { config: payload });
   return normalizeSyncConfig(res);
 }
 
@@ -270,7 +270,7 @@ export async function testSyncConnection(
   }
 
   try {
-    const res = await invoke<Partial<SyncTestResult>>(
+    const res = await invokeTyped(
       'sync_test_connection',
       payload ? { config: payload } : {},
     );
@@ -287,7 +287,14 @@ export async function testSyncConnection(
   }
 }
 
-function normalizeSyncRunResult(res: Partial<SyncRunResult> | null | undefined): SyncRunResult {
+function normalizeSyncRunResult(
+  res:
+    | (Omit<Partial<SyncRunResult>, 'pendingDeletions'> & {
+        pendingDeletions?: Array<{ path: string; direction: string }>;
+      })
+    | null
+    | undefined,
+): SyncRunResult {
   const recoveryKey =
     typeof res?.recoveryKey === 'string' && res.recoveryKey.trim().length > 0
       ? res.recoveryKey.trim()
@@ -351,7 +358,7 @@ export async function runNativeSync(): Promise<SyncRunResult> {
     };
   }
 
-  const res = await invoke<Partial<SyncRunResult>>('sync_run_now');
+  const res = await invokeTyped('sync_run_now');
   return normalizeSyncRunResult(res);
 }
 
@@ -366,7 +373,7 @@ export async function syncCancel(): Promise<boolean> {
     return false;
   }
   try {
-    return Boolean(await invoke<boolean>('sync_cancel'));
+    return Boolean(await invokeTyped('sync_cancel'));
   } catch {
     return false;
   }
@@ -383,7 +390,7 @@ export async function syncGetPendingDeletions(): Promise<SyncDeletionItemDto[]> 
     return [];
   }
   try {
-    const raw = await invoke<SyncDeletionItemDto[]>('sync_get_pending_deletions');
+    const raw = await invokeTyped('sync_get_pending_deletions');
     if (!Array.isArray(raw)) return [];
     return raw
       .filter((item): item is SyncDeletionItemDto => Boolean(item && typeof item.path === 'string'))
@@ -429,7 +436,7 @@ export async function syncResolveDeletionGuard(
       pendingDeletions: [],
     };
   }
-  const res = await invoke<Partial<SyncRunResult>>('sync_resolve_deletion_guard', {
+  const res = await invokeTyped('sync_resolve_deletion_guard', {
     decision,
     expected,
   });
@@ -442,7 +449,7 @@ export async function syncResolveDeletionGuard(
 export async function syncGetHistory(limit = 50): Promise<SyncHistoryRunDto[]> {
   if (!isTauriRuntime()) return [];
   try {
-    const raw = await invoke<SyncHistoryRunDto[]>('sync_get_history', { limit });
+    const raw = await invokeTyped('sync_get_history', { limit });
     return Array.isArray(raw) ? raw : [];
   } catch {
     return [];
@@ -455,7 +462,7 @@ export async function syncGetHistory(limit = 50): Promise<SyncHistoryRunDto[]> {
 export async function syncClearHistory(): Promise<boolean> {
   if (!isTauriRuntime()) return false;
   try {
-    return Boolean(await invoke<boolean>('sync_clear_history'));
+    return Boolean(await invokeTyped('sync_clear_history'));
   } catch {
     return false;
   }
@@ -469,7 +476,7 @@ export async function syncKeychainStatus(): Promise<KeychainStatusDto> {
     return { ...DEFAULT_KEYCHAIN_STATUS };
   }
   try {
-    const raw = await invoke<Partial<KeychainStatusDto>>('sync_keychain_status');
+    const raw = await invokeTyped('sync_keychain_status');
     return {
       backend: typeof raw?.backend === 'string' ? raw.backend : 'file-0600',
       available: Boolean(raw?.available),
@@ -531,7 +538,7 @@ export async function backupRevealFile(backupName?: string): Promise<boolean> {
   if (!isTauriRuntime()) return false;
   try {
     return Boolean(
-      await invoke<boolean>('backup_reveal_file', backupName ? { backupName } : {}),
+      await invokeTyped('backup_reveal_file', backupName ? { backupName } : {}),
     );
   } catch {
     return false;
@@ -558,7 +565,7 @@ export async function syncthingGetConfig(): Promise<SyncthingConfigDto> {
     return { ...DEFAULT_SYNCTHING_CONFIG };
   }
   try {
-    const res = await invoke<Partial<SyncthingConfigDto>>('syncthing_get_config');
+    const res = await invokeTyped('syncthing_get_config');
     return normalizeSyncthingConfig(res);
   } catch {
     return { ...DEFAULT_SYNCTHING_CONFIG };
@@ -579,7 +586,7 @@ export async function syncthingSaveConfig(
       hasStignore: false,
     };
   }
-  const res = await invoke<Partial<SyncthingConfigDto>>('syncthing_save_config', {
+  const res = await invokeTyped('syncthing_save_config', {
     config: payload,
   });
   return normalizeSyncthingConfig(res);
@@ -605,7 +612,7 @@ export async function syncthingStatus(
     };
   }
   try {
-    const res = await invoke<Partial<SyncthingStatusDto>>(
+    const res = await invokeTyped(
       'syncthing_status',
       payload ? { config: payload } : {},
     );
@@ -647,7 +654,7 @@ export async function syncthingWriteStignore(
   if (!isTauriRuntime()) {
     throw new Error('Generating .stignore is available only in the desktop or Android app.');
   }
-  const res = await invoke<Partial<SyncthingStignoreResult>>('syncthing_write_stignore', {
+  const res = await invokeTyped('syncthing_write_stignore', {
     overwrite,
   });
   return {

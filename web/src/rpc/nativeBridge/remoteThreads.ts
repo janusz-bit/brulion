@@ -9,9 +9,10 @@ import {
   type AcpThreadSessionDto,
   getScriptedAcpHarness,
 } from './acp';
-import type { CodeOkDto, PtyKeyModifiersDto, PtyRowDto } from './codeMode';
+import { narrowPtyRows, type CodeOkDto, type PtyKeyModifiersDto, type PtyRowDto } from './codeMode';
 import { diagLogEvent } from './desktop';
-import { invoke } from './internal';
+import { invokeTyped } from './internal';
+import type { TauriCommandArgs, TauriCommandResult } from '../tauriCommands.generated';
 import { safeUnlisten } from './runtime';
 
 // ---------------------------------------------------------------------------
@@ -329,12 +330,12 @@ export async function acpMessageDelivery(deliveryId: string): Promise<AcpDeliver
   let isTakenBack = false;
   let delivery: Partial<AcpDeliveryDto> | null | undefined;
   try {
-    delivery = await invoke<Partial<AcpDeliveryDto> | null | undefined>('acp_message_delivery', {
+    delivery = await invokeTyped('acp_message_delivery', {
       deliveryId,
     });
     // (A page that is gone by now takes nothing, and the thread keeps the message.)
     if (delivery?.givenBack === true) {
-      isTakenBack = (await invoke<boolean>('acp_message_take_back', { deliveryId })) === true;
+      isTakenBack = (await invokeTyped('acp_message_take_back', { deliveryId })) === true;
     }
   } catch (err) {
     // (Its thread keeps a message nobody takes back.)
@@ -365,7 +366,7 @@ export async function acpThreadSession(args: {
     return { linked: false, pendingApprovals: [] };
   }
   try {
-    const res = await invoke<Partial<AcpThreadSessionDto> | null | undefined>(
+    const res = await invokeTyped(
       'acp_thread_session',
       {
         threadId: args.threadId,
@@ -431,7 +432,7 @@ export async function acpThreadSend(args: AcpThreadSendArgs): Promise<AcpThreadS
   if (!isTauriRuntime() || !args.prompt.trim()) {
     return { routed: false };
   }
-  const payload: Record<string, unknown> = { prompt: args.prompt };
+  const payload: TauriCommandArgs<'acp_thread_send'> = { prompt: args.prompt };
   if (args.threadId) payload.threadId = args.threadId;
   if (args.project) payload.project = args.project;
   if (args.mode) payload.mode = args.mode;
@@ -446,7 +447,7 @@ export async function acpThreadSend(args: AcpThreadSendArgs): Promise<AcpThreadS
   if (args.sessionOptions && Object.keys(args.sessionOptions).length > 0) {
     payload.sessionOptions = args.sessionOptions;
   }
-  const res = await invoke<Partial<AcpThreadSendResultDto> | null | undefined>(
+  const res = await invokeTyped(
     'acp_thread_send',
     payload,
   );
@@ -464,7 +465,7 @@ export async function acpThreadSetNotesAccess(
   if (!isTauriRuntime() || !threadId.trim()) {
     return { ok: false, threadId, notesAccess, restarted: false };
   }
-  const res = await invoke<Partial<AcpThreadNotesAccessDto> | null | undefined>(
+  const res = await invokeTyped(
     'acp_thread_set_notes_access',
     { threadId, notesAccess },
   );
@@ -489,7 +490,7 @@ export async function acpThreadDelegate(
   if (!isTauriRuntime() || !args.parentThreadId.trim() || !args.prompt.trim()) {
     return { routed: false };
   }
-  const payload: Record<string, unknown> = {
+  const payload: TauriCommandArgs<'acp_thread_delegate'> = {
     parentThreadId: args.parentThreadId,
     targetAgentId: args.targetAgentId,
     prompt: args.prompt,
@@ -499,7 +500,7 @@ export async function acpThreadDelegate(
   if (args.envMode) payload.envMode = args.envMode;
   if (args.baseBranch) payload.baseBranch = args.baseBranch;
   if (args.targetDeviceId) payload.targetDeviceId = args.targetDeviceId;
-  const res = await invoke<Partial<AcpThreadSendResultDto> | null | undefined>(
+  const res = await invokeTyped(
     'acp_thread_delegate',
     payload,
   );
@@ -514,7 +515,7 @@ export async function acpRemoteOverview(options?: {
 }): Promise<RemoteOverviewDto> {
   if (!isTauriRuntime()) return { devices: [] };
   try {
-    const res = await invoke<Partial<RemoteOverviewDto>>('acp_remote_overview', {
+    const res = await invokeTyped('acp_remote_overview', {
       ...(options?.watchDeviceId ? { watchDeviceId: options.watchDeviceId } : {}),
       ...(options?.watchPath ? { watchPath: options.watchPath } : {}),
     });
@@ -558,7 +559,7 @@ export const DEFAULT_DEVICE_PUBLISH_STATUS: DevicePublishStatusDto = {
 export async function acpDevicePublishStatus(): Promise<DevicePublishStatusDto> {
   if (!isTauriRuntime()) return DEFAULT_DEVICE_PUBLISH_STATUS;
   try {
-    const res = await invoke<Partial<DevicePublishStatusDto>>('acp_device_publish_status');
+    const res = await invokeTyped('acp_device_publish_status');
     return {
       enabled: res?.enabled === true,
       kind: typeof res?.kind === 'string' ? res.kind : '',
@@ -586,7 +587,7 @@ export async function acpRemoteThreadRead(args: {
       error: 'Remote threads require the desktop or Android app.',
     };
   }
-  const res = await invoke<Partial<RemoteThreadSnapshotDto>>('acp_remote_thread_read', {
+  const res = await invokeTyped('acp_remote_thread_read', {
     deviceId: args.deviceId,
     path: args.path,
     ...(typeof args.since === 'number' ? { since: args.since } : {}),
@@ -625,7 +626,7 @@ export async function acpRemoteThreadSend(args: {
   if (!isTauriRuntime()) {
     throw new Error('Remote threads require the desktop or Android app.');
   }
-  return invoke<RemoteActionResultDto>('acp_remote_thread_send', {
+  return invokeTyped('acp_remote_thread_send', {
     deviceId: args.deviceId,
     path: args.path,
     text: args.text,
@@ -643,7 +644,7 @@ export async function acpRemoteThreadPicture(args: {
   if (!isTauriRuntime()) {
     throw new Error('Remote threads require the desktop or Android app.');
   }
-  return invoke<RemotePictureDto>('acp_remote_thread_picture', {
+  return invokeTyped('acp_remote_thread_picture', {
     deviceId: args.deviceId,
     picturePath: args.picturePath,
   });
@@ -663,7 +664,7 @@ export async function acpRemoteThreadStart(args: {
   if (!isTauriRuntime()) {
     throw new Error('Remote threads require the desktop or Android app.');
   }
-  return invoke<RemoteStartResultDto>('acp_remote_thread_start', {
+  return invokeTyped('acp_remote_thread_start', {
     deviceId: args.deviceId,
     text: args.text,
     ...(args.id ? { id: args.id } : {}),
@@ -682,7 +683,7 @@ export async function acpRemoteThreadStop(
   if (!isTauriRuntime()) {
     return { ok: false, path };
   }
-  return invoke<RemoteActionResultDto>('acp_remote_thread_stop', { deviceId, path });
+  return invokeTyped('acp_remote_thread_stop', { deviceId, path });
 }
 
 export async function acpRemoteThreadAnswer(
@@ -693,7 +694,7 @@ export async function acpRemoteThreadAnswer(
   if (!isTauriRuntime()) {
     return { ok: false, path };
   }
-  return invoke<RemoteActionResultDto>('acp_remote_thread_answer', { deviceId, path, option });
+  return invokeTyped('acp_remote_thread_answer', { deviceId, path, option });
 }
 
 export async function acpRemoteThreadOption(
@@ -705,7 +706,7 @@ export async function acpRemoteThreadOption(
   if (!isTauriRuntime()) {
     return { ok: false, path };
   }
-  return invoke<RemoteActionResultDto>('acp_remote_thread_option', {
+  return invokeTyped('acp_remote_thread_option', {
     deviceId,
     path,
     option,
@@ -720,7 +721,7 @@ export async function acpRemoteThreadResume(
   if (!isTauriRuntime()) {
     return { ok: false, path };
   }
-  return invoke<RemoteActionResultDto>('acp_remote_thread_resume', { deviceId, path });
+  return invokeTyped('acp_remote_thread_resume', { deviceId, path });
 }
 
 export async function acpRemoteThreadDelete(
@@ -730,7 +731,7 @@ export async function acpRemoteThreadDelete(
   if (!isTauriRuntime()) {
     return { ok: false, path };
   }
-  return invoke<RemoteActionResultDto>('acp_remote_thread_delete', { deviceId, path });
+  return invokeTyped('acp_remote_thread_delete', { deviceId, path });
 }
 
 export async function acpRemoteThreadRename(
@@ -741,7 +742,7 @@ export async function acpRemoteThreadRename(
   if (!isTauriRuntime()) {
     return { ok: false, path };
   }
-  return invoke<RemoteActionResultDto>('acp_remote_thread_rename', { deviceId, path, title });
+  return invokeTyped('acp_remote_thread_rename', { deviceId, path, title });
 }
 
 export async function acpRemoteProjectBranches(
@@ -751,7 +752,7 @@ export async function acpRemoteProjectBranches(
   if (!isTauriRuntime()) {
     return { ok: false, branches: [] };
   }
-  return invoke<RemoteBranchesResultDto>('acp_remote_project_branches', { deviceId, project });
+  return invokeTyped('acp_remote_project_branches', { deviceId, project });
 }
 
 export async function acpRemoteProjectChanges(
@@ -762,7 +763,7 @@ export async function acpRemoteProjectChanges(
   if (!isTauriRuntime()) {
     return { ok: false, changes: [], truncated: false };
   }
-  return invoke<RemoteProjectChangesDto>('acp_remote_project_changes', {
+  return invokeTyped('acp_remote_project_changes', {
     deviceId,
     project,
     ...(worktree ? { worktree } : {}),
@@ -800,6 +801,25 @@ function emptyRemoteTerminalSnapshot(
   };
 }
 
+function narrowRemoteTerminalSnapshot(
+  raw: TauriCommandResult<'acp_remote_terminal_open'>,
+): RemoteTerminalSnapshotDto {
+  const state: RemoteTerminalState =
+    raw.state === 'running' ||
+    raw.state === 'reconnecting' ||
+    raw.state === 'exited' ||
+    raw.state === 'disconnected' ||
+    raw.state === 'closed'
+      ? raw.state
+      : 'failed';
+  return {
+    ...raw,
+    state,
+    historyRows: narrowPtyRows(raw.historyRows),
+    screenRows: narrowPtyRows(raw.screenRows),
+  };
+}
+
 export async function acpRemoteTerminalOpen(params: {
   deviceId: string;
   project: string;
@@ -816,15 +836,17 @@ export async function acpRemoteTerminalOpen(params: {
       errorCode: 'no_terminals',
     };
   }
-  return invoke<RemoteTerminalSnapshotDto>('acp_remote_terminal_open', {
-    deviceId: params.deviceId,
-    project: params.project,
-    ...(params.worktree ? { worktree: params.worktree } : {}),
-    ...(params.thread ? { thread: params.thread } : {}),
-    ...(params.cols != null ? { cols: params.cols } : {}),
-    ...(params.rows != null ? { rows: params.rows } : {}),
-    ...(params.title ? { title: params.title } : {}),
-  });
+  return narrowRemoteTerminalSnapshot(
+    await invokeTyped('acp_remote_terminal_open', {
+      deviceId: params.deviceId,
+      project: params.project,
+      ...(params.worktree ? { worktree: params.worktree } : {}),
+      ...(params.thread ? { thread: params.thread } : {}),
+      ...(params.cols != null ? { cols: params.cols } : {}),
+      ...(params.rows != null ? { rows: params.rows } : {}),
+      ...(params.title ? { title: params.title } : {}),
+    }),
+  );
 }
 
 export async function acpRemoteTerminalInput(params: {
@@ -837,7 +859,7 @@ export async function acpRemoteTerminalInput(params: {
   if (!isTauriRuntime()) {
     return { ok: false };
   }
-  return invoke<CodeOkDto>('acp_remote_terminal_input', params);
+  return invokeTyped('acp_remote_terminal_input', params);
 }
 
 export async function acpRemoteTerminalResize(
@@ -848,11 +870,13 @@ export async function acpRemoteTerminalResize(
   if (!isTauriRuntime()) {
     return emptyRemoteTerminalSnapshot(sessionId, '', '', cols, rows);
   }
-  return invoke<RemoteTerminalSnapshotDto>('acp_remote_terminal_resize', {
-    sessionId,
-    cols,
-    rows,
-  });
+  return narrowRemoteTerminalSnapshot(
+    await invokeTyped('acp_remote_terminal_resize', {
+      sessionId,
+      cols,
+      rows,
+    }),
+  );
 }
 
 export async function acpRemoteTerminalSnapshot(
@@ -861,14 +885,16 @@ export async function acpRemoteTerminalSnapshot(
   if (!isTauriRuntime()) {
     return emptyRemoteTerminalSnapshot(sessionId, '', '');
   }
-  return invoke<RemoteTerminalSnapshotDto>('acp_remote_terminal_snapshot', { sessionId });
+  return narrowRemoteTerminalSnapshot(
+    await invokeTyped('acp_remote_terminal_snapshot', { sessionId }),
+  );
 }
 
 export async function acpRemoteTerminalClose(sessionId: string): Promise<CodeOkDto> {
   if (!isTauriRuntime()) {
     return { ok: false };
   }
-  return invoke<CodeOkDto>('acp_remote_terminal_close', { sessionId });
+  return invokeTyped('acp_remote_terminal_close', { sessionId });
 }
 
 export function subscribeRemoteTerminalOutput(

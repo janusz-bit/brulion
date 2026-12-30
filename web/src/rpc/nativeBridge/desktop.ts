@@ -1,7 +1,7 @@
 import { emitTo, listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { ShellEvent, ToastTone } from '../protocol';
 import { isTauriRuntime, TAURI_EVENT_CHANNEL } from '../transports/tauri';
-import { invoke } from './internal';
+import { invokeTyped } from './internal';
 import { safeUnlisten } from './runtime';
 
 export const CLOSE_TO_TRAY_STORAGE_KEY = 'brulion.closeToTray';
@@ -41,7 +41,7 @@ export async function setCloseToTray(enabled: boolean): Promise<void> {
   }
 
   try {
-    await invoke<void>('set_close_to_tray', { enabled });
+    await invokeTyped('set_close_to_tray', { enabled });
   } catch {
     // Ignore host errors when tray command is unavailable.
   }
@@ -307,7 +307,7 @@ export async function diagGetLogs(request?: DiagGetLogsRequest): Promise<DiagLog
       categories: [...DIAG_CATEGORIES],
     };
   }
-  const res = await invoke<Partial<DiagLogsSnapshotDto>>('diag_get_logs', { request });
+  const res = await invokeTyped('diag_get_logs', { request });
   return {
     entries: Array.isArray(res?.entries) ? res.entries : [],
     problemCount: typeof res?.problemCount === 'number' ? res.problemCount : 0,
@@ -324,7 +324,7 @@ export async function diagSetDetailed(enabled: boolean): Promise<DiagLogsSnapsho
     webDiagDetailed = enabled;
     return diagGetLogs();
   }
-  return invoke<DiagLogsSnapshotDto>('diag_set_detailed', { enabled });
+  return invokeTyped('diag_set_detailed', { enabled });
 }
 
 export async function diagClearLogs(): Promise<DiagLogsSnapshotDto> {
@@ -332,7 +332,7 @@ export async function diagClearLogs(): Promise<DiagLogsSnapshotDto> {
     webDiagEntries.length = 0;
     return diagGetLogs();
   }
-  return invoke<DiagLogsSnapshotDto>('diag_clear_logs');
+  return invokeTyped('diag_clear_logs');
 }
 
 export async function diagExportLogs(request?: {
@@ -351,7 +351,7 @@ export async function diagExportLogs(request?: {
       truncated: false,
     };
   }
-  return invoke<DiagExportResultDto>('diag_export_logs', { request });
+  return invokeTyped('diag_export_logs', { request });
 }
 
 export async function diagLogEvent(
@@ -377,7 +377,7 @@ export async function diagLogEvent(
     return;
   }
   try {
-    await invoke<void>('diag_log_event', { request: { category, level, message } });
+    await invokeTyped('diag_log_event', { request: { category, level, message } });
   } catch {
     // non-fatal
   }
@@ -387,7 +387,7 @@ export async function desktopGetSettings(): Promise<DesktopSettingsDto> {
   if (!isTauriRuntime()) {
     return loadWebDesktopSettings();
   }
-  const res = await invoke<Partial<DesktopSettingsDto>>('desktop_get_settings');
+  const res = await invokeTyped('desktop_get_settings');
   return { ...DEFAULT_DESKTOP_SETTINGS, ...res };
 }
 
@@ -402,7 +402,7 @@ export async function desktopSaveSettings(
     }
     return next;
   }
-  const res = await invoke<Partial<DesktopSettingsDto>>('desktop_save_settings', { patch });
+  const res = await invokeTyped('desktop_save_settings', { patch });
   return { ...DEFAULT_DESKTOP_SETTINGS, ...res };
 }
 
@@ -411,7 +411,7 @@ export async function desktopTakePendingDeepLinks(): Promise<DeepLinkActionDto[]
     return [];
   }
   try {
-    const res = await invoke<DeepLinkActionDto[]>('desktop_take_pending_deep_links');
+    const res = await invokeTyped('desktop_take_pending_deep_links');
     return Array.isArray(res) ? res : [];
   } catch {
     return [];
@@ -422,21 +422,21 @@ export async function desktopOpenPageWindow(pageId: string, title?: string): Pro
   if (!isTauriRuntime()) {
     throw new Error('Separate OS windows require the desktop app.');
   }
-  return invoke<string>('desktop_open_page_window', { pageId, title });
+  return invokeTyped('desktop_open_page_window', { pageId, title });
 }
 
 export async function desktopOpenQuickCapture(initialText?: string): Promise<void> {
   if (!isTauriRuntime()) {
     return;
   }
-  await invoke<void>('desktop_open_quick_capture', { initialText });
+  await invokeTyped('desktop_open_quick_capture', { initialText });
 }
 
 export async function desktopOpenTrayCalendar(): Promise<void> {
   if (!isTauriRuntime()) {
     return;
   }
-  await invoke<void>('desktop_open_tray_calendar');
+  await invokeTyped('desktop_open_tray_calendar');
 }
 
 export async function desktopReturnToMain(
@@ -446,7 +446,7 @@ export async function desktopReturnToMain(
   if (!isTauriRuntime()) {
     return;
   }
-  await invoke<void>('desktop_return_to_main', { pageId, closeWindowLabel });
+  await invokeTyped('desktop_return_to_main', { pageId, closeWindowLabel });
 }
 
 /**
@@ -457,7 +457,7 @@ export async function windowHold(): Promise<void> {
   if (!isTauriRuntime()) {
     return;
   }
-  await invoke<void>('window_hold');
+  await invokeTyped('window_hold');
 }
 
 /** What the app notes when the page's process ended and it loaded the page again. */
@@ -477,7 +477,7 @@ export async function takeWebviewRecoveryNotice(): Promise<WebviewRecoveryNotice
     return null;
   }
   try {
-    const res = await invoke<Partial<WebviewRecoveryNoticeDto> | null>('webview_recovery_take');
+    const res = await invokeTyped('webview_recovery_take');
     if (!res) {
       return null;
     }
@@ -503,14 +503,14 @@ export async function appCheckUpdate(): Promise<AppUpdateStatusDto> {
       checkedAt: new Date().toISOString(),
     };
   }
-  return invoke<AppUpdateStatusDto>('app_check_update');
+  return invokeTyped('app_check_update');
 }
 
 export async function appDismissUpdate(version: string): Promise<DesktopSettingsDto> {
   if (!isTauriRuntime()) {
     return desktopSaveSettings({ dismissedUpdateVersion: version });
   }
-  const res = await invoke<Partial<DesktopSettingsDto>>('app_dismiss_update', { version });
+  const res = await invokeTyped('app_dismiss_update', { version });
   return { ...DEFAULT_DESKTOP_SETTINGS, ...res };
 }
 
@@ -526,7 +526,7 @@ export async function ipcGetStatus(): Promise<IpcStatusDto> {
       protocolVersion: 1,
     };
   }
-  const res = await invoke<Partial<IpcStatusDto>>('ipc_get_status');
+  const res = await invokeTyped('ipc_get_status');
   return {
     enabled: Boolean(res?.enabled),
     running: Boolean(res?.running),
@@ -543,13 +543,13 @@ export async function ipcSetEnabled(enabled: boolean): Promise<IpcStatusDto> {
   if (!isTauriRuntime()) {
     return ipcGetStatus();
   }
-  return invoke<IpcStatusDto>('ipc_set_enabled', { enabled });
+  return invokeTyped('ipc_set_enabled', { enabled });
 }
 
 export async function ipcUiReply(reply: IpcUiReplyPayload): Promise<void> {
   if (!isTauriRuntime()) return;
   try {
-    await invoke<void>('ipc_ui_reply', { reply });
+    await invokeTyped('ipc_ui_reply', { reply });
   } catch {
     // non-fatal
   }
@@ -562,8 +562,11 @@ export async function ipcUiReply(reply: IpcUiReplyPayload): Promise<void> {
 export async function ipcTakePendingActions(): Promise<IpcActionPayload[]> {
   if (!isTauriRuntime()) return [];
   try {
-    const res = await invoke<IpcActionPayload[]>('ipc_take_pending_actions');
-    return Array.isArray(res) ? res : [];
+    const res = await invokeTyped('ipc_take_pending_actions');
+    // Rust returns `Vec<serde_json::Value>` for queued remote-control actions.
+    return Array.isArray(res)
+      ? (res.filter((item) => item !== null && typeof item === 'object') as IpcActionPayload[])
+      : [];
   } catch {
     return [];
   }
@@ -587,7 +590,7 @@ export interface IpcLiveUiStatePayload {
 export async function ipcReportUiState(state: IpcLiveUiStatePayload): Promise<void> {
   if (!isTauriRuntime()) return;
   try {
-    await invoke<void>('ipc_report_ui_state', { state });
+    await invokeTyped('ipc_report_ui_state', { state });
   } catch {
     // non-fatal
   }

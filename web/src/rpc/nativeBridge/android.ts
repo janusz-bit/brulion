@@ -7,7 +7,7 @@ import type {
   WidgetDoneItem,
 } from '../protocol';
 import { isTauriRuntime } from '../transports/tauri';
-import { ANDROID_PLUGIN_NAME, invoke, parseLocalDateTimeMs, safeUnregister } from './internal';
+import { invokeTyped, ANDROID_PLUGIN_NAME, parseLocalDateTimeMs, safeUnregister } from './internal';
 
 export const ANDROID_ACTIVATION_EVENT = 'notification-activated';
 
@@ -78,9 +78,16 @@ const DEFAULT_ANDROID_PERMISSIONS: AndroidPermissionsState = {
   fullScreenIntent: true,
 };
 
-async function checkAndroidPermissionCommand(command: string): Promise<boolean> {
+type AndroidPermissionCommand =
+  | 'has_all_files_access'
+  | 'notification_permission'
+  | 'can_schedule_exact'
+  | 'can_use_full_screen_intent'
+  | 'is_ignoring_battery_optimizations';
+
+async function checkAndroidPermissionCommand(command: AndroidPermissionCommand): Promise<boolean> {
   try {
-    const res = await invoke<{ granted?: boolean }>(`plugin:${ANDROID_PLUGIN_NAME}|${command}`);
+    const res = await invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|${command}`);
     return Boolean(res?.granted);
   } catch {
     return false;
@@ -126,21 +133,21 @@ export async function requestAndroidPermission(
   try {
     switch (kind) {
       case 'allFiles': {
-        await invoke<null>(`plugin:${ANDROID_PLUGIN_NAME}|request_all_files_access`);
+        await invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|request_all_files_access`);
         return null;
       }
       case 'notifications': {
-        const res = await invoke<{ granted?: boolean }>(
+        const res = await invokeTyped(
           `plugin:${ANDROID_PLUGIN_NAME}|request_notification_permission`,
         );
         return typeof res?.granted === 'boolean' ? res.granted : null;
       }
       case 'exactAlarms': {
-        await invoke<null>(`plugin:${ANDROID_PLUGIN_NAME}|request_exact_alarms`);
+        await invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|request_exact_alarms`);
         return null;
       }
       case 'fullScreenIntent': {
-        await invoke<null>(`plugin:${ANDROID_PLUGIN_NAME}|request_full_screen_intent`);
+        await invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|request_full_screen_intent`);
         return null;
       }
     }
@@ -169,7 +176,7 @@ export async function openAndroidBatteryOptimizationSettings(): Promise<boolean>
     return false;
   }
   try {
-    await invoke<null>(`plugin:${ANDROID_PLUGIN_NAME}|open_battery_optimization_settings`);
+    await invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|open_battery_optimization_settings`);
     return true;
   } catch {
     return false;
@@ -221,7 +228,7 @@ export async function scheduleAndroidReminders(
   }
 
   try {
-    const res = await invoke<{ scheduled?: number; exact?: boolean }>(
+    const res = await invokeTyped(
       `plugin:${ANDROID_PLUGIN_NAME}|schedule_reminders`,
       settings ? { items, settings } : { items },
     );
@@ -243,7 +250,7 @@ export async function takeAndroidActivation(): Promise<AndroidActivation | null>
   }
 
   try {
-    const res = await invoke<{ path?: string; line?: number }>(
+    const res = await invokeTyped(
       `plugin:${ANDROID_PLUGIN_NAME}|take_activation`,
     );
     const path = typeof res?.path === 'string' ? res.path.trim() : '';
@@ -268,7 +275,7 @@ export async function setAndroidSystemBars(light: boolean, background?: string):
     return;
   }
   try {
-    await invoke<null>(`plugin:${ANDROID_PLUGIN_NAME}|set_system_bars`, {
+    await invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|set_system_bars`, {
       light,
       ...(background ? { background } : {}),
     });
@@ -287,7 +294,7 @@ export async function setAndroidBackHandlerEnabled(enabled: boolean): Promise<vo
     return;
   }
   try {
-    await invoke<null>(`plugin:${ANDROID_PLUGIN_NAME}|set_back_handler_enabled`, {
+    await invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|set_back_handler_enabled`, {
       enabled,
     });
   } catch {
@@ -432,7 +439,7 @@ export async function fetchAndroidCaldavAlarms(): Promise<AndroidReminderInput[]
     return [];
   }
   try {
-    const raw = await invoke<unknown>('reminders_android_caldav_alarms');
+    const raw = await invokeTyped('reminders_android_caldav_alarms');
     return Array.isArray(raw) ? raw.filter(isAndroidReminderInput) : [];
   } catch {
     return [];
@@ -613,7 +620,7 @@ export async function publishAndroidWidgetSnapshot(
   if (!isTauriRuntime()) {
     return { updated: false, tasksWidgets: 0, calendarWidgets: 0, notesWidgets: 0 };
   }
-  return invoke<AndroidPublishWidgetSnapshotResult>(
+  return invokeTyped(
     `plugin:${ANDROID_PLUGIN_NAME}|publish_widget_snapshot`,
     { json },
   );
@@ -627,7 +634,7 @@ export async function takeAndroidWidgetInbox(vault: string): Promise<AndroidWidg
   if (!isTauriRuntime()) {
     return { actionsJson: '[]', doneItems: [], pendingCount: 0 };
   }
-  return invoke<AndroidWidgetInboxPayload>(
+  return invokeTyped(
     `plugin:${ANDROID_PLUGIN_NAME}|take_widget_inbox`,
     { vault },
   );
@@ -636,7 +643,7 @@ export async function takeAndroidWidgetInbox(vault: string): Promise<AndroidWidg
 /** Removes the widget entries `ids` (saved, or discarded by the user) from the device's queue. */
 export async function ackAndroidWidgetInbox(ids: string[]): Promise<number> {
   if (!isTauriRuntime() || ids.length === 0) return 0;
-  const res = await invoke<{ removed: number }>(
+  const res = await invokeTyped(
     `plugin:${ANDROID_PLUGIN_NAME}|ack_widget_inbox`,
     { ids },
   );
@@ -649,7 +656,7 @@ export async function getAndroidWidgetStatus(vault: string): Promise<AndroidWidg
     return { tasksCount: 0, calendarCount: 0, notesCount: 0, pendingInbox: 0 };
   }
   try {
-    return await invoke<AndroidWidgetStatus>(`plugin:${ANDROID_PLUGIN_NAME}|widget_status`, {
+    return await invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|widget_status`, {
       vault,
     });
   } catch {
@@ -660,7 +667,7 @@ export async function getAndroidWidgetStatus(vault: string): Promise<AndroidWidg
 export async function takeAndroidSharePayload(): Promise<AndroidSharePayload | null> {
   if (!isTauriRuntime()) return null;
   try {
-    const res = await invoke<{ json?: string }>(`plugin:${ANDROID_PLUGIN_NAME}|take_share_payload`);
+    const res = await invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|take_share_payload`);
     return parseAndroidSharePayload(res?.json);
   } catch {
     return null;
@@ -670,7 +677,7 @@ export async function takeAndroidSharePayload(): Promise<AndroidSharePayload | n
 export async function takeAndroidAutomationUri(): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   try {
-    const res = await invoke<{ uri?: string }>(`plugin:${ANDROID_PLUGIN_NAME}|take_automation_uri`);
+    const res = await invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|take_automation_uri`);
     const uri = typeof res?.uri === 'string' ? res.uri.trim() : '';
     return uri.length > 0 ? uri : null;
   } catch {
@@ -683,7 +690,7 @@ export async function refreshAndroidShortcuts(
 ): Promise<{ count: number }> {
   if (!isTauriRuntime()) return { count: 0 };
   try {
-    return await invoke<{ count: number }>(`plugin:${ANDROID_PLUGIN_NAME}|refresh_shortcuts`, {
+    return await invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|refresh_shortcuts`, {
       ...args,
     });
   } catch {
@@ -697,7 +704,7 @@ export async function setAndroidSecureWindow(
 ): Promise<void> {
   if (!isTauriRuntime()) return;
   try {
-    await invoke<void>(`plugin:${ANDROID_PLUGIN_NAME}|set_secure_window`, {
+    await invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|set_secure_window`, {
       secure,
       hideRecents,
     });
@@ -709,7 +716,7 @@ export async function setAndroidSecureWindow(
 export async function isAndroidDeviceSecure(): Promise<boolean> {
   if (!isTauriRuntime()) return false;
   try {
-    const res = await invoke<{ granted?: boolean }>(`plugin:${ANDROID_PLUGIN_NAME}|is_device_secure`);
+    const res = await invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|is_device_secure`);
     return Boolean(res?.granted);
   } catch {
     return false;
@@ -725,10 +732,23 @@ export async function authenticateAndroidBiometric(args: {
     return { ok: false, code: 'unavailable', error: 'Biometrics unavailable' };
   }
   try {
-    return await invoke<AndroidBiometricAuthResult>(
+    const raw = await invokeTyped(
       `plugin:${ANDROID_PLUGIN_NAME}|authenticate_biometric`,
       args,
     );
+    const code: AndroidBiometricCode | undefined =
+      raw.code === 'cancelled' ||
+      raw.code === 'failed' ||
+      raw.code === 'lockout' ||
+      raw.code === 'lockout_permanent' ||
+      raw.code === 'unavailable'
+        ? raw.code
+        : undefined;
+    return {
+      ok: raw.ok,
+      ...(raw.error !== undefined ? { error: raw.error } : {}),
+      ...(code !== undefined ? { code } : {}),
+    };
   } catch (err) {
     return {
       ok: false,
@@ -752,9 +772,9 @@ export async function copySecretText(text: string, platform: PlatformKind): Prom
   if (isTauriRuntime() && platform !== 'web' && platform !== 'ios') {
     try {
       if (platform === 'android') {
-        await invoke<void>(`plugin:${ANDROID_PLUGIN_NAME}|copy_sensitive_clipboard`, { text });
+        await invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|copy_sensitive_clipboard`, { text });
       } else {
-        await invoke<void>('clipboard_copy_secret', { text });
+        await invokeTyped('clipboard_copy_secret', { text });
       }
       return;
     } catch {
@@ -774,7 +794,7 @@ export async function scheduleAndroidBackgroundCheck(
   if (!isTauriRuntime()) {
     return { scheduled: enabled };
   }
-  return invoke<AndroidBackgroundCheckStatus>(
+  return invokeTyped(
     `plugin:${ANDROID_PLUGIN_NAME}|schedule_background_check`,
     {
       enabled,
@@ -787,7 +807,7 @@ export async function runAndroidBackgroundCheckNow(): Promise<AndroidBackgroundC
   if (!isTauriRuntime()) {
     return { ok: true, ranAt: new Date().toISOString(), summary: 'ok' };
   }
-  return invoke<AndroidBackgroundCheckRunResult>(
+  return invokeTyped(
     `plugin:${ANDROID_PLUGIN_NAME}|run_background_check_now`,
   );
 }
@@ -804,19 +824,19 @@ export async function setAndroidAgentService(args: {
   if (!isTauriRuntime()) {
     return { running: args.active };
   }
-  return invoke<{ running: boolean }>(`plugin:${ANDROID_PLUGIN_NAME}|set_agent_service`, args);
+  return invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|set_agent_service`, args);
 }
 
 export async function pickAndroidSafTree(): Promise<AndroidSafTreeResult> {
   if (!isTauriRuntime()) {
     return { cancelled: true };
   }
-  return invoke<AndroidSafTreeResult>(`plugin:${ANDROID_PLUGIN_NAME}|pick_saf_tree`);
+  return invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|pick_saf_tree`);
 }
 
 export async function listAndroidSafTree(treeUri: string): Promise<string> {
   if (!isTauriRuntime()) return '{"documents":[]}';
-  const res = await invoke<{ json: string }>(`plugin:${ANDROID_PLUGIN_NAME}|saf_list_tree`, {
+  const res = await invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|saf_list_tree`, {
     treeUri,
   });
   return res.json;
@@ -835,7 +855,7 @@ export async function syncAndroidSafFolder(args: {
       syncedAt: new Date().toISOString(),
     };
   }
-  return invoke<AndroidSafSyncFolderResult>(`plugin:${ANDROID_PLUGIN_NAME}|saf_sync_folder`, args);
+  return invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|saf_sync_folder`, args);
 }
 
 export async function pickAndroidRingtone(
@@ -847,11 +867,16 @@ export async function pickAndroidRingtone(
   if (!isTauriRuntime()) {
     return { mode: 'default', uri: '', title: '', cancelled: !reset };
   }
-  return invoke<AndroidPickRingtoneResult>(`plugin:${ANDROID_PLUGIN_NAME}|pick_ringtone`, {
+  const raw = await invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|pick_ringtone`, {
     kind,
     ...(currentUri ? { currentUri } : {}),
     reset,
   });
+  const mode: AndroidPickRingtoneResult['mode'] =
+    raw.mode === 'custom' || raw.mode === 'vibrate' || raw.mode === 'silent'
+      ? raw.mode
+      : 'default';
+  return { ...raw, mode };
 }
 
 export async function openAndroidFileWith(
@@ -859,10 +884,15 @@ export async function openAndroidFileWith(
   mime?: string,
 ): Promise<AndroidOpenWithResult> {
   if (!isTauriRuntime()) return { status: 'failed' };
-  return invoke<AndroidOpenWithResult>(`plugin:${ANDROID_PLUGIN_NAME}|open_with_file`, {
+  const raw = await invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|open_with_file`, {
     path,
     ...(mime ? { mime } : {}),
   });
+  const status: AndroidOpenWithResult['status'] =
+    raw.status === 'started' || raw.status === 'copying' || raw.status === 'no_app'
+      ? raw.status
+      : 'failed';
+  return { status };
 }
 
 export async function printAndroidPdf(
@@ -870,7 +900,7 @@ export async function printAndroidPdf(
   jobName?: string,
 ): Promise<{ started: boolean }> {
   if (!isTauriRuntime()) return { started: false };
-  return invoke<{ started: boolean }>(`plugin:${ANDROID_PLUGIN_NAME}|print_pdf`, {
+  return invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|print_pdf`, {
     path,
     ...(jobName ? { jobName } : {}),
   });
@@ -880,7 +910,7 @@ export async function captureAndroidCameraPhoto(
   destDir: string,
 ): Promise<AndroidCaptureCameraResult> {
   if (!isTauriRuntime()) return { cancelled: true };
-  return invoke<AndroidCaptureCameraResult>(`plugin:${ANDROID_PLUGIN_NAME}|capture_camera_photo`, {
+  return invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|capture_camera_photo`, {
     destDir,
   });
 }
@@ -890,7 +920,7 @@ export async function encodeAndroidWavToM4a(
   m4aPath: string,
 ): Promise<AndroidEncodeAudioResult> {
   if (!isTauriRuntime()) return { ok: false, error: 'Android encoder unavailable' };
-  return invoke<AndroidEncodeAudioResult>(`plugin:${ANDROID_PLUGIN_NAME}|encode_wav_to_m4a`, {
+  return invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|encode_wav_to_m4a`, {
     wavPath,
     m4aPath,
   });
@@ -901,7 +931,7 @@ export async function runAndroidNativeSpellCheck(
   text: string,
 ): Promise<string> {
   if (!isTauriRuntime()) return '[]';
-  const res = await invoke<{ suggestionsJson: string }>(
+  const res = await invokeTyped(
     `plugin:${ANDROID_PLUGIN_NAME}|native_spell_check`,
     { language, text },
   );
@@ -911,7 +941,7 @@ export async function runAndroidNativeSpellCheck(
 export async function isAndroidPlayBuild(): Promise<boolean> {
   if (!isTauriRuntime()) return false;
   try {
-    const res = await invoke<{ granted?: boolean }>(`plugin:${ANDROID_PLUGIN_NAME}|is_play_build`);
+    const res = await invokeTyped(`plugin:${ANDROID_PLUGIN_NAME}|is_play_build`);
     return Boolean(res?.granted);
   } catch {
     return false;

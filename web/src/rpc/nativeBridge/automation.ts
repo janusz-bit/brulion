@@ -2,7 +2,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { loadBrowserParity } from '../browserClient';
 import { isTauriRuntime } from '../transports/tauri';
 import { isWasmRuntime } from '../transports/wasm';
-import { extractNativeErrorMessage, invoke } from './internal';
+import { invokeTyped, extractNativeErrorMessage } from './internal';
 import { safeUnlisten } from './runtime';
 
 // Wave 11B: Scheduled AI Conversations & Webhook Automation DTOs
@@ -215,7 +215,7 @@ export async function scheduleList(): Promise<ScheduleListDto> {
     return { rules: [], dueCount: 0 };
   }
   try {
-    const res = await invoke<Partial<ScheduleListDto>>('schedule_list');
+    const res = await invokeTyped('schedule_list');
     const rules = Array.isArray(res?.rules)
       ? res.rules
           .filter((r): r is ScheduleRuleDto => Boolean(r && typeof r.id === 'string'))
@@ -235,7 +235,7 @@ export async function scheduleSave(rule: ScheduleRuleInput): Promise<ScheduleRul
   if (!isTauriRuntime()) {
     throw new Error('Scheduled AI conversations are available only in the desktop or Android app.');
   }
-  const res = await invoke<Partial<ScheduleRuleDto>>('schedule_save', { rule });
+  const res = await invokeTyped('schedule_save', { rule });
   return normalizeScheduleRule(res);
 }
 
@@ -243,7 +243,7 @@ export async function scheduleDelete(id: string): Promise<AutomationOkDto> {
   if (!isTauriRuntime()) {
     return { ok: false };
   }
-  const res = await invoke<Partial<AutomationOkDto>>('schedule_delete', { id });
+  const res = await invokeTyped('schedule_delete', { id });
   return { ok: Boolean(res?.ok) };
 }
 
@@ -257,7 +257,7 @@ export async function scheduleRunNow(id: string): Promise<ScheduleRunResultDto> 
     };
   }
   try {
-    const res = await invoke<Partial<ScheduleRunResultDto>>('schedule_run_now', { id });
+    const res = await invokeTyped('schedule_run_now', { id });
     return {
       ok: Boolean(res?.ok),
       outputPagePath: typeof res?.outputPagePath === 'string' ? res.outputPagePath : '',
@@ -279,7 +279,7 @@ export async function scheduleCheckDue(): Promise<ScheduleDueResultDto> {
     return { dueIds: [], rules: [] };
   }
   try {
-    const res = await invoke<Partial<ScheduleDueResultDto>>('schedule_check_due');
+    const res = await invokeTyped('schedule_check_due');
     const rules = Array.isArray(res?.rules)
       ? res.rules
           .filter((r): r is ScheduleRuleDto => Boolean(r && typeof r.id === 'string'))
@@ -299,7 +299,7 @@ export async function webhookList(): Promise<WebhookListDto> {
     return { ...DEFAULT_WEBHOOK_LIST, hooks: [] };
   }
   try {
-    const res = await invoke<Partial<WebhookListDto>>('webhook_list');
+    const res = await invokeTyped('webhook_list');
     return normalizeWebhookList(res);
   } catch {
     return { ...DEFAULT_WEBHOOK_LIST, hooks: [] };
@@ -310,7 +310,7 @@ export async function webhookSave(input: WebhookRuleInput): Promise<WebhookSaveR
   if (!isTauriRuntime()) {
     throw new Error('Webhook automation is available only in the desktop or Android app.');
   }
-  const res = await invoke<Partial<WebhookSaveResultDto>>('webhook_save', { input });
+  const res = await invokeTyped('webhook_save', { input });
   const portMatch =
     typeof res?.endpointUrl === 'string' ? /:(\d+)\/hooks\//.exec(res.endpointUrl) : null;
   const port = portMatch ? Number(portMatch[1]) : DEFAULT_WEBHOOK_PORT;
@@ -329,7 +329,7 @@ export async function webhookDelete(id: string): Promise<AutomationOkDto> {
   if (!isTauriRuntime()) {
     return { ok: false };
   }
-  const res = await invoke<Partial<AutomationOkDto>>('webhook_delete', { id });
+  const res = await invokeTyped('webhook_delete', { id });
   return { ok: Boolean(res?.ok) };
 }
 
@@ -340,7 +340,7 @@ export async function webhookSetListener(
   if (!isTauriRuntime()) {
     throw new Error('Webhook listener is available only in the desktop or Android app.');
   }
-  const res = await invoke<Partial<WebhookListDto>>('webhook_set_listener', { enabled, port });
+  const res = await invokeTyped('webhook_set_listener', { enabled, port });
   return normalizeWebhookList(res);
 }
 
@@ -364,7 +364,7 @@ export async function webhookTestTrigger(
     if (typeof contentType === 'string' && contentType.trim().length > 0) {
       args.contentType = contentType.trim();
     }
-    const res = await invoke<Partial<WebhookTriggerResultDto>>('webhook_test_trigger', args);
+    const res = await invokeTyped('webhook_test_trigger', args);
     return {
       ok: Boolean(res?.ok),
       statusCode: typeof res?.statusCode === 'number' ? res.statusCode : 0,
@@ -615,33 +615,61 @@ function normalizeVaultRulesList(
 }
 
 function normalizeAutomationUriStatus(
-  raw: Partial<AutomationUriStatusDto> | null | undefined,
+  raw: (Omit<Partial<AutomationUriStatusDto>, 'policy'> & { policy?: string }) | null | undefined,
 ): AutomationUriStatusDto {
   if (!raw) return { ...DEFAULT_AUTOMATION_URI_STATUS };
+  const policy: AutomationUriStatusDto['policy'] =
+    raw.policy === 'off' || raw.policy === 'ask' || raw.policy === 'key'
+      ? raw.policy
+      : DEFAULT_AUTOMATION_URI_STATUS.policy;
   return {
     ...DEFAULT_AUTOMATION_URI_STATUS,
     ...raw,
+    policy,
   };
 }
 
 function normalizeMcpStatus(
-  raw: Partial<McpSupervisorStatusDto> | null | undefined,
+  raw: (Omit<Partial<McpSupervisorStatusDto>, 'state'> & { state?: string }) | null | undefined,
 ): McpSupervisorStatusDto {
   if (!raw) return { ...DEFAULT_MCP_SUPERVISOR_STATUS, log: [] };
+  const state: McpSupervisorStatusDto['state'] =
+    raw.state === 'off' ||
+    raw.state === 'starting' ||
+    raw.state === 'running' ||
+    raw.state === 'restarting' ||
+    raw.state === 'error'
+      ? raw.state
+      : DEFAULT_MCP_SUPERVISOR_STATUS.state;
   return {
     ...DEFAULT_MCP_SUPERVISOR_STATUS,
     ...raw,
+    state,
     log: Array.isArray(raw.log) ? raw.log : [],
   };
 }
 
 function normalizeHookServerStatus(
-  raw: Partial<HookServerStatusDto> | null | undefined,
+  raw:
+    | (Omit<Partial<HookServerStatusDto>, 'state' | 'address'> & {
+        state?: string;
+        address?: string;
+      })
+    | null
+    | undefined,
 ): HookServerStatusDto {
   if (!raw) return { ...DEFAULT_HOOK_SERVER_STATUS, log: [] };
+  const state: HookServerStatusDto['state'] =
+    raw.state === 'off' || raw.state === 'starting' || raw.state === 'running' || raw.state === 'error'
+      ? raw.state
+      : DEFAULT_HOOK_SERVER_STATUS.state;
+  const address: HookServerStatusDto['address'] =
+    raw.address === 'tailnet' ? 'tailnet' : 'local';
   return {
     ...DEFAULT_HOOK_SERVER_STATUS,
     ...raw,
+    state,
+    address,
     log: Array.isArray(raw.log) ? raw.log : [],
   };
 }
@@ -653,7 +681,7 @@ export async function automationRulesList(): Promise<VaultAutomationRuleListDto>
     }
     return { ...DEFAULT_VAULT_RULES_LIST, rules: [] };
   }
-  const raw = await invoke<Partial<VaultAutomationRuleListDto> | undefined>(
+  const raw = await invokeTyped(
     'automation_rules_list',
     {},
   );
@@ -685,7 +713,7 @@ export async function automationRulesSave(
       lastError: '',
     };
   }
-  return invoke<VaultAutomationRuleDto>('automation_rules_save', { rule });
+  return invokeTyped('automation_rules_save', { rule });
 }
 
 export async function automationRulesDelete(id: string): Promise<{ ok: boolean }> {
@@ -695,7 +723,7 @@ export async function automationRulesDelete(id: string): Promise<{ ok: boolean }
     }
     return { ok: true };
   }
-  const res = await invoke<{ ok: boolean } | undefined>('automation_rules_delete', { id });
+  const res = await invokeTyped('automation_rules_delete', { id });
   return { ok: Boolean(res?.ok) };
 }
 
@@ -718,7 +746,7 @@ export async function automationRulesTestFire(
       timestampMs: Date.now(),
     };
   }
-  return invoke<VaultRuleFireResultDto>('automation_rules_test_fire', {
+  return invokeTyped('automation_rules_test_fire', {
     id,
     ...(sampleEvent ? { sampleEvent } : {}),
   });
@@ -733,7 +761,7 @@ export async function automationRulesDispatchEvent(
     }
     return [];
   }
-  const res = await invoke<VaultRuleFireResultDto[] | undefined>(
+  const res = await invokeTyped(
     'automation_rules_dispatch_event',
     { event },
   );
@@ -742,7 +770,7 @@ export async function automationRulesDispatchEvent(
 
 export async function automationUriStatus(): Promise<AutomationUriStatusDto> {
   if (!isTauriRuntime()) return { ...DEFAULT_AUTOMATION_URI_STATUS };
-  const raw = await invoke<Partial<AutomationUriStatusDto> | undefined>(
+  const raw = await invokeTyped(
     'automation_uri_status',
     {},
   );
@@ -753,7 +781,7 @@ export async function automationUriSetPolicy(
   policy: 'ask' | 'key' | 'off',
 ): Promise<AutomationUriStatusDto> {
   if (!isTauriRuntime()) return { ...DEFAULT_AUTOMATION_URI_STATUS, policy };
-  const raw = await invoke<Partial<AutomationUriStatusDto> | undefined>(
+  const raw = await invokeTyped(
     'automation_uri_set_policy',
     { policy },
   );
@@ -764,7 +792,7 @@ export async function automationUriKeyAction(
   action: 'create' | 'renew' | 'remove',
 ): Promise<AutomationUriStatusDto> {
   if (!isTauriRuntime()) return { ...DEFAULT_AUTOMATION_URI_STATUS };
-  const raw = await invoke<Partial<AutomationUriStatusDto> | undefined>(
+  const raw = await invokeTyped(
     'automation_uri_key_action',
     { action },
   );
@@ -785,7 +813,7 @@ export async function automationUriBuild(
     const uri = `brulion://${input.action}${qs ? `?${qs}` : ''}`;
     return { uri, redactedUri: uri };
   }
-  const raw = await invoke<AutomationUriBuildResultDto | undefined>('automation_uri_build', {
+  const raw = await invokeTyped('automation_uri_build', {
     input,
   });
   return raw ?? { uri: `brulion://${input.action}`, redactedUri: `brulion://${input.action}` };
@@ -804,9 +832,9 @@ export async function automationUriPreview(uri: string): Promise<AutomationUriPr
       redactedUri: uri,
     };
   }
-  const raw = await invoke<AutomationUriPreviewDto | undefined>('automation_uri_preview', { uri });
-  return (
-    raw ?? {
+  const raw = await invokeTyped('automation_uri_preview', { uri });
+  if (!raw) {
+    return {
       ok: false,
       action: '',
       verdict: 'refuse',
@@ -815,8 +843,15 @@ export async function automationUriPreview(uri: string): Promise<AutomationUriPr
       line: null,
       error: 'Preview unavailable',
       redactedUri: uri,
-    }
-  );
+    };
+  }
+  const verdict: AutomationUriPreviewDto['verdict'] =
+    raw.verdict === 'allow' || raw.verdict === 'confirm' ? raw.verdict : 'refuse';
+  return {
+    ...raw,
+    verdict,
+    line: typeof raw.line === 'number' ? raw.line : null,
+  };
 }
 
 export async function automationUriExecute(
@@ -833,25 +868,29 @@ export async function automationUriExecute(
       message: 'Available in desktop/Android app',
     };
   }
-  const raw = await invoke<AutomationUriExecuteDto | undefined>('automation_uri_execute', {
+  const raw = await invokeTyped('automation_uri_execute', {
     uri,
     confirmed,
   });
-  return (
-    raw ?? {
+  if (!raw) {
+    return {
       ok: false,
       action: '',
       path: '',
       line: null,
       routeJson: '{}',
       message: 'Execution unavailable',
-    }
-  );
+    };
+  }
+  return {
+    ...raw,
+    line: typeof raw.line === 'number' ? raw.line : null,
+  };
 }
 
 export async function mcpSupervisorStatus(): Promise<McpSupervisorStatusDto> {
   if (!isTauriRuntime()) return { ...DEFAULT_MCP_SUPERVISOR_STATUS, log: [] };
-  const raw = await invoke<Partial<McpSupervisorStatusDto> | undefined>(
+  const raw = await invokeTyped(
     'mcp_supervisor_status',
     {},
   );
@@ -862,7 +901,7 @@ export async function mcpSupervisorConfigure(
   input: McpSupervisorConfigInput,
 ): Promise<McpSupervisorStatusDto> {
   if (!isTauriRuntime()) return { ...DEFAULT_MCP_SUPERVISOR_STATUS, log: [] };
-  const raw = await invoke<Partial<McpSupervisorStatusDto> | undefined>(
+  const raw = await invokeTyped(
     'mcp_supervisor_configure',
     { input },
   );
@@ -871,7 +910,7 @@ export async function mcpSupervisorConfigure(
 
 export async function mcpSupervisorRestart(): Promise<McpSupervisorStatusDto> {
   if (!isTauriRuntime()) return { ...DEFAULT_MCP_SUPERVISOR_STATUS, log: [] };
-  const raw = await invoke<Partial<McpSupervisorStatusDto> | undefined>(
+  const raw = await invokeTyped(
     'mcp_supervisor_restart',
     {},
   );
@@ -880,7 +919,7 @@ export async function mcpSupervisorRestart(): Promise<McpSupervisorStatusDto> {
 
 export async function mcpSupervisorClearLog(): Promise<McpSupervisorStatusDto> {
   if (!isTauriRuntime()) return { ...DEFAULT_MCP_SUPERVISOR_STATUS, log: [] };
-  const raw = await invoke<Partial<McpSupervisorStatusDto> | undefined>(
+  const raw = await invokeTyped(
     'mcp_supervisor_clear_log',
     {},
   );
@@ -889,7 +928,7 @@ export async function mcpSupervisorClearLog(): Promise<McpSupervisorStatusDto> {
 
 export async function hookServerStatus(): Promise<HookServerStatusDto> {
   if (!isTauriRuntime()) return { ...DEFAULT_HOOK_SERVER_STATUS, log: [] };
-  const raw = await invoke<Partial<HookServerStatusDto> | undefined>('hook_server_status', {});
+  const raw = await invokeTyped('hook_server_status', {});
   return normalizeHookServerStatus(raw);
 }
 
@@ -897,7 +936,7 @@ export async function hookServerConfigure(
   input: HookServerConfigInput,
 ): Promise<HookServerStatusDto> {
   if (!isTauriRuntime()) return { ...DEFAULT_HOOK_SERVER_STATUS, log: [] };
-  const raw = await invoke<Partial<HookServerStatusDto> | undefined>('hook_server_configure', {
+  const raw = await invokeTyped('hook_server_configure', {
     input,
   });
   return normalizeHookServerStatus(raw);
@@ -905,13 +944,13 @@ export async function hookServerConfigure(
 
 export async function hookServerRestart(): Promise<HookServerStatusDto> {
   if (!isTauriRuntime()) return { ...DEFAULT_HOOK_SERVER_STATUS, log: [] };
-  const raw = await invoke<Partial<HookServerStatusDto> | undefined>('hook_server_restart', {});
+  const raw = await invokeTyped('hook_server_restart', {});
   return normalizeHookServerStatus(raw);
 }
 
 export async function hookServerRotateToken(): Promise<HookServerStatusDto> {
   if (!isTauriRuntime()) return { ...DEFAULT_HOOK_SERVER_STATUS, log: [] };
-  const raw = await invoke<Partial<HookServerStatusDto> | undefined>(
+  const raw = await invokeTyped(
     'hook_server_rotate_token',
     {},
   );
@@ -920,7 +959,7 @@ export async function hookServerRotateToken(): Promise<HookServerStatusDto> {
 
 export async function hookServerClearLog(): Promise<HookServerStatusDto> {
   if (!isTauriRuntime()) return { ...DEFAULT_HOOK_SERVER_STATUS, log: [] };
-  const raw = await invoke<Partial<HookServerStatusDto> | undefined>('hook_server_clear_log', {});
+  const raw = await invokeTyped('hook_server_clear_log', {});
   return normalizeHookServerStatus(raw);
 }
 

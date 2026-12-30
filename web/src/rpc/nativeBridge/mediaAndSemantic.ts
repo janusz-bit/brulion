@@ -4,11 +4,13 @@ import { getGlobalWasmBridge, isWasmRuntime } from '../transports/wasm';
 import { bytesToBase64 } from '../wasmVaultAssets';
 import type { LocalModelProgressDto } from './aiAndSpeech';
 import {
+  invokeTyped,
   extractNativeErrorMessage,
   invoke,
   MEDIA_SEMANTIC_NATIVE_ONLY_MSG,
   normalizeDialogExtensions,
 } from './internal';
+import type { TauriCommandArgs } from '../tauriCommands.generated';
 import type { PickImportFileOptions } from './runtime';
 
 // Wave 12C: PDF Outline & Annotations, Media #t= & Transcripts, Web Picture Download,
@@ -220,7 +222,7 @@ export async function pdfInspect(relativePath: string): Promise<PdfInspectResult
     return null;
   }
   try {
-    const res = await invoke<Partial<PdfInspectResultDto>>('pdf_inspect', {
+    const res = await invokeTyped('pdf_inspect', {
       relativePath: trimmed,
     });
     const outline: PdfOutlineEntryDto[] = Array.isArray(res?.outline)
@@ -269,7 +271,7 @@ export async function pdfAddAnnotation(
     return { ok: false, annotationsCount: 0, error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG };
   }
   try {
-    const args: Record<string, unknown> = {
+    const args: TauriCommandArgs<'pdf_add_annotation'> = {
       relativePath: options.relativePath.trim(),
       page: Math.max(1, Math.floor(options.page)),
       text: options.text,
@@ -277,7 +279,7 @@ export async function pdfAddAnnotation(
     if (typeof options.author === 'string' && options.author.trim().length > 0) {
       args.author = options.author.trim();
     }
-    const res = await invoke<Partial<PdfAddAnnotationResultDto>>('pdf_add_annotation', args);
+    const res = await invokeTyped('pdf_add_annotation', args);
     return {
       ok: Boolean(res?.ok),
       annotationsCount: typeof res?.annotationsCount === 'number' ? res.annotationsCount : 0,
@@ -303,11 +305,11 @@ export async function mediaInspect(
     return null;
   }
   try {
-    const args: Record<string, unknown> = { relativePath: trimmed };
+    const args: TauriCommandArgs<'media_inspect'> = { relativePath: trimmed };
     if (typeof fragment === 'string' && fragment.trim().length > 0) {
       args.fragment = fragment.trim();
     }
-    const res = await invoke<Partial<MediaInspectResultDto>>('media_inspect', args);
+    const res = await invokeTyped('media_inspect', args);
     const kind: MediaAssetKind =
       res?.kind === 'audio' || res?.kind === 'video' ? res.kind : 'other';
     return {
@@ -334,7 +336,7 @@ export async function mediaSaveTranscript(
     return { ok: false, pageId: options.pageId, error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG };
   }
   try {
-    const args: Record<string, unknown> = {
+    const args: TauriCommandArgs<'media_save_transcript'> = {
       relativePath: options.relativePath.trim(),
       pageId: options.pageId.trim(),
       transcriptText: options.transcriptText,
@@ -346,7 +348,7 @@ export async function mediaSaveTranscript(
     ) {
       args.timestampSeconds = options.timestampSeconds;
     }
-    const res = await invoke<Partial<MediaSaveTranscriptResultDto>>(
+    const res = await invokeTyped(
       'media_save_transcript',
       args,
     );
@@ -377,7 +379,7 @@ export async function webpictureDownload(
     };
   }
   try {
-    const args: Record<string, unknown> = { url: options.url.trim() };
+    const args: TauriCommandArgs<'webpicture_download'> = { url: options.url.trim() };
     if (typeof options.targetName === 'string' && options.targetName.trim().length > 0) {
       args.targetName = options.targetName.trim();
     }
@@ -387,7 +389,7 @@ export async function webpictureDownload(
     ) {
       args.insertIntoPageId = options.insertIntoPageId.trim();
     }
-    const res = await invoke<Partial<WebPictureDownloadResultDto>>('webpicture_download', args);
+    const res = await invokeTyped('webpicture_download', args);
     return {
       ok: Boolean(res?.ok),
       savedPath: typeof res?.savedPath === 'string' ? res.savedPath : '',
@@ -421,7 +423,7 @@ export async function docscanToPdf(
     };
   }
   try {
-    const args: Record<string, unknown> = {
+    const args: TauriCommandArgs<'docscan_to_pdf'> = {
       sourceImagePaths: options.sourceImagePaths
         .map((p) => p.trim())
         .filter((p) => p.length > 0),
@@ -435,7 +437,7 @@ export async function docscanToPdf(
     ) {
       args.insertIntoPageId = options.insertIntoPageId.trim();
     }
-    const res = await invoke<Partial<DocScanToPdfResultDto>>('docscan_to_pdf', args);
+    const res = await invokeTyped('docscan_to_pdf', args);
     return {
       ok: Boolean(res?.ok),
       savedPath: typeof res?.savedPath === 'string' ? res.savedPath : '',
@@ -463,7 +465,7 @@ export async function semanticStatus(): Promise<SemanticStatusDto> {
     return { ...DEFAULT_SEMANTIC_STATUS };
   }
   try {
-    const res = await invoke<Partial<SemanticStatusDto>>('semantic_status');
+    const res = await invokeTyped('semantic_status');
     return {
       indexedNotes: typeof res?.indexedNotes === 'number' ? res.indexedNotes : 0,
       indexedChunks: typeof res?.indexedChunks === 'number' ? res.indexedChunks : 0,
@@ -507,7 +509,7 @@ export async function semanticReindex(): Promise<SemanticReindexResultDto> {
     };
   }
   try {
-    const res = await invoke<Partial<SemanticReindexResultDto>>('semantic_reindex');
+    const res = await invokeTyped('semantic_reindex');
     return {
       ok: Boolean(res?.ok),
       indexedNotes: typeof res?.indexedNotes === 'number' ? res.indexedNotes : 0,
@@ -542,11 +544,11 @@ export async function semanticSearch(
     };
   }
   try {
-    const args: Record<string, unknown> = { query: trimmed };
+    const args: TauriCommandArgs<'semantic_search'> = { query: trimmed };
     if (typeof limit === 'number' && limit > 0) {
       args.limit = Math.floor(limit);
     }
-    const res = await invoke<Partial<SemanticSearchResultDto>>('semantic_search', args);
+    const res = await invokeTyped('semantic_search', args);
     const hits: SemanticHitDto[] = Array.isArray(res?.hits)
       ? res.hits
           .filter((item): item is SemanticHitDto => Boolean(item && typeof item.pageId === 'string'))
@@ -601,7 +603,7 @@ export async function semanticModelsStatus(): Promise<SemanticModelsStatusDto> {
     return { runtimeAvailable: false, modelsDir: '', models: [] };
   }
   try {
-    const res = await invoke<Partial<SemanticModelsStatusDto>>('semantic_models_status');
+    const res = await invokeTyped('semantic_models_status');
     return {
       runtimeAvailable: Boolean(res?.runtimeAvailable),
       ...(typeof res?.runtimePath === 'string' ? { runtimePath: res.runtimePath } : {}),
@@ -625,17 +627,17 @@ export async function semanticModelDownload(modelId?: string): Promise<LocalMode
       error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG,
     };
   }
-  return invoke<LocalModelProgressDto>('semantic_model_download', modelId ? { modelId } : {});
+  return invokeTyped('semantic_model_download', modelId ? { modelId } : {});
 }
 
 export async function semanticModelPause(modelId?: string): Promise<boolean> {
   if (!isTauriRuntime()) return false;
-  return invoke<boolean>('semantic_model_pause', modelId ? { modelId } : {});
+  return invokeTyped('semantic_model_pause', modelId ? { modelId } : {});
 }
 
 export async function semanticModelDelete(modelId?: string): Promise<SemanticModelsStatusDto> {
   if (!isTauriRuntime()) return { runtimeAvailable: false, modelsDir: '', models: [] };
-  return invoke<SemanticModelsStatusDto>('semantic_model_delete', modelId ? { modelId } : {});
+  return invokeTyped('semantic_model_delete', modelId ? { modelId } : {});
 }
 
 export interface NormalizedCornerDto {
@@ -718,7 +720,7 @@ function dataUrlBytes(dataUrl: string): Uint8Array {
 /** The corners of the page on an upright photo. The browser has the same Rust code for it. */
 export async function docscanDetectCorners(jpegDataUrl: string): Promise<DocScanCornersDto> {
   if (isTauriRuntime()) {
-    return invoke<DocScanCornersDto>('docscan_detect_corners', { jpegDataUrl });
+    return invokeTyped('docscan_detect_corners', { jpegDataUrl });
   }
   const bridge = getGlobalWasmBridge();
   if (bridge?.scanFindCorners) {
@@ -741,7 +743,17 @@ export async function docscanProcessPage(
   options: DocScanPageOptions,
 ): Promise<{ jpegDataUrl: string }> {
   if (isTauriRuntime()) {
-    return invoke<DocScanProcessedPageDto>('docscan_process_page', { jpegDataUrl, options });
+    return invokeTyped('docscan_process_page', {
+      jpegDataUrl,
+      options: {
+        corners: options.corners,
+        look: options.look,
+        rotationSteps: options.rotationSteps ?? 0,
+        brightness: options.brightness ?? 0,
+        contrast: options.contrast ?? 0,
+        maxSide: options.maxSide,
+      },
+    });
   }
   const bridge = getGlobalWasmBridge();
   if (!bridge?.scanRenderPage) throw new Error(MEDIA_SEMANTIC_NATIVE_ONLY_MSG);
@@ -771,7 +783,7 @@ export async function docscanSavePagesPdf(params: {
       error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG,
     };
   }
-  return invoke<DocScanToPdfResultDto>('docscan_save_pages_pdf', params);
+  return invokeTyped('docscan_save_pages_pdf', params);
 }
 
 export async function pdfRenderPage(
@@ -793,7 +805,7 @@ export async function pdfRenderPage(
       annotations: [],
     };
   }
-  return invoke<PdfRenderedPageDto>('pdf_render_page', { relativePath, page, scale });
+  return invokeTyped('pdf_render_page', { relativePath, page, scale });
 }
 
 export async function pdfSearchText(
@@ -809,7 +821,7 @@ export async function pdfSearchText(
       hits: [],
     };
   }
-  return invoke<PdfSearchResultDto>('pdf_search_text', { relativePath, query, caseSensitive });
+  return invokeTyped('pdf_search_text', { relativePath, query, caseSensitive });
 }
 
 export async function pdfAddVisualAnnotation(params: {
@@ -831,5 +843,5 @@ export async function pdfAddVisualAnnotation(params: {
       error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG,
     };
   }
-  return invoke<PdfAddAnnotationResultDto>('pdf_add_visual_annotation', params);
+  return invokeTyped('pdf_add_visual_annotation', params);
 }
