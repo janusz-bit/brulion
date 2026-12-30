@@ -10558,7 +10558,7 @@ impl AppShell {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
             let res = trash_cleanup_paths(&mut open.vault, params, &offered);
             if !res.trashed_paths.is_empty() {
-                open.sync_events();
+                open.sync_notes_gone(self.fs.as_ref(), &res.trashed_paths);
                 for path in &res.trashed_paths {
                     if open.favorites.remove(path) {
                         save_favorite(&mut open.vault, path, false);
