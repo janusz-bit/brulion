@@ -1,8 +1,8 @@
 //! `brulion-cli acp agent` (`src/cli/acpagent.{h,cpp}`): Brulion's built-in AI assistant exposed
 //! as an Agent Client Protocol (ACP) stdio agent for Zed, JetBrains IDEs, and other ACP clients.
 //!
-//! Runs `asystent.luau`'s `chat` command inside [`brulion_extensions::Engine`] over a notebook
-//! (`NotebookHost`), routes `brulion.ai` calls through [`brulion_ai::Client`], exposes
+//! Runs `asystent.wasm`'s `chat` command inside [`brulion_wasm_plugins::WasmEngine`] over a
+//! notebook (`NotebookHost`), routes `brulion.ai` calls through [`brulion_ai::Client`], exposes
 //! `brulion.status` as `tool_call` updates, model thoughts as `agent_thought_chunk` updates, and
 //! note-write confirmations (`brulion.choose`) as `session/request_permission` requests.
 
@@ -21,11 +21,8 @@ use brulion_ai::{
     Settings as AiSettings, request_from,
 };
 use brulion_chat::{Conversation, Flag, Message as ChatMessage, Role, first_sent, history};
-use brulion_extensions::builtin::builtin_extension;
 use brulion_extensions::notebookhost::{NotebookHost, Options as NotebookHostOptions};
-use brulion_extensions::{
-    CallResult, Engine, Limits, QuestionLimits, Status, Variant, VariantExt, VariantMap,
-};
+use brulion_extensions::{CallResult, QuestionLimits, Status, Variant, VariantExt, VariantMap};
 use brulion_index::VaultIndex;
 use brulion_qsettings::Settings as AppSettings;
 use brulion_qt::{clean_path, dir_file_path, ends_with_ignoring_case, from_utf8, left};
@@ -34,6 +31,7 @@ use brulion_qurl::Url;
 use brulion_tr::tr;
 use brulion_util::strings::utf16_len;
 use brulion_vault::Vault;
+use brulion_wasm_plugins::{WasmEngine, WasmLimits, builtin_wasm_plugin};
 use jiff::civil::DateTime;
 
 use crate::host::{LogSink, StateFs};
@@ -165,8 +163,8 @@ pub struct AcpAgentOptions {
     pub now: Option<Rc<dyn Fn() -> DateTime>>,
     /// `agentInfo.version`.
     pub version: String,
-    /// Luau VM limits.
-    pub limits: Limits,
+    /// WASM plugin VM limits.
+    pub limits: WasmLimits,
     /// Conversation history character budget (`chat::first_sent`).
     pub history_budget: i64,
 }
@@ -179,7 +177,7 @@ impl Default for AcpAgentOptions {
             language: "en".to_owned(),
             now: None,
             version: String::new(),
-            limits: Limits::default(),
+            limits: WasmLimits::default(),
             history_budget: 120_000,
         }
     }
@@ -294,7 +292,7 @@ pub struct AcpAgent {
     options: AcpAgentOptions,
     connection: Connection<PermissionTag>,
     ai: AiClient,
-    engine: Option<Engine>,
+    engine: Option<WasmEngine>,
     sessions: BTreeMap<String, Session>,
     serial: u64,
     tool_calls: u64,
@@ -600,15 +598,22 @@ impl AcpAgent {
             log_queue.borrow_mut().push(format!("{ext}: {text}"));
         }));
 
-        let engine = Engine::new();
+        let Some(plugin) = builtin_wasm_plugin(ASSISTANT_EXT) else {
+            return Err(tr!(
+                "brulion::cli",
+                "The AI assistant does not load: %1",
+                "built-in asystent.wasm is not available in this build"
+            ));
+        };
+        let engine = WasmEngine::new();
         if let Err(start_error) = engine.start(Rc::new(RefCell::new(host)), self.options.limits) {
             return Err(tr!(
                 "brulion::cli",
-                "The Luau engine did not start: %1",
+                "The WASM engine did not start: %1",
                 &start_error
             ));
         }
-        let loaded = engine.load(&builtin_extension(ASSISTANT_EXT));
+        let loaded = engine.load(&plugin);
         if !loaded.ok() {
             return Err(tr!(
                 "brulion::cli",

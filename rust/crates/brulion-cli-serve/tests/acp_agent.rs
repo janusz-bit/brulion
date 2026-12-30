@@ -871,7 +871,7 @@ fn failure_modes_and_prompt_blocks() {
     assert_eq!(f1.detail, expected_problem);
     assert!(p1.http.requests().is_empty());
 
-    // 2) Provider network failure: starts with "AI: " and leaks no ".luau".
+    // 2) Provider network failure: starts with "AI: " and leaks no ".luau" or ".wasm".
     let (_fs2, nb2) = open_test_notebook();
     let mut p2 = Pair::new(Some(nb2), "", default_options(), &[]);
     p2.http.set_fail_network(Some("Connection refused"));
@@ -881,6 +881,7 @@ fn failure_modes_and_prompt_blocks() {
     let f2 = p2.heard["f"].failure.as_ref().expect("failure");
     assert!(f2.detail.starts_with("AI: "), "detail: {}", f2.detail);
     assert!(!f2.detail.contains(".luau"));
+    assert!(!f2.detail.contains(".wasm"));
 
     // 3) No notebook: session/new fails cleanly with notebook problem.
     let mut p3 = Pair::new(
@@ -966,4 +967,89 @@ fn shell_state_json_ai_settings_parsing() {
     assert_eq!(local.provider, "local");
     assert_eq!(local.model, "lfm3-vl-2b");
     assert!(ai_problem_for_cli(&local).contains("runs only in the Brulion app"));
+}
+
+#[test]
+fn wasm_tool_suite_reference_data_and_limits() {
+    let (_fs, nb) = open_test_notebook();
+    let mut p = Pair::new(
+        Some(nb),
+        "",
+        default_options(),
+        &[
+            r#"tool:extension_reference {}"#,
+            r#"tool:extension_reference {"section": "Quick start"}"#,
+            "Got the extension reference.",
+        ],
+    );
+
+    assert!(p.prompt("r", "How do I write a Brulion extension?"));
+    p.drive();
+    assert!(p.done("r"));
+    let h = &p.heard["r"];
+    assert!(h.failure.is_none(), "unexpected failure: {:?}", h.failure);
+    assert_eq!(h.answer, "Got the extension reference.");
+
+    // Full remote tool suite is advertised by asystent.wasm.
+    let first_req = p.http.requests();
+    let tools: Vec<String> = first_req[0]
+        .value("tools")
+        .to_array()
+        .iter()
+        .map(|t| {
+            t.to_object()
+                .value("function")
+                .to_object()
+                .value("name")
+                .to_qstring()
+        })
+        .collect();
+    for expected in [
+        "search_notes",
+        "query_notes",
+        "read_page",
+        "append_to_journal",
+        "append_to_page",
+        "update_block",
+        "look_at_picture",
+        "extension_reference",
+        "check_extension",
+        "write_extension",
+    ] {
+        assert!(
+            tools.iter().any(|name| name == expected),
+            "missing tool {expected} in {tools:?}"
+        );
+    }
+
+    // data("reference") serves bundled docs/EXTENSIONS.md headings and sections.
+    let index_reply = p.request_json(1);
+    assert!(
+        index_reply.contains("Sections of the reference") && index_reply.contains("Quick start"),
+        "expected EXTENSIONS.md section list, got: {index_reply}"
+    );
+    let section_reply = p.request_json(2);
+    assert!(
+        section_reply.contains("Quick start") && section_reply.contains("brulion"),
+        "expected EXTENSIONS.md Quick start section, got: {section_reply}"
+    );
+    assert!(!index_reply.contains("The reference is not available."));
+
+    // AcpAgentOptions.limits is enforced by WasmEngine (fuel exhaustion fails loudly).
+    let (_fs2, nb2) = open_test_notebook();
+    let mut low_fuel_opts = default_options();
+    low_fuel_opts.limits.fuel = 1;
+    let mut p2 = Pair::new(Some(nb2), "", low_fuel_opts, &[]);
+    assert!(p2.prompt("o", "Cześć"));
+    p2.drive();
+    assert!(p2.done("o"));
+    let f = p2.heard["o"].failure.as_ref().expect("fuel failure");
+    assert_eq!(f.kind, FailureKind::Error);
+    assert!(
+        f.detail.contains("does not load"),
+        "expected explicit load failure, got: {}",
+        f.detail
+    );
+    assert!(p2.http.requests().is_empty());
+    assert!(p2.agent.sessions().is_empty());
 }

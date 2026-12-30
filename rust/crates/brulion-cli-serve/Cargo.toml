@@ -33,6 +33,7 @@ brulion-tailscale = { path = "../brulion-tailscale" }
 brulion-tr.workspace = true
 brulion-util.workspace = true
 brulion-vault = { workspace = true, features = ["std-fs"] }
+brulion-wasm-plugins.workspace = true
 brulion-webhook = { path = "../brulion-webhook" }
 jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 
