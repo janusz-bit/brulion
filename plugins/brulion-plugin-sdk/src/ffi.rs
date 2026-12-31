@@ -4,6 +4,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 pub const ABI_VERSION: i32 = 1;
+pub const ABI_VERSION_V2: i32 = 2;
 #[cfg(target_arch = "wasm32")]
 const HOST_STATUS_OK: u32 = 0;
 

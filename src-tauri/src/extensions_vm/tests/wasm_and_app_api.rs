@@ -939,3 +939,87 @@ fn notify_sliding_window_rate_limit_and_suppression_reasons_with_fake_clock() {
     assert_eq!(detached.value["why"], json!("not available here"));
     *notebook.session.host_bridge.lock().unwrap() = saved_bridge;
 }
+
+#[test]
+fn live_wasm_load_rollback_unload_and_inspect_docs() {
+    use brulion_crypto::encode_base64;
+
+    let fixture_bytes = std::fs::read(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../rust/crates/brulion-wasm-plugins/tests/fixtures/example_hello.wasm"),
+    )
+    .expect("read example_hello.wasm fixture");
+    let valid_b64 = encode_base64(&fixture_bytes);
+
+    let mut notebook = Notebook::new(&[]);
+
+    // 1. Load live WASM plugin (gen 1).
+    let loaded = notebook.session.load_live_extension(
+        super::super::dto::LiveExtensionSnapshot {
+            id: "live-wasm-test".to_owned(),
+            title: "Live WASM Żółć".to_owned(),
+            source: String::new(),
+            permissions: vec!["write".to_owned()],
+            who: "agent".to_owned(),
+            wasm_base64: Some(valid_b64.clone()),
+        },
+        false,
+    );
+    assert!(loaded.result.ok, "{:?}", loaded.result.error);
+    assert_eq!(loaded.result.abi_version, Some(1));
+    let g1 = loaded.result.generation.expect("gen 1");
+    assert!(loaded.result.commands.iter().any(|c| c == "hello"));
+    assert!(
+        loaded
+            .overlay
+            .runtime_plugins
+            .iter()
+            .any(|p| p.id == "live-wasm-test" && p.ephemeral && p.generation == g1)
+    );
+
+    // 2. Broken WASM reload MUST fail AND keep gen 1 live untouched.
+    let bad = notebook.session.load_live_extension(
+        super::super::dto::LiveExtensionSnapshot {
+            id: "live-wasm-test".to_owned(),
+            title: "Broken".to_owned(),
+            source: String::new(),
+            permissions: vec!["write".to_owned()],
+            who: "agent".to_owned(),
+            wasm_base64: Some(encode_base64(b"not a wasm module")),
+        },
+        false,
+    );
+    assert!(!bad.result.ok);
+    assert_eq!(bad.result.generation, Some(g1));
+    assert!(notebook.session.wasm_engine.is_loaded("live-wasm-test"));
+
+    // 3. inspect_runtime_dto & list_plugin_docs_dto include the live WASM plugin.
+    let inspect = notebook.session.inspect_runtime_dto();
+    assert_eq!(inspect.abi_supported, vec![1, 2]);
+    assert!(
+        inspect
+            .plugins
+            .iter()
+            .any(|p| p.id == "live-wasm-test" && p.generation == g1)
+    );
+    let docs = notebook.session.list_plugin_docs_dto();
+    assert!(docs.plugins.iter().any(|d| d.id == "live-wasm-test"));
+    let doc = notebook
+        .session
+        .read_plugin_doc_dto("live-wasm-test", None, false, None)
+        .expect("read live WASM README");
+    assert!(doc.content.contains("Live WASM Żółć"));
+
+    // 4. Unload removes the live WASM plugin and its overlay entry.
+    let (unloaded, overlay_after) = notebook
+        .session
+        .unload_live_extension("live-wasm-test", false);
+    assert!(unloaded.unloaded);
+    assert!(!notebook.session.wasm_engine.is_loaded("live-wasm-test"));
+    assert!(
+        !overlay_after
+            .runtime_plugins
+            .iter()
+            .any(|p| p.id == "live-wasm-test")
+    );
+}

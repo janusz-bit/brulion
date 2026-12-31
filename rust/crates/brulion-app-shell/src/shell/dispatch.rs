@@ -233,7 +233,10 @@ impl AppShell {
             | "extensions.activateContribution"
             | "extensions.answerQuestion"
             | "extensions.sandboxRenderView"
-            | "extensions.sandboxEvalConsole" => self.dispatch_extensions(method, params),
+            | "extensions.sandboxEvalConsole"
+            | "runtime.inspect"
+            | "plugin.docs.list"
+            | "plugin.docs.read" => self.dispatch_extensions(method, params),
             "tasks.list"
             | "tasks.toggle"
             | "tasks.add"

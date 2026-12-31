@@ -5,8 +5,12 @@ use brulion_extensions::{Variant, VariantMap};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map as JsonMap, Number as JsonNumber, Value as JsonValue};
 
-/// Supported ABI version.
+/// Supported ABI v1 version (retained for backward compatibility).
 pub const ABI_VERSION: i32 = 1;
+/// Supported ABI v1 version constant.
+pub const ABI_VERSION_V1: i32 = 1;
+/// Supported ABI v2 version constant (Plugin Kernel).
+pub const ABI_VERSION_V2: i32 = 2;
 
 /// Host import module name.
 pub const HOST_MODULE: &str = "brulion";
@@ -22,12 +26,17 @@ pub const EXPORT_DEALLOC: &str = "brulion_dealloc";
 pub const EXPORT_ABI_VERSION: &str = "brulion_abi_version";
 pub const EXPORT_MANIFEST: &str = "brulion_manifest";
 pub const EXPORT_CALL: &str = "brulion_call";
+/// Optional ABI v2 cooperative cleanup hook: `brulion_dispose() -> i32`.
+pub const EXPORT_DISPOSE: &str = "brulion_dispose";
 
 /// Maximum nesting depth when converting JSON <-> Variant.
 pub const MAX_JSON_DEPTH: usize = 64;
 
 /// Maximum bytes transferred across the WASM boundary in a single request or response (16 MiB).
 pub const MAX_IPC_BYTES: usize = 16 << 20;
+
+/// Maximum UTF-8 bytes allowed in `brulion_manifest()` JSON output (64 KiB).
+pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 
 /// Status code packed into the high 32 bits of `host_call` return value.
 pub const HOST_STATUS_OK: u32 = 0;
@@ -44,30 +53,129 @@ pub fn unpack_u32_pair(packed: i64) -> (u32, u32) {
     ((bits >> 32) as u32, (bits & 0xFFFF_FFFF) as u32)
 }
 
-/// Manifest returned by `brulion_manifest()` as UTF-8 JSON.
+/// Manifest returned by `brulion_manifest()` as UTF-8 JSON (ABI v1 & ABI v2).
+///
+/// All ABI v2 fields carry `#[serde(default)]` so ABI v1 plugins parse identically.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginManifest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abi_version: Option<i32>,
     #[serde(default)]
     pub id: String,
     #[serde(default)]
     pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub version: String,
     #[serde(default)]
     pub description: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<String>,
+    #[serde(default = "default_true")]
+    pub default_enabled: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source_lang: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub declared_caps: Vec<String>,
     #[serde(default)]
     pub permissions: Vec<String>,
     #[serde(default)]
     pub commands: Vec<ManifestCommand>,
     #[serde(default)]
     pub views: Vec<ManifestView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contributions: Vec<JsonValue>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decorators: Vec<ManifestDecorator>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replace_views: Vec<JsonValue>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub input_rules: Vec<JsonValue>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tag_styles: Vec<JsonValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<JsonValue>,
     #[serde(default)]
     pub hooks: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub middleware: Vec<String>,
     #[serde(default)]
     pub macros: Vec<ManifestMacro>,
     #[serde(default)]
     pub variables: Vec<ManifestVariable>,
     #[serde(default)]
     pub settings: Vec<JsonValue>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub toolsets: Vec<ManifestToolset>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seams: Vec<ManifestSeam>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docs: Option<ManifestDocs>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ManifestDecorator {
+    pub id: String,
+    pub slot: String,
+    #[serde(default = "default_wrap_cardinality")]
+    pub cardinality: String,
+    #[serde(default)]
+    pub priority: i32,
+    pub view: String,
+}
+
+fn default_wrap_cardinality() -> String {
+    "wrap".into()
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ManifestToolset {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub default_enabled: bool,
+    #[serde(default)]
+    pub tools: Vec<ManifestTool>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ManifestTool {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub input_schema: JsonValue,
+    #[serde(default)]
+    pub mutates: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ManifestSeam {
+    pub seam: String,
+    pub key: String,
+    #[serde(default)]
+    pub label: String,
+}
+
+/// Embedded or referenced plugin documentation readable without executing guest code.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ManifestDocs {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub readme: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub readme_markdown: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub topics: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub topic_markdown: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -124,6 +232,351 @@ pub struct ManifestVariable {
     pub description: String,
     #[serde(default)]
     pub args: Vec<String>,
+}
+
+/// Kind of reversible effect owned by a `(plugin_id, gen_id)` generation lease.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PluginEffectKind {
+    Command,
+    View,
+    Contribution,
+    Decorator,
+    ReplaceView,
+    InputRule,
+    TagStyle,
+    Theme,
+    Hook,
+    Middleware,
+    Macro,
+    Variable,
+    Toolset,
+    Seam,
+    Timer,
+}
+
+/// Single reversible registration owned by `(plugin_id, gen_id)`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginEffect {
+    pub plugin_id: String,
+    pub generation: u64,
+    pub kind: PluginEffectKind,
+    pub key: String,
+}
+
+/// Active plugin timer tracked per plugin so generation swap / unload cancels stale timers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppTimerRecord {
+    pub extension: String,
+    pub seconds: i64,
+    pub label: String,
+    pub message: String,
+}
+
+/// Runtime inspection record for one loaded plugin instance.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimePluginInspect {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub generation: u64,
+    pub abi_version: i32,
+    pub ephemeral: bool,
+    pub source_lang: String,
+    pub declared_caps: Vec<String>,
+    pub permissions: Vec<String>,
+    pub requires: Vec<String>,
+    pub missing_requires: Vec<String>,
+    pub status: String,
+    pub error: Option<String>,
+    pub effects: Vec<PluginEffect>,
+    pub docs_topics: Vec<String>,
+    pub toolset_ids: Vec<String>,
+    pub seam_keys: Vec<String>,
+    pub middleware: Vec<String>,
+}
+
+/// Runtime inspection snapshot of the Plugin Kernel.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeInspectSnapshot {
+    pub runtime: String,
+    pub abi_supported: Vec<i32>,
+    pub plugins: Vec<RuntimePluginInspect>,
+}
+
+/// Summary of documentation offered by a plugin.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginDocSummary {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub has_readme: bool,
+    pub topics: Vec<String>,
+}
+
+/// Heading entry extracted from plugin Markdown documentation.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginDocHeading {
+    pub level: u8,
+    pub title: String,
+    pub line: usize,
+}
+
+/// Response for reading plugin documentation (full text, heading outline, or one section).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginDocReadResult {
+    pub id: String,
+    pub topic: String,
+    pub title: String,
+    pub content: String,
+    pub outline: Vec<PluginDocHeading>,
+}
+
+/// Returns whether `id` matches Brulion's plugin ID rule (`[a-z0-9][a-z0-9._-]{0,63}`).
+pub fn is_valid_plugin_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    if bytes.is_empty() || bytes.len() > 64 {
+        return false;
+    }
+    let first = bytes[0];
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(*b, b'.' | b'_' | b'-'))
+}
+
+/// Normalizes capability aliases (`fs.write`, `write`, `network.ai`, `ai`, `ui.app`, `app`)
+/// into the canonical Brulion permission name when one applies.
+pub fn canonical_cap_permission(cap: &str) -> Option<&'static str> {
+    match cap.trim().to_ascii_lowercase().as_str() {
+        "write" | "vault.write" | "fs.write" => Some("write"),
+        "ai" | "network.ai" => Some("ai"),
+        "app" | "ui.app" => Some("app"),
+        _ => None,
+    }
+}
+
+/// Validates a parsed ABI v1/v2 [`PluginManifest`] against `plugin_id` and `granted_permissions`.
+///
+/// Returns non-fatal warnings on success or an explicit fail-closed error string on violation.
+pub fn validate_manifest_v2(
+    plugin_id: &str,
+    manifest: &PluginManifest,
+    granted_permissions: &[String],
+) -> Result<Vec<String>, String> {
+    let mut warnings = Vec::new();
+    if !manifest.id.trim().is_empty() && !is_valid_plugin_id(manifest.id.trim()) {
+        return Err(format!(
+            "invalid plugin id `{}` (expected [a-z0-9][a-z0-9._-]{{0,63}})",
+            manifest.id
+        ));
+    }
+    if let Some(ver) = manifest.abi_version
+        && ver != ABI_VERSION_V1
+        && ver != ABI_VERSION_V2
+    {
+        return Err(format!(
+            "unsupported manifest abiVersion {ver} (expected {ABI_VERSION_V1} or {ABI_VERSION_V2})"
+        ));
+    }
+
+    let granted: std::collections::BTreeSet<String> = granted_permissions
+        .iter()
+        .map(|p| p.trim().to_ascii_lowercase())
+        .collect();
+
+    for cap in &manifest.declared_caps {
+        let trimmed = cap.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(perm) = canonical_cap_permission(trimmed)
+            && !granted.contains(perm)
+        {
+            return Err(format!(
+                "plugin `{plugin_id}` declares capability `{trimmed}` requiring unapproved permission `{perm}`"
+            ));
+        }
+    }
+
+    for req in &manifest.requires {
+        let r = req.trim();
+        if r.is_empty() {
+            return Err(format!(
+                "plugin `{plugin_id}` has an empty `requires` entry"
+            ));
+        }
+        if r == plugin_id {
+            return Err(format!(
+                "plugin dependency cycle: `{plugin_id}` requires itself"
+            ));
+        }
+        if !is_valid_plugin_id(r) {
+            return Err(format!(
+                "plugin `{plugin_id}` has invalid `requires` entry `{r}`"
+            ));
+        }
+    }
+
+    for dec in &manifest.decorators {
+        if dec.id.trim().is_empty() || dec.slot.trim().is_empty() || dec.view.trim().is_empty() {
+            return Err(format!(
+                "plugin `{plugin_id}` decorator must specify non-empty `id`, `slot`, and `view`"
+            ));
+        }
+        if dec.cardinality != "wrap"
+            && dec.cardinality != "single"
+            && dec.cardinality != "list"
+            && dec.cardinality != "keyed"
+            && dec.cardinality != "chain"
+        {
+            return Err(format!(
+                "plugin `{plugin_id}` decorator `{}` has unknown cardinality `{}`",
+                dec.id, dec.cardinality
+            ));
+        }
+    }
+
+    if let Some(docs) = &manifest.docs {
+        for topic in &docs.topics {
+            if topic.contains("..") || topic.contains('/') || topic.contains('\\') {
+                return Err(format!(
+                    "plugin `{plugin_id}` docs topic `{topic}` must not contain path separators or `..`"
+                ));
+            }
+        }
+    }
+
+    if !manifest.source_lang.is_empty()
+        && !matches!(
+            manifest.source_lang.as_str(),
+            "blood" | "rust" | "wasm" | "tinygo" | "zig" | "c" | "assemblyscript"
+        )
+    {
+        warnings.push(format!("unknown sourceLang `{}`", manifest.source_lang));
+    }
+
+    Ok(warnings)
+}
+
+/// Checks plugin dependency graph for cycles using deterministic DFS and reports missing
+/// dependencies per plugin.
+pub fn validate_dependency_graph(
+    graph: &std::collections::BTreeMap<String, Vec<String>>,
+) -> Result<std::collections::BTreeMap<String, Vec<String>>, String> {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    fn dfs(
+        node: &str,
+        graph: &BTreeMap<String, Vec<String>>,
+        visiting: &mut Vec<String>,
+        visited: &mut BTreeSet<String>,
+    ) -> Result<(), String> {
+        if visited.contains(node) {
+            return Ok(());
+        }
+        if let Some(pos) = visiting.iter().position(|n| n == node) {
+            let mut cycle = visiting[pos..].to_vec();
+            cycle.push(node.to_string());
+            return Err(format!("plugin dependency cycle: {}", cycle.join(" -> ")));
+        }
+        visiting.push(node.to_string());
+        if let Some(deps) = graph.get(node) {
+            for dep in deps {
+                if graph.contains_key(dep) {
+                    dfs(dep, graph, visiting, visited)?;
+                }
+            }
+        }
+        visiting.pop();
+        visited.insert(node.to_string());
+        Ok(())
+    }
+
+    let mut visited = BTreeSet::new();
+    let mut visiting = Vec::new();
+    for id in graph.keys() {
+        dfs(id, graph, &mut visiting, &mut visited)?;
+    }
+
+    let mut missing = BTreeMap::new();
+    for (id, deps) in graph {
+        let mut absent = Vec::new();
+        for dep in deps {
+            if !graph.contains_key(dep) && !absent.contains(dep) {
+                absent.push(dep.clone());
+            }
+        }
+        if !absent.is_empty() {
+            missing.insert(id.clone(), absent);
+        }
+    }
+    Ok(missing)
+}
+
+/// Extracts ATX Markdown headings outside fenced code blocks, preserving UTF-8 diacritics.
+pub fn extract_markdown_outline(markdown: &str) -> Vec<PluginDocHeading> {
+    let mut out = Vec::new();
+    let mut in_fence = false;
+    for (idx, raw) in markdown.lines().enumerate() {
+        let trimmed = raw.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let hashes = trimmed.bytes().take_while(|b| *b == b'#').count();
+        if (1..=6).contains(&hashes) {
+            let rest = &trimmed[hashes..];
+            if rest.starts_with(' ') || rest.starts_with('\t') {
+                let title = rest.trim().trim_end_matches('#').trim().to_string();
+                if !title.is_empty() {
+                    out.push(PluginDocHeading {
+                        level: hashes as u8,
+                        title,
+                        line: idx + 1,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Extracts a single ATX Markdown section matching `section` (case-insensitive Unicode match).
+pub fn extract_markdown_section(markdown: &str, section: &str) -> Option<String> {
+    let wanted = section.trim().to_lowercase();
+    if wanted.is_empty() {
+        return None;
+    }
+    let outline = extract_markdown_outline(markdown);
+    let pos = outline.iter().position(|h| {
+        let t = h.title.to_lowercase();
+        t == wanted || t.contains(&wanted)
+    })?;
+    let start_heading = &outline[pos];
+    let start_line = start_heading.line.saturating_sub(1);
+    let end_line = outline[pos + 1..]
+        .iter()
+        .find(|h| h.level <= start_heading.level)
+        .map(|h| h.line.saturating_sub(1))
+        .unwrap_or_else(|| markdown.lines().count());
+    let lines: Vec<&str> = markdown.lines().collect();
+    if start_line >= lines.len() {
+        return None;
+    }
+    Some(lines[start_line..end_line.min(lines.len())].join("\n"))
 }
 
 /// Request sent to `brulion_call`.

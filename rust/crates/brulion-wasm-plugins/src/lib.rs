@@ -23,8 +23,13 @@ pub mod sandbox;
 pub mod source_hash;
 
 pub use abi::{
-    ABI_VERSION, CallRequest, CallResponse, ManifestCommand, ManifestMacro, ManifestVariable,
-    ManifestView, PluginManifest, json_to_variant, json_to_variant_map, variant_map_to_json,
+    ABI_VERSION, ABI_VERSION_V1, ABI_VERSION_V2, AppTimerRecord, CallRequest, CallResponse,
+    EXPORT_DISPOSE, MAX_MANIFEST_BYTES, ManifestCommand, ManifestDecorator, ManifestDocs,
+    ManifestMacro, ManifestSeam, ManifestTool, ManifestToolset, ManifestVariable, ManifestView,
+    PluginDocHeading, PluginDocReadResult, PluginDocSummary, PluginEffect, PluginEffectKind,
+    PluginManifest, RuntimeInspectSnapshot, RuntimePluginInspect, canonical_cap_permission,
+    extract_markdown_outline, extract_markdown_section, is_valid_plugin_id, json_to_variant,
+    json_to_variant_map, validate_dependency_graph, validate_manifest_v2, variant_map_to_json,
     variant_to_json,
 };
 pub use builtin::{
@@ -35,6 +40,7 @@ pub use engine::{
     DEFAULT_CALL_FUEL, DEFAULT_MACRO_FUEL, WasmEngine, WasmLimits, WasmPlugin, compile_module,
     new_wasmi_engine,
 };
+pub use host_dispatch::AppDecorator;
 pub use page::{
     MAX_WASM_BYTES, PLUGIN_TAGS, PackPluginOptions, SPECIAL_FOLDERS, WASM_MAGIC, WasmBlockEncoding,
     WasmPayloadSource, WasmPluginPage, default_plugin_folder, is_wasm_plugin_folder,

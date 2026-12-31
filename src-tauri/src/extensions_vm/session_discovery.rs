@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use brulion_app_shell::{
     ExtensionAppOverlayDto, ExtensionDestinationDto, ExtensionInputRuleDto, ExtensionTagStyleDto,
-    ExtensionViewReplacementDto, one_line_label, palette_commands,
+    ExtensionViewReplacementDto, PluginEffectDto, RuntimePluginInspectDto, one_line_label,
+    palette_commands,
 };
 use brulion_extensions::builtin::{builtin_extensions, builtin_for};
 use brulion_extensions::pageextension::{
@@ -14,8 +15,8 @@ use brulion_extensions::pageextension::{
 use brulion_extensions::{CallResult, Extension, Status, Variant};
 use brulion_util::paths as vault_paths;
 use brulion_wasm_plugins::{
-    MAX_WASM_BYTES, WasmPayloadSource, WasmPlugin, builtin_wasm_plugin, is_wasm_plugin_page,
-    read_wasm_plugin_page, wasm_plugin_hash,
+    MAX_WASM_BYTES, PluginEffectKind, RuntimePluginInspect, WasmPayloadSource, WasmPlugin,
+    builtin_wasm_plugin, is_wasm_plugin_page, read_wasm_plugin_page, wasm_plugin_hash,
 };
 
 use super::convert::{builtin_description, builtin_name};
@@ -615,30 +616,44 @@ impl VmSession {
         }
         out.extend(user);
         for spec in self.live_overrides.values() {
-            let ext = Extension::new(spec.id.clone(), spec.source.clone())
-                .permissions(spec.permissions.clone())
-                .named(spec.title.clone());
-            let key = live_key(&spec.source, &spec.permissions);
-            if let Some(existing) = out.iter_mut().find(|c| c.meta.is_named(&spec.id)) {
-                // It runs under the id of what it shadows, as the lists and the calls name it.
-                let ext = Extension {
-                    id: existing.meta.id.clone(),
-                    ..ext
-                };
+            let existing_idx = out.iter().position(|c| c.meta.is_named(&spec.id));
+            let target_id = existing_idx
+                .map(|i| out[i].meta.id.clone())
+                .unwrap_or_else(|| spec.id.clone());
+            let (code, key) = if let Some(bytes) = &spec.wasm_bytes {
+                let plugin = WasmPlugin::new(target_id.clone(), bytes.clone())
+                    .named(spec.title.clone())
+                    .permissions(spec.permissions.clone())
+                    .ephemeral(true);
+                let hash = wasm_plugin_hash(bytes, &spec.permissions);
+                (ExtCode::Wasm(Box::new(plugin)), format!("live-wasm:{hash}"))
+            } else {
+                let ext = Extension::new(target_id, spec.source.clone())
+                    .permissions(spec.permissions.clone())
+                    .named(spec.title.clone());
+                let key = live_key(&spec.source, &spec.permissions);
+                (ExtCode::Luau(Box::new(ext)), key)
+            };
+            if let Some(idx) = existing_idx {
+                let existing = &mut out[idx];
                 existing.meta.live = Some((spec.id.clone(), spec.who.clone()));
                 existing.meta.runs_as = None;
                 existing.meta.name = spec.title.clone();
                 existing.meta.permissions = spec.permissions.clone();
                 existing.meta.state = RunState::Running;
                 existing.meta.errors.clear();
-                existing.code = Some(ExtCode::Luau(Box::new(ext)));
+                existing.code = Some(code);
                 existing.key = key;
             } else {
                 out.push(Candidate {
                     meta: LoadedExtensionMeta {
                         id: spec.id.clone(),
                         name: spec.title.clone(),
-                        description: "Live extension (IPC)".to_owned(),
+                        description: if spec.wasm_bytes.is_some() {
+                            "Live WASM plugin (IPC)".to_owned()
+                        } else {
+                            "Live extension (IPC)".to_owned()
+                        },
                         builtin: false,
                         permissions: spec.permissions.clone(),
                         path: None,
@@ -648,7 +663,7 @@ impl VmSession {
                         runs_as: None,
                         live: Some((spec.id.clone(), spec.who.clone())),
                     },
-                    code: Some(ExtCode::Luau(Box::new(ext))),
+                    code: Some(code),
                     key,
                 });
             }
@@ -917,6 +932,109 @@ impl VmSession {
             });
         }
 
+        // Surface live/loaded WASM plugins in `runtime_plugins` (used by `runtime.inspect` &
+        // `plugin.docs.*`) and ensure live WASM plugins' commands/views/contributions reach the UI.
+        let live_wasm_ids: Vec<String> = self
+            .meta
+            .iter()
+            .filter(|m| m.live.is_some() && self.wasm_engine.is_loaded(&m.id))
+            .map(|m| m.id.clone())
+            .collect();
+        for id in &live_wasm_ids {
+            if !out.running.contains(id) {
+                out.running.push(id.clone());
+                out.commands.extend(palette_commands(
+                    id,
+                    &ext_title(id),
+                    commands.iter().filter(|c| c.extension == *id),
+                ));
+            }
+        }
+        for view in self.wasm_engine.views() {
+            if !live_wasm_ids.contains(&view.extension) {
+                continue;
+            }
+            let title = ext_title(&view.extension);
+            out.destinations.push(ExtensionDestinationDto {
+                extension: view.extension.clone(),
+                extension_title: one_line_label(&title, &view.extension),
+                view_id: view.name.clone(),
+                label: one_line_label(&view.label, &title),
+                icon: if view.icon.is_empty() {
+                    "puzzle".to_owned()
+                } else {
+                    view.icon.clone()
+                },
+            });
+        }
+        for c in self.wasm_engine.contributions("") {
+            if !live_wasm_ids.contains(&c.extension) {
+                continue;
+            }
+            let title = ext_title(&c.extension);
+            out.contributions
+                .push(luau_contribution_to_dto(&c.extension, &title, &c));
+        }
+        out.runtime_plugins = self
+            .wasm_engine
+            .inspect_runtime()
+            .plugins
+            .into_iter()
+            .map(runtime_plugin_to_dto)
+            .collect();
+
         out
+    }
+}
+
+pub(super) fn effect_kind_wire(kind: PluginEffectKind) -> &'static str {
+    match kind {
+        PluginEffectKind::Command => "command",
+        PluginEffectKind::View => "view",
+        PluginEffectKind::Contribution => "contribution",
+        PluginEffectKind::Decorator => "decorator",
+        PluginEffectKind::ReplaceView => "replaceView",
+        PluginEffectKind::InputRule => "inputRule",
+        PluginEffectKind::TagStyle => "tagStyle",
+        PluginEffectKind::Theme => "theme",
+        PluginEffectKind::Hook => "hook",
+        PluginEffectKind::Middleware => "middleware",
+        PluginEffectKind::Macro => "macro",
+        PluginEffectKind::Variable => "variable",
+        PluginEffectKind::Toolset => "toolset",
+        PluginEffectKind::Seam => "seam",
+        PluginEffectKind::Timer => "timer",
+    }
+}
+
+pub(super) fn runtime_plugin_to_dto(p: RuntimePluginInspect) -> RuntimePluginInspectDto {
+    RuntimePluginInspectDto {
+        id: p.id,
+        name: p.name,
+        version: p.version,
+        generation: p.generation,
+        abi_version: p.abi_version,
+        ephemeral: p.ephemeral,
+        source_lang: p.source_lang,
+        declared_caps: p.declared_caps,
+        permissions: p.permissions,
+        requires: p.requires,
+        missing_requires: p.missing_requires,
+        status: p.status,
+        error: p.error,
+        effects: p
+            .effects
+            .into_iter()
+            .map(|e| PluginEffectDto {
+                plugin_id: e.plugin_id,
+                generation: e.generation,
+                kind: effect_kind_wire(e.kind).to_owned(),
+                key: e.key,
+            })
+            .collect(),
+        docs_topics: p.docs_topics,
+        toolset_ids: p.toolset_ids,
+        seam_keys: p.seam_keys,
+        middleware: p.middleware,
     }
 }

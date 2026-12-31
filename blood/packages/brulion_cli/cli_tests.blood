@@ -446,13 +446,13 @@ test "Wave 6 CLI commands: chart, diagram, pdf-outline, semantic, periodic, sche
         assert run_cli(["tsgen", "--canonical", "--audit"])? == 0u8
         let ts_rep = std.json.decode<brulion_tsgen.ParityReport>((std.sys.Stdio.Capture.stdout_text()?).trim())?
         assert ts_rep.passed
-        assert ts_rep.canonical_count == 234u64
-        assert ts_rep.emitted_method_names_count == 234u64
+        assert ts_rep.canonical_count == 237u64
+        assert ts_rep.emitted_method_names_count == 237u64
 
         std.sys.Stdio.Capture.clear_stdout()
         assert run_cli(["tsgen", "--canonical", "--out", "/gen/protocol.ts"])? == 0u8
         let ts_sum = std.json.decode<TsgenSummaryPayload>((std.sys.Stdio.Capture.stdout_text()?).trim())?
-        assert ts_sum.method_count == 234u64
+        assert ts_sum.method_count == 237u64
         let gen_ts = std.sys.Fs.read_text("/gen/protocol.ts")?
         assert gen_ts.contains("export interface RpcMethods {")
         assert gen_ts.contains("export const RPC_METHOD_NAMES = [")
@@ -475,11 +475,11 @@ test "Wave 6 live host tsgen: real contracts/rpc-contract.v1.json 231/231 parity
             assert rc == 0u8
             let rep = std.json.decode<brulion_tsgen.ParityReport>((std.sys.Stdio.Capture.stdout_text()?).trim())?
             assert rep.passed
-            assert rep.canonical_count == 234u64
-            assert rep.contract_count == 234u64
-            assert rep.emitted_rpc_methods_count == 234u64
-            assert rep.emitted_method_names_count == 234u64
-            assert rep.shipped_method_names_count == 234u64
+            assert rep.canonical_count == 237u64
+            assert rep.contract_count == 237u64
+            assert rep.emitted_rpc_methods_count == 237u64
+            assert rep.emitted_method_names_count == 237u64
+            assert rep.shipped_method_names_count == 237u64
             assert rep.missing_methods.is_empty()
             assert rep.extra_methods.is_empty()
             assert rep.findings.is_empty()

@@ -770,6 +770,10 @@ impl ExtensionRuntimeState {
         &self.wasmi_engine
     }
 
+    pub fn host_overlay(&self) -> Option<&ExtensionAppOverlayDto> {
+        self.host_overlay.as_ref()
+    }
+
     pub fn bump_revision(&mut self) -> u64 {
         self.revision = self.revision.wrapping_add(1).max(1);
         self.revision

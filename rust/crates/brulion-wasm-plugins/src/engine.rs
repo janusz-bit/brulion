@@ -25,13 +25,17 @@ use wasmi::{
 };
 
 use crate::abi::{
-    ABI_VERSION, CallRequest, CallResponse, EXPORT_ABI_VERSION, EXPORT_ALLOC, EXPORT_CALL,
-    EXPORT_DEALLOC, EXPORT_MANIFEST, EXPORT_MEMORY, HOST_CALL_FN, HOST_MODULE, HOST_READ_RESULT_FN,
-    HOST_STATUS_ERR, HOST_STATUS_OK, MAX_IPC_BYTES, PluginManifest, json_to_variant, pack_u32_pair,
-    unpack_u32_pair, variant_map_to_json, variant_to_json,
+    ABI_VERSION_V1, ABI_VERSION_V2, CallRequest, CallResponse, EXPORT_ABI_VERSION, EXPORT_ALLOC,
+    EXPORT_CALL, EXPORT_DEALLOC, EXPORT_DISPOSE, EXPORT_MANIFEST, EXPORT_MEMORY, HOST_CALL_FN,
+    HOST_MODULE, HOST_READ_RESULT_FN, HOST_STATUS_ERR, HOST_STATUS_OK, MAX_IPC_BYTES,
+    MAX_MANIFEST_BYTES, PluginDocReadResult, PluginDocSummary, PluginEffect, PluginEffectKind,
+    PluginManifest, RuntimeInspectSnapshot, RuntimePluginInspect, extract_markdown_outline,
+    extract_markdown_section, json_to_variant, pack_u32_pair, unpack_u32_pair,
+    validate_dependency_graph, validate_manifest_v2, variant_map_to_json, variant_to_json,
 };
 use crate::host_dispatch::{
-    AppState, DispatchCtx, HostOutcome, dispatch_host_call, effective_settings,
+    AppDecorator, AppState, DispatchCtx, HostOutcome, PluginAppSnapshot, dispatch_host_call,
+    effective_settings,
 };
 
 const NOT_STARTED: &str = "the WASM plugin engine is not started";
@@ -88,6 +92,8 @@ pub struct WasmPlugin {
     pub permissions: Vec<String>,
     /// Bundled read-only data accessible via `brulion.data(...)`.
     pub data: BTreeMap<String, DataValue>,
+    /// True for session-only plugins loaded via `app load --wasm` (never persisted as vault notes).
+    pub ephemeral: bool,
 }
 
 impl WasmPlugin {
@@ -108,6 +114,12 @@ impl WasmPlugin {
     #[must_use]
     pub fn permissions<S: Into<String>>(mut self, perms: impl IntoIterator<Item = S>) -> Self {
         self.permissions = perms.into_iter().map(Into::into).collect();
+        self
+    }
+
+    #[must_use]
+    pub fn ephemeral(mut self, ephemeral: bool) -> Self {
+        self.ephemeral = ephemeral;
         self
     }
 }
@@ -222,6 +234,8 @@ struct PluginStoreData {
     pending_suspend: Option<(String, Variant)>,
     no_writes: bool,
     loading: bool,
+    /// Staging app-state used during `instantiate_plugin` so a failed reload never corrupts live state.
+    staged_app: Option<AppState>,
 }
 
 struct LoadedPlugin {
@@ -235,6 +249,10 @@ struct LoadedPlugin {
     alloc: TypedFunc<i32, i32>,
     dealloc: Option<TypedFunc<(i32, i32), ()>>,
     call_fn: TypedFunc<(i32, i32), i64>,
+    dispose_fn: Option<TypedFunc<(), i32>>,
+    generation: u64,
+    abi_version: i32,
+    ephemeral: bool,
     poisoned: bool,
 }
 
@@ -262,6 +280,7 @@ struct ActiveRuntime {
     plugins: BTreeMap<String, LoadedPlugin>,
     waiting: BTreeMap<i64, WaitingCall>,
     next_call: i64,
+    next_generation: u64,
     running: bool,
     limits: WasmLimits,
 }
@@ -317,9 +336,9 @@ impl WasmEngine {
         }
     }
 
-    /// Returns the runtime version string (`"wasmi 2.0 (ABI v1)"`).
+    /// Returns the runtime version string (`"wasmi 2.0 (ABI v1/v2)"`).
     pub fn version() -> String {
-        format!("wasmi 2.0 (ABI v{ABI_VERSION})")
+        format!("wasmi 2.0 (ABI v{ABI_VERSION_V1}/v{ABI_VERSION_V2})")
     }
 
     pub fn is_started(&self) -> bool {
@@ -352,6 +371,7 @@ impl WasmEngine {
             plugins: BTreeMap::new(),
             waiting: BTreeMap::new(),
             next_call: 0,
+            next_generation: 0,
             running: false,
             limits,
         });
@@ -394,7 +414,11 @@ impl WasmEngine {
         self.load_compiled(plugin, module)
     }
 
-    /// Loads (or reloads) a pre-compiled [`Module`] into its own isolated store and reads its manifest.
+    /// Loads (or atomically hot-swaps) a pre-compiled [`Module`] into its own isolated store.
+    ///
+    /// On failure (invalid ABI, oversized/invalid manifest, unauthorized `declaredCaps`,
+    /// dependency cycle, instantiation or start trap), any previously loaded generation remains
+    /// live and untouched with all its registrations intact.
     pub fn load_compiled(&self, plugin: &WasmPlugin, module: Module) -> CallResult {
         let mut guard = self.runtime.borrow_mut();
         let Some(rt) = guard.as_mut() else {
@@ -403,7 +427,6 @@ impl WasmEngine {
         if rt.running {
             return failed(Status::Error, BUSY);
         }
-        rt.drop_plugin(&plugin.id);
 
         let name = if plugin.name.is_empty() {
             plugin.id.clone()
@@ -411,24 +434,49 @@ impl WasmEngine {
             plugin.name.clone()
         };
 
-        match rt.instantiate_plugin(
+        let next_gen = rt.next_generation.saturating_add(1);
+        let (loaded, staged_snap) = match rt.instantiate_plugin(
             &plugin.id,
             name,
             plugin.permissions.clone(),
             plugin.data.clone(),
             module,
-            true,
+            plugin.ephemeral,
+            next_gen,
         ) {
-            Ok(loaded) => {
-                rt.plugins.insert(plugin.id.clone(), loaded);
-                CallResult {
-                    status: Status::Ok,
-                    value: Variant::Null,
-                    error: String::new(),
-                    call: 0,
-                }
-            }
-            Err(err_result) => err_result,
+            Ok(pair) => pair,
+            Err(err_result) => return err_result,
+        };
+
+        // Atomic commit: dispose old generation (best-effort), cancel stale timer, swap app state.
+        let had_old = rt.plugins.contains_key(&plugin.id);
+        if let Some(mut old) = rt.plugins.remove(&plugin.id) {
+            run_dispose_best_effort(&mut old, rt.limits.fuel);
+        }
+        if had_old {
+            rt.waiting.retain(|_, w| w.plugin_id != plugin.id);
+            let prefix = format!("{}/", plugin.id);
+            rt.shared
+                .data_cache
+                .borrow_mut()
+                .retain(|k, _| !k.starts_with(&prefix));
+            rt.shared.host.borrow_mut().stop_timer(&plugin.id);
+        }
+        let app_changed = rt
+            .shared
+            .app
+            .borrow_mut()
+            .replace_plugin_from(&plugin.id, staged_snap);
+        if app_changed {
+            rt.shared.host.borrow_mut().app_changed(&plugin.id);
+        }
+        rt.next_generation = next_gen;
+        rt.plugins.insert(plugin.id.clone(), loaded);
+        CallResult {
+            status: Status::Ok,
+            value: Variant::Null,
+            error: String::new(),
+            call: 0,
         }
     }
 
@@ -653,6 +701,28 @@ impl WasmEngine {
             .unwrap_or_default()
     }
 
+    pub fn decorators(&self, slot: &str) -> Vec<AppDecorator> {
+        self.runtime
+            .borrow()
+            .as_ref()
+            .map(|rt| rt.shared.app.borrow().decorators_in(slot))
+            .unwrap_or_default()
+    }
+
+    pub fn generation_of(&self, id: &str) -> Option<u64> {
+        self.runtime
+            .borrow()
+            .as_ref()
+            .and_then(|rt| rt.plugins.get(id).map(|p| p.generation))
+    }
+
+    pub fn abi_version_of(&self, id: &str) -> Option<i32> {
+        self.runtime
+            .borrow()
+            .as_ref()
+            .and_then(|rt| rt.plugins.get(id).map(|p| p.abi_version))
+    }
+
     pub fn app_revision(&self) -> i64 {
         self.app_revision_base.get()
             + self
@@ -660,6 +730,161 @@ impl WasmEngine {
                 .borrow()
                 .as_ref()
                 .map_or(0, |rt| rt.shared.app.borrow().revision)
+    }
+
+    /// Returns a live inspection snapshot of every loaded plugin, its generation, effects,
+    /// dependencies, toolsets, seams, and documentation topics.
+    pub fn inspect_runtime(&self) -> RuntimeInspectSnapshot {
+        let guard = self.runtime.borrow();
+        let Some(rt) = guard.as_ref() else {
+            return RuntimeInspectSnapshot {
+                runtime: Self::version(),
+                abi_supported: vec![ABI_VERSION_V1, ABI_VERSION_V2],
+                plugins: Vec::new(),
+            };
+        };
+
+        let mut dep_graph: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (id, p) in &rt.plugins {
+            dep_graph.insert(id.clone(), p.manifest.requires.clone());
+        }
+        let missing_map = validate_dependency_graph(&dep_graph).unwrap_or_default();
+        let app = rt.shared.app.borrow();
+        let mut plugins = Vec::with_capacity(rt.plugins.len());
+        for (id, p) in &rt.plugins {
+            let mut effects = collect_manifest_effects(id, p.generation, &p.manifest);
+            effects.extend(app.effects_for(id, p.generation));
+            let missing_requires = missing_map.get(id).cloned().unwrap_or_default();
+            let status = if p.poisoned {
+                "poisoned"
+            } else if !missing_requires.is_empty() {
+                "missing_dependency"
+            } else {
+                "active"
+            };
+            plugins.push(RuntimePluginInspect {
+                id: id.clone(),
+                name: p.name.clone(),
+                version: p.manifest.version.clone(),
+                generation: p.generation,
+                abi_version: p.abi_version,
+                ephemeral: p.ephemeral,
+                source_lang: p.manifest.source_lang.clone(),
+                declared_caps: p.manifest.declared_caps.clone(),
+                permissions: p.permissions.clone(),
+                requires: p.manifest.requires.clone(),
+                missing_requires,
+                status: status.to_string(),
+                error: None,
+                effects,
+                docs_topics: p
+                    .manifest
+                    .docs
+                    .as_ref()
+                    .map(|d| d.topics.clone())
+                    .unwrap_or_default(),
+                toolset_ids: p.manifest.toolsets.iter().map(|t| t.id.clone()).collect(),
+                seam_keys: p
+                    .manifest
+                    .seams
+                    .iter()
+                    .map(|s| format!("{}:{}", s.seam, s.key))
+                    .collect(),
+                middleware: p.manifest.middleware.clone(),
+            });
+        }
+        RuntimeInspectSnapshot {
+            runtime: Self::version(),
+            abi_supported: vec![ABI_VERSION_V1, ABI_VERSION_V2],
+            plugins,
+        }
+    }
+
+    /// Lists documentation summaries declared by loaded plugins without calling guest code.
+    pub fn list_docs(&self) -> Vec<PluginDocSummary> {
+        let guard = self.runtime.borrow();
+        let Some(rt) = guard.as_ref() else {
+            return Vec::new();
+        };
+        rt.plugins
+            .iter()
+            .map(|(id, p)| {
+                let (has_readme, topics) = match &p.manifest.docs {
+                    Some(d) => (
+                        !d.readme.is_empty() || !d.readme_markdown.is_empty(),
+                        d.topics.clone(),
+                    ),
+                    None => (false, Vec::new()),
+                };
+                PluginDocSummary {
+                    id: id.clone(),
+                    name: p.name.clone(),
+                    description: p.manifest.description.clone(),
+                    has_readme,
+                    topics,
+                }
+            })
+            .collect()
+    }
+
+    /// Reads plugin documentation (full text, heading outline, or one section) directly from
+    /// the cached manifest without invoking guest code.
+    pub fn read_doc(
+        &self,
+        id: &str,
+        topic: Option<&str>,
+        outline_only: bool,
+        section: Option<&str>,
+    ) -> Result<PluginDocReadResult, String> {
+        let guard = self.runtime.borrow();
+        let Some(rt) = guard.as_ref() else {
+            return Err(NOT_STARTED.to_string());
+        };
+        let Some(p) = rt.plugins.get(id) else {
+            return Err(format!("plugin `{id}` is not loaded"));
+        };
+        let topic_key = topic
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("README");
+        if topic_key.contains("..") || topic_key.contains('/') || topic_key.contains('\\') {
+            return Err(format!("invalid doc topic `{topic_key}`"));
+        }
+        let markdown =
+            match &p.manifest.docs {
+                Some(d) if topic_key.eq_ignore_ascii_case("README") => {
+                    if !d.readme_markdown.is_empty() {
+                        d.readme_markdown.clone()
+                    } else if !d.readme.is_empty() {
+                        d.readme.clone()
+                    } else {
+                        format!("# {}\n\n{}\n", p.name, p.manifest.description)
+                    }
+                }
+                Some(d) => d.topic_markdown.get(topic_key).cloned().ok_or_else(|| {
+                    format!("plugin `{id}` has no embedded doc topic `{topic_key}`")
+                })?,
+                None if topic_key.eq_ignore_ascii_case("README") => {
+                    format!("# {}\n\n{}\n", p.name, p.manifest.description)
+                }
+                None => return Err(format!("plugin `{id}` declares no doc topic `{topic_key}`")),
+            };
+        let outline = extract_markdown_outline(&markdown);
+        let content = if outline_only {
+            String::new()
+        } else if let Some(sec) = section.map(str::trim).filter(|s| !s.is_empty()) {
+            extract_markdown_section(&markdown, sec)
+                .ok_or_else(|| format!("doc section `{sec}` not found in `{id}:{topic_key}`"))?
+        } else {
+            markdown
+        };
+        Ok(PluginDocReadResult {
+            id: id.to_string(),
+            topic: topic_key.to_string(),
+            title: p.name.clone(),
+            content,
+            outline,
+        })
     }
 
     // ---- Execution ----------------------------------------------------------------------------
@@ -1031,18 +1256,22 @@ impl ActiveRuntime {
 
     fn drop_plugin(&mut self, id: &str) {
         self.waiting.retain(|_, w| w.plugin_id != id);
-        self.plugins.remove(id);
+        if let Some(mut old) = self.plugins.remove(id) {
+            run_dispose_best_effort(&mut old, self.limits.fuel);
+        }
         let prefix = format!("{id}/");
         self.shared
             .data_cache
             .borrow_mut()
             .retain(|k, _| !k.starts_with(&prefix));
+        self.shared.host.borrow_mut().stop_timer(id);
         let changed = self.shared.app.borrow_mut().drop_plugin(id);
         if changed {
             self.shared.host.borrow_mut().app_changed(id);
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn instantiate_plugin(
         &mut self,
         id: &str,
@@ -1050,8 +1279,9 @@ impl ActiveRuntime {
         permissions: Vec<String>,
         data: BTreeMap<String, DataValue>,
         module: Module,
-        drop_on_error: bool,
-    ) -> Result<LoadedPlugin, CallResult> {
+        ephemeral: bool,
+        generation: u64,
+    ) -> Result<(LoadedPlugin, PluginAppSnapshot), CallResult> {
         let store_data = PluginStoreData {
             plugin_id: id.to_string(),
             permissions: permissions.clone(),
@@ -1064,6 +1294,7 @@ impl ActiveRuntime {
             pending_suspend: None,
             no_writes: false,
             loading: true,
+            staged_app: Some(AppState::default()),
         };
 
         let mut store = Store::new(&self.wasmi_engine, store_data);
@@ -1083,9 +1314,6 @@ impl ActiveRuntime {
             Err(e) => {
                 self.running = false;
                 let mem_hit = store.data().limits.memory_limit_hit;
-                if drop_on_error {
-                    self.drop_plugin(id);
-                }
                 return Err(map_wasmi_error(&name, &e, mem_hit));
             }
         };
@@ -1130,16 +1358,22 @@ impl ActiveRuntime {
                 ));
             }
         };
+        let dispose_fn = instance
+            .get_typed_func::<(), i32>(&store, EXPORT_DISPOSE)
+            .ok();
 
+        let mut negotiated_abi = ABI_VERSION_V1;
         if let Ok(abi_fn) = instance.get_typed_func::<(), i32>(&store, EXPORT_ABI_VERSION) {
             match abi_fn.call(&mut store, ()) {
-                Ok(ver) if ver == ABI_VERSION => {}
+                Ok(ver) if ver == ABI_VERSION_V1 || ver == ABI_VERSION_V2 => {
+                    negotiated_abi = ver;
+                }
                 Ok(ver) => {
                     self.running = false;
                     return Err(failed(
                         Status::Error,
                         format!(
-                            "{name}: unsupported WASM plugin ABI version {ver} (expected {ABI_VERSION})"
+                            "{name}: unsupported WASM plugin ABI version {ver} (expected {ABI_VERSION_V1} or {ABI_VERSION_V2})"
                         ),
                     ));
                 }
@@ -1151,15 +1385,12 @@ impl ActiveRuntime {
             }
         }
 
-        // Read manifest (allow read-only host calls and declarative app.* registrations while loading).
+        // Read manifest (allow read-only host calls and staged app.* registrations while loading).
         let packed = match manifest_fn.call(&mut store, ()) {
             Ok(p) => p,
             Err(e) => {
                 self.running = false;
                 let mem_hit = store.data().limits.memory_limit_hit;
-                if drop_on_error {
-                    self.drop_plugin(id);
-                }
                 return Err(map_wasmi_error(&name, &e, mem_hit));
             }
         };
@@ -1169,24 +1400,52 @@ impl ActiveRuntime {
         let manifest_bytes = match read_guest_packed(&mut store, memory, dealloc, packed) {
             Ok(b) => b,
             Err(e) => {
-                if drop_on_error {
-                    self.drop_plugin(id);
-                }
                 return Err(failed(Status::Error, format!("{name}: {e}")));
             }
         };
+        if manifest_bytes.len() > MAX_MANIFEST_BYTES {
+            return Err(failed(
+                Status::Error,
+                format!(
+                    "{name}: manifest JSON exceeds {MAX_MANIFEST_BYTES} bytes ({} bytes)",
+                    manifest_bytes.len()
+                ),
+            ));
+        }
         let manifest: PluginManifest = match serde_json::from_slice(&manifest_bytes) {
             Ok(m) => m,
             Err(e) => {
-                if drop_on_error {
-                    self.drop_plugin(id);
-                }
                 return Err(failed(
                     Status::Error,
                     format!("{name}: invalid manifest JSON: {e}"),
                 ));
             }
         };
+        if let Err(err) = validate_manifest_v2(id, &manifest, &permissions) {
+            return Err(failed(Status::Error, format!("{name}: {err}")));
+        }
+        if let Some(m_abi) = manifest.abi_version
+            && m_abi != negotiated_abi
+        {
+            return Err(failed(
+                Status::Error,
+                format!(
+                    "{name}: manifest abiVersion {m_abi} does not match brulion_abi_version() {negotiated_abi}"
+                ),
+            ));
+        }
+
+        // Check dependency cycles across already-loaded plugins + candidate before committing.
+        let mut dep_graph: BTreeMap<String, Vec<String>> = self
+            .plugins
+            .iter()
+            .filter(|(pid, _)| pid.as_str() != id)
+            .map(|(pid, p)| (pid.clone(), p.manifest.requires.clone()))
+            .collect();
+        dep_graph.insert(id.to_string(), manifest.requires.clone());
+        if let Err(err) = validate_dependency_graph(&dep_graph) {
+            return Err(failed(Status::Error, format!("{name}: {err}")));
+        }
 
         let mut settings_decl = Vec::new();
         for s in &manifest.settings {
@@ -1195,40 +1454,55 @@ impl ActiveRuntime {
             }
         }
         let known_views: Vec<String> = manifest.views.iter().map(|v| v.name.clone()).collect();
-        // Prune any `replaceView` declared during `brulion_manifest()` that points to a view
-        // the manifest did not actually expose.
-        let pruned_replacements = {
-            let mut app = self.shared.app.borrow_mut();
-            let before = app.view_replacements.len();
-            app.view_replacements
-                .retain(|r| r.extension != id || known_views.iter().any(|v| v == &r.view));
-            if app.view_replacements.len() != before {
-                app.revision += 1;
-                true
-            } else {
-                false
-            }
-        };
-        if pruned_replacements {
-            self.shared.host.borrow_mut().app_changed(id);
+
+        // Apply declarative ABI v2 manifest app registrations into the staged AppState.
+        let mut staged_app = store.data_mut().staged_app.take().unwrap_or_default();
+        if let Err(err) = apply_manifest_app_declarations(
+            id,
+            &permissions,
+            &data,
+            &settings_decl,
+            &known_views,
+            &self.shared.host,
+            &mut staged_app,
+            &manifest,
+        ) {
+            return Err(failed(Status::Error, format!("{name}: {err}")));
         }
 
+        // Prune any `replaceView` or `decorate` declared during `brulion_manifest()` that points
+        // to a view the manifest did not actually expose.
+        staged_app
+            .view_replacements
+            .retain(|r| r.extension != id || known_views.iter().any(|v| v == &r.view));
+        staged_app
+            .decorators
+            .retain(|d| d.extension != id || known_views.iter().any(|v| v == &d.view));
+
+        let staged_snap = staged_app.snapshot_plugin(id);
         store.data_mut().settings_decl = settings_decl;
         store.data_mut().known_views = known_views;
 
-        Ok(LoadedPlugin {
-            name,
-            permissions,
-            data,
-            module,
-            manifest,
-            store,
-            memory,
-            alloc,
-            dealloc,
-            call_fn,
-            poisoned: false,
-        })
+        Ok((
+            LoadedPlugin {
+                name,
+                permissions,
+                data,
+                module,
+                manifest,
+                store,
+                memory,
+                alloc,
+                dealloc,
+                call_fn,
+                dispose_fn,
+                generation,
+                abi_version: negotiated_abi,
+                ephemeral,
+                poisoned: false,
+            },
+            staged_snap,
+        ))
     }
 
     /// Reinstantiates a poisoned plugin store from its already-compiled [`wasmi::Module`] and
@@ -1242,9 +1516,25 @@ impl ActiveRuntime {
         let name = old.name.clone();
         let permissions = old.permissions.clone();
         let data = old.data.clone();
+        let ephemeral = old.ephemeral;
+        let next_gen = self.next_generation.saturating_add(1);
 
-        let loaded = self.instantiate_plugin(id, name, permissions, data, module, false)?;
+        let (loaded, staged_snap) =
+            self.instantiate_plugin(id, name, permissions, data, module, ephemeral, next_gen)?;
+        if let Some(mut old_plugin) = self.plugins.remove(id) {
+            run_dispose_best_effort(&mut old_plugin, self.limits.fuel);
+        }
         self.waiting.retain(|_, w| w.plugin_id != id);
+        self.shared.host.borrow_mut().stop_timer(id);
+        let app_changed = self
+            .shared
+            .app
+            .borrow_mut()
+            .replace_plugin_from(id, staged_snap);
+        if app_changed {
+            self.shared.host.borrow_mut().app_changed(id);
+        }
+        self.next_generation = next_gen;
         self.plugins.insert(id.to_string(), loaded);
         Ok(())
     }
@@ -1550,8 +1840,23 @@ fn define_host_imports(linker: &mut Linker<PluginStoreData>) -> Result<(), Wasmi
             let shared = data.shared.clone();
             let mut data_cache = shared.data_cache.borrow_mut();
             let mut reads = shared.reads.borrow_mut();
-            let mut app = shared.app.borrow_mut();
-            let outcome = {
+            let outcome = if let Some(staged) = data.staged_app.as_mut() {
+                let mut dctx = DispatchCtx {
+                    plugin_id: &data.plugin_id,
+                    permissions: &data.permissions,
+                    data: &data.data,
+                    data_cache: &mut data_cache,
+                    settings_decl: &data.settings_decl,
+                    host: &shared.host,
+                    no_writes: data.no_writes,
+                    loading: data.loading,
+                    reads: &mut reads,
+                    app: staged,
+                    known_views: &data.known_views,
+                };
+                dispatch_host_call(&mut dctx, op, &args_json)
+            } else {
+                let mut app = shared.app.borrow_mut();
                 let mut dctx = DispatchCtx {
                     plugin_id: &data.plugin_id,
                     permissions: &data.permissions,
@@ -1567,7 +1872,6 @@ fn define_host_imports(linker: &mut Linker<PluginStoreData>) -> Result<(), Wasmi
                 };
                 dispatch_host_call(&mut dctx, op, &args_json)
             };
-            drop(app);
             drop(reads);
             drop(data_cache);
 
@@ -1623,6 +1927,186 @@ fn store_err(data: &mut PluginStoreData, msg: &str) -> i64 {
     let len = bytes.len() as u32;
     data.response_buf = bytes;
     pack_u32_pair(HOST_STATUS_ERR, len)
+}
+
+fn run_dispose_best_effort(plugin: &mut LoadedPlugin, fuel: u64) {
+    let Some(dispose_fn) = plugin.dispose_fn else {
+        return;
+    };
+    let budget = fuel.min(50_000_000);
+    let _ = plugin.store.set_fuel(budget);
+    plugin.store.data_mut().no_writes = true;
+    let _ = dispose_fn.call(&mut plugin.store, ());
+}
+
+fn collect_manifest_effects(
+    plugin_id: &str,
+    generation: u64,
+    manifest: &PluginManifest,
+) -> Vec<PluginEffect> {
+    let mut out = Vec::new();
+    for c in &manifest.commands {
+        out.push(PluginEffect {
+            plugin_id: plugin_id.to_string(),
+            generation,
+            kind: PluginEffectKind::Command,
+            key: c.name.clone(),
+        });
+    }
+    for v in &manifest.views {
+        out.push(PluginEffect {
+            plugin_id: plugin_id.to_string(),
+            generation,
+            kind: PluginEffectKind::View,
+            key: v.name.clone(),
+        });
+    }
+    for h in &manifest.hooks {
+        out.push(PluginEffect {
+            plugin_id: plugin_id.to_string(),
+            generation,
+            kind: PluginEffectKind::Hook,
+            key: h.clone(),
+        });
+    }
+    for m in &manifest.middleware {
+        out.push(PluginEffect {
+            plugin_id: plugin_id.to_string(),
+            generation,
+            kind: PluginEffectKind::Middleware,
+            key: m.clone(),
+        });
+    }
+    for m in &manifest.macros {
+        out.push(PluginEffect {
+            plugin_id: plugin_id.to_string(),
+            generation,
+            kind: PluginEffectKind::Macro,
+            key: m.name.clone(),
+        });
+    }
+    for v in &manifest.variables {
+        out.push(PluginEffect {
+            plugin_id: plugin_id.to_string(),
+            generation,
+            kind: PluginEffectKind::Variable,
+            key: v.name.clone(),
+        });
+    }
+    for t in &manifest.toolsets {
+        out.push(PluginEffect {
+            plugin_id: plugin_id.to_string(),
+            generation,
+            kind: PluginEffectKind::Toolset,
+            key: t.id.clone(),
+        });
+    }
+    for s in &manifest.seams {
+        out.push(PluginEffect {
+            plugin_id: plugin_id.to_string(),
+            generation,
+            kind: PluginEffectKind::Seam,
+            key: format!("{}:{}", s.seam, s.key),
+        });
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_manifest_app_declarations(
+    plugin_id: &str,
+    permissions: &[String],
+    data: &BTreeMap<String, DataValue>,
+    settings_decl: &[Variant],
+    known_views: &[String],
+    host: &Rc<RefCell<dyn Host>>,
+    staged_app: &mut AppState,
+    manifest: &PluginManifest,
+) -> Result<(), String> {
+    let mut data_cache = HashMap::new();
+    let mut reads = None;
+    let mut dctx = DispatchCtx {
+        plugin_id,
+        permissions,
+        data,
+        data_cache: &mut data_cache,
+        settings_decl,
+        host,
+        no_writes: false,
+        loading: true,
+        reads: &mut reads,
+        app: staged_app,
+        known_views,
+    };
+
+    for c in &manifest.contributions {
+        match dispatch_host_call(&mut dctx, "app.contribute", c) {
+            HostOutcome::Ok(_) => {}
+            HostOutcome::Err(e) => return Err(e),
+            HostOutcome::Suspend { kind, .. } => {
+                return Err(format!(
+                    "unexpected suspend `{kind}` in manifest contribution"
+                ));
+            }
+        }
+    }
+    for d in &manifest.decorators {
+        let args = serde_json::json!({
+            "id": d.id,
+            "slot": d.slot,
+            "cardinality": d.cardinality,
+            "priority": d.priority,
+            "view": d.view,
+        });
+        match dispatch_host_call(&mut dctx, "app.decorate", &args) {
+            HostOutcome::Ok(_) => {}
+            HostOutcome::Err(e) => return Err(e),
+            HostOutcome::Suspend { kind, .. } => {
+                return Err(format!("unexpected suspend `{kind}` in manifest decorator"));
+            }
+        }
+    }
+    for r in &manifest.replace_views {
+        match dispatch_host_call(&mut dctx, "app.replaceView", r) {
+            HostOutcome::Ok(_) => {}
+            HostOutcome::Err(e) => return Err(e),
+            HostOutcome::Suspend { kind, .. } => {
+                return Err(format!(
+                    "unexpected suspend `{kind}` in manifest replaceView"
+                ));
+            }
+        }
+    }
+    for rule in &manifest.input_rules {
+        match dispatch_host_call(&mut dctx, "app.inputRule", rule) {
+            HostOutcome::Ok(_) => {}
+            HostOutcome::Err(e) => return Err(e),
+            HostOutcome::Suspend { kind, .. } => {
+                return Err(format!("unexpected suspend `{kind}` in manifest inputRule"));
+            }
+        }
+    }
+    for style in &manifest.tag_styles {
+        match dispatch_host_call(&mut dctx, "app.tagStyle", style) {
+            HostOutcome::Ok(_) => {}
+            HostOutcome::Err(e) => return Err(e),
+            HostOutcome::Suspend { kind, .. } => {
+                return Err(format!("unexpected suspend `{kind}` in manifest tagStyle"));
+            }
+        }
+    }
+    if let Some(theme) = &manifest.theme
+        && !theme.is_null()
+    {
+        match dispatch_host_call(&mut dctx, "app.theme", theme) {
+            HostOutcome::Ok(_) => {}
+            HostOutcome::Err(e) => return Err(e),
+            HostOutcome::Suspend { kind, .. } => {
+                return Err(format!("unexpected suspend `{kind}` in manifest theme"));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

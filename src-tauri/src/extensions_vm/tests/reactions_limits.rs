@@ -313,6 +313,7 @@ fn a_live_extension_reacts_again_once_it_is_loaded_again() {
             source: "brulion.on('change', function(e) end)".to_owned(),
             permissions: Vec::new(),
             who: "agent".to_owned(),
+            wasm_base64: None,
         };
         let loaded = notebook.session.load_live_extension(spec, false);
         assert!(loaded.result.ok, "{:?}", loaded.result);

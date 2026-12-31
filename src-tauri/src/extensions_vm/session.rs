@@ -210,7 +210,7 @@ impl ConsoleLogBuffer {
     }
 }
 
-/// Live-loaded IPC Luau extension active for the current run (`app load`).
+/// Live-loaded IPC Luau or WASM extension active for the current run (`app load`).
 #[derive(Debug, Clone)]
 pub(super) struct LiveOverride {
     pub(super) id: String,
@@ -218,6 +218,8 @@ pub(super) struct LiveOverride {
     pub(super) source: String,
     pub(super) permissions: Vec<String>,
     pub(super) who: String,
+    pub(super) wasm_base64: Option<String>,
+    pub(super) wasm_bytes: Option<Vec<u8>>,
 }
 
 impl LiveOverride {
@@ -239,6 +241,7 @@ impl LiveOverride {
             source: self.source.clone(),
             permissions: self.permissions.clone(),
             who: self.who.clone(),
+            wasm_base64: self.wasm_base64.clone(),
         }
     }
 }

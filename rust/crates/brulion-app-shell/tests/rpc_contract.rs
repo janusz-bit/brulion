@@ -104,8 +104,8 @@ fn new_seeded_shell() -> (AppShell, MemFs, Arc<FixedClock>) {
 }
 
 #[test]
-fn rpc_method_catalog_has_all_234_methods() {
-    assert_eq!(RPC_METHODS.len(), 234);
+fn rpc_method_catalog_has_all_237_methods() {
+    assert_eq!(RPC_METHODS.len(), 237);
     let unique: std::collections::BTreeSet<&str> = RPC_METHODS.iter().copied().collect();
     assert_eq!(unique.len(), RPC_METHODS.len(), "a method is listed twice");
     assert!(RPC_METHODS.contains(&"spell.checkBatch"));
@@ -119,6 +119,9 @@ fn rpc_method_catalog_has_all_234_methods() {
     assert!(RPC_METHODS.contains(&"reminders.snooze"));
     assert!(RPC_METHODS.contains(&"reminders.dismissMissed"));
     assert!(RPC_METHODS.contains(&"gym.exercises"));
+    assert!(RPC_METHODS.contains(&"runtime.inspect"));
+    assert!(RPC_METHODS.contains(&"plugin.docs.list"));
+    assert!(RPC_METHODS.contains(&"plugin.docs.read"));
 }
 
 /// Calls every method of the typed table (`brulion_app_shell::visit_rpc_methods`) on a seeded
@@ -1148,4 +1151,122 @@ fn agents_default_project_is_localized_and_preserves_explicit_project() {
     )
     .unwrap();
     assert_eq!(explicit.thread.project, "Custom Workspace");
+}
+
+#[test]
+fn runtime_inspect_and_plugin_docs_respect_lock_and_polish_utf8() {
+    use brulion_app_shell::{
+        ExtensionAppOverlayDto, PluginDocsListResult, PluginDocsReadResult, PluginEffectDto,
+        RuntimeInspectResult, RuntimePluginInspectDto,
+    };
+
+    let (mut shell, _fs, _clock) = new_seeded_shell();
+
+    // 1. runtime.inspect returns runtime version, ABI [1, 2], and built-in plugins.
+    let inspected: RuntimeInspectResult =
+        serde_json::from_value(shell.handle_rpc("runtime.inspect", json!({})).unwrap()).unwrap();
+    assert_eq!(inspected.abi_supported, vec![1, 2]);
+    assert!(inspected.runtime.contains("wasmi"));
+    assert!(
+        inspected.plugins.iter().any(|p| p.id == "nawyki"),
+        "expected built-in nawyki in runtime.inspect: {:?}",
+        inspected.plugins
+    );
+
+    // 2. Live host overlay with Polish UTF-8 docs topics appears in runtime.inspect & plugin.docs.list.
+    let mut overlay = ExtensionAppOverlayDto::default();
+    overlay.runtime_plugins.push(RuntimePluginInspectDto {
+        id: "zrodlami-pl".to_owned(),
+        name: "Asystent Źródeł".to_owned(),
+        version: "0.2.0".to_owned(),
+        generation: 3,
+        abi_version: 2,
+        ephemeral: true,
+        source_lang: "blood".to_owned(),
+        declared_caps: vec!["notes.read".to_owned()],
+        permissions: Vec::new(),
+        requires: Vec::new(),
+        missing_requires: Vec::new(),
+        status: "active".to_owned(),
+        error: None,
+        effects: vec![PluginEffectDto {
+            plugin_id: "zrodlami-pl".to_owned(),
+            generation: 3,
+            kind: "decorator".to_owned(),
+            key: "page.footer:stopka".to_owned(),
+        }],
+        docs_topics: vec!["skroty".to_owned()],
+        toolset_ids: Vec::new(),
+        seam_keys: Vec::new(),
+        middleware: Vec::new(),
+    });
+    shell.set_host_extension_overlay(Some(overlay));
+
+    let inspected2: RuntimeInspectResult =
+        serde_json::from_value(shell.handle_rpc("runtime.inspect", json!({})).unwrap()).unwrap();
+    let live = inspected2
+        .plugins
+        .iter()
+        .find(|p| p.id == "zrodlami-pl")
+        .expect("live overlay plugin");
+    assert!(live.ephemeral);
+    assert_eq!(live.generation, 3);
+    assert_eq!(live.abi_version, 2);
+    assert_eq!(live.source_lang, "blood");
+
+    let docs_list: PluginDocsListResult =
+        serde_json::from_value(shell.handle_rpc("plugin.docs.list", json!({})).unwrap()).unwrap();
+    let entry = docs_list
+        .plugins
+        .iter()
+        .find(|d| d.id == "zrodlami-pl")
+        .expect("docs entry for live plugin");
+    assert_eq!(entry.name, "Asystent Źródeł");
+    assert_eq!(entry.topics, vec!["skroty"]);
+
+    // 3. plugin.docs.read returns README outline and rejects path traversal topics.
+    let read_outline: PluginDocsReadResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "plugin.docs.read",
+                json!({ "id": "zrodlami-pl", "outline": true }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(read_outline.content.is_empty());
+    assert!(
+        read_outline
+            .outline
+            .iter()
+            .any(|h| h.title == "Asystent Źródeł")
+    );
+    assert!(
+        shell
+            .handle_rpc(
+                "plugin.docs.read",
+                json!({ "id": "zrodlami-pl", "topic": "../secret" }),
+            )
+            .is_err()
+    );
+
+    // 4. App Lock blocks runtime.inspect and plugin.docs.*.
+    shell
+        .handle_rpc("lock.configure", json!({ "newPassphrase": "4829" }))
+        .unwrap();
+    shell.handle_rpc("lock.lock", json!({})).unwrap();
+    for locked_method in ["runtime.inspect", "plugin.docs.list", "plugin.docs.read"] {
+        let params = if locked_method == "plugin.docs.read" {
+            json!({ "id": "nawyki" })
+        } else {
+            json!({})
+        };
+        let err = shell
+            .handle_rpc(locked_method, params)
+            .expect_err("locked app must refuse plugin kernel RPC");
+        assert!(
+            err.to_string().to_lowercase().contains("lock"),
+            "unexpected error for {locked_method}: {err}"
+        );
+    }
 }

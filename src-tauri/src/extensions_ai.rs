@@ -755,6 +755,7 @@ end)"#;
                     source: code.clone(),
                     permissions: vec!["ai".to_owned(), "write".to_owned()],
                     who: "test".to_owned(),
+                    wasm_base64: None,
                 },
             )
             .unwrap();

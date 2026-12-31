@@ -2,8 +2,16 @@
 
 use std::time::Instant;
 
-use brulion_app_shell::ExtensionAppOverlayDto;
+use brulion_app_shell::{
+    ExtensionAppOverlayDto, PluginDocHeadingDto, PluginDocSummaryDto, PluginDocsListResult,
+    PluginDocsReadResult, RuntimeInspectResult,
+};
+use brulion_crypto::{Base64Mode, decode_base64};
 use brulion_extensions::{CallResult, Extension, Status, Variant, VariantExt, VariantMap, vtext};
+use brulion_wasm_plugins::{
+    ABI_VERSION_V1, ABI_VERSION_V2, MAX_WASM_BYTES, WASM_MAGIC, WasmEngine, WasmPlugin,
+    wasm_plugin_hash,
+};
 use serde_json::Value as JsonValue;
 
 use super::calls::{CallCapture, CallDone, CallOrigin, CallStep, GivenAnswers, OpenCall};
@@ -17,6 +25,7 @@ use super::dto::{
     LiveUnloadResultDto, parse_luau_error_line,
 };
 use super::session::{LiveOverride, LoadedRecord, VmSession, live_key};
+use super::session_discovery::runtime_plugin_to_dto;
 use super::worker::luau_contribution_to_dto;
 use super::{CONSOLE_EXT_ID, CONSOLE_VM_LIMITS, DEFAULT_VM_LIMITS, EnabledMap};
 
@@ -147,6 +156,16 @@ impl VmSession {
                     .push(luau_contribution_to_dto(&c.extension, &meta.name, &c));
             }
         }
+        for c in self.wasm_engine.contributions("") {
+            if let Some(meta) = self
+                .meta
+                .iter()
+                .find(|m| m.live.is_some() && m.id == c.extension)
+            {
+                reg.contributions
+                    .push(luau_contribution_to_dto(&c.extension, &meta.name, &c));
+            }
+        }
         reg.running_ids = self
             .meta
             .iter()
@@ -180,6 +199,21 @@ impl VmSession {
             || self.meta.iter().any(|m| m.is_named(&clean_id));
         let prev_live = self.live_overrides.get(&clean_id).cloned();
 
+        // The calls of the code it takes the place of are over only once validation succeeds.
+        if let Some(raw_b64) = spec.wasm_base64.clone() {
+            return self.load_live_wasm(
+                clean_id,
+                effective_title,
+                run_id,
+                replaced,
+                prev_live,
+                raw_b64,
+                spec.permissions,
+                spec.who,
+                dark,
+            );
+        }
+
         let ext = Extension::new(run_id.clone(), spec.source.clone())
             .permissions(spec.permissions.clone())
             .named(effective_title.clone());
@@ -208,10 +242,18 @@ impl VmSession {
                 .push("error", &err_msg, &clean_id);
             // Restore any previous working version so failed code is never kept.
             if let Some(prev) = &prev_live {
-                let prev_ext = Extension::new(run_id, prev.source.clone())
-                    .permissions(prev.permissions.clone())
-                    .named(prev.title.clone());
-                let _ = self.engine.load(&prev_ext);
+                if let Some(bytes) = &prev.wasm_bytes {
+                    let prev_plugin = WasmPlugin::new(run_id, bytes.clone())
+                        .named(prev.title.clone())
+                        .permissions(prev.permissions.clone())
+                        .ephemeral(true);
+                    let _ = self.wasm_engine.load(&prev_plugin);
+                } else {
+                    let prev_ext = Extension::new(run_id, prev.source.clone())
+                        .permissions(prev.permissions.clone())
+                        .named(prev.title.clone());
+                    let _ = self.engine.load(&prev_ext);
+                }
             } else {
                 self.loaded.remove(&run_id);
                 self.failed.remove(&run_id);
@@ -234,6 +276,8 @@ impl VmSession {
                 replaced_views: None,
                 line: parse_luau_error_line(&err_msg),
                 error: Some(err_msg),
+                generation: None,
+                abi_version: None,
             };
             return LiveLoadOutcome {
                 result: dto,
@@ -260,6 +304,8 @@ impl VmSession {
                 source: spec.source,
                 permissions: spec.permissions.clone(),
                 who,
+                wasm_base64: None,
+                wasm_bytes: None,
             },
         );
         self.failed.remove(&run_id);
@@ -339,12 +385,276 @@ impl VmSession {
             replaced_views: (!replaced_views.is_empty()).then_some(replaced_views),
             error: None,
             line: None,
+            generation: None,
+            abi_version: None,
         };
         LiveLoadOutcome {
             result: dto,
             previous: prev_live.map(|p| p.to_snapshot()),
             overlay: self.collect_host_overlay(dark),
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn load_live_wasm(
+        &mut self,
+        clean_id: String,
+        effective_title: String,
+        run_id: String,
+        replaced: bool,
+        prev_live: Option<LiveOverride>,
+        raw_b64: String,
+        permissions: Vec<String>,
+        who: String,
+        dark: bool,
+    ) -> LiveLoadOutcome {
+        let fail_dto = |session: &Self, err_msg: String| LiveLoadOutcome {
+            result: LiveLoadResultDto {
+                ok: false,
+                id: clean_id.clone(),
+                title: effective_title.clone(),
+                replaced: false,
+                commands: Vec::new(),
+                views: Vec::new(),
+                hooks: Vec::new(),
+                contributions: 0,
+                permissions: permissions.clone(),
+                theme: None,
+                input_rules: None,
+                tag_styles: None,
+                replaced_views: None,
+                error: Some(err_msg),
+                line: None,
+                generation: session.wasm_engine.generation_of(&run_id),
+                abi_version: session.wasm_engine.abi_version_of(&run_id),
+            },
+            previous: None,
+            overlay: session.collect_host_overlay(dark),
+        };
+
+        let cleaned: String = raw_b64.chars().filter(|c| !c.is_whitespace()).collect();
+        let Some(bytes) = decode_base64(&cleaned, Base64Mode::Forgiving) else {
+            return fail_dto(self, "Invalid base64 in wasmBase64 payload".to_owned());
+        };
+        if bytes.is_empty() {
+            return fail_dto(self, "WASM payload is empty".to_owned());
+        }
+        if bytes.len() > MAX_WASM_BYTES {
+            return fail_dto(
+                self,
+                format!(
+                    "WASM payload exceeds maximum size of {} bytes",
+                    MAX_WASM_BYTES
+                ),
+            );
+        }
+        if bytes.len() < 8 || &bytes[..4] != WASM_MAGIC {
+            return fail_dto(self, "WASM payload missing \\0asm magic header".to_owned());
+        }
+
+        let plugin = WasmPlugin::new(run_id.clone(), bytes.clone())
+            .named(effective_title.clone())
+            .permissions(permissions.clone())
+            .ephemeral(true);
+
+        self.begin_call();
+        // `WasmEngine::load` stages and swaps atomically: on failure the previous generation stays live.
+        let res = self.wasm_engine.load(&plugin);
+        if !res.ok() {
+            let err_msg = if res.error.is_empty() {
+                format!(
+                    "{effective_title}: WASM load failed ({})",
+                    res.status.name()
+                )
+            } else {
+                res.error
+            };
+            self.console_log
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push("error", &err_msg, &clean_id);
+            return fail_dto(self, err_msg);
+        }
+
+        // Now that the new WASM generation committed, end any pending AI calls and shadow Luau.
+        let waiting: Vec<u64> = self
+            .ai_calls
+            .iter()
+            .filter(|(_, waiting)| waiting.call.extension == run_id)
+            .map(|(ticket, _)| *ticket)
+            .collect();
+        for ticket in waiting {
+            self.give_up_model(ticket);
+        }
+        self.engine.unload(&run_id);
+        self.let_react_again(&run_id);
+
+        let hash = wasm_plugin_hash(&bytes, &permissions);
+        let key = format!("live-wasm:{hash}");
+        let who = if who.trim().is_empty() {
+            "agent".to_owned()
+        } else {
+            who.trim().to_owned()
+        };
+        self.live_overrides.insert(
+            clean_id.clone(),
+            LiveOverride {
+                id: clean_id.clone(),
+                title: effective_title.clone(),
+                source: String::new(),
+                permissions: permissions.clone(),
+                who,
+                wasm_base64: Some(cleaned),
+                wasm_bytes: Some(bytes),
+            },
+        );
+        self.failed.remove(&run_id);
+        self.loaded.insert(
+            run_id.clone(),
+            LoadedRecord {
+                key,
+                permissions: permissions.clone(),
+                error: None,
+            },
+        );
+        self.inputs = None;
+        self.refresh_extensions(true);
+        self.sync_live_registry();
+
+        let commands: Vec<String> = self
+            .wasm_engine
+            .commands()
+            .into_iter()
+            .filter(|c| c.extension == run_id)
+            .map(|c| c.name)
+            .collect();
+        let views: Vec<String> = self
+            .wasm_engine
+            .views()
+            .into_iter()
+            .filter(|v| v.extension == run_id)
+            .map(|v| v.name)
+            .collect();
+        let hooks: Vec<String> = self
+            .wasm_engine
+            .hooks("")
+            .into_iter()
+            .filter(|h| h.extension == run_id)
+            .map(|h| h.event)
+            .collect();
+        let contributions = self
+            .wasm_engine
+            .contributions("")
+            .into_iter()
+            .filter(|c| c.extension == run_id)
+            .count();
+        let has_theme = self
+            .wasm_engine
+            .themes()
+            .iter()
+            .any(|t| t.extension == run_id);
+        let input_rules = self
+            .wasm_engine
+            .input_rules()
+            .into_iter()
+            .filter(|r| r.extension == run_id)
+            .count();
+        let tag_styles = self
+            .wasm_engine
+            .tag_styles()
+            .into_iter()
+            .filter(|s| s.extension == run_id)
+            .count();
+        let replaced_views: Vec<String> = self
+            .wasm_engine
+            .view_replacements()
+            .into_iter()
+            .filter(|r| r.extension == run_id)
+            .map(|r| r.builtin)
+            .collect();
+
+        let dto = LiveLoadResultDto {
+            ok: true,
+            id: clean_id,
+            title: effective_title,
+            replaced,
+            commands,
+            views,
+            hooks,
+            contributions,
+            permissions,
+            theme: has_theme.then_some(true),
+            input_rules: (input_rules > 0).then_some(input_rules),
+            tag_styles: (tag_styles > 0).then_some(tag_styles),
+            replaced_views: (!replaced_views.is_empty()).then_some(replaced_views),
+            error: None,
+            line: None,
+            generation: self.wasm_engine.generation_of(&run_id),
+            abi_version: self.wasm_engine.abi_version_of(&run_id),
+        };
+        LiveLoadOutcome {
+            result: dto,
+            previous: prev_live.map(|p| p.to_snapshot()),
+            overlay: self.collect_host_overlay(dark),
+        }
+    }
+
+    pub(super) fn inspect_runtime_dto(&self) -> RuntimeInspectResult {
+        RuntimeInspectResult {
+            runtime: WasmEngine::version(),
+            abi_supported: vec![ABI_VERSION_V1, ABI_VERSION_V2],
+            plugins: self
+                .wasm_engine
+                .inspect_runtime()
+                .plugins
+                .into_iter()
+                .map(runtime_plugin_to_dto)
+                .collect(),
+        }
+    }
+
+    pub(super) fn list_plugin_docs_dto(&self) -> PluginDocsListResult {
+        PluginDocsListResult {
+            plugins: self
+                .wasm_engine
+                .list_docs()
+                .into_iter()
+                .map(|d| PluginDocSummaryDto {
+                    id: d.id,
+                    name: d.name,
+                    description: d.description,
+                    has_readme: d.has_readme,
+                    topics: d.topics,
+                })
+                .collect(),
+        }
+    }
+
+    pub(super) fn read_plugin_doc_dto(
+        &self,
+        plugin_id: &str,
+        topic: Option<&str>,
+        outline: bool,
+        section: Option<&str>,
+    ) -> Result<PluginDocsReadResult, String> {
+        let doc = self
+            .wasm_engine
+            .read_doc(plugin_id, topic, outline, section)?;
+        Ok(PluginDocsReadResult {
+            id: doc.id,
+            topic: doc.topic,
+            title: doc.title,
+            content: doc.content,
+            outline: doc
+                .outline
+                .into_iter()
+                .map(|h| PluginDocHeadingDto {
+                    level: h.level,
+                    title: h.title,
+                    line: h.line,
+                })
+                .collect(),
+        })
     }
 
     pub(super) fn unload_live_extension(

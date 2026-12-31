@@ -109,6 +109,8 @@ pub fn find_handler(id: &str) -> Option<Handler> {
         "wasm.check" => wasm::wasm_check,
         "wasm.run" => wasm::wasm_run,
         "wasm.toggle" => wasm::wasm_toggle,
+        "wasm.inspect" => wasm::wasm_inspect,
+        "wasm.docs" => wasm::wasm_docs,
         "uri.build" => uri::uri_build,
         "uri.parse" => uri::uri_parse,
         "uri.run" => uri::uri_run,

@@ -204,6 +204,7 @@ pub fn check_wasm_plugin_page(
                 bytes,
                 permissions: page.permissions.clone(),
                 data: Default::default(),
+                ephemeral: false,
             };
             if !builtin.is_empty() {
                 plugin.data = builtin_extension(&builtin).data;
@@ -249,9 +250,16 @@ pub fn check_wasm_plugin_page(
 /// plugin during manifest loading.
 #[derive(Debug, Clone, Default)]
 pub struct WasmInspectSummary {
+    pub abi_version: i32,
+    pub version: String,
+    pub description: String,
+    pub requires: Vec<String>,
+    pub source_lang: String,
+    pub declared_caps: Vec<String>,
     pub commands: Vec<CommandInfo>,
     pub views: Vec<ViewInfo>,
     pub contributions: Vec<Contribution>,
+    pub decorators: Vec<crate::host_dispatch::AppDecorator>,
     pub themes: Vec<ThemeInfo>,
     pub input_rules: Vec<InputRule>,
     pub tag_styles: Vec<TagStyle>,
@@ -261,6 +269,10 @@ pub struct WasmInspectSummary {
     pub settings: Vec<Variant>,
     /// The events it reacts to (`hooks`).
     pub hooks: Vec<String>,
+    pub middleware: Vec<String>,
+    pub toolset_ids: Vec<String>,
+    pub seam_keys: Vec<String>,
+    pub docs_topics: Vec<String>,
 }
 
 struct ManifestProbeHost {
@@ -356,18 +368,37 @@ pub fn inspect_wasm_compiled(
     // As the manifest registers them, not by name: the first is the one a place with room for a
     // single command shows (the phone's keyboard bar).
     let mut commands = engine.commands();
-    if let Some(manifest) = engine.manifest_of(id) {
-        commands.sort_by_key(|c| manifest.commands.iter().position(|m| m.name == c.name));
+    let manifest = engine.manifest_of(id);
+    if let Some(ref m) = manifest {
+        commands.sort_by_key(|c| m.commands.iter().position(|mc| mc.name == c.name));
     }
+    let m = manifest.unwrap_or_default();
     Ok(WasmInspectSummary {
+        abi_version: engine
+            .abi_version_of(id)
+            .unwrap_or(crate::abi::ABI_VERSION_V1),
+        version: m.version,
+        description: m.description,
+        requires: m.requires,
+        source_lang: m.source_lang,
+        declared_caps: m.declared_caps,
         commands,
         views: engine.views(),
         contributions: engine.contributions(""),
+        decorators: engine.decorators(""),
         themes: engine.themes(),
         input_rules: engine.input_rules(),
         tag_styles: engine.tag_styles(),
         view_replacements: engine.view_replacements(),
         settings: engine.settings_of(id),
         hooks: engine.hooks("").into_iter().map(|h| h.event).collect(),
+        middleware: m.middleware,
+        toolset_ids: m.toolsets.into_iter().map(|t| t.id).collect(),
+        seam_keys: m
+            .seams
+            .into_iter()
+            .map(|s| format!("{}:{}", s.seam, s.key))
+            .collect(),
+        docs_topics: m.docs.map(|d| d.topics).unwrap_or_default(),
     })
 }

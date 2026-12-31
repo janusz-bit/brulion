@@ -54,6 +54,7 @@ fn build_plugin(
         bytes,
         permissions: permissions.iter().map(|s| (*s).to_string()).collect(),
         data: luau_builtin.data,
+        ephemeral: false,
     }
 }
 

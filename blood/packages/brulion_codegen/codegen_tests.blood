@@ -214,7 +214,7 @@ priv fn audit_bundle_contract(
     bug_misclassify_crypto: bool
 ) -> bool {
     let methods = brulion_shell.canonical_rpc_methods()
-    if bundle.method_count != 234u64 || bundle.native_blood_count != 218u64 || bundle.rust_crypto_count != 12u64 {
+    if bundle.method_count != 237u64 || bundle.native_blood_count != 218u64 || bundle.rust_crypto_count != 12u64 {
         return false
     }
     let rpc_src = bundle_rpc_source(bundle)
@@ -296,7 +296,7 @@ priv fn audit_bundle_contract(
         }
     }
 
-    seen_idents.len() == 234u64 && native_seen == 218u64 && crypto_seen == 12u64 && deferred_seen == 4u64
+    seen_idents.len() == 237u64 && native_seen == 218u64 && crypto_seen == 12u64 && deferred_seen == 7u64
 }
 
 // =============================================================================
@@ -313,7 +313,7 @@ test "all 4 target bundles contain 231/231 canonical RPC wire names, 218/12/1 ro
         // Exact byte-for-byte determinism
         assert b1 == b2
         assert b1.target == target
-        assert b1.method_count == 234u64
+        assert b1.method_count == 237u64
         assert b1.native_blood_count == 218u64
         assert b1.rust_crypto_count == 12u64
         assert audit_bundle_contract(b1, false, false, false)
@@ -330,7 +330,7 @@ test "all 4 target bundles contain 231/231 canonical RPC wire names, 218/12/1 ro
     assert sw.files[0u64].content.contains("public enum BrulionRpcMethod: String, CaseIterable, Sendable")
     assert sw.files[0u64].content.contains("public var route: BrulionRpcRoute")
     assert sw.files[1u64].content.contains("public static let canonicalCount: Int = 280")
-    assert sw.files[1u64].content.contains("public static let totalMethodCount: Int = 514")
+    assert sw.files[1u64].content.contains("public static let totalMethodCount: Int = 517")
     assert sw.files[1u64].content.contains("public enum BrulionUiAction")
     assert sw.files[2u64].content.contains("#000000") && sw.files[2u64].content.contains("#ff7a66")
     assert sw.files[2u64].content.contains("#fbfcfd") && sw.files[2u64].content.contains("#b8461c")
@@ -351,7 +351,7 @@ test "all 4 target bundles contain 231/231 canonical RPC wire names, 218/12/1 ro
     assert kt.files[3u64].path == "BrulionNative.kt"
     assert kt.files[0u64].content.contains("enum class BrulionRpcMethod")
     assert kt.files[1u64].content.contains("const val CANONICAL_COUNT: Int = 280")
-    assert kt.files[1u64].content.contains("const val TOTAL_METHOD_COUNT: Int = 514")
+    assert kt.files[1u64].content.contains("const val TOTAL_METHOD_COUNT: Int = 517")
     assert kt.files[1u64].content.contains("enum class BrulionUiAction")
     assert kt.files[2u64].content.contains("0xFF000000UL") && kt.files[2u64].content.contains("0xFFFF7A66UL")
     assert kt.files[2u64].content.contains("0x4DFF7A66UL") // CSS #ff7a664d -> Compose ARGB 0x4DFF7A66UL
@@ -366,11 +366,11 @@ test "all 4 target bundles contain 231/231 canonical RPC wire names, 218/12/1 ro
     assert gtk.files[1u64].path == "brulion_gtk4_host.h"
     assert gtk.files[2u64].path == "brulion_nocny2.css"
     assert gtk.files[3u64].path == "brulion_papier2.css"
-    assert gtk.files[0u64].content.contains("#define BRULION_RPC_COUNT 234u")
+    assert gtk.files[0u64].content.contains("#define BRULION_RPC_COUNT 237u")
     assert gtk.files[0u64].content.contains("typedef enum BrulionRpcRoute")
     assert gtk.files[0u64].content.contains("bool brulion_rpc_requires_rust_crypto(const char *method)")
     assert gtk.files[1u64].content.contains("#define BRULION_HOST_COMMAND_COUNT 280u")
-    assert gtk.files[1u64].content.contains("#define BRULION_TOTAL_METHOD_COUNT 514u")
+    assert gtk.files[1u64].content.contains("#define BRULION_TOTAL_METHOD_COUNT 517u")
     assert gtk.files[1u64].content.contains("#define BRULION_UI_ACTION_COUNT 45u")
     assert gtk.files[2u64].content.contains("@define-color brulion_bg #000000;")
     assert gtk.files[2u64].content.contains("@define-color brulion_accent #ff7a66;")
@@ -386,7 +386,7 @@ test "all 4 target bundles contain 231/231 canonical RPC wire names, 218/12/1 ro
     assert cs.files[0u64].content.contains("public static class BrulionRpcMethods")
     assert cs.files[0u64].content.contains("public static bool RequiresRustCrypto")
     assert cs.files[1u64].content.contains("public const int CanonicalCount = 280;")
-    assert cs.files[1u64].content.contains("public const int TotalMethodCount = 514;")
+    assert cs.files[1u64].content.contains("public const int TotalMethodCount = 517;")
     assert cs.files[1u64].content.contains("public static class BrulionUiActions")
     assert cs.files[2u64].content.contains("public const int TouchTargetMinPx = 44;")
     assert cs.files[2u64].content.contains("public const int TouchTargetComfortablePx = 48;")
@@ -412,9 +412,9 @@ test "identifier bijection across all 231 canonical methods and reserved-keyword
         assert seen_pascal.insert(p)
         assert seen_snake.insert(s)
     }
-    assert seen_camel.len() == 234u64
-    assert seen_pascal.len() == 234u64
-    assert seen_snake.len() == 234u64
+    assert seen_camel.len() == 237u64
+    assert seen_pascal.len() == 237u64
+    assert seen_snake.len() == 237u64
 
     // Reserved keywords across Swift, Kotlin, C11, and C# MUST be suffixed safely.
     let keywords: [str; 14] = [
