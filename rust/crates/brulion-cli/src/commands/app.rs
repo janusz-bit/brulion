@@ -440,7 +440,7 @@ fn ask_app(call: &mut Call<'_>, method: &str, params: &Object, timeout_ms: u64) 
     call_app(call, &mut client, method, params, timeout_ms)
 }
 
-fn app_result(
+pub(crate) fn app_result(
     call: &mut Call<'_>,
     method: &str,
     params: &Object,
@@ -1226,26 +1226,92 @@ pub(super) fn app_extensions(call: &mut Call<'_>) -> CommandResult {
 
 /// `app load`.
 pub(super) fn app_load(call: &mut Call<'_>) -> CommandResult {
+    let from_wasm = call.has("wasm");
     let from_file = call.has("file");
     let from_code = call.has("code") || call.ctx.globals.stdin_text;
-    if from_file == from_code {
+    let sources_count = u8::from(from_wasm) + u8::from(from_file) + u8::from(from_code);
+    if sources_count != 1 {
         return call.fail(
             EXIT_USAGE,
             "missing_argument",
             &tr!(
                 "brulion::cli",
-                "Give the extension's Luau with one of --file, --code or --stdin"
+                "Give the plugin with exactly one of --wasm, --file, --code or --stdin"
             ),
             Object::new(),
         );
     }
-    if from_file && call.ctx.serving {
+    if (from_file || from_wasm) && call.ctx.serving {
         return call.fail(
             EXIT_USAGE,
             "bad_arguments",
-            &tr!("brulion::cli", "Give the extension's Luau as code"),
+            &tr!(
+                "brulion::cli",
+                "File paths are not allowed when serving; pass inline code instead"
+            ),
             Object::new(),
         );
+    }
+    if from_wasm {
+        let path = trimmed(&call.str("wasm")).to_owned();
+        let expanded = call.ctx.expand_home(&path);
+        let abs = call.ctx.absolute_file_path(&expanded);
+        let Ok(meta) = std::fs::metadata(&abs) else {
+            let mut details = Object::new();
+            details.insert("wasm", path.as_str());
+            return call.fail(
+                EXIT_NOT_FOUND,
+                "file_not_found",
+                &tr!("brulion::cli", "Cannot read %1", path),
+                details,
+            );
+        };
+        if meta.len() > brulion_wasm_plugins::MAX_WASM_BYTES as u64 {
+            return call.fail(
+                EXIT_USAGE,
+                "too_large",
+                &tr!(
+                    "brulion::cli",
+                    "A WASM plugin is at most %1 bytes",
+                    brulion_wasm_plugins::MAX_WASM_BYTES.to_string()
+                ),
+                Object::new(),
+            );
+        }
+        let Ok(bytes) = std::fs::read(&abs) else {
+            let mut details = Object::new();
+            details.insert("wasm", path.as_str());
+            return call.fail(
+                EXIT_NOT_FOUND,
+                "file_not_found",
+                &tr!("brulion::cli", "Cannot read %1", path),
+                details,
+            );
+        };
+        if bytes.len() < 8 || &bytes[..4] != brulion_wasm_plugins::WASM_MAGIC {
+            return call.fail(
+                EXIT_USAGE,
+                "invalid_wasm",
+                &tr!(
+                    "brulion::cli",
+                    "File %1 is not a valid WebAssembly binary (missing \\0asm header)",
+                    path
+                ),
+                Object::new(),
+            );
+        }
+        let b64 = brulion_crypto::encode_base64(&bytes);
+        let mut params = Object::new();
+        params.insert("id", trimmed(&call.str("id")));
+        params.insert("wasmBase64", b64);
+        copy_given(call, &mut params, &["title", "permissions"]);
+        return luau_result(call, "load", &params, |err| {
+            tr!(
+                "brulion::cli",
+                "The live WASM plugin does not load: %1",
+                err
+            )
+        });
     }
     let source = if from_file {
         let path = trimmed(&call.str("file")).to_owned();

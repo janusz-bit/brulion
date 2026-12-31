@@ -614,9 +614,12 @@ pub struct LiveExtensionSnapshot {
     pub source: String,
     pub permissions: Vec<String>,
     pub who: String,
+    /// Optional base64-encoded WebAssembly binary payload (`app load --wasm`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wasm_base64: Option<String>,
 }
 
-/// Result of loading a live Luau extension via `app load`.
+/// Result of loading a live Luau or WASM extension via `app load`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveLoadResultDto {
@@ -641,6 +644,10 @@ pub struct LiveLoadResultDto {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abi_version: Option<i32>,
 }
 
 /// Combined outcome of loading a live Luau extension (result, previous live snapshot for revert,

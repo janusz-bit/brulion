@@ -213,18 +213,32 @@ pub(super) fn dispatch_extension_method<R: Runtime>(
                 )
                 .with_details(serde_json::json!({ "param": "id" })));
             }
-            let source = params
+            let source_opt = params
                 .get("source")
                 .or_else(|| params.get("code"))
                 .and_then(serde_json::Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-                .ok_or_else(|| {
-                    MethodFailure::new(
+                .filter(|s| !s.trim().is_empty());
+            let wasm_opt = params
+                .get("wasmBase64")
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.trim().is_empty());
+            let (source, wasm_base64) = match (source_opt, wasm_opt) {
+                (Some(_), Some(_)) => {
+                    return Err(MethodFailure::new(
                         control_error::BAD_PARAMS,
-                        "load requires non-empty `source`",
+                        "load accepts either `source`/`code` or `wasmBase64`, not both",
+                    ));
+                }
+                (None, None) => {
+                    return Err(MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "load requires non-empty `source` or `wasmBase64`",
                     )
-                    .with_details(serde_json::json!({ "param": "source" }))
-                })?;
+                    .with_details(serde_json::json!({ "param": "source" })));
+                }
+                (Some(s), None) => (s.to_owned(), None),
+                (None, Some(w)) => (String::new(), Some(w.to_owned())),
+            };
             let title = params
                 .get("title")
                 .and_then(serde_json::Value::as_str)
@@ -258,9 +272,10 @@ pub(super) fn dispatch_extension_method<R: Runtime>(
             let spec = LiveExtensionSnapshot {
                 id: id.to_owned(),
                 title,
-                source: source.to_owned(),
+                source,
                 permissions,
                 who: effective_who(client),
+                wasm_base64,
             };
             let outcome = vm
                 .load_live_blocking(&notebook, dark, spec)
@@ -493,6 +508,116 @@ pub(super) fn dispatch_extension_method<R: Runtime>(
             }
             Ok(out)
         }
+
+        "runtimeInspect" => {
+            let notebook = app
+                .try_state::<Mutex<AppBackend>>()
+                .and_then(|s| VmNotebook::of_backend(&s.lock().unwrap_or_else(|e| e.into_inner())));
+            let mut out = dispatch_backend_rpc(app, "runtime.inspect", serde_json::json!({}))
+                .map_err(MethodFailure::from)?;
+            if let (Some(vm), Some(notebook)) = (app.try_state::<ExtensionsVmRuntime>(), notebook)
+                && let Ok(live) = vm.inspect_runtime_blocking(&notebook)
+                && let Some(obj) = out.as_object_mut()
+            {
+                let mut by_id: std::collections::BTreeMap<String, serde_json::Value> =
+                    std::collections::BTreeMap::new();
+                if let Some(arr) = obj.get("plugins").and_then(serde_json::Value::as_array) {
+                    for p in arr {
+                        if let Some(id) = p.get("id").and_then(serde_json::Value::as_str) {
+                            by_id.insert(id.to_owned(), p.clone());
+                        }
+                    }
+                }
+                for p in live.plugins {
+                    if let Ok(val) = serde_json::to_value(&p) {
+                        by_id.insert(p.id, val);
+                    }
+                }
+                obj.insert("runtime".to_owned(), serde_json::json!(live.runtime));
+                obj.insert(
+                    "abiSupported".to_owned(),
+                    serde_json::json!(live.abi_supported),
+                );
+                obj.insert(
+                    "plugins".to_owned(),
+                    serde_json::Value::Array(by_id.into_values().collect()),
+                );
+            }
+            Ok(out)
+        }
+
+        "pluginDocsList" => {
+            let notebook = app
+                .try_state::<Mutex<AppBackend>>()
+                .and_then(|s| VmNotebook::of_backend(&s.lock().unwrap_or_else(|e| e.into_inner())));
+            let mut out = dispatch_backend_rpc(app, "plugin.docs.list", serde_json::json!({}))
+                .map_err(MethodFailure::from)?;
+            if let (Some(vm), Some(notebook)) = (app.try_state::<ExtensionsVmRuntime>(), notebook)
+                && let Ok(live) = vm.list_plugin_docs_blocking(&notebook)
+                && let Some(obj) = out.as_object_mut()
+            {
+                let mut by_id: std::collections::BTreeMap<String, serde_json::Value> =
+                    std::collections::BTreeMap::new();
+                if let Some(arr) = obj.get("plugins").and_then(serde_json::Value::as_array) {
+                    for p in arr {
+                        if let Some(id) = p.get("id").and_then(serde_json::Value::as_str) {
+                            by_id.insert(id.to_owned(), p.clone());
+                        }
+                    }
+                }
+                for p in live.plugins {
+                    if let Ok(val) = serde_json::to_value(&p) {
+                        by_id.insert(p.id, val);
+                    }
+                }
+                obj.insert(
+                    "plugins".to_owned(),
+                    serde_json::Value::Array(by_id.into_values().collect()),
+                );
+            }
+            Ok(out)
+        }
+
+        "pluginDocsRead" => {
+            let id = params
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "pluginDocsRead requires non-empty `id`",
+                    )
+                    .with_details(serde_json::json!({ "param": "id" }))
+                })?;
+            let topic = params
+                .get("topic")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let outline = params
+                .get("outline")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let section = params
+                .get("section")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let notebook = app
+                .try_state::<Mutex<AppBackend>>()
+                .and_then(|s| VmNotebook::of_backend(&s.lock().unwrap_or_else(|e| e.into_inner())));
+            if let (Some(vm), Some(notebook)) = (app.try_state::<ExtensionsVmRuntime>(), notebook)
+                && let Ok(doc) = vm.read_plugin_doc_blocking(&notebook, id, topic, outline, section)
+            {
+                return serde_json::to_value(&doc)
+                    .map_err(|e| MethodFailure::new(control_error::FAILED, e.to_string()));
+            }
+            dispatch_backend_rpc(app, "plugin.docs.read", params.clone())
+                .map_err(MethodFailure::from)
+        }
+
         other => Err(MethodFailure::new(
             control_error::UNKNOWN_METHOD,
             format!("Unknown IPC extension method `{other}`"),

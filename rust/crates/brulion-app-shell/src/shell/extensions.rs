@@ -1244,8 +1244,268 @@ impl AppShell {
                     ),
                 )
             }
+            "runtime.inspect" => {
+                let _p: crate::protocol::NoParams =
+                    parse_params::<rpc_method::RuntimeInspect>(method, params)?;
+                let res = self.runtime_inspect_impl();
+                reply::<rpc_method::RuntimeInspect>(method, res)
+            }
+            "plugin.docs.list" => {
+                let _p: crate::protocol::NoParams =
+                    parse_params::<rpc_method::PluginDocsList>(method, params)?;
+                let res = self.plugin_docs_list_impl();
+                reply::<rpc_method::PluginDocsList>(method, res)
+            }
+            "plugin.docs.read" => {
+                let p: crate::protocol::PluginDocsReadParams =
+                    parse_params::<rpc_method::PluginDocsRead>(method, params)?;
+                let res = self.plugin_docs_read_impl(&p)?;
+                reply::<rpc_method::PluginDocsRead>(method, res)
+            }
             _ => Err(RpcError::unknown_method(method)),
         }
+    }
+
+    fn runtime_inspect_impl(&mut self) -> crate::protocol::RuntimeInspectResult {
+        use std::collections::BTreeMap;
+
+        use crate::protocol::{PluginEffectDto, RuntimeInspectResult, RuntimePluginInspectDto};
+
+        let mut by_id: BTreeMap<String, RuntimePluginInspectDto> = BTreeMap::new();
+
+        // First populate from built-in and discovered enabled plugins (no untrusted execution).
+        let list = self.extensions_list_result();
+        for ext in list.extensions {
+            let mut effects = Vec::new();
+            for cmd in &ext.commands {
+                effects.push(PluginEffectDto {
+                    plugin_id: ext.id.clone(),
+                    generation: u64::from(ext.enabled),
+                    kind: "command".to_string(),
+                    key: cmd.id.clone(),
+                });
+            }
+            if let Some(views) = &ext.views {
+                for view in views {
+                    effects.push(PluginEffectDto {
+                        plugin_id: ext.id.clone(),
+                        generation: u64::from(ext.enabled),
+                        kind: "view".to_string(),
+                        key: view.id.clone(),
+                    });
+                }
+            }
+            for hook in &ext.reactions {
+                effects.push(PluginEffectDto {
+                    plugin_id: ext.id.clone(),
+                    generation: u64::from(ext.enabled),
+                    kind: "hook".to_string(),
+                    key: hook.clone(),
+                });
+            }
+            by_id.insert(
+                ext.id.clone(),
+                RuntimePluginInspectDto {
+                    id: ext.id,
+                    name: ext.name,
+                    version: String::new(),
+                    generation: u64::from(ext.enabled),
+                    abi_version: brulion_wasm_plugins::ABI_VERSION_V1,
+                    ephemeral: false,
+                    source_lang: if ext.built_in {
+                        "rust".to_string()
+                    } else {
+                        "wasm".to_string()
+                    },
+                    declared_caps: Vec::new(),
+                    permissions: Vec::new(),
+                    requires: Vec::new(),
+                    missing_requires: Vec::new(),
+                    status: if ext.enabled {
+                        "active".to_string()
+                    } else {
+                        "disabled".to_string()
+                    },
+                    error: None,
+                    effects,
+                    docs_topics: Vec::new(),
+                    toolset_ids: Vec::new(),
+                    seam_keys: Vec::new(),
+                    middleware: Vec::new(),
+                },
+            );
+        }
+
+        // Overlay live/ephemeral plugin kernel snapshots pushed by the desktop/Android VM.
+        if let Some(overlay) = self.ext_runtime.host_overlay() {
+            for live in &overlay.runtime_plugins {
+                by_id.insert(live.id.clone(), live.clone());
+            }
+        }
+
+        RuntimeInspectResult {
+            runtime: WasmEngine::version(),
+            abi_supported: vec![
+                brulion_wasm_plugins::ABI_VERSION_V1,
+                brulion_wasm_plugins::ABI_VERSION_V2,
+            ],
+            plugins: by_id.into_values().collect(),
+        }
+    }
+
+    fn plugin_docs_list_impl(&mut self) -> crate::protocol::PluginDocsListResult {
+        use std::collections::BTreeMap;
+
+        use crate::protocol::{PluginDocSummaryDto, PluginDocsListResult};
+
+        let mut by_id: BTreeMap<String, PluginDocSummaryDto> = BTreeMap::new();
+        let list = self.extensions_list_result();
+        for ext in list.extensions {
+            by_id.insert(
+                ext.id.clone(),
+                PluginDocSummaryDto {
+                    id: ext.id,
+                    name: ext.name,
+                    description: ext.description,
+                    has_readme: true,
+                    topics: Vec::new(),
+                },
+            );
+        }
+        if let Some(overlay) = self.ext_runtime.host_overlay() {
+            for live in &overlay.runtime_plugins {
+                by_id
+                    .entry(live.id.clone())
+                    .and_modify(|e| {
+                        if !live.docs_topics.is_empty() {
+                            e.topics = live.docs_topics.clone();
+                        }
+                    })
+                    .or_insert_with(|| PluginDocSummaryDto {
+                        id: live.id.clone(),
+                        name: live.name.clone(),
+                        description: String::new(),
+                        has_readme: true,
+                        topics: live.docs_topics.clone(),
+                    });
+            }
+        }
+        PluginDocsListResult {
+            plugins: by_id.into_values().collect(),
+        }
+    }
+
+    fn plugin_docs_read_impl(
+        &mut self,
+        params: &crate::protocol::PluginDocsReadParams,
+    ) -> Result<crate::protocol::PluginDocsReadResult, RpcError> {
+        use crate::protocol::{PluginDocHeadingDto, PluginDocsReadResult};
+
+        let id = params.id.trim();
+        if id.is_empty() {
+            return Err(RpcError::invalid_params(
+                "plugin.docs.read requires non-empty `id`",
+            ));
+        }
+        let topic = params
+            .topic
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("README");
+        if topic.contains("..") || topic.contains('/') || topic.contains('\\') {
+            return Err(RpcError::invalid_params(format!(
+                "invalid doc topic `{topic}`"
+            )));
+        }
+
+        let list = self.extensions_list_result();
+        let wanted = canonical_extension_id(id);
+        let summary = list
+            .extensions
+            .iter()
+            .find(|e| e.id == id || e.id == wanted)
+            .cloned();
+
+        let markdown = if let Some(ext) = summary {
+            if !topic.eq_ignore_ascii_case("README") {
+                return Err(RpcError::not_found(format!(
+                    "Plugin `{id}` has no doc topic `{topic}`"
+                )));
+            }
+            let mut doc = format!("# {}\n\n{}\n", ext.name, ext.description);
+            if !ext.commands.is_empty() {
+                doc.push_str("\n## Commands\n\n");
+                for c in &ext.commands {
+                    doc.push_str(&format!("- `{}` — {}\n", c.id, c.title));
+                }
+            }
+            if let Some(views) = &ext.views
+                && !views.is_empty()
+            {
+                doc.push_str("\n## Views\n\n");
+                for v in views {
+                    doc.push_str(&format!("- `{}` — {}\n", v.id, v.title));
+                }
+            }
+            (ext.id, ext.name, doc)
+        } else if let Some(live) = self
+            .ext_runtime
+            .host_overlay()
+            .and_then(|o| {
+                o.runtime_plugins
+                    .iter()
+                    .find(|p| p.id == id || p.id == wanted)
+            })
+            .cloned()
+        {
+            if !topic.eq_ignore_ascii_case("README") {
+                return Err(RpcError::not_found(format!(
+                    "Plugin `{id}` doc topic `{topic}` is not available via shell cache"
+                )));
+            }
+            let mut doc = format!("# {}\n\n", live.name);
+            if !live.effects.is_empty() {
+                doc.push_str("## Effects\n\n");
+                for eff in &live.effects {
+                    doc.push_str(&format!("- `{}`: `{}`\n", eff.kind, eff.key));
+                }
+            }
+            (live.id, live.name, doc)
+        } else {
+            return Err(RpcError::not_found(format!("Plugin not found: {id}")));
+        };
+
+        let outline_raw = brulion_wasm_plugins::extract_markdown_outline(&markdown.2);
+        let content = if params.outline {
+            String::new()
+        } else if let Some(sec) = params
+            .section
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            brulion_wasm_plugins::extract_markdown_section(&markdown.2, sec).ok_or_else(|| {
+                RpcError::not_found(format!("Section `{sec}` not found in `{id}:{topic}`"))
+            })?
+        } else {
+            markdown.2
+        };
+
+        Ok(PluginDocsReadResult {
+            id: markdown.0,
+            topic: topic.to_string(),
+            title: markdown.1,
+            content,
+            outline: outline_raw
+                .into_iter()
+                .map(|h| PluginDocHeadingDto {
+                    level: h.level,
+                    title: h.title,
+                    line: h.line,
+                })
+                .collect(),
+        })
     }
 }
 

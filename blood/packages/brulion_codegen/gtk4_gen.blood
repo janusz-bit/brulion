@@ -45,7 +45,7 @@ priv fn gen_gtk4_rpc_header(methods: [brulion_shell.RpcMethodSpec]) -> str {
     out.push_str("    BRULION_RPC_ROUTE_RUST_CRYPTO_FFI = 1\n")
     out.push_str("} BrulionRpcRoute;\n\n")
 
-    out.push_str("/* All 234 canonical JSON-RPC method wire names. */\n")
+    out.push_str("/* All 237 canonical JSON-RPC method wire names. */\n")
     for spec in methods {
         let ident = to_upper_snake_case(spec.name)
         let esc = escape_c_string(spec.name)

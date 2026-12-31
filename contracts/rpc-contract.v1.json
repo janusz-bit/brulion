@@ -6357,6 +6357,35 @@
       ],
       "type": "object"
     },
+    "PluginDocsReadParams": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "outline": {
+          "default": false,
+          "type": "boolean"
+        },
+        "section": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "topic": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
     "PropertiesManageParams": {
       "properties": {
         "action": {
@@ -8385,7 +8414,7 @@
       "type": "object"
     }
   },
-  "methodCount": 234,
+  "methodCount": 237,
   "methods": {
     "agents.delete": {
       "params": {
@@ -9619,6 +9648,22 @@
         "$ref": "#/$defs/PeriodicOpenResult"
       }
     },
+    "plugin.docs.list": {
+      "params": {
+        "$ref": "#/$defs/NoParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PluginDocsListResult"
+      }
+    },
+    "plugin.docs.read": {
+      "params": {
+        "$ref": "#/$defs/PluginDocsReadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PluginDocsReadResult"
+      }
+    },
     "projects.list": {
       "params": {
         "$ref": "#/$defs/NoParams"
@@ -9697,6 +9742,14 @@
       },
       "result": {
         "$ref": "#/$defs/ReplaceUndoResult"
+      }
+    },
+    "runtime.inspect": {
+      "params": {
+        "$ref": "#/$defs/NoParams"
+      },
+      "result": {
+        "$ref": "#/$defs/RuntimeInspectResult"
       }
     },
     "search.delete": {
@@ -14722,6 +14775,13 @@
           "description": "Told by the desktop and Android VM only: every extension it runs whose commands the shell\ncannot know (its Luau, and a WASM note in a built-in's place), by the id of\n`extensions.list`. Never sent to the window.",
           "items": {
             "type": "string"
+          },
+          "type": "array"
+        },
+        "runtimePlugins": {
+          "description": "Live WASM Plugin Kernel inspection entries pushed by the desktop/Android host VM.",
+          "items": {
+            "$ref": "#/$defs/RuntimePluginInspectDto"
           },
           "type": "array"
         },
@@ -19973,6 +20033,131 @@
       ],
       "type": "string"
     },
+    "PluginDocHeadingDto": {
+      "properties": {
+        "level": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "level",
+        "title",
+        "line"
+      ],
+      "type": "object"
+    },
+    "PluginDocSummaryDto": {
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "hasReadme": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "topics": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "hasReadme",
+        "topics"
+      ],
+      "type": "object"
+    },
+    "PluginDocsListResult": {
+      "properties": {
+        "plugins": {
+          "items": {
+            "$ref": "#/$defs/PluginDocSummaryDto"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "plugins"
+      ],
+      "type": "object"
+    },
+    "PluginDocsReadResult": {
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "outline": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PluginDocHeadingDto"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        },
+        "topic": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "topic",
+        "title",
+        "content",
+        "outline"
+      ],
+      "type": "object"
+    },
+    "PluginEffectDto": {
+      "properties": {
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "pluginId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pluginId",
+        "generation",
+        "kind",
+        "key"
+      ],
+      "type": "object"
+    },
     "ProjectsListResult": {
       "properties": {
         "projects": {
@@ -21428,6 +21613,151 @@
         "macro"
       ],
       "type": "string"
+    },
+    "RuntimeInspectResult": {
+      "properties": {
+        "abiSupported": {
+          "items": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "plugins": {
+          "items": {
+            "$ref": "#/$defs/RuntimePluginInspectDto"
+          },
+          "type": "array"
+        },
+        "runtime": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "runtime",
+        "abiSupported",
+        "plugins"
+      ],
+      "type": "object"
+    },
+    "RuntimePluginInspectDto": {
+      "properties": {
+        "abiVersion": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "declaredCaps": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "docsTopics": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "effects": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PluginEffectDto"
+          },
+          "type": "array"
+        },
+        "ephemeral": {
+          "default": false,
+          "type": "boolean"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "middleware": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "missingRequires": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "permissions": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "requires": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "seamKeys": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sourceLang": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "toolsetIds": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "generation",
+        "abiVersion",
+        "ephemeral",
+        "declaredCaps",
+        "permissions",
+        "requires",
+        "missingRequires",
+        "status",
+        "effects",
+        "docsTopics",
+        "toolsetIds",
+        "seamKeys",
+        "middleware"
+      ],
+      "type": "object"
     },
     "SavedSearchDto": {
       "properties": {

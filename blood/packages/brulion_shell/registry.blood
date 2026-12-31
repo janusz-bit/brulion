@@ -2,9 +2,9 @@ namespace brulion_shell
 
 /// Total number of canonical JSON-RPC methods in Brulion's typed contract
 /// (`rust/crates/brulion-app-shell/src/methods.rs`).
-pub const CANONICAL_RPC_METHOD_COUNT: u64 = 234u64
+pub const CANONICAL_RPC_METHOD_COUNT: u64 = 237u64
 
-/// Honest execution route for every method in Brulion's 234-method JSON-RPC contract.
+/// Honest execution route for every method in Brulion's 237-method JSON-RPC contract.
 ///
 /// - `NativeBlood`: genuinely implemented in pure Blood inside `AppShell` (`caps: []`, over `std.sys.Fs`).
 /// - `RustCryptoFfi`: E2EE & app-lock TCB methods that MUST delegate to audited Rust via
@@ -291,6 +291,9 @@ pub fn canonical_rpc_methods() -> Vec<RpcMethodSpec> {
         spec("widgets.applyInbox", "widgets", .NativeBlood)
         spec("reminders.snooze", "reminders", .NativeBlood)
         spec("reminders.dismissMissed", "reminders", .NativeBlood)
+        spec("runtime.inspect", "runtime", .Wave4Deferred)
+        spec("plugin.docs.list", "plugin", .Wave4Deferred)
+        spec("plugin.docs.read", "plugin", .Wave4Deferred)
     ]
 }
 

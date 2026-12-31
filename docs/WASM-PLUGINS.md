@@ -521,3 +521,15 @@ The desktop and the Android app make these calls; the browser edition makes none
 * **Decompression cap:** Embedded `wasm+gzip` / `wasm+deflate` blocks are bounded to **16 MiB** decompressed to prevent decompression bombs.
 * **Content-preserving writes:** Block and line writes require hashed `ItemRef` references (`file.md#L3@hash`) and reject stale writes (`stale:`) as well as non-note paths.
 * **Approval hash:** `sha256` covers the decoded `.wasm` bytes and sorted permissions so synced or modified binaries are detected reliably.
+
+---
+
+## ABI v2 (Plugin Kernel Stage 1)
+
+`brulion-wasm-plugins` negotiates `brulion_abi_version() -> 1` or `2` (rejecting any other value) and enforces a **64 KiB** cap on `brulion_manifest` (`MAX_MANIFEST_BYTES`):
+
+* **Extended manifest fields (`#[serde(default)]`):** `abiVersion`, `version`, `icon`, `requires`, `defaultEnabled`, `sourceLang`, `declaredCaps`, `contributions`, `decorators`, `replaceViews`, `inputRules`, `tagStyles`, `theme`, `middleware`, `toolsets`, `seams`, and `docs` (`readme` + `topics`).
+* **Capability & dependency validation:** `declaredCaps` are checked fail-closed against `granted_permissions` (`canonical_cap_permission`), and `requires` are checked for cycles (`validate_dependency_graph`) and missing dependencies (`missingRequires`).
+* **Atomic stage-and-swap & `brulion_dispose`:** Reloading a plugin instantiates and stages the new generation (`gen_id`) before committing; if compilation, validation, manifest checks, or `brulion_init` fails, the previous generation stays active untouched. When a new generation commits or a plugin unloads, the engine runs optional `brulion_dispose()` best-effort, stops tracked plugin timers (`timer.set`/`timer.clear`/`timer.list`), and atomically unwinds old effects.
+* **Host extensions:** Adds `timer.set`, `timer.clear`, `timer.list`, `app.decorate`, `app.decorators`, and `app.remove` for `"decorate"`.
+* **Live control & introspection:** Exposed via `app load --wasm <file>` (IPC `wasmBase64`), `runtime.inspect` / `runtimeInspect` / `brulion-cli wasm inspect [--app]`, and `plugin.docs.{list,read}` / `pluginDocsList` / `pluginDocsRead` / `brulion-cli wasm docs`.

@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define BRULION_RPC_COUNT 234u
+#define BRULION_RPC_COUNT 237u
 #define BRULION_RPC_NATIVE_BLOOD_COUNT 218u
 #define BRULION_RPC_RUST_CRYPTO_COUNT 12u
 
@@ -39,7 +39,7 @@ typedef enum BrulionRpcRoute {
     BRULION_RPC_ROUTE_RUST_CRYPTO_FFI = 1
 } BrulionRpcRoute;
 
-/* All 234 canonical JSON-RPC method wire names. */
+/* All 237 canonical JSON-RPC method wire names. */
 #define BRULION_RPC_APP_BOOTSTRAP "app.bootstrap"
 #define BRULION_RPC_THEME_GET_CSS_VARIABLES "theme.getCssVariables"
 #define BRULION_RPC_THEME_SET_APPEARANCE "theme.setAppearance"
@@ -274,6 +274,9 @@ typedef enum BrulionRpcRoute {
 #define BRULION_RPC_WIDGETS_APPLY_INBOX "widgets.applyInbox"
 #define BRULION_RPC_REMINDERS_SNOOZE "reminders.snooze"
 #define BRULION_RPC_REMINDERS_DISMISS_MISSED "reminders.dismissMissed"
+#define BRULION_RPC_RUNTIME_INSPECT "runtime.inspect"
+#define BRULION_RPC_PLUGIN_DOCS_LIST "plugin.docs.list"
+#define BRULION_RPC_PLUGIN_DOCS_READ "plugin.docs.read"
 
 #if defined(__GNUC__) || defined(__clang__)
 #define BRULION_UNUSED_FN __attribute__((unused))

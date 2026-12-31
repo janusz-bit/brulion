@@ -8,7 +8,8 @@ use std::thread;
 
 use brulion_app_shell::{
     ExtensionAppOverlayDto, ExtensionContributionDto, GymExercisesParams, GymExercisesResult,
-    UiLanguage, search_gym_exercises,
+    PluginDocsListResult, PluginDocsReadResult, RuntimeInspectResult, UiLanguage,
+    search_gym_exercises,
 };
 use brulion_extensions::appapi::Contribution;
 use brulion_extensions::builtin::builtin_extensions;
@@ -207,6 +208,22 @@ pub(super) enum WorkerCommand {
         enabled_map: EnabledMap,
         id: String,
         reply: mpsc::Sender<Result<ExtTimersEventDto, String>>,
+    },
+    InspectRuntime {
+        notebook: VmNotebook,
+        reply: mpsc::Sender<Result<RuntimeInspectResult, String>>,
+    },
+    ListPluginDocs {
+        notebook: VmNotebook,
+        reply: mpsc::Sender<Result<PluginDocsListResult, String>>,
+    },
+    ReadPluginDoc {
+        notebook: VmNotebook,
+        id: String,
+        topic: Option<String>,
+        outline: bool,
+        section: Option<String>,
+        reply: mpsc::Sender<Result<PluginDocsReadResult, String>>,
     },
 }
 
@@ -622,6 +639,30 @@ pub(super) fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>, shared: SharedVm
                 .map(|s| s.stop_timer_by_id(&id));
                 let _ = reply.send(res);
             }
+            WorkerCommand::InspectRuntime { notebook, reply } => {
+                let res = ensure_session(&mut session, &notebook, None, None, &shared)
+                    .map(|s| s.inspect_runtime_dto());
+                let _ = reply.send(res);
+            }
+            WorkerCommand::ListPluginDocs { notebook, reply } => {
+                let res = ensure_session(&mut session, &notebook, None, None, &shared)
+                    .map(|s| s.list_plugin_docs_dto());
+                let _ = reply.send(res);
+            }
+            WorkerCommand::ReadPluginDoc {
+                notebook,
+                id,
+                topic,
+                outline,
+                section,
+                reply,
+            } => {
+                let res =
+                    ensure_session(&mut session, &notebook, None, None, &shared).and_then(|s| {
+                        s.read_plugin_doc_dto(&id, topic.as_deref(), outline, section.as_deref())
+                    });
+                let _ = reply.send(res);
+            }
         }
         // (Each change is saved as it is made; this retries one that failed.)
         if let Some(open) = session.as_mut() {
@@ -709,6 +750,53 @@ impl ExtensionsVmRuntime {
         })?;
         rx.recv()
             .map_err(|_| "Luau VM worker disconnected".to_owned())
+    }
+
+    pub fn inspect_runtime_blocking(
+        &self,
+        notebook: &VmNotebook,
+    ) -> Result<RuntimeInspectResult, String> {
+        let (tx, rx) = mpsc::channel();
+        self.send(WorkerCommand::InspectRuntime {
+            notebook: notebook.clone(),
+            reply: tx,
+        })?;
+        rx.recv()
+            .map_err(|_| "Luau VM worker disconnected".to_owned())?
+    }
+
+    pub fn list_plugin_docs_blocking(
+        &self,
+        notebook: &VmNotebook,
+    ) -> Result<PluginDocsListResult, String> {
+        let (tx, rx) = mpsc::channel();
+        self.send(WorkerCommand::ListPluginDocs {
+            notebook: notebook.clone(),
+            reply: tx,
+        })?;
+        rx.recv()
+            .map_err(|_| "Luau VM worker disconnected".to_owned())?
+    }
+
+    pub fn read_plugin_doc_blocking(
+        &self,
+        notebook: &VmNotebook,
+        id: &str,
+        topic: Option<&str>,
+        outline: bool,
+        section: Option<&str>,
+    ) -> Result<PluginDocsReadResult, String> {
+        let (tx, rx) = mpsc::channel();
+        self.send(WorkerCommand::ReadPluginDoc {
+            notebook: notebook.clone(),
+            id: id.to_owned(),
+            topic: topic.map(str::to_owned),
+            outline,
+            section: section.map(str::to_owned),
+            reply: tx,
+        })?;
+        rx.recv()
+            .map_err(|_| "Luau VM worker disconnected".to_owned())?
     }
 
     pub(crate) fn set_ai_model(&self, model: VariantMap) {

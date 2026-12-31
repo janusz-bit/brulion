@@ -363,6 +363,18 @@ pub fn stop_timer() -> ApiResult<()> {
     Ok(())
 }
 
+pub fn timer_set(seconds: i64, label: &str, message: &str) -> ApiResult<()> {
+    timer(seconds, label, message)
+}
+
+pub fn timer_clear() -> ApiResult<()> {
+    stop_timer()
+}
+
+pub fn timer_list() -> ApiResult<Value> {
+    call_host("timer.list", &json!({}))
+}
+
 pub fn notify(text: &str, title: Option<&str>, page: Option<&str>) -> ApiResult<(bool, String)> {
     let v = call_host(
         "notify",
@@ -519,6 +531,33 @@ pub mod app {
         Ok(call_host("app.remove", &json!({ "slot": slot, "id": id }))?
             .as_bool()
             .unwrap_or(false))
+    }
+
+    pub fn decorate(
+        id: &str,
+        slot: &str,
+        view: &str,
+        cardinality: &str,
+        priority: i32,
+    ) -> ApiResult<()> {
+        call_host(
+            "app.decorate",
+            &json!({
+                "id": id,
+                "slot": slot,
+                "view": view,
+                "cardinality": cardinality,
+                "priority": priority,
+            }),
+        )?;
+        Ok(())
+    }
+
+    pub fn decorators(slot: Option<&str>) -> ApiResult<Value> {
+        match slot {
+            Some(s) => call_host("app.decorators", &json!({ "slot": s })),
+            None => call_host("app.decorators", &json!({})),
+        }
     }
 
     #[cfg(test)]

@@ -27,7 +27,10 @@ use brulion_extensions::{
 use brulion_qt::IsoZone;
 use serde_json::{Value as JsonValue, json};
 
-use crate::abi::{json_to_variant, json_to_variant_map, variant_map_to_json, variant_to_json};
+use crate::abi::{
+    AppTimerRecord, PluginEffect, PluginEffectKind, json_to_variant, json_to_variant_map,
+    variant_map_to_json, variant_to_json,
+};
 
 /// Outcome of a single `host_call` from a WASM plugin.
 #[derive(Debug)]
@@ -40,14 +43,39 @@ pub(crate) enum HostOutcome {
     Suspend { kind: String, question: Variant },
 }
 
-/// App-level registrations made by WASM plugins (`brulion.app.*`).
+/// Declarative slot decorator registered by a plugin (`app.decorate` or ABI v2 manifest).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppDecorator {
+    pub extension: String,
+    pub id: String,
+    pub slot: String,
+    pub cardinality: String,
+    pub priority: i32,
+    pub view: String,
+}
+
+/// Snapshot of one plugin's registrations inside [`AppState`] for atomic staging/rollback.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PluginAppSnapshot {
+    pub themes: Vec<ThemeInfo>,
+    pub contributions: Vec<Contribution>,
+    pub decorators: Vec<AppDecorator>,
+    pub input_rules: Vec<InputRule>,
+    pub tag_styles: Vec<TagStyle>,
+    pub view_replacements: Vec<ViewReplacement>,
+    pub timers: Vec<AppTimerRecord>,
+}
+
+/// App-level registrations made by WASM plugins (`brulion.app.*` & active timers).
 #[derive(Debug, Default)]
 pub(crate) struct AppState {
     pub themes: Vec<ThemeInfo>,
     pub contributions: Vec<Contribution>,
+    pub decorators: Vec<AppDecorator>,
     pub input_rules: Vec<InputRule>,
     pub tag_styles: Vec<TagStyle>,
     pub view_replacements: Vec<ViewReplacement>,
+    pub timers: Vec<AppTimerRecord>,
     pub revision: i64,
 }
 
@@ -55,33 +83,191 @@ impl AppState {
     pub fn has_state(&self) -> bool {
         !self.themes.is_empty()
             || !self.contributions.is_empty()
+            || !self.decorators.is_empty()
             || !self.input_rules.is_empty()
             || !self.tag_styles.is_empty()
             || !self.view_replacements.is_empty()
+            || !self.timers.is_empty()
     }
 
-    pub fn drop_plugin(&mut self, plugin_id: &str) -> bool {
-        let before = self.themes.len()
-            + self.contributions.len()
-            + self.input_rules.len()
-            + self.tag_styles.len()
-            + self.view_replacements.len();
-        self.themes.retain(|t| t.extension != plugin_id);
-        self.contributions.retain(|c| c.extension != plugin_id);
-        self.input_rules.retain(|r| r.extension != plugin_id);
-        self.tag_styles.retain(|s| s.extension != plugin_id);
-        self.view_replacements.retain(|r| r.extension != plugin_id);
-        let after = self.themes.len()
-            + self.contributions.len()
-            + self.input_rules.len()
-            + self.tag_styles.len()
-            + self.view_replacements.len();
-        if after != before {
+    pub fn snapshot_plugin(&self, plugin_id: &str) -> PluginAppSnapshot {
+        PluginAppSnapshot {
+            themes: self
+                .themes
+                .iter()
+                .filter(|t| t.extension == plugin_id)
+                .cloned()
+                .collect(),
+            contributions: self
+                .contributions
+                .iter()
+                .filter(|c| c.extension == plugin_id)
+                .cloned()
+                .collect(),
+            decorators: self
+                .decorators
+                .iter()
+                .filter(|d| d.extension == plugin_id)
+                .cloned()
+                .collect(),
+            input_rules: self
+                .input_rules
+                .iter()
+                .filter(|r| r.extension == plugin_id)
+                .cloned()
+                .collect(),
+            tag_styles: self
+                .tag_styles
+                .iter()
+                .filter(|s| s.extension == plugin_id)
+                .cloned()
+                .collect(),
+            view_replacements: self
+                .view_replacements
+                .iter()
+                .filter(|r| r.extension == plugin_id)
+                .cloned()
+                .collect(),
+            timers: self
+                .timers
+                .iter()
+                .filter(|t| t.extension == plugin_id)
+                .cloned()
+                .collect(),
+        }
+    }
+
+    pub fn replace_plugin_from(&mut self, plugin_id: &str, snap: PluginAppSnapshot) -> bool {
+        let had = self.drop_plugin_inner(plugin_id);
+        let added = !snap.themes.is_empty()
+            || !snap.contributions.is_empty()
+            || !snap.decorators.is_empty()
+            || !snap.input_rules.is_empty()
+            || !snap.tag_styles.is_empty()
+            || !snap.view_replacements.is_empty()
+            || !snap.timers.is_empty();
+        self.themes.extend(snap.themes);
+        self.contributions.extend(snap.contributions);
+        self.decorators.extend(snap.decorators);
+        self.input_rules.extend(snap.input_rules);
+        self.tag_styles.extend(snap.tag_styles);
+        self.view_replacements.extend(snap.view_replacements);
+        self.timers.extend(snap.timers);
+        if had || added {
             self.revision += 1;
             true
         } else {
             false
         }
+    }
+
+    fn drop_plugin_inner(&mut self, plugin_id: &str) -> bool {
+        let before = self.themes.len()
+            + self.contributions.len()
+            + self.decorators.len()
+            + self.input_rules.len()
+            + self.tag_styles.len()
+            + self.view_replacements.len()
+            + self.timers.len();
+        self.themes.retain(|t| t.extension != plugin_id);
+        self.contributions.retain(|c| c.extension != plugin_id);
+        self.decorators.retain(|d| d.extension != plugin_id);
+        self.input_rules.retain(|r| r.extension != plugin_id);
+        self.tag_styles.retain(|s| s.extension != plugin_id);
+        self.view_replacements.retain(|r| r.extension != plugin_id);
+        self.timers.retain(|t| t.extension != plugin_id);
+        let after = self.themes.len()
+            + self.contributions.len()
+            + self.decorators.len()
+            + self.input_rules.len()
+            + self.tag_styles.len()
+            + self.view_replacements.len()
+            + self.timers.len();
+        after != before
+    }
+
+    pub fn drop_plugin(&mut self, plugin_id: &str) -> bool {
+        if self.drop_plugin_inner(plugin_id) {
+            self.revision += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn effects_for(&self, plugin_id: &str, generation: u64) -> Vec<PluginEffect> {
+        let mut out = Vec::new();
+        for t in &self.themes {
+            if t.extension == plugin_id {
+                out.push(PluginEffect {
+                    plugin_id: plugin_id.to_string(),
+                    generation,
+                    kind: PluginEffectKind::Theme,
+                    key: "theme".to_string(),
+                });
+            }
+        }
+        for c in &self.contributions {
+            if c.extension == plugin_id {
+                out.push(PluginEffect {
+                    plugin_id: plugin_id.to_string(),
+                    generation,
+                    kind: PluginEffectKind::Contribution,
+                    key: format!("{}:{}", c.slot, c.id),
+                });
+            }
+        }
+        for d in &self.decorators {
+            if d.extension == plugin_id {
+                out.push(PluginEffect {
+                    plugin_id: plugin_id.to_string(),
+                    generation,
+                    kind: PluginEffectKind::Decorator,
+                    key: format!("{}:{}", d.slot, d.id),
+                });
+            }
+        }
+        for r in &self.view_replacements {
+            if r.extension == plugin_id {
+                out.push(PluginEffect {
+                    plugin_id: plugin_id.to_string(),
+                    generation,
+                    kind: PluginEffectKind::ReplaceView,
+                    key: r.builtin.clone(),
+                });
+            }
+        }
+        for r in &self.input_rules {
+            if r.extension == plugin_id {
+                out.push(PluginEffect {
+                    plugin_id: plugin_id.to_string(),
+                    generation,
+                    kind: PluginEffectKind::InputRule,
+                    key: r.match_text.clone(),
+                });
+            }
+        }
+        for s in &self.tag_styles {
+            if s.extension == plugin_id {
+                out.push(PluginEffect {
+                    plugin_id: plugin_id.to_string(),
+                    generation,
+                    kind: PluginEffectKind::TagStyle,
+                    key: s.tag.clone(),
+                });
+            }
+        }
+        for t in &self.timers {
+            if t.extension == plugin_id {
+                out.push(PluginEffect {
+                    plugin_id: plugin_id.to_string(),
+                    generation,
+                    kind: PluginEffectKind::Timer,
+                    key: t.label.clone(),
+                });
+            }
+        }
+        out
     }
 
     pub fn contributions_in(&self, slot: &str) -> Vec<Contribution> {
@@ -95,6 +281,22 @@ impl AppState {
             a.order
                 .partial_cmp(&b.order)
                 .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        out
+    }
+
+    pub fn decorators_in(&self, slot: &str) -> Vec<AppDecorator> {
+        let mut out: Vec<AppDecorator> = self
+            .decorators
+            .iter()
+            .filter(|d| slot.is_empty() || d.slot == slot)
+            .cloned()
+            .collect();
+        out.sort_by(|a, b| {
+            b.priority
+                .cmp(&a.priority)
+                .then_with(|| a.extension.cmp(&b.extension))
+                .then_with(|| a.id.cmp(&b.id))
         });
         out
     }
@@ -906,7 +1108,7 @@ pub(crate) fn dispatch_host_call(
             ctx.host.borrow_mut().status(ctx.plugin_id, &clean);
             HostOutcome::Ok(JsonValue::Null)
         }
-        "timer" => {
+        "timer" | "timer.set" => {
             if ctx.no_writes {
                 return HostOutcome::Err("brulion.timer: cannot run in a macro or variable".into());
             }
@@ -929,20 +1131,50 @@ pub(crate) fn dispatch_host_call(
             );
             let spec = TimerSpec {
                 seconds,
-                label,
-                message,
+                label: label.clone(),
+                message: message.clone(),
             };
             ctx.host.borrow_mut().start_timer(ctx.plugin_id, &spec);
+            ctx.app.timers.retain(|t| t.extension != ctx.plugin_id);
+            ctx.app.timers.push(AppTimerRecord {
+                extension: ctx.plugin_id.to_string(),
+                seconds,
+                label,
+                message,
+            });
+            ctx.app.revision += 1;
             HostOutcome::Ok(JsonValue::Null)
         }
-        "stopTimer" => {
+        "stopTimer" | "timer.clear" => {
             if ctx.no_writes {
                 return HostOutcome::Err(
                     "brulion.stopTimer: cannot run in a macro or variable".into(),
                 );
             }
             ctx.host.borrow_mut().stop_timer(ctx.plugin_id);
+            let before = ctx.app.timers.len();
+            ctx.app.timers.retain(|t| t.extension != ctx.plugin_id);
+            if ctx.app.timers.len() != before {
+                ctx.app.revision += 1;
+            }
             HostOutcome::Ok(JsonValue::Null)
+        }
+        "timer.list" => {
+            let items: Vec<JsonValue> = ctx
+                .app
+                .timers
+                .iter()
+                .filter(|t| t.extension == ctx.plugin_id)
+                .map(|t| {
+                    json!({
+                        "extension": t.extension,
+                        "seconds": t.seconds,
+                        "label": t.label,
+                        "message": t.message,
+                    })
+                })
+                .collect();
+            HostOutcome::Ok(JsonValue::Array(items))
         }
         "notify" => {
             if ctx.no_writes {
@@ -1307,6 +1539,13 @@ fn dispatch_app_call(ctx: &mut DispatchCtx<'_>, op: &str, args: &JsonValue) -> H
                     });
                     ctx.app.view_replacements.len() != before
                 }
+                "decorate" => {
+                    let before = ctx.app.decorators.len();
+                    ctx.app.decorators.retain(|d| {
+                        !(d.extension == ctx.plugin_id && (id.is_empty() || d.id == id))
+                    });
+                    ctx.app.decorators.len() != before
+                }
                 _ if is_contribution_slot(slot) => {
                     let before = ctx.app.contributions.len();
                     ctx.app.contributions.retain(|c| {
@@ -1318,7 +1557,7 @@ fn dispatch_app_call(ctx: &mut DispatchCtx<'_>, op: &str, args: &JsonValue) -> H
                 }
                 _ => {
                     return HostOutcome::Err(format!(
-                        "brulion.app.remove: unknown slot \"{slot}\" ({}, or inputRule, tagStyle, replaceView)",
+                        "brulion.app.remove: unknown slot \"{slot}\" ({}, or inputRule, tagStyle, replaceView, decorate)",
                         contribution_slots().join(", ")
                     ));
                 }
@@ -1527,6 +1766,100 @@ fn dispatch_app_call(ctx: &mut DispatchCtx<'_>, op: &str, args: &JsonValue) -> H
                 .view_replacements
                 .iter()
                 .map(|r| variant_map_to_json(&view_replacement_table(r)))
+                .collect();
+            HostOutcome::Ok(JsonValue::Array(items))
+        }
+        "decorate" => {
+            if let Err(e) = ctx.require_app("decorate", false) {
+                return HostOutcome::Err(e);
+            }
+            let id = match req_str(args, "id", "app.decorate") {
+                Ok(s) if !s.trim().is_empty() => s.trim().to_string(),
+                _ => return HostOutcome::Err("brulion.app.decorate: missing `id`".into()),
+            };
+            let slot = match req_str(args, "slot", "app.decorate") {
+                Ok(s) if !s.trim().is_empty() => s.trim().to_string(),
+                _ => return HostOutcome::Err("brulion.app.decorate: missing `slot`".into()),
+            };
+            let view = match req_str(args, "view", "app.decorate") {
+                Ok(s) if !s.trim().is_empty() => s.trim().to_string(),
+                _ => return HostOutcome::Err("brulion.app.decorate: missing `view`".into()),
+            };
+            if !ctx.loading && !ctx.known_views.iter().any(|v| v == &view) {
+                return HostOutcome::Err(format!(
+                    "brulion.app.decorate: the plugin has no view \"{view}\""
+                ));
+            }
+            let cardinality = opt_str(args, "cardinality").unwrap_or("wrap").trim();
+            if !matches!(cardinality, "wrap" | "single" | "list" | "keyed" | "chain") {
+                return HostOutcome::Err(format!(
+                    "brulion.app.decorate: unknown cardinality \"{cardinality}\""
+                ));
+            }
+            let priority = args
+                .get("priority")
+                .and_then(JsonValue::as_i64)
+                .unwrap_or(0)
+                .clamp(-10_000, 10_000) as i32;
+            const MAX_DECORATORS_PER_EXT: usize = 32;
+            const MAX_DECORATORS_TOTAL: usize = 128;
+            let dec = AppDecorator {
+                extension: ctx.plugin_id.to_string(),
+                id,
+                slot,
+                cardinality: cardinality.to_string(),
+                priority,
+                view,
+            };
+            let existing = ctx
+                .app
+                .decorators
+                .iter()
+                .position(|d| d.extension == dec.extension && d.id == dec.id);
+            if let Some(idx) = existing {
+                if ctx.app.decorators[idx] == dec {
+                    return HostOutcome::Ok(JsonValue::Null);
+                }
+                ctx.app.decorators[idx] = dec;
+            } else {
+                let per_ext = ctx
+                    .app
+                    .decorators
+                    .iter()
+                    .filter(|d| d.extension == dec.extension)
+                    .count();
+                if per_ext >= MAX_DECORATORS_PER_EXT {
+                    return HostOutcome::Err(format!(
+                        "brulion.app.decorate: at most {MAX_DECORATORS_PER_EXT} decorators per plugin"
+                    ));
+                }
+                if ctx.app.decorators.len() >= MAX_DECORATORS_TOTAL {
+                    return HostOutcome::Err(format!(
+                        "brulion.app.decorate: at most {MAX_DECORATORS_TOTAL} decorators total"
+                    ));
+                }
+                ctx.app.decorators.push(dec);
+            }
+            ctx.app.revision += 1;
+            ctx.host.borrow_mut().app_changed(ctx.plugin_id);
+            HostOutcome::Ok(JsonValue::Null)
+        }
+        "decorators" => {
+            let slot = opt_str(args, "slot").unwrap_or("");
+            let items: Vec<JsonValue> = ctx
+                .app
+                .decorators_in(slot)
+                .into_iter()
+                .map(|d| {
+                    json!({
+                        "extension": d.extension,
+                        "id": d.id,
+                        "slot": d.slot,
+                        "cardinality": d.cardinality,
+                        "priority": d.priority,
+                        "view": d.view,
+                    })
+                })
                 .collect();
             HostOutcome::Ok(JsonValue::Array(items))
         }

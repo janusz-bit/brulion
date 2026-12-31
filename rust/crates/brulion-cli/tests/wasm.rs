@@ -150,3 +150,61 @@ fn wasm_pack_list_check_and_run_end_to_end() {
     assert_eq!(code, 0, "wasm check Linked failed: {check_linked:?}");
     assert_eq!(check_linked.value("result").get("ok"), &Value::Bool(true));
 }
+
+#[test]
+fn wasm_inspect_docs_and_app_load_wasm_validation() {
+    let vault = TempVault::new();
+
+    // 1. wasm inspect returns runtime metadata and ABI [1, 2].
+    let (code, inspect_out) = run_cli(&vault, &["wasm", "inspect"]);
+    assert_eq!(code, 0, "wasm inspect failed: {inspect_out:?}");
+    let res = inspect_out.value("result");
+    assert!(res.get("runtime").to_qstring().contains("wasmi"));
+    let plugins_json = format!("{:?}", res.get("plugins"));
+    assert!(plugins_json.contains("nawyki"));
+
+    // 2. wasm docs lists plugins and reads outline + section for built-in plugin.
+    let (code, list_out) = run_cli(&vault, &["wasm", "docs"]);
+    assert_eq!(code, 0, "wasm docs list failed: {list_out:?}");
+    assert!(format!("{:?}", list_out.value("result").get("plugins")).contains("nawyki"));
+
+    let (code, outline_out) = run_cli(&vault, &["wasm", "docs", "nawyki", "--outline"]);
+    assert_eq!(code, 0, "wasm docs outline failed: {outline_out:?}");
+    assert_eq!(outline_out.value("result").get("id").to_qstring(), "nawyki");
+
+    let (code, traversal_out) = run_cli(&vault, &["wasm", "docs", "nawyki", "--topic", "../x"]);
+    assert_ne!(code, 0, "path traversal topic must fail: {traversal_out:?}");
+
+    // 3. app load --wasm validates mutual exclusivity, missing file, and WASM magic header.
+    let bad_wasm = vault.dir.join("not-wasm.bin");
+    std::fs::write(&bad_wasm, b"not a wasm module at all").unwrap();
+    let (code, bad_out) = run_cli(
+        &vault,
+        &[
+            "app",
+            "load",
+            "test-bad",
+            "--wasm",
+            &bad_wasm.to_string_lossy(),
+        ],
+    );
+    assert_ne!(code, 0, "invalid WASM header must fail: {bad_out:?}");
+    assert_eq!(
+        bad_out.value("error").get("code").to_qstring(),
+        "invalid_wasm"
+    );
+
+    let (code, both_out) = run_cli(
+        &vault,
+        &[
+            "app",
+            "load",
+            "test-both",
+            "--wasm",
+            &fixture_wasm_path(),
+            "--code",
+            "return 1",
+        ],
+    );
+    assert_ne!(code, 0, "both --wasm and --code must fail: {both_out:?}");
+}

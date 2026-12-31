@@ -52,6 +52,9 @@ pub trait Plugin: Default + 'static {
 
     /// Handles a command, view render, view action, hook, macro, or template variable call.
     fn call(&mut self, req: CallRequest) -> Result<Value, String>;
+
+    /// Optional ABI v2 cooperative cleanup hook invoked before generation swap or unload.
+    fn dispose(&mut self) {}
 }
 
 /// An object with `fields` moved into it. (`json!` copies a [`Value`] it is given, with all that is
@@ -148,6 +151,68 @@ macro_rules! export_plugin {
                 // SAFETY: Host passes a buffer allocated via `brulion_alloc`.
                 let slice = unsafe { $crate::ffi::read_guest_slice(req_ptr, req_len) };
                 with_plugin(|p| $crate::dispatch_call(p, slice))
+            }
+        }
+    };
+}
+
+/// Exports Brulion WASM ABI v2 entry points (`brulion_abi_version() -> 2` and `brulion_dispose`).
+#[macro_export]
+macro_rules! export_plugin_v2 {
+    ($plugin_ty:ident) => {
+        #[allow(unsafe_code)]
+        mod __brulion_wasm_exports_v2 {
+            use ::std::cell::RefCell;
+
+            type PluginTy = super::$plugin_ty;
+
+            thread_local! {
+                static INSTANCE: RefCell<Option<PluginTy>> = const { RefCell::new(None) };
+            }
+
+            fn with_plugin<R>(f: impl FnOnce(&mut PluginTy) -> R) -> R {
+                INSTANCE.with(|cell| {
+                    let mut borrow = cell.borrow_mut();
+                    let plugin = borrow.get_or_insert_with(<PluginTy as Default>::default);
+                    f(plugin)
+                })
+            }
+
+            #[unsafe(no_mangle)]
+            pub extern "C" fn brulion_abi_version() -> i32 {
+                $crate::ffi::ABI_VERSION_V2
+            }
+
+            #[unsafe(no_mangle)]
+            pub extern "C" fn brulion_alloc(len: i32) -> i32 {
+                $crate::ffi::alloc_guest(len)
+            }
+
+            #[unsafe(no_mangle)]
+            pub extern "C" fn brulion_dealloc(ptr: i32, len: i32) {
+                $crate::ffi::dealloc_guest(ptr, len)
+            }
+
+            #[unsafe(no_mangle)]
+            pub extern "C" fn brulion_manifest() -> i64 {
+                with_plugin(|p| $crate::dispatch_manifest(p))
+            }
+
+            #[unsafe(no_mangle)]
+            pub extern "C" fn brulion_call(req_ptr: i32, req_len: i32) -> i64 {
+                // SAFETY: Host passes a buffer allocated via `brulion_alloc`.
+                let slice = unsafe { $crate::ffi::read_guest_slice(req_ptr, req_len) };
+                with_plugin(|p| $crate::dispatch_call(p, slice))
+            }
+
+            #[unsafe(no_mangle)]
+            pub extern "C" fn brulion_dispose() -> i32 {
+                INSTANCE.with(|cell| {
+                    if let Some(mut plugin) = cell.borrow_mut().take() {
+                        $crate::Plugin::dispose(&mut plugin);
+                    }
+                });
+                0
             }
         }
     };

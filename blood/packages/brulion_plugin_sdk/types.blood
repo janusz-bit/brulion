@@ -7,6 +7,8 @@ namespace brulion_plugin_sdk
 
 /// Supported WASM plugin ABI version returned by `brulion_abi_version()`.
 pub const ABI_VERSION: i32 = 1i32
+/// Supported WASM plugin ABI v2 version constant (Plugin Kernel).
+pub const ABI_VERSION_V2: i32 = 2i32
 
 /// Canonical WebAssembly host import module name.
 pub const HOST_MODULE: str = "brulion"
@@ -17,13 +19,17 @@ pub const HOST_CALL_FN: str = "host_call"
 /// Canonical host import function: `host_read_result(dst_ptr, dst_len) -> i32`.
 pub const HOST_READ_RESULT_FN: str = "host_read_result"
 
-/// Required guest export names under ABI v1.
+/// Required guest export names under ABI v1/v2.
 pub const EXPORT_MEMORY: str = "memory"
 pub const EXPORT_ALLOC: str = "brulion_alloc"
 pub const EXPORT_DEALLOC: str = "brulion_dealloc"
 pub const EXPORT_ABI_VERSION: str = "brulion_abi_version"
 pub const EXPORT_MANIFEST: str = "brulion_manifest"
 pub const EXPORT_CALL: str = "brulion_call"
+/// Optional ABI v2 cooperative cleanup hook: `brulion_dispose() -> i32`.
+pub const EXPORT_DISPOSE: str = "brulion_dispose"
+/// Maximum manifest JSON bytes permitted under ABI v2 (64 KiB).
+pub const MAX_MANIFEST_BYTES: u64 = 65_536u64
 
 /// Status code packed into the high 32 bits of `host_call` return value on success.
 pub const HOST_STATUS_OK: u32 = 0u32

@@ -307,4 +307,7 @@ rpc_methods! {
     "widgets.applyInbox" => WidgetsApplyInbox(WidgetsApplyInboxParams) -> WidgetsApplyInboxResult;
     "reminders.snooze" => RemindersSnooze(RemindersSnoozeParams) -> RemindersSnoozeResult;
     "reminders.dismissMissed" => RemindersDismissMissed(RemindersDismissMissedParams) -> RemindersDismissMissedResult;
+    "runtime.inspect" => RuntimeInspect(NoParams) -> RuntimeInspectResult;
+    "plugin.docs.list" => PluginDocsList(NoParams) -> PluginDocsListResult;
+    "plugin.docs.read" => PluginDocsRead(PluginDocsReadParams) -> PluginDocsReadResult;
 }

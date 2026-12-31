@@ -44,7 +44,10 @@ type AgentsExtensionsMethod =
   | 'writing.presets'
   | 'writing.diff'
   | 'writing.request'
-  | 'writing.finish';
+  | 'writing.finish'
+  | 'runtime.inspect'
+  | 'plugin.docs.list'
+  | 'plugin.docs.read';
 
 export function createAgentsExtensionsHandlers(ctx: MockContext): Pick<MockHandlerMap, AgentsExtensionsMethod> {
   return {
@@ -424,6 +427,7 @@ export function createAgentsExtensionsHandlers(ctx: MockContext): Pick<MockHandl
         inputRules: [],
         tagStyles: [],
         viewReplacements: [],
+        runtimePlugins: [],
       },
     };
     },
@@ -1252,6 +1256,70 @@ export function createAgentsExtensionsHandlers(ctx: MockContext): Pick<MockHandl
       replacement: p.action === 'continue' && result ? `${text} ${result}` : result || text,
       diff: result ? [{ kind: 'added', text: result }] : [],
     };
+    },
+
+    'runtime.inspect': () => ({
+      runtime: 'wasmi 2.0 (ABI v1/v2)',
+      abiSupported: [1, 2],
+      plugins: ctx.extensions.map((ext) => {
+        const cid = mockSettingsCid(ext.id);
+        return {
+          id: cid,
+          name: ext.name,
+          version: '',
+          generation: ext.enabled ? 1 : 0,
+          abiVersion: 1,
+          ephemeral: false,
+          sourceLang: ext.builtIn ? 'rust' : 'wasm',
+          declaredCaps: [],
+          permissions: [],
+          requires: [],
+          missingRequires: [],
+          status: ext.enabled ? 'active' : 'disabled',
+          effects: ext.commands.map((c) => ({
+            pluginId: cid,
+            generation: ext.enabled ? 1 : 0,
+            kind: 'command',
+            key: c.id,
+          })),
+          docsTopics: [],
+          toolsetIds: [],
+          seamKeys: [],
+          middleware: [],
+        };
+      }),
+    }),
+
+    'plugin.docs.list': () => ({
+      plugins: ctx.extensions.map((ext) => ({
+        id: mockSettingsCid(ext.id),
+        name: ext.name,
+        description: ext.description,
+        hasReadme: true,
+        topics: [],
+      })),
+    }),
+
+    'plugin.docs.read': (params) => {
+      const p = params as RpcParams<'plugin.docs.read'>;
+      const id = (p.id ?? '').trim();
+      if (!id) throw new Error('plugin.docs.read requires non-empty id');
+      const topic = (p.topic ?? 'README').trim() || 'README';
+      if (topic.includes('..') || topic.includes('/') || topic.includes('\\')) {
+        throw new Error(`invalid doc topic ${topic}`);
+      }
+      const cid = mockSettingsCid(id);
+      const ext = ctx.extensions.find((item) => item.id === id || mockSettingsCid(item.id) === cid);
+      if (!ext) throw new Error(`Plugin not found: ${id}`);
+      const markdown = `# ${ext.name}\n\n${ext.description}\n`;
+      const outline = [{ level: 1, title: ext.name, line: 1 }];
+      return {
+        id: cid,
+        topic,
+        title: ext.name,
+        content: p.outline ? '' : markdown,
+        outline,
+      };
     },
   };
 }

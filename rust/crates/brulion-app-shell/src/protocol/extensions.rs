@@ -159,6 +159,9 @@ pub struct ExtensionAppOverlayDto {
     /// `extensions.list`. Never sent to the window.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub running: Vec<String>,
+    /// Live WASM Plugin Kernel inspection entries pushed by the desktop/Android host VM.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runtime_plugins: Vec<RuntimePluginInspectDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -718,4 +721,115 @@ pub struct ExtensionSandboxEvalConsoleResult {
     pub mutated_paths: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+// ---- Plugin Kernel Stage 1: runtime.inspect & plugin.docs.* ------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PluginEffectDto {
+    pub plugin_id: String,
+    pub generation: u64,
+    pub kind: String,
+    pub key: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimePluginInspectDto {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub version: String,
+    pub generation: u64,
+    pub abi_version: i32,
+    #[serde(default)]
+    pub ephemeral: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source_lang: String,
+    #[serde(default)]
+    pub declared_caps: Vec<String>,
+    #[serde(default)]
+    pub permissions: Vec<String>,
+    #[serde(default)]
+    pub requires: Vec<String>,
+    #[serde(default)]
+    pub missing_requires: Vec<String>,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub effects: Vec<PluginEffectDto>,
+    #[serde(default)]
+    pub docs_topics: Vec<String>,
+    #[serde(default)]
+    pub toolset_ids: Vec<String>,
+    #[serde(default)]
+    pub seam_keys: Vec<String>,
+    #[serde(default)]
+    pub middleware: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeInspectResult {
+    pub runtime: String,
+    pub abi_supported: Vec<i32>,
+    pub plugins: Vec<RuntimePluginInspectDto>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PluginDocSummaryDto {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub has_readme: bool,
+    #[serde(default)]
+    pub topics: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PluginDocsListResult {
+    pub plugins: Vec<PluginDocSummaryDto>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PluginDocsReadParams {
+    pub id: String,
+    #[serde(default)]
+    pub topic: Option<String>,
+    #[serde(default)]
+    pub outline: bool,
+    #[serde(default)]
+    pub section: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PluginDocHeadingDto {
+    pub level: u8,
+    pub title: String,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PluginDocsReadResult {
+    pub id: String,
+    pub topic: String,
+    pub title: String,
+    pub content: String,
+    #[serde(default)]
+    pub outline: Vec<PluginDocHeadingDto>,
 }

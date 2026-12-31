@@ -640,3 +640,359 @@ pub(crate) fn wasm_toggle(call: &mut Call<'_>) -> CommandResult {
     let is_builtin = page.is_none();
     crate::commands::config::apply_extension_toggle(call, &plugin.id, enable, is_builtin)
 }
+
+/// `brulion-cli wasm inspect [--app]` — inspects the WASM Plugin Kernel runtime, active
+/// generations, ABI versions, declared capabilities, dependencies, and reversible effect graph.
+pub(crate) fn wasm_inspect(call: &mut Call<'_>) -> CommandResult {
+    if call.flag("app") {
+        return crate::commands::app::app_result(call, "runtimeInspect", &Object::new(), 20_000);
+    }
+    let mut options = extension_host_options(call);
+    options.dry_run = true;
+    let nb = match call.nb() {
+        Some(nb) => nb,
+        None => return call.failed(),
+    };
+    let (enabled_cfg, disabled_cfg) = crate::commands::config::read_extension_toggles(nb.vault());
+    let vault_root = nb.vault().root_path().to_owned();
+
+    let snap = match nb.with_shared_parts(|vault, index| {
+        let host: Rc<RefCell<dyn Host>> = Rc::new(RefCell::new(NotebookHost::new(
+            vault,
+            Rc::clone(&index),
+            options,
+        )));
+        let engine = WasmEngine::new();
+        engine.start(host, WasmLimits::default())?;
+
+        for b in builtin_wasm_plugins() {
+            if !disabled_cfg.contains(&b.plugin.id) {
+                let mut plugin = b.plugin;
+                plugin.name = b.title_en.to_owned();
+                let _ = engine.load(&plugin);
+            }
+        }
+
+        let candidates: Vec<(String, String, Vec<String>, Vec<u8>)> = {
+            let idx = index.borrow();
+            let mut out = Vec::new();
+            for shared in idx.paths().iter() {
+                let path = shared.as_ref();
+                let Some(note) = idx.note(path) else {
+                    continue;
+                };
+                let content_arc = idx.content(path);
+                let content = content_arc.as_deref().unwrap_or("");
+                if !is_wasm_plugin_page(path, note, content) {
+                    continue;
+                }
+                let page = read_wasm_plugin_page(path, note, content);
+                let enabled = !disabled_cfg.contains(&page.id) && enabled_cfg.contains(&page.id);
+                if enabled {
+                    let maybe_bytes = match &page.payload {
+                        WasmPayloadSource::Embedded { bytes, .. } => Some(bytes.clone()),
+                        WasmPayloadSource::CompanionFile(rel) => {
+                            let abs = format!("{}/{}", vault_root.trim_end_matches('/'), rel);
+                            std::fs::read(&abs).ok()
+                        }
+                        WasmPayloadSource::Missing => None,
+                    };
+                    if let Some(bytes) = maybe_bytes {
+                        out.push((page.id, page.title, page.permissions, bytes));
+                    }
+                }
+            }
+            out
+        };
+        for (id, title, permissions, bytes) in candidates {
+            let plugin = WasmPlugin::new(id, bytes)
+                .named(title)
+                .permissions(permissions);
+            let _ = engine.load(&plugin);
+        }
+
+        Ok::<_, String>(engine.inspect_runtime())
+    }) {
+        Ok(s) => s,
+        Err(err) => return call.fail(EXIT_INTERNAL, "wasm_start_failed", &err, Object::new()),
+    };
+
+    let effect_kind_str = |k: brulion_wasm_plugins::PluginEffectKind| -> &'static str {
+        use brulion_wasm_plugins::PluginEffectKind;
+        match k {
+            PluginEffectKind::Command => "command",
+            PluginEffectKind::View => "view",
+            PluginEffectKind::Contribution => "contribution",
+            PluginEffectKind::Decorator => "decorator",
+            PluginEffectKind::ReplaceView => "replaceView",
+            PluginEffectKind::InputRule => "inputRule",
+            PluginEffectKind::TagStyle => "tagStyle",
+            PluginEffectKind::Theme => "theme",
+            PluginEffectKind::Hook => "hook",
+            PluginEffectKind::Middleware => "middleware",
+            PluginEffectKind::Macro => "macro",
+            PluginEffectKind::Variable => "variable",
+            PluginEffectKind::Toolset => "toolset",
+            PluginEffectKind::Seam => "seam",
+            PluginEffectKind::Timer => "timer",
+        }
+    };
+    let str_list = |items: &[String]| -> Value {
+        items
+            .iter()
+            .map(|s| Value::from(s.as_str()))
+            .collect::<Vec<_>>()
+            .into()
+    };
+    let mut parsed = Object::new();
+    parsed.insert("runtime", snap.runtime.as_str());
+    parsed.insert(
+        "abiSupported",
+        snap.abi_supported
+            .iter()
+            .map(|v| Value::from(i64::from(*v)))
+            .collect::<Vec<_>>(),
+    );
+    let plugins_arr: Vec<Value> = snap
+        .plugins
+        .iter()
+        .map(|p| {
+            let mut po = Object::new();
+            po.insert("id", p.id.as_str());
+            po.insert("name", p.name.as_str());
+            po.insert("version", p.version.as_str());
+            po.insert("generation", p.generation as i64);
+            po.insert("abiVersion", i64::from(p.abi_version));
+            po.insert("ephemeral", p.ephemeral);
+            po.insert("sourceLang", p.source_lang.as_str());
+            po.insert("declaredCaps", str_list(&p.declared_caps));
+            po.insert("permissions", str_list(&p.permissions));
+            po.insert("requires", str_list(&p.requires));
+            po.insert("missingRequires", str_list(&p.missing_requires));
+            po.insert("status", p.status.as_str());
+            if let Some(err) = &p.error {
+                po.insert("error", err.as_str());
+            }
+            let effs: Vec<Value> = p
+                .effects
+                .iter()
+                .map(|e| {
+                    let mut eo = Object::new();
+                    eo.insert("pluginId", e.plugin_id.as_str());
+                    eo.insert("generation", e.generation as i64);
+                    eo.insert("kind", effect_kind_str(e.kind));
+                    eo.insert("key", e.key.as_str());
+                    Value::Object(eo)
+                })
+                .collect();
+            po.insert("effects", effs);
+            po.insert("docsTopics", str_list(&p.docs_topics));
+            po.insert("toolsetIds", str_list(&p.toolset_ids));
+            po.insert("seamKeys", str_list(&p.seam_keys));
+            po.insert("middleware", str_list(&p.middleware));
+            Value::Object(po)
+        })
+        .collect();
+    parsed.insert("plugins", plugins_arr);
+    let mut lines = vec![format!(
+        "Runtime: {} (ABI {:?}, {} active plugins)",
+        snap.runtime,
+        snap.abi_supported,
+        snap.plugins.len()
+    )];
+    for p in &snap.plugins {
+        lines.push(format!(
+            "  {} (gen {}, ABI v{}, {}, {} effects{})",
+            p.id,
+            p.generation,
+            p.abi_version,
+            p.status,
+            p.effects.len(),
+            if p.missing_requires.is_empty() {
+                String::new()
+            } else {
+                format!(", missing: {}", p.missing_requires.join(","))
+            }
+        ));
+    }
+    call.ok(parsed, &lines.join("\n"))
+}
+
+/// `brulion-cli wasm docs [--plugin <id>] [--topic <name>] [--outline] [--section <heading>] [--app]`
+/// — lists or reads embedded Markdown plugin documentation (`README` and `docs/<topic>.md`).
+pub(crate) fn wasm_docs(call: &mut Call<'_>) -> CommandResult {
+    let plugin_id = trimmed(&call.str("plugin")).to_owned();
+    let topic = trimmed(&call.str("topic")).to_owned();
+    let section = trimmed(&call.str("section")).to_owned();
+    let outline = call.flag("outline");
+
+    if call.flag("app") {
+        if plugin_id.is_empty() {
+            return crate::commands::app::app_result(
+                call,
+                "pluginDocsList",
+                &Object::new(),
+                20_000,
+            );
+        }
+        let mut params = Object::new();
+        params.insert("id", plugin_id);
+        if !topic.is_empty() {
+            params.insert("topic", topic);
+        }
+        if outline {
+            params.insert("outline", true);
+        }
+        if !section.is_empty() {
+            params.insert("section", section);
+        }
+        return crate::commands::app::app_result(call, "pluginDocsRead", &params, 20_000);
+    }
+
+    let mut options = extension_host_options(call);
+    options.dry_run = true;
+    let nb = match call.nb() {
+        Some(nb) => nb,
+        None => return call.failed(),
+    };
+    let vault_root = nb.vault().root_path().to_owned();
+    let topic_opt = (!topic.is_empty()).then_some(topic.as_str());
+    let section_opt = (!section.is_empty()).then_some(section.as_str());
+
+    let loaded = nb.with_shared_parts(|vault, index| {
+        let host: Rc<RefCell<dyn Host>> = Rc::new(RefCell::new(NotebookHost::new(
+            vault,
+            Rc::clone(&index),
+            options,
+        )));
+        let engine = WasmEngine::new();
+        engine.start(host, WasmLimits::default())?;
+        for b in builtin_wasm_plugins() {
+            let mut plugin = b.plugin;
+            plugin.name = b.title_en.to_owned();
+            let _ = engine.load(&plugin);
+        }
+        let candidates: Vec<(String, String, Vec<u8>)> = {
+            let idx = index.borrow();
+            let mut out = Vec::new();
+            for shared in idx.paths().iter() {
+                let path = shared.as_ref();
+                let Some(note) = idx.note(path) else {
+                    continue;
+                };
+                let content_arc = idx.content(path);
+                let content = content_arc.as_deref().unwrap_or("");
+                if !is_wasm_plugin_page(path, note, content) {
+                    continue;
+                }
+                let page = read_wasm_plugin_page(path, note, content);
+                let maybe_bytes = match &page.payload {
+                    WasmPayloadSource::Embedded { bytes, .. } => Some(bytes.clone()),
+                    WasmPayloadSource::CompanionFile(rel) => {
+                        let abs = format!("{}/{}", vault_root.trim_end_matches('/'), rel);
+                        std::fs::read(&abs).ok()
+                    }
+                    WasmPayloadSource::Missing => None,
+                };
+                if let Some(bytes) = maybe_bytes {
+                    out.push((page.id, page.title, bytes));
+                }
+            }
+            out
+        };
+        for (id, title, bytes) in candidates {
+            // Reading docs must grant zero permissions to vault plugins.
+            let plugin = WasmPlugin::new(id, bytes)
+                .named(title)
+                .permissions(Vec::<String>::new());
+            let _ = engine.load(&plugin);
+        }
+        if plugin_id.is_empty() {
+            Ok::<_, String>((Some(engine.list_docs()), None))
+        } else {
+            Ok((
+                None,
+                Some(engine.read_doc(&plugin_id, topic_opt, outline, section_opt)),
+            ))
+        }
+    });
+
+    let (maybe_list, maybe_doc) = match loaded {
+        Ok(pair) => pair,
+        Err(err) => return call.fail(EXIT_INTERNAL, "wasm_start_failed", &err, Object::new()),
+    };
+
+    if let Some(list) = maybe_list {
+        let mut parsed = Object::new();
+        let plugins_arr: Vec<Value> = list
+            .iter()
+            .map(|d| {
+                let mut o = Object::new();
+                o.insert("id", d.id.as_str());
+                o.insert("name", d.name.as_str());
+                o.insert("description", d.description.as_str());
+                o.insert("hasReadme", d.has_readme);
+                o.insert(
+                    "topics",
+                    d.topics
+                        .iter()
+                        .map(|t| Value::from(t.as_str()))
+                        .collect::<Vec<_>>(),
+                );
+                Value::Object(o)
+            })
+            .collect();
+        parsed.insert("plugins", plugins_arr);
+        let lines: Vec<String> = list
+            .iter()
+            .map(|d| {
+                if d.topics.is_empty() {
+                    format!("{} — {}", d.id, d.name)
+                } else {
+                    format!("{} — {} [topics: {}]", d.id, d.name, d.topics.join(", "))
+                }
+            })
+            .collect();
+        return call.ok(parsed, &lines.join("\n"));
+    }
+
+    match maybe_doc.unwrap_or_else(|| Err("doc_not_found".to_owned())) {
+        Ok(doc) => {
+            let mut parsed = Object::new();
+            parsed.insert("id", doc.id.as_str());
+            parsed.insert("topic", doc.topic.as_str());
+            parsed.insert("title", doc.title.as_str());
+            parsed.insert("content", doc.content.as_str());
+            let outline_arr: Vec<Value> = doc
+                .outline
+                .iter()
+                .map(|h| {
+                    let mut ho = Object::new();
+                    ho.insert("level", i64::from(h.level));
+                    ho.insert("title", h.title.as_str());
+                    ho.insert("line", h.line as i64);
+                    Value::Object(ho)
+                })
+                .collect();
+            parsed.insert("outline", outline_arr);
+            let text = if outline {
+                doc.outline
+                    .iter()
+                    .map(|h| {
+                        format!(
+                            "{} {} (line {})",
+                            "#".repeat(h.level as usize),
+                            h.title,
+                            h.line
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                doc.content
+            };
+            call.ok(parsed, &text)
+        }
+        Err(err) => call.fail(EXIT_NOT_FOUND, "doc_not_found", &err, Object::new()),
+    }
+}

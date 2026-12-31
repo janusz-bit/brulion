@@ -829,6 +829,7 @@ fn live_code_is_listed_offered_and_taken_out_by_its_row() {
         ),
         permissions: vec!["write".to_owned()],
         who: "Claude".to_owned(),
+        wasm_base64: None,
     };
     assert!(
         session
@@ -898,6 +899,7 @@ fn live_code_loaded_again_over_a_page_takes_its_new_permissions_and_ends_its_cal
         source: source.to_owned(),
         permissions: permissions.iter().map(|p| (*p).to_owned()).collect(),
         who: "Claude".to_owned(),
+        wasm_base64: None,
     };
     let asks = "brulion.command('pytaj', function() return brulion.ai('Cześć') end)";
     let entries = |session: &VmSession| -> Vec<String> {

@@ -81,6 +81,8 @@ const ABOUT_THE_NOTEBOOK: &[(&str, &[&str])] = &[
     ("media", &["modelsStatus", "modelAction"]),
     ("widgets", &["snapshot", "applyInbox"]),
     ("reminders", &["snooze", "dismissMissed"]),
+    ("runtime", &["inspect"]),
+    ("plugin", &["docs.list", "docs.read"]),
 ];
 
 #[test]

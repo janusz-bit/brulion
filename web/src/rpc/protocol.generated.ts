@@ -1982,6 +1982,8 @@ export interface ExtensionAppOverlayDto {
    * `extensions.list`. Never sent to the window.
    */
   running?: string[];
+  /** Live WASM Plugin Kernel inspection entries pushed by the desktop/Android host VM. */
+  runtimePlugins?: RuntimePluginInspectDto[];
   tagStyles: ExtensionTagStyleDto[];
   themeVarOwners?: Record<string, string>;
   themeVars: Record<string, string>;
@@ -4040,6 +4042,46 @@ export interface PeriodicOpenResult {
 
 export type PlatformKind = 'linux' | 'macos' | 'windows' | 'android' | 'ios' | 'web';
 
+export interface PluginDocHeadingDto {
+  level: number;
+  line: number;
+  title: string;
+}
+
+export interface PluginDocSummaryDto {
+  description: string;
+  hasReadme: boolean;
+  id: string;
+  name: string;
+  topics: string[];
+}
+
+export interface PluginDocsListResult {
+  plugins: PluginDocSummaryDto[];
+}
+
+export interface PluginDocsReadParams {
+  id: string;
+  outline?: boolean;
+  section?: string;
+  topic?: string;
+}
+
+export interface PluginDocsReadResult {
+  content: string;
+  id: string;
+  outline: PluginDocHeadingDto[];
+  title: string;
+  topic: string;
+}
+
+export interface PluginEffectDto {
+  generation: number;
+  key: string;
+  kind: string;
+  pluginId: string;
+}
+
 export interface ProjectsListResult {
   projects: CodeProjectSummary[];
 }
@@ -4468,6 +4510,33 @@ export interface RichYouTubeEmbedBlock {
 }
 
 export type RichYouTubeEmbedSourceKind = 'html' | 'markdownImage' | 'macro';
+
+export interface RuntimeInspectResult {
+  abiSupported: number[];
+  plugins: RuntimePluginInspectDto[];
+  runtime: string;
+}
+
+export interface RuntimePluginInspectDto {
+  abiVersion: number;
+  declaredCaps: string[];
+  docsTopics: string[];
+  effects: PluginEffectDto[];
+  ephemeral: boolean;
+  error?: string;
+  generation: number;
+  id: string;
+  middleware: string[];
+  missingRequires: string[];
+  name: string;
+  permissions: string[];
+  requires: string[];
+  seamKeys: string[];
+  sourceLang?: string;
+  status: string;
+  toolsetIds: string[];
+  version?: string;
+}
 
 export interface SavedSearchDto {
   createdAt: string;
@@ -5860,6 +5929,8 @@ export interface RpcMethods {
   'pages.listMeta': { params: PagesListMetaParams; result: PagesListMetaResult };
   'periodic.list': { params: PeriodicListParams; result: PeriodicListResult };
   'periodic.open': { params: PeriodicOpenParams; result: PeriodicOpenResult };
+  'plugin.docs.list': { params: NoParams; result: PluginDocsListResult };
+  'plugin.docs.read': { params: PluginDocsReadParams; result: PluginDocsReadResult };
   'projects.list': { params: NoParams; result: ProjectsListResult };
   'properties.list': { params: NoParams; result: PropertiesListResult };
   'properties.manage': { params: PropertiesManageParams; result: PropertiesManageResult };
@@ -5870,6 +5941,7 @@ export interface RpcMethods {
   'replace.apply': { params: ReplaceApplyParams; result: ReplaceApplyResult };
   'replace.preview': { params: ReplacePreviewParams; result: ReplacePreviewResult };
   'replace.undo': { params: ReplaceUndoParams; result: ReplaceUndoResult };
+  'runtime.inspect': { params: NoParams; result: RuntimeInspectResult };
   'search.delete': { params: SearchDeleteParams; result: SearchSavedListResult };
   'search.query': { params: SearchQueryParams; result: SearchQueryResult };
   'search.save': { params: SearchSaveParams; result: SearchSavedListResult };
@@ -6098,6 +6170,8 @@ export const RPC_METHOD_NAMES = [
   'pages.listMeta',
   'periodic.list',
   'periodic.open',
+  'plugin.docs.list',
+  'plugin.docs.read',
   'projects.list',
   'properties.list',
   'properties.manage',
@@ -6108,6 +6182,7 @@ export const RPC_METHOD_NAMES = [
   'replace.apply',
   'replace.preview',
   'replace.undo',
+  'runtime.inspect',
   'search.delete',
   'search.query',
   'search.save',
