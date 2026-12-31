@@ -62,6 +62,7 @@ Read before changing code:
   compiled built-in plugins (`plugins/{nawyki,silownia,fiszki,asystent}`), guest Rust SDK
   (`plugins/brulion-plugin-sdk`), special-folder Markdown plugin notes (`Plugins/`, `Wtyczki/`,
   `Erweiterungen/`), ABI v1, and `brulion-cli wasm` commands.
+* `docs/PLUGIN-KERNEL.md` — RFC for pure-WASM Plugin Kernel (ABI v2), typed UI slots, Blood/Rust hot-compile, and Luau removal.
 * `docs/NOTEBOOK-SETTINGS.md` — the notebook's settings in a note and the interface layout as text.
 * `docs/RELEASE_TAURI.md` — unified Tauri v2 desktop, Android, browser WASM, and `brulion-cli`
   release packaging, cross-manifest version syncing (`scripts/sync-versions.py`: 6 manifests,
