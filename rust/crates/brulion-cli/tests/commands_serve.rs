@@ -116,7 +116,7 @@ fn http_get_loopback(port: u16, path: &str, auth_header: Option<&str>) -> String
 #[test]
 fn all_registered_commands_have_real_handlers() {
     let all = commands();
-    assert_eq!(all.len(), 203);
+    assert_eq!(all.len(), 204);
     for cmd in all {
         assert!(
             find_handler(cmd.def.id).is_some(),
