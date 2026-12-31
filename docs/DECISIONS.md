@@ -7,6 +7,11 @@ project, add a line here in the same commit.
 
 ## Dropped
 
+* **2026-12-31 — Luau (`mlua` / `luau0-src`) extension runtime.** Reopening and superseding the
+  2025-11-11 Luau decision: Brulion standardizes on a single pure-Rust `wasmi` WebAssembly Plugin
+  Kernel (ABI v2) with **Blood** (`v0.0.28+`) and **Rust** as first-class source languages. Luau is
+  removed completely in Stage 2 after WASM ABI v2 reaches 100% parity and desktop E2E tests migrate
+  in Stage 1 (`docs/PLUGIN-KERNEL.md`, `TODO.md`).
 * **2026-12-07 — Legacy C++, Qt 6, QML, CMake, Emscripten, and `brulion-bridge` stack.** Fully
   removed in Phase 10 (PRs #167, #168) following the `v0.39.0`–`v0.39.1` Tauri v2/WASM/pure-Rust
   release cutover. See the ADR below.
@@ -45,6 +50,16 @@ project, add a line here in the same commit.
 
 ## Chosen
 
+* **2026-12-31 — Pi Roam + DSH-inspired Plugin Kernel over pure-Rust `wasmi` (ABI v2), declarative
+  typed UI slots (`<BuiltIn />`), Blood/Rust hot-compile, and single-user offline-first +
+  Tailscale/ACP.** Settled owner choices: **1A** (strictly declarative `ExtNodeDto` + 5 typed slot
+  cardinalities `single`/`list`/`keyed`/`chain`/`wrap` with `builtinSlot` decoration under CSP; no
+  untrusted JS/React in WebView), **2A — remove Luau** (`mlua` / `luau0-src` retired after Stage 1
+  WASM ABI v2 parity; **Blood** `v0.0.28+` and **Rust** compile to `wasmi` with local hot-compile
+  `plugin apply` and optional desktop Blood Scratch/REPL using an external `blood` toolchain, never
+  bundling a ~40 MB compiler), and **3A** (single-user offline-first + Tailscale/ACP, keeping
+  device-local SHA-256 approval, Restricted Mode, App Lock, `.mdenc` isolation, and
+  `#![forbid(unsafe_code)]`). See `docs/PLUGIN-KERNEL.md` and `TODO.md`.
 * **2026-12-31 — Stay on Tauri v2 + React 19 (`web/`) as the shipped desktop and Android shell
   for now.** `src-tauri/` + `web/` remains the active, shipped desktop and Android shell; do
   not propose or schedule `src-tauri/` retirement or native-shell cutover work unless the owner
