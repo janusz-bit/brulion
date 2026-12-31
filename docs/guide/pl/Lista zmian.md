@@ -7,6 +7,13 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.59.0 — 31 grudnia 2026
+
+**Pliki na komputerze, bogate osadzenia, wtyczki WASM i płynność**
+- **Pliki na komputerze, nawigacja i bogate osadzenia** — Dodano przełącznik Pliki na pasku bocznym, rozbudowane drzewo stron z operacjami na folderach (zmiana nazwy/przenoszenie/usuwanie), klikalną ścieżkę katalogów, zakładkę Pliki w panelu Agentów, opcję pokazywania wszystkich typów plików, przeciąganie i upuszczanie, bezpieczne otwieranie/pokazywanie plików w granicach notatnika, bezpieczny przy blokadzie szybki dostęp z zasobnika, zawsze widoczny lewy pasek nawigacji w trybie Agentów/Kodu, licznik słów przeniesiony do stopki dokumentu (bez skoku paska narzędzi), osadzenia Fali B (Vimeo, Spotify, SoundCloud, Loom, Bluesky, Reddit, CodePen, Figma), opcjonalne automatyczne ładowanie osadzeń X/YouTube oraz opcjonalne karty podglądu linków OpenGraph z ochroną SSRF.
+- **Płynność interfejsu, wbudowane wtyczki WASM i rozszerzenia** — Dodano wirtualizację list konspektu i dziennika, zniesiono limit 60 FPS WebKitGTK na Linuksie, dodano buforowanie sprawdzania pisowni dla widocznego obszaru, zbiorcze sprawdzanie (`spell.checkBatch`) i łączenie odświeżeń edytora; przeniesiono obsługę Nawyków (`nawyki.wasm`), Siłowni (`silownia.wasm`), Fiszek (`fiszki.wasm`, z `flashcards.undo`) oraz wbudowanego Asystenta AI (`asystent.wasm`) do wtyczek WebAssembly i wycofano stare osadzone moduły `.luau`; podłączono wszystkie 11 slotów interfejsu rozszerzeń, makra, bloki widoków, panele Inspektora i zmienne szablonów.
+- **Niezawodność, bezpieczeństwo i wzmocnienie wieloplatformowe** — Dodano ochronę niezapisanych zmian przy zamykaniu z Docka, wylogowaniu i wyłączaniu na macOS, poprawiono wyścigi Discard przy zamykaniu, split-pane oraz blokadzie zaszyfrowanych notatek, zaktualizowano `zbus`/`zvariant` pod najnowsze zgłoszenia RUSTSEC, podniesiono łańcuch narzędzi Blood do `v0.0.28` z interaktywnym parytetem Fal 1–3 we wszystkich czterech natywnych powłokach (Tauri v2 pozostaje domyślną powłoką desktopową i Android), wprowadzono typowane IPC Tauri (`invokeTyped`) oraz zmodularyzowano `appStore.ts` i `shell.rs`.
+
 ## 0.58.0 — 28 grudnia 2026
 
 **Wydanie natywnych interfejsów platform (Linux, macOS, Windows i Android)**
