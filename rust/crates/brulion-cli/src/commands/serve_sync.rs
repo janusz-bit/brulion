@@ -480,7 +480,7 @@ fn resolve_location(current: &str, location: &str) -> Option<String> {
 
 /// The system's root certificates (`SSL_CERT_FILE`/`SSL_CERT_DIR` honoured), webpki-roots' when
 /// the system has none. Loaded once.
-fn root_certs() -> RootCerts {
+pub(crate) fn root_certs() -> RootCerts {
     static ROOTS: OnceLock<RootCerts> = OnceLock::new();
     ROOTS
         .get_or_init(|| {

@@ -1097,3 +1097,52 @@ fn manifest_for_packages() {
     assert_eq!(m.get("type").to_qstring(), "stdio");
     assert!(!m.get("allowed_extensions").is_undefined());
 }
+
+#[test]
+fn clip_archive_refuses_loopback_private_and_read_only() {
+    let mut sandbox = Sandbox::new("clip_archive_guards");
+    let dir = sandbox.vault(&[]);
+    for blocked in [
+        "http://127.0.0.1:8080/secret",
+        "http://localhost/admin",
+        "http://192.168.1.1/status",
+        "https://user:pass@example.org/post",
+        "file:///etc/passwd",
+    ] {
+        let r = sandbox.run_with(&dir, &["clip", "archive", blocked, "--preview"], &[]);
+        assert_ne!(
+            r.code,
+            0,
+            "expected refusal for {blocked}: {}",
+            r.describe()
+        );
+        assert_eq!(r.error_code(), "invalid_url", "{}", r.describe());
+    }
+
+    let ro = sandbox.run_with(
+        &dir,
+        &["--read-only", "clip", "archive", "https://example.org/post"],
+        &[],
+    );
+    assert_ne!(ro.code, 0, "expected read-only refusal: {}", ro.describe());
+    assert_eq!(ro.error_code(), "read_only", "{}", ro.describe());
+}
+
+#[test]
+fn clip_archive_is_exposed_as_mcp_tool() {
+    let default_policy = brulion_cli::mcp::McpPolicy::default();
+    let found = brulion_cli::mcp::find_tool("brulion_clip_archive", &default_policy);
+    assert!(
+        found.is_some(),
+        "expected brulion_clip_archive in MCP tools"
+    );
+
+    let read_only_policy = brulion_cli::mcp::McpPolicy {
+        read_only: true,
+        ..default_policy
+    };
+    assert!(
+        brulion_cli::mcp::find_tool("brulion_clip_archive", &read_only_policy).is_none(),
+        "write tool brulion_clip_archive must not be offered under read_only"
+    );
+}

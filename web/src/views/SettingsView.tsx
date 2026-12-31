@@ -2697,7 +2697,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         id: 'editor-media',
         section: 'editor',
         title: t('editorSetMediaTitle'),
-        description: `${t('editorSetPictureFrames')} · ${t('editorSetWebPicturesDesc')} · ${t('editorSetAutoLoadXEmbeds')} · ${t('editorSetAutoLoadYouTubeEmbeds')} · ${t('editorSetAutoLoadMediaEmbeds')} · ${t('editorSetAutoLoadSocialEmbeds')} · ${t('editorSetAutoLoadLinkPreviews')}`,
+        description: `${t('editorSetPictureFrames')} · ${t('editorSetWebPicturesDesc')} · ${t('editorSetAutoLoadXEmbeds')} · ${t('editorSetAutoLoadYouTubeEmbeds')} · ${t('editorSetAutoLoadMediaEmbeds')} · ${t('editorSetAutoLoadSocialEmbeds')} · ${t('editorSetAutoLoadLinkPreviews')} · ${t('editorSetAutoSaveLinksOffline')}`,
         keywords:
           'editor images compress jpg webp quality max width media zdjecia kompresja bilder embed x twitter youtube vimeo spotify soundcloud loom bluesky reddit codepen figma audio podcast video social developer auto-load autoload opengraph oembed link preview card bookmark podglad linku vorschau platform.twitter.com youtube-nocookie.com player.vimeo.com open.spotify.com w.soundcloud.com loom.com embed.bsky.app embed.reddit.com codepen.io embed.figma.com osadzone wpisy filmy automatycznie eingebettete beitrage videos automatisch',
       },

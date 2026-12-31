@@ -3071,6 +3071,27 @@ network requests by default (`autoLoadLinkPreviews`, device-local, off by defaul
   unavailable due to browser CORS/SSRF restrictions and reports an explicit unsupported message.
   Static HTML exports emit plain external links; Markdown exports preserve the source verbatim.
 
+### Offline link archiving
+
+Standalone public `http://` or `https://` links and URL-form embed cards (X, Bluesky, Reddit,
+YouTube, Vimeo, Spotify, SoundCloud, Loom, CodePen, Figma, and arbitrary web articles) can be saved
+permanently offline via the **Save offline** button on any card, or automatically when pasted,
+slash-inserted, or shared on Android if **Save links offline automatically** (`autoSaveLinksOffline`,
+device-local, default `false`, never synced) is enabled in Settings → Editor.
+
+* **Social posts (X, Bluesky, Reddit)** — replaced in place with a canonical zero-`<script>`
+  `<blockquote>` (parsed strictly via pure-Rust oEmbed/API extractors; raw network HTML is never
+  written) plus downloaded raster images saved into `assets/` and linked as `![[assets/...]]`.
+* **Web pages and articles** — saves the full readable article as a note in the localized clippings
+  folder (`Clippings/`, `Wycinki/`, or `Ausschnitte/`) with cover image in `assets/`, and replaces
+  the link in the current note with a compact `> [!summary]` callout linking to the archived note.
+* **Video, audio, and developer embeds** — keeps the embed block alongside archived metadata and
+  downloaded raster thumbnail in `assets/` when available.
+* **Safety & privacy** — unauthenticated SSRF-guarded Rust fetches (no cookies, referrers, or auth
+  headers; private/loopback/local-DNS hosts and redirects refused; streaming byte caps; raster-only
+  image sniffing). Refused while App Lock is active or inside locked `.mdenc` notes. Unavailable in
+  the standalone browser WASM edition.
+
 ### Encrypted text
 
 Text under a password, in the format of Obsidian's **Meld Encrypt** plugin, so one notebook opens

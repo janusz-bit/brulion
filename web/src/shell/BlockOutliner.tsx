@@ -26,6 +26,7 @@ import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   normalizeRpcError,
+  offlineArchiveUrl,
   RpcCallError,
   type BlockChange,
   type EditorBlock,
@@ -84,6 +85,7 @@ import {
   requestHtmlPaste,
 } from './htmlPaste';
 import { detectInlineRichBlock } from './InlineRichBlock';
+import { extractArchivableStandaloneUrl } from './offlineArchiveTrigger';
 import {
   VAULT_IMAGE_ACCEPT,
   extractDataTransferFiles,
@@ -924,7 +926,7 @@ export function BlockOutliner({
   secret = false,
   onImageHandleChange,
 }: BlockOutlinerProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const viewport = useViewport();
   const tree = useAppStore((s) => s.tree);
   const tags = useAppStore((s) => s.tags);
@@ -5677,7 +5679,7 @@ export function BlockOutliner({
     at: number,
     markdown: string,
     plain = false,
-  ) => {
+  ): Promise<string | null> => {
     const indent = Math.max(minAppendIndent, Math.min(maxAppendIndent, appendIndent));
     const paste = { markdown, at, ...(plain ? { plain: true } : {}) };
     const afterBlockId = zoomBlockId && lastVisibleEntry ? lastVisibleEntry.block.id : null;
@@ -5719,12 +5721,12 @@ export function BlockOutliner({
       const focus = isLocked ? undefined : created?.focus;
       if (!focus && !isLocked) {
         // Nothing was added: the row keeps its text.
-        return;
+        return null;
       }
       isPlaced = true;
       // (The row is another page's by now, with a text of its own.)
       const given = givenPageIdRef.current;
-      if (given !== pageId && !wasRenamed(pageId, given)) return;
+      if (given !== pageId && !wasRenamed(pageId, given)) return null;
       // The row's text is in the block now (it was read-only meanwhile): the row empties, and
       // the caret goes to the block unless the person has gone to another field.
       const stillHere = document.activeElement === appendTextareaRef.current;
@@ -5744,13 +5746,67 @@ export function BlockOutliner({
         setFocusedBlockId(focus.blockId);
         setPendingCaret(focus);
       }
+      return focus?.blockId ?? null;
     } catch (err) {
       reportCommandError(err);
+      return null;
     } finally {
       appendPastingRef.current = null;
       setAppendPasting(false);
       answered();
     }
+  };
+
+  const autoArchiveAppendPaste = async (
+    candidate: string,
+    inserted: string,
+    rowText: string,
+    targetPageId: string,
+  ) => {
+    const createdBlockId = await pasteMarkdownFromAppendRow(rowText, '', 0, inserted, true);
+    if (
+      !createdBlockId ||
+      useAppStore.getState().settings?.autoSaveLinksOffline !== true
+    ) {
+      return;
+    }
+    const res = await offlineArchiveUrl(candidate, { isAuto: true, pagePath: targetPageId });
+    if (!res.ok || !res.markdown) {
+      if (
+        !res.unsupported &&
+        res.errorCode !== 'disabled' &&
+        res.errorCode !== 'browser_unsupported'
+      ) {
+        pushToast({
+          id: `offline-archive-auto-err-${Date.now()}`,
+          message:
+            res.errorCode === 'locked' || res.errorCode === 'note_locked'
+              ? t('offlineArchiveBlocked')
+              : res.error || t('offlineArchiveError'),
+          tone: 'warning',
+        });
+      }
+      return;
+    }
+    const currentShown = shownRef.current;
+    if (currentShown.pageId !== targetPageId && !wasRenamed(targetPageId, currentShown.pageId)) {
+      return;
+    }
+    const targetBlock = currentShown.blocks.find((b) => b.id === createdBlockId);
+    if (!targetBlock || targetBlock.text.trim() !== inserted.trim()) return;
+    const saved = await handlePasteMarkdown(createdBlockId, '', 0, 0, res.markdown, true);
+    if (saved === null) return;
+    await onRichBlocksReload?.();
+    const message = res.archivePageTitle
+      ? t('offlineArchiveSavedPage', { title: res.archivePageTitle })
+      : res.savedImages > 0
+        ? tp('offlineArchiveSavedWithImages', res.savedImages)
+        : t('offlineArchiveSaved');
+    pushToast({
+      id: `offline-archive-auto-ok-${Date.now()}`,
+      message,
+      tone: 'success',
+    });
   };
 
   /** A rich-text paste into the add-a-block row (`htmlPaste.ts`, as `BlockItem` does it). */
@@ -5858,6 +5914,23 @@ export function BlockOutliner({
     if (imageFiles.length === 0) {
       // (While the keys wait the browser's own paste is one of them.)
       if (steps.isHolding(APPEND_BLOCK_INPUT)) return;
+      if (!plain && useAppStore.getState().settings?.autoSaveLinksOffline === true) {
+        const start = event.currentTarget.selectionStart ?? appendDraft.length;
+        const end = Math.max(start, event.currentTarget.selectionEnd ?? start);
+        const before = appendDraft.slice(0, start);
+        const after = appendDraft.slice(end);
+        const pastedPlain = event.clipboardData?.getData('text/plain') ?? '';
+        const candidate =
+          before.trim() === '' && after.trim() === ''
+            ? extractArchivableStandaloneUrl(pastedPlain)
+            : null;
+        if (candidate) {
+          event.preventDefault();
+          event.stopPropagation();
+          runSafely(autoArchiveAppendPaste(candidate, pastedPlain.trim(), appendDraft, pageId));
+          return;
+        }
+      }
       if (pastePlainBlocksIntoAppendRow(event, plain)) return;
       if (!plain) pasteRichTextIntoAppendRow(event);
       return;

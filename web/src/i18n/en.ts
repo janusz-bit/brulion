@@ -4698,6 +4698,21 @@ export const en: TranslationDict = {
   linkPreviewRetry: 'Retry',
   linkPreviewCachedBadge: 'Cached',
   linkPreviewSourceAction: 'Source',
+  editorSetAutoSaveLinksOffline: 'Auto-save pasted and shared links offline',
+  editorSetAutoSaveLinksOfflineDesc:
+    'Archives public X, Bluesky, Reddit, YouTube, media, and web links with images into your notebook when pasted, inserted, or shared. Sends no cookies or referrer and blocks private network addresses. Unavailable in the browser edition.',
+  offlineArchiveAction: 'Save offline',
+  offlineArchiveSaving: 'Saving offline…',
+  offlineArchiveSaved: 'Saved offline.',
+  offlineArchiveSavedWithImagesOne: 'Saved offline ({count} image).',
+  offlineArchiveSavedWithImagesFew: 'Saved offline ({count} images).',
+  offlineArchiveSavedWithImagesMany: 'Saved offline ({count} images).',
+  offlineArchiveSavedPage: 'Saved offline to {title}.',
+  offlineArchiveError: 'Could not save link offline.',
+  offlineArchiveBrowserUnsupported:
+    'Saving links offline is unavailable in the browser edition due to CORS and SSRF limits.',
+  offlineArchiveBlocked:
+    'Saving links offline is unavailable while app lock is active or the note is locked.',
   editorSetSpellTitle: 'Spellcheck',
   editorSetSpellCheck: 'Check spelling',
   editorSetSpellLangs: 'Languages',

@@ -1,4 +1,4 @@
-import { ExternalLink, Headphones, Pencil, Play } from 'lucide-react';
+import { Download, ExternalLink, Headphones, Pencil, Play } from 'lucide-react';
 import { useEffect, useState, type MouseEvent } from 'react';
 import { Button, EmbedFrame } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
@@ -24,6 +24,10 @@ export interface MediaEmbedCardProps {
   embed: RichMediaEmbedBlock;
   /** Optional Edit source callback (shown in Editor/Outline mode, hidden in Reading mode). */
   onEditSource?: () => void;
+  /** Optional callback to archive media metadata and thumbnail offline. */
+  onSaveOffline?: () => void | Promise<void>;
+  /** True while offline archiving is in progress for this card. */
+  savingOffline?: boolean;
   /** Compact spacing for narrow inline contexts. */
   compact?: boolean;
   /** Optional test ID override (defaults to `media-embed-card`). */
@@ -90,6 +94,8 @@ function getValidatedEmbedUrl(embed: RichMediaEmbedBlock): string | null {
 export function MediaEmbedCard({
   embed,
   onEditSource,
+  onSaveOffline,
+  savingOffline = false,
   compact = false,
   testId,
   autoLoadBlocked = false,
@@ -261,6 +267,25 @@ export function MediaEmbedCard({
         </span>
 
         <div className="media-embed-card__foot-actions">
+          {onSaveOffline && !blocked ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="x-embed-card__widget-btn"
+              data-testid="media-embed-save-offline"
+              loading={savingOffline}
+              disabled={savingOffline}
+              icon={<Download size={12} aria-hidden="true" />}
+              onClick={(e) => {
+                e.stopPropagation();
+                void onSaveOffline();
+              }}
+            >
+              {savingOffline ? t('offlineArchiveSaving') : t('offlineArchiveAction')}
+            </Button>
+          ) : null}
+
           <Button
             type="button"
             variant="ghost"

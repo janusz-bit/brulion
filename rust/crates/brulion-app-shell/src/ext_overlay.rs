@@ -156,6 +156,7 @@ pub fn is_restricted_app_setting(raw_key: &str) -> bool {
         "autoloadmediaembeds",
         "autoloadsocialembeds",
         "autoloadlinkpreviews",
+        "autosavelinksoffline",
         "restrictedmode",
         // Device-local desktop layout preferences
         "sidebarwidth",
@@ -2820,6 +2821,7 @@ mod tests {
             "autoLoadMediaEmbeds",
             "autoLoadSocialEmbeds",
             "autoLoadLinkPreviews",
+            "autoSaveLinksOffline",
             "restrictedMode",
             "theme",
         ] {

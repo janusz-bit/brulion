@@ -727,7 +727,7 @@ pub fn session_persistence_rev(handle: u64, mut out_rev: u64) -> u32 {
     STATUS_OK
 }
 
-/// Dispatches one unified host-service command (279 commands) against `handle` using lossless
+/// Dispatches one unified host-service command (280 commands) against `handle` using lossless
 /// two-phase buffer sizing.
 pub fn session_host_call(
     handle: u64

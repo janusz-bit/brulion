@@ -1,4 +1,4 @@
-import { ExternalLink, Globe, Pencil, ShieldAlert } from 'lucide-react';
+import { Download, ExternalLink, Globe, Pencil, ShieldAlert } from 'lucide-react';
 import { useCallback, useEffect, useState, type MouseEvent } from 'react';
 import { Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
@@ -17,6 +17,10 @@ export interface WebLinkPreviewCardProps {
   bookmark: StandaloneWebBookmark;
   /** Optional Edit source callback (shown in Editor/Outline mode, hidden in Reading mode). */
   onEditSource?: () => void;
+  /** Optional callback to archive this web page offline (summary callout + full note + images). */
+  onSaveOffline?: () => void | Promise<void>;
+  /** True while offline archiving is in progress for this card. */
+  savingOffline?: boolean;
   /** Compact spacing for narrow inline contexts. */
   compact?: boolean;
   /** Optional test ID override (defaults to `web-link-preview-card`). */
@@ -60,6 +64,8 @@ function handleExternalClick(event: MouseEvent<HTMLAnchorElement>, href: string)
 export function WebLinkPreviewCard({
   bookmark,
   onEditSource,
+  onSaveOffline,
+  savingOffline = false,
   compact = false,
   testId,
   autoLoadBlocked = false,
@@ -361,6 +367,25 @@ export function WebLinkPreviewCard({
                   }}
                 >
                   {t('linkPreviewRetry')}
+                </Button>
+              ) : null}
+
+              {onSaveOffline && !bookmark.isPrivateHost && !securityBlocked ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="link-preview-card__action-btn"
+                  data-testid="web-link-preview-save-offline"
+                  loading={savingOffline}
+                  disabled={savingOffline}
+                  icon={<Download size={12} aria-hidden="true" />}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void onSaveOffline();
+                  }}
+                >
+                  {savingOffline ? t('offlineArchiveSaving') : t('offlineArchiveAction')}
                 </Button>
               ) : null}
 

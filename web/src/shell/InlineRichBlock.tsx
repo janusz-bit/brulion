@@ -21,6 +21,7 @@ import { useI18n } from '@/i18n/useI18n';
 import {
   diagLogEvent,
   normalizeRpcError,
+  offlineArchiveUrl,
   type EditorBlock,
   type PageRichBlocksResult,
   type RichBaseBlock,
@@ -657,6 +658,8 @@ export interface InlineRichBlockProps {
   depth?: number;
   onEditSource: () => void;
   onCommitSource?: (nextText: string) => void | Promise<void>;
+  /** Replaces the entire block with (potentially multi-block) Markdown in one undoable step. */
+  onReplaceBlockMarkdown?: (nextMarkdown: string) => void | boolean | Promise<void | boolean>;
   onOpenPage?: (pageId: string) => void;
   onOpenLink?: (title: string) => void;
   onClickTag?: (tag: string) => void;
@@ -671,19 +674,63 @@ export function InlineRichBlock({
   depth = 0,
   onEditSource,
   onCommitSource,
+  onReplaceBlockMarkdown,
   onOpenPage,
   onOpenLink,
   onClickTag,
   onNavigateVertical,
   onRichBlocksReload,
 }: InlineRichBlockProps) {
-  const { t, language } = useI18n();
+  const { t, tp, language } = useI18n();
   const client = useAppStore((s) => s.client);
   const loadPageRichBlocks = useAppStore((s) => s.loadPageRichBlocks);
+  const pushToast = useAppStore((s) => s.pushToast);
   const [collapsed, setCollapsed] = useState(detected.calloutFold === 'closed');
   const [copied, setCopied] = useState(false);
+  const [savingOffline, setSavingOffline] = useState(false);
   const [queryOpen, setQueryOpen] = useState(false);
   const [queryDraft, setQueryDraft] = useState(detected.body);
+
+  const handleSaveOffline = async (url: string | undefined) => {
+    if (!url || savingOffline || (!onReplaceBlockMarkdown && !onCommitSource)) return;
+    setSavingOffline(true);
+    try {
+      const res = await offlineArchiveUrl(url, { isAuto: false, pagePath: pageId });
+      if (!res.ok || !res.markdown) {
+        const msg =
+          res.unsupported || res.errorCode === 'browser_unsupported'
+            ? t('offlineArchiveBrowserUnsupported')
+            : res.errorCode === 'locked' || res.errorCode === 'note_locked'
+              ? t('offlineArchiveBlocked')
+              : res.error || t('offlineArchiveError');
+        pushToast({
+          id: `offline-archive-err-${Date.now()}`,
+          message: msg,
+          tone: res.unsupported ? 'warning' : 'danger',
+        });
+        return;
+      }
+      if (onReplaceBlockMarkdown) {
+        const replaced = await onReplaceBlockMarkdown(res.markdown);
+        if (replaced === false) return;
+      } else if (onCommitSource) {
+        await onCommitSource(res.markdown);
+      }
+      await onRichBlocksReload?.();
+      const message = res.archivePageTitle
+        ? t('offlineArchiveSavedPage', { title: res.archivePageTitle })
+        : res.savedImages > 0
+          ? tp('offlineArchiveSavedWithImages', res.savedImages)
+          : t('offlineArchiveSaved');
+      pushToast({
+        id: `offline-archive-ok-${Date.now()}`,
+        message,
+        tone: 'success',
+      });
+    } finally {
+      setSavingOffline(false);
+    }
+  };
 
   useEffect(() => {
     if (!queryOpen) {
@@ -965,7 +1012,16 @@ export function InlineRichBlock({
         }}
         onKeyDown={handleCardKeyDown}
       >
-        <XPostEmbedCard embed={detected.xEmbedBlock} onEditSource={onEditSource} />
+        <XPostEmbedCard
+          embed={detected.xEmbedBlock}
+          onEditSource={onEditSource}
+          onSaveOffline={
+            onReplaceBlockMarkdown || onCommitSource
+              ? () => handleSaveOffline(detected.xEmbedBlock?.url)
+              : undefined
+          }
+          savingOffline={savingOffline}
+        />
       </div>
     );
   }
@@ -989,7 +1045,16 @@ export function InlineRichBlock({
         }}
         onKeyDown={handleCardKeyDown}
       >
-        <YouTubeEmbedCard embed={detected.youtubeEmbedBlock} onEditSource={onEditSource} />
+        <YouTubeEmbedCard
+          embed={detected.youtubeEmbedBlock}
+          onEditSource={onEditSource}
+          onSaveOffline={
+            onReplaceBlockMarkdown || onCommitSource
+              ? () => handleSaveOffline(detected.youtubeEmbedBlock?.url)
+              : undefined
+          }
+          savingOffline={savingOffline}
+        />
       </div>
     );
   }
@@ -1013,7 +1078,16 @@ export function InlineRichBlock({
         }}
         onKeyDown={handleCardKeyDown}
       >
-        <MediaEmbedCard embed={detected.mediaEmbedBlock} onEditSource={onEditSource} />
+        <MediaEmbedCard
+          embed={detected.mediaEmbedBlock}
+          onEditSource={onEditSource}
+          onSaveOffline={
+            onReplaceBlockMarkdown || onCommitSource
+              ? () => handleSaveOffline(detected.mediaEmbedBlock?.url)
+              : undefined
+          }
+          savingOffline={savingOffline}
+        />
       </div>
     );
   }
@@ -1037,7 +1111,16 @@ export function InlineRichBlock({
         }}
         onKeyDown={handleCardKeyDown}
       >
-        <SocialEmbedCard embed={detected.socialEmbedBlock} onEditSource={onEditSource} />
+        <SocialEmbedCard
+          embed={detected.socialEmbedBlock}
+          onEditSource={onEditSource}
+          onSaveOffline={
+            onReplaceBlockMarkdown || onCommitSource
+              ? () => handleSaveOffline(detected.socialEmbedBlock?.url)
+              : undefined
+          }
+          savingOffline={savingOffline}
+        />
       </div>
     );
   }
@@ -1053,6 +1136,12 @@ export function InlineRichBlock({
         <WebLinkPreviewCard
           bookmark={detected.linkPreviewBookmark}
           onEditSource={onEditSource}
+          onSaveOffline={
+            onReplaceBlockMarkdown || onCommitSource
+              ? () => handleSaveOffline(detected.linkPreviewBookmark?.url)
+              : undefined
+          }
+          savingOffline={savingOffline}
         />
       </section>
     );

@@ -1,5 +1,6 @@
-import { ExternalLink, Pencil, Play } from 'lucide-react';
+import { Download, ExternalLink, Pencil, Play } from 'lucide-react';
 import { useEffect, useState, type MouseEvent } from 'react';
+import { Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   isSafeExternalUrl,
@@ -19,6 +20,10 @@ export interface YouTubeEmbedCardProps {
   embed: RichYouTubeEmbedBlock;
   /** Optional Edit source callback (shown in Editor/Outline mode, hidden in Reading mode). */
   onEditSource?: () => void;
+  /** Optional callback to archive video metadata and thumbnail offline. */
+  onSaveOffline?: () => void | Promise<void>;
+  /** True while offline archiving is in progress for this card. */
+  savingOffline?: boolean;
   /** Compact spacing for narrow inline contexts. */
   compact?: boolean;
   /** Optional test ID override (defaults to `youtube-embed-card`). */
@@ -63,6 +68,8 @@ function handleExternalClick(event: MouseEvent<HTMLAnchorElement>, href: string)
 export function YouTubeEmbedCard({
   embed,
   onEditSource,
+  onSaveOffline,
+  savingOffline = false,
   compact = false,
   testId,
   autoLoadBlocked = false,
@@ -225,6 +232,25 @@ export function YouTubeEmbedCard({
         </span>
 
         <div className="youtube-embed-card__foot-actions">
+          {onSaveOffline && !blocked ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="x-embed-card__widget-btn"
+              data-testid="youtube-embed-save-offline"
+              loading={savingOffline}
+              disabled={savingOffline}
+              icon={<Download size={12} aria-hidden="true" />}
+              onClick={(e) => {
+                e.stopPropagation();
+                void onSaveOffline();
+              }}
+            >
+              {savingOffline ? t('offlineArchiveSaving') : t('offlineArchiveAction')}
+            </Button>
+          ) : null}
+
           <button
             type="button"
             className="x-embed-card__widget-btn"

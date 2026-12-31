@@ -732,6 +732,33 @@ describe('sentences with several counts are built from fragments', () => {
         noSpaces: translatePlural('pl', 'countChars', 5),
       }),
     ).toBe('Tekst czytelny: 22 słowa · Cały dokument: 1 słowo · Bez spacji: 5 znaków');
+    expect(translatePlural('pl', 'offlineArchiveSavedWithImages', 1)).toBe(
+      'Zapisano offline (1 obraz).',
+    );
+    expect(translatePlural('pl', 'offlineArchiveSavedWithImages', 2)).toBe(
+      'Zapisano offline (2 obrazy).',
+    );
+    expect(translatePlural('pl', 'offlineArchiveSavedWithImages', 5)).toBe(
+      'Zapisano offline (5 obrazów).',
+    );
+    expect(translatePlural('pl', 'offlineArchiveSavedWithImages', 12)).toBe(
+      'Zapisano offline (12 obrazów).',
+    );
+    expect(translatePlural('pl', 'offlineArchiveSavedWithImages', 22)).toBe(
+      'Zapisano offline (22 obrazy).',
+    );
+    expect(translatePlural('en', 'offlineArchiveSavedWithImages', 1)).toBe(
+      'Saved offline (1 image).',
+    );
+    expect(translatePlural('en', 'offlineArchiveSavedWithImages', 3)).toBe(
+      'Saved offline (3 images).',
+    );
+    expect(translatePlural('de', 'offlineArchiveSavedWithImages', 1)).toBe(
+      'Offline gespeichert (1 Bild).',
+    );
+    expect(translatePlural('de', 'offlineArchiveSavedWithImages', 3)).toBe(
+      'Offline gespeichert (3 Bilder).',
+    );
   });
 });
 

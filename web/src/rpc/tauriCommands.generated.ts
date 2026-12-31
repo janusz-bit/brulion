@@ -2283,6 +2283,22 @@ export interface NormalizedCornerDto {
   y: number;
 }
 
+export interface OfflineArchiveResultDto {
+  archivePageId?: string;
+  archivePageTitle?: string;
+  author?: string;
+  canonicalUrl?: string;
+  error?: string;
+  errorCode?: string;
+  failedImages: number;
+  kind?: string;
+  markdown?: string;
+  ok: boolean;
+  savedImages: number;
+  siteName?: string;
+  title?: string;
+}
+
 export interface OpenWithFileResult {
   status: string;
 }
@@ -3704,6 +3720,7 @@ export interface TauriCommandMap {
   media_inspect: { args: { fragment?: string | null; relativePath: string }; result: MediaInspectResultDto };
   media_save_transcript: { args: { pageId: string; relativePath: string; timestampSeconds?: number | null; transcriptText: string }; result: MediaSaveTranscriptResultDto };
   notebook_window_saved: { args: { id: number }; result: void };
+  offline_archive_url: { args: { createArchivePage?: boolean | null; isAuto?: boolean | null; pagePath?: string | null; url: string }; result: OfflineArchiveResultDto };
   pdf_add_annotation: { args: { author?: string | null; page: number; relativePath: string; text: string }; result: PdfAddAnnotationResultDto };
   pdf_add_visual_annotation: { args: { author?: string | null; color?: string | null; height: number; kind: string; left: number; page: number; relativePath: string; text: string; top: number; width: number }; result: PdfAddAnnotationResultDto };
   pdf_inspect: { args: { relativePath: string }; result: PdfInspectResultDto };

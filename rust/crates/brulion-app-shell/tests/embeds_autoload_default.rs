@@ -28,6 +28,7 @@ fn default_snapshot_keeps_embed_autoload_off() {
     assert!(!snap.auto_load_media_embeds);
     assert!(!snap.auto_load_social_embeds);
     assert!(!snap.auto_load_link_previews);
+    assert!(!snap.auto_save_links_offline);
 }
 
 #[test]
@@ -39,12 +40,14 @@ fn fresh_shell_reports_embed_autoload_off() {
     assert!(!snap.auto_load_media_embeds);
     assert!(!snap.auto_load_social_embeds);
     assert!(!snap.auto_load_link_previews);
+    assert!(!snap.auto_save_links_offline);
     let raw = shell.handle_rpc("settings.get", json!({})).unwrap();
     assert_eq!(raw["autoLoadXEmbeds"], json!(false));
     assert_eq!(raw["autoLoadYouTubeEmbeds"], json!(false));
     assert_eq!(raw["autoLoadMediaEmbeds"], json!(false));
     assert_eq!(raw["autoLoadSocialEmbeds"], json!(false));
     assert_eq!(raw["autoLoadLinkPreviews"], json!(false));
+    assert_eq!(raw["autoSaveLinksOffline"], json!(false));
 }
 
 #[test]
@@ -56,12 +59,14 @@ fn persisted_snapshot_without_embed_autoload_fields_defaults_off() {
     obj.remove("autoLoadMediaEmbeds");
     obj.remove("autoLoadSocialEmbeds");
     obj.remove("autoLoadLinkPreviews");
+    obj.remove("autoSaveLinksOffline");
     let restored: AppSettingsSnapshot = serde_json::from_value(raw).unwrap();
     assert!(!restored.auto_load_x_embeds);
     assert!(!restored.auto_load_youtube_embeds);
     assert!(!restored.auto_load_media_embeds);
     assert!(!restored.auto_load_social_embeds);
     assert!(!restored.auto_load_link_previews);
+    assert!(!restored.auto_save_links_offline);
 }
 
 #[test]
@@ -77,7 +82,8 @@ fn embed_autoload_round_trips_persist_and_clear() {
                         "autoLoadYouTubeEmbeds": true,
                         "autoLoadMediaEmbeds": true,
                         "autoLoadSocialEmbeds": true,
-                        "autoLoadLinkPreviews": true
+                        "autoLoadLinkPreviews": true,
+                        "autoSaveLinksOffline": true
                     }
                 }),
             )
@@ -89,6 +95,7 @@ fn embed_autoload_round_trips_persist_and_clear() {
     assert!(updated.auto_load_media_embeds);
     assert!(updated.auto_load_social_embeds);
     assert!(updated.auto_load_link_previews);
+    assert!(updated.auto_save_links_offline);
 
     let persisted = serde_json::to_string(&shell.settings_snapshot()).unwrap();
     assert!(persisted.contains("\"autoLoadXEmbeds\":true"));
@@ -96,6 +103,7 @@ fn embed_autoload_round_trips_persist_and_clear() {
     assert!(persisted.contains("\"autoLoadMediaEmbeds\":true"));
     assert!(persisted.contains("\"autoLoadSocialEmbeds\":true"));
     assert!(persisted.contains("\"autoLoadLinkPreviews\":true"));
+    assert!(persisted.contains("\"autoSaveLinksOffline\":true"));
 
     let mut reopened = make_shell();
     assert!(!settings_get(&mut reopened).auto_load_x_embeds);
@@ -103,6 +111,7 @@ fn embed_autoload_round_trips_persist_and_clear() {
     assert!(!settings_get(&mut reopened).auto_load_media_embeds);
     assert!(!settings_get(&mut reopened).auto_load_social_embeds);
     assert!(!settings_get(&mut reopened).auto_load_link_previews);
+    assert!(!settings_get(&mut reopened).auto_save_links_offline);
     reopened
         .restore_settings_snapshot(serde_json::from_str(&persisted).unwrap())
         .unwrap();
@@ -112,6 +121,7 @@ fn embed_autoload_round_trips_persist_and_clear() {
     assert!(restored.auto_load_media_embeds);
     assert!(restored.auto_load_social_embeds);
     assert!(restored.auto_load_link_previews);
+    assert!(restored.auto_save_links_offline);
 
     // Turning each off independently clears only that key.
     let without_x: AppSettingsSnapshot = serde_json::from_value(
@@ -128,6 +138,7 @@ fn embed_autoload_round_trips_persist_and_clear() {
     assert!(without_x.auto_load_media_embeds);
     assert!(without_x.auto_load_social_embeds);
     assert!(without_x.auto_load_link_previews);
+    assert!(without_x.auto_save_links_offline);
 
     let without_yt: AppSettingsSnapshot = serde_json::from_value(
         reopened
@@ -143,6 +154,7 @@ fn embed_autoload_round_trips_persist_and_clear() {
     assert!(without_yt.auto_load_media_embeds);
     assert!(without_yt.auto_load_social_embeds);
     assert!(without_yt.auto_load_link_previews);
+    assert!(without_yt.auto_save_links_offline);
 
     let only_social_and_links: AppSettingsSnapshot = serde_json::from_value(
         reopened
@@ -158,6 +170,7 @@ fn embed_autoload_round_trips_persist_and_clear() {
     assert!(!only_social_and_links.auto_load_media_embeds);
     assert!(only_social_and_links.auto_load_social_embeds);
     assert!(only_social_and_links.auto_load_link_previews);
+    assert!(only_social_and_links.auto_save_links_offline);
 
     let only_links: AppSettingsSnapshot = serde_json::from_value(
         reopened
@@ -173,12 +186,25 @@ fn embed_autoload_round_trips_persist_and_clear() {
     assert!(!only_links.auto_load_media_embeds);
     assert!(!only_links.auto_load_social_embeds);
     assert!(only_links.auto_load_link_previews);
+    assert!(only_links.auto_save_links_offline);
+
+    let only_offline: AppSettingsSnapshot = serde_json::from_value(
+        reopened
+            .handle_rpc(
+                "settings.set",
+                json!({ "patch": { "autoLoadLinkPreviews": false } }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!only_offline.auto_load_link_previews);
+    assert!(only_offline.auto_save_links_offline);
 
     let all_off: AppSettingsSnapshot = serde_json::from_value(
         reopened
             .handle_rpc(
                 "settings.set",
-                json!({ "patch": { "autoLoadLinkPreviews": false } }),
+                json!({ "patch": { "autoSaveLinksOffline": false } }),
             )
             .unwrap(),
     )
@@ -188,20 +214,23 @@ fn embed_autoload_round_trips_persist_and_clear() {
     assert!(!all_off.auto_load_media_embeds);
     assert!(!all_off.auto_load_social_embeds);
     assert!(!all_off.auto_load_link_previews);
+    assert!(!all_off.auto_save_links_offline);
 }
 
 #[test]
 fn link_preview_guard_helpers_reflect_setting_and_mdenc_lock_state() {
     let mut shell = make_shell();
     assert!(!shell.auto_load_link_previews());
+    assert!(!shell.auto_save_links_offline());
     assert!(!shell.is_encrypted_note_locked("notes/Public.md"));
     assert!(shell.is_encrypted_note_locked("notes/Secret.mdenc"));
 
     shell
         .handle_rpc(
             "settings.set",
-            json!({ "patch": { "autoLoadLinkPreviews": true } }),
+            json!({ "patch": { "autoLoadLinkPreviews": true, "autoSaveLinksOffline": true } }),
         )
         .unwrap();
     assert!(shell.auto_load_link_previews());
+    assert!(shell.auto_save_links_offline());
 }

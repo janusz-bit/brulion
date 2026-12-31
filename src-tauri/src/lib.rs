@@ -49,6 +49,7 @@ pub mod local_ai;
 pub mod media_linux;
 pub mod media_semantic;
 pub mod notebook_windows;
+pub mod offline_archive;
 pub mod paths;
 pub mod platform_desktop;
 pub mod process_memory;
@@ -512,6 +513,7 @@ pub fn run() {
                 link_preview::link_preview_fetch,
                 link_preview::link_preview_cache_status,
                 link_preview::link_preview_cache_clear,
+                offline_archive::offline_archive_url,
                 blood_engine::blood_engine_status,
             ],
         )))

@@ -4705,6 +4705,21 @@ export const de: TranslationDict = {
   linkPreviewRetry: 'Erneut versuchen',
   linkPreviewCachedBadge: 'Im Cache',
   linkPreviewSourceAction: 'Quelltext',
+  editorSetAutoSaveLinksOffline: 'Eingefügte und geteilte Links automatisch offline speichern',
+  editorSetAutoSaveLinksOfflineDesc:
+    'Archiviert öffentliche Beiträge von X, Bluesky, Reddit, YouTube, Medien und Webseiten samt Bildern beim Einfügen, Einsetzen oder Teilen im Notizbuch. Sendet keine Cookies oder Referrer und blockiert private Netzwerkadressen. In der Browser-Version nicht verfügbar.',
+  offlineArchiveAction: 'Offline speichern',
+  offlineArchiveSaving: 'Wird offline gespeichert…',
+  offlineArchiveSaved: 'Offline gespeichert.',
+  offlineArchiveSavedWithImagesOne: 'Offline gespeichert ({count} Bild).',
+  offlineArchiveSavedWithImagesFew: 'Offline gespeichert ({count} Bilder).',
+  offlineArchiveSavedWithImagesMany: 'Offline gespeichert ({count} Bilder).',
+  offlineArchiveSavedPage: 'Offline in {title} gespeichert.',
+  offlineArchiveError: 'Link konnte nicht offline gespeichert werden.',
+  offlineArchiveBrowserUnsupported:
+    'Das Offline-Speichern von Links ist in der Browser-Version aufgrund von CORS- und SSRF-Einschränkungen nicht verfügbar.',
+  offlineArchiveBlocked:
+    'Das Offline-Speichern von Links ist bei aktiver App-Sperre oder in gesperrten Notizen nicht verfügbar.',
   editorSetSpellTitle: 'Rechtschreibprüfung',
   editorSetSpellCheck: 'Rechtschreibung prüfen',
   editorSetSpellLangs: 'Sprachen',

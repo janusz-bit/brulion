@@ -9,6 +9,7 @@ import {
   diagLogEvent,
   isTauriRuntime,
   normalizeRpcError,
+  offlineArchiveUrl,
   publishAndroidWidgetSnapshot,
   refreshAndroidShortcuts,
   scheduleAndroidBackgroundCheck,
@@ -57,6 +58,7 @@ import {
   type ShareSaved,
 } from './androidShareSave';
 import { saveOpenFields } from './draftFlush';
+import { extractArchivableStandaloneUrl } from './offlineArchiveTrigger';
 
 /** How long the startup syncs below wait, so the journal's first frames are not shared with them. */
 const STARTUP_SYNC_DEFER_MS = 400;
@@ -192,6 +194,19 @@ async function formatShareContentWithAssets(
 ): Promise<string> {
   const lines: string[] = [];
   const trimmed = req.text.trim();
+  const autoArchive = useAppStore.getState().settings?.autoSaveLinksOffline === true;
+  if (req.files.length === 0 && autoArchive) {
+    const candidate = extractArchivableStandaloneUrl(trimmed || req.url || '');
+    if (candidate) {
+      const archived = await offlineArchiveUrl(candidate, {
+        isAuto: true,
+        pagePath: forPageId,
+      });
+      if (archived.ok && archived.markdown) {
+        return archived.markdown.trim();
+      }
+    }
+  }
   if (trimmed) {
     lines.push(trimmed);
   } else if (req.url) {

@@ -1,4 +1,4 @@
-import { Code2, ExternalLink, Figma, MessageSquare, Pencil } from 'lucide-react';
+import { Code2, Download, ExternalLink, Figma, MessageSquare, Pencil } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { Button, EmbedFrame } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
@@ -24,6 +24,10 @@ export interface SocialEmbedCardProps {
   embed: RichSocialEmbedBlock;
   /** Optional Edit source callback (shown in Editor/Outline mode, hidden in Reading mode). */
   onEditSource?: () => void;
+  /** Optional callback to archive this URL-only social/developer embed offline. */
+  onSaveOffline?: () => void | Promise<void>;
+  /** True while offline archiving is in progress for this card. */
+  savingOffline?: boolean;
   /** Compact spacing for narrow inline contexts. */
   compact?: boolean;
   /** Optional test ID override (defaults to `social-embed-card`). */
@@ -164,6 +168,8 @@ function ProviderIcon({ provider }: { provider: RichSocialEmbedProvider }) {
 export function SocialEmbedCard({
   embed,
   onEditSource,
+  onSaveOffline,
+  savingOffline = false,
   compact = false,
   testId,
   autoLoadBlocked = false,
@@ -410,6 +416,25 @@ export function SocialEmbedCard({
         </span>
 
         <div className="social-embed-card__foot-actions">
+          {onSaveOffline && embed.sourceKind !== 'html' && !blocked ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="x-embed-card__widget-btn"
+              data-testid="social-embed-save-offline"
+              loading={savingOffline}
+              disabled={savingOffline}
+              icon={<Download size={12} aria-hidden="true" />}
+              onClick={(e) => {
+                e.stopPropagation();
+                void onSaveOffline();
+              }}
+            >
+              {savingOffline ? t('offlineArchiveSaving') : t('offlineArchiveAction')}
+            </Button>
+          ) : null}
+
           <Button
             type="button"
             variant="ghost"

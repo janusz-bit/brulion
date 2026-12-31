@@ -55,7 +55,7 @@ import type {
   VimFeedResult,
 } from '@/rpc';
 import { EMPTY_SPELL_MARKS } from './spellCache';
-import { diagLogEvent } from '@/rpc';
+import { diagLogEvent, offlineArchiveUrl } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import {
   FLUSH_ACTIVE_EDIT_EVENT,
@@ -98,6 +98,7 @@ import { DraftEditLog, replaceSpan, type EditMark, type TextEdit } from './input
 import { extractImageFilesFromDataTransfer } from './insertVaultImage';
 import { isFlashcardDeckTags, textHasFlashcardTag } from './plainText';
 import { detectInlineRichBlock, InlineRichBlock } from './InlineRichBlock';
+import { extractArchivableStandaloneUrl } from './offlineArchiveTrigger';
 import { slugifyHeading, type ParsedFootnoteItem } from './OfmBlocks';
 import {
   applySelectionFormat,
@@ -1891,6 +1892,66 @@ function BlockItemInner({
     void saveDraft(nextText);
   };
 
+  const runAutoOfflineArchive = useCallback(
+    async (url: string, expectedText: string) => {
+      if (
+        !editable ||
+        !onPasteMarkdown ||
+        !activePageId ||
+        useAppStore.getState().settings?.autoSaveLinksOffline !== true
+      ) {
+        return;
+      }
+      const res = await offlineArchiveUrl(url, { isAuto: true, pagePath: activePageId });
+      if (!res.ok || !res.markdown) {
+        if (
+          !res.unsupported &&
+          res.errorCode !== 'disabled' &&
+          res.errorCode !== 'browser_unsupported'
+        ) {
+          useAppStore.getState().pushToast({
+            id: `offline-archive-auto-err-${Date.now()}`,
+            message:
+              res.errorCode === 'locked' || res.errorCode === 'note_locked'
+                ? t('offlineArchiveBlocked')
+                : res.error || t('offlineArchiveError'),
+            tone: 'warning',
+          });
+        }
+        return;
+      }
+      if (
+        draftRef.current.trim() !== expectedText.trim() ||
+        composingRef.current ||
+        pastingRef.current
+      ) {
+        return;
+      }
+      const saved = await onPasteMarkdown(block.id, '', 0, 0, res.markdown, true);
+      if (saved === null) return;
+      keptRef.current = null;
+      baseRef.current = saved;
+      draftRef.current = saved;
+      lastCommittedRef.current = saved;
+      onDraftBaseRef.current?.(block.id, saved);
+      flushSync(() => {
+        setDraft(saved);
+      });
+      await onRichBlocksReload?.();
+      const message = res.archivePageTitle
+        ? t('offlineArchiveSavedPage', { title: res.archivePageTitle })
+        : res.savedImages > 0
+          ? tp('offlineArchiveSavedWithImages', res.savedImages)
+          : t('offlineArchiveSaved');
+      useAppStore.getState().pushToast({
+        id: `offline-archive-auto-ok-${Date.now()}`,
+        message,
+        tone: 'success',
+      });
+    },
+    [activePageId, block.id, editable, onPasteMarkdown, onRichBlocksReload, t, tp],
+  );
+
   const insertEmbedMarkdownFromSlash = (markdown: string) => {
     if (!activeTrigger) return;
     const before = draft.slice(0, activeTrigger.start);
@@ -1901,6 +1962,16 @@ function BlockItemInner({
     setSlashSubPicker(null);
     setDismissedTriggerKey(null);
     void saveDraft(nextText);
+    if (
+      before.trim() === '' &&
+      after.trim() === '' &&
+      useAppStore.getState().settings?.autoSaveLinksOffline === true
+    ) {
+      const candidate = extractArchivableStandaloneUrl(markdown);
+      if (candidate) {
+        void runAutoOfflineArchive(candidate, nextText);
+      }
+    }
   };
 
   const syncTextareaSelection = (el: HTMLTextAreaElement) => {
@@ -3408,6 +3479,39 @@ function BlockItemInner({
                     onPasteImageFiles(block.id, imageFiles, start, end, draft);
                     return;
                   }
+                  if (
+                    !plain &&
+                    block.kind !== 'code' &&
+                    block.kind !== 'html' &&
+                    block.kind !== 'table' &&
+                    !composingRef.current &&
+                    !(vimModeEnabled && vimMode === 'normal') &&
+                    useAppStore.getState().settings?.autoSaveLinksOffline === true
+                  ) {
+                    const start = e.currentTarget.selectionStart ?? draft.length;
+                    const end = Math.max(start, e.currentTarget.selectionEnd ?? start);
+                    const before = draft.slice(0, start);
+                    const after = draft.slice(end);
+                    const pastedPlain = e.clipboardData?.getData('text/plain') ?? '';
+                    const candidate =
+                      before.trim() === '' && after.trim() === ''
+                        ? extractArchivableStandaloneUrl(pastedPlain)
+                        : null;
+                    if (candidate) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const inserted = pastedPlain.trim();
+                      skipBlurCommitRef.current = false;
+                      lastCommittedRef.current = null;
+                      commitProgrammaticDraft(inserted, inserted.length, inserted.length, {
+                        focus: true,
+                        edit: { start, removed: end - start, inserted: inserted.length },
+                      });
+                      void saveDraft(inserted);
+                      void runAutoOfflineArchive(candidate, inserted);
+                      return;
+                    }
+                  }
                   if (pastePlainBlocks(e, plain)) return;
                   if (!plain) pasteRichText(e);
                 }}
@@ -3543,6 +3647,14 @@ function BlockItemInner({
               onCommitSource={
                 editable && onCommitText
                   ? (nextText) => onCommitText(block.id, nextText)
+                  : undefined
+              }
+              onReplaceBlockMarkdown={
+                editable && onPasteMarkdown
+                  ? async (nextMarkdown) => {
+                      const saved = await onPasteMarkdown(block.id, '', 0, 0, nextMarkdown, true);
+                      return saved !== null;
+                    }
                   : undefined
               }
               onOpenPage={onOpenPage}
