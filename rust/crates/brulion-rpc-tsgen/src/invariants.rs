@@ -331,14 +331,14 @@ pub(super) fn scan_skip_serializing_if(file: &str, source: &str) -> SkipScan {
 /// * `…Bytes` — sizes of files and folders: 2^53 bytes is 8 PiB.
 /// * `…Seconds`, `seconds` — durations (time clocked on tasks).
 /// * `mtime` — a modification time (seconds or milliseconds since 1970).
-/// * `revision`, `serial` — counters raised by one per change or question.
+/// * `revision`, `serial`, `generation` — counters raised by one per change, question, or plugin load.
 ///
 /// `usize`/`isize` (`"format": "uint"`/`"int"`) are lengths, counts, lines and indices of what
 /// is in memory, and are not checked. An id or hash must never be a 64-bit integer: send it as a
 /// string.
 pub(super) fn reviewed_wide_integer(key: &str) -> bool {
     const SUFFIXES: [&str; 3] = ["Ms", "Bytes", "Seconds"];
-    const KEYS: [&str; 4] = ["seconds", "mtime", "revision", "serial"];
+    const KEYS: [&str; 5] = ["seconds", "mtime", "revision", "serial", "generation"];
     KEYS.contains(&key)
         || SUFFIXES
             .iter()

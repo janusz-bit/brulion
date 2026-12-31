@@ -20,7 +20,7 @@ const FIXTURE_WASM = path.resolve(
 );
 
 test('Plugin Kernel Stage 1: live WASM load, rollback, inspect, docs, and unload', async () => {
-  const app = await session.start();
+  const app = await session.app();
   const wasmBytes = fs.readFileSync(FIXTURE_WASM);
   const validB64 = wasmBytes.toString('base64');
 
@@ -90,8 +90,8 @@ test('Plugin Kernel Stage 1: live WASM load, rollback, inspect, docs, and unload
 
   // 6. Unload cleans up the live WASM plugin.
   const unloaded = await app.control.call('unload', { id: 'pk-stage1-live' });
-  assert.equal(unloaded.ok, true);
   assert.equal(unloaded.unloaded, true);
+  assert.ok(!unloaded.live.includes('pk-stage1-live'));
 
   const inspectAfterUnload = await app.control.call('runtimeInspect', {});
   assert.ok(

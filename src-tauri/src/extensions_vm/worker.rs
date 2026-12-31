@@ -752,7 +752,7 @@ impl ExtensionsVmRuntime {
             .map_err(|_| "Luau VM worker disconnected".to_owned())
     }
 
-    pub(crate) fn inspect_runtime_blocking(
+    pub fn inspect_runtime_blocking(
         &self,
         notebook: &VmNotebook,
     ) -> Result<RuntimeInspectResult, String> {
@@ -765,7 +765,7 @@ impl ExtensionsVmRuntime {
             .map_err(|_| "Luau VM worker disconnected".to_owned())?
     }
 
-    pub(crate) fn list_plugin_docs_blocking(
+    pub fn list_plugin_docs_blocking(
         &self,
         notebook: &VmNotebook,
     ) -> Result<PluginDocsListResult, String> {
@@ -778,7 +778,7 @@ impl ExtensionsVmRuntime {
             .map_err(|_| "Luau VM worker disconnected".to_owned())?
     }
 
-    pub(crate) fn read_plugin_doc_blocking(
+    pub fn read_plugin_doc_blocking(
         &self,
         notebook: &VmNotebook,
         id: &str,
