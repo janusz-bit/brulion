@@ -7,6 +7,13 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.59.0 — December 31, 2026
+
+**Desktop Files, rich embeds, WASM plugins & smoothness**
+- **Desktop Files, navigation & rich embeds** — Added Rail Files toggle, upgraded PageTree with folder CRUD (rename/move/delete), clickable breadcrumbs, Agents sidebar Files tab, show-all-file-types toggle, drag-and-drop, vault-jailed reveal/open actions, lock-safe tray quick access, persistent desktop navigation rail in Agents/Code mode, document-footer word count (eliminating the toolbar jump), Wave B rich embeds (Vimeo, Spotify, SoundCloud, Loom, Bluesky, Reddit, CodePen, Figma), opt-in auto-load for X/YouTube embeds, and optional SSRF-guarded OpenGraph link preview cards.
+- **UI smoothness, built-in WASM plugins & extensions** — Virtualized outliner and journal lists, lifted the Linux WebKitGTK 60 FPS cap, added viewport spell-check caching, batched spell-checking (`spell.checkBatch`), and coalesced editor refreshes; delegated Habits (`nawyki.wasm`), Gym (`silownia.wasm`), Flashcards (`fiszki.wasm`, including `flashcards.undo`), and the built-in AI Assistant (`asystent.wasm`) to WebAssembly plugins while retiring legacy embedded `.luau` built-ins; wired all 11 extension UI contribution slots, macros, view blocks, Inspector panels, and template variables.
+- **Reliability, security & cross-platform hardening** — Added macOS Dock Quit/logout/shutdown unsaved-work protection, fixed Windows/desktop Discard-to-quit and split-pane/encrypted-note lock races, upgraded `zbus`/`zvariant` for recent RUSTSEC advisories, upgraded the Blood toolchain to `v0.0.28` with interactive Wave 1–3 parity across all four side-by-side native shells (while keeping Tauri v2 as the shipped desktop and Android default), introduced typed Tauri IPC (`invokeTyped`), and modularized `appStore.ts` and `shell.rs`.
+
 ## 0.58.0 — December 28, 2026
 
 **Platform-native UI release (Linux, macOS, Windows & Android)**

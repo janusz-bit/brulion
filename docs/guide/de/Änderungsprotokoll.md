@@ -7,6 +7,13 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.59.0 — 31. Dezember 2026
+
+**Desktop-Dateien, Rich-Embeds, WASM-Plugins & Laufruhe**
+- **Desktop-Dateien, Navigation & Rich-Embeds** — Dateien-Umschalter in der Navigationsleiste, erweiterten PageTree mit Ordner-CRUD (Umbenennen/Verschieben/Löschen), klickbaren Breadcrumbs, Dateien-Tab in der Agenten-Seitenleiste, Anzeige aller Dateitypen, Drag-and-Drop, auf den Vault beschränkten Anzeigen-/Öffnen-Aktionen, sperrsicherem Tray-Schnellzugriff, dauerhaft sichtbarer Navigationsleiste im Agenten-/Code-Modus, Wortzahl in der Dokument-Fußzeile (ohne Sprung der Werkzeugleiste), Wave-B-Embeds (Vimeo, Spotify, SoundCloud, Loom, Bluesky, Reddit, CodePen, Figma), optionalem Auto-Laden für X/YouTube sowie optionalen SSRF-geschützten OpenGraph-Linkvorschaukarten hinzugefügt.
+- **UI-Flüssigkeit, eingebaute WASM-Plugins & Erweiterungen** — Gliederungs- und Journallisten virtualisiert, das 60-FPS-Limit unter Linux/WebKitGTK aufgehoben, Viewport-Rechtschreibprüfung mit Cache, gebündeltes `spell.checkBatch` und zusammengeführte Editor-Aktualisierungen ergänzt; Gewohnheiten (`nawyki.wasm`), Krafttraining (`silownia.wasm`), Karteikarten (`fiszki.wasm`, inkl. `flashcards.undo`) und den eingebauten KI-Assistenten (`asystent.wasm`) an WebAssembly-Plugins delegiert sowie alte eingebettete `.luau`-Built-ins entfernt; alle 11 UI-Slots für Erweiterungen, Makros, View-Blöcke, Inspector-Panels und Vorlagenvariablen verdrahtet.
+- **Zuverlässigkeit, Sicherheit & plattformübergreifende Härtung** — Schutz ungespeicherter Änderungen beim Dock-Beenden, Abmelden und Herunterfahren unter macOS ergänzt, Discard-beim-Beenden-, Split-Pane- und Verschlüsselungssperr-Wettläufe behoben, `zbus`/`zvariant` für aktuelle RUSTSEC-Hinweise aktualisiert, die Blood-Toolchain auf `v0.0.28` mit interaktiver Wave-1–3-Parität in allen vier parallelen nativen Shells gehoben (während Tauri v2 weiterhin als ausgelieferter Desktop- und Android-Standard bleibt), typisierte Tauri-IPC (`invokeTyped`) eingeführt sowie `appStore.ts` und `shell.rs` modularisiert.
+
 ## 0.58.0 — 28. Dezember 2026
 
 **Plattformnative Oberflächen für Linux, macOS, Windows und Android**
