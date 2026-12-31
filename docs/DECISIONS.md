@@ -27,6 +27,14 @@ project, add a line here in the same commit.
 
 ## Paused
 
+* **2026-12-31 — Retiring `src-tauri/` and cutting over desktop/mobile to the native Blood UI
+  shells.** Per the owner's decision to stay on Tauri v2 for now (see `Chosen` below), active
+  cutover work — including the remaining Linux GTK4 parity items (OS integration / `--hidden` /
+  tray / `GtkVideo`, `$XDG_RUNTIME_DIR` remote-control socket / `GtkWidgetPaintable` PNG
+  screenshots, and long-tail rich blocks / multi-window tear-off) and retiring `src-tauri/` —
+  is paused and removed from the active `TODO.md` backlog until the owner reopens it. The four
+  native platform shells (`blood/native-shells/`, `mobile/`) remain in the repository and
+  continue to build and verify cleanly in CI.
 * **2026-12-27 — Unified Desktop GUI in Blood `pkg/ui` (`blood/packages/brulion_desktop_ui`).**
   Superseded by the 2026-12-27 four-platform native UI decision below (GTK4/Libadwaita on Linux,
   SwiftUI on macOS/iOS, WinUI 3 on Windows, Kotlin/Jetpack Compose on Android). The Phase 1
@@ -37,6 +45,11 @@ project, add a line here in the same commit.
 
 ## Chosen
 
+* **2026-12-31 — Stay on Tauri v2 + React 19 (`web/`) as the shipped desktop and Android shell
+  for now.** `src-tauri/` + `web/` remains the active, shipped desktop and Android shell; do
+  not propose or schedule `src-tauri/` retirement or native-shell cutover work unless the owner
+  reopens it. The four Blood native shells remain side by side in the repo without further
+  cutover work for now.
 * **2026-12-29 — Desktop navigation rail stays always visible in Agents / Code mode.** Overriding
   the UX benchmark round 3 "one navigation column" rule (`DESIGN.md`, `docs/REDESIGN.md`), on
   desktop the left navigation rail (`Journal`, `Calendar`, `Tasks`, `Pages`, `Agents`,
