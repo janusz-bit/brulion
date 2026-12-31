@@ -1,0 +1,6 @@
+Nowości w 0.59.0:
+• Desktop Files, navigation & rich embeds
+• UI smoothness, built-in WASM plugins & extensions
+• Reliability, security & cross-platform hardening
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.59.0
