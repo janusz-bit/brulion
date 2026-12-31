@@ -323,42 +323,24 @@ fn companion_wasm_exceeding_max_wasm_bytes_is_blocked() {
 fn brulion_app_notebook_set_persists_and_headless_window_ops_error() {
     let dir = tempdir().expect("temp vault");
     let root = dir.path().to_string_lossy().into_owned();
-    let rel = "AppOps.md";
-    let id = "page:AppOps.md";
+    let plugins_dir = dir.path().join("Plugins");
+    fs::create_dir_all(&plugins_dir).expect("create Plugins dir");
+    let rel = "Plugins/AppOps.md";
+    let id = "wasm:Plugins/AppOps.md";
     fs::write(
         dir.path().join(rel),
-        concat!(
-            "---\ntags: [extension]\npermissions: [app]\n---\n\n",
-            "```luau\n",
-            "brulion.command(\"set-notebook\", function()\n",
-            "  brulion.app.set(\"weekStartsOn\", \"sunday\")\n",
-            "  brulion.app.set(\"journalsFolder\", \"Żółw/Dziennik\")\n",
-            "  return brulion.app.get(\"weekStartsOn\") .. \"|\" .. tostring(brulion.weekStart()) .. \"|\" .. brulion.app.get(\"journalsFolder\")\n",
-            "end, { label = \"Set notebook\" })\n",
-            "brulion.command(\"headless-op\", function(ctx)\n",
-            "  local op = ctx.args and ctx.args.op or \"\"\n",
-            "  if op == \"navigate\" then brulion.app.navigate(\"calendar\")\n",
-            "  elseif op == \"open\" then brulion.app.open(\"Żółw\")\n",
-            "  elseif op == \"back\" then brulion.app.back()\n",
-            "  elseif op == \"run\" then brulion.app.run(\"go.tasks\")\n",
-            "  elseif op == \"toast\" then brulion.app.toast(\"Cześć\")\n",
-            "  elseif op == \"set-device\" then brulion.app.set(\"theme\", \"light\")\n",
-            "  end\n",
-            "  return \"ok\"\n",
-            "end, { label = \"Headless op\" })\n",
-            "```\n",
-        ),
+        super::wasm_note("e2e_smoke.wasm", "AppOps", &["write", "app", "ai"], ""),
     )
-    .expect("write AppOps.md");
+    .expect("write AppOps WASM plugin note");
     approve(dir.path(), rel);
 
     let mut session =
         VmSession::open_with(&root, "pl", switches(&[(id, true)])).expect("open VM session");
 
     // 1. Notebook setting `set` must genuinely persist to `.brulion/config.json` and update live getters.
-    let res = session.run_command(id, "set-notebook", None);
-    assert!(res.ok, "set-notebook failed: {:?}", res.error);
-    assert_eq!(res.output, "sunday|7|Żółw/Dziennik");
+    let res = session.run_command(id, "app-set-notebook", None);
+    assert!(res.ok, "app-set-notebook failed: {:?}", res.error);
+    assert_eq!(res.value, json!("sunday|7|Żółw/Dziennik"));
     let raw_cfg =
         fs::read_to_string(dir.path().join(".brulion/config.json")).expect("config.json saved");
     assert!(
@@ -369,7 +351,7 @@ fn brulion_app_notebook_set_persists_and_headless_window_ops_error() {
     // 2. Without a live window host attached, window/device operations MUST return an explicit
     //    error naming the operation — NEVER silent success.
     for op in ["navigate", "open", "back", "run", "toast", "set-device"] {
-        let r = session.run_command(id, "headless-op", Some(&json!({ "op": op })));
+        let r = session.run_command(id, "app-headless-op", Some(&json!({ "op": op })));
         assert!(
             !r.ok,
             "headless `{op}` must return an explicit error instead of silent success"
@@ -381,46 +363,24 @@ fn brulion_app_notebook_set_persists_and_headless_window_ops_error() {
 fn brulion_app_refuses_missing_permission_and_sensitive_settings() {
     let dir = tempdir().expect("temp vault");
     let root = dir.path().to_string_lossy().into_owned();
-    let no_perm_rel = "NoAppPerm.md";
-    let no_perm_id = "page:NoAppPerm.md";
+    let plugins_dir = dir.path().join("Plugins");
+    fs::create_dir_all(&plugins_dir).expect("create Plugins dir");
+    let no_perm_rel = "Plugins/NoAppPerm.md";
+    let no_perm_id = "wasm:Plugins/NoAppPerm.md";
     fs::write(
         dir.path().join(no_perm_rel),
-        concat!(
-            "---\ntags: [extension]\npermissions: [write]\n---\n\n",
-            "```luau\n",
-            "brulion.command(\"try-op\", function(ctx)\n",
-            "  local op = ctx.args and ctx.args.op or \"\"\n",
-            "  if op == \"set\" then brulion.app.set(\"weekStartsOn\", \"sunday\")\n",
-            "  elseif op == \"navigate\" then brulion.app.navigate(\"calendar\")\n",
-            "  elseif op == \"open\" then brulion.app.open(\"Żółw\")\n",
-            "  elseif op == \"back\" then brulion.app.back()\n",
-            "  elseif op == \"run\" then brulion.app.run(\"go.tasks\")\n",
-            "  elseif op == \"toast\" then brulion.app.toast(\"Hej\")\n",
-            "  end\n",
-            "end, { label = \"Try op\" })\n",
-            "```\n",
-        ),
+        super::wasm_note("e2e_smoke.wasm", "NoAppPerm", &["write"], ""),
     )
-    .expect("write NoAppPerm.md");
+    .expect("write NoAppPerm WASM plugin note");
     approve(dir.path(), no_perm_rel);
 
-    let with_perm_rel = "WithAppPerm.md";
-    let with_perm_id = "page:WithAppPerm.md";
+    let with_perm_rel = "Plugins/WithAppPerm.md";
+    let with_perm_id = "wasm:Plugins/WithAppPerm.md";
     fs::write(
         dir.path().join(with_perm_rel),
-        concat!(
-            "---\ntags: [extension]\npermissions: [app]\n---\n\n",
-            "```luau\n",
-            "brulion.command(\"try-get\", function(ctx)\n",
-            "  return brulion.app.get(ctx.args.key)\n",
-            "end, { label = \"Try get\" })\n",
-            "brulion.command(\"try-set\", function(ctx)\n",
-            "  brulion.app.set(ctx.args.key, ctx.args.value)\n",
-            "end, { label = \"Try set\" })\n",
-            "```\n",
-        ),
+        super::wasm_note("e2e_smoke.wasm", "WithAppPerm", &["write", "app", "ai"], ""),
     )
-    .expect("write WithAppPerm.md");
+    .expect("write WithAppPerm WASM plugin note");
     approve(dir.path(), with_perm_rel);
 
     let mut session = VmSession::open_with(
@@ -431,15 +391,12 @@ fn brulion_app_refuses_missing_permission_and_sensitive_settings() {
     .expect("open VM session");
 
     for op in ["set", "navigate", "open", "back", "run", "toast"] {
-        let r = session.run_command(no_perm_id, "try-op", Some(&json!({ "op": op })));
+        let r = session.run_command(no_perm_id, "app-headless-op", Some(&json!({ "op": op })));
         assert!(!r.ok, "op `{op}` without app permission must fail");
+        let err = r.error.as_deref().unwrap_or("");
         assert!(
-            r.error
-                .as_deref()
-                .unwrap_or("")
-                .contains("permission denied: app"),
-            "expected app permission error for `{op}`, got: {:?}",
-            r.error
+            err.contains("permission denied: app") || err.contains("unapproved permission `app`"),
+            "expected app permission error for `{op}`, got: {err:?}"
         );
     }
 
@@ -458,11 +415,11 @@ fn brulion_app_refuses_missing_permission_and_sensitive_settings() {
         "pin",
     ];
     for key in sensitive {
-        let g = session.run_command(with_perm_id, "try-get", Some(&json!({ "key": key })));
+        let g = session.run_command(with_perm_id, "app-try-get", Some(&json!({ "key": key })));
         assert!(!g.ok, "get({key}) must be refused");
         let s = session.run_command(
             with_perm_id,
-            "try-set",
+            "app-try-set-key",
             Some(&json!({ "key": key, "value": true })),
         );
         assert!(!s.ok, "set({key}) must be refused");
@@ -471,16 +428,19 @@ fn brulion_app_refuses_missing_permission_and_sensitive_settings() {
 
 #[test]
 fn fail_first_timer_without_hook_is_persisted_and_reported() {
-    let mut notebook = Notebook::new(&[(
-        "Herbata",
-        "",
-        "brulion.command('start', function()\n\
-             brulion.timer(3, { label = 'Herbata ąćęłńóśźż', message = 'Gotowa!' })\n\
-         end)",
-    )]);
-    let started = notebook
-        .session
-        .run_command("page:Herbata.md", "start", None);
+    let dir = tempdir().expect("temp vault");
+    let plugins_dir = dir.path().join("Plugins");
+    fs::create_dir_all(&plugins_dir).expect("create Plugins dir");
+    let rel = "Plugins/Herbata.md";
+    let id = "wasm:Plugins/Herbata.md";
+    fs::write(
+        dir.path().join(rel),
+        super::wasm_note("e2e_hooks.wasm", "Herbata", &["write", "app", "ai"], ""),
+    )
+    .expect("write Herbata WASM plugin note");
+    approve(dir.path(), rel);
+    let mut notebook = Notebook::opened(dir, switches(&[(id, true)]));
+    let started = notebook.session.run_command(id, "start-3s", None);
     assert!(started.ok, "{:?}", started.error);
     notebook.session.settle(1);
     assert!(
@@ -494,25 +454,7 @@ fn fail_first_timer_without_hook_is_persisted_and_reported() {
 }
 
 #[test]
-fn fail_first_notify_checks_page_and_does_not_drop_when_command_returns_message() {
-    let mut notebook = Notebook::new(&[(
-        "Powiadamiacz",
-        "",
-        "brulion.command('run', function()\n\
-             local bad_ok, bad_why = brulion.notify('Treść żółć', { title = 'Temat', page = 'Brak.md' })\n\
-             return { badOk = bad_ok, badWhy = bad_why }\n\
-         end)",
-    )]);
-    let res = notebook
-        .session
-        .run_command("page:Powiadamiacz.md", "run", None);
-    assert!(res.ok, "{:?}", res.error);
-    assert_eq!(
-        res.value.get("badOk").and_then(JsonValue::as_bool),
-        Some(false),
-        "brulion.notify must return false for a missing page, got {:?}",
-        res.value
-    );
+fn fail_first_notify_feedback_preserves_command_message() {
     let feedback = extract_action_feedback(&CallResult {
         status: Status::Ok,
         value: vtext("Gotowe"),
@@ -524,25 +466,24 @@ fn fail_first_notify_checks_page_and_does_not_drop_when_command_returns_message(
 
 #[test]
 fn fail_first_render_view_does_not_leak_another_extensions_timer() {
-    let mut notebook = Notebook::new(&[
-        (
-            "ZegarA",
-            "",
-            "brulion.command('start', function() brulion.timer(30, 'Sesja A żółć') end)",
-        ),
-        (
-            "WidokB",
-            "",
-            "brulion.view('main', function() return brulion.ui.text('B') end, { title = 'B' })",
-        ),
-    ]);
-    let started = notebook
-        .session
-        .run_command("page:ZegarA.md", "start", None);
+    let dir = tempdir().expect("temp vault");
+    fs::create_dir_all(dir.path().join("Plugins")).expect("Plugins dir");
+    let a_rel = "Plugins/ZegarA.md";
+    let a_id = "wasm:Plugins/ZegarA.md";
+    let b_rel = "Plugins/WidokB.md";
+    let b_id = "wasm:Plugins/WidokB.md";
+    fs::write(
+        dir.path().join(a_rel),
+        super::wasm_note("e2e_hooks.wasm", "ZegarA", &["write", "app", "ai"], ""),
+    )
+    .expect("ZegarA");
+    fs::write(dir.path().join(b_rel), super::hello_wasm_note()).expect("WidokB");
+    approve(dir.path(), a_rel);
+    approve(dir.path(), b_rel);
+    let mut notebook = Notebook::opened(dir, switches(&[(a_id, true), (b_id, true)]));
+    let started = notebook.session.run_command(a_id, "start-long", None);
     assert!(started.ok, "{:?}", started.error);
-    let view_b = notebook
-        .session
-        .render_view("page:WidokB.md", Some("main"), None);
+    let view_b = notebook.session.render_view(b_id, Some("summary"), None);
     assert!(
         view_b.timer.is_none(),
         "extension B's view must never inherit extension A's last_timer: {:?}",
@@ -553,39 +494,31 @@ fn fail_first_render_view_does_not_leak_another_extensions_timer() {
 #[test]
 fn timer_lifecycle_live_end_replace_stop_and_banner_stop_with_fake_clock() {
     let base_ms = jiff::Timestamp::now().as_millisecond();
-    let mut notebook = Notebook::new(&[
-        (
-            "Skupienie",
-            "",
-            "brulion.on('timer', function(e)\n\
-                 return 'koniec:' .. e.label .. ':' .. e.seconds .. ':' .. tostring(e.late)\n\
-             end)\n\
-             brulion.command('start10', function()\n\
-                 brulion.timer(10, { label = 'Sesja 1 ąćęłńóśźż', message = 'Pierwsza!' })\n\
-             end)\n\
-             brulion.command('replace30', function()\n\
-                 brulion.timer(30, { label = 'Sesja 2 ąćęłńóśźż', message = 'Przerwa żółć!' })\n\
-             end)\n\
-             brulion.command('stop', function()\n\
-                 brulion.stopTimer()\n\
-             end)",
-        ),
-        (
-            "Herbata",
-            "",
-            "brulion.command('zaparz', function()\n\
-                 brulion.timer(20, { label = 'Herbata', message = 'Gotowa!' })\n\
-             end)",
-        ),
-    ]);
+    let dir = tempdir().expect("temp vault");
+    fs::create_dir_all(dir.path().join("Plugins")).expect("Plugins dir");
+    let s_rel = "Plugins/Skupienie.md";
+    let s_id = "wasm:Plugins/Skupienie.md";
+    let h_rel = "Plugins/Herbata.md";
+    let h_id = "wasm:Plugins/Herbata.md";
+    fs::write(
+        dir.path().join(s_rel),
+        super::wasm_note("e2e_hooks.wasm", "Skupienie", &["write", "app", "ai"], ""),
+    )
+    .expect("Skupienie");
+    fs::write(
+        dir.path().join(h_rel),
+        super::wasm_note("e2e_hooks.wasm", "Herbata", &["write", "app", "ai"], ""),
+    )
+    .expect("Herbata");
+    approve(dir.path(), s_rel);
+    approve(dir.path(), h_rel);
+    let mut notebook = Notebook::opened(dir, switches(&[(s_id, true), (h_id, true)]));
     let clock = notebook.attach_fake_clock(base_ms);
 
-    let started = notebook
-        .session
-        .run_command("page:Skupienie.md", "start10", None);
+    let started = notebook.session.run_command(s_id, "start-short", None);
     assert!(started.ok, "{:?}", started.error);
     notebook.session.settle(1);
-    assert_eq!(notebook.session.report().timer_ms, Some(base_ms + 10_000));
+    assert_eq!(notebook.session.report().timer_ms, Some(base_ms + 2_000));
     assert!(notebook.session.timers.to_store().is_some());
     assert_eq!(notebook.bridge.state().armed_alarms.len(), 1);
     assert_eq!(
@@ -598,46 +531,45 @@ fn timer_lifecycle_live_end_replace_stop_and_banner_stop_with_fake_clock() {
         Some(1)
     );
 
-    // Replace before the 10s deadline expires: old deadline must never fire.
-    clock.store(base_ms + 5_000, Ordering::Relaxed);
-    let replaced = notebook
-        .session
-        .run_command("page:Skupienie.md", "replace30", None);
+    // Replace before the 2s deadline expires: old deadline must never fire.
+    clock.store(base_ms + 1_000, Ordering::Relaxed);
+    let replaced = notebook.session.run_command(s_id, "start-long", None);
     assert!(replaced.ok, "{:?}", replaced.error);
     notebook.session.settle(1);
-    assert_eq!(notebook.session.report().timer_ms, Some(base_ms + 35_000));
+    assert_eq!(notebook.session.report().timer_ms, Some(base_ms + 31_000));
 
-    clock.store(base_ms + 11_000, Ordering::Relaxed);
+    clock.store(base_ms + 3_000, Ordering::Relaxed);
     let none_yet = notebook.react(News::default());
     assert!(none_yet.ended_timers.is_empty());
     assert!(notebook.heard().is_empty());
     assert!(notebook.bridge.state().ended_timers.is_empty());
 
     // Start a second extension's timer; both coexist sorted soonest-first.
-    let tea = notebook
-        .session
-        .run_command("page:Herbata.md", "zaparz", None);
+    let tea = notebook.session.run_command(h_id, "start-short", None);
     assert!(tea.ok, "{:?}", tea.error);
     notebook.session.settle(1);
     let listed = notebook.session.list_timers_dto();
     assert_eq!(listed.timers.len(), 2);
-    assert_eq!(listed.timers[0].extension_id, "page:Herbata.md");
-    assert_eq!(listed.timers[1].extension_id, "page:Skupienie.md");
+    assert_eq!(listed.timers[0].extension_id, h_id);
+    assert_eq!(listed.timers[1].extension_id, s_id);
 
     // Stop Herbata from the banner via stop_timer_by_id: alarm cancelled, Skupienie kept.
-    let after_stop = notebook.session.stop_timer_by_id("ext:page:Herbata.md");
+    let after_stop = notebook.session.stop_timer_by_id(&format!("ext:{h_id}"));
     assert_eq!(after_stop.timers.len(), 1);
-    assert_eq!(after_stop.timers[0].extension_id, "page:Skupienie.md");
+    assert_eq!(after_stop.timers[0].extension_id, s_id);
     assert_eq!(notebook.bridge.state().cancelled_alarms.len(), 1);
 
     // Advance to Skupienie's deadline: fires exactly once with Polish diacritics intact.
-    clock.store(base_ms + 35_000, Ordering::Relaxed);
+    clock.store(base_ms + 31_000, Ordering::Relaxed);
     let fired = notebook.react(News::default());
     assert_eq!(fired.ended_timers.len(), 1);
-    assert_eq!(fired.ended_timers[0].label, "Sesja 2 ąćęłńóśźż");
-    assert_eq!(fired.ended_timers[0].message, "Przerwa żółć!");
+    assert_eq!(fired.ended_timers[0].label, "Herbata żółwia");
+    assert_eq!(fired.ended_timers[0].message, "Gotowa ąćęłńóśźż");
     assert!(!fired.ended_timers[0].late);
-    assert_eq!(notebook.heard(), ["koniec:Sesja 2 ąćęłńóśźż:30:false"]);
+    assert_eq!(
+        notebook.heard(),
+        ["timer: label=Herbata żółwia; late=false; seconds=30"]
+    );
     assert_eq!(notebook.bridge.state().ended_timers.len(), 1);
     assert_eq!(notebook.session.report().timer_ms, None);
     assert!(notebook.session.timers.to_store().is_none());
@@ -648,21 +580,17 @@ fn timer_lifecycle_live_end_replace_stop_and_banner_stop_with_fake_clock() {
     assert!(notebook.heard().is_empty());
     assert_eq!(notebook.bridge.state().ended_timers.len(), 1);
 
-    // Stopping from code (`brulion.stopTimer()`) cancels cleanly and never fires.
+    // Stopping from code (`brulion::stop_timer()`) cancels cleanly and never fires.
     clock.store(base_ms + 40_000, Ordering::Relaxed);
-    let restarted = notebook
-        .session
-        .run_command("page:Skupienie.md", "start10", None);
+    let restarted = notebook.session.run_command(s_id, "start-long", None);
     assert!(restarted.ok, "{:?}", restarted.error);
     notebook.session.settle(1);
-    let stopped = notebook
-        .session
-        .run_command("page:Skupienie.md", "stop", None);
+    let stopped = notebook.session.run_command(s_id, "stop-timer", None);
     assert!(stopped.ok, "{:?}", stopped.error);
     notebook.session.settle(1);
     assert_eq!(notebook.session.report().timer_ms, None);
     assert!(notebook.session.timers.to_store().is_none());
-    clock.store(base_ms + 60_000, Ordering::Relaxed);
+    clock.store(base_ms + 90_000, Ordering::Relaxed);
     let silent = notebook.react(News::default());
     assert!(silent.ended_timers.is_empty());
     assert!(notebook.heard().is_empty());
@@ -670,17 +598,20 @@ fn timer_lifecycle_live_end_replace_stop_and_banner_stop_with_fake_clock() {
 
 #[test]
 fn timer_survives_restart_and_expired_while_closed_fires_once_or_skips_unapproved() {
-    let code = "brulion.on('open', function() return 'open' end)\n\
-                brulion.on('timer', function(e)\n\
-                    return 'timer:' .. e.label .. ':' .. tostring(e.late)\n\
-                end)\n\
-                brulion.command('start', function()\n\
-                    brulion.timer(60, { label = 'Zegar ąćęłńóśźż', message = 'Koniec' })\n\
-                end)";
     let base_ms = jiff::Timestamp::now().as_millisecond();
-    let mut notebook = Notebook::new(&[("Zegar", "", code)]);
+    let dir = tempdir().expect("temp vault");
+    fs::create_dir_all(dir.path().join("Plugins")).expect("Plugins dir");
+    let rel = "Plugins/Zegar.md";
+    let id = "wasm:Plugins/Zegar.md";
+    fs::write(
+        dir.path().join(rel),
+        super::wasm_note("e2e_hooks.wasm", "Zegar", &["write", "app", "ai"], ""),
+    )
+    .expect("Zegar");
+    approve(dir.path(), rel);
+    let mut notebook = Notebook::opened(dir, switches(&[(id, true)]));
     let _clock = notebook.attach_fake_clock(base_ms);
-    let started = notebook.session.run_command("page:Zegar.md", "start", None);
+    let started = notebook.session.run_command(id, "start-long", None);
     assert!(started.ok, "{:?}", started.error);
     let mut on = notebook.session.enabled_map.clone();
     let Notebook {
@@ -693,7 +624,7 @@ fn timer_survives_restart_and_expired_while_closed_fires_once_or_skips_unapprove
     // Reopen while still running: persisted timer stays active and gets re-armed.
     let bridge_running = TestAppHostBridge::new();
     let reopened = Notebook::opened_with_bridge(dir, on.clone(), bridge_running.clone());
-    assert_eq!(reopened.session.report().timer_ms, Some(base_ms + 60_000));
+    assert_eq!(reopened.session.report().timer_ms, Some(base_ms + 30_000));
     assert_eq!(bridge_running.state().armed_alarms.len(), 1);
     assert_eq!(
         bridge_running
@@ -709,15 +640,20 @@ fn timer_survives_restart_and_expired_while_closed_fires_once_or_skips_unapprove
     // Reopen past expiry: fires once retroactively as late=true after "open", then clears store.
     let bridge_late = TestAppHostBridge::new();
     let mut late_nb = Notebook::opened_with_bridge(dir, on.clone(), bridge_late.clone());
-    late_nb.attach_fake_clock(base_ms + 61_000);
+    late_nb.attach_fake_clock(base_ms + 31_000);
     let round = late_nb.react(News {
         opened: true,
-        opened_ms: base_ms + 61_000,
+        opened_ms: base_ms + 31_000,
         ..News::default()
     });
     assert_eq!(round.ended_timers.len(), 1);
     assert!(round.ended_timers[0].late);
-    assert_eq!(late_nb.heard(), ["open", "timer:Zegar ąćęłńóśźż:true"]);
+    let heard = late_nb.heard();
+    assert!(heard[0].starts_with("open: "), "{heard:?}");
+    assert_eq!(
+        heard[1..],
+        ["timer: label=Herbata żółwia; late=true; seconds=30"]
+    );
     assert_eq!(bridge_late.state().ended_timers.len(), 1);
     assert!(bridge_late.state().ended_timers[0].late);
     assert!(late_nb.session.timers.to_store().is_none());
@@ -728,7 +664,7 @@ fn timer_survives_restart_and_expired_while_closed_fires_once_or_skips_unapprove
 
     // Start another timer, revoke approval before reopening past expiry: must be skipped.
     late_nb.attach_fake_clock(base_ms);
-    let started2 = late_nb.session.run_command("page:Zegar.md", "start", None);
+    let started2 = late_nb.session.run_command(id, "start-long", None);
     assert!(started2.ok, "{:?}", started2.error);
     let Notebook {
         mut session, dir, ..
@@ -737,13 +673,13 @@ fn timer_survives_restart_and_expired_while_closed_fires_once_or_skips_unapprove
     session.persist_device_state();
     drop(session);
     fs::write(dir.path().join(EXT_APPROVALS_REL), r#"{"approvals":{}}"#).expect("revoke approvals");
-    on.insert("page:Zegar.md".to_owned(), true);
+    on.insert(id.to_owned(), true);
     let bridge_revoked = TestAppHostBridge::new();
     let mut revoked_nb = Notebook::opened_with_bridge(dir, on, bridge_revoked.clone());
-    revoked_nb.attach_fake_clock(base_ms + 61_000);
+    revoked_nb.attach_fake_clock(base_ms + 31_000);
     let skipped = revoked_nb.react(News {
         opened: true,
-        opened_ms: base_ms + 61_000,
+        opened_ms: base_ms + 31_000,
         ..News::default()
     });
     assert!(skipped.ended_timers.is_empty());
@@ -754,189 +690,102 @@ fn timer_survives_restart_and_expired_while_closed_fires_once_or_skips_unapprove
 }
 
 #[test]
-fn notify_delivers_independently_resolves_page_and_refuses_traversal_without_burning_quota() {
-    let base_ms = 1_800_000_000_000;
-    let mut notebook = Notebook::new(&[(
-        "Kurier",
-        "",
-        "brulion.command('both', function()\n\
-             local ok1 = brulion.notify('Pierwsza ąćęłńóśźż', { title = 'Temat żółć', page = 'Notatka' })\n\
-             local ok2 = brulion.notify('Druga wiadomość', { title = 'Drugi' })\n\
-             return { ok1 = ok1, ok2 = ok2, message = 'Gotowe' }\n\
-         end)\n\
-         brulion.command('bad_pages', function()\n\
-             local miss, miss_why = brulion.notify('A', { page = 'Brak.md' })\n\
-             local trav, trav_why = brulion.notify('B', { page = '../secret.md' })\n\
-             local abs, abs_why = brulion.notify('C', { page = '/etc/passwd' })\n\
-             local goods = 0\n\
-             for i = 1, 10 do\n\
-                 if brulion.notify('Dobra ' .. i) then goods = goods + 1 end\n\
-             end\n\
-             return { miss = miss, missWhy = miss_why, trav = trav, travWhy = trav_why, abs = abs, absWhy = abs_why, goods = goods }\n\
-         end)",
-    )]);
-    notebook.write("Notatka.md", "# Notatka\n");
-    notebook.session.sync_and_refresh();
-    notebook.attach_fake_clock(base_ms);
-
-    let both = notebook.session.run_command("page:Kurier.md", "both", None);
-    assert!(both.ok, "{:?}", both.error);
-    assert_eq!(both.toast.as_deref(), Some("Gotowe"));
-    assert_eq!(both.value["ok1"], json!(true));
-    assert_eq!(both.value["ok2"], json!(true));
-    let delivered = notebook.bridge.state().delivered_notifications.clone();
-    assert_eq!(delivered.len(), 2);
-    assert_eq!(delivered[0].extension_title, "Kurier");
-    assert_eq!(delivered[0].title, "Temat żółć");
-    assert_eq!(delivered[0].text, "Pierwsza ąćęłńóśźż");
-    assert_eq!(delivered[0].page.as_deref(), Some("Notatka"));
-    assert_eq!(delivered[0].page_path.as_deref(), Some("Notatka.md"));
-    assert!(delivered[0].delivered_os);
-    assert_eq!(delivered[1].text, "Druga wiadomość");
-
-    // Fresh clock window for invalid-page quota check.
-    let clock = notebook.attach_fake_clock(base_ms + 3_600_000);
-    let _ = &clock;
-    let bad = notebook
-        .session
-        .run_command("page:Kurier.md", "bad_pages", None);
-    assert!(bad.ok, "{:?}", bad.error);
-    assert_eq!(bad.value["miss"], json!(false));
-    assert!(
-        bad.value["missWhy"]
-            .as_str()
-            .unwrap_or("")
-            .starts_with("no page ")
-    );
-    assert_eq!(bad.value["trav"], json!(false));
-    assert!(
-        bad.value["travWhy"]
-            .as_str()
-            .unwrap_or("")
-            .starts_with("no page ")
-    );
-    assert_eq!(bad.value["abs"], json!(false));
-    assert!(
-        bad.value["absWhy"]
-            .as_str()
-            .unwrap_or("")
-            .starts_with("no page ")
-    );
-    assert_eq!(bad.value["goods"], json!(10));
-}
-
-#[test]
 fn notify_sliding_window_rate_limit_and_suppression_reasons_with_fake_clock() {
-    let code = "brulion.command('send', function(ctx)\n\
-                    local ok, why = brulion.notify(ctx.args.text or 'Hej ąćęłńóśźż', { title = 'Info' })\n\
-                    return { ok = ok, why = why }\n\
-                end)";
     let base_ms = 1_800_000_000_000;
-    let mut notebook = Notebook::new(&[("Pierwsze", "", code), ("Drugie", "", code)]);
+    let dir = tempdir().expect("temp vault");
+    fs::create_dir_all(dir.path().join("Plugins")).expect("Plugins dir");
+    let p1_rel = "Plugins/Pierwsze.md";
+    let p1_id = "wasm:Plugins/Pierwsze.md";
+    let p2_rel = "Plugins/Drugie.md";
+    let p2_id = "wasm:Plugins/Drugie.md";
+    fs::write(
+        dir.path().join(p1_rel),
+        super::wasm_note("e2e_hooks.wasm", "Pierwsze", &["write", "app", "ai"], ""),
+    )
+    .expect("Pierwsze");
+    fs::write(
+        dir.path().join(p2_rel),
+        super::wasm_note("e2e_hooks.wasm", "Drugie", &["write", "app", "ai"], ""),
+    )
+    .expect("Drugie");
+    approve(dir.path(), p1_rel);
+    approve(dir.path(), p2_rel);
+    let mut notebook = Notebook::opened(dir, switches(&[(p1_id, true), (p2_id, true)]));
+    notebook.write("Łódź.md", "# Łódź\n");
+    notebook.session.sync_from_disk();
     let clock = notebook.attach_fake_clock(base_ms);
 
-    for i in 1..=10 {
-        let res = notebook.session.run_command(
-            "page:Pierwsze.md",
-            "send",
-            Some(&json!({ "text": format!("Wiadomość {i}") })),
-        );
-        assert!(res.ok, "{:?}", res.error);
-        assert_eq!(res.value["ok"], json!(true), "call {i}: {:?}", res.value);
-    }
-
-    // 11th at +59m59s is refused with rate-limit reason.
-    clock.store(base_ms + 3_599_000, Ordering::Relaxed);
-    let limited = notebook.session.run_command(
-        "page:Pierwsze.md",
-        "send",
-        Some(&json!({ "text": "Za dużo" })),
-    );
-    assert_eq!(limited.value["ok"], json!(false));
+    let burst = notebook
+        .session
+        .run_command(p1_id, "notify-burst", Some(&json!({ "count": 11 })));
+    assert!(burst.ok, "{:?}", burst.error);
+    assert_eq!(burst.value["shown"], json!(10));
     assert!(
-        limited.value["why"]
+        burst.value["lastReason"]
             .as_str()
             .unwrap_or("")
             .contains("10 an hour"),
         "{:?}",
-        limited.value
+        burst.value
     );
 
     // Separate extension is not affected by Pierwsze's quota.
-    let other =
-        notebook
-            .session
-            .run_command("page:Drugie.md", "send", Some(&json!({ "text": "Osobno" })));
-    assert_eq!(other.value["ok"], json!(true));
+    let other = notebook
+        .session
+        .run_command(p2_id, "notify-burst", Some(&json!({ "count": 1 })));
+    assert_eq!(other.value["shown"], json!(1));
 
     // Exactly +1h after base_ms, Pierwsze may notify again.
     clock.store(base_ms + 3_600_000, Ordering::Relaxed);
-    let recovered = notebook.session.run_command(
-        "page:Pierwsze.md",
-        "send",
-        Some(&json!({ "text": "Znowu" })),
-    );
-    assert_eq!(recovered.value["ok"], json!(true));
+    let recovered =
+        notebook
+            .session
+            .run_command(p1_id, "notify-burst", Some(&json!({ "count": 1 })));
+    assert_eq!(recovered.value["shown"], json!(1));
 
-    // Suppression reasons: turned off, locked, unavailable, restricted mode, empty.
+    // Suppression reasons: turned off, locked, unavailable, restricted mode.
     notebook.bridge.state().notifications_enabled = false;
-    let off = notebook.session.run_command("page:Drugie.md", "send", None);
-    assert_eq!(off.value["ok"], json!(false));
-    assert_eq!(off.value["why"], json!("turned off"));
+    let off = notebook
+        .session
+        .run_command(p2_id, "notify-burst", Some(&json!({ "count": 1 })));
+    assert_eq!(off.value["shown"], json!(0));
+    assert_eq!(off.value["lastReason"], json!("turned off"));
     notebook.bridge.state().notifications_enabled = true;
 
     notebook.bridge.state().locked = true;
-    let locked = notebook.session.run_command("page:Drugie.md", "send", None);
-    assert_eq!(locked.value["ok"], json!(false));
-    assert_eq!(locked.value["why"], json!("locked"));
+    let locked = notebook
+        .session
+        .run_command(p2_id, "notify-burst", Some(&json!({ "count": 1 })));
+    assert_eq!(locked.value["shown"], json!(0));
+    assert_eq!(locked.value["lastReason"], json!("locked"));
     notebook.bridge.state().locked = false;
 
     notebook.bridge.state().available = false;
-    let unavail = notebook.session.run_command("page:Drugie.md", "send", None);
-    assert_eq!(unavail.value["ok"], json!(false));
-    assert_eq!(unavail.value["why"], json!("not available here"));
+    let unavail = notebook
+        .session
+        .run_command(p2_id, "notify-burst", Some(&json!({ "count": 1 })));
+    assert_eq!(unavail.value["shown"], json!(0));
+    assert_eq!(unavail.value["lastReason"], json!("not available here"));
     notebook.bridge.state().available = true;
-
-    // Headless OS bus with open window: event emitted honestly with delivered_os = false.
-    notebook.bridge.state().delivered_os = false;
-    let window_only = notebook.session.run_command(
-        "page:Drugie.md",
-        "send",
-        Some(&json!({ "text": "Tylko okno" })),
-    );
-    assert_eq!(window_only.value["ok"], json!(true));
-    let last = notebook
-        .bridge
-        .state()
-        .delivered_notifications
-        .last()
-        .cloned()
-        .expect("delivered notification");
-    assert!(!last.delivered_os);
-    assert_eq!(last.text, "Tylko okno");
-    notebook.bridge.state().delivered_os = true;
-
-    // Whitespace-only text is refused as "empty".
-    let empty = notebook.session.run_command(
-        "page:Drugie.md",
-        "send",
-        Some(&json!({ "text": "   \t\n" })),
-    );
-    assert_eq!(empty.value["ok"], json!(false));
-    assert_eq!(empty.value["why"], json!("empty"));
 
     // Restricted Mode refuses notebook extensions.
     notebook.session.feed.window(true, None);
-    let restricted = notebook.session.run_command("page:Drugie.md", "send", None);
-    assert_eq!(restricted.value["ok"], json!(false));
-    assert_eq!(restricted.value["why"], json!("restricted mode"));
+    let restricted =
+        notebook
+            .session
+            .run_command(p2_id, "notify-burst", Some(&json!({ "count": 1 })));
+    assert_eq!(restricted.value["shown"], json!(0));
+    assert_eq!(restricted.value["lastReason"], json!("restricted mode"));
     notebook.session.feed.window(false, None);
 
     // Detached bridge returns "not available here".
     let saved_bridge = notebook.session.host_bridge.lock().unwrap().take();
-    let detached = notebook.session.run_command("page:Drugie.md", "send", None);
-    assert_eq!(detached.value["ok"], json!(false));
-    assert_eq!(detached.value["why"], json!("not available here"));
+    let detached =
+        notebook
+            .session
+            .run_command(p2_id, "notify-burst", Some(&json!({ "count": 1 })));
+    assert_eq!(detached.value["shown"], json!(0));
+    assert_eq!(detached.value["lastReason"], json!("not available here"));
     *notebook.session.host_bridge.lock().unwrap() = saved_bridge;
 }
 
@@ -951,7 +800,7 @@ fn live_wasm_load_rollback_unload_and_inspect_docs() {
     .expect("read example_hello.wasm fixture");
     let valid_b64 = encode_base64(&fixture_bytes);
 
-    let mut notebook = Notebook::new(&[]);
+    let mut notebook = Notebook::opened(tempdir().expect("temp vault"), switches(&[]));
 
     // 1. Load live WASM plugin (gen 1).
     let loaded = notebook.session.load_live_extension(

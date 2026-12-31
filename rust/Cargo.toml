@@ -83,8 +83,6 @@ brulion-automation = { path = "crates/brulion-automation" }
 brulion-backup = { path = "crates/brulion-backup" }
 brulion-extensions = { path = "crates/brulion-extensions" }
 brulion-wasm-plugins = { path = "crates/brulion-wasm-plugins" }
-# Luau (brulion-extensions): mlua builds the Luau VM from source (luau0-src, MIT) with `cc`.
-mlua = { version = "0.12.3", default-features = false, features = ["luau"] }
 # WebAssembly plugin interpreter (brulion-wasm-plugins): 100% pure Rust, MIT/Apache-2.0.
 wasmi = { version = "2.0.5", default-features = false, features = ["stable", "std", "validate", "auto-dispatch"] }
 brulion-io = { path = "crates/brulion-io" }
@@ -106,7 +104,6 @@ brulion-app-notify = { path = "crates/brulion-app-notify" }
 brulion-app-pdf = { path = "crates/brulion-app-pdf" }
 brulion-app-ui = { path = "crates/brulion-app-ui" }
 brulion-app-services = { path = "crates/brulion-app-services" }
-brulion-app-extensions = { path = "crates/brulion-app-extensions" }
 brulion-app-io = { path = "crates/brulion-app-io" }
 brulion-app-host = { path = "crates/brulion-app-host" }
 brulion-app-shell = { path = "crates/brulion-app-shell" }

@@ -6,9 +6,7 @@ use std::time::Instant;
 
 use brulion_app_shell::{MAX_PALETTE_COMMANDS, one_line_label};
 use brulion_extensions::viewtree::parse_view;
-use brulion_extensions::{
-    CallResult, Engine, Status, Variant, VariantExt, VariantMap, ViewInfo, vtext,
-};
+use brulion_extensions::{CallResult, Status, Variant, VariantExt, VariantMap, ViewInfo, vtext};
 use brulion_wasm_plugins::WasmEngine;
 use serde_json::Value as JsonValue;
 use tokio::sync::oneshot;
@@ -95,14 +93,12 @@ impl VmSession {
 
     pub(super) fn all_commands(&self) -> Vec<brulion_extensions::CommandInfo> {
         let mut out = self.wasm_engine.commands();
-        out.extend(self.engine.commands());
         out.sort_by(|a, b| (&a.extension, &a.name).cmp(&(&b.extension, &b.name)));
         out
     }
 
     pub(super) fn all_views(&self) -> Vec<ViewInfo> {
         let mut out = self.wasm_engine.views();
-        out.extend(self.engine.views());
         out.sort_by(|a, b| (&a.extension, &a.name).cmp(&(&b.extension, &b.name)));
         out
     }
@@ -179,7 +175,7 @@ impl VmSession {
 
         ExtVmListDto {
             available: true,
-            vm_version: format!("{} + {}", WasmEngine::version(), Engine::version()),
+            vm_version: WasmEngine::version(),
             extensions,
             active_vault_path: Some(self.vault_root.clone()),
         }
@@ -243,12 +239,7 @@ impl VmSession {
         self.last_view_params
             .insert((ext_id.to_owned(), view_id.clone()), params.clone());
 
-        let is_wasm = self.wasm_engine.is_loaded(ext_id);
-        let result = if is_wasm {
-            self.wasm_engine.render(ext_id, &view_id, &params)
-        } else {
-            self.engine.render(ext_id, &view_id, &params)
-        };
+        let result = self.wasm_engine.render(ext_id, &view_id, &params);
         self.apply_timer_calls();
         let (logs, mut timer) = {
             let cap = self.capture.borrow();
@@ -268,11 +259,7 @@ impl VmSession {
 
         if !result.ok() {
             if result.status == Status::Suspended {
-                if is_wasm {
-                    self.wasm_engine.cancel_call(result.call);
-                } else {
-                    self.engine.cancel_call(result.call);
-                }
+                self.wasm_engine.cancel_call(result.call);
             }
             let err_msg = if result.error.is_empty() {
                 format!("View failed with status: {}", result.status.name())
@@ -363,13 +350,10 @@ impl VmSession {
         json_object_into_variant_map(payload, &mut args);
         json_object_into_variant_map(form_state, &mut args);
 
-        let is_wasm = self.wasm_engine.is_loaded(&ext_id);
-        let result = if is_wasm {
-            self.wasm_engine
-                .act(&ext_id, &view_id, action_id.trim(), &args)
-        } else {
-            self.engine.act(&ext_id, &view_id, action_id.trim(), &args)
-        };
+        let is_wasm = true;
+        let result = self
+            .wasm_engine
+            .act(&ext_id, &view_id, action_id.trim(), &args);
         self.go_on(
             result,
             OpenCall {
@@ -417,14 +401,10 @@ impl VmSession {
         ctx.insert("selection".into(), vtext(""));
         ctx.insert("args".into(), Variant::Map(arg_map.clone()));
 
-        let is_wasm = self.wasm_engine.is_loaded(&ext_id);
-        let result = if is_wasm {
-            // (A plugin is in one call at a time, and the user went on without answering it.)
-            self.cancel_questions(|asking| asking == ext_id);
-            self.wasm_engine.run_command(&ext_id, cmd_id, &ctx)
-        } else {
-            self.engine.run_command(&ext_id, cmd_id, &ctx)
-        };
+        let is_wasm = true;
+        // (A plugin is in one call at a time, and the user went on without answering it.)
+        self.cancel_questions(|asking| asking == ext_id);
+        let result = self.wasm_engine.run_command(&ext_id, cmd_id, &ctx);
         self.go_on(
             result,
             OpenCall {
@@ -555,11 +535,7 @@ impl VmSession {
 
     pub(super) fn cancel_engine_call(&self, is_wasm: bool, call: i64) {
         self.parked.borrow_mut().remove(&(call, is_wasm));
-        if is_wasm {
-            self.wasm_engine.cancel_call(call);
-        } else {
-            self.engine.cancel_call(call);
-        }
+        self.wasm_engine.cancel_call(call);
     }
 
     pub(super) fn resume_engine_call(
@@ -569,11 +545,7 @@ impl VmSession {
         answer: &Variant,
     ) -> CallResult {
         self.unpark(is_wasm, call);
-        if is_wasm {
-            self.wasm_engine.resume_call(call, answer)
-        } else {
-            self.engine.resume_call(call, answer)
-        }
+        self.wasm_engine.resume_call(call, answer)
     }
 
     /// The id to call `raw_id` by ([`Self::runnable_id`]), unless it is a WASM plugin whose

@@ -55,9 +55,6 @@ use crate::blockedit::{
     remove_block_lines, remove_line_at, replace_block_text, replace_line_text, set_block_property,
     task_character,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use crate::engine::Limits;
-use crate::engine::json_to_variant;
 use crate::host::{
     BlockQuery, Host, HostError, InsertAt, ModuleSource, NoteLink, NotifySpec, PageQuery,
     TimerSpec, Variant, VariantExt, VariantMap, vtext,
@@ -65,7 +62,7 @@ use crate::host::{
 use crate::pageextension::{is_extension_page, page_tags, read_page_extension};
 use crate::reactions::as_indexed;
 use crate::text::parse_day;
-use crate::typecheck::TypeChecker;
+use crate::types::json_to_variant;
 
 /// What an extension's settings may take in the device state, as compact JSON.
 pub const MAX_SETTINGS_BYTES: usize = 64 * 1024;
@@ -103,8 +100,6 @@ pub struct Options {
     /// this device"). Unset: every extension page may (a sandbox: `brulion-cli extension …`,
     /// `brulion.checkExtension`).
     pub module_allowed: Option<ModuleAllowedFn>,
-    /// Luau's type checker for `brulion.checkExtension` (none: nothing is checked).
-    pub type_checker: Option<Rc<dyn TypeChecker>>,
 }
 
 impl std::fmt::Debug for Options {
@@ -129,7 +124,6 @@ impl Default for Options {
             max_blocks: 20000,
             dry_run: false,
             module_allowed: None,
-            type_checker: None,
         }
     }
 }
@@ -1198,31 +1192,16 @@ impl Host for NotebookHost {
         options.update_index = false;
         let when = self.clock();
         options.now = Some(Rc::new(move || when));
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            crate::sandbox::check_extension_page(
-                self.vault.clone(),
-                self.index.clone(),
-                &path,
-                content,
-                &options,
-                Limits {
-                    timeout_ms: 1000,
-                    memory_bytes: 32 << 20,
-                },
-            )
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = (&path, content, options);
-            let mut out = VariantMap::new();
-            out.insert("ok".into(), Variant::Bool(false));
-            out.insert(
-                "error".into(),
-                vtext("Luau checkExtension is not available in browser WebAssembly"),
-            );
-            out
-        }
+        let _ = (&path, content, options);
+        let mut out = VariantMap::new();
+        out.insert("ok".into(), Variant::Bool(false));
+        out.insert(
+            "error".into(),
+            vtext(
+                "Luau extension checking was removed in Plugin Kernel Stage 2. Use WebAssembly plugins (Blood or Rust) instead.",
+            ),
+        );
+        out
     }
 
     fn write(&mut self, extension: &str, page: &str, content: &str) -> Result<(), HostError> {

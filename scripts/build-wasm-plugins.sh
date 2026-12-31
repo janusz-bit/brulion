@@ -84,6 +84,8 @@ write_source_manifest() {
     "rust/crates/brulion-wasm-plugins/builtin/fiszki.wasm"
     "rust/crates/brulion-wasm-plugins/builtin/nawyki.wasm"
     "rust/crates/brulion-wasm-plugins/builtin/silownia.wasm"
+    "rust/crates/brulion-wasm-plugins/tests/fixtures/e2e_hooks.wasm"
+    "rust/crates/brulion-wasm-plugins/tests/fixtures/e2e_smoke.wasm"
     "rust/crates/brulion-wasm-plugins/tests/fixtures/example_hello.wasm"
   )
 
@@ -147,6 +149,19 @@ if [[ -d "$plugins_dir/example-hello" ]]; then
   raw_size=$(wc -c <"$fixture_dir/example_hello.wasm")
   echo "[build-wasm-plugins]   -> $fixture_dir/example_hello.wasm (${raw_size} B raw)"
 fi
+
+for fixture_pkg in e2e-smoke e2e-hooks; do
+  if [[ -d "$plugins_dir/$fixture_pkg" ]]; then
+    echo "[build-wasm-plugins] building $fixture_pkg (ABI v2 E2E test fixture)"
+    build_wasm "$fixture_pkg"
+    fixture_wasm="${fixture_pkg//-/_}.wasm"
+    cp "$plugins_dir/target/wasm32-unknown-unknown/release/$fixture_wasm" \
+      "$fixture_dir/$fixture_wasm"
+    check_no_builder_paths "$fixture_dir/$fixture_wasm"
+    raw_size=$(wc -c <"$fixture_dir/$fixture_wasm")
+    echo "[build-wasm-plugins]   -> $fixture_dir/$fixture_wasm (${raw_size} B raw)"
+  fi
+done
 
 if [[ "$BUILT_ANY" == "0" ]]; then
   echo "[build-wasm-plugins] no built-in plugin crates found under $plugins_dir" >&2

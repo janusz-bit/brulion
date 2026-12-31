@@ -197,7 +197,7 @@ pub fn approved_code(store: Option<&LocalStore>, id: &str) -> VariantMap {
     if object.value("hash").as_str().is_none_or(|h| h.len() != 64) {
         return VariantMap::new();
     }
-    match crate::engine::json_to_variant(&Json::Object(object)) {
+    match crate::types::json_to_variant(&Json::Object(object)) {
         Variant::Map(m) => m,
         _ => VariantMap::new(),
     }

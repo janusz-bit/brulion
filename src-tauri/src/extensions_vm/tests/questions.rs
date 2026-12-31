@@ -1,147 +1,85 @@
-//! Suspended question (`choose`, `ask`, `form`) and cancellation tests.
+//! Suspended question (`ask`, `choose`, `form`) and cancellation tests over WASM ABI v2.
 
 use std::fs;
 
 use serde_json::json;
 use tempfile::tempdir;
 
-use super::super::session::VmSession;
-use super::{approve, switches};
+use super::{approve, switches, wasm_note};
 
 #[test]
-fn dispatch_action_choose_suspends_and_resumes_with_selected_option() {
+fn run_command_chains_ask_choose_and_form_questions_and_supports_cancel() {
     let dir = tempdir().expect("temp vault");
     let root = dir.path().to_string_lossy().into_owned();
-    let rel = "InteractivePick.md";
-    let id = "page:InteractivePick.md";
+    let plugins_dir = dir.path().join("Plugins");
+    fs::create_dir_all(&plugins_dir).expect("create Plugins dir");
+    let rel = "Plugins/AskFlow.md";
+    let id = "wasm:Plugins/AskFlow.md";
     fs::write(
         dir.path().join(rel),
-        concat!(
-            "---\ntags: [extension]\n---\n\n",
-            "```luau\n",
-            "local picked = \"none\"\n",
-            "brulion.view(\"main\", function()\n",
-            "  return brulion.ui.column({ brulion.ui.heading(\"Picked: \" .. picked) })\n",
-            "end, {\n",
-            "  pick = function()\n",
-            "    local choice = brulion.choose(\"Pick\", {\"A\", \"B\"})\n",
-            "    if choice == nil then\n",
-            "      return \"cancelled\"\n",
-            "    end\n",
-            "    picked = choice\n",
-            "    return choice\n",
-            "  end\n",
-            "})\n",
-            "```\n"
-        ),
+        wasm_note("e2e_smoke.wasm", "AskFlow", &["write", "app", "ai"], ""),
     )
-    .expect("write interactive extension");
+    .expect("write e2e_smoke plugin note");
     approve(dir.path(), rel);
 
-    let mut session =
-        VmSession::open_with(&root, "en", switches(&[(id, true)])).expect("open VM session");
-    let act = session.dispatch_action(id, Some("main"), "pick", None, None);
-    assert!(act.ok, "suspended action should be ok: {:?}", act.error);
-    assert!(act.error.is_none());
-    let q = act.question.expect("expected suspended choose question");
-    assert_eq!(q.kind, "choose");
-    assert_eq!(q.title, "Pick");
-    assert_eq!(q.options, vec!["A".to_owned(), "B".to_owned()]);
-    assert_eq!(q.extension_id, id);
-    assert!(!q.is_wasm);
-    assert!(q.serial > 0);
-
-    let resumed = session.answer_suspended_question(q.serial, q.is_wasm, false, Some(&json!("B")));
-    assert!(resumed.ok, "resume failed: {:?}", resumed.error);
-    assert!(resumed.question.is_none());
-    assert_eq!(resumed.output, "B");
-    assert_eq!(resumed.value, json!("B"));
-
-    let after = session.render_view(id, Some("main"), None);
-    assert_eq!(after.title, "Picked: B");
-
-    // Explicit choice in payload still auto-resumes without returning a modal question.
-    let auto = session.dispatch_action(
-        id,
-        Some("main"),
-        "pick",
-        Some(&json!({ "choice": "A" })),
-        None,
-    );
-    assert!(auto.ok, "explicit choice failed: {:?}", auto.error);
-    assert!(auto.question.is_none());
-    assert_eq!(auto.view.title, "Picked: A");
-}
-
-#[test]
-fn run_command_chains_ask_and_form_questions_and_supports_cancel() {
-    let dir = tempdir().expect("temp vault");
-    let root = dir.path().to_string_lossy().into_owned();
-    let rel = "ChainedPrompt.md";
-    let id = "page:ChainedPrompt.md";
-    fs::write(
-        dir.path().join(rel),
-        concat!(
-            "---\ntags: [extension]\n---\n\n",
-            "```luau\n",
-            "brulion.command(\"wizard\", function()\n",
-            "  local name = brulion.ask(\"Exercise name?\")\n",
-            "  if not name then return \"aborted\" end\n",
-            "  local form = brulion.form(\"Log set\\nEnter working set\", {\n",
-            "    { key = \"weight\", label = \"Weight\", value = 80, step = 2.5, unit = \"kg\" },\n",
-            "    { key = \"note\", label = \"Note\", kind = \"text\", value = \"\", placeholder = \"Optional\" },\n",
-            "  })\n",
-            "  if not form then return \"aborted\" end\n",
-            "  return name .. \" \" .. tostring(form.weight) .. \"kg \" .. tostring(form.note)\n",
-            "end)\n",
-            "```\n"
-        ),
+    let bridge = super::reactions_support::TestAppHostBridge::new();
+    let shared = super::super::session::SharedVmState {
+        host_bridge: std::sync::Arc::new(std::sync::Mutex::new(Some(std::sync::Arc::new(bridge)))),
+        ..Default::default()
+    };
+    let mut session = super::super::session::VmSession::open_with_shared(
+        &super::super::VmNotebook::in_notebook_state(&root),
+        "pl",
+        switches(&[(id, true)]),
+        shared,
+        std::collections::BTreeMap::new(),
     )
-    .expect("write chained prompt extension");
-    approve(dir.path(), rel);
-
-    let mut session =
-        VmSession::open_with(&root, "en", switches(&[(id, true)])).expect("open VM session");
-    let step1 = session.run_command(id, "wizard", None);
+    .expect("open VM session");
+    let step1 = session.run_command(id, "ask-flow", None);
     assert!(step1.ok, "{:?}", step1.error);
     let q1 = step1.question.expect("expected ask question");
     assert_eq!(q1.kind, "ask");
-    assert_eq!(q1.title, "Exercise name?");
+    assert_eq!(q1.title, "Twoje słowo");
+    assert!(q1.is_wasm);
+    assert!(q1.serial > 0);
 
     let step2 =
-        session.answer_suspended_question(q1.serial, q1.is_wasm, false, Some(&json!("Squat")));
+        session.answer_suspended_question(q1.serial, q1.is_wasm, false, Some(&json!("zażółć")));
     assert!(step2.ok, "{:?}", step2.error);
-    let q2 = step2.question.expect("expected chained form question");
-    assert_eq!(q2.kind, "form");
-    assert_eq!(q2.title, "Log set");
-    assert_eq!(q2.details, "Enter working set");
-    assert_eq!(q2.extension_id, id);
-    assert_eq!(q2.fields.len(), 2);
-    assert_eq!(q2.fields[0].key, "weight");
-    assert_eq!(q2.fields[0].kind, "number");
-    assert_eq!(q2.fields[0].number_value, 80.0);
-    assert_eq!(q2.fields[0].step, Some(2.5));
-    assert_eq!(q2.fields[0].unit, "kg");
-    assert_eq!(q2.fields[1].key, "note");
-    assert_eq!(q2.fields[1].kind, "text");
-    assert_eq!(q2.fields[1].placeholder, "Optional");
+    let q2 = step2.question.expect("expected chained choose question");
+    assert_eq!(q2.kind, "choose");
+    assert_eq!(q2.title, "Wybierz zwierzę");
+    assert_eq!(q2.options, vec!["żółw".to_owned(), "lis".to_owned()]);
+    assert!(q2.is_wasm);
+
+    let step3 =
+        session.answer_suspended_question(q2.serial, q2.is_wasm, false, Some(&json!("żółw")));
+    assert!(step3.ok, "{:?}", step3.error);
+    let q3 = step3.question.expect("expected chained form question");
+    assert_eq!(q3.kind, "form");
+    assert_eq!(q3.title, "Dane");
+    assert_eq!(q3.fields.len(), 1);
+    assert_eq!(q3.fields[0].key, "imie");
+    assert_eq!(q3.fields[0].label, "Imię");
 
     let done = session.answer_suspended_question(
-        q2.serial,
-        q2.is_wasm,
+        q3.serial,
+        q3.is_wasm,
         false,
-        Some(&json!({ "weight": 100, "note": "easy" })),
+        Some(&json!({ "imie": "Janusz" })),
     );
     assert!(done.ok, "{:?}", done.error);
     assert!(done.question.is_none());
-    assert_eq!(done.output, "Squat 100kg easy");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("Pytania.md")).expect("Pytania.md written"),
+        "zażółć|żółw|Janusz\n"
+    );
 
     // Cancelling a suspended prompt drops it cleanly.
-    let to_cancel = session.run_command(id, "wizard", None);
+    let to_cancel = session.run_command(id, "ask-flow", None);
     let q_cancel = to_cancel.question.expect("expected ask to cancel");
     let cancelled =
         session.answer_suspended_question(q_cancel.serial, q_cancel.is_wasm, true, None);
     assert!(cancelled.ok);
-    assert_eq!(cancelled.output, "Cancelled");
     assert!(cancelled.question.is_none());
 }

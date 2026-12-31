@@ -7,135 +7,47 @@ use brulion_app_shell::{
     PluginDocsReadResult, RuntimeInspectResult,
 };
 use brulion_crypto::{Base64Mode, decode_base64};
-use brulion_extensions::{CallResult, Extension, Status, Variant, VariantExt, VariantMap, vtext};
+use brulion_extensions::{CallResult, Status, Variant, VariantExt, VariantMap, vtext};
 use brulion_wasm_plugins::{
     ABI_VERSION_V1, ABI_VERSION_V2, MAX_WASM_BYTES, WASM_MAGIC, WasmEngine, WasmPlugin,
     wasm_plugin_hash,
 };
 use serde_json::Value as JsonValue;
 
+use super::EnabledMap;
 use super::calls::{CallCapture, CallDone, CallOrigin, CallStep, GivenAnswers, OpenCall};
-use super::convert::{
-    builtin_name, elapsed_ms_since, format_variant_output, parse_question_field,
-    serde_json_to_variant, variant_to_serde_json,
-};
+use super::convert::{builtin_name, elapsed_ms_since, parse_question_field, serde_json_to_variant};
 use super::dto::{
     ExtCommandResultDto, ExtConsoleResultDto, ExtMacroEvalResultDto, ExtSuspendedQuestionDto,
     LiveExtensionSnapshot, LiveLoadOutcome, LiveLoadResultDto, LiveReloadResultDto,
-    LiveUnloadResultDto, parse_luau_error_line,
+    LiveUnloadResultDto,
 };
-use super::session::{LiveOverride, LoadedRecord, VmSession, live_key};
+use super::session::{LiveOverride, LoadedRecord, VmSession};
 use super::session_discovery::runtime_plugin_to_dto;
 use super::worker::luau_contribution_to_dto;
-use super::{CONSOLE_EXT_ID, CONSOLE_VM_LIMITS, DEFAULT_VM_LIMITS, EnabledMap};
 
 impl VmSession {
     pub(super) fn eval_console(
         &mut self,
-        code: &str,
-        extension_id: Option<&str>,
+        _code: &str,
+        _extension_id: Option<&str>,
     ) -> ExtConsoleResultDto {
         let started = Instant::now();
-        self.begin_call();
-
-        // The console's own environment needs no extension; one named by the caller must be
-        // switched on, approved and written in Luau.
-        let requested = extension_id
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && *s != CONSOLE_EXT_ID);
-        let resolved = match requested {
-            None => Ok(CONSOLE_EXT_ID.to_owned()),
-            Some(raw) => self.runnable_id(raw).map_err(|denied| denied.message),
-        }
-        .and_then(|id| {
-            if self.engine.is_loaded(&id) {
-                Ok(id)
-            } else {
-                Err(format!("Extension \"{id}\" is not loaded in the Luau VM."))
-            }
-        });
-        let target = match resolved {
-            Ok(id) => id,
-            Err(message) => {
-                return ExtConsoleResultDto {
-                    ok: false,
-                    status: Status::NotFound.name().to_owned(),
-                    output: String::new(),
-                    value: JsonValue::Null,
-                    logs: Vec::new(),
-                    elapsed_ms: elapsed_ms_since(started),
-                    mutated_paths: Vec::new(),
-                    error: Some(message),
-                    app_actions: Vec::new(),
-                };
-            }
-        };
-        let target = target.as_str();
-
-        self.engine.set_limits(CONSOLE_VM_LIMITS);
-        let mut result = self.engine.evaluate(target, code, "console");
-        if result.status == Status::Suspended {
-            self.engine.cancel_call(result.call);
-            result = CallResult {
-                status: Status::Error,
-                value: Variant::Null,
-                error:
-                    "Interactive prompts (ask/choose/form) are not supported inside console eval."
-                        .to_owned(),
-                call: 0,
-            };
-        }
-        self.engine.set_limits(DEFAULT_VM_LIMITS);
-
-        let (logs, mutated_paths, app_actions) = {
-            let cap = self.capture.borrow();
-            (
-                cap.logs.clone(),
-                cap.mutated_paths.clone(),
-                if result.ok() {
-                    cap.app_actions.clone()
-                } else {
-                    Vec::new()
-                },
-            )
-        };
-
-        let ok = result.ok();
-        let value = variant_to_serde_json(&result.value);
-        let output = if ok {
-            format_variant_output(&result.value)
-        } else {
-            String::new()
-        };
-        let error = if ok {
-            None
-        } else if result.error.is_empty() {
-            Some(format!("Evaluation failed: {}", result.status.name()))
-        } else {
-            Some(result.error)
-        };
-        if let Some(err_msg) = &error {
-            let src = if target == CONSOLE_EXT_ID {
-                "console"
-            } else {
-                target
-            };
-            self.console_log
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push("error", err_msg, src);
-        }
-
+        let err_msg = "Luau scripting was removed in Plugin Kernel Stage 2. Use WebAssembly plugins (Blood or Rust) instead.".to_owned();
+        self.console_log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push("error", &err_msg, "console");
         ExtConsoleResultDto {
-            ok,
-            status: result.status.name().to_owned(),
-            output,
-            value,
-            logs,
+            ok: false,
+            status: "luau_removed".to_owned(),
+            output: String::new(),
+            value: JsonValue::Null,
+            logs: Vec::new(),
             elapsed_ms: elapsed_ms_since(started),
-            mutated_paths,
-            error,
-            app_actions,
+            mutated_paths: Vec::new(),
+            error: Some(err_msg),
+            app_actions: Vec::new(),
         }
     }
 
@@ -146,16 +58,6 @@ impl VmSession {
             reg.extensions.insert(id.clone(), spec.to_info());
         }
         reg.contributions.clear();
-        for c in self.engine.contributions("") {
-            if let Some(meta) = self
-                .meta
-                .iter()
-                .find(|m| m.live.is_some() && m.id == c.extension)
-            {
-                reg.contributions
-                    .push(luau_contribution_to_dto(&c.extension, &meta.name, &c));
-            }
-        }
         for c in self.wasm_engine.contributions("") {
             if let Some(meta) = self
                 .meta
@@ -214,183 +116,33 @@ impl VmSession {
             );
         }
 
-        let ext = Extension::new(run_id.clone(), spec.source.clone())
-            .permissions(spec.permissions.clone())
-            .named(effective_title.clone());
-        self.begin_call();
-        // The calls of the code it takes the place of are over.
-        let waiting: Vec<u64> = self
-            .ai_calls
-            .iter()
-            .filter(|(_, waiting)| waiting.call.extension == run_id)
-            .map(|(ticket, _)| *ticket)
-            .collect();
-        for ticket in waiting {
-            self.give_up_model(ticket);
-        }
-        let res = self.engine.load(&ext);
-
-        if !res.ok() {
-            let err_msg = if res.error.is_empty() {
-                format!("{effective_title}: load failed ({})", res.status.name())
-            } else {
-                res.error
-            };
-            self.console_log
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push("error", &err_msg, &clean_id);
-            // Restore any previous working version so failed code is never kept.
-            if let Some(prev) = &prev_live {
-                if let Some(bytes) = &prev.wasm_bytes {
-                    let prev_plugin = WasmPlugin::new(run_id, bytes.clone())
-                        .named(prev.title.clone())
-                        .permissions(prev.permissions.clone())
-                        .ephemeral(true);
-                    let _ = self.wasm_engine.load(&prev_plugin);
-                } else {
-                    let prev_ext = Extension::new(run_id, prev.source.clone())
-                        .permissions(prev.permissions.clone())
-                        .named(prev.title.clone());
-                    let _ = self.engine.load(&prev_ext);
-                }
-            } else {
-                self.loaded.remove(&run_id);
-                self.failed.remove(&run_id);
-                self.inputs = None;
-                self.refresh_extensions(true);
-            }
-            let dto = LiveLoadResultDto {
-                ok: false,
-                id: clean_id,
-                title: effective_title,
-                replaced: false,
-                commands: Vec::new(),
-                views: Vec::new(),
-                hooks: Vec::new(),
-                contributions: 0,
-                permissions: spec.permissions,
-                theme: None,
-                input_rules: None,
-                tag_styles: None,
-                replaced_views: None,
-                line: parse_luau_error_line(&err_msg),
-                error: Some(err_msg),
-                generation: None,
-                abi_version: None,
-            };
-            return LiveLoadOutcome {
-                result: dto,
-                previous: None,
-                overlay: self.collect_host_overlay(dark),
-            };
-        }
-        // (It has no switch: to load it is to switch it on.)
-        self.let_react_again(&run_id);
-
-        // Shadow any built-in WASM plugin of the same id while this live extension is loaded.
-        self.wasm_engine.unload(&run_id);
-        let key = live_key(&spec.source, &spec.permissions);
-        let who = if spec.who.trim().is_empty() {
-            "agent".to_owned()
-        } else {
-            spec.who.trim().to_owned()
-        };
-        self.live_overrides.insert(
-            clean_id.clone(),
-            LiveOverride {
-                id: clean_id.clone(),
-                title: effective_title.clone(),
-                source: spec.source,
-                permissions: spec.permissions.clone(),
-                who,
-                wasm_base64: None,
-                wasm_bytes: None,
-            },
-        );
-        self.failed.remove(&run_id);
-        self.loaded.insert(
-            run_id.clone(),
-            LoadedRecord {
-                key,
-                permissions: spec.permissions.clone(),
-                error: None,
-            },
-        );
-        self.inputs = None;
-        self.refresh_extensions(true);
-        self.sync_live_registry();
-
-        let commands: Vec<String> = self
-            .engine
-            .commands()
-            .into_iter()
-            .filter(|c| c.extension == run_id)
-            .map(|c| c.name)
-            .collect();
-        let views: Vec<String> = self
-            .engine
-            .views()
-            .into_iter()
-            .filter(|v| v.extension == run_id)
-            .map(|v| v.name)
-            .collect();
-        let hooks: Vec<String> = self
-            .engine
-            .hooks("")
-            .into_iter()
-            .filter(|h| h.extension == run_id)
-            .map(|h| h.event)
-            .collect();
-        let contributions = self
-            .engine
-            .contributions("")
-            .into_iter()
-            .filter(|c| c.extension == run_id)
-            .count();
-        let has_theme = self.engine.themes().iter().any(|t| t.extension == run_id);
-        let input_rules = self
-            .engine
-            .input_rules()
-            .into_iter()
-            .filter(|r| r.extension == run_id)
-            .count();
-        let tag_styles = self
-            .engine
-            .tag_styles()
-            .into_iter()
-            .filter(|s| s.extension == run_id)
-            .count();
-        let replaced_views: Vec<String> = self
-            .engine
-            .view_replacements()
-            .into_iter()
-            .filter(|r| r.extension == run_id)
-            .map(|r| r.builtin)
-            .collect();
-
+        let err_msg = "Luau scripting was removed in Plugin Kernel Stage 2. Pass wasmBase64 to load a WebAssembly plugin.".to_owned();
+        self.console_log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push("error", &err_msg, &clean_id);
         let dto = LiveLoadResultDto {
-            ok: true,
+            ok: false,
             id: clean_id,
             title: effective_title,
-            replaced,
-            commands,
-            views,
-            hooks,
-            contributions,
+            replaced: false,
+            commands: Vec::new(),
+            views: Vec::new(),
+            hooks: Vec::new(),
+            contributions: 0,
             permissions: spec.permissions,
-            theme: has_theme.then_some(true),
-            input_rules: (input_rules > 0).then_some(input_rules),
-            tag_styles: (tag_styles > 0).then_some(tag_styles),
-            replaced_views: (!replaced_views.is_empty()).then_some(replaced_views),
-            error: None,
+            theme: None,
+            input_rules: None,
+            tag_styles: None,
+            replaced_views: None,
             line: None,
+            error: Some(err_msg),
             generation: None,
             abi_version: None,
         };
         LiveLoadOutcome {
             result: dto,
-            previous: prev_live.map(|p| p.to_snapshot()),
+            previous: None,
             overlay: self.collect_host_overlay(dark),
         }
     }
@@ -486,7 +238,6 @@ impl VmSession {
         for ticket in waiting {
             self.give_up_model(ticket);
         }
-        self.engine.unload(&run_id);
         self.let_react_again(&run_id);
 
         let hash = wasm_plugin_hash(&bytes, &permissions);
@@ -938,17 +689,8 @@ impl VmSession {
             ctx.insert("path".into(), vtext(p));
             ctx.insert("page".into(), vtext(brulion_util::paths::page_title(p)));
         }
-        // Luau's budget is in milliseconds (`MACRO_TIMEOUT_MS`), a plugin's in instructions.
-        let result = if is_wasm {
-            self.wasm_engine.run_macro(ext_id, name, &ctx, None)
-        } else {
-            self.engine.run_macro(
-                ext_id,
-                name,
-                &ctx,
-                brulion_extensions::macros::MACRO_TIMEOUT_MS,
-            )
-        };
+        let _ = is_wasm;
+        let result = self.wasm_engine.run_macro(ext_id, name, &ctx, None);
         if result.status == Status::NotFound {
             return ExtMacroEvalResultDto {
                 ok: false,

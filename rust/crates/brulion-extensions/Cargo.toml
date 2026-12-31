@@ -1,6 +1,6 @@
 [package]
 name = "brulion-extensions"
-description = "Brulion's Luau extensions (src/core/extensions): the sandboxed engine over mlua, the brulion API, extension pages, themes, macros, the built-in extensions"
+description = "Brulion's extension host contract, types, app API, views, reactions, themes, macros, and built-in metadata (execution runs via brulion-wasm-plugins)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -23,7 +23,6 @@ brulion-webpicture.workspace = true
 fancy-regex.workspace = true
 flate2.workspace = true
 jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
-mlua.workspace = true
 regex.workspace = true
 
 [build-dependencies]

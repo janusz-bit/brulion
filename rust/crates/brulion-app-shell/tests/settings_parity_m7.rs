@@ -292,7 +292,7 @@ fn layout_extensions_source_hotkeys_reset_and_media_models_work() {
     assert!(reset_layout.tab_bar);
     assert_eq!(reset_layout.bottom_nav_tabs.len(), 5);
 
-    // Extension source edit & restore built-in (built-ins are compiled WASM with no embedded Luau source)
+    // Extension source edit & restore built-in (built-ins are compiled WASM with no Luau source override)
     let orig: ExtensionSourceResult = serde_json::from_value(
         shell
             .handle_rpc("extensions.getSource", json!({ "id": "nawyki" }))
@@ -303,6 +303,7 @@ fn layout_extensions_source_hotkeys_reset_and_media_models_work() {
     assert!(!orig.customized);
     assert!(orig.source.is_empty());
     assert!(orig.default_source.is_empty());
+    assert_eq!(orig.file_path, None);
 
     let clean_review: ExtensionApprovalReviewResult = serde_json::from_value(
         shell
@@ -312,27 +313,18 @@ fn layout_extensions_source_hotkeys_reset_and_media_models_work() {
     .unwrap();
     assert!(clean_review.approved);
 
-    let edited: ExtensionSourceResult = serde_json::from_value(
-        shell
-            .handle_rpc(
-                "extensions.saveSource",
-                json!({ "id": "nawyki", "source": "-- custom habits\nreturn {}" }),
-            )
-            .unwrap(),
-    )
-    .unwrap();
-    assert!(edited.customized);
-    assert!(edited.source.contains("custom habits"));
+    let save_err = shell
+        .handle_rpc(
+            "extensions.saveSource",
+            json!({ "id": "nawyki", "source": "-- custom habits\nreturn {}" }),
+        )
+        .expect_err("built-in Luau overrides were removed in Stage 2");
+    assert!(save_err.message.contains("Plugin Kernel Stage 2"));
 
-    let restored: ExtensionSourceResult = serde_json::from_value(
-        shell
-            .handle_rpc("extensions.restoreBuiltIn", json!({ "id": "nawyki" }))
-            .unwrap(),
-    )
-    .unwrap();
-    assert!(!restored.customized);
-    assert!(restored.source.is_empty());
-    assert_eq!(restored.source, orig.default_source);
+    let restore_err = shell
+        .handle_rpc("extensions.restoreBuiltIn", json!({ "id": "nawyki" }))
+        .expect_err("built-in Luau overrides were removed in Stage 2");
+    assert!(restore_err.message.contains("Plugin Kernel Stage 2"));
 
     // Hotkeys resetAll
     shell
@@ -642,7 +634,8 @@ fn builtin_approval_review_requires_review_for_unapproved_override() {
     assert!(!clean.before);
     assert!(clean.builtin.is_empty());
 
-    // An unapproved `.brulion/extensions/nawyki.luau` override written externally MUST require review.
+    // A stale `.brulion/extensions/nawyki.luau` file written externally is ignored since Stage 2
+    // (built-ins run strictly as compiled WebAssembly plugins with no Luau overrides).
     fs.write_file(
         "/vault-override/.brulion/extensions/nawyki.luau",
         b"-- synced override\nreturn {}",
@@ -654,8 +647,8 @@ fn builtin_approval_review_requires_review_for_unapproved_override() {
             .unwrap(),
     )
     .unwrap();
-    assert!(!review.approved);
+    assert!(review.approved);
     assert!(!review.before);
-    assert!(!review.builtin.is_empty());
-    assert!(review.added > 0);
+    assert!(review.builtin.is_empty());
+    assert_eq!(review.added, 0);
 }

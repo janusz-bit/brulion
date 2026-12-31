@@ -34,8 +34,8 @@ use brulion_docscan::{
     Look, Point, Quad, apply_look, detect_document, jpeg_info, look_name, look_named,
     order_corners, scan_pdf, straighten,
 };
+use brulion_extensions::VariantMap;
 use brulion_extensions::host::{BlockQuery, Host, HostError};
-use brulion_extensions::{Engine as LuauEngine, Extension, Limits as LuauLimits, VariantMap};
 use brulion_gitcli::{
     branch_format, is_safe_relative_path, is_safe_revision, log_format, parse_branches, parse_log,
     parse_numstat, parse_patch, parse_status,
@@ -78,11 +78,6 @@ const MIN_HTTP_TIMEOUT_MS: u64 = 100;
 const MAX_HTTP_TIMEOUT_MS: u64 = 30_000;
 const DEFAULT_LLM_TIMEOUT_MS: u64 = 60_000;
 const MAX_LLM_TIMEOUT_MS: u64 = 120_000;
-const DEFAULT_LUAU_MEMORY_BYTES: i64 = 4 * 1024 * 1024;
-const MIN_LUAU_MEMORY_BYTES: i64 = 64 * 1024;
-const MAX_LUAU_MEMORY_BYTES: i64 = 16 * 1024 * 1024;
-const DEFAULT_LUAU_TIMEOUT_MS: i64 = 250;
-const MAX_LUAU_TIMEOUT_MS: i64 = 2_000;
 const MAX_DOCSCAN_SIDE: i32 = 3_508;
 const DEFAULT_DOCSCAN_SIDE: i32 = 1_600;
 const MAX_IMAGE_PIXELS: usize = 4096 * 4096;
@@ -137,7 +132,7 @@ impl ExecutorError {
     }
 }
 
-/// Fail-closed, read-only, side-effect-free [`Host`] used for sandboxed Luau and WASM execution.
+/// Fail-closed, read-only, side-effect-free [`Host`] used for sandboxed WASM execution.
 struct SandboxHost {
     language: String,
 }
@@ -293,7 +288,7 @@ fn decode_b64_limited(b64: &str, max_bytes: usize, label: &str) -> Result<Vec<u8
     Ok(bytes)
 }
 
-// ---- 1. Sandboxed VM executor (Luau + wasmi) ---------------------------------------------------
+// ---- 1. Sandboxed VM executor (wasmi) ----------------------------------------------------------
 
 fn exec_sandbox_vm(payload: &Value, ctx: &SessionContext) -> Result<Value, ExecutorError> {
     require_unlocked(ctx, "host_sandbox_vm_required")?;
@@ -320,51 +315,11 @@ fn exec_sandbox_vm(payload: &Value, ctx: &SessionContext) -> Result<Value, Execu
 }
 
 fn exec_luau_eval(payload: &Value) -> Result<Value, ExecutorError> {
-    let code = get_required_str(payload, "code")?;
-    let name = get_optional_str(payload, "name").unwrap_or("ffi-eval");
-    let language = get_optional_str(payload, "language");
-    let memory_bytes = payload
-        .get("maxMemoryBytes")
-        .and_then(Value::as_i64)
-        .unwrap_or(DEFAULT_LUAU_MEMORY_BYTES)
-        .clamp(MIN_LUAU_MEMORY_BYTES, MAX_LUAU_MEMORY_BYTES);
-    let timeout_ms = payload
-        .get("maxMs")
-        .and_then(Value::as_i64)
-        .unwrap_or(DEFAULT_LUAU_TIMEOUT_MS)
-        .clamp(1, MAX_LUAU_TIMEOUT_MS);
-
-    let host: Rc<RefCell<dyn Host>> = Rc::new(RefCell::new(SandboxHost::new(language)));
-    let engine = LuauEngine::new();
-    engine
-        .start(
-            host,
-            LuauLimits {
-                timeout_ms,
-                memory_bytes,
-            },
-        )
-        .map_err(|e| ExecutorError::new("sandbox_error", e))?;
-
-    let ext = Extension::new("ffi-sandbox", "").named("FFI Sandbox");
-    let load_res = engine.load(&ext);
-    if !load_res.ok() {
-        return Err(ExecutorError::new("sandbox_error", load_res.error));
-    }
-
-    let eval_res = engine.evaluate("ffi-sandbox", code, name);
-    let memory_used = engine.memory_used();
-    if !eval_res.ok() {
-        return Err(ExecutorError::new("sandbox_error", eval_res.error));
-    }
-
-    Ok(json!({
-        "engine": "luau",
-        "version": LuauEngine::version(),
-        "ok": true,
-        "value": variant_to_json(&eval_res.value),
-        "memoryUsed": memory_used,
-    }))
+    let _ = get_required_str(payload, "code")?;
+    Err(ExecutorError::new(
+        "luau_removed",
+        "Luau scripting was removed in Plugin Kernel Stage 2. Use WebAssembly plugins (Blood or Rust) instead.",
+    ))
 }
 
 fn exec_wasm_list() -> Result<Value, ExecutorError> {
@@ -4339,6 +4294,16 @@ mod tests {
                 "expected ssrf_blocked for {blocked_ssrf}"
             );
         }
+    }
+
+    #[test]
+    fn luau_eval_returns_honest_luau_removed_when_unlocked() {
+        let mut ctx = locked_ctx();
+        ctx.locked = false;
+        let err = exec_sandbox_vm(&json!({"op": "luau_eval", "code": "1 + 1"}), &ctx)
+            .expect_err("luau_eval must be rejected after Stage 2 removal");
+        assert_eq!(err.code, "luau_removed");
+        assert!(err.message.contains("Luau scripting was removed"));
     }
 
     #[test]

@@ -303,7 +303,7 @@
       "optionsToCheck": [
         "built-in WASM plugins list (nawyki, silownia, fiszki, asystent)",
         "enable/disable toggle updates drawer destinations",
-        "Luau script cards and restricted mode"
+        "WASM plugin cards and restricted mode"
       ]
     },
     {

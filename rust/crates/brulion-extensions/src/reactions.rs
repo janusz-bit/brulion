@@ -31,9 +31,9 @@ use std::time::{Duration, Instant};
 use brulion_index::{ReplacedNote, SharedPath, VaultIndex};
 use brulion_util::paths;
 
-use crate::engine::HookInfo;
 use crate::events::{ChangeBatch, NoteChange, Origin, changed_tasks, task_states};
 use crate::host::{Variant, VariantMap, vtext};
+use crate::types::HookInfo;
 
 /// One function an extension reacts with.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

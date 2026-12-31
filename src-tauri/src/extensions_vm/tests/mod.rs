@@ -128,26 +128,35 @@ pub(super) fn listed<'a>(list: &'a ExtVmListDto, id: &str) -> &'a ExtensionRunti
 }
 
 pub(super) fn is_loaded(session: &VmSession, id: &str) -> bool {
-    session.engine.is_loaded(id) || session.wasm_engine.is_loaded(id)
+    session.wasm_engine.is_loaded(id)
 }
 
-pub(super) fn hello_wasm_note() -> String {
+pub(super) fn wasm_fixture_bytes(file: &str) -> Vec<u8> {
     let wasm_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../rust/crates/brulion-wasm-plugins/tests/fixtures/example_hello.wasm");
-    let wasm_bytes = fs::read(&wasm_path).expect("example_hello.wasm fixture");
+        .join("../rust/crates/brulion-wasm-plugins/tests/fixtures")
+        .join(file);
+    fs::read(&wasm_path).unwrap_or_else(|e| panic!("read WASM fixture {file}: {e}"))
+}
+
+pub(super) fn wasm_note(file: &str, title: &str, permissions: &[&str], overrides: &str) -> String {
+    let wasm_bytes = wasm_fixture_bytes(file);
     brulion_wasm_plugins::pack_wasm_plugin_note(
         &wasm_bytes,
         &brulion_wasm_plugins::PackPluginOptions {
-            title: "Hello".into(),
-            description: "Special-folder WASM note".into(),
-            permissions: vec!["write".into()],
-            overrides: String::new(),
+            title: title.into(),
+            description: format!("WASM fixture {file}"),
+            permissions: permissions.iter().map(|s| (*s).to_owned()).collect(),
+            overrides: overrides.into(),
             gzip: true,
             companion_file: None,
             ui_lang: "en".into(),
         },
     )
     .expect("pack wasm plugin note")
+}
+
+pub(super) fn hello_wasm_note() -> String {
+    wasm_note("example_hello.wasm", "Hello", &["write"], "")
 }
 
 pub(super) fn find_button_by_action<'a>(

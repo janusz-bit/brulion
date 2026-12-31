@@ -11,9 +11,10 @@ use brulion_app_shell::{
     PluginDocsListResult, PluginDocsReadResult, RuntimeInspectResult, UiLanguage,
     search_gym_exercises,
 };
+use brulion_extensions::VariantMap;
 use brulion_extensions::appapi::Contribution;
 use brulion_extensions::builtin::builtin_extensions;
-use brulion_extensions::{Engine, VariantMap};
+use brulion_wasm_plugins::WasmEngine;
 use serde_json::Value as JsonValue;
 use tauri::{AppHandle, Runtime};
 
@@ -332,7 +333,7 @@ pub(super) fn list_without_vault(locale: &str, enabled_map: &EnabledMap) -> ExtV
         .collect();
     ExtVmListDto {
         available: true,
-        vm_version: Engine::version(),
+        vm_version: WasmEngine::version(),
         extensions,
         active_vault_path: None,
     }

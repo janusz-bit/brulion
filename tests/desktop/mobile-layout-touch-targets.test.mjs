@@ -17,7 +17,7 @@
 //      `TrayCalendarPopup` checkboxes/rows) report 0 `target-size` findings in `layoutHealth`.
 //   5. The windows no sweep opens (`SURFACES`: PDF preview, an extension's tabs, task filters,
 //      "New folder", start screen, introduction, AI settings and report, the query chips of Bases
-//      and Search, the inspector's comments, image viewer, Luau console) report none either and do
+//      and Search, the inspector's comments, image viewer, Plugin console) report none either and do
 //      not overflow; a tap between two one-line blocks edits the nearer one, and one under a task
 //      state's name edits the task. (The inspector's stack comes to a phone's window only with a
 //      wide one made narrow: tests/web/wasm-app.e2e.mjs.)
@@ -879,7 +879,7 @@ const SURFACES = [
     targets: ['ofm-lightbox-zoom-value'],
   },
   {
-    name: "Luau console's select",
+    name: "Plugin console's select",
     async open(app) {
       await app.control.call('navigate', { route: 'extensions' });
       await show(app, 'extensions-view');

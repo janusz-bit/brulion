@@ -18,6 +18,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "e2e-hooks"
+version = "0.59.0"
+dependencies = [
+ "brulion-plugin-sdk",
+]
+
+[[package]]
+name = "e2e-smoke"
+version = "0.59.0"
+dependencies = [
+ "brulion-plugin-sdk",
+]
+
+[[package]]
 name = "example-hello"
 version = "0.59.0"
 dependencies = [

@@ -258,6 +258,7 @@ fn every_input_as_the_cs() {
     let dump = std::env::var("BRULION_CODEFILES_DUMP").ok();
     let mut differ = Vec::new();
     let mut count = 0;
+    let mut skipped_luau = 0;
     for (i, line) in include_str!("qt_oracle.txt").lines().enumerate() {
         let mut parts = line.split('\t');
         let (Some(mode), Some(input), Some(expected)) = (parts.next(), parts.next(), parts.next())
@@ -265,8 +266,16 @@ fn every_input_as_the_cs() {
             panic!("{line}");
         };
         let bytes = unhex(input);
-        let got = answer(mode, &bytes);
         count += 1;
+        // Plugin Kernel Stage 2 retired the Luau lexer (`lua`/`luau` replaced by `blood`).
+        if mode == "lex"
+            && let Some(lang) = bytes.split(|&b| b == 0x1f).next()
+            && matches!(lang, b"lua" | b"luau")
+        {
+            skipped_luau += 1;
+            continue;
+        }
+        let got = answer(mode, &bytes);
         if sha256_hex(got.as_bytes()) != expected {
             if let Some(dir) = &dump {
                 std::fs::create_dir_all(dir).expect("dump folder");
@@ -282,10 +291,12 @@ fn every_input_as_the_cs() {
         }
     }
     assert_eq!(count, 3625);
+    assert_eq!(skipped_luau, 30);
     assert!(
         differ.is_empty(),
-        "{} of {count} differ:\n{}",
+        "{} of {} differ:\n{}",
         differ.len(),
+        count - skipped_luau,
         differ
             .iter()
             .take(60)

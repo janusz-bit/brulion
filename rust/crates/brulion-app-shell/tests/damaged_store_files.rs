@@ -1277,8 +1277,12 @@ fn a_macro_that_is_not_understood_stays_in_the_file() {
 
 // ---- Approvals of extensions --------------------------------------------------------------------
 
+fn approve_for(id: &str, hash: &str) -> Value {
+    json!({ "id": id, "expectedHash": hash, "enable": true })
+}
+
 fn approve(hash: &str) -> Value {
-    json!({ "id": PLUGIN, "expectedHash": hash, "enable": true })
+    approve_for(PLUGIN, hash)
 }
 
 fn trusts(shell: &mut AppShell, id: &str) -> bool {
@@ -1324,11 +1328,11 @@ fn a_damaged_file_of_approvals_approves_nothing_and_is_never_written_over() {
         assert_told(Some(&review.message), ".brulion/ext-approvals.json", what);
         let refused = fails(&mut shell, "extensions.approveVersion", params.clone());
         assert_eq!(refused.code, "store_unreadable", "{what}");
-        // Saving a built-in's own source approves it on the way.
+        // Built-in Luau source overrides were removed in Stage 2: nothing is written either.
         let source = json!({ "id": "nawyki", "source": "-- moje nawyki\n" });
         assert_eq!(
             fails(&mut shell, "extensions.saveSource", source).code,
-            "store_unreadable",
+            "invalid_params",
             "{what}"
         );
         assert_eq!(
@@ -1346,6 +1350,8 @@ fn a_damaged_file_of_approvals_approves_nothing_and_is_never_written_over() {
 #[test]
 fn an_approval_that_is_not_understood_leaves_the_others() {
     let fs = notebook();
+    let other_path = "/vault/Plugins/Other.md";
+    fs.write_file(other_path, format!("{PLUGIN_NOTE}Other\n").as_bytes(), None);
     let mut shell = open(&fs);
     let review: ExtensionApprovalReviewResult = call(
         &mut shell,
@@ -1362,12 +1368,15 @@ fn an_approval_that_is_not_understood_leaves_the_others() {
     fs.write_file(APPROVALS, stored.to_string().as_bytes(), None);
     assert!(is_trusted(&mut shell));
 
-    let source = json!({ "id": "nawyki", "source": "-- moje nawyki\n" });
-    shell
-        .handle_rpc("extensions.saveSource", source)
-        .expect("saved");
+    let other_id = "wasm:Plugins/Other.md";
+    let other_hash = review_of(&mut shell, other_id).hash;
+    let _: ExtensionApproveVersionResult = call(
+        &mut shell,
+        "extensions.approveVersion",
+        approve_for(other_id, &other_hash),
+    );
     let file = json_of(&fs, APPROVALS);
-    assert!(file["approvals"]["nawyki"]["hash"].is_string());
+    assert!(file["approvals"][other_id]["hash"].is_string());
     for key in ["page:Inne.md", PLUGIN] {
         assert_eq!(file["approvals"][key], stored["approvals"][key], "{key}");
     }
@@ -1376,6 +1385,8 @@ fn an_approval_that_is_not_understood_leaves_the_others() {
 #[test]
 fn an_approval_a_sync_brings_between_the_read_and_the_write_stays() {
     let fs = notebook();
+    let other_path = "/vault/Plugins/Other.md";
+    fs.write_file(other_path, format!("{PLUGIN_NOTE}Other\n").as_bytes(), None);
     let meanwhile = Meanwhile::new(&fs);
     let mut shell = start(meanwhile.clone());
     let brought = |key: &str| {
@@ -1393,12 +1404,15 @@ fn an_approval_a_sync_brings_between_the_read_and_the_write_stays() {
 
     stored["approvals"]["page:Drugie.md"] = brought("x")["approvals"]["x"].clone();
     meanwhile.sync_before_writes(APPROVALS, vec![stored]);
-    let source = json!({ "id": "nawyki", "source": "-- moje nawyki\n" });
-    shell
-        .handle_rpc("extensions.saveSource", source)
-        .expect("saved");
+    let other_id = "wasm:Plugins/Other.md";
+    let other_hash = review_of(&mut shell, other_id).hash;
+    let _: ExtensionApproveVersionResult = call(
+        &mut shell,
+        "extensions.approveVersion",
+        approve_for(other_id, &other_hash),
+    );
     let stored = json_of(&fs, APPROVALS);
-    for key in ["page:Pierwsze.md", "page:Drugie.md", PLUGIN, "nawyki"] {
+    for key in ["page:Pierwsze.md", "page:Drugie.md", PLUGIN, other_id] {
         assert!(stored["approvals"][key]["hash"].is_string(), "{key}");
     }
 }

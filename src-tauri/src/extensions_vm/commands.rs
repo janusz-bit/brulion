@@ -18,13 +18,6 @@ use crate::paths::{AiProviderKind, PersistedAiConfig};
 use crate::rpc::{RpcError, SHELL_EVENT};
 
 use super::EnabledMap;
-#[cfg(any(
-    all(unix, not(any(target_os = "android", target_os = "ios"))),
-    windows,
-    test,
-    feature = "e2e"
-))]
-use super::app_bridge::PendingAppAction;
 use super::app_bridge::apply_pending_app_actions;
 use super::calls::{CallDone, CallStep, WaitingReaction, call_given_up};
 use super::convert::normalize_locale;
@@ -509,23 +502,6 @@ pub(super) fn answer_model_in_vm<R: Runtime>(
 
 /// Evaluates an ad-hoc Luau snippet synchronously on the VM worker thread (used by `ipc_server`).
 impl ExtensionsVmRuntime {
-    #[cfg(any(
-        all(unix, not(any(target_os = "android", target_os = "ios"))),
-        windows,
-        test,
-        feature = "e2e"
-    ))]
-    pub(crate) fn eval_console_with_actions_blocking(
-        &self,
-        notebook: Option<&VmNotebook>,
-        code: &str,
-        extension_id: Option<&str>,
-    ) -> (ExtConsoleResultDto, Vec<PendingAppAction>) {
-        let mut res = self.eval_console_blocking(notebook, code, extension_id);
-        let actions = std::mem::take(&mut res.app_actions);
-        (res, actions)
-    }
-
     pub fn eval_console_blocking(
         &self,
         notebook: Option<&VmNotebook>,

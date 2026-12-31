@@ -7,7 +7,7 @@ use proptest::prelude::*;
 
 const LANGUAGES: [&str; 20] = [
     "cpp", "rust", "go", "js", "python", "sh", "nix", "sql", "html", "json", "yaml", "toml",
-    "markdown", "diff", "css", "less", "luau", "perl", "latex", "makefile",
+    "markdown", "diff", "css", "less", "blood", "perl", "latex", "makefile",
 ];
 
 proptest! {

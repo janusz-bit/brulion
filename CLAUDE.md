@@ -29,7 +29,7 @@ Read before changing code:
 * `docs/SYNTAX.md` — the Markdown dialect (single source of truth for parsing/rendering).
 * `docs/THREAT_MODEL.md` — Brulion's Trusted Computing Base (TCB), trust boundaries (untrusted note
   content, desktop/Android vault jail, E2EE & secrets, IPC remote control, MCP/ACP & preview
-  isolation, Luau/WASM sandboxes), assumptions, and known open security hardening items.
+  isolation, WASM plugin sandbox), assumptions, and known open security hardening items.
 * `docs/TAURI.md` — the Tauri v2 desktop and Android shell (`src-tauri/`), native commands, the
   `brulion-android` Kotlin plugin, and the 229-method typed JSON-RPC & `ShellEvent` contract served
   by `brulion-app-shell` (its TypeScript generated from the Rust types).
@@ -55,7 +55,7 @@ Read before changing code:
 * `docs/RUST.md` — Rust architecture decisions (R1–R13, P1–P18) and the history of the completed
   migration to Rust (all legacy C++/Qt/QML/CMake/`brulion-bridge` code has been removed).
 * `docs/SYNC-ENCRYPTION.md` — end-to-end encrypted sync: formats, keys, decisions.
-* `docs/EXTENSIONS.md` — Luau extensions (scripting): the `brulion` API, extension pages, the
+* `docs/EXTENSIONS.md` — Extension host API (WASM-only after Stage 2): the `brulion` API, extension pages, the
   sandbox. Any change to the `brulion` API goes into `docs/EXTENSIONS.md` and the documentation
   notebook's "Extension API" page in every language (`docs/guide/{en,pl,de}/`).
 * `docs/WASM-PLUGINS.md` — WebAssembly plugins (`brulion-wasm-plugins` over pure-Rust `wasmi`):
@@ -98,7 +98,7 @@ work it covers:
 
 * `rust/` — main pure-Rust Cargo workspace (`rust/Cargo.toml`, edition 2024):
   * `rust/crates/brulion-*` — UI-free core crates (Markdown, dates, calc, vault, index, search,
-    sync, reminders, encryption, drawing, canvas, Luau extensions, import/export, publishing,
+    sync, reminders, encryption, drawing, canvas, WASM extension host types, import/export, publishing,
     Web Clipper, MCP/ACP), application-layer crates (`brulion-app-*`), `brulion-app-shell` (the
     shared 229-method typed JSON-RPC & `ShellEvent` engine), and `brulion-cli` (standalone CLI
     binary `brulion-cli-rs`, installed as `brulion-cli` in Nix and releases).

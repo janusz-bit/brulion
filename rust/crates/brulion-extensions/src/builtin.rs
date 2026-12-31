@@ -9,8 +9,8 @@
 //! * `nawyki` — the habits (docs/SYNTAX.md §5 "Habits").
 //! * `fiszki` — the flashcards (docs/SYNTAX.md "Flashcards").
 
-use crate::engine::{DataValue, Extension};
 use crate::pageextension::extension_id;
+use crate::types::{DataValue, Extension};
 
 /// A built-in extension with its titles.
 #[derive(Debug, Clone)]

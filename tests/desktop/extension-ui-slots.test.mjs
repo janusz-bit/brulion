@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: MIT
 //
-// The extensions' items of the UI in the real desktop app (docs/EXTENSIONS.md "Items of the UI",
-// TODO.md "P2: extensions' items of the UI"): a notebook extension puts an item into the top bar,
-// a tab's menu, the folder tree's menu and the `/` menu, and gives a command a suggested shortcut.
-// Each item is used as a person uses it, and what its command wrote is read from the disk: the
-// command learned the page it was used on (`ctx.page`). The suggested key runs its command and is
-// listed in Settings → Keyboard shortcuts. (The phone's places — the bottom navigation, the
-// keyboard's toolbar — and the share dialogs are covered by Vitest: `web/src/shell/
-// extensionContributionSlots.test.tsx`.)
+// The plugins' items of the UI in the real desktop app (docs/EXTENSIONS.md "Items of the UI",
+// TODO.md "P2: extensions' items of the UI"): an ABI v2 WASM plugin (`e2e_smoke.wasm`) puts an item
+// into the top bar, a tab's menu, the folder tree's menu and the `/` menu, and gives a command a
+// suggested shortcut. Each item is used as a person uses it, and what its command wrote is read
+// from the disk: the command learned the page it was used on (`ctx.page`). The suggested key runs
+// its command and is listed in Settings → Keyboard shortcuts.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,35 +14,20 @@ import { until, useApp } from './lib/app.mjs';
 
 const session = useApp({ after, afterEach }, { setup: true, pooled: true });
 
-const EXT_PAGE = 'Rozszerzenia/Sloty.md';
-const EXT_ID = `page:${EXT_PAGE}`;
+const FIXTURE_WASM = path.resolve(
+  import.meta.dirname,
+  '../../rust/crates/brulion-wasm-plugins/tests/fixtures/e2e_smoke.wasm',
+);
+const EXT_PAGE = 'Plugins/Sloty.md';
+const EXT_ID = `wasm:${EXT_PAGE}`;
 
-const EXT_SOURCE = `---
-tags: [extension]
+const EXT_NOTE = `---
+tags: [plugin, wasm]
+wasm: e2e_smoke.wasm
 permissions: [write, app]
 ---
 
-Miejsca rozszerzeń w interfejsie: test aplikacji.
-
-\`\`\`luau
-local function record(where, ctx)
-    brulion.write("Miejsce " .. where, "strona:" .. (ctx.page or "") .. "\\n")
-    return "zapisano " .. where
-end
-
-brulion.command("pasek", function(ctx) return record("pasek", ctx) end, { label = "Pasek żółwia" })
-brulion.command("karta", function(ctx) return record("karta", ctx) end, { label = "Karta żółwia" })
-brulion.command("drzewo", function(ctx) return record("drzewo", ctx) end, { label = "Drzewo żółwia" })
-brulion.command("skrot", function(ctx) return record("skrot", ctx) end, {
-    label = "Skrót żółwia",
-    key = "Ctrl+Alt+Shift+K",
-})
-
-brulion.app.contribute("toolbar", { id = "s-pasek", label = "Pasek żółwia", icon = "calendar-check", command = "pasek" })
-brulion.app.contribute("tabMenu", { id = "s-karta", label = "Karta żółwia", icon = "calendar-range", command = "karta" })
-brulion.app.contribute("folderMenu", { id = "s-drzewo", label = "Drzewo żółwia", icon = "folder", command = "drzewo" })
-brulion.app.contribute("slash", { id = "s-wstaw", label = "Wstawka żółwia", insert = "Wstawione przez żółwia" })
-\`\`\`
+Miejsca rozszerzeń w interfejsie: test aplikacji (WASM ABI v2).
 `;
 
 async function approveExtension(app, id) {
@@ -66,9 +49,10 @@ async function setUp(app) {
   if (!prepared) {
     const vault = await app.vault();
     await app.writeNote('Dom.md', '# Dom\n\n- Żółw mieszka w stawie\n');
-    const extPath = path.join(vault, ...EXT_PAGE.split('/'));
-    fs.mkdirSync(path.dirname(extPath), { recursive: true });
-    fs.writeFileSync(extPath, EXT_SOURCE);
+    const pluginsDir = path.join(vault, 'Plugins');
+    fs.mkdirSync(pluginsDir, { recursive: true });
+    fs.copyFileSync(FIXTURE_WASM, path.join(pluginsDir, 'e2e_smoke.wasm'));
+    fs.writeFileSync(path.join(vault, ...EXT_PAGE.split('/')), EXT_NOTE);
 
     await app.control.call('navigate', { route: 'extensions' });
     await app.waitFor({ objectName: 'extensions-view' }, 30_000);
@@ -80,9 +64,9 @@ async function setUp(app) {
     await until(
       async () => {
         const { items } = await app.control.call('contributions');
-        return items.some((item) => item.extension === EXT_ID && item.id === 's-pasek') ? true : null;
+        return items.some((item) => item.extension === EXT_ID && item.id === 'smoke-toolbar') ? true : null;
       },
-      'the extension’s items are contributed',
+      'the plugin’s items are contributed',
       30_000,
     );
     prepared = true;
@@ -99,8 +83,8 @@ test('the top bar, a tab’s menu, the folder tree’s menu and the / menu show 
   await setUp(app);
 
   // The top bar: an icon-only button whose label is its accessible name and tooltip.
-  await app.waitFor({ objectName: 'ext-contrib-toolbar-s-pasek' }, 20_000);
-  const [button] = await app.find({ objectName: 'ext-contrib-toolbar-s-pasek' });
+  await app.waitFor({ objectName: 'ext-contrib-toolbar-smoke-toolbar' }, 20_000);
+  const [button] = await app.find({ objectName: 'ext-contrib-toolbar-smoke-toolbar' });
   assert.ok(button.text?.includes('Pasek żółwia'), `expected accessible name, got ${JSON.stringify(button.text)}`);
   const inspected = await app.control.call('inspect', {
     handle: button.handle,
@@ -115,7 +99,7 @@ test('the top bar, a tab’s menu, the folder tree’s menu and the / menu show 
   assert.equal(inspected.root?.children?.[0]?.tag, 'svg', 'icon-only: child is the icon SVG');
   assert.equal(inspected.root?.children?.[0]?.text ?? '', '', 'icon-only: SVG carries no label text');
   assert.ok(button.geometry.width <= 44, `icon-only width: ${button.geometry.width}`);
-  await app.click({ objectName: 'ext-contrib-toolbar-s-pasek' });
+  await app.click({ objectName: 'ext-contrib-toolbar-smoke-toolbar' });
   assert.equal(await written(app, 'pasek'), 'strona:Dom\n');
 
   // A tab's menu: its command gets the tab's page.
@@ -125,7 +109,7 @@ test('the top bar, a tab’s menu, the folder tree’s menu and the / menu show 
   assert.ok(domTab, JSON.stringify(tabs.map((tab) => tab.text)));
   await app.click({ handle: domTab.handle }, { button: 'right' });
   await app.waitFor({ objectName: 'tab-context-menu' });
-  await app.click({ objectName: `tab-ctx-ext-${EXT_ID}-s-karta` });
+  await app.click({ objectName: `tab-ctx-ext-${EXT_ID}-smoke-tab` });
   assert.equal(await written(app, 'karta'), 'strona:Dom\n');
 
   // The folder tree's menu: its command gets the row (a page's row: that page).
@@ -134,7 +118,7 @@ test('the top bar, a tab’s menu, the folder tree’s menu and the / menu show 
   assert.ok(rows.length > 0, 'the page’s row is in the tree');
   await app.click({ handle: rows[rows.length - 1].handle }, { button: 'right' });
   await app.waitFor({ objectName: 'pagetree-context-menu' });
-  await app.click({ objectName: `pagetree-ctx-ext-${EXT_ID}-s-drzewo` });
+  await app.click({ objectName: `pagetree-ctx-ext-${EXT_ID}-smoke-folder` });
   assert.equal(await written(app, 'drzewo'), 'strona:Dom\n');
 
   // The / menu: an entry found by its label writes its Markdown in place of the typed `/…`.
@@ -162,7 +146,7 @@ test('a suggested shortcut runs its command and is listed in Settings', async ()
   await app.control.call('navigate', { route: 'settings' });
   await app.waitFor({ objectName: 'settings-nav-shortcuts' });
   await app.click({ objectName: 'settings-nav-shortcuts' });
-  const row = `settings-shortcut-row-ext.${EXT_ID}.skrot`;
+  const row = `settings-shortcut-row-ext.${EXT_ID}.slot-skrot`;
   await app.waitFor({ objectName: row }, 20_000);
   const [listed] = await app.find({ objectName: row });
   assert.ok(listed.text?.includes('Skrót żółwia'), listed.text);

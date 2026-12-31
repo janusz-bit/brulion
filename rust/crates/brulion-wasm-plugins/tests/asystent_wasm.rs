@@ -908,7 +908,7 @@ fn extension_reference_check_and_write_extension() {
     assert!(!res[1].get("isError").to_bool());
     assert!(res[2].get("isError").to_bool());
 
-    // check_extension catches syntax error with line number; write_extension refuses it.
+    // Both check_extension and write_extension honestly refuse legacy Luau pages since Stage 2.
     let broken = "---\ntags: [rozszerzenie]\n---\nLiczy.\n\n```luau\nlocal n = = 1\n```\n";
     r = a.resume(
         &r,
@@ -927,12 +927,21 @@ fn extension_reference_check_and_write_extension() {
     );
     let res = last_results(&r);
     assert!(
-        res[0].get("isError").to_bool() && t(&res[0], "content").contains("line 7 of the page")
+        res[0].get("isError").to_bool()
+            && t(&res[0], "content").contains("removed in Plugin Kernel Stage 2"),
+        "{}",
+        t(&res[0], "content")
     );
-    assert!(res[1].get("isError").to_bool() && t(&res[1], "content").starts_with("Not written."));
+    assert!(
+        res[1].get("isError").to_bool()
+            && t(&res[1], "content").starts_with("Not written.")
+            && t(&res[1], "content").contains("removed in Plugin Kernel Stage 2"),
+        "{}",
+        t(&res[1], "content")
+    );
     assert!(!a.exists("Rozszerzenia/Licznik.md"));
 
-    // Valid Luau extension: checked, approved, written to Rozszerzenia/.
+    // Valid legacy Luau syntax is also refused honestly without writing to Rozszerzenia/.
     let valid = "---\ntags: [rozszerzenie]\nopis: Liczy zadania.\n---\nLiczy zadania.\n\n```luau\nbrulion.command(\"policz\", function()\n    return tostring(brulion.query(\"type:tasks status:open\").total)\nend, { label = \"Policz zadania\" })\n```\n";
     r = a.resume(
         &r,
@@ -942,23 +951,18 @@ fn extension_reference_check_and_write_extension() {
             params([("name", vtext("Licznik")), ("content", vtext(valid))]),
         )]),
     );
-    assert_eq!(t(&r.value, "kind"), "choose");
-    assert!(t(&r.value, "prompt").contains("Rozszerzenia/Licznik"));
-    r = a.resume(&r, option(&r, 0));
+    let written = last_results(&r);
     assert!(
-        first_result(&r).starts_with("Wrote the extension [[Rozszerzenia/Licznik]].")
-            && first_result(&r).contains("command policz \"Policz zadania\""),
+        written[0].get("isError").to_bool()
+            && t(&written[0], "content").starts_with("Not written.")
+            && t(&written[0], "content").contains("WebAssembly plugins"),
         "{}",
-        first_result(&r)
+        t(&written[0], "content")
     );
-    assert_eq!(a.file("Rozszerzenia/Licznik.md"), valid);
-    r = a.resume(&r, answering("Gotowe, naciśnij Uruchom."));
+    assert!(!a.exists("Rozszerzenia/Licznik.md"));
+    r = a.resume(&r, answering("Skrypty Luau zostały usunięte."));
     assert!(r.ok());
-    assert!(
-        r.value
-            .to_qstring()
-            .ends_with("✏️ Zmienione: [[Rozszerzenia/Licznik]]")
-    );
+    assert_eq!(r.value.to_qstring(), "Skrypty Luau zostały usunięte.");
 }
 
 #[test]
@@ -1133,8 +1137,11 @@ fn app_tools_settings_commands_theme_button_and_notify() {
     assert!(res[0].get("isError").to_bool() && t(&res[0], "content").starts_with("Not written:"));
     assert!(t(&res[1], "content").starts_with("Wrote the theme [[Motywy/Sepia]] and picked it"));
     assert!(
+        res[2].get("isError").to_bool()
+            && t(&res[2], "content").starts_with("Not written.")
+            && t(&res[2], "content").contains("removed in Plugin Kernel Stage 2"),
+        "{}",
         t(&res[2], "content")
-            .starts_with("Wrote the extension [[Rozszerzenia/Przycisk – Kalendarz]]")
     );
     assert_eq!(
         t(&res[3], "content"),
@@ -1142,10 +1149,7 @@ fn app_tools_settings_commands_theme_button_and_notify() {
     );
     assert!(a.engine.themes().is_empty()); // validation cleared transient theme
     assert!(a.file("Motywy/Sepia.md").contains("accent: #1f8a80"));
-    assert!(
-        a.file("Rozszerzenia/Przycisk – Kalendarz.md")
-            .contains("brulion.app.contribute(\"toolbar\"")
-    );
+    assert!(!a.exists("Rozszerzenia/Przycisk – Kalendarz.md"));
     let run_call = a
         .app_calls
         .borrow()
@@ -1163,7 +1167,7 @@ fn app_tools_settings_commands_theme_button_and_notify() {
     assert!(r.ok(), "{:?}", r);
     assert_eq!(
         r.value.to_qstring(),
-        "Wszystko ustawione.\n\n✏️ Zmienione: [[Motywy/Sepia]], [[Rozszerzenia/Przycisk – Kalendarz]]\n\n⚙️ W aplikacji: theme → \"dark\", themePage → Motywy/Sepia.md, Go to calendar"
+        "Wszystko ustawione.\n\n✏️ Zmienione: [[Motywy/Sepia]]\n\n⚙️ W aplikacji: theme → \"dark\", themePage → Motywy/Sepia.md, Go to calendar"
     );
 }
 

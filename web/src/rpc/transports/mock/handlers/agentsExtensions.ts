@@ -483,16 +483,26 @@ export function createAgentsExtensionsHandlers(ctx: MockContext): Pick<MockHandl
     if (!ext) {
       throw new Error(`Extension not found: ${p.id}`);
     }
-    const defaultSource = `-- Built-in Luau extension: ${ext.name}\nreturn {\n  id = "${ext.id}",\n  name = "${ext.name}",\n}\n`;
-    const override = ctx.mockExtSources.get(ext.id);
+    if (ext.builtIn) {
+      return {
+        id: ext.id,
+        name: ext.name,
+        builtIn: true,
+        customized: false,
+        source: '',
+        defaultSource: '',
+        filePath: undefined,
+      };
+    }
+    const source = ctx.mockExtSources.get(ext.id) ?? `# ${ext.name}\n`;
     return {
       id: ext.id,
       name: ext.name,
-      builtIn: ext.builtIn,
-      customized: override !== undefined,
-      source: override ?? defaultSource,
-      defaultSource,
-      filePath: ext.builtIn ? `.brulion/extensions/${ext.id}.luau` : undefined,
+      builtIn: false,
+      customized: false,
+      source,
+      defaultSource: source,
+      filePath: `Plugins/${ext.id}.md`,
     };
     },
 
@@ -505,16 +515,20 @@ export function createAgentsExtensionsHandlers(ctx: MockContext): Pick<MockHandl
     if (!p.source.trim()) {
       throw new Error('Extension source cannot be empty');
     }
-    const defaultSource = `-- Built-in Luau extension: ${ext.name}\nreturn {\n  id = "${ext.id}",\n  name = "${ext.name}",\n}\n`;
+    if (ext.builtIn) {
+      throw new Error(
+        'Luau source overrides for built-in plugins were removed in Plugin Kernel Stage 2; built-ins run as compiled WebAssembly plugins.',
+      );
+    }
     ctx.mockExtSources.set(ext.id, p.source);
     return {
       id: ext.id,
       name: ext.name,
-      builtIn: ext.builtIn,
-      customized: p.source !== defaultSource,
+      builtIn: false,
+      customized: false,
       source: p.source,
-      defaultSource,
-      filePath: ext.builtIn ? `.brulion/extensions/${ext.id}.luau` : undefined,
+      defaultSource: p.source,
+      filePath: `Plugins/${ext.id}.md`,
     };
     },
 
@@ -524,23 +538,15 @@ export function createAgentsExtensionsHandlers(ctx: MockContext): Pick<MockHandl
     if (!ext || !ext.builtIn) {
       throw new Error(`Extension "${p.id}" is not a built-in extension`);
     }
-    ctx.mockExtSources.delete(ext.id);
-    const defaultSource = `-- Built-in Luau extension: ${ext.name}\nreturn {\n  id = "${ext.id}",\n  name = "${ext.name}",\n}\n`;
-    return {
-      id: ext.id,
-      name: ext.name,
-      builtIn: true,
-      customized: false,
-      source: defaultSource,
-      defaultSource,
-      filePath: `.brulion/extensions/${ext.id}.luau`,
-    };
+    throw new Error(
+      'Luau source overrides for built-in plugins were removed in Plugin Kernel Stage 2; built-ins run as compiled WebAssembly plugins.',
+    );
     },
 
     'extensions.approvalReview': (params) => {
     const p = params as RpcParams<'extensions.approvalReview'>;
     const ext = ctx.extensions.find((e) => e.id === p.id);
-    const src = ctx.mockExtSources.get(p.id) ?? `-- ${ext?.name ?? p.id}\npermissions: [read]\nreturn {}\n`;
+    const src = ctx.mockExtSources.get(p.id) ?? `# ${ext?.name ?? p.id}\npermissions: [read]\n`;
     const hash = mockHash(src);
     const prev = ctx.mockExtApprovals.get(p.id);
     const diffLines = src.split('\n').map((text, idx) => ({
@@ -551,7 +557,7 @@ export function createAgentsExtensionsHandlers(ctx: MockContext): Pick<MockHandl
     }));
     return {
       id: p.id,
-      path: p.path ?? `.brulion/extensions/${p.id}.luau`,
+      path: p.path ?? `Plugins/${p.id}.md`,
       title: ext?.name ?? p.id,
       hash,
       before: Boolean(prev),
@@ -858,17 +864,23 @@ export function createAgentsExtensionsHandlers(ctx: MockContext): Pick<MockHandl
       }
     }
     const code = (p.code ?? '').trim();
-    const out = code.includes('#brulion.pages()')
-      ? String(ctx.pages.size)
-      : code.includes('brulion.today()')
-        ? new Date().toISOString().slice(0, 10)
-        : code;
+    if (!code) {
+      return {
+        ok: false,
+        output: '',
+        logs: [],
+        durationMs: 0,
+        mutatedPaths: [],
+        error: 'Console input is empty.',
+      };
+    }
     return {
-      ok: true,
-      output: out,
-      logs: code.includes('print(') ? [out] : [],
-      durationMs: 1,
+      ok: false,
+      output: '',
+      logs: [],
+      durationMs: 0,
       mutatedPaths: [],
+      error: 'Luau scripting was removed in Plugin Kernel Stage 2. Use WebAssembly plugins (Blood or Rust) instead.',
     };
     },
 

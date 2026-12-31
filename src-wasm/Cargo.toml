@@ -37,9 +37,7 @@ getrandom = { version = "0.3", features = ["wasm_js"] }
 # Enable `jiff`'s browser clock & timezone integration on wasm32-unknown-unknown.
 jiff = { version = "1.1", default-features = false, features = ["std", "alloc", "js"] }
 # `brulion-app-shell` only reads static built-in extension metadata from `brulion-extensions::builtin`
-# and `brulion-app-ui` only uses pure-Rust value types without ever instantiating the Luau VM.
-# Setting `external` skips `mlua-sys`'s `luau0-src` C++ build script on freestanding wasm32.
-mlua-sys = { version = "0.14", features = ["external"] }
+# and `brulion-app-ui` uses pure-Rust value types (Luau was removed in Plugin Kernel Stage 2).
 
 [dev-dependencies]
 # The scanner's test writes the photo the page would send.
