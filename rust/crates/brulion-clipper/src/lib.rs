@@ -50,6 +50,7 @@ pub mod cliptemplate;
 pub mod hostinstall;
 pub mod nativehost;
 pub mod nativemessaging;
+pub mod offline;
 pub mod pictures;
 pub mod request;
 
@@ -58,5 +59,6 @@ pub use cliptemplate::*;
 pub use hostinstall::*;
 pub use nativehost::*;
 pub use nativemessaging::*;
+pub use offline::*;
 pub use pictures::*;
 pub use request::*;

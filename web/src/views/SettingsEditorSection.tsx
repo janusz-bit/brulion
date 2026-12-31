@@ -290,6 +290,7 @@ export function SettingsEditorSection({
   const autoLoadMediaEmbeds = settings?.autoLoadMediaEmbeds === true;
   const autoLoadSocialEmbeds = settings?.autoLoadSocialEmbeds === true;
   const autoLoadLinkPreviews = settings?.autoLoadLinkPreviews === true;
+  const autoSaveLinksOffline = settings?.autoSaveLinksOffline === true;
 
   const showSpell = (field: keyof SpellSettings, config: SpellSettings) => {
     if (!isMounted()) return;
@@ -704,6 +705,15 @@ export function SettingsEditorSection({
             testId="settings-editor-autoLoadLinkPreviews"
             highlighted={isRowHighlighted?.('editor', 'editor-media')}
             onChange={(next) => void savePatch({ autoLoadLinkPreviews: next })}
+          />
+          <div className="sheet-divider" />
+          <SettingsSwitchRow
+            title={t('editorSetAutoSaveLinksOffline')}
+            description={t('editorSetAutoSaveLinksOfflineDesc')}
+            checked={autoSaveLinksOffline}
+            testId="settings-editor-autoSaveLinksOffline"
+            highlighted={isRowHighlighted?.('editor', 'editor-media')}
+            onChange={(next) => void savePatch({ autoSaveLinksOffline: next })}
           />
           {linkPreviewStatus?.supported ? (
             <>

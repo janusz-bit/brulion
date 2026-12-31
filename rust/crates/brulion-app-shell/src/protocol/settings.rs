@@ -257,6 +257,11 @@ pub struct AppSettingsSnapshot {
     // (docs/PRIVACY.md, docs/THREAT_MODEL.md, docs/SYNTAX.md).
     #[serde(default)]
     pub auto_load_link_previews: bool,
+    // Off until the user opts in: pasted/shared public links are archived offline (post text,
+    // images into assets/, and full article notes for web pages) only when explicitly enabled or
+    // triggered per card (docs/PRIVACY.md, docs/THREAT_MODEL.md, docs/SYNTAX.md).
+    #[serde(default)]
+    pub auto_save_links_offline: bool,
     #[serde(default)]
     pub properties_expanded: bool,
     #[serde(default)]
@@ -372,6 +377,7 @@ impl Default for AppSettingsSnapshot {
             auto_load_media_embeds: false,
             auto_load_social_embeds: false,
             auto_load_link_previews: false,
+            auto_save_links_offline: false,
             properties_expanded: false,
             vim_mode: false,
             ocr_enabled: false,
@@ -494,6 +500,8 @@ pub struct AppSettingsPatch {
     pub auto_load_social_embeds: Option<bool>,
     #[serde(default)]
     pub auto_load_link_previews: Option<bool>,
+    #[serde(default)]
+    pub auto_save_links_offline: Option<bool>,
     #[serde(default)]
     pub properties_expanded: Option<bool>,
     #[serde(default)]

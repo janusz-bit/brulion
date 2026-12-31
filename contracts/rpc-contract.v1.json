@@ -746,6 +746,13 @@
             "null"
           ]
         },
+        "autoSaveLinksOffline": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "backgroundCheckMinutes": {
           "default": null,
           "format": "int32",
@@ -10870,6 +10877,10 @@
           "default": false,
           "type": "boolean"
         },
+        "autoSaveLinksOffline": {
+          "default": false,
+          "type": "boolean"
+        },
         "backgroundCheckMinutes": {
           "default": 30,
           "format": "int32",
@@ -11132,6 +11143,7 @@
         "autoLoadMediaEmbeds",
         "autoLoadSocialEmbeds",
         "autoLoadLinkPreviews",
+        "autoSaveLinksOffline",
         "propertiesExpanded",
         "vimMode",
         "ocrEnabled",

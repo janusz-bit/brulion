@@ -107,7 +107,7 @@ test "ABI version, SemVer string, and canonical Nocny 2 / Papier 2 design tokens
     let needed_ok = 0u64
     assert write_version(mut exact.view_of_mut(), mut needed_ok) == STATUS_OK
     assert needed_ok == 6u64
-    assert std.text.from_utf8_slice(exact.view_of())? == "0.58.0"
+    assert std.text.from_utf8_slice(exact.view_of())? == "0.59.0"
 
     // Design tokens JSON two-phase probe & JSON validity check
     let tok_needed = 0u64

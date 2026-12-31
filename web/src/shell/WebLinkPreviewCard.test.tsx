@@ -243,4 +243,29 @@ describe('WebLinkPreviewCard', () => {
     expect(screen.getByTestId('web-link-preview-unsupported')).toBeInTheDocument();
     expect(invokeMock).not.toHaveBeenCalled();
   });
+
+  it('renders Save offline button on public unblocked links and invokes onSaveOffline', () => {
+    const onSaveOffline = vi.fn();
+    const bookmark = parseStandaloneWebBookmark('https://example.org/article')!;
+
+    render(<WebLinkPreviewCard bookmark={bookmark} onSaveOffline={onSaveOffline} />);
+    const btn = screen.getByTestId('web-link-preview-save-offline');
+    fireEvent.click(btn);
+    expect(onSaveOffline).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides Save offline button for private hosts and while App Lock is active', () => {
+    const onSaveOffline = vi.fn();
+    const privateBookmark = parseStandaloneWebBookmark('http://127.0.0.1:8080/internal')!;
+    render(<WebLinkPreviewCard bookmark={privateBookmark} onSaveOffline={onSaveOffline} />);
+    expect(screen.queryByTestId('web-link-preview-save-offline')).not.toBeInTheDocument();
+
+    cleanup();
+    useAppStore.setState({
+      lockStatus: { ...initialState.lockStatus, locked: true },
+    });
+    const publicBookmark = parseStandaloneWebBookmark('https://example.org/locked-note')!;
+    render(<WebLinkPreviewCard bookmark={publicBookmark} onSaveOffline={onSaveOffline} />);
+    expect(screen.queryByTestId('web-link-preview-save-offline')).not.toBeInTheDocument();
+  });
 });

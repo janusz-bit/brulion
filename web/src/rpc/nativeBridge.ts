@@ -21,3 +21,4 @@ export * from './nativeBridge/remoteThreads';
 export * from './nativeBridge/codeMode';
 export * from './nativeBridge/gymPhotosAndImages';
 export * from './nativeBridge/linkPreviews';
+export * from './nativeBridge/offlineArchive';

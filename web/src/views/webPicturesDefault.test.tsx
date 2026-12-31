@@ -89,6 +89,7 @@ describe('embed auto-load settings are off by default', () => {
     expect(defaults.autoLoadMediaEmbeds).toBe(false);
     expect(defaults.autoLoadSocialEmbeds).toBe(false);
     expect(defaults.autoLoadLinkPreviews).toBe(false);
+    expect(defaults.autoSaveLinksOffline).toBe(false);
 
     const client = new BrulionClient(createMockTransport());
     const initial = await client.call('settings.get', {});
@@ -97,6 +98,7 @@ describe('embed auto-load settings are off by default', () => {
     expect(initial.autoLoadMediaEmbeds).toBe(false);
     expect(initial.autoLoadSocialEmbeds).toBe(false);
     expect(initial.autoLoadLinkPreviews).toBe(false);
+    expect(initial.autoSaveLinksOffline).toBe(false);
 
     const updated = await client.call('settings.set', {
       patch: {
@@ -105,6 +107,7 @@ describe('embed auto-load settings are off by default', () => {
         autoLoadMediaEmbeds: true,
         autoLoadSocialEmbeds: true,
         autoLoadLinkPreviews: true,
+        autoSaveLinksOffline: true,
       },
     });
     expect(updated.autoLoadXEmbeds).toBe(true);
@@ -112,6 +115,7 @@ describe('embed auto-load settings are off by default', () => {
     expect(updated.autoLoadMediaEmbeds).toBe(true);
     expect(updated.autoLoadSocialEmbeds).toBe(true);
     expect(updated.autoLoadLinkPreviews).toBe(true);
+    expect(updated.autoSaveLinksOffline).toBe(true);
 
     const cleared = await client.call('settings.set', {
       patch: {
@@ -119,6 +123,7 @@ describe('embed auto-load settings are off by default', () => {
         autoLoadMediaEmbeds: false,
         autoLoadSocialEmbeds: false,
         autoLoadLinkPreviews: false,
+        autoSaveLinksOffline: false,
       },
     });
     expect(cleared.autoLoadXEmbeds).toBe(false);
@@ -126,6 +131,7 @@ describe('embed auto-load settings are off by default', () => {
     expect(cleared.autoLoadMediaEmbeds).toBe(false);
     expect(cleared.autoLoadSocialEmbeds).toBe(false);
     expect(cleared.autoLoadLinkPreviews).toBe(false);
+    expect(cleared.autoSaveLinksOffline).toBe(false);
   });
 
   it('Settings › Editor renders all embed auto-load switches off by default and on when enabled', async () => {
@@ -153,6 +159,10 @@ describe('embed auto-load settings are off by default', () => {
       'aria-checked',
       'false',
     );
+    expect(screen.getByTestId('settings-editor-autoSaveLinksOffline')).toHaveAttribute(
+      'aria-checked',
+      'false',
+    );
 
     cleanup();
     useAppStore.setState({
@@ -163,6 +173,7 @@ describe('embed auto-load settings are off by default', () => {
         autoLoadMediaEmbeds: true,
         autoLoadSocialEmbeds: true,
         autoLoadLinkPreviews: true,
+        autoSaveLinksOffline: true,
       }),
       language: 'pl',
     });
@@ -186,6 +197,10 @@ describe('embed auto-load settings are off by default', () => {
       'true',
     );
     expect(screen.getByTestId('settings-editor-autoLoadLinkPreviews')).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(screen.getByTestId('settings-editor-autoSaveLinksOffline')).toHaveAttribute(
       'aria-checked',
       'true',
     );

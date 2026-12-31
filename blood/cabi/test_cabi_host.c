@@ -192,7 +192,7 @@ static void test_raw_blood_cabi(void) {
     uint64_t v_need2 = 0u;
     CHECK(brulion_blood_version(v_buf, sizeof(v_buf), &v_need2) == RAW_OK);
     CHECK(v_need2 == 6u);
-    CHECK(memcmp(v_buf, "0.58.0", 6u) == 0);
+    CHECK(memcmp(v_buf, "0.59.0", 6u) == 0);
 
     /* Design tokens JSON two-phase sizing */
     uint64_t tok_need = 0u;
@@ -406,7 +406,7 @@ static void test_compat_brulion_ffi_memory(void) {
     /* Version & design tokens */
     BrulionBytes ver = { NULL, 0u, 0u };
     CHECK(brulion_ffi_version(&ver) == BRULION_STATUS_OK);
-    CHECK(ver.len == 6u && memcmp(ver.ptr, "0.58.0", 6u) == 0);
+    CHECK(ver.len == 6u && memcmp(ver.ptr, "0.59.0", 6u) == 0);
     brulion_bytes_free(ver);
 
     BrulionBytes toks = { NULL, 0u, 0u };

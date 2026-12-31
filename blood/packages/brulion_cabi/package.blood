@@ -1,6 +1,6 @@
 Package {
     name: "brulion_cabi"
-    version: "0.58.0"
+    version: "0.59.0"
     caps: [.Fs, .Clock]
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     ffi: Ffi {

@@ -11,7 +11,7 @@ pub fn c_brulion_blood_abi_version() -> u32 {
     abi_version()
 }
 
-/// Writes the UTF-8 Brulion SemVer string (`"0.58.0"`) into `out` with two-phase `needed` sizing.
+/// Writes the UTF-8 Brulion SemVer string (`"0.59.0"`) into `out` with two-phase `needed` sizing.
 @export("brulion_blood_version")
 pub fn c_brulion_blood_version(mut out: [u8], mut needed: u64) -> u32 {
     write_version(mut out, mut needed)
@@ -89,7 +89,7 @@ pub fn c_brulion_blood_session_persistence_rev(
     session_persistence_rev(handle, mut out_rev)
 }
 
-/// Dispatches one unified host-service command (279 commands) against `handle` with two-phase sizing.
+/// Dispatches one unified host-service command (280 commands) against `handle` with two-phase sizing.
 @export("brulion_blood_session_host_call")
 pub fn c_brulion_blood_session_host_call(
     handle: u64

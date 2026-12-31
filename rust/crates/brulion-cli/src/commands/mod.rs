@@ -11,6 +11,7 @@ mod calendar;
 mod cards;
 mod cleanup;
 pub(crate) mod clip;
+mod clip_archive;
 mod comments;
 mod common;
 mod config;
@@ -113,6 +114,7 @@ pub fn find_handler(id: &str) -> Option<Handler> {
         "uri.run" => uri::uri_run,
         "uri.open" => uri::uri_open,
         "clip.save" => clip::clip_save,
+        "clip.archive" => clip_archive::clip_archive,
         "clip.host" => clip::clip_host_command,
         "clip.install" => clip::clip_install,
         "clip.uninstall" => clip::clip_uninstall,

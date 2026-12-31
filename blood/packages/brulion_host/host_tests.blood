@@ -4,7 +4,7 @@ namespace brulion_host
 // Unit Tests & Formal Verification (THEOREM 38) for `brulion_host` (Phase N1)
 //
 // Verifies:
-//   - Exact 279 canonical non-`commands::rpc` host commands, 0 duplicates
+//   - Exact 280 canonical non-`commands::rpc` host commands, 0 duplicates
 //   - Every single command dispatches cleanly (0 `internal_dispatch_missing`)
 //   - Genuine CRUD & disk persistence round-trip over `MemFs` (incl. Polish UTF-8)
 //   - Zero green stubs: every `HostTlsRequired`, `HostRuntimeRequired`,
@@ -21,10 +21,10 @@ priv fn fixed_now() -> brulion_dates.DateTime {
     }
 }
 
-test "registry: exact 279 unique host commands and 0 missing dispatch arms" {
+test "registry: exact 280 unique host commands and 0 missing dispatch arms" {
     let all = canonical_host_commands()
     assert all.len() == CANONICAL_HOST_COMMAND_COUNT
-    assert all.len() == 279u64
+    assert all.len() == 280u64
 
     let seen = Set.new<str>()
     for i in 0..all.len() {
@@ -33,14 +33,14 @@ test "registry: exact 279 unique host commands and 0 missing dispatch arms" {
         assert !seen.contains(name)
         seen.insert(name.clone())
     }
-    assert seen.len() == 279u64
+    assert seen.len() == 280u64
 
     let n_native = count_host_commands_by_route(.NativeBlood)
     let n_tls = count_host_commands_by_route(.HostTlsRequired)
     let n_rt = count_host_commands_by_route(.HostRuntimeRequired)
     let n_plat = count_host_commands_by_route(.PlatformAdapter)
     let n_retire = count_host_commands_by_route(.RetireWebview)
-    assert n_native + n_tls + n_rt + n_plat + n_retire == 279u64
+    assert n_native + n_tls + n_rt + n_plat + n_retire == 280u64
     assert n_native > 0u64 && n_tls > 0u64 && n_rt > 0u64 && n_plat > 0u64 && n_retire == 2u64
 
     provide { std.sys.MemFs } {

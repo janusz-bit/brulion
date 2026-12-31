@@ -4727,6 +4727,21 @@ export const pl = {
   linkPreviewRetry: 'Spróbuj ponownie',
   linkPreviewCachedBadge: 'W pamięci',
   linkPreviewSourceAction: 'Źródło',
+  editorSetAutoSaveLinksOffline: 'Automatycznie zapisuj wklejone i udostępnione linki offline',
+  editorSetAutoSaveLinksOfflineDesc:
+    'Zapisuje publiczne wpisy z X, Bluesky, Reddit, YouTube, media i strony WWW wraz z obrazami w notatniku po wklejeniu, wstawieniu lub udostępnieniu. Nie wysyła ciasteczek ani adresu odsyłającego i odrzuca adresy sieci lokalnej. Niedostępne w wersji przeglądarkowej.',
+  offlineArchiveAction: 'Zapisz offline',
+  offlineArchiveSaving: 'Zapisywanie offline…',
+  offlineArchiveSaved: 'Zapisano offline.',
+  offlineArchiveSavedWithImagesOne: 'Zapisano offline ({count} obraz).',
+  offlineArchiveSavedWithImagesFew: 'Zapisano offline ({count} obrazy).',
+  offlineArchiveSavedWithImagesMany: 'Zapisano offline ({count} obrazów).',
+  offlineArchiveSavedPage: 'Zapisano offline w {title}.',
+  offlineArchiveError: 'Nie udało się zapisać linku offline.',
+  offlineArchiveBrowserUnsupported:
+    'Zapisywanie linków offline jest niedostępne w wersji przeglądarkowej z powodu ograniczeń CORS i SSRF.',
+  offlineArchiveBlocked:
+    'Zapisywanie linków offline jest niedostępne, gdy blokada aplikacji jest aktywna lub notatka jest zablokowana.',
   editorSetSpellTitle: 'Sprawdzanie pisowni',
   editorSetSpellCheck: 'Sprawdzaj pisownię',
   editorSetSpellLangs: 'Języki',

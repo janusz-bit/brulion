@@ -873,6 +873,11 @@ impl AppBackend {
         self.shell.auto_load_link_previews()
     }
 
+    /// Whether device-local automatic offline archiving of pasted/shared links is enabled.
+    pub fn auto_save_links_offline(&self) -> bool {
+        self.shell.auto_save_links_offline()
+    }
+
     /// Whether `page_id` refers to an encrypted `.mdenc` note that is currently locked.
     pub fn is_encrypted_note_locked(&self, page_id: &str) -> bool {
         self.shell.is_encrypted_note_locked(page_id)

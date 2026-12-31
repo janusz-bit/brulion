@@ -1,5 +1,6 @@
-import { ExternalLink, Pencil } from 'lucide-react';
+import { Download, ExternalLink, Pencil } from 'lucide-react';
 import { Fragment, useEffect, useId, useRef, useState, type MouseEvent } from 'react';
+import { Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   isSafeExternalUrl,
@@ -19,6 +20,10 @@ export interface XPostEmbedCardProps {
   embed: RichXEmbedBlock;
   /** Optional Edit source callback (shown in Editor/Outline mode, hidden in Reading mode). */
   onEditSource?: () => void;
+  /** Optional callback to archive this URL-only X post offline (blockquote + images). */
+  onSaveOffline?: () => void | Promise<void>;
+  /** True while offline archiving is in progress for this card. */
+  savingOffline?: boolean;
   /** Compact spacing for narrow inline contexts. */
   compact?: boolean;
   /** Optional test ID override (defaults to `x-embed-card`). */
@@ -70,6 +75,8 @@ function handleExternalClick(event: MouseEvent<HTMLAnchorElement>, href: string)
 export function XPostEmbedCard({
   embed,
   onEditSource,
+  onSaveOffline,
+  savingOffline = false,
   compact = false,
   testId,
   autoLoadBlocked = false,
@@ -308,6 +315,25 @@ export function XPostEmbedCard({
         </span>
 
         <div className="x-embed-card__foot-actions">
+          {onSaveOffline && embed.sourceKind === 'markdownImage' && !blocked ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="x-embed-card__widget-btn"
+              data-testid="x-embed-save-offline"
+              loading={savingOffline}
+              disabled={savingOffline}
+              icon={<Download size={12} aria-hidden="true" />}
+              onClick={(e) => {
+                e.stopPropagation();
+                void onSaveOffline();
+              }}
+            >
+              {savingOffline ? t('offlineArchiveSaving') : t('offlineArchiveAction')}
+            </Button>
+          ) : null}
+
           <button
             type="button"
             className="x-embed-card__widget-btn"

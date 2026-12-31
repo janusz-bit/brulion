@@ -268,6 +268,7 @@ export interface AppSettingsPatch {
   autoLoadSocialEmbeds?: boolean;
   autoLoadXEmbeds?: boolean;
   autoLoadYouTubeEmbeds?: boolean;
+  autoSaveLinksOffline?: boolean;
   backgroundCheckMinutes?: number;
   backgroundLockMinutes?: number;
   biometricUnlock?: boolean;
@@ -341,6 +342,7 @@ export interface AppSettingsSnapshot {
   autoLoadSocialEmbeds: boolean;
   autoLoadXEmbeds: boolean;
   autoLoadYouTubeEmbeds: boolean;
+  autoSaveLinksOffline: boolean;
   backgroundCheckMinutes: number;
   backgroundLockMinutes: number;
   biometricUnlock: boolean;

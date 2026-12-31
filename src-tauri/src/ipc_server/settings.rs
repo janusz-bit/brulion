@@ -51,6 +51,7 @@ pub fn canonical_setting_key(raw: &str) -> Option<&'static str> {
         "autoLoadMediaEmbeds" | "auto_load_media_embeds" => Some("autoLoadMediaEmbeds"),
         "autoLoadSocialEmbeds" | "auto_load_social_embeds" => Some("autoLoadSocialEmbeds"),
         "autoLoadLinkPreviews" | "auto_load_link_previews" => Some("autoLoadLinkPreviews"),
+        "autoSaveLinksOffline" | "auto_save_links_offline" => Some("autoSaveLinksOffline"),
         "propertiesExpanded" | "properties_expanded" => Some("propertiesExpanded"),
         "vimMode" | "vim_mode" | "vim" => Some("vimMode"),
         "ocrEnabled" | "ocr_enabled" => Some("ocrEnabled"),
@@ -375,6 +376,13 @@ pub fn format_settings_response(snapshot: &serde_json::Value) -> serde_json::Val
             group: "editor",
             kind: "bool",
             label: "Auto-load rich link preview cards",
+            options: &[],
+        },
+        EntryMeta {
+            key: "autoSaveLinksOffline",
+            group: "editor",
+            kind: "bool",
+            label: "Auto-save pasted and shared links offline",
             options: &[],
         },
         EntryMeta {

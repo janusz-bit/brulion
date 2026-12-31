@@ -148,6 +148,11 @@ impl AppShell {
         self.settings.auto_load_link_previews
     }
 
+    /// Whether device-local automatic offline archiving of pasted/shared links is enabled.
+    pub fn auto_save_links_offline(&self) -> bool {
+        self.settings.auto_save_links_offline
+    }
+
     /// Active live/page theme override layer, if any.
     pub fn active_theme_layer(&self) -> Option<&ThemeLayer> {
         self.active_theme_layer.as_ref()
@@ -488,6 +493,9 @@ impl AppShell {
         }
         if let Some(v) = patch.auto_load_link_previews {
             self.settings.auto_load_link_previews = v;
+        }
+        if let Some(v) = patch.auto_save_links_offline {
+            self.settings.auto_save_links_offline = v;
         }
         if let Some(v) = patch.properties_expanded {
             self.settings.properties_expanded = v;

@@ -10,7 +10,7 @@
 
 # Brulion — privacy policy
 
-Effective date: 29 December 2026. [Polska wersja poniżej.](#polityka-prywatnosci)
+Effective date: 31 December 2026. [Polska wersja poniżej.](#polityka-prywatnosci)
 
 Brulion is a notes app that works offline: your notes are plain Markdown files on your device. It
 is free software (MIT License) made by an individual developer, janusz-bit
@@ -105,6 +105,16 @@ your notes anywhere on its own.
   and never runs scripts or loads previews while App Lock is active or inside locked encrypted
   notes. In the browser edition, rich link previews are unavailable due to CORS and SSRF limits;
   static exports render plain links.
+* **Offline link archiving** (automatic archiving off until you turn it on in Settings → Editor):
+  clicking **Save offline** on a card — or enabling automatic archiving of pasted, slash-inserted, or
+  Android-shared standalone public `http://` and `https://` links — fetches the post, embed metadata,
+  or web article and optional raster images exclusively through Rust on desktop, Android, and
+  `brulion-cli`. Brulion sends no cookies, referrer, or authorization headers, blocks private,
+  loopback, and local-network addresses (including redirects and DNS resolution), never executes
+  scripts or writes raw network HTML to your notes, and saves images into your notebook's `assets/`
+  folder (full web articles go to `Clippings/`, `Wycinki/`, or `Ausschnitte/`). Archiving is refused
+  while App Lock is active or inside locked encrypted notes. In the browser edition, offline link
+  archiving is unavailable due to CORS and SSRF limits.
 * **Imports** (when you start one): importing from Microsoft To Do or OneNote, Todoist or
   Airtable signs in with your account or token, which is kept only in memory during the import.
 * **Checking for a new version**: not in the app from Google Play. The app from GitHub or F-Droid
@@ -190,7 +200,7 @@ address shown on Brulion's page in Google Play.
 
 # Polityka prywatności
 
-Obowiązuje od 29 grudnia 2026 r.
+Obowiązuje od 31 grudnia 2026 r.
 
 Brulion to aplikacja do notatek, która działa offline: notatki są zwykłymi plikami Markdown na
 Twoim urządzeniu. To wolne oprogramowanie (licencja MIT) tworzone przez jedną osobę, janusz-bit
@@ -288,6 +298,18 @@ nigdy sam z siebie nie wysyła nigdzie Twoich notatek.
   i nigdy nie uruchamia skryptów ani nie wczytuje podglądów przy aktywnej blokadzie aplikacji ani w
   zablokowanych zaszyfrowanych notatkach. W wersji przeglądarkowej karty podglądu linków są
   niedostępne z powodu ograniczeń CORS i SSRF; statyczny eksport zapisuje zwykłe linki.
+* **Zapisywanie linków offline** (automatyczne zapisywanie wyłączone, dopóki nie włączysz go w
+  Ustawieniach → Edytor): kliknięcie **Zapisz offline** na karcie — albo włączenie automatycznego
+  archiwizowania wklejonych, wstawionych z menu `/` lub udostępnionych z Androida samodzielnych
+  publicznych linków `http://` i `https://` — pobiera wpis, metadane osadzenia albo artykuł WWW oraz
+  opcjonalne obrazy rastrowe wyłącznie przez Rust na komputerze, Androidzie i w `brulion-cli`.
+  Brulion nie wysyła ciasteczek, adresu strony odsyłającej ani nagłówków autoryzacji, blokuje adresy
+  prywatne, loopback i sieci lokalnej (także przy przekierowaniach i rozpoznawaniu DNS), nigdy nie
+  uruchamia skryptów ani nie zapisuje surowego HTML z sieci w notatkach, a pobrane obrazy umieszcza
+  w folderze `assets/` notatnika (pełne artykuły trafiają do `Clippings/`, `Wycinki/` albo
+  `Ausschnitte/`). Archiwizowanie jest blokowane przy aktywnej blokadzie aplikacji oraz w
+  zablokowanych zaszyfrowanych notatkach. W wersji przeglądarkowej funkcja jest niedostępna z powodu
+  ograniczeń CORS i SSRF.
 * **Importy** (gdy je uruchomisz): import z Microsoft To Do lub OneNote, Todoist albo Airtable
   loguje się Twoim kontem albo tokenem, trzymanym tylko w pamięci na czas importu.
 * **Sprawdzanie nowej wersji**: nie w aplikacji z Google Play. Aplikacja z GitHuba lub F-Droid i
