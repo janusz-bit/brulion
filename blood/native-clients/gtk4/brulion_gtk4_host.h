@@ -297,6 +297,7 @@ typedef enum BrulionHostRoute {
 #define BRULION_HOST_LINK_PREVIEW_FETCH "link_preview_fetch"
 #define BRULION_HOST_LINK_PREVIEW_CACHE_STATUS "link_preview_cache_status"
 #define BRULION_HOST_LINK_PREVIEW_CACHE_CLEAR "link_preview_cache_clear"
+#define BRULION_HOST_OFFLINE_ARCHIVE_URL "offline_archive_url"
 #define BRULION_HOST_BLOOD_ENGINE_STATUS "blood_engine_status"
 
 /* Canonical UI orchestration actions (`brulion_blood_session_ui_action`). */
