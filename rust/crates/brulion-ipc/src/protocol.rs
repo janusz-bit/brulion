@@ -699,10 +699,11 @@ fn build_methods() -> Vec<MethodSpec> {
         ),
         method(
             "load",
-            "Load Luau as a live extension for this run (it replaces a page or built-in of that id while loaded)",
+            "Load Luau source or a WASM module as a live extension for this run (it replaces a page or built-in of that id while loaded)",
             vec![
                 param("id", T::String, true),
-                param("source", T::String, true),
+                param("source", T::String, false),
+                param("wasmBase64", T::String, false),
                 param("title", T::String, false),
                 param("permissions", T::StringList, false),
             ],
@@ -711,6 +712,26 @@ fn build_methods() -> Vec<MethodSpec> {
             "unload",
             "Take out a live extension (the page or built-in of its id runs again)",
             vec![param("id", T::String, true)],
+        ),
+        method(
+            "runtimeInspect",
+            "Inspect loaded plugins, generations, ABI support, and active effects",
+            vec![],
+        ),
+        method(
+            "pluginDocsList",
+            "List embedded README and topic documentation summaries for loaded plugins",
+            vec![],
+        ),
+        method(
+            "pluginDocsRead",
+            "Read a plugin's embedded README or topic markdown (or heading outline/section) without executing guest code",
+            vec![
+                param("id", T::String, true),
+                param("topic", T::String, false),
+                param("outline", T::Bool, false),
+                param("section", T::String, false),
+            ],
         ),
         method(
             "reload",
@@ -1292,11 +1313,29 @@ pub fn check_request(request: &ControlRequest) -> Option<ControlFailure> {
             "code",
         ));
     }
-    if spec.name == "load" && text("source").trim().is_empty() {
+    if spec.name == "load" {
+        let has_source = !text("source").trim().is_empty();
+        let has_wasm = !text("wasmBase64").trim().is_empty();
+        if has_source && has_wasm {
+            return Some(bad_params(
+                request,
+                "load takes source or wasmBase64, not both".to_owned(),
+                "wasmBase64",
+            ));
+        }
+        if !has_source && !has_wasm {
+            return Some(bad_params(
+                request,
+                "load needs the extension's Luau source or wasmBase64".to_owned(),
+                "source",
+            ));
+        }
+    }
+    if spec.name == "pluginDocsRead" && text("id").trim().is_empty() {
         return Some(bad_params(
             request,
-            "load needs the extension's Luau source".to_owned(),
-            "source",
+            "pluginDocsRead needs the plugin's id".to_owned(),
+            "id",
         ));
     }
     if spec.name == "theme" && params.contains_key("tokens") && params.value("clear").to_bool() {

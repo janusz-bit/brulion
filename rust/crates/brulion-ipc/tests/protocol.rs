@@ -633,8 +633,52 @@ fn requests_are_checked() {
             bad,
             "id",
         ),
+        (
+            "load wasm",
+            "load",
+            r#"{"id":"a","wasmBase64":"AGFzbQEAAAA=","permissions":["write"]}"#,
+            "",
+            "",
+        ),
+        (
+            "load source and wasm",
+            "load",
+            r#"{"id":"a","source":"x = 1","wasmBase64":"AGFzbQEAAAA="}"#,
+            bad,
+            "wasmBase64",
+        ),
+        (
+            "load blank wasm",
+            "load",
+            r#"{"id":"a","wasmBase64":" "}"#,
+            bad,
+            "source",
+        ),
         ("unload", "unload", r#"{"id":"a"}"#, "", ""),
         ("unload nothing", "unload", "{}", bad, "id"),
+        ("runtimeInspect", "runtimeInspect", "{}", "", ""),
+        ("pluginDocsList", "pluginDocsList", "{}", "", ""),
+        (
+            "pluginDocsRead",
+            "pluginDocsRead",
+            r#"{"id":"nawyki","topic":"README","outline":true,"section":"Intro"}"#,
+            "",
+            "",
+        ),
+        (
+            "pluginDocsRead missing id",
+            "pluginDocsRead",
+            "{}",
+            bad,
+            "id",
+        ),
+        (
+            "pluginDocsRead blank id",
+            "pluginDocsRead",
+            r#"{"id":" "}"#,
+            bad,
+            "id",
+        ),
         ("reload", "reload", "{}", "", ""),
         ("console", "console", r#"{"since":12,"limit":50}"#, "", ""),
         ("console limit 0", "console", r#"{"limit":0}"#, bad, "limit"),
@@ -913,7 +957,15 @@ fn the_texts_of_the_checks_are_the_cpps() {
     assert_eq!(message("eval", r#"{"code":" "}"#), "eval needs Luau code");
     assert_eq!(
         message("load", r#"{"id":"a","source":" "}"#),
-        "load needs the extension's Luau source"
+        "load needs the extension's Luau source or wasmBase64"
+    );
+    assert_eq!(
+        message("load", r#"{"id":"a","source":"x","wasmBase64":"AGFzbQ=="}"#),
+        "load takes source or wasmBase64, not both"
+    );
+    assert_eq!(
+        message("pluginDocsRead", r#"{"id":" "}"#),
+        "pluginDocsRead needs the plugin's id"
     );
     assert_eq!(
         message("theme", r#"{"tokens":{},"clear":true}"#),
@@ -959,6 +1011,9 @@ fn every_method_is_described() {
         "extensions",
         "load",
         "unload",
+        "runtimeInspect",
+        "pluginDocsList",
+        "pluginDocsRead",
         "reload",
         "console",
         "settings",

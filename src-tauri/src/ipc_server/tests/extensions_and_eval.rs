@@ -1132,3 +1132,114 @@ fn brulion_app_eval_reads_live_state_commands_settings_and_applies_actions() {
         "expected nearest command suggestion, got: {bad_run:?}"
     );
 }
+
+#[test]
+fn stage1_live_wasm_load_inspect_docs_and_unload_over_ipc() {
+    let fixture_bytes = std::fs::read(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../rust/crates/brulion-wasm-plugins/tests/fixtures/example_hello.wasm"),
+    )
+    .expect("read example_hello.wasm fixture");
+    let valid_b64 = brulion_crypto::encode_base64(&fixture_bytes);
+
+    let (mut stage, _vault) = Stage::with_full_runtimes(silent());
+
+    // 1. Load live WASM plugin over the real control socket (runs brulion-ipc check_request).
+    let loaded = stage.call(
+        "load",
+        serde_json::json!({
+            "id": "pk-stage1-ipc",
+            "title": "Wtyczka Żółć",
+            "wasmBase64": valid_b64,
+            "permissions": ["write"],
+        }),
+    );
+    assert!(loaded.ok, "{} {}", loaded.code, loaded.message);
+    assert_eq!(loaded.result["ok"], true);
+    assert_eq!(loaded.result["abiVersion"], 1);
+    let gen1 = loaded.result["generation"].as_u64().expect("gen 1");
+    assert!(gen1 >= 1);
+
+    // 2. runtimeInspect exposes the live ephemeral WASM plugin and ABI [1, 2].
+    let inspect1 = stage.call("runtimeInspect", serde_json::json!({}));
+    assert!(inspect1.ok, "{} {}", inspect1.code, inspect1.message);
+    assert_eq!(inspect1.result["abiSupported"], serde_json::json!([1, 2]));
+    let live1 = inspect1.result["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "pk-stage1-ipc")
+        .expect("pk-stage1-ipc in runtimeInspect");
+    assert_eq!(live1["ephemeral"], true);
+    assert_eq!(live1["generation"].as_u64(), Some(gen1));
+
+    // 3. Failed reload keeps gen 1 active.
+    let bad = stage.call(
+        "load",
+        serde_json::json!({
+            "id": "pk-stage1-ipc",
+            "title": "Broken",
+            "wasmBase64": brulion_crypto::encode_base64(b"not-a-wasm-binary"),
+            "permissions": ["write"],
+        }),
+    );
+    assert!(bad.ok, "{} {}", bad.code, bad.message);
+    assert_eq!(bad.result["ok"], false);
+    assert_eq!(bad.result["generation"].as_u64(), Some(gen1));
+
+    // 4. Reload advances generation; pluginDocsList & pluginDocsRead return Polish title and reject traversal.
+    let reloaded = stage.call(
+        "load",
+        serde_json::json!({
+            "id": "pk-stage1-ipc",
+            "title": "Wtyczka Żółć v2",
+            "wasmBase64": valid_b64,
+            "permissions": ["write"],
+        }),
+    );
+    assert!(reloaded.ok, "{} {}", reloaded.code, reloaded.message);
+    assert_eq!(reloaded.result["ok"], true);
+    assert!(reloaded.result["generation"].as_u64().unwrap() > gen1);
+
+    let docs_list = stage.call("pluginDocsList", serde_json::json!({}));
+    assert!(docs_list.ok, "{} {}", docs_list.code, docs_list.message);
+    assert!(
+        docs_list.result["plugins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["id"] == "pk-stage1-ipc")
+    );
+
+    let doc_read = stage.call(
+        "pluginDocsRead",
+        serde_json::json!({ "id": "pk-stage1-ipc", "outline": false }),
+    );
+    assert!(doc_read.ok, "{} {}", doc_read.code, doc_read.message);
+    assert!(
+        doc_read.result["content"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Wtyczka Żółć v2")
+    );
+
+    let bad_topic = stage.call(
+        "pluginDocsRead",
+        serde_json::json!({ "id": "pk-stage1-ipc", "topic": "../secret" }),
+    );
+    assert!(!bad_topic.ok, "path traversal topic must be rejected");
+
+    // 5. Unload removes the live WASM plugin.
+    let unloaded = stage.call("unload", serde_json::json!({ "id": "pk-stage1-ipc" }));
+    assert!(unloaded.ok, "{} {}", unloaded.code, unloaded.message);
+    assert_eq!(unloaded.result["unloaded"], true);
+    let inspect_after = stage.call("runtimeInspect", serde_json::json!({}));
+    assert!(inspect_after.ok);
+    assert!(
+        !inspect_after.result["plugins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == "pk-stage1-ipc")
+    );
+}
