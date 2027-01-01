@@ -92,6 +92,19 @@ test('desktop 1200×800: a new thread focuses its composer and its rename replac
   }, 'the new thread appears in the sidebar');
   await untilFocused(app, 'chat-composer-input');
 
+  // Clicking "New thread" again (sidebar header and Notes section) must not spawn duplicate empty threads.
+  await app.click({ objectName: 'agents-sidebar-new-thread-btn' });
+  await app.click({ objectName: 'agents-new-note-thread-btn' });
+  await app.idle();
+  const rowsAfterRepeat = await threadRows(app);
+  assert.equal(
+    rowsAfterRepeat.length,
+    1,
+    `repeated "New thread" clicks must reuse the empty thread instead of creating duplicates: ${JSON.stringify(rowsAfterRepeat.map((r) => r.objectName))}`,
+  );
+  assert.equal(rowsAfterRepeat[0]?.objectName, row.objectName);
+  await untilFocused(app, 'chat-composer-input');
+
   // Rename: the field opens with the title selected, so typing replaces it.
   await app.click({ objectName: row.objectName });
   await app.key('F2');
