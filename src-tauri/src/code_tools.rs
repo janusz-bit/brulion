@@ -40,7 +40,9 @@ use crate::code_mode::{
     CodeModeRuntime, CodeOkDto, CodeProjectDto, GitStatusDto, compute_git_status,
     validate_repo_relative_path,
 };
-use crate::paths::AiProviderKind;
+use crate::paths::{
+    AiProviderKind, canonicalize_clean, normalize_root_str, strip_windows_verbatim_prefix,
+};
 
 const MAX_GIT_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_CLONE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -1145,7 +1147,7 @@ pub fn git_clone_blocking(url: &str, destination_dir: &str) -> Result<PathBuf, S
             out.stderr.trim().if_empty(&out.stdout)
         ));
     }
-    fs::canonicalize(&dest_path).map_err(|e| format!("Cloned directory cannot be resolved: {e}"))
+    canonicalize_clean(&dest_path).map_err(|e| format!("Cloned directory cannot be resolved: {e}"))
 }
 
 fn gh_is_available() -> bool {
@@ -2333,6 +2335,7 @@ fn resolve_ide_target_path(
     } else {
         canon_root
     };
+    let target_path = strip_windows_verbatim_prefix(target_path);
     if target_path.to_string_lossy().starts_with('-') {
         return Err("EINVAL: unsafe target path starting with '-'".to_owned());
     }
@@ -2665,7 +2668,7 @@ fn clone_and_optionally_register(
     add_project: bool,
 ) -> Result<CodeProjectDto, String> {
     let cloned_root = git_clone_blocking(url, destination_dir)?;
-    let root_str = cloned_root.to_string_lossy().to_string();
+    let root_str = normalize_root_str(&cloned_root.to_string_lossy());
     let status = compute_git_status(&cloned_root).ok();
     let dirty_count = status
         .as_ref()

@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, Metadata, OpenOptions};
@@ -1683,37 +1684,240 @@ impl PersistedVaultState {
     }
 }
 
-/// Normalizes a vault root path string to `/`-separated form without redundant separators or
-/// trailing slashes.
+fn starts_with_windows_drive_slash(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b.len() == 2 || b[2] == b'/')
+}
+
+fn strip_unc_prefix_ci(s: &str, sep: u8) -> Option<&str> {
+    let b = s.as_bytes();
+    if b.len() >= 4
+        && b[0].eq_ignore_ascii_case(&b'u')
+        && b[1].eq_ignore_ascii_case(&b'n')
+        && b[2].eq_ignore_ascii_case(&b'c')
+        && b[3] == sep
+    {
+        Some(&s[4..])
+    } else {
+        None
+    }
+}
+
+/// Strips a Windows verbatim/device prefix (`//?/`, `//./`) or a legacy corrupted single-slash
+/// prefix (`/?/`) from a `/`-normalized path when it introduces a Windows drive (`C:/...`) or UNC
+/// share (`UNC/server/share/...`). Returns `(stripped_body, is_unc)`.
+fn strip_slash_windows_prefix(trimmed: &str) -> Option<(&str, bool)> {
+    let rest = trimmed
+        .strip_prefix("//?/")
+        .or_else(|| trimmed.strip_prefix("//./"))
+        .or_else(|| trimmed.strip_prefix("/?/"))?;
+    if starts_with_windows_drive_slash(rest) {
+        return Some((rest, false));
+    }
+    if let Some(unc_rest) = strip_unc_prefix_ci(rest, b'/') {
+        return Some((unc_rest, true));
+    }
+    None
+}
+
+/// Normalizes a vault or project root path string to `/`-separated form without redundant
+/// separators, Windows verbatim prefixes (`\\?\`, `//?/`, `\\.\`), legacy corrupted `/?/X:/`
+/// prefixes, or trailing slashes (except root `/` and Windows drive roots like `C:/`).
 pub fn normalize_root_str(raw: &str) -> String {
     let trimmed = raw.trim().replace('\\', "/");
     if trimmed.is_empty() {
         return String::new();
     }
-    let has_leading_slash = trimmed.starts_with('/');
+
+    let (body, is_unc) = if let Some(stripped) = strip_slash_windows_prefix(&trimmed) {
+        stripped
+    } else if trimmed.starts_with("//") && !trimmed.starts_with("///") {
+        // Preserve Windows UNC paths (`\\server\share` / `//server/share`) idempotently.
+        (&trimmed[2..], true)
+    } else {
+        (trimmed.as_str(), false)
+    };
+
+    let has_leading_slash = !is_unc && body.starts_with('/');
+    let is_drive_rooted = !is_unc && !has_leading_slash && starts_with_windows_drive_slash(body);
+    let had_slash_after_drive = is_drive_rooted && body.as_bytes().get(2) == Some(&b'/');
+
     let mut parts: Vec<&str> = Vec::new();
-    for seg in trimmed.split('/') {
+    for seg in body.split('/') {
         match seg {
             "" | "." => {}
             ".." => {
+                if (is_drive_rooted && parts.len() == 1) || (is_unc && parts.len() <= 2) {
+                    continue;
+                }
                 if parts.last().is_some_and(|last| *last != "..") {
                     parts.pop();
-                } else if !has_leading_slash {
+                } else if !has_leading_slash && !is_unc && !is_drive_rooted {
                     parts.push("..");
                 }
             }
             other => parts.push(other),
         }
     }
-    if has_leading_slash {
+
+    if is_unc {
+        if parts.is_empty() {
+            "/".to_owned()
+        } else {
+            format!("//{}", parts.join("/"))
+        }
+    } else if has_leading_slash {
         if parts.is_empty() {
             "/".to_owned()
         } else {
             format!("/{}", parts.join("/"))
         }
+    } else if is_drive_rooted && parts.len() == 1 && had_slash_after_drive {
+        format!("{}/", parts[0])
     } else {
         parts.join("/")
     }
+}
+
+/// Repairs a raw input path string if it carries a corrupted single-slash Windows verbatim prefix
+/// (`/?/C:/...` or `/?/UNC/...`) or forward-slash verbatim prefix (`//?/C:/...`) from earlier
+/// persisted state before handing it to OS filesystem APIs.
+pub fn sanitize_windows_corrupted_verbatim_input(raw: &str) -> Cow<'_, str> {
+    let trimmed = raw.trim();
+    let slash_form = trimmed.replace('\\', "/");
+    if strip_slash_windows_prefix(&slash_form).is_some() {
+        Cow::Owned(normalize_root_str(trimmed))
+    } else {
+        Cow::Borrowed(trimmed)
+    }
+}
+
+fn is_windows_reserved_device_name(component: &str) -> bool {
+    let stem = component.split('.').next().unwrap_or(component);
+    let upper = stem.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+fn strip_windows_verbatim_unconditional_str(s: &str) -> Option<String> {
+    let rest = s.strip_prefix(r"\\?\")?;
+    if let Some(unc_rest) = strip_unc_prefix_ci(rest, b'\\') {
+        if unc_rest.is_empty() {
+            return None;
+        }
+        return Some(format!(r"\\{unc_rest}"));
+    }
+    let b = rest.as_bytes();
+    if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' {
+        return Some(rest.to_owned());
+    }
+    None
+}
+
+/// Converts a Windows verbatim path (`\\?\C:\...` or `\\?\UNC\server\share\...`, as returned by
+/// `std::fs::canonicalize` on Windows) into a normal Win32 path when doing so is safe for Win32
+/// APIs and child processes (`cmd.exe`, `git`, external IDEs).
+///
+/// Paths that exceed the legacy Win32 `MAX_PATH` directory margin (248 UTF-16 code units) or
+/// contain components with trailing spaces/dots or reserved DOS device names keep their verbatim
+/// prefix.
+pub fn strip_windows_verbatim_str(s: &str) -> Option<String> {
+    let simplified = strip_windows_verbatim_unconditional_str(s)?;
+    if simplified.encode_utf16().count() >= 248 {
+        return None;
+    }
+    let tail = if let Some(unc_tail) = simplified.strip_prefix(r"\\") {
+        unc_tail
+    } else {
+        // Skip `<drive>:\`
+        &simplified[3..]
+    };
+    for part in tail.split('\\') {
+        if part.is_empty() {
+            continue;
+        }
+        if part == "."
+            || part == ".."
+            || part.ends_with(' ')
+            || part.ends_with('.')
+            || is_windows_reserved_device_name(part)
+        {
+            return None;
+        }
+    }
+    Some(simplified)
+}
+
+/// Strips a safe Windows `\\?\` verbatim prefix from `path` (no-op on Unix or unsafe long paths).
+pub fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
+    path.to_str()
+        .and_then(strip_windows_verbatim_str)
+        .map(PathBuf::from)
+        .unwrap_or(path)
+}
+
+/// Canonicalizes `path` and strips any safe Windows `\\?\` verbatim prefix so the returned
+/// `PathBuf` works cleanly as a child-process working directory (`cmd.exe`, `powershell.exe`,
+/// `git`) and external IDE target on Windows.
+pub fn canonicalize_clean(path: &Path) -> io::Result<PathBuf> {
+    fs::canonicalize(path).map(strip_windows_verbatim_prefix)
+}
+
+fn strip_windows_verbatim_for_cmp(path: &Path) -> Cow<'_, Path> {
+    match path
+        .to_str()
+        .and_then(strip_windows_verbatim_unconditional_str)
+    {
+        Some(stripped) => Cow::Owned(PathBuf::from(stripped)),
+        None => Cow::Borrowed(path),
+    }
+}
+
+/// Returns `true` when canonical `target` equals or lies inside canonical `root`, even if one
+/// side had its Windows `\\?\` verbatim prefix stripped and the other kept it (e.g. a long path).
+pub fn canonical_path_eq_or_inside(target: &Path, root: &Path) -> bool {
+    let t = strip_windows_verbatim_for_cmp(target);
+    let r = strip_windows_verbatim_for_cmp(root);
+    t.starts_with(r.as_ref())
+}
+
+/// Returns `true` when canonical `target` lies strictly inside canonical `root` (`target != root`),
+/// even if one side had its Windows `\\?\` verbatim prefix stripped and the other kept it.
+pub fn canonical_path_strictly_inside(target: &Path, root: &Path) -> bool {
+    let t = strip_windows_verbatim_for_cmp(target);
+    let r = strip_windows_verbatim_for_cmp(root);
+    t.starts_with(r.as_ref()) && t != r
+}
+
+/// Strips canonical `root` from canonical `target`, handling mixed Windows verbatim/simplified
+/// prefixes.
+pub fn canonical_strip_prefix(target: &Path, root: &Path) -> Option<PathBuf> {
+    let t = strip_windows_verbatim_for_cmp(target);
+    let r = strip_windows_verbatim_for_cmp(root);
+    t.strip_prefix(r.as_ref()).ok().map(Path::to_path_buf)
 }
 
 /// `shell-state.json` read and parsed once, for every section loaded from it at startup.
@@ -3182,6 +3386,143 @@ mod tests {
         );
         assert_eq!(normalize_root_str("/"), "/");
         assert_eq!(normalize_root_str("   "), "");
+    }
+
+    #[test]
+    fn normalize_root_str_strips_windows_verbatim_and_heals_legacy_corrupted_paths() {
+        // Extended-length verbatim drive path returned by std::fs::canonicalize on Windows
+        assert_eq!(
+            normalize_root_str(r"\\?\C:\Users\Janusz\Desktop\nixos"),
+            "C:/Users/Janusz/Desktop/nixos"
+        );
+        assert_eq!(
+            normalize_root_str("//?/C:/Users/Janusz/Desktop/nixos/"),
+            "C:/Users/Janusz/Desktop/nixos"
+        );
+        assert_eq!(normalize_root_str(r"\\.\d:\work\repo\"), "d:/work/repo");
+        // Legacy corrupted paths already persisted in shell-state.json before this fix
+        assert_eq!(
+            normalize_root_str("/?/C:/Users/Janusz/Desktop/nixos"),
+            "C:/Users/Janusz/Desktop/nixos"
+        );
+        assert_eq!(
+            normalize_root_str("/?/c:/proj/sub/../nixos/"),
+            "c:/proj/nixos"
+        );
+        // Drive roots preserve trailing slash so Path::is_absolute() stays true on Windows
+        assert_eq!(normalize_root_str(r"\\?\C:\"), "C:/");
+        assert_eq!(normalize_root_str(r"C:\"), "C:/");
+        assert_eq!(normalize_root_str("C:/foo/.."), "C:/");
+        assert_eq!(normalize_root_str("C:/../foo"), "C:/foo");
+        assert_eq!(normalize_root_str("C:/"), "C:/");
+
+        // Verbatim and legacy-corrupted UNC paths stay idempotent `//server/share/...`
+        assert_eq!(
+            normalize_root_str(r"\\?\UNC\fileserver\share\nixos"),
+            "//fileserver/share/nixos"
+        );
+        assert_eq!(
+            normalize_root_str("/?/UNC/fileserver/share/nixos/"),
+            "//fileserver/share/nixos"
+        );
+        assert_eq!(
+            normalize_root_str(r"\\fileserver\share\nixos\"),
+            "//fileserver/share/nixos"
+        );
+        assert_eq!(
+            normalize_root_str("//fileserver/share/nixos"),
+            "//fileserver/share/nixos"
+        );
+        assert_eq!(
+            normalize_root_str("//fileserver/share/../../../nixos"),
+            "//fileserver/share/nixos"
+        );
+        assert_eq!(normalize_root_str("///home/jan/repo"), "/home/jan/repo");
+
+        // Non-Windows Unix path starting with `/?/` without a drive or UNC prefix stays intact
+        assert_eq!(normalize_root_str("/?/etc/nixos"), "/?/etc/nixos");
+    }
+
+    #[test]
+    fn persisted_code_mode_state_heals_corrupted_windows_verbatim_paths_on_load() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let path = vault_state_path(dir.path());
+        fs::write(
+            &path,
+            r#"{
+                "codeProjects": [
+                    {
+                        "id": "proj_win",
+                        "name": "nixos",
+                        "rootPath": "/?/C:/Users/Janusz/Desktop/nixos",
+                        "addedAt": "2026-12-20 12:00"
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+
+        let loaded = load_code_mode_state(&path);
+        assert_eq!(loaded.code_projects.len(), 1);
+        assert_eq!(
+            loaded.code_projects[0].root_path,
+            "C:/Users/Janusz/Desktop/nixos"
+        );
+        assert_eq!(
+            sanitize_windows_corrupted_verbatim_input("/?/C:/Users/Janusz/Desktop/nixos"),
+            "C:/Users/Janusz/Desktop/nixos"
+        );
+        assert_eq!(
+            sanitize_windows_corrupted_verbatim_input("/home/jan/nixos"),
+            "/home/jan/nixos"
+        );
+    }
+
+    #[test]
+    fn strip_windows_verbatim_str_simplifies_safe_paths_and_preserves_unsafe_ones() {
+        assert_eq!(
+            strip_windows_verbatim_str(r"\\?\C:\Users\Janusz\Desktop\nixos").as_deref(),
+            Some(r"C:\Users\Janusz\Desktop\nixos")
+        );
+        assert_eq!(
+            strip_windows_verbatim_str(r"\\?\UNC\fileserver\share\nixos").as_deref(),
+            Some(r"\\fileserver\share\nixos")
+        );
+        assert_eq!(strip_windows_verbatim_str("/home/jan/nixos"), None);
+        assert_eq!(
+            strip_windows_verbatim_str(r"C:\Users\Janusz\Desktop\nixos"),
+            None
+        );
+
+        // Long paths (>= 248 chars) stay verbatim so Win32 MAX_PATH is never violated
+        let long_path = format!(r"\\?\C:\{}", "a".repeat(250));
+        assert_eq!(strip_windows_verbatim_str(&long_path), None);
+
+        // Reserved DOS device names and trailing spaces/dots stay verbatim
+        assert_eq!(strip_windows_verbatim_str(r"\\?\C:\Users\CON\repo"), None);
+        assert_eq!(strip_windows_verbatim_str(r"\\?\C:\Users\nul.txt"), None);
+        assert_eq!(
+            strip_windows_verbatim_str(r"\\?\C:\Users\trailing \repo"),
+            None
+        );
+        assert_eq!(
+            strip_windows_verbatim_str(r"\\?\C:\Users\trailing.\repo"),
+            None
+        );
+
+        // Unconditional comparison helper strips verbatim even for long paths
+        assert_eq!(
+            strip_windows_verbatim_for_cmp(Path::new(&long_path)),
+            Path::new(&format!(r"C:\{}", "a".repeat(250)))
+        );
+        assert!(canonical_path_eq_or_inside(
+            Path::new(r"\\?\C:\Users\Janusz\Desktop\nixos"),
+            Path::new(r"C:\Users\Janusz\Desktop\nixos")
+        ));
+        assert!(!canonical_path_strictly_inside(
+            Path::new(r"\\?\C:\Users\Janusz\Desktop\nixos"),
+            Path::new(r"C:\Users\Janusz\Desktop\nixos")
+        ));
     }
 
     #[test]
